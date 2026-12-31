@@ -1,0 +1,42 @@
+//! What a loop with a counter asks, once it is divided into pieces with a check for each (boot/compiler/codegen/c/checks.tw).
+
+use compiler.codegen.c.versions
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.casts.{Expected}
+
+fn function(name: String, body: Vector<Instr>) FuncDef {
+  .{ name, params: [.I64], results: [.I64], locals: [], body }
+}
+
+largest := 9223372036854775807
+
+/// How far the first piece of a loop goes that begins at a number and ends at another one.
+fn piece_from(at: Int, value: Int, gives: Int) (FuncDef, Expected) {
+  f := function(
+    "piece of a loop from ${at}",
+    [.I64Const(at), .LocalGet(0), .Call(versions.piece.name), .I64Const(at), .I64Sub],
+  )
+  (f, .{ function: f.name, value, gives: .Some(gives) })
+}
+
+at_most := function(
+  "the counter behind a loop",
+  [.LocalGet(0), .I64Const(100), .Call(versions.at_most.name)],
+)
+
+(short, short_expected) := piece_from(0, 7, 7)
+(exact, exact_expected) := piece_from(10, 10 + 4096, 4096)
+(long, long_expected) := piece_from(-5, 100000, 4096)
+(longest, longest_expected) := piece_from(-largest, largest, 4096)
+
+pub functions: Vector<FuncDef> = [short, exact, long, longest, at_most]
+
+pub calls: Vector<Expected> = [
+  short_expected,
+  exact_expected,
+  long_expected,
+  longest_expected,
+  .{ function: at_most.name, value: 99, gives: .Some(99) },
+  .{ function: at_most.name, value: 101, gives: .Some(100) },
+  .{ function: at_most.name, value: -1, gives: .Some(-1) },
+]

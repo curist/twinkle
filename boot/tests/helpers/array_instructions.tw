@@ -279,6 +279,45 @@ fn others() (Vector<FuncDef>, Vector<Expected>) {
     })
     (f, calls)
   }
+
+  // More elements than what one address is used for, some of them no constants.
+  long := fn(e: Element) {
+    count := 230
+    of := fn(i: Int) { i * 7 & 127 }
+    places := collect i in 0..count {
+      i
+    }
+    f := function(
+      e,
+      "long literal of",
+      places
+        .flat_map(fn(i) {
+          if i % 10 == 9 {
+            element(e, [Instr.I64Const(of(i)), .LocalGet(0), .I64Const(0), .I64Mul, .I64Add])
+          } else {
+            element(e, [Instr.I64Const(of(i))])
+          }
+        })
+        .concat([.ArrayNewFixed(e.name, count), .LocalTee(1)])
+        .concat(index())
+        .append(.ArrayGetU(e.name))
+        .concat(e.back),
+    )
+    calls := [0, 99, 100, 101, 199, 200, 229, 230].map(fn(i) {
+      Expected.{
+        function: f.name,
+        value: i,
+        gives: if i < count {
+          .Some(of(i))
+        } else {
+          .None
+        },
+      }
+    })
+    (f, calls)
+  }
+  (long_ints, long_ints_expected) := long(elements[2])
+  (long_bytes, long_bytes_expected) := long(elements[0])
   length_of_data := plain(
     "length of a constant",
     [Instr.I32Const(3)]
@@ -315,9 +354,11 @@ fn others() (Vector<FuncDef>, Vector<Expected>) {
   )
   gives := fn(f: FuncDef, value: Int, gives: Int?) { Expected.{ function: f.name, value, gives } }
   (
-    [bytes, ints, length_of_data, two, by_value, at_the_end],
+    [bytes, ints, long_ints, long_bytes, length_of_data, two, by_value, at_the_end],
     bytes_expected
       .concat(ints_expected)
+      .concat(long_ints_expected)
+      .concat(long_bytes_expected)
       .concat([
         gives(length_of_data, 0, .Some(0)),
         gives(length_of_data, 14, .Some(14)),

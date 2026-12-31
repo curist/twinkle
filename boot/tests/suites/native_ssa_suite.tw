@@ -81,7 +81,7 @@ fn check_programs(source: String, cases: Vector<Case>, expected: Vector<String>)
     try check_ssa(f, compiled.signatures)
   }
   got := cases.map(fn(c) {
-    case compiled.run(program, c) {
+    case native_programs.run(compiled, program, c) {
       .Gives(results) => case results[0] {
         .I(n) => "${n}",
         .F(x) => "${x}",
@@ -151,7 +151,7 @@ fn test_instructions_by_hand() Result<Void, String> {
   program := native_programs.program(compiled.functions)
   for c in by_hand.calls {
     call := "${c.function} with value ${c.value}"
-    (_, outcome) := compiled.started(program).run_in(program, c.function, [.I(c.value)])
+    (_, outcome) := native_programs.started(compiled, program).run_in(program, c.function, [.I(c.value)])
     case outcome {
       .Gives(results) => case c.gives {
         .Some(n) => try assert.ok(results[0].same(.I(n)), call),
@@ -319,7 +319,7 @@ fn test_operands_around_a_block() Result<Void, String> {
 
 fn test_unsupported_instructions_are_named() Result<Void, String> {
   for expected in [
-    ([Instr.MemorySize], "f: no support for memory.size"),
+    ([Instr.CallIndirect("t", 0)], "f: no support for call_indirect t"),
     (
       [Instr.LocalGet(0), .I32WrapI64, .If(.None, [.F64ReinterpretI32], [])],
       "f: no support for f64.reinterpret_i32",

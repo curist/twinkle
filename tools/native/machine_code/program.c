@@ -1,4 +1,7 @@
-// Runs machine code from memory, with the runtime that all programs share: program CODE PLAN WHICH
+// Runs machine code from memory, with the runtime that all programs share:
+//
+//   program CODE PLAN WHICH          makes calls that the plan has
+//   program run CODE PLAN ARG ...    runs a whole program, which gets the path of its plan and what is behind it as arguments
 //
 // CODE has the bytes of all functions, PLAN says what the runtime has to know of them, and which calls to make. WHICH is the number of one
 // call, `all` for those that do not trap, or `tasks` for all of them, each in a task of its own. Each call prints its result on a line, or in a task
@@ -69,6 +72,7 @@ _Noreturn static void trap_unreachable(void) { tw_trap("unreachable"); }
 _Noreturn static void trap_division(void) { tw_trap("divide by zero"); }
 _Noreturn static void trap_rest(void) { tw_trap("remainder by zero"); }
 _Noreturn static void trap_quotient(void) { tw_trap("divide result unrepresentable"); }
+_Noreturn static void trap_memory(void) { tw_trap("memory access out of bounds"); }
 _Noreturn static void trap_to_int(void) { tw_trap("float unrepresentable in integer range"); }
 
 #define FUNCTION(name) {#name, (void *)name}
@@ -78,6 +82,7 @@ static const struct {
 } functions[] = {
     FUNCTION(tw_allocate_slowly), FUNCTION(tw_trap_null), FUNCTION(tw_trap_bounds), FUNCTION(tw_trap_cast),
     FUNCTION(trap_unreachable), FUNCTION(trap_division), FUNCTION(trap_rest), FUNCTION(trap_quotient), FUNCTION(trap_to_int),
+    FUNCTION(trap_memory), FUNCTION(tw_memory_grow), {"tw_memory", &tw_memory}, {"tw_memory_size", &tw_memory_size},
 };
 extern void *function_of_runtime(const char *name); // in runtime.c
 static void *function(const char *name) {
@@ -205,6 +210,7 @@ static void run_in_tasks(void) {
 
 static void run(void) {
   if (start) ((void (*)(void))start)();
+  if (!which) return;
   if (!strcmp(which, "tasks")) return run_in_tasks();
   if (strcmp(which, "all")) {
     size_t n = strtoull(which, 0, 10);
@@ -255,9 +261,13 @@ static size_t number(void) {
 }
 
 int main(int count, char **args) {
-  if (count != 4) refuse("program CODE PLAN WHICH", "");
-  which = args[3];
+  bool whole = count > 3 && !strcmp(args[1], "run");
+  if (whole) count--, args++;
+  else if (count != 4) refuse("program CODE PLAN WHICH, or program run CODE PLAN ARG ...", "");
+  which = whole ? 0 : args[3];
   size_t plan_size, size = 0;
+  uint32_t first_pages = 0, most_pages = 0;
+  tw_ref (*runs_task)(tw_ref) = whole ? 0 : run_task;
   char *plan = read_file(args[2], &plan_size), *code = 0;
   for (char *line = plan, *next; line && *line; line = next) {
     next = strchr(line, '\n');
@@ -288,6 +298,11 @@ int main(int count, char **args) {
       void *at = code + number();
       void *f = function(strtok(0, " "));
       memcpy(at, &f, sizeof f);
+    } else if (!strcmp(what, "memory")) {
+      first_pages = (uint32_t)number();
+      most_pages = (uint32_t)number();
+    } else if (!strcmp(what, "runs_task")) {
+      runs_task = (tw_ref (*)(tw_ref))(void *)(code + number());
     } else if (!strcmp(what, "start")) {
       start = code + number();
     } else if (!strcmp(what, "call") || !strcmp(what, "trap")) {
@@ -300,5 +315,6 @@ int main(int count, char **args) {
   if (!code || !types) refuse("the plan has no code or no types", "");
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(code, size);
-  tw_main(count, args, 0, 0, run, run_task);
+  if (whole) count -= 2, args += 2;
+  tw_main(count, args, first_pages, most_pages, run, runs_task);
 }

@@ -135,6 +135,7 @@ pub type TrapReason = {
   NullReference,
   IllegalCast,
   IndexOutOfBounds,
+  MemoryOutOfBounds,
   Unreachable,
 }
 

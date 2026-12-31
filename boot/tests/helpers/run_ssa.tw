@@ -5,6 +5,7 @@ use compiler.codegen.native.ssa.{
   Address, Arithmetic, BlockId, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
   TrapReason, Value, Width,
 }
+use compiler.codegen.native.symbols.{variable_of_c}
 
 /// Numbers of 32 bits are here with their sign.
 pub type Number = { I(Int), F(Float) }
@@ -34,6 +35,16 @@ first_object := 1 << 32
 // Behind some memory that belongs to nobody.
 first_by_call := first_object + 1024
 
+// Has zeros at the start, and 4 GB of room.
+linear_memory := 1 << 44
+
+fn zero(width: Width) Number {
+  case width {
+    .Float8 => .F(0.0),
+    _ => .I(0),
+  }
+}
+
 fn in_state(what: InState) Int {
   last_of_stack + what.place_in_state()
 }
@@ -46,6 +57,8 @@ pub fn new_memory() Memory {
     constants: Dict.new(),
     next: first_by_call,
   }
+    .with_variable("tw_memory", linear_memory)
+    .with_variable("tw_memory_size", 1 << 16)
     .write(in_state(.NextObject), .Bytes8, .I(first_object))
     .write(in_state(.EndOfRoom), .Bytes8, .I(first_object + room))
     .write(in_state(.Asked), .Bytes4, .I(0))
@@ -53,6 +66,23 @@ pub fn new_memory() Memory {
     .write(in_state(.WasReplace), .Bytes4, .I(0))
     .write(in_state(.DictOrderIndex), .Bytes4, .I(0))
     .write(in_state(.DictRemovedIndex), .Bytes4, .I(0))
+}
+
+/// The variables of C are behind the globals.
+fn place_of_variable(name: String) Int {
+  (1 << 37)
+    + if name == "tw_memory" {
+      0
+    } else {
+      8
+    }
+}
+
+fn with_variable(m: Memory, name: String, n: Int) Memory {
+  (after, cell) := m.address_of(variable_of_c(name))
+  after
+    .write(cell, .Bytes8, .I(place_of_variable(name)))
+    .write(place_of_variable(name), .Bytes8, .I(n))
 }
 
 fn write(m: Memory, at: Int, width: Width, n: Number) Memory {
@@ -94,7 +124,11 @@ fn read(m: Memory, at: Int, width: Width) Number {
       } else {
         error("a part of what was written before ${at} is read")
       },
-      _ => error("nobody has written to ${at}"),
+      _ => if at >= linear_memory {
+        zero(width)
+      } else {
+        error("nobody has written to ${at}")
+      },
     },
   }
 }
@@ -310,6 +344,16 @@ fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
       }
       m.next = m.next + size
       (m, .Gives([.I(at)]))
+    },
+    "tw_memory_grow" => {
+      place := place_of_variable("tw_memory_size")
+      bytes := int(m.read(place, .Bytes8))
+      after := bytes + (unsigned(.Int32, int(args[0])) << 16)
+      if after > 1 << 32 {
+        (m, .Gives([.I(-1)]))
+      } else {
+        (m.write(place, .Bytes8, .I(after)), .Gives([.I(bytes >> 16)]))
+      }
     },
     "new_array_filled" => {
       (id, width, bits, length) := (int(args[0]), width_of(int(args[1])), args[2], int(args[3]))

@@ -17,8 +17,11 @@ use compiler.codegen.wasm_ir.{ValType}
 // Behind the start of an object, in the upper half of the header.
 place_of_length := 4
 
-// The largest array that is made here. All of its elements are operands, and each write has its place in the instruction.
-most_elements := 1000
+// So many elements are written with their place in the instruction. The largest one has a limit, and `stur` one that is lower.
+within_reach := 100
+
+// All elements of a new array are operands. Those that are no constants need a place on the stack, and a frame has an end.
+most_values := 3000
 
 fn unpacked(ty: ValType) ValType {
   case ty {
@@ -151,17 +154,39 @@ pub fn new_default(p: Program, b: Making, sym: String) Making {
 }
 
 pub fn new_fixed(p: Program, b: Making, sym: String, n: Int) Result<Making, String> {
-  if n > most_elements {
-    return .Err("no support for an array of ${n} operands")
-  }
   s := element_of(p, sym)
   width := width_of_element(s)
   values := b.top(n)
+  if values.filter(fn(v) { !b.constants.has(v.id) }).len() > most_values {
+    return .Err("no support for an array of ${n} operands")
+  }
   size := (size_of_header + n * bytes_of(width) + 7) / 8 * 8
   b = try allocate(b.drop_operands(n), size, s.id | n << 32)
   array := b.peek(0)
+  start := at(array, size_of_header)
   for v, i in values {
-    b = .add_step([], .Write(at(array, size_of_header + i * bytes_of(width)), width, v))
+    if i > 0 and i % within_reach == 0 {
+      (after, further) := b
+        .push(array)
+        .convert(.Int64, .AsAddress)
+        .push_op(.Int64, .ConstInt(size_of_header + i * bytes_of(width)))
+        .calculate(.Int64, .Add)
+        .taken()
+      b = after
+      start = at(further, 0)
+    }
+
+    // A new constant for each, since none of them has to be somewhere while all others are made.
+    case b.constants.get(v.id) {
+      .Some(n) => {
+        (after, constant) := b.made(b.kinds[v.id], .ConstInt(n))
+        b = after
+        v = constant
+      },
+      .None => {},
+    }
+    offset := start.offset + i % within_reach * bytes_of(width)
+    b = .add_step([], .Write(at(start.base, offset), width, v))
   }
   .Ok(b.learn(array, .Ref(false, .Named(sym))))
 }

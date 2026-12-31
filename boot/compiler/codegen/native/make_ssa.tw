@@ -10,6 +10,7 @@ use compiler.codegen.native.arrays
 use compiler.codegen.native.calls
 use compiler.codegen.native.making
 use compiler.codegen.native.making.{Making, kind_of}
+use compiler.codegen.native.memory
 use compiler.codegen.native.objects.{objects_of}
 use compiler.codegen.native.references
 use compiler.codegen.native.references.{Program}
@@ -344,18 +345,19 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
       .Ok(b)
     },
     .Unlikely => .Ok(b),
-    // Not yet
+    // Nobody makes these.
     .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),
     .CallIndirect(ty, _) => unsupported("call_indirect ${ty}"),
-    .I32Load8U(_, _) => unsupported("i32.load8_u"),
-    .I32Store8(_, _) => unsupported("i32.store8"),
-    .I32Load(_, _) => unsupported("i32.load"),
-    .I32Store(_, _) => unsupported("i32.store"),
-    .I64Load(_, _) => unsupported("i64.load"),
-    .I64Store(_, _) => unsupported("i64.store"),
-    .F64Load(_, _) => unsupported("f64.load"),
-    .F64Store(_, _) => unsupported("f64.store"),
-    .MemoryGrow => unsupported("memory.grow"),
-    .MemorySize => unsupported("memory.size"),
+    // Linear memory
+    .I32Load8U(_, offset) => .Ok(memory.load(b, .Int32, .Byte1, offset)),
+    .I32Store8(_, offset) => .Ok(memory.store(b, .Byte1, offset)),
+    .I32Load(_, offset) => .Ok(memory.load(b, .Int32, .Bytes4, offset)),
+    .I32Store(_, offset) => .Ok(memory.store(b, .Bytes4, offset)),
+    .I64Load(_, offset) => .Ok(memory.load(b, .Int64, .Bytes8, offset)),
+    .I64Store(_, offset) => .Ok(memory.store(b, .Bytes8, offset)),
+    .F64Load(_, offset) => .Ok(memory.load(b, .Float64, .Float8, offset)),
+    .F64Store(_, offset) => .Ok(memory.store(b, .Float8, offset)),
+    .MemoryGrow => .Ok(memory.grow(b)),
+    .MemorySize => .Ok(memory.size(b)),
   }
 }

@@ -1,0 +1,168 @@
+//! A whole program in SSA form, and what whoever starts it has to know. The C backend has the same in `boot/compiler/codegen/c/module.tw`.
+
+use compiler.codegen.c.call_graph.{call_graph}
+use compiler.codegen.c.checks.{with_checks}
+use compiler.codegen.c.module.{Starts}
+use compiler.codegen.c.versions.{is_in_c, place_in_state}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.calls
+use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
+use compiler.codegen.native.objects.{Objects}
+use compiler.codegen.native.place.{Data}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.native.symbols.{of_data, of_global}
+use compiler.codegen.runtime.task_abi.{sym_task_create}
+use compiler.codegen.wasm_ir.{DataSegment, FuncDef, GlobalDef, Instr}
+use compiler.parts
+
+/// How many pages the linear memory has at the start, and at most. 0 for a program without one.
+pub type Pages = .{ first: Int, most: Int }
+
+pub type WholeProgram = .{
+  functions: Vector<Function>,
+  // Those with a place of their own.
+  globals: Vector<GlobalDef>,
+  constants: Vector<DataSegment>,
+  objects: Objects,
+  // Of all that the functions call.
+  signatures: Signatures,
+  // The function that runs the program.
+  start: String,
+  // Takes the function of a task as an argument, and gives its result.
+  runs_task: String?,
+  memory: Pages,
+}
+
+start_of_program := "start of the program"
+
+// Making one function takes longer than several with as much code, since more values live at the same time.
+globals_in_function := 50
+
+/// The program, or all that it has and the code generator does not know yet.
+pub fn whole_program(linked: LinkedModule, starts: Starts) Result<WholeProgram, Vector<String>> {
+  problems := unsupported(linked, starts)
+  if problems.len() > 0 {
+    return .Err(problems)
+  }
+  prepared := prepare(linked)
+  linked = prepared.linked
+  signatures := calls.signatures(linked)
+  known := program_of(linked)
+  functions: Vector<Function> = []
+  for made in parts.map(prepared.ours, fn(f) { make_ssa(f, known) }) {
+    case made {
+      .Ok(f) => functions = .append(f),
+      .Err(problem) => problems = .append(problem),
+    }
+  }
+  if problems.len() > 0 {
+    return .Err(problems)
+  }
+  .Ok(
+    .{
+      functions,
+      globals: prepared.globals,
+      constants: linked.data,
+      objects: known.objects,
+      signatures,
+      start: start_of_program,
+      runs_task: exported_as(linked, "__task_run").first(),
+      memory: case linked.memories.first() {
+        .Some(m) => .{ first: m.min_pages, most: m.max_pages.unwrap_or(65536) },
+        .None => .{ first: 0, most: 0 },
+      },
+    },
+  )
+}
+
+pub type Prepared = .{
+  linked: LinkedModule,
+  // What becomes machine code. All other functions are in the runtime.
+  ours: Vector<FuncDef>,
+  // Those with a place of their own.
+  globals: Vector<GlobalDef>,
+}
+
+/// With checks, and with the functions that start the program.
+pub fn prepare(linked: LinkedModule) Prepared {
+  linked = checked(linked)
+  globals := linked.globals.filter(fn(g) { place_in_state(g).is_none() })
+  linked.funcs = .concat(start_functions(linked, globals))
+  .{ linked, ours: linked.funcs.filter(fn(f) { !is_in_c(f.name) }), globals }
+}
+
+fn unsupported(linked: LinkedModule, starts: Starts) Vector<String> {
+  has_tasks := linked.imports.any(fn(imp) { imp.as_sym == sym_task_create })
+  collect (is_there, problem) in [
+    (starts != .Once, "no support for tests yet, only for programs"),
+    (
+      linked.switches == .AtWaits and has_tasks,
+      "this program with tasks was not compiled for a native build",
+    ),
+    (linked.tables.len() > 0 or linked.elems.len() > 0, "no tables of functions"),
+    (linked.memories.len() > 1, "no more than one linear memory"),
+    (linked.data.any(fn(d) { d.offset.len() > 0 }), "no data in the linear memory at the start"),
+    (linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") }), "no libraries, only programs"),
+  ] {
+    if !is_there {
+      continue
+    }
+    problem
+  }
+}
+
+/// With the places where a task can be asked to stop. A program without tasks needs none.
+pub fn checked(linked: LinkedModule) LinkedModule {
+  case linked.switches {
+    .AtWaits => linked,
+    .Anywhere => with_checks(linked, call_graph(program_of(linked).objects.types.ids, linked)),
+  }
+}
+
+fn exported_as(linked: LinkedModule, name: String) Vector<String> {
+  linked.exports.filter(fn(e) { e.wasm_name == name }).map(fn(e) { e.func_sym })
+}
+
+/// The values of globals in their order, then the runtime, then the program itself.
+fn start_functions(linked: LinkedModule, globals: Vector<GlobalDef>) Vector<FuncDef> {
+  function := fn(name: String, body: Vector<Instr>) {
+    FuncDef.{ name, params: [], results: [], locals: [], body }
+  }
+  made := collect i in 0..(globals.len() + globals_in_function - 1) / globals_in_function {
+    some := globals.drop(i * globals_in_function).take(globals_in_function)
+    function("${start_of_program}, globals ${i}", values_of(some))
+  }
+  after := case linked.start {
+    .Some(sym) => [sym],
+    .None => [],
+  }
+  names := made.map(fn(f) { f.name }).concat(after).concat(exported_as(linked, "__twinkle_start"))
+  made.append(
+    function(
+      start_of_program,
+      names.map(fn(name) {
+        .Call(name)
+      }),
+    ),
+  )
+}
+
+/// Instructions that give globals their values at the start.
+pub fn values_of(globals: Vector<GlobalDef>) Vector<Instr> {
+  globals.flat_map(fn(g) {
+    g.init.append(.GlobalSet(g.name))
+  })
+}
+
+pub fn data(p: WholeProgram) Data {
+  data_of(p.constants, p.globals)
+}
+
+pub fn data_of(constants: Vector<DataSegment>, globals: Vector<GlobalDef>) Data {
+  .{
+    constants: constants.map(fn(d) {
+      (of_data(d.name), d.bytes)
+    }),
+    variables: globals.map(fn(g) { of_global(g.name) }),
+  }
+}

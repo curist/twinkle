@@ -4,13 +4,17 @@ use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.codegen.c.module.{Starts}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile}
 use compiler.codegen.native.make_ssa.{Signatures}
 use compiler.codegen.native.place.{Data, no_data}
+use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.wasm.{emit_linked_wasm}
-use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, MemoryDef}
 use tests.helpers.collections
 use tests.helpers.long_functions
 use tests.helpers.machine_code
@@ -111,6 +115,78 @@ fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
   assert.equal(proc.run_wasm(wasm, ["test"], ""), 0)
 }
 
+fn problems_of(change: fn(LinkedModule) LinkedModule, starts: Starts) Vector<String> {
+  program := change(machine_code.linked([long_functions.one()]))
+  case whole_program(program, starts) {
+    .Ok(_) => [],
+    .Err(problems) => problems,
+  }
+}
+
+fn import_of(name: String) ImportDef {
+  .{ module: "host", name, as_sym: name, params: [], results: [] }
+}
+
+// What a program needs and does not get has to be said, all of it at once.
+fn test_what_is_missing_is_named() Result<Void, String> {
+  same := fn(p: LinkedModule) { p }
+  try assert.equal(problems_of(same, .Once), [])
+  tests := "no support for tests yet, only for programs"
+  try assert.equal(problems_of(same, .ForBlocks(2)), [tests])
+  try assert.equal(problems_of(same, .AsTest), [tests])
+  try assert.equal(
+    problems_of(
+      fn(p) {
+        p.imports = [import_of("task_create")]
+        p
+      },
+      .Once,
+    ),
+    ["this program with tasks was not compiled for a native build"],
+  )
+  memory := MemoryDef.{ name: "m", min_pages: 1, max_pages: .None }
+  try assert.equal(
+    problems_of(
+      fn(p) {
+        p.memories = [memory, memory]
+        p.data = [.{ name: "d", offset: [.I32Const(0)], bytes: [] }]
+        p.exports = [.{ wasm_name: "__lib_f", func_sym: "one" }]
+        p
+      },
+      .Once,
+    ),
+    [
+      "no more than one linear memory",
+      "no data in the linear memory at the start",
+      "no libraries, only programs",
+    ],
+  )
+  assert.equal(
+    problems_of(
+      fn(p) {
+        body: Vector<Instr> = [.Call("nobody")]
+        p.funcs = .append(.{ name: "a", params: [], results: [], locals: [], body }).append(
+          .{ name: "b", params: [], results: [], locals: [], body },
+        )
+        p
+      },
+      .Once,
+    ),
+    ["a: there is no function nobody", "b: there is no function nobody"],
+  )
+}
+
+// Nothing else here would notice: only the processor refuses a stack pointer in between.
+fn test_arguments_keep_the_stack_pointer_at_16() Result<Void, String> {
+  bytes := collect n in 0..5 {
+    on_stack := collect i in 0..n {
+      Handed.OnStack(i)
+    }
+    bytes_on_stack(on_stack.append(.InRegister(arm64.free[0])))
+  }
+  assert.equal(bytes, [0, 16, 16, 32, 32])
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("machine code")
@@ -118,4 +194,6 @@ pub fn suite() runner.Suite {
     .test("random functions give the same as Wasm", test_random_functions_give_the_same_as_wasm)
     .test("random functions", test_random_functions)
     .test("long functions", test_long_functions)
+    .test("arguments keep the stack pointer at 16", test_arguments_keep_the_stack_pointer_at_16)
+    .test("what is missing is named", test_what_is_missing_is_named)
 }

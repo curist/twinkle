@@ -15,6 +15,7 @@ SSA, MAKING, UNUSED, LIVES = (f'{NATIVE}/{name}.tw' for name in ('make_ssa', 'ma
 REFERENCES, OBJECTS = f'{NATIVE}/references.tw', f'{NATIVE}/objects.tw'
 SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
+MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
 
@@ -65,6 +66,22 @@ MISTAKES = [
     ('a swap compares what is above a byte', REFERENCES, '.push_op(.Int32, .ConstInt(255))', '.push_op(.Int32, .ConstInt(-1))'),
     ('a check looks at something else', OBJECTS, '.Asked => -39,', '.Asked => -43,'),
     ('a check is no call', ENCODE, '.Check(_) => calls = true', '.Check(_) => {}'),
+    # The linear memory
+    ('the last bytes of the memory cannot be used', MEMORY, '.compare(.GreaterUnsigned)', '.compare(.GreaterEqualUnsigned)'),
+    ('an access can end behind the memory', MEMORY, 'offset + bytes_of(width)', 'offset'),
+    ('the offset does not count for the end', MEMORY, '.ConstInt(offset + bytes_of(width))', '.ConstInt(bytes_of(width))'),
+    ('the offset is forgotten', MEMORY, '  if offset > 0 {', '  if offset < 0 {'),
+    ('an address in the upper half is below the memory', MEMORY, '.convert(.Int64, .WithZeros)', '.convert(.Int64, .WithSign)'),
+    ('pages have another size', MEMORY, '.ConstInt(16)', '.ConstInt(15)'),
+    # Checks and long arrays
+    ('a piece of a loop is as long as the whole', CALLS, '.Either(is_long, next, end)', '.Either(is_long, end, end)'),
+    ('the counter is above the end behind a loop', CALLS, 'compare(.Less).taken()', 'compare(.Greater).taken()'),
+    ('elements further away are written to the first places', ARRAYS, 'size_of_header + i * bytes_of(width)', 'size_of_header'),
+    # Whole programs
+    ('tests begin like programs', PROGRAM, 'starts != .Once', 'false'),
+    ('a program with tasks that others cannot stop is taken', PROGRAM, 'linked.switches == .AtWaits and has_tasks', 'false'),
+    ('a library is taken for a program', PROGRAM, 'linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") })', 'false'),
+    ('only the first problem is named', PROGRAM, '.Err(problem) => problems = .append(problem)', '.Err(problem) => problems = [problem]'),
     # Arguments on the stack
     ('the room for arguments is not taken again behind a call', ENCODE, 'w.add(change_stack_pointer(0xD10003FF, handed))', 'w'),
     ('arguments for another function are moved from the first to the last', ENCODE, 'i := handed / 8 - 1 - back', 'i := back'),
@@ -107,7 +124,7 @@ MISTAKES = [
     ('two operands are exchanged', ENCODE, 'no(b) << 16 | no(c) << 10', 'no(c) << 16 | no(b) << 10'),
     ('an empty block is written', ENCODE, 'i == 0 or o.leads_to[i] == i', 'i >= 0 or o.leads_to[i] == i'),
     ('a loop that does nothing is taken for an end', ENCODE, 'leads_to[at] == on_the_way or ', ''),
-    ('a saved register is not loaded', ENCODE, 'out := collect r, i in frame.saved {', 'out := collect r, i in frame.saved.drop(1) {'),
+    ('a saved register is not loaded', ENCODE, 'fn load_saved(frame: Frame) Vector<Int> {\n  collect r, i in frame.saved {', 'fn load_saved(frame: Frame) Vector<Int> {\n  collect r, i in frame.saved.drop(1) {'),
     ('a field is written into its neighbour', ENCODE, '1 << 24 | offset / size << 10', '1 << 24 | offset / size + 1 << 10'),
     ('an address in a page lacks its last part', ENCODE, '(there & 0xFFF) << 10', '(there & 0xFF0) << 10'),
     ('the upper part of a large frame is forgotten', ENCODE, 'change | 1 << 22 | high << 10', 'change | high << 10'),

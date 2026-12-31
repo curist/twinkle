@@ -1,0 +1,87 @@
+// Writes machine code for a program, and the plan with which tools/native/machine_code/program.c runs it:
+//
+//   make_whole_program ENTRY OUT [counted | none]
+//
+// writes OUT.code and OUT.plan. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
+// yet, which it names.
+use @std.fs
+use @std.proc
+
+use compiler.codegen.native.compile.{compile}
+use compiler.codegen.native.program.{whole_program}
+use compiler.codegen.native.ssa.{Function}
+use compiler.pipeline
+use tests.helpers.native_programs
+
+fn unwrap<T>(result: Result<T, String>) T {
+  case result {
+    .Ok(value) => value,
+    .Err(message) => error(message),
+  }
+}
+
+/// With other steps in place of each check whether the task has to stop, for tests of the turns of tasks. The runtime that counts checks
+/// (-DTW_TASK_SEED) has to see all of them, and not only those where somebody has asked for something.
+fn with_checks(f: Function, how: String) Function {
+  f.blocks = .map(
+    fn(b) {
+      b.steps = .flat_map(
+        fn(s) {
+          if s.op != .Check {
+            return [s]
+          }
+          case how {
+            "counted" => {
+              s.op = .Call(.OfC("check_counted"), [])
+              [s]
+            },
+            "none" => [],
+            _ => [s],
+          }
+        },
+      )
+      b
+    },
+  )
+  f
+}
+
+args := proc.args()
+(entry, out) := (args[1], args[2])
+
+linked := case pipeline.compile_entry_path_native(entry) {
+  .Ok(artifacts) => pipeline.link(artifacts),
+  .Err(_) => {
+    eprintln("${entry} does not compile")
+    proc.exit(3)
+  },
+}
+
+program := case whole_program(linked.code, linked.starts) {
+  .Ok(program) => program,
+  .Err(problems) => {
+    eprintln(problems.join("\n"))
+    proc.exit(4)
+  },
+}
+if args.len() > 3 {
+  program.functions = .map(fn(f) { with_checks(f, args[3]) })
+}
+
+placed := unwrap(compile(program.functions, program.data(), .{ cpu: .Arm64, system: .MacOs }))
+
+unwrap(
+  fs
+    .write_bytes("${out}.code", placed.bytes)
+    .map_err(fn(e) {
+      "${e}"
+    }),
+)
+
+unwrap(
+  fs
+    .write_text("${out}.plan", native_programs.plan(program, placed, []).join("\n").concat("\n"))
+    .map_err(fn(e) {
+      "${e}"
+    }),
+)

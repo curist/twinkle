@@ -64,6 +64,9 @@ __asm__(".globl _stop_here\n.p2align 2\n_stop_here:\n"
         "ldp d24, d25, [sp, #288]\n ldp d26, d27, [sp, #304]\n ldp d28, d29, [sp, #320]\n ldp d30, d31, [sp, #336]\n"
         "ldp x29, x30, [sp], #352\n ret\n");
 
+// Each check of a program for tests, see boot/tests/make_whole_program.tw.
+static void check_counted(void) { tw_check(); }
+
 // ── By name ───────────────────────────────────────────────────────────────────────────────
 
 #define FUNCTION(name) {#name, (void *)name},
@@ -71,7 +74,7 @@ static const struct {
   const char *name;
   void *at;
 } functions[] = {
-    FUNCTION(new_array_filled) FUNCTION(new_array_from_data) FUNCTION(copy_array) FUNCTION(stop_here)
+    FUNCTION(new_array_filled) FUNCTION(new_array_from_data) FUNCTION(copy_array) FUNCTION(stop_here) FUNCTION(check_counted)
 #include "functions.inc"
 };
 

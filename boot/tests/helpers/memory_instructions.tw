@@ -1,0 +1,154 @@
+//! Functions with the linear memory, in the instructions of `LinkedModule`. The buffers of the library check their bounds before the instruction does, so
+//! programs in Twinkle never get to these traps.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.casts.{Expected}
+
+/// An access: what comes between the address and the write, and what makes a number of what was read. The number is always 200 before that.
+type Access = .{ name: String, size: Int, store: Vector<Instr>, load: Vector<Instr>, gives: Int }
+
+fn accesses(offset: Int) Vector<Access> {
+  [
+    .{
+      name: "byte",
+      size: 1,
+      // What is above a byte stays out.
+      store: [.I64Const(256), .I64Add, .I32WrapI64, .I32Store8(0, offset)],
+      load: [.I32Load8U(0, offset), .I64ExtendI32U],
+      gives: 200,
+    },
+    .{
+      name: "half",
+      size: 4,
+      store: [.I64Const(-1000), .I64Add, .I32WrapI64, .I32Store(0, offset)],
+      load: [.I32Load(0, offset), .I64ExtendI32S],
+      gives: -800,
+    },
+    .{
+      name: "int",
+      size: 8,
+      store: [.I64Const(1 << 40), .I64Mul, .I64Store(0, offset)],
+      load: [.I64Load(0, offset)],
+      gives: 200 << 40,
+    },
+    .{
+      name: "float",
+      size: 8,
+      store: [.F64ConvertI64S, .F64Const(4.0), .F64Div, .F64Store(0, offset)],
+      load: [.F64Load(0, offset), .F64Const(4.0), .F64Mul, .I64TruncF64S],
+      gives: 200,
+    },
+  ]
+}
+
+offsets := [0, 24]
+
+fn function(name: String, body: Vector<Instr>) FuncDef {
+  .{ name, params: [.I64], results: [.I64], locals: [.I32], body }
+}
+
+/// The address is so far behind the end of the memory, less the offset of the access.
+fn at_the_end(a: Access, offset: Int) FuncDef {
+  address: Vector<Instr> = [
+    .MemorySize,
+    .I32Const(16),
+    .I32Shl,
+    .LocalGet(0),
+    .I32WrapI64,
+    .I32Add,
+    .LocalSet(1),
+    .LocalGet(1),
+  ]
+  function(
+    "${a.name} at the end, ${offset} behind the address",
+    address.append(.I64Const(200)).concat(a.store).append(.LocalGet(1)).concat(a.load),
+  )
+}
+
+/// Writes nothing before it traps, which the first of two addresses would show.
+fn at_address(a: Access, offset: Int) FuncDef {
+  function(
+    "${a.name} at an address, ${offset} behind it",
+    [Instr.LocalGet(0), .I32WrapI64, .I64Const(200)]
+      .concat(a.store)
+      .concat([.LocalGet(0), .I32WrapI64])
+      .concat(a.load),
+  )
+}
+
+fn all_functions() (Vector<FuncDef>, Vector<Expected>) {
+  funcs: Vector<FuncDef> = []
+  expected: Vector<Expected> = []
+  for offset in offsets {
+    for a in accesses(offset) {
+      f := at_the_end(a, offset)
+      last := -a.size - offset
+      funcs = .append(f)
+      expected = .append(.{ function: f.name, value: last, gives: .Some(a.gives) }).append(
+        .{ function: f.name, value: last + 1, gives: .None },
+      )
+      g := at_address(a, offset)
+      funcs = .append(g)
+      for value in [0, 1000, 1 << 32] {
+        // Each kind of access has places of its own, and no address is a multiple of the size.
+        expected = .append(
+          .{ function: g.name, value: value + 100 * a.name.len() + 1, gives: .Some(a.gives) },
+        )
+      }
+
+      // The largest address does not go on with the first one.
+      expected = .append(.{ function: g.name, value: -1, gives: .None })
+    }
+  }
+  apart := function(
+    "the offset counts for the place",
+    [
+      .LocalGet(0),
+      .I32WrapI64,
+      .I64Const(200),
+      .I64Store(0, 24),
+      .LocalGet(0),
+      .I64Const(24),
+      .I64Add,
+      .I32WrapI64,
+      .I64Load(0, 0),
+    ],
+  )
+  growing := function(
+    "one page more",
+    [
+      .MemorySize,
+      .LocalSet(1),
+      .I32Const(1),
+      .MemoryGrow,
+      .LocalGet(1),
+      .I32Eq,
+      .I64ExtendI32U,
+      .MemorySize,
+      .LocalGet(1),
+      .I32Sub,
+      .I64ExtendI32U,
+      .I64Const(10),
+      .I64Mul,
+      .I64Add,
+    ],
+  )
+  too_large := function(
+    "more pages than there can be",
+    [.I32Const(65536), .MemoryGrow, .I64ExtendI32S],
+  )
+  (
+    funcs.concat([apart, growing, too_large]),
+    expected.concat([
+      .{ function: apart.name, value: 5000, gives: .Some(200) },
+      .{ function: growing.name, value: 0, gives: .Some(11) },
+      .{ function: too_large.name, value: 0, gives: .Some(-1) },
+    ]),
+  )
+}
+
+(funcs, expected) := all_functions()
+
+pub functions: Vector<FuncDef> = funcs
+
+pub calls: Vector<Expected> = expected

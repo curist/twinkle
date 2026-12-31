@@ -5,14 +5,14 @@
 use compiler.codegen.c.versions.{place_in_state}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.native.calls
-use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
+use compiler.codegen.native.make_ssa.{make_ssa, program_of}
 use compiler.codegen.native.objects
-use compiler.codegen.native.objects.{Objects}
-use compiler.codegen.native.place.{Data, Placed}
+use compiler.codegen.native.place.{Placed}
+use compiler.codegen.native.program.{WholeProgram, checked, values_of}
 use compiler.codegen.native.ssa.{Function, Kind}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs}
-use compiler.codegen.wasm_ir.{DataSegment, FuncDef, GlobalDef, Instr}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use tests.helpers.by_hand
 use tests.helpers.programs
 use tests.helpers.run_ssa
@@ -20,16 +20,6 @@ use tests.helpers.run_ssa.{Memory, Number, Outcome, Program}
 
 /// A call of `function`, which is a name of the program.
 pub type Case = .{ function: String, args: Vector<Number> }
-
-pub type Compiled = .{
-  functions: Vector<Function>,
-  // Those that the functions use.
-  globals: Vector<GlobalDef>,
-  constants: Vector<DataSegment>,
-  objects: Objects,
-  // Of all that the functions call.
-  signatures: Signatures,
-}
 
 /// The function that makes the globals. It has to run first.
 pub start := "start of the program"
@@ -52,13 +42,13 @@ fn literal(n: Number) String {
   }
 }
 
-/// The program that makes this call and prints its result.
+/// The Twinkle program that makes this call and prints its result.
 pub fn call_source(c: Case) String {
   "${c.function}(${c.args.map(literal).join(", ")})"
 }
 
 /// The functions of the program that the cases call, and all that these call, and those of `by_hand`.
-pub fn compiled(source: String, cases: Vector<Case>) Result<Compiled, String> {
+pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram, String> {
   lines := cases.map(fn(c) {
     "println(\"\${${call_source(c)}}\")"
   })
@@ -69,10 +59,10 @@ pub fn compiled(source: String, cases: Vector<Case>) Result<Compiled, String> {
 
   // Has all that programs without tasks have, and more.
   linked.switches = .Anywhere
-  from(
-    linked,
-    cases.map(fn(c) { symbol(c.function) }).concat(by_hand.functions.map(fn(f) { f.name })),
-  )
+  linked = checked(linked)
+  linked.funcs = .concat(by_hand.with_checks)
+  hand := by_hand.functions.concat(by_hand.with_checks)
+  from(linked, cases.map(fn(c) { symbol(c.function) }).concat(hand.map(fn(f) { f.name })))
 }
 
 type Found = .{ functions: Vector<String>, globals: Vector<String>, constants: Vector<String> }
@@ -94,7 +84,12 @@ fn mentioned(body: Vector<Instr>) Found {
   )
 }
 
-pub fn from(linked: LinkedModule, names: Vector<String>) Result<Compiled, String> {
+/// What `with_checks` adds has no body, and never becomes a function.
+fn made_in_place(f: FuncDef) Bool {
+  f.body.len() == 0 and f.results.len() > 0
+}
+
+pub fn from(linked: LinkedModule, names: Vector<String>) Result<WholeProgram, String> {
   all: Dict<String, FuncDef> = Dict.new()
   for f in linked.funcs {
     all[f.name] = f
@@ -119,6 +114,9 @@ pub fn from(linked: LinkedModule, names: Vector<String>) Result<Compiled, String
       if !seen.has(name) and !imported.has(name) {
         seen[name] = true
         f := try all[name].ok_or("the program has no function ${name}")
+        if made_in_place(f) {
+          continue
+        }
         needed = .append(f)
         bodies = .append(f.body)
       }
@@ -141,15 +139,7 @@ pub fn from(linked: LinkedModule, names: Vector<String>) Result<Compiled, String
 
   // What each task has for itself is 0 at the start, and in no variable.
   used := linked.globals.filter(fn(g) { seen.has(of_global(g.name)) and place_in_state(g).is_none() })
-  starts := FuncDef.{
-    name: start,
-    params: [],
-    results: [],
-    locals: [],
-    body: used.flat_map(fn(g) {
-      g.init.append(.GlobalSet(g.name))
-    }),
-  }
+  starts := FuncDef.{ name: start, params: [], results: [], locals: [], body: values_of(used) }
   program := program_of(linked)
   functions := collect f in needed.append(starts) {
     try make_ssa(f, program)
@@ -162,6 +152,9 @@ pub fn from(linked: LinkedModule, names: Vector<String>) Result<Compiled, String
       constants,
       objects: program.objects,
       signatures: calls.signatures(linked),
+      start,
+      runs_task: .None,
+      memory: .{ first: 1, most: 1000 },
     },
   )
 }
@@ -174,27 +167,18 @@ pub fn program(functions: Vector<Function>) Program {
   out
 }
 
-pub fn data(c: Compiled) Data {
-  .{
-    constants: c.constants.map(fn(d) {
-      (of_data(d.name), d.bytes)
-    }),
-    variables: c.globals.map(fn(g) { of_global(g.name) }),
-  }
-}
-
 /// Memory with the constants and globals.
-pub fn started(c: Compiled, program: Program) Memory {
+pub fn started(c: WholeProgram, program: Program) Memory {
   memory := run_ssa.new_memory()
   for d in c.constants {
     memory = .with_constant(of_data(d.name), d.bytes)
   }
-  (after, _) := memory.run_in(program, start, [])
+  (after, _) := memory.run_in(program, c.start, [])
   after
 }
 
-pub fn run(compiled: Compiled, program: Program, c: Case) Outcome {
-  (_, outcome) := compiled.started(program).run_in(program, symbol(c.function), c.args)
+pub fn run(compiled: WholeProgram, program: Program, c: Case) Outcome {
+  (_, outcome) := started(compiled, program).run_in(program, symbol(c.function), c.args)
   outcome
 }
 
@@ -220,13 +204,14 @@ fn kind_text(kind: Kind) String {
 }
 
 /// What the runtime has to know of the code, and which calls it makes.
-pub fn plan(c: Compiled, placed: Placed, calls: Vector<Call>) Vector<String> {
+pub fn plan(c: WholeProgram, placed: Placed, calls: Vector<Call>) Vector<String> {
   all := program(c.functions)
   start_of := fn(symbol: String) { placed.starts[symbol].unwrap() }
   [
     "first_type ${objects.first_type_of_program}",
     "data ${placed.data} ${placed.data_size}",
     "types ${c.objects.count()}",
+    "memory ${c.memory.first} ${c.memory.most}",
   ]
     .concat(
       objects.all_in_state.map(fn(what) {
@@ -252,12 +237,16 @@ pub fn plan(c: Compiled, placed: Placed, calls: Vector<Call>) Vector<String> {
         }),
     )
     .concat(
-      placed.c_functions.map(fn(f) {
+      placed.from_c.map(fn(f) {
         (name, at) := f
         "c ${at} ${name}"
       }),
     )
-    .append("start ${start_of(start)}")
+    .append("start ${start_of(c.start)}")
+    .concat(case c.runs_task {
+      .Some(sym) => ["runs_task ${start_of(sym)}"],
+      .None => [],
+    })
     .concat(
       calls.map(fn(call) {
         what := if call.traps {

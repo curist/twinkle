@@ -5,6 +5,8 @@ use tests.helpers.accesses
 use tests.helpers.array_instructions
 use tests.helpers.casts
 use tests.helpers.casts.{Expected}
+use tests.helpers.memory_instructions
+use tests.helpers.pieces
 
 pub types: Vector<TypeDef> = casts.types.concat(array_instructions.types).concat(accesses.types)
 
@@ -13,5 +15,13 @@ pub constants: Vector<DataSegment> = array_instructions.constants
 pub functions: Vector<FuncDef> = casts.functions
   .concat(array_instructions.functions)
   .concat(accesses.functions)
+  .concat(memory_instructions.functions)
 
-pub calls: Vector<Expected> = casts.calls.concat(array_instructions.calls).concat(accesses.calls)
+/// Those that already have what `with_checks` puts into others.
+pub with_checks: Vector<FuncDef> = pieces.functions
+
+pub calls: Vector<Expected> = casts.calls
+  .concat(array_instructions.calls)
+  .concat(accesses.calls)
+  .concat(memory_instructions.calls)
+  .concat(pieces.calls)

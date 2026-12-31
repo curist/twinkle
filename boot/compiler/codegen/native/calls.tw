@@ -2,6 +2,7 @@
 
 use compiler.codegen.c.declarations.{host_name}
 use compiler.codegen.c.host.{has_c_version, without}
+use compiler.codegen.c.versions
 use compiler.codegen.c.versions.{is_in_c}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.making.{Making, kind_of}
@@ -35,7 +36,7 @@ pub fn called(p: Program, sym: String) Result<Called, String> {
   .Ok(.{ callee: .OfC(host_name(imp)), params: imp.params, results: imp.results })
 }
 
-fn call(b: Making, callee: Callee, args: Vector<Value>, types: Vector<ValType>) Making {
+pub fn call(b: Making, callee: Callee, args: Vector<Value>, types: Vector<ValType>) Making {
   results: Vector<Value> = []
   for ty in types {
     (after, v) := b.new_typed(ty)
@@ -48,9 +49,48 @@ fn call(b: Making, callee: Callee, args: Vector<Value>, types: Vector<ValType>) 
 }
 
 pub fn by_name(p: Program, b: Making, sym: String) Result<Making, String> {
+  case in_place(b, sym) {
+    .Some(done) => return .Ok(done),
+    .None => {},
+  }
   f := try called(p, sym)
   args := b.top(f.params.len())
   .Ok(call(b.drop_operands(args.len()), f.callee, args, f.results))
+}
+
+/// What `with_checks` puts into a program. In tools/native/twinkle.h these are functions that clang writes into their callers.
+fn in_place(b: Making, sym: String) Making? {
+  cond {
+    sym == versions.check.name => .Some(b.add_step([], .Check)),
+    // Only for clang, to see where the counter stays.
+    sym == versions.counted.name => .Some(b.drop_operands(1)),
+    sym == versions.at_most.name => .Some(smaller(b, b.peek(1), b.peek(0))),
+    // Where the next piece ends. `at` is below `end`, so without a sign the difference is right even if it is larger than any number with one.
+    sym == versions.piece.name => {
+      (at, end) := (b.peek(1), b.peek(0))
+      (after, left) := b.push(end).push(at).calculate(.Int64, .Sub).taken()
+      (long, is_long) := after
+        .push(left)
+        .push_op(.Int64, .ConstInt(rounds_in_piece))
+        .compare(.GreaterUnsigned)
+        .taken()
+      (whole, next) := long
+        .push(at)
+        .push_op(.Int64, .ConstInt(rounds_in_piece))
+        .calculate(.Int64, .Add)
+        .taken()
+      .Some(whole.replace(2, .Int64, .Either(is_long, next, end)))
+    },
+    _ => .None,
+  }
+}
+
+/// `TW_PIECE` in tools/native/twinkle.h.
+rounds_in_piece := 4096
+
+fn smaller(b: Making, x: Value, y: Value) Making {
+  (after, is_less) := b.push(x).push(y).compare(.Less).taken()
+  after.replace(2, .Int64, .Either(is_less, x, y))
 }
 
 /// The last thing that a function does. Its frame is gone by then, except for functions of C, which are not in any cycle.
@@ -112,6 +152,7 @@ pub fn signatures(linked: LinkedModule) Dict<String, Signature> {
     out[of_c(host_name(imp))] = signature(imp.params, imp.results)
   }
   out[of_c("tw_allocate_slowly")] = .{ params: [.Int64], results: [.Reference] }
+  out[of_c("tw_memory_grow")] = .{ params: [.Int32], results: [.Int32] }
   out[of_c("new_array_filled")] = .{
     params: [.Int64, .Int64, .Int64, .Int32],
     results: [.Reference],

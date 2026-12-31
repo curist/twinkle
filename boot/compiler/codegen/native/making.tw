@@ -150,6 +150,11 @@ pub fn push_op(b: Making, kind: Kind, op: Op) Making {
 /// A step whose result is not an operand.
 pub fn made(b: Making, kind: Kind, op: Op) (Making, Value) {
   b = .push_op(kind, op)
+  b.taken()
+}
+
+/// Takes the operand on top off the stack.
+pub fn taken(b: Making) (Making, Value) {
   (b.drop_operands(1), b.peek(0))
 }
 
