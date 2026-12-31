@@ -8,6 +8,7 @@ use lib.json
 use lib.lsp.server_core
 use lib.text.line_index
 use tests.helpers.disk_project
+use tests.helpers.programs
 use tests.helpers.quick_fixes
 
 type Files = Vector<(String, String)>
@@ -66,6 +67,7 @@ fn send(state: server_core.State, method: String, params: json.Json) server_core
 fn server_with(client: Client, files: Files) server_core.State {
   params := json.object([json.kv("capabilities", capabilities(client))])
   state := send(server_core.initial_state(), "initialize", params).state
+  state.query_cache = programs.prelude
 
   for (file, text) in files {
     state = quick_fixes.open(state, file, text)

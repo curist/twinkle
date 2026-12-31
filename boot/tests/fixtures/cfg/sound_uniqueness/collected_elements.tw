@@ -5,7 +5,8 @@
 //
 // The same loops also go on from a vector that is there already, which may be shared, owned, a
 // part of another one or joined from two. It has to stay as it is.
-type Elems<T> = .{ name: String, make: fn(Int) T, text: fn(T) String }
+// `text` is only for messages. It takes much longer than `same`.
+type Elems<T> = .{ name: String, make: fn(Int) T, same: fn(T, T) Bool, text: fn(T) String }
 
 type Point = .{ x: Int, name: String }
 
@@ -16,6 +17,7 @@ type Color = { Red, Green, Blue }
 failed: Cell<Int> = Cell.new(0)
 
 fn check<T>(e: Elems<T>, what: String, got: Vector<T>, len: Int, want: fn(Int) Int) Void {
+  same := e.same
   text := e.text
   make := e.make
   wrong := cond {
@@ -25,9 +27,9 @@ fn check<T>(e: Elems<T>, what: String, got: Vector<T>, len: Int, want: fn(Int) I
       i := 0
       found: String? = .None
       for x in got {
-        w := text(make(want(i)))
-        if text(x) != w or text(got[i]) != w {
-          found = .Some("${text(x)} and ${text(got[i])} at ${i} of ${len}, want ${w}")
+        w := make(want(i))
+        if !same(x, w) or !same(got[i], w) {
+          found = .Some("${text(x)} and ${text(got[i])} at ${i} of ${len}, want ${text(w)}")
           break
         }
         i = i + 1
@@ -596,6 +598,7 @@ fn main_for<T>(e: Elems<T>) Void {
 main_for(Elems.{
   name: "Int",
   make: fn(i: Int) Int { i },
+  same: fn(a, b) { a == b },
   text: fn(x: Int) String {
     "${x}"
   },
@@ -603,6 +606,7 @@ main_for(Elems.{
 main_for(Elems.{
   name: "Float",
   make: fn(i: Int) Float { i.to_float() / 4.0 },
+  same: fn(a, b) { a == b },
   text: fn(x: Float) String {
     "${x}"
   },
@@ -610,6 +614,7 @@ main_for(Elems.{
 main_for(Elems.{
   name: "Bool",
   make: fn(i: Int) Bool { i % 3 == 0 },
+  same: fn(a, b) { a == b },
   text: fn(x: Bool) String {
     "${x}"
   },
@@ -617,6 +622,7 @@ main_for(Elems.{
 main_for(Elems.{
   name: "Byte",
   make: fn(i: Int) Byte { Byte.from_int(i % 256).unwrap() },
+  same: fn(a, b) { a == b },
   text: fn(x: Byte) String {
     "${x.to_int()}"
   },
@@ -626,6 +632,7 @@ main_for(Elems.{
   make: fn(i: Int) String {
     "${i}"
   },
+  same: fn(a, b) { a == b },
   text: fn(x: String) String { x },
 })
 main_for(Elems.{
@@ -633,6 +640,7 @@ main_for(Elems.{
   make: fn(i: Int) Point {
     .{ x: i, name: "p${i}" }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Point) String {
     "${x.x} ${x.name}"
   },
@@ -646,6 +654,7 @@ main_for(Elems.{
       _ => .Label("l", i),
     }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Shape) String {
     case x {
       .Empty => "empty",
@@ -663,6 +672,7 @@ main_for(Elems.{
       _ => .Blue,
     }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Color) String {
     case x {
       .Red => "red",
@@ -680,6 +690,7 @@ main_for(Elems.{
       .Some(i)
     }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Int?) String {
     case x {
       .Some(k) => "some ${k}",
@@ -696,6 +707,7 @@ main_for(Elems.{
       .Some("${i}")
     }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: String?) String {
     case x {
       .Some(k) => "some ${k}",
@@ -712,6 +724,7 @@ main_for(Elems.{
       .Ok(i)
     }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Result<Int, String>) String {
     case x {
       .Ok(k) => "ok ${k}",
@@ -724,6 +737,7 @@ main_for(Elems.{
   make: fn(i: Int) (Int, String) {
     (i, "t${i}")
   },
+  same: fn(a, b) { a == b },
   text: fn(x: (Int, String)) String {
     (a, b) := x
     "${a} ${b}"
@@ -734,6 +748,7 @@ main_for(Elems.{
   make: fn(i: Int) Vector<Int> {
     [i, i + 1]
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Vector<Int>) String {
     "${x[0]} ${x[1]}"
   },
@@ -747,6 +762,7 @@ main_for(Elems.{
       ["${i}"]
     }
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Vector<String>) String { x.join(",") },
 })
 main_for(Elems.{
@@ -756,6 +772,7 @@ main_for(Elems.{
     d[i] = i * 2
     d
   },
+  same: fn(a, b) { a == b },
   text: fn(x: Dict<Int, Int>) String {
     "${x.get(x.keys()[0]).unwrap()}"
   },
@@ -765,6 +782,7 @@ main_for(Elems.{
   make: fn(i: Int) fn() Int {
     fn() { i * 3 }
   },
+  same: fn(a, b) { a() == b() },
   text: fn(x: fn() Int) String {
     "${x()}"
   },
@@ -774,11 +792,13 @@ main_for(Elems.{
   make: fn(i: Int) Void {
     {}
   },
+  same: fn(a, b) { true },
   text: fn(x: Void) String { "void" },
 })
 main_for(Elems.{
   name: "Cell<Int>",
   make: fn(i: Int) Cell<Int> { Cell.new(i) },
+  same: fn(a, b) { a.get() == b.get() },
   text: fn(x: Cell<Int>) String {
     "${x.get()}"
   },

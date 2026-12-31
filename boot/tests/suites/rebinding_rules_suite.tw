@@ -38,9 +38,9 @@ fn analyzed(source: String, store: cache.Store) analyze.ModuleResult {
   analyze.analyze_module(identity.from_path(path), env, state)
 }
 
-// The prelude is analyzed once for all programs that start from this.
+// The library is analyzed once for all programs that start from this.
 fn warm_cache() cache.Store {
-  analyzed("use library\nprintln(library.n)\n", cache.empty()).state.cache
+  analyzed("use library\nprintln(library.n)\n", programs.prelude).state.cache
 }
 
 // The source has exactly one error: `message`, at the text `at` that follows the mark `^`,
@@ -260,7 +260,7 @@ fn test_help_in_the_editor() Result<Void, String> {
     }
     main := input("main", source)
     result := diagnostics.analyze_workspace(
-      cache.empty(),
+      programs.prelude,
       .{
         entry_uri: main.uri,
         project_root: root,
