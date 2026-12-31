@@ -1,0 +1,123 @@
+//! Writes what the check says of many programs that are almost right, for a comparison: of two compilers, or of one with several tasks.
+//!
+//!   twk run boot/tests/broken_modules.tw ENTRY SEED PROGRAMS TASKS
+//!
+//! Each program is ENTRY with a few names or literals replaced by others of the same file, in one or two modules. The
+//! analysis goes on from the one before, as in the language server. So this also shows if that makes a difference:
+//! every tenth program is checked from nothing too, and has to get the same messages.
+
+use @std.fs
+use @std.proc
+
+use compiler.base_env.{builtin_env}
+use compiler.lexer
+use compiler.parts
+use compiler.query.analyze
+use compiler.query.analyze.{AnalysisDiag, ModuleResult}
+use compiler.query.cache
+use compiler.query.cache.{Store}
+use compiler.query.diag_render
+use lib.source.identity
+use lib.source.overlay
+use lib.source.overlay.{Overlay}
+use lib.source.registry
+use lib.source.report
+
+fn number(text: String) Int {
+  text.utf8_bytes().fold(0, fn(n, b) { 10 * n + b.to_int() - 48 })
+}
+
+args := proc.args()
+entry := identity.from_path(args[1])
+random := Cell.new(number(args[2]))
+programs := number(args[3])
+tasks := number(args[4])
+base := builtin_env()
+
+fn below(n: Int) Int {
+  x := random.update(fn(x) { x * 6364136223846793005 + 1442695040888963407 })
+  (x >> 33 & 0x3fffffff) % n
+}
+
+fn check(docs: Overlay, store: Store, lint_mode: Bool) ModuleResult {
+  state := analyze.new_state(base, store, docs, "boot")
+  state.lint_mode = lint_mode
+  parts.with_tasks(tasks, fn(_) {}, fn() { analyze.analyze_module(entry, base, state) })
+}
+
+fn shown(d: AnalysisDiag) String {
+  found := diag_render.to_report(
+    d.kind,
+    .{
+      registry: registry.empty(),
+      env: .None,
+      module: .None,
+      config: report.default_config(),
+      type_names: .Some(d.type_names),
+    },
+  )
+  labels := collect l in found.labels {
+    "${l.span.start}-${l.span.end} ${l.label.unwrap_or("")}"
+  }
+  "  ${d.identity.path} ${d.stage} ${found.title}: ${labels.join("; ")} ${found.help_lines.join(
+    " / ",
+  )}"
+}
+
+fn messages(r: ModuleResult) String {
+  lints := collect l in r.lints {
+    "  ${l.path} ${l.finding.span.start} ${l.finding.message}"
+  }
+  rewrites := collect w in r.rewrites {
+    "  ${w.path} ${w.rewrite.span().start} ${w.rewrite.message()}"
+  }
+  r.diagnostics.concat(r.program_errors).map(shown).concat(lints).concat(rewrites).join("\n")
+}
+
+/// The text with another name or literal at some place.
+fn broken(text: String) (String, String) {
+  tokens := lexer.lex(text, 0).value
+  names := tokens.filter(fn(t) { t.kind == .Ident })
+  places := tokens.filter(fn(t) {
+    case t.kind {
+      .Ident => true,
+      .IntLit => true,
+      .StringLit => true,
+      _ => false,
+    }
+  })
+  at := places[below(places.len())]
+  other := case at.kind {
+    .IntLit => "\"one\"",
+    .StringLit => "1",
+    _ => names[below(names.len())].text,
+  }
+  start := at.span.start
+  (
+    text.slice(0, start).concat(other).concat(text.slice(at.span.end, text.len())),
+    "${start}: ${at.text} -> ${other}",
+  )
+}
+
+first := check(overlay.empty(), cache.empty(), false)
+println(messages(first))
+store := first.state.cache
+paths := first.state.module_order.filter(fn(p) { fs.exists(p) and !p.ends_with("core_lib.tw") })
+for n in 0..programs {
+  docs := overlay.empty()
+  for _ in 0..1 + below(2) {
+    path := paths[below(paths.len())]
+    (text, change) := broken(fs.read_text(path).ok().unwrap())
+    docs = .put(.{ identity: identity.from_path(path), text, version: .None })
+    println("${n} ${path} ${change}")
+  }
+
+  lint_mode := n % 4 == 3
+  result := check(docs, store, lint_mode)
+  store = result.state.cache
+  found := messages(result)
+  println(found)
+  if n % 10 == 0 and messages(check(docs, cache.empty(), lint_mode)) != found {
+    error("other messages than from nothing")
+  }
+}

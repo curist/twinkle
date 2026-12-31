@@ -121,9 +121,10 @@ pub type AnalysisState = .{
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
+  // What every module starts from. All else that it knows comes with its imports.
+  base_env: ResolvedEnv,
   shared_type_origins: Dict<Int, String>,
-  // The base environment with all shared types, without names for them. Every module starts
-  // from it.
+  // The base environment with the types of all modules so far, for what is about the whole program.
   shared_env: ResolvedEnv,
   module_order: Vector<String>,
   module_runners: Dict<String, stage_runner.Runner>,
@@ -237,6 +238,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     interfaces: Dict.new(),
     failed: Dict.new(),
     inputs: Dict.new(),
+    base_env: base,
     shared_type_origins: base.type_origins,
     shared_env: base,
     module_order: [],
@@ -835,7 +837,7 @@ fn declared_interface(canonical: String, exports: ModuleExports, acts_on_load: B
   .{ path: canonical, exports, acts_on_load, failures: [], top_level: [], fingerprint: 0 }
 }
 
-/// Build the resolution env for a module from the shared env + the already-published
+/// Build the resolution env for a module from the base env + the already-published
 /// interfaces of its deps in `dep_plan`. Precondition: every dep's interface is already
 /// published in `state.interfaces`.
 /// Used by Phase 2 SCC resolution to construct a member's env from a fully-analyzed state.
@@ -846,7 +848,7 @@ fn declared_interface(canonical: String, exports: ModuleExports, acts_on_load: B
 /// entry with the module doing the importing.
 fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, importer: String) ImportEnvResult {
   cur := state
-  env := cur.shared_env
+  env := cur.base_env
 
   for dep in dep_plan.dependencies {
     t_import0 := date.now()
@@ -906,8 +908,7 @@ fn build_import_env(state: AnalysisState, dep_plan: imports.DependencyPlan, impo
 }
 
 // ── Type accumulation ────────────────────────────────────────────────
-/// Add the types that the module of `env` declares to the environment that later modules
-/// start from.
+/// Add the types that the module of `env` declares to those of the program.
 fn capture_own_types(state: AnalysisState, env: ResolvedEnv, canonical: String) AnalysisState {
   for i in env.own_types {
     entry := env.types[i]
@@ -1564,15 +1565,8 @@ fn inject_group_member_types(env: ResolvedEnv, bundle: GroupTypeBundle, overwrit
     case cur.find_type_entry_index(entry.id) {
       .Some(idx) => if overwrite {
         cur.types[idx] = entry
-        cur.type_index[name] = idx
-        cur.type_id_index[entry.id.id] = idx
       },
-      .None => {
-        cur.type_index[name] = cur.types.len()
-        cur.type_id_index[entry.id.id] = cur.types.len()
-        cur.types = .append(entry)
-        cur.type_names = .append(name)
-      },
+      .None => cur = .add_foreign_type(entry, name),
     }
   }
 

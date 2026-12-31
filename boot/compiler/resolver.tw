@@ -642,6 +642,20 @@ pub fn register_type_entry(env: ResolvedEnv, entry: TypeEntry, preferred_name: S
   }
 }
 
+/// Adds a type of another module, or its definition if that was missing. A record inside of a variant is found by its name, such as
+/// `Shape.Rect`, and an own one must not become that of another `Shape`. So a name that is taken stays as it is.
+pub fn add_foreign_type(env: ResolvedEnv, entry: TypeEntry, name: String) ResolvedEnv {
+  before := env.type_index[name]
+  env = .register_type_entry(entry, name)
+
+  case before {
+    .Some(index) => env.type_index[name] = index,
+    .None => {},
+  }
+
+  env
+}
+
 pub fn bind_type(env: ResolvedEnv, name: String, tid: TypeId) ResolvedEnv {
   case env.find_type_entry_index(tid) {
     .Some(_) => {
@@ -1106,6 +1120,27 @@ fn merge_exported_type(
 
 type ImportTypeRegistration = .{ env: ResolvedEnv, type_ids: Dict<Int, TypeId> }
 
+// `env` with the types of an interface that it does not have yet, each by the name that its own module gives it. Messages
+// show that name, whatever the importer calls the type.
+fn with_imported_types(env: ResolvedEnv, exports: ModuleExports) ResolvedEnv {
+  for exported in exports.all_exported_types() {
+    origin := case exported.origin {
+      .Some(origin) => origin,
+      .None => continue,
+    }
+    known := env.lookup_type_by_id(exported.entry.id)
+
+    if known.is_none() or known.and_then(fn(entry) { entry.def }).is_none() {
+      env = .add_foreign_type(exported.entry, exported.name).set_type_origin(
+        exported.entry.id,
+        origin,
+      )
+    }
+  }
+
+  env
+}
+
 fn register_imported_interface_types(
   env: ResolvedEnv,
   alias: String,
@@ -1113,6 +1148,7 @@ fn register_imported_interface_types(
   exports: ModuleExports,
   bind_visible_types: Bool,
 ) ImportTypeRegistration {
+  env = .with_imported_types(exports)
   type_ids := env.plan_export_type_ids(alias, exports)
   cur := env
 
