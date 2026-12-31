@@ -17,6 +17,7 @@ use @std.proc
 use compiler.imports
 use compiler.lexer
 use compiler.query.cache.{Checked, Store}
+use compiler.query.check_again
 use compiler.query.hover as query_hover
 use compiler.query.semantic
 use compiler.tokens.{Token}
@@ -504,8 +505,11 @@ for step, n in steps {
   for file in text_of.keys() {
     path := module_path(root, uri_of(root, file))
 
-    case new.server.query_cache.last_checked(path) {
-      .Some(checked) => last_checks[path] = .{ store: new.server.query_cache, checked },
+    // A file that is not open is checked again to see it.
+    store := check_again.with_last_check(new.server.query_cache, path)
+
+    case store.last_checked(path) {
+      .Some(checked) => last_checks[path] = .{ store, checked },
       .None => {},
     }
   }
