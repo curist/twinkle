@@ -36,7 +36,7 @@ use .lower_core.top_level_captures.{capture_top_level_values}
 use .lower_core.try_end
 use .lower_core.types.{tuple_field_types}
 use .lower_core.variants.{lower_array, lower_case, lower_index, lower_variant}
-use .mono_type.{MonoType, stored_type}
+use .mono_type.{MonoType}
 
 // ── Result types ────────────────────────────────────────────────────
 pub type LowerResult = .{
@@ -168,7 +168,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
   }
 
   if ty == .Never and yields_value(expr) {
-    r := lower_operation(ctx, expr, stored_type(ty))
+    r := lower_operation(ctx, expr, ty.stored_type())
 
     return if r.expr.ty == .Never {
       r

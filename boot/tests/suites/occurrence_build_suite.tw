@@ -36,7 +36,7 @@ fn nth_offset(src: String, needle: String, n: Int) Int {
 }
 
 fn at_nth(idx: occ.OccurrenceIndex, src: String, needle: String, n: Int) occ.Occurrence? {
-  occ.occurrence_at_offset(idx, nth_offset(src, needle, n))
+  idx.occurrence_at_offset(nth_offset(src, needle, n))
 }
 
 // Does any occurrence have the given role and name?
@@ -95,8 +95,8 @@ pub fn suite() runner.Suite {
         inner := try at_nth(idx, src, "x", 3).ok_or("expected the inner x reference")
         outer := try at_nth(idx, src, "x", 4).ok_or("expected the outer x reference")
 
-        inner_key := occ.encode_symbol_key(inner.symbol_key)
-        outer_key := occ.encode_symbol_key(outer.symbol_key)
+        inner_key := inner.symbol_key.encode_symbol_key()
+        outer_key := outer.symbol_key.encode_symbol_key()
         try assert.ok(
           inner_key != outer_key,
           "shadowed x references must resolve to different symbols",
@@ -127,7 +127,7 @@ pub fn suite() runner.Suite {
 
         try assert.ok(closure_x.kind == .Parameter, "closure x should be a parameter")
         try assert.ok(
-          occ.encode_symbol_key(closure_x.symbol_key) != occ.encode_symbol_key(outer_x.symbol_key),
+          closure_x.symbol_key.encode_symbol_key() != outer_x.symbol_key.encode_symbol_key(),
           "closure x must not resolve to the outer local",
         )
         .Ok

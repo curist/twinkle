@@ -462,14 +462,14 @@ pub fn add_internal_builtins(env: ResolvedEnv) ResolvedEnv {
 // ── Tests ───────────────────────────────────────────────────────────
 use @std.testing.assert
 
-use compiler.resolver.{is_builtin_type_name, lookup_function, lookup_method}
+use compiler.resolver.{is_builtin_type_name}
 
 //! Guardrail tests: lock the current behaviour of builtin_env() so that any
 //! unintended regression is caught immediately.
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 fn require_sig(name: String) Result<FunctionSig, String> {
-  case lookup_function(builtin_env(), name) {
+  case builtin_env().lookup_function(name) {
     .Some(sig) => .Ok(sig),
     .None => .Err("builtin_env() missing function: ${name}"),
   }
@@ -483,7 +483,7 @@ fn require_registered_sig(name: String) Result<FunctionSig, String> {
 }
 
 fn require_method(type_name: String, method_name: String) Result<String, String> {
-  case lookup_method(builtin_env(), type_name, method_name) {
+  case builtin_env().lookup_method(type_name, method_name) {
     .Some(id) => .Ok(id.name),
     .None => .Err("builtin_env() missing method ${type_name}.${method_name}"),
   }
@@ -637,13 +637,13 @@ test "builtin_env has float$to_string" {
 }
 
 test "builtin_env hides internal implementation names from free namespace" {
-  try assert.is_none(lookup_function(builtin_env(), "bool$to_string"))
-  try assert.is_none(lookup_function(builtin_env(), "int$to_string"))
-  try assert.is_none(lookup_function(builtin_env(), "string$len"))
-  try assert.is_none(lookup_function(builtin_env(), "dict$new"))
-  try assert.is_none(lookup_function(builtin_env(), "string$substring"))
-  try assert.is_none(lookup_function(builtin_env(), "vector$builder_new"))
-  try assert.is_none(lookup_function(builtin_env(), "host_read_file"))
+  try assert.is_none(builtin_env().lookup_function("bool$to_string"))
+  try assert.is_none(builtin_env().lookup_function("int$to_string"))
+  try assert.is_none(builtin_env().lookup_function("string$len"))
+  try assert.is_none(builtin_env().lookup_function("dict$new"))
+  try assert.is_none(builtin_env().lookup_function("string$substring"))
+  try assert.is_none(builtin_env().lookup_function("vector$builder_new"))
+  try assert.is_none(builtin_env().lookup_function("host_read_file"))
 }
 
 test "String.len resolves to string$len" {

@@ -12,7 +12,6 @@ use @std.proc
 
 use commands.common.{exit_usage_error, get_positional}
 use commands.linked.{linked_for_wasm}
-use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 
 // Net parenthesis depth change on a WAT line, skipping parens inside "..."
@@ -88,7 +87,7 @@ pub fn run_wat_command(parsed: ParseResult) {
     .Err(msg) => exit_usage_error(msg),
   }
   wat := case linked_for_wasm(file) {
-    .Some(program) => pipeline.emit_wat(program),
+    .Some(program) => program.emit_wat(),
     .None => proc.exit(1),
   }
   needle := case parsed.get_option("func") {

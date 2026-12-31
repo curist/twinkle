@@ -10,20 +10,17 @@ use compiler.backend.facts as facts
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{PreparedFunc}
 use compiler.builtin_refs
-use compiler.builtins as bi
 use compiler.builtins.{BuiltinEntry, BuiltinRegistry, RuntimeInfo}
 use compiler.codegen.emit.iterators
 use compiler.codegen.type_order.{type_def_deps, type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, HeapType, ImportDef, TypeDef, ValType, enum_tag_field}
-use compiler.codegen.wasm_layout.{
-  WasmClosureLayout, WasmLayout, WasmSumLayout, mono_to_key, val_type_of, variant_singleton_eligible,
-}
+use compiler.codegen.wasm_layout.{WasmClosureLayout, WasmLayout, WasmSumLayout, mono_to_key}
 use compiler.codegen.wasm_plan_scan.{ScanResult, scan_module_bodies}
 use compiler.codegen.wasm_plan_types.{
   CaptureEntry, DenseTableEntry, FuncSigEntry, ModuleGlobalEntry, StringPoolEntry, WasmTypeRegistry,
 }
 use compiler.core_ir.{FuncId}
-use compiler.mono_type.{MonoType, TypeId, is_fields}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.parts
 use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_resolved_type_params}
 use compiler.symbol_names.{constant}
@@ -101,7 +98,7 @@ pub fn plan_wasm_types_impl(
   for fid in scan.direct_builtin_calls.keys() {
     reg.direct_builtin_calls[fid] = true
 
-    case bi.entry(builtins, FuncId.{ id: fid }) {
+    case builtins.entry(FuncId.{ id: fid }) {
       .Some(entry) => {
         reg = analyze_builtin_call(reg, entry)
       },
@@ -290,7 +287,7 @@ fn ensure_boundary_imports(reg: WasmTypeRegistry) WasmTypeRegistry {
 // ── Type registration ───────────────────────────────────────────────
 fn register_mono(reg: WasmTypeRegistry, ty: MonoType, ctx: BackendContext) WasmTypeRegistry {
   env := ctx.env
-  if is_fields(ty) {
+  if ty.is_fields() {
     // There is no struct for it.
     return register_mono_dependencies(reg, ty, ctx)
   }
@@ -452,7 +449,7 @@ fn with_type_defs_and_index(
 fn resolve_variant_singletons(reg: WasmTypeRegistry, scan: ScanResult, ctx: BackendContext) WasmTypeRegistry {
   for key, req in scan.nullary_variants {
     case ctx.layout_of(req.mono) {
-      .Sum(sum) => if variant_singleton_eligible(sum) {
+      .Sum(sum) => if sum.variant_singleton_eligible() {
         reg = register_variant_singleton(reg, sum, req.vid)
       } else {},
       _ => {},
@@ -556,7 +553,7 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
       },
     },
     .Cell_(inner) => {
-      sym := case val_type_of(layout) {
+      sym := case layout.val_type_of() {
         .Ref(_, .Named(name)) => name,
         _ => error("Cell layout must lower to a named ref"),
       }
@@ -566,7 +563,7 @@ fn register_layout_type_def(reg: WasmTypeRegistry, layout: WasmLayout) WasmTypeR
         .None => {
           td: TypeDef = .Struct(
             sym,
-            [.{ name: .Some("value"), writes: .AsCell, ty: val_type_of(inner) }],
+            [.{ name: .Some("value"), writes: .AsCell, ty: inner.val_type_of() }],
             .None,
             false,
           )
@@ -618,7 +615,7 @@ fn register_func_sig_by_id(
       }
       reg = register_mono(reg, .Function(target.semantic_params, target.semantic_ret), ctx)
 
-      case bi.entry(builtins, fid) {
+      case builtins.entry(fid) {
         .Some(entry) => analyze_builtin_call(reg, entry),
         .None => reg,
       }

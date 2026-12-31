@@ -8,7 +8,7 @@ use compiler.builtin_refs.{is_unfold_step}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.core_ir.{FieldId, VariantId}
 use compiler.elem_family.{elem_family_of}
-use compiler.mono_type.{MonoType, TypeId, is_fields, record_type_number}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{
   ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, plain_resolved_type_params,
 }
@@ -268,7 +268,7 @@ fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLa
         )
       }
 
-      sym := nominal_struct_sym(.Named(.{ id: record_type_number(tid) }, args), env)
+      sym := nominal_struct_sym(.Named(.{ id: tid.record_type_number() }, args), env)
       field_layouts := collect f, i in fields {
         // Substitute type params with concrete args
         field_ty := subst_type_params(f.ty, type_params, args)
@@ -276,7 +276,7 @@ fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLa
         WasmFieldLayout.{ field_id: .{ id: i }, name: f.name, val_type: vt }
       }
       .Record(
-        WasmRecordLayout.{ type_id: .{ id: record_type_number(tid) }, sym, fields: field_layouts },
+        WasmRecordLayout.{ type_id: .{ id: tid.record_type_number() }, sym, fields: field_layouts },
       )
     },
     .Sum(name, type_params, variants) => {
@@ -438,7 +438,7 @@ pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
         env,
       ),
       .Some(.Sum(_, _, _)) => is_unfold_step(env, tid),
-      .Some(.Record(_, _, _)) => is_fields(ty),
+      .Some(.Record(_, _, _)) => ty.is_fields(),
       _ => false,
     },
     _ => false,
@@ -479,7 +479,7 @@ pub fn passed_types(ty: MonoType, env: ResolvedEnv) Vector<ValType> {
     return [val_type_of_mono(ty, env)]
   }
 
-  if is_fields(ty) {
+  if ty.is_fields() {
     parts: Vector<ValType> = []
     for t in field_types(env, ty).unwrap() {
       parts = .concat(passed_types(t, env))
@@ -636,7 +636,7 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
       case def {
         .Record(_, _, _) => .Ref(
           true,
-          .Named(nominal_struct_sym(.Named(.{ id: record_type_number(tid) }, args), env)),
+          .Named(nominal_struct_sym(.Named(.{ id: tid.record_type_number() }, args), env)),
         ),
         .Sum(_, _, _) => .Ref(true, .Named(nominal_struct_sym(.Named(tid, args), env))),
         .Alias(_, type_params, target) => val_type_of_mono(

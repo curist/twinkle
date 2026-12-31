@@ -12,7 +12,6 @@ use lib.source.identity
 use lib.source.overlay
 use lib.source.report
 use lib.source.report.{FixEdit}
-use lib.source.rewrite
 use lib.source.span
 use tests.helpers.programs
 
@@ -379,10 +378,10 @@ test "R1 detection: Vector.map(xs, f) yields an inherent-method rewrite in revie
   try assert.equal(result.rewrites.len(), 1)
   hit := result.rewrites[0]
   try assert.str_contains(hit.path, "main.tw")
-  try assert.equal(rewrite.rule(hit.rewrite), "inherent-calls")
+  try assert.equal(hit.rewrite.rule(), "inherent-calls")
 
   // delete `Vector.map(` prefix + replace `, ` with `.map(`
-  try assert.equal(rewrite.fixes(hit.rewrite)[0].edits.len(), 2)
+  try assert.equal(hit.rewrite.fixes()[0].edits.len(), 2)
 }
 
 test "R1 detection: no rewrites when review mode is off" {

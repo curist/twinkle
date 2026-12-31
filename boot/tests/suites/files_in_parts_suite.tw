@@ -13,7 +13,6 @@ use compiler.pipeline
 use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Discovery}
 use compiler.query.cache
-use lib.source.diagnostics as diag
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.in_parts.{backwards, in_parts, runs_of}
@@ -37,10 +36,8 @@ fn own_names(paths: Vector<String>) Vector<String> {
 
 fn messages(d: Discovery) Vector<String> {
   collect found in d.diagnostics {
-    at := diag.span(found.kind)
-    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${diag.message(
-      found.kind,
-    )}"
+    at := found.kind.span()
+    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${found.kind.message()}"
   }
 }
 

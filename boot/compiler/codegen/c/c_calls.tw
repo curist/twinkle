@@ -9,7 +9,7 @@
 
 use compiler.anf.{Switches}
 use compiler.ast.{CName}
-use compiler.c_functions.{CFunction, CParam, CPointer, CValue, key, results}
+use compiler.c_functions.{CFunction, CParam, CPointer, CValue}
 use compiler.codegen.c.declarations.{declare, head, types_of_headers}
 use compiler.codegen.c.instructions.{Context}
 use compiler.codegen.c.names.{identifier}
@@ -34,7 +34,7 @@ pub fn is_file_of_calls(name: String, text: String) Bool {
 
 /// The name of the function around `c`. Several modules can call the same one, which is there once.
 pub fn call_name(c: CFunction) String {
-  "call_${identifier(c.name)}_${(hash_text(key(c)) & 0xFFFFFFFF).to_hex()}"
+  "call_${identifier(c.name)}_${(hash_text(c.key()) & 0xFFFFFFFF).to_hex()}"
 }
 
 /// The lines of the C files with the calls, by the names of the files.
@@ -109,7 +109,7 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
   headers: Dict<String, CName> = Dict.new()
   headers[functions[0].header.text] = functions[0].header
   for f in functions {
-    for p in results(f).concat(f.params) {
+    for p in f.results().concat(f.params) {
       case p.value {
         .Pointer(to, _) => {
           pointers["${to.header.text} ${to.name}"] = to
@@ -237,7 +237,7 @@ fn body(f: CFunction, result_letters: String, switches: Switches) Vector<String>
   texts: Vector<String> = []
   others: Vector<String> = []
   values: Vector<String> = []
-  for r, i in results(f) {
+  for r, i in f.results() {
     from := if f.result.is_some() and i == 0 {
       "all.result"
     } else {

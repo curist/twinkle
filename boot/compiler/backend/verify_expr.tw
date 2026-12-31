@@ -23,7 +23,7 @@ use compiler.codegen.wasm_type_util.{heap_type_eq, val_type_eq}
 use compiler.core_ir.{FieldId, FuncId, LocalId, VariantId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType, TypeId, mono_eq}
-use compiler.resolver.{ResolvedEnv, lookup_type_def, resolved_type_param_names}
+use compiler.resolver.{ResolvedEnv, resolved_type_param_names}
 
 /// Invariant context threaded through the per-function expression walk.
 ///
@@ -419,7 +419,7 @@ fn expand_mono_alias(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
   }
 
   case ty {
-    .Named(tid, args) => case lookup_type_def(env, tid) {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
       .Some(.Alias(_, type_params, target)) => {
         names := resolved_type_param_names(type_params)
         var_map: Dict<String, MonoType> = Dict.new()

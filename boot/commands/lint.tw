@@ -24,7 +24,6 @@ use lib.project.context
 use lib.source.identity
 use lib.source.overlay
 use lib.source.report.{FixEdit, apply_edits, default_config}
-use lib.source.rewrite
 use lib.text.line_index
 
 /// One reported finding. `edits` is empty for report-only lints; non-empty for
@@ -149,16 +148,16 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
   for h in a_result.rewrites {
     edits: Vector<FixEdit> = []
 
-    for fix in rewrite.fixes(h.rewrite) {
+    for fix in h.rewrite.fixes() {
       edits = .concat(fix.edits)
     }
 
     findings = .append(
       .{
         path: h.path,
-        start: rewrite.span(h.rewrite).start(),
-        message: rewrite.message(h.rewrite),
-        rule: rewrite.rule(h.rewrite),
+        start: h.rewrite.span().start(),
+        message: h.rewrite.message(),
+        rule: h.rewrite.rule(),
         edits,
       },
     )

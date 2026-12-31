@@ -4,7 +4,6 @@ use @std.testing as runner
 use commands.ir
 use compiler.anf.{AnfExpr, AnfOp}
 use compiler.backend.prepared_ir.{PreparedFunc, SlotInfo}
-use compiler.builtins
 use compiler.codegen.codegen.{prepare_codegen}
 use compiler.codegen.mutvec_region
 use tests.helpers.programs
@@ -109,7 +108,7 @@ fn rewritten_calls(src: String, name: String) Int {
   case programs.compile_source(src) {
     .Ok(a) => {
       m := mutvec_region.rewrite_module(a.opt, a.builtins)
-      fid := builtins.id(a.builtins, name)
+      fid := a.builtins.id(name)
       c := 0
       for f in m.functions {
         c = c + count_calls_expr(f.body, fid.id)

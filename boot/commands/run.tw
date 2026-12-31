@@ -86,5 +86,5 @@ type Written = .{ wasm: Vector<Byte>, project_root: String }
 // While the program runs, the compiler keeps nothing else of it.
 fn write(file: String) Written? {
   program := try linked_for_wasm(file)
-  .Some(.{ wasm: pipeline.emit_wasm(program), project_root: program.project_root })
+  .Some(.{ wasm: program.emit_wasm(), project_root: program.project_root })
 }

@@ -114,11 +114,11 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisD
       type_names: .Some(d.type_names),
     }
     rep := diag_render.to_report(d.kind, ctx)
-    fid := case report.primary_file_id(rep) {
+    fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
     }
-    registry.add_file_with_id(reg, fid, d.identity.path, source)
+    reg.add_file_with_id(fid, d.identity.path, source)
     parts = .append(render.render(rep, reg, config))
   }
 
@@ -155,11 +155,11 @@ pub fn print_warnings(warnings: Vector<AnalysisDiag>) {
       type_names: .Some(d.type_names),
     }
     rep := diag_render.to_report(d.kind, ctx)
-    fid := case report.primary_file_id(rep) {
+    fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
     }
-    registry.add_file_with_id(reg, fid, d.identity.path, source)
+    reg.add_file_with_id(fid, d.identity.path, source)
     eprintln(render.render(rep, reg, config))
     eprintln("")
   }

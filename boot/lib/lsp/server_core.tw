@@ -1151,11 +1151,7 @@ fn handle_formatting(state: State, req: protocol.Request) Step {
 }
 
 fn position_offset(index: line_index.LineIndex, position: params.Position) Int? {
-  line_index.position_to_byte_offset(
-    index,
-    .{ line: position.line, character: position.character },
-    .Utf16,
-  )
+  index.position_to_byte_offset(.{ line: position.line, character: position.character }, .Utf16)
 }
 
 fn null_response_step(state: State, req: protocol.Request) Step {
@@ -1415,7 +1411,7 @@ fn diagnostics_signature(version: Int?, diags: Vector<query_diagnostics.Diagnost
   }
 
   for d in diags {
-    acc = "${acc}\n${query_diagnostics.diagnostic_key(d)}"
+    acc = "${acc}\n${d.diagnostic_key()}"
   }
 
   acc

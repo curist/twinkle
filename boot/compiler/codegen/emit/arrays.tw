@@ -5,13 +5,13 @@ use compiler.backend.prepared_ir.{PreparedAtom}
 use compiler.codegen.access_runs.{DirectAccess, TestedIndex}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref}
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
-use compiler.codegen.emit.context.{EmitCtx, lookup_slot}
+use compiler.codegen.emit.context.{EmitCtx}
 use compiler.codegen.loop_arrays.{LoopVec}
 use compiler.codegen.runtime.owned_vec.{own_FLAT}
 use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{mono_to_key, val_type_of_mono}
-use compiler.elem_family.{ElemFamily, elem_family_of, elem_mono, leaf_get, pvec_family_of}
+use compiler.elem_family.{ElemFamily, elem_family_of, elem_mono, pvec_family_of}
 use compiler.mono_type.{MonoType}
 use compiler.raw_key.{raw_key_held_as}
 
@@ -182,7 +182,7 @@ fn emit_flat_read(
   fns: ArrayEmitFns,
 ) Vector<Instr> {
   element := fns.emit_atom(base, ctx, []).concat([.RefAsNonNull, .StructGet(fam.pvec_type, 3)])
-  element = fns.emit_atom(index, ctx, element).concat([.I32WrapI64, leaf_get(fam)])
+  element = fns.emit_atom(index, ctx, element).concat([.I32WrapI64, fam.leaf_get()])
   otherwise := fns
     .emit_atom(index, ctx, fns.emit_atom(base, ctx, []))
     .append(.Call("rt_arr__read_tree${fam.suffix}"))
@@ -197,7 +197,7 @@ fn emit_flat_read(
 // ── One check per loop or run ──────────────────────────────────────────────
 fn vec_field(vec: LoopVec, i: Int, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   buf.concat([
-    .LocalGet(lookup_slot(ctx, vec.slot).index),
+    .LocalGet(ctx.lookup_slot(vec.slot).index),
     .RefAsNonNull,
     .StructGet(vec.fam.pvec_type, i),
   ])
@@ -302,7 +302,7 @@ pub fn emit_direct_read(
   buf: Vector<Instr>,
   fns: ArrayEmitFns,
 ) Vector<Instr> {
-  emit_place(d, index, ctx, buf, fns).append(leaf_get(d.vec.fam))
+  emit_place(d, index, ctx, buf, fns).append(d.vec.fam.leaf_get())
 }
 
 /// Takes what `emit_flat_write` takes, and leaves the same.
@@ -326,7 +326,7 @@ fn emit_element(
   fns: ArrayEmitFns,
 ) Vector<Instr> {
   out := fns.emit_atom(value, ctx, buf)
-  emit_coerce_stack(fns.atom_val_type(value, ctx), fam.elem_wasm, elem_mono(fam), ctx, out)
+  emit_coerce_stack(fns.atom_val_type(value, ctx), fam.elem_wasm, fam.elem_mono(), ctx, out)
 }
 
 /// `set_owned` on a vector that may be flat: stores in place when it is flat and owned.

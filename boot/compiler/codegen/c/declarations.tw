@@ -5,7 +5,6 @@ use compiler.codegen.c.expr.{local_name}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol}
 use compiler.codegen.c.names.{identifier}
-use compiler.codegen.c.signatures.{places}
 use compiler.codegen.c.uses.{Uses}
 use compiler.codegen.c.values.{
   Types, convention, field_name, parameter_types, result_type, type_of_letter,
@@ -152,7 +151,7 @@ pub fn head(ctx: Context, sym: String) String {
   params := collect i in 0..sig.params.len() {
     "${type_of_letter(sig.params.slice(i, i + 1))} unused${i}"
   }
-  for at, i in places(sig, ctx.types.letters(ctx.params_of(sym))) {
+  for at, i in sig.places(ctx.types.letters(ctx.params_of(sym))) {
     params[at] = "${type_of_letter(sig.params.slice(at, at + 1))} ${local_name(i)}"
   }
   list := if params.len() == 0 {

@@ -6,7 +6,6 @@ use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{backend_context}
 use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.prepared_ir.{CaptureParam}
-use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
@@ -682,10 +681,7 @@ pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() R
     MonoType.Vector(.String),
     .Let(
       mk_local(11),
-      .ACall(
-        .AGlobalFunc(mk_func(200)),
-        [.ALitVoid, .AGlobalFunc(bi.id(builtins, "int$to_string"))],
-      ),
+      .ACall(.AGlobalFunc(mk_func(200)), [.ALitVoid, .AGlobalFunc(builtins.id("int$to_string"))]),
       span.unknown(),
       .Atom(.ALocal(mk_local(11))),
     ),
@@ -693,7 +689,7 @@ pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() R
   )
   reg := plan(mk_module([caller, map]), env, builtins)
 
-  case reg.concrete_func_sigs[bi.id(builtins, "int$to_string").id] {
+  case reg.concrete_func_sigs[builtins.id("int$to_string").id] {
     .Some(sig) => {
       try assert.equal(sig.param_types.len(), 1)
       try assert.ok(
@@ -743,18 +739,15 @@ pub fn test_plan_callable_separation_tracks_closure_and_direct_calls() Result<Vo
     MonoType.Vector(.String),
     .Let(
       mk_local(11),
-      .ACall(
-        .AGlobalFunc(mk_func(200)),
-        [.ALitVoid, .AGlobalFunc(bi.id(builtins, "int$to_string"))],
-      ),
+      .ACall(.AGlobalFunc(mk_func(200)), [.ALitVoid, .AGlobalFunc(builtins.id("int$to_string"))]),
       span.unknown(),
       .Let(
         mk_local(12),
-        .ACall(.AGlobalFunc(bi.id(builtins, "int$to_string")), [.ALitInt(7)]),
+        .ACall(.AGlobalFunc(builtins.id("int$to_string")), [.ALitInt(7)]),
         span.unknown(),
         .Let(
           mk_local(13),
-          .ACall(.AGlobalFunc(bi.id(builtins, "__println_string")), [.ALocal(mk_local(12))]),
+          .ACall(.AGlobalFunc(builtins.id("__println_string")), [.ALocal(mk_local(12))]),
           span.unknown(),
           .Atom(.ALocal(mk_local(11))),
         ),
@@ -763,8 +756,8 @@ pub fn test_plan_callable_separation_tracks_closure_and_direct_calls() Result<Vo
     caller_mono,
   )
   reg := plan(mk_module([caller, map]), env, builtins)
-  int_to_string := bi.id(builtins, "int$to_string").id
-  println_id := bi.id(builtins, "__println_string").id
+  int_to_string := builtins.id("int$to_string").id
+  println_id := builtins.id("__println_string").id
   try assert.ok(
     case reg.closure_materialized_funcs[int_to_string] {
       .Some(true) => true,
@@ -801,7 +794,7 @@ pub fn test_plan_runtime_imports() Result<Void, String> {
   builtins := simple_builtins()
 
   // A function that calls the hidden println sink (a runtime builtin)
-  print_id := bi.id(builtins, "__println_string")
+  print_id := builtins.id("__println_string")
   mono := mono1(0, MonoType.Void)
   f := mk_func_def(
     100,

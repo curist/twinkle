@@ -139,7 +139,7 @@ fn needs_unwrap(semantic_mono: MonoType, abi_type: ValType, env: ResolvedEnv) Bo
 fn abi_of(ctx: BCtx, callee: Atom) AbiContract? {
   case callee {
     .AGlobalFunc(fid) => {
-      entry := try bi.entry(ctx.builtins, fid)
+      entry := try ctx.builtins.entry(fid)
       case entry.kind {
         .Runtime(_) => if has_abi(entry.abi) {
           .Some(entry.abi)

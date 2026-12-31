@@ -16,7 +16,6 @@ use compiler.query.edit_check
 use compiler.query.edit_check.{ChangedFile, FileEdit, Program, first_line, line_of, path_of_uri}
 use compiler.query.occurrences as occ
 use compiler.query.semantic
-use compiler.resolver
 use compiler.resolver.{OwnMethod}
 use compiler.tokens.{Token}
 use lib.source.diagnostics.{has_errors}
@@ -754,7 +753,7 @@ fn own_method(r: Rename, store: cache.Store) OwnMethod? {
 
   parsed := try store.latest_parsed(path)
   typed := try check_again.typed_of_parsed(store, path)
-  resolver.own_methods(typed.env, parsed.module).find(fn(m) { m.name == name })
+  typed.env.own_methods(parsed.module).find(fn(m) { m.name == name })
 }
 
 // Whether the symbol can be what makes a type work with syntax, as `to_string` does with

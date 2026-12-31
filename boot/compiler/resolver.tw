@@ -20,8 +20,8 @@ use .c_functions.{CFunction, CPointer}
 use .contracts.{BuiltinContract, resolve_builtin_contract_name}
 use .function_id.{FunctionId, builtin_module}
 use .mono_type.{
-  MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, record_type_number,
-  shown_type_var, stored_type,
+  MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
+  stored_type,
 }
 use .needs.{Need}
 use .query.type_registry
@@ -381,7 +381,7 @@ pub fn register_type_methods(
 }
 
 pub fn find_type_entry_index(env: ResolvedEnv, tid: TypeId) Int? {
-  env.type_id_index[record_type_number(tid)]
+  env.type_id_index[tid.record_type_number()]
 }
 
 fn lookup_type_by_id(env: ResolvedEnv, tid: TypeId) TypeEntry? {
@@ -531,7 +531,7 @@ pub fn with_stored_types(env: ResolvedEnv) ResolvedEnv {
     case entry.def {
       .Some(.Record(name, params, fields)) => if fields.any(fn(f) { f.ty.mentions_never() }) {
         stored := collect f in fields {
-          f.ty = stored_type(f.ty)
+          f.ty = .stored_type()
           f
         }
         env.types[i].def = .Some(.Record(name, params, stored))

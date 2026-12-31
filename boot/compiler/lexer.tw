@@ -1175,7 +1175,7 @@ fn parse_diag_count(src: String) Int {
 // Concatenated messages of all lex diagnostics for `src`.
 fn lex_diag_messages(src: String) String {
   msgs := collect d in lex(src, 0).diagnostics {
-    diag.message(d)
+    d.message()
   }
   msgs.join(" | ")
 }

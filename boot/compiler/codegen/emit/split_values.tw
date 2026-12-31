@@ -9,8 +9,7 @@ use compiler.codegen.emit.defaults.{emit_default_value}
 use compiler.codegen.emit.variants.{new_variant, shared_variant}
 use compiler.codegen.wasm_ir.{Instr, ValType}
 use compiler.codegen.wasm_layout.{
-  WasmSumLayout, WasmVariantLayout, first_part_of, layout_of, mono_to_key, part_types, passed_types,
-  payload_field,
+  WasmSumLayout, WasmVariantLayout, layout_of, mono_to_key, passed_types, payload_field,
 }
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.mono_type.{MonoType}
@@ -18,7 +17,7 @@ use compiler.resolver.{ResolvedEnv}
 
 /// The locals of a value whose first part is in `tag`.
 pub fn split_locals(sum: WasmSumLayout, tag: Int) SplitLocals {
-  types := part_types(sum)
+  types := sum.part_types()
   .{ sum, types, tag, whole: tag + types.len() - 1 }
 }
 
@@ -77,7 +76,7 @@ fn new_object(split: SplitLocals, reg: WasmTypeRegistry) Vector<Instr> {
 }
 
 fn object_of_variant(split: SplitLocals, vid: Int, reg: WasmTypeRegistry) Vector<Instr> {
-  first := split.tag + first_part_of(split.sum, vid)
+  first := split.tag + split.sum.first_part_of(vid)
   payload := collect _, i in split.sum.variants[vid].payload_types {
     Instr.LocalGet(first + i)
   }

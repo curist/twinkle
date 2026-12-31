@@ -16,7 +16,7 @@ use .anf.{
 use .core_fold.{fold_children, fold_let_chain}
 use .core_ir.{CoreExpr, CoreModule, CorePattern, FunctionDef, LocalId}
 use .internal_error.{unexpected_program_message}
-use .mono_type.{MonoType, TypeId, ty_to_string}
+use .mono_type.{MonoType, TypeId}
 
 // ── State ───────────────────────────────────────────────────────────
 // `assigned` lists every variable assigned so far, oldest first, and `calls` counts the
@@ -93,7 +93,7 @@ fn op_kind_from(ty: MonoType) OpKind {
     _ => error(
       unexpected_program_message(
         "ANF lowering",
-        "op_kind_from: unexpected type ${ty_to_string(ty)}",
+        "op_kind_from: unexpected type ${ty.ty_to_string()}",
       ),
     ),
   }
@@ -107,7 +107,7 @@ fn index_kind_from(ty: MonoType) IndexKind {
     _ => error(
       unexpected_program_message(
         "ANF lowering",
-        "index_kind_from: unexpected type ${ty_to_string(ty)}",
+        "index_kind_from: unexpected type ${ty.ty_to_string()}",
       ),
     ),
   }

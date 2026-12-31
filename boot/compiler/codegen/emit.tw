@@ -16,7 +16,6 @@ use compiler.backend.prepared_ir.{
   PreparedPattern, ReprKind, SlotId,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
-use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.access_runs.{AccessRun, Ahead, find_access_runs, no_access_runs, rest_of}
 use compiler.codegen.emit.anyref.{
@@ -32,8 +31,7 @@ use compiler.codegen.emit.cell_update as cell_update
 use compiler.codegen.emit.closures as closure_emit
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{
-  EmitCtx, Expected, IntrinsicTag, LocalEntry, SplitLocals, current_prepared_func, expected,
-  lookup_func_sym, lookup_slot,
+  EmitCtx, Expected, IntrinsicTag, LocalEntry, SplitLocals, expected, lookup_func_sym,
 }
 use compiler.codegen.emit.control_flow as control_emit
 use compiler.codegen.emit.defaults.{emit_default_value}
@@ -76,9 +74,7 @@ use compiler.codegen.wasm_layout.{lib_record_id, mono_to_key, result_types, val_
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
-use compiler.elem_family.{
-  ElemFamily, all_families, elem_family_of, family_byte, host_array_type, pvec_family_of,
-}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_byte, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.parts
 use compiler.raw_key.{raw_keys}
@@ -572,7 +568,7 @@ fn emit_lib_exports(
         funcs = .append(
           .{
             name,
-            params: [.Ref(false, .Named(host_array_type(fam)))],
+            params: [.Ref(false, .Named(fam.host_array_type()))],
             results: [.Ref(false, .Named(fam.pvec_type))],
             locals: [],
             body: [.LocalGet(0), .Call("rt_arr__${op}${fam.suffix}")],
@@ -587,7 +583,7 @@ fn emit_lib_exports(
       .{
         name: "__lib_vec_to_array_byte",
         params: [.Anyref],
-        results: [.Ref(false, .Named(host_array_type(byte)))],
+        results: [.Ref(false, .Named(byte.host_array_type()))],
         locals: [],
         body: [
           .LocalGet(0),
@@ -1371,16 +1367,16 @@ type BuilderSlotIds = .{ creators: Dict<Int, Bool>, consumers: Dict<Int, Bool> }
 fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   creators: Dict<Int, Bool> = Dict.new()
   consumers: Dict<Int, Bool> = Dict.new()
-  creators[bi.id(builtins, "vector$builder_new").id] = true
-  creators[bi.id(builtins, "vector$builder_from").id] = true
-  consumers[bi.id(builtins, "vector$builder_push").id] = true
-  consumers[bi.id(builtins, "vector$builder_freeze").id] = true
+  creators[builtins.id("vector$builder_new").id] = true
+  creators[builtins.id("vector$builder_from").id] = true
+  consumers[builtins.id("vector$builder_push").id] = true
+  consumers[builtins.id("vector$builder_freeze").id] = true
 
   for fam in all_families() {
-    creators[bi.id(builtins, "vector$builder_new${fam.suffix}").id] = true
-    creators[bi.id(builtins, "vector$builder_from${fam.suffix}").id] = true
-    consumers[bi.id(builtins, "vector$builder_push_raw${fam.suffix}").id] = true
-    consumers[bi.id(builtins, "vector$builder_freeze${fam.suffix}").id] = true
+    creators[builtins.id("vector$builder_new${fam.suffix}").id] = true
+    creators[builtins.id("vector$builder_from${fam.suffix}").id] = true
+    consumers[builtins.id("vector$builder_push_raw${fam.suffix}").id] = true
+    consumers[builtins.id("vector$builder_freeze${fam.suffix}").id] = true
   }
 
   .{ creators, consumers }
@@ -1547,7 +1543,7 @@ fn emit_expr(expr: PreparedExpr, exp: Expected, ctx: EmitCtx, buf: Vector<Instr>
 }
 
 fn current_return_mono(ctx: EmitCtx, fallback: MonoType) MonoType {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => pf.return_mono,
     .None => fallback,
   }
@@ -1577,7 +1573,7 @@ fn emit_atom_for_expected(atom: PreparedAtom, exp: Expected, ctx: EmitCtx, buf: 
 
 fn atom_split(atom: PreparedAtom, ctx: EmitCtx) SplitLocals? {
   case atom {
-    .ASlot(sid) => lookup_slot(ctx, sid).split,
+    .ASlot(sid) => ctx.lookup_slot(sid).split,
     _ => .None,
   }
 }
@@ -1670,7 +1666,7 @@ fn emit_tail_let(
       },
       .None => {},
     }
-    entry := lookup_slot(ctx, cur_local)
+    entry := ctx.lookup_slot(cur_local)
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
 
@@ -1808,7 +1804,7 @@ fn emit_if_prefix(bindings: Vector<IfPrefixBinding>, ctx: EmitCtx, buf: Vector<I
   out := buf
 
   for binding in bindings {
-    entry := lookup_slot(ctx, binding.slot)
+    entry := ctx.lookup_slot(binding.slot)
     result_vt: ValType? = case entry.mono {
       .Never => .None,
       _ => .Some(entry.val_type),
@@ -1909,7 +1905,7 @@ fn try_emit_tail_op(
       // Builtins and externs are left out. No chain of calls through them can grow, so
       // their caller may as well stay in the stack trace of an error. The results of many
       // are converted after the call, too.
-      case bi.entry(ctx.builtins, fid) {
+      case ctx.builtins.entry(fid) {
         .None => if ctx.extern_imports.has(fid.id) {
           .None
         } else {
@@ -1937,7 +1933,7 @@ fn try_emit_tail_op(
       }
     },
     .ACall(.ASlot(sid), args) => {
-      callee := lookup_slot(ctx, sid)
+      callee := ctx.lookup_slot(sid)
       emit_closure_tail_call(
         .LocalGet(callee.index),
         callee.mono,
@@ -2056,7 +2052,7 @@ fn emit_let(
       },
       .None => {},
     }
-    entry := lookup_slot(ctx, cur_local)
+    entry := ctx.lookup_slot(cur_local)
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
 
@@ -2115,7 +2111,7 @@ fn emit_ops(expr: PreparedExpr, count: Int, ctx: EmitCtx, buf: Vector<Instr>) Ve
   for _ in 0..count {
     case expr {
       .Let(slot, op, sp, rest) => {
-        entry := lookup_slot(ctx, slot)
+        entry := ctx.lookup_slot(slot)
         buf = emit_op(slot, op, .Some(entry.val_type), entry.mono, ctx, span_mark(buf, sp))
         expr = rest
       },
@@ -2127,7 +2123,7 @@ fn emit_ops(expr: PreparedExpr, count: Int, ctx: EmitCtx, buf: Vector<Instr>) Ve
 
 fn emit_ahead(ahead: Vector<Ahead>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   for a in ahead {
-    entry := lookup_slot(ctx, a.slot)
+    entry := ctx.lookup_slot(a.slot)
     buf = emit_op(a.slot, a.op, .Some(entry.val_type), entry.mono, ctx, buf)
   }
   buf
@@ -2163,7 +2159,7 @@ fn emit_op(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  entry := lookup_slot(ctx, result_slot)
+  entry := ctx.lookup_slot(result_slot)
   result_idx := entry.index
   case op {
     .AInit(atom) => emit_copy(atom, entry, ctx, buf),
@@ -2175,7 +2171,7 @@ fn emit_op(
 
       // AAssign produces void; the result slot is never inspected, so skip
       // materializing the i31(0) sentinel (dead store in every rebinding).
-      entry := lookup_slot(ctx, target)
+      entry := ctx.lookup_slot(target)
       if atom == .ALitVoid and entry.mono != .Void {
         case entry.val_type {
           .Ref(_, heap) => return buf.append(.RefNull(heap)).append(.LocalSet(entry.index)),
@@ -2344,7 +2340,7 @@ fn emit_atom(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr>
       // Slots are function-local storage. Module globals are represented
       // explicitly as AGlobalLocal atoms; source_local ids can overlap with
       // ordinary function params after linking, so do not reinterpret slots as globals.
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       case entry.split {
         .Some(split) => load_whole(split, ctx.registry, buf),
         .None => buf.append(.LocalGet(entry.index)),
@@ -2359,7 +2355,7 @@ fn emit_atom(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr>
 }
 
 fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => case facts.atom_mono(atom, pf) {
       .Some(mono) => return mono,
       .None => {},
@@ -2375,7 +2371,7 @@ fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
     .ALitStr(_) => .String,
     .ALitVoid => .Void,
     .ASlot(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       entry.mono
     },
     .AGlobalLocal(lid) => case ctx.registry.module_globals[lid.id] {
@@ -2387,7 +2383,7 @@ fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
 }
 
 fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => case facts.atom_repr(atom, pf) {
       .Some(repr) => return repr,
       .None => {},
@@ -2403,7 +2399,7 @@ fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
     .ALitStr(_) => .TypedRef(.String),
     .ALitVoid => .OpaqueAnyref,
     .ASlot(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       entry.repr
     },
     .AGlobalLocal(lid) => case ctx.registry.module_globals[lid.id] {
@@ -2415,7 +2411,7 @@ fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
 }
 
 fn atom_val_type(atom: PreparedAtom, ctx: EmitCtx) ValType {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => case facts.atom_val_type(atom, pf) {
       .Some(vt) => return vt,
       .None => {},
@@ -2431,7 +2427,7 @@ fn atom_val_type(atom: PreparedAtom, ctx: EmitCtx) ValType {
     .ALitStr(_) => .Ref(true, .Named("rt_types__String")),
     .ALitVoid => .Anyref,
     .ASlot(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       entry.val_type
     },
     .AGlobalLocal(lid) => case ctx.registry.module_globals[lid.id] {
@@ -2778,7 +2774,7 @@ fn emit_intrinsic_call(
   tag := case ctx.intrinsic_table[fid.id] {
     .Some(t) => t,
     .None => {
-      intrinsic_name := case bi.entry(ctx.builtins, fid) {
+      intrinsic_name := case ctx.builtins.entry(fid) {
         .Some(entry) => entry.name,
         .None => "F${fid.id}",
       }
@@ -4352,7 +4348,7 @@ fn emit_pattern_bindings_at(
     .LitBool(_) => [],
     .LitStr(_) => [],
     .Var(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       case scrutinee {
         .Value(instrs) => store_whole(ctx, entry.index, instrs),
         .Split(from) => case entry.split {
@@ -4417,7 +4413,7 @@ fn emit_pattern_bindings_at(
         // into a single slot, so they extract unchanged.
         case fp {
           .Var(sid) => {
-            entry := lookup_slot(ctx, sid)
+            entry := ctx.lookup_slot(sid)
             from_ty := variant_layout.payload_types.at(i)
             field_instrs = emit_coerce_stack(from_ty, entry.val_type, field_mono, ctx, field_instrs)
           },
@@ -4494,7 +4490,7 @@ fn emit_closure_tail_call(
     load,
     callee_mono,
     args,
-    lookup_slot(ctx, result).index,
+    ctx.lookup_slot(result).index,
     result_mono,
     ctx,
     buf,

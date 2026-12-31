@@ -60,7 +60,7 @@ fn test_files_of_the_program() Result<Void, String> {
     a := try pipeline.compile_source_from(known, "println(1)\n")
     .Ok(a.debug_files.map(fn(f) { f.path }).sort_by(fn(a, b) { a.compare(b) }))
   }
-  known := try cache.file_id_for(programs.prelude, "/elsewhere/other.tw")
+  known := try programs.prelude.file_id_for("/elsewhere/other.tw")
   more := known.store.record_file_source(known.file_id, "/elsewhere/other.tw", "x := 1\n")
   assert.equal(try paths(more), try paths(cache.empty()))
 }

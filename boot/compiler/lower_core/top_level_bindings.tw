@@ -13,7 +13,7 @@
 use compiler.ast.{Module}
 use compiler.core_ir.{CoreExpr, LocalId}
 use compiler.lower_core.context.{LowerCtx, StaleGuard, trap}
-use compiler.mono_type.{MonoType, result_type, stored_type}
+use compiler.mono_type.{MonoType, stored_type}
 use lib.source.span.{Span}
 
 /// `slots` holds the global behind each name a top-level statement binds, in source
@@ -72,7 +72,7 @@ pub fn allocate_top_level_bindings(
     }
 
     for name, i in names {
-      ty := result_type(tys.get(i).unwrap_or(.Void))
+      ty := tys.get(i).unwrap_or(.Void).result_type()
       known := storage[name].unwrap_or([])
       current := case known.find(fn(s) { s.ty == ty }) {
         .Some(found) => found,

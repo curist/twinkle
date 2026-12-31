@@ -315,7 +315,7 @@ pub fn extern_imports(ctx: LowerCtx) Dict<Int, ExternImport> {
 /// another one it is replaced by the type that stands for it.
 pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
   case ctx.type_map[expr.id] {
-    .Some(ty) => result_type(ty),
+    .Some(ty) => ty.result_type(),
     .None => .Void,
   }
 }

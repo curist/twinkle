@@ -12,7 +12,6 @@ use compiler.codegen.codegen
 use compiler.core_ir.{LibExport, LibField, LibType}
 use compiler.pipeline
 use compiler.query.analysis_diag.{AnalysisDiag}
-use lib.source.diagnostics as diag
 
 fn find_export(exports: Vector<LibExport>, name: String) LibExport? {
   for e in exports {
@@ -103,7 +102,7 @@ fn lib_type_eq(p: LibType, want: LibType) Bool {
 // depending on warning ordering.
 fn warning_text(warnings: Vector<AnalysisDiag>) String {
   parts := collect w in warnings {
-    diag.message(w.kind)
+    w.kind.message()
   }
   parts.join("\n")
 }

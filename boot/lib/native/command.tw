@@ -11,7 +11,6 @@ use lib.module.core_lib
 use lib.native.build
 use lib.native.outside
 use lib.native.outside.{Outside}
-use lib.native.request
 use lib.native.request.{Out, OwnC, Program, Traces, Written}
 use lib.native.toolchain
 
@@ -99,7 +98,7 @@ fn traces() Traces {
 /// Builds and gives the path of the program. None if that does not work, and then this has said why. It also says where
 /// the program is, but not of one that only stays in the store.
 pub fn build_program(source: Source, out: Out, parsed: ParseResult) String? {
-  req := request.make(source.program, out)
+  req := source.program.make(out)
   req.collector = source.collector
   req.project = source.outside.project
   req.more_c = source.outside.files.map(fn(file) { path.join(req.project, file) })

@@ -6,7 +6,6 @@
 use @std.testing.assert
 
 use compiler.anf.{AnfFunctionDef}
-use compiler.mono_type.{is_fields}
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 use tests.helpers.record_counts.{Case, c, check}
@@ -276,7 +275,7 @@ fn functions(src: String, name: String) Result<(Int, Int), String> {
     .replace(".parts", "")
     .replace(".fields", "")
     == "${programs.module}::${name}" })
-  .Ok((found.len(), found.filter(fn(f) { is_fields(f.return_ty) }).len()))
+  .Ok((found.len(), found.filter(fn(f) { f.return_ty.is_fields() }).len()))
 }
 
 fn exits_with(src: String, want: Int) Result<Void, String> {

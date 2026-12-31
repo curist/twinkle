@@ -3,7 +3,7 @@
 use compiler.ast.{Block, FunctionDecl}
 use compiler.core_ir.{FuncId, FunctionDef, Param}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
-use compiler.mono_type.{MonoType, result_type, stored_type}
+use compiler.mono_type.{MonoType}
 
 pub type FuncOut = .{ def: FunctionDef, ctx: LowerCtx }
 
@@ -32,7 +32,7 @@ pub fn lower_function(
       i := 0
 
       for i < params.len() and i < sig.params.len() {
-        case params.set(i, .{ local: params[i].local, ty: stored_type(sig.params[i]) }) {
+        case params.set(i, .{ local: params[i].local, ty: sig.params[i].stored_type() }) {
           .Some(new_params) => {
             params = new_params
           },
@@ -48,7 +48,7 @@ pub fn lower_function(
   // Set current_fn_return_type for try desugaring
   ret_ty_for_try: MonoType? = case ctx.env.lookup_function(decl.name) {
     .Some(sig) => case sig.ret {
-      .Some(t) => .Some(result_type(t)),
+      .Some(t) => .Some(t.result_type()),
       .None => .Some(.Void),
     },
     .None => .None,
@@ -69,7 +69,7 @@ pub fn lower_function(
   }
   ret_ty := case ctx.env.lookup_function(decl.name) {
     .Some(sig) => case sig.ret {
-      .Some(t) => result_type(t),
+      .Some(t) => t.result_type(),
       .None => .Void,
     },
     .None => body_r.expr.ty,

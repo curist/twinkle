@@ -123,7 +123,7 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
     .Some(i) => i,
     .None => return .None,
   }
-  first := case occ.occurrence_at_offset(index, byte_offset) {
+  first := case index.occurrence_at_offset(byte_offset) {
     .Some(o) => o,
     .None => return .None,
   }
@@ -136,7 +136,7 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
     return .None
   }
 
-  case occ.definition_for_occurrence(index, occurrence) {
+  case index.definition_for_occurrence(occurrence) {
     .Some(def) => return definition_result_from_symbol(def),
     .None => {},
   }
