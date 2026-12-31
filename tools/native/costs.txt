@@ -10,7 +10,7 @@
 11,842,920	bytes	the compiler
 10,282,717,589	instructions	the compiler checks itself
 46,306,462,564	instructions	the compiler builds itself for Wasm
-6,297,921	bytes	the compiler for Wasm
+6,370,445	bytes	the compiler for Wasm
 44,277,195	instructions	vector_updates set_owned
 295,928,463	instructions	vector_updates set_shared_once
 274,077,689	instructions	vector_updates set_keep_100
