@@ -14,7 +14,7 @@ several blocks in a row.
 
 Near the limit most of the work is collecting: the build needs 45 G instructions without a limit, 48 G with 800 MB, 61 G with 500 and 95 G with 400. It moved seven times there, about 3000 blocks each time.
 
-**What it costs.** One move needs about 0.5 G instructions in that build and 0.2 G in the check, where 300 and 65 MB of blocks become empty each time. A program that does not move only pays for the pins.
+**What it costs.** One move needs about 0.5 G instructions in that build and 0.2 G in the check, where 300 and 65 MB of blocks become empty each time. A program that does not move only pays for the pins, which is less than what two runs of the compiler differ by.
 
 ## What was measured before
 
