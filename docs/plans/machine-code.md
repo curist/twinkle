@@ -1,6 +1,6 @@
-# A native code generator: outline of a survey
+# A native code generator: outline and roadmap
 
-**Status: outline, not started.** It starts after the C backend is merged into `main`, and only when the author says so. Its result is a decision, not a backend.
+**Status: outline, not started.** It starts after the C backend is merged into `main`, and only when the author says so. The first three stages lead to a decision, the others to a backend.
 
 ## What it is for
 
@@ -58,18 +58,27 @@ Measured on December 31, 2026, with the benchmarks of `examples/performance/nati
 - A simpler register allocator (`-regalloc=basic`) costs 2 to 3 percent.
 - **This is an upper limit.** LLVM still chose the instructions in all rows but the first. The machine was busy, so differences of a few percent mean nothing.
 
-## Steps
+## Roadmap
 
-1. **SSA in our own form.** `assign` becomes parameters of loops and branches. This is of use without machine code: passes of the optimizer no longer have to ask whether a variable changes later, and equal
-   reads can be merged. Measure: is the optimizer simpler, are Wasm and C as fast as before, what does it cost to go back to variables for them?
-2. **A small trial for arm64 on macOS, straight into memory.** Only numbers, comparisons, calls, loops and tail calls. With a simple register allocator. Measure: time to compile for each function, and
-   speed against clang with `-O0` and `-O2`, and against V8.
-3. **Records and allocation in the trial.** Reading fields, making objects, calling the compiled runtime, and a collection with references in our registers. What do calls cost where clang
-   inlines a function of `twinkle.h`? Which of them do we have to write ourselves?
-4. **Look at Cranelift and MIR with the same functions,** so that the decision is not made without a comparison. What is known of them is in the design.
-5. **Write down what the rest would take:** x86-64, files for macOS (with their signature) and Linux, stack traces, `extern "c"`, stacks of tasks, turns of the scheduler.
+It begins after the C backend is in `main`, and when the author says so. Sizes are relative to each other. Each stage is of use or tells us something, and it is possible to stop after any of them.
 
-Then the author decides: go on, go on for `twk run` and tests only, or stop.
+| | Stage | Size | Gives or tells us | Stop if |
+| --- | --- | --- | --- | --- |
+| 1 | **SSA in our optimizer.** `assign` becomes parameters of loops and branches, for all backends | M | A simpler optimizer that merges equal reads, for Wasm and C too | Wasm or C get slower, or the optimizer does not get simpler |
+| 2 | **Trial: numbers.** arm64 on macOS, straight into memory. Numbers, comparisons, calls, loops, tail calls. Greedy patterns and linear scan | M | Our own numbers in place of the guess, against clang `-O0` and `-O2`, and V8 | It is not clearly faster to compile than clang `-O0`, or its code is not clearly faster |
+| 3 | **Trial: objects.** Fields, allocation, calls of the runtime, collections with references in our registers. The same functions with Cranelift and MIR | M | What it costs that clang no longer inlines the functions of `twinkle.h`, and whether to write our own at all | Programs with objects are slower than on V8, and no known remedy helps |
+| | **The author decides:** go on, or stay with clang | | | |
+| 4 | **The whole language,** arm64 on macOS. All native tests and random programs, compared with C and Wasm. Tasks, traps, stack overflow | L | The same results as the C backend | |
+| 5 | **Program files for macOS.** Mach-O with its signature, the compiled runtime inside of `twk`, stack traces, installed C libraries. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
+| 6 | **Linux, then x86-64.** ELF for arm64 first, so that only one thing is new at a time | L | One `twk` for each system that needs nothing else. Programs for Linux from a Mac | |
+| 7 | **Speed.** Better registers, more patterns, functions of the runtime in Twinkle | L | Each part measured alone, and dropped if it does not pay | |
+| 8 | **Does clang stay?** For the fastest programs, for C libraries in source form, or not at all | S | One native backend or two | |
+
+- **Stage 1 pays for itself.** It is worth doing even if nothing follows.
+- **The C backend is the reference.** For every program there is a second result to compare with, down to the message of a trap. The C backend had only Wasm for that.
+- **One way for `run`, `test` and `build`** (proposal): all make a program file, as they do through clang. Then a program that crashes does not take `twk` with it, the store works as today, and nothing has to be written twice. Code in memory is only for the trials, which need no file
+  format. To be measured in stage 5: what writing, signing and starting a file costs.
+- **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
 
 ## Settled so far
 
@@ -79,7 +88,7 @@ Then the author decides: go on, go on for `twk run` and tests only, or stop.
 
 ## Open
 
-- What matters more: `twk run` without a C compiler, or program files in less time? The first needs only code in memory, the second needs the files of step 5.
+- What does it cost to write, sign and start a program file? With that, `run`, `test` and `build` can go the same way, see the roadmap.
 - Is it one backend for development, or the only native one some day?
 - How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
 
@@ -111,7 +120,7 @@ Agreed with the author as good enough for an early version. Each part is a known
 2. **Greedy instruction selection.** Take the largest pattern that fits, with a handful of patterns: a comparison with its branch, an address with its load or store, constants inside of instructions.
 3. **Linear scan for registers, directly on SSA.** Most of the care goes here.
 
-The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so step 2 of the survey has to.
+The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so stage 2 has to.
 
 ## What the papers say
 
