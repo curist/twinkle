@@ -11,6 +11,7 @@ import sys
 sys.dont_write_bytecode = True
 import compiler_mistakes
 
+CHECKER = 'compiler/checker.tw'
 RESOLVER = 'compiler/resolver.tw'
 FINGERPRINT = 'compiler/query/fingerprint.tw'
 CYCLE = 'compiler/query/cycle_check.tw'
@@ -39,26 +40,27 @@ MISTAKES = [
     ('the help names no function of a module that is not imported', RESOLVER,
      '.and_then(fn(owner) { env.known[owner] })', '.and_then(fn(owner) { if env.type_bindings.values().contains(tid) { env.known[owner] } else { .None } })'),
     # What comes without a name
-    ('methods of a type that is not imported are missing', UNIT,
-     'merged.with_modules(interface.below)', 'interface.below.keys().fold(merged, fn(all, path) { all.with_module(path, resolver.empty_exports()) })'),
+    ('the modules that an import rests on are missing', UNIT,
+     'merged.with_modules(interface.below)', 'merged'),
     ('only the modules right below are there', RESOLVER,
      'next = .concat(exports.rests_on)', 'next = next'),
-    ('a private method is not offered', RESOLVER,
+    ('private methods of a type of another module are not offered', RESOLVER,
      'r = env.own_methods_of(tid).fold(r, fn(all, m) { all.reach_function(m.function.name) })', 'r = r'),
     ('an editor lists types that nothing here leads to', RESOLVER,
      'if !found.has(entry.id.id) and env.known.has(origin(entry.id)) {', 'if false {'),
-    ('an editor lists types as they came', RESOLVER,
-     '\n      (a._0, a._1).compare((b._0, b._1))', '\n      Order.Eq'),
+    ('an editor lists types by their modules first', RESOLVER,
+     'case a._0.compare(b._0) {', 'case a._1.compare(a._1) {'),
     ('types of one name are listed as they came', RESOLVER,
-     '(a._0, a._1).compare((b._0, b._1))', 'a._0.compare(b._0)'),
+     '.Eq => a._1.compare(b._1),', '.Eq => .Eq,'),
     # When an importer is checked again
     ('a module does not change with what it rests on', FINGERPRINT,
      'h = mix_word(mix_word(h, keys.hash_text(other)), offered.types_fingerprint)', 'h = mix_word(h, keys.hash_text(other))'),
     # Cycles
     ('a member does not know the modules of the others', RESOLVER,
      'envs.fold(env, fn(all, other) { all.with_modules(other.known) })', 'env'),
-    ('a member sees the results of others as they were', RESOLVER,
-     'exports.functions[sig.id.name] = sig\n  env.known[sig.id.module] = exports', 'env.known[sig.id.module] = exports'),
+    ('a member sees the results of others as they were', CHECKER,
+     'tops[i].ctx.env = with_result_type(tops[i].ctx.env, f.id, result)',
+     'tops[i].ctx.env = if f.id.module == tops[i].ctx.env.module_path { with_result_type(tops[i].ctx.env, f.id, result) } else { tops[i].ctx.env }'),
 ]
 
 if __name__ == '__main__':

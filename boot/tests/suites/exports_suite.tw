@@ -276,4 +276,22 @@ pub fn suite() runner.Suite {
         assert.equal(env.types_in_reach().map(name), ["Box", "Point", "Twice"])
       },
     )
+    .test(
+      "a private method of a type of another module is offered",
+      fn() {
+        offered := no_modules
+          .with_module("a", [], shapes)
+          .with_module(
+            "b",
+            ["a"],
+            "pub type Point = a.Point\nfn far(s: Point) Far { .{ n: s.x } }\ntype Far = .{ n: Int }",
+          ).offers["b"].unwrap()
+        try assert.equal(offered.functions.keys(), ["far"])
+        try assert.equal(names(offered.hidden_types), ["Far"])
+        found := collect _, methods in offered.methods {
+          methods.map(fn(m) { m.function.key() }).join(" ")
+        }
+        assert.equal(found, ["b::far"])
+      },
+    )
 }

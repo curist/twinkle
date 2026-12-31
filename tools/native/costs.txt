@@ -1,13 +1,13 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
 26	files	first build of hello, files that clang compiles
-2,547,201,049	instructions	first build of hello, twk alone
+2,263,293,217	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-391,956,086	instructions	the same program again, twk alone
+363,113,647	instructions	the same program again, twk alone
 23,233,789,052	instructions	clang for the code of the benchmark parser
 16,709,582	instructions	hello
-10,282,717,589	instructions	the compiler checks itself
-43,300,539,004	instructions	the compiler builds itself for Wasm
+5,447,674,050	instructions	the compiler checks itself
+38,184,970,378	instructions	the compiler builds itself for Wasm
 112,310,187	instructions	a million short calls of C
 11,893,870,425	instructions	the server, first check
 151,647,840	bytes	the server, in use after the first check
@@ -31,11 +31,11 @@
 62,899,188	instructions	vector_updates drop_last_keep_1
 198,525,004	instructions	vector_updates set_strings_owned
 187,953,105	instructions	vector_updates set_strings_keep_10
-93,622,652	instructions	vector_updates set_strings_keep_1
+90,076,462	instructions	vector_updates set_strings_keep_1
 182,202,705	instructions	dict_updates_int set_owned
 172,906,087	instructions	dict_updates_int set_keep_100
 113,757,713	instructions	dict_updates_int set_keep_10
-100,220,022	instructions	dict_updates_int set_keep_1
+96,922,026	instructions	dict_updates_int set_keep_1
 77,275,217	instructions	dict_updates_int insert_owned
 55,224,975	instructions	dict_updates_int insert_keep_100
 69,037,640	instructions	dict_updates_int insert_keep_10
