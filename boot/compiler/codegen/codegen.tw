@@ -13,7 +13,7 @@ use @std.proc
 use @std.time
 
 use compiler.always_copy.{always_copies}
-use compiler.anf.{AnfModule, Switches}
+use compiler.anf.{AnfModule, Outline, Switches}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{BackendContext, backend_context}
@@ -51,7 +51,7 @@ use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layout
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
-use compiler.core_ir.{ExternImport, LibExport, LibType}
+use compiler.core_ir.{LibExport, LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -168,35 +168,14 @@ pub fn link_unverified(
 // ── The forms ───────────────────────────────────────────────────────
 // Each is as large as the program, so a step gives all that later ones read of the form before it, and nothing else can keep that.
 
-/// What the optimized program says beside its functions.
-pub type Outline = .{
-  extern_imports: Dict<Int, ExternImport>,
-  lib_exports: Vector<LibExport>,
-  switches: Switches,
-}
-
 /// The form that instructions are made from, the largest of all.
-pub type Prepared = .{
-  module: PreparedModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  outline: Outline,
-}
+pub type Prepared = .{ module: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry }
 
 /// The code of the program before the linker, and the records that the runtime compares and hashes.
 pub type Instructions = .{ module: WasmModule, records: Vector<WasmRecordLayout>, outline: Outline }
 
 pub fn prepare(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Prepared {
-  .{
-    module: prepare_codegen(anf, env, builtins),
-    env,
-    builtins,
-    outline: .{
-      extern_imports: anf.extern_imports,
-      lib_exports: anf.lib_exports,
-      switches: anf.switches,
-    },
-  }
+  .{ module: prepare_codegen(anf, env, builtins), env, builtins }
 }
 
 pub fn instructions(p: Prepared) Instructions {
@@ -205,7 +184,7 @@ pub fn instructions(p: Prepared) Instructions {
   .{
     module: emit_user_module(p.module, registry, p.builtins, backend_ctx),
     records: record_layouts(registry.layout_cache),
-    outline: p.outline,
+    outline: p.module.outline,
   }
 }
 

@@ -1,8 +1,8 @@
 //! Wasm type registry and plan_wasm_types: pre-computes the complete set
 //! of Wasm type definitions needed by the module before emission starts.
 
-use @std.time
 use @std.proc
+use @std.time
 
 use compiler.backend.callable_targets as callable_targets
 use compiler.backend.context.{BackendContext}
@@ -112,15 +112,15 @@ pub fn plan_wasm_types_impl(
   t3 := time.now()
 
   // Register each referenced module global, resolving its type from the
-  // authoritative linked-GlobalId oracle (input.anf.global_monos) built from the
+  // authoritative linked-GlobalId oracle (input.outline.global_monos) built from the
   // global's GlobalSet store. Keying by the program-wide linked id avoids the
   // per-module source-LocalId collisions that the old init-slot scan suffered.
   // Module globals only exist when there is a top-level initializer ($init), so
   // skip when absent (no stores ⇒ no defined globals to resolve).
-  case input.anf.init_func_id {
+  case input.outline.init_func_id {
     .Some(_) => {
       for k in scan.module_globals.keys() {
-        mono := case input.anf.global_monos[k] {
+        mono := case input.outline.global_monos[k] {
           .Some(m) => m,
           .None => error("resolve_module_global_mono: no GlobalSet store for module global G${k}"),
         }
@@ -130,7 +130,7 @@ pub fn plan_wasm_types_impl(
         }
 
         reg.module_globals[k] = ModuleGlobalEntry.{
-          sym: "$${input.anf.global_names[k].unwrap()}",
+          sym: "$${input.outline.global_names[k].unwrap()}",
           mono,
         }
       }

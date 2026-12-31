@@ -2,7 +2,7 @@
 
 **Designed, not built.** What a module exports is kept in one place. A module that imports it gets a small table of names, and no copies.
 
-The author wants this on one condition: the code stays easy to read and to maintain. If a step cannot do that, it goes back to him with its numbers.
+The author wants this on one condition: the code stays easy to read and to maintain. If a step cannot do that, it goes back to them with its numbers.
 
 ## What is repeated today
 

@@ -30,7 +30,7 @@ use compiler.backend.node_set.{NodeSet}
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{
   PreparedAtom, PreparedExpr, PreparedFunc, PreparedMatchArm, PreparedOp, ReprKind, SlotId, SlotInfo,
-  SlotRole, atoms, pattern_slots, sub_bodies,
+  atoms, pattern_slots, sub_bodies,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
 use compiler.backend.repr_policy.{ElemRepr, elem_repr_of_mono_key}
@@ -38,7 +38,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.emit.{collect_vector_builder_slots}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{pvec_wasm_type, val_type_of_mono}
-use compiler.core_ir.{FieldId, FuncId, Param}
+use compiler.core_ir.{FieldId, FuncId}
 use compiler.elem_family.{ElemFamily, all_families, elem_family_of, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.parts
@@ -1787,7 +1787,7 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   closure_funcs: Dict<Int, Bool> = Dict.new()
   facts := parts.map(
     prepared.funcs,
-    fn(pf) { shapes.facts_of_func(pf, builtins, prepared.anf.global_monos) },
+    fn(pf) { shapes.facts_of_func(pf, builtins, prepared.outline.global_monos) },
   )
   for pf, i in prepared.funcs {
     fp := facts[i].places
@@ -1810,12 +1810,12 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   for pf in prepared.funcs {
     next_id = .max(pf.func_id.id + 1)
   }
-  for fid in prepared.anf.extern_imports.keys() {
+  for fid in prepared.outline.extern_imports.keys() {
     next_id = .max(fid + 1)
   }
   ctx := Ctx.{
     builtins,
-    switches: prepared.anf.switches,
+    switches: prepared.outline.switches,
     shapes,
     ids,
     funcs,
@@ -1837,20 +1837,6 @@ pub fn insert_ownership(prepared: PreparedModule, env: ResolvedEnv, builtins: Bu
   prepared.funcs = rewritten.funcs
   for pf in rewritten.retires.funcs {
     prepared.funcs = .append(pf)
-    prepared.anf.functions = .append(
-      .{
-        func_id: pf.func_id,
-        name: pf.name,
-        is_init: false,
-        params: pf.slots
-          .values()
-          .filter(fn(info) { info.role == SlotRole.Param })
-          .map(fn(info) { Param.{ local: info.source_local, ty: info.mono } }),
-        op_result_mono: Dict.new(),
-        body: .Atom(.ALitVoid),
-        return_ty: pf.return_mono,
-      },
-    )
   }
   prepared
 }
