@@ -4,7 +4,7 @@
 //! `method_calls` + `lookup_function`/`lookup_registered_function` on its own.
 
 use compiler.ast.{Expr}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.mono_type.{MonoType, contains_meta}
 use compiler.resolver.{FunctionSig}
 use compiler.type_util

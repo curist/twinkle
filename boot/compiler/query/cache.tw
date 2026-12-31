@@ -15,7 +15,7 @@
 //!   builtins are only visible for stdlib/prelude implementation modules.
 
 use compiler.ast
-use compiler.checker
+use compiler.check_result.{CheckResult}
 use compiler.lower_core
 use compiler.query.interface.{Published}
 use compiler.query.occurrences
@@ -30,11 +30,7 @@ pub type ParsedModule = .{ source: String, module: ast.Module, diagnostics: Vect
 /// A syntax tree and what the check found for it. A tree of the same file from another time has
 /// other ids, so nothing of `typed` can be looked up with it. `docs` has the comments of all modules
 /// by their path, as they were when `typed` was last found to be right.
-pub type Checked = .{
-  parsed: ParsedModule,
-  typed: checker.CheckResult,
-  docs: Dict<String, ModuleDocs>,
-}
+pub type Checked = .{ parsed: ParsedModule, typed: CheckResult, docs: Dict<String, ModuleDocs> }
 
 /// The comment on a module, and those on its types. Functions have theirs in the signature.
 pub type ModuleDocs = .{ module: String?, types: Dict<String, String> }
@@ -56,7 +52,7 @@ type CacheEntry<T> = .{ key: Int, value: T, verified_at: Int, changed_at: Int }
 
 type Hidden = .{
   resolved: CacheEntry<resolver.ResolveResult>,
-  typed: CacheEntry<checker.CheckResult>,
+  typed: CacheEntry<CheckResult>,
   published: Published,
   checked: Checked,
 }
@@ -64,7 +60,7 @@ type Hidden = .{
 pub type Store = .{
   parsed: Dict<String, CacheEntry<ParsedModule>>,
   resolved: Dict<String, CacheEntry<resolver.ResolveResult>>,
-  typed: Dict<String, CacheEntry<checker.CheckResult>>,
+  typed: Dict<String, CacheEntry<CheckResult>>,
   lowered: Dict<String, CacheEntry<lower_core.LowerResult>>,
   // Each belongs to the entry in `typed`, and is dropped with it.
   published: Dict<String, Published>,
@@ -310,7 +306,7 @@ pub fn latest_resolved(store: Store, module: String) resolver.ResolveResult? {
   }
 }
 
-pub fn latest_typed(store: Store, module: String) checker.CheckResult? {
+pub fn latest_typed(store: Store, module: String) CheckResult? {
   case store.typed[module] {
     .Some(entry) => .Some(entry.value),
     .None => .None,
@@ -324,7 +320,7 @@ pub fn last_checked(store: Store, module: String) Checked? {
 
 /// The result of the check of the syntax tree that `latest_parsed` has. The last result can be of
 /// an older one, whose expressions have other ids.
-pub fn typed_of_parsed(store: Store, module: String) checker.CheckResult? {
+pub fn typed_of_parsed(store: Store, module: String) CheckResult? {
   parsed := try store.parsed[module]
   typed := try store.typed[module]
 
@@ -437,7 +433,7 @@ pub fn put_resolved(store: Store, module: String, key: Int, value: resolver.Reso
   store
 }
 
-pub fn get_typed(store: Store, module: String, key: Int) Lookup<checker.CheckResult> {
+pub fn get_typed(store: Store, module: String, key: Int) Lookup<CheckResult> {
   case store.typed[module] {
     .Some(entry) => if entry.key == key {
       store.stats.typecheck_hits = .inc()
@@ -472,13 +468,7 @@ fn check_is_right(store: Store, module: String) Store {
 }
 
 /// `value` is what the check found for `parsed`.
-pub fn put_typed(
-  store: Store,
-  module: String,
-  key: Int,
-  parsed: ParsedModule,
-  value: checker.CheckResult,
-) Store {
+pub fn put_typed(store: Store, module: String, key: Int, parsed: ParsedModule, value: CheckResult) Store {
   store.typed[module] = .{ key, value, verified_at: store.revision, changed_at: store.revision }
   store.checked[module] = .{ parsed, typed: value, docs: store.docs }
   store.published = .remove(module)

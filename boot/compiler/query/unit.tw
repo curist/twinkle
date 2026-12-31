@@ -7,11 +7,12 @@
 use @std.time
 
 use compiler.base_env.{reserved_stdlib_type_origin}
-use compiler.checker
+use compiler.check_result.{CheckResult}
 use compiler.codegen.runtime.library_externs.{is_for_library}
 use compiler.imports
 use compiler.imports.{DependencyPlan}
 use compiler.lint
+use compiler.lint_finding.{LintFinding}
 use compiler.lost_updates.{lost_updates}
 use compiler.mono_type.{MonoType}
 use compiler.own_cell_changes.{own_cell_changes}
@@ -57,7 +58,7 @@ pub type Unit = .{
 /// Something to keep in the store, or to forget.
 pub type StoreChange = {
   Resolved(Runner, ResolveResult),
-  Typed(Runner, cache.ParsedModule, checker.CheckResult),
+  Typed(Runner, cache.ParsedModule, CheckResult),
   Publish(String, Published),
   // The module is still as it was when it was published with this key.
   StillPublished(String, Int),
@@ -105,7 +106,7 @@ pub type RewriteHit = .{ path: String, rewrite: rewrites_mod.Rewrite }
 
 /// A report-only structural lint finding tagged with its file path. Same
 /// channel discipline as RewriteHit; populated only in review mode.
-pub type LintHit = .{ path: String, finding: lint.LintFinding }
+pub type LintHit = .{ path: String, finding: LintFinding }
 
 /// What `twk lint` reports of a module beside its diagnostics.
 type LintResult = .{ rewrites: Vector<RewriteHit>, lints: Vector<LintHit> }
@@ -471,7 +472,7 @@ fn to_publish(
   unit: Unit,
   key: Int,
   methods: Vector<OwnMethod>,
-  checked: checker.CheckResult,
+  checked: CheckResult,
   settled: signature_needs.Member,
   acts_on_load: Bool,
 ) Published {
@@ -505,7 +506,7 @@ pub fn publish_members(
   done: Progress,
   key: Int,
   names: Vector<MemberNames>,
-  checked: Vector<checker.CheckResult>,
+  checked: Vector<CheckResult>,
 ) UnitResult {
   t0 := time.now()
   acts_on_load := unit.may_act_on_load()
@@ -615,7 +616,7 @@ fn unused_imports_of(unit: Unit, input: ModuleInput) unused_imports.UnusedImport
 }
 
 /// Findings of `twk lint` only. Internal modules are never linted.
-fn lint_findings(unit: Unit, checked: checker.CheckResult, input: ModuleInput) LintResult {
+fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResult {
   if !unit.lint_mode or input.dep_plan.is_internal {
     return .{ rewrites: [], lints: [] }
   }

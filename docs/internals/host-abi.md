@@ -333,6 +333,21 @@ An adapter without it, as in browsers, and an engine without JSPI give an `Err` 
 Bytes go through the staging memory of the bridge. For each byte that is one `memcpy` in JavaScript and about ten Wasm
 instructions, in each direction (`boot/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
 
+### Calls to other servers (`@std.http.client`)
+
+| Import | Signature | Description |
+|---|---|---|
+| `twinkle_runtime.http_open` | `(ref null $String, ref null $String, ref null $Array, ref null $ArrayByte, i64) → (ref $Array)` | Method, URL, names and values of the headers in turn, body, milliseconds. The words of the result are below |
+| `twinkle_runtime.http_read` | `(i64, i64) → (ref null $Variant)` | Answer and milliseconds. `Ok` with bytes, none of them at the end, or `Err` with `timeout` or a text |
+| `twinkle_runtime.http_close` | `(i64) → ()` | End the call |
+
+`http_open` returns when the head of the answer is there: `answer`, the number of the answer, the status, and then names and values of the headers in turn. Without an answer
+it is `wrong` with a text if nothing was sent, `timeout`, or `failed` with a text. Only `boot/stdlib/http/client.tw` knows what these mean.
+
+The first two wait. They are the same for every host, on `fetch` (`tools/js_runtime/http_client.mjs`), so a host adapter has nothing to do for them. An engine without JSPI
+gives `failed`. What is left open ends with the program. There is no version in C: a native program that uses these does not compile, unless `TWINKLE_C_MISSING_HOSTS_TRAP`
+is set.
+
 ### One extern with several declarations
 
 Modules of a program may declare the same host function with different types. Each declaration that the

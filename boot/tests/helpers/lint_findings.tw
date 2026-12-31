@@ -1,7 +1,7 @@
 //! What one lint rule finds in a program.
 
 use commands.lint
-use compiler.lint.{LintFinding}
+use compiler.lint_finding.{LintFinding}
 use compiler.query.analyze
 use compiler.query.cache
 use lib.source.identity
