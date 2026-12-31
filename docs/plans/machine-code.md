@@ -66,7 +66,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 | --- | --- | --- | --- | --- |
 | 1 | **SSA in our optimizer.** `assign` becomes parameters of loops and branches, for all backends | M | A simpler optimizer that merges equal reads, for Wasm and C too | Wasm or C get slower, or the optimizer does not get simpler |
 | 2 | **Trial: numbers.** arm64 on macOS, straight into memory. Numbers, comparisons, calls, loops, tail calls. Greedy patterns and linear scan | M | Our own numbers in place of the guess, against clang `-O0` and `-O2`, and V8 | It is not clearly faster to compile than clang `-O0`, or its code is not clearly faster |
-| 3 | **Trial: objects.** Fields, allocation, calls of the runtime, collections with references in our registers. The same functions with Cranelift and MIR | M | What it costs that clang no longer inlines the functions of `twinkle.h`, and whether to write our own at all | Programs with objects are slower than on V8, and no known remedy helps |
+| 3 | **Trial: objects.** Fields, allocation, calls of the runtime, collections with references in our registers. | M | What it costs that clang no longer inlines the functions of `twinkle.h`, and whether to write our own at all | Programs with objects are slower than on V8, and no known remedy helps |
 | | **The author decides:** go on, or stay with clang | | | |
 | 4 | **The whole language,** arm64 on macOS. All native tests and random programs, compared with C and Wasm. Tasks, traps, stack overflow | L | The same results as the C backend | |
 | 5 | **Program files for macOS.** Mach-O with its signature, the compiled runtime inside of `twk`, stack traces, installed C libraries. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
@@ -85,6 +85,8 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 
 ## Settled so far
 
+- **No comparison with Cranelift or MIR** (the author, 2026-12-31). Clang with `-O0` and `-O2`, and V8, tell enough. A library would need an adapter only to be measured, brings its own rules for calls and stacks, and cannot be told all that we know: to it, a field that never changes is
+  memory that anybody may have written. If the trial is slow, the numbers in the papers have to show whether the way or our version of it is the reason.
 - **libc stays.** On macOS, only its functions are guaranteed to go on working, not direct system calls.
 - **The runtime in C can stay.** `twk` would carry it compiled. Parts can move to Twinkle later, as the collector did.
 - **C libraries** in source form still need a C compiler. Installed ones only have to be linked.
@@ -140,4 +142,4 @@ The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures th
   LLVM `-O0` for database queries in that paper, and 2.4 times slower in the measurements of TPDE.
 - **[QBE](https://c9x.me/compile/)**, a small backend, has the goal of 70% of the performance in 10% of the code. That is its goal, not a measurement of ours.
 
-Still to look up before it is relied on: ANF and SSA as the same thing, building SSA without dominance frontiers, and how Go, OCaml, Cranelift and MIR do it.
+Still to look up before it is relied on: ANF and SSA as the same thing, building SSA without dominance frontiers, and how Go and OCaml do it.
