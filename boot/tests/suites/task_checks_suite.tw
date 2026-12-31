@@ -3,6 +3,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.codegen.c.call_graph.{call_graph}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.module.{default_options, emit_c}
 use compiler.codegen.c.values.{types_of}
@@ -16,6 +17,10 @@ fn linked(source: String) Result<LinkedModule, String> {
   .Ok(programs.link(try programs.compile_native(source)))
 }
 
+fn checked_program(program: LinkedModule) LinkedModule {
+  with_checks(program, call_graph(types_of(program.types).ids, program))
+}
+
 // How a function of the program looks: what loops and calls are in it, and where the checks are.
 fn shape(source: String, name: String) Result<String, String> {
   .Ok(shape_of((try function(source, name)).body).join(" "))
@@ -23,7 +28,7 @@ fn shape(source: String, name: String) Result<String, String> {
 
 fn function(source: String, name: String) Result<FuncDef, String> {
   program := try linked(source)
-  with_checks(types_of(program.types), program).funcs
+  checked_program(program).funcs
     .find(fn(f) { f.name.ends_with("::${name}")
       and !f.name.contains("$any$") and !f.name.contains("$typed$") })
     .ok_or("no function ${name}")
@@ -132,7 +137,7 @@ fn test_circles_of_calls() Result<Void, String> {
 fn test_circles_through_function_values() Result<Void, String> {
   source := "type Node = .{ go_on: fn(Node, Int) Int }\nfn f(node: Node, n: Int) Int {\n  if n < 2 {\n    n\n  } else {\n    go_on := node.go_on\n    go_on(node, n - 1) + go_on(node, n - 2)\n  }\n}\nprintln(f(.{ go_on: f }, 3))\n"
   program := try linked(source)
-  checked := with_checks(types_of(program.types), program)
+  checked := checked_program(program)
   with_check := checked.funcs.filter(fn(f) { f.name.ends_with("::f")
     and shape_of(f.body).contains("check") })
   assert.is_true(with_check.len() > 0)
@@ -140,7 +145,7 @@ fn test_circles_through_function_values() Result<Void, String> {
 
 fn test_the_runtime_has_no_check() Result<Void, String> {
   program := try linked("println([1, 2].map(fn(x) { x + 1 }).len())\n")
-  checked := with_checks(types_of(program.types), program)
+  checked := checked_program(program)
   for f in checked.funcs {
     if !f.name.starts_with("user__") and shape_of(f.body).contains("check") {
       return .Err("${f.name} has a check")

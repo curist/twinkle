@@ -28,10 +28,9 @@ MISTAKES = [
     # Which functions are in a file
     ('files are cut by their size alone', FILES, 'lines >= least_LINES and chosen < n', 'lines >= least_LINES'),
     ('functions are in the order in which they come', FILES, 'names := functions.keys().sort()', 'names := functions.keys()'),
-    ('no function goes with its only user', FILES, 'user != .None and goes_with_user(name)', 'false and goes_with_user(name)'),
-    ('a function with several users goes with the last', FILES, '''users[name] = if users.has(name) {
-          .None''', '''users[name] = if false {
-          .None'''),
+    ('no function goes with its only user', FILES, 'users[i] >= 0 and goes_with_user(name)', 'false and goes_with_user(name)'),
+    ('a function with several users goes with the last', FILES, 'users[i] = if users[i] == nobody {',
+     'users[i] = if true {'),
     # What is in it
     ('a file has a list of all types', MODULE, 'lines := declare(ctx, file.uses, own)',
      'lines := declare(ctx, file.uses, own).append("// ${ctx.types.ids.count} ${ctx.types.defs.keys()}")'),

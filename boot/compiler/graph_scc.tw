@@ -61,6 +61,32 @@ fn visit(st: State, node: Int, edges: Vector<Vector<Int>>) State {
   st
 }
 
+/// The components of a graph whose nodes are numbers from 0 on, and `edges` has for each those that it depends on. Only the
+/// nodes for which `there` has true are in the graph.
+pub fn components(edges: Vector<Vector<Int>>, there: Vector<Bool>) Vector<Vector<Int>> {
+  st := State.{
+    next_index: 0,
+    // Whoever is not in the graph counts as done.
+    indices: collect is_there in there {
+      if is_there {
+        -1
+      } else {
+        0
+      }
+    },
+    lowlinks: Vector.make(edges.len(), 0),
+    on_stack: Vector.make(edges.len(), false),
+    stack: [],
+    components: [],
+  }
+  for node in 0..edges.len() {
+    if st.indices[node] < 0 {
+      st = .visit(node, edges)
+    }
+  }
+  st.components
+}
+
 /// The components of the graph with `nodes` and all that `edges` lead to. `edges` has for each node those that it depends
 /// on. In a component, the node that was found first is the first one.
 pub fn strongly_connected(nodes: Vector<String>, edges: Dict<String, Vector<String>>) Vector<
@@ -83,22 +109,8 @@ pub fn strongly_connected(nodes: Vector<String>, edges: Dict<String, Vector<Stri
     numbered = .append(targets)
   }
 
-  count := g.names.len()
-  st := State.{
-    next_index: 0,
-    indices: Vector.make(count, -1),
-    lowlinks: Vector.make(count, 0),
-    on_stack: Vector.make(count, false),
-    stack: [],
-    components: [],
-  }
-  for node in 0..count {
-    if st.indices[node] < 0 {
-      st = .visit(node, numbered)
-    }
-  }
   names := g.names
-  st.components.map(fn(c) {
+  components(numbered, Vector.make(names.len(), true)).map(fn(c) {
     c.map(fn(n) { names[n] })
   })
 }

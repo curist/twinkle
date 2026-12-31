@@ -11,14 +11,12 @@
 //!
 //! A program without tasks does not come here.
 
-use compiler.codegen.c.call_graph.{CallGraph, call_graph, func_node, function_of}
+use compiler.codegen.c.call_graph.{CallGraph, Circles, circles}
 use compiler.codegen.c.counted_loops.{Around, Counted, Places, set_locals}
-use compiler.codegen.c.values.{Types}
 use compiler.codegen.c.versions.{at_most, check, counted, piece}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.refs.{inside, refs}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
-use compiler.graph_scc
 use compiler.parts
 
 // How the names of all functions start that come from a source file, of the program or of the library.
@@ -28,14 +26,12 @@ fn may_stop(sym: String) Bool {
   sym.starts_with(from_source)
 }
 
-/// `linked` with calls of those functions of C that `versions` has for this, which are among its functions then.
-pub fn with_checks(ts: Types, linked: LinkedModule) LinkedModule {
-  g := call_graph(ts.ids, linked)
-  all_circles := circles(g.nodes, g.edges)
-  checked := functions_with_check(g, all_circles)
+/// `linked` with calls of those functions of C that `versions` has for this, which are among its functions then, behind all others.
+/// `g` has the calls in `linked`.
+pub fn with_checks(linked: LinkedModule, g: CallGraph) LinkedModule {
+  all := circles(g.edges, Vector.make(g.edges.len(), true))
+  checked := functions_with_check(g, all)
   works_long := long_ones(g, linked, checked)
-
-  circle_of := circle_of_each(all_circles)
   reads_only: Dict<String, Int> = Dict.new()
   for f in linked.funcs {
     // Those of the runtime read a length. One of the program could read what somebody else changes.
@@ -49,12 +45,11 @@ pub fn with_checks(ts: Types, linked: LinkedModule) LinkedModule {
       linked.funcs,
       fn(f) {
         if may_stop(f.name) {
-          if checked.has(f.name) {
-            f.body = Going.{ g, circle_of, circle: circle_of.get(func_node(f.name)).unwrap() }.with_check(
-              f.body,
-            )
+          node := g.of_function[f.name].unwrap()
+          if checked[node] {
+            f.body = Going.{ g, all, node }.with_check(f.body)
           }
-          Inserting.{ works_long, reads_only }.in_function(f)
+          Inserting.{ g, works_long, reads_only }.in_function(f)
         } else {
           f
         }
@@ -66,68 +61,57 @@ pub fn with_checks(ts: Types, linked: LinkedModule) LinkedModule {
 
 // ── Circles of calls ───────────────────────────────────────────────────
 
-// Functions so that each circle of calls has one of them, except for those that are only in the runtime.
-fn functions_with_check(g: CallGraph, all_circles: Vector<Circle>) Dict<String, Bool> {
-  chosen: Dict<String, Bool> = Dict.new()
+// Functions so that each circle of calls has one of them, except for those that are only in the runtime. For each node
+// whether it is one.
+fn functions_with_check(g: CallGraph, all: Circles) Vector<Bool> {
+  chosen := Vector.make(g.edges.len(), false)
 
   // A function that calls itself has no choice. Of the others in a circle, a function value costs more to call than a
   // name, so the check is less of the whole there. All of these at once also cut nearly all large circles.
-  for circle in all_circles {
-    for node in circle.nodes {
-      for target in circle.edges.get(node).unwrap_or([]) {
-        if target == node or function_of(node).is_none() {
-          if node_may_stop(target) {
-            chosen[target] = true
-          }
+  for nodes in all.nodes {
+    for node in nodes {
+      for target in g.edges[node] {
+        if (target == node or g.is_type(node))
+          and all.is_inside(node, target) and node_may_stop(g, target) {
+          chosen[target] = true
         }
       }
     }
   }
 
   // One after the other in what is left, the one with the most ways through it first.
-  left := g.nodes.filter(fn(n) { !chosen.has(n) })
-  for left.len() > 0 {
-    next: Vector<String> = []
-    for circle in circles(left, g.edges) {
-      case circle.busiest() {
+  left := chosen.map(fn(is_chosen) { !is_chosen })
+  for true {
+    rest := circles(g.edges, left)
+    if rest.nodes.len() == 0 {
+      break
+    }
+    left = Vector.make(g.edges.len(), false)
+    for node, i in busiest(g, rest) {
+      case node {
         .Some(node) => {
           chosen[node] = true
-          next = .concat(circle.nodes.filter(fn(n) { n != node }))
+          for other in rest.nodes[i] {
+            left[other] = other != node
+          }
         },
         // Only the runtime.
         .None => {},
       }
     }
-    left = next
   }
-
-  found: Dict<String, Bool> = Dict.new()
-  for node in chosen.keys() {
-    found[function_of(node).unwrap()] = true
-  }
-  found
+  chosen
 }
 
-fn node_may_stop(node: String) Bool {
-  case function_of(node) {
+fn node_may_stop(g: CallGraph, node: Int) Bool {
+  case g.name_of(node) {
     .Some(sym) => may_stop(sym),
     .None => false,
   }
 }
 
-// The circle of each node that is in one, by the name of its first node.
-fn circle_of_each(all_circles: Vector<Circle>) Dict<String, String> {
-  found: Dict<String, String> = Dict.new()
-  for circle in all_circles {
-    for node in circle.nodes {
-      found[node] = circle.nodes[0]
-    }
-  }
-  found
-}
-
-// To find the calls that go on in the circle of a function.
-type Going = .{ g: CallGraph, circle_of: Dict<String, String>, circle: String }
+// To find the calls that go on in the circle of the function `node`.
+type Going = .{ g: CallGraph, all: Circles, node: Int }
 
 // The body of a function in the circle, with a check on each way that goes on. A function with calls that give up its frame
 // is like a loop, and clang takes the address of the state out of it if the check comes in every round.
@@ -179,111 +163,78 @@ fn never_goes_on(go: Going, body: Vector<Instr>) Bool {
 fn goes_on(go: Going, instr: Instr) Bool {
   r := refs(instr)
   case go.g.callee(r) {
-    .Some(node) => go.circle_of.get(node) == .Some(go.circle),
+    .Some(node) => go.all.is_inside(go.node, node),
     .None => inside(instr).any(fn(i) { go.goes_on(i) }),
   }
 }
 
-// Nodes that can all lead to each other, and the edges between them.
-type Circle = .{ nodes: Vector<String>, edges: Dict<String, Vector<String>> }
-
-// Where most ways lead through, by the edges that come and go. Of several that are equal, the first by its name.
-fn busiest(c: Circle) String? {
-  come: Dict<String, Int> = Dict.new()
-  for _, targets in c.edges {
-    for t in targets {
-      come[t] = come.get(t).unwrap_or(0) + 1
+// Where most ways lead through in each circle, by the edges that come and go. Of several that are equal, the first by its name.
+fn busiest(g: CallGraph, c: Circles) Vector<Int?> {
+  come := Vector.make(g.edges.len(), 0)
+  go := Vector.make(g.edges.len(), 0)
+  for nodes in c.nodes {
+    for node in nodes {
+      for target in g.edges[node] {
+        if c.is_inside(node, target) {
+          come[target] = come[target] + 1
+          go[node] = go[node] + 1
+        }
+      }
     }
   }
-  best: String? = .None
-  most := 0
-  for node in c.nodes.sort() {
-    ways := come.get(node).unwrap_or(0) * c.edges.get(node).unwrap_or([]).len()
-    if ways > most and node_may_stop(node) {
-      best = .Some(node)
-      most = ways
+  collect nodes in c.nodes {
+    best: Int? = .None
+    most := 0
+    for node in nodes {
+      ways := come[node] * go[node]
+      if node_may_stop(g, node)
+        and (ways > most
+          or ways == most and most > 0 and g.functions[node] < g.functions[best.unwrap()]) {
+        best = .Some(node)
+        most = ways
+      }
     }
+    best
   }
-  best
-}
-
-fn circles(nodes: Vector<String>, edges: Dict<String, Vector<String>>) Vector<Circle> {
-  found: Vector<Circle> = []
-  for group in graph_scc.strongly_connected(nodes, edges_between(nodes, edges)) {
-    between := edges_between(group, edges)
-    if group.len() > 1 or between.get(group[0]).unwrap_or([]).len() > 0 {
-      found = .append(.{ nodes: group, edges: between })
-    }
-  }
-  found
-}
-
-fn edges_between(nodes: Vector<String>, edges: Dict<String, Vector<String>>) Dict<
-  String,
-  Vector<String>,
-> {
-  there: Dict<String, Bool> = Dict.new()
-  for n in nodes {
-    there[n] = true
-  }
-  between: Dict<String, Vector<String>> = Dict.new()
-  for n in nodes {
-    between[n] = edges.get(n).unwrap_or([]).filter(fn(t) { there.has(t) })
-  }
-  between
 }
 
 // ── What works for long ────────────────────────────────────────────────
 
-// Functions that can take much longer than their own text says, without having to pass a check.
-fn long_ones(g: CallGraph, linked: LinkedModule, checked: Dict<String, Bool>) Dict<String, Bool> {
-  // Of functions and types.
-  long: Dict<String, Bool> = Dict.new()
-  known: Dict<String, Bool> = Dict.new()
-  for n in g.nodes {
-    known[n] = true
-  }
-  queue: Vector<String> = []
-  for f in linked.funcs {
-    if is_long(f.body) {
-      queue = .append(func_node(f.name))
+// For each node, whether it can take much longer than its own text says, without having to pass a check.
+fn long_ones(g: CallGraph, linked: LinkedModule, checked: Vector<Bool>) Vector<Bool> {
+  queue: Vector<Int> = []
+  for itself, i in parts.map(linked.funcs, fn(f) { is_long(f.body) }) {
+    if itself {
+      queue = .append(i)
     }
   }
-  callers: Dict<String, Vector<String>> = Dict.new()
-  for node, targets in g.edges {
+
+  // The host can do anything.
+  for node in linked.funcs.len()..g.first_type {
+    queue = .append(node)
+  }
+  for nodes in circles(g.edges, checked.map(fn(is_checked) { !is_checked })).nodes {
+    queue = .concat(nodes)
+  }
+  callers: Vector<Vector<Int>> = Vector.make(g.edges.len(), [])
+  for targets, node in g.edges {
     for t in targets {
-      callers[t] = callers.get(t).unwrap_or([]).append(node)
-
-      // The host can do anything.
-      if function_of(t).is_some() and !known.has(t) {
-        queue = .append(t)
-      }
+      callers[t] = .append(node)
     }
   }
-  unchecked := g.nodes.filter(fn(n) { !checked.has(function_of(n).unwrap_or("")) })
-  for circle in circles(unchecked, g.edges) {
-    queue = .concat(circle.nodes)
-  }
 
+  long := Vector.make(g.edges.len(), false)
   next := 0
   for next < queue.len() {
     node := queue[next]
     next = .inc()
-    if long.has(node) or checked.has(function_of(node).unwrap_or("")) {
+    if long[node] or checked[node] {
       continue
     }
     long[node] = true
-    queue = .concat(callers.get(node).unwrap_or([]))
+    queue = .concat(callers[node])
   }
-
-  found: Dict<String, Bool> = Dict.new()
-  for node in long.keys() {
-    case function_of(node) {
-      .Some(sym) => found[sym] = true,
-      .None => {},
-    }
-  }
-  found
+  long
 }
 
 // Whether the instructions themselves can take long.
@@ -317,7 +268,7 @@ fn only_reads(body: Vector<Instr>) Bool {
 
 // ── Inserting ──────────────────────────────────────────────────────────
 
-type Inserting = .{ works_long: Dict<String, Bool>, reads_only: Dict<String, Int> }
+type Inserting = .{ g: CallGraph, works_long: Vector<Bool>, reads_only: Dict<String, Int> }
 
 type LoopCheck = { NotNeeded, InPieces(Counted), EachRound }
 
@@ -472,7 +423,10 @@ fn passed(body: Vector<Instr>, label: String, p: Passed) Passed {
 fn is_short(ins: Inserting, body: Vector<Instr>) Bool {
   body.all(fn(instr) { !takes_long(instr)
     and case refs(instr) {
-      .Calls(sym, _) => !ins.works_long.has(sym),
+      // The checks that are there by now are no part of the graph.
+      .Calls(sym, _) => !ins.g.of_function[sym]
+        .map(fn(node) { ins.works_long[node] })
+        .unwrap_or(false),
       .CallsValue(_, _) => false,
       .Bodies(a, b) => ins.is_short_or_last(a) and ins.is_short_or_last(b),
       _ => true,

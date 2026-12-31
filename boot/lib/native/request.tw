@@ -5,6 +5,15 @@ use @std.proc
 /// A file of C that `twk` has written.
 pub type Written = .{ name: String, text: String }
 
+/// A file that is known by its hash. Its text is only asked for if somebody has to read it, which is seldom: there is an
+/// object of it from an earlier build.
+pub type Source = .{
+  name: String,
+  /// As `store.hash` gives it.
+  hash: String,
+  text: fn() Result<String, String>,
+}
+
 /// Where the C comes from.
 pub type Program = {
   /// The files of a program in Twinkle.

@@ -131,6 +131,10 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
 - [ ] `record_through_recursion`: 1.4 times
 - [ ] `int_look_up_missing` and `queens`: 1.2 times
+- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/native/collector_bench.py`, "small objects in order").
+  Some 3 ns for each object, with one thread. The heap of the compiler does not show it, and with several threads looking first is what makes marking faster. The cause is a guess: such objects have their marks in the same word, so
+  each look waits for the atomic write just before it. To try, in this order: look at the word while the reference before is still being handled, as is done for the objects themselves; keep the word that was
+  seen last in a variable, with the bits that this thread has set, and only look again if it is another word. Both leave one way for one and several threads
 - [ ] A dict in a record that another branch may need whole is copied once more than needed, since small helpers are put in place
 
 ## The same program on macOS and Linux
@@ -299,4 +303,8 @@ faster format did not help. So copying between heaps is not enough for the compi
   the code when counted by module. After steps 1 and 2 (names that stay the same, C files that stay the same), a native build of the compiler after a typical commit takes 7.6 s, and
   4.7 s of that are `twk` itself, which does everything again. Estimated for a build to Wasm: 1.5 s instead of 3.9 s. Only programs as large as the compiler gain. The danger is a missing
   dependency: an old result is used and nothing looks wrong. So a check that compares with a full build comes first
+- [ ] Hardly a folder for a build. With everything in the store, building hello again took 510 M instructions of `twk` on December 31, 2026: 211 M to compile hello to C, 174 M to go
+  through texts that are the same in each build (gone, see [the store](../design/native-backend.md)), and 92 M around the folder of the build: 42 M to remove it, 32 M to copy the
+  objects into it, 18 M to write the headers. Objects could be linked where they lie in the store, if nobody can remove them meanwhile. zig puts them in the order of their
+  names, so names that are hashes would move code after each change. And the headers could stay in the store too, in a folder under their hash. Then there is hardly a folder to make and to remove
 - [x] C output in files that stay the same, so that clang only compiles what changed: 2.9 s instead of 18 s after a typical commit

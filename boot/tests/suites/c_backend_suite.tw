@@ -7,7 +7,7 @@ use compiler.codegen.c.body.{empty_body}
 use compiler.codegen.c.expr.{CExpr, call, number}
 use compiler.codegen.c.host.{has_c_version}
 use compiler.codegen.c.instructions.{reading, writing}
-use compiler.codegen.c.literals.{float64, int32, int64, string_lines}
+use compiler.codegen.c.literals.{float64, int32, int64, string_line, string_lines}
 use compiler.codegen.c.module.{CFile, default_options, emit_c}
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.type_ids.{type_ids}
@@ -168,6 +168,22 @@ fn test_positions_are_apart() Result<Void, String> {
   linked := program([], [], [func("f", [], [], [.SpanMark(span.new(0, 0, 1)), .Unreachable])])
   plain := try c_of(linked)
   assert.is_true(!plain.contains("#line") and !plain.contains("tw_positions"))
+}
+
+// There are too many for one function of C.
+fn test_many_globals() Result<Void, String> {
+  linked := program([], [], [])
+  linked.globals = collect i in 0..120 {
+    .{ name: "g${i}", writes: .ByTopLevel, ty: .I64, init: [.I64Const(i)] }
+  }
+  c := try c_of(linked)
+  set := c.lines().filter(fn(l) { l.starts_with("  global_g") and l.contains(" = ") })
+  assert.equal(
+    set,
+    collect i in 0..120 {
+      "  global_g${i} = ${i};"
+    },
+  )
 }
 
 // A program that becomes a part of another one must not have the same names. Those of the runtime stay.
@@ -502,8 +518,23 @@ fn test_constants() Result<Void, String> {
   try assert.equal(float64(0.0), "0.0")
   try assert.equal(float64(Float.from_string("1e21").unwrap()), "1e+21")
   try assert.equal(float64(1.0 / 0.0), "__builtin_inf()")
-  try assert.equal(string_lines([]), ["\"\""])
-  assert.equal(string_lines("a\"\\?\n1é".utf8_bytes()), ["\"a\\\"\\\\\\077\\0121\\303\\251\""])
+  assert.equal(string_line("a\"\\?\n1é".utf8_bytes(), 0), "\"a\\\"\\\\\\077\\0121\\303\\251\"")
+}
+
+fn test_lines_of_strings() Result<Void, String> {
+  try assert.equal(
+    string_lines(0).map(fn(line) {
+      string_line([], line)
+    }),
+    ["\"\""],
+  )
+  for n in [1, 39, 40, 41, 80, 100] {
+    text := "0123456789".repeat(10).slice(0, n)
+    lines := string_lines(n).map(fn(line) { string_line(text.utf8_bytes(), line) })
+    try assert.is_true(lines.all(fn(line) { line.len() > 2 and line.len() <= 42 }))
+    try assert.equal(lines.join("").replace("\"", ""), text)
+  }
+  .Ok
 }
 
 fn test_names() Result<Void, String> {
@@ -820,6 +851,8 @@ pub fn suite() runner.Suite {
     .test("parentheses", test_parentheses)
     .test("long expressions are stored", test_long_expressions_are_stored)
     .test("constants", test_constants)
+    .test("start values of many globals", test_many_globals)
+    .test("lines of strings", test_lines_of_strings)
     .test("names", test_names)
     .test("what is missing is named", test_what_is_missing_is_named)
     .test("the missing client is named once", test_the_missing_client_is_named_once)
