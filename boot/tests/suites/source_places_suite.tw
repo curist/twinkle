@@ -51,7 +51,8 @@ fn test_unknown() Result<Void, String> {
   try assert.ok(u.file_id() < 0, "it is in no file")
   try assert.equal((u.start(), u.end()), (0, 0))
   try assert.ok(u.first(4).is_unknown(), "nor of a part of it")
-  assert.ok(u.merge(span.new(1, 2, 3)).is_unknown(), "nor with another place")
+  try assert.ok(u.merge(span.new(1, 2, 3)).is_unknown(), "nor with another place")
+  assert.equal(parts_of(span.new(1, 20, 30).merge(u)), (1, 20, 30))
 }
 
 fn test_longest_file() Result<Void, String> {

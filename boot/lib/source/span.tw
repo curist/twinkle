@@ -58,9 +58,13 @@ pub fn end(s: Span) Int {
   s.start() + s.len()
 }
 
-/// From the first byte of one of them to the last one, in the file of `a`.
+/// From the first byte of one of them to the last one, in the file of `a`. An unknown `b` adds nothing.
 pub fn merge(a: Span, b: Span) Span {
-  a.with_range(a.start().min(b.start()), a.end().max(b.end()))
+  if b.is_unknown() {
+    a
+  } else {
+    a.with_range(a.start().min(b.start()), a.end().max(b.end()))
+  }
 }
 
 /// Another place in the same file.

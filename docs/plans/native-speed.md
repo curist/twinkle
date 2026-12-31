@@ -180,7 +180,7 @@ Agreed, in this order. The condition for all of them: the code stays easy to rea
 | [ ] | 1. Exports registered once, not copied into each importer | A third of a check builds environments, with 366,000 functions of which 4,354 are called. This saves work more than memory. See [the design](exports-registered-once.md). Its first step is done |
 | [x] | 2. A `Span` in one number, and not an object with three | It was 18 of the 96 MB of a check. An opaque type of one field is its field on both backends. A file can have nearly 16 MB, and there can be 32,768 of them |
 | [ ] | Equal names of a file once in memory. **Not yet decided by the author** | The sources of the compiler have about 355,000 words, 55,000 if each counts once in its file. So up to about 20 of the 96 MB of a check, more than all `Span`s |
-| [ ] | 3. One function at a time through the last stages, down to its code | See [below](#one-function-at-a-time). Only after the branch `parallel-writing` |
+| [-] | 3. One function at a time through the last stages, down to its code | Looked at, and not worth it now: about 25 of 215 MB for a second walk over all functions. See [below](#one-function-at-a-time) |
 
 Found while counting, and not decided:
 
@@ -208,7 +208,7 @@ What needs all functions at once:
 | Bytes (`wasm`) | Indices of functions and types, which are only known after the linker | Bytes with places to fill in. The length of a number depends on the number, so the same bytes need a second pass over the places |
 
 So it needs two walks with a small step for the whole program between them, as in [ThinLTO](../design/separate-compilation-notes.md#thinlto-scalable-and-incremental-lto). The walks divide well between tasks. The price is a
-second preparation, or a list of needs that has to agree with it. Nobody should start on this for the 25 MB alone.
+second preparation, or a list of needs that has to agree with it. **Looked at, and not worth it now** for the 25 MB alone.
 
 ## Fewer objects
 
