@@ -45,7 +45,8 @@ compiler :=
   \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
   \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
   \\  if grep -q TOGETHER "$file"; then (cd "$here/.." && exec 3<>arrived 4<>go && echo >&3 && { [ -e opened ] || read _ <&4; }); fi
-  \\  { echo "[$file]"; cat "$file"; } > "$out"
+  \\  part=$(sed -n 's/.*[.]include ."\([^\\]*\).*/\1/p' "$file")
+  \\  { echo "[$file]"; cat "$file" $part; } > "$out"
   \\elif [ "$what" = translate ]; then
   \\  { cat "$here/assembly"; cat "$file"; } > "$out"
   \\elif [ "$what" = read ]; then
@@ -165,7 +166,8 @@ fn compiled(p: Place, req: Request) Result<Vector<String>, String> {
       if line.starts_with("renderer/") {
         line
       } else {
-        path.stem(line).concat(".c")
+        // Assembly comes as `a.s.c`.
+        "${path.basename(line).split(".")[0]}.c"
       }
     })
     .sort()
@@ -489,7 +491,7 @@ pub fn suite() runner.Suite {
             program := p.read("out")
             try assert.str_contains(program, "[plain/program.c]\nprogram")
             try assert.str_contains(program, "[renderer/program.c]\nshows errors")
-            try assert.str_contains(program, "[traced/a.s]\n")
+            try assert.str_contains(program, "[traced/a.s.c]\n")
             try assert.str_contains(program, "tw_calls_a:")
             try assert.is_false(program.contains(".loc"))
             try assert.equal(try p.compiled(req), [])
