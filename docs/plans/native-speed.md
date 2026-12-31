@@ -84,13 +84,14 @@ one check of the room for several objects (two programs faster, `bounce` 20% slo
 
 ## Less memory
 
-A build of the compiler to Wasm takes about 2.3 GB from the system, and a check 1.0 GB. After a collection at most 541 and 264 MB are still in use. So most of it is not data
+A build of the compiler to Wasm took about 2.3 GB from the system, and a check 1.0 GB, with at most 541 and 264 MB in use after a collection. Since the compiler [lets go of what no later
+step reads](#less-memory-in-the-compiler), it is 1.35 and 0.6 GB, with 246 and 101 MB in use. So most of it is still not data
 that the compiler needs, but objects waiting for the next collection, and gaps. OCaml compiles its own compiler with 200 MB, one file at a time.
 
 | | Question or idea | Source | First step |
 | --- | --- | --- | --- |
 | [x] | 1. **Where is the rest?** Without a limit it is mostly the allowance, a choice of time against memory. Near a limit it is free memory in blocks that are not empty: with 1400 MB, 406 MB of lines are spread over 1394 MB of blocks | [Immix](https://doi.org/10.1145/1375581.1375586), 2008, moves objects out of such blocks | Next: [moving-objects.md](moving-objects.md), agreed, after marking with several threads |
-| [ ] | 2. **What is kept too long?** A form of the program that no later step reads should not be alive | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Count what is alive by type after each step of the compiler |
+| [x] | 2. **What is kept too long?** Mostly the environment of each module, and all forms of the program. See [below](#less-memory-in-the-compiler) | [Safe-for-space closure conversion](https://doi.org/10.1145/345099.345125), 2000: a closure must not keep what it does not use | Done |
 | [ ] | 3. References of 32 bits, see [above](#put-aside-without-a-measurement) | [Object-relative addressing](https://doi.org/10.1007/978-3-540-73589-2_5), 2007, and V8, 2020 | Which part of the heap is references |
 | [ ] | 4. Leaner dicts | [Optimizing hash-array mapped tries](https://doi.org/10.1145/2858965.2814312) (CHAMP), 2015: less memory than Scala and Clojure, and iteration 1.3 to 6.7 times as fast | Which part of the heap is dicts, and how full their nodes are |
 | [ ] | 5. Equal types and names only once in memory | [Type-safe modular hash-consing](https://doi.org/10.1145/1159876.1159880), 2006. Values never change, so sharing cannot be seen | How many equal types there are at the end of the checks |
@@ -142,14 +143,28 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 
 ## Less memory in the compiler
 
-When the compiler builds itself, it needs about twice the memory that it needs on V8, and more than a hundred bytes that are alive for each byte of source. Small programs need little.
-Collecting more often is not the way, since that costs time everywhere.
+What was alive when the compiler built itself, in MB after a collection at the end of each step:
+
+| After | Native before | Native now | V8 before | V8 now |
+| --- | --- | --- | --- | --- |
+| checking and lowering | 391 | 173 | 432 | 208 |
+| linking the modules | 422 | 122 | 470 | 147 |
+| monomorphizing | 452 | 90 | 506 | 111 |
+| ANF | 514 | 126 | 574 | 147 |
+| optimizing | 551 | 118 | 616 | 137 |
+| making instructions | 457 | 266 | 524 | 301 |
+| linking the instructions | 465 | 245 | 654 | 253 |
+| writing Wasm | 356 | 107 | 417 | 129 |
+
+Two things were the reason. The environment of a module has all functions and types that it imports, so those of all modules together were larger than everything else known of them. And each
+form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`boot/compiler/program_steps.tw`).
+
+**A variable keeps its value until its function ends**, on both backends. So types alone are not enough: a form has to be made in a function that ends with the step that reads it.
 
 | | Idea | Why |
 | --- | --- | --- |
-| [ ] | **Count first** what is alive at the end of each stage, by type | Nobody knows yet whether old stages or many small objects are the reason |
-| [ ] | Let go of a stage when the next one has what it needs | An early stage may still be reachable from a record that is passed on |
-| [ ] | One function at a time through the last stages, down to its code | OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
+| [ ] | One environment for the prelude, which all modules share | Each module still copies all of its signatures into its own while it is checked. This would mostly save time |
+| [ ] | One function at a time through the last stages, down to its code | The most memory is needed here now, since the prepared program and all its instructions exist at the same time. OCaml does this in `asmcomp/asmgen.ml`: only one function exists as machine instructions at any time. Ours all exist at once |
 | [ ] | A `Span` in one number, and not an object with three | Each expression has two. File, start and length fit into 64 bits. Zig keeps such positions as small numbers and finds the line only for a message |
 | [ ] | Nodes in tables with numbers of 32 bits and not references, as in Zig | Large change of the whole compiler, and it makes the code harder to read. Only if the rest is not enough |
 

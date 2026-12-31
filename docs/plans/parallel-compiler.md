@@ -24,6 +24,7 @@ cores that it may use, and on Wasm all is done in one part. The reasons are in [
 | `parts.gather` | What each run found, put together in order. For tables of what is seen first, and for caches that may last for a run |
 | `parts.runs` | The results of the runs themselves |
 | `parts.after` | For things of which some need others: the result of each, which gets those of the things that it needs |
+| `parts.after_with_rest` | The same for work of which others need only the first part: they go on while the task does the rest. The compiler checks modules so, and lowers each one as the rest. What only the rest needs is never among the results, so there is no more of it than there are tasks |
 
 There are more runs than tasks, since functions differ a lot in size: a task that is done takes the next run.
 
@@ -176,6 +177,16 @@ which is close to the work of the checker:
 | 1. Types apart from the code (now) | 46,100 | 4.0 | 6.0 | 6.0 |
 | 2. `checker.tw` in layers | 42,900 | 4.0 | 6.4 | 6.4 |
 | 3. Its core divided too | 37,600 | 4.0 | 7.3 | 7.3 |
+
+**Lowering is not in the chain.** A module is lowered by the task that has checked it, but those that import it go on before that (`parts.after_with_rest`). Counted in millions of instructions, of 9,340 for checking and lowering:
+
+| | Longest chain | 4 tasks | 8 tasks |
+| --- | --- | --- | --- |
+| Those that import a module wait for both | 1,324 | 3.7 | 5.3 |
+| All modules are lowered after the last check | 1,134 | 3.7 | 5.7 |
+| Lowering is the rest of the check (now) | 998 | 3.8 | 6.2 |
+
+The second way also has to keep the types and environments of all modules until then.
 
 **1. Types apart from the code.** Most modules after the checker need no function of it, only the type `CheckResult`. The checker itself needs only the type `LintFinding`. So `check_result.tw` has `CheckResult` and the types in
 it, and `lint_finding.tw` has `LintFinding`. Only `query/stage_runner.tw` and `query/cycle_check.tw` wait for the checker, lowering and `lint.tw` do not. A module that needs a type of a large module, and none of its functions, is the

@@ -130,7 +130,7 @@ fn traced(start: Int) Result<Vector<CFile>, String> {
     ],
   )
   linked.debug_files = [
-    .{ file_id: 0, path: "main.tw", source: "ab\ncd\nef\ngh\nij\n", tree: .None },
+    .{ file_id: 0, path: "main.tw", source: "ab\ncd\nef\ngh\nij\n", functions: [] },
   ]
   options := default_options()
   options.traced_from = .Some("/root")

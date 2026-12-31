@@ -165,8 +165,15 @@ pub fn lowered_before(runner: Runner, store: cache.Store) cache.Lookup<lower_cor
   store.get_lowered(runner.path, runner.lowered_key())
 }
 
-pub fn keep_lowered(runner: Runner, store: cache.Store, lowered: lower_core.LowerResult) cache.Store {
-  store.put_lowered(runner.path, runner.lowered_key(), lowered)
+/// Keeps `found`, and counts whether the store had it.
+pub fn keep_lowered(runner: Runner, store: cache.Store, found: lower_core.LowerResult) cache.Store {
+  lookup := runner.lowered_before(store)
+
+  if lookup.value.is_some() {
+    lookup.store
+  } else {
+    lookup.store.put_lowered(runner.path, runner.lowered_key(), found)
+  }
 }
 
 fn lowered_key(runner: Runner) Int {

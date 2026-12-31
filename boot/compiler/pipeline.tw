@@ -1,13 +1,15 @@
 use @std.buffer.{Buffer}
 
-use compiler.artifacts.{CompileError, PipelineArtifacts}
-use compiler.builtins.{make_builtin_registry}
+use compiler.artifacts.{CompileError, DebugFile, Forms, PipelineArtifacts, Target}
 use compiler.codegen.c.module as c_backend
+use compiler.codegen.codegen
 use compiler.codegen.codegen.{
-  Runtime, codegen, codegen_wasm, codegen_wasm_buffer, codegen_wasm_with, link_program,
+  Instructions, Prepared, Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for,
 }
-use compiler.imports
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.wat
 use compiler.module_compiler
+use compiler.program_steps
 use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
@@ -34,14 +36,14 @@ pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
 
 /// Like `compile_source`, with what is `known` from other compilations.
 pub fn compile_source_from(known: query_cache.Store, src: String) Result<PipelineArtifacts, String> {
-  compile_source_impl(known, src, .Wasm).map(fn(done) { done.artifacts })
+  compile_source_for(known, src, .Wasm)
 }
 
 /// What a compilation finds out about the prelude, which every program needs.
 pub fn known_prelude() query_cache.Store {
-  case compile_source_impl(query_cache.empty(), "", .Wasm) {
+  case module_compiler.lower_and_keep(virtual_id(), source_state(query_cache.empty(), ""), .Wasm) {
     .Ok(done) => done.store.clear_module(virtual_path),
-    .Err(msg) => error("the prelude does not compile: ${msg}"),
+    .Err(result) => error("the prelude does not compile: ${messages_of(result, "")}"),
   }
 }
 
@@ -49,7 +51,7 @@ pub fn known_prelude() query_cache.Store {
 /// build: its eligible `pub` surface is selected into `anf.lib_exports` and any
 /// ineligible members are reported through `warnings`.
 pub fn compile_source_lib(src: String) Result<PipelineArtifacts, String> {
-  compile_source_impl(query_cache.empty(), src, .WasmLibrary).map(fn(done) { done.artifacts })
+  compile_source_for(query_cache.empty(), src, .WasmLibrary)
 }
 
 /// Like `compile_source_from`, for a native program.
@@ -57,52 +59,50 @@ pub fn compile_native_source_from(known: query_cache.Store, src: String) Result<
   PipelineArtifacts,
   String,
 > {
-  compile_source_impl(known, src, .Native).map(fn(done) { done.artifacts })
+  compile_source_for(known, src, .Native)
 }
 
-fn compile_source_impl(known: query_cache.Store, src: String, target: module_compiler.Target) Result<
-  module_compiler.CompileGraphSuccess,
+/// Like `compile_source_from`, with all forms of the program.
+pub fn compile_source_forms(known: query_cache.Store, src: String) Result<Forms, String> {
+  .Ok(program_steps.compile_forms(try lower_source(known, src, .Wasm)))
+}
+
+fn compile_source_for(known: query_cache.Store, src: String, target: Target) Result<
+  PipelineArtifacts,
   String,
 > {
-  virtual_id := identity.from_path(virtual_path)
+  program_steps.compile(fn() { lower_source(known, src, target) })
+}
 
-  // Put the source in an overlay so analyze_module finds it without disk access.
+fn lower_source(known: query_cache.Store, src: String, target: Target) Result<
+  program_steps.Separate,
+  String,
+> {
+  module_compiler
+    .lower(virtual_id(), source_state(known, src), target)
+    .map_err(fn(result) { messages_of(result, src) })
+}
+
+fn virtual_id() identity.SourceIdentity {
+  identity.from_path(virtual_path)
+}
+
+// The source is in an overlay, so that the analysis finds it without the disk.
+fn source_state(known: query_cache.Store, src: String) analyze.AnalysisState {
   ov := overlay
     .empty()
-    .put(overlay.OverlayDocument.{ identity: virtual_id, text: src, version: .None })
-
-  // Phase 1: Frontend analysis (parse → resolve → typecheck)
+    .put(overlay.OverlayDocument.{ identity: virtual_id(), text: src, version: .None })
   base := analyze.with_base_env(known)
-  a_state := analyze.new_state(base.env, base.store, ov, virtual_root)
-  a_result := analyze.analyze_module(virtual_id, base.env, a_state)
+  analyze.new_state(base.env, base.store, ov, virtual_root)
+}
 
-  if !a_result.ok {
-    return .Err(format_analysis_diags_inline(a_result.env, src, a_result.diagnostics))
+fn messages_of(result: analyze.ModuleResult, src: String) String {
+  found := if result.ok {
+    result.program_errors
+  } else {
+    result.diagnostics
   }
-
-  if a_result.program_errors.len() > 0 {
-    return .Err(format_analysis_diags_inline(a_result.env, src, a_result.program_errors))
-  }
-
-  canonical := imports.canonical_module_path(virtual_path, a_result.state.canonical_roots)
-  graph := module_compiler.compile_analyzed_graph(
-    canonical,
-    a_result.env,
-    a_result.state,
-    make_builtin_registry(),
-    target,
-    a_result.diagnostics,
-    .{ enabled: false, modules_start: 0.0 },
-  )
-
-  case graph {
-    .Ok(result) => .Ok(result),
-    .Err(msg) => if msg.starts_with("internal:") {
-      .Err(msg)
-    } else {
-      .Err("internal: ${msg}")
-    },
-  }
+  format_analysis_diags_inline(result.env, src, found)
 }
 
 /// Format analysis diagnostics using the in-memory source (for virtual paths).
@@ -151,6 +151,11 @@ pub fn compile_entry_path_from(known: query_cache.Store, path: String) Result<
   module_compiler.compile_entry_from(known, path)
 }
 
+/// Like `compile_entry_path`, with all forms of the program.
+pub fn compile_entry_path_forms(path: String) Result<Forms, CompileError> {
+  module_compiler.compile_entry_forms(path)
+}
+
 /// Check a program without compiling it to the end, and return its warnings.
 pub fn check_entry_path(path: String) Result<Vector<AnalysisDiag>, CompileError> {
   module_compiler.check_entry(path)
@@ -169,57 +174,118 @@ pub fn compile_path(path: String) Result<PipelineArtifacts, CompileError> {
   compile_entry_path(path)
 }
 
-pub fn emit_wat(artifacts: PipelineArtifacts) String {
-  codegen(artifacts.opt, artifacts.env, artifacts.builtins)
+/// A program in the instructions that both backends write. Besides, it has what they are told: where the project is, and whether
+/// the output says nothing about places in the source. It has none of the forms before it.
+pub type LinkedProgram = .{ code: LinkedModule, project_root: String, strip_debug: Bool }
+
+/// The program that `compiled` gives, with whatever else it gives. No form of the program outlives the step that reads it, because
+/// each is made in a function that ends with that step, see `program_steps`. Whoever has a program already uses `link`, and keeps it.
+pub fn link_compiled<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  (LinkedProgram, T),
+  E,
+> {
+  made := try in_instructions(compiled)
+  .Ok((made.linked(runtime_for(made.code.outline.switches)), made.besides))
+}
+
+// A form of the backend, with what is told to who writes the program.
+type InBackend<F, T> = .{
+  code: F,
+  debug_files: Vector<DebugFile>,
+  project_root: String,
+  strip_debug: Bool,
+  besides: T,
+}
+
+fn in_instructions<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  InBackend<Instructions, T>,
+  E,
+> {
+  p := try prepared(compiled)
+  .Ok(with_code(p, p.code.instructions()))
+}
+
+fn prepared<T, E>(compiled: fn() Result<(PipelineArtifacts, T), E>) Result<
+  InBackend<Prepared, T>,
+  E,
+> {
+  made := try compiled()
+  .Ok(prepare(made._0, made._1))
+}
+
+fn prepare<T>(a: PipelineArtifacts, besides: T) InBackend<Prepared, T> {
+  .{
+    code: codegen.prepare(a.opt, a.env, a.builtins),
+    debug_files: a.debug_files,
+    project_root: a.project_root,
+    strip_debug: a.strip_debug,
+    besides,
+  }
+}
+
+fn with_code<F, G, T>(p: InBackend<F, T>, code: G) InBackend<G, T> {
+  .{
+    code,
+    debug_files: p.debug_files,
+    project_root: p.project_root,
+    strip_debug: p.strip_debug,
+    besides: p.besides,
+  }
+}
+
+fn linked<T>(p: InBackend<Instructions, T>, runtime: Runtime) LinkedProgram {
+  .{
+    code: runtime.link(p.code, p.debug_files),
+    project_root: p.project_root,
+    strip_debug: p.strip_debug,
+  }
+}
+
+pub fn link(artifacts: PipelineArtifacts) LinkedProgram {
+  link_with(runtime_for(artifacts.opt.switches), artifacts)
+}
+
+/// Like `link`, with a runtime that programs share.
+pub fn link_with(runtime: Runtime, artifacts: PipelineArtifacts) LinkedProgram {
+  .{
+    code: runtime.link_program_with(
+      artifacts.opt,
+      artifacts.env,
+      artifacts.builtins,
+      artifacts.debug_files,
+    ),
+    project_root: artifacts.project_root,
+    strip_debug: artifacts.strip_debug,
+  }
+}
+
+pub fn emit_wat(program: LinkedProgram) String {
+  wat.emit_wat(program.code)
 }
 
 /// C for the program without the collector, or what it needs that has no version in C. See `emit_c`.
-pub fn emit_c(artifacts: PipelineArtifacts, missing_hosts_trap: Bool) Result<
+pub fn emit_c(program: LinkedProgram, missing_hosts_trap: Bool) Result<
   Vector<c_backend.CFile>,
   Vector<String>,
 > {
   c_backend.emit_c(
-    link_program(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files),
+    program.code,
     .{
       missing_hosts_trap,
-      traced_from: if artifacts.strip_debug {
+      traced_from: if program.strip_debug {
         .None
       } else {
-        .Some(artifacts.project_root)
+        .Some(program.project_root)
       },
       prefix: "",
     },
   )
 }
 
-pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
-  codegen_wasm(
-    artifacts.opt,
-    artifacts.env,
-    artifacts.builtins,
-    artifacts.debug_files,
-    artifacts.strip_debug,
-  )
+pub fn emit_wasm(program: LinkedProgram) Vector<Byte> {
+  codegen_wasm(program.code, program.strip_debug)
 }
 
-/// Like `emit_wasm`, with a runtime that programs share.
-pub fn emit_wasm_with(runtime: Runtime, artifacts: PipelineArtifacts) Vector<Byte> {
-  codegen_wasm_with(
-    runtime,
-    artifacts.opt,
-    artifacts.env,
-    artifacts.builtins,
-    artifacts.debug_files,
-    artifacts.strip_debug,
-  )
-}
-
-pub fn emit_wasm_buffer(artifacts: PipelineArtifacts) Buffer {
-  codegen_wasm_buffer(
-    artifacts.opt,
-    artifacts.env,
-    artifacts.builtins,
-    artifacts.debug_files,
-    artifacts.strip_debug,
-  )
+pub fn emit_wasm_buffer(program: LinkedProgram) Buffer {
+  codegen_wasm_buffer(program.code, program.strip_debug)
 }

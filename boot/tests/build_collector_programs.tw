@@ -30,7 +30,9 @@ collector := collector_in_c()
 fn write(name: String, edits: Vector<Edit>, has_traces: Bool) Result<Void, String> {
   artifacts := try collector_programs.compile("run", edits)
   artifacts.strip_debug = !has_traces
-  files := try pipeline.emit_c(artifacts, false).map_err(fn(problems) { problems.join("\n") })
+  files := try pipeline
+    .emit_c(pipeline.link(artifacts), false)
+    .map_err(fn(problems) { problems.join("\n") })
   write_c_files(
     files.append(collector),
     outside.none,

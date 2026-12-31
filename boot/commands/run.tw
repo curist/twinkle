@@ -5,8 +5,7 @@
 
 use @std.proc
 
-use commands.c_libraries.{can_be_wasm}
-use commands.common.{format_compile_error, print_warnings}
+use commands.linked.{linked_for_wasm}
 use commands.wasm_only.{exit_unless_wasm_runs}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
@@ -50,21 +49,21 @@ pub fn run_run_command(parsed: ParseResult) {
 }
 
 fn run_file(file: String, argv: Vector<String>) {
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => {
-      eprintln(format_compile_error(err))
-      proc.exit(1)
-    },
+  written := case write(file) {
+    .Some(written) => written,
+    .None => proc.exit(1),
   }
-  print_warnings(artifacts.warnings)
-  if !can_be_wasm(artifacts) {
-    proc.exit(1)
-  }
-  wasm_bytes := pipeline.emit_wasm(artifacts)
-  exit_code := proc.run_wasm(wasm_bytes, argv, artifacts.project_root)
+  exit_code := proc.run_wasm(written.wasm, argv, written.project_root)
 
   if exit_code != 0 {
     proc.exit(exit_code)
   }
+}
+
+type Written = .{ wasm: Vector<Byte>, project_root: String }
+
+// While the program runs, the compiler keeps nothing else of it.
+fn write(file: String) Written? {
+  program := try linked_for_wasm(file)
+  .Some(.{ wasm: pipeline.emit_wasm(program), project_root: program.project_root })
 }

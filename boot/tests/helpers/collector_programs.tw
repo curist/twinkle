@@ -9,11 +9,11 @@ use @std.path
 
 use commands.common.{format_compile_error}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.builtins.{make_builtin_registry}
 use compiler.codegen.codegen
 use compiler.codegen.collector_check.{check_collector}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.module_compiler
+use compiler.program_steps
 use compiler.query.analyze
 use lib.module.core_lib
 use lib.source.identity
@@ -40,24 +40,13 @@ pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, Stri
   id := identity.from_path(path.join(core_lib.root, "tests/collector/${name}.tw"))
   base := analyze.with_base_env(programs.prelude)
   state := analyze.new_state(base.env, base.store, sources, core_lib.root)
-  result := analyze.analyze_module(id, base.env, state)
-  if !result.ok {
-    return .Err(
-      format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env })),
-    )
-  }
-
-  module_compiler
-    .compile_analyzed_graph(
-      id.path,
-      result.env,
-      result.state,
-      make_builtin_registry(),
-      .Wasm,
-      result.diagnostics,
-      .{ enabled: false, modules_start: 0.0 },
-    )
-    .map(fn(done) { done.artifacts })
+  program_steps.compile(fn() {
+    module_compiler
+      .lower(id, state, .Wasm)
+      .map_err(fn(result) {
+        format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env }))
+      })
+  })
 }
 
 /// The program of `compile` before the check, which `check` does.
