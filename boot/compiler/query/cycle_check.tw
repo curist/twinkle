@@ -19,7 +19,7 @@ use compiler.query.unit.{
 }
 use compiler.resolver.{
   ExportedType, ModuleExports, OwnMethod, ResolvedEnv, TypeEntry, duplicate_method, duplicate_type,
-  extract_exports_for_module, has_top_level_statements, with_methods_of_cycle, with_types_of_cycle,
+  has_top_level_statements, with_modules_of_cycle,
 }
 use lib.source.diagnostics as diag
 use lib.source.identity
@@ -72,24 +72,22 @@ fn opaque_export_type(exported: ExportedType) ExportedType {
 }
 
 fn opaque_type_exports(exports: ModuleExports) ModuleExports {
-  .{
-    doc: exports.doc,
-    visible_types: collect exported in exports.visible_types {
-      opaque_export_type(exported)
-    },
-    support_types: collect exported in exports.support_types {
-      opaque_export_type(exported)
-    },
-    functions: exports.functions,
-    support_functions: exports.support_functions,
-    methods: exports.methods,
-    values: exports.values,
-  }
+  exports.visible_types = .map(opaque_export_type)
+  exports.hidden_types = .map(opaque_export_type)
+  exports
 }
 
 /// What the other members of an import cycle see of a member before it is checked.
 fn declared_interface(canonical: String, exports: ModuleExports, acts_on_load: Bool) ModuleInterface {
-  .{ path: canonical, exports, acts_on_load, failures: [], top_level: [], fingerprint: 0 }
+  .{
+    path: canonical,
+    exports,
+    below: Dict.new(),
+    acts_on_load,
+    failures: [],
+    top_level: [],
+    fingerprint: 0,
+  }
 }
 
 /// The closing back-edge of a cycle: the importing module and the span of the
@@ -321,9 +319,7 @@ fn resolve_group_references(
     }
 
     r := env.resolve_references(m.parsed.module, diags)
-    exports := opaque_type_exports(
-      extract_exports_for_module(r.env, m.parsed.module, m.canonical, Dict.new()),
-    )
+    exports := opaque_type_exports(r.env.extract_exports_for_cycle(m.parsed.module))
     unit.interfaces[m.canonical] = declared_interface(m.canonical, exports, acts_on_load)
     m.resolved_env = r.env
     m.resolved_diags = r.diagnostics
@@ -458,9 +454,7 @@ pub fn check_cycle(unit: Unit, key: Int?) UnitResult {
     }
 
     c := ext_env.collect_declarations_from(lm.parsed.module, unit.store.type_registry, lm.canonical)
-    decl_exports := opaque_type_exports(
-      extract_exports_for_module(c.env, lm.parsed.module, lm.canonical, Dict.new()),
-    )
+    decl_exports := opaque_type_exports(c.env.extract_exports_for_cycle(lm.parsed.module))
     unit.interfaces[lm.canonical] = declared_interface(lm.canonical, decl_exports, acts_on_load)
     member := lm
     member.decl_env = c.env
@@ -574,17 +568,17 @@ pub fn check_cycle(unit: Unit, key: Int?) UnitResult {
     // A function of the module itself hides an imported one.
     for item in mc.parsed.module.items {
       case item {
-        .Function(decl) => tc_env = .bind_function(decl.name, decl.name),
+        .Function(decl) => tc_env = .bind_function(
+          decl.name,
+          tc_env.functions[decl.name].unwrap().id,
+        ),
         _ => {},
       }
     }
 
     tc_env
   }
-  check_envs = with_types_of_cycle(check_envs)
-  check_envs = with_methods_of_cycle(collect mc, i in step_c {
-    .{ path: mc.canonical, env: check_envs[i] }
-  })
+  check_envs = with_modules_of_cycle(check_envs)
 
   // A function without a result annotation gets its type from its body, which can use
   // functions of the other members. So these types are found for the whole group first.

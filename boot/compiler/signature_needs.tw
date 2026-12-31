@@ -13,8 +13,8 @@ use .check_result.{CheckResult}
 use .contracts.{BuiltinContract}
 use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}
+use .function_id.{FunctionId}
 use .growing_types.{Flow, flows_into, growing_call_error}
-use .lower_core.calls.{builtin_type_name}
 use .mono_type.{MonoType, type_key}
 use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
 use .resolver.{FunctionSig, ResolvedEnv}
@@ -95,17 +95,15 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
       },
     )
 
-    if st.found.values().any(fn(all) { all.len() > 0 }) {
-      m.env = .with_changed_signatures(
-        collect sig in m.env.functions {
-          case st.of_member(m, sig.name) {
-            .Some(needs) => sig.needs = needs,
-            .None => {},
-          }
-
-          sig
+    for name, needs in found {
+      case m.env.functions[name] {
+        .Some(sig) => {
+          sig.needs = needs
+          m.env = .with_signature(sig)
         },
-      )
+        // The top-level statements.
+        .None => {},
+      }
     }
 
     m
@@ -214,19 +212,10 @@ pub fn failures_without_use(sig: FunctionSig) Vector<Failure> {
   }
 }
 
-// The needs of the function that `m` calls `name`, if a member defines it.
-fn of_member(st: Settling, m: Member, name: String) Vector<Need>? {
-  (path, own_name) := m.own_name(name)
-  needs := try st.found[path]
-  needs[own_name]
-}
-
-// The module that defines the function that `m` calls `name`, and its name there.
-fn own_name(m: Member, name: String) (String, String) {
-  case m.env.lookup_function_origin(name) {
-    .Some(origin) => (origin.module_path, origin.func_name),
-    .None => (m.path, name),
-  }
+// The needs of a function, if a member defines it.
+fn of_member(st: Settling, id: FunctionId) Vector<Need>? {
+  needs := try st.found[id.module]
+  needs[id.name]
 }
 
 fn mark_plain(plain: Dict<Int, Bool>, looked_at: (MonoType, String)) Dict<Int, Bool> {
@@ -287,19 +276,19 @@ fn add_use(at: UseSite, used: BodyUse) UseSite {
 
 // Add what the use of `f` needs.
 fn function(at: UseSite, f: FunctionUse) UseSite {
-  sig := case at.m.env.lookup_registered_function(f.name) {
+  sig := case at.m.env.signature_of(f.function) {
     .Some(found) => found,
     .None => return at,
   }
   at = .note_flows(sig, f)
-  needs := at.st.of_member(at.m, f.name).unwrap_or(sig.needs)
+  needs := at.st.of_member(f.function).unwrap_or(sig.needs)
 
   if needs.len() == 0 {
     return at
   }
 
   reason := at.reason
-  at.reason = .Some(reason.unwrap_or(f.name))
+  at.reason = .Some(reason.unwrap_or(f.function.name))
   args := type_args_by_name(sig, f)
 
   for need in needs {
@@ -324,10 +313,8 @@ fn note_flows(at: UseSite, sig: FunctionSig, f: FunctionUse) UseSite {
     return at
   }
 
-  (path, name) := at.m.own_name(f.name)
-
   // Only members can lead back here.
-  if !at.st.found.has(path) {
+  if !at.st.found.has(f.function.module) {
     return at
   }
 
@@ -339,7 +326,7 @@ fn note_flows(at: UseSite, sig: FunctionSig, f: FunctionUse) UseSite {
     }
 
     for flow in flows_into(
-      "${path}::${name}.${param.name}",
+      "${f.function.key()}.${param.name}",
       at.m.env.expand_aliases(f.type_args[i]),
       fn(own) {
         "${caller}.${own}"
@@ -383,7 +370,7 @@ fn key(at: UseSite, hashed: HashedType) UseSite {
       name := at.reason.unwrap_or("")
 
       // The name of a function of another module says where it is from.
-      for separator in ["::", ".", "$"] {
+      for separator in [".", "$"] {
         name = .split(separator).last().unwrap_or("")
       }
 
@@ -416,7 +403,7 @@ fn method(at: UseSite, ty: MonoType, name: String) UseSite {
   }
 
   at.seen[seen_as] = (ty, name)
-  sig := method_name_of(env, ty, name).and_then(fn(n) { env.lookup_registered_function(n) })
+  sig := env.method_signature(ty, name)
 
   if name == "eq" and !sig.map(fn(s) { is_eq_signature(s, ty) }).unwrap_or(false) {
     // Without a rule of its own, a type is compared part by part.
@@ -428,16 +415,8 @@ fn method(at: UseSite, ty: MonoType, name: String) UseSite {
   }
 
   case sig {
-    .Some(found) => at.function(.{ name: found.name, type_args: at.receiver_type_args(found, ty) }),
+    .Some(found) => at.function(.{ function: found.id, type_args: at.receiver_type_args(found, ty) }),
     .None => at,
-  }
-}
-
-fn method_name_of(env: ResolvedEnv, ty: MonoType, name: String) String? {
-  case ty {
-    .Named(tid, _) => env.lookup_type_method(tid, name),
-    .ExternRef(tid) => env.lookup_type_method(tid, name),
-    _ => env.lookup_method(try builtin_type_name(ty), name),
   }
 }
 
@@ -499,7 +478,7 @@ fn element_type(at: UseSite, ty: MonoType, contract: BuiltinContract) MonoType? 
 
   case ty {
     .Var(name) => {
-      caller := try env.lookup_registered_function(at.caller)
+      caller := try env.functions[at.caller]
       param := try caller.type_params.find(fn(p) { p.name == name })
 
       for bound in param.bounds {
@@ -520,8 +499,7 @@ fn element_type(at: UseSite, ty: MonoType, contract: BuiltinContract) MonoType? 
     .None => {},
   }
 
-  name := try method_name_of(env, ty, try contract.elem_method())
-  sig := try env.lookup_registered_function(name)
+  sig := try env.method_signature(ty, try contract.elem_method())
   told := if contract == .IndexWrite {
     sig.params[sig.params.len() - 1]
   } else {

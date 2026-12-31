@@ -247,46 +247,26 @@ pub fn check_module(id: identity.SourceIdentity, base: ResolvedEnv, state: Analy
 
 /// The module other than `canonical` with a method called `name` on the type `tid`.
 fn other_method_owner(
-  env: ResolvedEnv,
   interfaces: Dict<String, ModuleInterface>,
   canonical: String,
   tid: TypeId,
   name: String,
 ) String? {
-  for module_path, interface in interfaces {
-    exports := interface.exports
+  for path, interface in interfaces {
+    methods := interface.exports.methods[tid.id].unwrap_or([])
 
-    for exported in exports.visible_types.concat(exports.support_types) {
-      if env.method_source_tid(exported.entry) != tid {
-        continue
-      }
-
-      for method in exports.methods[exported.entry.id.id].unwrap_or([]) {
-        if method.method_name != name {
-          continue
-        }
-
-        for f in exports.functions.concat(exports.support_functions) {
-          if f.name == method.function_name {
-            owner := f.origin.map(fn(origin) { origin.module_path }).unwrap_or(module_path)
-
-            if owner != canonical {
-              return .Some(owner)
-            }
-          }
-        }
-      }
+    if path != canonical and methods.any(fn(m) { m.method_name == name }) {
+      return .Some(path)
     }
   }
 
   .None
 }
 
-/// The errors for the methods of a module on types of other modules that another one before it has too. An alias in the interface of
-/// that one can lead to any type of the program.
+/// The errors for the methods of a module on types of other modules that another one before it has too.
 fn duplicate_methods(state: AnalysisState, names: FoundNames) Vector<diag.DiagKind> {
   collect method in names.methods {
-    case other_method_owner(state.shared_env, state.interfaces, names.path, method.tid, method.name) {
+    case other_method_owner(state.interfaces, names.path, method.tid, method.name) {
       .Some(owner) => duplicate_method(method, owner),
       .None => continue,
     }
@@ -892,10 +872,8 @@ fn program_errors(state: AnalysisState, entry_env: ResolvedEnv) Vector<AnalysisD
     used = .concat(state.interfaces[path].map(fn(i) { i.top_level }).unwrap_or([]))
   }
 
-  for sig in entry_env.functions {
-    if sig.needs.len() > 0 and entry_env.lookup_function_origin(sig.name).is_none() {
-      used = .concat(signature_needs.failures_without_use(sig))
-    }
+  for _, sig in entry_env.functions {
+    used = .concat(signature_needs.failures_without_use(sig))
   }
 
   if used.len() == 0 {

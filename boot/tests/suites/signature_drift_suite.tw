@@ -21,8 +21,9 @@ use @std.testing as runner
 use compiler.base_env.{builtin_env, builtin_type_env}
 use compiler.builtins.{make_builtin_registry}
 use compiler.checker
+use compiler.function_id.{builtin_function}
 use compiler.parser
-use compiler.resolver.{lookup_function, lookup_method, lookup_registered_function}
+use compiler.resolver.{lookup_function}
 use compiler.signatures.{load_signatures, to_internal_name}
 use lib.module.loader
 
@@ -79,17 +80,14 @@ pub fn suite() runner.Suite {
 
         for group in groups {
           for sig in group.sigs {
-            internal := to_internal_name(group.receiver, sig.name)
+            name := sig.id.name
+            internal := to_internal_name(group.receiver, name)
             found := case group.receiver {
-              .None => case lookup_function(env, internal) {
-                .Some(_) => true,
-                .None => false,
-              },
-              .Some(recv) => case lookup_registered_function(env, internal) {
-                .Some(_) => case lookup_method(env, recv, sig.name) {
-                  .Some(target) => target == internal,
-                  .None => false,
-                },
+              .None => lookup_function(env, name).is_some(),
+              .Some(recv) => case env.lookup_method(recv, name) {
+                // The prelude can have the method in Twinkle.
+                .Some(id) => env.signature_of(id).is_some()
+                  and (id == builtin_function(internal) or id.name == name),
                 .None => false,
               },
             }
@@ -112,12 +110,9 @@ pub fn suite() runner.Suite {
       fn() {
         env := builtin_env()
         try assert.is_none(make_builtin_registry().entry_by_canonical("Vector.to_string"))
-        internal := to_internal_name(.Some("Vector"), "to_string")
-        try assert.is_some(lookup_registered_function(env, internal))
-        try assert.equal(
-          try lookup_method(env, "Vector", "to_string").ok_or("missing Vector.to_string method"),
-          internal,
-        )
+        id := try env.lookup_method("Vector", "to_string").ok_or("missing Vector.to_string method")
+        try assert.equal(id.name, "to_string")
+        try assert.is_some(env.signature_of(id))
         .Ok
       },
     )
@@ -131,7 +126,7 @@ pub fn suite() runner.Suite {
 
         for group in groups {
           for sig in group.sigs {
-            cn := canonical_name(group.receiver, sig.name)
+            cn := canonical_name(group.receiver, sig.id.name)
             expected[cn] = true
           }
         }

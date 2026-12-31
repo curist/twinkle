@@ -1002,6 +1002,23 @@ pub fn suite() runner.Suite {
     .suite("module_names")
     .test("own function hides an import", test_own_function_hides_import)
     .test(
+      "private types of one name keep their own methods for a contract",
+      fn() {
+        part := "type Item = .{ n: Int }\nfn to_string(i: Item) String { \"\${i.n}LETTER\" }\nfn text<T: Stringify>(x: T) String { \"\${x}\" }\npub fn shown() String { text(Item.{ n: 1 }) }"
+        assert_exits(
+          [
+            ("p/a", part.replace("LETTER", "a")),
+            ("q/b", part.replace("LETTER", "b")),
+            (
+              "main",
+              "use @std.proc\nuse p.a\nuse q.b\nif \"\${a.shown()} \${b.shown()}\" != \"1a 1b\" { proc.exit(1) }",
+            ),
+          ],
+          0,
+        )
+      },
+    )
+    .test(
       "own function hides an import for other modules of a cycle",
       test_own_function_hides_import_for_others,
     )

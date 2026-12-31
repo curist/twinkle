@@ -29,7 +29,7 @@ use compiler.query.spent.{Spent}
 use compiler.query.stage_runner.{Runner}
 use compiler.query.test_imports
 use compiler.query.uses
-use compiler.resolver.{OwnMethod, ResolveResult, ResolvedEnv, extract_exports_for_module}
+use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
 use compiler.test_blocks
 use compiler.unused_imports
@@ -251,10 +251,9 @@ pub fn with_prelude(
   for dep in dep_plan.dependencies {
     case (dep.kind, interfaces[dep.canonical_path]) {
       (.Prelude, .Some(interface)) => env = .merge_prelude_exports(
-        dep.alias,
         interface.path,
         interface.exports,
-      ),
+      ).with_modules(interface.below),
       _ => {},
     }
   }
@@ -286,9 +285,8 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
       done.spent.timings.import_lookup = done.spent.timings.import_lookup + (time.now() - t_lookup0)
     }
 
-    export_entries := interface.exports.visible_types.len()
-      + interface.exports.support_types.len() + interface.exports.functions.len()
-      + interface.exports.support_functions.len() + interface.exports.values.len()
+    export_entries := interface.exports.all_types().len()
+      + interface.exports.functions.len() + interface.exports.values.len() + interface.below.len()
 
     if unit.timed {
       done.spent.counts.import_edges = .inc()
@@ -326,10 +324,11 @@ pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, im
 }
 
 pub fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
-  case dep.items {
-    .Some(items) => env.merge_selective_imports(dep.alias, interface.path, interface.exports, items),
+  merged := case dep.items {
+    .Some(items) => env.merge_selective_imports(interface.path, interface.exports, items),
     .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
   }
+  merged.with_modules(interface.below)
 }
 
 /// The errors for names that `use` takes from a module that does not export them, and these
@@ -439,7 +438,7 @@ pub fn duplicate_imports(unit: Unit, dep_plan: DependencyPlan, env: ResolvedEnv)
       ty := exports.visible_types
         .find(fn(t) { t.name == name })
         .map(fn(t) { env.meaning_of(t.entry.id) })
-      is_function := exports.functions.any(fn(f) { f.name == name })
+      is_function := exports.public_function(name).is_some()
       is_value := !is_function and exports.values.any(fn(v) { v.name == name })
       exported := ty.is_some() or is_function or is_value
 
@@ -494,10 +493,27 @@ pub fn duplicate_imports(unit: Unit, dep_plan: DependencyPlan, env: ResolvedEnv)
   diags
 }
 
+/// What the members offer, once they are checked. The modules below one can be other members, so this is known for all first.
+fn offers_of(unit: Unit, checked: Vector<CheckResult>, settled: Vector<signature_needs.Member>) Dict<
+  String,
+  ModuleExports,
+> {
+  offers: Dict<String, ModuleExports> = Dict.new()
+
+  for m, i in settled {
+    exports := m.env.extract_exports(unit.discovered(m.path).parsed.module, checked[i].pub_values)
+    exports.types_fingerprint = fingerprint.of_types(exports)
+    offers[m.path] = exports
+  }
+
+  offers
+}
+
 /// What importers need of a checked module. `settled` is what `signature_needs` found for it.
 fn to_publish(
   unit: Unit,
   key: Int,
+  offers: Dict<String, ModuleExports>,
   methods: Vector<OwnMethod>,
   checked: CheckResult,
   settled: signature_needs.Member,
@@ -505,21 +521,24 @@ fn to_publish(
 ) cache.Published {
   canonical := settled.path
   input := unit.discovered(canonical)
-  exports := extract_exports_for_module(
-    settled.env,
-    input.parsed.module,
-    canonical,
-    checked.pub_values,
-  )
+  exports := offers[canonical].unwrap()
+  known := settled.env.known
+
+  for path, offered in offers {
+    known[path] = offered
+  }
+
+  below := exports.modules_below(canonical, known)
   .{
     key,
     interface: .{
       path: canonical,
       exports,
+      below,
       acts_on_load,
       failures: settled.failures,
       top_level: settled.top_level,
-      fingerprint: fingerprint.fingerprint_interface(canonical, exports, acts_on_load),
+      fingerprint: fingerprint.of_interface(canonical, exports, below, acts_on_load),
     },
     own_types: own_types(settled.env),
     body: if unit.is_wanted {
@@ -575,9 +594,10 @@ pub fn publish_members(
   settled := signature_needs.settle(collect c, i in checked {
     signature_needs.member(unit.members[i], c)
   })
+  offers := unit.offers_of(checked, settled)
   published := collect canonical, i in unit.members {
     unit.note(.Publishing, canonical)
-    unit.to_publish(key, names[i].methods, checked[i], settled[i], acts_on_load)
+    unit.to_publish(key, offers, names[i].methods, checked[i], settled[i], acts_on_load)
   }
   lints := if unit.lint_mode {
     collect canonical, i in unit.members {
@@ -670,12 +690,12 @@ fn imported_extern_functions(unit: Unit, dep_plan: DependencyPlan) Dict<Int, Vec
     }
 
     case unit.interfaces[dep.canonical_path] {
-      .Some(interface) => found[dep.span.start()] = collect f in interface.exports.functions {
-        if f.sig.extern_module.is_none() {
+      .Some(interface) => found[dep.span.start()] = collect sig in interface.exports.functions.values() {
+        if sig.extern_module.is_none() or !sig.is_pub {
           continue
         }
 
-        f.name
+        sig.id.name
       },
       .None => {},
     }

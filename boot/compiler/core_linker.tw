@@ -13,6 +13,7 @@ use compiler.core_ir.{
   CompiledModule, CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef,
   GlobalId, LibExport, LibExportTarget, LocalId, MatchArm, ModuleMethod,
 }
+use compiler.function_id.{FunctionId}
 use compiler.mono_type.{MonoType}
 use compiler.parts
 use compiler.resolver.{ResolvedEnv}
@@ -130,7 +131,7 @@ pub fn link(
 
   // Accumulate method table entries from all modules during linking.
   pre_dce_method_table: Dict<String, FuncId> = Dict.new()
-  pre_dce_method_names: Dict<String, String> = Dict.new()
+  pre_dce_method_names: Dict<String, FunctionId> = Dict.new()
 
   for m in modules {
     // This remap already includes:
@@ -190,13 +191,13 @@ pub fn link(
       key := table_key(method)
 
       case pre_dce_method_names[key] {
-        .Some(existing_name) => if existing_name != method.function_name {
+        .Some(existing_name) => if existing_name != method.function {
           error(
-            "linker: ambiguous method metadata for '${key}': '${existing_name}' and '${method.function_name}' both implement it (module ${m.path})",
+            "linker: ambiguous method metadata for '${key}': '${existing_name.key()}' and '${method.function.key()}' both implement it (module ${m.path})",
           )
         },
         .None => {
-          pre_dce_method_names[key] = method.function_name
+          pre_dce_method_names[key] = method.function
           pre_dce_method_table[key] = remap_func_id(method.func, remap)
         },
       }

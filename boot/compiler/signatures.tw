@@ -11,17 +11,23 @@ use @std.path
 
 use compiler.ast.{Param, TypeExpr, TypeParam, type_param_names}
 use compiler.contracts.{resolve_builtin_contract_name}
+use compiler.function_id.{builtin_function}
 use compiler.mono_type.{MonoType}
 use compiler.parser
 use compiler.resolver.{
-  FunctionSig, MethodEntry, ResolvedContractRef, ResolvedEnv, ResolvedTypeParam,
-  resolve_bound_type_args,
+  FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeParam, resolve_bound_type_args,
 }
 use lib.module.core_lib
 
 /// One file's worth of resolved signatures, tagged with an optional receiver
 /// type name.  receiver=None means the functions are free (e.g. range.tw).
-pub type SignatureGroup = .{ stem: String, receiver: String?, sigs: Vector<FunctionSig> }
+/// `names` are those of the functions in the file.
+pub type SignatureGroup = .{
+  path: String,
+  receiver: String?,
+  names: Vector<String>,
+  sigs: Vector<FunctionSig>,
+}
 
 // ── receiver mapping ─────────────────────────────────────────────────────────
 fn receiver_for_stem(stem: String) String? {
@@ -87,44 +93,21 @@ pub fn to_internal_name(receiver: String?, canonical_name: String) String {
   }
 }
 
-/// Flatten all groups into a list of FunctionSigs with internal names.
-/// These can be concatenated onto the hardcoded builtin list in base_env.
-pub fn all_internal_sigs(groups: Vector<SignatureGroup>) Vector<FunctionSig> {
-  result: Vector<FunctionSig> = []
-
-  for group in groups {
-    for sig in group.sigs {
-      internal := to_internal_name(group.receiver, sig.name)
-      result = .append(
-        FunctionSig.{
-          name: internal,
-          type_params: sig.type_params,
-          param_names: sig.param_names,
-          params: sig.params,
-          ret: sig.ret,
-          doc: sig.doc,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        },
-      )
+/// The functions of `groups` as those that the compiler builds, with internal names. If one of `prelude` has the same receiver and name, it
+/// is written in Twinkle there, and takes the place of the one in `groups`.
+pub fn as_builtins(groups: Vector<SignatureGroup>, prelude: Vector<SignatureGroup>) Vector<
+  SignatureGroup,
+> {
+  collect group in groups {
+    written := prelude
+      .filter(fn(other) { other.receiver == group.receiver })
+      .flat_map(fn(other) { other.sigs })
+    group.sigs = collect sig in group.sigs {
+      name := sig.id.name
+      sig.id = builtin_function(to_internal_name(group.receiver, name))
+      written.find(fn(other) { other.id.name == name }).unwrap_or(sig)
     }
-  }
-
-  result
-}
-
-/// Return the method-table entries that should be registered for a group.
-/// For free-function groups (receiver=None) returns an empty vector.
-pub fn group_method_entries(group: SignatureGroup) Vector<MethodEntry> {
-  case group.receiver {
-    .None => [],
-    .Some(_) => collect sig in group.sigs {
-      MethodEntry.{
-        method_name: sig.name,
-        function_name: to_internal_name(group.receiver, sig.name),
-      }
-    },
+    group
   }
 }
 
@@ -191,7 +174,7 @@ fn resolve_return_type(env: ResolvedEnv, ret_expr: TypeExpr?, type_vars: Vector<
 }
 
 // ── per-file loading ─────────────────────────────────────────────────────────
-fn load_group_from_source(src: String, stem: String, receiver: String?, env: ResolvedEnv) Result<
+fn load_group_from_source(src: String, module_path: String, receiver: String?, env: ResolvedEnv) Result<
   SignatureGroup,
   String,
 > {
@@ -239,7 +222,7 @@ fn load_group_from_source(src: String, stem: String, receiver: String?, env: Res
 
         ret := try resolve_return_type(env, decl.return_type, type_vars)
         sig := FunctionSig.{
-          name: decl.name,
+          id: .{ module: module_path, name: decl.name },
           type_params: resolved_type_params,
           param_names,
           params: param_tys,
@@ -255,7 +238,7 @@ fn load_group_from_source(src: String, stem: String, receiver: String?, env: Res
     }
   }
 
-  .Ok(SignatureGroup.{ stem, receiver, sigs })
+  .Ok(.{ path: module_path, receiver, sigs, names: sigs.map(fn(sig) { sig.id.name }) })
 }
 
 // ── public API ───────────────────────────────────────────────────────────────
@@ -302,7 +285,7 @@ pub fn load_signatures(signatures_dir: String, type_env: ResolvedEnv) Result<
         .Err(_) => return .Err("cannot read ${file_path}"),
       },
     }
-    group := try load_group_from_source(src, stem, receiver, type_env)
+    group := try load_group_from_source(src, path.normalize(file_path), receiver, type_env)
     groups = .append(group)
   }
 

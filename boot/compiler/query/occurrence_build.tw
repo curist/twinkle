@@ -18,6 +18,7 @@ use compiler.ast.{
   RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
 use compiler.check_result.{CheckResult, MethodCallInfo}
+use compiler.function_id.{FunctionId, builtin_module}
 use compiler.lower_core.helpers.{extract_type_name_expr}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.occurrences as occ
@@ -54,15 +55,13 @@ type Ctx = .{
   env: ResolvedEnv?,
   typed: CheckResult?,
   tparams: Dict<String, Int>,
-  // The functions that the module declares, as the resolver calls them.
-  functions: Dict<String, Bool>,
 }
 
 type TParamAlloc = .{ b: Builder, map: Dict<String, Int> }
 
 /// Build only the lexical occurrence layer for a parsed module.
 pub fn build_lexical(mod: String, uri: String, module: Module) occ.OccurrenceIndex {
-  ctx := Ctx.{ mod, uri, env: .None, typed: .None, tparams: Dict.new(), functions: Dict.new() }
+  ctx := Ctx.{ mod, uri, env: .None, typed: .None, tparams: Dict.new() }
   ctx.walk_module(module).indexed(ctx)
 }
 
@@ -80,7 +79,7 @@ pub fn occurrences(mod: String, uri: String, module: Module, typed: CheckResult)
 }
 
 fn with_types(mod: String, uri: String, env: ResolvedEnv, typed: CheckResult) Ctx {
-  .{ mod, uri, env: .Some(env), typed: .Some(typed), tparams: Dict.new(), functions: Dict.new() }
+  .{ mod, uri, env: .Some(env), typed: .Some(typed), tparams: Dict.new() }
 }
 
 fn indexed(b: Builder, ctx: Ctx) occ.OccurrenceIndex {
@@ -90,14 +89,6 @@ fn indexed(b: Builder, ctx: Ctx) occ.OccurrenceIndex {
 fn walk_module(ctx: Ctx, module: Module) Builder {
   b := Builder.{ symbols: [], occurrences: [], next_local: 0 }
   top_env: Env = Dict.new()
-
-  for item in module.items {
-    case item {
-      .Function(fd) => ctx.functions[fd.name] = true,
-      .ExternFunction(ed) => ctx.functions[extern_name(ed)] = true,
-      _ => {},
-    }
-  }
 
   function_env := ctx.module_values(module)
 
@@ -573,7 +564,7 @@ fn global_symbol(ctx: Ctx, name: String) (occ.SymbolKey, occ.SymbolKind)? {
 fn imported_value_key(ctx: Ctx, name: String) occ.SymbolKey? {
   env := try ctx.env
   origin := try env.value_origins[name]
-  .Some(.ModuleValue(origin.module_path, origin.func_name))
+  .Some(.ModuleValue(origin.module_path, origin.value_name))
 }
 
 fn walk_field(ctx: Ctx, b: Builder, env: Env, expr: Expr, recv: Expr, field_name: String) Builder {
@@ -662,7 +653,7 @@ fn member_key(ctx: Ctx, expr: Expr, recv: Expr, is_module: Bool, name: String) (
   }
 
   case function {
-    .Some(registered) => (ctx.registered_function_key(registered), occ.SymbolKind.Method),
+    .Some(id) => (ctx.key_of_function(id), occ.SymbolKind.Method),
     .None => (field, occ.SymbolKind.Field),
   }
 }
@@ -1011,7 +1002,7 @@ fn type_decl_key(ctx: Ctx, name: String) occ.SymbolKey {
 
 fn function_key(ctx: Ctx, env: ResolvedEnv, name: String) occ.SymbolKey {
   case env.function_bindings.get(name) {
-    .Some(registered) => ctx.registered_function_key(registered),
+    .Some(id) => ctx.key_of_function(id),
     .None => .Function(ctx.mod, name),
   }
 }
@@ -1133,22 +1124,18 @@ fn variant_key_for_type(ctx: Ctx, ty: MonoType?, variant_name: String) occ.Symbo
 
 // The method of a contract has no function of its own.
 fn method_key(ctx: Ctx, meta: MethodCallInfo) occ.SymbolKey {
-  if meta.func_name == "" {
-    .Function("", meta.method_name)
-  } else {
-    ctx.registered_function_key(meta.func_name)
+  case meta.function {
+    .Some(id) => ctx.key_of_function(id),
+    .None => .Function("", meta.method_name),
   }
 }
 
-// The compiler has functions without a module, such as `vector$get`. The path of those is empty.
-fn registered_function_key(ctx: Ctx, registered: String) occ.SymbolKey {
-  case ctx.env.and_then(fn(env) { env.lookup_function_origin(registered) }) {
-    .Some(o) => .Function(o.module_path, o.func_name),
-    .None => if ctx.functions.has(registered) {
-      .Function(ctx.mod, registered)
-    } else {
-      .Function("", registered)
-    },
+// The path of the functions of the compiler, such as `vector$get`, is empty.
+fn key_of_function(ctx: Ctx, id: FunctionId) occ.SymbolKey {
+  if id.module == builtin_module {
+    .Function("", id.name)
+  } else {
+    .Function(id.module, id.name)
   }
 }
 

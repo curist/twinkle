@@ -21,7 +21,7 @@ use .internal_error.{unexpected_program_message}
 use .mono_type.{MonoType, TypeId, stored_type, type_key}
 use .one_field.{OneFieldRecords}
 use .parts
-use .resolver.{FunctionSig, ResolvedEnv, lookup_registered_function}
+use .resolver.{FunctionSig, ResolvedEnv}
 use .symbol_names.{applied}
 use .type_util.{builtin_container_elem, contains_var, match_type_against}
 
@@ -665,7 +665,8 @@ fn recover_contract_elem(ctx: MonoCtx, recv: MonoType, contract: BuiltinContract
 
 fn function_def_sig(func: FunctionDef) FunctionSig {
   .{
-    name: func.name,
+    // Which module it is from is not known here, and nothing asks.
+    id: .{ module: "", name: func.name },
     type_params: func.type_params,
     param_names: [],
     params: collect p in func.params {
@@ -680,26 +681,14 @@ fn function_def_sig(func: FunctionDef) FunctionSig {
 }
 
 fn lookup_method_sig(ctx: MonoCtx, recv: MonoType, method_name: String) FunctionSig? {
-  fn_name := case recv {
+  function := case recv {
     .Named(tid, _) => ctx.env.lookup_type_method(tid, method_name),
     .ExternRef(tid) => ctx.env.lookup_type_method(tid, method_name),
-    .String => .Some("String.${method_name}"),
-    .Vector(_) => .Some("Vector.${method_name}"),
-    .Dict(_, _) => .Some("Dict.${method_name}"),
-    .Optional(_) => .Some("Option.${method_name}"),
-    .Result(_, _) => .Some("Result.${method_name}"),
-    .Int => .Some("Int.${method_name}"),
-    .Float => .Some("Float.${method_name}"),
-    .Bool => .Some("Bool.${method_name}"),
-    .Byte => .Some("Byte.${method_name}"),
     _ => .None,
   }
 
-  case fn_name {
-    .Some(name) => case lookup_registered_function(ctx.env, name) {
-      .Some(sig) => return .Some(sig),
-      .None => {},
-    },
+  case function.and_then(fn(id) { ctx.env.signature_of(id) }) {
+    .Some(sig) => return .Some(sig),
     .None => {},
   }
 

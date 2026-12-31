@@ -1,0 +1,18 @@
+//! Names for functions that are the same in every module.
+
+/// Which function it is, in whatever module that is asked: the module that declares it, and its name there. The name of an extern
+/// function has that of its block too: `console.log`. What a source calls a function is a `String` instead, and
+/// `function_bindings` tells which function that is.
+pub type FunctionId = .{ module: String, name: String }
+
+/// Stands for a module that declares the functions of the compiler itself. No path looks like that.
+pub builtin_module := "@builtin"
+
+pub fn builtin_function(name: String) FunctionId {
+  .{ module: builtin_module, name }
+}
+
+/// One text for each function, for a `Dict`.
+pub fn key(id: FunctionId) String {
+  "${id.module}::${id.name}"
+}
