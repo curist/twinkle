@@ -1,0 +1,14 @@
+//! What a program needs for the check of `tools/native/twinkle_task_check.h`, which looks for owners in what tasks share.
+
+use @std.proc
+
+from_env := proc.env("TWINKLE_TASK_CHECK") == .Some("1")
+
+/// Whether the ownership of all vectors and dicts is taken away before others can get them. Without this, one of a type that
+/// nothing in the program updates in place keeps the mark of an owner, since nobody ever looks at it. The check cannot tell
+/// these from mistakes: at run time a dict does not know its type.
+///
+/// Vectors and dicts of all other types are treated in the same way with and without it.
+pub fn is_checked() Bool {
+  from_env
+}

@@ -9,8 +9,9 @@
 
 use compiler.ast.{Block, Expr, Module, RecordEntry, Stmt}
 use compiler.cell_changes.{changes_of, names_of, receiver_of, uses_of}
-use compiler.checker.{CheckResult}
-use compiler.lint.{LintFinding, same_path}
+use compiler.check_result.{CheckResult}
+use compiler.lint.{same_path}
+use compiler.lint_finding.{LintFinding}
 use lib.source.report.{FixEdit}
 
 rule := "lost-update"

@@ -1,0 +1,7 @@
+type Many<T> = Vector<T>
+
+type T = Many<Int>
+
+fn f(xs: T) T {
+  xs
+}

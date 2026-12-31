@@ -11,14 +11,11 @@ use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
   TypeExpr, pattern_leaf_idents, stmt_span,
 }
+use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType, contains_meta, mono_eq}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.report.{FixEdit}
 use lib.source.span.{Span}
-
-/// A lint finding. `edits` carries machine-applicable rewrites for auto-fixable
-/// rules (empty for report-only lints).
-pub type LintFinding = .{ span: Span, message: String, rule: String, edits: Vector<FixEdit> }
 
 /// A report-only finding: no machine-applicable edits.
 fn report_finding(span: Span, message: String, rule: String) LintFinding {

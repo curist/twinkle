@@ -121,7 +121,7 @@ fn test_only_programs_with_tasks_pay() Result<Void, String> {
     "TW_STORE_CELL(",
     "TW_CHANGE_SHARED_NUMBER(",
     "TW_PUBLISH(",
-    "TW_OWNERS_OF_PROGRAM(",
+    "#define TW_OWNERS_",
     "rt_buf__lock_memory(",
     "rt_buf__unlock_memory(",
   ] {
