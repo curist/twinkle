@@ -1788,13 +1788,25 @@ rebuild-and-rebind. The operations (`Cell.new`/`get`/`set`/`update`) are in
 [docs/API.md](API.md).
 
 A cell can be shared between tasks (§15). `get` and `set` read and write the whole
-value. `update(f)` replaces the value by `f(value)` in one step: if another task
-changed the cell meanwhile, `f` is called again with the new value. **So `f` can run
-more than once**, and should only calculate: no output, no waiting, no change to
-another cell or a buffer, which would happen again each time. It is an error if `f`
-changes the same cell. `update` returns the value that it stored. A `get` followed by
-a `set` is two steps, and a change between them is lost. There is no step over two
-cells. What has to change together goes into one record in one cell.
+value. `update(f)` replaces the value by `f(value)` in one step, and returns the value
+that it stored. If another task changed the cell meanwhile, `f` is called again with
+the new value. **So `f` can run more than once**, and should only calculate: output,
+waiting, or a change to another cell or a buffer would happen again each time. A `get`
+followed by a `set` is two steps, and a change between them is lost. There is no step
+over two cells. What has to change together goes into one record in one cell.
+
+The function that `update` calls must not change the same cell, with `set` or with
+another `update`. That is a runtime error, also if the change is in a function that
+it calls, or in the update of another cell. Otherwise one of the two changes would
+be lost. The function may read the cell, which still has the old value.
+
+```tw
+total := Cell.new(1)
+total.update(fn(n) {
+  total.set(5)      // runtime error: the function changes the cell that it is called for
+  n + 1
+})
+```
 
 ### 13.7 Tuples
 

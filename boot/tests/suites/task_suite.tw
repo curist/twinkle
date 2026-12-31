@@ -429,14 +429,13 @@ pub fn suite() runner.Suite {
           woke.set(true)
         })
 
-        // If Task.yield only re-scheduled via a microtask it would starve the host timer
-        // phase, and the sleeper would not fire before the loop ended. Only a mistake gets to so many
-        // rounds, however busy the machine is.
-        rounds := 0
-
-        for !woke.get() and rounds < 100000000 {
+        // If `Task.yield` only used a microtask, timers would have to wait until the loop
+        // ends. Only a mistake gets to so many rounds, however busy the machine is.
+        for _ in 0..100000000 {
+          if woke.get() {
+            break
+          }
           Task.yield()
-          rounds = .inc()
         }
         woke_during_loop := woke.get()
         sleeper.await()
