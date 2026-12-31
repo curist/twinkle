@@ -5,7 +5,9 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.native.arm64.encode.{copy, encode, fill, load, store, word}
-use compiler.codegen.native.arm64.instructions.{Instruction, floating, general, operands, zero}
+use compiler.codegen.native.arm64.instructions.{
+  Instruction, floating, general, kept_by_calls, operands, zero,
+}
 use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Operands, Real, Register,
 }
@@ -293,12 +295,26 @@ fn test_registers_are_replaced_where_they_are_listed() Result<Void, String> {
   .Ok
 }
 
+// A call can change every register but those that it gives back, and the ones that nobody uses for values.
+fn test_registers_and_calls() Result<Void, String> {
+  destroyed := operands(.Call("f", [], [])).destroys
+  reserved := [16, 17, 18, 28, 29, 30].map(general).concat([floating(30), floating(31)])
+  all := destroyed.concat(kept_by_calls).concat(reserved)
+  try assert.equal(all.len(), 63)
+  for n in 0..31 {
+    try assert.ok(all.contains(general(n)), "nothing is said about x${n}")
+    try assert.ok(all.contains(floating(n)), "nothing is said about d${n}")
+  }
+  assert.ok(all.contains(floating(31)), "nothing is said about d31")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("arm64")
     .test("words", test_words)
     .test("a function", test_a_function)
     .test("calls are filled in", test_calls_are_filled_in)
+    .test("registers and calls", test_registers_and_calls)
     .test(
       "registers are replaced where they are listed",
       test_registers_are_replaced_where_they_are_listed,

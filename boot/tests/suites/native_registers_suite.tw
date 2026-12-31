@@ -215,7 +215,7 @@ fn test_the_check_finds_other_mistakes() Result<Void, String> {
 // The last jump of the outer loop comes before the last one of the inner loop. A value that only the start of the outer loop needs has
 // to be kept until behind both, also where the inner loop goes on.
 fn test_a_loop_that_ends_behind_the_one_around_it() Result<Void, String> {
-  busy: Vector<Instr> = (collect i in 2..12 {
+  busy: Vector<Instr> = (collect i in 4..14 {
     [Instr.LocalGet(i), .I64Const(i), .I64Mul, .LocalGet(i - 1), .I64Add, .LocalSet(i)]
   }).flat_map(fn(steps) { steps })
   count_down: Vector<Instr> = [.LocalGet(0), .I64Const(1), .I64Sub, .LocalTee(0)]
@@ -239,10 +239,13 @@ fn test_a_loop_that_ends_behind_the_one_around_it() Result<Void, String> {
         ),
       ],
     ),
+    // Whatever nobody reads would be left out.
     .LocalGet(2),
+    .LocalGet(13),
+    .I64Add,
   ]
   functions := try machine_code.in_ssa([
-    .{ name: "f", params: [.I64, .I64], results: [.I64], locals: Vector.make(10, .I64), body },
+    .{ name: "f", params: [.I64, .I64], results: [.I64], locals: Vector.make(12, .I64), body },
   ])
   for registers in [3, 6, 25] {
     try machine_code.check(machine_code.with_only(arm64, registers, 1), functions)

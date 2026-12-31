@@ -74,6 +74,33 @@ fn test_traps() Result<Void, String> {
   trap("to_int", [.F(0.0 / 0.0), .I(1)], .FloatNotAnInt)
 }
 
+// A divisor that is known needs a check only if it is one of the two that can go wrong.
+fn test_known_divisors() Result<Void, String> {
+  smallest := -9223372036854775807 - 1
+  for expected in [
+    (Instr.I64DivS, 0, "a trap", 1),
+    (.I64RemS, 0, "a trap", 1),
+    (.I64DivS, -1, "a trap", 1),
+    (.I64RemS, -1, "0", 1),
+    (.I64DivS, 2, "-4611686018427387904", 0),
+    (.I64RemS, 10, "-8", 0),
+  ] {
+    (op, divisor, result, checks) := expected
+    f := try made(func([.I64], [], [.LocalGet(0), .I64Const(divisor), op]))
+    outcome := case run_ssa.run(numbers.program([f]), "f", [.I(smallest)]) {
+      .Gives(results) => if results[0].same(.I(Int.from_string(result).unwrap_or(1))) {
+        result
+      } else {
+        "another number"
+      },
+      .Trapped(_) => "a trap",
+    }
+    try assert.equal(outcome, result)
+    try assert.equal(f.blocks.len() > 1, checks > 0)
+  }
+  .Ok
+}
+
 // Two variables that swap go around the loop, and nothing else does: not the one that holds a value for a moment.
 fn test_only_what_is_needed_goes_around() Result<Void, String> {
   f := try made(
@@ -292,6 +319,7 @@ pub fn suite() runner.Suite {
     .suite("native SSA")
     .test("programs give the same as Wasm", test_programs_give_the_same_as_wasm)
     .test("traps", test_traps)
+    .test("known divisors", test_known_divisors)
     .test("only what is needed goes around a loop", test_only_what_is_needed_goes_around)
     .test(
       "a value that does not change is no parameter",
