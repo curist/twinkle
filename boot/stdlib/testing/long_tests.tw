@@ -1,0 +1,147 @@
+//! Which tests took much of the time of a run. For whoever runs tests: `testing.run_all`, and `twk test` for all programs together.
+//!
+//! It only informs: nothing passes or fails by the clock. Times are whole microseconds, so sums are exact and every one who adds them
+//! decides the same.
+
+/// What a test or a whole program took: `us` by the clock, and the part of it in which its process worked, if somebody knows that. The rest
+/// it waited, for something outside or for a processor. With several threads it can work for longer than it took.
+pub type Took = .{ name: String, us: Int, worked: Int? }
+
+/// The times of a run: `whole` is the sum over all tests. That is more than the clock shows if several run at the same time, but only
+/// so the parts add up. `tests` has those that can stand out, and `programs` what whole programs took.
+pub type Times = .{ whole: Int, tests: Vector<Took>, programs: Vector<Took> }
+
+/// How much of a run a test has to take, in percent, so there are never more than 20 of them. And how long at least: a run of a few
+/// quick tests has nothing to tell.
+least_percent := 5
+least_us := 100000
+
+// It waited if it took more than this many times as long as it worked. On a busy machine everything takes two or three times as long.
+waits_from := 4
+
+fn stands_out(t: Took, whole: Int) Bool {
+  t.us >= least_us and t.us * 100 >= whole * least_percent
+}
+
+fn has_waited(t: Took) Bool {
+  case t.worked {
+    .Some(us) => t.us > us * waits_from,
+    .None => false,
+  }
+}
+
+/// Of a run without tests.
+pub fn none() Times {
+  .{ whole: 0, tests: [], programs: [] }
+}
+
+/// The times of these tests.
+pub fn of(tests: Vector<Took>) Times {
+  whole := tests.fold(0, fn(sum, t) { sum + t.us })
+
+  // The run that this is a part of is not shorter, so the others cannot stand out there either.
+  .{ whole, tests: tests.filter(fn(t) { t.stands_out(whole) }), programs: [] }
+}
+
+/// Both together.
+pub fn plus(a: Times, b: Times) Times {
+  .{
+    whole: a.whole + b.whole,
+    tests: a.tests.concat(b.tests),
+    programs: a.programs.concat(b.programs),
+  }
+}
+
+/// The same with what the program of these tests took itself.
+pub fn of_program(times: Times, program: Took) Times {
+  times.programs = .append(program)
+  times
+}
+
+/// As a text, by which a program tells `twk test` of its tests. Nobody knows there how much each of them worked.
+pub fn to_text(times: Times) String {
+  rows := times.tests.map(fn(t) {
+    "${t.us} ${one_line(t.name)}"
+  })
+  ["${times.whole}"].concat(rows).join("\n")
+}
+
+/// From that text. A program that told nothing has an empty one.
+pub fn from_text(text: String) Times {
+  lines := text.split("\n")
+  .{
+    whole: Int.from_string(lines[0]).unwrap_or(0),
+    tests: collect line in lines.drop_first() {
+      at := line.index_of(" ").unwrap()
+      .{ name: line[at + 1..line.len()], us: Int.from_string(line[0..at]).unwrap(), worked: .None }
+    },
+    programs: [],
+  }
+}
+
+/// What the user sees of it, the longest first: a heading and a line for each test that stands out, and for each program that did and
+/// mostly waited. Empty if there is none.
+pub fn shown(times: Times, heading: fn(String) String) String {
+  programs := times.programs
+    .filter(fn(p) { p.stands_out(times.whole) and p.has_waited() })
+    .map(fn(p) {
+      // Its tests are in the list with their parts, and these would count twice.
+      p.name = "${p.name}, all of it"
+      (p, "")
+    })
+  rows := times.tests
+    .filter(fn(t) { t.stands_out(times.whole) })
+    .map(fn(t) {
+      (t, percent(t.us, times.whole))
+    })
+    .concat(programs)
+  if rows.is_empty() {
+    return ""
+  }
+  [heading("Took long:")].concat(in_columns(rows)).join("\n")
+}
+
+/// A line for each of these, the longest first, with the part that it has of `whole`.
+pub fn listed(all: Vector<Took>, whole: Int) Vector<String> {
+  in_columns(
+    all.map(fn(t) {
+      (t, percent(t.us, whole))
+    }),
+  )
+}
+
+fn in_columns(rows: Vector<(Took, String)>) Vector<String> {
+  sorted := rows.sort_by(fn(a, b) { b._0.us.compare(a._0.us) })
+  times := to_the_right(sorted.map(fn(row) { time(row._0.us) }))
+  parts := to_the_right(sorted.map(fn(row) { row._1 }))
+  collect (t, _), i in sorted {
+    waited := if t.has_waited() {
+      " (worked ${time(t.worked.unwrap())})"
+    } else {
+      ""
+    }
+    "  ${times[i]}  ${parts[i]}  ${one_line(t.name)}${waited}"
+  }
+}
+
+fn to_the_right(column: Vector<String>) Vector<String> {
+  width := column.fold(0, fn(most, text) { most.max(text.len()) })
+  column.map(fn(text) { text.pad_start(width, " ") })
+}
+
+fn time(us: Int) String {
+  // Nothing is shown as 1000 ms.
+  if us < 999500 {
+    "${(us + 500) / 1000} ms"
+  } else {
+    "${(us.to_float() / 1000000.0).to_fixed(1)} s"
+  }
+}
+
+fn percent(us: Int, whole: Int) String {
+  "${(us * 200 + whole) / (whole * 2).max(1)}%"
+}
+
+fn one_line(name: String) String {
+  name.replace("\n", " ")
+}

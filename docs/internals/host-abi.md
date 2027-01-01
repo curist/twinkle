@@ -304,9 +304,9 @@ such a `try` does not import them.
 | Import | Signature | Description |
 |---|---|---|
 | `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
-| `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, and what a single test printed |
+| `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, what a single test printed, the `times` of `tests_ran` or `""`, and the microseconds that the run took and in which its process worked, as two numbers in one text. The second one is missing if the process ended too early |
 | `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
-| `twinkle_runtime.tests_ran` | `(i64, i64, i64) → (i32)` | How many tests of the suites passed, failed and were left out. True (1) if the host tells the user, so that the program does not |
+| `twinkle_runtime.tests_ran` | `(i64, i64, i64, ref null $String) → (i32)` | How many tests of the suites passed, failed and were left out, and `times`, which tests took long, as the text of `boot/stdlib/testing/long_tests.tw`. True (1) if the host tells the user, so that the program does not |
 
 `twk test` compiles all chosen test blocks of a project into one program. Its entry makes the values of the modules, asks for
 `chosen_test` and calls that test. The numbers follow the order of the source, which is written once, as `in_order` in

@@ -17,6 +17,12 @@ use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
 use lib.argparse.style
 use lib.module.loader
+// The module of the library, but the file here: the compiler that a build starts from does not have to know it.
+use stdlib.testing.long_tests
+use stdlib.testing.long_tests.{Times, Took}
+
+// What ran, and how long its tests took.
+type Ran = .{ stats: RunStats, times: Times }
 
 pub fn run_test_command(parsed: ParseResult) {
   cwd := proc.cwd()
@@ -35,7 +41,7 @@ pub fn run_test_command(parsed: ParseResult) {
       proc.exit(1)
     },
   }
-  results: Vector<RunStats?> = [.Some(counted(0, 0, choice.left_out))]
+  results: Vector<Ran?> = []
 
   for project, chosen in choice.blocks {
     results = .append(run_blocks(project, chosen, is_verbose, parsed))
@@ -56,12 +62,16 @@ pub fn run_test_command(parsed: ParseResult) {
     results = .append(run_program(program, forwarded, parsed))
   }
 
-  stats := counted(0, 0, 0)
+  stats := counted(0, 0, choice.left_out)
+  times := long_tests.none()
   is_compiled := true
 
   for result in results {
     case result {
-      .Some(more) => stats = plus(stats, more),
+      .Some(more) => {
+        stats = plus(stats, more.stats)
+        times = .plus(more.times)
+      },
       .None => is_compiled = false,
     }
   }
@@ -78,6 +88,11 @@ pub fn run_test_command(parsed: ParseResult) {
   }
 
   if !is_empty {
+    // The last line says whether there are failures, also if many tests took long.
+    long := times.shown(style.bold)
+    if long != "" {
+      println(long)
+    }
     println(stats.totals(options.color))
   }
 
@@ -104,13 +119,9 @@ fn counted(passed: Int, failed: Int, left_out: Int) RunStats {
 }
 
 // ── Test programs ───────────────────────────────────────────────────
-fn run_program(program: Program, forwarded: Vector<String>, parsed: ParseResult) RunStats? {
-  outcome := try of_program(
-    program.file,
-    [program.file].concat(forwarded),
-    test_choice.shown(program.file, program.root),
-    parsed,
-  )
+fn run_program(program: Program, forwarded: Vector<String>, parsed: ParseResult) Ran? {
+  name := test_choice.shown(program.file, program.root)
+  outcome := try of_program(program.file, [program.file].concat(forwarded), name, parsed)
 
   if outcome.report != "" {
     eprintln(outcome.report)
@@ -124,21 +135,26 @@ fn run_program(program: Program, forwarded: Vector<String>, parsed: ParseResult)
     println("")
   }
 
-  .Some(
-    cond {
-      // One that says nothing about its tests counts as one.
-      counts.is_empty() and has_failed => counted(0, 1, 0),
-      counts.is_empty() => counted(1, 0, 0),
-      // It can still fail after its tests.
-      has_failed and counts[1] == 0 => counted(counts[0], 1, counts[2]),
-      _ => counted(counts[0], counts[1], counts[2]),
-    },
-  )
+  stats := cond {
+    // One that says nothing about its tests counts as one.
+    counts.is_empty() and has_failed => counted(0, 1, 0),
+    counts.is_empty() => counted(1, 0, 0),
+    // It can still fail after its tests.
+    has_failed and counts[1] == 0 => counted(counts[0], 1, counts[2]),
+    _ => counted(counts[0], counts[1], counts[2]),
+  }
+  took := outcome.took(name)
+  times := if counts.is_empty() {
+    long_tests.of([took])
+  } else {
+    long_tests.from_text(outcome.times).of_program(took)
+  }
+  .Some(.{ stats, times })
 }
 
 // ── Test blocks ─────────────────────────────────────────────────────
 // Runs the tests in the order of the source, and shows the report: a mark for each, or what each one says.
-fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResult) RunStats? {
+fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResult) Ran? {
   tests := chosen.in_order()
   labels := collect (path, name) in tests {
     "${test_choice.shown(path, root)}: test \"${name}\""
@@ -149,11 +165,13 @@ fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResul
   failures: Dict<String, Vector<String>> = Dict.new()
   failed := 0
   file := ""
+  took: Vector<Took> = []
 
   for outcome, i in outcomes {
     (path, name) := tests[i]
     place := test_choice.shown(path, root)
     has_failed := outcome.code != 0
+    took = .append(outcome.took(labels[i]))
 
     if is_verbose and path != file {
       println(style.bold("── ${place} ──"))
@@ -189,5 +207,5 @@ fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResul
     println("${style.bold(place)}\n${shown.join("\n")}")
   }
 
-  .Some(counted(tests.len() - failed, failed, 0))
+  .Some(.{ stats: counted(tests.len() - failed, failed, 0), times: long_tests.of(took) })
 }

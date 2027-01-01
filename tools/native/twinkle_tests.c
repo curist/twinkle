@@ -14,6 +14,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -35,14 +36,18 @@ static int64_t blocks;
 static enum { NO_TEST, WAITS, IS_BLOCK, IS_PROGRAM } what;
 static int64_t number;
 static struct told *mine;
+// Where a test program writes what it says about times. `twk` shows nothing of it as output.
+static int notes = -1;
 
 bool tw_is_test(void) { return what != NO_TEST; }
 int64_t tw_chosen_test(void) { return number; }
 
 // ── What a test tells ─────────────────────────────────────────────────────────────────────
 
-bool tw_test_tells(int64_t passed, int64_t failed, int64_t left_out) {
+bool tw_test_tells(int64_t passed, int64_t failed, int64_t left_out, const char *times, size_t size) {
   if (what != IS_PROGRAM) return false;
+  // The last ones count, as with the numbers.
+  if (ftruncate(notes, 0) || lseek(notes, 0, SEEK_SET) || tw_write_all(notes, times, size)) tw_die("cannot write down how long the tests took");
   mine->counts[0] = passed, mine->counts[1] = failed, mine->counts[2] = left_out;
   mine->has_counts = true;
   return true;
@@ -75,7 +80,8 @@ void tw_test_report_begins(void) {
 static struct running {
   pid_t process; // 0 for none
   int64_t test;
-  int output; // or -1
+  int output; // for what it prints, or for the notes of a test program
+  uint64_t started;
 } *running;
 static struct told *told; // of each of these
 static uint32_t running_count;
@@ -148,8 +154,8 @@ static void prepare_to_wait(void) {
   sigaction(SIGTERM, &action, 0);
 }
 
-// A file for all that a test prints. It has no name, and goes when nobody has it open any more. So a process that the test has left behind can keep it, and
-// no other test ever gets the same one.
+// A file for all that a test prints, or for the notes of a test program. It has no name, and goes when nobody has it open any more. So a process that the
+// test has left behind can keep it, and no other test ever gets the same one.
 static int new_output(void) {
   const char *folder = getenv("TMPDIR");
   char path[4096];
@@ -170,12 +176,13 @@ static void begin_test(struct running *r) {
   int empty = open("/dev/null", O_RDONLY);
   if (empty < 0 || dup2(empty, 0) < 0 || (blocks && (dup2(r->output, 1) < 0 || dup2(r->output, 2) < 0))) _exit(1);
   close(empty);
+  if (!blocks && (notes = fcntl(r->output, F_DUPFD_CLOEXEC, 0)) < 0) _exit(1);
   // What it printed is there however it ends, also if the system or a library in C ends it.
   if (blocks) setvbuf(stdout, 0, _IOLBF, 0);
   close(news[0]);
   close(news[1]);
   for (uint32_t i = 0; i < tw_tests_at_once; i++) {
-    if (running[i].process || &running[i] == r) if (running[i].output >= 0) close(running[i].output);
+    if (running[i].process || &running[i] == r) close(running[i].output);
   }
   // Those of a new process. A signal that came for the other one is not waiting here.
   signal(SIGCHLD, SIG_DFL);
@@ -193,7 +200,7 @@ static bool start(int64_t test, bool *has_started) {
   struct running *r = running;
   while (r->process) r++;
   told[r - running] = (struct told){0};
-  *r = (struct running){.test = test, .output = blocks ? new_output() : -1};
+  *r = (struct running){.test = test, .output = new_output(), .started = tw_nanoseconds()};
   sigset_t held = news_signals(), before;
   sigprocmask(SIG_BLOCK, &held, &before);
   pid_t process = fork();
@@ -202,7 +209,7 @@ static bool start(int64_t test, bool *has_started) {
   sigprocmask(SIG_SETMASK, &before, 0);
   if (!process) return true;
   if (process < 0) {
-    if (r->output >= 0) close(r->output);
+    close(r->output);
     if (!running_count) give_up("the system starts no process for a test", error);
   }
   *has_started = process > 0;
@@ -210,11 +217,13 @@ static bool start(int64_t test, bool *has_started) {
   return false;
 }
 
-// The process that ran this test is gone, and `status` is what the system says about that.
-static void tell_result(struct running *r, int status) {
+static int64_t microseconds(struct timeval t) { return (int64_t)t.tv_sec * 1000000 + t.tv_usec; }
+
+// The process that ran this test is gone. `status` is what the system says about that, and `used` what it used.
+static void tell_result(struct running *r, int status, const struct rusage *used) {
   const struct told *t = &told[r - running];
   struct stat output = {0};
-  if (r->output >= 0 && fstat(r->output, &output)) give_up("cannot read what a test has printed", tw_errno());
+  if (fstat(r->output, &output)) give_up("cannot read what a test has printed", tw_errno());
   int code = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
   int64_t printed = t->has_report ? t->report_from : output.st_size;
   // A test program says with a code that it has failed, or it has shown an error already.
@@ -230,13 +239,15 @@ static void tell_result(struct running *r, int status) {
     .code = t->at_end && !code ? 0 : code ? code : 1,
     .has_counts = t->has_counts,
     .counts = {t->counts[0], t->counts[1], t->counts[2]},
+    .took = (int64_t)((tw_nanoseconds() - r->started) / 1000),
+    .worked = microseconds(used->ru_utime) + microseconds(used->ru_stime),
     .printed = (uint64_t)printed,
     .report = t->has_report ? (uint64_t)(output.st_size - printed) : strlen(reason),
   };
   tell(&result, sizeof result);
-  if (r->output >= 0) tell_part(r->output, 0, t->has_report ? output.st_size : printed);
+  tell_part(r->output, 0, t->has_report ? output.st_size : printed);
   if (!t->has_report) tell(reason, strlen(reason));
-  if (r->output >= 0) close(r->output);
+  close(r->output);
   r->process = 0;
   running_count--;
 }
@@ -271,7 +282,8 @@ static void wait_for_news(void) {
   }
   for (uint32_t i = 0; i < tw_tests_at_once; i++) {
     int status;
-    if (running[i].process && waitpid(running[i].process, &status, WNOHANG) > 0) tell_result(&running[i], status);
+    struct rusage used;
+    if (running[i].process && wait4(running[i].process, &status, WNOHANG, &used) > 0) tell_result(&running[i], status, &used);
   }
 }
 

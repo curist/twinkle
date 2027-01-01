@@ -23,7 +23,7 @@ open := fs.list_dir("/dev/fd").unwrap().map(fn(e) { e.name })
 println("open: ${open}")
 for true {
   parts := twinkle_runtime.next_result()
-  if parts.len() != 5 {
+  if parts.len() != 7 {
     println("end: ${parts}")
     break
   }

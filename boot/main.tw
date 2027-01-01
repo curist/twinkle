@@ -97,7 +97,10 @@ build_cmd := command
   )
 
 test_cmd := command
-  .make("test", "Run test blocks and the configured test programs of a project")
+  .make(
+    "test",
+    "Run test blocks and the configured test programs of a project, and name the tests that take long",
+  )
   .add_positional(
     "path",
     "A file or folder with tests (repeatable; omit for the whole project with its test entries)",
