@@ -1,0 +1,109 @@
+//! Negative numbers in patterns: what is accepted, what is an error, and what becomes of them. What programs with
+//! them do is in fixtures/syntax/negative_patterns.tw.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.editor
+use tests.helpers.modules
+use tests.helpers.quick_fixes
+
+fn errors_of(ty: String, arms: String) Vector<String> {
+  modules.messages(modules.analyzed([("main", "fn f(x: ${ty}) Int {\n  case x { ${arms} }\n}\n")]))
+}
+
+test "a negative number is a pattern wherever a number is" {
+  for (ty, arms) in [
+    ("Int", "-1 => 1, _ => 2"),
+    ("Int", "-0x7f => 1, - 2 => 2, n => n"),
+    ("Int", "-9223372036854775808 => 1, 9223372036854775807 => 2, _ => 3"),
+    ("Int", "-'a' => 1, _ => 2"),
+    ("Int", "1 => -1, -1 => -1, _ => -1"),
+    ("Int?", ".Some(-1) => 1, .Some(_) => 2, .None => 3"),
+    ("Int!Int", ".Ok(-1) => 1, Result.Err(-1) => 2, _ => 3"),
+    ("(Int, (Bool, Int))", "(-1, (true, -2)) => 1, (_, (_, -2)) => 2, _ => 3"),
+  ] {
+    try assert.equal(errors_of(ty, arms), [])
+  }
+}
+
+test "mistakes with a negative number in a pattern" {
+  no_number := "expected a number after `-` in a pattern"
+  too_large := "integer literal does not fit in `Int`"
+  no_float := "cannot match on `Float`"
+
+  for (ty, arms, expected) in [
+    ("Int", "-9223372036854775809 => 1, _ => 2", too_large),
+    ("Int", "9223372036854775808 => 1, _ => 2", too_large),
+    ("Int", "-n => 1, _ => 2", no_number),
+    ("Int", "--1 => 1, _ => 2", no_number),
+    ("Int", "-\"a\" => 1, _ => 2", no_number),
+    ("Int", "-(1, 2) => 1, _ => 2", no_number),
+    ("Int?", ".Some(-true) => 1, _ => 2", no_number),
+    ("Int", "-1.5 => 1, _ => 2", "type mismatch: expected Int, found Float"),
+    ("String", "-1 => 1, _ => 2", "type mismatch: expected String, found Int"),
+    // As in `b: Byte = -1`.
+    ("Byte", "-1 => 1, _ => 2", "type mismatch: expected Byte, found Int"),
+    ("Float?", ".Some(-1.5) => 1, _ => 2", no_float),
+    ("Float?", ".Some(1.5) => 1, _ => 2", no_float),
+    ("Int", "-1 => 1", "non-exhaustive"),
+  ] {
+    found := errors_of(ty, arms)
+    try assert.ok(
+      found.get(0).map(fn(message) { message.contains(expected) }).unwrap_or(false),
+      "${arms}: ${found}",
+    )
+  }
+}
+
+test "a second arm for the same negative number is an error" {
+  for (arms, is_twice) in [
+    ("-1 => 1, -1 => 2, _ => 3", true),
+    ("-16 => 1, -0x10 => 2, _ => 3", true),
+    ("0 => 1, -0 => 2, _ => 3", true),
+    ("-1 => 1, 1 => 2, _ => 3", false),
+    ("-1 => 1, 1 => 2, 1 => 3, _ => 3", true),
+  ] {
+    found := errors_of("Int", arms)
+    try assert.equal(found.any(fn(m) { m.contains("unreachable") }), is_twice)
+    try assert.equal(
+      found.len(),
+      if is_twice {
+        1
+      } else {
+        0
+      },
+    )
+  }
+}
+
+test "the formatter keeps the number as it is written" {
+  source := "case n {\n  -1 => 1,\n  -0xFf => 2,\n  .Some(-01) => 3,\n  (-'a', _) => 4,\n  _ => -1,\n}\n"
+  try assert.equal(try quick_fixes.formatted(source), source)
+  try assert.equal(
+    try quick_fixes.formatted("case n {- 1=>1,(-  2,_)=>2,_=>3}"),
+    "case n {\n  -1 => 1,\n  (-2, _) => 2,\n  _ => 3,\n}\n",
+  )
+}
+
+fn code_of(arms: String) String!String {
+  codegen_harness.user_func_wat(
+    "fn pick(n: Int) Int { case n { ${arms} } }\nprintln(pick(1))",
+    "pick",
+  )
+}
+
+test "numbers close to each other are looked up in a table, also below zero" {
+  close := try code_of("-2 => 12, -1 => 11, 0 => 10, 1 => 21, _ => 5")
+  try assert.ok(close.contains("array.get $rt_types__ArrayI64"), close)
+
+  // The smallest and the largest number are not 2 apart, as it may look when the difference wraps around.
+  far := try code_of("-9223372036854775808 => 1, 9223372036854775807 => 2, -5 => 3, 5 => 4, _ => 0")
+  try assert.ok(!far.contains("array.get"), far)
+}
+
+test "hover on a negative number in a pattern" {
+  marked := "x: Int? = .None\ny := case x {\n  .Some(-§1§) => 1,\n  _ => 2,\n}\n"
+  c := editor.in_folder("/negative_patterns").open("main.tw", marked.replace("§", ""))
+  _ := try c.pause().see("main.tw", marked, ["Int"])
+}

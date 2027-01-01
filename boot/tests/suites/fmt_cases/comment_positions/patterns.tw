@@ -1,0 +1,16 @@
+fn sign(n: Int?) Int {
+  case n {
+    .Some(-10) => -1,
+    .Some(1) => 1,
+    _ => 0,
+  }
+}
+
+fn apart(p: (Int, (Int, Int))) Int {
+  case p {
+    (-1, (a, _)) => a,
+    (_, rest) => rest._0,
+  }
+}
+
+println("${sign(.Some(-10))} ${apart((-1, (5, 6)))}")

@@ -445,10 +445,15 @@ WildcardPattern =
     "_" ;
 
 LiteralPattern =
-      IntLiteral
-    | CharLiteral
+      [ "-" ] IntLiteral
+    | [ "-" ] CharLiteral
     | BoolLiteral
     | StringLiteral ;
+
+(* Implementation note:
+   - After `-`, only a number can follow. `-9223372036854775808`, the smallest
+     Int, is a pattern too.
+   - Also parses [ "-" ] FloatLiteral, which the type checker rejects. *)
 
 IdentifierPattern =
     Identifier ;

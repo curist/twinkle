@@ -637,9 +637,7 @@ module.exports = grammar({
     wildcard_pattern: $ => '_',
 
     literal_pattern: $ => prec.dynamic(10, choice(
-      $.int_literal,
-      $.char_literal,
-      $.float_literal,
+      seq(optional('-'), choice($.int_literal, $.char_literal, $.float_literal)),
       $.bool_literal,
       $.string_literal,
       $.raw_string_literal,

@@ -1677,6 +1677,22 @@ values for that, so they need `_` or a name, also inside of other patterns. A `F
 not compared with a literal. A variant with a payload of type `Never` needs no arm. If the patterns
 combine in too many ways to check, the compiler says so and asks for a `_` arm.
 
+A number in a pattern can be negative, also inside of other patterns:
+
+```tw
+fn direction(step: Int?) String {
+  case step {
+    .Some(-1) => "back",
+    .Some(1) => "on",
+    .Some(_) => "a jump",
+    .None => "nowhere",
+  }
+}
+```
+
+`-` stands only before a number there. The smallest `Int`, `-9223372036854775808`, is a pattern like the others,
+and `-0x10` is the same pattern as `-16`.
+
 Arm bodies are normally expressions; terminal control flow may be written without an
 extra block:
 

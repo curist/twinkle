@@ -281,6 +281,15 @@ pub fn pattern_leaf_idents(pat: Pattern) Vector<String> {
   }
 }
 
+/// The number that `1` or `-1` stands for.
+pub fn whole_number(expr: Expr) Int? {
+  case expr.kind {
+    .IntLit(n) => .Some(n),
+    .Unary(.Neg, inner) => inner.whole_number().map(fn(n) { -n }),
+    _ => .None,
+  }
+}
+
 /// The value of a record entry written as `.{ name }`, which means `.{ name: name }`. Its id
 /// comes from the position, as a negative number to keep clear of the parser's ids.
 pub fn punned_value(entry: RecordEntry) Expr {

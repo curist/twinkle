@@ -2035,6 +2035,10 @@ fn parse_pattern(c: Cursor) PatternParse {
     return .{ value: patt, cursor: c.with_pos(start_pos + 1), diagnostics: diagnostics_out }
   }
 
+  if k == .Minus {
+    return parse_negative_pattern(c)
+  }
+
   if k == .IntLit or k == .FloatLit or k == .StringLit {
     if k == .IntLit {
       diagnostics_out = .concat(int_literal_errors(c, false))
@@ -2066,6 +2070,34 @@ fn parse_pattern(c: Cursor) PatternParse {
   diagnostics_out = .append(diag.error(c.span(), "expected pattern"))
   patt := new_pattern(.ErrorPattern, c.span())
   .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
+}
+
+// `-1`. It is the same as in an expression, except that only a number can follow the sign.
+fn parse_negative_pattern(c: Cursor) PatternParse {
+  number := c.advance()
+
+  if number.kind() != .IntLit and number.kind() != .FloatLit {
+    return .{
+      value: new_pattern(.ErrorPattern, c.span()),
+      cursor: c.advance(),
+      diagnostics: [diag.error(c.span(), "expected a number after `-` in a pattern")],
+    }
+  }
+
+  // `-9223372036854775808` is an `Int`, although the literal after the sign is not.
+  parsed := parse_prefix(number)
+  diagnostics_out := if number.kind() == .IntLit {
+    int_literal_errors(number, true)
+  } else {
+    parsed.diagnostics
+  }
+  span := c.span().merge(number.span())
+  value := new_expr(number, .Unary(.Neg, parsed.value), span)
+  .{
+    value: new_pattern(.Literal(value), span),
+    cursor: parsed.cursor,
+    diagnostics: diagnostics_out,
+  }
 }
 
 fn parse_record_literal(c: Cursor, start_pos: Int, open_cursor: Cursor) ExprParse {

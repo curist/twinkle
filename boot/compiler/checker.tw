@@ -5625,11 +5625,14 @@ fn pattern_is_irrefutable(pat: Pattern) Bool {
 fn literal_key(pat: Pattern) String? {
   case pat.kind {
     .Literal(expr) => case expr.kind {
-      .IntLit(v) => .Some("int:${v}"),
       .FloatLit(v) => .Some("float:${v}"),
       .StringLit(v) => .Some("str:${v}"),
       .BoolLit(v) => .Some("bool:${v}"),
-      _ => .None,
+      _ => expr
+        .whole_number()
+        .map(fn(v) {
+          "int:${v}"
+        }),
     },
     _ => .None,
   }
