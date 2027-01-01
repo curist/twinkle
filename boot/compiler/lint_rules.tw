@@ -212,9 +212,12 @@ pub fn describe(rule: String) RuleInfo? {
           \\records, tuples, vectors, variants and closures made of them. An
           \\arithmetic, comparison or bitwise operator is also reported if a call is
           \\an operand, as in `log(total) - total`: the call can have an effect, but
-          \\its result is lost. A call by itself is not, nor is an index or a division
-          \\that can stop the program, nor a comparison or interpolation of a type
-          \\that can bring its own function for it. The rule is report-only.
+          \\its result is lost. It does not report an index or a division that can stop the program,
+          \\or a comparison or interpolation of a type that can bring its own function for it.
+          \\
+          \\Of calls it knows the methods of built-in types that give a changed value: `xs.append(1)`
+          \\does not change `xs`, so write `xs = xs.append(1)`. And it knows the functions of the same
+          \\module that are made of nothing but such expressions. The rule is report-only.
           \\
           \\An `Option` that is only named or written down is reported by
           \\this rule and not by `unused-must-use`.
@@ -316,6 +319,30 @@ pub fn describe(rule: String) RuleInfo? {
           \\`Void` when no predicate matches, while a no-default `case` traps
           \\on an unmatched value, so no-default conds are intentionally left
           \\alone to preserve source meaning.
+        ,
+      },
+    ),
+    "lost-parameter-change" => .Some(
+      .{
+        brief: "a parameter gets a new value that nothing reads, and the caller does not see it",
+        detailed:
+          \\Values do not change. `user.name = "b"` makes a new record and gives it the name
+          \\`user`, here inside of the function only. The caller keeps the old one. Return the
+          \\new value, and take it at the call:
+          \\
+          \\    // Avoid
+          \\    fn rename(user: User) { user.name = "b" }
+          \\    rename(ann)
+          \\
+          \\    // Prefer
+          \\    fn rename(user: User) User {
+          \\      user.name = "b"
+          \\      user
+          \\    }
+          \\    ann = rename(ann)
+          \\
+          \\The same goes for `xs.append(1)`, whose result nobody uses. A change is only
+          \\reported if it is certain that nothing reads the parameter after it.
         ,
       },
     ),

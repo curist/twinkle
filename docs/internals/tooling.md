@@ -93,6 +93,14 @@ twk lint file.tw
 twk lint --only=unused-vars file.tw
 ```
 
+### Rules about values that are lost
+
+- `unused-value`: a value is computed and dropped. This includes `xs.append(1)`, which does not
+  change `xs`, and a call of a function of the same module that does nothing but compute.
+- `lost-parameter-change`: a parameter gets a new value that nothing reads, as in
+  `fn rename(u: User) { u.name = "b" }`. Only what is certain is reported: nothing after the
+  change or in a loop around it mentions the parameter, and no closure or `defer` does.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the
@@ -109,8 +117,7 @@ twk lint --only=unused-vars file.tw
 
 **Semantic** (requires typecheck):
 - Unused variable / function argument
-- Rebinding without use — if `x = expr` or `x.field = expr` is the last use
-  with no return or pass, warn that the update has no effect
+- Rebinding of a local variable without use (for parameters there is `lost-parameter-change`)
 - Dead pattern arm
 - Function return type can be simplified to `Void`
 

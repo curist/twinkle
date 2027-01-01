@@ -13,6 +13,7 @@ use compiler.imports
 use compiler.imports.{DependencyPlan}
 use compiler.lint
 use compiler.lint_finding.{LintFinding}
+use compiler.lost_changes.{with_lost_changes}
 use compiler.lost_updates.{lost_updates}
 use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType}
@@ -743,13 +744,18 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
   // Structural lints (L3/L4) from the AST visitor + type-dependent lints
   // (L2, …) collected by the checker.
   text := input.source.text
-  dropped := unused_values.with_unused_values(
-    checked.lints,
-    checked.unused_values,
-    checked.env,
-    checked.type_map,
+  known := unused_values.known(
+    input.parsed.module,
+    checked,
     text,
+    collect dep in input.dep_plan.dependencies {
+      if dep.kind != .Prelude {
+        continue
+      }
+      dep.canonical_path
+    },
   )
+  dropped := with_lost_changes(known.with_unused_values(), input.parsed.module, known)
   findings := lint
     .lint_module(input.parsed.module, checked.env, checked.type_map, text)
     .concat(dropped)

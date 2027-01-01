@@ -1,0 +1,299 @@
+//! The lint rule `lost-parameter-change`: a parameter gets a new value, as in `u.name = "b"`, and nothing reads it after
+//! that. Values do not change, so the caller sees nothing of it. Mostly the function was meant to return the new value.
+//!
+//! It only reports what is certain. What stands after the change in the text runs after it, and so does everything in a
+//! loop around both. Where a name stands for more than the parameter, or a function or a `defer` uses it, it is silent.
+
+use compiler.ast.{Block, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, param_variables}
+use compiler.lint_finding.{LintFinding}
+use compiler.unused_values
+use compiler.unused_values.{Known}
+use lib.source.span.{Span}
+
+rule := "lost-parameter-change"
+
+type Ctx = .{ known: Known }
+
+// A new value for the variable `name`. `method` is set for a call as `xs.append(3)`, whose result nobody uses.
+type Change = .{ name: String, span: Span, method: String? }
+
+type Mention = .{ name: String, at: Int }
+
+// What a function does with the variables in it. `unclear` has the names of which the text does not tell when they are
+// read, or which variable they are.
+type Seen = .{
+  changes: Vector<Change>,
+  mentions: Vector<Mention>,
+  loops: Vector<Span>,
+  unclear: Dict<String, Bool>,
+}
+
+/// `lints` with the changes that are lost. What `unused-value` says of such a one goes, as this says more.
+pub fn with_lost_changes(lints: Vector<LintFinding>, module: Module, known: Known) Vector<
+  LintFinding,
+> {
+  ctx := Ctx.{ known }
+  found := module.items.fold(
+    [],
+    fn(acc: Vector<LintFinding>, item) {
+      case item {
+        .Function(decl) => {
+          found := acc.concat(ctx.in_body(.Some(decl), param_variables(decl.params), decl.body))
+          ctx.in_block(found, decl.body)
+        },
+        .Stmt(stmt) => ctx.in_stmt(acc, stmt),
+        _ => acc,
+      }
+    },
+  )
+  reported: Dict<Int, Bool> = Dict.new()
+  for f in found {
+    reported[f.span.start()] = true
+  }
+
+  lints
+    .filter(fn(l) { l.rule != unused_values.rule or !reported.has(l.span.start()) })
+    .concat(found)
+}
+
+// ── Every function ──────────────────────────────────────────────────
+fn in_stmt(ctx: Ctx, found: Vector<LintFinding>, stmt: Stmt) Vector<LintFinding> {
+  stmt.fold_stmt(found, fn(acc, e) { ctx.in_expr(acc, e) }, fn(acc, b) { ctx.in_block(acc, b) })
+}
+
+fn in_block(ctx: Ctx, found: Vector<LintFinding>, block: Block) Vector<LintFinding> {
+  block.fold_block(
+    found,
+    fn(acc, stmt) { ctx.in_stmt(acc, stmt) },
+    fn(acc, e) { ctx.in_expr(acc, e) },
+  )
+}
+
+fn in_expr(ctx: Ctx, found: Vector<LintFinding>, expr: Expr) Vector<LintFinding> {
+  case expr.kind {
+    .Closure(params, _, body) => {
+      found = .concat(ctx.in_body(.None, param_variables(params), body))
+    },
+    _ => {},
+  }
+
+  expr.fold_parts(found, fn(acc, e) { ctx.in_expr(acc, e) }, fn(acc, b) { ctx.in_block(acc, b) })
+}
+
+// The last change of each of `params` in `body`, if nothing reads it.
+fn in_body(ctx: Ctx, decl: FunctionDecl?, params: Vector<String>, body: Block) Vector<LintFinding> {
+  if params.is_empty() {
+    return []
+  }
+
+  seen := ctx.block(.{ changes: [], mentions: [], loops: [], unclear: Dict.new() }, body)
+
+  collect name in params {
+    if seen.unclear.has(name) {
+      continue
+    }
+
+    change := case seen.changes.filter(fn(c) { c.name == name }).last() {
+      .Some(c) => c,
+      .None => continue,
+    }
+
+    // From where on the change can be read: in a loop, from its start.
+    from := seen.loops.fold(
+      change.span.end(),
+      fn(from: Int, around) {
+        if around.start() <= change.span.start() and change.span.end() <= around.end() {
+          from.min(around.start())
+        } else {
+          from
+        }
+      },
+    )
+
+    if seen.mentions.any(fn(m) { m.name == name and m.at >= from }) {
+      continue
+    }
+
+    .{ span: change.span, message: message(change, decl, params), rule, edits: [] }
+  }
+}
+
+fn message(change: Change, decl: FunctionDecl?, params: Vector<String>) String {
+  name := change.name
+  what := case change.method {
+    .Some(method) => "`${method}` gives a new value and does not change `${name}`, and nothing uses it",
+    .None => "this change of `${name}` is lost: it stays inside of the function, and nothing reads it there",
+  }
+  way_out := case decl {
+    .Some(d) => {
+      args := if params.len() == 1 {
+        name
+      } else {
+        "..."
+      }
+      "return the new value, and take it at the call: `${name} = ${d.name}(${args})`"
+    },
+    .None => "give the new value back as the result",
+  }
+  "${what}; ${way_out}"
+}
+
+// ── What a body does ────────────────────────────────────────────────
+fn block(ctx: Ctx, seen: Seen, body: Block) Seen {
+  body.fold_block(seen, fn(acc, stmt) { ctx.stmt(acc, stmt) }, fn(acc, e) { ctx.expr(acc, e) })
+}
+
+fn blur(seen: Seen, names: Vector<String>) Seen {
+  for name in names {
+    seen.unclear[name] = true
+  }
+
+  seen
+}
+
+// Nothing in `inner` tells when it runs.
+fn blur_all(seen: Seen, inner: Seen) Seen {
+  seen
+    .blur(inner.mentions.map(fn(m) { m.name }))
+    .blur(inner.changes.map(fn(c) { c.name }))
+    .blur(inner.unclear.keys())
+}
+
+fn none() Seen {
+  .{ changes: [], mentions: [], loops: [], unclear: Dict.new() }
+}
+
+fn stmt(ctx: Ctx, seen: Seen, s: Stmt) Seen {
+  on_expr := fn(acc: Seen, e: Expr) { ctx.expr(acc, e) }
+  on_block := fn(acc: Seen, b: Block) { ctx.block(acc, b) }
+
+  case s {
+    .Let(ls) => if ls.is_rebind {
+      seen = ctx.new_value(seen, ls.name, ls.value)
+      seen.changes = .append(.{ name: ls.name, span: ls.span, method: .None })
+      return seen
+    },
+    .For(f) => {
+      seen.loops = .append(f.span)
+      seen = .blur(loop_names(f.pattern, f.element_pattern, f.index))
+    },
+    .Defer(_) => return seen.blur_all(s.fold_stmt(none(), on_expr, on_block)),
+    _ => {},
+  }
+
+  s.fold_stmt(seen.blur(s.bound_names()), on_expr, on_block)
+}
+
+fn loop_names(pattern: String?, element: Pattern?, index: String?) Vector<String> {
+  names := [pattern, index].flat_map(fn(name) {
+    case name {
+      .Some(n) => [n],
+      .None => [],
+    }
+  })
+  case element {
+    .Some(p) => names.concat(p.pattern_variables()),
+    .None => names,
+  }
+}
+
+// `name` becomes `value`. What `value` reads of it only goes into the new one, unless it does more with it.
+fn new_value(ctx: Ctx, seen: Seen, name: String, value: Expr) Seen {
+  inner := ctx.expr(none(), value)
+  if ctx.known.has_no_effect(value) {
+    inner.mentions = .filter(fn(m) { m.name != name })
+  }
+
+  seen.mentions = .concat(inner.mentions)
+  seen.changes = .concat(inner.changes)
+  seen.loops = .concat(inner.loops)
+  seen.blur(inner.unclear.keys())
+}
+
+fn expr(ctx: Ctx, seen: Seen, e: Expr) Seen {
+  on_expr := fn(acc: Seen, part: Expr) { ctx.expr(acc, part) }
+  on_block := fn(acc: Seen, b: Block) { ctx.block(acc, b) }
+
+  case e.kind {
+    .Ident(name) => {
+      seen.mentions = .append(.{ name, at: e.span.start() })
+      seen
+    },
+    .Binary(.Assign, target, value) => case root_of(target) {
+      .Some(name) => {
+        seen = ctx.new_value(ctx.indexes(seen, target), name, value)
+        seen.changes = .append(.{ name, span: e.span, method: .None })
+        seen
+      },
+      .None => e.fold_parts(seen, on_expr, on_block),
+    },
+    .Call(callee, args) => case ctx.lost_call(e, callee) {
+      .Some((name, method, base)) => {
+        seen = args.fold(ctx.indexes(seen, base), on_expr)
+        seen.changes = .append(.{ name, span: e.span, method: .Some(method) })
+        seen
+      },
+      .None => e.fold_parts(seen, on_expr, on_block),
+    },
+    .Closure(params, _, body) => seen
+      .blur(param_variables(params))
+      .blur_all(ctx.block(none(), body)),
+    .Case(_, arms, _) => e.fold_parts(
+      arms.fold(seen, fn(acc, arm) { acc.blur(arm.pattern.pattern_variables()) }),
+      on_expr,
+      on_block,
+    ),
+    .Collect(ce) => {
+      seen.loops = .append(e.span)
+      e.fold_parts(
+        seen.blur(loop_names(ce.pattern, ce.element_pattern, ce.index)),
+        on_expr,
+        on_block,
+      )
+    },
+    .Record(entries) => e.fold_parts(seen.short_entries(entries), on_expr, on_block),
+    .NamedRecord(_, entries) => e.fold_parts(seen.short_entries(entries), on_expr, on_block),
+    _ => e.fold_parts(seen, on_expr, on_block),
+  }
+}
+
+// `.{ name }` reads `name`.
+fn short_entries(seen: Seen, entries: Vector<RecordEntry>) Seen {
+  for entry in entries {
+    if entry.value.is_none() {
+      seen.mentions = .append(.{ name: entry.name, at: entry.span.start() })
+    }
+  }
+
+  seen
+}
+
+// `xs` in `xs.append(3)`, if nobody uses the result, with the name of the method and what stands before it.
+fn lost_call(ctx: Ctx, call: Expr, callee: Expr) (String, String, Expr)? {
+  if !ctx.known.is_dropped(call) or !ctx.known.gives_changed_value(call) {
+    return .None
+  }
+
+  case callee.kind {
+    .Field(base, method) => .Some((try root_of(base), method, base)),
+    _ => .None,
+  }
+}
+
+// The variable that a path as `u.name` or `xs[0]` starts with.
+fn root_of(path: Expr) String? {
+  case path.kind {
+    .Ident(name) => .Some(name),
+    .Field(base, _) => root_of(base),
+    .Index(base, _) => root_of(base),
+    _ => .None,
+  }
+}
+
+fn indexes(ctx: Ctx, seen: Seen, path: Expr) Seen {
+  case path.kind {
+    .Field(base, _) => ctx.indexes(seen, base),
+    .Index(base, at) => ctx.expr(ctx.indexes(seen, base), at),
+    _ => seen,
+  }
+}
