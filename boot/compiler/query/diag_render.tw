@@ -44,6 +44,18 @@ pub fn to_report(kind: DiagKind, names: TypeNames) Report {
   }
 }
 
+// The number without a point and an exponent, if it is one of the `Int`s. 2^63 is the first that is not.
+fn whole_literal_help(value: Float) Vector<String> {
+  rule := "a literal with a point or an exponent is a `Float`"
+
+  // What is written for a 0 may be another number, as `1e-999`.
+  if value == 0.0 or value != value.trunc() or value.abs() >= 9223372036854775808.0 {
+    return [rule]
+  }
+
+  ["${rule}; without them, this number is `${value.to_int()}`"]
+}
+
 fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
   case e {
     .TypeMismatch(d) => .{
@@ -66,6 +78,12 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       title: "type mismatch",
       labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, names)}, found Void"))],
       help_lines: ["write the value on the same line as `return`: a line break ends the statement"],
+    },
+    .WantedWholeLiteral(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, names)}, found Float"))],
+      help_lines: whole_literal_help(d.value),
     },
     .UndefinedVar(d) => simple_error("undefined variable `${d.name}`", d.span, .None),
     .WrongArity(d) => simple_error(

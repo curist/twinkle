@@ -112,7 +112,8 @@ pub fn parse_int_literal(raw: String) Int {
 }
 
 /// The `Float` nearest to the literal. The host rounds the digits once; adding them up one by
-/// one would round at every digit.
+/// one would round at every digit. One that is too large gives infinity, and one that is closer to 0
+/// than to any other `Float` gives 0.
 pub fn parse_float_literal(raw: String) Float {
   Float.from_string(raw).unwrap_or(0.0)
 }

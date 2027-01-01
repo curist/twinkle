@@ -1,0 +1,59 @@
+// Numbers with an exponent are the nearest `Float`. Both compilers run this file, and it is built
+// for C too. The bits are those that other languages give for the same text.
+fn same(what: String, found: Float, bits: Int) Void {
+  if found.bits() != bits {
+    error("${what}: found ${found} with the bits ${found.bits()}, not ${bits}")
+  }
+}
+
+same("1e0", 1e0, 0x3FF0000000000000)
+same("1e5", 1e5, 0x40F86A0000000000)
+same("1.5e3", 1.5e3, 0x4097700000000000)
+same("1E3", 1E3, 0x408F400000000000)
+same("1e+6", 1e+6, 0x412E848000000000)
+same("2.5e-3", 2.5e-3, 0x3F647AE147AE147B)
+same("0e5", 0e5, 0)
+same("-0e5", -0e5, 1 << 63)
+same("1e18", 1e18, 0x43ABC16D674EC800)
+// 10^23 lies between two of them, and multiplying with ten again and again goes wrong at 10^25.
+same("1e22", 1e22, 0x4480F0CF064DD592)
+same("1e23", 1e23, 0x44B52D02C7E14AF6)
+same("-1e23", -1e23, 0x44B52D02C7E14AF6 | 1 << 63)
+same("1e25", 1e25, 0x45208B2A2C280291)
+same("8.41e21", 8.41e21, 0x447C7E83209E90B2)
+same("123456789012345678e-17", 123456789012345678e-17, 0x3FF3C0CA428C59FB)
+// The ends of the range.
+same("largest", 1.7976931348623157e308, 0x7FEFFFFFFFFFFFFF)
+same("rounded to the largest", 1.7976931348623158e308, 0x7FEFFFFFFFFFFFFF)
+same("smallest normal", 2.2250738585072014e-308, 0x0010000000000000)
+same("largest subnormal", 2.225073858507201e-308, 0x000FFFFFFFFFFFFF)
+same("smallest", 5e-324, 1)
+same("3e-324", 3e-324, 1)
+// Closer to 0 than to any other.
+same("2e-324", 2e-324, 0)
+same("1e-999", 1e-999, 0)
+same("-1e-999", -1e-999, 1 << 63)
+
+// The compiler computes some of these. It has to get what the program would get.
+fn read(text: String) Float {
+  Float.from_string(text).unwrap_or(0.0)
+}
+
+same("sum", 1e16 + 1e0, (read("1e16") + read("1")).bits())
+same("product", 1.1e-5 * 1.1e7, (read("1.1e-5") * read("1.1e7")).bits())
+same("quotient", 1e0 / 3e0, (read("1") / read("3")).bits())
+same("too large", 1e308 * 1e1, 0x7FF0000000000000)
+
+for (text, value) in [
+  ("1e18", 1e18),
+  ("1e23", 1e23),
+  ("2.5E-3", 2.5E-3),
+  ("1e+300", 1e+300),
+  ("5e-324", 5e-324),
+  ("1e-999", 1e-999),
+] {
+  same("from_string of ${text}", value, read(text).bits())
+}
+
+x := 2
+println("${1e3} ${1.5e-7} ${1e21} ${-1e5} ${1e3.to_int()} ${1e2.to_string()} ${x.to_float() * 1e1}")

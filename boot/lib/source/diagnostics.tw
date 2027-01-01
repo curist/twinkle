@@ -34,6 +34,8 @@ pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
   // A `return` without a value, where the function gives an `expected`.
   BareReturn(.{ span: Span, expected: MonoType }),
+  // A `Float` literal where an `Int` or a `Byte` is expected.
+  WantedWholeLiteral(.{ span: Span, expected: MonoType, value: Float }),
   UndefinedVar(.{ span: Span, name: String }),
   UndefinedType(.{ span: Span, name: String }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
@@ -164,6 +166,7 @@ pub fn span(kind: DiagKind) Span {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
       .BareReturn(d) => d.span,
+      .WantedWholeLiteral(d) => d.span,
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,

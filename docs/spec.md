@@ -130,6 +130,24 @@ allocated and freed; see [docs/design/buffer.md](design/buffer.md)).
   bound and be a part of others, it is equal to itself, and its text is `{}`.
   A function that is declared to return `Void` may end in a value, which is dropped (§7.10).
 
+### Numbers
+
+Digits alone are an `Int`, as `42`, and so are hexadecimal digits after `0x`. A literal with a point or an
+exponent is a `Float`: `1.5`, `1e18`, `2.5e-3`, `1E+6`. The exponent says with which power of ten the number
+before it is multiplied. There has to be a digit on both sides of a point.
+
+```tw fragment
+avogadro := 6.02214076e23
+large: Int = 1e18              // error: expected Int, found Float
+large: Int = 1000000000000000000
+```
+
+The value is the `Float` nearest to what is written, as `Float.from_string` gives it too. For a number very
+close to 0, such as `1e-999`, that is 0. A number for which there is no `Float`, such as `1e999`, is an
+error, and so is an `Int` that does not fit.
+
+An exponent is only digits, maybe with `+` or `-` before them. `1e`, `1.e5`, `1e5.2` and `1e5x` are errors.
+
 ### References (GC)
 
 * `String` — immutable, always-valid UTF-8 text.

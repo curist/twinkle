@@ -2642,6 +2642,7 @@ pub fn suite() runner.Suite {
       "snapshot: semicolon_then_other_error",
       fn() { assert_snapshot("tests/parser_errors/semicolon_then_other_error.tw") },
     )
+    .test("snapshot: exponents", fn() { assert_snapshot("tests/parser_errors/exponents.tw") })
     .test(
       "cond wildcard arm must be last",
       fn() {
