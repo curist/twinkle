@@ -19,6 +19,7 @@ use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
 use compiler.query.cursor_context
 use compiler.query.cursor_context.{ImportPrefix, RebindInfo, RebindTarget}
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.signature_help
 use compiler.query.util.{find_map}
 use compiler.resolver.{
   FunctionSig, MethodEntry, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant,
@@ -35,7 +36,9 @@ pub fn complete(snap: SemanticSnapshot, offset: Int, source: String) Vector<
 
   case ctx {
     .Member(member) => member_completions(snap, member.dot_offset, source),
-    .General(prefix) => general_completions(snap, prefix, offset),
+    .General(prefix) => argument_name_completions(snap, prefix, offset, source).concat(
+      general_completions(snap, prefix, offset),
+    ),
     .Import(ip) => import_completions(snap, ip),
     .Variant => variant_completions(snap, offset),
     .RebindContinuation(info) => rebind_continuation_completions(snap, info, source),
@@ -414,6 +417,20 @@ fn sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
     .None => "Void",
   }
   "fn(${parts.join(", ")}) ${ret}"
+}
+
+// ── Names of arguments ──────────────────────────────────────────────
+// `name:` for each parameter that the argument at the cursor can be for.
+fn argument_name_completions(snap: SemanticSnapshot, prefix: String, offset: Int, source: String) Vector<
+  lsp_completion.CompletionItem,
+> {
+  collect (name, ty) in signature_help.open_names(snap, offset, source) {
+    if !name.starts_with(prefix) {
+      continue
+    }
+
+    .{ label: "${name}:", kind: .Field, detail: .Some(ty), documentation: .None }
+  }
 }
 
 // ── General completions ─────────────────────────────────────────────

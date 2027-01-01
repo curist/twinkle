@@ -1,15 +1,13 @@
 //! Signature help query: find the active call at a cursor position and return
 //! the callee's signature with active parameter index.
 
-use compiler.ast.{
-  Argument, Block, CaseArm, CondArm, Expr, FunctionDecl, Item, RecordEntry, Stmt, StringPart,
-}
+use compiler.ast.{Block, CaseArm, CondArm, Expr, FunctionDecl, Item, RecordEntry, Stmt, StringPart}
 use compiler.check_result.{CheckResult}
 use compiler.query.call_resolve
 use compiler.query.cursor_context
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.written_arguments.{ArgumentAt, argument_at}
 use compiler.resolver.{FunctionSig, ResolvedEnv}
-use lib.source.span.{Span}
 
 pub type SignatureHelpResult = .{
   name: String,
@@ -19,6 +17,11 @@ pub type SignatureHelpResult = .{
 }
 
 pub fn signature_help(snap: SemanticSnapshot, byte_offset: Int, source: String) SignatureHelpResult? {
+  call := try call_at(snap, byte_offset, source)
+  build_result(call)
+}
+
+fn call_at(snap: SemanticSnapshot, byte_offset: Int, source: String) CallAt? {
   // Try AST-based approach first (works when code is complete)
   case snap.parsed {
     .Some(parsed) => case snap.typed {
@@ -40,11 +43,11 @@ pub fn signature_help(snap: SemanticSnapshot, byte_offset: Int, source: String) 
 
   // Fall back to source-scanning when AST resolution fails or code is incomplete
   env := try snap.best_env()
-  source_scan_signature_help(env, byte_offset, source)
+  scanned_call(env, byte_offset, source)
 }
 
 // ── Call site finding ──────────────────────────────────────────────
-type CallInfo = .{ callee: Expr, args: Vector<Argument>, call_span: Span }
+type CallInfo = .{ callee: Expr }
 
 fn find_call_in_item(item: Item, offset: Int) CallInfo? {
   case item {
@@ -129,7 +132,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) CallInfo? {
 
       // Check if cursor is in the argument area (after callee)
       if offset > callee.span.end() {
-        return .Some(.{ callee, args, call_span: expr.span })
+        return .Some(.{ callee })
       }
 
       // Cursor is on the callee itself — check inside callee
@@ -236,8 +239,7 @@ fn find_call_in_interp(parts: Vector<StringPart>, offset: Int) CallInfo? {
 }
 
 // ── Signature resolution ──────────────────────────────────────────
-fn resolve_call(info: CallInfo, typed: CheckResult, source: String, byte_offset: Int) SignatureHelpResult? {
-  active := info.compute_active_parameter(byte_offset, source)
+fn resolve_call(info: CallInfo, typed: CheckResult, source: String, byte_offset: Int) CallAt? {
   ci := try call_resolve.resolve_callee(info.callee, typed)
 
   // Method sugar with a receiver instantiates the signature from the receiver's
@@ -250,20 +252,23 @@ fn resolve_call(info: CallInfo, typed: CheckResult, source: String, byte_offset:
     },
     .None => ci.sig,
   }
-  skip := if ci.has_receiver {
-    1
-  } else {
-    0
-  }
-  build_result(display_sig, active, typed.env, skip)
+  .Some(
+    .{
+      signature: typed.env.as_shown(display_sig),
+      has_receiver: ci.has_receiver,
+      env: typed.env,
+      argument: argument_at(source, info.callee.span.end(), byte_offset),
+    },
+  )
 }
 
-fn build_result(sig: FunctionSig, active: Int, env: ResolvedEnv, skip: Int) SignatureHelpResult? {
-  sig = env.as_shown(sig)
+fn build_result(call: CallAt) SignatureHelpResult? {
+  sig := call.signature
+  env := call.env
   param_labels: Vector<String> = []
   parts: Vector<String> = []
 
-  for i in skip..sig.params.len() {
+  for i in call.first_parameter()..sig.params.len() {
     ty_text := env.ty_to_string_env(sig.params[i])
     label := if i < sig.param_names.len() and sig.param_names[i] != "" {
       "${sig.param_names[i]}: ${ty_text}"
@@ -281,45 +286,74 @@ fn build_result(sig: FunctionSig, active: Int, env: ResolvedEnv, skip: Int) Sign
   name := env.shown_function_name(sig.id)
   full_label := "fn ${name}(${parts.join(", ")}) ${ret}"
 
-  .Some(.{ name, label: full_label, param_labels, active_parameter: active })
+  .Some(.{ name, label: full_label, param_labels, active_parameter: call.active_parameter() })
 }
 
-fn compute_active_parameter(info: CallInfo, byte_offset: Int, source: String) Int {
-  // Count commas in the source between the opening paren and cursor,
-  // being careful to skip nested parens/brackets/braces.
-  // Use utf8_bytes for correct byte-level indexing (spans are byte offsets).
-  bytes := source.utf8_bytes()
-  start := info.callee.span.end()
-  depth := 0
-  commas := 0
+/// The parameters of the call around a place, and the argument there. `signature` is as its call shows it, and begins with
+/// the receiver if that is not one of the arguments.
+type CallAt = .{
+  signature: FunctionSig,
+  has_receiver: Bool,
+  env: ResolvedEnv,
+  argument: ArgumentAt,
+}
 
-  for i in start..byte_offset {
-    if i >= bytes.len() {
-      return commas
+fn first_parameter(call: CallAt) Int {
+  if call.has_receiver {
+    1
+  } else {
+    0
+  }
+}
+
+// The places of the parameters that no other argument is for.
+fn open_parameters(call: CallAt) Vector<Int> {
+  first := call.first_parameter() + call.argument.unnamed_before
+  names := call.signature.param_names
+
+  collect i in first..call.signature.params.len() {
+    if names.get(i).map(fn(name) { call.argument.other_names.contains(name) }).unwrap_or(false) {
+      continue
     }
 
-    b := bytes[i].to_int()
+    i
+  }
+}
 
-    if b == 40 or b == 91 or b == 123 {
-      // ( [ {
-      depth = .inc()
-    } else if b == 41 or b == 93 or b == 125 {
-      // ) ] }
-      depth = .dec()
-    } else if b == 44 and depth == 1 {
-      // , at depth 1
-      commas = .inc()
-    }
+// Which of the shown parameters the argument is for: that of its name, or the first one that is open. After the last
+// one, none.
+fn active_parameter(call: CallAt) Int {
+  named := call.argument.name.and_then(fn(name) {
+    call.signature.param_names.position(fn(n) { n == name })
+  })
+  at := named.or_else(fn() { call.open_parameters().get(0) }).unwrap_or(call.signature.params.len())
+  at - call.first_parameter()
+}
+
+/// The names that the argument at `byte_offset` could be given, with their types. None if its first word is complete.
+pub fn open_names(snap: SemanticSnapshot, byte_offset: Int, source: String) Vector<(String, String)> {
+  call := case call_at(snap, byte_offset, source) {
+    .Some(found) => found,
+    .None => return [],
   }
 
-  commas
+  if !call.argument.can_begin {
+    return []
+  }
+
+  collect i in call.open_parameters() {
+    case call.signature.param_names.get(i) {
+      .Some(name) => (name, call.env.ty_to_string_env(call.signature.params[i])),
+      .None => continue,
+    }
+  }
 }
 
 // ── Source-scanning fallback ──────────────────────────────────────
 // When the AST is incomplete (user is typing), scan backward from the cursor
 // to find the enclosing open paren, extract the function name before it,
-// count commas for active parameter, and look up the signature.
-fn source_scan_signature_help(env: ResolvedEnv, byte_offset: Int, source: String) SignatureHelpResult? {
+// and look up the signature.
+fn scanned_call(env: ResolvedEnv, byte_offset: Int, source: String) CallAt? {
   call := try cursor_context.call_at(source, byte_offset)
   name := call.name
 
@@ -337,7 +371,14 @@ fn source_scan_signature_help(env: ResolvedEnv, byte_offset: Int, source: String
       }
     },
   }
-  build_result(sig, call.active_parameter, env, 0)
+  .Some(
+    .{
+      signature: env.as_shown(sig),
+      has_receiver: false,
+      env,
+      argument: argument_at(source, call.paren_offset, byte_offset),
+    },
+  )
 }
 
 fn find_last_dot(s: String) Int {

@@ -40,8 +40,11 @@ pub fn references_to(snap: SemanticSnapshot, target: occ.Occurrence, include_dec
       continue
     }
 
-    // The two of a shorthand can be of one symbol.
-    if out.last().map(fn(l) { l.uri == loc.uri and l.span == loc.span }).unwrap_or(false) {
+    // The two of a shorthand can be of one symbol, as in `fn f(n: Int) { f(n:) }`.
+    last := out.len() - 1
+
+    if last >= 0 and out[last].uri == loc.uri and out[last].span == loc.span {
+      out[last].role = .Reference
       continue
     }
 
@@ -67,12 +70,15 @@ fn places_of(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocatio
   }
 
   if !uses.is_shared(key) {
-    return collect site in index.occurrences_for_symbol(key) {
-      .{ uri: index.uri, span: site.span, name: site.name, role: site.role }
-    }
+    return places_in(index, key)
   }
 
-  out: Vector<ReferenceLocation> = []
+  // What `uses` leaves out.
+  own := case key {
+    .Parameter(module, _, _) => semantic.occurrences_of(snap.cache, module),
+    _ => .None,
+  }
+  out := own.map(fn(found) { places_in(found, key) }).unwrap_or([])
 
   for module in semantic.uses_of_modules(snap.cache) {
     for use_ in module.uses.of_symbol(key) {
@@ -89,6 +95,12 @@ fn places_of(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocatio
   }
 
   out
+}
+
+fn places_in(index: occ.OccurrenceIndex, key: occ.SymbolKey) Vector<ReferenceLocation> {
+  collect site in index.occurrences_for_symbol(key) {
+    .{ uri: index.uri, span: site.span, name: site.name, role: site.role }
+  }
 }
 
 fn sorted(locations: Vector<ReferenceLocation>) Vector<ReferenceLocation> {

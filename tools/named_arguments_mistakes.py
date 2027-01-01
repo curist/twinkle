@@ -8,13 +8,21 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['tests/programs/named_arguments.tw']
+SUITES = ['tests/programs/named_arguments.tw', 'tests/programs/named_arguments_in_editor.tw']
 PARSER = 'compiler/parser.tw'
 PLACED = 'compiler/placed_arguments.tw'
 CHECKER = 'compiler/checker.tw'
 CALLS = 'compiler/lower_core/calls.tw'
 PRINTER = 'compiler/fmt/printer.tw'
 LINT = 'compiler/lint.tw'
+WRITTEN = 'compiler/query/written_arguments.tw'
+SIGNATURE = 'compiler/query/signature_help.tw'
+COMPLETION = 'compiler/query/completion.tw'
+HINTS = 'compiler/query/inlay_hints.tw'
+PLACES = 'compiler/query/occurrence_build.tw'
+RENAME = 'compiler/query/rename.tw'
+RENAME_CHECK = 'compiler/query/rename_check.tw'
+SERVER = 'lib/lsp/server_core.tw'
 
 MISTAKES = [
     # Which value is for which parameter
@@ -57,6 +65,37 @@ MISTAKES = [
      '      .Some(n) => n.is_short and n.text == name,', '      .Some(_) => false,'),
     ('the linter wants a method call although the first value has a name', CHECKER,
      ' or args[0].name.is_some() {', ' {'),
+    # In an editor
+    ('the parameter at the cursor is counted, whatever its name', WRITTEN,
+     '      found.name = arg.name\n', ''),
+    ('a comma in a nested call separates arguments', WRITTEN,
+     '    if !is_last and (depth > 1 or tok.kind != .Comma) {',
+     '    if !is_last and tok.kind != .Comma {'),
+    ('a name is offered within an argument', WRITTEN,
+     'arg.name.is_none() and offset - start <= arg.first_end', 'true'),
+    ('names that are written already are offered', SIGNATURE,
+     'call.argument.other_names.contains(name)', 'false'),
+    ('a method is unknown until its call is complete', CHECKER,
+     '    .Some(meta) => ctx.method_calls[callee_id] = meta,',
+     '    .Some(meta) => if args.len() == params.len() { ctx.method_calls[callee_id] = meta },'),
+    ('names are offered that do not begin like the word', COMPLETION,
+     '    if !name.starts_with(prefix) {\n      continue\n    }\n\n    .{ label: "${name}:"',
+     '    .{ label: "${name}:"'),
+    ('a hint repeats the name', HINTS,
+     '    if args[i].name.is_some() {', '    if false {'),
+    ('the name of an argument is no use of the parameter', PLACES,
+     '  case ctx.parameter_key(callee, name.text) {',
+     '  case ctx.parameter_key(callee, name.text).filter(fn(_) { false }) {'),
+    ('a rename takes the value of a short name away', RENAME,
+     '    .ShorthandName => "${new_name}: ${loc.name}",', '    .ShorthandName => new_name,'),
+    ('a rename leaves a second colon', RENAME,
+     '  if next.kind == .Colon {', '  if false {'),
+    ('a rename does not look at the types of its file', SERVER,
+     '\n    and !query_rename.needs_types(local_warm.snap, offset) {', ' {'),
+    ('calls with an unknown name are left alone', RENAME_CHECK,
+     '      if names_argument(toks, i) {\n        return true\n      }\n', ''),
+    ('the name of a field counts as that of an argument', RENAME_CHECK,
+     '    if depth < 0 {\n      return false\n    }', '    if depth < 0 {\n      return true\n    }'),
 ]
 
 if __name__ == '__main__':

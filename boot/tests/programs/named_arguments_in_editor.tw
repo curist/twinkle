@@ -1,0 +1,303 @@
+//! Names of arguments in an editor: completion, signature help, hints, hover, references and rename.
+
+use @std.json
+use @std.testing.assert
+
+use tests.helpers.editor
+use tests.helpers.editor.{Client}
+use tests.suites.lsp_rename_refusal_suite.{assert_refused}
+use tests.suites.lsp_rename_suite.{assert_renames, assert_renames_to}
+
+declared :=
+  \\fn area(width: Int, height: Int, is_open: Bool) Int { width * height }
+  \\type Box = .{ side: Int }
+  \\fn grown(b: Box, by: Int, times: Int) Box { .{ side: b.side + by * times } }
+  \\fn apply<A, B>(x: A, f: fn(A) B) B { f(x) }
+  \\box := Box.{ side: 1 }
+  \\
+
+/// An open file with `declared` and `line`, which has a `§` where the cursor is, and that place.
+fn with_line(line: String) (Client, Int) {
+  text := "${declared}${line}\n"
+  c := editor
+    .in_folder("/named_arguments")
+    .open("main.tw", declared)
+    .pause()
+    .change("main.tw", text.replace("§", ""))
+    .pause()
+  (c, text.index_of("§").unwrap_or(text.len()))
+}
+
+// The names that are offered before all else.
+fn offered(line: String) Vector<String>!String {
+  (c, at) := with_line(line)
+  item := json.Decoder.{
+    decode: fn(value: json.Json) {
+      label := try json.field("label", json.string()).decode(value)
+      detail := json.field("detail", json.string()).decode(value).unwrap_or("")
+      .Ok("${label} ${detail}")
+    },
+  }
+  items := try json
+    .field("result", item.list())
+    .decode(c.ask("textDocument/completion", "main.tw", at).result)
+  .Ok(items.filter(fn(text) { text.split(" ")[0].ends_with(":") }))
+}
+
+test "completion offers the names that are open" {
+  for (line, expected) in [
+    ("x := area(§)", ["width: Int", "height: Int", "is_open: Bool"]),
+    ("x := area(wi§)", ["width: Int"]),
+    ("x := area(1, §)", ["height: Int", "is_open: Bool"]),
+    ("x := area(1, h§)", ["height: Int"]),
+    ("x := area(height: 1, §)", ["width: Int", "is_open: Bool"]),
+    // What is written behind the cursor is not open either.
+    ("x := area(§, height: 1)", ["width: Int", "is_open: Bool"]),
+    ("x := area(1, §is_open: true)", []),
+    ("x := area(\n  1,\n  // width is 1\n  §\n)", ["height: Int", "is_open: Bool"]),
+    ("x := box.grown(§)", ["by: Int", "times: Int"]),
+    ("x := box.grown(times: 1, §)", ["by: Int"]),
+    // Only where an argument begins.
+    ("x := area(1 + §)", []),
+    ("x := area(width: §)", []),
+    ("x := area((§))", []),
+    ("x := area(1, 2, true)§", []),
+    ("f := area\nx := f(§)", []),
+    ("x := Box.{ side: area(1, §) }", ["height: Int", "is_open: Bool"]),
+    // Not closed yet.
+    ("x := area(1, §", ["height: Int", "is_open: Bool"]),
+    ("x := \"\${area(1, §)}\"", ["height: Int", "is_open: Bool"]),
+  ] {
+    try assert.ok(
+      try offered(line) == expected,
+      "${line}: ${try offered(line)} instead of ${expected}",
+    )
+  }
+}
+
+// What signature help shows as the parameter for the argument at the cursor.
+fn active(line: String) String!String {
+  (c, at) := with_line(line)
+  answer := c.ask("textDocument/signatureHelp", "main.tw", at).result
+  result := try json.field("result", json.raw()).decode(answer)
+
+  if result == .Null {
+    return .Ok("nothing")
+  }
+
+  place := try json.field("activeParameter", json.int()).decode(result)
+  label := json.field("label", json.string()).list()
+  signature := json.field("parameters", label).list()
+  signatures := try json.field("signatures", signature).decode(result)
+  .Ok(signatures[0].get(place).unwrap_or("none"))
+}
+
+test "signature help shows the parameter that the name is of" {
+  for (line, expected) in [
+    ("x := area(§1, 2, true)", "width: Int"),
+    ("x := area(1, §2, true)", "height: Int"),
+    ("x := area(1, is_open: §true, height: 2)", "is_open: Bool"),
+    ("x := area(1, is_open: true, height: §2)", "height: Int"),
+    ("x := area(height: 2, §)", "width: Int"),
+    ("x := area(1, is_open: true, §)", "height: Int"),
+    ("x := area(1, 2, true, §)", "none"),
+    ("x := box.grown(times: §1, by: 2)", "times: Int"),
+    ("x := box.grown(§1, times: 2)", "by: Int"),
+    // While the call is not complete, or the text cannot be read.
+    ("x := area(is_open: §", "is_open: Bool"),
+    ("x := area(1, is_open: true, §", "height: Int"),
+    // A comma in a text or a comment separates nothing.
+    ("x := area(\"a, b\".len(), §2, true)", "height: Int"),
+    ("x := area(1, // a, b\n  §2, true)", "height: Int"),
+  ] {
+    try assert.ok(
+      try active(line) == expected,
+      "${line}: ${try active(line)} instead of ${expected}",
+    )
+  }
+}
+
+test "hints only where no name is written" {
+  for (line, expected) in [
+    ("x := area(1, 2, true)", ["width:", "height:", "is_open:"]),
+    ("x := area(1, is_open: true, height: 2)", ["width:"]),
+    ("x := area(width: 1, height: 2, is_open: true)", []),
+    ("x := box.grown(1, times: 2)", ["by:"]),
+    ("x := area(1, height: box.grown(1, 2).side, is_open: true)", ["width:", "by:", "times:"]),
+  ] {
+    (c, _) := with_line(line)
+    labels := try json
+      .field("result", json.field("label", json.string()).list())
+      .decode(c.ask("textDocument/inlayHint", "main.tw", 0).result)
+    names := labels.map(String.trim).filter(fn(label) { !label.starts_with(":") })
+    try assert.ok(names == expected, "${line}: ${names} instead of ${expected}")
+  }
+}
+
+test "hover" {
+  line :=
+    \\height := 2
+    \\x := area(§height§:, §width§: 1, §is_open§: true)
+    \\y := apply(§f§: fn(s) { s.len() }, §x§: "a")
+  c := editor
+    .in_folder("/named_arguments")
+    .open("main.tw", "${declared}${line}\n".replace("§", ""))
+    .pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  _ := try c.see(
+    "main.tw",
+    "${declared}${line}\n",
+    ["Int", "Int", "Bool", "fn(String) Int", "String"],
+  )
+}
+
+geometry := "pub fn area(«width»: Int, height: Int) Int {\n  w := «width» * 2\n  w * height\n}\n"
+
+test "rename of a parameter changes its name in the calls of all files" {
+  try assert_renames(
+    [
+      ("geometry", geometry),
+      (
+        "main",
+        "use geometry\nuse geometry.{area}\nx := area(height: 1, «width»: 2)\nheight := 3\ny := geometry.area(\n  «width»: x,\n  height:,\n)\nwidth := area(1, 2)\n",
+      ),
+    ],
+    "breadth",
+  )
+
+  // Of a method, and in calls of itself.
+  try assert_renames(
+    [
+      (
+        "boxes",
+        "pub type Box = .{ side: Int }\npub fn grown(b: Box, «by»: Int) Box {\n  if «by» == 0 { b } else { b.grown(«by»: «by» - 1) }\n}\n",
+      ),
+      (
+        "main",
+        "use boxes\nuse boxes.{Box}\nb := Box.{ side: 1 }.grown(«by»: 2)\nc := boxes.grown(b, «by»: 3)\n",
+      ),
+    ],
+    "step",
+  )
+
+  // A private one, whose function no other file can call.
+  try assert_renames(
+    [
+      (
+        "a",
+        "fn f(«n»: Int, m: Int) Int { «n» + m }\nx := f(«n»: 1, m: 2)\ng := fn(n: Int) { n }\n",
+      ),
+      ("b", "fn f(n: Int) Int { n }\nx := f(n: 1)\n"),
+    ],
+    "count",
+  )
+
+  // Of a function of the host.
+  try assert_renames(
+    [("host", "extern console fn log(«text»: String)\nconsole.log(«text»: \"a\")\n")],
+    "message",
+  )
+}
+
+test "rename where a name stands for the parameter and the value" {
+  // The parameter keeps its value, and the value its parameter.
+  try assert_renames_to(
+    [
+      ("geometry", "pub fn area(«width»: Int) Int { «width» }\n"),
+      ("main", "use geometry.{area}\nfn f(width: Int) Int { area(width:) + area( width : ) }\n"),
+    ],
+    "w",
+    [
+      "pub fn area(w: Int) Int { w }\n",
+      "use geometry.{area}\nfn f(width: Int) Int { area(w: width) + area( w: width ) }\n",
+    ],
+  )
+  try assert_renames_to(
+    [
+      ("geometry", "pub fn area(width: Int) Int { width }\n"),
+      (
+        "main",
+        "use geometry.{area}\nfn f(«width»: Int) Int { area(«width»:) + area(width: 1) }\n",
+      ),
+    ],
+    "w",
+    [
+      "pub fn area(width: Int) Int { width }\n",
+      "use geometry.{area}\nfn f(w: Int) Int { area(width: w) + area(width: 1) }\n",
+    ],
+  )
+
+  // Both can be the same.
+  try assert_renames(
+    [
+      (
+        "a",
+        "fn f(«n»: Int) Int { if «n» > 9 { «n» } else { f(«n»:) } }\nx := f(«n»: 1)\n",
+      ),
+    ],
+    "count",
+  )
+}
+
+test "no rename that would change what a name means" {
+  try assert_refused(
+    [
+      ("geometry", "pub fn area(«width»: Int, height: Int) Int { «width» * height }\n"),
+      ("main", "use geometry.{area}\nx := area(«width»: 1, height: 2)\n"),
+    ],
+    "height",
+    "Can't rename `width` to `height`: `geometry.tw`, line 1 would have an error: duplicate parameter `height`",
+  )
+
+  // The name of an argument is known only with the function, which an error can hide.
+  try assert_refused(
+    [
+      ("geometry", "pub fn area(«width»: Int) Int { «width» }\n"),
+      ("main", "use geometry.{area}\nx := missing(width: 1)\n"),
+    ],
+    "w",
+    "Can't rename `width`: `main.tw` imports it and has an error: there is no function `missing`",
+  )
+
+  // Elsewhere the name cannot be that of a parameter.
+  try assert_renames(
+    [
+      ("geometry", "pub fn area(«width»: Int) Int { «width» }\n"),
+      ("main", "use geometry.{area}\nx := missing.{ width: 1 }\ny := area(«width»: 1)\n"),
+    ],
+    "w",
+  )
+}
+
+test "definition and references of the name of an argument" {
+  c := editor
+    .in_folder("/named_arguments")
+    .open("geometry.tw", "pub fn area(width: Int) Int { width }\n")
+  text := "use geometry.{area}\nx := area(width: 1)\n"
+  c = .open("main.tw", text).pause()
+  at := text.index_of("width").unwrap_or(0)
+  place := json.Decoder.{
+    decode: fn(value: json.Json) {
+      uri := try json.field("uri", json.string()).decode(value)
+      start := json.field("range", json.field("start", json.raw()))
+      .Ok("${uri.split("/").last().unwrap_or("")} ${(try start.decode(value)).to_string()}")
+    },
+  }
+  definition := json
+    .field("result", place)
+    .decode(c.ask("textDocument/definition", "main.tw", at).result)
+  try assert.equal(definition, .Ok("geometry.tw {\"line\":0,\"character\":12}"))
+  references := json
+    .field("result", place.list())
+    .decode(c.ask("textDocument/references", "main.tw", at).result)
+  try assert.equal(
+    references,
+    .Ok(
+      [
+        "geometry.tw {\"line\":0,\"character\":12}",
+        "geometry.tw {\"line\":0,\"character\":30}",
+        "main.tw {\"line\":1,\"character\":10}",
+      ],
+    ),
+  )
+}

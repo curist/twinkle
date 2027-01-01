@@ -99,7 +99,7 @@ pub fn uses_of_modules(store: cache.Store) Vector<ModuleUses> {
 
       // It is open, or its check found errors.
       .None => case occurrences_of(store, module) {
-        .Some(index) => uses.from_occurrences(index.occurrences),
+        .Some(index) => uses.from_occurrences(module, index.occurrences),
         .None => continue,
       },
     }

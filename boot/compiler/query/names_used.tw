@@ -27,6 +27,7 @@ pub fn names_used(module: Module) Vector<ItemNames> {
   for site in occurrence_build.build_lexical("", "", module).occurrences {
     case site.symbol_key {
       .Local(_, _) => locals[site.span.start()] = true,
+      .Parameter(_, _, _) => locals[site.span.start()] = true,
       _ => {},
     }
   }

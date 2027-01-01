@@ -8,8 +8,8 @@
 //! for the text that has not changed since.
 
 use compiler.ast.{
-  Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
-  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
+  Argument, Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern,
+  RecordEntry, RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
 }
 use compiler.check_result.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
@@ -565,6 +565,7 @@ fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
       ty := try ctx.typed.type_map[expr.id]
       ctx.hover_variant_name(ty, name)
     },
+    .Call(_, args) => ctx.hover_argument_name(args),
     .Record(entries) => ctx.hover_entry_name(expr, entries),
     .NamedRecord(name, entries) => ctx
       .hover_entry_name(expr, entries)
@@ -717,6 +718,12 @@ fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>)
   record := try ctx.typed.type_map[expr.id]
   ty := try ctx.field_type(record, entry.name)
   ctx.shown_type(ty)
+}
+
+// Hover on the name of an argument. A short one is an expression.
+fn hover_argument_name(ctx: HoverContext, args: Vector<Argument>) HoverResult? {
+  arg := try args.find(fn(a) { a.name.map(fn(name) { ctx.on(name.span) }).unwrap_or(false) })
+  ctx.shown_expr_type(arg.value)
 }
 
 // ── Methods ────────────────────────────────────────────────────────
