@@ -49,11 +49,15 @@ fn whole_literal_help(value: Float) Vector<String> {
   rule := "a literal with a point or an exponent is a `Float`"
 
   // What is written for a 0 may be another number, as `1e-999`.
-  if value == 0.0 or value != value.trunc() or value.abs() >= 9223372036854775808.0 {
+  if value == 0.0 or value <= -9223372036854775808.0 or value >= 9223372036854775808.0 {
     return [rule]
   }
 
-  ["${rule}; without them, this number is `${value.to_int()}`"]
+  whole := value.to_int()
+  if whole.to_float() != value {
+    return [rule]
+  }
+  ["${rule}; without them, this number is `${whole}`"]
 }
 
 fn error_to_report(e: ErrorDiag, names: TypeNames) Report {

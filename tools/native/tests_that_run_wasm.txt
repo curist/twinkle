@@ -569,6 +569,7 @@ tests/programs/vector_repr_agreement.tw: record fields and variant payloads
 tests/programs/vector_repr_agreement.tw: nested closures
 tests/programs/vector_repr_agreement.tw: arguments, returns, branches and loops
 tests/programs/vector_repr_agreement.tw: tuple patterns at every depth
+tests/programs/vector_trees.tw: vectors that only get more elements have even trees
 tests/programs/vector_versions.tw: elements that are null references
 tests/programs/vector_versions.tw: who shares an array, and what it keeps
 tests/programs/vector_versions.tw: an owner grows and shrinks in place
