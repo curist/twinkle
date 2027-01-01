@@ -5,7 +5,7 @@
 //! are needed too.
 
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{FuncId, FunctionDef, function_def_sig}
+use compiler.core_ir.{FuncId, FunctionDef}
 use compiler.equality.{compared_parts, has_primitive_eq, is_eq_signature}
 use compiler.made_text.{is_text_signature, quoting, shown_parts}
 use compiler.mono_type.{MonoType}

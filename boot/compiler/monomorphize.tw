@@ -11,7 +11,7 @@ use .contracts.{BuiltinContract}
 use .core_fold.{fold_children}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef, LocalId,
-  MatchArm, Param, function_def_sig,
+  MatchArm, Param,
 }
 use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, needs_generated_eq,
