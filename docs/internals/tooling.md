@@ -108,6 +108,7 @@ twk lint --only=unused-vars file.tw
 
 - `uncalled-main`: a function `main` without parameters that is not `pub` and that nothing calls.
   It does not run, as a program runs the statements at its top level.
+  `twk run` says the same of the entry, on stderr, before the program starts.
 
 ### Rules about cells
 

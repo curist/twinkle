@@ -17,7 +17,8 @@ pub fn linked_tests(root: String, chosen: Chosen) LinkedProgram? {
   linked(fn() { pipeline.compile_tests(root, chosen) })
 }
 
-fn linked(compiled: fn() Result<PipelineArtifacts, CompileError>) LinkedProgram? {
+/// The same for what `compiled` gives.
+pub fn linked(compiled: fn() Result<PipelineArtifacts, CompileError>) LinkedProgram? {
   case pipeline.link_compiled(fn() { compiled_for_wasm(compiled) }) {
     .Ok(done) => .Some(done._0),
     .Err(_) => .None,

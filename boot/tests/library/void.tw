@@ -28,12 +28,13 @@ fn later<T: Stringify>(value: T) fn() String {
   fn() { value.to_string() }
 }
 
-test "the text of Void is how its value is written" {
-  nothing := {}
-  try assert.equal("${nothing}", "{}")
-  try assert.equal(nothing.to_string(), "{}")
+fn texts_of(nothing: Void) Vector<String> {
   as_function := Void.to_string
-  try assert.equal([nothing, nothing].map(as_function).join(" "), "{} {}")
+  ["${nothing}", nothing.to_string(), [nothing, nothing].map(as_function).join(" ")]
+}
+
+test "the text of Void is how its value is written" {
+  try assert.equal(texts_of({}), ["{}", "{}", "{} {}"])
 }
 
 test "what holds a Void has a text" {
