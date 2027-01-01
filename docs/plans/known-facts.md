@@ -155,6 +155,22 @@ What it gave, in the whole process:
 
 The code of the compiler is 11.9% smaller, and that of `awfy` 9.6%.
 
+**Why `towers` needs 2.1% more.** What puts functions in place of calls sees their real size now, and most are smaller. So it decides otherwise in some places. In `towers` the slow way of `drop_last` was in place inside `move_top`, and is a call now, which saves and restores registers each time. Other limits were tried again with `inlining_limits.py`: 20 is still right. 26 makes programs 0.4% faster and the work to compile 1.4% more, 32 makes them 1.0% faster, and the work 7% and the code 10% more.
+
+**How mistakes are noticed:** `tools/unbound_reads_mistakes.py` has the mistakes in which reads are checked, `machine_code_traces.py --mistakes` leaves out the check itself, and `native_codegen_mistakes.py` the ones of tests that do not ask any more. `traces/unbound.tw` compares message, place and trace of all kinds of values with Wasm, for C and for our machine code.
+
+### The count after it
+
+| In % of all instructions | `vector_updates` | `dict_updates_int` | `dict_updates_string` | `records` | `number_loops` | `sorting` | `dicts` | `parser` | `tail_calls` | `calls` | `strings` | `string_search` | `awfy` | The compiler |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. All checks of an index | 6.5 | 6.8 | 10.7 | 1.3 | 11.7 | 10.6 | 13.1 | 5.8 | 3.7 | 4.9 | 2.2 | 5.7 | 6.2 | 4.4 |
+| 1c. What one check before a loop could do | 0.2 | 2.8 | 2.0 | 0.4 | 0.0 | 7.6 | 2.1 | 0.2 | 0.0 | 0.0 | 0.2 | 0.8 | 0.1 | 1.2 |
+| 1d. What only the code around an array asks, not the program | 4.9 | 6.4 | 10.2 | 0.8 | 6.7 | 10.1 | 13.0 | 5.2 | 1.5 | 4.4 | 2.2 | 5.4 | 2.3 | 3.6 |
+
+**Row 1d is new, and changes the order.** A wrong index of a program, in `xs[i]` or a string, ends with an error of its own, "index 7 out of bounds for length 2". That check is explicit and stays. The second one belongs to the array below it. Wasm makes it at each access, and our machine code too. It can only fail if the code of the runtime itself is wrong, for vectors, dicts and strings. So it is like a wrong type: a mistake of ours and not of the program.
+
+**Proposal, not decided:** leave these out like the checks of types, and keep them in all tests. It wins more than a check before a loop, in all programs, and makes compiling cheaper, where a loop in two versions would make it dearer. What speaks against it: the type checker proves types, but nobody proves the runtime. Types, null and the program's own index would still be right, and yet a mistake in the trees of vectors would silently read or write other memory in the programs of users, where it stops today. The linear memory of `Buffer` keeps its checks in any case, since there the program gives the address.
+
 ## Rules
 
 - **Count first.** For each row: how many checks, calls and reads it would remove, weighted by how often they run, in the benchmarks and the compiler, after inlining. Removing repeated reads sounded good as well, and brought nothing for the C backend. A fact that nobody uses is not kept.
@@ -172,6 +188,6 @@ The author agreed to this order on January 1, 2027. Each step has its own tests,
 2. Regular trees for vectors of references, and count again. **Done, and in `main`:** the order stayed the same.
 3. Checks of an index that cannot fail, without looking at loops as a whole: the array of a vector, what was asked on the way, constants, and equal reads without a call between. **Done,** see [above](#index-checks-that-cannot-fail).
 4. Types and null that the type checker has settled, above all behind `get`. **Done,** see [above](#types-and-null).
-5. One check before a loop.
+5. One check before a loop. **Waits** for a decision about [what only the runtime asks](#the-count-after-it), which would make most of it needless.
 
 Using the result of an equal pure call again is dropped as an idea for speed. Literals of strings as finished objects, `retire` once, and objects that stay in their function come later.

@@ -42,6 +42,7 @@ ROWS = {
     '1b. and the array in a vector has its length': ('index known', 'error known', 'index again'),
     '1c. and one check before a loop': ('index known', 'error known', 'index again', 'index of a loop'),
     '1.  all checks of an index': ('index',),
+    '1d. and those of them that only the code around an array makes, not the program': ('bound of an array',),
     '2a. the same calculation or read again, no call between': ('same calculation', 'same read, no call'),
     '2b. and with calls between': ('same calculation', 'same read'),
     '2c. the same call again': ('same call',),
@@ -90,10 +91,11 @@ def leaves(name):
 
 
 def reason(f, b):
+    """Which trap the way from b leads to, or `error` for a message of the program."""
     while True:
         block = f.blocks[b]
         if block.end[0] == 'trap':
-            return REASONS.get(block.end[1], 'error')
+            return block.end[1]
         if block.end[0] not in ('go', 'branch') or any(op[0] == 'call' for _, op in block.steps):
             return 'error'
         b = int(block.end[1 if block.end[0] == 'go' else 2])
@@ -149,7 +151,11 @@ def questions(f):
         if answer is not None and yes != no and f.blocks[no if answer else yes].n:
             sys.exit(f'{f.symbol}, block {b.id}: this happened, and should not: {question} is {not answer}')
         if f.fails[yes] != f.fails[no]:
-            kind = reason(f, yes if f.fails[yes] else no)
+            trap = reason(f, yes if f.fails[yes] else no)
+            kind = REASONS.get(trap, 'error')
+            # The program has asked before whether its own index is right, with an error of its own.
+            if trap == 'IndexOutOfBounds':
+                found.append(('bound of an array', b))
             # A wrong index in the source ends with a call of `error`.
             if kind == 'error' and isinstance(question, tuple) and (question[0] == 'Or' or 'Unsigned' in question[1]):
                 kind = 'index'
