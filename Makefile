@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes variants-without-name-mistakes inside-expressions-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes variants-without-name-mistakes inside-expressions-mistakes shared-walks-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -30,6 +30,7 @@ help:
 	@printf '  make vector-trees-mistakes Check that the tests of the trees of vectors notice mistakes in them\n'
 	@printf '  make variants-without-name-mistakes  Check that the tests of where a variant ends up without its name notice mistakes\n'
 	@printf '  make inside-expressions-mistakes  Check that the tests of what an editor finds inside of expressions notice mistakes\n'
+	@printf '  make shared-walks-mistakes  Check that the tests of what is inside of a type or an operation notice mistakes\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make index-checks-mistakes  Check that the tests of indices out of range notice mistakes in their check\n'
@@ -188,6 +189,9 @@ variants-without-name-mistakes:
 
 inside-expressions-mistakes:
 	python3 tools/inside_expressions_mistakes.py
+
+shared-walks-mistakes:
+	python3 tools/shared_walks_mistakes.py
 
 # Mistakes in how test blocks are read and left out, for the target/twk that exists.
 test-blocks-mistakes:
