@@ -9,13 +9,14 @@ import sys
 import compiler_mistakes
 
 SUITES = ['tests/programs/named_arguments.tw', 'tests/programs/named_arguments_in_editor.tw',
-          'tests/programs/lint_fix.tw']
+          'tests/programs/lint_fix.tw', 'tests/programs/unnamed_bool.tw']
 PARSER = 'compiler/parser.tw'
 PLACED = 'compiler/placed_arguments.tw'
 CHECKER = 'compiler/checker.tw'
 CALLS = 'compiler/lower_core/calls.tw'
 PRINTER = 'compiler/fmt/printer.tw'
 LINT = 'compiler/lint.tw'
+UNNAMED = 'compiler/unnamed_bool.tw'
 WRITTEN = 'compiler/query/written_arguments.tw'
 SIGNATURE = 'compiler/query/signature_help.tw'
 COMPLETION = 'compiler/query/completion.tw'
@@ -66,6 +67,14 @@ MISTAKES = [
      '      .Some(n) => n.is_short and n.text == name,', '      .Some(_) => false,'),
     ('the linter wants a method call although the first value has a name', CHECKER,
      ' or args[0].name.is_some() {', ' {'),
+    # The lint rule for `true` and `false`
+    ('a type parameter that is a `Bool` is reported', UNNAMED,
+     'if is_literal and called.sig.params[first + i] == .Bool {', 'if is_literal {'),
+    ('a single argument is reported', UNNAMED, 'args.len() < 2 or ', ''),
+    ('the arguments after it get no names', UNNAMED, 'collect at in i..unnamed.len() {', 'collect at in i..(i + 1) {'),
+    ('the receiver has a name too', UNNAMED, 'called.sig.param_names.drop(first)', 'called.sig.param_names'),
+    ('defaults are not read', UNNAMED,
+     'decl.default_values().fold(found, fn(acc, e) { in_expr(checked, acc, e) })', 'found'),
     # In an editor
     ('the parameter at the cursor is counted, whatever its name', WRITTEN,
      '      found.name = arg.name\n', ''),

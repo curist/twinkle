@@ -110,6 +110,12 @@ twk lint --only=unused-vars file.tw
   It does not run, as a program runs the statements at its top level.
   `twk run` says the same of the entry, on stderr, before the program starts.
 
+### A rule about calls
+
+- `unnamed-bool`: a bare `true` or `false` among several arguments, where the parameter is declared as a `Bool`. It is **off**
+  until our own code follows it: `twk lint` and `--fix` leave it out, and only `--fix-unnamed-bool` uses it. The list `off` in
+  `boot/compiler/lint_rules.tw` says so.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the

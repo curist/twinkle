@@ -4,6 +4,9 @@
 
 pub type RuleInfo = .{ brief: String, detailed: String }
 
+/// Rules that are only used where somebody asks for their fix: our own code does not follow them yet.
+pub off := ["unnamed-bool"]
+
 pub fn describe(rule: String) RuleInfo? {
   case rule {
     "direct-rebinding" => .Some(
@@ -267,6 +270,26 @@ pub fn describe(rule: String) RuleInfo? {
           \\To keep the function, for instance to leave it with `return` or `try`, call it at
           \\the end of the file. A `pub fn main` is not reported, as another module or the
           \\host can call it.
+        ,
+      },
+    ),
+    "unnamed-bool" => .Some(
+      .{
+        brief: "a bare `true` or `false` among other arguments does not say what it is for",
+        detailed:
+          \\Only who knows the function knows what is true here. The name of the
+          \\parameter says it:
+          \\
+          \\    // Avoid
+          \\    references_to(snap, target, true)
+          \\
+          \\    // Prefer
+          \\    references_to(snap, target, include_declaration: true)
+          \\
+          \\What counts is the type in the declaration, so `seen.set(key, true)` is fine for
+          \\a `Dict<String, Bool>`. A single argument is not reported either.
+          \\
+          \\The rule is off for now. `twk lint --fix-unnamed-bool` writes the names.
         ,
       },
     ),

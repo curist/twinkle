@@ -463,6 +463,7 @@ test "lint_rules: every emitted rule id has a description" {
     "lost-parameter-change",
     "void-name",
     "uncalled-main",
+    "unnamed-bool",
     "changes-own-cell",
     "import-only-for-tests",
   ]
