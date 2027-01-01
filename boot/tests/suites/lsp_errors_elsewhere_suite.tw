@@ -1,0 +1,316 @@
+//! Errors in files that are not open. The client shows them at their own address, and an open file that could not be checked
+//! because of them says so at the import. An editor that shows nothing means that all is well.
+
+use @std.fs
+use @std.path
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.pipeline
+use tests.helpers.editor
+use tests.helpers.editor.{Client}
+
+lib := "pub fn twice(n: Int) Int { n * 2 }\n"
+
+wrong_type := "pub fn twice(n: Int) Int { \"\" }\n"
+
+mismatch := "type mismatch: expected Int, found String"
+
+main := "use lib\nx: Int = lib.twice(4)\n"
+
+type Shown = Dict<String, Vector<String>>
+
+fn write(folder: String, name: String, text: String) {
+  place := path.join(folder, name)
+  fs.mkdirp(path.dirname(place)).ok().unwrap()
+  fs.write_text(place, text).ok().unwrap()
+}
+
+/// A folder with these files and an empty `twinkle.toml`.
+fn with_files(files: Vector<(String, String)>, test: fn(Client) Void!String) Void!String {
+  folder := fs.make_temp_dir().ok().unwrap()
+  defer fs.remove_all(folder).ok().unwrap()
+  write(folder, "twinkle.toml", "")
+
+  for (name, text) in files {
+    write(folder, name, text)
+  }
+
+  test(editor.in_folder(folder))
+}
+
+/// Opens a file as it is on disk.
+fn open(c: Client, name: String) Client {
+  c.open(name, fs.read_text(path.join(c.folder, name)).ok().unwrap())
+}
+
+fn rewrite(c: Client, name: String, text: String) Client {
+  write(c.folder, name, text)
+  c.changed_on_disk([name]).pause()
+}
+
+fn not_checked(why: String) String {
+  "this file is not checked: ${why}"
+}
+
+fn shows(c: Client, expected: Vector<(String, Vector<String>)>) Void!String {
+  wanted: Shown = Dict.new()
+
+  for (name, messages) in expected {
+    wanted[name] = messages
+  }
+
+  found := c.all_shown()
+  assert.ok(found == wanted, "expected ${wanted}, got ${found}")
+}
+
+fn test_error_and_repair() Void!String {
+  with_files(
+    [("lib.tw", lib), ("main.tw", main)],
+    fn(c) {
+      c = open(c, "main.tw").pause()
+      try shows(c, [])
+
+      for _ in 0..2 {
+        c = rewrite(c, "lib.tw", wrong_type)
+        try shows(c, [("main.tw", [not_checked("`lib` has an error")]), ("lib.tw", [mismatch])])
+        c = rewrite(c, "lib.tw", lib)
+        try shows(c, [])
+      }
+
+      .Ok
+    },
+  )
+}
+
+// The words, and which errors there are, are those of the command line.
+fn test_same_as_command_line() Void!String {
+  broken := [
+    wrong_type,
+    "pub fn twice(n: Int) Int { n.size }\n",
+    "pub fn twice(n: Int Int { n }\n",
+    "pub fn twice(n: Nope) Int { 1 }\npub fn more() Nope { 1 }\n",
+    "use nowhere\npub fn twice(n: Int) Int { n }\n",
+    "use fine.{missing}\npub fn twice(n: Int) Int { n }\n",
+  ]
+
+  for text in broken {
+    try with_files(
+      [("lib.tw", text), ("fine.tw", lib), ("main.tw", main)],
+      fn(c) {
+        c = open(c, "main.tw").pause()
+        said := case pipeline.check_entry_path(path.join(c.folder, "main.tw")) {
+          .Ok(_) => return .Err("`${text}` has no error"),
+          .Err(.Diagnostics(found)) => found.diagnostics.map(fn(d) {
+            (d.identity.path, d.to_report().text())
+          }),
+          .Err(.Internal(reason)) => return .Err(reason),
+        }
+        expected: Shown = Dict.new()
+
+        for (file, message) in said {
+          name := path.basename(file)
+          expected[name] = .unwrap_or([]).append(message)
+        }
+
+        try assert.equal(expected.keys(), ["lib.tw"])
+        expected["main.tw"] = [not_checked("`lib` has an error")]
+        found := c.all_shown()
+        assert.ok(found == expected, "for `${text}`: expected ${expected}, got ${found}")
+      },
+    )
+  }
+
+  .Ok
+}
+
+fn test_far_away() Void!String {
+  with_files(
+    [
+      ("lib.tw", wrong_type),
+      ("mid.tw", "use lib\npub fn four() Int { lib.twice(2) }\n"),
+      ("fine.tw", "pub n := 1\n"),
+      (
+        "main.tw",
+        "use fine\nuse mid\nuse lib as other\nx := mid.four() + fine.n + other.twice(1)\n",
+      ),
+    ],
+    fn(c) {
+      c = open(c, "main.tw").pause()
+      both := [
+        not_checked("`mid` needs `lib.tw`, which has an error"),
+        not_checked("`lib` has an error"),
+      ]
+      try shows(c, [("main.tw", both), ("lib.tw", [mismatch])])
+
+      // One that is open has the same message as the others.
+      c = open(c, "mid.tw").pause()
+      shows(
+        c,
+        [("main.tw", both), ("mid.tw", [not_checked("`lib` has an error")]), ("lib.tw", [mismatch])],
+      )
+    },
+  )
+}
+
+// What the file itself has to say comes first, and is all there is to do in it.
+fn test_own_error() Void!String {
+  with_files(
+    [("lib.tw", wrong_type), ("main.tw", "use lib\nx := (\n")],
+    fn(c) {
+      c = open(c, "main.tw").pause()
+      found := c.all_shown()["main.tw"].unwrap()
+      try assert.is_false(found.any(fn(m) { m.contains("not checked") }))
+      assert.is_true(found.len() > 0)
+    },
+  )
+}
+
+fn test_place_of_the_message() Void!String {
+  with_files(
+    [("lib.tw", wrong_type), ("main.tw", "// é\nuse lib\n")],
+    fn(c) {
+      c = open(c, "main.tw")
+      c.server.diagnostics_deadline_ms = 0.0
+      messages := c.server.publish_due_diagnostics().outgoing.map(fn(out) { out.to_string() })
+      try assert.equal(messages.len(), 2)
+      in_main := messages.find(fn(m) { m.contains("not checked") }).unwrap()
+      try assert.str_contains(in_main, "\"range\":{\"start\":{\"line\":1,\"character\":0}")
+      try assert.str_contains(in_main, "\"severity\":2")
+      in_lib := messages.find(fn(m) { m.contains("/lib.tw") }).unwrap()
+      try assert.str_contains(in_lib, "\"range\":{\"start\":{\"line\":0,\"character\":27}")
+      assert.is_false(in_lib.contains("version"))
+    },
+  )
+}
+
+// Files that import each other are checked together.
+fn test_cycle() Void!String {
+  a := "use b\npub fn f() Int { b.h() }\n"
+  b := "use a\npub fn h() Int { 1 }\npub fn i() Int { a.f() }\n"
+  with_files(
+    [("a.tw", a), ("b.tw", b)],
+    fn(c) {
+      c = open(c, "a.tw").pause()
+      try shows(c, [])
+
+      // Here the types of both were checked.
+      c = rewrite(c, "b.tw", "${b}fn g() Int { \"\" }\n")
+      try shows(c, [("b.tw", [mismatch])])
+      c = rewrite(c, "b.tw", "${b}pub fn g() Nope { 1 }\n")
+      try assert.equal(c.all_shown()["a.tw"].unwrap_or([]), [not_checked("`b` has an error")])
+      try assert.is_true(c.all_shown().has("b.tw"))
+
+      // With an error of its own, the open file only shows that.
+      c = .change("a.tw", "${a}pub fn k() Nowhere { 1 }\n").pause()
+      in_a := c.all_shown()["a.tw"].unwrap()
+      try assert.equal(in_a.len(), 1)
+      try assert.str_contains(in_a[0], "Nowhere")
+      c = .change("a.tw", a).pause()
+      c = rewrite(c, "b.tw", b)
+      shows(c, [])
+    },
+  )
+}
+
+// The same error is shown by whoever has it: the open file with its text in the editor, or the one on disk.
+fn test_open_and_close() Void!String {
+  with_files(
+    [("lib.tw", wrong_type), ("main.tw", main)],
+    fn(c) {
+      all := [("main.tw", [not_checked("`lib` has an error")]), ("lib.tw", [mismatch])]
+      c = open(c, "main.tw").pause()
+      try shows(c, all)
+      c = open(c, "lib.tw").pause()
+      try shows(c, all)
+      c = .change("lib.tw", lib).pause()
+      try shows(c, [])
+      c = .close("lib.tw").pause()
+      try shows(c, all)
+
+      // Nobody checks any more, so nothing may stay that could get old.
+      c = .close("main.tw")
+      try shows(c, [])
+      try assert.is_false(c.server.diagnostics_pending)
+      c = open(c, "main.tw").pause()
+      shows(c, all)
+    },
+  )
+}
+
+fn test_file_that_is_not_used_any_more() Void!String {
+  with_files(
+    [("lib.tw", wrong_type), ("main.tw", main)],
+    fn(c) {
+      c = open(c, "main.tw").pause().change("main.tw", "x := 1\n").pause()
+      try shows(c, [])
+      c = .change("main.tw", main).pause()
+      try assert.is_true(c.all_shown().has("lib.tw"))
+
+      // The open file has the error now: it imports what is not there.
+      fs.remove(path.join(c.folder, "lib.tw")).ok().unwrap()
+      c = .changed_on_disk(["lib.tw"]).pause()
+      assert.equal(c.all_shown().keys(), ["main.tw"])
+    },
+  )
+}
+
+// Errors in all programs of the project, but no warnings, which stop nothing.
+fn test_other_entries() Void!String {
+  with_files(
+    [
+      ("lib.tw", lib),
+      ("main.tw", main),
+      ("warned.tw", "use lib\nuse @std.fs\nx := lib.twice(1)\n"),
+      ("other.tw", "use lib\nuse @std.fs\nx: String = lib.twice(1)\n"),
+    ],
+    fn(c) {
+      toml := "[project]\nentries = [\"main.tw\", \"warned.tw\", \"other.tw\"]\n"
+      write(c.folder, "twinkle.toml", toml)
+      c = open(c, "main.tw").pause()
+      shows(c, [("other.tw", ["type mismatch: expected String, found Int"])])
+    },
+  )
+}
+
+fn test_two_projects() Void!String {
+  with_files(
+    [
+      ("one/twinkle.toml", ""),
+      ("one/lib.tw", wrong_type),
+      ("one/main.tw", main),
+      ("two/twinkle.toml", ""),
+      ("two/lib.tw", lib),
+      ("two/main.tw", main),
+    ],
+    fn(c) {
+      c = open(open(c, "one/main.tw"), "two/main.tw").pause()
+      one := [("one/main.tw", [not_checked("`lib` has an error")]), ("one/lib.tw", [mismatch])]
+      two := [("two/main.tw", [not_checked("`lib` has an error")]), ("two/lib.tw", [mismatch])]
+      try shows(c, one)
+      c = rewrite(c, "two/lib.tw", wrong_type)
+      try shows(c, one.concat(two))
+      c = rewrite(c, "one/lib.tw", lib)
+      try shows(c, two)
+
+      // The errors of a project go with its last open file.
+      c = .close("two/main.tw").pause()
+      shows(c, [])
+    },
+  )
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp errors elsewhere")
+    .test("an error and its repair", test_error_and_repair)
+    .test("the errors of the command line", test_same_as_command_line)
+    .test("an error behind another file", test_far_away)
+    .test("a file with an error of its own", test_own_error)
+    .test("where the messages are", test_place_of_the_message)
+    .test("files that import each other", test_cycle)
+    .test("a file that is opened and closed", test_open_and_close)
+    .test("a file that is not used any more", test_file_that_is_not_used_any_more)
+    .test("other entries of the project", test_other_entries)
+    .test("two projects", test_two_projects)
+}

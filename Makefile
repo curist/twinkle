@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -127,6 +127,11 @@ exports-mistakes:
 # Mistakes in the analysis of several programs together, each of which the tests have to notice, for the target/twk that exists.
 workspace-mistakes:
 	python3 tools/workspace_mistakes.py
+
+# Mistakes in how the language server takes files that change on disk, each of which the tests have to notice, for the target/twk
+# that exists.
+changed-files-mistakes:
+	python3 tools/changed_files_mistakes.py
 
 # Mistakes in what keeps the C files of a program the same, in the store for what was compiled from them, and in what a build says that fails, each of which
 # the tests have to notice, for the target/twk that exists.

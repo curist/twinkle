@@ -1591,7 +1591,7 @@ Sandboxed, low-level, manually-managed linear-memory buffers — Twinkle's secon
 mutate-in-place reference type alongside `Cell`. `Buffer` is an opt-in escape
 hatch for workloads where GC-managed `Vector<Byte>` is too slow (e.g. byte codecs,
 dense numeric arrays). Correctness — calling `free`, not using after free — is the
-**programmer's responsibility, like C**. Two tasks that use the same
+**programmer's responsibility, like C**. Only calling `free` more than once is safe. Two tasks that use the same
 buffer at the same time have to agree on who writes where. Nothing protects its
 content. Making and freeing buffers is safe. The only safety floor Wasm provides for
 free is that all access stays within linear memory, so the worst case is corrupting
@@ -1617,10 +1617,10 @@ memory starts and how many bytes it has. Its views are `opaque U8View`,
 |----------|-----------|-------------|
 | `buffer.new(nbytes)` | `fn(nbytes: Int) Buffer` | Allocate an uninitialized region. Traps on a negative or oversized request (linear-memory pointers are 32-bit) |
 | `buffer.from_bytes(bytes)` | `fn(bytes: Vector<Byte>) Buffer` | Allocate and copy a byte vector into linear memory |
-| `buf.free()` | `fn(b: Buffer) Void` | Release the region. Double-free corrupts allocator bookkeeping |
+| `buf.free()` | `fn(b: Buffer) Void` | Release the region. Only the first call does it, for all copies and every `truncate` of the buffer together, also if two tasks call it at the same time. Later calls do nothing |
 | `buf.len()` | `fn(b: Buffer) Int` | Byte length of the region |
 | `buf.address()` | `fn(b: Buffer) Int` | Where the region starts in linear memory, to give it to a host function |
-| `buf.truncate(n)` | `fn(b: Buffer, n: Int) Buffer` | The first `n` bytes of the same region, without a copy. Both share the memory, and **only one of the two may be freed**. Traps if `n` is negative or more than `len` |
+| `buf.truncate(n)` | `fn(b: Buffer, n: Int) Buffer` | The first `n` bytes of the same region, without a copy. Both share the memory, and freeing either of them frees all of it. Traps if `n` is negative or more than `len` |
 | `buf.to_bytes()` | `fn(b: Buffer) Vector<Byte>` | Copy the bytes back out into an owned `Vector<Byte>` |
 | `buf.to_string(off, len)` | `fn(b: Buffer, off: Int, len: Int) String` | Decode `len` bytes at `off` directly into a `String`, skipping the per-byte `Vector<Byte>`/builder round-trip and UTF-8 validation. **Caller guarantees the range is in-bounds and holds valid UTF-8** |
 
@@ -1678,8 +1678,9 @@ println("${total}")   // 280
 buf.free()
 ```
 
-**Manual-lifetime caveat.** There is no automatic `free`, no use-after-free
-detection, and no double-free guard. These are programmer responsibilities. Inside a
+**Manual-lifetime caveat.** There is no automatic `free`, and no use-after-free
+detection: not for the buffer, not for its views, not for `address()`. These are programmer
+responsibilities. To free again is safe, so an early `free` and a `defer` go together. Inside a
 function or block body the idiomatic pattern is `defer buf.free()` at the allocation
 site (a `defer` runs when its enclosing `{ }` block exits). At top level, the module
 initialization sequence acts as the enclosing block, so deferred cleanup runs when it

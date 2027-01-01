@@ -23,11 +23,11 @@ pub fn empty() Store {
 }
 
 pub fn open(store: Store, uri: String, text: String, version: Int?) Store {
-  store.put(make_document(uri, text, version))
+  store.put(new_document(uri, text, version))
 }
 
 pub fn change_full_text(store: Store, uri: String, text: String, version: Int?) Store {
-  store.put(make_document(uri, text, version))
+  store.put(new_document(uri, text, version))
 }
 
 /// Apply an incremental text change to a document. Converts the LSP UTF-16
@@ -54,7 +54,7 @@ pub fn change_incremental(
     .slice(0, start_offset)
     .concat(new_text)
     .concat(doc.text.slice(end_offset, doc.text.len()))
-  store.put(make_document(uri, updated, version))
+  store.put(new_document(uri, updated, version))
 }
 
 pub fn close(store: Store, uri: String) Store {
@@ -81,7 +81,8 @@ pub fn overlay_documents(store: Store) Vector<overlay.OverlayDocument> {
   }
 }
 
-fn make_document(uri: String, text: String, version: Int?) Document {
+/// A document that is not in a store.
+pub fn new_document(uri: String, text: String, version: Int?) Document {
   id := case identity.from_file_uri(uri) {
     .Ok(parsed) => parsed,
     .Err(_) => identity.from_path(uri),

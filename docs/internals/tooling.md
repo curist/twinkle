@@ -156,6 +156,33 @@ a label at each place, and help lines. The command line draws this report at the
 as text: the title, the label at the main place and the help lines. Labels at other places are
 `relatedInformation`, for an editor that can show it.
 
+#### Files that change outside of the editor
+
+`git checkout`, a formatter or a generator of code can change files that no editor tab shows. If the client can
+watch files (`workspace.didChangeWatchedFiles.dynamicRegistration`), the server asks it to do so for `**/*.tw` and
+`**/twinkle.toml`. After `workspace/didChangeWatchedFiles` it waits a moment for more such messages, and then checks the
+open files once. Each check looks at the files again (`boot/lib/source/disk.tw`), so the message only says that it
+is time for one, and the server does not remember which files changed. A file that is open counts as it is in the
+editor. Edits and requests come first, as with any other check.
+
+A program may write files without a pause. Each message puts the check off, but only for two seconds after the first one. From then
+on, the check that is due or running is brought to its end, and another one follows for what changed meanwhile.
+
+With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
+themselves, with any client, since an edit at an old place would destroy a file.
+
+#### Errors in files that are not open
+
+A module is not checked while one that it needs has an error. So the editor shows two things, like the command line, which shows
+the error wherever it is:
+
+* **The error at its own address**, also if that file is not open. The protocol allows it, and the editor lists it
+  with the other problems. This goes for all programs of the project, and for errors only: a warning stops nothing. The server takes
+  it back once a check does not find it any more, and when the last open file is closed, since nothing is checked then.
+* **A warning at the import** of an open file that could not be checked because of it: "this file is not checked: `mid` needs
+  `lib.tw`, which has an error". A file with an error of its own does not get it. Which files these are comes from
+  the analysis itself (`not_checked` in `boot/compiler/query/analyze.tw`).
+
 ### Architecture requirements
 
 1. **Query-friendly pipeline** — re-run only affected stages on change

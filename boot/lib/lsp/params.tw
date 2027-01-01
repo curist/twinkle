@@ -290,3 +290,10 @@ fn range_decoder() json.Decoder<TextRange> {
     },
   }
 }
+
+/// The files of `workspace/didChangeWatchedFiles`. Whether each was changed, created or deleted does not matter to the
+/// server, which looks for itself.
+pub fn decode_changed_files(params: json.Json?) Result<Vector<String>, String> {
+  value := try params.ok_or("missing changes")
+  json.field("changes", json.field("uri", json.string()).list()).decode(value)
+}

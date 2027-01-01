@@ -125,6 +125,9 @@ pub type WarningDiag = {
   UnusedImport(.{ span: Span, binding: String, acts_on_load: Bool }),
   MultilineSingleLine(.{ span: Span, suggestion: String }),
   LibExportSkipped(GenericDiag),
+  // The errors are in another file: in the module that `span` imports, or in `below`, which that one needs. Only an editor says
+  // this, since the command line shows all files at once.
+  NotChecked(.{ span: Span, module_name: String, below: String? }),
 }
 
 pub type DiagKind = { Error(ErrorDiag), Warning(WarningDiag) }
@@ -230,6 +233,7 @@ pub fn span(kind: DiagKind) Span {
       .UnusedImport(d) => d.span,
       .MultilineSingleLine(d) => d.span,
       .LibExportSkipped(d) => d.span,
+      .NotChecked(d) => d.span,
     },
   }
 }

@@ -182,6 +182,8 @@ static void use_first(int number) { uses[number] = FIRST_USE(3); }
 
 static void count(int number) { COUNT(20); }
 
+static void free_of_all(int number) { FREE_OF_ALL(); }
+
 static void use_buffers(int number) {
   if (USE_BUFFERS(60)) __atomic_add_fetch(&wrong, 1, __ATOMIC_RELAXED);
 }
@@ -198,6 +200,9 @@ static void test(void) {
   if (wrong) puts("a module variable was not what the top level stored");
   run_threads(READERS, count);
   if (COUNTED() != READERS * 20 * 100001ll) puts("an update of a cell is lost"), wrong++;
+  // Nothing else was freed yet, so what is free is the one that they free.
+  run_threads(READERS, free_of_all);
+  if (!FREED_ONCE()) tw_die("a buffer was freed more than once");
   int before = wrong;
   run_threads(READERS, use_buffers);
   if (wrong != before) puts("two threads have the same buffer");

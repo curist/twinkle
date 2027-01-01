@@ -1,6 +1,7 @@
 //! Sandboxed, low-level, manually-managed linear-memory buffers — Twinkle's
-//! second mutate-in-place reference type alongside `Cell`. Opt-in; correctness
-//! (calling `free`, no use-after-free) is the programmer's responsibility.
+//! second mutate-in-place reference type alongside `Cell`. Opt-in; to call `free`, and
+//! to use nothing of a region after it, is the programmer's responsibility. To call it
+//! again does nothing.
 //!
 //! Two import lines give the full surface (mirroring `@std.view`):
 //!
@@ -15,7 +16,8 @@ use .buffer.f64view as f64view_mod
 use .buffer.i64view as i64view_mod
 use .buffer.u8view as u8view_mod
 
-pub opaque type Buffer = .{ ptr: Int, size: Int }
+/// `frees` says how often the region was freed. All buffers for the same region have the same cell.
+pub opaque type Buffer = .{ ptr: Int, size: Int, frees: Cell<Int> }
 
 pub type U8View = u8view_mod.U8View
 
@@ -35,7 +37,7 @@ pub fn new(nbytes: Int) Buffer {
     error("Buffer.new: size too large")
   }
 
-  .{ ptr: __buf_alloc(nbytes), size: nbytes }
+  .{ ptr: __buf_alloc(nbytes), size: nbytes, frees: Cell.new(0) }
 }
 
 /// Allocate and copy a byte vector into linear memory.
@@ -45,9 +47,13 @@ pub fn from_bytes(bytes: Vector<Byte>) Buffer {
   b
 }
 
-/// Release the region. Double-free is undefined (corrupts allocator bookkeeping).
+/// Release the region. Only the first call does it, also if several tasks call it at the same time,
+/// or if it is called for the buffer and for a `truncate` of it. After that, the region can belong
+/// to another buffer: reading or writing it is a mistake that nobody notices.
 pub fn free(b: Buffer) {
-  __buf_free(b.ptr)
+  if b.frees.update(fn(n) { n + 1 }) == 1 {
+    __buf_free(b.ptr)
+  }
 }
 
 /// Byte length.
@@ -62,7 +68,7 @@ pub fn address(b: Buffer) Int {
 }
 
 /// The first `n` bytes of the same region. Nothing is copied, so both share the memory: a write
-/// through one is seen in the other, and only one of them may be freed, which frees all of it.
+/// through one is seen in the other, and freeing any of them frees all of it.
 /// Traps if `n` is negative or more than `len`.
 pub fn truncate(b: Buffer, n: Int) Buffer {
   if n < 0 or n > b.size {

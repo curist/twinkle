@@ -55,6 +55,8 @@ pub type AnalysisState = .{
   exports: Dict<String, ModuleExports>,
   interfaces: Dict<String, ModuleInterface>,
   failed: Dict<String, Bool>,
+  // The failed ones that were checked to the end. In an import cycle, all errors can be in other members.
+  ill_typed: Dict<String, Bool>,
   // What discovery read, by canonical path. The later phases use it instead of reading,
   // parsing and planning again.
   inputs: Dict<String, ModuleInput>,
@@ -111,6 +113,7 @@ pub fn new_state(base: ResolvedEnv, store: cache.Store, ov: overlay.Overlay, pro
     exports: Dict.new(),
     interfaces: Dict.new(),
     failed: Dict.new(),
+    ill_typed: Dict.new(),
     inputs: Dict.new(),
     base_env: base,
     shared_type_origins: base.type_origins,
@@ -459,7 +462,12 @@ type Found = .{
   spent: Spent,
 }
 
-type FoundOutcome = { Wrong(Vector<AnalysisDiag>), Unresolved, Correct(Vector<FinishedModule>) }
+type FoundOutcome = {
+  Rejected(Vector<AnalysisDiag>),
+  Unresolved,
+  IllTyped(Vector<AnalysisDiag>),
+  Correct(Vector<FinishedModule>),
+}
 
 // `type_names` are those for the messages of `errors`.
 type FoundNames = .{
@@ -508,8 +516,8 @@ fn check_and_keep<T>(keeping: Keeping<T>, unit: Unit, entry: String?) CheckedUni
 fn found_in(result: UnitResult, entry: String?) Found {
   .{
     outcome: case result.outcome {
-      .Rejected(diags) => .Wrong(diags),
-      .IllTyped(diags) => .Wrong(diags),
+      .Rejected(diags) => .Rejected(diags),
+      .IllTyped(diags) => .IllTyped(diags),
       .Unresolved => .Unresolved,
       .Correct(published) => .Correct(
         collect p in published {
@@ -640,7 +648,8 @@ fn check_units<T>(
                 interfaces[m.interface.path] = m.interface
               }
             },
-            .Wrong(_) => {},
+            .Rejected(_) => {},
+            .IllTyped(_) => {},
             .Unresolved => {},
           },
           .Prelude(env) => base_env = env,
@@ -708,7 +717,8 @@ fn clashes_among<T>(programs: Programs, units: Vector<CheckedUnit<T>?>) Clashes 
           interfaces[m.interface.path] = m.interface
         }
       },
-      .Wrong(_) => {},
+      .Rejected(_) => {},
+      .IllTyped(_) => {},
       .Unresolved => {},
     }
   }
@@ -788,7 +798,17 @@ fn add_unit<T>(
   }
 
   case found.outcome {
-    .Wrong(diags) => result = .with_failed_unit(unit, errors_in_all_orders(programs, unit, diags)),
+    .Rejected(diags) => result = .with_failed_unit(
+      unit,
+      errors_in_all_orders(programs, unit, diags),
+    ),
+    .IllTyped(diags) => {
+      result = .with_failed_unit(unit, errors_in_all_orders(programs, unit, diags))
+
+      for canonical in unit.members {
+        result.state.ill_typed[canonical] = true
+      }
+    },
     .Unresolved => error("internal: a unit has no errors after all"),
     .Correct(finished) => {
       for canonical, i in unit.members {
@@ -972,6 +992,91 @@ fn with_type_ids(state: AnalysisState, components: Vector<Vector<String>>, base:
   }
 
   ids
+}
+
+/// Which of `modules` were not checked because of an error in another file, at each import that leads to one. A file with an
+/// error of its own says that itself.
+pub fn not_checked(r: ModuleResult, modules: Vector<String>) Vector<AnalysisDiag> {
+  state := r.state
+  wrong: Dict<String, Bool> = Dict.new()
+
+  for d in r.diagnostics {
+    if diag.has_errors([d.kind]) {
+      wrong[d.identity.path] = true
+    }
+  }
+
+  has_error := fn(module: String) { wrong.has(identity.from_path(module).path) }
+  found: Vector<AnalysisDiag> = []
+
+  for module in modules.unique() {
+    input := case state.inputs[module] {
+      .Some(input) => input,
+      .None => continue,
+    }
+
+    if state.interfaces.has(module) or state.ill_typed.has(module) or has_error(module) {
+      continue
+    }
+
+    for dep in input.dep_plan.dependencies {
+      case state.first_wrong(dep.canonical_path, has_error) {
+        .Some(file) => found = .append(
+          .{
+            identity: input.source.identity,
+            version: input.source.version,
+            kind: .Warning(
+              .NotChecked(
+                .{
+                  span: dep.span,
+                  module_name: dep.label,
+                  below: if file == dep.canonical_path {
+                    .None
+                  } else {
+                    .Some(state.display_module_name(file))
+                  },
+                },
+              ),
+            ),
+            stage: "import",
+            data: .None,
+            type_names: empty_type_names(),
+          },
+        ),
+        .None => {},
+      }
+    }
+  }
+
+  found
+}
+
+// The first file with an error that `module` leads to, or itself. Nothing below a module that was checked has one.
+fn first_wrong(state: AnalysisState, module: String, has_error: fn(String) Bool) String? {
+  seen: Dict<String, Bool> = Dict.new()
+  waiting := [module]
+
+  for waiting.len() > 0 {
+    next: Vector<String> = []
+
+    for m in waiting {
+      if seen.has(m) or state.interfaces.has(m) {
+        continue
+      }
+
+      if has_error(m) {
+        return .Some(m)
+      }
+
+      seen[m] = true
+      deps := state.inputs[m].map(fn(input) { input.dep_plan.dependencies }).unwrap_or([])
+      next = .concat(deps.map(fn(dep) { dep.canonical_path }))
+    }
+
+    waiting = next
+  }
+
+  .None
 }
 
 // Every module runs its top-level statements, and the functions of the entry modules count as used. A program with an error

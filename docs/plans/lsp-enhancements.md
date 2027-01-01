@@ -24,6 +24,8 @@ Implemented today:
 * signature help (`textDocument/signatureHelp`)
 
 * incremental document sync (`textDocumentSync: 2`)
+* files that change outside of the editor (`workspace/didChangeWatchedFiles`), if the client watches them
+* errors in files that are not open, and a message at the import of an open file that was not checked because of them
 
 Range formatting and on-type formatting are intentionally out of scope for this
 plan; whole-document format-on-save is good enough for now.
@@ -45,6 +47,8 @@ plan; whole-document format-on-save is good enough for now.
 | Type definition | `textDocument/typeDefinition` | Medium | **Done** | [archived](archive/lsp-type-definition.md) |
 | Folding ranges | `textDocument/foldingRange` | Low | **Done** | [archived](archive/lsp-folding-ranges.md) |
 | Incremental sync | `textDocumentSync: 2` | Low | **Done** | [archived](archive/lsp-incremental-sync.md) |
+| Files that change on disk | `workspace/didChangeWatchedFiles` | Medium | **Done** | [tooling.md](../internals/tooling.md#files-that-change-outside-of-the-editor) |
+| Ask for colors and hints again | `workspace/semanticTokens/refresh`, `workspace/inlayHint/refresh` | Low | Planned | What another file changes shows in them only after the next edit |
 
 Existing related plans:
 
