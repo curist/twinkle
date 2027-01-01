@@ -1059,32 +1059,6 @@ fn bind_vars(pat: MonoType, ground: MonoType, subst: Dict<String, MonoType>) Dic
   }
 }
 
-fn apply_subst(ty: MonoType, subst: Dict<String, MonoType>) MonoType {
-  case ty {
-    .Var(name) => case subst[name] {
-      .Some(t) => t,
-      .None => ty,
-    },
-    .Vector(e) => .Vector(apply_subst(e, subst)),
-    .Optional(e) => .Optional(apply_subst(e, subst)),
-    .Result(o, e) => .Result(apply_subst(o, subst), apply_subst(e, subst)),
-    .Dict(k, v) => .Dict(apply_subst(k, subst), apply_subst(v, subst)),
-    .Named(tid, args) => .Named(
-      tid,
-      collect a in args {
-        apply_subst(a, subst)
-      },
-    ),
-    .Function(ps, r) => .Function(
-      collect p in ps {
-        apply_subst(p, subst)
-      },
-      apply_subst(r, subst),
-    ),
-    _ => ty,
-  }
-}
-
 fn method_return_unifies(sig: FunctionSig, ty: MonoType) Bool {
   ret := case sig.ret {
     .Some(r) => r,
@@ -1097,7 +1071,7 @@ fn method_return_unifies(sig: FunctionSig, ty: MonoType) Bool {
 
   recv := sig.params[0]
   subst := bind_vars(recv, ty, Dict.new())
-  ret = apply_subst(ret, subst)
+  ret = .subst_vars(subst)
   types_match_wildcard(ret, ty)
 }
 

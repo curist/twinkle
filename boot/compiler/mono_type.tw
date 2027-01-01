@@ -90,13 +90,7 @@ pub fn has_contract_syntax(ty: MonoType) Bool {
 pub fn mentions_never(ty: MonoType) Bool {
   case ty {
     .Never => true,
-    .Named(_, args) => args.len() > 0 and args.any(mentions_never),
-    .Vector(inner) => inner.mentions_never(),
-    .Dict(k, v) => k.mentions_never() or v.mentions_never(),
-    .Function(params, ret) => ret.mentions_never() or params.any(mentions_never),
-    .Optional(inner) => inner.mentions_never(),
-    .Result(ok, err) => ok.mentions_never() or err.mentions_never(),
-    _ => false,
+    _ => ty.any_part(mentions_never),
   }
 }
 
@@ -127,6 +121,9 @@ fn replace_never(ty: MonoType) MonoType {
   }
 }
 
+// What a type is directly made of is only said by `map_parts`, `any_part` and `type_util.type_parts`. They name every
+// variant, so that a new one cannot be forgotten in all that goes over types.
+
 /// `ty` with `f` applied to each type that it is directly made of.
 pub fn map_parts(ty: MonoType, f: fn(MonoType) MonoType) MonoType {
   case ty {
@@ -136,7 +133,54 @@ pub fn map_parts(ty: MonoType, f: fn(MonoType) MonoType) MonoType {
     .Function(params, ret) => .Function(params.map(f), f(ret)),
     .Optional(inner) => .Optional(f(inner)),
     .Result(ok, err) => .Result(f(ok), f(err)),
-    _ => ty,
+    .Int => ty,
+    .Float => ty,
+    .Bool => ty,
+    .Byte => ty,
+    .String => ty,
+    .Void => ty,
+    .Anyref_ => ty,
+    .ExternRef(_) => ty,
+    .Var(_) => ty,
+    .MetaVar(_) => ty,
+    .Never => ty,
+    .ErrorType => ty,
+  }
+}
+
+/// Whether `f` is true for one of the types that `ty` is directly made of.
+pub fn any_part(ty: MonoType, f: fn(MonoType) Bool) Bool {
+  case ty {
+    .Named(_, args) => args.any(f),
+    .Vector(inner) => f(inner),
+    .Dict(k, v) => f(k) or f(v),
+    .Function(params, ret) => params.any(f) or f(ret),
+    .Optional(inner) => f(inner),
+    .Result(ok, err) => f(ok) or f(err),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .MetaVar(_) => false,
+    .Never => false,
+    .ErrorType => false,
+  }
+}
+
+/// `ty` with the types in `known` in the place of the type variables with these names. Others stay.
+pub fn subst_vars(ty: MonoType, known: Dict<String, MonoType>) MonoType {
+  if known.len() == 0 {
+    return ty
+  }
+
+  case ty {
+    .Var(name) => known[name].unwrap_or(ty),
+    _ => ty.map_parts(fn(part) { part.subst_vars(known) }),
   }
 }
 
@@ -329,28 +373,6 @@ fn mono_vec_eq(a: Vector<MonoType>, b: Vector<MonoType>) Bool {
 pub fn contains_meta(ty: MonoType) Bool {
   case ty {
     .MetaVar(_) => true,
-    .Vector(inner) => inner.contains_meta(),
-    .Dict(k, v) => k.contains_meta() or v.contains_meta(),
-    .Function(params, ret) => {
-      for p in params {
-        if p.contains_meta() {
-          return true
-        }
-      }
-
-      ret.contains_meta()
-    },
-    .Optional(inner) => inner.contains_meta(),
-    .Result(ok, err) => ok.contains_meta() or err.contains_meta(),
-    .Named(_, args) => {
-      for a in args {
-        if a.contains_meta() {
-          return true
-        }
-      }
-
-      false
-    },
-    _ => false,
+    _ => ty.any_part(contains_meta),
   }
 }
