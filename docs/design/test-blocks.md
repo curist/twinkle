@@ -340,7 +340,8 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 - **On Wasm** the work of programs that a test starts does not count, so only the clock ends a test that waits for them. The clock also goes on while the machine sleeps.
 - **Suites** have no limits. Each of their tests would have to be a process, as blocks are, or the program would have to end at the first test that reaches a limit, with a list of those that did not run.
 - **A limit of 60 s by the clock** can still end a correct test that works for several seconds, if the machine has about ten times as much to do as it can.
-- **A program that hangs in a collection** says so, and where each thread is, but not which step of the collection it is in.
+- **A program that hangs in a collection** says so, and where each thread is, but not which step of the collection it is in. A thread in a loop without calls has no line then, since
+  the tables of traces know only calls.
 
 ## Steps
 

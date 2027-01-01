@@ -201,9 +201,12 @@ test "without an end" {
   });
   throughC(cwd);
   const child = spawn(TWK[0], [...TWK.slice(1), "test"], { cwd, env: environment() });
-  let stdout = "", stderr = "", hasStarted = false;
+  let stdout = "", stderr = "", hasStarted = false, isOver = false;
   const look = () => {
-    if (hasStarted && stdout.startsWith("x")) child.kill("SIGINT");
+    // Once: a second signal would end it before its report.
+    if (isOver || !hasStarted || !stdout.startsWith("x")) return;
+    isOver = true;
+    child.kill("SIGINT");
   };
   child.stdout.on("data", (text) => {
     stdout += text;
@@ -217,10 +220,10 @@ test "without an end" {
   const code = await new Promise((resolve) => child.on("close", resolve));
   watcher.close();
   assert.equal(code, 130);
-  assert.match(stdout, /^x\n\nFailed tests:\na\.tw\n  x wrong\n    error: index 0 out of bounds for length 0\n[^]*\n      at test "wrong" \(a\.tw:5:\d+\)\n$/);
+  assert.match(stdout, /^x\n\nFailed tests:\na\.tw\n  x wrong\n    error: index 0 out of bounds for length 0\n[^]*\n      at test "wrong" \(a\.tw:5:\d+\)\n\n$/);
   // V8 does not say where a test is.
   const where = isNative ? `    the test works\n      at test "without an end" (a.tw:12:5)\n` : "";
-  assert.equal(stderr.replace(/a\.tw:1\d:\d+/, "a.tw:12:5"), `\ninterrupted while this was running: a.tw: test "without an end"\n${where}`);
+  assert.equal(stderr.replace(/a\.tw:1\d:\d+/, "a.tw:12:5"), `interrupted while this was running: a.tw: test "without an end"\n${where}`);
 });
 
 test("twk test: a failed `try` in the values that the tests share", () => {

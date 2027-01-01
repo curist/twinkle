@@ -124,7 +124,7 @@ fn run_program(program: Program, forwarded: Vector<String>, parsed: ParseResult)
   name := test_choice.shown(program.file, program.root)
   outcome := case try of_program(program.file, [program.file].concat(forwarded), name, parsed) {
     .Ended(_, outcome) => outcome,
-    .Interrupted(i) => i.say_and_end(),
+    .Interrupted(i) => i.say_and_end(false),
   }
 
   if outcome.report != "" {
@@ -221,7 +221,7 @@ fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResul
 
   // Not before those that have failed by then.
   case interruption {
-    .Some(i) => i.say_and_end(),
+    .Some(i) => i.say_and_end(!failures.is_empty()),
     .None => {},
   }
   .Some(.{ stats: counted(tests.len() - failed, failed, 0), times: long_tests.of(took) })

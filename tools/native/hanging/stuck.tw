@@ -33,7 +33,7 @@ test "with the lock of malloc" {
   stuck.with_memory()
 }
 
-// As if it were collecting: nobody can ask it, so a signal interrupts it.
+// As if it were collecting: nobody can ask it, so a signal interrupts it. The tables know only calls, so the report has no line for a loop without any.
 test "in a loop that nobody can ask" {
   stuck.take_heap()
   spin()

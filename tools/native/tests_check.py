@@ -60,6 +60,8 @@ WAITS = '''use @std.fs
 fn wait() {
   fs.write_text("there", "x").unwrap()
   _ := fs.read_text("never")
+  // So that this is not the last call, for which the C compiler leaves no trace.
+  println("never")
 }
 
 test "waits" {
@@ -306,7 +308,7 @@ def main():
             """Each test that was running has its name there, and below it where it was."""
             got = ended(project, end)
             want = code, ''.join(f'interrupted while this was running: waits.tw: test "{name}"\n    the test is in a call of C or of the system\n      at wait (waits.tw:5:8)\n'
-                                 f'      at test "{name}" (waits.tw:{line}:3)\n' for name, line in (('waits', 9), ('waits too', 13)))
+                                 f'      at test "{name}" (waits.tw:{line}:3)\n' for name, line in (('waits', 11), ('waits too', 15)))
             return '' if (got[0], got[1].lstrip('\n')) == want else f'nobody says which tests were running: {got}'
 
         def one_way(right):

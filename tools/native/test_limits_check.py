@@ -51,13 +51,13 @@ SAYS = {
         'task 2 is in a call of C or of the system', '  at <closure> (waits.tw:58:10)', '',
         'task 1 waits for a connection', '  at <closure> (waits.tw:54:10)'],
     'with the lock of the heap': [
-        'the test is in a call of C or of the system', '  at test "with the lock of the heap" (stuck.tw:20:3)', '', 'The program collects memory, and does not end that.'],
+        'the test works', '  at test "with the lock of the heap" (stuck.tw:20:3)', '', 'The program collects memory, and does not end that.'],
     'with the lock of the scheduler': [
-        'the test is in a call of C or of the system', '  at test "with the lock of the scheduler" (stuck.tw:24:3)', '',
+        'the test works', '  at test "with the lock of the scheduler" (stuck.tw:24:3)', '',
         'The tasks that wait are not known: the scheduler does something, and does not end that.'],
-    'with the lock of the output': ['the test is in a call of C or of the system', '  at test "with the lock of the output" (stuck.tw:29:3)'],
-    'with the lock of malloc': ['the test is in a call of C or of the system', '  at test "with the lock of malloc" (stuck.tw:33:3)'],
-    'in a loop that nobody can ask': ['the test works', '  at test "in a loop that nobody can ask" (stuck.tw:39:3)', '', 'The program collects memory, and does not end that.'],
+    'with the lock of the output': ['the test works', '  at test "with the lock of the output" (stuck.tw:29:3)'],
+    'with the lock of malloc': ['the test works', '  at test "with the lock of malloc" (stuck.tw:33:3)'],
+    'in a loop that nobody can ask': ['the test works', '', 'The program collects memory, and does not end that.'],
     'stands still as a whole': ['It did not say where it was.'],
 }
 # What is the same each time of the tests that are somewhere else each time, or have much to say.
@@ -80,10 +80,11 @@ MISTAKES = [
     ('nobody says how many are left out', 'waits.tw', WHERE, r'  else places->left_out\+\+;\n', '', 'in many places: '),
     ('a task that waits for a time seems to wait for a connection', 'waits.tw', 'twinkle_wait.c', r'if \(!w->source \|\| w->rests\) return TW_A_TIME;', 'if (!w->source) return TW_A_CONNECTION;',
      'only for a time: .*waits for a connection'),
+    ('the function that stopped is left out', 'with C', WHERE, r'  trace->at\[0\] = .*\n', '', r'for what is outside: .*of the system\n\n'),
     ('a stack that was copied aside is read where it was', 'few stacks', WHERE, r'copy \? copy - \(char \*\)t->place : 0', '0', 'for each other: '),
     ('what other programs work does not count', 'works.tw', LIMITS, r' \+ worked_by\(RUSAGE_CHILDREN\)', '', r'other programs: .*stopped after 20 s'),
     ('the programs of a test stay', 'waits.tw', TESTS, r'(    // Nobody waits for what it has started\.\n)    kill\(-r->process, SIGKILL\);\n', r'\1', 'a program is left behind$'),
-    ('no signal interrupts a thread', 'stuck.tw', WHERE, r'    pthread_kill\(t->system, SIGURG\);\n', '', r'in a loop that nobody can ask: (?!.*at test)'),
+    ('no signal interrupts a thread', 'stuck.tw', WHERE, r'    pthread_kill\(t->system, SIGURG\);\n', '', r'with the lock of malloc: error: stopped after 1 s of work\n\nthe test works(\n\w|$)'),
     ('who asks waits for the lock of the heap', 'stuck.tw', WHERE, r'pthread_mutex_trylock\(&tw_heap_lock\)', 'pthread_mutex_lock(&tw_heap_lock)', f'with the lock of the heap: .*{SILENT}'),
     ('who asks waits for the lock of the scheduler', 'stuck.tw', WHERE, r'pthread_mutex_trylock\(&tw_tasks\.lock\)', 'pthread_mutex_lock(&tw_tasks.lock)', f'with the lock of the scheduler: .*{SILENT}'),
     ('who ends the test waits for the lock of the output', 'stuck.tw', OUTPUT, r'for \(; ftrylockfile\(stdout\); ms--\)', 'for (; flockfile(stdout), false; ms--)', f'with the lock of the output: .*{SILENT}'),
@@ -120,6 +121,9 @@ def main():
                     text = f.read().replace('long := 1000000000', f'long := {long}')
                 with open(f'{folder}/{file}', 'w') as f:
                     f.write(text + (OF_C if with_c else ''))
+            if with_c:
+                with open(f'{folder}/twinkle.toml', 'a') as f:
+                    f.write('\n[c]\nfiles = ["native/stuck.c"]\n')
             os.mkfifo(f'{folder}/pipe')
             return folder
 
@@ -211,7 +215,7 @@ def main():
                 report(file, through_c(runtime, file, limits, with_c))
 
         for i, (name, which, file, pattern, replacement, notices) in enumerate(MISTAKES):
-            if not (native if which == 'stuck.tw' else by_hand):
+            if not (native if which in ('stuck.tw', 'with C') else by_hand):
                 continue
             runtime = f'{work}/mistake_{i}'
             found = copy_of_runtime(runtime, file, pattern, replacement)
@@ -220,6 +224,8 @@ def main():
                 continue
             if which == 'stuck.tw':
                 found = through_c(runtime, which, STUCK, with_c)
+            elif which == 'with C':
+                found = through_c(runtime, 'waits.tw', WAITS, with_c)
             else:
                 limits = WORKS if which == 'works.tw' else WAITS
                 # So that this one has an end as well.

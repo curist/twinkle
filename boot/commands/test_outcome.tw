@@ -59,8 +59,8 @@ pub fn took(outcome: Outcome, name: String) Took {
   .{ name, us: outcome.us, worked: outcome.worked }
 }
 
-/// Says what was running, and ends `twk`.
-pub fn say_and_end(i: Interruption) Never {
+/// Says what was running, and ends `twk`. An empty line stands in front, which `has_space` says is there already.
+pub fn say_and_end(i: Interruption, has_space: Bool) Never {
   lines := if i.running.is_empty() {
     ["interrupted before a test was running"]
   } else {
@@ -73,7 +73,12 @@ pub fn say_and_end(i: Interruption) Never {
       }
     }
   }
-  eprintln("\n${lines.join("\n")}")
+  space := if has_space {
+    ""
+  } else {
+    "\n"
+  }
+  eprintln("${space}${lines.join("\n")}")
   proc.exit(i.code)
 }
 

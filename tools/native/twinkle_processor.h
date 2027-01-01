@@ -41,7 +41,7 @@ __attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
 // calls `start`, which must not return. Some systems want the last 16 bytes of a stack left free. The registers
 // take TW_PLACE_SIZE bytes from the place on, so whoever searches the stack from there finds them.
 //
-// TW_FRAME_OF_PLACE is the frame of the function that stopped there.
+// TW_FRAME_OF_PLACE is the frame of the function that stopped there, and TW_RETURN_OF_PLACE where it goes on.
 //
 // TW_FRAME_OF_REGISTERS is that of the function that saved these with `tw_save_and_call`.
 //
@@ -58,6 +58,7 @@ __attribute__((naked, noinline)) static uint64_t tw_save_and_call(uint64_t *regi
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 16)
 #define TW_PLACE_SIZE 160
 #define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[10])
+#define TW_RETURN_OF_PLACE(place) (((const uint64_t *)(place))[11])
 #define TW_FRAME_OF_REGISTERS(registers) ((const uint64_t *)(registers)[10])
 __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
@@ -90,6 +91,7 @@ __attribute__((naked, noinline)) static uint64_t tw_save_and_call(uint64_t *regi
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 24)
 #define TW_PLACE_SIZE 56
 #define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[4])
+#define TW_RETURN_OF_PLACE(place) (((const uint64_t *)(place))[6])
 #define TW_FRAME_OF_REGISTERS(registers) ((const uint64_t *)(registers)[1])
 __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
