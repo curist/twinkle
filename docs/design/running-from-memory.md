@@ -9,7 +9,8 @@ What is said here about systems was tried, on macOS 27 with arm64 and in a Linux
 
 **Settled by the author:**
 
-- It runs from memory and compiles each time.
+- It runs from memory and compiles each time. The image never goes through a file on a disk.
+- Linux on arm64 comes before C libraries.
 - `twk build --native` keeps clang or zig with `-O2`, for the fastest program. A program file of our own machine code is postponed.
 - Until our code can do all that is needed, some programs go through the C compiler as today, see [What still goes through C](#what-still-goes-through-c).
 - The `twk` from npm stays on V8.
@@ -19,8 +20,8 @@ What is said here about systems was tried, on macOS 27 with arm64 and in a Linux
 ## The way of a program
 
 1. `twk` compiles the source to a `LinkedModule` and makes the machine code, on all processors.
-2. It writes one block of bytes, the **image**, into a file that has no name any more.
-3. It becomes itself: `exec` of its own program file, with the image as an open file. The memory of the compiler is gone, and the process is still the one that was started.
+2. It writes one block of bytes, the **image**, into memory that the next program can open and that has no name any more.
+3. It becomes itself: `exec` of its own program file, with that memory as an open file number. The memory of the compiler is gone, and the process is still the one that was started.
 4. The new `twk` sees at the start of `main`, before there is a heap, a thread or anything in Twinkle, that it has an image. It puts the code in place, closes the file, and calls `tw_main` with the tables of the program, as each native program does.
 
 ### Why `exec`, and not two halves
@@ -68,13 +69,14 @@ Tried with images of 1 MB to 4 GB on macOS and up to 100 MB on Linux. All three 
 | Left at any later moment | Nothing | Nothing | Nothing |
 | Time, against the others | 1 to 3 ms more | | |
 
-**Proposal: the file without a name,** as the one way for all systems. It is there, `twk test` already needs such files for the output of tests, and no size is special. "From memory" still holds for the program: no file is executed, signed or kept.
-It fails with a clear error where nothing can be written, as in a container that is read-only. That is the [question](#for-the-author) for the author.
+**Decided by the author: purely in memory,** `shm_open` on macOS and `memfd_create` on Linux. It needs no folder that can be written and no room on a disk, and is a little faster. Only making it differs between the two systems, in one function of the runtime. Writing, handing over and reading are the same.
 
-**Who could change it on the way:** nobody by accident. The file gets its rights taken away (mode 0), so that no other process can open it between making and removing the name, and a name that cannot be removed is an error. `tw_new_file_without_name` has to learn both. Another program of the same user that wants to do harm can do so anyway,
-since it can replace `twk` itself. So there is no secret and no second hash against that.
+- **macOS:** a short random name that must not exist yet, no rights for anybody (mode 0), and the name removed before the size is set or anything is written. Our own number for it still works, and no other process can open it in between (both tried). A name that cannot be removed is an error.
+  If `kill -9` hits exactly between these two calls, an empty object stays until the machine starts again. The new program maps it with `MAP_SHARED`, since macOS refuses `MAP_PRIVATE` here, and only for reading. The system rounds its size up, so the length is in the image.
+- **Linux:** there never is a name. Before the handover the memory is sealed (`F_SEAL_WRITE` and the others), so that nobody can change it any more. After that neither writing, mapping for writing nor shortening works (tried, also in a container that is read-only).
+- **Another program of the same user that wants to do harm** can do so anyway, since it can replace `twk` itself. So there is no second hash against that.
 
-The image is written before the file loses its mark "not for other programs" (`FD_CLOEXEC`). The mark goes under the lock for new files (`twinkle_files.h`), so that no program that starts at the same time gets the image too.
+Both are made with the mark "not for other programs" (`FD_CLOEXEC`), which also closes them at `exec`. So it has to go, but only after the image is written. The mark goes under the lock for new files (`twinkle_files.h`), so that no program that starts at the same time gets the image too.
 
 ### How the new `twk` knows
 
@@ -113,7 +115,7 @@ One block, with everything at a distance from its start:
 - how much room the variables need. They begin with 0, and the program itself gives them their values
 - the table of types: size, references, and names
 - where the globals with references are, and where the tables of calls are
-- the functions and variables of the runtime that the code uses, as numbers, each with the place for its address
+- the functions and variables of the runtime that the code uses, as numbers. Their addresses go into a table among the variables, and the code calls through it. So the code itself never changes, see [A program file](#a-program-file-without-a-c-compiler)
 - where to start, how tasks run, the size of the linear memory, and how many tests there are
 
 Today this is a text, the "plan", which the test loader reads line by line. One module in Twinkle writes the block, and one file in C reads it. The loader still has something to do: the runtime wants addresses and not distances for globals, names and tables, and its own types come first in the table of types.
@@ -124,7 +126,7 @@ That the instructions themselves are right is not checked, and could not be.
 
 1. Check the image.
 2. Ask for memory for the code, with the variables on pages of their own behind it.
-3. Copy the code and fill in all addresses.
+3. Copy the code, and fill in the table of addresses.
 4. Take away the right to write, and clear the instruction cache.
 5. Finish the tables, close the file.
 6. Call `tw_main`. Only now there are other threads, and they never see code that is half done.
@@ -258,10 +260,24 @@ There is one compiler with one path. The same source also makes the `twk` with D
 
 ## A program file without a C compiler
 
-**Postponed by the author.** `twk build --native` needs clang or zig. Nothing here stands in the way of a file later, and most of it would be used again: the image, the list of functions and the loader.
+**Postponed by the author, and tried in small: it works, without compiler, linker or `codesign`.** `twk build --native` stays on clang or zig, which make faster programs.
 
-- **The short way:** a copy of the program `twk` with the image in it, which `main` finds there and not in an open file. No linker is needed. The file is as large as `twk`, and on macOS it has to be signed again after the change. Not tried.
-- **The long way:** writing a program file ourselves, with only those parts of the runtime that are used. That needs a linker of our own.
+**How:** `twk` brings along the runtime as a finished program that only misses its code, the **base**. To build is to copy it and add the image.
+
+| | macOS | Linux |
+| --- | --- | --- |
+| Where the image goes | The base has a segment for code and one for variables. They grow, and what is behind them moves | Behind the end of the program, which finds it through `/proc/self/exe` |
+| What else | A signature, which every program on an Apple processor needs. We write it ourselves: one hash for each 4 KB | Nothing |
+| Tried | Starts, also with 13 MB of code. `codesign --verify --strict` accepts it, `strip` leaves it working, and a changed byte ends it at once | Starts in a container that is read-only. It was put together on the Mac |
+
+- **No right to run code from memory is needed,** since the code is an ordinary signed part of the file. It also starts with the hardened runtime and no entitlements.
+- **Size:** the code of the program and the base. A small program with the runtime it needs and its traces is 240 KB today, and 120 KB without traces. A base for all programs has the whole runtime, so it is larger, and has to be measured.
+- **Start:** under 2 ms, also with 13 MB. The very first start of a new file took 220 to 300 ms, since macOS looks at it.
+- **Programs for other systems** need only their base. `twk` on a Mac can put together one for Linux as soon as the generator can write code for it.
+
+**What it asks of the image:** the code cannot be changed when it is loaded. So the addresses of runtime functions have to be in a table among the variables and not between the instructions. We do that from the start, and then `twk run` and a program file use the same image.
+
+**Not tried:** a real image with the real runtime, a file that was downloaded, notarization, and x86-64.
 
 ## `twk test`
 
@@ -306,7 +322,8 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 - `nohup`: a signal that was ignored stays ignored. Input that waits is still all there for the program.
 - Another hash is refused, before anything runs. `twk` is replaced, and deleted, while it compiles.
 - No file is left, also after `kill -9` at any moment once the name is removed. A script holds `twk` there, not a clock.
-- No folder for the image is a clear error.
+- It runs where no folder can be written, and with a full disk.
+- No memory for the image is a clear error.
 - The rule: a C library that is only declared, one that is called, and what a system without images does.
 - A copy with the hardened runtime, signed on this machine: `run`, `test`, tasks, a trace.
 - `twk` that runs from memory and runs a program.
@@ -323,12 +340,9 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 ## Trials
 
 - `tools/native/trials/hand_over.c`: `exec` and `fork` with their times, the three ways for the image, limits, code after `fork`, and what is left.
+- `tools/native/trials/image_in_memory.c`: the handover as decided, on macOS and Linux.
+- `tools/native/trials/program_file/`: a program file without compiler, linker and `codesign`.
 - `tools/native/trials/open_library.c`: which libraries can be opened, with which signature.
 - `tools/native/trials/code_in_memory.c`: `MAP_JIT`, with and without the entitlement.
 
 By hand, and to become tests with the steps above: `ps` and the arguments, `twk` replaced and deleted, a sandbox, a file without permission to be read, a debugger.
-
-## For the author
-
-1. **May the image go through a file in `TMPDIR` that is removed before anything is written to it?** Proposal: yes, it is one way for all systems, and the code is there. The two reviews did not agree here, the second one is for the other way. Otherwise `shm_open` on macOS and `memfd_create` on Linux: two ways, about 2 ms less, and it also works where nothing can be written.
-2. **Linux before C libraries?** Proposal: yes. Otherwise a design for C libraries is needed first, and until it is built only a Mac with an Apple processor runs programs without a C compiler.
