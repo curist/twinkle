@@ -11,7 +11,7 @@
 //! The blocks are in an order in which each comes after one that leads to it, and those of a loop are next to each other,
 //! from its first block to the last one that jumps back. Nested code has that order by itself.
 
-use lib.source.span.{Span}
+use compiler.codegen.native.sites.{At, Sites}
 
 pub type Value = .{ id: Int }
 
@@ -123,7 +123,7 @@ pub type Op = {
   Call(Callee, Vector<Value>),
 }
 
-pub type Step = .{ results: Vector<Value>, op: Op, span: Span }
+pub type Step = .{ results: Vector<Value>, op: Op, span: At }
 
 pub type Jump = .{ to: BlockId, args: Vector<Value> }
 
@@ -154,14 +154,15 @@ pub type End = {
 }
 
 // `span` is where the end comes from: a trap and a call at the end have a place in stack traces as well.
-pub type Block = .{ params: Vector<Value>, steps: Vector<Step>, end: End, span: Span }
+pub type Block = .{ params: Vector<Value>, steps: Vector<Step>, end: End, span: At }
 
-// `kinds` has an entry for each value, by its id. An id may be left out, but is never used twice.
+// `kinds` has an entry for each value, by its id. An id may be left out, but is never used twice. `sites` are for all `At` in it.
 pub type Function = .{
   name: String,
   kinds: Vector<Kind>,
   results: Vector<Kind>,
   blocks: Vector<Block>,
+  sites: Sites,
 }
 
 pub type Signature = .{ params: Vector<Kind>, results: Vector<Kind> }

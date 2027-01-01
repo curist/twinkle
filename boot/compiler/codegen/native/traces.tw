@@ -8,13 +8,13 @@ use compiler.artifacts.{DebugFile}
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.native.processor.{Piece}
+use compiler.codegen.native.sites.{At, Sites}
 use compiler.parts
 use lib.debug.bytes.{push_uleb}
 use lib.debug.function_key.{key_of, key_size}
 use lib.debug.native_positions
 use lib.debug.native_positions.{FunctionLines}
 use lib.debug.steps.{push_step}
-use lib.source.span
 
 /// A reader goes through all records in front of the one that it wants. So there are several tables, as in C, where each file has one.
 functions_in_table := 100
@@ -49,21 +49,32 @@ fn call_table(pieces: Vector<Piece>, unit: Int) CallTable {
       continue
     }
 
-    // The only function here is this one, which is in none.
-    t.records = push_uleb(t.records, 1)
-    for n in [0, 0, t.names.len() / key_size, piece.calls.len()] {
-      t.records = push_uleb(t.records, n)
+    // First the function itself, which is in none. All lines are in its own list, also of those that are in place in it.
+    n := numbered(piece)
+    name := t.names.len() / key_size
+    t.records = push_uleb(t.records, n.calls.len())
+    for call in n.calls {
+      for part in [call.inside + 1, call.line, name] {
+        t.records = push_uleb(t.records, part)
+      }
     }
+    t.records = push_uleb(t.records, piece.calls.len())
     t.names = push_number(t.names, key_of(c_name(piece.symbol)), key_size)
-    (before, line) := (0, 0)
-    for call, i in numbered(piece) {
+    (before, line, inside) := (0, 0, 0)
+    for place, i in n.places {
       (at, _) := piece.calls[i]
+      changed := if place.inside == inside {
+        Option.None
+      } else {
+        .Some(place.inside + 1)
+      }
       t.records = push_step(
         t.records,
-        .{ distance: (at - before) / unit, lines: call - line, changed: .None },
+        .{ distance: (at - before) / unit, lines: place.line - line, changed },
       )
       before = at
-      line = call
+      line = place.line
+      inside = place.inside
     }
   }
   t
@@ -91,20 +102,63 @@ fn push_number(out: Vector<Byte>, n: Int, size: Int) Vector<Byte> {
 }
 
 fn has_positions(piece: Piece) Bool {
-  piece.calls.any(fn(call) { !call._1.is_unknown() })
+  piece.calls.any(fn(call) { !call._1.span_of(piece.sites).is_unknown() })
 }
 
-/// The line of each call.
-fn numbered(piece: Piece) Vector<Int> {
-  before := span.unknown()
-  line := 0
-  collect (_, at) in piece.calls {
-    if at != before {
-      line = .inc()
-      before = at
-    }
-    line
+/// A line, and the number in `calls` of the function that it is in.
+type Place = .{ line: Int, inside: Int }
+
+/// The lines of a piece. `sites` has the site of each line, the first one of the line 1. `calls` are the calls that have a function in their place,
+/// each with the place that the call itself was in, and in front of them the whole piece, which is in none. `places` has the place of each
+/// call in the piece.
+type Numbered = .{
+  sites: Vector<At>,
+  calls: Vector<Place>,
+  places: Vector<Place>,
+  // By the number of a site, its line, and that of the function that is in place of a call there. 0 if it has none yet.
+  line_of: Vector<Int>,
+  call_at: Vector<Int>,
+}
+
+/// Lines count from the first place that something is called at. What has no place in the source is in the line 0.
+fn numbered(piece: Piece) Numbered {
+  nothing := Vector.make(piece.sites.len(), 0)
+  n := Numbered.{
+    sites: [],
+    calls: [.{ line: 0, inside: -1 }],
+    places: [],
+    line_of: nothing,
+    call_at: nothing,
   }
+  for call in piece.calls {
+    (_, at) := call
+    (after, place) := n.place_of(piece.sites, at)
+    n = after
+    n.places = .append(place)
+  }
+  n
+}
+
+fn place_of(n: Numbered, sites: Sites, at: At) (Numbered, Place) {
+  if at.is_nowhere() {
+    return (n, .{ line: 0, inside: 0 })
+  }
+  if n.line_of[at.number] == 0 {
+    n.sites = .append(at)
+    n.line_of[at.number] = n.sites.len()
+  }
+  line := n.line_of[at.number]
+  call := sites[at.number].call
+  if call.is_nowhere() {
+    return (n, .{ line, inside: 0 })
+  }
+  if n.call_at[call.number] == 0 {
+    (after, place) := n.place_of(sites, call)
+    n = after
+    n.call_at[call.number] = n.calls.len()
+    n.calls = .append(place)
+  }
+  (n, .{ line, inside: n.call_at[call.number] })
 }
 
 /// Where the lines of all functions are in the source, for a project in the folder `root`.
@@ -112,12 +166,9 @@ pub fn positions(root: String, files: Vector<DebugFile>, pieces: Vector<Piece>) 
   code := parts.map(
     pieces.filter(has_positions),
     fn(piece) {
-      lines: Vector<RawLine> = []
-      for line, i in numbered(piece) {
-        (_, at) := piece.calls[i]
-        if line > lines.len() {
-          lines = .append(.{ offset: line, span: at })
-        }
+      lines := collect at, i in numbered(piece).sites {
+        site := piece.sites[at.number]
+        RawLine.{ offset: i + 1, span: site.span, function: site.function }
       }
       Code.{ name: piece.symbol, lines }
     },

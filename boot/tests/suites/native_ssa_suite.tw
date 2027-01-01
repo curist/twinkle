@@ -5,9 +5,9 @@ use @std.testing as runner
 use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
+use compiler.codegen.native.sites.{nowhere}
 use compiler.codegen.native.ssa.{Block, End, Function, Kind, Op, Signature, Step, TrapReason, Value}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use lib.source.span
 use tests.helpers.by_hand
 use tests.helpers.collections
 use tests.helpers.machine_code
@@ -471,10 +471,10 @@ fn test_the_first_of_two_questions_about_a_number_counts() Result<Void, String> 
     params,
     steps,
     end,
-    span: span.unknown(),
+    span: nowhere,
   } }
   step := fn(result: Value, op: Op) Step {
-    .{ results: [result], op, span: span.unknown() }
+    .{ results: [result], op, span: nowhere }
   }
 
   // One block for each question. Behind them those that give the place of the number, and one for no number.
@@ -497,7 +497,13 @@ fn test_the_first_of_two_questions_about_a_number_counts() Result<Void, String> 
     kinds = .append(.Int64)
     block([], [step(place, .ConstInt(i))], .Return([place]))
   }
-  f := Function.{ name: "f", kinds, results: [.Int64], blocks: questions.concat(answers) }
+  f := Function.{
+    name: "f",
+    kinds,
+    results: [.Int64],
+    blocks: questions.concat(answers),
+    sites: [],
+  }
   chosen := with_choices(f)
   try assert.equal(choices(chosen), 1)
   for f in [f, chosen] {
@@ -569,11 +575,11 @@ fn v(id: Int) Value {
 }
 
 fn step(result: Int, op: Op) Step {
-  .{ results: [v(result)], op, span: span.unknown() }
+  .{ results: [v(result)], op, span: nowhere }
 }
 
 fn block(params: Vector<Int>, steps: Vector<Step>, end: End) Block {
-  .{ params: params.map(v), steps, end, span: span.unknown() }
+  .{ params: params.map(v), steps, end, span: nowhere }
 }
 
 fn test_mistakes_are_found() Result<Void, String> {
@@ -662,7 +668,7 @@ fn test_mistakes_are_found() Result<Void, String> {
   kinds: Vector<Kind> = [.Int64, .Int32, .Int64, .Int64]
   for mistake in mistakes {
     (blocks, message) := mistake
-    case check_ssa(.{ name: "f", kinds, results: [.Int64], blocks }, signatures) {
+    case check_ssa(.{ name: "f", kinds, results: [.Int64], blocks, sites: [] }, signatures) {
       .Ok(_) => return .Err("not found: ${message}"),
       .Err(said) => try assert.equal(said, "f: ${message}"),
     }

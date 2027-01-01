@@ -15,10 +15,10 @@ use compiler.codegen.native.make_ssa.{make_ssa, program_of}
 use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Operands, Real, Register,
 }
+use compiler.codegen.native.sites.{nowhere}
 use compiler.codegen.native.ssa.{BlockId}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use lib.module.loader
-use lib.source.span
 use tests.helpers.machine_code
 
 // The number of a wanted register in the samples says which real one it gets.
@@ -202,7 +202,7 @@ function: Allocated<Instruction> = {
   at := fn(steps: Vector<AllocatedStep<Instruction>>, next: BlockId?) AllocatedBlock<Instruction> {
     .{
       code: steps.map(fn(s) {
-        (s, span.unknown())
+        (s, nowhere)
       }),
       next,
     }
@@ -264,14 +264,14 @@ no_frame: Allocated<Instruction> = .{
   blocks: [
     .{
       code: [
-        (.Runs(.Address(.Fixed(general(3)), "global x")), span.unknown()),
-        (.Runs(.LastOfStack(.Fixed(general(4)))), span.unknown()),
-        (.Runs(.JumpIfZero(.X, .Fixed(general(3)), to(2))), span.unknown()),
+        (.Runs(.Address(.Fixed(general(3)), "global x")), nowhere),
+        (.Runs(.LastOfStack(.Fixed(general(4)))), nowhere),
+        (.Runs(.JumpIfZero(.X, .Fixed(general(3)), to(2))), nowhere),
       ],
       next: .Some(to(1)),
     },
-    .{ code: [(.Runs(.CallForGood("c g")), span.unknown())], next: .None },
-    .{ code: [(.Runs(.Return([], 0)), span.unknown())], next: .None },
+    .{ code: [(.Runs(.CallForGood("c g")), nowhere)], next: .None },
+    .{ code: [(.Runs(.Return([], 0)), nowhere)], next: .None },
   ],
 }
 
@@ -292,7 +292,7 @@ no_frame_text: Vector<String> = [
 fn choice(places: Vector<BlockId>) Allocated<Instruction> {
   jump := Instruction.JumpTo(.W, .Fixed(general(3)), places)
   block := fn(i: Instruction, next: BlockId?) AllocatedBlock<Instruction> {
-    .{ code: [(.Runs(i), span.unknown())], next }
+    .{ code: [(.Runs(i), nowhere)], next }
   }
   .{
     name: "f",
@@ -338,10 +338,10 @@ by_name: Allocated<Instruction> = .{
   blocks: [
     .{
       code: [
-        (.Runs(.LoadNamed(.Double, .Fixed(general(3)), "x")), span.unknown()),
-        (.Runs(.LoadNamed(.Byte, .Fixed(general(4)), "y")), span.unknown()),
-        (.Runs(.StoreNamed(.DoubleFloat, .Fixed(floating(5)), "x")), span.unknown()),
-        (.Runs(.StoreNamed(.Word, .Fixed(zero), "z")), span.unknown()),
+        (.Runs(.LoadNamed(.Double, .Fixed(general(3)), "x")), nowhere),
+        (.Runs(.LoadNamed(.Byte, .Fixed(general(4)), "y")), nowhere),
+        (.Runs(.StoreNamed(.DoubleFloat, .Fixed(floating(5)), "x")), nowhere),
+        (.Runs(.StoreNamed(.Word, .Fixed(zero), "z")), nowhere),
       ],
       next: .None,
     },
@@ -366,8 +366,8 @@ by_value: Allocated<Instruction> = .{
   blocks: [
     .{
       code: [
-        (.Runs(.Call(.In(general(8)), [], [], 0)), span.unknown()),
-        (.Runs(.TailCall(.In(general(8)), [], 0, 0)), span.unknown()),
+        (.Runs(.Call(.In(general(8)), [], [], 0)), nowhere),
+        (.Runs(.TailCall(.In(general(8)), [], 0, 0)), nowhere),
       ],
       next: .None,
     },
@@ -388,10 +388,7 @@ checked: Allocated<Instruction> = .{
   slots: 0,
   blocks: [
     .{
-      code: [
-        (.Runs(.Check("c stop_here")), span.unknown()),
-        (.Runs(.Return([], 0)), span.unknown()),
-      ],
+      code: [(.Runs(.Check("c stop_here")), nowhere), (.Runs(.Return([], 0)), nowhere)],
       next: .None,
     },
   ],
@@ -417,20 +414,20 @@ on_the_stack: Allocated<Instruction> = .{
   blocks: [
     .{
       code: [
-        (.Runs(.LoadParameter(.Fixed(general(3)), 40)), span.unknown()),
-        (.Runs(.LoadParameter(.Fixed(floating(3)), 8)), span.unknown()),
-        (.Save(general(3), 0), span.unknown()),
-        (.Runs(.StoreArgument(.Fixed(general(3)), 0)), span.unknown()),
-        (.Runs(.StoreArgument(.Fixed(floating(3)), 16)), span.unknown()),
-        (.Runs(.Call(.Named("g"), [], [], 32)), span.unknown()),
-        (.Load(0, general(19)), span.unknown()),
-        (.Runs(.JumpIfZero(.X, .Fixed(general(19)), to(1))), span.unknown()),
-        (.Runs(.StoreArgument(.Fixed(general(19)), 0)), span.unknown()),
-        (.Runs(.TailCall(.Named("g"), [], 16, 48)), span.unknown()),
+        (.Runs(.LoadParameter(.Fixed(general(3)), 40)), nowhere),
+        (.Runs(.LoadParameter(.Fixed(floating(3)), 8)), nowhere),
+        (.Save(general(3), 0), nowhere),
+        (.Runs(.StoreArgument(.Fixed(general(3)), 0)), nowhere),
+        (.Runs(.StoreArgument(.Fixed(floating(3)), 16)), nowhere),
+        (.Runs(.Call(.Named("g"), [], [], 32)), nowhere),
+        (.Load(0, general(19)), nowhere),
+        (.Runs(.JumpIfZero(.X, .Fixed(general(19)), to(1))), nowhere),
+        (.Runs(.StoreArgument(.Fixed(general(19)), 0)), nowhere),
+        (.Runs(.TailCall(.Named("g"), [], 16, 48)), nowhere),
       ],
       next: .None,
     },
-    .{ code: [(.Runs(.Return([], 48)), span.unknown())], next: .None },
+    .{ code: [(.Runs(.Return([], 48)), nowhere)], next: .None },
   ],
 }
 
@@ -469,10 +466,7 @@ large_frame: Allocated<Instruction> = .{
   name: "f",
   slots: 4001,
   blocks: [
-    .{
-      code: [(.Save(general(0), 4000), span.unknown()), (.Runs(.Return([], 0)), span.unknown())],
-      next: .None,
-    },
+    .{ code: [(.Save(general(0), 4000), nowhere), (.Runs(.Return([], 0)), nowhere)], next: .None },
   ],
 }
 
@@ -663,13 +657,10 @@ fn test_a_loop_that_does_nothing() Result<Void, String> {
     name: "f",
     slots: 0,
     blocks: [
-      .{
-        code: [(.Runs(.JumpIfZero(.X, .Fixed(general(0)), to(1))), span.unknown())],
-        next: .Some(to(3)),
-      },
+      .{ code: [(.Runs(.JumpIfZero(.X, .Fixed(general(0)), to(1))), nowhere)], next: .Some(to(3)) },
       empty(2),
       empty(1),
-      .{ code: [(.Runs(.Return([], 0)), span.unknown())], next: .None },
+      .{ code: [(.Runs(.Return([], 0)), nowhere)], next: .None },
     ],
   }
 
@@ -682,7 +673,7 @@ fn test_no_jump_over_a_jump() Result<Void, String> {
   x := Register.Fixed(general(3))
   f := fn(jump: Instruction, next: Int) Vector<Int> {
     block := fn(i: Instruction, next: BlockId?) AllocatedBlock<Instruction> {
-      .{ code: [(.Runs(i), span.unknown())], next }
+      .{ code: [(.Runs(i), nowhere)], next }
     }
     blocks := [
       block(jump, .Some(to(next))),
@@ -858,7 +849,7 @@ fn test_jumps_by_one_bit() Result<Void, String> {
     block := fn(steps: Vector<Instruction>, next: BlockId?) AllocatedBlock<Instruction> {
       .{
         code: steps.map(fn(i) {
-          (.Runs(i), span.unknown())
+          (.Runs(i), nowhere)
         }),
         next,
       }

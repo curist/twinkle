@@ -75,6 +75,11 @@ pub fn make_first(f: FuncDef, program: Program) Result<Function, String> {
   .Ok(without_known_branches(without_unused(try made)))
 }
 
+/// The steps behind `make_first`.
+pub fn finish(f: Function) Function {
+  finished(without_known_values(f).f)
+}
+
 pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
   .Ok(without_known_values(try make_first(f, program)))
 }
@@ -102,7 +107,15 @@ fn function(ctx: Context, f: FuncDef) Result<Function, String> {
   if b.live {
     b = .leave(.Return(b.top(ctx.results)))
   }
-  .Ok(.{ name: f.name, kinds: b.kinds, results: f.results.map(kind_of), blocks: b.blocks })
+  .Ok(
+    .{
+      name: f.name,
+      kinds: b.kinds,
+      results: f.results.map(kind_of),
+      blocks: b.blocks,
+      sites: b.sites,
+    },
+  )
 }
 
 // ── Division and conversion ────────────────────────────────────────────
@@ -357,10 +370,7 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .BrIf(label) => b.jump_if(label),
     .BrTable(labels, default) => b.jump_table(labels, default),
     // Without effect on the program. Where the code goes that is hardly ever run is for later.
-    .SpanMark(at) => {
-      b.span = at
-      .Ok(b)
-    },
+    .SpanMark(at) => .Ok(b.comes_from(at)),
     .Unlikely => .Ok(b),
     // Nobody makes these.
     .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),

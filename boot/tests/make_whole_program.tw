@@ -9,9 +9,9 @@ use @std.proc
 use @std.time
 
 use compiler.codegen.native.compile.{compile, place_for}
-use compiler.codegen.native.inline_choice.{Limits}
+use compiler.codegen.native.inline_choice.{Limits, chosen}
 use compiler.codegen.native.known_values.{without_known_values}
-use compiler.codegen.native.make_ssa.{finished}
+use compiler.codegen.native.make_ssa.{finish, finished}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
@@ -57,12 +57,12 @@ fn with_checks(f: Function, how: String) Function {
 /// `known`: does all that is left out because it is known, and compares.
 fn ssa_of(f: Function) Function {
   if args.len() <= 3 {
-    return finished(without_known_values(f).f)
+    return finish(f)
   }
   if args[3] == "known" {
     finished(with_left_out(without_known_values(f)))
   } else {
-    with_checks(finished(without_known_values(f).f), args[3])
+    with_checks(finish(f), args[3])
   }
 }
 
@@ -103,11 +103,11 @@ limit := fn(name: String, default: Int) {
   }
 }
 limits := Limits.{
-  only_runtime: limit("INLINE_RUNTIME", 1) == 1,
-  in_loop: limit("INLINE_LOOP", 20),
-  outside: limit("INLINE_OUTSIDE", 10),
-  single: limit("INLINE_SINGLE", 200),
-  growth: limit("INLINE_GROWTH", 200),
+  only_runtime: limit("INLINE_RUNTIME", 0) == 1,
+  in_loop: limit("INLINE_LOOP", chosen.in_loop),
+  outside: limit("INLINE_OUTSIDE", chosen.outside),
+  single: limit("INLINE_SINGLE", chosen.single),
+  growth: limit("INLINE_GROWTH", chosen.growth),
 }
 
 program := case whole_program(linked.code, linked.starts, make, limits) {

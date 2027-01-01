@@ -12,8 +12,9 @@ use lib.source.registry.{FileRegistry}
 use lib.source.span
 use lib.source.span.{Span}
 
-/// The code from `offset` on comes from `span`. What an offset counts depends on the backend.
-pub type RawLine = .{ offset: Int, span: Span }
+/// The code from `offset` on comes from `span`. What an offset counts depends on the backend. `function` is set for code of another function
+/// than the one around it, which a backend has put in place of a call.
+pub type RawLine = .{ offset: Int, span: Span, function: String? }
 
 /// The code of a function. `name` is the one that it has in the program.
 pub type Code = .{ name: String, lines: Vector<RawLine> }
@@ -92,15 +93,11 @@ fn sources(files: Vector<DebugFile>) Sources {
 // before is left out.
 fn line_entries(s: Sources, name: String, lines: Vector<RawLine>) (Sources, Vector<LineEntry>) {
   // The compiler makes some functions itself, such as the comparison of a type. They always keep their own name.
-  own: String? = if name.split("<")[0].contains("::") {
-    .Some(demangle_frame_name(name))
-  } else {
-    .None
-  }
+  own := own_name(name)
   entries: Vector<LineEntry> = []
-  last := RawLine.{ offset: 0, span: span.unknown() }
+  last := RawLine.{ offset: 0, span: span.unknown(), function: .None }
   for l in lines {
-    if l.span == last.span and entries.len() > 0 {
+    if l.span == last.span and l.function == last.function and entries.len() > 0 {
       continue
     }
     last = l
@@ -114,10 +111,31 @@ fn line_entries(s: Sources, name: String, lines: Vector<RawLine>) (Sources, Vect
   (s, entries)
 }
 
+fn own_name(function: String) String? {
+  if function.split("<")[0].contains("::") {
+    .Some(demangle_frame_name(function))
+  } else {
+    .None
+  }
+}
+
 fn entry(s: Sources, own: String?, l: RawLine) (Sources, LineEntry) {
   case s.reg.line_col(l.span) {
     .Some(at) => {
-      (with_origin, origin) := s.origin_of(own, l.span)
+      name := enclosing_function.name_at(s.parts_of(l.span.file_id()), l.span.start())
+      shown := case l.function {
+        .Some(f) => if own_name(f).is_some() and name != "" {
+          name
+        } else {
+          demangle_frame_name(f)
+        },
+        .None => if own.is_none() or own == .Some(name) {
+          ""
+        } else {
+          name
+        },
+      }
+      (with_origin, origin) := s.origin_of(shown, l.span)
       width := s.reg.width(l.span).unwrap_or(1)
       (with_origin, .{ offset: l.offset, origin, line: at.line, column: at.column, width })
     },
@@ -125,12 +143,8 @@ fn entry(s: Sources, own: String?, l: RawLine) (Sources, LineEntry) {
   }
 }
 
-// The place is in the function `own`, or else its origin has the name of the function that it is in.
-fn origin_of(s: Sources, own: String?, at: Span) (Sources, Int) {
-  name := enclosing_function.name_at(s.parts_of(at.file_id()), at.start())
-  if own.is_none() or own == .Some(name) {
-    name = ""
-  }
+// `name` is the function that the place is in, or nothing if that is the one that has the line.
+fn origin_of(s: Sources, name: String, at: Span) (Sources, Int) {
   key := "${at.file_id()} ${name}"
   case s.known[key] {
     .Some(i) => (s, i),

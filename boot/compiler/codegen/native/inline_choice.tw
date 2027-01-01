@@ -13,6 +13,8 @@ use compiler.parts
 
 pub type Limits = .{ only_runtime: Bool, in_loop: Int, outside: Int, single: Int, growth: Int }
 
+pub chosen: Limits = .{ only_runtime: false, in_loop: 20, outside: 10, single: 200, growth: 200 }
+
 type Made<F> = .{ made: Result<F, String>, refers_to: Vector<String>, later: Function? }
 
 fn loops_of(f: Function) Vector<Bool> {
@@ -101,6 +103,11 @@ pub fn all_with_inlining<F>(
               return .None
             }
             (b, single) := try bodies.get(sym)
+
+            // Its caller is in no trace.
+            if b.in_source and first.sites.len() == 0 {
+              return .None
+            }
             size := b.size - b.f.blocks[0].params.len() - 1
             limit := cond {
               single => limits.single,

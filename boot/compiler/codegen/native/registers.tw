@@ -17,8 +17,7 @@ use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Move, Processor, Real, Register, Selected,
   real_registers,
 }
-use lib.source.span
-use lib.source.span.{Span}
+use compiler.codegen.native.sites.{At, nowhere}
 
 /// A part of the life of a value, which gets a register or none.
 type Part = .{ value: Int, life: Lifetime }
@@ -437,8 +436,8 @@ fn place_at(scan: Scan, value: Int, position: Int) Place {
 fn block<I>(d: Decided<I>, number: Int) AllocatedBlock<I> {
   b := d.ctx.f.blocks[number]
   here := d.ctx.lives.blocks[number]
-  code: Vector<(AllocatedStep<I>, Span)> = []
-  add := fn(code: Vector<(AllocatedStep<I>, Span)>, steps: Vector<AllocatedStep<I>>, at: Span) {
+  code: Vector<(AllocatedStep<I>, At)> = []
+  add := fn(code: Vector<(AllocatedStep<I>, At)>, steps: Vector<AllocatedStep<I>>, at: At) {
     for s in steps {
       code = .append((s, at))
     }
@@ -447,11 +446,11 @@ fn block<I>(d: Decided<I>, number: Int) AllocatedBlock<I> {
 
   // Behind a branch, the values go to their new places here.
   case d.branched_from[number] {
-    .Some(from) => code = add(code, d.moved(d.on_the_way(from, number)), span.unknown()),
+    .Some(from) => code = add(code, d.moved(d.on_the_way(from, number)), nowhere),
     .None => {},
   }
   for n in b.params {
-    code = add(code, d.saved(n, here.from), span.unknown())
+    code = add(code, d.saved(n, here.from), nowhere)
   }
 
   for item, i in b.code {
@@ -500,7 +499,7 @@ fn block<I>(d: Decided<I>, number: Int) AllocatedBlock<I> {
         }
       }
       moves := d.moved(handed_over.concat(d.on_the_way(number, to.id)))
-      .{ code: add(code, moves, span.unknown()), next: .Some(to) }
+      .{ code: add(code, moves, nowhere), next: .Some(to) }
     },
     .Splits(_, other) => .{ code, next: .Some(other) },
     .Leaves => .{ code, next: .None },

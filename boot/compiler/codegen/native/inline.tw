@@ -12,7 +12,9 @@
 //!
 //! A call at the end of the caller stays one: what the function gives, the caller gives.
 
+use compiler.codegen.native.sites.{At, Sites, nowhere, together}
 use compiler.codegen.native.ssa.{Block, BlockId, Callee, End, Function, Kind, Step, Value}
+use lib.source.span
 
 /// A function that can go in place of its calls. Its values have all numbers up to the number of values, and if it ends in one
 /// place only, that is its last block.
@@ -21,6 +23,8 @@ pub type Body = .{
   // How many ends it has that give back something.
   exits: Int,
   size: Int,
+  // Whether it is a function in the source. One that only the compiler knows is in no trace, and what it calls counts for its caller.
+  in_source: Bool,
 }
 
 /// Which body goes in place of a call of `sym` in the block `at`.
@@ -48,8 +52,12 @@ pub fn body_of(f: Function) Body? {
   if exits.len() == 1 and exits[0] != f.blocks.len() - 1 {
     f = with_last(f, exits[0])
   }
+  in_source := f.sites.len() > 0
   f = compact(f)
-  .Some(.{ f, exits: exits.len(), size: size_of(f) })
+  if in_source {
+    f = with_all_sites(f)
+  }
+  .Some(.{ f, exits: exits.len(), size: size_of(f), in_source })
 }
 
 /// With the block `last` behind all others. It leads to none, so the order stays right.
@@ -71,6 +79,32 @@ fn with_last(f: Function, last: Int) Function {
     b.end = .renumbered(new)
     f.blocks[at] = b
   }
+  f
+}
+
+/// What has no place in the source still is in this function, and a trace has to name it.
+fn with_all_sites(f: Function) Function {
+  somewhere := At.{ number: f.sites.len() }
+  f.sites = .append(.{ span: span.unknown(), function: .None, call: nowhere })
+  known := fn(at: At) {
+    if at.is_nowhere() {
+      somewhere
+    } else {
+      at
+    }
+  }
+  f.blocks = .map(
+    fn(b) {
+      b.span = known(b.span)
+      b.steps = .map(
+        fn(s) {
+          s.span = known(s.span)
+          s
+        },
+      )
+      b
+    },
+  )
   f
 }
 
@@ -166,6 +200,7 @@ pub fn ends_in_error(f: Function) Vector<Bool> {
 type Writing = .{
   kinds: Vector<Kind>,
   blocks: Vector<Block>,
+  sites: Sites,
   // The block that steps go to, until it ends.
   params: Vector<Value>,
   steps: Vector<Step>,
@@ -222,6 +257,7 @@ pub fn with_bodies(f: Function, choice: Choice) Function {
   w := Writing.{
     kinds: f.kinds,
     blocks: [],
+    sites: f.sites,
     params: [],
     steps: [],
     new: collect id in 0..f.kinds.len() {
@@ -236,7 +272,7 @@ pub fn with_bodies(f: Function, choice: Choice) Function {
       s.op = .with_values(w.new)
       case c.steps.get(i) {
         .Some(body) => case s.op {
-          .Call(_, args) => w = .call(body, args, s, b),
+          .Call(_, args) => w = .call(body, args, s),
           _ => error("internal: not a call"),
         },
         .None => w.steps = .append(s),
@@ -244,12 +280,13 @@ pub fn with_bodies(f: Function, choice: Choice) Function {
     }
     b.end = .end_with_values(w.new)
     case (c.end, b.end) {
-      (.Some(body), .TailCall(_, args)) => w = .last_call(body, args),
+      (.Some(body), .TailCall(_, args)) => w = .last_call(body, args, b.span),
       _ => w = .finish(b.end.renumbered(place), b),
     }
   }
   f.kinds = w.kinds
   f.blocks = w.blocks
+  f.sites = w.sites
   f
 }
 
@@ -271,6 +308,33 @@ fn values_for(w: Writing, body: Body, args: Vector<Value>) (Writing, Vector<Valu
   (w, new)
 }
 
+/// Where its parts come from, in the caller. `first` is how many sites that had before.
+type From = .{ first: Int, call: At, in_source: Bool }
+
+/// A body goes in place of a call at `call`, and its caller goes on behind it if `comes_back`.
+fn sites_for(w: Writing, body: Body, call: At, comes_back: Bool) (Writing, From) {
+  from := From.{ first: w.sites.len(), call, in_source: body.in_source }
+  w.sites = together(
+    w.sites,
+    body.f.name,
+    body.f.sites,
+    if comes_back {
+      call
+    } else {
+      nowhere
+    },
+  )
+  (w, from)
+}
+
+fn at(from: From, in_body: At) At {
+  if from.in_source {
+    in_body.behind(from.first)
+  } else {
+    from.call
+  }
+}
+
 /// Where the blocks of a body go: its first one continues the block that is open.
 fn places_for(w: Writing, body: Body) Vector<Int> {
   first := w.blocks.len()
@@ -279,36 +343,43 @@ fn places_for(w: Writing, body: Body) Vector<Int> {
   }
 }
 
-fn last_call(w: Writing, body: Body, args: Vector<Value>) Writing {
+fn last_call(w: Writing, body: Body, args: Vector<Value>, call: At) Writing {
   places := w.places_for(body)
+  (with_sites, from) := w.sites_for(body, call, false)
+  w = with_sites
   (after, new) := w.values_for(body, args)
   w = after
   for b, at in body.f.blocks {
-    w = .block(b, at, new)
+    b.span = from.at(b.span)
+    w = .block(b, at, new, from)
     w = .finish(b.end.end_with_values(new).renumbered(places), b)
   }
   w
 }
 
 /// Begins with the block `at` of a body, and writes its steps.
-fn block(w: Writing, b: Block, at: Int, new: Vector<Value>) Writing {
+fn block(w: Writing, b: Block, at: Int, new: Vector<Value>, from: From) Writing {
   if at > 0 {
     w.params = b.params.map(fn(v) { new[v.id] })
     w.steps = []
   }
   for s in b.steps {
+    s.span = from.at(s.span)
     w.steps = .append(with_new(s, new))
   }
   w
 }
 
-fn call(w: Writing, body: Body, args: Vector<Value>, s: Step, caller: Block) Writing {
+fn call(w: Writing, body: Body, args: Vector<Value>, s: Step) Writing {
   places := w.places_for(body)
+  (with_sites, from) := w.sites_for(body, s.span, true)
+  w = with_sites
   (after, new) := w.values_for(body, args)
   w = after
   behind := BlockId.{ id: w.blocks.len() + body.f.blocks.len() }
   for b, at in body.f.blocks {
-    w = .block(b, at, new)
+    b.span = from.at(b.span)
+    w = .block(b, at, new, from)
     given: Vector<Value>? = .None
     case b.end.end_with_values(new) {
       .Return(vs) => given = .Some(vs),
