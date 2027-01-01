@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Twinkle is a statically typed language for value-oriented programs that compile to **WebAssembly GC**. It favors a concise, low-ceremony surface over breadth, and deliberately leaves out several big-ticket features — no traits or typeclasses, no higher-kinded types, and no exceptions.
+Twinkle is a statically typed language for value-oriented programs that compile to **WebAssembly GC** or to **native programs**. It favors a concise, low-ceremony surface over breadth, and deliberately leaves out several big-ticket features — no traits or typeclasses, no higher-kinded types, and no exceptions.
 
 Source files end with `.tw`. A source file is a module, and its top-level statements execute directly — there is no `main` function (see §8).
 
