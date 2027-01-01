@@ -653,6 +653,8 @@ The first two need no knowledge of writes at all, so they are the safest, and th
 
 ## Merging small functions into their callers
 
+The [proposal](inlining.md) says how it would choose.
+
 **Not built.** Clang does this for the C backend. For `strings` and `tail_calls` it explains a third of the gap between ours and `-O2`, for the compiler about a fifth. This is what it would take, and what each kind of function is worth.
 
 **What we have already** is `boot/compiler/opt/inline.tw`, which works on ANF for all backends. It copies a function of at most 16 operations without a loop, closure or deferred code. It leaves most calls alone, for these reasons:
