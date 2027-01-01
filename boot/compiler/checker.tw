@@ -6,7 +6,7 @@
 use @std.time
 
 use lib.source.diagnostics.{
-  DiagKind, ErrorDiag, HalfKind, NameHint, TextProblem, error_with_help, has_errors,
+  DiagKind, ErrorDiag, HalfKind, NameHint, Remedy, TextProblem, error_with_help, has_errors,
 }
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
@@ -2040,9 +2040,38 @@ fn contract_violation(
         } else {
           .Some(reason)
         },
+        remedy: ctx.remedy_for(ty, contract),
       },
     ),
   )
+}
+
+fn remedy_for(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Remedy {
+  ty = expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
+  (tid, args) := case ty {
+    .Named(tid, args) => (tid, args),
+    _ => return .NoRemedy,
+  }
+
+  if !ctx.env.is_library_type(tid) {
+    return .OwnFunction
+  }
+
+  for arg in args {
+    // `+` works on numbers without the contract.
+    allowed := contract == .Concat and is_numeric(arg)
+      or satisfies_contract(arg, contract, ctx).is_ok()
+    if !allowed {
+      continue
+    }
+
+    case name_hints.unpacking_method(ctx.env, ty, arg) {
+      .Some(name) => return .ValueInside(name),
+      .None => {},
+    }
+  }
+
+  .NoRemedy
 }
 
 // The types of the parts that make a type without a method of its own for `contract` satisfy it, if
@@ -2088,11 +2117,11 @@ fn has_own_rule(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Bool {
 
 // Why a type has no text, as far as that can be said about a part of it.
 type TextObstacle = {
-  // The type itself has none.
-  Itself,
+  // This type itself has none: the whole one, or an argument of it.
+  Itself(MonoType),
   // What a part is, and where.
   Part(String),
-  // Only a type that is being looked at already.
+  // Only a type that is being looked at already, or one that is not known.
   Again,
 }
 
@@ -2106,13 +2135,19 @@ fn text_obstacle(ctx: InferCtx, ty: MonoType, seen: Vector<MonoType>) TextObstac
   seen = .append(ty)
   parts := case (ctx.has_own_rule(ty, .Stringify), shown_parts(ctx.env, ty), ty) {
     (false, .Some(parts), _) => parts,
-    (_, _, .Function(_, _)) => return .Itself,
-    // Its `to_string` shows values of its type arguments.
-    _ => type_parts(ty).map(fn(part) { TextPart.{ place: "", ty: part } }),
+    // Nobody knows what it will be.
+    (_, _, .MetaVar(_)) => return .Again,
+    (_, _, .Function(_, _)) => return .Itself(ty),
+    _ => if ctx.env.method_of(ty, "to_string").is_none() {
+      return .Itself(ty)
+    } else {
+      // That shows values of its type arguments.
+      type_parts(ty).map(fn(part) { TextPart.{ place: "", ty: part } })
+    },
   }
   missing := parts.filter(fn(part) { satisfies_contract(part.ty, .Stringify, ctx).is_err() })
   obstacle := if missing.is_empty() {
-    TextObstacle.Itself
+    TextObstacle.Itself(ty)
   } else {
     .Again
   }
@@ -2120,11 +2155,11 @@ fn text_obstacle(ctx: InferCtx, ty: MonoType, seen: Vector<MonoType>) TextObstac
   for part in missing {
     case ctx.text_obstacle(part.ty, seen) {
       .Part(text) => return .Part(text),
-      .Itself => if part.place == "" {
-        obstacle = .Itself
+      .Itself(inner) => if part.place == "" {
+        obstacle = .Itself(inner)
       } else {
         return .Part(
-          "${part.place} of `${ctx.type_name(ty)}` has type `${ctx.type_name(part.ty)}`, ${ctx.why_no_text(
+          "${part.place} of `${ctx.type_name(ty)}` has type `${ctx.type_name(part.ty)}`, which ${ctx.why_no_text(
             part.ty,
           )}",
         )
@@ -2138,11 +2173,11 @@ fn text_obstacle(ctx: InferCtx, ty: MonoType, seen: Vector<MonoType>) TextObstac
 
 fn why_no_text(ctx: InferCtx, ty: MonoType) String {
   case ty {
-    .Var(_) => "which needs the bound `Stringify`",
+    .Var(_) => "needs the bound `Stringify`",
     _ => if ctx.is_opaque(ty) {
-      "which is opaque and has no `to_string`"
+      "is opaque and has no `to_string`"
     } else {
-      "which has no text"
+      "has no text"
     },
   }
 }
@@ -2157,11 +2192,13 @@ fn is_opaque(ctx: InferCtx, ty: MonoType) Bool {
 fn no_text_reason(ctx: InferCtx, ty: MonoType) String {
   case ctx.text_obstacle(ty, []) {
     .Part(text) => text,
-    _ => if ctx.is_opaque(ty) {
-      "it is opaque, so only a `to_string` in its module can show it"
-    } else {
-      ctx.does_not_satisfy(ty, .Stringify)
+    .Itself(inner) => cond {
+      inner != expand_alias(zonk(ty, ctx.subst), ctx.env, 0) => "the `${ctx.type_name(inner)}` in it ${ctx.why_no_text(
+        inner,
+      )}",
+      _ => "it ${ctx.why_no_text(inner)}",
     },
+    .Again => ctx.does_not_satisfy(ty, .Stringify),
   }
 }
 
@@ -8281,6 +8318,7 @@ fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind
         span: value.span,
         ty: ctx.type_as_written(zonked),
         reason: ctx.no_text_reason(zonked),
+        remedy: ctx.remedy_for(zonked, .Stringify),
       }
       problem := case value.place {
         .String => ErrorDiag.CannotInterpolate(what),

@@ -583,3 +583,26 @@ tests/programs/void_payload.tw: the program that stage0 runs too prints what is 
 tests/programs/void_payload.tw: a payload starts on the line of its variant
 tests/programs/void_payload.tw: goes through tasks and channels
 tests/programs/void_payload.tw: has a text in both compilers
+tests/programs/concat_operator.tw: `+` binds as it does between numbers
+tests/programs/concat_operator.tw: a closure takes its types from a use
+tests/programs/concat_operator.tw: a generic type with its own function
+tests/programs/concat_operator.tw: a type parameter with the bound
+tests/programs/concat_operator.tw: a type with its own function
+tests/programs/concat_operator.tw: operands are evaluated once, from left to right
+tests/programs/concat_operator.tw: strings
+tests/programs/concat_operator.tw: vectors and the type of an open operand
+tests/programs/made_text.tw: a deep value
+tests/programs/made_text.tw: a failed comparison shows both values
+tests/programs/made_text.tw: a method of the same name with another shape has no effect
+tests/programs/made_text.tw: a string is written as in source code
+tests/programs/made_text.tw: a type's own function is its text everywhere
+tests/programs/made_text.tw: generic types
+tests/programs/made_text.tw: inside containers and containers inside
+tests/programs/made_text.tw: large types
+tests/programs/made_text.tw: opaque types are shown only by their own function
+tests/programs/made_text.tw: other names of types, also from before their declaration
+tests/programs/made_text.tw: records and enums
+tests/programs/made_text.tw: recursive types
+tests/programs/made_text.tw: types of other modules
+tests/programs/stale_captures.tw: what the values are
+tests/programs/unbound_reads.tw: a program stops at the read, whatever it does with the value

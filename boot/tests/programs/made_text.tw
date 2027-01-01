@@ -346,7 +346,7 @@ test "large types" {
 test "opaque types are shown only by their own function" {
   try assert_rejected(
     "pub opaque type Lock = .{ key: fn() Int }\nfn f(l: Lock) String { \"\${l}\" }",
-    ["cannot interpolate `Lock`", "it is opaque, so only a `to_string` in its module can show it"],
+    ["cannot interpolate `Lock`", "it is opaque and has no `to_string`"],
   )
   try assert_texts(
     "pub opaque type Lock = .{ key: Int }\nfn to_string(l: Lock) String { \"Lock\" }\nlock := Lock.{ key: 1 }",
