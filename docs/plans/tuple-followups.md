@@ -168,8 +168,8 @@ unrelated).
   was the repo's only `wasmtime` user (shelled out to the CLI to execute
   stage0 output). Rewired to compile to a binary Wasm module and run it through
   the project's own JS<->Wasm-GC runtime (`tools/js_runtime/run_wasm_file.mjs`
-  under `deno`, the same `runWasmBytesAsync` path the boot suite uses). No
-  external Wasm engine required; `deno` is already a test dependency.
+  with Node, the same `runWasmBytesAsync` path the boot suite uses). No
+  external Wasm engine required.
 
 **Deferred (consciously):**
 

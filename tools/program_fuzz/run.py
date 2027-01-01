@@ -151,7 +151,7 @@ def parse():
     p.add_argument('--seconds', type=float, help='time for all generators together (default: 60 without --count)')
     p.add_argument('--jobs', type=int, default=4, help='programs at a time (default: 4)')
     p.add_argument('--limit', type=float, default=20, help='seconds of processor time that one program may take (default: 20)')
-    p.add_argument('--compiler', default=f'{ROOT}/target/twk', help='default: target/twk')
+    p.add_argument('--compiler', default=f'{ROOT}/tools/twk_on_node.sh', help='default: tools/twk_on_node.sh, which runs programs as Wasm')
     p.add_argument('--out', default=f'{ROOT}/target/program_fuzz', help='where failing programs are kept')
     p.add_argument('--formatted', action='store_true',
                    help='also format each program, which must not change what it does')
@@ -167,7 +167,7 @@ def parse():
     if args.seed is None:
         args.seed = int(time.time()) % 10**8 * 10
     if not args.write and not os.access(args.compiler, os.X_OK):
-        p.error(f'{args.compiler} is not a program; `make bundle-cli` builds target/twk')
+        p.error(f'{args.compiler} is not a program')
     return args
 
 

@@ -7,7 +7,7 @@ A client that types without waiting: it changes a file, asks about it, cancels s
 the server is checking. Built with -DTW_TASK_SEED, so that each seed ends turns at other checks. Each answer has to fit
 the text at the time of the question, each question gets one answer, and the last diagnostics fit the last text.
 
-Another client has files that change on disk, and tells the server of them. That one also talks to the server of TWK.
+Another client has files that change on disk, and tells the server of them. That one also talks to the server on Node.
 
 Needs about 100 s of processor time, most of it to build the server.
 """
@@ -21,7 +21,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, jobs, natively
+from check import HERE, ON_NODE, ROOT, jobs, natively
 
 # A server that says nothing for so long has failed.
 FAR_AWAY = 600
@@ -296,7 +296,7 @@ def main():
         if not server:
             server = f'{folder}/server'
             subprocess.run([f'{HERE}/build.sh', SERVER, '-o', server, '-O1', '-DTW_TASK_SEED'], check=True,
-                           env={**os.environ, 'TWK_BUILDS': builder(args.twk)})
+                           env={**os.environ, 'TWK': args.twk})
         project = f'{folder}/project'
         os.mkdir(project)
         for name, text in (('twinkle.toml', ''), ('main.tw', text_of(0, False)), *((name, HELPER) for name in HELPERS)):
@@ -304,7 +304,7 @@ def main():
                 f.write(text)
         failed = [(seed, wrong) for seed, wrong in enumerate(pool.map(lambda seed: talk(server, project, seed + 1), range(args.seeds)), 1) if wrong]
         told = {}
-        for name, command in (('native', natively([server])), ('TWK', [os.path.abspath(args.twk), 'lsp'])):
+        for name, command in (('native', natively([server])), ('on Node', [ON_NODE, 'lsp'])):
             place = f'{folder}/files of {name}'.replace(' ', '_')
             os.mkdir(place)
             told[name] = with_files_that_change(command, place)

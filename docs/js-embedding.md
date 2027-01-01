@@ -154,7 +154,7 @@ Tasks that it started before run all the same.
 
 A task that waits for an export to wake it is not a deadlock. If a task fails and nobody has awaited it
 when no other task can go on, its error becomes an unhandled rejection, as with a Promise that nobody
-handles: Node.js and Deno end the process, and browsers report it.
+handles: Node.js ends the process, and browsers report it.
 
 ## Boundary types
 

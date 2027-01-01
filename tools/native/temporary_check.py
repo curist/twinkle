@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, WITH_FOLDER, change_file, copy_of_runtime, jobs, natively, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, WITH_FOLDER, change_file, copy_of_runtime, jobs, natively, outcome
 
 PROGRAM = f'{HERE}/programs/temporary_files.tw'
 CASES = f'{HERE}/system/temporary.tw'
@@ -40,8 +40,6 @@ PLACES = [
 ]
 # The scripts get the program with its arguments, of which the folder is the last one.
 FOLDER = 'for F; do :; done; '
-# `twk` does not even start with the other places, because Deno looks for its own files there.
-FOR_DENO = [place for place in PLACES if place[0] is None or place[0].startswith('$F/') and '/..' not in place[0]]
 # What the program leaves behind if it has a mistake goes with the folder too.
 IN_FOLDER = FOLDER + 'export TMPDIR="$F"; "$0" "$@"'
 # The rights must not depend on what the user allows others in general. %s is the command for TMPDIR.
@@ -115,7 +113,7 @@ def main():
         in_c = {}
         for path in PROGRAM, CASES:
             in_c[path] = f'{folder}/{os.path.basename(path)[:-3]}'
-            subprocess.run([os.environ.get('TWK_BUILDS', args.twk), 'build', path, '--c-files', in_c[path]], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([args.twk, 'build', path, '--c-files', in_c[path]], check=True, stdout=subprocess.DEVNULL)
 
         def build(path, name, options, runtime=HERE):
             subprocess.run([f'{runtime}/build.sh', in_c[path], '-o', f'{folder}/{name}', *options], check=True)
@@ -131,7 +129,7 @@ def main():
         few = (b'wide: ok\ndeep: ok\nthey exist: false false\n', None, 0)
         # Nothing is there twice.
         at_once = ['600', '600']
-        want = outcome(in_shell(IN_FOLDER, [args.twk, 'run', PROGRAM, '--']))
+        want = outcome(in_shell(IN_FOLDER, [ON_NODE, 'run', PROGRAM, '--']))
         expect('the program on Wasm', (want[0].count(b'\n') > 50, *want[1:]), (True, None, 0))
 
         # ── What is right ──
@@ -150,13 +148,11 @@ def main():
         def at_once_with(how):
             return in_shell(AT_ONCE, [*how, 'many'])
 
-        programs = {'Wasm': [args.twk, 'run', CASES, '--']}
+        programs = {'Wasm': [ON_NODE, 'run', CASES, '--']}
         for name in args.builds.split(','):
             programs[name] = [build(CASES, f'cases_{name}', BUILDS[name])]
         looks = [(name, natively(command) if where != 'Wasm' else command, wanted) for where, how in programs.items()
-                 for name, command, wanted in look_at(where, how, FOR_DENO if where == 'Wasm' else PLACES)]
-        if shutil.which('node'):
-            looks += look_at('Node', [*node(f'{ROOT}/tools/js_runtime'), CASES, '--'], PLACES)
+                 for name, command, wanted in look_at(where, how, PLACES)]
         for (name, _, wanted), got in zip(looks, pool.map(lambda look: outcome(look[1]), looks)):
             expect(name, got, wanted)
         for where, how in programs.items():

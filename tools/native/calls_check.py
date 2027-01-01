@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, copy_of_runtime, difference, jobs, natively, often, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, difference, jobs, natively, often, outcome
 
 # And each call in tasks is long at once, so what is given to C and what comes back is in memory of its own.
 BUILDS = {**BUILDS, 'long calls': ['-O2', '-DTW_LONG_CALLS', '-DTW_CHECK_STOPS', '-DTW_THREADS=3', '-DTW_RANGES=2']}
@@ -257,14 +257,14 @@ def main():
         for name, command in {'run': ['run', 'main.tw'], 'build': ['build', 'main.tw', '-o', 'x.wasm'],
                               'build as text': ['build', 'main.tw', '-o', 'x.wat'], 'build as a library': ['build', 'main.tw', '--lib', '-o', 'x.wasm'],
                               'wat': ['wat', 'main.tw'], 'test': ['test']}.items():
-            done = run([args.twk, *command], cwd=values)
+            done = run([ON_NODE, *command], cwd=values)
             good = done.returncode and first in done.stderr and '--native' in done.stderr and '--> ' in done.stderr and 'things.tw:' in done.stderr and 'cffi' not in done.stderr
             report(f'no Wasm: {name}', None if good and not os.path.exists(f'{values}/x.wasm') else f'{done.returncode} {done.stderr}')
 
         # What nobody calls does not count.
         with open(f'{values}/idle.tw', 'w') as f:
             f.write('use things\nfn idle() { c.do_nothing() }\nprintln("fine")\n')
-        done = run([args.twk, 'run', 'idle.tw'], cwd=values)
+        done = run([ON_NODE, 'run', 'idle.tw'], cwd=values)
         report('Wasm without the calls', None if done.stdout == 'fine\n' and not done.returncode else done.stderr)
         done = run([f'{HERE}/build.sh', f'{values}/idle.tw', '-o', f'{values}/idle', '-O0'], environment={'TWK': args.twk})
         report('a native program without the calls',
@@ -277,7 +277,7 @@ def main():
             f.write('use @std.cffi\ncopies := [cffi.bytes_until_zero]\nprintln(copies.len())\n')
         with open(f'{alone}/twinkle.toml', 'w') as f:
             f.write('[project]\nname = "alone"\n')
-        done = run([args.twk, 'run', 'main.tw'], cwd=alone)
+        done = run([ON_NODE, 'run', 'main.tw'], cwd=alone)
         good = done.returncode and '`strlen`' in done.stderr and 'of C through `@std.cffi`' in done.stderr and '--native' in done.stderr
         report('no Wasm: a function of the library', None if good else f'{done.returncode} {done.stdout}{done.stderr}')
         done = run([f'{HERE}/build.sh', f'{alone}/main.tw', '-o', f'{alone}/exe', '-O0'], environment={'TWK': args.twk})

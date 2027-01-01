@@ -1,7 +1,7 @@
 # Host ABI Reference
 
 Twinkle compiles to WebAssembly GC modules that import every host capability from
-a single namespace, **`"twinkle_runtime"`**. Any host (browser, Node.js, Deno,
+a single namespace, **`"twinkle_runtime"`**. Any host (browser, Node.js,
 Wasmtime) must provide the imports a given module actually references to run it.
 A module only imports what it uses, so most programs reference a small subset.
 
@@ -195,7 +195,7 @@ choose many with the same hash. See [../design/dict-hash.md](../design/dict-hash
 
 The JS runtime takes the numbers from `randomI64()` of the host adapter if it has that. The
 adapter for Node does, with `randomFillSync` of `node:crypto`, because Node takes longer to set up
-`globalThis.crypto`. Otherwise they come from `crypto.getRandomValues`, as in Deno and browsers. If
+`globalThis.crypto`. Otherwise they come from `crypto.getRandomValues`, as in browsers. If
 the engine does not have that either, there is no `random_i64`, and a program with dicts does not
 load.
 
@@ -246,7 +246,7 @@ and 0600.
 or `""` if the error is about the given path itself. What disappears meanwhile is no error. It must
 not follow links, needs no stack for deep folders, and keeps no folder open for each level. Which paths are too dangerous is
 decided in `@std.fs` before the call. The native version (`tools/native/twinkle_host_temporary.h`) starts each step from an
-open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node and Deno have no such
+open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node has no such
 calls, so `tools/js_runtime/node_host.mjs` goes by paths.
 
 In JavaScript these are `makeTempDir`, `makeTempFile` and `removeAll` of the host adapter. An adapter without them, as in browsers, gives an

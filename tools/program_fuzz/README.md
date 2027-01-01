@@ -13,7 +13,7 @@ python3 tools/program_fuzz/run.py --formatted patterns  # and each program forma
 python3 tools/program_fuzz/run.py --help
 ```
 
-`make fuzz` uses the `target/twk` that exists. It is not part of `make test`.
+`make fuzz` uses the compiler in `target/boot.wasm`, on Node. It is not part of `make test`.
 
 With `--formatted`, `twk fmt` formats each program that is valid. The result must do the
 same, and formatting it once more must not change it. `make fuzz` does that for a short time too.

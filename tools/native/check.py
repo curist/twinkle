@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run programs natively and compare them with `twk run`: what they print, the error that ends
+"""Run programs natively and compare them with the same on V8: what they print, the error that ends
 them, and the exit code.
 
     tools/native/check.py                      the programs of tools/native/programs, and those of
@@ -59,6 +59,8 @@ SHARE_SOON = ['-DTW_MARKED_ALONE=2', '-DTW_MARKED_AT_ONCE=3', '-DTW_LEAST_TO_SHA
 RUNTIME = ['build.sh', *sorted(f for f in os.listdir(HERE) if re.fullmatch(r'twinkle\w*\.[ch]', f))]
 # Copies of build.sh are not beside the compiler.
 os.environ.setdefault('TWK', f'{ROOT}/target/twk')
+# The same compiler on V8, where programs run as Wasm. What a program has to print comes from there.
+ON_NODE = f'{ROOT}/tools/twk_on_node.sh'
 
 
 def included(name):
@@ -66,21 +68,6 @@ def included(name):
     not what is in such a file, so they also say that."""
     with open(f'{HERE}/system/{name}', 'rb') as f:
         return [f'-include{HERE}/system/{name}', f'-DTW_INCLUDED={int(hashlib.sha256(f.read()).hexdigest()[:12], 16)}']
-
-
-def builder(twk):
-    """What writes C and builds programs. run_all.py has the compiler as a native program for it, which starts at once.
-    What a program has to print still comes from `twk`."""
-    return os.environ.get('TWK_BUILDS', twk)
-
-
-def native_twk(given, folder):
-    """The path of a compiler that is a native program: `given`, for example from TWK_BUILDS, or a new one in the folder. The usual one runs Wasm."""
-    twk = given and os.path.abspath(given)
-    if twk and b'Deno' not in subprocess.run([twk, 'nonsense'], capture_output=True, stdin=subprocess.DEVNULL).stderr and twk != f'{ROOT}/target/twk':
-        return twk
-    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', f'{folder}/twk'], check=True)
-    return f'{folder}/twk'
 
 
 def no_machine_code():
@@ -231,11 +218,11 @@ def every(path):
 def judge(path, args, folder):
     """What is wrong with the native programs."""
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
-    p = subprocess.run([builder(args.twk), 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
+    p = subprocess.run([args.twk, 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
         return [f'does not compile\n{p.stderr.strip()[:3000]}']
-    want = outcome([*WITH_FOLDER, args.twk, 'run', path, '--'])
+    want = outcome([*WITH_FOLDER, ON_NODE, 'run', path, '--'])
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'

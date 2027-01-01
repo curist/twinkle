@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, natively, often, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, natively, often, outcome
 
 
 def main():
@@ -30,7 +30,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder:
         source = f'{HERE}/programs/task_errors.tw'
-        subprocess.run([builder(args.twk), 'build', source, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([args.twk, 'build', source, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
 
         def with_runtime(name, *change):
             """The program with a runtime that has this change, and what clang says."""
@@ -43,7 +43,7 @@ def main():
 
         # ── Types ──
         # New ones before and behind the others give all of them other ids and other places in the table.
-        want = outcome([args.twk, 'run', source])
+        want = outcome([ON_NODE, 'run', source])
         program, code, said = with_runtime(
             'types', 'twinkle.h', r'(#define TW_TYPES_OF_RUNTIME\(RECORD, ARRAY\) *\\\n)((?:.*\\\n)*)(.*\n)',
             r'struct tw_new_record { uint64_t header; double n; tw_ref a; void *p; tw_ref b, c; };\n'

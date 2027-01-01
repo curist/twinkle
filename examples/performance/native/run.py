@@ -28,7 +28,7 @@ SIDES = {
         "{twk} build {src} -o {out}.wasm",
         f"node {WASM_RUNNER} {{out}}.wasm",
     ),
-    "twk": ("true", "{twk} run {src}"),
+    "twk": ("true", f"{ROOT}/tools/twk_on_node.sh run {{src}}"),
     # The one place for the C backend.
     "native": (NATIVE_BUILD, "{out}"),
     # Without the collector. All memory that a program needs was used before the start, so that the

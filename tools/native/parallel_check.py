@@ -34,7 +34,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, RUNTIME, SHARE_SOON, builder, copy_of_runtime, included, jobs, limited, natively, moving, not_killed, often, outcome, read_c, write_c
+from check import HERE, ON_NODE, ROOT, RUNTIME, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, moving, not_killed, often, outcome, read_c, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -216,7 +216,7 @@ def main():
         written = {}
 
         def to_c(name, source):
-            subprocess.run([builder(args.twk), 'build', source, '--c-files', f'{folder}/{name}.c'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([args.twk, 'build', source, '--c-files', f'{folder}/{name}.c'], check=True, stdout=subprocess.DEVNULL)
             written[name] = read_c(f'{folder}/{name}.c')
 
         def build(name, program, how, change=(), second=None):
@@ -269,7 +269,7 @@ def main():
 
         def on_wasm(case, count):
             program = 'outside' if case in OUTSIDE else 'meet'
-            printed, error, code = outcome([args.twk, 'run', f'{HERE}/parallel/{program}.tw', '--', case, str(count), new_place()])
+            printed, error, code = outcome([ON_NODE, 'run', f'{HERE}/parallel/{program}.tw', '--', case, str(count), new_place()])
             return printed.decode(), error, code
         places = itertools.count()
 
@@ -286,7 +286,7 @@ def main():
         for name, source in web.items():
             for how in [], ['little']:
                 # What they write about their own errors is a part of it.
-                printed, errors, code = web_wants[name, bool(how)] = run([args.twk, 'run', source, '--', *how], on_wasm=True)
+                printed, errors, code = web_wants[name, bool(how)] = run([ON_NODE, 'run', source, '--', *how], on_wasm=True)
                 if code or ' passed' not in printed:
                     report(f'Wasm {name}', f'{printed}{errors}')
 

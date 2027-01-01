@@ -22,7 +22,7 @@ import sys
 import tempfile
 import time
 
-from check import HERE, ROOT, natively, often
+from check import HERE, ON_NODE, ROOT, natively, often
 
 COMPILER = 'boot/main.tw'
 
@@ -55,7 +55,6 @@ def content(output):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--keep', help='a folder for all files')
     p.add_argument('--entry', default=COMPILER, help='what both compilers build')
     p.add_argument('--every', type=int, help='collect at every so many allocations')
@@ -71,12 +70,12 @@ def main():
         for maker in 'v8', 'native':
             shutil.rmtree(f'{folder}/{maker}_c', ignore_errors=True)
         for kind, option, end in ('c', '--c-files', '_c'), ('wasm', '-o', '.wasm'):
-            measured.append((f'{kind}, on V8', run([args.twk, 'build', args.entry, option, f'{folder}/v8{end}'])))
+            measured.append((f'{kind}, on V8', run([ON_NODE, 'build', args.entry, option, f'{folder}/v8{end}'])))
             if kind == 'c':
                 source = f'{folder}/v8_c'
                 if args.entry != COMPILER:
                     source = f'{folder}/compiler_c'
-                    run([args.twk, 'build', COMPILER, option, source])
+                    run([ON_NODE, 'build', COMPILER, option, source])
                 run([f'{HERE}/build.sh', source, '-o', native, *options])
             measured.append((f'{kind}, native', run(natively([native, 'build', args.entry, option, f'{folder}/native{end}']), environment)))
             equal = content(f'{folder}/v8{end}') == content(f'{folder}/native{end}')

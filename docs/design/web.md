@@ -206,7 +206,7 @@ first call on, one signal no longer ends the program, and the second does. `serv
 
 | | Needs |
 |---|---|
-| Wasm | `process.on("SIGINT")` and `"SIGTERM"` in Node and `Deno.addSignalListener` or the same through `node:process`, which wake a task that waits in the host. Such a wait must not keep the program alive: one that is otherwise done has to end |
+| Wasm | `process.on("SIGINT")` and `"SIGTERM"` in Node, which wake a task that waits in the host. Such a wait must not keep the program alive: one that is otherwise done has to end |
 | Native | A handler that writes a byte into a pipe, and a task that waits for the pipe in `twinkle_wait.c` as for a connection. The same rule for the end of the program, and the default action again after the first signal |
 | Both | The search for a deadlock must know such a task: it can still be woken, but only from outside |
 
@@ -332,9 +332,9 @@ test := weather(fn(_) { .Ok(http.text("sunny")) })
 
 ### The same on every host
 
-It sends with `fetch`, which Node, Deno and browsers have. Where one of them differs from another, the library decides, so that a program sees the same:
+It sends with `fetch`, which Node and browsers have. Where one of them differs from another, the library decides, so that a program sees the same:
 
-* Only `http` and `https` are allowed, without a name and password in the address. The rest is `BadCall`. Deno would open `file:` addresses.
+* Only `http` and `https` are allowed, without a name and password in the address. The rest is `BadCall`. Some `fetch` would open `file:` addresses.
 * A body with `GET` or `HEAD`, and the methods `CONNECT` and `TRACE`, are `BadCall`, because `fetch` refuses them. So is a line break in a header.
 * Headers are UTF-8 in both directions, as in the server. `fetch` has one character for each byte.
 * A `\` in an address is `BadCall`. For `fetch` it is a `/`, so the call would go to another host than it seems.
@@ -343,7 +343,7 @@ It sends with `fetch`, which Node, Deno and browsers have. Where one of them dif
 * After 301, 302 and 303, a `POST` goes on as `GET` without the body. After 307 and 308 it stays the same.
 * `Authorization`, `Proxy-Authorization` and `Cookie` are not sent on to another server, which is one with another scheme, host or port. Other headers are, so a secret does not belong in them.
 
-What stays different: the texts in `Other`, some ports that `fetch` refuses, and a redirect to an address with a name and a password: Deno follows it, and Node does not. In a browser there is also what
+What stays different: the texts in `Other`, and some ports that `fetch` refuses. In a browser there is also what
 CORS forbids, its cache, and headers such as `Set-Cookie` that do not reach the program.
 The client needs JSPI, like the server.
 
@@ -410,7 +410,7 @@ pub fn close(c: Conn) Void
 ## How the server works
 
 **HTTP/1.1 is written in Twinkle**, on `@std.net`. The alternative was to let the host hand
-over finished requests. That is less work on Node and Deno, whose servers parse HTTP, but a
+over finished requests. That is less work on Node, whose server parses HTTP, but a
 native program has no such server. It would need a second one in C that behaves the same.
 
 One task serves one connection:
@@ -508,7 +508,7 @@ of these modules is the same on both. Only two things differ below:
 
 | | Wasm | Native |
 |---|---|---|
-| `@std.net` | `node:net`, in Node and Deno | POSIX sockets and `poll` |
+| `@std.net` | `node:net`, in Node | POSIX sockets and `poll` |
 | Sending a `Call` | `fetch` | Not yet, see [The native client](#the-native-client) |
 
 **On Wasm the client is not built on `@std.net`**, because `fetch` has TLS, and a browser offers nothing else.
@@ -517,9 +517,8 @@ On Wasm:
 
 * Server and client need JSPI, so Node.js 26 with the npm package. Without it they fail with a
   clear message. In browsers there is no server.
-* The standalone `twk` is built with Deno's `--allow-net`, and
-  with it every program that `twk` runs can use the network. That is the same trust it has
-  for files today.
+* Every program that `twk` runs can use the network. That is the same trust it has
+  for files.
 * Bytes are copied between JavaScript and Twinkle. That takes about ten Wasm
   instructions for a byte in each direction, so about ten million for 1 MB.
 

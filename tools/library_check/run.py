@@ -147,7 +147,7 @@ def check_this_check(compiler, folder):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--compiler', default=f'{ROOT}/target/twk')
+    p.add_argument('--compiler', default=f'{ROOT}/tools/twk_on_node.sh')
     p.add_argument('--cases', type=int, default=40, help='cases for each entry')
     p.add_argument('--seed', type=int, default=None)
     p.add_argument('--only', default='', help='a part of the name of the functions to compare')

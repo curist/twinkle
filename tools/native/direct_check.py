@@ -22,7 +22,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, builder, copy_of_runtime, jobs, natively, often, outcome, read_c, without_main, write_c
+from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, natively, often, outcome, read_c, without_main, write_c
 
 # Of clang, for the lists of the scheduler. The others are about memory of the collector and the end of a stack, which these know nothing of.
 SANITIZERS = 'sanitizers'
@@ -139,7 +139,7 @@ def main():
         # The types of arrays and results belong to a program.
         with open(f'{folder}/empty.tw', 'w') as f:
             f.write('println("never")\n')
-        subprocess.run([builder(args.twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/empty', '--strip-debug'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([args.twk, 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/empty', '--strip-debug'], check=True, stdout=subprocess.DEVNULL)
         empty = without_main(read_c(f'{folder}/empty'))
         with open(f'{HERE}/system/memory.c') as f:
             empty['program.c'] += f.read()

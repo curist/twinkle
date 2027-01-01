@@ -29,7 +29,7 @@ jobs:
           cache-dependency-path: playground/package-lock.json
 
       # Consumes the published @twinkle-lang/twinkle + tree-sitter-twinkle from
-      # npm (no Rust/Deno/self-host build); the live site tracks the last
+      # npm (no Rust/self-host build); the live site tracks the last
       # published compiler.
       - name: Build playground
         run: make playground

@@ -13,7 +13,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, copy_of_runtime, jobs
+from check import HERE, ROOT, copy_of_runtime, jobs
 
 # The one with a number is for systems with that version of GNU's library, or a later one.
 SYSTEMS = ['aarch64-linux-gnu', 'aarch64-linux-gnu.2.36', 'aarch64-linux-musl', 'x86_64-linux-gnu', 'x86_64-linux-musl']
@@ -30,7 +30,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         # The headers of the runtime for the outside are in each file, so one program is enough. This one uses the network,
         # which has a file of its own.
-        subprocess.run([builder(os.environ.get('TWK', f'{ROOT}/target/twk')), 'build', f'{HERE}/programs/net.tw',
+        subprocess.run([os.environ.get('TWK', f'{ROOT}/target/twk'), 'build', f'{HERE}/programs/net.tw',
                         '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
 
         def built(system, tools=HERE):

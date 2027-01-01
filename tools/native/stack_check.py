@@ -25,7 +25,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import check
-from check import HERE, IN_ORDER, ROOT, SHARE_SOON, builder, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import HERE, IN_ORDER, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, natively, not_killed, often
 
 LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
 # An overflow takes a whole stack, and each collection until then looks at all of it.
@@ -95,7 +95,7 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f': {problem}' if problem else ''), flush=True)
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
-        subprocess.run([builder(args.twk), 'build', f'{HERE}/system/shared_stacks.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([args.twk, 'build', f'{HERE}/system/shared_stacks.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
 
         def build(name, options, runtime=HERE):
             exe = f'{folder}/{re.sub(r"[^a-z0-9]", "_", name)}'

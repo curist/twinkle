@@ -14,7 +14,7 @@ validate multi-runtime consistency.
    diagnostics are all snapshot-validated.
 3. **All tests run on at least two compilers** — Rust bootstrap and self-hosted.
 4. **Produced Wasm must be identical** between bootstrap and self-hosted builds.
-5. **Execution output must match across runtimes** (wasmtime, Node, Deno, browser).
+5. **Execution output must match across runtimes** (wasmtime, Node, browser).
 6. **Tests must be hermetic** — no randomness, no time, no nondeterministic
    ordering, no external I/O beyond WASI-mocked FS.
 
@@ -94,7 +94,7 @@ and compare.
 
 ### Cross-Runtime Execution
 
-Execution must match across wasmtime, Node (WASI), Deno (WASI), and browser.
+Execution must match across wasmtime, Node (WASI), and browser.
 
 ---
 
@@ -113,13 +113,13 @@ Current (stages 0–5):
 
 Future (stages 7–10):
 
-| Stage | Rust | Self-hosted | wasmtime | Node | Deno | Browser |
-|-------|------|-------------|----------|------|------|---------|
-| ANF IR | yes | yes | — | — | — | — |
-| Codegen | yes | yes | yes | — | — | — |
-| Execute | yes | yes | yes | yes | yes | yes |
-| WASI | yes | yes | yes | yes | yes | yes |
-| Self-host compat | yes | yes | yes | — | — | — |
+| Stage | Rust | Self-hosted | wasmtime | Node | Browser |
+|-------|------|-------------|----------|------|---------|
+| ANF IR | yes | yes | — | — | — |
+| Codegen | yes | yes | yes | — | — |
+| Execute | yes | yes | yes | yes | yes |
+| WASI | yes | yes | yes | yes | yes |
+| Self-host compat | yes | yes | yes | — | — |
 
 ---
 

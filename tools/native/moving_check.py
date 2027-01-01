@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, moving, natively, not_killed
+from check import HERE, IN_ORDER, ON_NODE, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, moving, natively, not_killed
 
 # Those whose tasks print the same lines, in any order.
 PROGRAMS = [f'{HERE}/moving/places.tw', *(f'{HERE}/programs/{f}.tw' for f in ('objects', 'task_errors', 'tasks_as_values', 'web_library'))]
@@ -66,7 +66,7 @@ def main():
 
         def one(source):
             name = os.path.basename(source)[:-3]
-            wanted = subprocess.run(limited([args.twk, 'run', source], 100), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            wanted = subprocess.run(limited([ON_NODE, 'run', source], 100), capture_output=True, text=True, stdin=subprocess.DEVNULL)
             out, err, code = run(name, source, THREADS)
             if code != wanted.returncode or sorted(out.split('\n')) != sorted(wanted.stdout.split('\n')):
                 return f'another end or output, code {code}:\n{out[-1000:]}{err[:2000]}', ''

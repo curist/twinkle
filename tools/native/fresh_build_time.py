@@ -4,7 +4,7 @@ machine that does nothing else.
 
     tools/native/fresh_build_time.py [--rounds 3] [--jobs 8,10] TWK...
 
-Each TWK is a native `twk`, such as target/twk-native and one from before a change. They take turns, and the least time counts.
+Each TWK is a native `twk`, such as target/twk and one from before a change. They take turns, and the least time counts.
 """
 import argparse
 import os

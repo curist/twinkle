@@ -3,7 +3,8 @@ scripts `*_mistakes.py`, which have the mistakes and the suites.
 
 A mistake is one change in a file under `boot`. The text to change has to be in its file exactly once, so
 that a mistake can not stop being made without notice. The suites are compiled by the compiler as it is.
-What they compile themselves gets the mistake, so a failure is always one of a program in a test.
+What they compile themselves gets the mistake, so a failure is always one of a program in a test. Many suites run such programs as Wasm, so the
+compiler is the one on Node.
 
 What notices a mistake is named as `parser`, for boot/tests/suites/parser_suite.tw, or as `compiler/parser.tw`, for the
 test blocks in that file below boot.
@@ -113,7 +114,7 @@ def main(doc, tests, mistakes, harmless=()):
     again, for a mistake in several places. `harmless` are changes that no test may notice."""
     p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('names', nargs='*', metavar='NAME')
-    p.add_argument('--compiler', default=ROOT / 'target/twk', type=Path)
+    p.add_argument('--compiler', default=ROOT / 'tools/twk_on_node.sh', type=Path)
     p.add_argument('--jobs', type=int, default=4, help='mistakes at a time (default: 4)')
     args = p.parse_args()
     compiler = args.compiler.resolve()

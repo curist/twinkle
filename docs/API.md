@@ -969,7 +969,7 @@ for task in running {
 }
 ```
 
-On Wasm this needs a host that can start programs and has JSPI, as Deno and Node do. In a browser, `run` gives an error.
+On Wasm this needs a host that can start programs and has JSPI, as Node does. In a browser, `run` gives an error.
 
 ### `@std.time`
 
@@ -1096,7 +1096,7 @@ println(opens < timestamp.now().utc_time())
 
 ### `@std.net`
 
-TCP connections, in programs that Node or Deno runs and in native ones. A call that has to wait lets other
+TCP connections, in programs that Node runs and in native ones. A call that has to wait lets other
 tasks go on, so a server has one task for each connection. For HTTP there is [`@std.http`](#stdhttp).
 
 | Function | Signature | Description |
@@ -1373,7 +1373,7 @@ pub type Reply = .{ status: Status, headers: Headers, read: fn() Vector<Byte>!Cl
 - At most 20 redirects are followed. `Authorization`, `Proxy-Authorization` and `Cookie` do not go on to another server, and all other headers do.
 - There are no retries and no cookies. Only the task that calls waits.
 - A function that calls out takes a `Send`. The program gives it `client.send`, and a test a function: `fn(_) { .Ok(http.text("sunny")) }`.
-- It needs Node.js 26, or Deno as in `twk` itself, or a browser with WebAssembly JSPI. In a browser, the rules for pages (CORS) hold as well.
+- On Wasm it needs Node.js 26, or a browser with WebAssembly JSPI. In a browser, the rules for pages (CORS) hold as well.
 
 ### `@std.http.request`
 

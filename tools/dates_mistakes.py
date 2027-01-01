@@ -128,7 +128,7 @@ def model_cases(cases):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--compiler', default=f'{ROOT}/target/twk')
+    p.add_argument('--compiler', default=f'{ROOT}/tools/twk_on_node.sh')
     p.add_argument('--jobs', type=int, default=4)
     p.add_argument('names', nargs='*', metavar='NAME')
     args = p.parse_args()

@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, jobs, limited, natively, not_killed
+from check import BUILDS, HERE, ON_NODE, ROOT, jobs, limited, natively, not_killed
 
 # What has to end with an error, and a part of the message. The sanitizer has a message of its own
 # for a bad address.
@@ -74,7 +74,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(args.jobs) as pool, ThreadPoolExecutor(1) as one_by_one:
         folder = args.keep or temporary
         os.makedirs(folder, exist_ok=True)
-        write = [args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder]
+        write = [ON_NODE, 'run', 'boot/tests/build_collector_programs.tw', '--', folder]
         # The mistakes take long to write, so they are written beside the tests, and each is tried as soon as it is there.
         mistakes = subprocess.Popen([*write, 'mistakes'], cwd=ROOT, stdout=subprocess.PIPE, text=True)
         if subprocess.run(write, cwd=ROOT).returncode:

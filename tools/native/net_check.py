@@ -19,7 +19,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, EMULATED, HERE, IN_ORDER, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, EMULATED, HERE, IN_ORDER, ON_NODE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -120,13 +120,13 @@ def main():
         }
         if EMULATED:
             del want_of_cases['no output']
-        want = run('the tests on Wasm', [args.twk, 'run', SUITE])
+        want = run('the tests on Wasm', [ON_NODE, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))
         expect('they are more than none', b' passed' in want[0], True)
-        little = run('the tests with little data on Wasm', [args.twk, 'run', SUITE, '--', 'little'])
+        little = run('the tests with little data on Wasm', [ON_NODE, 'run', SUITE, '--', 'little'])
         expect('the tests with little data on Wasm', (b' passed' in little[0], *little[1:]), (True, None, 0))
 
-        example = run('the small web server on Wasm', [args.twk, 'run', EXAMPLE])
+        example = run('the small web server on Wasm', [ON_NODE, 'run', EXAMPLE])
         expect('the small web server on Wasm', (b' passed' in example[0], *example[1:]), (True, None, 0))
 
         def in_build(which):
@@ -154,7 +154,7 @@ def main():
             for result in results:
                 expect(*result)
 
-        want_of_processes = outcome([*WITH_FOLDER, args.twk, 'run', PROCESSES, '--'])
+        want_of_processes = outcome([*WITH_FOLDER, ON_NODE, 'run', PROCESSES, '--'])
 
         # The lists of those that wait are right all the time.
         for path, wanted in (SUITE, want), (PROCESSES, want_of_processes):
@@ -202,8 +202,6 @@ def main():
             return name, *with_a_mistake(f'{name} on Wasm', ['node', f'{here}/node_main.mjs', 'run', *command], wanted)
 
         if shutil.which('node'):
-            expect('the tests on Node', run('the tests on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', SUITE],
-                                            {'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT), want)
             for case in {m[3] for m in MISTAKES_IN_JS if len(m) > 3}:
                 expect(f'{case} on Node', run(f'{case} on Node', ['node', f'{ROOT}/tools/js_runtime/node_main.mjs', 'run', CASES, '--', case],
                                                {'BOOT_WASM': os.path.realpath(f'{ROOT}/target/boot.wasm')}, limit=LIMIT), want_of_cases[case])

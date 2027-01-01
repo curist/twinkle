@@ -12,7 +12,7 @@ python3 tools/library_check/run.py --only String.slice --seed 7
 python3 tools/library_check/run.py --help
 ```
 
-It uses the `target/twk` that exists, and is not part of `make test`. The seed is printed first;
+It uses the compiler in `target/boot.wasm`, on Node (`tools/twk_on_node.sh`), and is not part of `make test`. The seed is printed first;
 the same seed gives the same cases.
 
 The run fails when a result differs, and also when a function of `docs/API.md` has no model or

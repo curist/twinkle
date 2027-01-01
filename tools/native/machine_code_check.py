@@ -29,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import HERE, NOT_RUN, ROOT, no_machine_code
+from check import HERE, NOT_RUN, ON_NODE, ROOT, no_machine_code
 
 LIMIT = 100
 REGISTERS = ['all', 'few', 'lost_in_calls', 'kept_in_calls']
@@ -93,11 +93,11 @@ def in_tasks(what, command, expected, env):
     return failed
 
 
-def answers(twk, folder):
+def answers(folder):
     """What the calls have to give. `?` is for those that need a function that only C has: there Wasm is right."""
     expected = lines(f'{folder}/expected.txt')
     if '?' in expected:
-        out, _ = output([twk, 'run', f'{folder}/program.tw', 'all'])
+        out, _ = output([ON_NODE, 'run', f'{folder}/program.tw', 'all'])
         plain = [i for i, e in enumerate(expected[:program_calls(folder)]) if not e.startswith('trap ')]
         for i, answer in zip(plain, out.splitlines(), strict=True):
             if expected[i] == '?':
@@ -317,7 +317,7 @@ def main():
         generate(args.twk, f'{ROOT}/boot', folder, args.seed, args.groups)
         loader = build_loader(args.twk, folder)
         output([sys.executable, f'{HERE}/machine_code/assemble.py'])
-        expected = answers(args.twk, folder)
+        expected = answers(folder)
         if args.mistakes is not None:
             right = [e for e in expected[:program_calls(folder)] if not e.startswith('trap ')]
             missed = 0 if args.mistakes else mistakes(loader, folder, expected)
@@ -336,7 +336,7 @@ def main():
                 failed += backend('without tasks', command, expected, traps)
         programs = expected[:program_calls(folder)]
         traps = [i for i in traps if i < len(programs)]
-        failed += backend('Wasm', [args.twk, 'run', f'{folder}/program.tw'], programs, traps)
+        failed += backend('Wasm', [ON_NODE, 'run', f'{folder}/program.tw'], programs, traps)
         if not args.no_c:
             output([f'{HERE}/build.sh', f'{folder}/program.tw', '-o', f'{folder}/program'])
             failed += backend('C', [f'{folder}/program'], programs, traps)

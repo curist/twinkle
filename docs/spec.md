@@ -562,8 +562,8 @@ files = ["native/helper.c"]
 Both keys are optional. `files` are C files of the project. Headers and files are found from the root of the project.
 
 `twk build app.tw --native` builds such a program. It cannot be Wasm: `twk build` without `--native` gives an
-error at the declaration if the program can reach such a function, and so do `twk run` and `twk test` of the version with
-Deno or Node. `twk check` accepts it, and needs no C compiler.
+error at the declaration if the program can reach such a function, and so do `twk run` and `twk test` of the version
+that runs on Node. `twk check` accepts it, and needs no C compiler.
 
 ### 7.3 Bindings
 

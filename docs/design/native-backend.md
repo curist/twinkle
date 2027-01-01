@@ -28,8 +28,8 @@ pieces depend on each other. Each stage gets its own plan in `docs/plans/` when 
 
 ## Why
 
-1. **Stand on our own.** `twk` is a Wasm module inside Deno. Nearly all of the binary is Deno and V8.
-   A native `twk` would be a small program that needs nothing else at run time.
+1. **Stand on our own.** `twk` was a Wasm module inside a JavaScript runtime, which was nearly all of the binary.
+   As a native program it is small and needs nothing else at run time.
 2. **Call C.** Native code can use any C library directly: SQLite, system calls, graphics.
    A Wasm program can only reach what a JavaScript host offers it.
 3. **Control.** Stack size, collector, object layout and threads are V8's choices today.
@@ -261,7 +261,7 @@ three ways to go on from there:
 | **63 bits in the pointer**, box only what does not fit | Nearly no `BoxedInt` any more | An extra test at each unboxing. Only possible with 64-bit slots |
 | **References of 32 bits**, relative to the start of the heap | Half the memory for everything made of references | An addition at each read, heap limited to 16 GB with 8-byte alignment, since one bit still marks an `i31` |
 
-V8 in Node and Deno uses slots of 8 bytes, as measured here, so plain pointers take no more memory than today. Chrome
+V8 in Node uses slots of 8 bytes, as measured here, so plain pointers take no more memory than today. Chrome
 uses 4 bytes. Start as in Wasm. The other two exclude each other mostly, and
 the choice should follow measurements of memory. **Access to references must go through macros from the first day,** or it cannot be changed later.
 
@@ -575,7 +575,7 @@ Details that need care:
 | `f64` remainder, `parse_float` | `rt.core` has the first. The second needs JavaScript's rules for what a number looks like |
 | Secrets of dicts | From the system's generator, at start, as in [dict-hash.md](dict-hash.md) |
 | `run_wasm` | Has no native form, and does not need one, see [`twk run`](#twk-run) |
-| Errors of files | The fixed words that `@std.fs` expects, and for all others the message that Deno has |
+| Errors of files | The fixed words that `@std.fs` expects, and for all others the message that Node has |
 
 `extern` blocks that name JavaScript objects (`console`, `canvas`) are an error at compile time for the native
 target.
@@ -986,7 +986,7 @@ and ordering functions by use come for nothing except build time.
 
 ### `twk build`
 
-`twk build prog.tw --native -o prog` makes a native program. A C compiler is all that it needs, and `twk` itself does the rest, the same way as a native program and with Deno (`boot/lib/native`):
+`twk build prog.tw --native -o prog` makes a native program. A C compiler is all that it needs, and `twk` itself does the rest, the same way as a native program and on Node (`boot/lib/native`):
 
 - **The C compiler** is the one in `CC`, or else zig, or else clang. If there is none, the error names them.
 - **The runtime** in C is a part of `twk`, like the library. So it always fits the compiler. `TWINKLE_C_RUNTIME` names a folder to take instead, for work on the runtime. See
@@ -1112,7 +1112,7 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 **They go through the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
 `twk`: it has its input, output, signals and exit code. The program stays in the store, so a program that did not change starts without compiling or linking. [`twk test`](test-blocks.md) builds
-in the same way. Without a C compiler both end with the same message as a build. An `extern` for JavaScript is an error, as in each native build. The version with Deno still runs Wasm.
+in the same way. Without a C compiler both end with the same message as a build. An `extern` for JavaScript is an error, as in each native build. The compiler on Node, such as `twk` from npm, runs Wasm.
 
 How it works:
 
@@ -1256,7 +1256,7 @@ Two backends for the same module are the best test we can have: **every program 
 
 1. Fixtures and the boot suite, compiled natively. Some tests of the suite run Wasm themselves. They are named in a list, and `tools/native/suite_check.py` makes sure that they and no others stop at that.
 2. `program_fuzz`, `vector_fuzz` and `library_check` with a choice of target.
-3. The compiler, built natively, must write exactly the same Wasm for itself as the Deno version does. This exercises almost everything at once.
+3. The compiler, built natively, must write exactly the same Wasm for itself as it does on V8. This exercises almost everything at once.
 4. Modes of the collector, chosen when a program starts (`tools/native/twinkle_heap.c`): collect at every allocation, or every n-th; fill freed memory with a pattern; check
    all objects before marking. Without them, missed roots show up as rare crashes far from the cause. The check looks at **all objects since the last collection, also
    those that are dead by now**: each was complete when the next one was made, and what it refers to was alive then. So a missing reference shows at the next collection, and does
@@ -1306,9 +1306,9 @@ a good comparison: the same `.wasm`, with our host functions added, in a contain
 ## Worth the shift
 
 The author's goal: the native `twk` has to feel truly worth the change. The same speed and abilities on another backend are not enough. So the main track does not end
-when everything works natively, but when this holds, measured against the version with Deno on the same machine:
+when everything works natively, but when this holds, measured against the compiler on V8 on the same machine:
 
-| What | With Deno | Native today | Goal (proposed) |
+| What | On V8 | Native today | Goal (proposed) |
 | --- | --- | --- | --- |
 | The compiler builds itself | 4.1 s | 4.0 s | under 2 s, on several cores |
 | The same after a small change | 4.1 s | 4.0 s | under 1 s, by reusing results |
@@ -1339,11 +1339,11 @@ Sizes are relative to each other.
 | 0 | **Count copies** in today's runtime, [measurement A](#settling-it-early). Done | S | Exact reference counts are not worth a trial for now | |
 | 1 | **Experiment**, done, see [the results](#what-the-first-stage-showed). C for the `LinkedModule`, no collector, only printing. AWFY and some fixtures | M | Whether calling, casts and allocation can be fast | Calls, casts or allocation are clearly slower than on V8 even though nothing is ever freed, and no known remedy helps, see [Decisions](#decisions) |
 | 1b | **Trial for the collector**, done, see [the result](#written-in-twinkle). Raw memory, the check against allocation, and a marking loop in Twinkle on a native heap of more than 4 GB, against the same loop in C. Whippet on macOS and Wastrel in a container for comparison | S | Whether the collector can be written in Twinkle | The loop is clearly slower than in C and the reason cannot be removed. Then the collector is a library or written in C |
-| 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without Deno for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
+| 2 | **Collector and host functions.** The compiler builds itself natively, with identical output | L | A real program, and a compiler without V8 for `build` and `check` | It needs much more time or memory than on V8, and sticky marks would not change that |
 | 3 | **C interface.** Numbers, strings, handles, buffers, linking, C files | M | The first thing Wasm cannot do | |
 | 4 | **Tasks**, stack overflow and traces, done | M | All programs work, except those that use JavaScript | |
 | 5 | **Speed.** Objects that are never made, repeated reads and checks, sticky marks, constants | L | Each part measured alone, and dropped if it does not pay | |
-| 6 | **`twk` without Deno**, for everything but running Wasm: language server, releases, Linux | M | The dream | |
+| 6 | **`twk` as a native program**, for everything but running Wasm: language server, releases, Linux | M | The dream | |
 | 7 | **Bootstrapping from C** | S | Rust is optional | |
 
 ### When it is complete
@@ -1361,7 +1361,7 @@ After stage 2:
 3. Results and channels that nobody can reach are freed, done, on Wasm as well.
 4. Traces, done, see [Traces](#traces).
 5. C libraries. They are something that Wasm cannot do.
-6. `twk` without Deno, then releases.
+6. `twk` as a native program, done, then releases.
 
 More speed waits in [a list](../plans/native-speed.md) until these are done.
 

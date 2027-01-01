@@ -18,7 +18,7 @@ import statistics
 import subprocess
 import tempfile
 
-from check import HERE, ROOT, read_c, write_c
+from check import HERE, ON_NODE, ROOT, read_c, write_c
 
 # What the files in C call, by its module and name. HEAP_CREATE is `create` in heap.tw there.
 FUNCTIONS = ('allocate__from_own', 'allocate__allocate', 'allocate__close_ranges', 'mark__begin', 'mark__add_root', 'mark__trace', 'sweep__sweep',
@@ -75,7 +75,7 @@ def main():
     args, options = p.parse_known_args()
     with tempfile.TemporaryDirectory() as temporary:
         folder = args.keep or temporary
-        subprocess.run([args.twk, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
+        subprocess.run([ON_NODE, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
         c = {file: text.replace('int main(', 'int unused_main(') for file, text in read_c(f'{folder}/run').items()}
         declared = ''
         for f in FUNCTIONS:

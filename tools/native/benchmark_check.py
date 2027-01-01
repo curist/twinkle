@@ -15,7 +15,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, jobs, natively, often, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, jobs, natively, often, outcome
 
 sys.path.insert(0, f'{ROOT}/examples/performance/native')
 import run as benchmarks
@@ -59,7 +59,7 @@ def main():
 
         def judge(program):
             source = source_of(program)
-            want = checksums(outcome([args.twk, 'run', source]))
+            want = checksums(outcome([ON_NODE, 'run', source]))
             problems = [] if isinstance(want, dict) else [f'on V8: {want}']
             for build in args.builds.split(','):
                 exe = f'{folder}/{program}_{build}'

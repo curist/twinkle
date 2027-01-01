@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Tests of compiler_mistakes.py with the target/twk that exists: what counts as a mistake that was noticed. And whether
+"""Tests of compiler_mistakes.py with the target/boot.wasm that exists: what counts as a mistake that was noticed. And whether
 each script `*_mistakes.py` still finds its tests and the texts that it changes, which takes no time, while the scripts take long."""
 import importlib
-import os
 import re
 import signal
 import unittest
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from compiler_mistakes import ROOT, STARTED, in_blocks, judge, not_once, run
 
-COMPILER = Path(os.environ.get('TWK', ROOT / 'target/twk')).resolve()
+COMPILER = ROOT / 'tools/twk_on_node.sh'
 FILE = 'lib/text/line_index.tw'
 
 

@@ -19,7 +19,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, LIMIT, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
+from check import BUILDS, HERE, IN_ORDER, LIMIT, ON_NODE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
@@ -162,8 +162,8 @@ class Check:
         with self.one_asks:
             if source not in self.wasm:
                 wasm = f'{self.folder}/{re.sub(chr(92) + "W", "_", source)}.wasm'
-                subprocess.run([builder(TWK), 'build', source, '-o', wasm], check=True, stdout=subprocess.DEVNULL)
-                out, err, code = shown([TWK, 'run', f'{TRACES}/cases.tw', '--', wasm, root, *cases])
+                subprocess.run([TWK, 'build', source, '-o', wasm], check=True, stdout=subprocess.DEVNULL)
+                out, err, code = shown([ON_NODE, 'run', f'{TRACES}/cases.tw', '--', wasm, root, *cases])
                 outs, errs = out.split('\0'), err.split('\0')
                 assert code == 0 and len(outs) == 2 * len(cases) + 1 and len(errs) == len(cases) + 1, (source, out, err)
                 self.wasm[source] = {case: (outs[2 * i], errs[i], int(outs[2 * i + 1])) for i, case in enumerate(cases)}
@@ -194,13 +194,13 @@ class Check:
             return problems
         case = CASES[program][0]
         problems += differences(f'{program} {case}, {build}, with colors', shown(natively([exe, case]), True),
-                                shown([TWK, 'run', f'{TRACES}/{program}', '--', case], True))
+                                shown([ON_NODE, 'run', f'{TRACES}/{program}', '--', case], True))
         return problems
 
     def several_files(self, build):
         """A copy of a function shows the same line as the function."""
         source, c = f'{self.folder}/several.tw', f'{self.folder}/several_{build}'
-        subprocess.run([builder(TWK), 'build', source, '--c-files', c], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([TWK, 'build', source, '--c-files', c], check=True, stdout=subprocess.DEVNULL)
         copies = [f for f, text in read_c(c).items() if re.search(r'^#line 1 "twinkle/.*\nTW_COPY .*__invert', text, re.M)]
         exe = self.native(c, build, OPTIONS[build])
         problems = [] if len(copies) > 1 else [f'several files, {build}: copies of the function are only in {copies}']
@@ -218,7 +218,7 @@ class Check:
             for f in 'waits.tw', 'twinkle.toml':
                 shutil.copy(f'{TRACES}/{f}', project)
             source = f'{project}/waits.tw'
-            command = natively([self.native(source, build, OPTIONS[build])]) if name == 'native' else [TWK, 'run', source]
+            command = natively([self.native(source, build, OPTIONS[build])]) if name == 'native' else [ON_NODE, 'run', source]
             p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  env={**os.environ, 'NO_COLOR': '1'})
             first = p.stdout.readline()
@@ -280,7 +280,7 @@ class Check:
         """Where the stack ends depends on the size of the frames. But no call can be missing, or be there twice."""
         exe = self.native(f'{TRACES}/overflow_of_two.tw', build, OPTIONS[build])
         problems = []
-        for command in natively([exe]), [TWK, 'run', f'{TRACES}/overflow_of_two.tw']:
+        for command in natively([exe]), [ON_NODE, 'run', f'{TRACES}/overflow_of_two.tw']:
             out, err, code = shown(command)
             calls = re.findall(r'^  (?:at (\w+) \(overflow_of_two\.tw:[37]:\d+\)|\.\.\. (.*))$', err, re.M)
             names = [name for name, _ in calls[:-1]]

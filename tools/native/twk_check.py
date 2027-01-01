@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""That the compiler does the same as a native program as with Deno, command by command: what it prints, its exit
+"""That the compiler does the same as a native program as on Node, command by command: what it prints, its exit
 code, and the files that it writes.
 
-    tools/native/twk_check.py [--native PROGRAM] [NAME ...]
+    tools/native/twk_check.py [--twk PROGRAM] [NAME ...]
 
 Each command runs in a copy of tools/native/commands, at the same path for both, so that messages with paths have to be equal as well.
 Without names, all of them run. The language server gets the same messages from both, about each position in some
@@ -21,7 +21,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, LIMIT, ROOT, jobs, limited, natively, not_killed
+from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, natively, not_killed
 
 FILES = ['cmd/main.tw', 'cmd/other.tw', 'shapes.tw', 'ugly.tw', 'wrong.tw', 'broken.tw', 'circle_a.tw', 'none.tw']
 FIXES = re.findall(r'"(fix-[a-z-]+)"', open(f'{ROOT}/boot/main.tw', encoding='utf-8').read())
@@ -106,9 +106,9 @@ def differences(got, want):
             lines = a.split(b'\n'), b.split(b'\n')
             line = next((i for i, (x, y) in enumerate(zip(*lines)) if x != y), min(map(len, lines)))
             shown = [str(x[line])[1:400] if line < len(x) else 'the end' for x in lines]
-            problems.append(f'{what}, line {line + 1}\n    native {shown[0]}\n    Deno   {shown[1]}')
+            problems.append(f'{what}, line {line + 1}\n    native {shown[0]}\n    Node   {shown[1]}')
         else:
-            problems.append(f'{what}: native {a}, Deno {b}')
+            problems.append(f'{what}: native {a}, Node {b}')
     return problems
 
 
@@ -273,7 +273,6 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('names', nargs='*', metavar='NAME', help='only these cases')
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--native', help='the compiler as a native program (default: builds it)')
     args = p.parse_args()
     args.twk = os.path.abspath(args.twk)
     failed = 0
@@ -287,12 +286,11 @@ def main():
     os.environ.pop('TW_GC_STATS', None)
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(jobs(4)) as pool:
         work = os.path.realpath(work)
-        # A name without `.tw` at the end.
-        native = args.native and os.path.abspath(args.native)
-        if not native:
+        native = args.twk
+        if os.environ.get('NATIVE_TARGET'):
             native = f'{work}/twk'
             subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True, env={**os.environ, 'TWK': args.twk})
-        makers = {'native': natively([native]), 'Deno': [args.twk]}
+        makers = {'native': natively([native]), 'Node': [ON_NODE]}
 
         def in_copy(name, act):
             """What `act` gives for both, each with a fresh copy at the same place."""
@@ -353,7 +351,7 @@ def main():
                 else:
                     with open(program, 'rb') as f:
                         made.append(f.read())
-            report('builds itself', [x for x in made if isinstance(x, str)] or ([] if made[0] == made[1] else ['another program than with Deno']))
+            report('builds itself', [x for x in made if isinstance(x, str)] or ([] if made[0] == made[1] else ['another program than on Node']))
         if not args.names or 'no compiler' in args.names:
             # What the shell finds without a PATH of its own is not looked at.
             nothing = {'TWINKLE_STORE': 'store', **({'PATH': '/no/such/folder', 'CC': ''} if there else {})}

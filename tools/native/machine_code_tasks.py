@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, NOT_RUN, ROOT, SHARE_SOON, jobs, moving, no_machine_code, outcome
+from check import HERE, NOT_RUN, ON_NODE, ROOT, SHARE_SOON, jobs, moving, no_machine_code, outcome
 from machine_code_programs import build_make
 from turn_check import KINDS, LONG_ENOUGH, SECONDS, SHORT
 
@@ -130,7 +130,7 @@ def main():
             programs.add(name, f'{HERE}/parallel/{name}.tw')
         for n, (case, name) in enumerate(cases.items()):
             count = str(args.count if name == 'meet' else 2)
-            printed, error, code = outcome([args.twk, 'run', f'{HERE}/parallel/{name}.tw', '--', case, count, f'{folder}/place{n}'])
+            printed, error, code = outcome([ON_NODE, 'run', f'{HERE}/parallel/{name}.tw', '--', case, count, f'{folder}/place{n}'])
             expect(f'Wasm, {case}', (error, code, bool(printed)), (None, 0, True))
             for mode, environment in {'': {}, ', often checked': moving('range')}.items():
                 expect(f'8 threads{mode}, {case}', programs.run('threads', name, [case, count, f'{folder}/place{n}{bool(mode)}'], environment), printed.decode())

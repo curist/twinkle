@@ -97,7 +97,7 @@ def measure_server(folder, limits):
     with open(f'{source}/in_use.c') as more, open(f'{folder}/runtime/twinkle_heap.c', 'a') as f:
         f.write(more.read())
     exe = f'{folder}/server'
-    subprocess.run([os.environ['TWK_BUILDS'], 'build', f'{folder}/boot/server_costs.tw', '--native', '-o', exe], check=True,
+    subprocess.run([os.environ['TWK'], 'build', f'{folder}/boot/server_costs.tw', '--native', '-o', exe], check=True,
                    capture_output=True, env={**os.environ, 'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': f'{folder}/runtime'})
     least = {}
     # The program does the same in the same order each time. Collections still fall into other steps.
@@ -114,7 +114,7 @@ def measure_server(folder, limits):
 
 def measure(folder, limits):
     """Gives a name, a unit and a number for each thing that has a limit."""
-    twk = os.environ['TWK_BUILDS']
+    twk = os.environ['TWK']
     shutil.copytree(f'{ROOT}/examples/performance', f'{folder}/examples/performance')
     shutil.copy(f'{ROOT}/twinkle.toml', folder)
     harness = f'{folder}/examples/performance/native/harness.tw'
@@ -236,8 +236,6 @@ def main():
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64') or os.environ.get('NATIVE_TARGET'):
         print('The limits are for macOS on arm64. Nothing was checked here.')
         return 0
-    if 'TWK_BUILDS' not in os.environ:
-        p.error('TWK_BUILDS has to be the compiler as a native program, see run_all.py')
     # The check itself: each of these has to be seen.
     a, b, m = ('a', 'instructions'), ('b', 'files'), 1_000_000
     assert compare({a: 105 * m, b: 2}, {a: 100 * m, b: 2})[0] and compare({a: 100 * m, b: 3}, {a: 100 * m, b: 2})[0]

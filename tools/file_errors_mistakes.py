@@ -23,7 +23,7 @@ NAME = re.compile(r'^(?:pub )?fn (\w+)', re.M)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--compiler', default=f'{ROOT}/target/twk')
+    p.add_argument('--compiler', default=f'{ROOT}/tools/twk_on_node.sh')
     p.add_argument('--jobs', type=int, default=4)
     args = p.parse_args()
     with open(f'{ROOT}/boot/stdlib/fs.tw', encoding='utf-8') as f:

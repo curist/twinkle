@@ -23,7 +23,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, jobs, natively, outcome
+from check import HERE, ROOT, jobs, natively, outcome
 
 # What tasks do together in one step, done in two: another task can come in between.
 PARTS = 'boot/compiler/parts.tw'
@@ -69,7 +69,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
         def c_of(source, root=ROOT, name=None, **env):
             out = f'{folder}/{name or source}-c'
-            subprocess.run([builder(args.twk), 'build', 'boot/tests/' + source + '.tw', '--c-files', out],
+            subprocess.run([args.twk, 'build', 'boot/tests/' + source + '.tw', '--c-files', out],
                            check=True, capture_output=True, cwd=root, env={**os.environ, **env})
             return out
 

@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 
-from check import HERE, ROOT
+from check import HERE, ON_NODE
 from net_check import with_checks
 
 MESSAGES = 10000
@@ -33,7 +33,7 @@ def main():
         subprocess.run([f'{HERE}/build.sh', source, '-o', program, *with_checks()], check=True)
         for case in CASES:
             line = f'{" ".join(case):26}'
-            for name, command in ('native', [program]), ('wasm', [f'{ROOT}/target/twk', 'run', source, '--']):
+            for name, command in ('native', [program]), ('wasm', [ON_NODE, 'run', source, '--']):
                 times = []
                 for _ in range(args.runs):
                     start = time.time()

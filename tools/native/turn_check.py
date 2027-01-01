@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import HERE, ROOT, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -65,7 +65,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
         def to_c(source, name):
-            subprocess.run([builder(args.twk), 'build', source, '--c-files', f'{folder}/{name}_c'], check=True, capture_output=True)
+            subprocess.run([args.twk, 'build', source, '--c-files', f'{folder}/{name}_c'], check=True, capture_output=True)
 
         def build(name, out, options, runtime=HERE):
             subprocess.run([f'{runtime}/build.sh', f'{folder}/{name}_c', '-o', f'{folder}/{out}', *options], check=True,

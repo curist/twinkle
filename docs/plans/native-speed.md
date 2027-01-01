@@ -388,7 +388,7 @@ What stays on one core at first: finding the versions of generic functions that 
 - **Making objects is the likely limit.** In the experiment, 8 threads that only did that were 2.3 times as fast as one.
 - Reuse of results for each function, see [Compile time](#compile-time), needs the same preparation: steps that take one function and depend on nothing hidden.
 
-**Tried on Wasm in June 2026 and slower than one core:** several compilers in Deno workers, on the branch `parallel-compile-workers`. The output was
+**Tried on Wasm in June 2026 and slower than one core:** several compilers in workers of JavaScript, on the branch `parallel-compile-workers`. The output was
 identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB that they sent back took 3.3 s, when a whole build took 2.8 s. A
 faster format did not help. So copying between heaps is not enough for the compiler, unless much less has to be sent.
 

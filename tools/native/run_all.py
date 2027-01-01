@@ -173,15 +173,9 @@ def main():
     # Also for the copies of build.sh that some parts make elsewhere.
     os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', f'{ROOT}/target/zig-cache')
     os.environ.setdefault('NATIVE_STORE', f'{ROOT}/target/native-store')
-    # Most parts build many small programs, and on V8 the start of the compiler takes longer than its work. The parts
-    # `self_build` and `commands` check that both write the same.
-    if 'TWK_BUILDS' not in os.environ:
-        native = f'{ROOT}/target/twk-native'
-        subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True,
-                       env={k: v for k, v in os.environ.items() if k != 'NATIVE_TARGET'})
-        os.environ['TWK_BUILDS'] = native
-        times.append((time.time() - start, 'the compiler as a native program', 0))
-        print(f'the compiler as a native program: {times[-1][0]:.0f} s\n', flush=True)
+    for file in os.environ['TWK'], f'{ROOT}/target/boot.wasm':
+        if not os.path.exists(file):
+            p.error(f'there is no {file}. `make bundle-cli` builds target/twk, and target/boot.wasm, which says what programs have to print')
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):

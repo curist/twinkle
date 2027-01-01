@@ -19,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, copy_of_runtime, read_c
+from check import HERE, ROOT, copy_of_runtime, read_c
 
 MODULES = 'examples/performance/awfy/twinkle'
 # The program has a few of these modules, and enough functions that take clang no time to get a second file of functions.
@@ -59,7 +59,7 @@ EDITS = [
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--twk', default=os.path.abspath(builder(os.environ.get('TWK', f'{ROOT}/target/twk'))))
+    p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
     args = p.parse_args()
     failed = 0
 

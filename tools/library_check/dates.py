@@ -1,6 +1,6 @@
 """Models of `@std.date`, `@std.time_of_day` and `@std.timestamp`, with the `datetime` of Python, which has the same calendar and the same years.
 
-    python3 tools/library_check/dates.py [--compiler target/twk]     compares every single day of the years 1 to 9999
+    python3 tools/library_check/dates.py [--compiler TWK]     compares every single day of the years 1 to 9999
 """
 import calendar
 import re
@@ -290,7 +290,7 @@ def main():
 
     import run
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--compiler', default=f'{run.ROOT}/target/twk')
+    p.add_argument('--compiler', default=f'{run.ROOT}/tools/twk_on_node.sh')
     args = p.parse_args()
     step = 40                                                  # so many parts, each over the whole calendar
     entry = run.models.Entry('every day', every_nth('a', step), [Int], Vec(Text), None, uses=['date'])

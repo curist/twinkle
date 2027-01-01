@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import HERE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often
 
 STACK = f'{HERE}/calls/stack'
 # An overflow takes a whole stack.
@@ -62,7 +62,7 @@ def main():
     twk = os.environ.get('TWK', f'{ROOT}/target/twk')
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(3)) as pool:
         shutil.copytree(STACK, f'{folder}/stack')
-        subprocess.run([builder(twk), 'build', f'{folder}/stack/main.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([twk, 'build', f'{folder}/stack/main.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
 
         def build(name, options, source=f'{folder}/c', runtime=HERE):
             exe = f'{folder}/{re.sub(r"[^a-zA-Z0-9]", "_", name)}'

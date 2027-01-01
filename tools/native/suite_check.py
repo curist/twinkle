@@ -28,7 +28,7 @@ import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, builder, included, limited, native_twk, natively, not_killed
+from check import HERE, IN_ORDER, ROOT, included, limited, natively, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.\n'
@@ -124,9 +124,8 @@ def main():
         # Another system needs a C compiler for `twk test`, and there is none in its containers. Here the blocks run from memory.
         blocks = {}
         if not os.environ.get('NATIVE_TARGET'):
-            native = native_twk(os.environ.get('TWK_BUILDS'), folder)
-            blocks = {f' in blocks{checked}': blocks_that_failed(native, {**clean, **more}) for checked, more in CHECKED.items()}
-        subprocess.run([builder(args.twk), 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
+            blocks = {f' in blocks{checked}': blocks_that_failed(args.twk, {**clean, **more}) for checked, more in CHECKED.items()}
+        subprocess.run([args.twk, 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
                        stdout=subprocess.DEVNULL, env=environment)
         for name, options in BUILDS.items():
             subprocess.run([f'{HERE}/build.sh', f'{folder}/c', '-o', f'{folder}/{name}', *options], check=True, cwd=ROOT, env=environment)

@@ -209,7 +209,7 @@ or folding protocol-specific behavior into `boot/lib/source`.
 ### Hosting
 
 Initially: Rust host using `tower-lsp` or similar. After self-hosting: rewrite
-in Twinkle, distribute as `.wasm` with a tiny Node.js/Deno wrapper for JSON-RPC
+in Twinkle, distribute as `.wasm` with a tiny Node.js wrapper for JSON-RPC
 transport.
 
 ---

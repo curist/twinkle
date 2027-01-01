@@ -23,7 +23,7 @@ import sys
 import time
 
 from benchmark_check import benchmarks
-from check import HERE, NOT_RUN, ROOT, no_machine_code
+from check import HERE, NOT_RUN, ON_NODE, ROOT, no_machine_code
 
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
@@ -136,7 +136,7 @@ def measure_compiler(folder, twk, runs):
         ways[f'ours, {threads}'] = ours(folder, 'compiler', threads)
         for level in ('-O2', '-O0'):
             ways[f'{level}, {threads}'] = [f'{folder}/compiler{level}_{threads}']
-    ways['V8'] = [twk]
+    ways['V8'] = [ON_NODE]
     rows = []
     for name, arguments in {'check': ['check', MAIN], 'build': ['build', MAIN, '-o', f'{folder}/out.wasm']}.items():
         counts = {side: Counts() for side in ways}
@@ -196,7 +196,7 @@ def measure_start(folder, twk, runs):
         counts = Counts()
         for _ in range(runs):
             counts.add(ours=first_line(['sh', '-c', both['ours']], {}), C=first_line(['sh', '-c', both['C']], c),
-                       V8=first_line([twk, 'run', source, *(['--', *arguments] if arguments else [])], {}))
+                       V8=first_line([ON_NODE, 'run', source, *(['--', *arguments] if arguments else [])], {}))
         only = Counts()
         for _ in range(runs):
             only.add(ours=first_line([f'{folder}/load_many', 'run', f'{out}.image', *arguments], {}))

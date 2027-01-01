@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Runs whole programs as our own machine code from memory, and compares them with `twk run`: what they print, the error that ends them,
+"""Runs whole programs as our own machine code from memory, and compares them with the same on V8: what they print, the error that ends them,
 and the exit code.
 
     tools/native/machine_code_programs.py                         the programs of check.py, and all of the following
     tools/native/machine_code_programs.py FILE_OR_FOLDER ...      others
     tools/native/machine_code_programs.py --benchmarks            examples/performance/native with few rounds, whose checksums have to be right
-    tools/native/machine_code_programs.py --compiler              the compiler, which checks and compiles itself: with the same output as `twk`
+    tools/native/machine_code_programs.py --compiler              the compiler, which checks and compiles itself: with the same output as on V8
     tools/native/machine_code_programs.py --tools FOLDER          only builds what tools/native/machine_code/twk needs
 
 boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/start_image.tw starts it in its own runtime, as
@@ -23,7 +23,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from benchmark_check import benchmarks, checksums, with_few_rounds
-from check import HERE, IN_ORDER, NOT_RUN, PROGRAMS, ROOT, WITH_FOLDER, difference, every, jobs, moving, no_machine_code, often, outcome
+from check import HERE, IN_ORDER, NOT_RUN, ON_NODE, PROGRAMS, ROOT, WITH_FOLDER, difference, every, jobs, moving, no_machine_code, often, outcome
 
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
@@ -59,7 +59,7 @@ def known(tools, source, base):
     return ['run', f'{base}.image']
 
 
-def judge(path, twk, tools, folder):
+def judge(path, tools, folder):
     """What is wrong with the program, and why the code generator refuses it, or nothing."""
     base = f'{folder}/{abs(hash(path))}'
     p = subprocess.run([f'{tools}/make', path, base], capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
@@ -67,7 +67,7 @@ def judge(path, twk, tools, folder):
         return [], p.stderr.strip().splitlines()
     if p.returncode:
         return [f'there is no code: {p.stderr.strip()[:3000]}'], []
-    want = outcome([*WITH_FOLDER, twk, 'run', path, '--'])
+    want = outcome([*WITH_FOLDER, ON_NODE, 'run', path, '--'])
     problems = []
     for mode, environment in {'as usual': {}, 'with collections': often(every(path)), 'with objects that move': moving(every(path))}.items():
         got = outcome([*WITH_FOLDER, f'{tools}/start', f'{base}.image', path], environment)
@@ -77,12 +77,12 @@ def judge(path, twk, tools, folder):
     return problems, []
 
 
-def benchmark_problems(twk, tools, folder):
+def benchmark_problems(tools, folder):
     """The benchmarks whose checksums are not those on V8, also with many collections."""
     source_of = with_few_rounds(folder)
     failed = 0
     for program in benchmarks.PROGRAMS:
-        want = checksums(outcome([twk, 'run', source_of(program)]))
+        want = checksums(outcome([ON_NODE, 'run', source_of(program)]))
         subprocess.run([f'{tools}/make', source_of(program), f'{folder}/{program}'], check=True)
         run = [f'{tools}/start', f'{folder}/{program}.image', program]
         wrong = [got for got in (checksums(outcome(run, environment, 600)) for environment in ({}, moving(20011))) if got != want or not isinstance(want, dict)]
@@ -91,17 +91,17 @@ def benchmark_problems(twk, tools, folder):
     return failed
 
 
-def compiler_problems(twk, tools, folder):
+def compiler_problems(tools, folder):
     """The compiler on several threads, which has to write the same bytes as the usual one."""
     main = f'{ROOT}/boot/main.tw'
     subprocess.run([f'{tools}/make', main, f'{folder}/twk'], check=True)
     ours = [f'{tools}/parallel', f'{folder}/twk.image', 'twk']
     failed = 0
     for name, environment in {'as usual': {}, 'with collections': moving(1000003)}.items():
-        if outcome([*ours, 'check', main], environment, 600) != outcome([twk, 'check', main]):
+        if outcome([*ours, 'check', main], environment, 600) != outcome([ON_NODE, 'check', main]):
             failed += 1
             print(f'FAILED the compiler checks itself, {name}')
-    subprocess.run([twk, 'build', main, '-o', f'{folder}/wanted.wasm'], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([ON_NODE, 'build', main, '-o', f'{folder}/wanted.wasm'], check=True, stdout=subprocess.DEVNULL)
     checked = [f'{tools}/loader', *known(tools, main, f'{folder}/known')]
     for name, command in {'': ours, ', with what is known': checked}.items():
         got = f'{folder}/got{len(name)}.wasm'
@@ -141,10 +141,10 @@ def main():
         if tools == folder:
             build_tools(args.twk, folder)
         if args.benchmarks or everything:
-            failed += benchmark_problems(args.twk, tools, folder)
+            failed += benchmark_problems(tools, folder)
         if args.compiler or everything:
-            failed += compiler_problems(args.twk, tools, folder)
-        for path, (problems, reasons) in zip(files, pool.map(lambda f: judge(f, args.twk, tools, folder), files)):
+            failed += compiler_problems(tools, folder)
+        for path, (problems, reasons) in zip(files, pool.map(lambda f: judge(f, tools, folder), files)):
             name = os.path.relpath(path, ROOT)
             if problems:
                 failed += 1

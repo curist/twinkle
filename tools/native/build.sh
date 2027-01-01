@@ -16,8 +16,7 @@
 #                                                    For Linux this is one file that needs no library
 #
 # NATIVE_STORE is the folder for what was compiled (default: target/native-store), NATIVE_STORE_MB its limit,
-# and JOBS says how many files are compiled at once, in place of what `twk` chooses. TWK and CC choose the compilers, and TWK_BUILDS another
-# one than TWK only for this.
+# and JOBS says how many files are compiled at once, in place of what `twk` chooses. TWK and CC choose the compilers.
 #
 # Useful options for clang: -g, and -DTW_NEVER_FREE (without the collector), -DTW_NO_CHECKS,
 # -DTW_ALLOC_MALLOC, -DTW_COUNT and -DTW_TASK_SEED, which twinkle.h describes. An option cannot have spaces in it.
@@ -60,4 +59,4 @@ export TWINKLE_C_RUNTIME="$here"
 export TWINKLE_STORE="${NATIVE_STORE:-${TMPDIR:-/tmp}/native-store}"
 export TWINKLE_STORE_MB="${NATIVE_STORE_MB:-1000}"
 if [ -n "${JOBS:-}" ]; then export TWINKLE_JOBS="$JOBS"; fi
-exec "${TWK_BUILDS:-${TWK:-$here/../../target/twk}}" build "$source" --native -o "$out" ${options[@]+"${options[@]}"} >/dev/null
+exec "${TWK:-$here/../../target/twk}" build "$source" --native -o "$out" ${options[@]+"${options[@]}"} >/dev/null

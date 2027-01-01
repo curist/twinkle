@@ -67,7 +67,7 @@ From the end of the work until the program can begin, in milliseconds. The least
 | of it starting | 4 | 4 |
 | Through the C compiler, changed | 719 | 755 |
 | Through the C compiler, the same again | 181 | 192 |
-| `twk` with Deno, on V8 | 161 | 170 |
+| `twk` on V8 | 161 | 170 |
 | A program file that clang has made before | 3 | 3 |
 
 The two through C are for a program that also calls a function of C, since only such a one goes that way. The runtime was compiled before.
@@ -208,11 +208,11 @@ The hash is made from this list. A function that is not there is an error of cla
 
 ## How `twk` is built
 
-There is one compiler with one path. The same source also makes the `twk` with Deno:
+There is one compiler with one path. The same source also makes the `twk` of npm, which runs on Node:
 
-- **With Deno** nothing changes. `proc.runs_wasm()` leads to `run_wasm`, as today. The new host function gets a line in `tools/js_runtime/runtime.mjs` that gives an error, like `become_program`.
+- **On Node** nothing changes. `proc.runs_wasm()` leads to `run_wasm`, as today. The new host function gets a line in `tools/js_runtime/runtime.mjs` that gives an error, like `become_program`.
 - **The native `twk`** is built with the C compiler as before, once by whoever makes the release: seed, then the compiler as Wasm until it repeats itself, then that one builds the native program. The last step is done by a compiler of the same source, so both sides agree.
-- **While working on the compiler,** an old `target/twk` can build a new `twk-native`. As long as nobody has changed the list, that is fine. Otherwise `twk run` gives the error above, and building it once more with a new `target/twk` helps. No wrong function is ever called.
+- **While working on the compiler,** `make bundle-cli` does the same, so `target/twk` always fits. Who builds `boot/main.tw` with an old `target/twk` instead gets a `twk` whose `twk run` can give the error above. No wrong function is ever called.
 - **`stage0`** has to read the new `extern` and no more, as for `become_program`.
 
 ## What stays the same for programs
@@ -316,7 +316,7 @@ such an address the program splits if it has not yet, and then does what was ask
 | of it until the image is ready | 18, 18 | | 2646, 2824 | |
 | Through the C compiler, changed | 668, 677 | 669, 684 | 16316, 16767 | 18344, 18821 |
 | Through the C compiler, the same again | 158, 159 | 160, 161 | 1754, 1841 | 3815, 4092 |
-| `twk` with Deno, on V8 | 168, 189 | 170, 191 | 3252, 3306 | 15826, 16016 |
+| `twk` on V8 | 168, 189 | 170, 191 | 3252, 3306 | 15826, 16016 |
 
 - **After a change it is three times as fast as clang at least,** and after a small one 30 times.
 - **Without a change, clang wins for a large project.** Its program is still there, and is the faster one. From memory all is compiled each time, and most of the time goes into that. Keeping images was not wanted, and would also have to check whether anything changed.

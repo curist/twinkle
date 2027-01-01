@@ -114,7 +114,7 @@ All earlier probes were single-shot cold runs while the Clojure reference was wa
 leaving open that part of the 7× was V8 tier-up (Liftoff → TurboFan) rather than
 structure. `examples/performance/sort-bench/sort_repeat_probe.tw` runs each phase three times
 in-process; we also ran it under forced `--v8-flags=--no-liftoff,--no-wasm-lazy-compilation`
-(via `deno run -A --v8-flags=… tools/js_runtime/deno_main.mjs run …`). At N = 1M:
+(via `node … tools/js_runtime/node_main.mjs run …`). At N = 1M:
 
 | path | run 1 | runs 2–3 | forced TurboFan |
 |---|---:|---:|---:|

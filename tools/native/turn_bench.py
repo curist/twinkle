@@ -56,7 +56,7 @@ def main():
         def build(side, program):
             source = f'{folder}/examples/performance/native/{program}.tw'
             subprocess.run([f'{sides[side]}/tools/native/build.sh', source, '-o', f'{folder}/{side}_{program}'], check=True,
-                           env={**{k: v for k, v in os.environ.items() if k != 'TWK_BUILDS'}, 'TWK': f'{sides[side]}/target/twk'})
+                           env={**os.environ, 'TWK': f'{sides[side]}/target/twk'})
 
         def run(side, program, case):
             done = subprocess.run(['/usr/bin/time', '-l', f'{folder}/{side}_{program}', case], capture_output=True, text=True, check=True)

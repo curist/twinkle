@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, builder, jobs, natively, outcome
+from check import HERE, ON_NODE, ROOT, jobs, natively, outcome
 
 FOLDER = f'{ROOT}/boot/tests/fixtures/one_field/addresses'
 # What only the lines at the start know, as in boot/tests/suites/one_field_suite.tw.
@@ -26,7 +26,7 @@ WITH_NUMBERS = {'type Address = .{ at: Int }\n': 'type Address = Int\n', '  .{ a
 def objects(source, exe, args):
     """How many objects the program makes, and what it prints. Or a text with the problem."""
     p = subprocess.run([f'{HERE}/build.sh', source, '-o', exe, '-O0', '-DTW_COUNT'], capture_output=True, text=True,
-                       env={**os.environ, 'NO_COLOR': '1', 'TWK': builder(args.twk)})
+                       env={**os.environ, 'NO_COLOR': '1', 'TWK': args.twk})
     if p.returncode:
         return f'cannot be built\n{p.stderr[:3000]}'
     p = subprocess.run(natively([exe]), capture_output=True, text=True)
@@ -52,7 +52,7 @@ def check(name, args, folder):
         if isinstance(problem, str):
             return problem
     (records, said), (plain, said_plain) = found
-    want, _, code = outcome([args.twk, 'run', f'{FOLDER}/{name}.tw'])
+    want, _, code = outcome([ON_NODE, 'run', f'{FOLDER}/{name}.tw'])
     if code != 0 or not said.encode() == said_plain.encode() == want:
         return f'natively {said!r}, with numbers {said_plain!r}, with twk run {want!r}'
     if records != plain:

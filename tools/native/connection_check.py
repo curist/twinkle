@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, builder, copy_of_runtime, every, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, every, jobs, natively, often, outcome, read_c, write_c
 
 # Far away. A program that reaches it ends this check with an error.
 CPU_SECONDS = 60
@@ -142,8 +142,8 @@ def main():
         programs = {}
         for program in sorted({m[1] for m in MISTAKES}):
             path = f'{HERE}/programs/{program}.tw'
-            subprocess.run([builder(args.twk), 'build', path, '--c-files', f'{folder}/{program}'], check=True, stdout=subprocess.DEVNULL)
-            programs[program] = (read_c(f'{folder}/{program}'), outcome([args.twk, 'run', path]), every(path))
+            subprocess.run([args.twk, 'build', path, '--c-files', f'{folder}/{program}'], check=True, stdout=subprocess.DEVNULL)
+            programs[program] = (read_c(f'{folder}/{program}'), outcome([ON_NODE, 'run', path]), every(path))
 
         def noticed(mistake, number, build):
             """How the mistake is noticed, or None and the reason why it is not."""

@@ -99,7 +99,7 @@ def main():
     p.add_argument('--jobs', type=int, default=4)
     p.add_argument('--real', metavar='FILE', help='edit this module of the compiler and those it imports')
     p.add_argument('--keep', action='store_true', help='keep the steps that pass too')
-    p.add_argument('--compiler', default=f'{ROOT}/target/twk')
+    p.add_argument('--compiler', default=f'{ROOT}/tools/twk_on_node.sh')
     p.add_argument('--program', help='the compiled replay_edits.tw (default: compile it)')
     p.add_argument('--out', default=f'{ROOT}/target/edit_fuzz')
     args = p.parse_args()

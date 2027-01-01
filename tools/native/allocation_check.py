@@ -19,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, LIMIT, ROOT, jobs, limited, natively, not_killed, outcome
+from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, natively, not_killed, outcome
 
 FOLDER = f'{HERE}/allocations'
 LIMITS = f'{FOLDER}/limits.txt'
@@ -35,7 +35,7 @@ def count(name, args, folder):
         return f'cannot be built\n{p.stderr[:3000]}'
     counts = []
     for rounds in (ROUNDS, 2 * ROUNDS):
-        want, error, code = outcome([args.twk, 'run', source, '--', str(rounds)])
+        want, error, code = outcome([ON_NODE, 'run', source, '--', str(rounds)])
         if code:
             return f'with twk run {error}, exit code {code}'
         # What it prints and the number are of the same run.

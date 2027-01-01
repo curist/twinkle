@@ -2,11 +2,11 @@
 """`twk run` of the native compiler: it becomes the program. Most run from memory, by our own machine code, and those with functions of C as a program file
 that the C compiler makes. Where nothing runs from memory yet, all of them do.
 
-    tools/native/run_check.py [--native TWK]
+    tools/native/run_check.py [--twk TWK]
 
 All of this goes for both ways:
 
-- Arguments, input, output and exit codes are those of the version with Deno, and errors show the same places as in a program that
+- Arguments, input, output and exit codes are those of the version on Node, and errors show the same places as in a program that
   `twk build --native` makes.
 - Ctrl-C in a terminal and a signal end the program itself, and whoever waits for `twk` sees that.
 - What cannot run has a clear error: an `extern` for JavaScript, a mistake in the program.
@@ -39,7 +39,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, limited, native_twk, no_machine_code, not_killed
+from check import HERE, ON_NODE, ROOT, limited, no_machine_code, not_killed
 
 LIMIT = 100
 # Programs that read their input have this.
@@ -132,7 +132,7 @@ THROUGH_C = [
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--native', default=os.environ.get('TWK_BUILDS'), help='the compiler as a native program (default: TWK_BUILDS, or builds it)')
+    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     args = p.parse_args()
     if os.environ.get('NATIVE_TARGET'):
         print('ok     nothing: `twk run` needs a C compiler, and there is none in the container')
@@ -146,8 +146,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         work = os.path.realpath(work)
-        native = native_twk(args.native, work)
-        deno = os.environ.get('TWK', f'{ROOT}/target/twk')
+        native = os.path.abspath(args.twk)
         compiler = f'{work}/compiler'
         with open(compiler, 'w') as f:
             f.write(COMPILER.replace('REAL', 'zig cc -mcpu=baseline -fno-sanitize=undefined' if shutil.which('zig') else 'clang'))
@@ -276,12 +275,12 @@ def main():
             for words, want in [(['--target', 'one'], 'this is one\n'), (['--target', 'two'], 'this is two\n')]:
                 yield f'a project, {words[1]}', differs(p.run('run', *words, folder='project'), prints=want, ends_with=0)
             for words in [], ['--target', 'three']:
-                got, want = (Place(name, twk).run('run', *words, folder='project') for name, twk in (('left', p.twk), ('right', deno)))
-                yield f'a project, {words or "no target"}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'
+                got, want = (Place(name, twk).run('run', *words, folder='project') for name, twk in (('left', p.twk), ('right', ON_NODE)))
+                yield f'a project, {words or "no target"}, as on Node', '' if got == want and got['ends with'] == 1 else f'{got}, and on Node {want}'
             yield 'an `extern` for JavaScript', differs(p.run('run', 'script.tw'), prints='', ends_with=1, writes_to_stderr=re.compile('host.from_script'))
             for file in 'wrong.tw', 'none.tw':
-                got, want = p.run('run', file), Place('right', deno).run('run', file)
-                yield f'{file}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'
+                got, want = p.run('run', file), Place('right', ON_NODE).run('run', file)
+                yield f'{file}, as on Node', '' if got == want and got['ends with'] == 1 else f'{got}, and on Node {want}'
 
         def with_the_store(p):
             waits = p.start('run', 'waits.tw')

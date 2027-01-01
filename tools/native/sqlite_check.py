@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, NOT_RUN, ROOT, copy_of_runtime, jobs, limited, native_twk, not_killed
+from check import HERE, NOT_RUN, ROOT, copy_of_runtime, jobs, limited, not_killed
 
 EXAMPLE = f'{ROOT}/examples/sqlite'
 LIMIT = 100
@@ -76,7 +76,7 @@ def missing():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--native', default=os.environ.get('TWK_BUILDS'), help='the compiler as a native program (default: TWK_BUILDS, or builds it)')
+    p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     args = p.parse_args()
     why = 'programs for another system cannot use the SQLite of this one' if os.environ.get('NATIVE_TARGET') else missing()
     if why:
@@ -91,7 +91,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         work = os.path.realpath(work)
-        native = native_twk(args.native, work)
+        native = os.path.abspath(args.twk)
         # With zig, programs for Linux have a C library of their own, which does not go together with libraries of the system.
         environment = {**os.environ, 'NO_COLOR': '1', 'TWK_TEST_FILTER': '', 'TWK_TEST_REPORT': '', 'TWINKLE_STORE': os.environ.get('NATIVE_STORE', f'{work}/store'),
                        'TWINKLE_C_RUNTIME': HERE, **({'CC': os.environ.get('CC', 'clang')} if sys.platform == 'linux' else {})}

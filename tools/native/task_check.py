@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, OTHER_START, PROCESSOR, ROOT, ROSETTA, ROSETTA_ENDS_IT, change_file, copy_of_runtime,
+from check import (BUILDS, EMULATED, HERE, IN_ORDER, ON_NODE, OTHER_START, PROCESSOR, ROOT, ROSETTA, ROSETTA_ENDS_IT, change_file, copy_of_runtime,
                    natively, often, outcome)
 
 # Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
@@ -252,7 +252,7 @@ def main():
 
         # The program and the check itself, on the side that everything is compared with.
         for case, steps, want in CONVERSATIONS:
-            expect(f'Wasm input, {case}', converse([args.twk, 'run', f'{HERE}/system/reads.tw', '--', case], steps), want)
+            expect(f'Wasm input, {case}', converse([ON_NODE, 'run', f'{HERE}/system/reads.tw', '--', case], steps), want)
     print(f'{failed} failed')
     return 1 if failed else 0
 

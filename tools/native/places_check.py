@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, not_killed
+from check import HERE, IN_ORDER, ON_NODE, ROOT, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, not_killed
 
 PLACES = f'{HERE}/moving/places.tw'
 PROGRAMS = [PLACES, *(f'{HERE}/programs/{f}.tw' for f in (
@@ -84,7 +84,7 @@ def main():
             if code not in (0, 1) or not searches:
                 return f'code {code}, {searches} searches\n{err}'
             if source == PLACES:
-                wanted = subprocess.run(limited([args.twk, 'run', source], 100), capture_output=True, text=True)
+                wanted = subprocess.run(limited([ON_NODE, 'run', source], 100), capture_output=True, text=True)
                 # Several threads print what does not depend on each other in any order.
                 if code != wanted.returncode or sorted(out.split('\n')) != sorted(wanted.stdout.split('\n')) or not out:
                     return f'another output:\n{out}{err}'

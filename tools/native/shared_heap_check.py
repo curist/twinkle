@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, RUNTIME, SHARE_SOON, BUILDS, builder, copy_of_runtime, jobs, limited, natively, not_killed, read_c, without_main, write_c
+from check import HERE, RUNTIME, SHARE_SOON, BUILDS, copy_of_runtime, jobs, limited, natively, not_killed, read_c, without_main, write_c
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
@@ -107,7 +107,7 @@ def program_for(twk, folder, source='shared_heap.c', calls=''):
     # The runtime wants the tables of some program.
     with open(f'{folder}/empty.tw', 'w') as f:
         f.write('println("never")\n')
-    subprocess.run([builder(twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/written', '--strip-debug'], check=True,
+    subprocess.run([twk, 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/written', '--strip-debug'], check=True,
                    stdout=subprocess.DEVNULL)
     written = without_main(read_c(f'{folder}/written'))
     with open(f'{HERE}/system/{source}') as f:

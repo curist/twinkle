@@ -86,7 +86,7 @@ The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/
 | Scheduler (step 7) | `twinkle_scheduler.h` with `twinkle_stacks.c`, `twinkle_tasks.c` and `twinkle_loop.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |
 | Connections | `twinkle_net.c`, `twinkle_host_net.h` | `twinkle_host.h`, `codegen/c/host.tw`, `build.sh` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
-| `twk` without Deno | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_wait.c`: waiting for a process |
+| `twk` as a native program | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_wait.c`: waiting for a process |
 
 - A new thing gets a new file. A shared file gets only the lines that call it.
 - Whoever has to change a boundary says so first, and changes this file in the same commit.
@@ -125,5 +125,5 @@ Each of these does several things that different parts change. Code is moved and
 1. In progress: traces, steps 2 and 3, C files that stay the same.
 2. When these are merged: the split below, in commits that only move code.
 3. The simple versions of boundaries 1 and 2, in one small commit.
-4. Then in parallel: step 4, step 5, step 6, C libraries once the syntax is decided, and `twk` without Deno.
+4. Then in parallel: step 4, step 5, step 6, C libraries once the syntax is decided, and `twk` as a native program.
 5. Step 7 after steps 4, 5 and 6. It joins them, and nothing before it can show that they fit together under real load.
