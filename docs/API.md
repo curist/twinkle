@@ -352,6 +352,7 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.contains(needle)` | `fn(s: String, needle: String) Bool` | Whether `s` contains `needle` |
 | `.starts_with(prefix)` | `fn(s: String, prefix: String) Bool` | Prefix check |
 | `.ends_with(suffix)` | `fn(s: String, suffix: String) Bool` | Suffix check |
+| `.quoted()` | `fn(s: String) String` | As in source code, in quotes and with escapes for `"`, `\`, `${` and control characters |
 | `.split(sep)` | `fn(s: String, sep: String) Vector<String>` | Split on separator (empty sep returns `[s]`) |
 | `.lines()` | `fn(s: String) Vector<String>` | Split on newlines (handles both `\n` and `\r\n`). A newline at the end gives an empty last line; an empty string has no lines. A `\r` at the very end is left out too |
 | `.trim()` | `fn(s: String) String` | Strip leading/trailing ASCII whitespace |
@@ -636,7 +637,8 @@ fn single_number(nums: Vector<Int>) Int {
 ```
 
 ### String interpolation
-`"text ${expr} more"` — calls `.to_string()` on interpolated expressions.
+`"text ${expr} more"` — calls `.to_string()` on interpolated expressions. A record or an enum without that function is shown by its
+parts, as `User { name: "Ada", age: 36 }` (see [contracts.md](contracts.md#text-made-by-the-compiler)).
 
 ---
 

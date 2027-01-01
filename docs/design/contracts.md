@@ -224,6 +224,16 @@ fn show<T>(x: T) String {
 
 The explicit bound keeps generic APIs honest and exportable.
 
+### Contracts that go by the parts
+
+A record or an enum without a method of its own satisfies `Eq` and `Stringify` if all its parts do. Both work the same way:
+the checker proves the contract for each part, a proof that leads back to the same type holds, and a function is
+made during monomorphization only for a type that is compared or shown. The type's own method replaces the made one wherever a
+value of the type occurs.
+
+They differ for opaque types. `==` tells only whether two values are the same, but a text would show outside of the module what
+is in the value. So there is none, in the module itself too: whether a type satisfies a contract never depends on the place.
+
 ---
 
 ## Contract Catalog

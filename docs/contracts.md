@@ -62,7 +62,8 @@ Builtin satisfaction:
 
 Other satisfaction:
 
-- User-defined types satisfy `Stringify` by defining an inherent `to_string`.
+- A record or an enum satisfies `Stringify` by itself if all its parts do (see below).
+- User-defined types can define an inherent `to_string`, which is then their text.
 - Generic user-defined types may satisfy it when their `to_string` method's own
   bounds are satisfied.
 - `Vector<T>` satisfies `Stringify` through its prelude `to_string<T: Stringify>`
@@ -77,17 +78,47 @@ Other satisfaction:
   iteration. `Set<K>` does the same as `{a, b}`. `==` ignores that order, so equal
   dicts or sets can have different strings.
 - A `to_string` whose bounds lead back to the same type satisfies `Stringify`: it calls itself.
-- `Stringify` is not auto-derived.
 
-Example:
+### Text made by the compiler
+
+```tw
+type Role = { Admin, Guest(String) }
+type User = .{ name: String, age: Int, role: Role }
+
+println(User.{ name: "Ada", age: 36, role: .Guest("day pass") })
+// User { name: "Ada", age: 36, role: Guest("day pass") }
+```
+
+- A record is its name and its fields, in the order of the declaration. An enum value is its variant with its
+  payloads, as `Admin` or `Rect(2, 3)`. The record in a variant like `Moved(.{ x: Int })` has no name of its own:
+  `Moved({ x: 1 })`.
+- A string that is itself a field or a payload is written as in source code, in quotes, as `.quoted()` does. Every other part
+  has the text that its type has anywhere else. So strings in a `Vector`, `Option`, `Result`, `Dict`, `Set` or tuple have
+  no quotes there either: `User { tags: [a, b c] }`.
+- It works for generic types whose type arguments satisfy `Stringify`, and for recursive ones.
+- All parts need a text. Functions, and values with an identity such as a `Cell`, have none. The error names the field:
+  ``the field `on_click` of `Button` has type `fn() Void`, which has no text``.
+- There is none for an opaque type, also not in its own module. It would show what the module hides.
+  Give the type a `to_string` there.
+- The compiler makes the function only for types whose text the program uses.
+
+A type's own `to_string(self) -> String` replaces all this, also where a value of the type is a part of another one:
 
 ```tw
 type Point = .{ x: Int, y: Int }
+type Line = .{ from: Point, to: Point }
 
 fn to_string(p: Point) String {
   "(${p.x}, ${p.y})"
 }
+
+println(Line.{ from: .{ x: 0, y: 0 }, to: .{ x: 1, y: 2 } })
+// Line { from: (0, 0), to: (1, 2) }
 ```
+
+- If the bounds of an own `to_string` do not hold for some type arguments, the type does not satisfy `Stringify` with them.
+- A method called `to_string` with other parameters or another result has no effect on `Stringify`.
+- The call `x.to_string()` needs a function with that name. For a type without one, write `"${x}"`.
 
 ## `Eq`
 

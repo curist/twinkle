@@ -1,0 +1,57 @@
+// collect every 5
+// `+` between strings, vectors and own types, and the text that the compiler makes for records and enums.
+type User = .{ name: String, age: Int }
+
+type Shape = { Dot, Circle(Float), Named(String, User), Moved(.{ x: Int, y: Int }) }
+
+type Team = .{ lead: User, shapes: Vector<Shape>, note: String?, ages: Dict<String, Int> }
+
+type Node<T> = .{ value: T, next: Node<T>? }
+
+type Route = .{ stops: Vector<String> }
+
+fn concat(a: Route, b: Route) Route {
+  .{ stops: a.stops + b.stops }
+}
+
+fn twice<T: Concat>(x: T) T {
+  x + x
+}
+
+fn show<T: Stringify>(x: T) String {
+  "<${x}>"
+}
+
+ada := User.{ name: "Ada \"the first\"\n\t\\ \${x} \x01é", age: 36 }
+route := Route.{ stops: ["home"] } + .{ stops: ["park", "zoo"] }
+text := ""
+
+for i in 0..100 {
+  text = text + "${i}" + ","
+}
+
+println(text)
+println(twice(text).len() + twice([1, 2, 3]).len())
+println(twice(route))
+println(ada)
+println(show(ada))
+
+ages: Dict<String, Int> = Dict.new()
+ages["Ada"] = 36
+team := Team.{
+  lead: ada,
+  shapes: [.Dot, .Circle(1.5), .Named("b", ada), .Moved(.{ x: 1, y: -2 })],
+  note: .Some("c"),
+  ages,
+}
+println(team)
+println([team.shapes[0], .Circle(0.1)])
+
+list: Node<String>? = .None
+
+for i in 0..2000 {
+  list = .Some(.{ value: "${i}", next: list })
+}
+
+println("${list}".len())
+error(team.shapes)

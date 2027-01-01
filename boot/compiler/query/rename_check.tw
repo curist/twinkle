@@ -693,21 +693,24 @@ fn taken_in_module(r: Rename, store: cache.Store) String? {
     .Function(path, name) => if name.contains(".") {
       .Some("`${r.old_name()}` is the name that the host gives this function")
     } else {
-      r.changed_eq(store).or_else(fn() { r.value_named(store, path) })
+      r.changed_rule(store).or_else(fn() { r.value_named(store, path) })
     },
     .ModuleValue(path, _) => r.value_named(store, path),
     _ => .None,
   }
 }
 
-// Without a method `eq`, `==` compares the fields.
-fn changed_eq(r: Rename, store: cache.Store) String? {
+// Without a method `eq`, `==` compares the fields, and without a `to_string` a text shows them.
+fn changed_rule(r: Rename, store: cache.Store) String? {
   method := try r.own_method(store)
+  names := [method.name, r.new_name]
 
-  if method.name == "eq" or r.new_name == "eq" {
-    .Some("`==` compares two `${method.type_name}` with the method `eq`")
-  } else {
-    .None
+  cond {
+    names.contains("eq") => .Some("`==` compares two `${method.type_name}` with the method `eq`"),
+    names.contains("to_string") => .Some(
+      "the method `to_string` makes the text of a `${method.type_name}`",
+    ),
+    _ => .None,
   }
 }
 

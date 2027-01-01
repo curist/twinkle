@@ -6,6 +6,7 @@
 
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FuncId, FunctionDef}
+use compiler.made_text.{quoting}
 use compiler.mono_type.{MonoType}
 use compiler.parts
 
@@ -154,7 +155,8 @@ fn bound_refs(index: ReachabilityIndex, func: FunctionDef) Vector<Int> {
 // For concrete receivers, uses exact resolution. For generic receivers (Var),
 // returns all method table entries matching ::method_name so monomorphization
 // can later pick the correct one. Comparing a value may also call the `eq` of the
-// types it consists of, so `Eq` keeps all of them.
+// types it consists of, so `Eq` keeps all of them. Making the text of a value is the same with
+// `to_string`, and with the function for strings in it.
 fn contract_call_refs(
   contract: BuiltinContract,
   method_name: String,
@@ -163,8 +165,10 @@ fn contract_call_refs(
 ) Vector<Int> {
   all := index.method_refs_by_name[method_name].unwrap_or([])
 
-  if contract == .Eq {
-    return all
+  case contract {
+    .Eq => return all,
+    .Stringify => return all.concat(index.method_refs_by_name[quoting].unwrap_or([])),
+    _ => {},
   }
 
   case exact_contract_ref(receiver_ty, method_name, index.method_table) {

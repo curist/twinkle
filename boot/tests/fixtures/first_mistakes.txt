@@ -1025,19 +1025,24 @@ x := 3
 x(2)
 --- a value of type `Int` cannot be called, only a function can
 
-=== values that cannot be shown or sorted
+=== values that cannot be shown
+type Button = .{ label: String, on_click: fn() Void }
+b := Button.{ label: "a", on_click: fn() {} }
+println(b)
+println("${b}")
+println([b])
+--- type argument `Button` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: Button) String`
+--- cannot interpolate `Button`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: Button) String`
+--- type argument `Vector<Button>` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+
+=== values that cannot be sorted
 type User = .{ name: String, age: Int }
 u := User.{ name: "a", age: 3 }
-println(u)
-println("${u}")
 println([u].sort())
 us := [u].filter(fn(x) { x.agee > 1 }).map(fn(x) { x.name.len() })
 println(us.sum())
---- type argument `User` does not satisfy `Stringify` required by `println<T: Stringify>`
-help: a type says how it is shown with a function in its file: `pub fn to_string(value: User) String`
---- cannot interpolate `User`: type User does not satisfy Stringify
-help: a type says how it is shown with a function in its file: `pub fn to_string(value: User) String`
---- type argument `Vector<User>` does not satisfy `Stringify` required by `println<T: Stringify>`
 --- type argument `User` does not satisfy `Ord` required by `sort<T: Ord>`
 help: a type says what comes first with a function in its file: `pub fn compare(a: User, b: User) Order`
 --- no field `agee` on type `User`

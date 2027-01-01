@@ -1507,7 +1507,8 @@ neither `IndexRead` nor `IndexWrite`.
 A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
 enums and collections. A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself.
 All other parts are compared structurally. [docs/contracts.md](contracts.md) has the
-details, including how NaN behaves.
+details, including how NaN behaves. In the same way, a type's own `to_string` decides its text, and
+that of a record or enum without one shows the parts (§11).
 
 ### 10.2 Capability Records
 
@@ -1630,8 +1631,9 @@ Interpolation `"hello ${x}"` is driven by the `Stringify` contract (§10.1): for
 each `${expr}`, the compiler proves the expression type satisfies `Stringify` and
 emits the corresponding `to_string` witness call. Builtin witnesses exist for
 `String` (identity), `Int`, `Float`, `Bool`, `Byte`, and `Vector<T>` when
-`T: Stringify`. User-defined types are interpolable when they define an inherent
-`fn to_string(x: MyType) String`. If no witness is available, interpolation is a
+`T: Stringify`. A record or an enum has a text made by the compiler if all its parts have
+one, and a type that defines an inherent `fn to_string(x: MyType) String` has that text
+instead, wherever a value of it occurs. If there is no text, interpolation is a
 compile-time error.
 
 ```tw
@@ -1639,7 +1641,17 @@ type User = .{ name: String, age: Int }
 fn to_string(u: User) String { "${u.name} (${u.age})" }
 user: User = .{ name: "Ada", age: 30 }
 "user=${user}"                    // uses User.to_string()
+
+type Shape = { Dot, Circle(Float) }
+type Sign = .{ label: String, shape: Shape }
+sign := Sign.{ label: "stop", shape: .Circle(1.5) }
+"${sign}"                         // Sign { label: "stop", shape: Circle(1.5) }
 ```
+
+In a made text, a string that is itself a field or a payload is in quotes, with escapes as in
+source code. Functions, values with an identity such as a `Cell`, and opaque types without
+a `to_string` have no text, and neither has a type with such a part.
+[docs/contracts.md](contracts.md#text-made-by-the-compiler) has the details.
 
 The print/error sink family (`print`, `println`, `eprint`, `eprintln`, and
 `error`) uses the same `Stringify` proof as interpolation. At runtime these

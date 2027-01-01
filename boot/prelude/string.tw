@@ -380,6 +380,42 @@ pub fn ends_with(s: String, suffix: String) Bool {
   twinkle_text.same_at(s, s.len() - suffix.len(), suffix)
 }
 
+/// The string as in source code, in quotes, with escapes for `"`, `\`, `${` and control characters.
+// The compiler calls this for a string in the text that it makes for a record or an enum
+// (boot/compiler/made_text.tw).
+pub fn quoted(s: String) String {
+  out := "\""
+  start := 0
+
+  for i in 0..s.len() {
+    escape := case s[i] {
+      '"' => "\\\"",
+      '\\' => "\\\\",
+      '\n' => "\\n",
+      '\r' => "\\r",
+      '\t' => "\\t",
+      '$' => if i + 1 < s.len() and s[i + 1] == '{' {
+        "\\$"
+      } else {
+        continue
+      },
+      b => if b < 32 or b == 127 {
+        "\\x${hex_digit(b / 16)}${hex_digit(b % 16)}"
+      } else {
+        continue
+      },
+    }
+    out = .concat(s.slice(start, i)).concat(escape)
+    start = i + 1
+  }
+
+  out.concat(s.slice(start, s.len())).concat("\"")
+}
+
+fn hex_digit(n: Int) String {
+  "0123456789abcdef".slice(n, n + 1)
+}
+
 /// Split s by sep into a vector of strings.
 pub fn split(s: String, sep: String) Vector<String> {
   if sep == "" {
