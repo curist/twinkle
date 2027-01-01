@@ -21,7 +21,7 @@ from compiler_mistakes import ROOT
 
 STR, TEXT = 'compiler/codegen/runtime/str.tw', 'compiler/codegen/runtime/text.tw'
 VECTOR, JSON = 'prelude/vector.tw', 'stdlib/json.tw'
-TESTS = [f'boot/tests/library/{name}.tw' for name in ('string_search', 'vector', 'json')]
+SUITES = [f'tests/library/{name}.tw' for name in ('string_search', 'vector', 'json')]
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -57,7 +57,7 @@ def run(compiler, mistake=()):
             done = subprocess.run(command, cwd=folder, capture_output=True, text=True)
             if done.returncode:
                 return None, done.stdout + done.stderr
-        done = subprocess.run(['node', ROOT / 'tools/js_runtime/node_main.mjs', 'test', *TESTS], cwd=folder, capture_output=True, text=True,
+        done = subprocess.run(['node', ROOT / 'tools/js_runtime/node_main.mjs', 'test', *(f'boot/{test}' for test in SUITES)], cwd=folder, capture_output=True, text=True,
                               errors='replace', env={**os.environ, 'BOOT_WASM': wasm})
         return done.returncode, re.sub(r'\x1b\[[0-9;]*m', '', done.stdout + done.stderr)
 
