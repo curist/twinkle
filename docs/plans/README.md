@@ -69,7 +69,7 @@ throughput.
 | [twk-without-deno.md](twk-without-deno.md) | **Built, open questions left.** `twk` as a native program of its own, with a command that builds native programs and needs only a C compiler |
 | [machine-code.md](machine-code.md) | **In progress.** Machine code of our own. `twk run` and `twk test` use it on macOS with arm64. Next: program files without a C compiler, Linux, calls of C libraries |
 | [inlining.md](inlining.md) | **Built on SSA.** Functions put into their callers for our own machine code: the rule, what it brings and costs, what was tried, and what is next |
-| [known-facts.md](known-facts.md) | **Counted, order to be decided.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |
+| [known-facts.md](known-facts.md) | **Index checks, types and null are built. Next is a decision about checks that only the runtime needs.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |
 | [native-tests.md](native-tests.md) | **In progress.** Every finding of two reviews of the native tests, and what happens with it: no extremely long tests, no sleeping or spinning, and no time limit that counts as success |
 | [native-speed.md](native-speed.md) | **A list to pick from.** Ideas for speed and memory that are still open, mostly for the C backend, and how to work on one |
 | [native-cleanup.md](native-cleanup.md) | Shortcuts and unchecked agreements in the native backend, with those to settle before several threads |

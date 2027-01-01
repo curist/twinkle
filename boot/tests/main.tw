@@ -65,6 +65,7 @@ use .suites.mutvec_region_suite
 use .suites.native_build_suite
 use .suites.native_inline_suite
 use .suites.native_known_values_suite
+use .suites.native_limits_suite
 use .suites.native_registers_suite
 use .suites.native_shared_suite
 use .suites.native_ssa_suite
@@ -160,6 +161,7 @@ suites := [
   native_ssa_suite.suite(),
   native_inline_suite.suite(),
   native_known_values_suite.suite(),
+  native_limits_suite.suite(),
   native_shared_suite.suite(),
   arm64_suite.suite(),
   native_registers_suite.suite(),

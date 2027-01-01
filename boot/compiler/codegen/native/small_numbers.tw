@@ -1,0 +1,75 @@
+//! Which values are numbers that are not negative and far from the end of what 64 bits can hold, like lengths, and whatever counts up to one.
+//!
+//! `limits` needs that for each sum: if it went over the end, it would be negative. A variable that starts at 0 and goes up by 1 in each round
+//! would get there after more than a hundred years. So a sum of a small number and a constant up to `largest_step` counts as small, in a loop too. Each
+//! one that is calculated adds no more than that, and nobody waits until enough of them have been.
+
+use compiler.codegen.native.ssa.{Function, Op, Value}
+
+pub largest_step := 16
+
+/// Of a constant. Lengths are less.
+pub largest_start := 1 << 40
+
+/// By value. First all are taken for small, and then those go away that are made of one that is not, until no more do.
+pub fn small_numbers(f: Function) Vector<Bool> {
+  small := Vector.make(f.kinds.len(), true)
+  constants := Vector.make(f.kinds.len(), -1)
+  for p in f.blocks[0].params {
+    small[p.id] = false
+  }
+  for b in f.blocks {
+    for s in b.steps {
+      case s.op {
+        .ConstInt(n) => constants[s.results[0].id] = n,
+        _ => {},
+      }
+    }
+  }
+  changed := true
+  for changed {
+    changed = false
+    for b in f.blocks {
+      for s in b.steps {
+        for v in s.results {
+          if small[v.id] and !is_small(f, small, constants, s.op) {
+            small[v.id] = false
+            changed = true
+          }
+        }
+      }
+      case b.end {
+        .Go(jump) => {
+          for p, i in f.blocks[jump.to.id].params {
+            if small[p.id] and !small[jump.args[i].id] {
+              small[p.id] = false
+              changed = true
+            }
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  small
+}
+
+fn is_small(f: Function, small: Vector<Bool>, constants: Vector<Int>, op: Op) Bool {
+  is_step := fn(v: Value) Bool { 0 <= constants[v.id] and constants[v.id] <= largest_step }
+  case op {
+    .ConstInt(n) => 0 <= n and n <= largest_start,
+    .Read(_, _, _, .Length) => true,
+    .Convert(.WithZeros, _) => true,
+    .Convert(.WithSign, a) => small[a.id],
+    .Calculate(.Add, a, b) => f.kind_of(a) == .Int64
+      and small[a.id] and small[b.id] and (is_step(a) or is_step(b)),
+    .Calculate(.Mul, a, b) => small[a.id] and constants[b.id] == 1,
+    .Calculate(.And, a, b) => small[a.id] or small[b.id],
+    .Calculate(.ShiftRight, a, _) => small[a.id],
+    .Calculate(.DivSigned, a, b) => small[a.id] and constants[b.id] > 0,
+    .Calculate(.RemSigned, a, b) => small[a.id] and constants[b.id] > 0,
+    .Compare(_, _, _) => true,
+    .Either(_, a, b) => small[a.id] and small[b.id],
+    _ => false,
+  }
+}

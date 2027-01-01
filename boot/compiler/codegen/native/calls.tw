@@ -7,7 +7,7 @@ use compiler.codegen.c.versions.{is_in_c}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.agreed
 use compiler.codegen.native.making.{Making, kind_of}
-use compiler.codegen.native.references.{Program, check_null}
+use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Callee, Signature, Value}
 use compiler.codegen.wasm_ir.{ValType}
 
@@ -110,7 +110,7 @@ pub fn at_the_end(p: Program, b: Making, sym: String) Result<Making, String> {
 pub fn by_value(p: Program, b: Making, ty: String) Making {
   (params, results) := p.objects.types.func_type_of(ty)
   f := b.peek(0)
-  b = check_null(b, f).drop_operands(1)
+  b = p.check_null(b, f).drop_operands(1)
   args := b.top(params.len())
   call(b.drop_operands(args.len()), .Closure(f), args, results)
 }
@@ -118,7 +118,7 @@ pub fn by_value(p: Program, b: Making, ty: String) Making {
 pub fn by_value_at_the_end(p: Program, b: Making, ty: String) Making {
   (params, _) := p.objects.types.func_type_of(ty)
   f := b.peek(0)
-  b = check_null(b, f).drop_operands(1)
+  b = p.check_null(b, f).drop_operands(1)
   b.leave(.TailCall(.Closure(f), b.top(params.len())))
 }
 

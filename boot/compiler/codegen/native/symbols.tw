@@ -48,6 +48,7 @@ pub fn trap_function(reason: TrapReason) String {
     .FloatNotAnInt => "trap_to_int",
     .NullReference => "tw_trap_null",
     .IllegalCast => "tw_trap_cast",
+    .CastOfNull => "tw_trap_cast",
     .IndexOutOfBounds => "tw_trap_bounds",
     .MemoryOutOfBounds => "trap_memory",
   }

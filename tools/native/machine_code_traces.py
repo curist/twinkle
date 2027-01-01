@@ -4,7 +4,7 @@ trace_check.py, which does the same for programs through C.
 
     tools/native/machine_code_traces.py [--mistakes]
 
-`--mistakes` puts mistakes into the code generator, which traces/in_place.tw and callers.tw have to notice: functions that went in place of calls are in the trace like all
+`--mistakes` puts mistakes into the code generator, which traces/in_place.tw, callers.tw and unbound.tw have to notice: functions that went in place of calls are in the trace like all
 others. The suite machine_code_traces has the mistakes in the tables. Only on macOS with arm64.
 """
 import argparse
@@ -26,6 +26,7 @@ OPTIONS[BUILD] = []
 INLINE = 'compiler/codegen/native/inline.tw'
 SITES = 'compiler/codegen/native/sites.tw'
 ENCODE = 'compiler/codegen/native/arm64/encode.tw'
+MAKE_SSA = 'compiler/codegen/native/make_ssa.tw'
 MISTAKES = [
     ('nobody knows who called a function in a function that is in place', (SITES, 's.call.behind(first)', 'call')),
     ('a function in place is still there when it has called another one at its end',
@@ -33,6 +34,7 @@ MISTAKES = [
     ('a function that is in place of the last call comes back', (INLINE, 'w.sites_for(body, call, false)', 'w.sites_for(body, call, true)')),
     ('a question that is written again at the end of a loop has no place',
      (ENCODE, 'b.code.concat(start.code)', 'b.code.concat(start.code.map(fn(i) { (i._0, nowhere) }))')),
+    ('a variable that has no value yet is not noticed', (MAKE_SSA, '.Ok(references.trap_if_null(b, b.peek(0)))', '.Ok(b)')),
     ('a function in place counts as its caller', (INLINE, 'in_source := f.sites.len() > 0', 'in_source := false')),
 ]
 
@@ -60,7 +62,7 @@ def missed(folder, pool):
         with tempfile.TemporaryDirectory() as copy:
             changed_compiler(copy, [change])
             check.make = [TWK, 'run', f'{copy}/boot/tests/make_whole_program.tw', '--']
-            noticed = [p.split('\n')[0] for program in ('in_place.tw', 'callers.tw') for p in attempt(check.compared, program, BUILD)]
+            noticed = [p.split('\n')[0] for program in ('in_place.tw', 'callers.tw', 'unbound.tw') for p in attempt(check.compared, program, BUILD)]
         missed += not noticed
         print(f'{"ok    " if noticed else "MISSED"} {name}: {len(noticed)} traces{", like " + noticed[0] if noticed else ""}', flush=True)
     return missed

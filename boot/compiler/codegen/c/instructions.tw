@@ -807,6 +807,7 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
     },
     .RefIsNull => ctx.prefix(b, .I32, "!"),
     .RefAsNonNull => ctx.without_null(b, false, non_null(b.peek(0).ty)),
+    .CheckBound => ctx.without_null(b, false, non_null(b.peek(0).ty)),
     .RefEq => ctx.infix(b, .I32, "=="),
     .RefI31 => ctx.pure_call(b, 1, "tw_i31", .Ref(false, .I31)),
     .I31GetS => ctx.stored(b, 1, call("tw_i31_get_s", [ctx.checked(b.peek(0))]), .I32),

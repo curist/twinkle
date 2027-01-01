@@ -1,0 +1,12 @@
+//! Fixture: a file whose variable has its value before the other one starts, although `reads_early_main.tw` is where the program begins.
+
+names := ["a", "b"]
+
+pub fn count(rounds: Int) Int {
+  sum := 0
+  for i in 0..rounds {
+    println(names[i])
+    sum = sum + names.len()
+  }
+  sum
+}

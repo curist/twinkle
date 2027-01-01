@@ -10,8 +10,8 @@
 use compiler.codegen.native.agreed
 use compiler.codegen.native.objects.{InState, bytes_of}
 use compiler.codegen.native.ssa.{
-  Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
-  Step, TrapReason, Value, Width,
+  Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Holds, Kind,
+  OneOperand, Op, Step, TrapReason, Value, Width,
 }
 use compiler.codegen.native.symbols.{address_of_c, trap_function}
 
@@ -295,7 +295,9 @@ fn with_step(origins: Origins, f: Function, s: Step, m: Memory) Origins {
     origins.inside[s.results[0].id] = .Some(m.moves)
   }
   case s.op {
-    .Read(_, _, .Sometimes) => origins.read[s.results[0].id] = .Some(m.changes),
+    .Read(_, _, .Sometimes, _) => origins.read[s.results[0].id] = .Some(m.changes),
+    // Nobody may remember it at all.
+    .Read(_, _, .AnyTime, _) => origins.read[s.results[0].id] = .Some(-1),
     .ReadCell(_, _) => origins.read[s.results[0].id] = .Some(m.changes),
     _ => {},
   }
@@ -319,7 +321,7 @@ fn check_known(origins: Origins, again: Value, known: Value, values: Vector<Numb
     )
   }
   case origins.read[again.id] {
-    .Some(_) => if origins.read[known.id] != .Some(m.changes) {
+    .Some(_) => if origins.read[again.id] == .Some(-1) or origins.read[known.id] != .Some(m.changes) {
       error("value ${known.id} is remembered, and others can have changed it")
     },
     .None => {},
@@ -334,7 +336,7 @@ fn number_text(n: Number) String {
 }
 
 /// More blocks than any function here needs. A mistake can make a loop endless, and has to be said.
-most_blocks := 20000000
+most_blocks := 10000000
 
 pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
   (_, outcome) := run_in(new_memory(), program, name, args)
@@ -385,9 +387,11 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
             _ => return (memory, outcome),
           }
         },
-        .Read(place, width, changes) => {
+        .Read(place, width, changes, holds) => {
           at := address(place, values)
-          values[step.results[0].id] = memory.read(at, width)
+          n := memory.read(at, width)
+          memory.check_what_holds(int(values[place.base.id]), n, holds)
+          values[step.results[0].id] = n
           if changes == .Never {
             memory.fixed[at] = true
           }
@@ -474,6 +478,31 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
     }
   }
   error("${name} does not come to an end")
+}
+
+/// Stops if something that was read is not what the types of the runtime promise, see `lengths.tw`.
+fn check_what_holds(m: Memory, object: Int, n: Number, holds: Holds) Void {
+  number := fn(at: Int) Int { int(m.read(at, .Bytes4)) }
+  case holds {
+    .Anything => {},
+    .Length => if int(n) < 0 {
+      error("a length of ${int(n)}")
+    },
+    .Elements(e) => {
+      is_flat := e.flat.len() == 0
+        or e.flat.any(fn(one) {
+          (offset, right) := one
+          number(object + offset) == right
+        })
+      if is_flat and number(object + e.length) > number(int(n) + 4) {
+        error(
+          "an array has room for ${number(int(n) + 4)} elements, and there are ${number(
+            object + e.length,
+          )}",
+        )
+      }
+    },
+  }
 }
 
 fn address(at: Address, values: Vector<Number>) Int {
@@ -615,7 +644,7 @@ fn calculated(f: Function, op: Op, kind: Kind, value: fn(Value) Number) Number {
     },
     .LastOfStack => .I(last_of_stack),
     .AddressOf(_) => error("a name is no calculation"),
-    .Read(_, _, _) => error("memory is no calculation"),
+    .Read(_, _, _, _) => error("memory is no calculation"),
     .Write(_, _, _) => error("memory is no calculation"),
     .Publish(_, _, _) => error("memory is no calculation"),
     .ReadCell(_, _) => error("memory is no calculation"),
