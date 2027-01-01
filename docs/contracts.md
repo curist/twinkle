@@ -117,7 +117,7 @@ println(Line.{ from: .{ x: 0, y: 0 }, to: .{ x: 1, y: 2 } })
 ```
 
 - If the bounds of an own `to_string` do not hold for some type arguments, the type does not satisfy `Stringify` with them.
-- A method called `to_string` with other parameters or another result has no effect on `Stringify`.
+- A method called `to_string` with other parameters or another result has no effect on `Stringify`. `twk lint` reports it.
 - The call `x.to_string()` needs a function with that name. For a type without one, write `"${x}"`.
 
 ## `Eq`
@@ -164,7 +164,7 @@ Explicit satisfaction:
   `Result` or `Dict` value. (The keys of a `Dict` are looked up as usual.)
 - If the bounds of such an `eq` do not hold for some type arguments, the type does not
   satisfy `Eq` with them.
-- A method called `eq` with other parameters or another result has no effect on `Eq`.
+- A method called `eq` with other parameters or another result has no effect on `Eq`. `twk lint` reports it.
 - Inside such an `eq`, comparing a larger value that contains the type calls the `eq`
   again. This is right for a part, as in `a.next == b.next` with `next: Self?`, but
   `[a] == [b]` never ends and overflows the stack.

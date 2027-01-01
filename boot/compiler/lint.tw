@@ -11,6 +11,7 @@ use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
   TypeExpr, param_variables,
 }
+use compiler.lint_contract_functions.{lint_contract_function}
 use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -107,6 +108,7 @@ pub fn lint_module(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoTyp
       .Function(decl) => {
         out = .concat(lint_record_copy(decl, env, source))
         out = .concat(lint_constant_fn(decl, module, source))
+        out = .concat(lint_contract_function(decl, env))
 
         fn_ctx := in_function.with_params(decl.params)
         fn_ctx.types = param_types(decl)

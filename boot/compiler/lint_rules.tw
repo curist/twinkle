@@ -527,6 +527,24 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "unused-contract-function" => .Some(
+      .{
+        brief: "this function looks like the text or the equality of its type, and is neither",
+        detailed:
+          \\A type says how it is printed with a function `to_string` in its own file,
+          \\and how it is compared with `eq`. Only one that takes and returns what the
+          \\contract asks for counts. Any other one is just a function of that name,
+          \\and the compiler goes by the parts of the value:
+          \\
+          \\    // Avoid: `println(user)` shows all fields
+          \\    fn to_string(u: User, indent: Int) String { ... }
+          \\
+          \\    // Prefer: another name for another function
+          \\    fn indented(u: User, indent: Int) String { ... }
+          \\    fn to_string(u: User) String { u.indented(0) }
+        ,
+      },
+    ),
     _ => .None,
   }
 }
