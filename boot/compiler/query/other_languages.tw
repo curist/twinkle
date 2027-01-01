@@ -328,7 +328,9 @@ pub fn help(habit: Habit) Vector<String> {
     },
     .TextQuotes(_) => ["write `\"...\"`, where `\${...}` puts in a value"],
     .ArgumentWithEquals => ["write `name: value`"],
-    .DefaultArgument => ["pass the value at each call, or write a second function that does"],
+    .DefaultArgument => [
+      "a field of a record can have one: `type Options = .{ width: Int = 80 }`, and the function takes an `Options`",
+    ],
     .ColonBlock => ["the block is written in braces: `if condition { ... }`"],
     .RecordPattern => ["name the record and use its fields in the arm, as in `.Some(p) => p.x`"],
     .VectorPattern => [

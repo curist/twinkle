@@ -525,7 +525,7 @@ help: write `name: value`
 === a default value
 fn add(a: Int, b: Int = 2) Int { a + b }
 --- a parameter has no default value
-help: pass the value at each call, or write a second function that does
+help: a field of a record can have one: `type Options = .{ width: Int = 80 }`, and the function takes an `Options`
 
 === whole numbers as a Float
 x: Float = 1

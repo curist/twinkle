@@ -1,7 +1,7 @@
 # Names of arguments, and default values of fields
 
-**Status:** part 1 works in the compiler, the formatter and the editor (steps 1 and 2, without the grammars). stage0 does not know it, so our own code does not use it yet.
-Part 2 is a design.
+**Status:** built: both parts in the compiler, the formatter, the linter, the editor, the grammars and stage0. Our own code does not use them yet: the seed does not know them. What is
+left are a new seed, [better names in the library](#names-in-the-library), and the lint `unnamed-bool`, which exists and is off.
 
 **Decided** by the author:
 
@@ -210,8 +210,6 @@ Two words have a meaning in `extern "c"`: `out` and `from`. As names of argument
 | `s.find(s: text)` | the receiver `s` stands before the dot |
 | `f(width = 2)` | an argument gets its name with `:` |
 
-The message today for `f(width: 2)` is a help for people who come from other languages, and falls away.
-
 - **Hover and signature help** have the names already. Signature help has to mark the parameter that is named, not the one that is next by position.
 - **Completion** offers `name:` for the parameters that are still open.
 - **The hints beside arguments** leave out an argument that has its name.
@@ -227,7 +225,7 @@ The message today for `f(width: 2)` is a help for people who come from other lan
   calculates the arguments into variables in the order of the text, which it does for most calls anyway. The program does not get slower.
 - `Call` in the syntax tree gets a list of arguments instead of a list of expressions: `type Argument = .{ name: ArgumentName?, value: Expr, span: Span }`. All places that take a call apart notice this when they are compiled. That is the largest part of the work, and the reason to do it with a type: nobody can forget a name silently.
 - Names of parameters are in the fingerprint of an interface already, for the editor. So a module is checked again if a name that it uses changes, without further work.
-- stage0 has to read names and put arguments in order, without good messages. Only then can the library use them.
+- stage0 reads names and puts arguments in order, without good messages. So the library can use them once the seed does.
 
 ---
 
@@ -283,7 +281,7 @@ first: Page<String> = .{}
 The default does not tell the type argument. `Page.{}` alone is an error if nothing else says what `T` is, as `Vector` with `[]` today.
 
 **Defaults that need each other.** `type A = .{ next: A? = .Some(.{}) }` would never end. If a default, or the defaults of the records that it makes, lead back to the same type, that is an
-error at the declaration. Ways through functions are ordinary recursion.
+error at the declaration, whether anything uses the default or not. Ways through functions are ordinary recursion: they can end.
 
 **Variants with a record inside** need no rule: `Listen(.{ port: Int, host: String = "127.0.0.1" })` is made with `.Listen(.{ port: 80 })`. The braces stay: only a `Void` value can be left out (spec §5).
 
@@ -356,17 +354,18 @@ With names, the call can say what the record is for, `http.serve(app, options: .
 ## Syntax and tools
 
 - **Parser and tree-sitter:** `=` and an expression after the type of a field. Tried in the copy of the grammar, no conflict. Today the compiler says "expected ','" there.
-- **Hover** shows the default as it is written: `retries: Int = 3`. **Completion** in a literal offers the fields without a default first.
+- **Hover** shows the default as it is written: `retries: Int = 3`, and `..` for one of several lines. **Completion** in a literal offers the fields that are still open, those without a default first.
 - **The formatter** keeps a field that is written although it has its default. To write it can be on purpose.
-- **Lint:** none at first.
+- **Lint:** none of its own. Rules that propose to change a record instead of making a new one (`record-copy-helper`) are silent where the literal leaves a field to its default, since the changed record would keep the old value there.
 
 ## How it is built
 
-Each default becomes a hidden function in the module of the type, with the type parameters of the record. The checker notes which fields a literal leaves out, and lowering puts a call of the hidden function there. Everything else
+Each default becomes a hidden function without parameters in the module of the type. It has those type parameters of the record that the type of the field mentions, since a literal tells no others. Its name, `default Options.host`, cannot be written in a source, and is what a
+trace shows. Which fields a literal leaves out follows from its type, and lowering puts calls of the hidden functions there. Everything else
 follows from that: names mean what they mean in the module of the type, a module that makes the record needs only to know *that* there is a default, an error has a place in the trace, and a generic default is compiled like a generic function. The inliner
 replaces a call that gives a constant, so `.{ port: 1 }` costs what the complete literal costs.
 
-The fingerprint of an interface gets, for each field, whether it has a default, and its text for the editor. stage0 can do the same with hidden functions.
+The fingerprint of an interface has, for each field, whether it has a default. Which one it is concerns no other module. stage0 does the same with hidden functions.
 
 ---
 
@@ -401,19 +400,68 @@ So the language that tried both came to records with a name, and those we have.
 
 They are independent of each other, and names are the larger gain: they help in hundreds of calls, and defaults at about seven types.
 
+## Names in the library
+
+Names of parameters are now part of the interface of the library. These are the public ones that could say more. **Proposed, and none is changed yet.** One rule for the whole list: a name says what the value is for at the call. A receiver counts
+less, since it is seldom named, so receivers are left out here. A name of one letter stays where there is nothing to say: `map(f:)`, `min(a, b)`, `atan2(y, x)`.
+
+| Function | Old | New | Why |
+| --- | --- | --- | --- |
+| `String.replace` | `new_s` | `new` | The pair is `old`, `new` |
+| `String.split`, `Vector.join`, `Vector.intersperse` | `sep` | `separator` | A word instead of a short form |
+| `String.get`, `String.code_point_at`, `View.at` | `i` | `index` | As in `Vector.at` and `String.at` |
+| `String.repeat` | `n` | `times` | Says what is counted |
+| `String.concat`, `Vector.concat`, `Vector.zip_with` | `b` | `other` | As in `Dict.merge`. `a` is the receiver |
+| `Vector.append` | `x` | `value` | As in `Vector.set`, `Queue.push_back` and `Heap.push` |
+| `Vector.contains` | `elem` | `value` | The same thing as in `append` |
+| `Vector.take`, `Vector.drop`, also of `View` and `Iterator` | `n` | `count` | Says what is counted |
+| `Vector.filter`, `find`, `any`, `all`, `position` | `f` | `pred` | `View`, `Iterator` and `take_while` say `pred` already, and it tells that a `Bool` is wanted |
+| `Vector.min_by_key`, `max_by_key` | `f` | `key` | What the function gives |
+| `Vector.gather` | `idx` | `indices` | There are several |
+| `View.slice`, and the views of `@std.buffer` | `a`, `b` and `lo`, `hi` | `start`, `end` | As in `Vector.slice` and `String.slice` |
+| `Dict.get`, `has`, `set`, `remove` | `k`, `v` | `key`, `value` | As in `Dict.update` |
+| `Set.insert`, `remove`, `contains` | `k` | `value` | A set has no keys for its user |
+| `Set.union`, `intersection`, `difference`, `Heap.merge` | `b` | `other` | As in `Dict.merge` |
+| `Set.is_subset` | `b` | `of` | `small.is_subset(of: large)` |
+| `Byte.in_range` | `lo`, `hi` | `from`, `to` | Both ends belong to it |
+| `Int.clamp` | `lo`, `hi` | `min`, `max` | The result has these limits |
+| `Int.pow`, `Float.pow` | `exp` | `exponent` | `exp` is a function of `Float` |
+| `Option.ok_or` | `err` | `error` | A word instead of a short form |
+| `Option.ok_or_else` | `mk_err` | `make_error` | The same |
+| `buffer.new` | `nbytes` | `size` | The unit belongs in the comment, as for `Buffer.size` |
+| `Buffer.truncate` | `n` | `size` | What is left |
+| `Buffer.get_*`, `set_*`, `to_string` | `off`, `v` | `offset`, `value` | Words instead of short forms |
+| `Buffer.view_*` | `byte_off` | `byte_offset` | Here the unit matters: `count` is in elements |
+| `at` and `set` of the views of `@std.buffer` | `i`, `x` | `index`, `value` | As in `Vector.set` |
+| `Date.add_days`, `add_months`, `add_years` | `n` | `days`, `months`, `years` | Says what is counted |
+| `Timestamp.add_ms` | `n` | `ms` | The same |
+| `Regexp.test`, `find`, `find_all`, `replace`, `replace_all` | `s` | `text` | What is searched |
+| `Regexp.replace`, `replace_all` | `repl` | `replacement` | A word instead of a short form |
+| `Match.group` of `@std.regexp` | `i` | `index` | As in `Vector.at` |
+| `json.field`, `optional_field`, `index`, `nullable`, `list`, `dict` | `da` | `decoder` | `da` says nothing |
+| `json.index` | `i` | `at` | `json.index(at: 0, decoder: json.int())` |
+| `html.text`, `html.raw` | `s` | `text`, `html` | Tells which of them is escaped |
+| `net` `read` | `max` | `max_bytes` | As in `stdin.read_chunk` |
+| `fs.write_buffer` | `buf` | `buffer` | A word instead of a short form |
+| `proc.run_wasm` | `argv` | `args` | As in `proc.args` |
+| `testing` `run_with`, `run_all_with` | `opts` | `options` | As in `http.serve` and `regexp.compile_with` |
+| `testing` `Suite.test` | `f` | `body` | What the test does |
+| `assert.ok`, `assert.fail` | `cond_e`, `msg` | `condition`, `message` | Words instead of short forms |
+| `assert.vec_len`, `assert.vec_contains` | `v`, `item` | `actual`, `value` | The other checks say `actual` |
+
 ## Steps
 
 Each one can be merged alone.
 
-1. **Names in the compiler:** arguments in the syntax tree, parser, checker, lowering, formatter, messages, spec and grammar. Tests: all forms of calls in the table above, the order of evaluation with effects, `try` between arguments, inference
+1. (done) **Names in the compiler:** arguments in the syntax tree, parser, checker, lowering, formatter, messages, spec and grammar. Tests: all forms of calls in the table above, the order of evaluation with effects, `try` between arguments, inference
    in both orders, each message. One deliberate mistake for each: an order that is not kept, a name that is ignored.
-2. **Names in the tools:** tree-sitter (the author runs its tests), signature help, completion, rename over files, hints.
-3. **stage0** reads names. Then a new seed (`make pin-seed`), and after that `boot/` can use them.
-4. **Names of the library:** better names where they are poor, before programs use them.
-5. **`unnamed-bool`** in the linter, and its fix over `boot/`.
-6. **Defaults in the compiler:** declaration, hidden functions, literals, cycles, fingerprint, hover, formatter, tree-sitter, spec. Tests: effects and their order, `Cell.new` apart for each record, generic records, private functions in defaults from another module, a
+2. (done) **Names in the tools:** tree-sitter (the author runs its tests), signature help, completion, rename over files, hints.
+3. **stage0** reads names (done). Then a new seed (`make pin-seed`), and after that `boot/` can use them.
+4. **Names of the library:** the [table above](#names-in-the-library), before programs use the old ones.
+5. **`unnamed-bool`** in the linter (done, off), and its fix over `boot/`. After that it is on.
+6. (done) **Defaults in the compiler:** declaration, hidden functions, literals, cycles, fingerprint, hover, formatter, tree-sitter, spec. Tests: effects and their order, `Cell.new` apart for each record, generic records, private functions in defaults from another module, a
    change of a default without checking other modules again.
-7. **Defaults in stage0**, a new seed, and then our options as in the table.
+7. **Defaults in stage0** (done), a new seed, and then our options as in the table.
 
 ## Questions for the author
 
@@ -422,7 +470,8 @@ In the order of importance, each with a proposed answer.
 1. **Should names fill the fields of a last record?** Proposed: no, `.{ }` stays.
 2. **Is a default only for options?** Proposed: as advice in the documentation, and not as a rule. The compiler cannot know it.
 3. **Should `unnamed-bool` be on from the start?** Proposed: yes, once our code follows it, which its fix does.
-4. **Can the receiver be named in `String.replace(s: text, ..)`?** Proposed: yes, since it is a parameter like the others there.
+4. **Which names of the library change?** Proposed: those in the [table](#names-in-the-library).
+5. **Can the receiver be named in `String.replace(s: text, ..)`?** Proposed: yes, since it is a parameter like the others there.
 
 ## Sources
 
