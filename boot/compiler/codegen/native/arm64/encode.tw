@@ -197,6 +197,7 @@ fn with_copied_ends(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Allo
 }
 
 /// Where a jump with a condition only skips the jump behind it, one with the opposite condition goes there at once.
+/// And where the jump behind it goes back, the one with the condition does, since a loop goes on more often than it ends.
 fn without_detours(o: BlockOrder, f: Allocated<Instruction>) Allocated<Instruction> {
   f.blocks = collect b, i in f.blocks {
     case o.goes_on(f, i).and_then(fn(_) { turned_around(b) }) {
