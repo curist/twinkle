@@ -65,7 +65,7 @@ def run(compiler, mistake=()):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('names', nargs='*', metavar='NAME')
-    p.add_argument('--compiler', default=os.environ.get('TWK_BUILDS', f'{ROOT}/target/twk'))
+    p.add_argument('--compiler', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     p.add_argument('--jobs', type=int, default=4, help='mistakes at a time (default: 4)')
     args = p.parse_args()
     compiler = os.path.abspath(args.compiler)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The limits of a test block, and what a test that reaches one says about where it hangs (twinkle_test_limits.c, twinkle_where.c).
 
-    tools/native/test_limits_check.py [--native TWK]
+    tools/native/test_limits_check.py [--twk TWK]
 
 The tests in the folder `hanging` never end. Here the runtime is built with limits that are soon reached, so nobody waits for 60 s. Each test has to say exactly what it does, with the
 lines of its calls, and the others go on.
@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import HERE, ROOT, change_file, copy_of_runtime, limited, native_twk, no_machine_code, not_killed
+from check import HERE, ROOT, change_file, copy_of_runtime, limited, no_machine_code, not_killed
 
 LIMIT = 120
 NEVER = 1000000000
@@ -93,7 +93,6 @@ MISTAKES = [
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--native', default=os.environ.get('TWK_BUILDS'), help='the compiler as a native program (default: TWK_BUILDS, or builds it)')
     p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
     p.add_argument('--from-memory', action='store_true', help='nothing that goes through the C compiler')
     args = p.parse_args()
@@ -207,7 +206,7 @@ def main():
         native = None
         if not args.from_memory:
             print('── through the C compiler')
-            native = native_twk(args.native, work)
+            native = args.twk
             with_c = project('with_c', True)
             for file, limits in {'works.tw': WORKS, 'waits.tw': WAITS, 'stuck.tw': STUCK}.items():
                 runtime = f'{work}/runtime_{file}'
