@@ -388,6 +388,7 @@ fn key(at: UseSite, hashed: HashedType) UseSite {
               contract: BuiltinContract.Eq.name(),
               owner: whole.used_by.map(short_name).unwrap_or("=="),
               reason: .None,
+              remedy: .NoRemedy,
             },
           ),
         ),

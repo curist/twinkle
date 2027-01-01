@@ -484,7 +484,7 @@ test "a variable used at two types" {
 test "error texts" {
   try assert_rejected(
     "fn end() Never { end() }\nx := \"\${end}\"",
-    "cannot interpolate `fn() Never`: type fn() Never does not satisfy Stringify",
+    "cannot interpolate `fn() Never`: it has no text",
   )
   try assert_rejected("x: String = stop", mismatch("String", "fn(Int) Never"))
   try assert_rejected("x: Vector<Int> = [stop]", mismatch("Int", "fn(Int) Never"))

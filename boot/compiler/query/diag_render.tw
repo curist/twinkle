@@ -8,7 +8,7 @@ use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
 use compiler.spelling.{Named}
 use compiler.tokens
 use lib.source.diagnostics.{
-  DiagKind, ErrorDiag, GenericDiag, HalfKind, MissingImportReason, NameHint, WarningDiag,
+  DiagKind, ErrorDiag, GenericDiag, HalfKind, MissingImportReason, NameHint, Remedy, WarningDiag,
 }
 use lib.source.report.{Report, SpanLabel}
 use lib.source.span.{Span}
@@ -310,12 +310,7 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
         "`${d.owner}` does not work on `${fmt_ty(d.ty, names)}`, which does not satisfy `${d.contract}`"
       },
       labels: [primary(d.span, d.reason)],
-      help_lines: case d.ty {
-        .Function(_, _) => [
-          "no two functions can be compared or shown as text; compare what they return",
-        ],
-        _ => contract_function(d.contract, d.ty, names),
-      },
+      help_lines: remedy_help(d.remedy, d.contract, d.ty, names),
     },
     .UnsupportedKey(d) => .{
       severity: .Error,
@@ -472,14 +467,17 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       severity: .Error,
       title: "cannot interpolate `${fmt_ty(d.ty, names)}`",
       labels: [primary(d.span, .Some(d.reason))],
-      help_lines: contract_function("Stringify", d.ty, names),
+      help_lines: remedy_help(d.remedy, "Stringify", d.ty, names),
     },
     .ErrorWithoutText(d) => .{
       severity: .Error,
       title: "the error of this `try` has no text, its type is `${fmt_ty(d.ty, names)}`",
       labels: [primary(d.span, .Some(d.reason))],
       help_lines: [
-        "no function returns it to a caller here, so it is shown: give its type a function `to_string`, or use `map_err` before `try`",
+        case d.remedy {
+          .OwnFunction => "no function returns it to a caller here, so it is shown: give its type a function `to_string`, or use `map_err` before `try`",
+          _ => "no function returns it to a caller here, so it is shown: use `map_err` before `try`",
+        },
       ],
     },
     .DeferDiverge(d) => simple_error(
@@ -731,17 +729,25 @@ fn missing_module(span: Span, name: String, file: String?, help_lines: Vector<St
   }
 }
 
-// The function that makes a type fulfil a contract. Only the author of a type can write one, in the same file.
-fn contract_function(contract: String, ty: MonoType, names: TypeNames) Vector<String> {
-  shown := case ty {
-    .Named(tid, _) => if is_tuple_type_name(names[tid.id].unwrap_or("")) {
-      return []
-    } else {
-      fmt_ty(ty, names)
+// What to do about a type that does not satisfy a contract.
+fn remedy_help(remedy: Remedy, contract: String, ty: MonoType, names: TypeNames) Vector<String> {
+  case (remedy, ty) {
+    (.OwnFunction, _) => contract_function(contract, fmt_ty(ty, names)),
+    (.ValueInside(method), .Named(tid, _)) => {
+      example := names[tid.id].unwrap_or("value").to_ascii_lower()
+      ["use the value in it: `${example}.${method}()`"]
     },
-    _ => return [],
+    (_, .Function(_, _)) => if contract == "Stringify" {
+      ["call the function, and show what it gives"]
+    } else {
+      ["functions cannot be compared; compare what they give"]
+    },
+    _ => [],
   }
+}
 
+// The function that makes a type fulfil a contract. Only the author of a type can write one, in the same file.
+fn contract_function(contract: String, shown: String) Vector<String> {
   case contract {
     "Stringify" => [
       "a type says how it is shown with a function in its file: `pub fn to_string(value: ${shown}) String`",

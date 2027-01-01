@@ -132,7 +132,17 @@ pub type Habit = {
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
 /// A value that has to become text, and why its type does not allow that.
-pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
+pub type TextProblem = .{ span: Span, ty: MonoType, reason: String, remedy: Remedy }
+
+/// What a program can do about a type that does not allow something.
+pub type Remedy = {
+  // The type is one of the program, which can give it a function.
+  OwnFunction,
+  // A method of this name gives a value that is in there, and that one allows it.
+  ValueInside(String),
+  // Nobody can change the type.
+  NoRemedy,
+}
 
 /// What has a value only in some cases: an `if` without `else`, or a `cond` without a last arm that always runs.
 pub type HalfKind = { If, Cond }
@@ -171,7 +181,9 @@ pub type ErrorDiag = {
   NoMember(.{ span: Span, type_name: String, name: String, is_method: Bool, similar: String? }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   // `reason` is there if it says more than that the type does not satisfy the contract.
-  ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String? }),
+  ContractViolation(
+    .{ span: Span, ty: MonoType, contract: String, owner: String, reason: String?, remedy: Remedy },
+  ),
   // A type that a `Dict` or `Set` cannot hash. `used_as` says as what, `reason` how the code
   // there needs it, if the type is not written there.
   UnsupportedKey(.{ span: Span, ty: MonoType, used_as: String, reason: String? }),
