@@ -52,7 +52,7 @@ help:
 	@printf '  make bundle-cli        The same, and target/renderer.wasm for the compiler on Node\n'
 	@printf '  make cli               Alias for bundle-cli\n'
 	@printf '  make check-stage0      Build through the Rust compiler too, and compare (before merging)\n'
-	@printf '  make pin-seed          Let builds start from the compiler of the current commit\n'
+	@printf '  make pin-seed          Let builds start from VERSION=..., a release on npm\n'
 	@printf '  make seed-test         Check how the seed is made, kept and used\n'
 	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make native-test       Compare native programs, through C, with Wasm\n'
@@ -284,22 +284,20 @@ stage0: target/release/twk
 target/release/twk: $(RUST_SRCS)
 	cargo build --release
 
-# target/twk and target/boot.wasm from the current boot sources, starting with the seed: a compiler that was built
-# through stage0 once on this machine, from the commit in tools/seed.pin. It ends with a compiler that
-# reproduces itself, so with which one it started makes no difference to the result.
+# target/twk and target/boot.wasm from the current boot sources, starting with the seed: the released compiler that
+# tools/seed.pin names. It ends with a compiler that reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
 
 $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
 	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
-# The same compiler from the current sources through stage0, without a seed. Seeds are made by this
-# target, in a copy of their commit, so its name and the place of its result have to stay.
+# The same compiler from the current sources through stage0, without a seed.
 FROM_STAGE0 := target/from-stage0
 boot-from-stage0: target/release/twk boot/lib/module/core_lib.tw
 	@mkdir -p $(FROM_STAGE0)
 	@printf '\n==> Build the first compiler with stage0\n'
 	./target/release/twk build boot/main.tw -o $(FROM_STAGE0)/first.wasm
-	TWK_CLI="$(TWK_CLI)" tools/self_host.sh $(FROM_STAGE0)/first.wasm $(FROM_STAGE0)/boot.wasm
+	TWK_CLI="$(TWK_CLI)" tools/self_host.sh $(FROM_STAGE0)/boot.wasm env BOOT_WASM=$(FROM_STAGE0)/first.wasm $(TWK_CLI)
 
 # Whether stage0 can still build the compiler, and both ways lead to the same bytes. For CI and before
 # merging.
@@ -309,10 +307,11 @@ check-stage0: $(STAGE2_WASM)
 		|| { printf 'error: the compiler built from the seed is not the one built through stage0\n' >&2; exit 1; }
 	@printf 'The seed and stage0 lead to the same compiler.\n'
 
-# Builds start from the compiler of this commit from now on. Needed when the source of the compiler
-# uses a feature or a library module that the seed does not know. COMMIT=... names another commit.
+# Builds start from this release from now on: make pin-seed VERSION=... The source of the compiler may use a feature or a
+# library module only once the release knows it.
 pin-seed:
-	tools/seed.py pin $(COMMIT)
+	@test -n "$(VERSION)" || { echo 'error: which version on npm? make pin-seed VERSION=...' >&2; exit 1; }
+	tools/seed.py pin $(VERSION)
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.

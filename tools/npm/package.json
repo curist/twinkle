@@ -1,6 +1,6 @@
 {
   "name": "@twinkle-lang/twinkle",
-  "version": "0.23.1",
+  "version": "0.24.0",
   "description": "Twinkle — a statically typed language with immutable values, for WebAssembly GC and native programs. CLI (twk) plus an embeddable compile/run library.",
   "type": "module",
   "bin": { "twk": "node.mjs" },

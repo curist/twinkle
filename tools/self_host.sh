@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds the compiler from the source here, starting with a compiler that exists.
 #
-#   tools/self_host.sh FIRST.wasm FOLDER/boot.wasm
+#   tools/self_host.sh FOLDER/boot.wasm FIRST...
 #
-# That writes the native compiler too, as FOLDER/twk. TWK_CLI is the command that runs the compiler in $BOOT_WASM. The Makefile sets it.
+# That writes the native compiler too, as FOLDER/twk. FIRST... is the command that runs the compiler to start with. TWK_CLI is the one that
+# runs the compiler in $BOOT_WASM. The Makefile sets it.
 #
 # FIRST builds the new compiler, and that one builds itself as the native `twk`, both on Node. `twk` then writes boot.wasm, which takes it a
 # fraction of the time. At last boot.wasm has to build an identical copy of itself on Node. So the compiler reproduces
@@ -22,18 +23,19 @@ if ! node -e 'process.exit("Suspending" in WebAssembly ? 0 : 1)'; then
   exit 1
 fi
 : "${TWK_CLI:?}"
-first="$1"
-output="$2"
+output="$1"
+shift
+# It uses its own files, and nothing that is meant for our compiler.
+first=(env -u BOOT_WASM -u RENDERER_WASM -u TWK_VERSION "$@")
 twk="$(dirname "$output")/twk"
 
 mkdir -p "$(dirname "$output")"
 # Its own folder each time, so that builds do not mix.
 dir="$(mktemp -d "$output.XXXXXX")"
 trap 'rm -rf "$dir"' EXIT
-cp "$first" "$dir/first.wasm"
 
 printf '\n==> Build the bridge module\n'
-BOOT_WASM="$dir/first.wasm" $TWK_CLI run boot/tests/gen_bridge_wasm.tw || exit 3
+"${first[@]}" run boot/tests/gen_bridge_wasm.tw || exit 3
 node tools/generate_bridge_bytes.mjs
 
 new_cannot() {
@@ -42,7 +44,7 @@ new_cannot() {
 }
 
 printf '\n==> Build the new compiler\n'
-BOOT_WASM="$dir/first.wasm" $TWK_CLI build -o "$dir/new.wasm" || exit 3
+"${first[@]}" build -o "$dir/new.wasm" || exit 3
 printf '\n==> Let it build the native twk\n'
 BOOT_WASM="$dir/new.wasm" $TWK_CLI build boot/main.tw --native -o "$dir/twk" || new_cannot 'as a native program'
 printf '\n==> Let twk build boot.wasm\n'
