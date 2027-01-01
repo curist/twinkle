@@ -154,23 +154,9 @@ fn top_level_names(stmt: Stmt) Vector<(String, Span)> {
     } else {
       [(ls.name, ls.name_span)]
     },
-    .LetPattern(lp) => names_in_pattern(lp.pattern),
+    .LetPattern(lp) => lp.pattern.places_in_pattern(),
     _ => [],
   }
-}
-
-fn names_in_pattern(pat: Pattern) Vector<(String, Span)> {
-  case pat.kind {
-    .Ident(name) => [(name, pat.name_span)],
-    .Tuple(subs) => names_in_patterns(subs),
-    .Variant(_, subs) => names_in_patterns(subs),
-    .QualifiedVariant(_, _, subs) => names_in_patterns(subs),
-    _ => [],
-  }
-}
-
-fn names_in_patterns(pats: Vector<Pattern>) Vector<(String, Span)> {
-  pats.fold([], fn(found: Vector<(String, Span)>, pat) { found.concat(names_in_pattern(pat)) })
 }
 
 // A statement sees the variables that the statements before it bind.
@@ -715,7 +701,14 @@ fn walk_pattern_refs(ctx: Ctx, b: Builder, pat: Pattern, expected: MonoType?) Bu
       }
       ctx.walk_subpattern_refs(b, subs, elems)
     },
-    _ => b,
+    .AnyOf(alternatives) => alternatives.fold(
+      b,
+      fn(acc, sub) { ctx.walk_pattern_refs(acc, sub, expected) },
+    ),
+    .Wildcard => b,
+    .Ident(_) => b,
+    .Literal(_) => b,
+    .ErrorPattern => b,
   }
 }
 
@@ -825,6 +818,7 @@ fn bind_pattern(ctx: Ctx, b: Builder, env: Env, pat: Pattern, kind: occ.SymbolKi
     .Variant(_, subs) => ctx.bind_patterns(b, env, subs, kind),
     .QualifiedVariant(_, _, subs) => ctx.bind_patterns(b, env, subs, kind),
     .Tuple(subs) => ctx.bind_patterns(b, env, subs, kind),
+    .AnyOf(alternatives) => ctx.bind_alternatives(b, env, alternatives, kind),
     .Wildcard => .{ b, env },
     .Literal(_) => .{ b, env },
     .ErrorPattern => .{ b, env },
@@ -836,6 +830,30 @@ fn bind_patterns(ctx: Ctx, b: Builder, env: Env, subs: Vector<Pattern>, kind: oc
 
   for sub in subs {
     w = ctx.bind_pattern(w.b, w.env, sub, kind)
+  }
+
+  w
+}
+
+// Each alternative binds the same variables, so a name is one symbol with a declaration in each of them.
+fn bind_alternatives(
+  ctx: Ctx,
+  b: Builder,
+  env: Env,
+  alternatives: Vector<Pattern>,
+  kind: occ.SymbolKind,
+) Walk {
+  w := Walk.{ b, env }
+  shared: Env = Dict.new()
+
+  for (name, at) in alternatives.flat_map(fn(pat) { pat.places_in_pattern() }) {
+    case shared.get(name) {
+      .Some(bound) => w.b = ctx.ref_binding(w.b, bound, name, .Declaration, at, .None),
+      .None => {
+        w = ctx.declare(w.b, w.env, name, at, kind)
+        shared[name] = w.env[name].unwrap()
+      },
+    }
   }
 
   w

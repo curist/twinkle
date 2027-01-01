@@ -606,6 +606,11 @@ fn collect_used_names_pattern(pat: Pattern, used: Cell<Dict<String, Bool>>) {
         collect_used_names_pattern(p, used)
       }
     },
+    .AnyOf(alternatives) => {
+      for p in alternatives {
+        collect_used_names_pattern(p, used)
+      }
+    },
     .ErrorPattern => {},
   }
 }

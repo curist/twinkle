@@ -1,0 +1,243 @@
+//! Arms with several patterns. Each function has one way in which the code for such an arm is made: a jump by the
+//! variant, a table of numbers, texts by their length and bytes, or one test after the other.
+
+type Shape = { Circle(Float), Ball(Float), Rect(Float, Float), Dot, Named(String, Float), Line(Int) }
+
+fn text(shape: Shape) String {
+  case shape {
+    .Circle(r) | .Ball(r) => "radius ${r}",
+    .Rect(_, _) | .Dot => "no radius",
+    .Named(name, r) => "${name} ${r}",
+    .Line(n) => "line ${n}",
+  }
+}
+
+// The name comes from another place in each pattern.
+fn size(shape: Shape) Float {
+  case shape {
+    .Rect(_, x) | .Circle(x) | .Named(_, x) | .Ball(x) => x,
+    _ => -1.0,
+  }
+}
+
+shapes: Vector<Shape> = [
+  .Circle(1.5),
+  .Ball(2.5),
+  .Rect(3.0, 4.0),
+  .Dot,
+  .Named("big", 5.0),
+  .Line(7),
+]
+
+for s in shapes {
+  println("${text(s)}, ${size(s)}")
+}
+
+// Two variants, so there is no jump.
+type Pair = { Left(String, Int), Right(Int, String) }
+
+fn both(p: Pair) String {
+  case p {
+    .Left(s, n) | .Right(n, s) => "${s} ${n}",
+  }
+}
+
+println(both(.Left("left", 1)))
+println(both(.Right(2, "right")))
+
+// Inside of other patterns.
+type Color = { Red, Green, Blue, Mixed(Color, Color) }
+
+fn nested(c: Color?) String {
+  case c {
+    .Some(.Red | .Blue) => "red or blue",
+    .Some(.Mixed(.Red, other) | .Mixed(other, .Red)) => "red and ${other}",
+    .Some(.Mixed(.Green | .Blue, .Green | .Blue)) => "neither is red",
+    .Some(.Green) | .None => "green or nothing",
+    .Some(.Mixed(_, _)) => "more",
+  }
+}
+
+colors: Vector<Color?> = [
+  .Some(.Red),
+  .Some(.Green),
+  .Some(.Blue),
+  .Some(.Mixed(.Red, .Green)),
+  .Some(.Mixed(.Blue, .Red)),
+  .Some(.Mixed(.Red, .Red)),
+  .Some(.Mixed(.Green, .Blue)),
+  .Some(.Mixed(.Green, .Mixed(.Red, .Red))),
+  .None,
+]
+
+for c in colors {
+  println(nested(c))
+}
+
+fn in_tuple(p: (Color, Int)) Int {
+  case p {
+    (.Red | .Green, n) => n,
+    (.Blue, 1 | 2 | -3) => 100,
+    (_, n) => -n,
+  }
+}
+
+println([
+  in_tuple((.Red, 5)),
+  in_tuple((.Green, 6)),
+  in_tuple((.Blue, 2)),
+  in_tuple((.Blue, -3)),
+  in_tuple((.Blue, 4)),
+  in_tuple((.Mixed(.Red, .Red), 7)),
+])
+
+// The first pattern that fits gives the name its value.
+fn first(p: (Int, Int)) Int {
+  case p {
+    (x, 1 | 2) | (1, x) => x,
+    _ => 0,
+  }
+}
+
+println([first((5, 1)), first((1, 6)), first((1, 2)), first((2, 3))])
+
+// Numbers with a table.
+fn days(month: Int) Int {
+  case month {
+    4 | 6 | 9 | 11 => 30,
+    2 => 28,
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+    _ => 0,
+  }
+}
+
+println(collect m in 0..14 { days(m) })
+
+// Numbers without one.
+fn kind(b: Byte) String {
+  case b {
+    ' ' | '\t' | '\n' => "space",
+    '0' | '1' | '2' => "digit",
+    _ => "other",
+  }
+}
+
+println("a 1\n".utf8_bytes().map(kind))
+
+// Texts.
+fn word(s: String) Int {
+  case s {
+    "if" | "else" | "for" => 1,
+    "use" | "pub" => 2,
+    "" => 3,
+    "elsa" => 4,
+    _ => 0,
+  }
+}
+
+println(["if", "else", "for", "use", "pub", "", "elsa", "elsb", "fun", "é"].map(word))
+
+fn few_words(s: String) Bool {
+  case s {
+    "yes" | "on" => true,
+    _ => false,
+  }
+}
+
+println(["yes", "on", "no"].map(few_words))
+
+fn truth(b: Bool?) Int {
+  case b {
+    .Some(true | false) => 1,
+    .None => 0,
+  }
+}
+
+println([truth(.Some(true)), truth(.Some(false)), truth(.None)])
+
+// The value is not used, and arms that leave the loop.
+fn count(items: Vector<Shape>) Int {
+  n := 0
+  for item in items {
+    case item {
+      .Dot | .Line(_) => continue,
+      .Named(_, _) => break,
+      .Circle(_) | .Ball(_) | .Rect(_, _) => n = n + 1,
+    }
+  }
+  n
+}
+
+println(count(shapes))
+
+// In place of a call: each arm ends the function.
+fn steps(shape: Shape, n: Int) Int {
+  case shape {
+    .Circle(r) | .Ball(r) => if r > 10.0 {
+      n
+    } else {
+      steps(.Ball(r + 1.0), n + 1)
+    },
+    .Rect(a, _) | .Named(_, a) => steps(.Circle(a), n),
+    .Dot | .Line(_) => n,
+  }
+}
+
+println(shapes.map(fn(s) { steps(s, 0) }))
+
+// Closures keep the variable, and it can get another value.
+fn later(r: Int!Int) fn() Int {
+  case r {
+    .Ok(n) | .Err(n) => {
+      n = n * 2
+      fn() { n }
+    },
+  }
+}
+
+println([later(.Ok(4))(), later(.Err(5))()])
+
+// Generic, with values that have another form in each variant.
+type Either<A, B> = { First(A), Second(B), Both(A, B) }
+
+fn firsts<A>(e: Either<A, A>) Vector<A> {
+  case e {
+    .First(x) | .Second(x) => [x],
+    .Both(x, y) => [x, y],
+  }
+}
+
+println(firsts(.First(1)).concat(firsts(.Second(2))).concat(firsts(.Both(3, 4))))
+println(firsts(.First("a")).concat(firsts(.Second("b"))).concat(firsts(.Both("c", "d"))))
+println(firsts(.First([1])).concat(firsts(.Second([2, 3]))))
+
+// A whole value, or a part of it.
+type Tree = { Leaf, Node(Tree, Int), Top(Tree) }
+
+fn without_top(t: Tree) String {
+  case t {
+    .Top(inner) | inner => case inner {
+      .Leaf => "leaf",
+      .Node(_, n) => "node ${n}",
+      .Top(_) => "top",
+    },
+  }
+}
+
+println(without_top(.Top(.Leaf)))
+println(without_top(.Node(.Leaf, 3)))
+println(without_top(.Top(.Top(.Leaf))))
+
+// Variants without payloads only.
+type Step = { Up, Down, Left, Right, Stay }
+
+fn moves(s: Step) Bool {
+  case s {
+    .Up | .Down
+    | .Left
+    | .Right => true,
+    .Stay => false,
+  }
+}
+
+println([Step.Up, .Down, .Left, .Right, .Stay].map(moves))

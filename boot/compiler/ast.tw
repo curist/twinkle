@@ -257,6 +257,8 @@ pub type PatternKind = {
   Variant(String, Vector<Pattern>),
   QualifiedVariant(Vector<String>, String, Vector<Pattern>),
   Tuple(Vector<Pattern>),
+  /// `.A | .B`: two or more, of which none has alternatives itself. They bind the same names.
+  AnyOf(Vector<Pattern>),
   ErrorPattern,
 }
 
@@ -447,16 +449,55 @@ fn short_entry_names(entries: Vector<RecordEntry>) Vector<String> {
   }
 }
 
-/// All names that a pattern binds, in source order.
+/// All names that a pattern binds, in source order. One that several alternatives bind is there once.
 pub fn pattern_variables(pat: Pattern) Vector<String> {
-  subs: Vector<Pattern> = case pat.kind {
-    .Ident(name) => return [name],
-    .Tuple(elems) => elems,
-    .Variant(_, args) => args,
-    .QualifiedVariant(_, _, args) => args,
-    _ => [],
+  case pat.kind {
+    .Ident(name) => [name],
+    .AnyOf(alternatives) => alternatives.fold(
+      [],
+      fn(names: Vector<String>, sub) {
+        names.concat(sub.pattern_variables().filter(fn(name) { !names.contains(name) }))
+      },
+    ),
+    _ => pat
+      .sub_patterns()
+      .fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) }),
   }
-  subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
+}
+
+/// The patterns directly inside of `pat`.
+pub fn sub_patterns(pat: Pattern) Vector<Pattern> {
+  case pat.kind {
+    .Tuple(subs) => subs,
+    .Variant(_, subs) => subs,
+    .QualifiedVariant(_, _, subs) => subs,
+    .AnyOf(alternatives) => alternatives,
+    .Wildcard => [],
+    .Ident(_) => [],
+    .Literal(_) => [],
+    .ErrorPattern => [],
+  }
+}
+
+/// Whether `pat` has alternatives, also inside of it.
+pub fn has_alternatives(pat: Pattern) Bool {
+  pat.alternatives().len() > 1 or pat.sub_patterns().any(has_alternatives)
+}
+
+/// Whether the parser could not read a part of `pat`.
+pub fn has_error_pattern(pat: Pattern) Bool {
+  case pat.kind {
+    .ErrorPattern => true,
+    _ => pat.sub_patterns().any(has_error_pattern),
+  }
+}
+
+/// The patterns of which one has to match: the alternatives, or `pat` itself.
+pub fn alternatives(pat: Pattern) Vector<Pattern> {
+  case pat.kind {
+    .AnyOf(found) => found,
+    _ => [pat],
+  }
 }
 
 /// All names that the parameters bind, in source order.
@@ -671,15 +712,11 @@ pub fn bound_variables(stmt: Stmt) Vector<(String, Span)> {
   }
 }
 
-/// The names that a tuple pattern binds, each with its place.
+/// The names that a pattern binds, each with its place. Several alternatives have several places.
 pub fn places_in_pattern(pat: Pattern) Vector<(String, Span)> {
   case pat.kind {
-    .Ident(name) => [(name, pat.span)],
-    .Tuple(subs) => subs.fold(
-      [],
-      fn(found: Vector<(String, Span)>, sub) { found.concat(sub.places_in_pattern()) },
-    ),
-    _ => [],
+    .Ident(name) => [(name, pat.name_span)],
+    _ => pat.sub_patterns().flat_map(places_in_pattern),
   }
 }
 

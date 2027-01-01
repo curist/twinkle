@@ -94,6 +94,9 @@ pub type CorePattern = {
   LitBool(Bool),
   LitStr(String),
   Variant(TypeId, VariantId, Vector<CorePattern>),
+  /// One of several patterns matches, the first one of them from the left. They all bind the same locals, so whoever asks
+  /// only for those can look at one of them. None of them is `AnyOf` itself.
+  AnyOf(Vector<CorePattern>),
 }
 
 // ── Function and module ─────────────────────────────────────────────

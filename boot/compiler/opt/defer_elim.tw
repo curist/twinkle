@@ -584,7 +584,11 @@ fn remap_pattern(pattern: CorePattern, renames: Renames) CorePattern {
       vid,
       fields.map(fn(f) { remap_pattern(f, renames) }),
     ),
-    _ => pattern,
+    .AnyOf(alternatives) => .AnyOf(alternatives.map(fn(p) { remap_pattern(p, renames) })),
+    .Wildcard => pattern,
+    .LitInt(_) => pattern,
+    .LitBool(_) => pattern,
+    .LitStr(_) => pattern,
   }
 }
 

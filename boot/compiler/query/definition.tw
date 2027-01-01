@@ -953,47 +953,27 @@ fn find_pattern_variant_in_pattern(pat: Pattern, offset: Int, scrutinee: Expr?) 
     return .None
   }
 
-  case pat.kind {
-    .Variant(name, subs) => {
-      if pat.name_span.contains(offset) {
-        return .Some(.Variant(name, scrutinee))
-      }
-
-      for p in subs {
-        case find_pattern_variant_in_pattern(p, offset, scrutinee) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .QualifiedVariant(_, name, subs) => {
-      if pat.name_span.contains(offset) {
-        return .Some(.Variant(name, scrutinee))
-      }
-
-      for p in subs {
-        case find_pattern_variant_in_pattern(p, offset, scrutinee) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Tuple(subs) => {
-      for p in subs {
-        case find_pattern_variant_in_pattern(p, offset, scrutinee) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
+  name: String? = case pat.kind {
+    .Variant(name, _) => .Some(name),
+    .QualifiedVariant(_, name, _) => .Some(name),
     _ => .None,
   }
+
+  case name {
+    .Some(n) => if pat.name_span.contains(offset) {
+      return .Some(.Variant(n, scrutinee))
+    },
+    .None => {},
+  }
+
+  for p in pat.sub_patterns() {
+    case find_pattern_variant_in_pattern(p, offset, scrutinee) {
+      .Some(r) => return .Some(r),
+      .None => {},
+    }
+  }
+
+  .None
 }
 
 fn find_expr_ref_in_items(items: Vector<Item>, offset: Int) Ref? {
@@ -1071,43 +1051,22 @@ fn find_expr_ref_in_pattern(pat: Pattern, offset: Int) Ref? {
   }
 
   case pat.kind {
-    .Ident(name) => .Some(.Ident(name)),
-    .Variant(_, subs) => {
-      for p in subs {
-        case find_expr_ref_in_pattern(p, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .QualifiedVariant(_, _, subs) => {
-      for p in subs {
-        case find_expr_ref_in_pattern(p, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Tuple(subs) => {
-      for p in subs {
-        case find_expr_ref_in_pattern(p, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Literal(e) => case find_node_in_expr(e, offset) {
+    .Ident(name) => return .Some(.Ident(name)),
+    .Literal(e) => return case find_node_in_expr(e, offset) {
       .Some(ctx) => expr_ref_from_node(ctx, offset),
       .None => .None,
     },
-    _ => .None,
+    _ => {},
   }
+
+  for p in pat.sub_patterns() {
+    case find_expr_ref_in_pattern(p, offset) {
+      .Some(r) => return .Some(r),
+      .None => {},
+    }
+  }
+
+  .None
 }
 
 // ── Type definition helpers ────────────────────────────────────────

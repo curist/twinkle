@@ -2023,6 +2023,41 @@ true true true
 10 1000
 a thousand, a thousand less, sixteen, other
 None Some(1000) None
+== syntax/pattern_alternatives.tw
+radius 1.5, 1.5
+radius 2.5, 2.5
+no radius, 4
+no radius, -1
+big 5, 5
+line 7, -1
+left 1
+right 2
+red or blue
+green or nothing
+red or blue
+red and Green
+red and Blue
+red and Red
+neither is red
+more
+green or nothing
+[5, 6, 100, 100, -4, -7]
+[5, 6, 1, 0]
+[0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 0]
+[other, space, digit, space]
+[1, 1, 1, 2, 2, 3, 4, 0, 0, 0]
+[true, true, false]
+[1, 1, 0]
+3
+[9, 8, 8, 0, 6, 0]
+[8, 10]
+[1, 2, 3, 4]
+[a, b, c, d]
+[[1], [2, 3]]
+leaf
+node 3
+top
+[true, true, true, true, false]
 == syntax/tuple_parameters.tw
 [3, 7, 11]
 [1, 3, 5] [0, 0, 0]

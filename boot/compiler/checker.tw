@@ -5730,7 +5730,7 @@ fn synth_case_arm(
   diags: Vector<DiagKind>,
 ) SynthOut {
   arm_ctx := ctx.push_scope()
-  pr := check_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
+  pr := check_arm_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
   body_r := pr.ctx.synth_for(arm.expr, value_use, pr.diags)
   .{ ty: body_r.ty, ctx: body_r.ctx.pop_scope(), diags: body_r.diags }
 }
@@ -5743,7 +5743,7 @@ fn check_case_arm(
   diags: Vector<DiagKind>,
 ) CheckOut {
   arm_ctx := ctx.push_scope()
-  pr := check_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
+  pr := check_arm_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
   body_r := pr.ctx.check_part(arm.expr, expected, pr.diags)
   .{ ctx: body_r.ctx.pop_scope(), diags: body_r.diags }
 }
@@ -5927,8 +5927,97 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
 
       .{ ctx: cur_ctx, diags: cur_diags }
     },
+    .AnyOf(alternatives) => {
+      r := check_alternatives(alternatives, expected, ctx, diags)
+      .{ ctx: r.ctx, diags: cover_all([], alternatives, expected, r.ctx, r.diags).diags }
+    },
     .ErrorPattern => .{ ctx, diags },
   }
+}
+
+// The alternatives of an arm are compared with the other arms, when those are known.
+fn check_arm_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  case pat.kind {
+    .AnyOf(alternatives) => if expected == .Never {
+      check_pattern(pat, expected, ctx, diags)
+    } else {
+      check_alternatives(alternatives, expected, ctx, diags)
+    },
+    _ => check_pattern(pat, expected, ctx, diags),
+  }
+}
+
+// A name that the alternatives of a pattern bind, and where the first of them does.
+type SharedName = .{ name: String, ty: MonoType, at: Span }
+
+// Each alternative binds the same names with the same types. Where one does not, a name still has the type from the
+// first that binds it, so that the arm gets no errors that follow from this one.
+fn check_alternatives(
+  alternatives: Vector<Pattern>,
+  expected: MonoType,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) CheckOut {
+  shared: Vector<SharedName> = []
+
+  for pat in alternatives {
+    r := check_pattern(pat, expected, ctx.push_scope(), diags)
+    own := r.ctx.locals[r.ctx.locals.len() - 1]
+    ctx = r.ctx.pop_scope()
+    diags = r.diags
+
+    for (name, at) in pat.places_in_pattern() {
+      // A pattern that is wrong itself may bind nothing.
+      ty := case own[name] {
+        .Some(found) => found,
+        .None => continue,
+      }
+
+      case shared.find(fn(s) { s.name == name }) {
+        .Some(first) => {
+          u := ctx.unify_exact(ty, first.ty, at, [])
+          ctx = u.ctx
+
+          if u.diags.len() > 0 {
+            diags = .append(
+              .Error(
+                .AlternativeTypes(
+                  .{
+                    span: at,
+                    name,
+                    ty: ctx.type_as_written(zonk(ty, ctx.subst)),
+                    first: first.at,
+                    first_ty: ctx.type_as_written(zonk(first.ty, ctx.subst)),
+                  },
+                ),
+              ),
+            )
+          }
+        },
+        .None => shared = .append(.{ name, ty, at }),
+      }
+    }
+  }
+
+  for pat in alternatives {
+    names := pat.pattern_variables()
+    missing := collect s in shared {
+      if names.contains(s.name) {
+        continue
+      }
+      (s.name, s.at)
+    }
+
+    if missing.len() > 0 and !pat.has_error_pattern() {
+      diags = .append(.Error(.AlternativeWithoutNames(.{ span: pat.span, missing })))
+    }
+  }
+
+  for s in shared {
+    ctx = .bind_local(s.name, s.ty)
+  }
+
+  .{ ctx, diags }
 }
 
 // Returns a display name for a scrutinee type, if it's a named/sum type.
@@ -6063,7 +6152,11 @@ fn pattern_is_irrefutable(pat: Pattern) Bool {
     .Wildcard => true,
     .Ident(_) => true,
     .Tuple(subs) => subs.all(pattern_is_irrefutable),
-    _ => false,
+    .AnyOf(alternatives) => alternatives.any(pattern_is_irrefutable),
+    .Literal(_) => false,
+    .Variant(_, _) => false,
+    .QualifiedVariant(_, _, _) => false,
+    .ErrorPattern => false,
   }
 }
 
@@ -6124,6 +6217,8 @@ fn coverage_from_pattern(pat: Pattern, scrut_ty: MonoType, ctx: InferCtx) ArmCov
     } else {
       .None
     },
+    // Each alternative is looked at by itself.
+    .AnyOf(_) => .None,
     .ErrorPattern => .None,
   }
 }
@@ -6145,6 +6240,7 @@ fn coverage_covers_pattern(cov: ArmCoverage, pat: Pattern, scrut_ty: MonoType, c
   }
 }
 
+// Each alternative counts as an arm.
 fn check_unreachable_arms(
   scrut_ty: MonoType,
   arms: Vector<CaseArm>,
@@ -6154,47 +6250,67 @@ fn check_unreachable_arms(
   covered: Vector<ArmCoverage> = []
 
   for arm in arms {
-    // Skip error patterns to avoid cascading diagnostics
-    case arm.pattern.kind {
-      .ErrorPattern => continue,
-      _ => {},
-    }
-
-    // Check if this arm is covered by any previous coverage item
-    covered_by: Span? = .None
-
-    for cov in covered {
-      if cov.coverage_covers_pattern(arm.pattern, scrut_ty, ctx) {
-        covered_by = .Some(
-          case cov {
-            .CatchAll(s) => s,
-            .Literal(_, s) => s,
-            .Variant(_, s) => s,
-          },
-        )
-        break
-      }
-    }
-
-    case covered_by {
-      .Some(covered_by_span) => {
-        diags = .append(
-          .Error(.UnreachableCaseArm(.{ span: arm.pattern.span, covered_by: covered_by_span })),
-        )
-      },
-      .None => {
-        // Only add coverage from reachable arms
-        case coverage_from_pattern(arm.pattern, scrut_ty, ctx) {
-          .Some(cov) => {
-            covered = .append(cov)
-          },
-          .None => {},
-        }
-      },
-    }
+    r := cover_all(covered, arm.pattern.alternatives(), scrut_ty, ctx, diags)
+    covered = r.covered
+    diags = r.diags
   }
 
   diags
+}
+
+type Covered = .{ covered: Vector<ArmCoverage>, diags: Vector<DiagKind> }
+
+fn cover_all(
+  covered: Vector<ArmCoverage>,
+  patterns: Vector<Pattern>,
+  scrut_ty: MonoType,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) Covered {
+  out := Covered.{ covered, diags }
+
+  for pat in patterns {
+    out = cover(out.covered, pat, scrut_ty, ctx, out.diags)
+  }
+
+  out
+}
+
+// Reports `pat` if one before it takes all of its values, and adds what it takes itself if not.
+fn cover(
+  covered: Vector<ArmCoverage>,
+  pat: Pattern,
+  scrut_ty: MonoType,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) Covered {
+  // Skip error patterns to avoid cascading diagnostics
+  case pat.kind {
+    .ErrorPattern => return .{ covered, diags },
+    _ => {},
+  }
+
+  covered_by := covered
+    .find(fn(cov) { cov.coverage_covers_pattern(pat, scrut_ty, ctx) })
+    .map(fn(cov) {
+      case cov {
+        .CatchAll(s) => s,
+        .Literal(_, s) => s,
+        .Variant(_, s) => s,
+      }
+    })
+
+  case covered_by {
+    .Some(span) => diags = .append(
+      .Error(.UnreachableCaseArm(.{ span: pat.span, covered_by: span })),
+    ),
+    .None => case coverage_from_pattern(pat, scrut_ty, ctx) {
+      .Some(cov) => covered = .append(cov),
+      .None => {},
+    },
+  }
+
+  .{ covered, diags }
 }
 
 fn has_error_in(diags: Vector<DiagKind>, span: Span) Bool {
@@ -6365,6 +6481,14 @@ fn bind_iterable_vars(ctx: InferCtx, iter_expr: Expr, names: LoopNames, diags: V
 
 // A pattern in a place where it has to match every value.
 fn check_binder(pat: Pattern, place: String, ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  if pat.has_alternatives() {
+    message := "a pattern in ${place} has no alternatives; use `case`"
+    return .{
+      ctx: ctx.bind_failed([pat], pat.span),
+      diags: diags.append(.Error(.ParseError(.{ span: pat.span, message, help_lines: [] }))),
+    }
+  }
+
   if pattern_is_irrefutable(pat) {
     return check_pattern(pat, ty, ctx, diags)
   }

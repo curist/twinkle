@@ -11,6 +11,7 @@
 //! scrutinee mono to choose i64 vs i32 dispatch.
 
 use compiler.backend.prepared_ir.{PreparedExpr, PreparedMatchArm}
+use compiler.codegen.emit.helpers.{pattern_is_trivial}
 
 // span cap keeps tables small; density gate keeps them from being mostly holes.
 max_span: Int = 1024
@@ -54,55 +55,47 @@ pub fn dense_table_plan(arms: Vector<PreparedMatchArm>) DenseTablePlan? {
   vals: Vector<Int> = []
 
   for arm, i in arms {
-    case arm.pattern {
-      .LitInt(n) => {
-        if catch_all_seen {
-          return .None
-        }
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .LitInt(n) => {
+          if catch_all_seen {
+            return .None
+          }
 
-        if int_vector_contains(lits, n) {
-          return .None
-        }
+          if int_vector_contains(lits, n) {
+            return .None
+          }
 
-        v := try const_int_body(arm.body)
-        lits = .append(n)
-        vals = .append(v)
+          v := try const_int_body(arm.body)
+          lits = .append(n)
+          vals = .append(v)
 
-        if !has_min {
-          min_val = n
-          max_val = n
-          has_min = true
-        } else {
-          if n < min_val {
+          if !has_min {
             min_val = n
-          }
-
-          if n > max_val {
             max_val = n
+            has_min = true
+          } else {
+            if n < min_val {
+              min_val = n
+            }
+
+            if n > max_val {
+              max_val = n
+            }
           }
-        }
 
-        explicit_count = .inc()
-      },
-      .Wildcard => {
-        if i != last_idx or catch_all_seen {
-          return .None
-        }
+          explicit_count = .inc()
+        },
+        _ => {
+          if !pattern_is_trivial(arm.pattern) or i != last_idx or catch_all_seen {
+            return .None
+          }
 
-        default_val = try const_int_body(arm.body)
-        has_default = true
-        catch_all_seen = true
-      },
-      .Var(_) => {
-        if i != last_idx or catch_all_seen {
-          return .None
-        }
-
-        default_val = try const_int_body(arm.body)
-        has_default = true
-        catch_all_seen = true
-      },
-      _ => return .None,
+          default_val = try const_int_body(arm.body)
+          has_default = true
+          catch_all_seen = true
+        },
+      }
     }
   }
 

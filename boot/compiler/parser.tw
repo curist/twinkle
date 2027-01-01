@@ -1971,7 +1971,38 @@ fn infix_binding(kind: TokenKind) InfixInfo? {
   }
 }
 
+// One pattern, or several with `|` between them. `|` is an infix operator, so it can also start a line.
 fn parse_pattern(c: Cursor) PatternParse {
+  if c.kind() == .Pipe {
+    parsed := parse_pattern(c.advance())
+    wrong := diag.error(c.span(), "`|` stands between two patterns, not before the first one")
+    parsed.diagnostics = [wrong].concat(parsed.diagnostics)
+    return parsed
+  }
+
+  first := parse_single_pattern(c)
+
+  if first.cursor.kind() != .Pipe {
+    return first
+  }
+
+  start_pos := c.pos
+  diagnostics_out := first.diagnostics
+  alternatives := [first.value]
+  c = first.cursor
+
+  for c.kind() == .Pipe {
+    parsed := parse_single_pattern(c.advance())
+    alternatives = .append(parsed.value)
+    diagnostics_out = .concat(parsed.diagnostics)
+    c = parsed.cursor
+  }
+
+  patt := new_pattern(.AnyOf(alternatives), c.span_from(start_pos))
+  .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_single_pattern(c: Cursor) PatternParse {
   diagnostics_out: Vector<DiagKind> = []
   start_pos := c.pos
   k := c.kind()

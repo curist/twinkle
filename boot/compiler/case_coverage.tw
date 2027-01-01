@@ -94,6 +94,17 @@ fn missing_rows(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: S
 // Looks at the first column.
 fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) Search {
   last := columns.len() - 1
+
+  // Each alternative is a row of its own.
+  if rows.any(fn(row) { row[last].alternatives().len() > 1 }) {
+    rows = .flat_map(
+      fn(row) {
+        others := row.drop_last()
+        row[last].alternatives().map(fn(pat) { others.append(pat) })
+      },
+    )
+  }
+
   ty := columns[last]
   others := columns.drop_last()
   any_rows := rows.filter(fn(row) { is_catch_all(row[last]) })
@@ -200,7 +211,11 @@ fn is_catch_all(pat: Pattern) Bool {
     .Wildcard => true,
     .Ident(_) => true,
     .Tuple(subs) => subs.all(is_catch_all),
-    _ => false,
+    .AnyOf(alternatives) => alternatives.any(is_catch_all),
+    .Literal(_) => false,
+    .Variant(_, _) => false,
+    .QualifiedVariant(_, _, _) => false,
+    .ErrorPattern => false,
   }
 }
 

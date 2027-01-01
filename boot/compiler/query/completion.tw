@@ -1277,11 +1277,12 @@ fn covered_variant_names(arms: Vector<CaseArm>) Dict<String, Bool> {
   covered: Dict<String, Bool> = Dict.new()
 
   for arm in arms {
-    case arm.pattern.kind {
-      .Variant(name, _) => covered[name] = true,
-      .QualifiedVariant(_, name, _) => covered[name] = true,
-      .Tuple(_) => {},
-      _ => {},
+    for pat in arm.pattern.alternatives() {
+      case pat.kind {
+        .Variant(name, _) => covered[name] = true,
+        .QualifiedVariant(_, name, _) => covered[name] = true,
+        _ => {},
+      }
     }
   }
 

@@ -161,15 +161,10 @@ fn in_entries(used: Used, entries: Vector<RecordEntry>) Used {
 }
 
 fn in_pattern(used: Used, pat: Pattern) Used {
-  subs: Vector<Pattern> = case pat.kind {
-    .QualifiedVariant(path, _, args) => {
-      used = .in_path(path)
-      args
-    },
-    .Variant(_, args) => args,
-    .Tuple(elems) => elems,
+  case pat.kind {
+    .QualifiedVariant(path, _, _) => used = .in_path(path),
     .Literal(value) => return used.in_expr(value),
-    _ => [],
+    _ => {},
   }
-  subs.fold(used, fn(acc: Used, sub) { acc.in_pattern(sub) })
+  pat.sub_patterns().fold(used, fn(acc: Used, sub) { acc.in_pattern(sub) })
 }

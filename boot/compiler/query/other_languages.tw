@@ -241,7 +241,7 @@ pub fn title(habit: Habit) String {
     .TypeArguments => "a value has no type arguments",
     .TypeParameterBrackets => "type parameters are written in `< >`",
     .ThinArmArrow => "an arm is written with `=>`",
-    .PatternAlternatives => "an arm has only one pattern",
+    .PatternAlternatives => "the patterns of an arm are separated by `|`",
     .PatternCondition => "a pattern has no condition",
     .PatternInCondition => "a condition cannot have a pattern",
     .Comment(mark) => "a comment does not start with `${mark}`",
@@ -306,7 +306,7 @@ pub fn help(habit: Habit) Vector<String> {
     .TypeArguments => ["write the type at the name instead, as in `xs: Vector<Int> = []`"],
     .TypeParameterBrackets => ["write `fn name<T>(x: T) T { ... }`"],
     .ThinArmArrow => ["write `pattern => result`"],
-    .PatternAlternatives => ["write an arm for each of them"],
+    .PatternAlternatives => ["write `.First | .Second => result`"],
     .PatternCondition => [
       "test it in the arm, as in `n => if n > 1 { ... } else { ... }`, or use `cond { n > 1 => ..., _ => ... }`",
     ],

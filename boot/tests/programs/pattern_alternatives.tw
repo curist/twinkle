@@ -1,0 +1,261 @@
+//! Arms with several patterns: what is accepted, what is an error, and what tools make of them. What programs with
+//! them do is in fixtures/syntax/pattern_alternatives.tw.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.editor
+use tests.helpers.quick_fixes
+use tests.suites.lsp_rename_suite.{assert_renames}
+
+types :=
+  \\type Shape = { Circle(Float), Ball(Float), Rect(Float, Float), Named(String, Float), Line(Int), Dot }
+  \\
+  \\type Color = { Red, Green, Blue }
+  \\
+  \\type Tree = { Leaf, Node(Tree, Int), Top(Tree) }
+  \\
+
+fn messages_of(ty: String, arms: String) Vector<String> {
+  quick_fixes.messages([("main.tw", "${types}\nfn f(it: ${ty}) Int {\n  case it { ${arms} }\n}\n")])
+}
+
+test "several patterns in an arm, also inside of others" {
+  cases := [
+    (
+      "Shape",
+      ".Circle(r) | .Ball(r) => r.to_int(), .Rect(_, _) | .Dot => 1, .Line(_) | .Named(_, _) => 2",
+    ),
+    ("Shape", ".Rect(_, x) | .Circle(x) | .Named(_, x) => x.to_int(), _ => 1"),
+    (
+      "(Shape, Shape)",
+      "(.Circle(a), .Ball(b)) | (.Ball(b), .Circle(a)) => (a - b).to_int(), _ => 1",
+    ),
+    ("Color", ".Red | Color.Green => 1, Color.Blue => 2"),
+    ("Color?", ".Some(.Red | .Green) | .None => 1, .Some(.Blue) => 2"),
+    ("(Color, Int)", "(.Red | .Green, n) => n, (.Blue, 1 | 2 | -3) => 1, (.Blue, n) => n"),
+    ("Int", "1 | 2 | -3 => 1, n => n"),
+    ("Byte", "'a' | 'b' | 10 => 1, _ => 2"),
+    ("Int!Int", ".Ok(n) | .Err(n) => n"),
+    ("String", "\"a\" | \"b\" => 1, _ => 2"),
+    ("Bool", "true | false => 1"),
+    ("Bool?", ".Some(true) | .None => 1, .Some(false) => 2"),
+    ("(Bool, Bool)", "(true, _) | (_, true) => 1, (false, false) => 2"),
+    ("Tree", ".Top(t) | t => case t { _ => 1 }"),
+    ("Shape", ".Dot | _ => 1"),
+    ("(Color?, Int)", "(.Some(.Red | .Blue) | .None, n) | (.Some(.Green), n) => n"),
+    // On several lines. `|` is an infix operator.
+    ("Color", ".Red\n  | .Green => 1,\n  .Blue => 2"),
+    ("Color", ".Red |\n  .Green => 1,\n  .Blue => 2"),
+  ]
+
+  for (ty, arms) in cases {
+    found := messages_of(ty, arms)
+    try assert.ok(found.len() == 0, "${arms}: ${found}")
+  }
+}
+
+test "mistakes" {
+  lacks := fn(name: String) {
+    "this pattern does not bind `${name}`, but another one of the arm does"
+  }
+  cases := [
+    ("Shape", ".Circle(r) | .Dot => 1, _ => 2", [lacks("r")]),
+    ("Shape", ".Dot | .Circle(r) => r.to_int(), _ => 2", [lacks("r")]),
+    ("Shape", ".Circle(r) | .Ball(s) => 1, _ => 2", [lacks("s"), lacks("r")]),
+    (
+      "Shape",
+      ".Rect(a, b) | .Dot => 1, _ => 2",
+      ["this pattern does not bind `a`, `b`, but another one of the arm does"],
+    ),
+    ("Shape", ".Circle(r) | _ => 1", [lacks("r")]),
+    ("Color?", ".Some(.Red) | c => 1", [lacks("c")]),
+    (
+      "Shape",
+      ".Circle(r) | .Line(r) => 1, _ => 2",
+      ["`r` has another type than in the first pattern of the arm: expected Float, found Int"],
+    ),
+    ("(Shape, Int)", "(.Dot | .Circle(r), _) => 1, _ => 2", [lacks("r")]),
+    // Each alternative counts as an arm.
+    ("Color", ".Red | .Red => 1, _ => 2", ["unreachable case arm"]),
+    ("Color", ".Red => 1, .Green | .Red => 2, .Blue => 3", ["unreachable case arm"]),
+    ("Color", ".Red | .Green => 1, .Green => 2, .Blue => 3", ["unreachable case arm"]),
+    ("Color", "_ | .Red => 1", ["unreachable case arm"]),
+    ("Int", "1 | 0x1 => 1, _ => 2", ["unreachable case arm"]),
+    ("Color?", ".Some(Color.Red | .Red) => 1, _ => 2", ["unreachable case arm"]),
+    ("Color?", ".Some(.Red | Color.Red) => 1, _ => 2", ["unreachable case arm"]),
+    ("Color", ".Red | .Green => 1", ["does not handle `.Blue`"]),
+    ("(Color, Bool)", "(.Red | .Green, true) => 1, (.Blue, _) => 2", ["does not handle"]),
+    ("Int", "1 | 2 => 1", ["does not handle every `Int`"]),
+    // Errors of one alternative are no errors of the others.
+    ("Shape", ".Circle(r) | .Bal(r) => r.to_int(), _ => 2", ["Bal"]),
+    ("Int", "1 | \"a\" => 1, _ => 2", ["type mismatch: expected Int, found String"]),
+    ("Color", "| .Red => 1, _ => 2", ["`|` stands between two patterns, not before the first one"]),
+    ("Color", ".Red | => 1, _ => 2", ["expected pattern"]),
+  ]
+
+  for (ty, arms, expected) in cases {
+    found := messages_of(ty, arms)
+    try assert.ok(
+      found.len() == expected.len()
+        and found.all(fn(m) {
+          expected.any(fn(e) { m.contains(e) })
+        }),
+      "${arms}: ${found}",
+    )
+  }
+}
+
+test "only an arm has alternatives" {
+  for (source, expected) in [
+    (
+      "for (a | b, c) in [(1, 2)] { println(c) }",
+      "a pattern in a loop binding has no alternatives; use `case`",
+    ),
+    (
+      "f := [(1, 2)].map(fn((a | a, b)) { b })",
+      "a pattern in a parameter has no alternatives; use `case`",
+    ),
+    ("(a | b, c) := (1, 2)", "tuple binding pattern must contain only names"),
+  ] {
+    found := quick_fixes.messages([("main.tw", "${source}\n")])
+    try assert.ok(
+      found.get(0).map(fn(m) { m.contains(expected) }).unwrap_or(false),
+      "${source}: ${found}",
+    )
+  }
+}
+
+test "the formatter" {
+  for source in [
+    "case s {\n  .Circle(r) | .Ball(r) => 1,\n  (.A | .B, 1 | -2) => 2,\n  _ => 3,\n}\n",
+    // Comments stay with the patterns.
+    "case s {\n  // first\n  .Circle // round\n    // second\n    | .Ball // round too\n    | .Dot => 1, // small\n  _ => 3,\n}\n",
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), source)
+  }
+
+  long := "case s {\n  .ALongNameOfSomething | .AnotherLongNameOfSomething | .SomethingElse(one, _) | .SomethingElseAgain(_, one) | .AndMore(one) => one,\n  _ => 3,\n}\n"
+  wanted := "case s {\n  .ALongNameOfSomething | .AnotherLongNameOfSomething | .SomethingElse(one, _)\n    | .SomethingElseAgain(_, one) | .AndMore(one) => one,\n  _ => 3,\n}\n"
+  try assert.equal(try quick_fixes.formatted(long), wanted)
+  try assert.equal(try quick_fixes.formatted(wanted), wanted)
+  try assert.equal(
+    try quick_fixes.formatted("case s { .A|\n.B|Shape . C => 1, _=>2 }"),
+    "case s {\n  .A | .B | Shape.C => 1,\n  _ => 2,\n}\n",
+  )
+}
+
+fn code_of(source: String, name: String) String!String {
+  codegen_harness.user_func_wat("${types}\n${source}", name)
+}
+
+fn times(text: String, part: String) Int {
+  text.split(part).len() - 1
+}
+
+// The body of the arm stands in the code once, whichever way the code finds the arm.
+test "the code of an arm is there once" {
+  shapes := "[Shape.Dot, .Line(1), .Circle(1.0), .Ball(2.0), .Rect(1.0, 2.0), .Named(\"\", 1.0)]"
+  for (ty, values, arms) in [
+    // By a jump, with and without variables.
+    (
+      "Shape",
+      shapes,
+      ".Circle(r) | .Ball(r) | .Rect(_, r) => r.to_int() + 77777, .Dot => 1, _ => 2",
+    ),
+    ("Shape", shapes, ".Circle(_) | .Ball(_) | .Dot => \"\${it}\".len() + 77777, _ => 2"),
+    // By one test after the other.
+    ("Int!Int", "[Result.Ok(1), .Err(2)]", ".Ok(n) | .Err(n) => n + 77777"),
+    (
+      "Color?",
+      "[Option.Some(Color.Red), .None]",
+      ".Some(.Red | .Blue) | .None => \"\${it}\".len() + 77777, _ => 1",
+    ),
+    (
+      "(Shape, Int)",
+      "[(Shape.Dot, 1)]",
+      "(.Circle(r) | .Ball(r), n) => r.to_int() + n + 77777, _ => 2",
+    ),
+    ("Int", "[1, 2]", "1 | 2 | 300000 => it + 77777, _ => 2"),
+    // Texts, by their length and bytes.
+    (
+      "String",
+      "[\"a\", \"b\"]",
+      "\"ab\" | \"cd\" | \"abc\" => it.len() + 77777, \"x\" | \"y\" => 1, _ => 2",
+    ),
+    ("String", "[\"a\", \"b\"]", "\"ab\" | \"cd\" => it.len() + 77777, _ => 2"),
+  ] {
+    // In the middle of a function, and at its end.
+    for body in ["n := case it { ${arms} }\n  n + \"\${it}\".len()", "case it { ${arms} }"] {
+      code := try code_of(
+        "fn f(it: ${ty}) Int {\n  ${body}\n}\nfor v in ${values} { println(f(v)) }",
+        "f",
+      )
+      try assert.ok(times(code, "77777") == 1, "${arms}:\n${code}")
+    }
+  }
+}
+
+test "numbers of one arm are looked up in a table too" {
+  table := "array.get $rt_types__ArrayI64"
+  code := try code_of(
+    "fn f(n: Int) Int { case n { 4 | 6 | 9 | 11 => 30, 2 => 28, _ => 31 } }\nprintln(f(1))",
+    "f",
+  )
+  try assert.ok(code.contains(table), code)
+  same := try code_of(
+    "fn f(n: Int) Int { case n { 4 => 30, 6 => 30, 9 => 30, 11 => 30, 2 => 28, _ => 31 } }\nprintln(f(1))",
+    "f",
+  )
+  try assert.equal(code, same)
+}
+
+test "the variants of one arm are jumped to like those of several" {
+  code := try code_of(
+    "fn f(c: Color) Int { case c { .Red | .Green => 1, .Blue => 2 } }\nprintln(f(.Red))",
+    "f",
+  )
+  try assert.ok(code.contains("br_table"), code)
+}
+
+program :=
+  \\type Shape = { Circle(Int), Ball(Int), Rect(Int, Int), Dot }
+  \\
+  \\fn size(s: Shape) Int {
+  \\  case s {
+  \\    .§Circle§(§r§) | .§Ball§(§r§) | Shape.Rect(_, §r§) => §r§ + 1,
+  \\    .Dot => 0,
+  \\  }
+  \\}
+  \\
+
+test "hover" {
+  c := editor.in_folder("/pattern_alternatives").open("main.tw", program.replace("§", "")).pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  _ := try c.see(
+    "main.tw",
+    program,
+    ["Shape.Circle(Int)", "Int", "Shape.Ball(Int)", "Int", "Int", "Int"],
+  )
+}
+
+test "a rename changes a name in all patterns of the arm and in the arm" {
+  try assert_renames(
+    [
+      (
+        "main",
+        "type Shape = { Circle(Int), Ball(Int), Rect(Int, Int), Dot }\nr := 1\nfn size(s: Shape) Int {\n  case s {\n    .Circle(«r») | .Ball(«r») | .Rect(_, «r») => fn() { «r» + 1 }(),\n    .Dot => r,\n  }\n}\n",
+      ),
+    ],
+    "radius",
+  )
+  try assert_renames(
+    [
+      (
+        "main",
+        "type Shape = { Circle(Int), «Ball»(Int), Dot }\nfn f(s: Shape?) Int {\n  case s {\n    .Some(.Circle(r) | .«Ball»(r)) => r,\n    .Some(.Dot | Shape.«Ball»(_)) | .None => 0,\n  }\n}\n",
+      ),
+    ],
+    "Round",
+  )
+}

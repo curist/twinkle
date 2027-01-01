@@ -28,6 +28,7 @@ pub fn collect_pattern_bindings(pattern: CorePattern, out: Dict<Int, Bool>) Dict
 
       result
     },
+    .AnyOf(alternatives) => collect_pattern_bindings(alternatives[0], out),
     .Wildcard => out,
     .LitInt(_) => out,
     .LitBool(_) => out,

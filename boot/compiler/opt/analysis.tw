@@ -45,7 +45,11 @@ fn max_local_in_pattern(pat: CorePattern, m: Int) Int {
 
       r
     },
-    _ => m,
+    .AnyOf(alternatives) => max_local_in_pattern(alternatives[0], m),
+    .Wildcard => m,
+    .LitInt(_) => m,
+    .LitBool(_) => m,
+    .LitStr(_) => m,
   }
 }
 
@@ -77,7 +81,11 @@ fn bound_by_pattern(pattern: CorePattern, out: Vector<Int>) Vector<Int> {
   case pattern {
     .Var(local) => out.append(local.id),
     .Variant(_, _, fields) => fields.fold(out, fn(acc, f) { bound_by_pattern(f, acc) }),
-    _ => out,
+    .AnyOf(alternatives) => bound_by_pattern(alternatives[0], out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
   }
 }
 
