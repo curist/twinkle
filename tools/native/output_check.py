@@ -302,15 +302,14 @@ def main():
             got = fits(outcome(place, case, wasm, False), want)
             expect(f'on Wasm: {place}, {case}', got[0] if other else got, other[0] if other else want)
 
-        # Deno has a buffer of its own for its output. tools/js_runtime/slow_reader.test.mjs is about pipes there, and about Node.
-        if target or not shutil.which('deno'):
-            print('left out: a terminal that Deno writes to, which needs Deno on the system of the programs', flush=True)
+        # tools/js_runtime/slow_reader.test.mjs is about pipes there.
+        scripts = f'{ROOT}/tools/js_runtime'
+        if target:
+            print('left out: a slow terminal on Wasm, which needs Node on the system of the programs', flush=True)
         else:
-            scripts = f'{ROOT}/tools/js_runtime'
-            with open(f'{ROOT}/tools/deno_v8_flags') as f:
-                deno = ['deno', 'run', '--no-check', '-A', f'--v8-flags={f.read().strip()}', '--preload', f'{scripts}/fixtures/tells_of_waits.mjs', f'{scripts}/deno_main.mjs', 'run', slow_program, '--']
+            slow = [shutil.which('node'), '--import', f'{scripts}/fixtures/tells_of_waits.mjs', f'{scripts}/node_main.mjs', 'run', slow_program, '--']
             for case, code in (('little', 0), ('much', 0), ('both', 0), ('fails', 1)):
-                expect(f'on Wasm: a slow reader, terminal, {case}', what_is_wrong([shutil.which('deno'), *deno[1:]], 'terminal', case, 'reads', code), None)
+                expect(f'on Wasm: a slow reader, terminal, {case}', what_is_wrong(slow, 'terminal', case, 'reads', code), None)
 
         for i, (name, file, pattern, replacement, shows) in enumerate(LATE):
             problem = copy_of_runtime(f'{folder}/late_{i}', file, pattern, replacement)

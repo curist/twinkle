@@ -97,17 +97,28 @@ pub fn keep_asked_after(disk: Disk, before: Int) Disk {
   disk
 }
 
-/// Whether each known file still has the text that is known. Files that nobody asked for are not missed.
-pub fn is_current(disk: Disk) Bool {
-  now := disk.next_round()
-  disk.files
-    .keys()
-    .all(fn(path) {
-      case (disk.files[path], now.read(path)) {
-        (.Some(known), .Ok(found)) => known.hash == found.hash,
-        _ => false,
-      }
-    })
+/// The disk if each known file still has the text that is known. Files that nobody asked for are not missed.
+///
+/// Most files only have to be looked at for this. The others are read again, until they are settled. This is kept in the result,
+/// so that the next one who asks need not do the same.
+pub fn still_current(disk: Disk) Disk? {
+  for path, file in disk.files {
+    was_settled := case file.look {
+      .BuiltIn => continue,
+      .OnDisk(seen) => seen.is_settled,
+    }
+    found := try disk.look_again(path, file).ok()
+
+    if found.hash != file.hash {
+      return .None
+    }
+
+    if !was_settled {
+      disk.files[path] = found
+    }
+  }
+
+  .Some(disk)
 }
 
 pub fn exists(disk: Disk, path: String) Bool {

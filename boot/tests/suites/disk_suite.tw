@@ -103,6 +103,54 @@ fn test_forgets(folder: String) Void!String {
   .Ok
 }
 
+fn test_still_current(folder: String) Void!String {
+  (path, other) := ("${folder}/a.tw", "${folder}/b.tw")
+  clock := Cell.new(0.0)
+  start := disk.with_clock(fn() { clock.get() })
+
+  for file in [path, other] {
+    write(file, "x := 1\n")
+    start = (try asked(start, file))._0
+  }
+
+  // What this look has learned is not lost, so the texts need not be read for each look.
+  clock.set(5000.0)
+  files := try start.still_current().ok_or("nothing has changed")
+  try assert.is_true(try is_trusted(files, path))
+  try assert.is_true(try is_trusted(files, other))
+
+  // A change that looks like nothing shows as long as the file is not settled. Another one shows always.
+  write(path, "x := 2\n")
+  try assert.is_true(start.still_current().is_none())
+  write(path, "x := 1\n")
+  try assert.is_true(start.still_current().is_some())
+  write(other, "x := 12\n")
+  try assert.is_true(files.still_current().is_none())
+  write(other, "x := 1\n")
+  try fs.remove(path).map_err(fs.to_string)
+  try assert.is_true(files.still_current().is_none())
+  .Ok
+}
+
+// Each of them looks at all files.
+fn test_searches(folder: String) Void!String {
+  source := "use lib\nx := lib.twice(1)\n"
+  write("${folder}/lib.tw", "pub fn twice(n: Int) Int { 2 * n }\n")
+  write("${folder}/main.tw", source)
+
+  for method in ["textDocument/references", "textDocument/rename"] {
+    clock := Cell.new(0.0)
+    start := editor.in_folder(folder)
+    start.server.query_cache.disk = disk.with_clock(fn() { clock.get() })
+    c := start.open("main.tw", source).pause()
+    clock.set(5000.0)
+    after := c.ask(method, "main.tw", source.index_of("twice").unwrap()).client
+    try assert.is_true(try is_trusted(after.server.query_cache.disk, "${folder}/lib.tw"))
+  }
+
+  .Ok
+}
+
 // Whoever keeps a store and analyzes again must not need to know of rounds.
 fn test_each_analysis(folder: String) Void!String {
   path := "${folder}/main.tw"
@@ -173,6 +221,11 @@ pub fn suite() runner.Suite {
     )
     .test("a change of the same size is seen", fn() { in_new_folder(test_same_size) })
     .test("all who ask in a round get the same", fn() { in_new_folder(test_one_round) })
+    .test(
+      "a look at all files says whether they are current",
+      fn() { in_new_folder(test_still_current) },
+    )
+    .test("a search keeps what it has seen of the files", fn() { in_new_folder(test_searches) })
     .test(
       "each analysis sees what has changed since the last one",
       fn() { in_new_folder(test_each_analysis) },
