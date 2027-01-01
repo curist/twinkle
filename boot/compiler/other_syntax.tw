@@ -135,7 +135,9 @@ fn without_follow_ups(scan: Scan, diags: Vector<DiagKind>) Vector<DiagKind> {
     // What is on the same line as the error before, or the very next that the parser has read.
     follows := is_lost(d) and last_end >= 0 and scan.is_near(last_end, span.start())
 
-    if last_end < span.end() {
+    // Behind a `;`, the parser goes on as on a new line, so nothing follows from that.
+    is_semicolon := !is_lost(d) and scan.source.slice(span.start(), span.end()) == ";"
+    if last_end < span.end() and !is_semicolon {
       last_end = span.end()
     }
 
