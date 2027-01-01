@@ -142,12 +142,11 @@ pub fn default_options() RunOptions {
   .{ filter: env_filter(), color: env_color_enabled(), report: env_report() }
 }
 
-fn matches_filter(filter: String?, suite_name: String, test_name: String) Bool {
-  case filter {
-    .Some(f) => {
-      // Support matching by bare test name or fully-qualified suite::test.
-      test_name.contains(f) or "${suite_name}::${test_name}".contains(f)
-    },
+/// Whether a run with these options has the test `test_name` of the suite `suite_name`. The filter is a part of the name of the test, or of
+/// `suite::test`.
+pub fn chooses(opts: RunOptions, suite_name: String, test_name: String) Bool {
+  case opts.filter {
+    .Some(f) => test_name.contains(f) or "${suite_name}::${test_name}".contains(f),
     .None => true,
   }
 }
@@ -311,7 +310,7 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
   costs: Vector<Cost> = []
 
   for t in s.tests {
-    if matches_filter(opts.filter, s.name, t.name) {
+    if opts.chooses(s.name, t.name) {
       before := opts.clock()
       outcome := t.run()
       if opts.report == .Costs {
