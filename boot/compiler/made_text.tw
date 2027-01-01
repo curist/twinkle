@@ -20,7 +20,11 @@ use lib.source.span.{Span}
 pub quoting: String = "quoted"
 
 /// The functions that a made one calls.
-pub type TextOps = .{ concat: FuncId, quoted: FuncId }
+pub type TextOps = .{
+  concat: FuncId,
+  // The linker keeps it only for a program that shows a string inside of another value.
+  quoted: FuncId?,
+}
 
 pub type TextFunction = .{ params: Vector<Param>, body: CoreExpr }
 
@@ -210,7 +214,7 @@ fn joined(b: TextBuilder, pieces: Vector<Piece>) CoreExpr {
 
 fn text_of_part(b: TextBuilder, value: CoreExpr) CoreExpr {
   case value.ty {
-    .String => b.call(b.ops.quoted, [value]),
+    .String => b.call(b.ops.quoted.unwrap(), [value]),
     _ => b.expr(.ContractCall(.Stringify, "to_string", value, []), .String),
   }
 }
