@@ -1,0 +1,178 @@
+//! One program with all mistakes in the collector, so that it is compiled once and not once for each.
+//!
+//! A mistake changes what a function does. The function gets a copy with the change, under a name of its own, and asks at its start which mistake is on.
+//! So mistakes in the same line do not disturb each other, and the code without a mistake is that of the real collector.
+
+use compiler.artifacts.{Target}
+use compiler.codegen.linker.{LinkedModule}
+use tests.helpers.collector_mistakes.{Mistake}
+use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
+use tests.helpers.programs
+
+// A function of a file: `pub ` or nothing, then `fn name(...) R {`, then the rest up to the `}` at the margin. And the parameters without their types.
+type Function = .{
+  start: Int,
+  visible: String,
+  name: String,
+  params: String,
+  head: String,
+  body: String,
+}
+
+// What a function does after a change.
+type Changed = .{ file: String, name: String, body: String }
+
+/// The last argument for a program of `compile`.
+pub fn argument(number: Int) String {
+  "mistake=${number}"
+}
+
+/// The program `boot/tests/collector/<name>.tw` with all of `mistakes`, whose numbers begin with 1. It is linked without the check of the collector, which
+/// does not allow the variable that says which one is on.
+pub fn compile(target: Target, name: String, mistakes: Vector<Mistake>) Result<LinkedModule, String> {
+  // By file, and then by function.
+  copies: Dict<String, Dict<String, Vector<(Int, String)>>> = Dict.new()
+  for m, i in mistakes {
+    for c in try changed_functions(m) {
+      of_file := copies.get(c.file).unwrap_or(Dict.new())
+      of_file[c.name] = of_file.get(c.name).unwrap_or([]).append((i + 1, c.body))
+      copies[c.file] = of_file
+    }
+  }
+  texts: Dict<String, String> = Dict.new()
+  numbers := Edit.{
+    file: "tests/collector/which_mistake.tw",
+    from: "most := 0",
+    to: "most := ${mistakes.len()}",
+  }
+  texts[numbers.file] = try numbers.applied(try collector_programs.text_of(numbers.file))
+  for file, of_file in copies {
+    texts[file] = try with_copies(file, of_file)
+  }
+  .Ok(programs.link_unverified(try collector_programs.compile_with(target, name, texts)))
+}
+
+// The functions that the mistake changes, each once.
+fn changed_functions(m: Mistake) Result<Vector<Changed>, String> {
+  found: Vector<Changed> = []
+  for edit in m.edits {
+    text := try collector_programs.text_of(edit.file)
+
+    // Says whether it is there once.
+    try edit.applied(text)
+    at := text.index_of(edit.from).unwrap()
+    functions := try functions_in(text)
+    f := try functions
+      .find(fn(f) { f.start <= at and at + edit.from.len() <= f.end() })
+      .ok_or("${m.name}: this is not inside of one function of boot/${edit.file}")
+
+    // Two changes in the same function are in the same copy.
+    before := found.position(fn(c) { c.file == edit.file and c.name == f.name })
+    body := case before {
+      .Some(i) => found[i].body,
+      .None => f.body,
+    }
+    text = try edit.applied("${f.head}${body}")
+    if !text.starts_with(f.head) {
+      return .Err("${m.name}: this changes more than what `${f.name}` does")
+    }
+    changed := Changed.{ file: edit.file, name: f.name, body: text[f.head.len()..text.len()] }
+    case before {
+      .Some(i) => found[i] = changed,
+      .None => found = .append(changed),
+    }
+  }
+  .Ok(found)
+}
+
+fn with_copies(file: String, copies: Dict<String, Vector<(Int, String)>>) Result<String, String> {
+  text := try collector_programs.text_of(file)
+  out := "use tests.collector.which_mistake\n\n"
+  at := 0
+  for f in try functions_in(text) {
+    case copies.get(f.name) {
+      .Some(own) => {
+        out = "${out}${text[at..f.start]}${f.with_choice(own)}"
+        at = f.end()
+      },
+      .None => {},
+    }
+  }
+  .Ok("${out}${text[at..text.len()]}")
+}
+
+// The function that asks, the one without a mistake, and a copy for each mistake.
+fn with_choice(f: Function, copies: Vector<(Int, String)>) String {
+  choices := copies
+    .map(fn(c) {
+      "    ${c._0} => ${f.name}_${c._0}(${f.params}),\n"
+    })
+    .join("")
+  asks := "${f.visible}${f.head}\n  case which_mistake.number {\n${choices}    _ => ${f.name}_right(${f.params}),\n  }\n}"
+  [asks, f.copy("right", f.body)]
+    .concat(
+      copies.map(fn(c) {
+        f.copy("${c._0}", c._1)
+      }),
+    )
+    .join("\n\n")
+}
+
+fn copy(f: Function, ending: String, body: String) String {
+  start := "fn ${f.name}"
+  "${start}_${ending}${f.head[start.len()..f.head.len()]}${body}"
+}
+
+fn end(f: Function) Int {
+  f.start + f.visible.len() + f.head.len() + f.body.len()
+}
+
+// The formatter writes the first line and the last one of each function at the margin, and nothing of it between them but the `)` of a long list of
+// parameters.
+fn functions_in(text: String) Result<Vector<Function>, String> {
+  functions: Vector<Function> = []
+  at := 0
+  start := -1
+  for line in text.split("\n") {
+    if line.starts_with("fn ") or line.starts_with("pub fn ") {
+      start = at
+    }
+    at = at + line.len()
+    if line == "}" and start >= 0 {
+      functions = .append(try function(start, text[start..at]))
+      start = -1
+    }
+    at = .inc()
+  }
+  .Ok(functions)
+}
+
+fn function(start: Int, text: String) Result<Function, String> {
+  visible := if text.starts_with("pub ") {
+    "pub "
+  } else {
+    ""
+  }
+  rest := text[visible.len()..text.len()]
+  open := try rest.index_of("(").ok_or("no function: ${text}")
+  close := try rest.index_of(")").ok_or("no function: ${text}")
+  begins := try rest.index_of("{\n").ok_or("no body: ${text}")
+  params := rest[open + 1..close]
+
+  // The collector has no functions with types as parameters, and none that take a function.
+  if rest[0..open].contains("<") or params.contains("(") or begins < close {
+    return .Err("a function of another kind: ${text}")
+  }
+  names := params.split(",").map(fn(p) { p.split(":")[0].trim() }).filter(fn(p) { p != "" })
+  .Ok(
+    .{
+      start,
+      visible,
+      name: rest["fn ".len()..open],
+      params: names.join(", "),
+      head: rest[0..begins + 1],
+      body: rest[begins + 1..rest.len()],
+    },
+  )
+}

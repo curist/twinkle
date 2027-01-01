@@ -33,6 +33,22 @@ pub fn compile_for(target: Target, name: String, edits: Vector<Edit>) Result<
   PipelineArtifacts,
   String,
 > {
+  texts: Dict<String, String> = Dict.new()
+  for edit in edits {
+    text := case texts.get(edit.file) {
+      .Some(text) => text,
+      .None => try text_of(edit.file),
+    }
+    texts[edit.file] = try edit.applied(text)
+  }
+  compile_with(target, name, texts)
+}
+
+/// The same with other texts for some files, by their names.
+pub fn compile_with(target: Target, name: String, texts: Dict<String, String>) Result<
+  PipelineArtifacts,
+  String,
+> {
   sources := overlay.empty()
   for folder in ["collector", "tests/collector"] {
     for entry in try fs
@@ -40,7 +56,14 @@ pub fn compile_for(target: Target, name: String, edits: Vector<Edit>) Result<
       .map_err(fn(_) {
         "no folder boot/${folder}"
       }) {
-      sources = .put(try document("${folder}/${entry.name}", edits))
+      file := "${folder}/${entry.name}"
+      text := case texts.get(file) {
+        .Some(text) => text,
+        .None => try text_of(file),
+      }
+      sources = .put(
+        .{ identity: identity.from_path(path.join(core_lib.root, file)), text, version: .None },
+      )
     }
   }
 
@@ -66,20 +89,20 @@ pub fn check(linked: LinkedModule) Result<Void, String> {
   check_collector(linked)
 }
 
-fn document(file: String, edits: Vector<Edit>) Result<overlay.OverlayDocument, String> {
-  text := try fs
+/// A file of the collector or of its tests.
+pub fn text_of(file: String) Result<String, String> {
+  fs
     .read_text("boot/${file}")
     .map_err(fn(_) {
       "cannot read boot/${file}"
     })
-  for edit in edits {
-    if edit.file == file {
-      parts := text.split(edit.from)
-      if parts.len() != 2 {
-        return .Err("boot/${file} has `${edit.from}` ${parts.len() - 1} times and not once")
-      }
-      text = parts.join(edit.to)
-    }
+}
+
+/// The text after the change, or what is wrong with it.
+pub fn applied(edit: Edit, text: String) Result<String, String> {
+  parts := text.split(edit.from)
+  if parts.len() != 2 {
+    return .Err("boot/${edit.file} has `${edit.from}` ${parts.len() - 1} times and not once")
   }
-  .Ok(.{ identity: identity.from_path(path.join(core_lib.root, file)), text, version: .None })
+  .Ok(parts.join(edit.to))
 }

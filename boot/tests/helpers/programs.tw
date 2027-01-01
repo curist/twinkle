@@ -9,6 +9,7 @@ use @std.proc
 use commands.from_memory.{this_machine}
 use compiler.artifacts.{CompileError, Forms, PipelineArtifacts, Target}
 use compiler.codegen.codegen
+use compiler.codegen.codegen.{Runtime}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.make_image.{make_image}
 use compiler.codegen.wasm.{emit_linked_wasm}
@@ -51,11 +52,19 @@ pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> 
 
 /// The program before it becomes bytes, for tests that look into it or change it.
 pub fn link(artifacts: PipelineArtifacts) LinkedModule {
-  made := case artifacts.opt.switches {
+  runtime_of(artifacts).link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
+}
+
+/// Like `link`, without the checks of what is linked.
+pub fn link_unverified(artifacts: PipelineArtifacts) LinkedModule {
+  runtime_of(artifacts).link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, [])
+}
+
+fn runtime_of(artifacts: PipelineArtifacts) Runtime {
+  case artifacts.opt.switches {
     .AtWaits => runtime,
     .Anywhere => native_runtime,
   }
-  made.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {

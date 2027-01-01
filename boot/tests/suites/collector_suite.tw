@@ -9,23 +9,24 @@ use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use tests.helpers.collector_mistakes
 use tests.helpers.collector_programs
 use tests.helpers.collector_programs.{Edit}
+use tests.helpers.collector_with_mistakes
 use tests.helpers.programs
 
-// A program that says nothing, with these changes. So it needs no positions for traces either.
-fn compiled(edits: Vector<Edit>) Result<Vector<Byte>, String> {
-  artifacts := try collector_programs.compile("run_silently", edits)
+// A program that says nothing, so it needs no positions for traces either.
+fn compiled() Result<Vector<Byte>, String> {
+  artifacts := try collector_programs.compile("run_silently", [])
   artifacts.strip_debug = true
   .Ok(programs.runnable(artifacts))
 }
 
-// The one without changes. Most tests run it, so the first of them compiles it for all.
+// Most tests run it, so the first of them compiles it for all.
 unchanged: Cell<Vector<Byte>?> = Cell.new(.None)
 
 fn run(args: Vector<String>) Result<Int, String> {
   program := case unchanged.get() {
     .Some(p) => p,
     .None => {
-      p := try compiled([])
+      p := try compiled()
       unchanged.set(.Some(p))
       p
     },
@@ -149,15 +150,37 @@ fn test_limit() Result<Void, String> {
 }
 
 fn test_wrong_results() Result<Void, String> {
-  for m in collector_mistakes.wrong_results {
+  mistakes := collector_mistakes.wrong_results
+  linked := try collector_with_mistakes.compile(programs.target, "run_silently", mistakes)
+  program := programs.runnable_linked(linked)
+
+  // Exit code 0 if nothing is wrong.
+  run := fn(args: Vector<String>, number: Int) { programs.run(
+    program,
+    ["run_silently"].concat(args).append(collector_with_mistakes.argument(number)),
+  ) }
+
+  // The same tests pass if no mistake is on.
+  passed: Dict<String, Bool> = Dict.new()
+  for m, i in mistakes {
     case m.noticed {
-      .ByTest(args, _) => if programs.run(try compiled(m.edits), ["run_silently"].concat(args)) == 0 {
-        return .Err("nobody notices: ${m.name}")
+      .ByTest(args, _) => {
+        if !passed.has(args.join(" ")) {
+          if run(args, 0) != 0 {
+            return .Err("this fails without a mistake: ${args.join(" ")}")
+          }
+          passed[args.join(" ")] = true
+        }
+        if run(args, i + 1) == 0 {
+          return .Err("nobody notices: ${m.name}")
+        }
       },
       .ByCompiler(_) => return .Err("${m.name} is not for a test"),
     }
   }
-  .Ok
+
+  // A number that no mistake has is an error before the test begins.
+  assert.is_true(run(["shapes"], mistakes.len() + 1) != 0 and run(["shapes"], -1) != 0)
 }
 
 // ── The check against allocation ───────────────────────────────────────
