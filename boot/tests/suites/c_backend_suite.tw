@@ -634,7 +634,7 @@ fn test_a_program() Result<Void, String> {
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("\"hello\""))
   try assert.is_true(c.contains("int main("))
-  assert.is_true(c.contains("program, 0);"))
+  assert.is_true(c.contains(".run = program, .run_task = 0,"))
 }
 
 // The scheduler is in C, and runs the function of a task through one of the program.
@@ -642,7 +642,7 @@ fn test_a_program_with_tasks() Result<Void, String> {
   artifacts := try programs.compile_native("Task.spawn(fn() { println(\"hello\") }).await()\n")
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("static tw_ref call(tw_ref function) {"))
-  assert.is_true(c.contains("program, call);"))
+  assert.is_true(c.contains(".run = program, .run_task = call,"))
 }
 
 // Each call says so, unless somebody has named the function as harmless. So nobody can forget a new one.
@@ -676,10 +676,10 @@ fn test_where_tests_begin() Result<Void, String> {
   options.starts = .ForBlocks(3)
   blocks := all_files(try emit_c(linked, options).map_err(fn(p) { p.join(" ") }))
   try assert.str_contains(blocks, "tw_tests_begin();")
-  try assert.str_contains(blocks, "tw_main_of_tests(3, argc")
+  try assert.str_contains(blocks, ".start = TW_HAS_TEST_BLOCKS, .test_blocks = 3,")
   options.starts = .AsTest
   whole := all_files(try emit_c(linked, options).map_err(fn(p) { p.join(" ") }))
-  assert.str_contains(whole, "tw_main_of_tests(0, argc")
+  assert.str_contains(whole, ".start = TW_IS_A_TEST,")
 }
 
 // C has the functions for raw memory, for real addresses. The ones for Wasm are left out.

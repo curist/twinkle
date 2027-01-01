@@ -151,4 +151,4 @@ static void program(void) {
   puts("end");
 }
 
-int main(int argc, char **argv) { tw_main(argc, argv, 0, 0, program, work); }
+int main(int argc, char **argv) { tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = work}); }

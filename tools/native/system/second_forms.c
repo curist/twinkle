@@ -223,4 +223,4 @@ static void test(void) {
   puts(wrong ? "wrong" : "right");
 }
 
-int main(int argc, char **argv) { tw_main(argc, argv, 16, 65536, test, 0); }
+int main(int argc, char **argv) { tw_main(argc, argv, &(struct tw_program){.run = test, .first_pages = 16, .most_pages = 65536}); }

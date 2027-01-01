@@ -5,17 +5,25 @@
 //   TW_IDS_OF_PROGRAM     how many ids these can have. Not all of them have a type
 //
 // Clang fills in sizes and places, so they cannot differ from what the program does.
+//
+// Then TW_TABLES is what `struct tw_program` gets of these, of `tw_globals` and of the tables for traces.
 #pragma once
 
 #include "twinkle.h"
 
 #define TW_ALL_TYPES(RECORD, ARRAY) TW_TYPES_OF_RUNTIME(RECORD, ARRAY) TW_TYPES_OF_PROGRAM(RECORD, ARRAY)
 
-const uint32_t tw_type_count = TW_FIRST_OF_PROGRAM + TW_IDS_OF_PROGRAM;
+#define TW_TABLES TW_TABLE_OF_NAMES TW_TABLES_OF_COLLECTOR TW_TABLES_OF_TRACES
 
+#ifdef TW_RENDERER
+// Its objects are never looked at.
+#define TW_TABLE_OF_NAMES
+#else
 #define TW_NAME_OF_TYPE(id, T, ...) [id] = #T,
-const char *const tw_type_names[TW_FIRST_OF_PROGRAM + TW_IDS_OF_PROGRAM] = {
+static const char *const tw_type_names[TW_FIRST_OF_PROGRAM + TW_IDS_OF_PROGRAM] = {
     [TW_NO_TYPE] = "nothing", TW_ALL_TYPES(TW_NAME_OF_TYPE, TW_NAME_OF_TYPE)};
+#define TW_TABLE_OF_NAMES .type_names = tw_type_names, .type_count = TW_FIRST_OF_PROGRAM + TW_IDS_OF_PROGRAM,
+#endif
 
 #ifdef TW_COLLECTOR
 // The table that boot/collector/object.tw describes. Behind it is a list for each record with references: where in an
@@ -38,7 +46,15 @@ static const struct tw_type_table {
     {TW_ALL_TYPES(TW_ENTRY_OF_RECORD, TW_ENTRY_OF_ARRAY)},
     {TW_ALL_TYPES(TW_REFERENCES_OF_RECORD, TW_NOTHING)},
 };
-const struct tw_type *const tw_types = tw_type_table.types;
+#define TW_TABLES_OF_COLLECTOR .types = tw_type_table.types, .globals = tw_globals, .global_count = tw_global_count,
+#else
+#define TW_TABLES_OF_COLLECTOR
+#endif
+
+#ifdef TW_TRACES
+#define TW_TABLES_OF_TRACES .call_tables = tw_call_tables, .positions = tw_positions, .positions_size = tw_positions_size,
+#else
+#define TW_TABLES_OF_TRACES
 #endif
 
 #ifdef TW_TASK_CHECK

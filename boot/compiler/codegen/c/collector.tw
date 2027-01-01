@@ -129,8 +129,8 @@ pub fn root_lines(names: Vector<String>) Vector<String> {
   list := collect name in names {
     "  &${name},"
   }
-  ["tw_ref *const tw_globals[] = {"]
+  ["static tw_ref *const tw_globals[] = {"]
     .concat(list)
     .append("  0};")
-    .append("const uint32_t tw_global_count = ${names.len()};")
+    .append("static const uint32_t tw_global_count = ${names.len()};")
 }

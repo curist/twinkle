@@ -305,13 +305,11 @@ void tw_tests_begin(void) {
   tw_prepares_tests = true;
 }
 
-_Noreturn void tw_main_of_tests(int64_t count, int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
-                                tw_ref (*call)(tw_ref)) {
-  blocks = count;
+void tw_begin_as_test(void) {
+  blocks = tw_program.test_blocks;
   what = WAITS;
   uint32_t processors = tw_usable_processors("");
   if (blocks) tw_tests_at_once = blocks < processors ? (uint32_t)blocks : processors;
-  tw_main(argc, argv, memory_pages, most_pages, program, call);
 }
 
 // ── In `twk` ──────────────────────────────────────────────────────────────────────────────

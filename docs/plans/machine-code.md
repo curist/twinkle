@@ -457,8 +457,8 @@ Seen in the code, for stage 2:
 
 **One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/machine_code/program.c` does it for the tests: types, globals and addresses of C functions come from a list, the collector is compiled once.
 
-- **The `.c` files of the runtime know nothing of a program** but these names, which the linker connects: the table of types with its length and their names, the list of globals, the tables for traces, and the function to run. One compiled runtime could get them from memory. They are
-  constants there. `tables.c` has them as variables instead, which are filled in before `tw_main`.
+- **The `.c` files of the runtime know nothing of a program** but what `struct tw_program` in `tools/native/twinkle.h` says: the table of types with its length and their names, the list of globals, the tables for traces, the linear memory, and the functions to run. `tw_main` takes it as an
+  argument, so the C of a program and a loader give the same. It is an argument and no variable of the program, because the program that shows errors has a `main` too, which starts when the first one has failed and would replace the tables that it is about to read.
 - **The ids of the runtime's own types come first** and are the same in each program.
 - **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. `runtime.c` in `tools/native/machine_code` compiles the
   headers once, with the types as the compiler writes them for C, and gives each function a name in a table.
@@ -542,7 +542,6 @@ An error prints the same text as on Wasm and through C. `boot/compiler/codegen/n
 - **From an address to a call:** the encoder notes the place behind each call, with where in the source it was made. That includes the checks whether a task should stop and the calls that end the program with an error. Through C, `twk` has to find this in the assembly of clang.
 - **From a call to the source:** where the C backend has a line of C, we have a number that grows by one when the place in the source changes. `lib/debug/native_positions.tw` does not notice the difference.
 - **Both are behind the constants of the code,** and each table of calls knows its functions by the distance from itself. So they can go into memory or a file as they are.
-- **The runtime wants the positions as an array with a name,** which the linker gives it. A program in memory has none, so `tools/native/machine_code/tables.c` keeps room for them and copies them there. A pointer in the runtime would do without the copy.
 - **A function that our optimizer has put into another one** has no line of its own, as on Wasm.
 
 For the compiler the tables are 1.0 MB behind 11.9 MB of code. Making them costs nothing that can be seen among all else.

@@ -146,7 +146,7 @@ The runtime knows types, globals and trace tables by names that the linker conne
 | `tw_type_names` | Messages about broken objects | At the end |
 | `tw_call_tables`, `tw_positions`, `tw_positions_size` | `twinkle_trace.c` | At the end |
 | All types, for each access or each shared object | `-DTW_DEBUG` and `-DTW_TASK_CHECK` | Often, but only in builds for tests |
-| Linear memory, the program, how a task is called, the number of tests | Arguments of `tw_main` and `tw_main_of_tests` today, and part of the struct then | At the start |
+| Linear memory, the program, how a task is called, the number of tests | Part of the struct | At the start |
 
 So one more pointer costs nothing that could be measured. Two things have to be right, because the program that shows errors is a second program inside of each one:
 

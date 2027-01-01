@@ -19,23 +19,23 @@
 
 // ── The tables ────────────────────────────────────────────────────────────────────────────
 
-// The names in twinkle.h are constants. These reach the variables of tables.c under others.
-extern const uint32_t most_types, most_globals, most_call_tables, most_positions;
-extern const void *types_variable __asm__("_tw_types");
-extern uint32_t type_count_variable __asm__("_tw_type_count");
-extern const char *type_name_variables[] __asm__("_tw_type_names");
-extern void *global_variables[] __asm__("_tw_globals");
-extern uint32_t global_count_variable __asm__("_tw_global_count");
-extern const void *call_table_variables[] __asm__("_tw_call_tables");
-extern char positions_variable[] __asm__("_tw_positions");
-extern size_t positions_size_variable __asm__("_tw_positions_size");
+static struct tw_program all;
 
 _Noreturn static void refuse(const char *text, const char *what) {
   fprintf(stderr, "program: %s%s\n", text, what);
   exit(2);
 }
 
+// The list with one more address. There is always a 0 behind the last one.
+static void *with(void *list, size_t count, const void *at) {
+  const void **longer = realloc(list, (count + 2) * sizeof *longer);
+  if (!longer) refuse("no memory", "");
+  longer[count] = at, longer[count + 1] = 0;
+  return longer;
+}
+
 static struct tw_type *types;
+static const char **type_names;
 static uint32_t *offsets, offset_count, most_offsets, type_count;
 
 static void add_type(uint32_t id, struct tw_type type, const uint32_t *references, const char *name) {
@@ -46,16 +46,16 @@ static void add_type(uint32_t id, struct tw_type type, const uint32_t *reference
     for (uint32_t i = 0; i < type.references; i++) offsets[offset_count++] = references[i];
   }
   types[id] = type;
-  type_name_variables[id] = strdup(name);
+  type_names[id] = strdup(name);
 }
 
 static void start_types(uint32_t count) {
-  if (count > most_types) refuse("too many types", "");
   type_count = count;
   most_offsets = 64 * count + 1000;
   types = calloc(1, count * sizeof *types + most_offsets * sizeof *offsets);
   offsets = (uint32_t *)(types + count);
-  type_name_variables[TW_NO_TYPE] = "nothing";
+  type_names = calloc(count, sizeof *type_names);
+  type_names[TW_NO_TYPE] = "nothing";
 #define ADD_RECORD(id, T, ...)                                                                   \
   {                                                                                              \
     const uint32_t references[] = {__VA_ARGS__};                                                 \
@@ -65,8 +65,7 @@ static void start_types(uint32_t count) {
   add_type(id, (struct tw_type){.size = sizeof(struct T), .element = sizeof(((struct T *)0)->at[0]), \
                                 .references = _Generic(((struct T *)0)->at[0], tw_ref: 1, default: 0)}, 0, #T);
   TW_TYPES_OF_RUNTIME(ADD_RECORD, ADD_ARRAY)
-  types_variable = types;
-  type_count_variable = type_count;
+  all.types = types, all.type_names = type_names, all.type_count = type_count;
 }
 
 // ── What the code calls ───────────────────────────────────────────────────────────────────
@@ -333,8 +332,9 @@ int main(int count, char **args) {
   else if (count != 4) refuse("program CODE PLAN WHICH, or program run CODE PLAN ARG ...", "");
   which = whole ? 0 : args[3];
   size_t plan_size, size = 0;
-  uint32_t first_pages = 0, most_pages = 0, call_tables = 0;
-  tw_ref (*runs_task)(tw_ref) = whole ? 0 : run_task;
+  uint32_t call_tables = 0;
+  all.run = run;
+  all.run_task = whole ? 0 : run_task;
   char *plan = read_file(args[2], &plan_size), *code = 0, *room = 0;
   for (char *line = plan, *next; line && *line; line = next) {
     next = strchr(line, '\n');
@@ -359,25 +359,23 @@ int main(int count, char **args) {
       for (uint32_t i = 0; !element && i < references; i++) at[i] = (uint32_t)number();
       add_type(id, (struct tw_type){.size = bytes, .element = element, .references = references}, at, name);
     } else if (!strcmp(what, "root")) {
-      if (global_count_variable == most_globals) refuse("too many globals", "");
-      global_variables[global_count_variable++] = code + number();
+      size_t at = number();
+      all.globals = with((void *)all.globals, all.global_count++, code + at);
     } else if (!strcmp(what, "c")) {
       void *at = code + number();
       void *f = function(strtok(0, " "));
       memcpy(at, &f, sizeof f);
     } else if (!strcmp(what, "memory")) {
-      first_pages = (uint32_t)number();
-      most_pages = (uint32_t)number();
+      all.first_pages = (uint32_t)number();
+      all.most_pages = (uint32_t)number();
     } else if (!strcmp(what, "runs_task")) {
-      runs_task = (tw_ref (*)(tw_ref))(void *)(code + number());
+      all.run_task = (tw_ref (*)(tw_ref))(void *)(code + number());
     } else if (!strcmp(what, "calls")) {
-      if (call_tables == most_call_tables) refuse("too many tables of calls", "");
-      call_table_variables[call_tables++] = code + number();
-    } else if (!strcmp(what, "positions")) {
       size_t at = number();
-      positions_size_variable = number();
-      if (positions_size_variable > most_positions) refuse("too many positions", "");
-      memcpy(positions_variable, code + at, positions_size_variable);
+      all.call_tables = with((void *)all.call_tables, call_tables++, code + at);
+    } else if (!strcmp(what, "positions")) {
+      all.positions = code + number();
+      all.positions_size = number();
     } else if (!strcmp(what, "start")) {
       start = code + number();
     } else if (!strcmp(what, "call") || !strcmp(what, "trap")) {
@@ -393,5 +391,5 @@ int main(int count, char **args) {
   sys_icache_invalidate(code, size);
   start_profile(code, size);
   if (whole) count -= 2, args += 2;
-  tw_main(count, args, first_pages, most_pages, run, runs_task);
+  tw_main(count, args, &all);
 }

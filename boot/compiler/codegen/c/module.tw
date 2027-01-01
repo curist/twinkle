@@ -636,29 +636,27 @@ pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Starts) Vector<Str
   calls := ends.map(fn(end) {
     "  globals_${end - 1}();"
   })
-  blocks: Int? = case starts {
-    .Once => .None,
-    .ForBlocks(count) => .Some(count),
-    .AsTest => .Some(0),
+
+  // What `struct tw_program` says about it.
+  (is_test, start) := case starts {
+    .Once => (false, "TW_IS_NO_TEST"),
+    .ForBlocks(count) => (true, "TW_HAS_TEST_BLOCKS, .test_blocks = ${count}"),
+    .AsTest => (true, "TW_IS_A_TEST"),
   }
   b := ctx.instrs(calls_of(runtime_starts(linked)), empty_body())
-  if blocks.is_some() {
+  if is_test {
     b = .line("tw_tests_begin();")
   }
   b = ctx.instrs(calls_of(program_starts(linked)), b)
-  memory := case linked.memories.get(0) {
-    .Some(m) => "${m.min_pages}, ${m.max_pages.unwrap_or(65536)}",
-    .None => "0, 0",
+  (first_pages, most_pages) := case linked.memories.get(0) {
+    .Some(m) => (m.min_pages, m.max_pages.unwrap_or(65536)),
+    .None => (0, 0),
   }
   call := call_lines(ctx, linked)
   call_name := if call.len() > 0 {
     "call"
   } else {
     "0"
-  }
-  main := case blocks {
-    .Some(count) => "tw_main_of_tests(${count}, ",
-    .None => "tw_main(",
   }
   functions
     .concat(["", "static void program(void) {"])
@@ -669,7 +667,8 @@ pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Starts) Vector<Str
     .concat([
       "",
       "int main(int argc, char **argv) {",
-      "  ${main}argc, argv, ${memory}, program, ${call_name});",
+      "  tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = ${call_name},",
+      "    .first_pages = ${first_pages}, .most_pages = ${most_pages}, .start = ${start}, TW_TABLES});",
       "}",
     ])
 }

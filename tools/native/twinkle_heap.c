@@ -172,7 +172,8 @@ static void add_words_outside(char *from, char *to) {
 // `words` the stacks of tasks that wait. What the threads have on their stacks and in registers is not among these: there an
 // address cannot be told from a number.
 static void each_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *, char *)) {
-  for (uint32_t i = 0; i < tw_global_count; i++) place(tw_globals[i]);
+  tw_ref *const *globals = tw_program.globals;
+  for (uint32_t i = 0, count = tw_program.global_count; i < count; i++) place(globals[i]);
   for (struct tw_thread *t = tw_threads; t; t = t->next) place(&t->stack->cells_in_update);
   tw_each_task_place(place, weak, words);
 }
@@ -189,7 +190,7 @@ _Noreturn static void mistake(const char *what, int64_t at) {
     uint64_t *words = (uint64_t *)at;
     uint32_t type = words[0] & 0xFFFFFF;
     fprintf(stderr, "  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
-            type < tw_type_count && tw_type_names[type] ? tw_type_names[type] : "no type of the program");
+            type < tw_program.type_count && tw_program.type_names[type] ? tw_program.type_names[type] : "no type of the program");
     for (int i = 1; i <= 8; i++) {
       fprintf(stderr, "  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
               tw_collector_is_sound_reference(heap, (int64_t)words[i]) ? "" : "  no reference");
@@ -447,7 +448,7 @@ void tw_start_heap(void) {
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
-  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, tw_type_count, TW_LEAST_ALLOWANCE);
+  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_program.types, tw_program.type_count, TW_LEAST_ALLOWANCE);
 }
 
 void tw_end_heap(void) {

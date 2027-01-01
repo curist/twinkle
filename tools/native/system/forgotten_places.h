@@ -223,7 +223,7 @@ static _Noreturn void forgotten(uint64_t *at, const struct known *in, tw_ref obj
 #endif
   }
   fprintf(stderr, "error: a place that nobody knows holds an object: %p in %s: %s, and has %" PRIx64 "\n", (void *)at, where,
-          tw_type_names[TW_TYPE(object)] ? tw_type_names[TW_TYPE(object)] : "a type of the runtime", *at);
+          tw_program.type_names[TW_TYPE(object)] ? tw_program.type_names[TW_TYPE(object)] : "a type of the runtime", *at);
   fflush(stderr);
   _exit(70);
 }

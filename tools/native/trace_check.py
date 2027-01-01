@@ -95,6 +95,7 @@ MISTAKES = [
     ('a program goes on after a failed `try`', 'O2', 'twinkle_trace.c', r'if \(__atomic_load_n\(&failed_try, __ATOMIC_ACQUIRE\)\) .*', '', 'top_level/main.tw', 'a value'),
     ('an exit in a `defer` hides a failed `try`', 'O2', 'twinkle_host.h', r'\n  tw_end_after_try\(\);', '', 'top_level/main.tw', 'an exit in a defer'),
     ('an error in a `defer` hides a failed `try`', 'O2', 'twinkle_trace.c', r'if \(f\) message = .*', '', 'top_level/main.tw', 'an error in a defer'),
+    ('what shows errors replaces the tables', 'O2', 'twinkle_trace.c', r'(  renderer->run\(\);)', r'  tw_program = *renderer;\n\1', 'traps.tw', 'divide'),
     ('a program does without its colors', 'O2', 'renderer', r'NO_COLOR', 'NO_COLOUR', 'traps.tw', 'divide'),
 ]
 
@@ -261,8 +262,8 @@ class Check:
         problems = []
         for number, (pattern, replacement) in enumerate([
                 (r'\(size_t\)1 << 30', '(size_t)1 << 12'),  # its memory is full
-                (r'  program\(\);', '  tw_trap("again");'),
-                (r'  program\(\);', '  *(volatile char *)(tw_start_of_stack(TW_STATE) - 1) = 0;')]):  # its stack is full
+                (r'  renderer->run\(\);', '  tw_trap("again");'),
+                (r'  renderer->run\(\);', '  *(volatile char *)(tw_start_of_stack(TW_STATE) - 1) = 0;')]):  # its stack is full
             copy = f'{self.folder}/no_renderer_{number}'
             reason = copy_of_runtime(copy, 'twinkle_trace.c', pattern, replacement)
             if reason:

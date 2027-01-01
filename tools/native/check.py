@@ -101,6 +101,16 @@ def natively(command):
     return [*shlex.split(os.environ.get('NATIVE_RUN', '')), *command]
 
 
+def without_main(texts):
+    """The C of a program as a part of another one, which starts with its tables."""
+    texts = {name: text.replace('int main(', 'int main_of_program(') for name, text in texts.items()}
+    texts['program.c'] += """
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref));
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref)) { return (struct tw_program){.run = run, .run_task = run_task, TW_TABLES}; }
+"""
+    return texts
+
+
 def copy_of_runtime(folder, file=None, pattern='', replacement=''):
     """Copies the runtime, to find out who notices a mistake: `pattern` in `file` becomes `replacement`. Gives
     a reason if that is not possible."""

@@ -6,10 +6,6 @@
 
 #include <unistd.h>
 
-const unsigned char *const tw_call_tables[] = {0};
-const char tw_positions[] = "";
-const size_t tw_positions_size = 0;
-
 static const char *how;
 static bool was_tried;
 
@@ -32,5 +28,5 @@ static void program(void) { tw_trap("the first one"); }
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
   how = argv[1];
-  tw_main(argc, argv, 0, 0, program, 0);
+  tw_main(argc, argv, &(struct tw_program){.run = program, .call_tables = (const unsigned char *const[]){0}, .positions = ""});
 }

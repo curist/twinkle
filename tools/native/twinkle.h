@@ -36,8 +36,6 @@
 #define TW_NEVER_FREE
 #define main tw_start_renderer
 #define tw_main tw_run_renderer
-#define tw_type_names tw_renderer_type_names
-#define tw_type_count tw_renderer_type_count
 #endif
 
 #include <inttypes.h>
@@ -562,19 +560,40 @@ extern bool tw_input_ended;
 // Random bytes that are fit for secrets, at most 256 at once.
 void tw_random_bytes(void *to, size_t size);
 
-// Defined by the program, with twinkle_types.h. The ids of types are below `tw_type_count`, and none is 0. Not all
-// numbers below it are the id of a type: these have no name, and a size of 0.
-extern const char *const tw_type_names[];
-extern const uint32_t tw_type_count;
-#ifdef TW_COLLECTOR
-// boot/collector/object.tw describes the table. Behind it are the offsets.
+// How a program runs: as it is, as one test as a whole, or once for each of its test blocks. See twinkle_tests.h.
+enum tw_start { TW_IS_NO_TEST, TW_IS_A_TEST, TW_HAS_TEST_BLOCKS };
+
+// boot/collector/object.tw describes the table of these. Behind it are the offsets.
 struct tw_type {
   uint32_t size, element, references, offsets;
 };
-extern const struct tw_type *const tw_types;
-extern tw_ref *const tw_globals[];
-extern const uint32_t tw_global_count;
 
+// What the runtime has to know about a program. It has the same fields with all options, and 0 for what is not there. TW_TABLES in
+// twinkle_types.h fills in those with tables.
+struct tw_program {
+  void (*run)(void);
+  // Calls a function of a task. 0 if there are no tasks.
+  tw_ref (*run_task)(tw_ref);
+  // How many pages the linear memory has at the start and at most. 0 for a program without one.
+  uint32_t first_pages, most_pages;
+  enum tw_start start;
+  int64_t test_blocks;
+  // The ids of types are below `type_count`, and none is 0. Not all numbers below it are the id of a type: these have no name, and a size of 0.
+  const char *const *type_names;
+  const struct tw_type *types;
+  uint32_t type_count, global_count;
+  // Where the globals with references are.
+  tw_ref *const *globals;
+  // Written by the compiler: a table for each file of the program, with a 0 behind the last one, and where its C comes from. See
+  // boot/lib/debug/native_calls.tw and native_positions.tw.
+  const unsigned char *const *call_tables;
+  const char *positions;
+  size_t positions_size;
+};
+// The one that runs. `tw_main` sets it, before anything else. The program that shows errors has one too, which never comes here.
+extern struct tw_program tw_program;
+
+#ifdef TW_COLLECTOR
 // The functions of boot/collector/program.tw, for twinkle_heap.c. An address is an `Int` there. The file with the collector
 // sees this as well, so clang refuses it if a function has other parameters.
 int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t type_count, int64_t least_allowance);
@@ -619,12 +638,8 @@ void tw_end_heap(void);
 char *tw_reserve(size_t size);
 void tw_leave_out_of_dumps(void *at, size_t size);
 
-// Runs `program`. `call` calls a function of a task, and is null if there are no tasks.
-_Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
-                       tw_ref (*call)(tw_ref));
-// In place of `tw_main`, for a program with so many test blocks. With 0 it has none and is one test as a whole. See twinkle_tests.h.
-_Noreturn void tw_main_of_tests(int64_t blocks, int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
-                                tw_ref (*call)(tw_ref));
+// Runs a program.
+_Noreturn void tw_main(int argc, char **argv, const struct tw_program *program);
 // Before the first module. What the runtime itself has asked for until then, such as the secrets of dicts, is the same in all tests.
 void tw_tests_begin(void);
 extern int tw_argc;
@@ -813,8 +828,7 @@ const void *tw_trace_part(int64_t part, size_t *size);
 _Noreturn void tw_run_on_new_stack(void (*f)(void));
 
 #ifdef TW_TRACES
-// Written by the compiler: a table for each file of the program, and where its C comes from. See
-// boot/lib/debug/native_calls.tw and native_positions.tw.
+// For `struct tw_program`. They are in a file of their own, which changes whenever a line moves.
 extern const unsigned char *const tw_call_tables[];
 extern const char tw_positions[];
 extern const size_t tw_positions_size;

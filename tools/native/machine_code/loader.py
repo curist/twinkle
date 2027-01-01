@@ -39,14 +39,14 @@ def build_loader(twk, folder, *options):
     for name in os.listdir(c):
         if name.endswith('.c') and name != 'collector.c':
             os.remove(f'{c}/{name}')
-    for name in ('program.c', 'runtime.c', 'tables.c', 'count_blocks.c'):
+    for name in ('program.c', 'runtime.c', 'count_blocks.c'):
         shutil.copy(f'{HERE}/{name}', c)
     wrong = runtime_types(twk, c)
     if wrong:
         sys.exit(wrong)
     write_functions(c)
     with open(f'{c}/files.txt', 'w') as f:
-        f.write('program.c\nruntime.c\ntables.c\ncollector.c\n')
+        f.write('program.c\nruntime.c\ncollector.c\n')
     out = f'{folder}/loader'
     p = subprocess.run([BUILD, c, '-o', out, f'-I{c}', *options], env={**os.environ, 'TWK': twk}, capture_output=True, text=True)
     if p.returncode:
