@@ -30,6 +30,7 @@ use .suites.graph_scc_suite
 use .suites.known_prelude_suite
 use .suites.last_hover_suite
 use .suites.lint_pass_suite
+use .suites.lsp_changed_files_suite
 use .suites.lsp_closed_files_suite
 use .suites.lsp_completion_suite
 use .suites.lsp_definition_suite
@@ -166,6 +167,7 @@ suites := [
   lsp_diagnostics_suite.suite(),
   lsp_server_core_suite.suite(),
   lsp_hover_suite.suite(),
+  lsp_changed_files_suite.suite(),
   lsp_closed_files_suite.suite(),
   lsp_completion_suite.suite(),
   lsp_definition_suite.suite(),
