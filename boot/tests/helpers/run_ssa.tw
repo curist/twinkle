@@ -7,12 +7,13 @@
 //! - A value that `without_known_values` has remembered is not the one that the left out step gives now, or somebody else could have changed it
 //!   meanwhile. `left_out.tw` puts these comparisons into the function. Only one task runs here, so nobody has.
 
+use compiler.codegen.native.agreed
 use compiler.codegen.native.objects.{InState, bytes_of}
 use compiler.codegen.native.ssa.{
   Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Holds, Kind,
   OneOperand, Op, Step, TrapReason, Value, Width,
 }
-use compiler.codegen.native.symbols.{trap_function, variable_of_c}
+use compiler.codegen.native.symbols.{address_of_c, trap_function}
 
 /// Numbers of 32 bits are here with their sign.
 pub type Number = { I(Int), F(Float) }
@@ -109,8 +110,8 @@ pub fn new_memory() Memory {
     changes: 0,
     fixed: Dict.new(),
   }
-    .with_variable("tw_memory", linear_memory)
-    .with_variable("tw_memory_size", 1 << 16)
+    .with_variable(agreed.memory, linear_memory)
+    .with_variable(agreed.memory_size, 1 << 16)
     .write(in_state(.NextObject), .Bytes8, .I(first_object))
     .write(in_state(.EndOfRoom), .Bytes8, .I(first_object + room))
     .write(in_state(.Asked), .Bytes4, .I(0))
@@ -123,7 +124,7 @@ pub fn new_memory() Memory {
 /// The variables of C are behind the globals.
 fn place_of_variable(name: String) Int {
   (1 << 37)
-    + if name == "tw_memory" {
+    + if name == agreed.memory {
       0
     } else {
       8
@@ -131,7 +132,7 @@ fn place_of_variable(name: String) Int {
 }
 
 fn with_variable(m: Memory, name: String, n: Int) Memory {
-  (after, cell) := m.address_of(variable_of_c(name))
+  (after, cell) := m.address_of(address_of_c(name))
   after
     .write(cell, .Bytes8, .I(place_of_variable(name)))
     .write(place_of_variable(name), .Bytes8, .I(n))
@@ -514,7 +515,7 @@ fn address(at: Address, values: Vector<Number>) Int {
 
 fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
   case sym {
-    "tw_allocate_slowly" => {
+    "allocate_slowly" => {
       at := m.next
       size := int(args[0])
       behind := int(m.read(in_state(.NextObject), .Bytes8)) + size
@@ -525,7 +526,7 @@ fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
       (m, .Gives([.I(at)]))
     },
     "tw_memory_grow" => {
-      place := place_of_variable("tw_memory_size")
+      place := place_of_variable(agreed.memory_size)
       bytes := int(m.read(place, .Bytes8))
       after := bytes + (unsigned(.Int32, int(args[0])) << 16)
       if after > 1 << 32 {

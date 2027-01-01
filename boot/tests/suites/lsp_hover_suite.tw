@@ -19,6 +19,8 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     diagnostics_round: 0,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
+    diagnostics_latest_ms: 0.0,
+    files_told: 0,
     last_published: Dict.new(),
     client: client_capabilities.none(),
     diagnostics_tier: .Full,
@@ -39,6 +41,8 @@ fn state_with_two_docs(uri_a: String, text_a: String, uri_b: String, text_b: Str
     diagnostics_round: 0,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
+    diagnostics_latest_ms: 0.0,
+    files_told: 0,
     last_published: Dict.new(),
     client: client_capabilities.none(),
     diagnostics_tier: .Full,
@@ -106,6 +110,20 @@ fn split_doc(content: String) (String, String) {
   (content.slice(0, end), content.slice(end, content.len()))
 }
 
+// The hover on `part` gives `expected` and highlights the part, or gives nothing.
+fn check_hover(step: server_core.Step, source: String, part: String, expected: String?) Void!String {
+  highlighted := try highlighted_text(step, source)
+
+  case expected {
+    .Some(content) => {
+      try assert.equal(highlighted, .Some(part))
+      (code, _) := split_doc(try hover_content(step))
+      assert.equal(code, "```twinkle\n${content}\n```")
+    },
+    .None => assert.is_none(highlighted),
+  }
+}
+
 /// Hover on the start of each part of `marked` that is between two `§`. It has to give the
 /// type expected for that part and highlight exactly the part, or give nothing for `.None`.
 fn check_marked_hovers(marked: String, expected: Vector<String?>) Void!String {
@@ -114,35 +132,21 @@ fn check_marked_hovers(marked: String, expected: Vector<String?>) Void!String {
   source := parts.join("")
   state := state_with_doc("file:///a.tw", source)
   before := ""
+  results := collect part, i in parts {
+    place := before.split("\n")
+    before = .concat(part)
 
-  for part, i in parts {
-    if i % 2 == 1 {
-      lines := before.split("\n")
-      line := lines.len() - 1
-      step := state.handle_message(hover_request(i, "file:///a.tw", line, lines[line].len()))
-      place := "`${part}` on line ${line}"
-      highlighted := try highlighted_text(step, source).map_err(fn(e) {
-        "${place}: ${e}"
-      })
-
-      case expected[i / 2] {
-        .Some(content) => {
-          if highlighted.is_none() {
-            return .Err("${place}: no hover")
-          }
-
-          (code, _) := split_doc(try hover_content(step))
-          try assert.equal((place, code), (place, "```twinkle\n${content}\n```"))
-          try assert.equal((place, highlighted), (place, .Some(part)))
-        },
-        .None => try assert.equal((place, highlighted), (place, .None)),
-      }
+    if i % 2 == 0 {
+      continue
     }
 
-    before = .concat(part)
+    line := place.len() - 1
+    step := state.handle_message(hover_request(i, "file:///a.tw", line, place[line].len()))
+    check_hover(step, source, part, expected[i / 2]).map_err(fn(why) {
+      "`${part}` on line ${line}: ${why}"
+    })
   }
-
-  .Ok
+  assert.all(results)
 }
 
 /// One binder of each kind, as the statements of a block that has `num: Int`.
@@ -1112,7 +1116,7 @@ pub fn suite() runner.Suite {
       "hover on an undefined name gives nothing",
       fn() {
         try check_marked_hovers(
-          "a := §nope§\nb := §nope§(1)\n§nope§ = 2\nc := [1, §nope§]\nd := §nope§.x + 1\n(§nope§, _) = (1, 2)\n",
+          "a := §nope§\nb := §nope§(1)\n§other§ = 2\nc := [1, §nope§]\nd := §nope§.x + 1\n(§more§, _) = (1, 2)\n",
           [.None, .None, .None, .None, .None, .None],
         )
         check_marked_hovers("fn f(x: §Nope§) §Nope§ { x }\n", [.None, .None])

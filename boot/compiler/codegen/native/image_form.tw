@@ -1,0 +1,148 @@
+//! The fields of an image, see `image.tw`. Both the compiler and the runtime have them from the lists here, in this order.
+
+use compiler.codegen.native.target.{Target}
+use compiler.codegen.starts.{Starts}
+
+/// A part is where it starts and how many bytes it has.
+pub type Part = .{ at: Int, size: Int }
+
+pub type Head = .{
+  // Of the whole block. The system may have rounded up that of the file.
+  length: Int,
+  cpu: Int,
+  system: Int,
+  code: Part,
+  types: Part,
+  // For each reference of a record, how far it is from the start of the object.
+  references: Part,
+  // With a 0 behind each.
+  names: Part,
+  // Those with references: where they are, like `variables`.
+  globals: Part,
+  // Where tables for stack traces are in the code.
+  calls: Part,
+  // Numbers of functions and variables of the runtime, in the order of their addresses in the table.
+  runtime: Part,
+  // All ids are below this.
+  type_count: Int,
+  // Variables are behind the code, so many bytes from its start. They are 0 at the start. The last ones are the table of addresses.
+  variables: Int,
+  variables_size: Int,
+  addresses: Int,
+  // In the code, as well as all of the following.
+  positions: Int,
+  positions_size: Int,
+  start: Int,
+  runs_task: Int,
+  first_pages: Int,
+  most_pages: Int,
+  // Whether it is a program or has tests: `kind_number`, and how many test blocks.
+  kind: Int,
+  test_blocks: Int,
+}
+
+/// In place of a distance, for a program without tasks.
+pub nowhere := -1
+
+nothing := Part.{ at: 0, size: 0 }
+
+pub no_head := Head.{
+  length: 0,
+  cpu: 0,
+  system: 0,
+  code: nothing,
+  types: nothing,
+  references: nothing,
+  names: nothing,
+  globals: nothing,
+  calls: nothing,
+  runtime: nothing,
+  type_count: 0,
+  variables: 0,
+  variables_size: 0,
+  addresses: 0,
+  positions: 0,
+  positions_size: 0,
+  start: 0,
+  runs_task: 0,
+  first_pages: 0,
+  most_pages: 0,
+  kind: 0,
+  test_blocks: 0,
+}
+
+pub fn fields_of_head(h: Head) Vector<(String, Int)> {
+  part := fn(name: String, p: Part) {
+    [("${name}_at", p.at), ("${name}_size", p.size)]
+  }
+  [("length", h.length), ("cpu", h.cpu), ("system", h.system)]
+    .concat(part("code", h.code))
+    .concat(part("types", h.types))
+    .concat(part("references", h.references))
+    .concat(part("names", h.names))
+    .concat(part("globals", h.globals))
+    .concat(part("calls", h.calls))
+    .concat(part("runtime", h.runtime))
+    .concat([
+      ("type_count", h.type_count),
+      ("variables", h.variables),
+      ("variables_size", h.variables_size),
+      ("addresses", h.addresses),
+      ("positions", h.positions),
+      ("positions_size", h.positions_size),
+      ("start", h.start),
+      ("runs_task", h.runs_task),
+      ("first_pages", h.first_pages),
+      ("most_pages", h.most_pages),
+      ("kind", h.kind),
+      ("test_blocks", h.test_blocks),
+    ])
+}
+
+/// An entry of `types`. `references` counts those of a record, which begin at `first` in the part with that name. For an array it is 1 or 0. `name` is
+/// where it starts in `names`.
+pub type TypeEntry = .{ id: Int, size: Int, element: Int, references: Int, first: Int, name: Int }
+
+pub fn fields_of_type(t: TypeEntry) Vector<(String, Int)> {
+  [
+    ("id", t.id),
+    ("size", t.size),
+    ("element", t.element),
+    ("references", t.references),
+    ("first", t.first),
+    ("name", t.name),
+  ]
+}
+
+fn names_of(fields: Vector<(String, Int)>) Vector<String> {
+  fields.map(fn(f) { f._0 })
+}
+
+pub head_names := names_of(fields_of_head(no_head))
+
+pub type_names := names_of(
+  fields_of_type(.{ id: 0, size: 0, element: 0, references: 0, first: 0, name: 0 }),
+)
+
+/// `enum tw_start` in tools/native/twinkle.h.
+pub fn kind_number(starts: Starts) Int {
+  case starts {
+    .Once => 0,
+    .AsTest => 1,
+    .ForBlocks(_) => 2,
+  }
+}
+
+pub fn cpu_number(target: Target) Int {
+  case target.cpu {
+    .Arm64 => 1,
+    .X64 => 2,
+  }
+}
+
+pub fn system_number(target: Target) Int {
+  case target.system {
+    .MacOs => 1,
+    .Linux => 2,
+  }
+}

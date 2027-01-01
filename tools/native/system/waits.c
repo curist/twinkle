@@ -1065,7 +1065,7 @@ int main(int argc, char **argv) {
         for (int j = 0; j < step_count; j++) puts(steps[j].what);
         return 0;
       }
-      tw_main(argc, argv, 0, 0, program, run_work);
+      tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = run_work});
     }
   }
   return argc < 2 ? 0 : 2;

@@ -1,11 +1,12 @@
 //! Puts finished functions next to each other and fills in where they find each other. For memory as well as for a file, since all
 //! addresses inside of the program are distances.
 //!
-//! Behind the functions of the program comes a jump to each function of C that they call, and the addresses of its variables, and then the constants. Behind that, on pages of their own, are the variables, which
-//! are 0 at the start.
+//! Behind the functions of the program comes a jump to each function of C that they call, and then the constants. Behind that, on pages of their own, are
+//! the variables, which are 0 at the start. The last of these are the addresses of what the code uses of C, which whoever loads it fills in. So the code
+//! itself is the same wherever it is.
 
 use compiler.codegen.native.processor.{Piece, Processor}
-use compiler.codegen.native.symbols.{in_c}
+use compiler.codegen.native.symbols.{address_of_c, in_c}
 use compiler.codegen.native.traces
 use compiler.parts
 
@@ -13,14 +14,15 @@ pub type Placed = .{
   bytes: Vector<Byte>,
   // Functions and variables, by their symbols. Those of variables are behind `bytes`.
   starts: Dict<String, Int>,
-  // Where the address of a function or variable of C has to go, 8 bytes each.
-  from_c: Vector<(String, Int)>,
   // For stack traces: where the tables of calls are, and that of positions with its size.
   tables: Vector<Int>,
   positions: Int,
   positions_size: Int,
   data: Int,
   data_size: Int,
+  // Of which functions and variables of C the address has to be at `addresses_at`, 8 bytes each.
+  addresses: Vector<String>,
+  addresses_at: Int,
 }
 
 /// A multiple of the size of a page on every system that we know.
@@ -48,31 +50,34 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
     end = end + piece.bytes.len()
   }
 
-  // Addresses are at a multiple of their size, which is in the instructions that read them.
-  behind := Vector.make(-end & 7, Byte.from_int(0).unwrap())
-  from_c: Vector<(String, Int)> = []
+  addresses: Vector<String> = []
+  numbers: Dict<String, Int> = Dict.new()
+  jumps: Vector<Piece> = []
   for piece in pieces {
     for f in piece.fixups {
       if starts.has(f.symbol) {
         continue
       }
       name := case in_c(f.symbol) {
-        .Some(what) => {
-          starts[f.symbol] = end + behind.len()
-          case what {
-            .FunctionOfC(name) => {
-              behind = .concat(p.far_jump)
-              name
-            },
-            .VariableOfC(name) => name,
-          }
+        .Some(.FunctionOfC(name)) => {
+          jump := p.jump_through(f.symbol, address_of_c(name))
+          jumps = .append(jump)
+          starts[f.symbol] = end
+          end = end + jump.bytes.len()
+          name
         },
+        .Some(.AddressOfC(name)) => name,
         .None => continue,
       }
-      from_c = .append((name, end + behind.len()))
-      behind = .concat(Vector.make(8, Byte.from_int(0).unwrap()))
+      if !numbers.has(name) {
+        numbers[name] = addresses.len()
+        addresses = .append(name)
+      }
     }
   }
+
+  // Constants are at a multiple of 8, as large as any number in them.
+  behind := Vector.make(-end & 7, Byte.from_int(0).unwrap())
   for constant in all.constants {
     (symbol, content) := constant
     starts[symbol] = end + behind.len()
@@ -94,8 +99,12 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
   for symbol, i in all.variables {
     starts[symbol] = data + 8 * i
   }
+  addresses_at := data + 8 * all.variables.len()
+  for name, i in numbers {
+    starts[address_of_c(name)] = addresses_at + 8 * i
+  }
   bytes: Vector<Byte> = []
-  for done in parts.map(pieces, fn(piece) { filled(p, piece, starts) }) {
+  for done in parts.map(pieces.concat(jumps), fn(piece) { filled(p, piece, starts) }) {
     bytes = .concat(try done)
   }
   bytes = .concat(behind)
@@ -103,12 +112,13 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
     .{
       bytes,
       starts,
-      from_c,
       tables,
       positions,
       positions_size: all.positions.len(),
       data,
-      data_size: 8 * all.variables.len(),
+      data_size: 8 * (all.variables.len() + addresses.len()),
+      addresses,
+      addresses_at,
     },
   )
 }

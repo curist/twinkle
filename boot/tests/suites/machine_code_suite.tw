@@ -4,8 +4,8 @@ use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.c.module.{Starts}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.agreed
 use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile_all}
@@ -13,10 +13,12 @@ use compiler.codegen.native.inline_choice.{chosen}
 use compiler.codegen.native.make_ssa.{Signatures, finished}
 use compiler.codegen.native.place.{Data, no_data, place}
 use compiler.codegen.native.processor.{Fixup, Piece}
-use compiler.codegen.native.program.{whole_program}
+use compiler.codegen.native.program.{prepare, whole_program}
 use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.runtime.task_abi.{sym_task_create}
+use compiler.codegen.starts.{Starts}
 use compiler.codegen.wasm.{emit_linked_wasm}
-use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, MemoryDef}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, MemoryDef}
 use tests.helpers.collections
 use tests.helpers.long_functions
 use tests.helpers.machine_code
@@ -132,10 +134,6 @@ fn problems_of(change: fn(LinkedModule) LinkedModule, starts: Starts) Vector<Str
   }
 }
 
-fn import_of(name: String) ImportDef {
-  .{ module: "host", name, as_sym: name, params: [], results: [] }
-}
-
 // Each address is written as the difference between the two places, in one byte.
 fn test_addresses_are_filled_in() Result<Void, String> {
   byte := fn(n: Int) { Byte.from_int(n).unwrap() }
@@ -184,13 +182,18 @@ fn test_addresses_are_filled_in() Result<Void, String> {
 fn test_what_is_missing_is_named() Result<Void, String> {
   same := fn(p: LinkedModule) { p }
   try assert.equal(problems_of(same, .Once), [])
-  tests := "no support for tests yet, only for programs"
-  try assert.equal(problems_of(same, .ForBlocks(2)), [tests])
-  try assert.equal(problems_of(same, .AsTest), [tests])
   try assert.equal(
     problems_of(
       fn(p) {
-        p.imports = [import_of("task_create")]
+        p.imports = [
+          .{
+            module: "task",
+            name: "task_create",
+            as_sym: sym_task_create,
+            params: [.Anyref],
+            results: [.Anyref],
+          },
+        ]
         p
       },
       .Once,
@@ -240,6 +243,40 @@ fn test_arguments_keep_the_stack_pointer_at_16() Result<Void, String> {
   assert.equal(bytes, [0, 16, 16, 32, 32])
 }
 
+// A program with tests splits at the first call that somebody outside can notice, but not before its own modules begin.
+fn test_tests_split() Result<Void, String> {
+  program := machine_code.linked([long_functions.one()])
+  program.start = .Some("runtime")
+  program.exports = [.{ wasm_name: "__twinkle_start", func_sym: "one" }]
+  called_first := fn(starts: Starts) {
+    prepare(program, starts).linked.funcs.last().unwrap().body.map(fn(instr) {
+      case instr {
+        .Call(name) => name,
+        _ => "something else",
+      }
+    })
+  }
+  try assert.equal(called_first(.Once), ["runtime", "one"])
+  for starts in [Starts.ForBlocks(2), .AsTest] {
+    try assert.equal(called_first(starts), ["runtime", "tw_tests_begin", "one"])
+  }
+  c := agreed.lines().join("\n")
+  try assert.str_contains(c, "  OUTSIDE(host_Math_random, , double, (void), (void), ()) \\\n")
+  try assert.str_contains(
+    c,
+    "  OUTSIDE(host_task_suspend_await, , tw_ref, (tw_ref), (tw_ref p0), (p0)) \\\n",
+  )
+  assert.str_contains(c, "  FUNCTION(host_Math_sin, , double, (double)) \\\n")
+}
+
+// An image has a number for each function, so there can be only one with a name.
+fn test_the_runtime_has_each_function_once() Result<Void, String> {
+  names := agreed.all().map(fn(a) { a.name() })
+  try assert.equal(names.unique(), names)
+  try assert.is_true(names.contains("rt_str__eq") and names.contains("host_Math_pow"))
+  assert.is_false(names.contains("host_twinkle_runtime_trace_part"))
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("machine code")
@@ -250,4 +287,6 @@ pub fn suite() runner.Suite {
     .test("arguments keep the stack pointer at 16", test_arguments_keep_the_stack_pointer_at_16)
     .test("addresses are filled in", test_addresses_are_filled_in)
     .test("what is missing is named", test_what_is_missing_is_named)
+    .test("tests split", test_tests_split)
+    .test("the runtime has each function once", test_the_runtime_has_each_function_once)
 }

@@ -58,7 +58,7 @@ class Programs:
         subprocess.run([*self.make, source, f'{self.folder}/{name}', *([checks] if checks else [])], check=True)
 
     def run(self, loader, name, arguments=(), environment={}):
-        printed, error, code = outcome([f'{self.folder}/{loader}', 'run', f'{self.folder}/{name}.code', f'{self.folder}/{name}.plan', *arguments], environment)
+        printed, error, code = outcome([f'{self.folder}/{loader}', 'run', f'{self.folder}/{name}.image', *arguments], environment)
         return printed.decode() if code == 0 else f'exit code {code}: {error}'
 
 

@@ -446,7 +446,9 @@ static void program(void) {
   puts("ok");
 }
 
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref)); // see without_main in check.py
 int main(int argc, char **argv) {
   name = argc > 1 ? argv[1] : "";
-  tw_main(argc, argv, 0, 0, program, work);
+  struct tw_program all = with_tables(program, work);
+  tw_main(argc, argv, &all);
 }

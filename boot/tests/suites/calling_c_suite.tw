@@ -5,9 +5,14 @@ use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
+use commands.way_to_run.{way_to_run}
+use compiler.codegen.linker.{LinkedModule}
 use compiler.parser
+use lib.native.outside
+use lib.native.outside.{Outside}
 use tests.helpers.codegen_harness
 use tests.helpers.disk_project
+use tests.helpers.programs
 use tests.helpers.quick_fixes
 
 fn in_block(line: String) String {
@@ -26,7 +31,7 @@ fn errors(main: String) Vector<String> {
 }
 
 fn test_declarations() Void!String {
-  for (line, wanted) in [
+  assert.all(collect (line, wanted) in [
     ("fn f(a: Int, b: Float, c: Bool, d: String, e: Buffer, g: Db)", []),
     ("fn f(a: String?, b: Db?) String?", []),
     ("fn f() Db?", []),
@@ -36,7 +41,7 @@ fn test_declarations() Void!String {
     ("fn f(out a: Int, out b: Float, out c: Bool, out d: CInt)", []),
     ("fn f(out a: Db?, out b: String, out c: String?) Int", []),
     ("fn f() CInt", ["`CInt` is only for parameters"]),
-    ("fn f(a: CInt?)", ["undefined type: CInt"]),
+    ("fn f(a: CInt?)", ["undefined type `CInt`"]),
     ("fn f(a: Vector<Int>)", ["a `Vector<Int>` has no form in C"]),
     ("fn f() Vector<Int>", ["a `Vector<Int>` has no form in C"]),
     ("fn f(a: Color)", ["a `Color` has no form in C"]),
@@ -51,24 +56,23 @@ fn test_declarations() Void!String {
       "fn f(out a: Int, out b: Int, out c: Int, out d: Int) Int",
       ["`f` has 5 results, and a tuple has at most 4 parts"],
     ),
-    ("fn f(a: Int, out a: Int)", ["duplicate parameter: a"]),
+    ("fn f(a: Int, out a: Int)", ["duplicate parameter `a`"]),
     ("fn f(a: Int) Int from \"a b\"", ["\"a b\" is not the name of a function in C"]),
     ("type T from \"a;b\"", ["\"a;b\" is not the name of a type in C"]),
   ] {
-    try assert.equal((line, errors(in_block(line))), (line, wanted))
-  }
-  .Ok
+    assert.equal(errors(in_block(line)), wanted)
+  })
 }
 
 fn test_only_in_a_block_of_c() Void!String {
-  for (source, wanted) in [
+  assert.all(collect (source, wanted) in [
     // Those of the library, as they are used.
     (
       "use @std.cffi.{Address}\nextern \"c\" c from \"lib.h\" { fn f() Address? }\n_ := c.f().map(fn(a) { (a.bytes(1), a.bytes_until_zero()) })\n",
       [],
     ),
-    ("extern js fn f(a: CInt)\n", ["undefined type: CInt"]),
-    ("x: CInt = 1\n", ["undefined type: CInt"]),
+    ("extern js fn f(a: CInt)\n", ["undefined type `CInt`"]),
+    ("x: CInt = 1\n", ["undefined type `CInt`"]),
     (
       "extern \"c\" c from \"lib.h\" { type Db }\nextern js fn f(a: Db)\n",
       ["this is a pointer of C, and JavaScript has no value of it"],
@@ -78,9 +82,8 @@ fn test_only_in_a_block_of_c() Void!String {
       ["this is a pointer of C, and JavaScript has no value of it"],
     ),
   ] {
-    try assert.equal((source, errors(source)), (source, wanted))
-  }
-  .Ok
+    assert.equal(errors(source), wanted)
+  })
 }
 
 // Only the one of the library is memory of C, and not a type of the project with its name.
@@ -232,6 +235,32 @@ fn test_definition() Void!String {
   .Ok
 }
 
+fn test_what_goes_through_c() Void!String {
+  block := "extern \"c\" c from \"math.h\" { fn cos(x: Float) Float }\n"
+  declared := programs.link(try programs.compile_source("${block}println(1)\n"))
+  called := programs.link(try programs.compile_source("${block}println(c.cos(1.0))\n"))
+  nothing := outside.none
+  way := fn(linked: LinkedModule, needs: Outside, runs_images: Bool) {
+    case way_to_run(linked, needs, runs_images) {
+      .FromMemory => "memory",
+      .ThroughC => "C",
+    }
+  }
+  in_project := Outside.{ project: "/p", files: [], libraries: [] }
+  for (what, linked, needs, wanted) in [
+    ("nothing of C", declared, nothing, "memory"),
+    ("only declared", declared, in_project, "memory"),
+    ("called", called, in_project, "C"),
+    ("a file that nobody calls", declared, .{ project: "/p", files: ["a.c"], libraries: [] }, "C"),
+    ("a library that nobody calls", declared, .{ project: "/p", files: [], libraries: ["z"] }, "C"),
+  ] {
+    try assert.equal((what, way(linked, needs, true)), (what, wanted))
+  }
+
+  // On a system that cannot run images.
+  assert.equal(way(declared, nothing, false), "C")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("calling C")
@@ -242,6 +271,7 @@ pub fn suite() runner.Suite {
     .test("`from` and `out` stay names", test_words_stay_names)
     .test("syntax errors", test_syntax)
     .test("a C function is an import of its own module", test_run_refuses)
+    .test("what goes through the C compiler", test_what_goes_through_c)
     .test("hover shows what a call gives", test_hover)
     .test("definitions are in the block", test_definition)
 }

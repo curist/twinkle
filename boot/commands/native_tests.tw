@@ -1,12 +1,14 @@
-//! Tests as native programs. All test blocks of a project are one program, which stays in the store like that of `twk run`. It starts
+//! Tests as native programs. All test blocks of a project are one program, which runs from memory or stays in the store, like that of `twk run`. It starts
 //! once and splits into a process for each test, as many at a time as there are processors (`tools/native/twinkle_tests.h`).
 //! Their results come as they end, and leave here in the order of the tests.
 
 use @std.proc
 
-use commands.build.{Compiled, start_kept}
+use commands.build.{Compiled, native_program}
+use commands.from_memory.{image_of}
 use commands.test_outcome.{Outcome, outcome}
-use compiler.codegen.c.module.{Starts}
+use commands.way_to_run.{way_of}
+use compiler.codegen.starts.{Starts}
 use compiler.pipeline
 use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
@@ -14,6 +16,8 @@ use lib.argparse.app.{ParseResult}
 extern twinkle_runtime {
   // Starts a program with tests: its path, and its arguments, which begin with a name. The failure, or "".
   fn start_tests(program: String, argv: Vector<String>) String
+  // The same in a new start of this `twk`, which runs the image in place of its own program.
+  fn start_tests_from_memory(image: Vector<Byte>, argv: Vector<String>) String
   // Waits for the next one that ends: its number, and the parts of `Outcome`. If it was interrupted, only the number. After the last one, an
   // empty text, and the exit code of the program.
   fn next_result() Vector<String>
@@ -56,12 +60,17 @@ type Started = { Started }
 fn start(compiled: Compiled, starts: Starts, argv: Vector<String>, parsed: ParseResult) Started? {
   // Here it is about the report of the tests, and not about the build.
   parsed.flags = .remove("verbose")
-  is_started := start_kept(
-    compiled,
-    starts,
-    parsed,
-    fn(program) { twinkle_runtime.start_tests(program, argv) },
-  )
+  b := try native_program(compiled, starts, parsed)
+  is_started := case way_of(b) {
+    .FromMemory => {
+      problem := twinkle_runtime.start_tests_from_memory(try image_of(b), argv)
+      if problem != "" {
+        eprintln("error: ${problem}")
+      }
+      problem == ""
+    },
+    .ThroughC => b.start_kept(parsed, fn(program) { twinkle_runtime.start_tests(program, argv) }),
+  }
   if is_started {
     .Some(.Started)
   } else {

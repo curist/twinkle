@@ -3,6 +3,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.query.diagnostics as query_diagnostics
+use lib.lsp.client_capabilities
 use lib.lsp.diagnostics
 use lib.source.diagnostics as diag
 use lib.source.span
@@ -21,11 +22,18 @@ pub fn suite() runner.Suite {
           span: .Some(span.new(0, 1, 5)),
           severity: diag.Severity.Error,
           message: "bad",
+          related: [],
           stage: "check",
           data: .None,
           kind: .None,
         }
-        out := diagnostics.publish_diagnostics("file:///a.tw", .Some(2), index, [diag])
+        out := diagnostics.publish_diagnostics(
+          "file:///a.tw",
+          .Some(2),
+          index,
+          [diag],
+          client_capabilities.none(),
+        )
         try assert.equal(
           try json.field("method", json.string()).decode(out),
           "textDocument/publishDiagnostics",
@@ -81,12 +89,19 @@ pub fn suite() runner.Suite {
           version: .Some(1),
           span: .Some(span.new(0, 12, 13)),
           severity: diag.Severity.Warning,
-          message: "unused import: B",
+          message: "unused import `B`",
+          related: [],
           stage: "import",
           data: .Some(data),
           kind: .None,
         }
-        out := diagnostics.publish_diagnostics("file:///a.tw", .Some(1), index, [diag])
+        out := diagnostics.publish_diagnostics(
+          "file:///a.tw",
+          .Some(1),
+          index,
+          [diag],
+          client_capabilities.none(),
+        )
         params := try json.field("params", json.raw()).decode(out)
         items := try json.field("diagnostics", json.raw().list()).decode(params)
         try assert.equal(items.len(), 1)
@@ -115,11 +130,18 @@ pub fn suite() runner.Suite {
           span: .Some(span.new(0, 0, 1)),
           severity: diag.Severity.Error,
           message: "bad",
+          related: [],
           stage: "check",
           data: .None,
           kind: .None,
         }
-        out := diagnostics.publish_diagnostics("file:///a.tw", .Some(1), index, [diag])
+        out := diagnostics.publish_diagnostics(
+          "file:///a.tw",
+          .Some(1),
+          index,
+          [diag],
+          client_capabilities.none(),
+        )
         params := try json.field("params", json.raw()).decode(out)
         items := try json.field("diagnostics", json.raw().list()).decode(params)
         item := items[0]
@@ -138,11 +160,7 @@ pub fn suite() runner.Suite {
         params := try json.field("params", json.raw()).decode(out)
         items := try json.field("diagnostics", json.raw().list()).decode(params)
         try assert.equal(items.len(), 0)
-
-        case try json.field("version", json.raw()).decode(params) {
-          .Null => .Ok,
-          _ => assert.fail("expected null version"),
-        }
+        assert.is_true(params.get("version").is_none())
       },
     )
 }

@@ -157,12 +157,11 @@ fn run(wasm: &Path) {
 fn try_run(wasm: &Path) -> Result<(), String> {
     let runner =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/js_runtime/run_wasm_file.mjs");
-    let output = Command::new("deno")
-        .args(["run", "--allow-read", "--allow-env", "--allow-write"])
+    let output = Command::new("node")
         .arg(runner)
         .arg(wasm)
         .output()
-        .expect("failed to spawn `deno`; it must be on PATH to run this test");
+        .expect("failed to spawn `node`; it must be on PATH to run this test");
     let _ = fs::remove_file(wasm);
     if output.status.success() {
         Ok(())

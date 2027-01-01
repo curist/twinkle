@@ -328,11 +328,13 @@ static void program(void) {
   puts("right");
 }
 
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref)); // see without_main in check.py
 int main(int argc, char **argv) {
   for (size_t i = 0; argc == 2 && i < sizeof cases / sizeof *cases; i++) {
     if (strcmp(argv[1], cases[i].name)) continue;
     chosen = cases[i].run;
-    tw_main(argc, argv, 0, 0, program, works_elsewhere);
+    struct tw_program all = with_tables(program, works_elsewhere);
+    tw_main(argc, argv, &all);
   }
   wrong("no such case");
 }

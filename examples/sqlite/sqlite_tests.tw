@@ -253,15 +253,15 @@ test "the number of rows and the last id" {
   both := "insert into people (name) values (?), (?)"
   added := try db.run(both, [.Text("Ada"), .Text("Bob")])
   try assert.equal((added.rows, added.last_id), (2, 2))
-  for (sql, rows) in [
+  try assert.all(collect (sql, rows) in [
     ("update people set name = name || '!'", 2),
     ("update people set name = 'none' where id = 7", 0),
     ("delete from people where id = 1", 1),
     ("create table other (x)", 0),
     ("select * from people", 0),
   ] {
-    try assert.equal((sql, (try db.run(sql, [])).rows), (sql, rows))
-  }
+    assert.equal((try db.run(sql, [])).rows, rows)
+  })
 }
 
 // ── Errors ─────────────────────────────────────────────────────────────

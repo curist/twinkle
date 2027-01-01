@@ -1,16 +1,18 @@
 # A native code generator: outline and roadmap
 
-**Status: outline.** It starts after the C backend is merged into `main`, and only when the author says so. The first three stages lead to a decision, the others to a backend. A first slice goes through
-all steps for functions that only work on numbers, to try out the [contracts](#contracts). `twk` does not use it.
+**Status: built for macOS with arm64, as far as `twk run` and `twk test` need it.** A native `twk` there runs programs and tests [from memory](../design/running-from-memory.md) with it. Calls of C libraries,
+program files, Linux and x86-64 are still to do, see the [roadmap](#roadmap).
+
+**Decided by the author on January 1, 2027: the native `twk` is the canonical one, and `twk build` uses our own generator by default** once it covers macOS and Linux. Wasm and clang are then behind flags. Until then `twk build` stays as it is.
 
 ## What it is for
 
-The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` would run programs and tests natively on a
-machine without a C compiler ([`twk run`](../design/native-backend.md#twk-run) and `twk test` need one until then), and build in much less time. Most of the time of a complete native build is spent inside
+The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` runs programs and tests natively on a
+machine without a C compiler ([on macOS it does](../design/running-from-memory.md)), and will build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
-final program. That means two native backends, and the survey has to show that this is worth it.
+final program, behind a flag.
 
 **What counts, in this order** (the author, 2026-12-31):
 
@@ -70,7 +72,9 @@ Measured on December 31, 2026, with the benchmarks of `examples/performance/nati
 
 ## Roadmap
 
-It begins after the C backend is in `main`, and when the author says so. Sizes are relative to each other. Each stage is of use or tells us something, and it is possible to stop after any of them.
+Sizes are relative to each other. Each stage is of use or tells us something.
+
+**Where we are:** stages 2 to 4 are done, and the author has decided to go on. Of stage 5, `twk run` and `twk test` are done, program files and C libraries are not. Inlining and other steps of stage 7 came earlier, as did some facts about values that stage 1 is about.
 
 | | Stage | Size | Gives or tells us | Stop if |
 | --- | --- | --- | --- | --- |
@@ -82,7 +86,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 | 5 | **`twk run` from memory, then program files for macOS.** The compiled runtime inside of `twk`, stack traces, installed C libraries. Then Mach-O with its signature for `twk build`. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
 | 6 | **Linux, then x86-64.** ELF for arm64 first, so that only one thing is new at a time | L | One `twk` for each system that needs nothing else. Programs for Linux from a Mac | |
 | 7 | **Speed.** Better registers, more patterns, functions of the runtime in Twinkle | L | Each part measured alone, and dropped if it does not pay | |
-| 8 | **Does clang stay?** For the fastest programs, for C libraries in source form, or not at all | S | One native backend or two | |
+| 8 | **Our generator becomes the default of `twk build`,** when it can do on macOS and Linux all that a program may need. Wasm and clang each get a flag. Clang stays for the fastest and smallest programs, and for C files of a project | S | `run`, `test` and `build` by one generator | |
 
 - **Stage 1 pays for itself.** It is worth doing even if nothing follows.
 - **Stage 1 does not begin at zero.** Until December 2026 there was a control-flow graph beside ANF, for the ownership analysis. It already gave parameters to the blocks where branches and loops meet, for the values that need it. See `boot/compiler/cfg.tw` before
@@ -100,7 +104,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
     - Writing first and `mprotect` afterwards works only without the hardened runtime, so it is no way for us.
     - 1 MB of code was in place after less than 0.5 ms. Starting a new program file took 220 ms the first time and 8 ms the second, and signing it with `codesign` 38 ms.
     - Linux was not tried.
-  - **To find out in stage 3:** the runtime inside of `twk` is compiled for the types of the compiler. It has to take the tables of another program.
+  - **The runtime inside of `twk` takes the tables of another program,** see [what depends on the program](#what-of-the-runtime-depends-on-the-program).
   - **To find out in stage 5:** how installed C libraries are found and called, which [needs a design of its own](../design/running-from-memory.md#c-libraries). `twk test` goes the same way as `twk run`, and starts `twk` as another process.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
 
@@ -345,6 +349,8 @@ The code of `fib` shows a simple step that is left for later: a result is copied
 
 ## Settled so far
 
+- **It is the native backend for all three commands,** and not one for development only (the author, 2027-01-01). Clang stays beside it, behind a flag, for the fastest and smallest programs.
+- **How it is tested:** all programs of the native tests and random programs, compared with C and Wasm.
 - **No comparison with Cranelift or MIR** (the author, 2026-12-31). Our C backend, with clang's `-O2` and `-O0`, tells enough. A library would need an adapter only to be measured, brings its own rules for calls and stacks, and cannot be told all that we know: to it, a field that never changes is
   memory that anybody may have written. If the trial is slow, the numbers in the papers have to show whether the way or our version of it is the reason.
 - **libc stays.** On macOS, only its functions are guaranteed to go on working, not direct system calls.
@@ -353,8 +359,7 @@ The code of `fib` shows a simple step that is left for later: a result is copied
 
 ## Open
 
-- Is it one backend for development, or the only native one some day?
-- How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
+- The names of the flags for Wasm and clang, see [the commands in the end](../design/running-from-memory.md#the-commands-in-the-end).
 
 ## Name, and where processors and systems belong
 
@@ -378,7 +383,7 @@ A code generator for one function only reads what all share: layouts, signatures
 
 ## Contracts
 
-The types are in `boot/compiler/codegen/native/`. A slice of the generator goes through all of them: functions of numbers, with loops, calls and calls at the end, for arm64 on macOS. Nothing in `twk` uses it yet.
+The types are in `boot/compiler/codegen/native/`. `twk run` and `twk test` go through all of them, for arm64 on macOS.
 
     LinkedModule -> ssa.Function -> Selected<I> -> Allocated<I> -> Piece -> memory or file
                     shared          processor      shared          processor  system
@@ -421,8 +426,8 @@ All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_a
 | `Reference` and `Int64` are different kinds, and only `AsAddress` and `AsReference` go from one to the other | Room for an object is a number until the object is in it. The checker notices code that calculates with a reference |
 | `LastOfStack` is an operation | What the runtime keeps for each thread lies at the end of its stack, which is found from the stack pointer. It depends on the processor how |
 | Reasons for `Trap` have a function of the runtime each | A trap is a call that never comes back, with the message of the runtime. The function gets a frame first, so that a trace can have it |
-| `place` gets the list of variables, and `Placed` says where the addresses of C functions go | Globals are 8 bytes each on pages behind the code. Each function of C that is called gets a jump there, since a call reaches only 128 MB |
-| `far_jump` of the processor | What such a jump looks like |
+| `place` gets the list of variables. Behind them is a table with the address of each function of C that the code uses | Globals are 8 bytes each on pages behind the code. Only who loads the code can fill in the table, and the code itself never changes. So the same bytes can go into a program file |
+| `jump_through` of the processor | A call reaches only 128 MB, so each function of C gets a jump behind the code, which takes the address from the table |
 | `Closure` holds a value, and `Call` of arm64 goes to a name or to a register | The address of the function must not be where an argument goes. On arm64 it is always `x8`, which has no other meaning in a call |
 | `CountOnes` | Dicts count bits. arm64 only does that with the registers for floats |
 | Constants have places behind the code, next to the variables | Strings and arrays are made from them |
@@ -455,14 +460,16 @@ Seen in the code, for stage 2:
 
 ### What of the runtime depends on the program
 
-**One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/machine_code/program.c` does it for the tests: types, globals and addresses of C functions come from a list, the collector is compiled once.
+**One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/twinkle_machine_code.h` takes them from an image: one block of bytes with the code, types, names, and all else that the runtime has to know (`boot/compiler/codegen/native/image.tw`). `tools/native/machine_code/program.c` does that for the tests, and the collector is compiled once.
 
-- **The `.c` files of the runtime know nothing of a program** but these names, which the linker connects: the table of types with its length and their names, the list of globals, the tables for traces, and the function to run. One compiled runtime could get them from memory. They are
-  constants there. `tables.c` has them as variables instead, which are filled in before `tw_main`.
+- **The `.c` files of the runtime know nothing of a program** but what `struct tw_program` in `tools/native/twinkle.h` says: the table of types with its length and their names, the list of globals, the tables for traces, the linear memory, and the functions to run. `tw_main` takes it as an
+  argument, so the C of a program and a loader give the same. It is an argument and no variable of the program, because the program that shows errors has a `main` too, which starts when the first one has failed and would replace the tables that it is about to read.
 - **The ids of the runtime's own types come first** and are the same in each program.
-- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. `runtime.c` in `tools/native/machine_code` compiles the
-  headers once, with the types as the compiler writes them for C, and gives each function a name in a table.
-- **Where things are is compared before anything runs:** clang compiles a file with the types of a program and what the code generator believes about each field (`boot/tests/make_runtime_types.tw`). The runtime compares the places in the state of a task when it gets the code.
+- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. So the headers are compiled
+  once, and the code finds each function by its number in a list.
+- **All that the code generator believes about the runtime is in one place,** `boot/compiler/codegen/native/agreed.tw`: functions with the types of their arguments, variables, places of fields, and the form of an image. It writes the same for C, and clang refuses a runtime that has something else. The hash of it is in each
+  image, so an image for another runtime is refused before anything runs.
+- **An image is not trusted:** the loader checks every distance and size in it before it asks for memory. `tools/native/machine_code_image.py` damages images at random to see that. Whether the instructions are right is not checked, and cannot be.
 - **What `twinkle.h` puts in place of a call** (allocation, checks, casts, access to fields) is no part of a compiled runtime at all. Our own code has to do the same.
 
 ### What our code has to guarantee to the collector
@@ -484,7 +491,7 @@ Rule 1 forbids something for later: a loop over an array may not keep only an ad
 All of these are functions of the program, except for a handful of instructions for arrays. So with arrays and calls of values, nearly the whole of the runtime that is in Twinkle goes through.
 
 - **In place:** the length, reading and writing an element with its check, and new arrays with a known length. An element is read from the reference plus the index, which is an address inside of the object, so the collector finds the array by that alone.
-- **As calls of C:** filling, copying, and arrays from constants, in `runtime.c`. They get the size of an element and not its type. An element goes there as 64 bits, and that of a reference is its address, so it still keeps its object alive.
+- **As calls of C:** filling, copying, and arrays from constants, in `twinkle_machine_code.h`. They get the size of an element and not its type. An element goes there as 64 bits, and that of a reference is its address, so it still keeps its object alive.
 - **Functions that have a version in C** (`boot/compiler/codegen/c/versions.tw`) are called there, by the same list as in the C backend. So are those of the host. Calls of C libraries are an error so far.
 - **What each task has for itself** is in its state at the end of the stack.
 - **A call of C at the end of a function gives the frame back later than the C backend does.** Functions of C are in no cycle, so no stack grows from that.
@@ -542,7 +549,6 @@ An error prints the same text as on Wasm and through C. `boot/compiler/codegen/n
 - **From an address to a call:** the encoder notes the place behind each call, with where in the source it was made. That includes the checks whether a task should stop and the calls that end the program with an error. Through C, `twk` has to find this in the assembly of clang.
 - **From a call to the source:** where the C backend has a line of C, we have a number that grows by one when the place in the source changes. `lib/debug/native_positions.tw` does not notice the difference.
 - **Both are behind the constants of the code,** and each table of calls knows its functions by the distance from itself. So they can go into memory or a file as they are.
-- **The runtime wants the positions as an array with a name,** which the linker gives it. A program in memory has none, so `tools/native/machine_code/tables.c` keeps room for them and copies them there. A pointer in the runtime would do without the copy.
 - **A function that the optimizer on ANF has put into another one** has no line of its own, as on Wasm.
 - **One that went in place of a call on SSA** has its line as before. A step only has a number, and `native/sites.tw` says what it stands for: a place in the source, the function that it is in, and the call that this is in place of. The table of calls has a list of places for such a step, as it has for clang.
 
@@ -559,8 +565,8 @@ Found on the way. After the present round is merged:
 
 ### Still missing
 
-Calls of C libraries, `twk test` (which also needs something before each call that others can notice, `TW_OUTSIDE_CALL`), `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
-`twk run` does not use any of this yet. [Running from memory](../design/running-from-memory.md) says what is left for that.
+Calls of C libraries, `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
+A program that calls C never comes here: `twk run` and `twk test` [take the way through C](../design/running-from-memory.md#what-still-goes-through-c) for it.
 
 ## Later: code that is added to a running program
 
@@ -660,7 +666,7 @@ run in ordinary builds, or is too slow for long functions.
 
 | What | Who writes it, and where that was looked up |
 | --- | --- |
-| **The length of an array,** in the upper half of the header | Only whoever makes the array: `tw_allocate` in `twinkle.h`, and `new_array` in `machine_code/runtime.c`, which goes through it. No C and no instruction makes an array longer or shorter. **A vector with spare room is not an exception:** its array has the length of the room, and how much of that is in use is `len` of the vector, which is `BeforeShared` (`owned_tail.tw`, `flat_vec.tw`) and always read. The same goes for strings with spare room, and `tail` of `PVec` may be longer than `tail_len` says. |
+| **The length of an array,** in the upper half of the header | Only whoever makes the array: `tw_allocate` in `twinkle.h`, and `new_array` in `twinkle_machine_code.h`, which goes through it. No C and no instruction makes an array longer or shorter. **A vector with spare room is not an exception:** its array has the length of the room, and how much of that is in use is `len` of the vector, which is `BeforeShared` (`owned_tail.tw`, `flat_vec.tw`) and always read. The same goes for strings with spare room, and `tail` of `PVec` may be longer than `tail_len` says. |
 | **The type,** in the lower half of the header | The same. The 8 bits between type and length are for the collector, but it does not use them: its marks are in tables of their own (`bits.tw`, `lines.tw`), and `tw_check_object` wants zeros there. |
 | **The header while objects move** | `move_block` in `boot/collector/move.tw` writes the new address over the header of the old place, and `put_headers_back` undoes that. Both only for blocks without a pin, and nobody else runs then. Whoever still has the reference has it in a register or on the stack, and that is a pin. |
 | **Fields and elements** | Nobody but `struct.new` and `array.new`. In Wasm such a field cannot be written, so V8 refuses a program that does. That says nothing of programs that are only compiled natively, so `can_write` in `references.tw` refuses it for us too, also for swaps and as the target of a copy. |

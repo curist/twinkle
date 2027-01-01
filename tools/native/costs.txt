@@ -1,22 +1,22 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
-26	files	first build of hello, files that clang compiles
+27	files	first build of hello, files that clang compiles
 2,284,463,488	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-350,039,007	instructions	the same program again, twk alone
+367,828,433	instructions	the same program again, twk alone
 22,371,407,067	instructions	clang for the code of the benchmark parser
 16,627,788	instructions	hello
 115,852,908	instructions	a million short calls of C
-6,093,342,364	instructions	the compiler checks itself
-40,362,557,495	instructions	the compiler builds itself for Wasm
-11,846,626,890	instructions	the server, first check
-149,704,480	bytes	the server, in use after the first check
-813,347,055	instructions	the server, check after an edit
+6,481,921,930	instructions	the compiler checks itself
+43,212,169,628	instructions	the compiler builds itself for Wasm
+12,820,870,880	instructions	the server, first check
+162,597,888	bytes	the server, in use after the first check
+843,655,602	instructions	the server, check after an edit
 397,891,240	instructions	the server, completion after a key
-150,441,088	bytes	the server, in use after edits
+163,331,456	bytes	the server, in use after edits
 46,668,459	instructions	the server, references
-278,849,051	instructions	the server, rename
-157,277,088	bytes	the server, in use after searches
+295,476,616	instructions	the server, rename
+170,186,128	bytes	the server, in use after searches
 43,837,340	instructions	vector_updates set_owned
 295,105,788	instructions	vector_updates set_shared_once
 270,233,434	instructions	vector_updates set_keep_100
@@ -98,7 +98,7 @@
 170,708,407	instructions	parser all_steps
 283,132,949	instructions	tail_calls same_parameters
 108,546,003	instructions	tail_calls different_parameters
-359,473,122	instructions	tail_calls scanner_states
+341,133,528	instructions	tail_calls scanner_states
 804,328,651	instructions	tail_calls interpreter
 427,173,052	instructions	tail_calls function_in_record
 57,415,760	instructions	tail_calls continuations

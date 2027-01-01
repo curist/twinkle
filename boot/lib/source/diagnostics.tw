@@ -7,7 +7,6 @@
 use compiler.mono_type.{MonoType}
 
 use .missing_arms.{MissingArms}
-use .registry
 use .report.{SuggestedFix}
 use .span.{Span}
 
@@ -20,11 +19,110 @@ pub type Severity = { Error, Warning, Hint, Info }
 pub type GenericDiag = .{ span: Span, message: String, help_lines: Vector<String> }
 
 pub type MissingImportReason = {
-  NotThere,
+  // `similar` is a name that it does export.
+  NotThere(.{ similar: String? }),
   // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
   Private(.{ in_library: Bool }),
   // The module exports it in this extern block.
   InExtern(String),
+}
+
+/// What can be said of a name that is not known.
+pub type NameHint = {
+  NoHint,
+  // Something else has nearly this name.
+  Similar(String),
+  // It is a variant of this type, written without a dot.
+  VariantOf(String),
+  // It is assigned to, as if it was declared.
+  Assigned,
+  // There is a module `@std.name`, and the name is used as one.
+  LibraryModule,
+}
+
+/// Something that is written as in another language, and not valid here.
+pub type Habit = {
+  // A word that has no meaning here at all, as `while`, where nothing is called that.
+  Word(String),
+  // `let x = 1`, with the word and the name.
+  Declaration(.{ word: String, name: String }),
+  // `fn f() -> Int` or `fn f(): Int`, with what stands before the type.
+  ResultMark(String),
+  // `x => x + 1`, with the parameters.
+  ArrowFunction(String),
+  // `(Int) => Int` as a type.
+  ArrowFunctionType,
+  // `fn f() ()`
+  EmptyTupleResult,
+  // `x += 1`, with the variable and the operator.
+  CompoundAssignment(.{ target: String, operator: String }),
+  // `x++`
+  Step(.{ target: String, operator: String }),
+  // `a ? b : c`
+  Ternary,
+  // `f()?` in place of `try f()`.
+  QuestionMark,
+  // `a?.b`
+  OptionalChain,
+  // `a ?? b`
+  DefaultOperator,
+  // `{ x: 1 }`, maybe behind a type.
+  RecordWithoutDot(.{ type_name: String }),
+  // `type P = { x: Int }`
+  RecordTypeWithoutDot,
+  // `{ "a": 1 }`
+  DictLiteral,
+  // `.{ x = 1 }`
+  FieldWithEquals,
+  // `.{ ...p, x: 1 }`
+  Spread,
+  // `[Int]` or `Int[]` as a type, with the element.
+  VectorType(String),
+  // `x[Int]` or `Vector<Int>.new()`: type arguments where a value is used.
+  TypeArguments,
+  // `fn f[T](x: T)`
+  TypeParameterBrackets,
+  // `1 -> ...` in a `case`.
+  ThinArmArrow,
+  // `1 | 2 => ...` in a `case`.
+  PatternAlternatives,
+  // `n if n > 1 => ...` in a `case`.
+  PatternCondition,
+  RecordPattern,
+  VectorPattern,
+  EqualsBody,
+  // `if let .Some(x) = y`
+  PatternInCondition,
+  // `#` or `/*`
+  Comment(String),
+  // An operator that does not exist, as `**`.
+  Operator(String),
+  // `` `text` `` or `f"text"`
+  TextQuotes(String),
+  // `f(name: value)`
+  NamedArgument,
+  // `fn f(x: Int = 1)`
+  DefaultArgument,
+  // `if x:`
+  ColonBlock,
+  // `for i := 0; i < 3; i++`
+  // `if x = 1 {`
+  Assignment,
+  // `xs[0:2]`
+  SliceWithColon,
+  // `[x * 2 for x in xs]`
+  Comprehension,
+  CountingLoop,
+  // `type Color = Red | Green`
+  TypeAlternatives,
+  // `t.0`
+  NumberAsField,
+  // `.5`
+  NumberWithoutZero,
+  // `0 < x < 3`, with the operand in the middle.
+  ChainedComparison(String),
+  // A word of this language as a name.
+  KeywordAsName(String),
 }
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
@@ -32,26 +130,39 @@ pub type MissingImportReason = {
 pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
 
 pub type ErrorDiag = {
-  TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
+  // An `if` without `else`, where a value is expected.
+  NoElse(.{ span: Span, expected: MonoType }),
+  NotCallable(.{ span: Span, ty: MonoType }),
+  // `is_literal` is set for a literal, which somebody writes differently instead of converting it.
+  TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType, is_literal: Bool }),
   // A `return` without a value, where the function gives an `expected`.
   BareReturn(.{ span: Span, expected: MonoType }),
-  UndefinedVar(.{ span: Span, name: String }),
-  UndefinedType(.{ span: Span, name: String }),
+  // A `Float` literal where an `Int` or a `Byte` is expected.
+  WantedWholeLiteral(.{ span: Span, expected: MonoType, value: Float }),
+  // An `Int` literal where a `Float` is expected.
+  WantedFloatLiteral(.{ span: Span, value: Int }),
+  UndefinedVar(.{ span: Span, name: String, hint: NameHint }),
+  UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
   MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
   InfiniteType(.{ span: Span }),
-  NoField(.{ span: Span, name: String, ty: MonoType }),
+  // `similar` is a field or a method of the type, as it is used.
+  NoField(.{ span: Span, name: String, ty: MonoType, similar: String? }),
   NotIterable(.{ span: Span, ty: MonoType, help_lines: Vector<String> }),
   // `missing_bound` is the contract that a type parameter would need.
   NotIndexable(.{ span: Span, ty: MonoType, missing_bound: String?, help_lines: Vector<String> }),
-  NoMethod(.{ span: Span, ty: MonoType, name: String }),
+  // `is_function` is set if there is a function of the name that could take the value.
+  NoMethod(.{ span: Span, ty: MonoType, name: String, similar: String?, is_function: Bool }),
+  // `Type.name`, where the type has none. `is_method` is set if it has a method of this name.
+  NoMember(.{ span: Span, type_name: String, name: String, is_method: Bool, similar: String? }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
-  ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String }),
+  // `reason` is there if it says more than that the type does not satisfy the contract.
+  ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String? }),
   // A type that a `Dict` or `Set` cannot hash. `used_as` says as what, `reason` how the code
-  // there needs it.
-  UnsupportedKey(.{ span: Span, ty: MonoType, used_as: String, reason: String }),
+  // there needs it, if the type is not written there.
+  UnsupportedKey(.{ span: Span, ty: MonoType, used_as: String, reason: String? }),
   // `form` is a short form, as `.Dot`, and `named` the same with the name of its type.
   CannotSynthesize(.{ span: Span, form: String, named: String }),
   AmbiguousType(.{ span: Span }),
@@ -68,6 +179,8 @@ pub type ErrorDiag = {
   CapturedRebind(.{ span: Span, name: String, in_defer: Bool }),
   ImportedRebind(.{ span: Span, name: String }),
   InvalidAssignTarget(.{ span: Span }),
+  // Arithmetic that there is not for these two types. `method` does it, if the type on the left has one for that.
+  OperandTypes(.{ span: Span, operator: String, left: MonoType, right: MonoType, method: String? }),
   InvalidOperand(.{ span: Span, ty: MonoType, operation: String }),
   StringConcatOperator(.{ span: Span }),
   TryOperandError(.{ span: Span, ty: MonoType }),
@@ -106,7 +219,7 @@ pub type ErrorDiag = {
   UnknownContract(.{ span: Span, name: String }),
   ContractArityMismatch(.{ span: Span, contract: String, expected: Int, found: Int }),
   ExternBoundaryType(.{ span: Span }),
-  MissingTypeAnnotation(.{ span: Span }),
+  MissingTypeAnnotation(.{ span: Span, name: String }),
   AnonymousTypeNotAllowed(.{ span: Span }),
   CircularAlias(.{ span: Span, name: String }),
   EmptyTypePath(.{ span: Span }),
@@ -115,6 +228,12 @@ pub type ErrorDiag = {
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
+  // `use` of a module that does not exist. `file` is where it would be, if that is a place in the project.
+  // `member_of` is set if the name without its last part is a module.
+  MissingModule(.{ span: Span, name: String, file: String?, similar: String?, member_of: String? }),
+  // A bracket without the other one of the pair, which is `missing`. `by_indent` is set if the indentation tells that it is this one.
+  Unpaired(.{ span: Span, bracket: String, missing: String, by_indent: Bool }),
+  OtherLanguage(.{ span: Span, habit: Habit }),
   ParseError(GenericDiag),
 }
 
@@ -123,6 +242,9 @@ pub type WarningDiag = {
   UnusedImport(.{ span: Span, binding: String, acts_on_load: Bool }),
   MultilineSingleLine(.{ span: Span, suggestion: String }),
   LibExportSkipped(GenericDiag),
+  // The errors are in another file: in the module that `span` imports, or in `below`, which that one needs. Only an editor says
+  // this, since the command line shows all files at once.
+  NotChecked(.{ span: Span, module_name: String, below: String? }),
 }
 
 pub type DiagKind = { Error(ErrorDiag), Warning(WarningDiag) }
@@ -163,7 +285,11 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
+      .NoElse(d) => d.span,
+      .NotCallable(d) => d.span,
       .BareReturn(d) => d.span,
+      .WantedWholeLiteral(d) => d.span,
+      .WantedFloatLiteral(d) => d.span,
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
@@ -175,6 +301,7 @@ pub fn span(kind: DiagKind) Span {
       .NotIterable(d) => d.span,
       .NotIndexable(d) => d.span,
       .NoMethod(d) => d.span,
+      .NoMember(d) => d.span,
       .MissingField(d) => d.span,
       .ContractViolation(d) => d.span,
       .UnsupportedKey(d) => d.span,
@@ -191,6 +318,7 @@ pub fn span(kind: DiagKind) Span {
       .CapturedRebind(d) => d.span,
       .ImportedRebind(d) => d.span,
       .InvalidAssignTarget(d) => d.span,
+      .OperandTypes(d) => d.span,
       .InvalidOperand(d) => d.span,
       .StringConcatOperator(d) => d.span,
       .TryOperandError(d) => d.span,
@@ -221,228 +349,17 @@ pub fn span(kind: DiagKind) Span {
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
+      .MissingModule(d) => d.span,
+      .Unpaired(d) => d.span,
+      .OtherLanguage(d) => d.span,
       .ParseError(d) => d.span,
     },
     .Warning(w) => case w {
       .UnusedImport(d) => d.span,
       .MultilineSingleLine(d) => d.span,
       .LibExportSkipped(d) => d.span,
+      .NotChecked(d) => d.span,
     },
-  }
-}
-
-pub fn message(kind: DiagKind) String {
-  case kind {
-    .Error(e) => case e {
-      .TypeMismatch(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found ${d.found.ty_to_string()}",
-      .BareReturn(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found Void",
-      .UndefinedVar(d) => "undefined variable: ${d.name}",
-      .UndefinedType(d) => "undefined type: ${d.name}",
-      .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
-      .TypeArityMismatch(d) => "${d.name} expects ${d.expected} type argument(s), got ${d.found}",
-      .MissingVariants(d) => "non-exhaustive match on `${d.scrutinee_ty.ty_to_string()}`, missing: ${d.missing
-        .labels()
-        .join(", ")}",
-      .DuplicateField(d) => "duplicate field: ${d.name}",
-      .InfiniteType(_) => "infinite type (occurs check)",
-      .NoField(d) => "no field `${d.name}` on type ${d.ty.ty_to_string()}",
-      .NotIterable(d) => "cannot iterate over ${d.ty.ty_to_string()}",
-      .NotIndexable(d) => {
-        message := "cannot index into ${d.ty.ty_to_string()}"
-
-        case d.missing_bound {
-          .Some(bound) => "${message} without the bound ${bound}",
-          .None => message,
-        }
-      },
-      .NoMethod(d) => "type ${d.ty.ty_to_string()} has no method '${d.name}'",
-      .MissingField(d) => "missing field '${d.name}' in record literal for ${d.ty.ty_to_string()}",
-      .ContractViolation(d) => "type argument ${d.ty.ty_to_string()} does not satisfy ${d.contract} required by ${d.owner}: ${d.reason}",
-      .UnsupportedKey(d) => "type ${d.ty.ty_to_string()} cannot be ${d.used_as}: ${d.reason}",
-      .CannotSynthesize(d) => unknown_type_title(d.form),
-      .AmbiguousType(_) => "cannot infer type for this expression",
-      .InvalidMethodSig(d) => "invalid method signature for '${d.name}'",
-      .NotARecord(d) => "expected a record type, got ${d.ty.ty_to_string()}",
-      .MissingPayload(d) => "`${d.written}` needs a value of type `${d.ty.ty_to_string()}`",
-      .VariantTypeMismatch(d) => "variant .${d.name} used where ${d.ty.ty_to_string()} expected",
-      .ByteOutOfRange(d) => "integer literal ${d.value.to_string()} is out of range for Byte (0..255)",
-      .InvalidScrutinee(d) => "cannot match on ${d.ty.ty_to_string()}: case scrutinee must be a sum type or primitive (Int, Bool, String)",
-      .QualifierMismatch(d) => "qualifier ${d.qualifier} does not match scrutinee type ${d.scrutinee_type}",
-      .PublicRebind(d) => "cannot rebind public binding '${d.name}'",
-      .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
-      .ImportedRebind(d) => imported_rebind_title(d.name),
-      .InvalidAssignTarget(_) => "invalid assignment target",
-      .InvalidOperand(d) => "${d.operation} not supported for ${d.ty.ty_to_string()}",
-      .StringConcatOperator(_) => "cannot concatenate strings with `+`",
-      .TryOperandError(d) => "try requires Option or Result, got ${d.ty.ty_to_string()}",
-      .TryReturnMismatch(d) => "try on ${d.expected_kind} requires function to return ${d.expected_kind}",
-      .TryWithoutError(_) => "try on Option at the top level needs an error to show",
-      .CannotInterpolate(d) => "cannot interpolate ${d.ty.ty_to_string()}: ${d.reason}",
-      .ErrorWithoutText(d) => "the error of this `try` has no text, its type is ${d.ty.ty_to_string()}: ${d.reason}",
-      .DeferDiverge(_) => "a `defer` has to end, and this one never does",
-      .InvalidControlFlow(d) => d.message,
-      .CompilerBug(d) => d.message,
-      .ReservedTypeName(d) => "type name '${d.name}' is reserved",
-      .DuplicateName(d) => case d.other {
-        .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
-        .None => "duplicate ${d.kind}: ${d.name}",
-      },
-      .MethodNameTaken(d) => "duplicate function definition: ${d.name}",
-      .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
-      .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
-      .OpaqueType(d) => opaque_type_title(d.action, d.type_name, d.module_name),
-      .FieldMethodCollision(d) => "inherent method '${d.name}' conflicts with field '${d.name}' on ${d.type_name}",
-      .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
-      .UnknownContract(d) => "unknown contract '${d.name}'",
-      .ContractArityMismatch(d) => if d.expected == 0 {
-        "contract `${d.contract}` does not take type arguments"
-      } else {
-        "contract `${d.contract}` expects ${d.expected.to_string()} type argument(s), but got ${d.found.to_string()}"
-      },
-      .ExternBoundaryType(_) => "extern functions only support primitive boundary types",
-      .MissingTypeAnnotation(_) => "function parameters must have type annotations",
-      .AnonymousTypeNotAllowed(_) => "anonymous record/sum types not supported in type expressions",
-      .CircularAlias(d) => "circular type alias: ${d.name}",
-      .EmptyTypePath(_) => "empty type path",
-      .MissingCondDefault(_) => "cond expression used as a value must have a `_ =>` default arm",
-      .CondDefaultNotLast(_) => "`_ =>` arm must be the last arm in a cond expression",
-      .MissingArmSeparator(_) => "missing `,` after case arm",
-      .CStyleLogicalOp(d) => "use `${d.suggestion}` instead of `${d.operator}`",
-      .UnreachableCaseArm(_) => "unreachable case arm",
-      .ParseError(d) => d.message,
-    },
-    .Warning(w) => case w {
-      .UnusedImport(d) => if d.acts_on_load {
-        "unused import: ${d.binding} (its module does something when it is loaded)"
-      } else {
-        "unused import: ${d.binding}"
-      },
-      .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
-      .LibExportSkipped(d) => d.message,
-    },
-  }
-}
-
-pub fn help_lines(kind: DiagKind) Vector<String> {
-  case kind {
-    .Error(e) => case e {
-      .ParseError(d) => d.help_lines,
-      .NotIterable(d) => d.help_lines,
-      .NotIndexable(d) => d.help_lines,
-      .TypeMismatch(d) => if d.expected == .Void {
-        ["`Void` has no value to give; to ignore this one, write `_ := ...`"]
-      } else {
-        []
-      },
-      .UnsupportedKey(d) => unsupported_key_help(d.ty),
-      .OpaqueType(d) => opaque_type_help(d.module_name, d.functions),
-      .MissingImport(d) => missing_import_help(d.name, d.reason),
-      .MethodNameTaken(d) => method_name_taken_help(d.name, d.first_type, d.type_name),
-      .CannotSynthesize(d) => unknown_type_help(d.named),
-      .InvalidControlFlow(d) => d.help_lines,
-      .BareReturn(_) => [
-        "write the value on the same line as `return`: a line break ends the statement",
-      ],
-      .PublicRebind(_) => ["to export a value that changes, export a `Cell<T>`"],
-      .CapturedRebind(_) => [
-        "use a `Cell<T>` for a value that is changed here and seen outside",
-        "or bind a new variable with `:=`",
-      ],
-      .ImportedRebind(_) => ["to share a value that changes, export a `Cell<T>`"],
-      .StringConcatOperator(_) => [
-        "prefer string interpolation (`\"\${...}\"`); use `String.concat(a, b)` for explicit function calls",
-      ],
-      .ContractArityMismatch(d) => if d.expected == 0 {
-        ["write `${d.contract}` with no type arguments"]
-      } else {
-        ["write `${d.contract}<E>` and declare `E`, e.g. `fn f<C: ${d.contract}<E>, E>(c: C) ...`"]
-      },
-      _ => [],
-    },
-    .Warning(_) => [],
-  }
-}
-
-pub fn captured_rebind_title(name: String, in_defer: Bool) String {
-  place := if in_defer {
-    "`defer`"
-  } else {
-    "function"
-  }
-  "cannot rebind `${name}`: it is bound outside of this ${place}"
-}
-
-pub fn imported_rebind_title(name: String) String {
-  "cannot rebind `${name}`: it is imported from another module"
-}
-
-pub fn opaque_type_title(action: String, type_name: String, module_name: String) String {
-  "`${type_name}` is opaque: only module `${module_name}` can ${action}"
-}
-
-fn opaque_type_help(module_name: String, functions: Vector<String>) Vector<String> {
-  examples := if functions.len() == 0 {
-    ""
-  } else {
-    names := collect name in functions {
-      "`${name}`"
-    }
-    ", such as ${names.join(", ")}"
-  }
-  ["use a function of `${module_name}` instead${examples}"]
-}
-
-pub fn missing_import_title(name: String, module_name: String, reason: MissingImportReason) String {
-  case reason {
-    .Private(_) => "`${name}` of module `${module_name}` is not `pub`",
-    _ => "module `${module_name}` has no `${name}`",
-  }
-}
-
-pub fn missing_import_help(name: String, reason: MissingImportReason) Vector<String> {
-  case reason {
-    .NotThere => [],
-    .Private(p) => if p.in_library {
-      []
-    } else {
-      ["declare `${name}` with `pub` to use it in other modules"]
-    },
-    .InExtern(block) => [
-      "it exports the extern function `${block}.${name}`: import the module without `{..}` and call it by that name",
-    ],
-  }
-}
-
-/// Which types can be hashed, and what to do with a value of type `ty` instead.
-pub fn method_name_taken_help(name: String, first_type: String, type_name: String) Vector<String> {
-  [
-    "`${first_type}` and `${type_name}` cannot both have a `${name}` in one file: move one of them to its own file",
-  ]
-}
-
-pub fn unsupported_key_help(ty: MonoType) Vector<String> {
-  [
-    "only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`",
-    case ty {
-      .Bool => "for two cases, use a record with two fields",
-      _ => "use an `Int` or a `String` that identifies the value",
-    },
-  ]
-}
-
-pub fn unknown_type_title(form: String) String {
-  if form == "" {
-    "cannot synthesize type for this expression"
-  } else {
-    "nothing here tells the type of `${form}`"
-  }
-}
-
-pub fn unknown_type_help(named: String) Vector<String> {
-  if named == "" {
-    ["add a type annotation to help the type checker"]
-  } else {
-    ["name the type, as in `${named}`, or add a type annotation"]
   }
 }
 
@@ -457,30 +374,6 @@ pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
       .unwrap_or([]),
     _ => [],
   }
-}
-
-pub fn format_diagnostics(reg: registry.FileRegistry, diags: Vector<DiagKind>) String {
-  lines: Vector<String> = []
-
-  for d in diags {
-    sp := d.span()
-    label := case d {
-      .Error(_) => "error",
-      .Warning(_) => "warning",
-    }
-    msg := d.message()
-    line := case reg.line_col(sp) {
-      .Some(lc) => "${lc.line}:${lc.column}: ${label}: ${msg}",
-      .None => "?:?: ${label}: ${msg}",
-    }
-    lines = .append(line)
-
-    for h in d.help_lines() {
-      lines = .append("hint: ${h}")
-    }
-  }
-
-  lines.join("\n")
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -507,7 +400,7 @@ test "has_errors is true when any error present" {
 }
 
 test "has_errors is true when errors mixed with warnings" {
-  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x" }))
+  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x", hint: .NoHint }))
   w := DiagKind.Warning(.UnusedImport(.{ span: s(4, 9), binding: "unused", acts_on_load: false }))
   try assert.is_true(has_errors([w, e]))
 }
@@ -519,7 +412,7 @@ test "span from Error.ParseError" {
 }
 
 test "span from Error.UndefinedVar" {
-  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo" }))
+  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo", hint: .NoHint }))
   try assert.equal(k.span().start(), 5)
   try assert.equal(k.span().end(), 8)
 }
@@ -531,7 +424,9 @@ test "span from Error.WrongArity" {
 
 test "span from Error.TypeMismatch" {
   k := DiagKind.Error(
-    .TypeMismatch(.{ span: s(3, 7), expected: MonoType.Int, found: MonoType.Bool }),
+    .TypeMismatch(
+      .{ span: s(3, 7), expected: MonoType.Int, found: MonoType.Bool, is_literal: false },
+    ),
   )
   try assert.equal(k.span().start(), 3)
   try assert.equal(k.span().end(), 7)

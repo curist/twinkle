@@ -35,7 +35,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-PROGRAMS = [f'{HERE}/programs', f'{ROOT}/boot/tests/fixtures/one_field']
+PROGRAMS = [f'{HERE}/programs', f'{ROOT}/boot/tests/fixtures/one_field', f'{ROOT}/boot/tests/fixtures/syntax',
+            f'{ROOT}/tests/run/exponents.tw']
 # Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
 IN_ORDER = '-DTW_TASK_SEED'
 # Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes
@@ -99,6 +100,16 @@ def jobs(most):
 def natively(command):
     """The command for a native program, which may have to run somewhere else."""
     return [*shlex.split(os.environ.get('NATIVE_RUN', '')), *command]
+
+
+def without_main(texts):
+    """The C of a program as a part of another one, which starts with its tables."""
+    texts = {name: text.replace('int main(', 'int main_of_program(') for name, text in texts.items()}
+    texts['program.c'] += """
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref));
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref)) { return (struct tw_program){.run = run, .run_task = run_task, TW_TABLES}; }
+"""
+    return texts
 
 
 def copy_of_runtime(folder, file=None, pattern='', replacement=''):

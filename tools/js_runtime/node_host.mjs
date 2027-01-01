@@ -1,9 +1,8 @@
-// Node/Deno host adapter for the shared Twinkle runtime.
+// Node host adapter for the shared Twinkle runtime.
 //
 // runtime.mjs is host-agnostic: it routes every filesystem and stdin host
 // import through an injected `host` object. This module provides that object
-// for Node and Deno (Deno satisfies node:fs / node:path via its node-compat
-// layer). A browser supplies its own adapter with the same shape.
+// for Node. A browser supplies its own adapter with the same shape.
 //
 // Host interface:
 //   resolvePath(cwd, p) -> string
@@ -33,6 +32,7 @@
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
+import { randomFillSync } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import {
   readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync, lstatSync, renameSync, rmdirSync,
@@ -82,17 +82,6 @@ function readStdinTimeout(maxBytes, timeoutMs, runtime) {
 
 function isTerminal(fd) {
   const n = Number(fd);
-  const deno = globalThis.Deno;
-  if (deno) {
-    try {
-      if (n === 0 && typeof deno.stdin?.isTerminal === "function") return deno.stdin.isTerminal();
-      if (n === 1 && typeof deno.stdout?.isTerminal === "function") return deno.stdout.isTerminal();
-      if (n === 2 && typeof deno.stderr?.isTerminal === "function") return deno.stderr.isTerminal();
-    } catch (_) {
-      return false;
-    }
-  }
-
   if (n === 0) return !!process.stdin?.isTTY;
   if (n === 1) return !!process.stdout?.isTTY;
   if (n === 2) return !!process.stderr?.isTTY;
@@ -303,6 +292,8 @@ export const nodeHost = {
   readStdin: readStdinTimeout,
   readStdinAsync: readStdinTimeoutAsync,
   isTerminal,
+  // Node sets up globalThis.crypto on first use, which costs a program more of its start than loading node:crypto.
+  randomI64() { return randomFillSync(new BigInt64Array(1))[0]; },
   // Loaded only for programs that use it, since each start of twk would take longer otherwise.
   async openNet() { return (await import("./node_net.mjs")).openNet(); },
   // The same, for `twk test`.
@@ -312,7 +303,7 @@ export const nodeHost = {
 /** Tells a `twk` that `twk test` started that it is there to run tests, see test_process.mjs. */
 export const TEST_PROCESS_VARIABLE = "TWK_TEST_PROCESS";
 
-// 128 MB, the size tools/deno_v8_flags gives the Deno builds.
+// 128 MB, for everything here that runs the compiler or a program on V8.
 const WASM_STACK_KB = 131072;
 
 /**
@@ -321,8 +312,7 @@ const WASM_STACK_KB = 131072;
  * Both run on stacks made for suspendable Wasm, whose size is the smaller of these two V8
  * flags at the time each stack is made. The main thread fixed its own limit when it started
  * and keeps it, so runaway JavaScript still ends in a RangeError. The memory is reserved,
- * not used, until a program recurses that deep. This works in Node; Deno reads the sizes
- * only when the process starts.
+ * not used, until a program recurses that deep.
  */
 export function enlargeWasmStacks() {
   setFlagsFromString(`--stack-size=${WASM_STACK_KB}`);

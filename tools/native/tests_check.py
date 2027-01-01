@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""`twk test` of the native compiler: the tests are one native program, which splits into a process for each of them (twinkle_tests.c).
+"""`twk test` of the native compiler: the tests are one native program, which splits into a process for each of them (twinkle_tests.c). It runs from memory, by
+our own machine code, or is a program file that the C compiler makes, if the project uses C. Where nothing runs from memory yet, all are such files.
 
     tools/native/tests_check.py [--native TWK] [--without-node]
+
+All of this goes for both ways:
 
 - Its output and exit codes are those of the Wasm version. For that the cases of tools/js_runtime/twk_blocks.test.mjs and twk_test.test.mjs run
   with the native `twk`, if there is node. How each way to end looks in the report is there.
 - What a test changes, prints or ends is its own (tests/own.tw). They run at the same time: two of them wait for each other.
 - The program splits before the first thing that reaches outside, and the values that come after that are made in each test.
 - Who interrupts `twk` or ends it leaves no test behind. All processes have the same pipe open, and its end is that of the last one.
-- A test that leaves a process behind does not wait for it.
 - A test without an end does not keep the others from theirs, and a limit of the shell for processor time ends it alone.
 
-Then mistakes in the runtime, each of which has to be noticed for the right reason. Nothing here waits for the clock.
+And for one of them: a test that leaves a process behind does not wait for it, and a full memory says whose share it was. From memory it needs no C compiler
+and no store.
+
+Then mistakes in the runtime, each of which has to be noticed for the right reason. What both ways have in common is changed for those with C, which take the
+runtime from a folder. For what only tests from memory have, machine_code/start_tests.tw stands for `twk`. Nothing here waits for the clock.
 """
 import argparse
 import os
@@ -23,7 +29,7 @@ import sys
 import tempfile
 import threading
 
-from check import HERE, ROOT, copy_of_runtime, limited, native_twk, not_killed
+from check import HERE, ROOT, change_file, copy_of_runtime, limited, native_twk, no_machine_code, not_killed
 
 LIMIT = 100
 # The tests of own.tw that must not pass, with what they say.
@@ -90,6 +96,8 @@ test "needs much" {
 test "needs nothing" {}
 '''
 # A machine that has little memory for each test.
+# So little of C that a project goes through the C compiler. At the end of a program, so that all places in it stay the same.
+OF_C = '\nextern "c" unused from "math.h" {\n  fn cos(x: Float) Float\n}\nof_c := if 1 > 2 { unused.cos(0.0) } else { 0.0 }\n'
 SMALL = ('twinkle_heap.c', r'uint64_t memory = tw_usable_memory\(\);', 'uint64_t memory = ((uint64_t)400 << 20) * tw_tests_at_once;')
 
 T = 'twinkle_tests.c'
@@ -128,9 +136,25 @@ MISTAKES = [
 ]
 
 
+# Two tests that each start_tests.tw can run, and mistakes in what only tests from memory have: a name, the file, the old and the new text, and what is noticed.
+TWO = 'use @std.math\n\nvalue := math.random()\n\ntest "one" {\n  println("${value}")\n}\n\ntest "two" {\n  println("${value}")\n}\n'
+FROM_MEMORY = [
+    ('nobody splits before the code reaches outside', 'twinkle_machine_code.h', 'p->kind == TW_IS_NO_TEST ? tw_addresses_of_runtime : tw_addresses_for_tests', 'tw_addresses_of_runtime',
+     'other tests'),
+    ('the program does not know that it has tests', 'twinkle_machine_code.h', '.start = (enum tw_start)p->kind', '.start = TW_IS_NO_TEST', 'other tests'),
+    ('there are fewer tests', 'twinkle_machine_code.h', '.test_blocks = (int64_t)p->test_blocks', '.test_blocks = (int64_t)p->test_blocks - 1', 'other tests'),
+    ('the image is not for the tests', T, 's->error = fcntl(s->image.file, F_SETFD, 0) ? tw_errno() : posix_spawn', 's->error = posix_spawn',
+     'writes to stderr: error: internal: the program cannot run from memory: there is none'),
+    ('the image stays open', T, 'else close(s->image.file);', '', 'other files are open'),
+    ('an error of the start is lost', T, '*image = s.image;\n  return s.error;', 'return 0;', 'says nothing of the start'),
+]
+NO_START = T, 'posix_spawn(&process, next.path,', 'posix_spawn(&process, "/no/such/file",'
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--native', default=os.environ.get('TWK_BUILDS'), help='the compiler as a native program (default: TWK_BUILDS, or builds it)')
+    p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
     p.add_argument('--without-node', action='store_true', help='leave out the cases of the Wasm version')
     args = p.parse_args()
     if os.environ.get('NATIVE_TARGET'):
@@ -149,15 +173,26 @@ def main():
 
         class Project:
             """A folder with own.tw and other tests, whose programs have the runtime in a folder of its own."""
-            def __init__(self, name, runtime=HERE):
-                self.folder = f'{work}/{name}'
+            def __init__(self, name, runtime=HERE, with_c=True):
+                self.folder, self.with_c = f'{work}/{name}', with_c
                 shutil.copytree(f'{HERE}/tests', self.folder)
+                with open(f'{HERE}/tests/own.tw') as f:
+                    own = f.read()
+                if with_c:
+                    self.write('twinkle.toml', 'name = "tests"\n\n[c]\nfiles = ["native/nothing.c"]\n')
+                    self.write('native/nothing.c', 'int nothing;\n')
+                else:
+                    own = re.sub(r'^(?:extern "c"|test ).*\n(?:  .*\n)*?  (?:fn end_in_c|.*\bc\.)(?:.*\n)*?}\n', '', own, flags=re.M)
+                    self.write('own.tw', own)
+                self.names = re.findall(r'^test "(.*)"', own, re.M)
                 for pipe in PIPES:
                     os.mkfifo(f'{self.folder}/{pipe}')
                 self.environment = {**os.environ, 'NO_COLOR': '1', 'TWK_TEST_FILTER': '', 'TWK_TEST_REPORT': '', 'TW_TEST_STATS': '1', 'TWINKLE_STORE': f'{work}/store',
                                     'TWINKLE_C_RUNTIME': runtime}
 
             def write(self, file, text):
+                if self.with_c and file.endswith('.tw') and 'extern "c"' not in text:
+                    text += OF_C
                 with open(f'{self.folder}/{file}', 'w') as f:
                     f.write(text)
 
@@ -173,9 +208,6 @@ def main():
                 parts = re.split(r'^  ([✓✗]) (.*)\n', re.sub(r'^Ran .*\n\Z', '', out, flags=re.M), flags=re.M)
                 return list(zip(parts[1::3], parts[2::3], parts[3::3])), out, err, p.returncode
 
-        with open(f'{HERE}/tests/own.tw') as f:
-            names = re.findall(r'^test "(.*)"', f.read(), re.M)
-
         def printed(text):
             """What a test printed, from the lines below its name."""
             found = re.search(r'^    printed:\n((?:    .*\n)*)', text, re.M)
@@ -183,6 +215,7 @@ def main():
 
         def own(project):
             """What is wrong in own.tw, by test."""
+            names, wrong = project.names, {name: reason for name, reason in WRONG.items() if name in project.names}
             tests, out, err, code = project.test('own.tw')
             if [name for _, name, _ in tests] != names:
                 yield f'the tests are {[name for _, name, _ in tests]}: {out[-2000:]}{err[-2000:]}'
@@ -192,7 +225,7 @@ def main():
                     **{f'prints {word}': ''.join(f'{which} {i}\n' for i in range(20000)) for word, which in (('much', 'much'), ('as well', 'well'))}}
             pairs = {'random numbers': [name for name in names if 'random' in name], 'folders': [name for name in names if 'folder' in name]}
             for mark, name, text in tests:
-                reason = WRONG.get(name)
+                reason = wrong.get(name)
                 if (mark == '✗') != bool(reason) or (reason and not re.search(reason, text)):
                     yield f'{name}: {mark} {text[:1000]}'
                 elif name not in sum(pairs.values(), []) and said[name] != want[name]:
@@ -201,7 +234,8 @@ def main():
                 values = {said[name] for name in two}
                 if len(values) != len(two) or '' in values:
                     yield f'the same {what}: {values}'
-            if code != 1 or f'Ran {len(names)} tests: {len(names) - len(WRONG)} passed, {len(WRONG)} failed' not in out:
+            ran = f'Ran {len(names)} tests: {len(names) - len(wrong)} passed' + (f', {len(wrong)} failed' if wrong else '')
+            if code != bool(wrong) or f'{ran}\n' not in out:
                 yield f'ends with {code}: {out[-300:]}{err}'
 
         def left_behind(project):
@@ -258,32 +292,91 @@ def main():
             want = code, ''.join(f'interrupted while this was running: waits.tw: test "{name}"\n' for name in ('waits', 'waits too'))
             return '' if (got[0], got[1].lstrip('\n')) == want else f'nobody says which tests were running: {got}'
 
-        if not args.without_node and shutil.which('node'):
-            done = subprocess.run(['node', '--test', *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test'))], capture_output=True, text=True,
-                                  env={**os.environ, 'TESTED_TWK': native, 'TWINKLE_STORE': f'{work}/store', 'TWINKLE_C_RUNTIME': HERE})
-            report('the same as on Wasm', done.stdout + done.stderr if done.returncode else '')
-        right = Project('right')
-        wrong = '\n    '.join(own(right))
-        report('each test has its own', wrong)
-        if not wrong:
-            report('a process that a test leaves behind', left_behind(right))
-        for name in FIRST:
-            report(f'a value that is {name}' if name != 'nothing' else 'no value reaches outside', first(right, name))
-        report('SIGINT to twk', interrupted(right, lambda p: p.send_signal(signal.SIGINT), 130))
-        report('SIGTERM to twk', interrupted(right, lambda p: p.send_signal(signal.SIGTERM), 143))
-        report('Ctrl-C to all that belong to the terminal', interrupted(right, lambda p: os.killpg(p.pid, signal.SIGINT), 130))
-        code, err = ended(right, lambda p: p.kill())
-        report('twk is killed', '' if (code, err) == (-signal.SIGKILL, '') else f'{code} {err}')
+        def one_way(right):
+            """What goes for both ways."""
+            if not args.without_node and shutil.which('node'):
+                # Which tests are chosen is clear before there is a program, so that is the same for both ways. Clang takes most of the time here.
+                left_out = ['--test-skip-pattern', 'twk test: (chooses|a folder in)'] if right.with_c and not no_machine_code() else []
+                done = subprocess.run(['node', '--test', *left_out, *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test'))], capture_output=True, text=True,
+                                      env={**os.environ, 'TESTED_TWK': native, 'TESTED_WITH_C': '1' if right.with_c else '', 'TWINKLE_STORE': right.environment['TWINKLE_STORE'],
+                                           'TWINKLE_C_RUNTIME': HERE})
+                report('the same as on Wasm', done.stdout + done.stderr if done.returncode else '')
+            wrong = '\n    '.join(own(right))
+            report('each test has its own', wrong)
+            if right.with_c and not wrong:
+                report('a process that a test leaves behind', left_behind(right))
+            for name in FIRST:
+                if right.with_c or name != 'a function of C':
+                    report(f'a value that is {name}' if name != 'nothing' else 'no value reaches outside', first(right, name))
+            report('SIGINT to twk', interrupted(right, lambda p: p.send_signal(signal.SIGINT), 130))
+            report('SIGTERM to twk', interrupted(right, lambda p: p.send_signal(signal.SIGTERM), 143))
+            report('Ctrl-C to all that belong to the terminal', interrupted(right, lambda p: os.killpg(p.pid, signal.SIGINT), 130))
+            code, err = ended(right, lambda p: p.kill())
+            report('twk is killed', '' if (code, err) == (-signal.SIGKILL, '') else f'{code} {err}')
 
-        right.write('first.tw', 'test "a" {}\n')
-        p = subprocess.run([native, 'test', 'first.tw'], cwd=right.folder, env={**right.environment, 'PATH': '/no/such/folder', 'CC': ''}, capture_output=True, text=True)
-        report('no C compiler', '' if p.returncode == 1 and p.stderr.startswith('error: there is no C compiler: install zig') and not p.stdout else f'{p}')
+            right.write('spins.tw', SPINS)
+            # Once for the store: the limit is not for the compiler.
+            subprocess.run([native, 'test', 'spins.tw', '--filter', 'with an'], cwd=right.folder, env=right.environment, capture_output=True, check=True)
+            tests, out, err, code = right.test('spins.tw', limit=5)
+            report('a test without an end', '' if [mark for mark, _, _ in tests] == ['✗', '✓'] and f'ended by signal {int(signal.SIGXCPU)} ' in out else f'{out}{err}')
 
-        right.write('spins.tw', SPINS)
-        # Once for the store: the limit is not for the compiler.
-        subprocess.run([native, 'test', 'spins.tw', '--filter', 'with an'], cwd=right.folder, env=right.environment, capture_output=True, check=True)
-        tests, out, err, code = right.test('spins.tw', limit=5)
-        report('a test without an end', '' if [mark for mark, _, _ in tests] == ['✗', '✓'] and f'ended by signal {int(signal.SIGXCPU)} ' in out else f'{out}{err}')
+            right.write('first.tw', 'test "a" {}\n')
+            p = subprocess.run([native, 'test', 'first.tw'], cwd=right.folder, env={**right.environment, 'PATH': '/no/such/folder', 'CC': ''}, capture_output=True, text=True)
+            if right.with_c:
+                wanted = p.returncode == 1 and p.stderr.startswith('error: there is no C compiler: install zig') and not p.stdout
+            else:
+                wanted = p.returncode == 0 and 'Ran 1 test: 1 passed' in p.stdout and not os.path.exists(right.environment['TWINKLE_STORE'])
+            report('no C compiler', '' if wanted else f'{p}')
+
+        def with_mistakes_from_memory():
+            """Without one first, and then with each."""
+            project = Project('two', with_c=False)
+            project.write('two.tw', TWO)
+            made = subprocess.run([args.twk, 'run', f'{ROOT}/boot/tests/make_whole_program.tw', '--', 'two.tw', f'{work}/two', 'tests'], cwd=project.folder, capture_output=True, text=True)
+            if made.returncode:
+                return report('an image with tests', made.stdout + made.stderr)
+
+            def wrong_with(name, *changes):
+                runtime = f'{work}/memory_{name}'
+                copy_of_runtime(runtime)
+                for file, old, new in changes:
+                    problem = change_file(runtime, file, re.escape(old), lambda _: new)
+                    if problem:
+                        return problem
+                built = subprocess.run([f'{runtime}/build.sh', f'{HERE}/machine_code/start_tests.tw', '-o', f'{runtime}/start'], capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
+                if built.returncode:
+                    return f'does not build: {built.stderr[:3000]}'
+                p = subprocess.run(limited([f'{runtime}/start', f'{work}/two.image'], LIMIT), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                not_killed(p.returncode, [f'{name}'])
+                if NO_START in changes:
+                    want = 'error: this program does not start again: no such file or directory\n'
+                    return '' if (p.stdout, p.stderr, p.returncode) == ('', want, 5) else f'says nothing of the start: {p}'
+                if p.stderr:
+                    return f'writes to stderr: {p.stderr}'
+                # Of `twk`: input, both outputs, the connection, and the folder that it looks into.
+                is_open = re.search(r'^open: (.*)$', p.stdout, re.M)
+                if not is_open or len(is_open[1].split(',')) != 5:
+                    return f'other files are open: {p.stdout}'
+                values = re.findall(r'^── (\d) 0\n(0\.\d+)\n', p.stdout, re.M)
+                if sorted(number for number, _ in values) != ['0', '1']:
+                    return f'other tests: {p.stdout}'
+                return 'the same value' if values[0][1] == values[1][1] else ''
+
+            report('a small program that runs tests from memory', wrong_with('right'))
+            report('it does not start again', wrong_with('no_start', NO_START))
+            for i, (name, file, old, new, notices) in enumerate(FROM_MEMORY):
+                change = file, old, new
+                found = wrong_with(i, change, NO_START) if 'of the start' in notices else wrong_with(i, change)
+                report(f'noticed: {name}', '' if found.startswith(notices) else f'nobody notices it: {found}')
+
+        if not no_machine_code():
+            print('── from memory')
+            project = Project('from_memory', with_c=False)
+            project.environment['TWINKLE_STORE'] = f'{work}/no_store'
+            one_way(project)
+            with_mistakes_from_memory()
+        print('── through the C compiler')
+        one_way(Project('right'))
 
         small = f'{work}/small'
         problem = copy_of_runtime(small, *SMALL)

@@ -11,6 +11,15 @@ static tw_ref host_twinkle_runtime_start_tests(tw_ref path, tw_ref arguments) {
   return r;
 }
 
+// The same with a new start of this program, which gets the image.
+static tw_ref host_twinkle_runtime_start_tests_from_memory(tw_ref image, tw_ref arguments) {
+  char **words = tw_c_strings(arguments);
+  struct tw_image_memory memory = tw_memory_with(image);
+  int error = memory.at ? tw_start_tests_from_memory(&memory, words) : memory.error;
+  tw_free_strings(words);
+  return error ? tw_problem_of_memory(&memory) : tw_new_text("");
+}
+
 // The next test that has ended: its number, the exit code, the report, the numbers of `tests_ran` or "", and what it printed. If it is
 // interrupted, only the number. When there are no more, an empty text and the exit code of the program.
 static tw_ref host_twinkle_runtime_next_result(void) {

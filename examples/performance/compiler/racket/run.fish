@@ -8,7 +8,7 @@
 # MIN ms per N on each side (both V8 and Racket CS need warmup, so this is the
 # fair protocol). Prints: N | twk ms | racket ms | racket/twk.
 #
-# CAVEAT: this compares two whole stacks (Twinkle->wasm->Deno/V8 vs treelist on
+# CAVEAT: this compares two whole stacks (Twinkle->wasm->V8 vs treelist on
 # Racket CS), not data structures in isolation. Trust the SCALING (ms per
 # doubling of N) and the relative shape, not the absolute ratio.
 

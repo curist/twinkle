@@ -593,6 +593,7 @@ All that a program prints goes through `tools/native/twinkle_output.c`, and so d
 | --- | --- |
 | Nobody reads the output or the errors any more, as with `prog \| head` | Ends at once, without a word, with the exit code 0 |
 | Any other error, such as a full disk | Ends with `cannot write the output: No space left on device` and the exit code 1 |
+| Somebody reads, but slower than the program prints | The task that prints waits, and others go on |
 | It was started without output (`>&-`) | Goes on, and what it prints is lost |
 
 This is what `twk run` does. The differences that remain:
@@ -600,6 +601,21 @@ This is what `twk run` does. The differences that remain:
 - Natively, output is collected, so an error shows up when there is enough of it, when the program waits, or at its end. Nobody knows then which line it was. So the
   message has no place in the source, and a task cannot catch it with `try_await`, as it can on Wasm.
 - A program that fails when nobody reads its errors any more ends with 1 natively. With `twk run` it ends with 0.
+- With `twk run`, no other task goes on while the output waits.
+
+**Who waits.** Usually the system does that. But a pipe or a terminal can be open in a way that gives the error `EAGAIN` instead (`O_NONBLOCK`). That belongs to the open file, so whoever shares
+it can have done it: Node, ssh, a service that runs tests. A program cannot know it before, and must not change it back. So each place that writes waits by itself, with `poll`, and goes on where it
+stopped.
+
+The C library cannot do that. After this error, macOS keeps in the buffer of `stdout` what is not written yet, and glibc and musl throw it away. So `stdout` only collects, in a buffer of ours, and
+`twinkle_output.c` writes that itself. What a C library prints is in the same buffer, and so in order. But when the buffer is full in the middle of a call, the C library writes it:
+
+| | |
+| --- | --- |
+| macOS | It calls a function of ours, which waits |
+| Linux | It does not wait, and the rest is lost. The program notices that after the call and ends with `cannot write the output: Resource temporarily unavailable`. This takes a pipe of the kind above, and a single call that prints more than 32 KB. What many calls print is written in between |
+
+With an ordinary pipe the system lets the C library wait, and nothing of this matters.
 
 `SIGPIPE` has a handler that does nothing, for connections as well. So writing gives an error, and other programs that this one starts still get the signal, as they
 would not if it were ignored. `tools/native/output_check.py` tests all of this, with a disk that is really full.
@@ -1092,14 +1108,16 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 ### `twk run`
 
-**It starts with the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
+**On macOS with arm64 most programs and tests run from memory, by our own machine code and without a C compiler,** see [Running from memory](running-from-memory.md). What follows is for the others: programs with functions, files or libraries of C, and all programs on other systems.
+
+**They go through the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
 `twk`: it has its input, output, signals and exit code. The program stays in the store, so a program that did not change starts without compiling or linking. [`twk test`](test-blocks.md) builds
 in the same way. Without a C compiler both end with the same message as a build. An `extern` for JavaScript is an error, as in each native build. The version with Deno still runs Wasm.
 
 How it works:
 
 - **What is kept.** A linked program is in the store as `KEY.program`. The key has the keys of all its objects, the compiler, the options, and what the linker gets after them. Twinkle and C of an unchanged program are
-  made each time, since that is how `twk` finds the key, but clang is only asked for its version. Programs count for the limit of the store like objects.
+  made each time, since that is how `twk` finds the key, but clang is only asked for its version, and to read the headers of C functions, which can be other ones. Programs count for the limit of the store like objects.
 - **C libraries.** A program that links one is linked each time: the file of the library can be another one, and only the linker knows which one it takes.
 - **`exec`.** The program becomes the process that was `twk`. So whoever started `twk` has the terminal, signals and exit code of the program without anybody in between, and the memory of the compiler
   is free. `proc.args()` starts with the path of the source as on Wasm.
@@ -1108,8 +1126,7 @@ How it works:
 
 `tools/native/run_check.py` checks this.
 
-The price is the time after a change, which is mostly clang. A native code generator of our own is meant to take its place later, behind the same command, see its
-[roadmap](../plans/machine-code.md), and [Running from memory](running-from-memory.md) for how `twk run` and `twk test` get there. It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
+The price is the time after a change, which is mostly clang. Our own [code generator](../plans/machine-code.md) takes its place step by step, behind the same command. It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
 
 **Not taken** (author, December 31, 2026), with what was known of them then:
 
@@ -1440,7 +1457,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. **Settled (author, 2026-12-31):** a native code generator replaces the C compiler for [`twk run`](#twk-run) and `twk test`, once it can do all that they need, see [Running from memory](running-from-memory.md). `twk build --native` keeps the C compiler.
+2. **Settled (author, 2026-12-31):** a native code generator replaces the C compiler for [`twk run`](#twk-run) and `twk test`, see [Running from memory](running-from-memory.md). On macOS with arm64 it does so for all programs that do not use C. **Settled (author, 2027-01-01):** the native `twk` is the canonical one, and `twk build` uses that generator by default once it covers macOS and Linux. The C compiler and Wasm are then behind flags.
 
 ## All ideas in one table
 

@@ -9,7 +9,7 @@
 
 use compiler.ast.{
   Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
-  TypeExpr,
+  TypeExpr, param_variables,
 }
 use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
@@ -42,8 +42,8 @@ fn empty_lint_ctx(env: ResolvedEnv, type_map: Dict<Int, MonoType>, source: Strin
 
 // The context in which the names of `params` are variables too.
 fn with_params(ctx: LintCtx, params: Vector<Param>) LintCtx {
-  for p in params {
-    ctx.values[p.name] = true
+  for name in param_variables(params) {
+    ctx.values[name] = true
   }
 
   ctx

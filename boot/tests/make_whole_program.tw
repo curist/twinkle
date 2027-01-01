@@ -1,13 +1,16 @@
-// Writes machine code for a program, and the plan with which tools/native/machine_code/program.c runs it:
+// Writes the image of a program, which tools/native/machine_code/program.c runs:
 //
-//   make_whole_program ENTRY OUT [counted | none | known | facts]
+//   make_whole_program ENTRY OUT [counted | none | known | facts | tests]
 //
-// writes OUT.code and OUT.plan, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
+// with the test blocks of the file instead of the program for `tests`,
+// writes OUT.image, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
 use @std.fs
 use @std.proc
 use @std.time
 
+use commands.test_choice
+use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.inline_choice.{Limits, chosen}
 use compiler.codegen.native.known_values.{WithoutKnown}
@@ -17,9 +20,10 @@ use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
+use compiler.codegen.starts.{Starts}
 use compiler.pipeline
 use tests.helpers.facts
-use tests.helpers.left_out.{finished_with_left_out}
+use tests.helpers.left_out.{counted, finished_with_left_out}
 use tests.helpers.native_programs
 
 fn unwrap<T>(result: Result<T, String>) T {
@@ -41,7 +45,7 @@ fn with_checks(f: Function, how: String) Function {
           }
           case how {
             "counted" => {
-              s.op = .Call(.OfC("check_counted"), [])
+              s.op = .Call(.OfC(counted), [])
               [s]
             },
             "none" => [],
@@ -62,6 +66,7 @@ fn ssa_of(w: WithoutKnown) Function {
   }
   case args[3] {
     "known" => finished_with_left_out(w),
+    "tests" => finished(w),
     "facts" => {
       f := finished(w)
       facts.with_counters(f, numbers.get(f.name).unwrap_or(0))
@@ -84,7 +89,21 @@ at := time.now()
 args := proc.args()
 (entry, out) := (args[1], args[2])
 
-linked := case pipeline.compile_entry_path_native(entry) {
+/// What is compiled, and what it does when it starts.
+fn compiled() (Result<PipelineArtifacts, CompileError>, Starts) {
+  if args.get(3) != .Some("tests") {
+    return (pipeline.compile_entry_path_native(entry), .Once)
+  }
+  choice := unwrap(
+    test_choice.choose(.{ paths: [entry], file: .None, name: .None }, proc.cwd(), proc.cwd()),
+  )
+  root := choice.blocks.keys()[0]
+  blocks := choice.blocks[root].unwrap()
+  (pipeline.compile_tests_native(root, blocks), .ForBlocks(blocks.in_order().len()))
+}
+
+(artifacts, starts) := compiled()
+linked := case artifacts {
   .Ok(artifacts) => pipeline.link(artifacts),
   .Err(_) => {
     eprintln("${entry} does not compile")
@@ -118,7 +137,7 @@ numbers: Dict<String, Int> = Dict.new()
 if args.len() > 3 and args[3] == "facts" {
   case whole_program(
     linked.code,
-    linked.starts,
+    starts,
     fn(w) {
       .Ok(finished(w))
     },
@@ -140,7 +159,7 @@ if args.len() > 3 and args[3] == "facts" {
   }
 }
 
-program := case whole_program(linked.code, linked.starts, make, limits) {
+program := case whole_program(linked.code, starts, make, limits) {
   .Ok(program) => program,
   .Err(problems) => {
     eprintln(problems.join("\n"))
@@ -155,15 +174,7 @@ at = took("code", at)
 
 unwrap(
   fs
-    .write_bytes("${out}.code", placed.bytes)
-    .map_err(fn(e) {
-      "${e}"
-    }),
-)
-
-unwrap(
-  fs
-    .write_text("${out}.plan", native_programs.plan(program, placed, []).join("\n").concat("\n"))
+    .write_bytes("${out}.image", unwrap(native_programs.image_for_tests(program, placed)))
     .map_err(fn(e) {
       "${e}"
     }),

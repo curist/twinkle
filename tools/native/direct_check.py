@@ -22,7 +22,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, builder, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, HERE, IN_ORDER, ROOT, builder, copy_of_runtime, jobs, natively, often, outcome, read_c, without_main, write_c
 
 # Of clang, for the lists of the scheduler. The others are about memory of the collector and the end of a stack, which these know nothing of.
 SANITIZERS = 'sanitizers'
@@ -140,9 +140,9 @@ def main():
         with open(f'{folder}/empty.tw', 'w') as f:
             f.write('println("never")\n')
         subprocess.run([builder(args.twk), 'build', f'{folder}/empty.tw', '--c-files', f'{folder}/empty', '--strip-debug'], check=True, stdout=subprocess.DEVNULL)
-        empty = read_c(f'{folder}/empty')
+        empty = without_main(read_c(f'{folder}/empty'))
         with open(f'{HERE}/system/memory.c') as f:
-            empty['program.c'] = empty['program.c'].replace('int main(', 'int main_of_program(') + f.read()
+            empty['program.c'] += f.read()
 
         def build(name, driver, options, *change):
             """The driver with this change of the runtime, or why there is none."""

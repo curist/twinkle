@@ -1,0 +1,1180 @@
+=== two kinds of numbers
+n: Int = 3
+println(n * 1.5)
+--- `*` does not work on `Int` and `Float`
+help: both sides need the same type, and numbers are not converted by themselves
+help: `.to_float()` makes a `Float` of the `Int`, and a literal is one if it has a point, as `2.0`
+
+=== a part of a tuple in a string
+t := (1, 2)
+println("${t.0}")
+--- a number cannot be the name of a field
+help: the parts of a tuple are `t._0`, `t._1` and so on, and an element of a vector is `xs[0]`
+
+=== a part of a tuple
+t := (1, 2)
+x := t.0
+println(x)
+--- a number cannot be the name of a field
+help: the parts of a tuple are `t._0`, `t._1` and so on, and an element of a vector is `xs[0]`
+
+=== errors in `${...}`
+x := 3
+println("${x +}")
+println("${x y}")
+println("${)}")
+--- expected expression
+--- expected `}` after the expression in `${...}`
+--- this `)` has no `(`
+
+=== a field with a wrong letter
+type P = .{ name: String }
+p: P = .{ name: "a" }
+println(p.nmae)
+--- no field `nmae` on type `P`
+help: did you mean `name`?
+
+=== a method with another name
+xs := [1, 2]
+println(xs.lenght())
+println(xs.length)
+--- type `Vector<Int>` has no method `lenght`
+help: did you mean `len()`?
+--- no field `length` on type `Vector<Int>`
+help: did you mean `len()`?
+
+=== a function with a letter too few
+fn compute(x: Int) Int { x }
+println(compue(1))
+--- undefined variable `compue`
+help: did you mean `compute`?
+
+=== a function of a module with a wrong letter
+use @std.fs
+x := fs.read_txt("a")
+--- module `fs` has no `read_txt`
+help: did you mean `fs.read_text`?
+
+=== a module of the library that does not exist
+use @std.fss
+x := 1
+--- the standard library has no module `@std.fss`
+
+=== variants with wrong letters
+type Shape = { Circle(Float), Square(Float) }
+s: Shape = .Cirle(1.0)
+t := Shape.Cirle(1.0)
+case s { .Circel(r) => println(r), .Square(r) => println(r) }
+--- type `Shape` has no variant `Cirle`
+help: did you mean `.Circle`?
+--- type `Shape` has no variant `Cirle`
+help: did you mean `.Circle`?
+--- type `Shape` has no variant `Circel`
+help: did you mean `.Circle`?
+
+=== types with other names
+fn f(x: Integer) Strng { "a" }
+--- undefined type `Integer`
+help: whole numbers have the type `Int`, which has 64 bits
+--- undefined type `Strng`
+help: did you mean `String`?
+
+=== missing arms
+type Shape = { Circle(Float), Square(Float), Tri(Int, Int) }
+fn a(s: Shape) Int {
+  case s {
+    .Circle(_) => 1,
+  }
+}
+--- this `case` does not handle every `Shape`: missing .Square, .Tri
+help: add what is missing, or `_ => ...` for all other values:
+    .Square(value0) => error("TODO: handle .Square"),
+    .Tri(value0, value1) => error("TODO: handle .Tri"),
+
+=== let
+let x = 3
+println(x)
+--- a variable is declared without `let`
+help: `x := ...` declares a variable, and `x = ...` gives it another value
+
+=== const and var
+const x = 3
+var y = 4
+--- a variable is declared without `const`
+help: `x := ...` declares a variable, and `x = ...` gives it another value
+--- a variable is declared without `var`
+help: `y := ...` declares a variable, and `y = ...` gives it another value
+
+=== def
+def add(a, b):
+  return a + b
+--- `def` has no meaning here
+help: a function is written `fn name(a: Int) Int { ... }`
+
+=== function
+function add(a: Int, b: Int): Int {
+  return a + b
+}
+--- `function` has no meaning here
+help: a function is written `fn name(a: Int) Int { ... }`
+
+=== an arrow before the result type
+fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+println(add(1, 2))
+--- the result type of a function has no `->` before it
+help: it follows the `)`, as in `fn add(a: Int, b: Int) Int { ... }`
+
+=== a colon before the result type
+fn add(a: Int, b: Int): Int {
+  a + b
+}
+println(add(1, 2))
+--- the result type of a function has no `:` before it
+help: it follows the `)`, as in `fn add(a: Int, b: Int) Int { ... }`
+
+=== x => ...
+xs := [1, 2].map(x => x + 1)
+println(xs)
+--- a function is not written with `=>`
+help: write `fn(x) { ... }`
+
+=== (x) => ...
+xs := [1, 2].map((x) => x + 1)
+println(xs)
+--- a function is not written with `=>`
+help: write `fn(x) { ... }`
+
+=== null
+x: Int? = null
+println(x)
+--- undefined variable `null`
+help: a value that may be missing has a type such as `Int?`, and is `.None` or `.Some(value)`
+
+=== nil and None
+x := nil
+y := None
+z: Int? = None
+--- undefined variable `nil`
+help: a value that may be missing has a type such as `Int?`, and is `.None` or `.Some(value)`
+--- undefined variable `None`
+help: a variant is written with a dot: `.None` where the type is known, or else `Option.None`
+--- undefined variable `None`
+help: a variant is written with a dot: `.None` where the type is known, or else `Option.None`
+
+=== +=
+x := 1
+x += 1
+println(x)
+--- there is no `+=`
+help: write `x = x + ...`
+
+=== ++
+x := 1
+x++
+println(x)
+--- there is no `++`
+help: write `x = x + 1`
+
+=== semicolons
+x := 1;
+println(x);
+--- `;` is not used in Twinkle
+help: leave it out, or start a new line
+--- `;` is not used in Twinkle
+help: leave it out, or start a new line
+
+=== a brace that is never closed
+fn f(x: Int) Int {
+  if x > 1 {
+    2
+  } else {
+    3
+
+println(f(1))
+--- this `{` has no `}`
+
+=== if without braces
+x := 1
+if (x == 1) println("a")
+--- expected '{'
+help: a body always stands in braces, also if it is a single expression
+
+=== comparing functions
+fn a() Int { 1 }
+println(a == a)
+--- `==` does not work on `fn() Int`, which does not satisfy `Eq`
+help: no two functions can be compared or shown as text; compare what they return
+
+=== a module without `use`
+println(fs.read_text("a"))
+--- undefined variable `fs`
+help: the standard library has a module of this name: `use @std.fs`
+
+=== import
+import fs
+x := 1
+--- `import` has no meaning here
+help: `use @std.fs` imports a module of the standard library, and `use folder.file` one of the project
+
+=== import { } from
+import { read_text } from "fs"
+--- `import` has no meaning here
+help: `use @std.fs` imports a module of the standard library, and `use folder.file` one of the project
+
+=== use without @
+use std.fs
+--- there is no module `std.fs`: it would be the file `/quick_fixes/std/fs.tw`
+help: did you mean `@std.fs`?
+
+=== use with quotes
+use "./util"
+--- expected module name after 'use'
+help: it has dots and no quotes: `use .util` for the file `util.tw` beside this one, `use folder.util` from the folder of the project, `use @std.fs` from the standard library
+
+=== an option used as its value
+xs := [1, 2, 3]
+n := xs.first() + 1
+println(n)
+--- `+` does not work on `Int?` and `Int`
+help: the value may be missing: `case` tells `.Some(v)` and `.None` apart, `.unwrap_or(default)` takes a default, and `try` hands on `.None`
+
+=== a value of a dict used directly
+d: Dict<String, Int> = Dict.new()
+n := d["a"] + 1
+println(n)
+--- `+` does not work on `Int?` and `Int`
+help: the value may be missing: `case` tells `.Some(v)` and `.None` apart, `.unwrap_or(default)` takes a default, and `try` hands on `.None`
+
+=== a dropped result
+fn f() Result<Int, String> { .Ok(1) }
+f()
+--- this `Result` is dropped, and with it the error that it can have
+help: `try` hands the error on, and `case` handles it
+help: to drop it on purpose, write `_ := ...`
+
+=== a result used as its value
+fn f() Int!String { .Ok(1) }
+fn g() Int!String {
+  x := f()
+  .Ok(x + 1)
+}
+--- `+` does not work on `Result<Int, String>` and `Int`
+help: there may be an error instead of the value: `try` hands it on, and `case` tells `.Ok(v)` and `.Err(e)` apart
+
+=== ? behind a call
+fn f() Int!String { .Ok(1) }
+fn g() Int!String {
+  x := f()?
+  .Ok(x + 1)
+}
+--- there is no `?` after an expression
+help: `try` before an expression hands on its error or `.None`, as in `x := try f()`
+
+=== a function whose last statement gives nothing
+fn add(a: Int, b: Int) Int {
+  c := a + b
+}
+--- type mismatch: expected Int, found Void
+help: nothing gives a value here: the value of a block is the expression at its end
+
+=== match
+n := 1
+match n { 1 => println("a"), _ => println("b") }
+--- `match` has no meaning here
+help: write `case value { pattern => result, _ => other }`
+
+=== switch
+n := 1
+switch n { case 1: println("a") }
+--- `switch` has no meaning here
+help: write `case value { pattern => result, _ => other }`
+
+=== while
+x := 0
+while x < 3 { x = x + 1 }
+--- `while` has no meaning here
+help: `for condition { ... }` repeats as long as the condition is true, and `for true { ... }` until a `break`
+
+=== for with semicolons
+for i := 0; i < 3; i++ { println(i) }
+--- a loop is not written with `;`
+help: `for i in 0..10 { ... }` counts from 0 to 9, and `for condition { ... }` repeats as long as the condition is true
+
+=== for with a colon
+for i in range(3): println(i)
+--- a block does not start with `:`
+help: the block is written in braces: `if condition { ... }`
+
+=== elif
+x := 1
+if x == 1 { println("a") } else if x == 2 { println("b") } elif x == 3 { println("c") }
+--- `elif` has no meaning here
+help: write `else if`
+
+=== ? :
+x := 1
+y := x == 1 ? 2 : 3
+--- there is no `? :`
+help: `if` has a value: `if condition { a } else { b }`
+
+=== && and ||
+x := 1
+if x == 1 && x == 2 || !x { println("a") }
+--- use `and` instead of `&&`: `&&` is not valid syntax
+--- use `or` instead of `||`: `||` is not valid syntax
+
+=== not
+x := true
+if not x { println("a") }
+--- `not` has no meaning here
+help: `!` negates a `Bool`, as in `!done`
+
+=== single quotes
+x := 'hello'
+--- a string is not written with single quotes
+help: write `"..."`, where `${...}` puts in a value
+
+=== struct
+struct P { x: Int }
+--- `struct` has no meaning here
+help: write `type Name = .{ field: Int }`
+
+=== a record type without the dot
+type P = { x: Int, y: Int }
+--- a type with fields needs a dot before its `{`
+help: write `type Name = .{ field: Int }`; without the dot, `{ ... }` lists the variants of an enum
+
+=== a record without the dot
+type P = .{ x: Int, y: Int }
+p := P { x: 1, y: 2 }
+--- a record needs a dot before its `{`
+help: write `P.{ ... }`
+
+=== a record without the dot and without a name
+type P = .{ x: Int, y: Int }
+p := { x: 1, y: 2 }
+q := .{ x: 1, y: 2 }
+r: P = { x: 1, y: 2 }
+--- a record needs a dot before its `{`
+help: write `.{ x: 1 }` where the type is known, or `Name.{ x: 1 }`
+--- a record needs a dot before its `{`
+help: write `.{ x: 1 }` where the type is known, or `Name.{ x: 1 }`
+
+=== fields with =
+type P = .{ x: Int, y: Int }
+p: P = .{ x = 1, y = 2 }
+--- a field gets its value with `:`
+help: write `.{ x: 1, y: 2 }`
+
+=== a dict literal
+d := { "a": 1 }
+--- a `Dict` has no literal
+help: start with `d := Dict.new()` and add to it with `d["key"] = 1`
+
+=== a variable that was never declared
+x = 3
+println(x)
+--- undefined variable `x`
+help: `x := ...` declares a variable, and `=` only gives a new value to one that is there
+
+=== [Int] and Int[]
+fn f(xs: [Int]) Int { 1 }
+fn g(xs: Int[]) Int { 1 }
+--- the type of a vector is not written with `[ ]`
+help: write `Vector<Int>`
+--- the type of a vector is not written with `[ ]`
+help: write `Vector<Int>`
+
+=== ++ for strings
+println("a" + 1)
+println("a" ++ "b")
+--- there is no operator `++`
+help: write `a.concat(b)`, or `"${a}${b}"` for strings
+
+=== two types for one value
+x := if true { 1 } else { "a" }
+--- type mismatch: expected Int, found String
+
+=== comments of other languages
+# hello
+/* a */
+-- a
+x := 1
+--- a comment does not start with `#`
+help: it starts with `//` and goes to the end of the line
+--- a comment does not start with `/*`
+help: it starts with `//` and goes to the end of the line
+
+=== a number as a condition
+xs := [1]
+if xs.len() { println("a") }
+--- type mismatch: expected Bool, found Int
+help: only a `Bool` is a condition: compare, as in `n != 0`
+
+=== too many arguments
+println("a", 1)
+--- wrong number of arguments: expected 1, found 2
+
+=== as
+x := Vector<Int>.new()
+y := [] as Vector<Int>
+--- there is no operator `as`
+help: methods convert values, as in `n.to_float()` and `f.to_int()`; to say what type something has, write `x: Int = ...`
+
+=== an index into a tuple
+t := (1, "a")
+println(t[0])
+--- cannot index into `(Int, String)`
+help: the parts of a tuple are `t._0`, `t._1` and so on, or take it apart with `(a, b) := t`
+
+=== the type of a function with =>
+fn ap(f: (Int) => Int) Int { f(1) }
+--- the type of a function is not written with `=>`
+help: write `fn(Int) Int` for a function from `Int` to `Int`
+
+=== the type of a function with ->
+fn ap(f: fn(Int) -> Int) Int { f(1) }
+--- the result type of a function has no `->` before it
+help: it follows the `)`, as in `fn add(a: Int, b: Int) Int { ... }`
+
+=== enum
+enum Color { Red, Green }
+--- `enum` has no meaning here
+help: write `type Name = { First, Second(Int) }`
+
+=== a type with |
+type Color = Red | Green
+--- a type is not written with `|`
+help: write `type Name = { First, Second(Int) }` for a type with several variants
+
+=== arms without commas
+n := 1
+case n {
+  1 => println("a")
+  _ => println("b")
+}
+--- missing `,` after case arm
+
+=== arms with ->
+n := 1
+case n {
+  1 -> println("a"),
+  _ -> println("b"),
+}
+--- an arm is written with `=>`
+help: write `pattern => result`
+--- an arm is written with `=>`
+help: write `pattern => result`
+
+=== several patterns in one arm
+n := 1
+case n {
+  1 | 2 => println("a"),
+  _ => println("b"),
+}
+--- an arm has only one pattern
+help: write an arm for each of them
+
+=== a pattern with a condition
+n := 1
+case n {
+  x if x > 1 => println("a"),
+  _ => println("b"),
+}
+--- a pattern has no condition
+help: test it in the arm, as in `n => if n > 1 { ... } else { ... }`, or use `cond { n > 1 => ..., _ => ... }`
+
+=== async and await
+async fn f() { }
+x := await f()
+--- `async` has no meaning here
+help: `task := Task.spawn(fn() { ... })` starts a task, and `task.await()` waits for its result; functions that wait need no mark
+--- `await` has no meaning here
+help: `task := Task.spawn(fn() { ... })` starts a task, and `task.await()` waits for its result; functions that wait need no mark
+
+=== throw
+fn f() { throw "a" }
+--- `throw` has no meaning here
+help: errors are values: return `.Err(...)` from a function with a result such as `Int!String`, or end the program with `error("...")`
+
+=== class
+class P { }
+--- `class` has no meaning here
+help: declare a record with `type Name = .{ field: Int }`; functions in the same file whose first parameter is a `Name` are its methods
+
+=== named arguments
+fn add(a: Int, b: Int) Int { a + b }
+println(add(a: 1, b: 2))
+println(add(a = 1, b = 2))
+--- an argument has no name
+help: write only the values, in the order of the parameters
+
+=== named arguments with =
+fn add(a: Int, b: Int) Int { a + b }
+println(add(a = 1, b = 2))
+b := 1
+println(add(1, b = 2))
+--- an argument has no name
+help: write only the values, in the order of the parameters
+--- an argument has no name
+help: write only the values, in the order of the parameters
+--- an argument has no name
+help: write only the values, in the order of the parameters
+
+=== a default value
+fn add(a: Int, b: Int = 2) Int { a + b }
+--- a parameter has no default value
+help: pass the value at each call, or write a second function that does
+
+=== whole numbers as a Float
+x: Float = 1
+y := 1.0 + 1
+z: Float = 2 / 3
+--- type mismatch: expected Float, found Int
+help: a `Float` has a point: write `1.0`
+--- `+` does not work on `Float` and `Int`
+help: both sides need the same type, and numbers are not converted by themselves
+help: `.to_float()` makes a `Float` of the `Int`, and a literal is one if it has a point, as `2.0`
+--- type mismatch: expected Float, found Int
+help: `.to_float()` converts it
+
+=== missing and unknown fields
+type P = .{ x: Int, y: Int }
+p: P = .{ x: 1 }
+q: P = .{ x: 1, y: 2, z: 3 }
+--- missing field `y` in record literal for `P`
+--- no field `z` on type `P`
+
+=== a record with the fields of another one
+type P = .{ x: Int, y: Int }
+p: P = .{ x: 1, y: 2 }
+q: P = .{ ...p, x: 3 }
+--- a record literal cannot take over the fields of another record
+help: to change a field, copy the record and assign to it: `q := p`, then `q.x = 1`, which leaves `p` as it is
+
+=== strings with letters and backticks
+name := "a"
+println("hello {name}")
+println(f"hello {name}")
+println(`hello ${name}`)
+--- a string is not written with a letter before it
+help: write `"..."`, where `${...}` puts in a value
+--- a string is not written with backticks
+help: write `"..."`, where `${...}` puts in a value
+
+=== a string without its end
+println("abc)
+x := 1
+--- unterminated string literal
+
+=== a chained comparison
+x := 1
+if 0 < x < 3 { println("a") }
+--- comparisons cannot be chained
+help: compare twice, as in `a < x and x < b`
+
+=== is
+x: Int? = .Some(1)
+if x == null { println("a") }
+if x is None { println("a") }
+if x != .None { println(x + 1) }
+--- `is` has no meaning here
+help: compare with `==`, or look at the variant with `case`; `.is_none()` tells whether an `Option` is `.None`
+
+=== if let
+x: Int? = .Some(1)
+if let .Some(y) = x { println(y) }
+--- a condition cannot have a pattern
+help: write `case value { .Some(x) => ..., _ => ... }`
+
+=== each
+x := 0
+[1, 2].each(fn(n) { x = x + n })
+println(x)
+--- type `Vector<Int>` has no method `each`
+help: `for x in xs { ... }` goes through the elements
+
+=== export
+export fn f() { }
+--- `export` has no meaning here
+help: `pub` before a declaration makes it available to other modules
+
+=== type parameters in [ ]
+fn id<T>(x: T): T { x }
+fn id2[T](x: T) T { x }
+--- the result type of a function has no `:` before it
+help: it follows the `)`, as in `fn add(a: Int, b: Int) Int { ... }`
+--- type parameters are written in `< >`
+help: write `fn name<T>(x: T) T { ... }`
+
+=== trait and impl
+trait Show { fn show(self) String }
+impl Show for Int { }
+--- `trait` has no meaning here
+help: behavior is passed as functions, or as a record of functions; some method names have a meaning for the language, such as `to_string` for `"${...}"`
+
+=== self without a type
+type P = .{ x: Int }
+fn get(self) Int { self.x }
+--- the parameter `self` has no type
+help: write the type on which this is a method, as in `self: Shape`
+
+=== console.log and printf
+console.log("a")
+print("a")
+printf("a")
+--- undefined variable `console`
+help: `println(value)` prints a value and a line break, and `"${...}"` puts values into a text
+--- undefined variable `printf`
+help: `println(value)` prints a value and a line break, and `"${...}"` puts values into a text
+
+=== len, size and push
+xs := [1]
+println(len(xs))
+println(xs.size())
+println(xs.push(2))
+--- type mismatch: expected Set<_>, found Vector<Int>
+--- type `Vector<Int>` has no method `size`
+help: did you mean `len()`?
+--- type `Vector<Int>` has no method `push`
+help: did you mean `append()`?
+
+=== a parenthesis that is never closed
+println("a"
+x := 1
+--- this `(` has no `)`
+
+=== a list without commas
+xs := [1 2]
+--- expected ',' or ']' in array literal
+
+=== return outside of a function
+return 3
+--- `return` outside of a function
+help: the statements of a module have no caller: put them into a function, or end the program with `proc.exit(code)`
+
+=== parameters without types
+fn add(a, b) { a + b }
+--- the parameter `a` has no type
+help: write it after a `:`, as in `a: Int`
+--- the parameter `b` has no type
+help: write it after a `:`, as in `b: Int`
+
+=== a letter in double quotes
+s := "abc"
+println(s[0] == "a")
+--- type mismatch: expected Byte, found String
+help: an element of a `String` is a `Byte`, and a single one is written `'a'`; `"a"` is a `String`
+
+=== a number as a text
+fn f(s: String) { println(s) }
+f(1)
+--- type mismatch: expected String, found Int
+
+=== a text as a number
+n: Int = "3"
+m := Int.parse("3") + 1
+--- type mismatch: expected Int, found String
+--- type `Int` has no function `parse`
+help: did you mean `Int.from_string`?
+
+=== () as a result
+fn f() () { }
+--- `()` is not a type
+help: a function that returns nothing has no result type: `fn f() { ... }`
+
+=== try in a function without a result
+fn f() Int!String { .Ok(1) }
+fn g() { x := try f()
+ println(x) }
+--- try on Result requires the enclosing function to return Result
+help: `try` hands on the error: give the function a result such as `Int!String`, or look at the value here with `case`
+
+=== values without Ok and Some
+fn f() Int!String { 1 }
+fn g() Int? { 1 }
+fn h() Int!String { Ok(1) }
+--- type mismatch: expected Result<Int, String>, found Int
+help: a `Result` with a value is `.Ok(...)`
+--- type mismatch: expected Int?, found Int
+help: an `Option` with a value is `.Some(...)`
+--- undefined variable `Ok`
+help: a variant is written with a dot: `.Ok` where the type is known, or else `Result.Ok`
+
+=== in as an operator
+xs := [1]
+if 1 in xs { println("a") }
+--- there is no operator `in`
+help: `xs.contains(x)` tells whether a vector has an element, and `d.has(key)` whether a dict has a key
+
+=== + for vectors
+xs := [1] + [2]
+--- `+` does not work on `Vector<Int>` and `Vector<Int>`
+help: `+` only works on numbers; write `a.concat(b)`
+
+=== numbers without the zero
+x := 0xFF
+y := 1e3
+z := 1.
+w := .5
+v := 1f
+--- a number starts with a digit
+help: write `0.5` for `.5`
+
+=== a word of the language as a name
+type := 1
+case := 2
+in := 3
+--- `type` is a word of the language, so nothing can have this name
+
+=== a result of another type
+fn first<T>(xs: Vector<T>) T { xs[0] }
+n: String = first([1, 2])
+println(n)
+--- type mismatch: expected String, found Int
+--- type mismatch: expected String, found Int
+
+=== a result only in one branch
+fn f(x: Int) Int {
+  if x > 0 {
+    return 1
+  }
+}
+println(f(1))
+--- type mismatch: expected Int, found Void
+help: an `if` without `else` gives no value: when the condition is false, there is none
+
+=== a field, a method and a function that are not there
+type User = .{ name: String, age: Int }
+u := User.{ name: "a", age: 3 }
+u.nmae = "b"
+println(u.Name)
+println(u.greet())
+println(User.nwe())
+--- no field `nmae` on type `User`
+help: did you mean `name`?
+--- no field `Name` on type `User`
+help: did you mean `name`?
+--- type `User` has no method `greet`
+--- type `User` has no function `nwe`
+
+=== a parenthesis that is not closed in a string
+println("${foo(1}")
+println("total: ${1 + }")
+x := 2
+println("a ${x.y} b ${zz}")
+--- this `(` has no `)`
+--- expected expression
+
+=== = in a condition
+xs := [1, 2, 3]
+for x in xs {
+  if x = 2 { println("two") }
+}
+--- `=` does not compare
+help: write `==`; `=` gives a variable another value
+
+=== try without `use`
+fn load(path: String) String {
+  text := try fs.read_text(path)
+  text
+}
+println(load("a"))
+--- undefined variable `fs`
+help: the standard library has a module of this name: `use @std.fs`
+
+=== a check that does not change the type
+fn f(x: Int?) Int {
+  if x != .None {
+    return x + 1
+  }
+  0
+}
+println(f(.Some(2)))
+--- `+` does not work on `Int?` and `Int`
+help: the value may be missing: `case` tells `.Some(v)` and `.None` apart, `.unwrap_or(default)` takes a default, and `try` hands on `.None`
+
+=== a variant without an arm
+type Color = { Red, Green, Blue }
+fn name(c: Color) String {
+  case c {
+    Color.Red => "r",
+    .Green => "g",
+  }
+}
+println(name(.Blue))
+--- this `case` does not handle every `Color`: missing .Blue
+help: add what is missing, or `_ => ...` for all other values:
+    .Blue => error("TODO: handle .Blue"),
+
+=== a variant without its dot
+type Tree = { Leaf, Node(Tree, Int, Tree) }
+t := Node(Leaf, 1, Leaf)
+println(t)
+--- undefined variable `Node`
+help: a variant is written with a dot: `.Node` where the type is known, or else `Tree.Node`
+--- undefined variable `Leaf`
+help: a variant is written with a dot: `.Leaf` where the type is known, or else `Tree.Leaf`
+--- undefined variable `Leaf`
+help: a variant is written with a dot: `.Leaf` where the type is known, or else `Tree.Leaf`
+
+=== try and catch
+try {
+  risky()
+} catch (e) {
+  println(e)
+}
+--- undefined variable `risky`
+--- `catch` has no meaning here
+help: errors are values: `case` tells `.Ok(value)` and `.Err(e)` apart
+--- undefined variable `e`
+
+=== input
+name := input("name? ")
+println("Hi " + name)
+--- undefined variable `input`
+help: `stdin.read_chunk(max_bytes)` of `@std.io.stdin` gives the bytes that come in
+--- cannot concatenate strings with `+`: it only adds numbers
+help: write `"${a}${b}"`, or `a.concat(b)`
+
+=== a slice with a colon
+println(nmae)
+name := "a"
+println(name.toUpperCase())
+println(name.length)
+println(name[0:2])
+--- a part of a collection is not written with `:`
+help: write `xs[0..2]` for the elements from 0 to 1
+
+=== then
+fn fact(n: Int) Int {
+  if n == 0 then 1 else n * fact(n - 1)
+}
+println(fact(5))
+--- expected '{'
+help: a body always stands in braces, also if it is a single expression
+
+=== a list comprehension
+xs := [x * 2 for x in range(3)]
+println(xs)
+--- a loop cannot stand in `[ ]`
+help: `collect x in xs { x * 2 }` makes a vector of what its body gives for each `x`
+
+=== a function without braces
+fn apply(f: fn(Int) Int, x: Int) Int { f(x) }
+println(apply(fn(x) x + 1, 2))
+println(apply(fn(x: Int) Int { x + 1 }))
+--- expected '{'
+help: a body always stands in braces, also if it is a single expression
+
+=== + for a string and a number
+x := 5
+println("x is " + x)
+if x { println("yes") }
+if x == "5" { println("no") }
+--- cannot concatenate strings with `+`: it only adds numbers
+help: write `"${a}${b}"`, or `a.concat(b)`
+--- type mismatch: expected Bool, found Int
+help: only a `Bool` is a condition: compare, as in `n != 0`
+--- type mismatch: expected Int, found String
+help: `Int.from_string(text)` reads a number, and gives an `Int?`, since there may be none
+
+=== a type without its argument
+type Box<T> = .{ value: T }
+b: Box = .{ value: 1 }
+println(b.value)
+--- `Box` expects 1 type argument, got 0
+
+=== arguments of the wrong kind of number
+pub fn area(w: Float, h: Float) Float { w * h }
+println(area(2, 3))
+--- type mismatch: expected Float, found Int
+help: a `Float` has a point: write `2.0`
+--- type mismatch: expected Float, found Int
+help: a `Float` has a point: write `3.0`
+
+=== do and loop
+i := 0
+do {
+  i = i + 1
+} while (i < 3)
+loop { break }
+--- `do` has no meaning here
+help: `for true { ... }` repeats until a `break`, which can stand at the end
+--- `while` has no meaning here
+help: `for condition { ... }` repeats as long as the condition is true, and `for true { ... }` until a `break`
+--- `loop` has no meaning here
+help: `for true { ... }` repeats until a `break`
+
+=== a brace too many
+println("a")
+}
+fn f() { }
+--- this `}` has no `{`
+
+=== a function that is never closed
+fn f(a: Int) {
+  println(a)
+
+fn g(b: Int) {
+  println(b)
+}
+--- this `{` has no `}`
+
+=== a counter outside of the function
+counter := 0
+fn bump() { counter = counter + 1 }
+bump()
+println(counter)
+--- cannot rebind `counter`: it is bound outside of this function
+help: use a `Cell<T>` for a value that is changed here and seen outside
+help: or bind a new variable with `:=`
+
+=== Ok and Err without a dot
+fn divide(a: Int, b: Int) Int!String {
+  if b == 0 { return Err("zero") }
+  return Ok(a / b)
+}
+case divide(1, 0) {
+  Ok(v) => println(v),
+  Err(e) => println(e),
+}
+--- undefined variable `Err`
+help: a variant is written with a dot: `.Err` where the type is known, or else `Result.Err`
+--- undefined variable `Ok`
+help: a variant is written with a dot: `.Ok` where the type is known, or else `Result.Ok`
+
+=== wrong types in `${...}`
+println("${"a" + 1}")
+println("${nme} and ${1 * 2.0}")
+--- cannot concatenate strings with `+`: it only adds numbers
+help: write `"${a}${b}"`, or `a.concat(b)`
+--- undefined variable `nme`
+--- `*` does not work on `Int` and `Float`
+help: both sides need the same type, and numbers are not converted by themselves
+help: `.to_float()` makes a `Float` of the `Int`, and a literal is one if it has a point, as `2.0`
+
+=== expressions that stop
+fn f(a: Int, b: Int) Int {
+  return a +
+}
+g := fn(x) { x * }
+--- expected expression
+--- expected expression
+
+=== = for new names
+x = 1
+y = x + 1
+println(y)
+z := undefined_thing(y)
+println(z + 1)
+--- undefined variable `x`
+help: `x := ...` declares a variable, and `=` only gives a new value to one that is there
+--- undefined variable `y`
+help: `y := ...` declares a variable, and `=` only gives a new value to one that is there
+--- undefined variable `undefined_thing`
+
+=== a mapped vector of another type
+fn f() Vector<Int> { [1, 2].map(fn(x) { x.to_string() }) }
+--- type mismatch: expected Int, found String
+help: `Int.from_string(text)` reads a number, and gives an `Int?`, since there may be none
+
+=== a number as a collection
+for i in 10 { println(i) }
+for (k, v) in Dict.new() { println(k) }
+for c in "abc" { println(c + 1) }
+--- cannot iterate over `Int`
+help: `0..n` is the range of the numbers from 0 to n - 1, as in `for i in 0..10 { ... }`
+--- cannot infer type for this expression
+help: add a type annotation to resolve the ambiguity
+--- type argument `_` does not satisfy `Stringify` required by `println<T: Stringify>`
+--- cannot infer type for this expression
+help: add a type annotation to resolve the ambiguity
+--- cannot infer type for this expression
+help: add a type annotation to resolve the ambiguity
+
+=== a function as a module
+use @std.fs.read_text
+println(read_text("a"))
+--- the standard library has no module `@std.fs.read_text`
+help: `@std.fs` is the module: write `use @std.fs.{read_text}` for a name from it
+
+=== a record without a type
+p := .{ x: 1, y: 2 }
+println(p.x)
+xs := []
+println(xs)
+--- nothing here tells the type of `.{ ... }`
+help: name the type, as in `Type.{ ... }`, or add a type annotation
+--- the type of `p` is not known here
+help: add a type where `p` is bound
+--- the type of `xs` is not known here
+help: add a type where `xs` is bound
+
+=== a method that is not there, and a closure for what it gives
+xs := ["a"]
+ok := xs.zip(["b"]).all(fn(pair) { pair._1.starts_with(pair._0) })
+println(ok)
+n := nope([1]).map(fn(x) { x.name })
+--- type `Vector<String>` has no method `zip`
+--- undefined variable `nope`
+
+=== calling a number
+x := 3
+x(2)
+--- a value of type `Int` cannot be called, only a function can
+
+=== values that cannot be shown or sorted
+type User = .{ name: String, age: Int }
+u := User.{ name: "a", age: 3 }
+println(u)
+println("${u}")
+println([u].sort())
+us := [u].filter(fn(x) { x.agee > 1 }).map(fn(x) { x.name.len() })
+println(us.sum())
+--- type argument `User` does not satisfy `Stringify` required by `println<T: Stringify>`
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: User) String`
+--- cannot interpolate `User`: type User does not satisfy Stringify
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: User) String`
+--- type argument `Vector<User>` does not satisfy `Stringify` required by `println<T: Stringify>`
+--- type argument `User` does not satisfy `Ord` required by `sort<T: Ord>`
+help: a type says what comes first with a function in its file: `pub fn compare(a: User, b: User) Order`
+--- no field `agee` on type `User`
+help: did you mean `age`?
+
+=== a chain behind a method that is not there
+fn load(path: String) Result<String, String> {
+  fs.read_text(path)
+}
+case load("a") {
+  .Ok(t) => println(t),
+}
+x := load("b").unwrap_or("").lines().foo().map(fn(l) { l.trim() })
+--- undefined variable `fs`
+help: the standard library has a module of this name: `use @std.fs`
+--- this `case` does not handle every `Result<String, String>`: missing .Err
+help: add what is missing, or `_ => ...` for all other values:
+    .Err(value0) => {},
+--- type `Vector<String>` has no method `foo`
+
+=== dividing whole numbers for a Float
+fn avg(xs: Vector<Int>) Float {
+  sum := 0
+  for x in xs { sum = sum + x }
+  return sum / xs.len()
+}
+println(avg([1, 2]))
+--- type mismatch: expected Float, found Int
+help: `.to_float()` converts it
+
+=== record patterns
+type P = .{ x: Int, y: Int }
+p: P? = .Some(.{ x: 1, y: 2 })
+case p {
+  .Some(.{ x, y }) => println(x),
+  .None => {},
+}
+case p {
+  .Some(P.{ x: 1, y }) => println(y),
+  _ => println(P.{ x: 1, y: 1 }.x),
+}
+--- a pattern cannot look into a record
+help: name the record and use its fields in the arm, as in `.Some(p) => p.x`
+--- a pattern cannot look into a record
+help: name the record and use its fields in the arm, as in `.Some(p) => p.x`
+
+=== += on a field
+type User = .{ name: String, age: Int }
+fn older(u: User) User { u.age += 1; return u }
+--- there is no `+=`
+help: write `u.age = u.age + ...`
+
+=== a function of Rust
+fn head<T>(xs: Vector<T>) -> Option<T> {
+  match xs {
+    [] => None,
+    [x, ..rest] => Some(x),
+  }
+}
+--- the result type of a function has no `->` before it
+help: it follows the `)`, as in `fn add(a: Int, b: Int) Int { ... }`
+
+=== a function of an ML
+fn area(s) =
+  case s {
+    .Circle(r) => r * r
+  }
+let main () = println "hi"
+--- the body of a function has no `=` before it
+help: it stands in braces: `fn twice(x: Int) Int { x * 2 }`
+
+=== else if without else
+n := 5
+msg := if n > 3 { "big" }
+println(msg)
+label := if n > 3 { "big" } else if n > 1 { "mid" }
+println(label)
+--- type mismatch: expected String, found Void
+help: an `if` without `else` gives no value: when the condition is false, there is none
+
+=== a vector and a dict that are changed
+xs: Vector<Int> = []
+xs.push(1)
+xs[0] = "a"
+xs[5] = 1
+d: Dict<String, Int> = {}
+--- type `Vector<Int>` has no method `push`
+help: did you mean `append()`?
+--- type mismatch: expected Int, found String
+--- type mismatch: expected Dict<String, Int>, found Void
+help: nothing gives a value here: the value of a block is the expression at its end
+help: an empty `Dict` is `Dict.new()`
+
+=== vector patterns
+case [1, 2] {
+  [] => println("empty"),
+  [a, b] => println(a),
+  _ => {},
+}
+--- a pattern cannot look into a vector
+help: ask it instead: `xs.len()`, or `case xs.first() { .Some(x) => ..., .None => ... }`
+--- a pattern cannot look into a vector
+help: ask it instead: `xs.len()`, or `case xs.first() { .Some(x) => ..., .None => ... }`
+
+=== a variant without its type
+pub type Animal = { Dog, Cat }
+fn speak(a: Animal) String {
+  return case a { Dog => "woof" }
+}
+println(speak(Animal.Dog()))
+println(speak(Dog))
+--- this `case` does not handle every `Animal`: missing .Cat
+help: add what is missing, or `_ => ...` for all other values:
+    .Cat => error("TODO: handle .Cat"),
+--- undefined variable `Dog`
+help: a variant is written with a dot: `.Dog` where the type is known, or else `Animal.Dog`
+
+=== types with something missing
+f: fn(Int) = 3
+g: Vector<> = []
+h: Dict<String Int> = Dict.new()
+--- expected the result type of the function
+help: it is always written: `fn(Int) Void` is a function that gives nothing
+--- expected ',' between types
+
+=== a closure type without a result
+fn each(xs: Vector<Int>, f: fn(Int)) { for x in xs { f(x) } }
+each([1], fn(x) { println(x) })
+--- expected the result type of the function
+help: it is always written: `fn(Int) Void` is a function that gives nothing
+
+=== declarations without a value
+x: Int
+y: 3
+z := x: 4
+--- expected '=' after typed binding
+help: a variable gets its value where it is declared, as in `count: Int = 0`
+--- expected type
+--- expected expression

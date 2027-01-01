@@ -8,7 +8,7 @@ OLD and NEW are the `boot.wasm` of two compilers. The programs are random ones o
 the given files. The counts are exact and do not depend on how busy the machine is, so they show
 what a time hides: an optimization that makes a record on a way that did without it, or that keeps
 a vector from being updated in place. The check fails if a program prints something else, or if
-one kind of object is made more often. Needs `deno` and `wasm-tools`.
+one kind of object is made more often. Needs `node` and `wasm-tools`.
 """
 import argparse
 import importlib
@@ -28,17 +28,14 @@ RUNTIME = f'{run.ROOT}/tools/js_runtime'
 MAKES = re.compile(r'^( +)((?:struct|array)\.new\w* \$(\S+).*)$', re.M)
 
 
-def deno(*args, **options):
-    with open(f'{run.ROOT}/tools/deno_v8_flags') as f:
-        flags = f.read().strip()
-    return subprocess.run(['deno', 'run', f'--v8-flags={flags}', '-A', *args],
-                          capture_output=True, text=True, errors='replace', **options)
+def node(*args, **options):
+    return subprocess.run(['node', *args], capture_output=True, text=True, errors='replace', **options)
 
 
 def counted(path, compiler, folder):
     """What the program prints, and how many objects of each type it makes."""
     wat, wasm, out = (f'{folder}/main.{end}' for end in ('wat', 'wasm', 'json'))
-    built = deno(f'{RUNTIME}/deno_main.mjs', 'build', os.path.abspath(path), '-o', wat,
+    built = node(f'{RUNTIME}/node_main.mjs', 'build', os.path.abspath(path), '-o', wat,
                  env=dict(os.environ, BOOT_WASM=os.path.abspath(compiler)))
     if built.returncode != 0:
         return None
@@ -53,7 +50,7 @@ def counted(path, compiler, folder):
     with open(wat, 'w') as f:
         f.write(text)
     subprocess.run(['wasm-tools', 'parse', wat, '-o', wasm], check=True)
-    ran = deno(f'{run.HERE}/count_objects.mjs', wasm, out)
+    ran = node(f'{run.HERE}/count_objects.mjs', wasm, out)
     with open(out) as f:
         numbers = json.load(f)
     made = {kind: numbers[i] or 0 for kind, i in kinds.items() if i < len(numbers)}

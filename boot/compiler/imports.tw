@@ -6,14 +6,17 @@
 //!
 //! Reference: src/module/planner.rs
 
+use @std.fs
 use @std.path
 
+use lib.module.core_lib
 use lib.module.loader
 use lib.source.diagnostics as diag
 use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{ImportItem, Module, UseDecl}
+use .similar_names
 
 // ── Types ───────────────────────────────────────────────────────────
 pub type DependencyKind = { Import, Prelude }
@@ -30,7 +33,7 @@ pub type PlannedDep = .{
 }
 
 /// Error returned when a `use` statement cannot be resolved to a file.
-pub type ImportError = .{ message: String, span: Span }
+pub type ImportError = .{ problem: diag.DiagKind }
 
 pub type DependencyPlan = .{ dependencies: Vector<PlannedDep>, is_internal: Bool }
 
@@ -65,14 +68,7 @@ pub fn plan_dependencies_with_exists(
         )
 
         if !exists(dep_path) {
-          label := format_import_path(decl)
-
-          return .Err(
-            ImportError.{
-              message: "Cannot resolve module '${label}': expected file '${dep_path}'",
-              span: decl.span,
-            },
-          )
+          return .Err(.{ problem: missing_module(decl, dep_path) })
         }
 
         alias := module_alias(decl)
@@ -221,6 +217,59 @@ pub fn canonical_module_path(path_str: String, roots: CanonicalRoots) String {
   path.normalize(path_str)
 }
 
+// The error for a module that should be the file `dep_path`, which is not there.
+fn missing_module(decl: UseDecl, dep_path: String) diag.DiagKind {
+  name := format_import_path(decl)
+  folder := path.dirname(dep_path)
+  last := path.stem(dep_path)
+  before := name.slice(0, name.len() - last.len())
+  files := case core_lib.list_dir(folder) {
+    .Some(names) => names,
+    .None => case fs.list_dir(folder) {
+      .Ok(entries) => entries.map(fn(e) { e.name }),
+      .Err(_) => [],
+    },
+  }
+  modules := files.filter(fn(f) { f.ends_with(".tw") }).map(path.stem)
+
+  // `use fs` and `use std.fs` for a module of the library.
+  plain := if decl.path[0] == "std" {
+    decl.path.drop_first()
+  } else {
+    decl.path
+  }
+  in_library := "std.${plain.join(".")}"
+  is_in_library := !decl.is_stdlib
+    and !decl.is_relative and plain.len() > 0
+    and core_lib
+      .read_text(
+        loader.resolve_stdlib_module_path(loader.resolve_stdlib_root(), in_library.split(".")),
+      )
+      .is_some()
+  similar: String? = if is_in_library {
+    .Some("@${in_library}")
+  } else {
+    similar_names
+      .closest(last, modules)
+      .map(fn(found) {
+        "${before}${found}"
+      })
+  }
+  file: String? = if decl.is_stdlib {
+    .None
+  } else {
+    .Some(dep_path)
+  }
+  parent := "${folder}.tw"
+  is_member := before.len() > 1 and (core_lib.read_text(parent).is_some() or fs.exists(parent))
+  member_of: String? = if is_member {
+    .Some(before.slice(0, before.len() - 1))
+  } else {
+    .None
+  }
+  .Error(.MissingModule(.{ span: decl.span, name, file, similar, member_of }))
+}
+
 /// Compute the effective module alias from a UseDecl.
 /// Uses explicit `as alias` if present, otherwise the last path segment.
 pub fn module_alias(decl: UseDecl) String {
@@ -244,7 +293,6 @@ pub fn format_import_path(decl: UseDecl) String {
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
-use @std.fs
 use @std.testing.assert
 
 use compiler.ast
@@ -271,7 +319,7 @@ fn plan(module: Module, path: String, root: String) Result<DependencyPlan, Impor
 fn plan_deps(module: ast.Module, path: String, root: String) Result<DependencyPlan, String> {
   case plan(module, path, root) {
     .Ok(p) => .Ok(p),
-    .Err(e) => .Err(e.message),
+    .Err(_) => .Err("a module is missing"),
   }
 }
 
@@ -342,7 +390,37 @@ test "missing import file returns error" {
 
   case result {
     .Ok(_) => try assert.fail("expected error for missing module"),
-    .Err(err) => try assert.is_true(err.message.contains("Cannot resolve module")),
+    .Err(err) => case err.problem {
+      .Error(.MissingModule(m)) => try assert.equal(m.name, "@std.nonexistent_module"),
+      _ => try assert.fail("expected an error about the module"),
+    },
+  }
+}
+
+test "what was meant by the name of a module" {
+  root := get_project_root()
+
+  for (written, similar, member_of) in [
+    ("compiler.checkr", "compiler.checker", ""),
+    (".compiler.check_reslt", ".compiler.check_result", ""),
+    ("@std.fss", "", ""),
+    ("@std.timestmap", "@std.timestamp", ""),
+    ("std.fs", "@std.fs", ""),
+    ("fs", "@std.fs", ""),
+    ("@std.fs.read_text", "", "@std.fs"),
+    ("compiler.checker.check", "", "compiler.checker"),
+    ("nothing.like_this", "", ""),
+  ] {
+    case plan(parse_module("use ${written}\n"), "${root}/main.tw", root) {
+      .Err(err) => case err.problem {
+        .Error(.MissingModule(m)) => try assert.equal(
+          (written, m.similar.unwrap_or(""), m.member_of.unwrap_or("")),
+          (written, similar, member_of),
+        ),
+        _ => try assert.fail("${written}: expected an error about the module"),
+      },
+      .Ok(_) => try assert.fail("${written}: expected an error"),
+    }
   }
 }
 

@@ -132,6 +132,7 @@ b2407484 orr x4, x4, #0x3fffffff
 d1440084 sub x4, x4, #256, lsl #12
 b4000083 cbz x3, #16
 58000050 ldr x16, #8
+f9400210 ldr x16, [x16]
 d61f0200 br x16
 d1401fff sub sp, sp, #7, lsl #12
 d13443ff sub sp, sp, #3344

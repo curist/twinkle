@@ -52,8 +52,8 @@ static void tw_walk_to(tw_ref r) {
 // does to a dict. Such a mark only counts while the record has one, and is left when that is taken away. So only what is in there
 // is looked at.
 static void tw_walk_from(tw_ref r, bool is_owner) {
-  const struct tw_type *type = &tw_types[TW_TYPE(r)];
-  const uint32_t *offsets = (const uint32_t *)((const char *)tw_types + type->offsets);
+  const struct tw_type *type = &tw_type_table.types[TW_TYPE(r)];
+  const uint32_t *offsets = (const uint32_t *)((const char *)tw_type_table.types + type->offsets);
   for (uint32_t k = 0; k < type->references; k++) {
     tw_ref part = *(tw_ref *)((char *)r + offsets[k]);
     if (is_owner && part && !tw_is_i31(part) && tw_places_of_owners[TW_TYPE(part)]) tw_walk_from(part, false);
@@ -68,7 +68,7 @@ void tw_check_shared(tw_ref value) {
   for (size_t i = 0; i < tw_walk.count; i++) {
     tw_ref r = tw_walk.found[i];
     uint32_t id = TW_TYPE(r);
-    const struct tw_type *type = &tw_types[id];
+    const struct tw_type *type = &tw_type_table.types[id];
     if (tw_places_of_owners[id] && *(int32_t *)((char *)r + tw_places_of_owners[id])) {
       fflush(stdout);
       fprintf(stderr, "TW_TASK_CHECK: another task can get a %s that still has an owner\n", tw_type_names[id]);

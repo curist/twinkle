@@ -5,10 +5,10 @@ use compiler.codegen.c.host.{has_c_version, without}
 use compiler.codegen.c.versions
 use compiler.codegen.c.versions.{is_in_c}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.agreed
 use compiler.codegen.native.making.{Making, kind_of}
 use compiler.codegen.native.references.{Program, check_null}
 use compiler.codegen.native.ssa.{Callee, Signature, Value}
-use compiler.codegen.native.symbols.{of_c}
 use compiler.codegen.wasm_ir.{ValType}
 
 /// What a call by name leads to.
@@ -58,9 +58,10 @@ pub fn by_name(p: Program, b: Making, sym: String) Result<Making, String> {
   .Ok(call(b.drop_operands(args.len()), f.callee, args, f.results))
 }
 
-/// What `with_checks` puts into a program. In tools/native/twinkle.h these are functions that clang writes into their callers.
+/// Calls that no import declares: what `with_checks` puts into a program, and where tests begin. In tools/native/twinkle.h these are functions that clang writes into their callers.
 fn in_place(b: Making, sym: String) Making? {
   cond {
+    sym == agreed.tests_begin => .Some(b.add_step([], .Call(.OfC(sym), []))),
     sym == versions.check.name => .Some(b.add_step([], .Check)),
     // Only for clang, to see where the counter stays.
     sym == versions.counted.name => .Some(b.drop_operands(1)),
@@ -134,36 +135,11 @@ pub fn as_value(p: Program, b: Making, sym: String) Result<Making, String> {
   }
 }
 
-/// All functions that a call can name, those of C with their symbols. What is made in place, like room for an object, calls some more.
+/// All functions that a call can name, those of C with their symbols.
 pub fn signatures(linked: LinkedModule) Dict<String, Signature> {
-  out: Dict<String, Signature> = Dict.new()
-  signature := fn(params: Vector<ValType>, results: Vector<ValType>) { Signature.{
-    params: params.map(kind_of),
-    results: results.map(kind_of),
-  } }
+  out := agreed.signatures(agreed.all())
   for f in linked.funcs {
-    s := signature(f.params, f.results)
-    out[f.name] = s
-    if is_in_c(f.name) {
-      out[of_c(f.name)] = s
-    }
-  }
-  for imp in linked.imports {
-    out[of_c(host_name(imp))] = signature(imp.params, imp.results)
-  }
-  out[of_c("tw_allocate_slowly")] = .{ params: [.Int64], results: [.Reference] }
-  out[of_c("tw_memory_grow")] = .{ params: [.Int32], results: [.Int32] }
-  out[of_c("new_array_filled")] = .{
-    params: [.Int64, .Int64, .Int64, .Int32],
-    results: [.Reference],
-  }
-  out[of_c("new_array_from_data")] = .{
-    params: [.Int64, .Int64, .Int64, .Int64, .Int32, .Int32],
-    results: [.Reference],
-  }
-  out[of_c("copy_array")] = .{
-    params: [.Int64, .Reference, .Int32, .Reference, .Int32, .Int32],
-    results: [],
+    out[f.name] = .{ params: f.params.map(kind_of), results: f.results.map(kind_of) }
   }
   out
 }

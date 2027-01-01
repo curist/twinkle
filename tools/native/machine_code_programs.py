@@ -8,8 +8,8 @@ and the exit code.
     tools/native/machine_code_programs.py --compiler              the compiler, which checks and compiles itself: with the same output as `twk`
     tools/native/machine_code_programs.py --tools FOLDER          only builds what tools/native/machine_code/twk needs
 
-boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/program.c runs it with the runtime of
-every program. Each one also runs with a collection at each allocation, and with objects that move then, see check.py, and once more with everything that
+boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/start_image.tw starts it in its own runtime, as
+`twk run` will. Only what also does what is left out needs the loader for tests (machine_code/program.c). Each one also runs with a collection at each allocation, and with objects that move then, see check.py, and once more with everything that
 is left out because it is known, which has to give the same values. Traces are for
 machine_code_traces.py. A program that the code generator refuses is counted on its own. Only on macOS with arm64.
 """
@@ -32,16 +32,21 @@ from loader import build_loader  # noqa: E402
 REFUSED = 4
 
 
+def build(twk, source, out, *options):
+    subprocess.run([f'{HERE}/build.sh', source, '-o', out, *options], check=True, env={**os.environ, 'TWK': twk})
+
+
 def build_make(twk, folder):
-    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/make_whole_program.tw', '-o', f'{folder}/make'], check=True, env={**os.environ, 'TWK': twk})
+    build(twk, f'{ROOT}/boot/tests/make_whole_program.tw', f'{folder}/make')
 
 
 def build_tools(twk, folder):
-    """Two that run code: in one of them tasks take turns in the order of Wasm, see IN_ORDER, and in the other one they run on several threads."""
+    """Two that start images: in one of them tasks take turns in the order of Wasm, see IN_ORDER, and in the other one they run on several threads."""
     build_make(twk, folder)
-    for name, options in {'loader': [IN_ORDER], 'parallel': []}.items():
-        os.makedirs(f'{folder}/{name}_files', exist_ok=True)
-        os.replace(build_loader(twk, f'{folder}/{name}_files', *options), f'{folder}/{name}')
+    for name, options in {'start': [IN_ORDER], 'parallel': []}.items():
+        build(twk, f'{HERE}/machine_code/start_image.tw', f'{folder}/{name}', *options)
+    os.makedirs(f'{folder}/loader_files', exist_ok=True)
+    os.replace(build_loader(twk, f'{folder}/loader_files', IN_ORDER), f'{folder}/loader')
 
 
 def differences(mode, got, want):
@@ -51,7 +56,7 @@ def differences(mode, got, want):
 def known(tools, source, base):
     """The code that also does what was left out because it is known, and stops if it was not."""
     subprocess.run([f'{tools}/make', source, base, 'known'], check=True)
-    return ['run', f'{base}.code', f'{base}.plan']
+    return ['run', f'{base}.image']
 
 
 def judge(path, twk, tools, folder):
@@ -65,7 +70,7 @@ def judge(path, twk, tools, folder):
     want = outcome([*WITH_FOLDER, twk, 'run', path, '--'])
     problems = []
     for mode, environment in {'as usual': {}, 'with collections': often(every(path)), 'with objects that move': moving(every(path))}.items():
-        got = outcome([*WITH_FOLDER, f'{tools}/loader', 'run', f'{base}.code', f'{base}.plan'], environment)
+        got = outcome([*WITH_FOLDER, f'{tools}/start', f'{base}.image', path], environment)
         problems += differences(mode, got, want)
     got = outcome([*WITH_FOLDER, f'{tools}/loader', *known(tools, path, f'{base}_known')])
     problems += differences('with what is known', got, want)
@@ -79,7 +84,7 @@ def benchmark_problems(twk, tools, folder):
     for program in benchmarks.PROGRAMS:
         want = checksums(outcome([twk, 'run', source_of(program)]))
         subprocess.run([f'{tools}/make', source_of(program), f'{folder}/{program}'], check=True)
-        run = [f'{tools}/loader', 'run', f'{folder}/{program}.code', f'{folder}/{program}.plan']
+        run = [f'{tools}/start', f'{folder}/{program}.image', program]
         wrong = [got for got in (checksums(outcome(run, environment, 600)) for environment in ({}, moving(20011))) if got != want or not isinstance(want, dict)]
         failed += bool(wrong)
         print(f'{"FAILED" if wrong else "ok":7}{program}' + ''.join(f'\n  {got}, wanted {want}' for got in wrong), flush=True)
@@ -90,14 +95,14 @@ def compiler_problems(twk, tools, folder):
     """The compiler on several threads, which has to write the same bytes as the usual one."""
     main = f'{ROOT}/boot/main.tw'
     subprocess.run([f'{tools}/make', main, f'{folder}/twk'], check=True)
-    ours = [f'{tools}/parallel', 'run', f'{folder}/twk.code', f'{folder}/twk.plan']
+    ours = [f'{tools}/parallel', f'{folder}/twk.image', 'twk']
     failed = 0
     for name, environment in {'as usual': {}, 'with collections': moving(1000003)}.items():
         if outcome([*ours, 'check', main], environment, 600) != outcome([twk, 'check', main]):
             failed += 1
             print(f'FAILED the compiler checks itself, {name}')
     subprocess.run([twk, 'build', main, '-o', f'{folder}/wanted.wasm'], check=True, stdout=subprocess.DEVNULL)
-    checked = [f'{tools}/parallel', *known(tools, main, f'{folder}/known')]
+    checked = [f'{tools}/loader', *known(tools, main, f'{folder}/known')]
     for name, command in {'': ours, ', with what is known': checked}.items():
         got = f'{folder}/got{len(name)}.wasm'
         said = outcome([*command, 'build', main, '-o', got], {}, 600)

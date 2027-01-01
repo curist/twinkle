@@ -20,7 +20,7 @@ from check import HERE, LIMIT, ROOT, RUNTIME, builder, jobs, limited, not_killed
 
 FUNCTIONS = ['numbers', 'names', 'entries', 'sum_of_numbers', 'sum_of_names', 'sum_of_entries', 'change_numbers',
              'change_names', 'change_entries', 'text', 'sum_of_text', 'change_text', 'first_use', 'count', 'counted', 'look',
-             'use_buffers', 'append_name', 'append_text']
+             'use_buffers', 'free_of_all', 'freed_once', 'append_name', 'append_text']
 
 # What the check has to notice: a name, what shows it, options, the file, and what is changed in it. What shows it is the
 # function where two threads meet, or an error that one thread alone gets before others start. PROGRAM stands for all C files of
@@ -51,6 +51,8 @@ MISTAKES = [
     ('a byte behind a string is taken by an ordinary write', Race('rt_str__concat_long'), [], PROGRAM, SWAP_AT.format('ArrayByte'), TAKEN.format('ArrayByte')),
     ('a longer tail is there before its new element', Race('rt_arr__push'), [], PROGRAM,
      r'(rt_arr__push\([^;{]*\{(?s:.*?)TW_SWAP_AT(?s:.*?)more_tail_room.*\n(?:.*\n){2})(.*TW_SET_AT.*\n)((?s:.*?)\n      \}\n)', r'\1\3\2'),
+    ('each free of a buffer releases its memory', 'a buffer was freed more than once', [], PROGRAM, r'(__std_buffer__free_[0-9a-f]+\(tw_ref \w+\) \{\n(?:.*\n){1,20}?  \w+ = \w+ )== 1;',
+     r'\1>= 1;'),
     ('an update of a cell is stored by an ordinary write', Race('user__cell_update_'), [], PROGRAM, r'TW_SWAP_FIELD\((\w+), (\S+), (\w+), (\w+), (\w+)\)',
      r'(TW_FIELD(\1, \2, \3) == \4 ? (TW_SET_FIELD(\1, \2, \3, \5), 1) : 0)'),
     ('a module variable or a literal is stored like a number', Race('user___str_'), [], 'twinkle_shared.h',

@@ -49,7 +49,7 @@ test "names of types in messages" {
   direct := analyzed([("main", "use core as c\nn: Int = c.inner()\nm: Int = c.inner().o\n"), core])
   try assert.equal(
     messages(direct),
-    ["type mismatch: expected Int, found Inner", "no field `o` on type `Inner`: unknown field"],
+    ["type mismatch: expected Int, found Inner", "no field `o` on type `Inner`"],
   )
 }
 
@@ -61,10 +61,7 @@ test "a type of a module that is not imported" {
     ("other", "pub fn f() Int {\n  x: Shape = .Circle\n  1\n}\n"),
     shape,
   ])
-  try assert.equal(
-    messages(r),
-    ["undefined type `Shape`: ", "nothing here tells the type of `.Circle`: "],
-  )
+  try assert.equal(messages(r), ["undefined type `Shape`"])
 }
 
 // While an import has errors, nothing is known of a module. Once it is as before, all is there again.
@@ -139,8 +136,8 @@ test "a module with a method on a type of another one is not checked again" {
   try assert.equal(
     messages(after),
     [
-      "duplicate method: `one on C`: module `b` defines it too",
-      "duplicate method: `one on C`: module `a` defines it too",
+      "duplicate method `one on C`: module `b` defines it too",
+      "duplicate method `one on C`: module `a` defines it too",
     ],
   )
 }

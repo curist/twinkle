@@ -193,7 +193,7 @@ fn add_places(places: Vector<ParamPlace>, ty: MonoType, param: MonoType, used_as
 }
 
 /// The error for `key` at `span`. `reason` says how the code there needs it.
-pub fn unsupported_key_error(span: Span, key: HashedType, reason: String) diag.DiagKind {
+pub fn unsupported_key_error(span: Span, key: HashedType, reason: String?) diag.DiagKind {
   .Error(
     .UnsupportedKey(
       .{
@@ -294,7 +294,7 @@ fn in_type(scope: TypeScope, found: Vector<KeyError>, written: TypeExpr) Vector<
         case scope.env.resolve_type_expr(arg, scope.type_vars).ty {
           .Some(ty) => if !is_key_type(scope.env, ty) {
             key := HashedType.{ ty, used_as }
-            error := unsupported_key_error(arg.span, key, "not allowed here")
+            error := unsupported_key_error(arg.span, key, .None)
             found = .append(.{ key, error })
           },
           .None => {},
@@ -465,7 +465,7 @@ fn keys_in_expr(typed: TypedModule, found: Inferred, expr: Expr) Inferred {
     }
 
     shown := typed.type_map[expr.id].map(fn(ty) { typed.env.ty_to_string_env(ty) }).unwrap_or("_")
-    error := unsupported_key_error(expr.span, key, "the type of this is `${shown}`")
+    error := unsupported_key_error(expr.span, key, .Some("the type of this is `${shown}`"))
     entry := KeyError.{ key, error }
 
     if !is_source {

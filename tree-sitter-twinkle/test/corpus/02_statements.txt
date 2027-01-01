@@ -1687,3 +1687,309 @@ type I = J
     definition: (type
       (type_name
         (identifier)))))
+
+================================================================================
+Negative numbers in patterns
+================================================================================
+
+y := case x {
+  -1 => 0,
+  .Some(-0x10) => 1,
+  (-1.5, -'a') => -2,
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (case_expression
+                                  value: (assignment_expression
+                                    (range_expression
+                                      (logical_or_expression
+                                        (logical_and_expression
+                                          (bitwise_or_expression
+                                            (bitwise_xor_expression
+                                              (bitwise_and_expression
+                                                (equality_expression
+                                                  (comparison_expression
+                                                    (shift_expression
+                                                      (additive_expression
+                                                        (multiplicative_expression
+                                                          (unary_expression
+                                                            (identifier))))))))))))))
+                                  (case_arms
+                                    (case_arm
+                                      pattern: (literal_pattern
+                                        (int_literal))
+                                      value: (assignment_expression
+                                        (range_expression
+                                          (logical_or_expression
+                                            (logical_and_expression
+                                              (bitwise_or_expression
+                                                (bitwise_xor_expression
+                                                  (bitwise_and_expression
+                                                    (equality_expression
+                                                      (comparison_expression
+                                                        (shift_expression
+                                                          (additive_expression
+                                                            (multiplicative_expression
+                                                              (unary_expression
+                                                                (int_literal)))))))))))))))
+                                    (case_arm
+                                      pattern: (enum_pattern
+                                        (shorthand_enum_pattern
+                                          variant: (identifier)
+                                          (pattern_list
+                                            (literal_pattern
+                                              (int_literal)))))
+                                      value: (assignment_expression
+                                        (range_expression
+                                          (logical_or_expression
+                                            (logical_and_expression
+                                              (bitwise_or_expression
+                                                (bitwise_xor_expression
+                                                  (bitwise_and_expression
+                                                    (equality_expression
+                                                      (comparison_expression
+                                                        (shift_expression
+                                                          (additive_expression
+                                                            (multiplicative_expression
+                                                              (unary_expression
+                                                                (int_literal)))))))))))))))
+                                    (case_arm
+                                      pattern: (tuple_pattern
+                                        (literal_pattern
+                                          (float_literal))
+                                        (literal_pattern
+                                          (char_literal)))
+                                      value: (assignment_expression
+                                        (range_expression
+                                          (logical_or_expression
+                                            (logical_and_expression
+                                              (bitwise_or_expression
+                                                (bitwise_xor_expression
+                                                  (bitwise_and_expression
+                                                    (equality_expression
+                                                      (comparison_expression
+                                                        (shift_expression
+                                                          (additive_expression
+                                                            (multiplicative_expression
+                                                              (unary_expression
+                                                                operand: (unary_expression
+                                                                  (int_literal))))))))))))))))))))))))))))))))))
+
+================================================================================
+Numbers with separators
+================================================================================
+
+a := 1_000_000
+b := 0xff_FF
+c := 1_0.2_5e-1_0
+d := 1_2e3
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (int_literal))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (int_literal))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (float_literal))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (float_literal)))))))))))))))))
+
+================================================================================
+Closure parameters that take tuples apart
+================================================================================
+
+a := f(fn((x, (_, y)), z) { x })
+b := fn((x, y): (Int, Int)) Int { x }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (call_expression
+                                  function: (identifier)
+                                  arguments: (argument_list
+                                    (arguments
+                                      (assignment_expression
+                                        (range_expression
+                                          (logical_or_expression
+                                            (logical_and_expression
+                                              (bitwise_or_expression
+                                                (bitwise_xor_expression
+                                                  (bitwise_and_expression
+                                                    (equality_expression
+                                                      (comparison_expression
+                                                        (shift_expression
+                                                          (additive_expression
+                                                            (multiplicative_expression
+                                                              (unary_expression
+                                                                (function_expression
+                                                                  parameters: (parameter_list
+                                                                    (parameters
+                                                                      (parameter
+                                                                        name: (tuple_pattern
+                                                                          (identifier_pattern
+                                                                            (identifier))
+                                                                          (tuple_pattern
+                                                                            (wildcard_pattern)
+                                                                            (identifier_pattern
+                                                                              (identifier)))))
+                                                                      (parameter
+                                                                        name: (identifier))))
+                                                                  body: (block
+                                                                    (assignment_expression
+                                                                      (range_expression
+                                                                        (logical_or_expression
+                                                                          (logical_and_expression
+                                                                            (bitwise_or_expression
+                                                                              (bitwise_xor_expression
+                                                                                (bitwise_and_expression
+                                                                                  (equality_expression
+                                                                                    (comparison_expression
+                                                                                      (shift_expression
+                                                                                        (additive_expression
+                                                                                          (multiplicative_expression
+                                                                                            (unary_expression
+                                                                                              (identifier)))))))))))))))))))))))))))))))))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (function_expression
+                                  parameters: (parameter_list
+                                    (parameters
+                                      (parameter
+                                        name: (tuple_pattern
+                                          (identifier_pattern
+                                            (identifier))
+                                          (identifier_pattern
+                                            (identifier)))
+                                        type: (type
+                                          (tuple_type
+                                            (type
+                                              (primitive_type))
+                                            (type
+                                              (primitive_type)))))))
+                                  return_type: (type
+                                    (primitive_type))
+                                  body: (block
+                                    (assignment_expression
+                                      (range_expression
+                                        (logical_or_expression
+                                          (logical_and_expression
+                                            (bitwise_or_expression
+                                              (bitwise_xor_expression
+                                                (bitwise_and_expression
+                                                  (equality_expression
+                                                    (comparison_expression
+                                                      (shift_expression
+                                                        (additive_expression
+                                                          (multiplicative_expression
+                                                            (unary_expression
+                                                              (identifier))))))))))))))))))))))))))))))))

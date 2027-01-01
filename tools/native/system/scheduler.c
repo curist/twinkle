@@ -424,7 +424,7 @@ int main(int argc, char **argv) {
       puts(cases[i].name);
     } else if (!strcmp(argv[1], cases[i].name)) {
       name_of_case = cases[i].name, chosen = cases[i].run;
-      tw_main(argc, argv, 0, 0, program, call);
+      tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = call});
     }
   }
   return argc < 2 ? 0 : 2;

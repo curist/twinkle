@@ -34,7 +34,7 @@ HEAP, TASKS, RANGES = 'twinkle_heap.c', 'twinkle_tasks.c', 'twinkle_ranges.c'
 STATE = r'the state of a stack, at \+\d+'
 # What is left out of the list, the file, the text that goes away, and where the search has to find it.
 MISTAKES = [
-    ('a global', HEAP, r'place\(tw_globals\[i\]\);', 'a variable of the program|/program, at'),
+    ('a global', HEAP, r'place\(globals\[i\]\);', 'a variable of the program|/program, at'),
     ('the cells in update of the task that runs', HEAP, r'place\(&t->stack->cells_in_update\);', STATE),
     ('the cells in update of a task that waits', RANGES, r'place\(&\(\(struct tw_state \*\)state\)->cells_in_update\);', r'the state of a stack(?: that was copied aside)?, at \+\d+'),
     ('the cells in update of a stack that was copied aside', RANGES, r'(place\(&\(\(struct tw_state \*\)state\)->cells_in_update\);)', 'the state of a stack that was copied aside', r'if (!t->copy) \1'),

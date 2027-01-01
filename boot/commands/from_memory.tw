@@ -1,0 +1,21 @@
+//! The image of a program for the machine of this `twk`, which runs it from memory.
+
+use commands.build.{Buildable, print_missing}
+use compiler.codegen.native.make_image.{make_image}
+use compiler.codegen.native.target.{Target}
+use compiler.program_steps.{timed}
+
+// The only system that runs images so far.
+this_machine := Target.{ cpu: .Arm64, system: .MacOs }
+
+/// None if the program has something that no native program can have, and then this has said what.
+pub fn image_of(b: Buildable) Vector<Byte>? {
+  p := b.program
+  case timed("machine code", fn() { make_image(p.code, p.starts, p.project_root, this_machine) }) {
+    .Ok(image) => .Some(image),
+    .Err(problems) => {
+      print_missing(problems)
+      .None
+    },
+  }
+}

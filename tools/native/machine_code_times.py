@@ -99,7 +99,7 @@ def table(head, rows):
 
 
 def ours(folder, program, threads='many'):
-    return [f'{folder}/load_{threads}', 'run', f'{folder}/{program}.code', f'{folder}/{program}.plan']
+    return [f'{folder}/load_{threads}', 'run', f'{folder}/{program}.image']
 
 
 def measure_benchmarks(folder, runs):
@@ -188,7 +188,7 @@ def measure_start(folder, twk, runs):
         source, out = sources[name], f'{folder}/started'
         more = shlex.join(arguments)
         both = {
-            'ours': f'"{folder}/make_many" "{source}" "{out}" && exec "{folder}/load_many" run "{out}.code" "{out}.plan" {more}',
+            'ours': f'"{folder}/make_many" "{source}" "{out}" && exec "{folder}/load_many" run "{out}.image" {more}',
             'C': f'"{folder}/compiler-O2_many" build "{source}" --native -o "{out}" >&2 && exec "{out}" {more}',
         }
         shutil.rmtree(store, ignore_errors=True)
@@ -199,7 +199,7 @@ def measure_start(folder, twk, runs):
                        V8=first_line([twk, 'run', source, *(['--', *arguments] if arguments else [])], {}))
         only = Counts()
         for _ in range(runs):
-            only.add(ours=first_line([f'{folder}/load_many', 'run', f'{out}.code', f'{out}.plan', *arguments], {}))
+            only.add(ours=first_line([f'{folder}/load_many', 'run', f'{out}.image', *arguments], {}))
         rows.append([f'`{name}`', *(f'{n:,.0f}' for n in (counts.of['ours'], empty, counts.of['C'], counts.of['V8'], only.of['ours']))])
     table(['ms to the first line', 'ours', 'C, empty store', 'C, filled store', 'V8', 'ours, without making the code'], rows)
 

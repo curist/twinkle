@@ -13,6 +13,10 @@ pub type ClientCapabilities = .{
   resolves_edits: Bool,
   // It can show an action that is not possible, with the reason.
   disabled_actions: Bool,
+  // It shows places that a diagnostic refers to.
+  related_places: Bool,
+  // It can be asked to tell of files that change on disk.
+  watches_files: Bool,
 }
 
 /// A client that says nothing.
@@ -23,6 +27,8 @@ pub fn none() ClientCapabilities {
     code_action_options: false,
     resolves_edits: false,
     disabled_actions: false,
+    related_places: false,
+    watches_files: false,
   }
 }
 
@@ -45,6 +51,8 @@ pub fn from_initialize(params: json.Json?) ClientCapabilities {
       "edit",
     ),
     disabled_actions: has(capabilities, code_action.append("disabledSupport")),
+    related_places: has(capabilities, ["textDocument", "publishDiagnostics", "relatedInformation"]),
+    watches_files: has(capabilities, ["workspace", "didChangeWatchedFiles", "dynamicRegistration"]),
   }
 }
 

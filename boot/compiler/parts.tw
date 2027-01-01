@@ -221,7 +221,7 @@ fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) fn() Void) {
   }
   s := setting.get()
   users: Vector<Vector<Int>> = Vector.make(needs.len(), [])
-  ready: Heap<Int> = heap.new_ord()
+  ready: Heap<Int> = heap.new(fn(a, b) { a.compare(b) }) // not `new_ord`, for which stage0 knows too little of the type
   for some, thing in needs {
     for other in some {
       users[other] = .append(thing)

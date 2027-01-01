@@ -13,11 +13,12 @@ use @std.proc
 use commands.c_files.{write_c_files}
 use commands.c_libraries.{can_be_wasm, outside_of}
 use commands.common.{
-  format_analysis_diags_with_env, format_compile_error, print_new_warnings, unique_analysis_diags,
+  format_analysis_diags, format_compile_error, print_new_warnings, unique_analysis_diags,
 }
 use compiler.artifacts.{CompileError}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.codegen.c.module.{CFile, Starts}
+use compiler.codegen.c.module.{CFile}
+use compiler.codegen.starts.{Starts}
 use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
 use compiler.pipeline.{LinkedProgram}
@@ -330,8 +331,8 @@ fn run_build_project(parsed: ParseResult) {
   }
 }
 
-// A program that can be written, and what it needs from outside.
-type Buildable = .{ program: LinkedProgram, outside: Outside }
+/// A program that can be written, and what it needs from outside.
+pub type Buildable = .{ program: LinkedProgram, outside: Outside }
 
 // There is no `buildable` if errors were printed instead.
 type Linked = .{ buildable: Buildable?, seen_diags: Dict<String, Bool> }
@@ -582,7 +583,7 @@ fn print_compile_error(err: CompileError, seen_diags: Dict<String, Bool>) Dict<S
       unique := unique_analysis_diags(de.diagnostics, seen_diags)
 
       if unique.diagnostics.len() > 0 {
-        eprintln(format_analysis_diags_with_env(.Some(de.env), unique.diagnostics))
+        eprintln(format_analysis_diags(unique.diagnostics))
       }
 
       unique.seen
@@ -652,21 +653,33 @@ fn c_of(program: LinkedProgram) Vector<CFile>? {
   case program.emit_c(proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
     .Ok(files) => .Some(files),
     .Err(problems) => {
-      for problem in problems {
-        eprintln("error: the C backend has ${problem}")
-      }
+      print_missing(problems)
       .None
     },
   }
 }
 
-/// Makes a native program that stays in the store, and calls `start` with its path, which gives "" or why it does not start. False if
+/// A program for this machine. None if this has printed why there is none.
+pub fn native_program(compiled: Compiled, starts: Starts, parsed: ParseResult) Buildable? {
+  b := try link(compiled, .Program(.Kept), Dict.new(), parsed.has_flag("strip-debug")).buildable
+  b.program.starts = starts
+  .Some(b)
+}
+
+/// What a native program lacks. The same words for each way to make one.
+pub fn print_missing(problems: Vector<String>) {
+  for problem in problems {
+    eprintln("error: a native program has ${problem}")
+  }
+}
+
+/// Lets the C compiler make a program that stays in the store, and calls `start` with its path, which gives "" or why it does not start. False if
 /// there is no program that has started, and then this has said why.
-pub fn start_kept(compiled: Compiled, starts: Starts, parsed: ParseResult, start: fn(String) String) Bool {
+pub fn start_kept(b: Buildable, parsed: ParseResult, start: fn(String) String) Bool {
   // Another build can remove the program from the store before it starts. A program that has started does not need its
   // file any more.
   for _ in 0..most_BUILDS {
-    program := case kept_program(compiled, starts, parsed) {
+    program := case b.build_native(.Kept, parsed) {
       .Some(program) => program,
       .None => return false,
     }
@@ -686,14 +699,6 @@ pub fn start_kept(compiled: Compiled, starts: Starts, parsed: ParseResult, start
 }
 
 most_BUILDS := 5
-
-// The path of a native program that stays in the store. None if it cannot be made, and then this has said why.
-fn kept_program(compiled: Compiled, starts: Starts, parsed: ParseResult) String? {
-  linked := link(compiled, .Program(.Kept), Dict.new(), parsed.has_flag("strip-debug"))
-  b := try linked.buildable
-  b.program.starts = starts
-  b.build_native(.Kept, parsed)
-}
 
 fn build_native(b: Buildable, out: Out, parsed: ParseResult) String? {
   case out {

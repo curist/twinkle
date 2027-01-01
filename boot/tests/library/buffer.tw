@@ -109,6 +109,102 @@ test "truncate gives the start of the same region" {
   start.free()
 }
 
+// Two buffers that are made one after the other, of the size that was freed. They would have the same memory if the region
+// was released twice.
+fn two_have_their_own(size: Int) Void!String {
+  a := buffer.new(size)
+  b := buffer.new(size)
+  a.set_i64(0, 1)
+  b.set_i64(0, 2)
+  try assert.equal((a.get_i64(0), b.get_i64(0)), (1, 2))
+  a.free()
+  b.free()
+  .Ok
+}
+
+test "the second free does nothing" {
+  b := buffer.new(16)
+  b.free()
+  b.free()
+  try two_have_their_own(16)
+}
+
+test "a late free does not release what the region has become" {
+  old := buffer.new(16)
+  old.free()
+  new := buffer.new(16)
+  try assert.equal(new.address(), old.address())
+  new.set_i64(0, 7)
+  old.free()
+  other := buffer.new(16)
+  other.set_i64(0, 8)
+  try assert.equal(new.get_i64(0), 7)
+  new.free()
+  other.free()
+  try two_have_their_own(16)
+}
+
+test "a buffer at the place of a freed one is another buffer" {
+  old := buffer.new(16)
+  old.free()
+  new := buffer.new(16)
+  try assert.equal(new.address(), old.address())
+  try assert.is_false(new == old)
+  try assert.is_true(new == new.truncate(16))
+  new.free()
+}
+
+test "a buffer and its start are freed once" {
+  for start_is_first in [true, false] {
+    b := buffer.new(16)
+    start := b.truncate(8)
+    if start_is_first {
+      start.free()
+      b.free()
+    } else {
+      b.free()
+      start.free()
+    }
+
+    // All of it was released, and not only the start.
+    again := buffer.new(16)
+    try assert.equal(again.address(), b.address())
+    again.free()
+    try two_have_their_own(16)
+  }
+}
+
+test "an early free before the one of defer" {
+  {
+    b := buffer.new(16)
+    defer b.free()
+    b.free()
+  }
+  try two_have_their_own(16)
+}
+
+test "two tasks free the same buffers" {
+  for _ in 0..50 {
+    b := buffer.new(16)
+    tasks := collect _ in 0..2 {
+      Task.spawn(fn() {
+        b.free()
+        a := buffer.new(16)
+        a.set_i64(0, 1)
+        Task.yield()
+        ok := a.get_i64(0) == 1
+        a.set_i64(0, 2)
+        a.free()
+        ok
+      })
+    }
+    for t in tasks {
+      try assert.is_true(t.await())
+    }
+    try two_have_their_own(16)
+  }
+}
+
 test "truncate does not make a region longer" {
   for n in [17, -1] {
     code := try codegen_harness.run_exit_code(

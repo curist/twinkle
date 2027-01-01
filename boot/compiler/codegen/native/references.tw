@@ -8,6 +8,7 @@
 use compiler.anf.{Switches}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.c.values.{heap_type, is_nullable, non_null, unpacked}
+use compiler.codegen.native.agreed
 use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects
 use compiler.codegen.native.objects.{Field, InState, Objects, Shape}
@@ -299,7 +300,7 @@ pub fn allocate(b: Making, size: Int, header: Int) Result<Making, String> {
       },
       fn(b) {
         (after, bytes) := b.made(.Int64, .ConstInt(size))
-        .Ok(after.push_typed(.Ref(false, .Any), .Call(.OfC("tw_allocate_slowly"), [bytes])))
+        .Ok(after.push_typed(.Ref(false, .Any), .Call(.OfC(agreed.allocate_slowly), [bytes])))
       },
     )
   (after, word) := made.made(.Int64, .ConstInt(header))

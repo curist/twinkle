@@ -5,8 +5,6 @@ use @std.proc
 
 use compiler.artifacts.{CompileError}
 use compiler.query.analysis_diag.{AnalysisDiag}
-use compiler.query.diag_render
-use compiler.resolver.{ResolvedEnv}
 use lib.argparse.app.{ParseResult}
 use lib.source.diagnostics
 use lib.source.registry
@@ -50,7 +48,7 @@ pub fn exit_usage_error(msg: String) {
 /// Format a CompileError into a human-readable string.
 pub fn format_compile_error(err: CompileError) String {
   case err {
-    .Diagnostics(de) => format_analysis_diags_with_env(.Some(de.env), de.diagnostics),
+    .Diagnostics(de) => format_analysis_diags(de.diagnostics),
     .Internal(msg) => msg,
   }
 }
@@ -58,7 +56,7 @@ pub fn format_compile_error(err: CompileError) String {
 /// A stable key for deduping diagnostics reached through multiple entries.
 pub fn analysis_diag_key(d: AnalysisDiag) String {
   sp := d.kind.span()
-  "${d.identity.path}|${d.stage}|${sp.start()}|${sp.end()}|${d.kind.message()}"
+  "${d.identity.path}|${d.stage}|${sp.start()}|${sp.end()}|${d.to_report().summary()}"
 }
 
 pub type UniqueAnalysisDiags = .{ diagnostics: Vector<AnalysisDiag>, seen: Dict<String, Bool> }
@@ -80,13 +78,8 @@ pub fn unique_analysis_diags(diags: Vector<AnalysisDiag>, seen: Dict<String, Boo
   .{ diagnostics: out, seen: cur }
 }
 
-/// Format analysis diagnostics with source locations when no resolved env is available.
-pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
-  format_analysis_diags_with_env(.None, diags)
-}
-
 /// Format analysis diagnostics with source locations, grouped by file.
-pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisDiag>) String {
+pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
   if diags.len() == 0 {
     return "compilation failed"
   }
@@ -99,21 +92,27 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisD
     .unwrap_or(diags[0]).stage
   config := report.default_config()
   parts: Vector<String> = []
+  has_place := false
 
   for d in diags {
-    source := case fs.read_text(d.identity.path) {
-      .Ok(text) => text,
-      .Err(_) => "",
-    }
     reg := registry.empty()
-    ctx := diag_render.RenderCtx.{
-      registry: reg,
-      env,
-      module: .None,
-      config,
-      type_names: .Some(d.type_names),
+    rep := d.to_report()
+    source := case fs.read_text(d.identity.path) {
+      .Ok(text) => {
+        has_place = true
+        text
+      },
+      .Err(_) => {
+        // There is no place to show in an entry that is not there.
+        if d.stage == "source" {
+          rep.labels = []
+        } else {
+          has_place = true
+        }
+
+        ""
+      },
     }
-    rep := diag_render.to_report(d.kind, ctx)
     fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
@@ -122,8 +121,13 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisD
     parts = .append(render.render(rep, reg, config))
   }
 
-  sep := "\n\n"
-  "${stage}:\n${parts.join(sep)}"
+  text := parts.join("\n\n")
+
+  if has_place {
+    "${stage}:\n${text}"
+  } else {
+    text
+  }
 }
 
 /// Print the warnings that are not in `seen`, which several entries can reach. Returns `seen` with
@@ -147,14 +151,7 @@ pub fn print_warnings(warnings: Vector<AnalysisDiag>) {
       .Err(_) => "",
     }
     reg := registry.empty()
-    ctx := diag_render.RenderCtx.{
-      registry: reg,
-      env: .None,
-      module: .None,
-      config,
-      type_names: .Some(d.type_names),
-    }
-    rep := diag_render.to_report(d.kind, ctx)
+    rep := d.to_report()
     fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,

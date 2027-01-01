@@ -1,0 +1,111 @@
+//! A whole program as one block of bytes, which a runtime in another process can take over: the code with its constants, and all that the runtime has to
+//! know of it. Everything is at a distance from the start of its part, so the block can be anywhere.
+//!
+//! `tools/native/twinkle_machine_code.h` reads and checks it. `image_form.tw` has the fields. Every number has 8 bytes. The code is the last part, and is never changed: addresses of the runtime go into a table among the variables.
+
+use compiler.codegen.native.image_form.{
+  Part, TypeEntry, cpu_number, head_names, kind_number, no_head, nowhere, system_number,
+}
+use compiler.codegen.native.place.{Placed}
+use compiler.codegen.native.program.{WholeProgram}
+use compiler.codegen.native.symbols.{of_global}
+use compiler.codegen.native.target.{Target}
+
+fn bytes_of(numbers: Vector<Int>) Vector<Byte> {
+  numbers.flat_map(fn(n) {
+    collect i in 0..8 {
+      Byte.from_int(n >> 8 * i & 0xFF).unwrap()
+    }
+  })
+}
+
+/// `names` are those of all that the runtime has for the code, and `fingerprint` is the one of `agreed.tw`, which the runtime compares first.
+pub fn image<F>(
+  p: WholeProgram<F>,
+  placed: Placed,
+  target: Target,
+  names: Vector<String>,
+  fingerprint: String,
+) Result<Vector<Byte>, String> {
+  numbers: Dict<String, Int> = Dict.new()
+  for name, i in names {
+    numbers[name] = i
+  }
+  runtime := collect name in placed.addresses {
+    try numbers[name].ok_or("internal: the code uses ${name}, which the runtime has not")
+  }
+  references: Vector<Int> = []
+  texts: Vector<Byte> = []
+  types: Vector<Int> = []
+  for t in p.objects.descriptions().sort_by(fn(a, b) { a.id.compare(b.id) }) {
+    entry := TypeEntry.{
+      id: t.id,
+      size: t.size,
+      element: t.element,
+      references: t.references.len(),
+      first: 0,
+      name: texts.len(),
+    }
+    if t.element == 0 {
+      entry.first = references.len()
+      references = .concat(t.references)
+    }
+    texts = .concat(t.name.utf8_bytes()).append(Byte.from_int(0).unwrap())
+    types = .concat(entry.fields_of_type().map(fn(f) { f._1 }))
+  }
+  start_of := fn(symbol: String) { placed.starts[symbol].unwrap() }
+  h := no_head
+  h.cpu = cpu_number(target)
+  h.system = system_number(target)
+  h.type_count = p.objects.count()
+  h.variables = placed.data
+  h.variables_size = placed.data_size
+  h.addresses = placed.addresses_at
+  h.positions = placed.positions
+  h.positions_size = placed.positions_size
+  h.start = start_of(p.start)
+  h.runs_task = p.runs_task.map(start_of).unwrap_or(nowhere)
+  h.first_pages = p.memory.first
+  h.most_pages = p.memory.most
+  h.kind = kind_number(p.starts)
+  h.test_blocks = case p.starts {
+    .ForBlocks(count) => count,
+    _ => 0,
+  }
+
+  parts: Vector<Byte> = []
+  behind_head := fingerprint.len() + 8 * head_names.len()
+  add := fn(parts: Vector<Byte>, content: Vector<Byte>) {
+    // Each part starts at a multiple of 8.
+    all := parts.concat(content).concat(Vector.make(-content.len() & 7, Byte.from_int(0).unwrap()))
+    (all, Part.{ at: behind_head + parts.len(), size: content.len() })
+  }
+  (with_types, types_at) := add(parts, bytes_of(types))
+  (with_references, references_at) := add(with_types, bytes_of(references))
+  (with_names, names_at) := add(with_references, texts)
+  (with_globals, globals_at) := add(
+    with_names,
+    bytes_of(
+      p.globals
+        .filter(fn(g) { p.objects.is_followed(g.ty) })
+        .map(fn(g) { start_of(of_global(g.name)) }),
+    ),
+  )
+  (with_calls, calls_at) := add(with_globals, bytes_of(placed.tables))
+  (with_runtime, runtime_at) := add(with_calls, bytes_of(runtime))
+  h.types = types_at
+  h.references = references_at
+  h.names = names_at
+  h.globals = globals_at
+  h.calls = calls_at
+  h.runtime = runtime_at
+  h.code = .{ at: behind_head + with_runtime.len(), size: placed.bytes.len() }
+  h.length = h.code.at + h.code.size
+  .Ok(
+    fingerprint
+      .utf8_bytes()
+      .concat(bytes_of(h.fields_of_head().map(fn(f) { f._1 })))
+      .concat(with_runtime)
+      .concat(placed.bytes),
+  )
+}

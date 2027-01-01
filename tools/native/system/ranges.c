@@ -247,5 +247,5 @@ static void program(void) {
 
 int main(int argc, char **argv) {
   name = argc > 1 ? argv[1] : "";
-  tw_main(argc, argv, 0, 0, program, work);
+  tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = work});
 }

@@ -61,7 +61,7 @@ def run(make, loader, name):
     base = f'{FOLDER}/{name}'
     args = ['check', MAIN] if name == 'compiler' else []
     subprocess.run([make, SOURCES[name], f'{base}.usual'], check=True)
-    p = subprocess.run(['/usr/bin/time', '-l', loader, 'run', f'{base}.usual.code', f'{base}.usual.plan', *args], capture_output=True, text=True,
+    p = subprocess.run(['/usr/bin/time', '-l', loader, 'run', f'{base}.usual.image', *args], capture_output=True, text=True,
                        env={k: v for k, v in os.environ.items() if k != 'FACTS'} | {'BLOCKS': os.devnull}, check=True)
     whole = int(re.search(r'(\d+)\s+instructions retired', p.stderr)[1])
     subprocess.run([make, SOURCES[name], base, 'facts'], check=True)
@@ -73,7 +73,7 @@ def run(make, loader, name):
             blocks[-1] += line[0] == 'B'
     with open(f'{base}.facts', 'wb') as f:
         f.write(struct.pack(f'<{len(blocks)}I', *blocks))
-    subprocess.run([loader, 'run', f'{base}.code', f'{base}.plan', *args], stdout=subprocess.DEVNULL, check=True,
+    subprocess.run([loader, 'run', f'{base}.image', *args], stdout=subprocess.DEVNULL, check=True,
                    env={**os.environ, 'FACTS': f'{base}.facts', 'COUNTED': f'{base}.counted'})
     return whole, [Function(*f) for f in read(base)]
 

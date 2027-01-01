@@ -2,6 +2,8 @@
 
 use @std.json
 
+use compiler.other_syntax
+use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use lib.source.diagnostics as diag
 use lib.source.identity
@@ -17,6 +19,11 @@ pub type AnalysisDiag = .{
   stage: String,
   data: json.Json?,
   type_names: Dict<Int, String>,
+}
+
+/// What to show of it, in the words that every tool uses.
+pub fn to_report(d: AnalysisDiag) report.Report {
+  diag_render.to_report(d.kind, d.type_names)
 }
 
 pub fn empty_type_names() Dict<Int, String> {
@@ -71,7 +78,11 @@ pub fn wrap_diags(
   diagnostics: Vector<diag.DiagKind>,
   type_names: Dict<Int, String>,
 ) Vector<AnalysisDiag> {
-  collect d in diagnostics {
+  if diagnostics.len() == 0 {
+    return []
+  }
+
+  collect d in other_syntax.explained(diagnostics, source.text) {
     AnalysisDiag.{
       identity: source.identity,
       version: source.version,

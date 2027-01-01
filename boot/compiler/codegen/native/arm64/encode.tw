@@ -960,5 +960,18 @@ pub fn fill(kind: FixupKind, bytes: Vector<Byte>, here: Int, there: Int) Result<
   }
 }
 
-/// Jumps to a function anywhere, whose address is in the 8 bytes behind. `x16` is free at every call.
-pub far_jump: Vector<Byte> = bytes_of([0x58000050, 0xD61F0200])
+/// Jumps to a function anywhere, whose address is in the 8 bytes with the name `address`. `x16` is free at every call.
+pub fn jump_through(symbol: String, address: String) Piece {
+  .{
+    symbol,
+    // adrp x16, ldr x16, [x16], br x16
+    bytes: bytes_of([0x90000010, 0xF9400210, 0xD61F0200]),
+    fixups: [
+      .{ at: 0, kind: .PageOf, symbol: address, plus: 0 },
+      .{ at: 4, kind: .StepsInPage(8), symbol: address, plus: 0 },
+    ],
+    calls: [],
+    frame: 0,
+    sites: [],
+  }
+}

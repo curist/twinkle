@@ -4,7 +4,9 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.codegen.native.arm64.encode.{bytes_of, copy, encode, far_jump, fill, load, store, word}
+use compiler.codegen.native.arm64.encode.{
+  bytes_of, copy, encode, fill, jump_through, load, store, word,
+}
 use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
 }
@@ -480,7 +482,7 @@ large_frame_text: Vector<String> = [
   "ret",
 ]
 
-far_jump_text := ["ldr x16, #8", "br x16"]
+jump_through_text := ["adrp x16, #0", "ldr x16, [x16]", "br x16"]
 
 fn expected() Result<Dict<String, String>, String> {
   path := "${loader.find_project_root("boot")}/tests/fixtures/arm64_words.txt"
@@ -568,7 +570,7 @@ fn test_functions() Result<Void, String> {
     encode(choice(Vector.make(5000, to(1)))).bytes[0..4 * long_choice_text.len()],
     long_choice_text,
   )
-  check_words(far_jump, far_jump_text)
+  check_words(jump_through("c f", "address of c f").bytes, jump_through_text)
 }
 
 // The page of an address, and the place in it, for data in front of the code and behind it.

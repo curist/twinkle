@@ -16,6 +16,7 @@
 
 #include "twinkle_files.h"
 #include "twinkle_process.h"
+#include "twinkle_start_image.h"
 #include "twinkle_on_thread.h"
 #include "twinkle_tests.h"
 
@@ -446,9 +447,14 @@ static int tw_read_file(struct tw_on_bytes *f) {
   for (;;) {
     if (have == room) out = tw_resized(out, room *= 2);
     ssize_t n = read(fd, out + have, room - have);
-    if (n < 0 && tw_errno() == EINTR) continue;
     if (n < 0) {
       int error = tw_errno();
+      if (error == EINTR) continue;
+      // Such as /dev/stdin, which on macOS is the one that others have open as well.
+      if (error == EAGAIN) {
+        tw_wait_for_file(fd, false);
+        continue;
+      }
       close(fd);
       free(out);
       return error;
@@ -470,19 +476,8 @@ static int tw_write_file(const char *path, const char *bytes, size_t length) {
   tw_check_outside();
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
   if (fd < 0) return tw_errno();
-  while (length) {
-    // The system takes no more than 2 GB at once.
-    ssize_t n = write(fd, bytes, length < 1 << 30 ? length : 1 << 30);
-    if (n < 0 && tw_errno() == EINTR) continue;
-    if (n < 0) {
-      int error = tw_errno();
-      close(fd);
-      return error;
-    }
-    bytes += n;
-    length -= (size_t)n;
-  }
-  return close(fd) ? tw_errno() : 0;
+  int error = tw_write_all(fd, bytes, length);
+  return close(fd) && !error ? tw_errno() : error;
 }
 static void tw_write_outside(void *c) {
   struct tw_on_bytes *f = c;
@@ -925,6 +920,31 @@ static tw_ref host_twinkle_runtime_become_program(tw_ref path, tw_ref arguments)
   free(name);
   return failure;
 }
+
+// This program starts once more, with an image that it runs in place of its own program, and has these as `proc.args()`. Only comes back if that does not
+// work, with what has failed.
+static struct tw_image_memory tw_memory_with(tw_ref image) {
+  size_t size = image ? (size_t)TW_LENGTH(image) : 0;
+  struct tw_image_memory memory = tw_new_image_memory(size);
+  if (memory.at) memcpy(memory.at, ((tw_byte_array *)image)->at, size);
+  return memory;
+}
+static tw_ref tw_problem_of_memory(const struct tw_image_memory *memory) {
+  const struct tw_known_error *known = tw_known(memory->error);
+  char text[200];
+  if (known) snprintf(text, sizeof text, "%s: %s", memory->failed, known->text);
+  else snprintf(text, sizeof text, "%s: system error %d", memory->failed, memory->error);
+  return tw_new_text(text);
+}
+static tw_ref host_twinkle_runtime_start_image(tw_ref image, tw_ref arguments) {
+  if (TW_LENGTH(arguments) < 1) return tw_new_text("a program needs a name");
+  char **words = tw_c_strings(arguments);
+  struct tw_image_memory memory = tw_memory_with(image);
+  if (memory.at) tw_start_with_image(&memory, words);
+  tw_free_strings(words);
+  return tw_problem_of_memory(&memory);
+}
+static int32_t host_twinkle_runtime_runs_images(void) { return TW_RUNS_IMAGES; }
 
 #include "twinkle_host_tests.h"
 

@@ -33,7 +33,7 @@ use compiler.codegen.c.collector.{
 }
 use compiler.codegen.c.declarations.{declare, head, host_name, type_lines}
 use compiler.codegen.c.files.{Placed, cut}
-use compiler.codegen.c.host.{has_c_version, without}
+use compiler.codegen.c.host.{missing}
 use compiler.codegen.c.instructions.{Context, data_symbol, global_symbol, unsupported_instr}
 use compiler.codegen.c.literals.{string_line, string_lines}
 use compiler.codegen.c.names.{c_name}
@@ -44,8 +44,10 @@ use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.emit.closures.{is_trampoline}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.native.agreed
 use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
+use compiler.codegen.starts.{Starts}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use compiler.parts
 use lib.debug.native_positions
@@ -62,16 +64,6 @@ pub type Options = .{
   // In front of the names that other files see, for a program that becomes a part of another one.
   prefix: String,
   starts: Starts,
-}
-
-/// What a program does when it starts.
-pub type Starts = {
-  /// It runs.
-  Once,
-  /// It runs for each of so many test blocks. The host tells it which, see `tools/native/twinkle_tests.h`.
-  ForBlocks(Int),
-  /// It is a test as a whole.
-  AsTest,
 }
 
 pub fn default_options() Options {
@@ -135,6 +127,11 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
       .concat(of_functions)
       .concat(collect (name, lines) in call_files(ctx, linked) {
         c_file(name, lines)
+      })
+      .concat(if runs_images(linked) {
+        [c_file("run_image", agreed.lines().append("#include \"twinkle_run_image.h\""))]
+      } else {
+        []
       }),
   )
 }
@@ -154,14 +151,10 @@ fn file_name(ctx: Context, first: String) String {
 }
 
 fn unsupported(linked: LinkedModule, missing_hosts_trap: Bool) Vector<String> {
-  problems: Vector<String> = []
-  for imp in linked.imports {
-    if !missing_hosts_trap and !has_c_version(imp) and !linked.c_functions.has(imp.as_sym) {
-      problem := without(imp)
-      if !problems.contains(problem) {
-        problems = .append(problem)
-      }
-    }
+  problems := if missing_hosts_trap {
+    []
+  } else {
+    missing(linked)
   }
   for name, i in parts.map(linked.funcs, fn(f) { unsupported_instr(f.body) }) {
     case name {
@@ -636,29 +629,27 @@ pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Starts) Vector<Str
   calls := ends.map(fn(end) {
     "  globals_${end - 1}();"
   })
-  blocks: Int? = case starts {
-    .Once => .None,
-    .ForBlocks(count) => .Some(count),
-    .AsTest => .Some(0),
+
+  // What `struct tw_program` says about it.
+  (is_test, start) := case starts {
+    .Once => (false, "TW_IS_NO_TEST"),
+    .ForBlocks(count) => (true, "TW_HAS_TEST_BLOCKS, .test_blocks = ${count}"),
+    .AsTest => (true, "TW_IS_A_TEST"),
   }
   b := ctx.instrs(calls_of(runtime_starts(linked)), empty_body())
-  if blocks.is_some() {
+  if is_test {
     b = .line("tw_tests_begin();")
   }
   b = ctx.instrs(calls_of(program_starts(linked)), b)
-  memory := case linked.memories.get(0) {
-    .Some(m) => "${m.min_pages}, ${m.max_pages.unwrap_or(65536)}",
-    .None => "0, 0",
+  (first_pages, most_pages) := case linked.memories.get(0) {
+    .Some(m) => (m.min_pages, m.max_pages.unwrap_or(65536)),
+    .None => (0, 0),
   }
   call := call_lines(ctx, linked)
   call_name := if call.len() > 0 {
     "call"
   } else {
     "0"
-  }
-  main := case blocks {
-    .Some(count) => "tw_main_of_tests(${count}, ",
-    .None => "tw_main(",
   }
   functions
     .concat(["", "static void program(void) {"])
@@ -668,8 +659,13 @@ pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Starts) Vector<Str
     .concat(call)
     .concat([
       "",
-      "int main(int argc, char **argv) {",
-      "  ${main}argc, argv, ${memory}, program, ${call_name});",
+      if runs_images(linked) {
+        "void tw_run_image(int, char **);\nint main(int argc, char **argv) {\n  tw_run_image(argc, argv);"
+      } else {
+        "int main(int argc, char **argv) {"
+      },
+      "  tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = ${call_name},",
+      "    .first_pages = ${first_pages}, .most_pages = ${most_pages}, .start = ${start}, TW_TABLES});",
       "}",
     ])
 }
@@ -687,6 +683,12 @@ fn program_starts(linked: LinkedModule) Vector<String> {
 
 fn calls_of(names: Vector<String>) Vector<Instr> {
   names.map(fn(name) { Instr.Call(name) })
+}
+
+// Such a program has all that an image can use, and a start that looks for one.
+fn runs_images(linked: LinkedModule) Bool {
+  linked.imports.any(fn(imp) { imp.module == "twinkle_runtime"
+    and ["start_image", "start_tests_from_memory"].contains(imp.name) })
 }
 
 fn starts_tasks(linked: LinkedModule) Bool {

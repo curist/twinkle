@@ -18,10 +18,12 @@ pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) Patter
       .{ pattern: .Var(lo.local), ctx: lo.ctx }
     },
     .Literal(expr) => case expr.kind {
-      .IntLit(n) => .{ pattern: .LitInt(n), ctx },
       .BoolLit(b) => .{ pattern: .LitBool(b), ctx },
       .StringLit(val) => .{ pattern: .LitStr(val), ctx },
-      _ => .{ pattern: .Wildcard, ctx },
+      _ => case expr.whole_number() {
+        .Some(n) => .{ pattern: .LitInt(n), ctx },
+        .None => .{ pattern: .Wildcard, ctx },
+      },
     },
     .Variant(name, sub_pats) => {
       tid := case type_id_from_mono(scrut_ty, ctx.env) {

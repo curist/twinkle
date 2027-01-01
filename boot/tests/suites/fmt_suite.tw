@@ -5,7 +5,7 @@ use @std.testing as runner
 use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
-use lib.source.diagnostics
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 
 fn format_ok(src: String) Result<String, String> {
@@ -21,7 +21,7 @@ fn format_ok(src: String) Result<String, String> {
     return .Err("expected no parser diagnostics")
   }
 
-  formatter.format(parsed.value, lexed.value, src).map_err(diagnostics.message)
+  formatter.format(parsed.value, lexed.value, src).map_err(diag_render.summary)
 }
 
 fn read_case(name: String, suffix: String) Result<String, String> {
@@ -163,7 +163,9 @@ fn test_enum_integer_tags_preserved() Result<Void, String> {
 
 fn test_negative_enum_tag_preserved() Result<Void, String> {
   formatted := try format_ok("type Code = { Ok = 0, NotFound = -32601 }")
-  assert.equal(formatted, "type Code = { Ok = 0, NotFound = -32601 }\n")
+  try assert.equal(formatted, "type Code = { Ok = 0, NotFound = -32601 }\n")
+  as_written := "type Code = { A = 0x10, B = -0x1F, C = 'c', D = 007 }\n"
+  assert.equal(try format_ok(as_written), as_written)
 }
 
 fn test_tuple_pattern_formatting() Result<Void, String> {

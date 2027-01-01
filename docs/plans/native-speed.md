@@ -235,6 +235,7 @@ second preparation, or a list of needs that has to agree with it. **Looked at, a
 | [ ] | Second versions that take fields, for functions that do not call themselves, as in `dot(sub(a, b), c)` | Most of what `rays_and_spheres` and `record_through_recursion` still make. A few percent of the objects of a self-build. Only an upper bound | M | Yes |
 | [ ] | Records side by side in vectors | Very large for `nbody` and `bounce` | XL | |
 | [ ] | Recursion whose result goes straight into a new object, such as `.Cons(x, f(rest))`, as a loop. OCaml does it where asked (`lambda/tmc.mli`), Koka by itself | No deep stack for functions that build a list or tree. Needs objects that are filled in later | M | Yes |
+| [ ] | A function without captures that is passed as a value, such as `fn(n) { n + 1 }`, as one object made in advance, or none | Not counted. `free` of a `Buffer` makes one at each call, and so does each such `map`, `update` or `fold` that is not merged into its caller. Count first how many a self-build makes | S | Yes |
 | [ ] | Closures with typed captures | Medium for closures over numbers | M | Yes |
 | [ ] | Small objects on the stack | Not known. Needs to know what called functions keep | L | |
 

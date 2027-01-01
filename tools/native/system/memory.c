@@ -107,7 +107,8 @@ int main(int argc, char **argv) {
   for (size_t i = 0; argc == 2 && i < sizeof cases / sizeof *cases; i++) {
     if (strcmp(argv[1], cases[i].name)) continue;
     chosen = cases[i].run;
-    tw_main(argc, argv, 0, 0, run_case, 0);
+    struct tw_program all = with_tables(run_case, 0);
+    tw_main(argc, argv, &all);
   }
   return 2;
 }

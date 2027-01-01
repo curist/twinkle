@@ -313,12 +313,12 @@ void tw_let_others_go(void) {
 
 void tw_end_tasks(void) {
 #ifdef TW_COUNT_TURNS
-  fprintf(stderr, "threads: %u, turns: %" PRIu64 ", lock taken: %" PRIu64 ", waited for it: %" PRIu64 " times, %.3f ms\n", tw_tasks.worker_count,
+  tw_say("threads: %u, turns: %" PRIu64 ", lock taken: %" PRIu64 ", waited for it: %" PRIu64 " times, %.3f ms\n", tw_tasks.worker_count,
           turn_count, lock_count, waits_for_lock, (double)ns_for_lock / 1e6);
 #endif
   char *on = getenv("TW_TASK_STATS");
   if (!on || !strcmp(on, "0")) return;
-  fprintf(stderr, "stacks from the system: %u, kept: %u; tasks: %u, failures: %zu; copies of stacks: %" PRIu64 ", bytes: %" PRIu64 "\n",
+  tw_say("stacks from the system: %u, kept: %u; tasks: %u, failures: %zu; copies of stacks: %" PRIu64 ", bytes: %" PRIu64 "\n",
           tw_tasks.range_count, tw_tasks.unused_count, tw_tasks.count, tw_tasks.unasked_count, tw_tasks.copies, tw_tasks.copied);
 }
 
@@ -540,7 +540,7 @@ _Noreturn void tw_run(void (*first)(void), void (*run_program)(void), tw_ref (*c
   struct tw_state *stack = tw_new_stack();
   if (!stack) {
     // All else needs a stack with a state.
-    fputs("error: no address space for the stack\n", stderr);
+    tw_say("error: no address space for the stack\n");
     _exit(1);
   }
   stack->room.thread = &first_thread;

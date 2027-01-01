@@ -22,7 +22,7 @@ from check import HERE, NOT_RUN, ROOT, no_machine_code
 
 sys.path[:0] = [f'{HERE}/machine_code', f'{ROOT}/examples/performance/native']
 import run as benchmarks  # noqa: E402
-from loader import build_loader  # noqa: E402
+from loader import build_loader, code_in  # noqa: E402
 
 FOLDER = f'{ROOT}/target/inlining_limits'
 MAIN = f'{ROOT}/boot/main.tw'
@@ -51,6 +51,12 @@ def table(title, names, rows):
         print(f'| {row} | {values[0]:,.0f} | {" | ".join(f"{(v / values[0] - 1) * 100:+.1f}%" for v in values[1:])} |')
     means = [math.exp(sum(math.log(v[i] / v[0]) for _, v in rows) / len(rows)) for i in range(len(names))]
     print(f'| mean | | {" | ".join(f"{(m - 1) * 100:+.1f}%" for m in means[1:])} |', flush=True)
+
+
+def size_of_code(base):
+    with open(f'{base}.image', 'rb') as f:
+        code = code_in(f.read())
+    return code.stop - code.start
 
 
 def main():
@@ -82,11 +88,11 @@ def main():
         bases = [f'{FOLDER}/{i}_{name}' for i in range(len(ways))]
         envs = [{f'INLINE_{part.split("=")[0]}': part.split('=')[1] for part in way.split(',') if part} for way in ways]
         cost.append((name, [min(counted([makers[name == 'compiler'], source, base], env)[0] for _ in range(args.runs)) for base, env in zip(bases, envs)]))
-        size.append((name, [os.path.getsize(f'{base}.code') for base in bases]))
+        size.append((name, [size_of_code(base) for base in bases]))
         least, right = [math.inf] * len(ways), None
         for _ in range(args.runs):
             for i, base in enumerate(bases):
-                count, out = counted([loader, 'run', f'{base}.code', f'{base}.plan', *arguments], {})
+                count, out = counted([loader, 'run', f'{base}.image', *arguments], {})
                 least[i] = min(least[i], count)
                 found = results(name, out)
                 right = right or found

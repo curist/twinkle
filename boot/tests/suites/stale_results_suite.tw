@@ -346,7 +346,7 @@ fn test_type_errors_without_a_save() Result<Void, String> {
   c = .run_check()
   try expect("after the syntax", c.errors_of("a.tw"), "type mismatch")
   c = .change("a.tw", 4, "pub fn f() Int { (").pause()
-  try expect("with a syntax error", c.errors_of("a.tw"), "expected")
+  try expect("with a syntax error", c.errors_of("a.tw"), "this `(` has no `)`")
   c = .change("a.tw", 5, "pub fn f() Int { 1 }").pause()
   assert.equal(c.errors_of("a.tw"), "")
 }

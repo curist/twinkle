@@ -6,6 +6,7 @@ use compiler.checker
 use compiler.function_id.{builtin_function}
 use compiler.mono_type as mono_type
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver
 use compiler.resolver.{method_entry, plain_resolved_type_params}
 use lib.source.span
@@ -133,7 +134,7 @@ fn check_ok_builtins(src: String) Result<CheckResult, String> {
   r := check_src_with_builtins(src)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r)
@@ -149,7 +150,7 @@ fn check_errs_builtins(src: String) Result<Vector<String>, String> {
   msgs: Vector<String> = []
 
   for d in r.diagnostics {
-    msgs = .append(d.message())
+    msgs = .append(diag_render.summary(d))
   }
 
   .Ok(msgs)
@@ -159,7 +160,7 @@ fn check_ok(src: String) Result<CheckResult, String> {
   r := check_src(src)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r)
@@ -169,7 +170,7 @@ fn check_ok_with_env(src: String, env: resolver.ResolvedEnv) Result<CheckResult,
   r := check_src_with_env(src, env)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r)
@@ -185,7 +186,7 @@ fn check_errs(src: String) Result<Vector<String>, String> {
   msgs: Vector<String> = []
 
   for d in r.diagnostics {
-    msgs = .append(d.message())
+    msgs = .append(diag_render.summary(d))
   }
 
   .Ok(msgs)
@@ -201,7 +202,7 @@ fn check_errs_with_env(src: String, env: resolver.ResolvedEnv) Result<Vector<Str
   msgs: Vector<String> = []
 
   for d in r.diagnostics {
-    msgs = .append(d.message())
+    msgs = .append(diag_render.summary(d))
   }
 
   .Ok(msgs)
@@ -407,7 +408,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn add(a: Int, b: Int) Int { a }\nfn main() Int { add(1) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "expected 2 arguments")
+        try assert.str_contains(msgs[0], "arguments: expected 2, found 1")
         .Ok
       },
     )
@@ -461,7 +462,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { true + 1 }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "operator not supported")
+        try assert.str_contains(msgs[0], "`+` does not work on `Bool` and `Int`")
         .Ok
       },
     )
@@ -567,7 +568,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn make() Point { .{ x: 1 } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "missing field 'y'")
+        try assert.str_contains(msgs[0], "missing field `y`")
         .Ok
       },
     )
@@ -705,7 +706,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Foo = .{}\nfn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(Foo.{}) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "does not satisfy Stringify")
+        try assert.str_contains(msgs[0], "does not satisfy `Stringify`")
         .Ok
       },
     )
@@ -723,7 +724,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Foo = .{}\ntype Box<T: Stringify> = .{ value: T }\nfn main() Box<Foo> { Box.{ value: Foo.{} } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "required by Box<T: Stringify>")
+        try assert.str_contains(msgs[0], "required by `Box<T: Stringify>`")
         .Ok
       },
     )
@@ -732,7 +733,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Foo = .{}\ntype Box<T: Stringify> = .{ value: T }\nfn main() Void { x: Box<Foo> = error(\"boom\") }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "required by Box<T: Stringify>")
+        try assert.str_contains(msgs[0], "required by `Box<T: Stringify>`")
         .Ok
       },
     )
@@ -741,7 +742,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Foo = .{}\ntype Wrap<T: Stringify> = { Wrap(T) }\nfn main() Wrap<Foo> { Wrap.Wrap(Foo.{}) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "required by Wrap<T: Stringify>")
+        try assert.str_contains(msgs[0], "required by `Wrap<T: Stringify>`")
         .Ok
       },
     )
@@ -769,7 +770,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Foo = .{}\nfn main() String { xs: Vector<Foo> = [Foo.{}]\n xs.to_string() }"
         msgs := try check_errs_with_env(src, programs.base_env)
-        try assert.str_contains(msgs[0], "does not satisfy Stringify")
+        try assert.str_contains(msgs[0], "does not satisfy `Stringify`")
         .Ok
       },
     )
@@ -816,7 +817,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Box = .{ v: Int }\nfn first<C: IndexRead<E>, E>(c: C) E { c.at(0) }\nfn main() Int { first(Box.{ v: 1 }) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "does not satisfy IndexRead")
+        try assert.str_contains(msgs[0], "does not satisfy `IndexRead`")
         .Ok
       },
     )
@@ -851,7 +852,7 @@ pub fn suite() runner.Suite {
         n := 0
 
         for m in msgs {
-          if m.contains("does not satisfy IndexRead") {
+          if m.contains("does not satisfy `IndexRead`") {
             n = .inc()
           }
         }
@@ -892,7 +893,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Wrapper = .{ f: fn(Int) Int }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Wrapper.{ f: fn(x) { x } }, Wrapper.{ f: fn(x) { x } }) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "does not satisfy Eq")
+        try assert.str_contains(msgs[0], "does not satisfy `Eq`")
         .Ok
       },
     )
@@ -910,7 +911,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Action = { Run(fn() Void) }\nfn same<T: Eq>(a: T, b: T) Bool { a.eq(b) }\nfn main() Bool { same(Action.Run(fn() {}), Action.Run(fn() {})) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "does not satisfy Eq")
+        try assert.str_contains(msgs[0], "does not satisfy `Eq`")
         .Ok
       },
     )
@@ -937,7 +938,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Bad = .{ f: fn(Int) Int }\nfn test(a: Bad, b: Bad) Bool { a == b }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "does not satisfy Eq")
+        try assert.str_contains(msgs[0], "does not satisfy `Eq`")
         .Ok
       },
     )
@@ -955,7 +956,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Bad = .{ f: fn(Int) Int }\nfn test(a: Bad, b: Bad) Bool { a != b }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "does not satisfy Eq")
+        try assert.str_contains(msgs[0], "does not satisfy `Eq`")
         .Ok
       },
     )
@@ -980,7 +981,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() Bool { min(true, false) }"
         msgs := try check_errs_builtins(src)
-        try assert.str_contains(msgs[0], "does not satisfy Ord")
+        try assert.str_contains(msgs[0], "does not satisfy `Ord`")
         .Ok
       },
     )
@@ -989,7 +990,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn min<T: Ord>(a: T, b: T) T { if a.compare(b) == .Lt { a } else { b } }\nfn main() Point { min(Point.{ x: 1, y: 2 }, Point.{ x: 3, y: 4 }) }"
         msgs := try check_errs_builtins(src)
-        try assert.str_contains(msgs[0], "does not satisfy Ord")
+        try assert.str_contains(msgs[0], "does not satisfy `Ord`")
         .Ok
       },
     )
@@ -1006,7 +1007,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Pair = .{ a: Int, b: Int }\nfn sorted<T: Ord>(a: T, b: T) T { a }\nfn main() Pair { sorted(Pair.{ a: 1, b: 2 }, Pair.{ a: 3, b: 4 }) }"
         msgs := try check_errs_builtins(src)
-        try assert.str_contains(msgs[0], "does not satisfy Ord")
+        try assert.str_contains(msgs[0], "does not satisfy `Ord`")
         .Ok
       },
     )
@@ -1023,7 +1024,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn test(a: Point, b: Point) Bool { a < b }"
         msgs := try check_errs_builtins(src)
-        try assert.str_contains(msgs[0], "does not satisfy Ord")
+        try assert.str_contains(msgs[0], "does not satisfy `Ord`")
         .Ok
       },
     )
@@ -1106,7 +1107,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1 } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "non-exhaustive")
+        try assert.str_contains(msgs[0], "does not handle every")
         .Ok
       },
     )
@@ -1187,7 +1188,10 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn inner() Result<Void, String> { .Ok({}) }\nfn run(f: fn() Void) Void { f() }\nrun(fn() { x := try inner()\n x })"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "try on Result requires function to return Result")
+        try assert.str_contains(
+          msgs[0],
+          "try on Result requires the enclosing function to return Result",
+        )
         .Ok
       },
     )
@@ -1357,7 +1361,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("to_string") {
+          if m.contains("cannot interpolate `") and m.contains("does not satisfy Stringify") {
             found = true
           }
         }
@@ -1398,7 +1402,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Bool) Int { case b { true => 1 } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "non-exhaustive")
+        try assert.str_contains(msgs[0], "does not handle every")
         .Ok
       },
     )
@@ -1822,7 +1826,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Point = .{ x: Int, y: Int }\nfn f() Point { Point.{ x: 1 } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "missing field 'y'")
+        try assert.str_contains(msgs[0], "missing field `y`")
         .Ok
       },
     )
@@ -1865,7 +1869,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int? { .Some(1, 2) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "expected 1 arguments, got 2")
+        try assert.str_contains(msgs[0], "arguments: expected 1, found 2")
         .Ok
       },
     )
@@ -1874,7 +1878,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int? { .None(1) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "expected 0 arguments, got 1")
+        try assert.str_contains(msgs[0], "arguments: expected 0, found 1")
         .Ok
       },
     )
@@ -1892,7 +1896,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Result<Int, String> { .Err(1, 2) }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "expected 1 arguments, got 2")
+        try assert.str_contains(msgs[0], "arguments: expected 1, found 2")
         .Ok
       },
     )
@@ -1937,7 +1941,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("expected 1 arguments, got 2") {
+          if m.contains("arguments: expected 1, found 2") {
             found = true
           }
         }
@@ -2385,11 +2389,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("to_string")
-            and (m.contains("receiver")
-              or m.contains("shape")
-              or m.contains("missing")
-              or m.contains("Stringify")) {
+          if m.contains("cannot interpolate `") {
             found = true
           }
         }
@@ -2407,7 +2407,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("to_string") and m.contains("String") {
+          if m.contains("cannot interpolate `") {
             found = true
           }
         }
@@ -2424,7 +2424,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("case") and (m.contains("sum") or m.contains("scrutinee")) {
+          if m.contains("cannot match on `") {
             found = true
           }
         }

@@ -124,7 +124,15 @@ fn share_slots(scan: Scan, lives: Lifetimes) Scan {
   }).sort_by(fn(a, b) { lives.of[a].start().compare(lives.of[b].start()) })
 
   // The slots in use, by when they are free again.
-  ends: Heap<(Int, Int)> = heap.new(fn(a, b) { a.compare(b) })
+  ends: Heap<(Int, Int)> = heap.new(fn(a, b) {
+    // Not `a.compare(b)`, as stage0 compares no pairs.
+    (end, value) := a
+    (other_end, other_value) := b
+    case end.compare(other_end) {
+      .Eq => value.compare(other_value),
+      order => order,
+    }
+  })
   slots := 0
   number: Vector<Int> = Vector.make(scan.slots, 0)
   for value in owners {

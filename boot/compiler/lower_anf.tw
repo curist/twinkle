@@ -997,6 +997,7 @@ use compiler.lower_core
 use compiler.monomorphize
 use compiler.one_field.{one_field_records}
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver
 
 // ── Pipeline helpers ────────────────────────────────────────────────
@@ -1004,19 +1005,19 @@ fn anf_src(src: String) Result<AnfModule, String> {
   parsed := parser.parse(src, 0)
 
   if parsed.diagnostics.len() > 0 {
-    return .Err("parse: ${parsed.diagnostics[0].message()}")
+    return .Err("parse: ${diag_render.summary(parsed.diagnostics[0])}")
   }
 
   resolved := resolver.empty_env().resolve(parsed.value)
 
   if resolved.diagnostics.len() > 0 {
-    return .Err("resolve: ${resolved.diagnostics[0].message()}")
+    return .Err("resolve: ${diag_render.summary(resolved.diagnostics[0])}")
   }
 
   check_result := checker.check(parsed.value, resolved.env, false)
 
   if check_result.diagnostics.len() > 0 {
-    return .Err("check: ${check_result.diagnostics[0].message()}")
+    return .Err("check: ${diag_render.summary(check_result.diagnostics[0])}")
   }
 
   lr := lower_core.lower_module(parsed.value, check_result, make_builtin_registry())

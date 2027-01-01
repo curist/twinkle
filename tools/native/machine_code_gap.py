@@ -28,7 +28,7 @@ import sys
 from check import HERE, NOT_RUN, ROOT, no_machine_code
 
 sys.path.insert(0, f'{HERE}/machine_code')
-from loader import build_loader  # noqa: E402
+from loader import build_loader, code_in  # noqa: E402
 
 FOLDER = f'{ROOT}/target/machine_code_gap'
 FUNCTION = re.compile(r'^(static|TW_LOCAL|TW_COPY) (?!extern).*?\b\w+\([^()]*\)\s*[;{]$')
@@ -89,10 +89,10 @@ def code_of(folder):
     """The places and names of the functions, the words of the code, and where its blocks start, all in words."""
     symbols = [line.rstrip('\n').split(' ', 1) for line in open(f'{folder}/ours.symbols')]
     # Behind the functions come jumps to C, and data.
-    behind = min(int(at) // 4 for at, name in symbols if name.startswith(('c ', 'data ', 'variable ', 'global ')))
+    behind = min(int(at) // 4 for at, name in symbols if name.startswith(('c ', 'data ', 'address ', 'global ')))
     functions = [(int(at) // 4, name) for at, name in symbols if int(at) // 4 < behind]
-    code = open(f'{folder}/ours.code', 'rb').read(4 * behind)
-    words = struct.unpack(f'<{behind}I', code)
+    image = open(f'{folder}/ours.image', 'rb').read()
+    words = struct.unpack_from(f'<{behind}I', image, code_in(image).start)
     starts = {at for at, _ in functions}
     for i, w in enumerate(words):
         if w & 0xfc000000 == 0x14000000:  # b
@@ -181,7 +181,7 @@ def main():
         os.makedirs(folder)
         build_theirs(args.twk, args.source, folder)
         build_ours(args.twk, args.source, folder)
-        for side, command in {'theirs': [f'{folder}/theirs'], 'ours': [f'{FOLDER}/loader', 'run', f'{folder}/ours.code', f'{folder}/ours.plan']}.items():
+        for side, command in {'theirs': [f'{folder}/theirs'], 'ours': [f'{FOLDER}/loader', 'run', f'{folder}/ours.image']}.items():
             subprocess.run([*command, *arguments], check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, 'COUNTED': f'{folder}/{side}.counted', 'BLOCKS': f'{folder}/ours.blocks'})
     ours, theirs = read_ours(folder), read_theirs(folder)

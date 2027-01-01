@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { compile, loadLib, run } from "./index.mjs";
-import { nodeOnlyHost } from "./node_only_host.mjs";
+import { nodeHost } from "./node_host.mjs";
 
 const fixture = (name) =>
   readFileSync(fileURLToPath(new URL(`../../boot/tests/fixtures/dict_secrets/${name}.tw`, import.meta.url)), "utf8");
@@ -13,13 +13,13 @@ const fixture = (name) =>
 // `globalThis.crypto`.
 async function withSources(randomI64, crypto, body) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
-  const ofHost = nodeOnlyHost.randomI64;
+  const ofHost = nodeHost.randomI64;
   Object.defineProperty(globalThis, "crypto", { get: crypto, configurable: true });
-  nodeOnlyHost.randomI64 = randomI64;
+  nodeHost.randomI64 = randomI64;
   try {
     return await body();
   } finally {
-    nodeOnlyHost.randomI64 = ofHost;
+    nodeHost.randomI64 = ofHost;
     Object.defineProperty(globalThis, "crypto", original);
   }
 }
@@ -93,7 +93,7 @@ test("the source of the host comes first, and then nothing else is touched", asy
 });
 
 test("Node has a source of its own, with new numbers on each call", () => {
-  const seen = new Set(Array.from({ length: 100 }, () => nodeOnlyHost.randomI64()));
+  const seen = new Set(Array.from({ length: 100 }, () => nodeHost.randomI64()));
   assert.equal(seen.size, 100);
   assert.ok([...seen].some((x) => x < 0n) && [...seen].some((x) => x > 0xffffffffn));
 });

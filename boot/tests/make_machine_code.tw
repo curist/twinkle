@@ -164,12 +164,15 @@ fn main(folder: String, seed: Int, groups: Int) Void {
     placed := unwrap(compile_all(processor, compiled.functions, compiled.data()))
     unwrap(
       fs
-        .write_bytes("${folder}/${name}.code", placed.bytes)
+        .write_bytes(
+          "${folder}/${name}.image",
+          unwrap(native_programs.image_for_tests(compiled, placed)),
+        )
         .map_err(fn(e) {
           "${e}"
         }),
     )
-    write("${folder}/${name}.plan", native_programs.plan(compiled, placed, planned))
+    write("${folder}/${name}.calls", native_programs.call_lines(placed, planned))
   }
 }
 

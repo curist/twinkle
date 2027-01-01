@@ -11,17 +11,15 @@
 use @std.json.{Json}
 
 use compiler.imports
-use compiler.query.analysis_diag.{AnalysisDiag}
+use compiler.other_syntax
+use compiler.query.analysis_diag.{AnalysisDiag, empty_type_names, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.files
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
 use lib.query.keys
-use lib.source.diagnostics.{
-  DiagKind, Severity, captured_rebind_title, has_errors, imported_rebind_title, missing_import_title,
-  opaque_type_title,
-}
+use lib.source.diagnostics.{DiagKind, Severity, has_errors}
 use lib.source.identity
 use lib.source.overlay
 use lib.source.span.{Span}
@@ -32,11 +30,15 @@ pub type Diagnostic = .{
   span: Span?,
   severity: Severity,
   message: String,
+  related: Vector<RelatedPlace>,
   stage: String,
   data: Json?,
   // There is none if the file could not even be found.
   kind: DiagKind?,
 }
+
+/// Another place in the same file that matters for the error, and why.
+pub type RelatedPlace = .{ span: Span, text: String }
 
 pub type DocumentInput = .{ uri: String, text: String, version: Int? }
 
@@ -48,6 +50,8 @@ pub type WorkspaceAnalysisResult = .{
   cache: cache.Store,
   diagnostics: Vector<Diagnostic>,
   diagnostics_by_uri: Vector<DiagnosticGroup>,
+  // Which open files were not checked because of errors in others. They are no errors of the program.
+  not_checked: Vector<Diagnostic>,
   // The modules of the programs, if all of them could be read and parsed.
   modules: Vector<String>?,
 }
@@ -73,7 +77,7 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   parsed_out := runner.parse(base.store, input.text, 0)
   cur_cache := parsed_out.store
   parsed := parsed_out.value
-  parse_diags := input.convert_diagnostics("parse", parsed.diagnostics)
+  parse_diags := input.convert_parse_diagnostics(parsed.diagnostics)
 
   if has_errors(parsed.diagnostics) {
     return .{ cache: cur_cache, diagnostics: parse_diags }
@@ -87,7 +91,9 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   if resolved.diagnostics.len() > 0 {
     return .{
       cache: cur_cache,
-      diagnostics: parse_diags.concat(input.convert_diagnostics("resolve", resolved.diagnostics)),
+      diagnostics: parse_diags.concat(
+        input.convert_diagnostics("resolve", resolved.diagnostics, type_name_snapshot(resolved.env)),
+      ),
     }
   }
 
@@ -98,7 +104,9 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   if checked.diagnostics.len() > 0 {
     return .{
       cache: cur_cache,
-      diagnostics: parse_diags.concat(input.convert_diagnostics("check", checked.diagnostics)),
+      diagnostics: parse_diags.concat(
+        input.convert_diagnostics("check", checked.diagnostics, type_name_snapshot(checked.env)),
+      ),
     }
   }
 
@@ -118,7 +126,7 @@ pub fn analyze_parse(store: cache.Store, input: DocumentInput, project_root: Str
   case files.parse_one(store, canonical, input.text) {
     .Ok((store, parsed)) => .{
       cache: store,
-      diagnostics: input.convert_diagnostics("parse", parsed.diagnostics),
+      diagnostics: input.convert_parse_diagnostics(parsed.diagnostics),
     },
     // The analysis of the program tells it.
     .Err(_) => .{ cache: store, diagnostics: [] },
@@ -174,9 +182,11 @@ pub fn analyze_programs(
   state_base := analyze
     .new_state(base.env, base.store, ov, input.project_root)
     .with_end(is_outdated)
-  state_base = .with_wanted(
-    docs.map(fn(d) { imports.canonical_module_path(d.identity.path, state_base.canonical_roots) }),
-  )
+  open := docs.map(fn(d) { imports.canonical_module_path(
+    d.identity.path,
+    state_base.canonical_roots,
+  ) })
+  state_base = .with_wanted(open)
   state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
@@ -189,6 +199,7 @@ pub fn analyze_programs(
     cache: result.state.cache,
     diagnostics: diags,
     diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
+    not_checked: convert_analysis_diags(result.not_checked(open)),
     modules: if result.state.is_discovered and nowhere.len() == 0 {
       .Some(result.state.inputs.keys())
     } else {
@@ -225,17 +236,28 @@ pub fn diagnostic_key(d: Diagnostic) String {
 }
 
 fn convert_analysis_diags(diags: Vector<AnalysisDiag>) Vector<Diagnostic> {
-  collect d in diags {
-    Diagnostic.{
-      uri: d.identity.uri,
-      version: d.version,
-      span: .Some(d.kind.span()),
-      severity: kind_to_severity(d.kind),
-      message: message_with_help(d.kind),
-      stage: d.stage,
-      data: d.data,
-      kind: .Some(d.kind),
+  diags.map(convert_analysis_diag)
+}
+
+fn convert_analysis_diag(d: AnalysisDiag) Diagnostic {
+  rep := d.to_report()
+  related := collect l in rep.labels {
+    if l.is_primary {
+      continue
     }
+
+    RelatedPlace.{ span: l.span, text: l.label.unwrap_or("") }
+  }
+  .{
+    uri: d.identity.uri,
+    version: d.version,
+    span: .Some(d.kind.span()),
+    severity: kind_to_severity(d.kind),
+    message: rep.text(),
+    related,
+    stage: d.stage,
+    data: d.data,
+    kind: .Some(d.kind),
   }
 }
 
@@ -243,93 +265,6 @@ fn kind_to_severity(kind: DiagKind) Severity {
   case kind {
     .Error(_) => .Error,
     .Warning(_) => .Warning,
-  }
-}
-
-// An editor shows only this text, so it holds the help too.
-fn message_with_help(kind: DiagKind) String {
-  help := collect line in kind.help_lines() {
-    "\nhelp: ${line}"
-  }
-  "${kind_to_message(kind)}${help.join("")}"
-}
-
-fn kind_to_message(kind: DiagKind) String {
-  case kind {
-    .Error(e) => case e {
-      .TypeMismatch(_) => "type mismatch",
-      .BareReturn(_) => "type mismatch",
-      .UndefinedVar(d) => "undefined variable: ${d.name}",
-      .UndefinedType(d) => "undefined type: ${d.name}",
-      .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
-      .TypeArityMismatch(d) => "${d.name} expects ${d.expected} type argument(s), got ${d.found}",
-      .MissingVariants(_) => "non-exhaustive match",
-      .DuplicateField(d) => "duplicate field: ${d.name}",
-      .InfiniteType(_) => "infinite type (occurs check)",
-      .NoField(d) => "no field `${d.name}`",
-      .NotIterable(_) => "not iterable",
-      .NotIndexable(_) => "not indexable",
-      .NoMethod(d) => "no method `${d.name}`",
-      .MissingField(d) => "missing field `${d.name}`",
-      .ContractViolation(d) => "type does not satisfy ${d.contract}",
-      .UnsupportedKey(d) => "this type cannot be ${d.used_as}",
-      .CannotSynthesize(_) => "cannot synthesize type",
-      .AmbiguousType(_) => "ambiguous type",
-      .InvalidMethodSig(d) => "invalid method signature for `${d.name}`",
-      .NotARecord(_) => "expected a record type",
-      .MissingPayload(d) => "`${d.written}` needs a value",
-      .VariantTypeMismatch(d) => "variant `.${d.name}` type mismatch",
-      .ByteOutOfRange(_) => "byte literal out of range",
-      .InvalidScrutinee(_) => "invalid case scrutinee",
-      .QualifierMismatch(d) => "qualifier `${d.qualifier}` mismatch",
-      .PublicRebind(d) => "cannot rebind public binding `${d.name}`",
-      .CapturedRebind(d) => captured_rebind_title(d.name, d.in_defer),
-      .ImportedRebind(d) => imported_rebind_title(d.name),
-      .InvalidAssignTarget(_) => "invalid assignment target",
-      .InvalidOperand(d) => "${d.operation} not supported",
-      .StringConcatOperator(_) => "cannot concatenate strings with `+`",
-      .TryOperandError(_) => "try requires Option or Result",
-      .TryReturnMismatch(d) => "try on ${d.expected_kind}: function must return ${d.expected_kind}",
-      .TryWithoutError(_) => "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong",
-      .CannotInterpolate(d) => "cannot interpolate: ${d.reason}",
-      .ErrorWithoutText(d) => "the error of this `try` has no text: ${d.reason}",
-      .DeferDiverge(_) => "a `defer` has to end, and this one never does",
-      .InvalidControlFlow(d) => d.message,
-      .CompilerBug(d) => "compiler bug: ${d.message}",
-      .ReservedTypeName(d) => "type name '${d.name}' is reserved",
-      .DuplicateName(d) => case d.other {
-        .Some(other) => "duplicate ${d.kind}: ${d.name}: ${other}",
-        .None => "duplicate ${d.kind}: ${d.name}",
-      },
-      .MethodNameTaken(d) => "duplicate function definition: ${d.name}",
-      .MissingImport(d) => missing_import_title(d.name, d.module_name, d.reason),
-      .PrivateFunction(d) => "function '${d.name}' of module '${d.module_name}' is not `pub`",
-      .OpaqueType(d) => opaque_type_title(d.action, d.type_name, d.module_name),
-      .FieldMethodCollision(d) => "inherent method `${d.name}` conflicts with field `${d.name}` on ${d.type_name}",
-      .DuplicateTypeParam(d) => "duplicate type parameter ${d.name}",
-      .UnknownContract(d) => "unknown contract '${d.name}'",
-      .ContractArityMismatch(d) => if d.expected == 0 {
-        "contract `${d.contract}` does not take type arguments"
-      } else {
-        "contract `${d.contract}` expects ${d.expected.to_string()} type argument(s), but got ${d.found.to_string()}"
-      },
-      .ExternBoundaryType(_) => "extern boundary type not supported",
-      .MissingTypeAnnotation(_) => "missing type annotation",
-      .AnonymousTypeNotAllowed(_) => "anonymous type not allowed here",
-      .CircularAlias(d) => "circular type alias: ${d.name}",
-      .EmptyTypePath(_) => "empty type path",
-      .MissingCondDefault(_) => "cond expression requires a default arm",
-      .CondDefaultNotLast(_) => "`_` arm must be last in cond",
-      .MissingArmSeparator(_) => "missing `,` after case arm",
-      .CStyleLogicalOp(d) => "use `${d.suggestion}` instead of `${d.operator}`",
-      .UnreachableCaseArm(_) => "unreachable case arm",
-      .ParseError(d) => d.message,
-    },
-    .Warning(w) => case w {
-      .UnusedImport(_) => kind.message(),
-      .MultilineSingleLine(d) => "single-line multiline block; use ${d.suggestion} instead",
-      .LibExportSkipped(d) => d.message,
-    },
   }
 }
 
@@ -377,22 +312,46 @@ fn group_diagnostics(diagnostics: Vector<Diagnostic>, open_documents: Vector<Doc
 }
 
 fn synthetic_diagnostic(uri: String, version: Int?, stage: String, message: String) Diagnostic {
-  .{ uri, version, span: .None, severity: .Error, message, stage, data: .None, kind: .None }
+  .{
+    uri,
+    version,
+    span: .None,
+    severity: .Error,
+    message,
+    related: [],
+    stage,
+    data: .None,
+    kind: .None,
+  }
 }
 
-pub fn convert_diagnostics(input: DocumentInput, stage: String, diagnostics: Vector<DiagKind>) Vector<
-  Diagnostic,
-> {
-  collect d in diagnostics {
-    .{
-      uri: input.uri,
+/// `type_names` are those of the module, for the types in the messages.
+pub fn convert_diagnostics(
+  input: DocumentInput,
+  stage: String,
+  diagnostics: Vector<DiagKind>,
+  type_names: Dict<Int, String>,
+) Vector<Diagnostic> {
+  id := identity.SourceIdentity.{ uri: input.uri, path: input.uri }
+  collect kind in diagnostics {
+    convert_analysis_diag(.{
+      identity: id,
       version: input.version,
-      span: .Some(d.span()),
-      severity: kind_to_severity(d),
-      message: message_with_help(d),
+      kind,
       stage,
       data: .None,
-      kind: .Some(d),
-    }
+      type_names,
+    })
   }
+}
+
+/// The same for what the parser says, which is never about types.
+pub fn convert_parse_diagnostics(input: DocumentInput, diagnostics: Vector<DiagKind>) Vector<
+  Diagnostic,
+> {
+  input.convert_diagnostics(
+    "parse",
+    other_syntax.explained(diagnostics, input.text),
+    empty_type_names(),
+  )
 }

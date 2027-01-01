@@ -1,48 +1,22 @@
 // What tools/native/machine_code/loader.py needs of the compiler: make_runtime_types FOLDER
 //
-// - `types.h` has the types that the headers of the runtime use, with the ids that they have in every program.
+// - `agreed.h` has all that the code and the runtime agree on, and the functions that only tests have.
 // - `layouts.c` has the types of a program as the C backend writes them. Clang only compiles it if it puts each field where the native code
 //   generator believes it to be.
 use @std.fs
 use @std.proc
 
 use compiler.codegen.c.declarations.{type_lines}
-use compiler.codegen.c.type_ids.{is_object, types_of_headers}
-use compiler.codegen.c.values.{field_name}
+use compiler.codegen.c.type_ids.{is_object}
+use compiler.codegen.native.agreed
+use compiler.codegen.native.agreed.{layout_checks}
 use compiler.codegen.native.objects
-use compiler.codegen.native.objects.{Objects, bytes_of}
 use compiler.codegen.type_order.{type_def_name}
 use tests.helpers.by_hand
 use tests.helpers.collections
+use tests.helpers.left_out.{functions_for_tests}
 use tests.helpers.programs
 use tests.helpers.records
-
-fn same(what: String, n: Int) String {
-  "_Static_assert(${what} == ${n}, \"${what}\");"
-}
-
-fn checks(all: Objects, sym: String) Vector<String> {
-  s := all.shape(sym)
-  name := all.types.struct_name(sym)
-  ids := [same("ID_${name}", s.id), same("LAST_${name}", s.last)]
-  case s.element {
-    .Some(e) => ids
-      .append(same("offsetof(struct ${name}, at)", e.offset))
-      .append(same("sizeof(((struct ${name} *)0)->at[0])", bytes_of(e.width))),
-    .None => ids
-      .append(same("sizeof(struct ${name})", s.size))
-      .concat(
-        s.fields.flat_map(fn(f) {
-          i := s.fields.position(fn(g) { g.offset == f.offset }).unwrap()
-          field := field_name(f.def, i)
-          [
-            same("offsetof(struct ${name}, ${field})", f.offset),
-            same("sizeof(((struct ${name} *)0)->${field})", bytes_of(f.width)),
-          ]
-        }),
-      ),
-  }
-}
 
 fn write(path: String, lines: Vector<String>) Void {
   case fs.write_text(path, "${lines.join("\n")}\n") {
@@ -60,14 +34,14 @@ linked.types = .concat(by_hand.types)
 all := objects.objects_of(linked.types)
 types := linked.types.filter(is_object)
 write(
-  "${folder}/types.h",
-  ["#pragma once"].concat(
-    type_lines(all.types, types.filter(fn(td) { types_of_headers.contains(type_def_name(td)) })),
-  ),
+  "${folder}/agreed.h",
+  ["#pragma once"]
+    .concat(agreed.lines())
+    .concat(agreed.list_lines("TW_FOR_TESTS", functions_for_tests())),
 )
 write(
   "${folder}/layouts.c",
   ["#include \"twinkle.h\""]
     .concat(type_lines(all.types, types))
-    .concat(types.flat_map(fn(td) { checks(all, type_def_name(td)) })),
+    .concat(types.flat_map(fn(td) { layout_checks(all, type_def_name(td)) })),
 )

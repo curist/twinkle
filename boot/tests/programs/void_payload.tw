@@ -36,11 +36,9 @@ fn titles(src: String) Vector<String> {
 }
 
 fn rejected(cases: Vector<(String, Vector<String>)>) Void!String {
-  for (src, wanted) in cases {
-    try assert.equal((src, titles(src)), (src, wanted))
-  }
-
-  .Ok
+  assert.all(collect (src, wanted) in cases {
+    assert.equal(titles(src), wanted)
+  })
 }
 
 fn accepted(sources: Vector<String>) Void!String {
@@ -268,11 +266,11 @@ test "an arm is missing or never reached as with the long form" {
   try rejected([
     (
       "fn f(x: Void!Int) Int { case x { .Ok => 1 } }",
-      ["non-exhaustive match on `Result<Void, Int>`"],
+      ["this `case` does not handle every `Result<Void, Int>`"],
     ),
     (
       "fn f(x: Result<Void, Int>?) Int { case x { .Some(.Ok) => 1, .None => 2 } }",
-      ["non-exhaustive match on `Result<Void, Int>?`"],
+      ["this `case` does not handle every `Result<Void, Int>?`"],
     ),
     (
       "fn f(x: Void?) Int { case x { .Some => 1, .Some(_) => 2, .None => 3 } }",
@@ -302,7 +300,10 @@ test "the language server shows the errors and formats the short form" {
   found := quick_fixes.messages([
     ("main.tw", "x: Int? = .Some\ny: Void? = .Some\ncase x { .Some => {}, .None => {} }\n"),
   ])
-  try assert.equal(found, ["`.Some` needs a value", "`.Some` needs a value"])
+  try assert.equal(
+    found,
+    ["`.Some` needs a value of type `Int`", "`.Some` needs a value of type `Int`"],
+  )
   formatted := try quick_fixes.formatted("fn f() Void!String {\n  .Ok({})\n}\n")
   try assert.equal(formatted, "fn f() Void!String {\n  .Ok\n}\n")
 }

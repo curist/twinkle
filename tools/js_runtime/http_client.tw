@@ -1,5 +1,4 @@
-// Calls of `@std.http.client` to servers in the same program. http_client.test.mjs runs this with Node and with Deno, since each of them has
-// a `fetch` of its own. What becomes of the connections is in http_calls.test.mjs. It is not in boot/tests, because those run natively as well.
+// Calls of `@std.http.client` to servers in the same program. http_client.test.mjs runs this. What becomes of the connections is in http_calls.test.mjs. It is not in boot/tests, because those run natively as well.
 
 use @std.http.client
 use @std.http.client.{Call, ClientError, Reply}
@@ -80,7 +79,7 @@ fn echo(req: Request) Response {
   ]
   headers := seen
     .flat_map(fn(name) {
-      // Deno sends two lines where Node sends one, and both mean the same.
+      // Two lines mean the same as one with both values.
       values := req.headers.all(name)
       if values.is_empty() {
         []

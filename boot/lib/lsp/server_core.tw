@@ -63,13 +63,20 @@ use lib.text.line_index
 
 /// What the next run of the diagnostics looks at. After an edit that is the syntax of the file
 /// first, then the types, once the user pauses. `Full` checks the types when a file is opened,
-/// saved or closed.
-pub type DiagTier = { Parse, Edited, Full }
+/// saved or closed, or when files change on disk. `ParseFirst` is an edit before that was done: the types have to be
+/// checked even if the edit has a syntax error, because it is not all that is new.
+pub type DiagTier = { Parse, ParseFirst, Edited, Full }
 
 // From an edit to the check of the syntax, and from there to the check of the types.
 syntax_pause_ms := 150.0
 
 types_pause_ms := 150.0
+
+// A `git checkout` changes many files, and the client can tell of them in several messages.
+files_pause_ms := 150.0
+
+// A program may write files without a pause. Then the check runs at the latest after this time.
+longest_wait_ms := 2000.0
 
 pub type State = .{
   initialized: Bool,
@@ -81,6 +88,10 @@ pub type State = .{
   diagnostics_round: Int,
   diagnostics_pending: Bool,
   diagnostics_deadline_ms: Float,
+  // From this time on, the check that is pending is neither put off nor outdated by files that change on disk.
+  diagnostics_latest_ms: Float,
+  // How often the client told of such files. `take_checks` sees from it whether a check began before the last time.
+  files_told: Int,
   diagnostics_tier: DiagTier,
   parse_dirty_uris: Dict<String, Bool>,
   full_dirty: Bool,
@@ -107,6 +118,8 @@ pub fn initial_state() State {
     diagnostics_round: 0,
     diagnostics_pending: false,
     diagnostics_deadline_ms: 0.0,
+    diagnostics_latest_ms: 0.0,
+    files_told: 0,
     diagnostics_tier: .Full,
     parse_dirty_uris: Dict.new(),
     full_dirty: false,
@@ -119,7 +132,7 @@ pub fn handle_message(state: State, message: protocol.Message) Step {
   case message {
     .Request(req) => state.handle_request(req),
     .Notification(note) => state.handle_notification(note),
-    .Response(_) => .{ state, outgoing: [] },
+    .Response(response) => .{ state, outgoing: watch_files_answer(response) },
   }
 }
 
@@ -201,7 +214,12 @@ fn handle_notification(state: State, note: protocol.Notification) Step {
   case note.method {
     "initialized" => {
       state.initialized = true
-      .{ state, outgoing: [] }
+      outgoing := if state.client.watches_files {
+        [watch_files_request()]
+      } else {
+        []
+      }
+      .{ state, outgoing }
     },
     "exit" => {
       state.should_exit = true
@@ -211,6 +229,7 @@ fn handle_notification(state: State, note: protocol.Notification) Step {
     "textDocument/didChange" => state.handle_did_change(note),
     "textDocument/didClose" => state.handle_did_close(note),
     "textDocument/didSave" => state.handle_did_save(note),
+    "workspace/didChangeWatchedFiles" => state.handle_changed_files(note),
     _ => .{ state, outgoing: [] },
   }
 }
@@ -308,7 +327,13 @@ fn handle_did_close(state: State, note: protocol.Notification) Step {
         state.full_dirty = false
         state.diagnostics_pending = false
         state.diagnostics_round = .inc()
-        .{ state, outgoing: [cleared] }
+
+        // There will be no check that takes back the errors in files that were not open.
+        others := state.last_published
+          .keys()
+          .map(fn(other) { lsp_diagnostics.clear_diagnostics(other, .None) })
+        state.last_published = Dict.new()
+        .{ state, outgoing: [cleared].concat(others) }
       } else {
         refreshed := state.mark_diagnostics_pending(.Full, .None)
         .{ state: refreshed.state, outgoing: [cleared] }
@@ -322,6 +347,106 @@ fn handle_did_save(state: State, note: protocol.Notification) Step {
   case params.decode_did_save(note.params) {
     .Ok(_) => state.mark_diagnostics_pending(.Full, .None),
     .Err(_) => .{ state, outgoing: [] },
+  }
+}
+
+/// Asks the client to tell of the files that decide what the server shows.
+fn watch_files_request() json.Json {
+  watchers := ["**/*.tw", "**/twinkle.toml"].map(fn(pattern) {
+    json.object([("globPattern", .Str(pattern))])
+  })
+  registration := json.object([
+    ("id", .Str(watch_files_id)),
+    ("method", .Str("workspace/didChangeWatchedFiles")),
+    ("registerOptions", json.object([("watchers", .Array(watchers))])),
+  ])
+  protocol.request(
+    .StringId(watch_files_id),
+    "client/registerCapability",
+    .Some(json.object([("registrations", .Array([registration]))])),
+  )
+}
+
+// There is nothing to do after an error, but somebody who wonders about old errors has to find the reason.
+fn watch_files_answer(response: protocol.Response) Vector<json.Json> {
+  case (response.id, response.error) {
+    (.StringId(id), .Some(err)) => if id == watch_files_id {
+      text := "The editor does not tell of files that change outside of it, so their errors show after the next edit: ${err.message}"
+      [
+        protocol.notification(
+          "window/logMessage",
+          .Some(json.object([("type", .Int(log_warning)), ("message", .Str(text))])),
+        ),
+      ]
+    } else {
+      []
+    },
+    _ => [],
+  }
+}
+
+watch_files_id := "twinkle-lsp-watch-files"
+
+// A type of message of the protocol.
+log_warning := 2
+
+// The next check looks at all files of the programs again, so it need not know which ones have changed. Of a file that is open,
+// only the text in the editor counts.
+fn handle_changed_files(state: State, note: protocol.Notification) Step {
+  unchanged := Step.{ state, outgoing: [] }
+  changed := case params.decode_changed_files(note.params) {
+    .Ok(uris) => uris,
+    .Err(_) => return unchanged,
+  }
+  open := state.documents.documents().map(fn(doc) { doc.identity.path })
+
+  // `all` is true if nothing has changed.
+  if open.is_empty() or changed.all(fn(uri) { open.contains(path_of_uri(uri)) }) {
+    return unchanged
+  }
+
+  state.files_told = .inc()
+  .{ state: state.check_changed_files(), outgoing: [] }
+}
+
+fn check_changed_files(state: State) State {
+  state.full_dirty = true
+  now := time.now()
+
+  // Somebody is typing. That check comes at its time, and the files after it.
+  is_typing := state.diagnostics_pending and state.diagnostics_tier.is_parse()
+  if is_typing {
+    state.diagnostics_tier = .ParseFirst
+  }
+
+  // If that check runs already, there will be another one.
+  if state.diagnostics_pending and now >= state.diagnostics_latest_ms {
+    return state
+  }
+
+  if is_typing {
+    state.diagnostics_round = .inc()
+    return state
+  }
+
+  state = .mark_diagnostics_pending(.Full, .None).state
+  quiet := now + files_pause_ms
+
+  // Not `quiet.min(...)`, which stage0 does not know.
+  state.diagnostics_deadline_ms = if quiet < state.diagnostics_latest_ms {
+    quiet
+  } else {
+    state.diagnostics_latest_ms
+  }
+  state
+}
+
+fn is_parse(tier: DiagTier) Bool {
+  case tier {
+    .Parse => true,
+    .ParseFirst => true,
+    .Edited => false,
+    .Full => false,
   }
 }
 
@@ -528,6 +653,10 @@ fn handle_references(state: State, req: protocol.Request) Step {
     .None => return state.empty_array_response_step(req),
   }
 
+  if state.is_outdated() {
+    state = .with_checked_workspace()
+  }
+
   // A search looks into all modules in the cache, so what the open files lead to has to be there.
   for root, docs in by_project(state.documents.documents()) {
     unknown := docs.filter(fn(d) { semantic
@@ -624,15 +753,23 @@ fn prepare_rename_snapshot(state: State, doc: document_store.Document) RenameWar
 // whole configured project graph even when the module holding a reference is
 // not open. Returns the state with the warmed cache and the snapshot for `doc`.
 fn warm_rename_workspace(state: State, doc: document_store.Document) RenameWarm {
-  root := project_root_for_document(doc.identity.path)
-  (seeded, entries) := state.analysis_entry_uris(root, state.documents.documents())
-  checked := seeded.checked_programs(root, entries.append(doc.uri), .None, fn() { false })
-  state = seeded
-  state.query_cache = checked.cache
-
+  state = .with_checked_workspace()
   snap := state.workspace_snapshot(doc)
   state.query_cache = snap.cache
   .{ state, snap }
+}
+
+// The state after a check of all that the open files are about. Its errors are left to the check that publishes them.
+fn with_checked_workspace(state: State) State {
+  published := state.last_published
+  state = state.publish_workspace_diagnostics(.None, fn() { false }).state
+  state.last_published = published
+  state
+}
+
+// Whether the places that are known in other files may be wrong. A client need not tell of changes on disk, so this looks itself.
+fn is_outdated(state: State) Bool {
+  state.full_dirty or !state.query_cache.disk.is_current()
 }
 
 fn handle_prepare_rename(state: State, req: protocol.Request) Step {
@@ -693,7 +830,7 @@ fn handle_rename(state: State, req: protocol.Request) Step {
     return state.renamed_step(req, renamed.edits)
   }
 
-  known: semantic.SemanticSnapshot? = if state.full_dirty {
+  known: semantic.SemanticSnapshot? = if state.is_outdated() {
     .None
   } else {
     state.workspace_snapshot_cached(doc)
@@ -818,7 +955,7 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
       case d.kind {
         .Some(.Error(.MethodNameTaken(taken))) => (
           [taken.type_name, taken.first_type],
-          lsp_diagnostics.diagnostic_to_json(doc.index, d),
+          lsp_diagnostics.diagnostic_to_json(doc.uri, doc.index, d, state.client),
         ),
         _ => continue,
       }
@@ -891,7 +1028,10 @@ fn fix_actions(
         .None => continue,
       },
     }
-    lsp_code_action.Fixable.{ shown: lsp_diagnostics.diagnostic_to_json(doc.index, d), data }
+    lsp_code_action.Fixable.{
+      shown: lsp_diagnostics.diagnostic_to_json(doc.uri, doc.index, d, state.client),
+      data,
+    }
   }
   lsp_code_action.fix_actions(doc.uri, doc.index, fixable)
 }
@@ -1223,7 +1363,8 @@ pub fn publish_due_diagnostics_with_progress(
   state.diagnostics_pending = false
 
   case state.diagnostics_tier {
-    .Parse => state.publish_parse_diagnostics(),
+    .Parse => state.publish_parse_diagnostics(false),
+    .ParseFirst => state.publish_parse_diagnostics(true),
     _ => {
       step := state.publish_workspace_diagnostics(progress, is_outdated)
       done := step.state
@@ -1236,8 +1377,9 @@ pub fn publish_due_diagnostics_with_progress(
   }
 }
 
-// Without syntax errors, the errors that are shown stay until the types are checked.
-fn publish_parse_diagnostics(state: State) Step {
+// Without syntax errors, the errors that are shown stay until the types are checked. With some, that is only done if there is
+// more than the edit to check.
+fn publish_parse_diagnostics(state: State, has_more: Bool) Step {
   outgoing: Vector<json.Json> = []
   has_errors := false
 
@@ -1261,7 +1403,13 @@ fn publish_parse_diagnostics(state: State) Step {
 
     if state.should_publish_diagnostics(doc, result.diagnostics) {
       outgoing = .append(
-        lsp_diagnostics.publish_diagnostics(doc.uri, doc.version, doc.index, result.diagnostics),
+        lsp_diagnostics.publish_diagnostics(
+          doc.uri,
+          doc.version,
+          doc.index,
+          result.diagnostics,
+          state.client,
+        ),
       )
       state = .mark_published(doc, result.diagnostics)
     }
@@ -1269,7 +1417,10 @@ fn publish_parse_diagnostics(state: State) Step {
 
   state.parse_dirty_uris = Dict.new()
 
-  if !has_errors {
+  if has_more {
+    state = .mark_diagnostics_pending(.Full, .None).state
+    state.diagnostics_deadline_ms = time.now() + types_pause_ms
+  } else if !has_errors {
     state = .mark_diagnostics_pending(.Edited, .None).state
   }
 
@@ -1277,18 +1428,31 @@ fn publish_parse_diagnostics(state: State) Step {
 }
 
 fn mark_diagnostics_pending(state: State, tier: DiagTier, uri: String?) Step {
+  // An edit does not take the place of a full check that is still to come.
+  next: DiagTier = case (state.diagnostics_pending, state.diagnostics_tier, tier) {
+    (true, .Full, .Parse) => .ParseFirst,
+    (true, .ParseFirst, .Parse) => .ParseFirst,
+    _ => tier,
+  }
+
+  if !state.diagnostics_pending {
+    state.diagnostics_latest_ms = time.now() + longest_wait_ms
+  }
+
   state.diagnostics_round = .inc()
   state.diagnostics_pending = true
-  state.diagnostics_tier = tier
+  state.diagnostics_tier = next
 
-  case tier {
-    .Parse => {
-      state.diagnostics_deadline_ms = time.now() + syntax_pause_ms
-      case uri {
-        .Some(u) => state.parse_dirty_uris[u] = true,
-        .None => {},
-      }
-    },
+  if next.is_parse() {
+    case uri {
+      .Some(u) => state.parse_dirty_uris[u] = true,
+      .None => {},
+    }
+  }
+
+  case next {
+    .Parse => state.diagnostics_deadline_ms = time.now() + syntax_pause_ms,
+    .ParseFirst => state.diagnostics_deadline_ms = time.now() + syntax_pause_ms,
     .Edited => state.diagnostics_deadline_ms = time.now() + types_pause_ms,
     .Full => state.diagnostics_deadline_ms = time.now(),
   }
@@ -1309,10 +1473,16 @@ fn note_changed_document_source(state: State, uri: String, text: String) State {
 }
 
 /// The state after `checked`, which began with a copy of this state. Meanwhile there may have been
-/// messages, but none that needs other diagnostics.
+/// messages, but none that needs other diagnostics, except for files that changed on disk.
 pub fn take_checks(state: State, checked: State) State {
   checked.shutdown_requested = state.shutdown_requested
   checked.should_exit = state.should_exit
+
+  if checked.files_told != state.files_told {
+    checked.files_told = state.files_told
+    checked = .check_changed_files()
+  }
+
   checked
 }
 
@@ -1347,6 +1517,9 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
   before := state.query_cache.disk.round
   outgoing: Vector<json.Json> = []
 
+  // The errors in files that are not open, of all projects.
+  elsewhere: Dict<String, Vector<query_diagnostics.Diagnostic>> = Dict.new()
+
   // The modules of all programs, unless one of them cannot be told.
   modules: Vector<String>? = .Some([])
 
@@ -1370,6 +1543,15 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
 
     for group in done.diagnostics_by_uri {
       found[group.uri] = group.diagnostics
+
+      if document_by_identity_uri(state.documents, group.uri).is_none() {
+        errors := group.diagnostics.filter(fn(d) { d.severity == .Error })
+        elsewhere[group.uri] = .unwrap_or([]).concat(errors)
+      }
+    }
+
+    for d in done.not_checked {
+      found[d.uri] = .unwrap_or([]).append(d)
     }
 
     for doc in docs {
@@ -1377,12 +1559,22 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
 
       if state.should_publish_diagnostics(doc, diagnostics) {
         outgoing = .append(
-          lsp_diagnostics.publish_diagnostics(doc.uri, doc.version, doc.index, diagnostics),
+          lsp_diagnostics.publish_diagnostics(
+            doc.uri,
+            doc.version,
+            doc.index,
+            diagnostics,
+            state.client,
+          ),
         )
         state = .mark_published(doc, diagnostics)
       }
     }
   }
+
+  (told, messages) := state.publish_elsewhere(elsewhere)
+  state = told
+  outgoing = .concat(messages)
 
   // What is not part of a program any more must not show up in searches.
   case modules {
@@ -1402,6 +1594,42 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
   }
 
   .{ state, outgoing }
+}
+
+// The errors in files that are not open, so that nobody has to guess why an open one is not checked. The client shows
+// them until it is told that they are gone.
+fn publish_elsewhere(state: State, errors: Dict<String, Vector<query_diagnostics.Diagnostic>>) (
+  State,
+  Vector<json.Json>,
+) {
+  outgoing: Vector<json.Json> = []
+
+  for uri, known in state.last_published {
+    if errors[uri].unwrap_or([]).is_empty()
+      and document_by_identity_uri(state.documents, uri).is_none() {
+      state.last_published = .remove(uri)
+      outgoing = .append(lsp_diagnostics.clear_diagnostics(uri, .None))
+    }
+  }
+
+  for uri, found in errors {
+    if found.is_empty() {
+      continue
+    }
+
+    // The positions are in the text that the check has read.
+    text := state.query_cache.disk.files[path_of_uri(uri)].map(fn(file) { file.text }).unwrap_or("")
+    doc := document_store.new_document(uri, text, .None)
+
+    if state.should_publish_diagnostics(doc, found) {
+      outgoing = .append(
+        lsp_diagnostics.publish_diagnostics(uri, .None, doc.index, found, state.client),
+      )
+      state = .mark_published(doc, found)
+    }
+  }
+
+  (state, outgoing)
 }
 
 fn diagnostics_signature(version: Int?, diags: Vector<query_diagnostics.Diagnostic>) String {
@@ -1472,6 +1700,11 @@ fn definition_target_index(
     .Ok(text) => line_index.new(text),
     .Err(_) => fallback,
   }
+}
+
+// Who reads that document may have written its URI in another way.
+fn path_of_uri(uri: String) String {
+  identity_path_from_uri(uri).unwrap_or_else(fn() { identity.from_path(uri).path })
 }
 
 fn identity_path_from_uri(uri: String) String? {

@@ -3,11 +3,12 @@
 //! `check_known` is a function of the runtime for tests, with a version for each kind. `run_ssa` has it too, and asks more: whether somebody could have
 //! changed the value.
 
+use compiler.codegen.native.agreed
+use compiler.codegen.native.agreed.{Agreed}
 use compiler.codegen.native.known_values.{WithoutKnown}
 use compiler.codegen.native.make_ssa.{Signatures, last_steps, make_without_known}
 use compiler.codegen.native.references.{Program}
-use compiler.codegen.native.ssa.{Function, Kind, Op, Signature, Step, Value}
-use compiler.codegen.native.symbols.{of_c}
+use compiler.codegen.native.ssa.{Function, Kind, Op, Step, Value}
 use compiler.codegen.wasm_ir.{FuncDef}
 
 pub fn check_of(kind: Kind) String {
@@ -19,11 +20,20 @@ pub fn check_of(kind: Kind) String {
   }
 }
 
+/// In place of `Check`, for a runtime that counts all of them.
+pub counted := "check_counted"
+
+/// What `tools/native/machine_code/program.c` has for the code besides the runtime.
+pub fn functions_for_tests() Vector<Agreed> {
+  [Kind.Int32, .Int64, .Float64, .Reference]
+    .map(fn(kind) {
+      Agreed.Function(check_of(kind), .{ params: [kind, kind], results: [] })
+    })
+    .append(.Function(counted, .{ params: [], results: [] }))
+}
+
 pub fn with_signatures(known: Signatures) Signatures {
-  for kind in [Kind.Int32, .Int64, .Float64, .Reference] {
-    known[of_c(check_of(kind))] = Signature.{ params: [kind, kind], results: [] }
-  }
-  known
+  known.merge(agreed.signatures(functions_for_tests()))
 }
 
 /// Like `make_ssa`, and with everything that it leaves out.

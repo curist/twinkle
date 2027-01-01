@@ -1,13 +1,15 @@
-//! Run command: compile a program and run it. A native `twk` builds a native program, and the one with Deno or
-//! Node runs Wasm.
+//! Run command: compile a program and run it. A native `twk` becomes the program, by its own machine code in memory or through the C compiler
+//! (`commands/way_to_run.tw`), and the one with Deno or Node runs Wasm.
 //!
 //! Explicit mode runs the named file. Project mode (no file argument) runs the
 //! sole configured project entry, or the one named by `--target`.
 
 use @std.proc
 
-use commands.build.{start_kept}
+use commands.build.{native_program}
+use commands.from_memory.{image_of}
 use commands.linked.{linked_for_wasm}
+use commands.way_to_run.{way_of}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.project.context
@@ -47,9 +49,14 @@ pub fn run_run_command(parsed: ParseResult) {
   run_file(entry.abs_path, [entry.abs_path], parsed)
 }
 
-// The program at this path takes the place of this one, and has these as `proc.args()`. So its input, output, signals and
-// exit code are its own. Only comes back if that does not work, with the word for the failure as `run_process` has it.
-extern twinkle_runtime fn become_program(path: String, argv: Vector<String>) String
+// Each of them makes another program take the place of this one, and has these as `proc.args()`. So its input, output, signals and
+// exit code are its own. They only come back if that does not work, with what has failed.
+extern twinkle_runtime {
+  // The one at this path.
+  fn become_program(path: String, argv: Vector<String>) String
+  // This one once more, with an image in memory that it runs in place of its own program. No file on a disk has it.
+  fn start_image(image: Vector<Byte>, argv: Vector<String>) String
+}
 
 fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
   if proc.runs_wasm() {
@@ -60,12 +67,18 @@ fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
 }
 
 fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
-  _ := start_kept(
-    fn() { pipeline.compile_entry_path_native(file) },
-    .Once,
-    parsed,
-    fn(program) { twinkle_runtime.become_program(program, argv) },
-  )
+  case native_program(fn() { pipeline.compile_entry_path_native(file) }, .Once, parsed) {
+    .Some(b) => case way_of(b) {
+      .FromMemory => case image_of(b) {
+        .Some(image) => eprintln("error: ${twinkle_runtime.start_image(image, argv)}"),
+        .None => {},
+      },
+      .ThroughC => {
+        _ := b.start_kept(parsed, fn(program) { twinkle_runtime.become_program(program, argv) })
+      },
+    },
+    .None => {},
+  }
   proc.exit(1)
 }
 

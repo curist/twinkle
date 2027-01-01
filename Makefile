@@ -1,11 +1,9 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes vector-trees-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
-# The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
-# suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
-DENO_V8_FLAGS := $(shell cat tools/deno_v8_flags)
-TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env --allow-run tools/js_runtime/deno_main.mjs
+# Runs the compiler in $$BOOT_WASM, or in target/boot.wasm.
+TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
@@ -128,6 +126,11 @@ exports-mistakes:
 workspace-mistakes:
 	python3 tools/workspace_mistakes.py
 
+# Mistakes in how the language server takes files that change on disk, each of which the tests have to notice, for the target/twk
+# that exists.
+changed-files-mistakes:
+	python3 tools/changed_files_mistakes.py
+
 # Mistakes in what keeps the C files of a program the same, in the store for what was compiled from them, and in what a build says that fails, each of which
 # the tests have to notice, for the target/twk that exists.
 c-files-mistakes:
@@ -225,8 +228,8 @@ target/release/twk: $(RUST_SRCS)
 # reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
-	DENO_BIN="$(DENO_BIN)" TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
+	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
 # The same compiler from the current sources through stage0, without a seed. Seeds are made by this
 # target, in a copy of their commit, so its name and the place of its result have to stay.
@@ -248,7 +251,7 @@ check-stage0: $(STAGE2_WASM)
 # Builds start from the compiler of this commit from now on. Needed when the source of the compiler
 # uses a feature or a library module that the seed does not know. COMMIT=... names another commit.
 pin-seed:
-	DENO_BIN="$(DENO_BIN)" tools/seed.py pin $(COMMIT)
+	tools/seed.py pin $(COMMIT)
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.
@@ -268,7 +271,7 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	$(BUILD_RENDERER)
 
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # target/boot.wasm and the standalone CLI.

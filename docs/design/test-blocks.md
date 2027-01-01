@@ -235,7 +235,7 @@ them, so a new one comes before the first such file.
 
 ## Native tests
 
-`twk test` of the native version builds the test program with the C compiler, through the store of all native builds, and starts it once. That process makes
+`twk test` of the native version makes one test program and starts it once. On macOS with arm64 it runs [from memory](running-from-memory.md#twk-test), by our own machine code. With functions or files of C, and on other systems, the C compiler builds it, through the store of all native builds. That process makes
 the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`, and only programs that `twk test` builds use it.
 The report is the same as on Wasm, and `boot/commands/test.tw` writes both.
 
@@ -245,7 +245,7 @@ test, as on Wasm, and nothing has to be forbidden. A module that writes a file f
 
 **What may come before the split** has to follow one rule: *it changes nothing, and all tests that start at the same moment get the same answer.* That holds for calculations, the
 arguments, the environment, and for reading files and folders. The names of these functions are in one list, `harmless` in `boot/compiler/codegen/c/host.tw`, each with its reason. The
-generated code asks before each call of any other function of the host, and before each call of C. So nobody can forget a new function: without a reason in the list it splits.
+generated C asks before each call of any other function of the host, and before each call of C. From memory those functions have other addresses, which ask. So nobody can forget a new function: without a reason in the list it splits.
 Some things the runtime knows better:
 
 - A file that is none, such as a pipe, a device or what is below `/proc`, can say something else to each who asks. The program splits before it reads one.
@@ -286,7 +286,7 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 **Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests `tools/native/tests_that_run_wasm.txt` names them, and
 `suite_check.py` fails if one of these does not need Wasm, or another one does.
 
-`tools/native/tests_check.py` checks all this, with mistakes that have to be noticed.
+`tools/native/tests_check.py` checks all this, from memory and through C, with mistakes that have to be noticed.
 
 ## Steps
 

@@ -1,13 +1,13 @@
-# `twk run` without a C compiler
+# `twk run` and `twk test` without a C compiler
 
-**Status: designed, reviewed twice independently, not built.** It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). The generator exists and runs whole programs, but only with a loader for tests that clang builds.
+**Status: designed, reviewed twice independently, and built for `twk run` and `twk test` on macOS with arm64** ([steps](#in-which-order) 1 to 6). It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). What is written as a plan below is still to do where a step has no "done".
 What is said here about systems was tried, on macOS 27 with arm64 and in a Linux container with arm64, unless it says "not tried". The programs for that are [listed below](#trials).
 
 ## What it is for
 
 **The goal behind it: one file `twk` that runs, tests and builds programs, with nothing else to install.** A C compiler is then an extra, for the fastest and smallest programs and for projects with C files of their own.
 
-`twk run app.tw` compiles in memory and runs. It needs no C compiler and leaves no file behind. For whoever uses it, nothing else changes: arguments, input, output, signals, exit code and errors are those of `twk run` today.
+`twk run app.tw` compiles in memory and runs. It needs no C compiler and leaves no file behind. For whoever uses it, nothing else changes: arguments, input, output, signals, exit code and errors are those of `twk run` through the C compiler.
 
 **Settled by the author:**
 
@@ -58,6 +58,20 @@ From the end of the work until the program can begin, in milliseconds. The least
 - **The first start of a new program file takes about 90 ms,** since macOS looks at it. The second start here is never that one: `twk` is running already. Today each changed program is such a new file.
 - In the Linux container giving back 1 GB took 55 to 135 ms, in a virtual machine and with musl. To be measured again on a real machine.
 
+**From Enter to the first output,** in milliseconds, for a program of one line. The least of 15 runs and the median, on a machine with other work:
+
+| | Least | Median |
+| --- | --- | --- |
+| From memory | 22 | 24 |
+| of it compiling, until the image is ready | 18 | 20 |
+| of it starting | 4 | 4 |
+| Through the C compiler, changed | 719 | 755 |
+| Through the C compiler, the same again | 181 | 192 |
+| `twk` with Deno, on V8 | 161 | 170 |
+| A program file that clang has made before | 3 | 3 |
+
+The two through C are for a program that also calls a function of C, since only such a one goes that way. The runtime was compiled before.
+
 ### How the image gets there
 
 Tried with images of 1 MB to 4 GB on macOS and up to 100 MB on Linux. All three survive `exec` when their name is gone:
@@ -76,7 +90,7 @@ Tried with images of 1 MB to 4 GB on macOS and up to 100 MB on Linux. All three 
 
 - **macOS:** a short random name that must not exist yet, no rights for anybody (mode 0), and the name removed before the size is set or anything is written. Our own number for it still works, and no other process can open it in between (both tried). A name that cannot be removed is an error.
   If `kill -9` hits exactly between these two calls, an empty object stays until the machine starts again. The new program maps it with `MAP_SHARED`, since macOS refuses `MAP_PRIVATE` here, and only for reading. The system rounds its size up, so the length is in the image.
-- **Linux:** there never is a name. Before the handover the memory is sealed (`F_SEAL_WRITE` and the others), so that nobody can change it any more. After that neither writing, mapping for writing nor shortening works (tried, also in a container that is read-only).
+- **Linux:** there never is a name, but the system gives rights to everybody, so they are taken away as on macOS. Before the handover the memory is sealed (`F_SEAL_WRITE` and the others), so that nobody can change it any more. After that neither writing, mapping for writing nor shortening works (tried, also in a container that is read-only).
 - **Another program of the same user that wants to do harm** can do so anyway, since it can replace `twk` itself. So there is no second hash against that.
 
 Both are made with the mark "not for other programs" (`FD_CLOEXEC`), which also closes them at `exec`. So it has to go, but only after the image is written. The mark goes under the lock for new files (`twinkle_files.h`), so that no program that starts at the same time gets the image too.
@@ -149,7 +163,7 @@ The runtime knows types, globals and trace tables by names that the linker conne
 | `tw_type_names` | Messages about broken objects | At the end |
 | `tw_call_tables`, `tw_positions`, `tw_positions_size` | `twinkle_trace.c` | At the end |
 | All types, for each access or each shared object | `-DTW_DEBUG` and `-DTW_TASK_CHECK` | Often, but only in builds for tests |
-| Linear memory, the program, how a task is called, the number of tests | Arguments of `tw_main` and `tw_main_of_tests` today, and part of the struct then | At the start |
+| Linear memory, the program, how a task is called, the number of tests | Part of the struct | At the start |
 
 So one more pointer costs nothing that could be measured. Two things have to be right, because the program that shows errors is a second program inside of each one:
 
@@ -284,24 +298,46 @@ There is one compiler with one path. The same source also makes the `twk` with D
 
 ## `twk test`
 
-The same image, with the tests in it. `twk` goes on as it does today and starts itself as another process, with the image and the connection for the results. That process makes the values of the modules, and splits for each test [before the first thing that reaches outside](test-blocks.md#native-tests).
+The same image, with the tests in it, and the same [rule](#what-still-goes-through-c) for what goes through C. All test blocks of a project are one program. `twk` compiles it once and starts itself as another process, with the image and the connection for the results. That
+process makes the values of the modules, and splits for each test [before the first thing that reaches outside](test-blocks.md#native-tests). Choosing files and tests, the report, and several tests at a time are the same as through C.
 
-It is more than another start. The generator has to do what C does with `TW_OUTSIDE_CALL`: ask before each call of the host that is not in the list `harmless`, and call `tw_tests_begin`. Today it refuses tests. Both must come from the same list, `harmless` in `codegen/c/host.tw`.
+**The machine code is the same as that of a program.** The C backend writes a question before each call that others can notice (`TW_OUTSIDE_CALL`). Ours does not need it: it takes the addresses of runtime functions from a table, and for a program with tests the loader fills in others. Behind
+such an address the program splits if it has not yet, and then does what was asked for. So running programs pays nothing, and the generator cannot forget a place.
 
-**With C libraries it splits before it opens them.** A library can start threads or write something as soon as it is opened, and then a split is no longer safe. Such programs make the values of their modules for each test.
+- Which functions these are comes from the same list as for C, `harmless` in `codegen/c/host.tw`. `agreed.tw` keeps it with the other things that both sides agree on, so it is part of the hash.
+- The image says what it is: a program, test blocks and how many, or a test program. The code between runtime and program calls `tw_tests_begin`, as in C.
+- **What each test prints** goes to a file without a name, so `twk test` needs a folder that can be written, `TMPDIR` or `/tmp`. `twk run` does not.
+
+**From Enter to the first result and to the end,** in milliseconds. The least of 7 runs and the median, on a machine with other work. The library is `boot/tests/library` without the files that run Wasm:
+
+| | One small file, first | One small file, end | Library, first | Library, end |
+| --- | --- | --- | --- | --- |
+| **From memory** | 22, 23 | 24, 25 | 2695, 2817 | 5348, 5387 |
+| of it until the image is ready | 18, 18 | | 2646, 2824 | |
+| Through the C compiler, changed | 668, 677 | 669, 684 | 16316, 16767 | 18344, 18821 |
+| Through the C compiler, the same again | 158, 159 | 160, 161 | 1754, 1841 | 3815, 4092 |
+| `twk` with Deno, on V8 | 168, 189 | 170, 191 | 3252, 3306 | 15826, 16016 |
+
+- **After a change it is three times as fast as clang at least,** and after a small one 30 times.
+- **Without a change, clang wins for a large project.** Its program is still there, and is the faster one. From memory all is compiled each time, and most of the time goes into that. Keeping images was not wanted, and would also have to check whether anything changed.
+- The library contains the compiler, since many of its tests compile something.
+
+**With C libraries it splits before it opens them.** A library can start threads or write something as soon as it is opened, and then a split is no longer safe. Such programs make the values of their modules for each test. Until there is a way for C libraries, such projects go through the C compiler, which does the same.
+
+**Tests that run Wasm** cannot pass in a native program, on either way. That is what keeps all tests of this repository from running natively, see [there](test-blocks.md#native-tests).
 
 ## In which order
 
-Each step works on its own, and `twk run` stays as it is until step 5.
+Each step works on its own.
 
 | | Step | Tested by |
 | --- | --- | --- |
-| 1 | **`struct tw_program`,** for the C backend | The native tests, traces, broken renderer, and the costs, which stay the same |
-| 2 | **One list of what generator and runtime agree on.** The test loader uses it in place of the script | All tests of machine code. A function that is missing is an error of clang |
-| 3 | **The image** in place of the plan | The same tests, and images that are damaged |
-| 4 | **The loader in a program that uses `start_image`,** and the hash. `twk` does not use it yet, and gets no hidden command: a small program in `boot/tests` compiles a file and starts it | `machine_code_programs.py` and the fuzzer with that program |
-| 5 | **`twk run`,** by the rule above | `run_check.py` and the tests below |
-| 6 | **`twk test`** | `tests_check.py`, both ways of the report |
+| 1, done | **`struct tw_program`,** for the C backend | The native tests, traces, broken renderer, and the costs, which stay the same |
+| 2, done | **One list of what generator and runtime agree on.** The test loader uses it in place of the script | All tests of machine code. A function that is missing is an error of clang |
+| 3, done | **The image** in place of the plan | The same tests, and images that are damaged |
+| 4, done | **The loader in a program that uses `start_image`,** and the hash. Tests have a small program of that kind, `tools/native/machine_code/start_image.tw`, so that settings of the collector do not count for a compiler as well | `run_from_memory_check.py`, and `machine_code_programs.py` and the fuzzer with that program |
+| 5, done on macOS | **`twk run`,** by the rule above, in `boot/commands/way_to_run.tw` | `run_check.py` and the tests below |
+| 6, done on macOS | **`twk test`,** by the same rule | `tests_check.py`, from memory and through C |
 | 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
 | 8 | **Linux on arm64,** in memory and as a file | The same tests in the container |
 | 9 | **C libraries and callbacks,** after their own design. **x86-64** independently of it | |

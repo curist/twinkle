@@ -75,7 +75,7 @@ class Gen:
 
     def literal(self, t):
         r = self.r
-        return {'Int': lambda: r.randint(0, 3), 'Byte': lambda: r.randint(0, 3), 'Float': lambda: r.choice([.5, 1.5]),
+        return {'Int': lambda: r.randint(-3, 3), 'Byte': lambda: r.randint(0, 3), 'Float': lambda: r.choice([.5, 1.5]),
                 'String': lambda: r.choice(['', 'a', 'bc'])}[t]()
 
     # Arms that together take what `p` takes, split at a random place in it.

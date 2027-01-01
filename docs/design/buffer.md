@@ -43,8 +43,15 @@ primitive-heavy hot paths reach for a `Buffer`.
   it is opt-in and namespaced under `@std.buffer`, never implicit.
 * **Manual lifetime.** A `Buffer` is explicitly allocated (`buffer.new`) and
   explicitly released (`buf.free()`). There is no GC reclamation of the underlying
-  region and no automatic drop. Correctness — calling `free` exactly once, not using
-  after free, not double-freeing — is the **programmer's responsibility, like C**.
+  region and no automatic drop. Calling `free`, and not using the buffer after it, is
+  the **programmer's responsibility, like C**.
+* **Freed once.** Only the first `free` releases the region. All copies of a `Buffer`,
+  and every `truncate` of it, share a mark: a `Cell` that counts the calls of `free` in
+  one atomic step. A late `free` therefore never releases what the region has become
+  since, and two tasks can free the same buffer. It costs up to three small objects for
+  each buffer that is made and freed, and nothing when reading and writing. A table of
+  all regions in use would need no object, but it knows only addresses, and the next
+  buffer often gets the address of the last one.
 * **Views are windows, not owners.** `U8View`/`I64View`/`F64View` are O(1) handles
   over a slice of a buffer. They share the backing region; they do not allocate, copy,
   or own it, and freeing the buffer invalidates every view over it.
@@ -55,7 +62,7 @@ primitive-heavy hot paths reach for a `Buffer`.
 logical length — only the whole-linear-memory bound is enforced by Wasm itself. The
 consequence:
 
-* The worst case of a misuse (out-of-range index, use-after-free, double-free) is
+* The worst case of a misuse (out-of-range index, use-after-free) is
   **corrupting another buffer's bytes or trapping** — never an escape from the Wasm
   sandbox, and never a violation of the host or of GC-managed values, which live in a
   separate heap the buffer cannot address.

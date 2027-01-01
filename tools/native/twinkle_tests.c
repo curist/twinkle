@@ -7,6 +7,7 @@
 #include "twinkle_on_thread.h"
 #include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
+#include "twinkle_start_image.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -91,7 +92,7 @@ static void kill_all(void) {
 
 // Whoever sees no more results says that the tests which are left did not run.
 static _Noreturn void give_up(const char *message, int error) {
-  fprintf(stderr, "error: %s: %s\n", message, strerror(error));
+  tw_say("error: %s: %s\n", message, strerror(error));
   kill_all();
   _exit(1);
 }
@@ -286,7 +287,7 @@ void tw_split_for_tests(const char *reaches) {
   tw_prepares_tests = false;
   check_may_split(reaches);
   char *stats = getenv("TW_TEST_STATS");
-  if (stats && strcmp(stats, "0")) fprintf(stderr, "tests at a time: %u, each goes on from: %s\n", tw_tests_at_once, reaches);
+  if (stats && strcmp(stats, "0")) tw_say("tests at a time: %u, each goes on from: %s\n", tw_tests_at_once, reaches);
   prepare_to_wait();
   int64_t count = blocks ? blocks : 1;
   for (int64_t next = 0; next < count || running_count;) {
@@ -305,13 +306,11 @@ void tw_tests_begin(void) {
   tw_prepares_tests = true;
 }
 
-_Noreturn void tw_main_of_tests(int64_t count, int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
-                                tw_ref (*call)(tw_ref)) {
-  blocks = count;
+void tw_begin_as_test(void) {
+  blocks = tw_program.test_blocks;
   what = WAITS;
   uint32_t processors = tw_usable_processors("");
   if (blocks) tw_tests_at_once = blocks < processors ? (uint32_t)blocks : processors;
-  tw_main(argc, argv, memory_pages, most_pages, program, call);
 }
 
 // ── In `twk` ──────────────────────────────────────────────────────────────────────────────
@@ -338,7 +337,8 @@ static int new_connection(int ends[2]) {
 }
 
 struct starting {
-  const char *program;
+  const char *program; // 0 for this one, with the image
+  struct tw_image_memory image;
   char *const *words;
   int error;
 };
@@ -347,7 +347,16 @@ static void start_tests(void *c) {
   extern char **environ;
   struct starting *s = c;
   int ends[2];
-  if ((s->error = new_connection(ends))) return;
+  struct tw_image_start next = {.words = 0};
+  if (!s->program && !tw_prepare_start(&s->image, s->words, &next)) {
+    s->error = s->image.error;
+    return;
+  }
+  if ((s->error = new_connection(ends))) {
+    tw_set_errno(s->error);
+    if (!s->program) tw_image_failed(&s->image, "there is no connection to the tests");
+    return free(next.words);
+  }
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attributes;
   posix_spawn_file_actions_init(&actions);
@@ -360,8 +369,17 @@ static void start_tests(void *c) {
   posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
   pid_t process;
   tw_lock_new_files();
-  s->error = posix_spawn(&process, s->program, &actions, &attributes, s->words, environ);
+  if (s->program) {
+    s->error = posix_spawn(&process, s->program, &actions, &attributes, s->words, environ);
+  } else {
+    // Only the tests get it, and only here.
+    s->error = fcntl(s->image.file, F_SETFD, 0) ? tw_errno() : posix_spawn(&process, next.path, &actions, &attributes, next.words, environ);
+    tw_set_errno(s->error);
+    if (s->error) tw_image_failed(&s->image, TW_NO_NEW_START);
+    else close(s->image.file);
+  }
   tw_unlock_new_files();
+  free(next.words);
   if (!s->error) {
     tests.process = process;
     tests.connection = ends[0];
@@ -377,13 +395,20 @@ static void start_tests(void *c) {
   close(ends[1]);
 }
 
-int tw_start_tests(const char *program, char *const words[]) {
+static struct starting start_them(struct starting s) {
   if (tests.process) tw_die("internal: tests run already");
   tw_need_room();
   // Both write to the same place.
   tw_flush_output();
-  struct starting s = {.program = program, .words = words};
   tw_call(start_tests, &s);
+  return s;
+}
+int tw_start_tests(const char *program, char *const words[]) {
+  return start_them((struct starting){.program = program, .words = words}).error;
+}
+int tw_start_tests_from_memory(struct tw_image_memory *image, char *const words[]) {
+  struct starting s = start_them((struct starting){.image = *image, .words = words});
+  *image = s.image;
   return s.error;
 }
 

@@ -890,6 +890,10 @@ In a folder of `make_temp_dir` nobody else can.
 
 The input and the two outputs of a program. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
 
+**A slow reader.** If whoever reads the output is slower than the program, the program waits for it, and nothing is lost. That is so for everything here, for `println` and the functions
+beside it, and for the message of an error. In a native program only the tasks that print wait. On Wasm all tasks stand still until the output is written, also those that serve
+connections. A server on Wasm should not print much to somebody who may not read it.
+
 `@std.io.stdin`:
 
 | Function | Signature | Description |
@@ -1115,6 +1119,9 @@ pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, 
 - **Time limits** are in milliseconds, and 0 or less takes only what is there already. After a `read` that ends with `.Timeout` the connection is as before. After such a
   `write` nobody knows how much was sent, so it closes the connection.
 - **Several tasks at one connection** get their turn in the order in which they called. The bytes of one `write` stay together.
+- **Clients that nobody has accepted yet** wait, but not without an end: up to 511 for each listener, or fewer if the system allows only fewer. So a server that accepts nobody for a while
+  does not fill its memory. What one more client sees depends on the system: a native program leaves the clients with the system, which lets the next one wait longer, or refuses it. On Wasm it is
+  connected, and at once cut off with an error such as `ECONNRESET`. In both cases it can try again later.
 - **A connection stays open until `close`**, also if nobody holds the `Conn` any more. The end of the program closes all.
 - **Closing before everything was read** that the other side sent can take away what it has not received yet. That is so on every system.
 - In browsers and on engines without JSPI, `listen` and `connect` give `.Err(.Other(...))` with the reason.
@@ -1575,8 +1582,8 @@ case [1, 2, 3].pop() {
 ```
 
 Grouping is unaffected: `(a)` is still just a parenthesized expression, and `()`
-is not a value (use `{}` / `Void`). Tuple destructuring in `let`/`case` is not
-in this release.
+is not a value (use `{}` / `Void`). `(q, r) := divmod(17, 5)` takes a tuple apart, and
+so can `case`, loops and the parameters of closures: see [spec.md](spec.md), "Tuples".
 
 ### `@std.buffer`
 
@@ -1584,7 +1591,7 @@ Sandboxed, low-level, manually-managed linear-memory buffers — Twinkle's secon
 mutate-in-place reference type alongside `Cell`. `Buffer` is an opt-in escape
 hatch for workloads where GC-managed `Vector<Byte>` is too slow (e.g. byte codecs,
 dense numeric arrays). Correctness — calling `free`, not using after free — is the
-**programmer's responsibility, like C**. Two tasks that use the same
+**programmer's responsibility, like C**. Only calling `free` more than once is safe. Two tasks that use the same
 buffer at the same time have to agree on who writes where. Nothing protects its
 content. Making and freeing buffers is safe. The only safety floor Wasm provides for
 free is that all access stays within linear memory, so the worst case is corrupting
@@ -1610,10 +1617,10 @@ memory starts and how many bytes it has. Its views are `opaque U8View`,
 |----------|-----------|-------------|
 | `buffer.new(nbytes)` | `fn(nbytes: Int) Buffer` | Allocate an uninitialized region. Traps on a negative or oversized request (linear-memory pointers are 32-bit) |
 | `buffer.from_bytes(bytes)` | `fn(bytes: Vector<Byte>) Buffer` | Allocate and copy a byte vector into linear memory |
-| `buf.free()` | `fn(b: Buffer) Void` | Release the region. Double-free corrupts allocator bookkeeping |
+| `buf.free()` | `fn(b: Buffer) Void` | Release the region. Only the first call does it, for all copies and every `truncate` of the buffer together, also if two tasks call it at the same time. Later calls do nothing |
 | `buf.len()` | `fn(b: Buffer) Int` | Byte length of the region |
 | `buf.address()` | `fn(b: Buffer) Int` | Where the region starts in linear memory, to give it to a host function |
-| `buf.truncate(n)` | `fn(b: Buffer, n: Int) Buffer` | The first `n` bytes of the same region, without a copy. Both share the memory, and **only one of the two may be freed**. Traps if `n` is negative or more than `len` |
+| `buf.truncate(n)` | `fn(b: Buffer, n: Int) Buffer` | The first `n` bytes of the same region, without a copy. Both share the memory, and freeing either of them frees all of it. Traps if `n` is negative or more than `len` |
 | `buf.to_bytes()` | `fn(b: Buffer) Vector<Byte>` | Copy the bytes back out into an owned `Vector<Byte>` |
 | `buf.to_string(off, len)` | `fn(b: Buffer, off: Int, len: Int) String` | Decode `len` bytes at `off` directly into a `String`, skipping the per-byte `Vector<Byte>`/builder round-trip and UTF-8 validation. **Caller guarantees the range is in-bounds and holds valid UTF-8** |
 
@@ -1671,8 +1678,9 @@ println("${total}")   // 280
 buf.free()
 ```
 
-**Manual-lifetime caveat.** There is no automatic `free`, no use-after-free
-detection, and no double-free guard. These are programmer responsibilities. Inside a
+**Manual-lifetime caveat.** There is no automatic `free`, and no use-after-free
+detection: not for the buffer, not for its views, not for `address()`. These are programmer
+responsibilities. To free again is safe, so an early `free` and a `defer` go together. Inside a
 function or block body the idiomatic pattern is `defer buf.free()` at the allocation
 site (a `defer` runs when its enclosing `{ }` block exits). At top level, the module
 initialization sequence acts as the enclosing block, so deferred cleanup runs when it

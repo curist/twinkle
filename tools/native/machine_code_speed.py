@@ -56,7 +56,7 @@ def main():
         for name in args.names or PROGRAMS:
             run([args.twk, 'run', f'{ROOT}/boot/tests/make_machine_code_for.tw', folder, f'{HERE}/machine_code/speed_programs.tw', name, str(PROGRAMS[name])])
             path = f'{folder}/{name}'
-            ways = {'ours': [loader, f'{path}.code', f'{path}.plan', 'all']}
+            ways = {'ours': [loader, f'{path}.image', f'{path}.calls', 'all']}
             for level in ('O2', 'O0'):
                 run([f'{HERE}/build.sh', f'{path}.tw', '-o', f'{path}_{level}', f'-{level}', '--strip-debug'])
                 ways[level] = [f'{path}_{level}']

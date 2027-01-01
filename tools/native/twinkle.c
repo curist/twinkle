@@ -72,7 +72,7 @@ _Noreturn void tw_exit(int code) {
   tw_check_ends();
   tw_flush_output();
 #ifdef TW_COUNT
-  fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
+  tw_say("allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
 #endif
   tw_end_heap();
   tw_end_tasks();
@@ -98,13 +98,13 @@ _Noreturn void tw_die_with(const char *message, size_t length) {
 
 #ifdef TW_DEBUG
 void tw_check_object(tw_ref r, uint32_t first, uint32_t last) {
-  if (r && !tw_is_i31(r) && !((uintptr_t)r & 7) && TW_TYPE(r) < tw_type_count && tw_in(r, first, last)
+  if (r && !tw_is_i31(r) && !((uintptr_t)r & 7) && TW_TYPE(r) < tw_program.type_count && tw_in(r, first, last)
       && !(r->header >> 24 & 255)) return;
   tw_flush_output();
   if (!r || (uintptr_t)r & 7) {
-    fprintf(stderr, "bad reference %p in place of a %s\n", (void *)r, tw_type_names[first]);
+    tw_say("bad reference %p in place of a %s\n", (void *)r, tw_program.type_names[first]);
   } else {
-    fprintf(stderr, "object with header %" PRIx64 " in place of a %s\n", r->header, tw_type_names[first]);
+    tw_say("object with header %" PRIx64 " in place of a %s\n", r->header, tw_program.type_names[first]);
   }
   abort();
 }
@@ -186,30 +186,29 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   if (reason == 2) tw_die("internal: the collector found something that is no object");
   if (reason == 3) tw_die("no place for a large object between the others, although there is memory (TW_HEAP_MB sets another limit)");
   tw_flush_output();
-  fprintf(stderr, "error: the collector stopped, reason %" PRId64 "\n", reason);
+  tw_say("error: the collector stopped, reason %" PRId64 "\n", reason);
   tw_exit(1);
 }
 
-static uint32_t first_pages, most_pages;
+struct tw_program tw_program;
 
 static void prepare(void) {
   tw_start_output();
   tw_start_heap();
-  if (most_pages) {
+  if (tw_program.most_pages) {
     tw_memory = tw_reserve((size_t)1 << 32);
     if (!tw_memory) tw_die("no address space for the linear memory");
-    most_memory = most_pages;
-    tw_memory_size = (uint64_t)first_pages << 16;
+    most_memory = tw_program.most_pages;
+    tw_memory_size = (uint64_t)tw_program.first_pages << 16;
   }
   tw_program_runs = true;
 }
 
-_Noreturn void tw_main(int argc, char **argv, uint32_t memory_pages, uint32_t most, void (*program)(void),
-                       tw_ref (*call)(tw_ref)) {
+_Noreturn void tw_main(int argc, char **argv, const struct tw_program *program) {
+  tw_program = *program;
   tw_argc = argc;
   tw_argv = argv;
   tw_start_time = tw_nanoseconds();
-  first_pages = memory_pages;
-  most_pages = most;
-  tw_run(prepare, program, call);
+  if (tw_program.start != TW_IS_NO_TEST) tw_begin_as_test();
+  tw_run(prepare, tw_program.run, tw_program.run_task);
 }

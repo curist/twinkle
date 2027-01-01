@@ -8,7 +8,7 @@ use .ast.{
   Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
   ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
   PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr,
-  TypeParam, TypePath, UnOp, UseDecl, VariantDecl,
+  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag,
 }
 use .cursor
 use .cursor.{Cursor}
@@ -558,8 +558,11 @@ fn parse_pattern_list(c: Cursor, end_kind: TokenKind, error_msg: String) Pattern
   .{ value: patterns, cursor: c, diagnostics: diagnostics_out }
 }
 
-fn parse_param_list(c: Cursor, end_kind: TokenKind, error_msg: String) ParamListParse {
-  parsed := parse_params_with_out(c, end_kind, error_msg, false)
+// What has the parameters: only functions of C can have some with `out`, and only closures some with a pattern.
+type ParamOwner = { Function, CFunction, Closure }
+
+fn parse_param_list(c: Cursor, end_kind: TokenKind, error_msg: String, owner: ParamOwner) ParamListParse {
+  parsed := parse_params_with_out(c, end_kind, error_msg, owner)
   .{ value: parsed.value, cursor: parsed.cursor, diagnostics: parsed.diagnostics }
 }
 
@@ -571,7 +574,7 @@ type OutParamsParse = .{
   diagnostics: Vector<DiagKind>,
 }
 
-fn parse_params_with_out(c: Cursor, end_kind: TokenKind, error_msg: String, allows_out: Bool) OutParamsParse {
+fn parse_params_with_out(c: Cursor, end_kind: TokenKind, error_msg: String, owner: ParamOwner) OutParamsParse {
   diagnostics_out: Vector<DiagKind> = []
   params: Vector<Param> = []
   outs: Vector<Int> = []
@@ -582,14 +585,20 @@ fn parse_params_with_out(c: Cursor, end_kind: TokenKind, error_msg: String, allo
       break
     }
 
-    if allows_out and is_out(c) {
+    if owner == .CFunction and is_out(c) {
       outs = .append(params.len())
       c = .advance()
     }
 
     parsed := parse_param(c)
-    params = .append(parsed.value)
     diagnostics_out = .concat(parsed.diagnostics)
+
+    if parsed.value.pattern.is_some() and owner != .Closure {
+      parsed.value.pattern = .None
+      diagnostics_out = .append(pattern_outside_closure(parsed.value))
+    }
+
+    params = .append(parsed.value)
     c = parsed.cursor
 
     if c.kind() == .Comma {
@@ -732,7 +741,7 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
     name := c.text()
     c = .advance()
     fields: Vector<TypeExpr> = []
-    tag: Int? = .None
+    tag: WrittenTag? = .None
 
     if c.kind() == .LParen {
       c = .advance()
@@ -777,9 +786,9 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
         diagnostics_out = .concat(int_literal_errors(lit, negative))
         tag = .Some(
           if negative {
-            0 - magnitude
+            .{ value: 0 - magnitude, text: "-${lit.text()}" }
           } else {
-            magnitude
+            .{ value: magnitude, text: lit.text() }
           },
         )
       } else {
@@ -850,6 +859,19 @@ fn parse_type_expr(c: Cursor) TypeParse {
   parsed
 }
 
+// Whether the token follows a type, and starts none.
+fn ends_type(kind: TokenKind) Bool {
+  case kind {
+    .RParen => true,
+    .Comma => true,
+    .Eq => true,
+    .Gt => true,
+    .LBrace => true,
+    .RBrace => true,
+    _ => false,
+  }
+}
+
 fn parse_type_expr_base(c: Cursor) TypeParse {
   diagnostics_out: Vector<DiagKind> = []
   k := c.kind()
@@ -874,6 +896,17 @@ fn parse_type_expr_base(c: Cursor) TypeParse {
       diagnostics_out = .append(
         diag.error(c.span(), "expected ')' after function type parameter list"),
       )
+    }
+
+    if ends_type(c.kind()) {
+      diagnostics_out = .append(
+        diag.error_with_help(
+          c.span(),
+          "expected the result type of the function",
+          ["it is always written: `fn(Int) Void` is a function that gives nothing"],
+        ),
+      )
+      return .{ value: error_type(fn_start_span), cursor: c, diagnostics: diagnostics_out }
     }
 
     ret_parsed := parse_type_expr(c)
@@ -1123,7 +1156,15 @@ fn parse_use(c: Cursor) ItemParse {
   }
 
   if c.kind() != .Ident {
-    diagnostics_out = .append(diag.error(start_span, "expected module name after 'use'"))
+    diagnostics_out = .append(
+      diag.error_with_help(
+        start_span,
+        "expected module name after 'use'",
+        [
+          "it has dots and no quotes: `use .util` for the file `util.tw` beside this one, `use folder.util` from the folder of the project, `use @std.fs` from the standard library",
+        ],
+      ),
+    )
     recovered := recover_to_next_item(c)
 
     if recovered.pos <= start_pos {
@@ -1212,19 +1253,36 @@ fn parse_use(c: Cursor) ItemParse {
   .{ value: .Use(decl), cursor: c, diagnostics: diagnostics_out }
 }
 
+fn pattern_outside_closure(param: Param) DiagKind {
+  diag.error_with_help(
+    param.name_span,
+    "only a closure can take a tuple apart in its parameters",
+    ["give the parameter a name, and start the body with `(a, b) := name`"],
+  )
+}
+
 fn parse_param(c: Cursor) ParamParse {
   diagnostics_out: Vector<DiagKind> = []
+  param_start := c.pos
+  name := ""
+  name_span := c.span()
+  pattern: Pattern? = .None
 
-  if c.kind() != .Ident {
+  if c.kind() == .LParen {
+    parsed := parse_pattern(c)
+    diagnostics_out = .concat(parsed.diagnostics)
+    pattern = .Some(parsed.value)
+    name_span = parsed.value.span
+    c = parsed.cursor
+  } else if c.kind() == .Ident {
+    name = c.text()
+    c = .advance()
+  } else {
     diagnostics_out = .append(diag.error(c.span(), "expected parameter name"))
-    param := Param.{ name: "", ty: .None, name_span: c.span(), span: c.span() }
+    param := Param.{ name, pattern, ty: .None, name_span, span: name_span }
     return .{ value: param, cursor: c.advance(), diagnostics: diagnostics_out }
   }
 
-  name := c.text()
-  name_span := c.span()
-  param_start := c.pos
-  c = .advance()
   ty: TypeExpr? = .None
 
   if c.kind() == .Colon {
@@ -1235,7 +1293,7 @@ fn parse_param(c: Cursor) ParamParse {
     ty = .Some(parsed_ty.value)
   }
 
-  param := Param.{ name, ty, name_span, span: c.span_from(param_start) }
+  param := Param.{ name, pattern, ty, name_span, span: c.span_from(param_start) }
   .{ value: param, cursor: c, diagnostics: diagnostics_out }
 }
 
@@ -1310,6 +1368,7 @@ fn parse_function(c: Cursor) ItemParse {
     c,
     TokenKind.RParen,
     "expected ',' or ')' in function parameter list",
+    .Function,
   )
   params := parsed_params.value
   diagnostics_out = .concat(parsed_params.diagnostics)
@@ -1688,7 +1747,11 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, header: CName?
     c,
     TokenKind.RParen,
     "expected ',' or ')' in extern function parameter list",
-    header.is_some(),
+    if header.is_some() {
+      .CFunction
+    } else {
+      .Function
+    },
   )
   params := parsed_params.value
   diagnostics_out = .concat(parsed_params.diagnostics)
@@ -2035,9 +2098,17 @@ fn parse_pattern(c: Cursor) PatternParse {
     return .{ value: patt, cursor: c.with_pos(start_pos + 1), diagnostics: diagnostics_out }
   }
 
+  if k == .Minus {
+    return parse_negative_pattern(c)
+  }
+
   if k == .IntLit or k == .FloatLit or k == .StringLit {
     if k == .IntLit {
       diagnostics_out = .concat(int_literal_errors(c, false))
+    }
+
+    if k == .FloatLit {
+      diagnostics_out = .concat(float_literal_errors(c))
     }
 
     expr_kind: ExprKind = case k {
@@ -2062,6 +2133,34 @@ fn parse_pattern(c: Cursor) PatternParse {
   diagnostics_out = .append(diag.error(c.span(), "expected pattern"))
   patt := new_pattern(.ErrorPattern, c.span())
   .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
+}
+
+// `-1`. It is the same as in an expression, except that only a number can follow the sign.
+fn parse_negative_pattern(c: Cursor) PatternParse {
+  number := c.advance()
+
+  if number.kind() != .IntLit and number.kind() != .FloatLit {
+    return .{
+      value: new_pattern(.ErrorPattern, c.span()),
+      cursor: c.advance(),
+      diagnostics: [diag.error(c.span(), "expected a number after `-` in a pattern")],
+    }
+  }
+
+  // `-9223372036854775808` is an `Int`, although the literal after the sign is not.
+  parsed := parse_prefix(number)
+  diagnostics_out := if number.kind() == .IntLit {
+    int_literal_errors(number, true)
+  } else {
+    parsed.diagnostics
+  }
+  span := c.span().merge(number.span())
+  value := new_expr(number, .Unary(.Neg, parsed.value), span)
+  .{
+    value: new_pattern(.Literal(value), span),
+    cursor: parsed.cursor,
+    diagnostics: diagnostics_out,
+  }
 }
 
 fn parse_record_literal(c: Cursor, start_pos: Int, open_cursor: Cursor) ExprParse {
@@ -2374,6 +2473,48 @@ fn int_literal_errors(c: Cursor, negated: Bool) Vector<DiagKind> {
   ]
 }
 
+// Reports the literal at the cursor if no `Float` is near it. There is no way to write infinity as a
+// literal, so it is never meant.
+fn float_literal_errors(c: Cursor) Vector<DiagKind> {
+  if parse_float_literal(c.text()).is_finite() {
+    return []
+  }
+
+  [
+    diag.error_with_help(
+      c.span(),
+      "number literal does not fit in `Float`",
+      ["the largest `Float` is 1.7976931348623157e308"],
+    ),
+  ]
+}
+
+// Where the text of the string around the expression goes on, or `c` if it never does.
+fn string_goes_on(c: Cursor) Cursor {
+  depth := 0
+  at := c
+
+  for at.pos < at.tokens.len() {
+    case at.kind() {
+      .StringStart => depth = .inc(),
+      .StringContinue => if depth == 0 {
+        return at
+      },
+      .StringEnd => if depth == 0 {
+        return at
+      } else {
+        depth = .dec()
+      },
+      .Eof => return c,
+      _ => {},
+    }
+
+    at = .advance()
+  }
+
+  c
+}
+
 // ── Prefix expression parsing ──────────────────────────────────────
 fn parse_prefix(c: Cursor) ExprParse {
   diagnostics_out: Vector<DiagKind> = []
@@ -2386,6 +2527,7 @@ fn parse_prefix(c: Cursor) ExprParse {
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .FloatLit => {
+      diagnostics_out = float_literal_errors(c)
       expr := new_expr(c, .FloatLit(parse_float_literal(c.text())), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
@@ -2401,10 +2543,23 @@ fn parse_prefix(c: Cursor) ExprParse {
       last_span := start_span
 
       for c.pos < c.tokens.len() {
+        part_start := c
         parsed_part_expr := parse_expr_bp(c, 0)
         diagnostics_out = .concat(parsed_part_expr.diagnostics)
         parts = .append(.Interpolation(parsed_part_expr.value))
         c = parsed_part_expr.cursor
+        is_at_end := c.kind() == .StringContinue or c.kind() == .StringEnd
+
+        // An error in the expression is the only one, and does not reach into the text behind it.
+        if !is_at_end or parsed_part_expr.diagnostics.len() > 0 {
+          if parsed_part_expr.diagnostics.len() == 0 {
+            diagnostics_out = .append(
+              diag.error(c.span(), "expected `}` after the expression in `\${...}`"),
+            )
+          }
+
+          c = string_goes_on(part_start)
+        }
 
         case c.kind() {
           .StringContinue => {
@@ -2424,12 +2579,8 @@ fn parse_prefix(c: Cursor) ExprParse {
 
             return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
           },
-          _ => {
-            diagnostics_out = .append(
-              diag.error(c.span(), "expected string interpolation continuation"),
-            )
-            break
-          },
+          // The string never ends, which is an error already.
+          _ => break,
         }
       }
 
@@ -2628,6 +2779,7 @@ fn parse_closure_expr(c: Cursor) ExprParse {
     c,
     TokenKind.RParen,
     "expected ',' or ')' in closure parameter list",
+    .Closure,
   )
   params := parsed_params.value
   diagnostics_out = .concat(parsed_params.diagnostics)
@@ -3113,10 +3265,29 @@ fn parse_binding_stmt_with_pub(c: Cursor, is_pub: Bool) StmtParse {
       c = parsed_ty.cursor
 
       if c.kind() != .Eq {
-        diagnostics_out = .append(diag.error(c.span(), "expected '=' after typed binding"))
+        // What follows on the next line has nothing to do with it.
+        is_last := c.kind() == .Eof or c.preceded_by_newline()
+        place := if is_last {
+          parsed_ty.value.span
+        } else {
+          c.span()
+        }
+        diagnostics_out = .append(
+          diag.error_with_help(
+            place,
+            "expected '=' after typed binding",
+            ["a variable gets its value where it is declared, as in `count: Int = 0`"],
+          ),
+        )
         stmt: Stmt = .ErrorStmt(c.span_through(start_pos))
 
-        return .{ value: stmt, cursor: c.advance(), diagnostics: diagnostics_out }
+        rest := if is_last {
+          c
+        } else {
+          c.advance()
+        }
+
+        return .{ value: stmt, cursor: rest, diagnostics: diagnostics_out }
       }
 
       c = .advance()
@@ -3259,12 +3430,7 @@ fn parse_stmt(c: Cursor) StmtParse {
       k1 := c.at(1).kind()
 
       if k1 == .ColonEq or k1 == .Eq or k1 == .Colon {
-        parsed_bind := parse_binding_stmt(c)
-
-        case parsed_bind.value {
-          .ErrorStmt(_) => {},
-          _ => return parsed_bind,
-        }
+        return parse_binding_stmt(c)
       }
 
       parsed_expr := parse_expr_bp(c, 0)
@@ -3401,7 +3567,13 @@ fn parse_block(c: Cursor) BlockParse {
   start_pos := c.pos
 
   if c.kind() != .LBrace {
-    diagnostics_out = .append(diag.error(c.span(), "expected '{'"))
+    diagnostics_out = .append(
+      diag.error_with_help(
+        c.span(),
+        "expected '{'",
+        ["a body always stands in braces, also if it is a single expression"],
+      ),
+    )
     block := Block.{ stmts, tail, span: c.span() }
     return .{ value: block, cursor: c.advance(), diagnostics: diagnostics_out }
   }

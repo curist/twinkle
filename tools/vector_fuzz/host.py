@@ -16,7 +16,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True
-from modes import OUT, RUNTIME, V8_FLAGS, modes
+from modes import OUT, RUNTIME, modes
 
 MODES = modes(sys.argv[1], sys.argv[2])
 seeds = range(int(sys.argv[3]), int(sys.argv[4]))
@@ -189,7 +189,7 @@ def one(seed):
         json.dump(arguments, f)
     problems = []
     for mode, (compiler, env) in MODES.items():
-        p = subprocess.run(['deno', 'run', f'--v8-flags={V8_FLAGS}', '-A', driver, path, calls,
+        p = subprocess.run(['node', driver, path, calls,
                             os.path.join(os.path.dirname(os.path.abspath(env.get('RUNTIME', RUNTIME))), 'index.mjs')],
                            env={**os.environ, 'BOOT_WASM': compiler, **env}, capture_output=True, text=True,
                            timeout=600)

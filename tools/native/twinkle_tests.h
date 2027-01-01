@@ -1,6 +1,6 @@
 // Programs that `twk test` builds, and how `twk` talks to them. The design is in docs/design/test-blocks.md, "Native tests".
 //
-// Such a program starts with `tw_main_of_tests`. It makes the values of its modules as any program does, until it reaches outside of its own memory for
+// `tw_main` begins such a program with `tw_begin_as_test`, if `start` in `struct tw_program` says so. It makes the values of its modules as any program does, until it reaches outside of its own memory for
 // the first time. There it splits, once for each test, and that process waits for the tests. Each of them goes on where the program was.
 //
 // Its input is a connection to `twk`, to which it writes a `struct tw_result` for each test that has ended, in any order, with the texts behind it. If the
@@ -8,6 +8,7 @@
 #pragma once
 
 #include "twinkle.h"
+#include "twinkle_start_image.h"
 
 // ── For the program ───────────────────────────────────────────────────────────────────────
 
@@ -23,6 +24,8 @@ bool tw_test_tells(int64_t passed, int64_t failed, int64_t left_out);
 //
 // All that the program does is done. No other way to end is one of a test that is right.
 void tw_test_reaches_end(void);
+// Before the first module.
+void tw_begin_as_test(void);
 // For `proc.exit`. Does not return if that is a mistake.
 void tw_check_exit_of_test(int64_t code);
 // What is printed from now on tells why the program ends. For who ends it, when all else was printed.
@@ -44,5 +47,7 @@ struct tw_result {
 
 // Starts such a program, and gives the error of the system, or 0. Only one can run at a time. Whoever interrupts `twk` meanwhile interrupts the tests.
 int tw_start_tests(const char *program, char *const words[]);
+// The same with this program in another process, which gets the image. Either way the memory is gone here. What did not work is in it.
+int tw_start_tests_from_memory(struct tw_image_memory *image, char *const words[]);
 // The next result with its texts one behind the other, freed by the caller. False if there is no more, and then `code` is how the program has ended.
 bool tw_next_result(struct tw_result *result, char **texts, int *code);

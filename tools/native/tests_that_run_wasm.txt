@@ -167,6 +167,7 @@ tests/compiler/access_runs.tw: reads of Int after code that reads another field
 tests/compiler/access_runs.tw: reads of Float after code that reads another field
 tests/compiler/access_runs.tw: deferred reads of Int
 tests/compiler/access_runs.tw: deferred reads of Float
+tests/compiler/diagnostic_words.tw: every diagnostic has the same words in an editor and on the command line
 tests/library/buffer.tw: truncate does not make a region longer
 tests/library/byte_literal.tw: an element of a vector literal
 tests/library/byte_literal.tw: a branch of if, case and cond
@@ -285,6 +286,7 @@ tests/programs/dict_secrets.tw: versions of a dict do not change each other
 tests/programs/dict_secrets.tw: chosen texts cost no more than others
 tests/programs/enum_containers.tw: tasks and channels
 tests/programs/enum_layout.tw: programs whose types have the same ids
+tests/programs/exponents.tw: the program that stage0 runs too prints what is expected
 tests/programs/extern_option.tw: `.None` and `.Some` in every place
 tests/programs/fmt_same_program.tw: keeps the text of a multiline string
 tests/programs/function_value.tw: arguments of builtins
@@ -570,6 +572,7 @@ tests/programs/vector_repr_agreement.tw: record fields and variant payloads
 tests/programs/vector_repr_agreement.tw: nested closures
 tests/programs/vector_repr_agreement.tw: arguments, returns, branches and loops
 tests/programs/vector_repr_agreement.tw: tuple patterns at every depth
+tests/programs/vector_trees.tw: vectors that only get more elements have even trees
 tests/programs/vector_versions.tw: elements that are null references
 tests/programs/vector_versions.tw: who shares an array, and what it keeps
 tests/programs/vector_versions.tw: an owner grows and shrinks in place

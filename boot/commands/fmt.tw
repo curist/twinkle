@@ -11,6 +11,7 @@ use commands.common.{display_path, format_analysis_diags, print_warnings, unique
 use commands.progress
 use compiler.fmt.formatter
 use compiler.lexer
+use compiler.other_syntax
 use compiler.parser
 use compiler.query.diag_render
 use lib.argparse.app.{ParseResult}
@@ -111,7 +112,7 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
 
     if diagnostics.has_errors(parsed_mod.diagnostics) {
       meter = .clear()
-      print_parse_errors(reg, parsed_mod.diagnostics)
+      print_parse_errors(reg, other_syntax.explained(parsed_mod.diagnostics, source))
       has_errors = true
       continue
     }
@@ -155,16 +156,9 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
 
 fn print_parse_errors(reg: registry.FileRegistry, diagnostics: Vector<diagnostics.DiagKind>) {
   config := report.default_config()
-  ctx := diag_render.RenderCtx.{
-    registry: reg,
-    env: .None,
-    module: .None,
-    config,
-    type_names: .None,
-  }
 
   for d in diagnostics {
-    rep := diag_render.to_report(d, ctx)
+    rep := diag_render.to_report(d, Dict.new())
     eprintln(render.render(rep, reg, config))
     eprintln("")
   }

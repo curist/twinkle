@@ -108,7 +108,7 @@ def main():
         args.builds, builds = ['O0'], args.builds
         for name, source, said in [
                 ('needs a host function that is only elsewhere', 'extern twinkle_runtime {\n  fn elsewhere() Int\n}\nprintln(twinkle_runtime.elsewhere())\n',
-                 'error: the C backend has no host function `twinkle_runtime.elsewhere`'),
+                 'error: a native program has no host function `twinkle_runtime.elsewhere`'),
                 ('does not compile', 'println(elsewhere)\n', 'error: ')]:
             path = f'{folder}/cannot.tw'
             with open(path, 'w') as f:

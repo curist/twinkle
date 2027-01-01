@@ -7,6 +7,8 @@ A client that types without waiting: it changes a file, asks about it, cancels s
 the server is checking. Built with -DTW_TASK_SEED, so that each seed ends turns at other checks. Each answer has to fit
 the text at the time of the question, each question gets one answer, and the last diagnostics fit the last text.
 
+Another client has files that change on disk, and tells the server of them. That one also talks to the server of TWK.
+
 Needs about 100 s of processor time, most of it to build the server.
 """
 import argparse
@@ -52,6 +54,111 @@ def messages_of(p, take):
         assert name == b'Content-Length', line
         assert p.stdout.readline() == b'\r\n'
         take(json.loads(p.stdout.read(int(value))))
+
+
+def changed_on_disk(folder, *names):
+    return {'method': 'workspace/didChangeWatchedFiles',
+            'params': {'changes': [{'uri': f'file://{folder}/{name}', 'type': 2} for name in names]}}
+
+
+def with_files_that_change(command, folder):
+    """What is wrong with a server, or nothing, when files change that the client does not have open."""
+    uri = f'file://{folder}/main.tw'
+    text = 'use lib\n\nx: Int = lib.twice(4)\n'
+
+    def write(name, text):
+        with open(f'{folder}/{name}', 'w') as f:
+            f.write(text)
+
+    write('twinkle.toml', '')
+    write('main.tw', text)
+    write('lib.tw', 'pub fn twice(n: Int) Int { n * 2 }\n')
+    # What becomes of `lib.tw`, and what `main.tw` then shows. That is always something else than before, so the server has
+    # to send it.
+    steps = [
+        ('pub fn twice(n: Int) String { "" }\n', 'type mismatch'),
+        ('pub fn double(n: Int) Int { n * 2 }\n', 'twice'),
+        (None, 'lib'),
+        # The error is in that file, and `main.tw` says so.
+        ('pub fn twice(n: Int) Int { "" }\n', '`lib` has an error'),
+        ('pub fn twice(n: Int) Int { n * 2 }\n', None),
+    ]
+    with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+        limit = threading.Timer(FAR_AWAY, p.kill)
+        limit.start()
+
+        def send(**message):
+            p.stdin.write(frame(message))
+            p.stdin.flush()
+
+        def received():
+            while line := p.stdout.readline():
+                p.stdout.readline()
+                yield json.loads(p.stdout.read(int(line.split(b':')[1])))
+
+        messages = received()
+
+        def next_of(method):
+            for message in messages:
+                if message.get('method') == method:
+                    return message
+            raise EOFError(f'the server ends without {method}')
+
+        def diagnostics(name='main.tw'):
+            while True:
+                found = next_of('textDocument/publishDiagnostics')['params']
+                if found['uri'] == f'file://{folder}/{name}':
+                    return [d['message'] for d in found['diagnostics']]
+
+        def write_without_a_pause(is_enough):
+            while not is_enough.wait(0.01):
+                send(**changed_on_disk(folder, 'a.tw'))
+
+        try:
+            send(id=1, method='initialize', params={'capabilities': {'workspace': {'didChangeWatchedFiles': {'dynamicRegistration': True}}}})
+            send(method='initialized', params={})
+            asked = next_of('client/registerCapability')
+            send(id=asked['id'], error={'code': -32601, 'message': 'not today'})
+            if 'not today' not in next_of('window/logMessage')['params']['message']:
+                return 'the error of the client is not told'
+            send(method='textDocument/didOpen', params={'textDocument': {'uri': uri, 'languageId': 'twinkle', 'version': 1, 'text': text}})
+            if found := diagnostics():
+                return f'at the start: {found}'
+            for content, expected in steps:
+                if content is None:
+                    os.remove(f'{folder}/lib.tw')
+                else:
+                    write('lib.tw', content)
+                # As several messages, each about another file too.
+                for name in ('a.tw', 'b.tw', 'c.tw'):
+                    send(**changed_on_disk(folder, 'lib.tw', name))
+                found = diagnostics()
+                if len(found) != (expected is not None) or expected and expected not in found[0]:
+                    return f'with lib.tw as {content!r}: {found}'
+                if expected and 'has an error' in expected:
+                    if 'type mismatch' not in str(found := diagnostics('lib.tw')):
+                        return f'for lib.tw, which has an error: {found}'
+            # The check has to come all the same.
+            write('lib.tw', steps[0][0])
+            is_enough = threading.Event()
+            writer = threading.Thread(target=write_without_a_pause, args=(is_enough,))
+            writer.start()
+            try:
+                if steps[0][1] not in str(found := diagnostics()):
+                    return f'while files change without a pause: {found}'
+            finally:
+                is_enough.set()
+                writer.join()
+            send(id=2, method='shutdown')
+            send(method='exit')
+            if more := [message for message in messages if 'method' in message]:
+                return f'more than one check for a change: {more}'
+            return None
+        except (EOFError, BrokenPipeError) as e:
+            return f'{e or "the server has ended"}'
+        finally:
+            limit.cancel()
+            p.kill()
 
 
 def talk(server, folder, seed):
@@ -139,6 +246,10 @@ def talk(server, folder, seed):
         batch.append(question(f'symbols {n}', 'documentSymbol', n, CONTENT_MODIFIED))
         if is_cancelled:
             batch.append({'method': '$/cancelRequest', 'params': {'id': n}})
+        # About a file that is not open. Nothing is different there, but the server has to look. It waits a moment before that,
+        # so at the end this comes before the file is saved, or the input would end first.
+        if choose.random() < 0.5:
+            batch.insert(0 if n == ROUNDS else choose.randrange(len(batch)), changed_on_disk(folder, 'closed.tw'))
         if choose.random() < 0.5:
             send(*batch)
         else:
@@ -192,10 +303,18 @@ def main():
             with open(f'{project}/{name}', 'w') as f:
                 f.write(text)
         failed = [(seed, wrong) for seed, wrong in enumerate(pool.map(lambda seed: talk(server, project, seed + 1), range(args.seeds)), 1) if wrong]
+        told = {}
+        for name, command in (('native', natively([server])), ('TWK', [os.path.abspath(args.twk), 'lsp'])):
+            place = f'{folder}/files of {name}'.replace(' ', '_')
+            os.mkdir(place)
+            told[name] = with_files_that_change(command, place)
+    for name, wrong in told.items():
+        if wrong:
+            print(f'FAILED {name}, files that change on disk: {wrong}')
     for seed, wrong in failed[:5]:
         print(f'FAILED seed {seed}: ' + '\n  '.join(wrong[:4]))
     print(f'{len(failed)} of {args.seeds} seeds failed' if failed else f'ok     the language server with {args.seeds} seeds')
-    return 1 if failed else 0
+    return 1 if failed or any(told.values()) else 0
 
 
 if __name__ == '__main__':

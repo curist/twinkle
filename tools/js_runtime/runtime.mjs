@@ -5,12 +5,11 @@
 // construct or inspect Wasm GC arrays/structs).
 //
 // Host-agnostic: all filesystem and stdin host imports are routed through an
-// injected `host` adapter (see tools/js_runtime/node_host.mjs for Node/Deno,
+// injected `host` adapter (see tools/js_runtime/node_host.mjs for Node,
 // or the playground's browser adapter). This module contains no `node:`
 // imports, so it loads unchanged in a browser/worker.
 //
 // Used by:
-//   - tools/js_runtime/deno_main.mjs  (Deno standalone CLI, host: nodeHost)
 //   - tools/js_runtime/node_main.mjs  (Node CLI, host: nodeHost)
 //   - tools/js_runtime/index.mjs      (embeddable library, host: nodeHost)
 
@@ -954,6 +953,9 @@ function makeHostImports(b, runtime) {
     start_tests: () => {
       throw new Error("only a native program can start native tests");
     },
+    start_tests_from_memory: () => {
+      throw new Error("only a native program can start native tests");
+    },
     next_result: () => {
       throw new Error("only a native program can start native tests");
     },
@@ -961,6 +963,10 @@ function makeHostImports(b, runtime) {
     become_program: () => {
       throw new Error("only a native program can hand over to another one");
     },
+    start_image: () => {
+      throw new Error("only a native program can start one from memory");
+    },
+    runs_images: () => 0,
     run_wasm: (...refs) => {
       const [bytes, opts] = childProgram(b, runtime, refs);
       return BigInt(runWasmBytes(bytes, opts));
@@ -1124,8 +1130,7 @@ function makeHostImports(b, runtime) {
     stdin_eof: () => runtime.stdinEof ? 1 : 0,
     stdout_write_bytes: (bytesRef) => {
       // Streams accept a Uint8Array chunk; each adapter's write() handles the
-      // platform write (fd write on Node, writeSync on Deno, postMessage in a
-      // worker), so no Buffer/fd handling is needed here.
+      // platform write (fd write on Node, postMessage in a worker), so no Buffer/fd handling is needed here.
       runtime.stdout.write(decodeByteArray(b, bytesRef));
     },
     stderr_write_bytes: (bytesRef) => {

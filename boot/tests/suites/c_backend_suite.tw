@@ -5,7 +5,7 @@ use @std.testing as runner
 
 use compiler.codegen.c.body.{empty_body}
 use compiler.codegen.c.expr.{CExpr, call, number}
-use compiler.codegen.c.host.{harmless, has_c_version}
+use compiler.codegen.c.host.{harmless, has_c_version, host_functions}
 use compiler.codegen.c.instructions.{reading, writing}
 use compiler.codegen.c.literals.{float64, int32, int64, string_line, string_lines}
 use compiler.codegen.c.module.{CFile, default_options, emit_c}
@@ -15,6 +15,9 @@ use compiler.codegen.c.values.{types_of}
 use compiler.codegen.c.versions.{is_in_c, place_in_state, versions_in_c}
 use compiler.codegen.codegen
 use compiler.codegen.linker.{LinkedModule, link, linked_symbol}
+use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.make_ssa.{finished}
+use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, FieldWrites, FuncDef, ImportDef, Instr, TypeDef, ValType}
@@ -621,12 +624,60 @@ fn test_the_missing_client_is_named_once() Result<Void, String> {
   )
 }
 
-// Programs can declare functions of `Math` as they like, but only the usual types work in C.
+// Programs can declare functions of the host as they like, but C only has them with its own types.
 fn test_host_functions_have_types() Result<Void, String> {
-  sin := ImportDef.{ module: "Math", name: "sin", as_sym: "s", params: [.F64], results: [.F64] }
-  try assert.is_true(has_c_version(sin))
-  sin.params = [.I64]
-  assert.is_false(has_c_version(sin))
+  pow := ImportDef.{
+    module: "Math",
+    name: "pow",
+    as_sym: "p",
+    params: [.F64, .F64],
+    results: [.F64],
+  }
+  try assert.is_true(has_c_version(pow))
+  other := pow
+  other.params = [.F64]
+  try assert.is_false(has_c_version(other))
+  other.params = [.F64, .I64]
+  try assert.is_false(has_c_version(other))
+  other = pow
+  other.results = []
+  try assert.is_false(has_c_version(other))
+
+  // C has one type for all references.
+  join := ImportDef.{
+    module: "twinkle_runtime",
+    name: "rename",
+    as_sym: "r",
+    params: [.Ref(false, .Named("rt_types__String")), .Anyref],
+    results: [.Ref(true, .Any)],
+  }
+  assert.is_true(has_c_version(join))
+}
+
+fn test_other_types_are_an_error() Result<Void, String> {
+  source :=
+    \\extern Math {
+    \\  fn pow(x: Float) Float
+    \\}
+    \\println(Math.pow(2.0))
+  linked := programs.link(try programs.compile_native(source))
+  wanted := "the host function `Math.pow` is declared as (Float) Float, and it is (Float, Float) Float"
+  try assert.equal(c_of(linked), .Err(wanted))
+
+  // Before there is any machine code.
+  assert.equal(
+    whole_program(
+      linked,
+      .Once,
+      fn(w) {
+        .Ok(finished(w))
+      },
+      chosen,
+    )
+      .map(fn(_) { "a program" })
+      .map_err(fn(problems) { problems.join("\n") }),
+    .Err(wanted),
+  )
 }
 
 fn test_a_program() Result<Void, String> {
@@ -634,7 +685,7 @@ fn test_a_program() Result<Void, String> {
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("\"hello\""))
   try assert.is_true(c.contains("int main("))
-  assert.is_true(c.contains("program, 0);"))
+  assert.is_true(c.contains(".run = program, .run_task = 0,"))
 }
 
 // The scheduler is in C, and runs the function of a task through one of the program.
@@ -642,7 +693,7 @@ fn test_a_program_with_tasks() Result<Void, String> {
   artifacts := try programs.compile_native("Task.spawn(fn() { println(\"hello\") }).await()\n")
   c := try c_of(programs.link(artifacts))
   try assert.is_true(c.contains("static tw_ref call(tw_ref function) {"))
-  assert.is_true(c.contains("program, call);"))
+  assert.is_true(c.contains(".run = program, .run_task = call,"))
 }
 
 // Each call says so, unless somebody has named the function as harmless. So nobody can forget a new one.
@@ -660,7 +711,8 @@ fn test_calls_that_reach_outside() Result<Void, String> {
 fn test_harmless_functions_exist() Result<Void, String> {
   for h in harmless {
     for name in h.names {
-      found := has_c_version(.{ module: h.module, name, as_sym: name, params: [], results: [] })
+      found := host_functions().any(fn(m) { m.module == h.module
+        and m.functions.any(fn(f) { f._0 == name }) })
       try assert.ok(found, "${h.module}.${name} is not there any more")
     }
     try assert.ok(h.why != "", "no reason for ${h.names}")
@@ -676,10 +728,10 @@ fn test_where_tests_begin() Result<Void, String> {
   options.starts = .ForBlocks(3)
   blocks := all_files(try emit_c(linked, options).map_err(fn(p) { p.join(" ") }))
   try assert.str_contains(blocks, "tw_tests_begin();")
-  try assert.str_contains(blocks, "tw_main_of_tests(3, argc")
+  try assert.str_contains(blocks, ".start = TW_HAS_TEST_BLOCKS, .test_blocks = 3,")
   options.starts = .AsTest
   whole := all_files(try emit_c(linked, options).map_err(fn(p) { p.join(" ") }))
-  assert.str_contains(whole, "tw_main_of_tests(0, argc")
+  assert.str_contains(whole, ".start = TW_IS_A_TEST,")
 }
 
 // C has the functions for raw memory, for real addresses. The ones for Wasm are left out.
@@ -936,6 +988,7 @@ pub fn suite() runner.Suite {
     .test("what is missing is named", test_what_is_missing_is_named)
     .test("the missing client is named once", test_the_missing_client_is_named_once)
     .test("host functions have types", test_host_functions_have_types)
+    .test("host functions with other types are an error", test_other_types_are_an_error)
     .test("calls that reach outside", test_calls_that_reach_outside)
     .test("harmless functions exist", test_harmless_functions_exist)
     .test("where a program with tests begins", test_where_tests_begin)

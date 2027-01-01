@@ -260,7 +260,7 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
     pad := repeat_str(" ", gutter_w)
 
     for h in report.help_lines {
-      lines = .append("${pad} = help: ${h}")
+      lines = .append("${pad} = help: ${h.replace("\n", "\n${pad}   ")}")
     }
   }
 
@@ -377,6 +377,23 @@ test "warning with primary span and help line, no color" {
     "  = help: run `twk lint --fix-unused-imports` to remove automatically",
   ])
   try assert.equal(out, expected)
+}
+
+test "help with lines of code" {
+  report := Report.{
+    severity: .Error,
+    title: "some error",
+    labels: [],
+    help_lines: ["add this:\n    a\n    b", "or nothing"],
+  }
+  expected := lines([
+    "error: some error",
+    "  = help: add this:",
+    "        a",
+    "        b",
+    "  = help: or nothing",
+  ])
+  try assert.equal(render(report, registry.empty(), no_color()), expected)
 }
 
 test "help line without labels" {

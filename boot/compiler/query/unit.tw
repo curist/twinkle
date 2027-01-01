@@ -32,6 +32,7 @@ use compiler.query.test_imports
 use compiler.query.uses
 use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
+use compiler.similar_names
 use compiler.test_blocks
 use compiler.unused_imports
 use compiler.unused_values
@@ -352,7 +353,7 @@ pub fn missing_imports(unit: Unit, dep_plan: DependencyPlan) MissingImports {
       (name, alias, span) := item.parts()
       reason: diag.MissingImportReason = case module.declared(name) {
         .Exported => continue,
-        .Nowhere => .NotThere,
+        .Nowhere => .NotThere(.{ similar: similar_names.closest(name, module.exported_names()) }),
         .Private => .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") }),
         .InExtern(block) => .InExtern(block),
       }

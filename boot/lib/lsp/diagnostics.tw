@@ -7,6 +7,7 @@
 use @std.json
 
 use compiler.query.diagnostics as query_diagnostics
+use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.protocol
 use lib.source.diagnostics as diag
 use lib.text.line_index
@@ -18,42 +19,57 @@ pub fn publish_diagnostics(
   version: Int?,
   index: line_index.LineIndex,
   diagnostics: Vector<query_diagnostics.Diagnostic>,
+  client: ClientCapabilities,
 ) json.Json {
   items := collect d in diagnostics {
-    diagnostic_to_json(index, d)
+    diagnostic_to_json(uri, index, d, client)
   }
-  protocol.notification(
-    "textDocument/publishDiagnostics",
-    .Some(
-      json.object([
-        ("uri", .Str(uri)),
-        ("version", version_to_json(version)),
-        ("diagnostics", .Array(items)),
-      ]),
-    ),
-  )
+  publication(uri, version, items)
 }
 
 pub fn clear_diagnostics(uri: String, version: Int?) json.Json {
+  publication(uri, version, [])
+}
+
+// A file that is not open has no version.
+fn publication(uri: String, version: Int?, items: Vector<json.Json>) json.Json {
+  fields: Vector<(String, json.Json)> = [("uri", .Str(uri))]
+
+  case version {
+    .Some(v) => fields = .append(("version", .Int(v))),
+    .None => {},
+  }
+
   protocol.notification(
     "textDocument/publishDiagnostics",
-    .Some(
-      json.object([
-        ("uri", .Str(uri)),
-        ("version", version_to_json(version)),
-        ("diagnostics", .Array([])),
-      ]),
-    ),
+    .Some(json.object(fields.append(("diagnostics", .Array(items))))),
   )
 }
 
-pub fn diagnostic_to_json(index: line_index.LineIndex, d: query_diagnostics.Diagnostic) json.Json {
+/// A diagnostic of the file `uri` with the lines `index`.
+pub fn diagnostic_to_json(
+  uri: String,
+  index: line_index.LineIndex,
+  d: query_diagnostics.Diagnostic,
+  client: ClientCapabilities,
+) json.Json {
   fields: Vector<(String, json.Json)> = [
     ("range", range_to_json(diagnostic_range(index, d))),
     ("severity", .Int(severity_to_lsp(d.severity))),
     ("source", .Str("twinkle")),
     ("message", .Str(d.message)),
   ]
+
+  if client.related_places and d.related.len() > 0 {
+    places := collect place in d.related {
+      range := index.byte_range_to_range(place.span.start(), place.span.end(), .Utf16)
+      json.object([
+        ("location", json.object([("uri", .Str(uri)), ("range", range_to_json(range))])),
+        ("message", .Str(place.text)),
+      ])
+    }
+    fields = .append(("relatedInformation", .Array(places)))
+  }
 
   case d.data {
     .Some(data) => {
@@ -78,12 +94,5 @@ fn severity_to_lsp(severity: diag.Severity) Int {
     .Warning => 2,
     .Info => 3,
     .Hint => 4,
-  }
-}
-
-fn version_to_json(version: Int?) json.Json {
-  case version {
-    .Some(v) => .Int(v),
-    .None => .Null,
   }
 }

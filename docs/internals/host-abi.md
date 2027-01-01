@@ -282,6 +282,8 @@ have to call back into it.
 | `twinkle_runtime.runs_wasm` | `() → (i32)` | True (1) if `run_wasm` works. In a native program it does not |
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 | `twinkle_runtime.become_program` | `(ref null $String, ref null $Array) → (ref $String)` | Only in native programs: the program at this path takes the place of the running one, with these arguments. Only returns if that does not work, with the reason as `run_process` has it. The native `twk run` ends with it |
+| `twinkle_runtime.start_image` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | Only in native programs: the running one starts once more in the same process and becomes the program in this [image](../design/running-from-memory.md#the-image), with these arguments. Only returns if that does not work, with the reason. A program that uses it has the loader for images in it |
+| `twinkle_runtime.runs_images` | `() → (i32)` | True (1) if `start_image` works on this system |
 
 The third arg of `run_wasm`, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
@@ -318,6 +320,7 @@ starts a new process. Programs that run as tests have no input and no terminal.
 | Only in native programs | Signature | Description |
 |---|---|---|
 | `twinkle_runtime.start_tests` | `(ref null $String, ref null $Array) → (ref $String)` | For `twk test`: start the native program at this path, which has test blocks or is a test program, with these arguments. Returns `""`, or why it does not start |
+| `twinkle_runtime.start_tests_from_memory` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | The same for a program in an [image](../design/running-from-memory.md#the-image), which a new start of the running one takes over in another process |
 | `twinkle_runtime.next_result` | `() → (ref $Array)` | Wait for the next test that ends: its number, and what `run_test` returns. Only the number if somebody interrupted it. After the last one, `""` and the exit code of the program |
 
 A native `twk` has no `test_program` and `run_test`. Its test program splits into a process for each test, see [the design](../design/test-blocks.md#native-tests).

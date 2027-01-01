@@ -172,7 +172,8 @@ static void add_words_outside(char *from, char *to) {
 // `words` the stacks of tasks that wait. What the threads have on their stacks and in registers is not among these: there an
 // address cannot be told from a number.
 static void each_place(void (*place)(tw_ref *), void (*weak)(tw_ref *), void (*words)(char *, char *)) {
-  for (uint32_t i = 0; i < tw_global_count; i++) place(tw_globals[i]);
+  tw_ref *const *globals = tw_program.globals;
+  for (uint32_t i = 0, count = tw_program.global_count; i < count; i++) place(globals[i]);
   for (struct tw_thread *t = tw_threads; t; t = t->next) place(&t->stack->cells_in_update);
   tw_each_task_place(place, weak, words);
 }
@@ -184,14 +185,14 @@ static void no_place(tw_ref *at) {}
 _Noreturn static void mistake(const char *what, int64_t at) {
   tw_only_one_ends();
   tw_flush_output();
-  fprintf(stderr, "error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
+  tw_say("error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
   if (at) {
     uint64_t *words = (uint64_t *)at;
     uint32_t type = words[0] & 0xFFFFFF;
-    fprintf(stderr, "  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
-            type < tw_type_count && tw_type_names[type] ? tw_type_names[type] : "no type of the program");
+    tw_say("  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
+            type < tw_program.type_count && tw_program.type_names[type] ? tw_program.type_names[type] : "no type of the program");
     for (int i = 1; i <= 8; i++) {
-      fprintf(stderr, "  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
+      tw_say("  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
               tw_collector_is_sound_reference(heap, (int64_t)words[i]) ? "" : "  no reference");
     }
   }
@@ -447,16 +448,16 @@ void tw_start_heap(void) {
     options.every = options.every_range ? 0 : strtoull(every, &end, 10);
     if (!options.every_range && (*end || !options.every)) tw_trap("TW_GC_EVERY has to be a number or `range`");
   }
-  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_types, tw_type_count, TW_LEAST_ALLOWANCE);
+  heap = tw_collector_create(ADDRESSES_PER_BYTE * (int64_t)heap_size, (int64_t)heap_size, (int64_t)tw_program.types, tw_program.type_count, TW_LEAST_ALLOWANCE);
 }
 
 void tw_end_heap(void) {
   say_what_was_searched();
   if (!options.stats) return;
-  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times, objects moved: %" PRIu64 " times and left %" PRIu64 " blocks\n",
+  tw_say("collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times, objects moved: %" PRIu64 " times and left %" PRIu64 " blocks\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
           (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared, stats.moves, stats.blocks_left);
-  fprintf(stderr, "while it waited: tidied %" PRIu64 " times, ended early %" PRIu64 " times, given back: %.1f MB, longest step to mark: %.2f ms, to choose: %.2f ms, to find places: %.2f ms, to move: %.2f ms, to give back: %.2f ms\n",
+  tw_say("while it waited: tidied %" PRIu64 " times, ended early %" PRIu64 " times, given back: %.1f MB, longest step to mark: %.2f ms, to choose: %.2f ms, to find places: %.2f ms, to move: %.2f ms, to give back: %.2f ms\n",
           stats.tidied, stats.ended_early, (double)stats.given_back / 0x1p20, (double)stats.longest_step[TW_MARKS] / 1e6, (double)stats.longest_step[TW_CHOOSES] / 1e6,
           (double)stats.longest_step[TW_FINDS_PLACES] / 1e6, (double)stats.longest_step[TW_MOVES] / 1e6, (double)stats.longest_step[TW_GIVES_BACK] / 1e6);
 }

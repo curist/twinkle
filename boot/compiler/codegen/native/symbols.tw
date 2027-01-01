@@ -18,21 +18,21 @@ pub fn of_c(name: String) String {
   "${of_c_prefix}${name}"
 }
 
-variable_prefix := "variable of c "
+address_prefix := "address of c "
 
-/// 8 bytes with the address of a variable of the runtime in C.
-pub fn variable_of_c(name: String) String {
-  "${variable_prefix}${name}"
+/// 8 bytes among the variables with the address of a function or variable of the runtime in C, which whoever loads the code fills in.
+pub fn address_of_c(name: String) String {
+  "${address_prefix}${name}"
 }
 
 /// What of the runtime in C a symbol stands for, by its name there.
-pub type InC = { FunctionOfC(String), VariableOfC(String) }
+pub type InC = { FunctionOfC(String), AddressOfC(String) }
 
 pub fn in_c(symbol: String) InC? {
   behind := fn(prefix: String) { symbol.slice(prefix.len(), symbol.len()) }
   cond {
     symbol.starts_with(of_c_prefix) => .Some(.FunctionOfC(behind(of_c_prefix))),
-    symbol.starts_with(variable_prefix) => .Some(.VariableOfC(behind(variable_prefix))),
+    symbol.starts_with(address_prefix) => .Some(.AddressOfC(behind(address_prefix))),
     _ => .None,
   }
 }

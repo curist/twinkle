@@ -116,10 +116,9 @@ _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_t
 _Noreturn void tw_report_plainly(void) {
   char *no = getenv("NO_COLOR");
   bool color = !no || !*no;
-  fputs(color ? "\033[31;1merror\033[0m: \033[1m" : "error: ", stderr);
-  fwrite(tw_report.message, 1, tw_report.length, stderr);
-  fputs(color ? "\033[0m\n" : "\n", stderr);
-  if (tw_program_runs) fputs("  (no Twinkle stack trace available)\n", stderr);
+  tw_say("%s", color ? "\033[31;1merror\033[0m: \033[1m" : "error: ");
+  tw_write_all(2, tw_report.message, tw_report.length);
+  tw_say("%s%s", color ? "\033[0m\n" : "\n", tw_program_runs ? "  (no Twinkle stack trace available)\n" : "");
 #ifdef TW_DEBUG_ABORT
   abort();
 #endif
@@ -137,35 +136,35 @@ const void *tw_trace_part(int64_t part, size_t *size) {
   if (part == 1) {
     // As numbers of 64 bits: how many tables there are, their addresses, and the trace.
     size_t tables = 0;
-    while (tw_call_tables[tables]) tables++;
+    while (tw_program.call_tables[tables]) tables++;
     size_t words = 1 + tables + tw_report.trace->count;
     uint64_t *all = malloc(words * sizeof *all);
     if (!all) tw_die("the system has no more memory");
     all[0] = tables;
-    for (size_t i = 0; i < tables; i++) all[1 + i] = (uint64_t)(uintptr_t)tw_call_tables[i];
+    for (size_t i = 0; i < tables; i++) all[1 + i] = (uint64_t)(uintptr_t)tw_program.call_tables[i];
     memcpy(all + 1 + tables, tw_report.trace->at, tw_report.trace->count * sizeof *all);
     *size = words * sizeof *all;
     return all;
   }
   if (part == 2) {
-    *size = tw_positions_size;
-    return tw_positions;
+    *size = tw_program.positions_size;
+    return tw_program.positions;
   }
   // A table starts with its size.
   uint32_t bytes;
-  memcpy(&bytes, tw_call_tables[part - 3], sizeof bytes);
+  memcpy(&bytes, tw_program.call_tables[part - 3], sizeof bytes);
   *size = bytes;
-  return tw_call_tables[part - 3];
+  return tw_program.call_tables[part - 3];
 }
 
-// In place of `tw_main`, which starts a program. The system and the runtime are ready long since.
-_Noreturn void tw_run_renderer(int argc, char **argv, uint32_t memory_pages, uint32_t most_pages, void (*program)(void),
-                               tw_ref (*call)(tw_ref)) {
-  program();
+// In place of `tw_main`, which starts a program. The system and the runtime are ready long since, and `tw_program` stays the one that failed.
+_Noreturn void tw_run_renderer(int argc, char **argv, const struct tw_program *renderer) {
+  renderer->run();
   tw_exit(1);
 }
 
 _Noreturn void tw_report_with_trace(void) {
+  if (!tw_program.call_tables) tw_report_plainly();
   // Also if the program takes its objects from malloc.
   size_t size = (size_t)1 << 30;
   struct tw_room *room = &TW_STATE->room;

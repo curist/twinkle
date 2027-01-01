@@ -1,0 +1,28 @@
+//! The image of a program, which runs from memory: all steps from the linked program to the bytes that `start_image` gets.
+
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.agreed
+use compiler.codegen.native.compile.{compile, place_for}
+use compiler.codegen.native.image
+use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.make_ssa.{finished}
+use compiler.codegen.native.program.{whole_program}
+use compiler.codegen.native.target.{Target}
+use compiler.codegen.native.traces
+use compiler.codegen.starts.{Starts}
+
+/// The image, or what the code generator has no support for yet. `project_root` is for the places in stack traces.
+pub fn make_image(linked: LinkedModule, starts: Starts, project_root: String, target: Target) Result<
+  Vector<Byte>,
+  Vector<String>,
+> {
+  program := try whole_program(linked, starts, fn(w) { compile(finished(w), target) }, chosen)
+  data := program.data()
+  data.positions = traces.positions(project_root, linked.debug_files, program.functions)
+  one := fn(message: String) {
+    [message]
+  }
+  placed := try place_for(program.functions, data, target).map_err(one)
+  names := agreed.all().map(fn(a) { a.name() })
+  image.image(program, placed, target, names, agreed.fingerprint()).map_err(one)
+}

@@ -185,6 +185,7 @@ fn format_lexer_error(registry: &FileRegistry, error: lexer::LexError) -> anyhow
         lexer::LexErrorKind::Semicolon => {
             "`;` is not used in Twinkle; leave it out, or start a new line".to_string()
         }
+        lexer::LexErrorKind::InvalidNumber(message) => message.to_string(),
         kind => format!("Lexer error: {:?}", kind),
     };
 

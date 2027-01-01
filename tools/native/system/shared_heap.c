@@ -708,7 +708,9 @@ static void make_many(struct worker *w) {
   }
 }
 
+struct tw_program with_tables(void (*run)(void), tw_ref (*run_task)(tw_ref)); // see without_main in check.py
 int main(int argc, char **argv) {
+  tw_program = with_tables(0, 0);
   for (size_t i = 0; argc == 2 && i < sizeof cases / sizeof *cases; i++) {
     if (cases[i].never_collects && !strcmp(argv[1], cases[i].name)) unsetenv("TW_GC_EVERY");
   }

@@ -37,7 +37,9 @@ fn own_names(paths: Vector<String>) Vector<String> {
 fn messages(d: Discovery) Vector<String> {
   collect found in d.diagnostics {
     at := found.kind.span()
-    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${found.kind.message()}"
+    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${found
+      .to_report()
+      .summary()}"
   }
 }
 
@@ -69,13 +71,12 @@ fn test_order() Result<Void, String> {
   try assert.equal(own_names(d.failed.keys()), ["no_syntax", "folder", "no_import"])
   found := messages(d)
   no_syntax := d.state.cache.file_ids["${files}/no_syntax.tw"].unwrap()
-  try assert.equal(found.len(), 4)
-  try assert.equal(found[0], "no_syntax parse ${no_syntax} 24-24: expected expression")
-  try assert.equal(found[1], "no_syntax parse ${no_syntax} 24-24: expected ')'")
-  try assert.str_starts_with(found[2], "no_import import ")
-  try assert.str_contains(found[2], "Cannot resolve module '.nothing_here'")
-  try assert.str_starts_with(found[3], "deep source ")
-  assert.str_contains(found[3], "Cannot read")
+  try assert.equal(found.len(), 3)
+  try assert.equal(found[0], "no_syntax parse ${no_syntax} 22-23: this `(` has no `)`")
+  try assert.str_starts_with(found[1], "no_import import ")
+  try assert.str_contains(found[1], "there is no module `.nothing_here`")
+  try assert.str_starts_with(found[2], "deep source ")
+  assert.str_contains(found[2], "cannot read")
 }
 
 fn test_same() Result<Void, String> {

@@ -423,11 +423,11 @@ fn test_writing() Result<Void, String> {
 
   // Machine code comes after what the whole program is asked for. Then somebody looks who calls whom, each function gets its turn behind those that it
   // calls, and at last come those that are still called.
-  ours := prepare(native).ours.len()
+  ours := prepare(native, .Once).ours.len()
   asked := runs_of(
     4,
     fn() {
-      known := prepare(native).linked
+      known := prepare(native, .Once).linked
       _ := calls.signatures(known)
       _ := program_of(known)
     },

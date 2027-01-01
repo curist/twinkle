@@ -1,0 +1,281 @@
+//! **All that the code of the native code generator and the runtime in C agree on.** Both sides take it from here: the generator looks up the functions
+//! that it calls, and `lines` writes the same list for clang, which refuses a runtime that has something else. So a wrong call is found when the
+//! runtime is compiled, and not when a program runs.
+//!
+//! `tools/native/twinkle_machine_code.h` includes what `lines` writes. `fingerprint` is the same on both sides as long as all of this is. Machine code
+//! only runs with a runtime that has the same one.
+
+use @std.crypto
+
+use compiler.codegen.c.declarations.{host_symbol, type_lines}
+use compiler.codegen.c.host.{host_functions, is_harmless}
+use compiler.codegen.c.type_ids.{types_of_headers}
+use compiler.codegen.c.values.{field_name}
+use compiler.codegen.c.versions.{versions_in_c}
+use compiler.codegen.codegen.{runtime_for}
+use compiler.codegen.linker.{link, linked_symbol}
+use compiler.codegen.native.image_form.{head_names, kind_number, type_names}
+use compiler.codegen.native.making.{kind_of}
+use compiler.codegen.native.objects
+use compiler.codegen.native.objects.{Objects, bytes_of}
+use compiler.codegen.native.ssa.{Kind, Signature, TrapReason}
+use compiler.codegen.native.symbols.{of_c, trap_function}
+use compiler.codegen.runtime.types as rt_types
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{TypeDef}
+
+pub type Agreed = {
+  Function(String, Signature),
+  /// A function of the host that somebody outside can notice. Programs with tests get another address for it, where the program splits first.
+  Outside(String, Signature),
+  // 8 bytes. The code only gets to know where they are.
+  Variable(String),
+}
+
+/// What `lines` does not say about the code and the memory that it finds, such as where the header of an object has its type, or what a field of an image
+/// means. Another number for each change of that.
+form := 1
+
+pub allocate_slowly := "allocate_slowly"
+
+pub grow_memory := "tw_memory_grow"
+
+pub array_filled := "new_array_filled"
+
+pub array_from_data := "new_array_from_data"
+
+pub copy_array := "copy_array"
+
+/// Keeps all registers, other than any function of C. The instructions for a check rely on it.
+pub stop_here := "stop_here"
+
+/// Between the runtime of a program with tests and the program itself.
+pub tests_begin := "tw_tests_begin"
+
+pub memory := "tw_memory"
+
+pub memory_size := "tw_memory_size"
+
+fn function(name: String, params: Vector<Kind>, results: Vector<Kind>) Agreed {
+  .Function(name, .{ params, results })
+}
+
+/// An image has the place in this list for each that its code uses.
+pub fn all() Vector<Agreed> {
+  of_generator := [
+    function(allocate_slowly, [.Int64], [.Reference]),
+    function(array_filled, [.Int64, .Int64, .Int64, .Int32], [.Reference]),
+    function(array_from_data, [.Int64, .Int64, .Int64, .Int64, .Int32, .Int32], [.Reference]),
+    function(copy_array, [.Int64, .Reference, .Int32, .Reference, .Int32, .Int32], []),
+    function(grow_memory, [.Int32], [.Int32]),
+    function(stop_here, [], []),
+    function(tests_begin, [], []),
+    .Variable(memory),
+    .Variable(memory_size),
+  ]
+  traps := [
+    TrapReason.DivisionByZero,
+    .RemainderByZero,
+    .QuotientTooLarge,
+    .FloatNotAnInt,
+    .NullReference,
+    .IllegalCast,
+    .IndexOutOfBounds,
+    .MemoryOutOfBounds,
+    .Unreachable,
+  ].map(fn(reason) {
+    function(trap_function(reason), [], [])
+  })
+
+  // With tasks it has all that it has without them, and more.
+  shared := runtime_for(.Anywhere).modules
+  of_runtime := versions_in_c().flat_map(fn(v) {
+    m := shared.find(fn(m) { m.namespace == v.namespace }).unwrap()
+    v.functions.map(fn(name) {
+      f := m.funcs.find(fn(f) { f.name == name }).unwrap()
+      function(linked_symbol(v.namespace, name), f.params.map(kind_of), f.results.map(kind_of))
+    })
+  })
+  of_host := host_functions().flat_map(fn(m) {
+    collect f in m.functions {
+      (name, params, results) := f
+
+      // Only the program that shows errors has it, and that is always C.
+      if name == "trace_part" {
+        continue
+      }
+      symbol := host_symbol(m.module, name)
+      signature := Signature.{ params: params.map(kind_of), results: results.map(kind_of) }
+      if is_harmless(m.module, name) {
+        Agreed.Function(symbol, signature)
+      } else {
+        .Outside(symbol, signature)
+      }
+    }
+  })
+  of_generator.concat(traps).concat(of_runtime).concat(of_host)
+}
+
+pub fn name(a: Agreed) String {
+  case a {
+    .Function(name, _) => name,
+    .Outside(name, _) => name,
+    .Variable(name) => name,
+  }
+}
+
+/// Of the functions, by their symbols.
+pub fn signatures(list: Vector<Agreed>) Dict<String, Signature> {
+  out: Dict<String, Signature> = Dict.new()
+  for a in list {
+    case a {
+      .Function(name, signature) => out[of_c(name)] = signature,
+      .Outside(name, signature) => out[of_c(name)] = signature,
+      .Variable(_) => {},
+    }
+  }
+  out
+}
+
+// ── For clang ──────────────────────────────────────────────────────────
+
+fn c_type(kind: Kind) String {
+  case kind {
+    .Int32 => "int32_t",
+    .Int64 => "int64_t",
+    .Float64 => "double",
+    .Reference => "tw_ref",
+  }
+}
+
+/// With several results, a function gives them in registers, and is called in another way.
+fn result(results: Vector<Kind>) (String, String) {
+  case results.len() {
+    0 => ("", "void"),
+    1 => ("", c_type(results[0])),
+    _ => {
+      if results != [Kind.Float64, .Int32] {
+        error("internal: twinkle.h has no struct for the results of a function of the runtime")
+      }
+      ("TW_RESULTS", "tw_results_di")
+    },
+  }
+}
+
+fn takes(params: Vector<String>) String {
+  if params.len() == 0 {
+    "void"
+  } else {
+    params.join(", ")
+  }
+}
+
+/// What a macro of C gets for a function: its name, how it is called, its result and its parameters.
+fn about(name: String, s: Signature) String {
+  (convention, gives) := result(s.results)
+  "${name}, ${convention}, ${gives}, (${takes(s.params.map(c_type))})"
+}
+
+fn row(a: Agreed) String {
+  case a {
+    .Function(name, s) => "  FUNCTION(${about(name, s)})",
+    .Outside(name, s) => {
+      names := collect i in 0..s.params.len() {
+        "p${i}"
+      }
+      params := collect kind, i in s.params {
+        "${c_type(kind)} ${names[i]}"
+      }
+
+      // Then as a function of the same kind that calls it has to write both.
+      "  OUTSIDE(${about(name, s)}, (${takes(params)}), (${names.join(", ")}))"
+    },
+    .Variable(name) => "  VARIABLE(${name})",
+  }
+}
+
+/// A list of functions and variables as a macro for C.
+pub fn list_lines(name: String, list: Vector<Agreed>) Vector<String> {
+  ["#define ${name}(FUNCTION, OUTSIDE, VARIABLE) \\"].concat([list.map(row).join(" \\\n")])
+}
+
+fn same(what: String, n: Int) String {
+  "_Static_assert(${what} == ${n}, \"the compiler believes something else of ${what}\");"
+}
+
+fn fields_line(name: String, fields: Vector<String>) String {
+  "#define ${name}(FIELD) ${fields
+    .map(fn(f) {
+      "FIELD(${f})"
+    })
+    .join(" ")}"
+}
+
+/// That clang puts each field of a type where the code looks for it.
+pub fn layout_checks(all: Objects, sym: String) Vector<String> {
+  s := all.shape(sym)
+  name := all.types.struct_name(sym)
+  ids := [same("ID_${name}", s.id), same("LAST_${name}", s.last)]
+  case s.element {
+    .Some(e) => ids
+      .append(same("offsetof(struct ${name}, at)", e.offset))
+      .append(same("sizeof(((struct ${name} *)0)->at[0])", bytes_of(e.width))),
+    .None => ids
+      .append(same("sizeof(struct ${name})", s.size))
+      .concat(
+        s.fields.flat_map(fn(f) {
+          i := s.fields.position(fn(g) { g.offset == f.offset }).unwrap()
+          field := field_name(f.def, i)
+          [
+            same("offsetof(struct ${name}, ${field})", f.offset),
+            same("sizeof(((struct ${name} *)0)->${field})", bytes_of(f.width)),
+          ]
+        }),
+      ),
+  }
+}
+
+/// The types that the headers of the runtime need. They are the same in all programs, with the same ids.
+fn types() Vector<TypeDef> {
+  linked := case link([rt_types.module()], .None) {
+    .Ok(linked) => linked,
+    .Err(_) => error("internal: the types of the runtime do not link"),
+  }
+  linked.types.filter(fn(td) { types_of_headers.contains(type_def_name(td)) })
+}
+
+fn lines_without_fingerprint() Vector<String> {
+  known := objects.objects_of(types())
+  ["// The form of the code: ${form}"]
+    .concat(type_lines(known.types, types()))
+    .append(same("TW_FIRST_OF_PROGRAM", objects.first_type_of_program))
+    .append(same("TW_IS_NO_TEST", kind_number(.Once)))
+    .append(same("TW_IS_A_TEST", kind_number(.AsTest)))
+    .append(same("TW_HAS_TEST_BLOCKS", kind_number(.ForBlocks(1))))
+    .concat(types().flat_map(fn(td) { layout_checks(known, type_def_name(td)) }))
+    .concat(
+      objects.all_in_state.map(fn(what) {
+        same(
+          "(long)offsetof(struct tw_state, ${what.name_in_state()}) - (long)sizeof(struct tw_state) + 1",
+          what.place_in_state(),
+        )
+      }),
+    )
+    .concat(list_lines("TW_AGREED", all()))
+    .append(fields_line("TW_HEAD_OF_IMAGE", head_names))
+    .append(fields_line("TW_TYPE_OF_IMAGE", type_names))
+}
+
+fn fingerprint_of(lines: Vector<String>) String {
+  crypto.sha256(lines.join("\n")).hex()
+}
+
+pub fn fingerprint() String {
+  fingerprint_of(lines_without_fingerprint())
+}
+
+/// Lines of C behind `twinkle.h`.
+pub fn lines() Vector<String> {
+  lines := lines_without_fingerprint()
+  lines.append("#define TW_FINGERPRINT \"${fingerprint_of(lines)}\"")
+}

@@ -97,6 +97,19 @@ pub fn keep_asked_after(disk: Disk, before: Int) Disk {
   disk
 }
 
+/// Whether each known file still has the text that is known. Files that nobody asked for are not missed.
+pub fn is_current(disk: Disk) Bool {
+  now := disk.next_round()
+  disk.files
+    .keys()
+    .all(fn(path) {
+      case (disk.files[path], now.read(path)) {
+        (.Some(known), .Ok(found)) => known.hash == found.hash,
+        _ => false,
+      }
+    })
+}
+
 pub fn exists(disk: Disk, path: String) Bool {
   case disk.files[path] {
     .Some(file) => file.round == disk.round or core_lib.exists(path) or fs.exists(path),
@@ -154,5 +167,5 @@ fn read_text(path: String) String!String {
 }
 
 fn cannot_read(e: fs.FsError) String {
-  "Cannot read ${e}"
+  "cannot read ${e}"
 }
