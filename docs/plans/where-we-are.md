@@ -23,14 +23,11 @@ Its complete run was stopped before the end. The linter, the examples in the doc
 3. **The clean-up of `tools/`** (`tidy-tools`). The lists of deliberate mistakes go, except those for our machine code, for the checks it leaves out, and for inlining. Nothing starts the old lists any more, but they are not deleted yet, and the changes have hardly been tested. `tools/compiler_mistakes.py` and `tools/seed_test.py` conflict with `retire-rust`. Then the script that moves everything runs: `boot/` becomes `src/`, and after that `tools/` gets its folders, each in commits of its own.
 4. **One complete run** over all of it, with Linux. Then `main` moves there.
 5. **Integer overflow stops the program** (`int-overflow`, with `left-out-results`). `+`, `-`, `*` and the unary `-` always check, and `wrapping_*` and `checked_*` say otherwise. Ready, but the author decides on the costs first, and the table with everything merged is missing. Without what our machine code leaves out, the compiler needs 1% more instructions on V8, 4% to 5% more through clang, and 4% to 5% more with our own code. It can be part of 0.24.0. Not run on the merged state: `suite`, `random`, `stop_in_collector`, `turns`, `benchmarks`, both lists of mistakes for machine code, and Linux.
-6. **The release 0.24.0.** Notes with everything that users see. The author publishes the npm package and version 0.3.0 of the tree-sitter grammar. Then `tools/seed.pin` gets the published version and checksum, and only then `main` is pushed: a fresh clone needs the published package.
+6. **Plain things that are missing in our machine code** (`plain-machine-code`, on top of `left-out-results`). `fib` needs 17.5 instructions for a call and clang 9.5. Each step is measured alone, and dropped if it gives nothing: registers saved in pairs, constants on the right of a comparison, `cbz` for zero, shifts for products with a power of two, no saving before a way out that needs none, a call of the function itself at its end, needless moves, and constants made again in each round of a loop.
+7. **The Python checks in `tools/native`** (`native-checks-as-tests`): which of them can be `test` blocks in Twinkle, now that `twk test` runs natively.
+8. **The release 0.24.0.** Notes with everything that users see. The author publishes the npm package and version 0.3.0 of the tree-sitter grammar. Then `tools/seed.pin` gets the published version and checksum, and only then `main` is pushed: a fresh clone needs the published package.
 
 New tests are written in Twinkle, as `test` blocks. Python is only for what a Twinkle program cannot do from inside.
-
-## The release after
-
-- **Plain things that are missing in our machine code**, on top of `left-out-results`. `fib` needs 17.5 instructions for a call and clang 9.5. Each step is measured alone, and dropped if it gives nothing: registers saved in pairs, constants on the right of a comparison, `cbz` for zero, shifts for products with a power of two, no saving before a way out that needs none, a call of the function itself at its end, needless moves, and constants made again in each round of a loop.
-- **The Python checks in `tools/native`**: which of them can be `test` blocks in Twinkle, now that `twk test` runs natively.
 
 ## After that
 
