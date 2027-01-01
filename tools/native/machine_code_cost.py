@@ -13,7 +13,7 @@ tools/native/machine_code/cost.tw. It stands for `twk` as a native program.
   than four times the work for the second one.** That is checked.
 
 For clang the C backend writes the same functions, and the cost of an almost empty program with the same types is taken away.
-What the C backend itself needs to write C is counted as well. Only on macOS with arm64.
+Ours puts functions in place of calls, which counts as SSA, and does not make those that nobody calls any more. What the C backend itself needs to write C is counted as well. Only on macOS with arm64.
 """
 import argparse
 import os
@@ -43,7 +43,8 @@ def build(folder, name, *options):
             shutil.copy(f'{HERE}/machine_code/{file}', f'{folder}/boot')
         with open(f'{folder}/boot/twinkle.toml', 'a') as f:
             f.write('\n[c]\n')
-    subprocess.run([f'{HERE}/build.sh', f'{folder}/boot/cost.tw', '-o', f'{folder}/{name}', *options], check=True)
+    # With one task, since a step would otherwise get what others do meanwhile.
+    subprocess.run([f'{HERE}/build.sh', f'{folder}/boot/cost.tw', '-o', f'{folder}/{name}', '-DTW_THREADS=1', *options], check=True)
     return f'{folder}/{name}'
 
 
