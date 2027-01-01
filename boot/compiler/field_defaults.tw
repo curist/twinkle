@@ -1,0 +1,74 @@
+//! Default values of fields: `port: Int = 8080` in the declaration of a record.
+//!
+//! Each one is a function without parameters in the module of the type, and a literal that leaves the field out calls it. So a
+//! default means the same everywhere, and it is computed for each record anew.
+
+use .ast.{Block, Expr, FunctionDecl, Module, RecordField, TypeDecl}
+
+/// `function` is the name of the function, and `body` what it does.
+pub type FieldDefault = .{ function: String, field: RecordField, body: Block }
+
+/// The name of the function for the default of a field. Nothing in a source can have it. `record` is the name of the record as
+/// `record_name` gives it.
+pub fn function_name(record: String, field: String) String {
+  "default ${record}.${field}"
+}
+
+/// The defaults in the declaration of a type, also in the records of its variants.
+pub fn field_defaults(decl: TypeDecl) Vector<FieldDefault> {
+  case decl.def {
+    .Record(fields) => of_fields(decl.name, fields),
+    .Sum(_) => decl
+      .record_variants()
+      .flat_map(fn(variant) {
+        case variant.fields[0].kind {
+          .Record(fields) => of_fields(decl.record_name(variant), fields),
+          _ => [],
+        }
+      }),
+    .Alias(_) => [],
+    .ErrorDef(_) => [],
+  }
+}
+
+/// The functions of a module, also those for defaults, in the order of the source.
+pub fn all_functions(module: Module) Vector<FunctionDecl> {
+  module.items.flat_map(fn(item) {
+    case item {
+      .Function(decl) => [decl],
+      .Type(decl) => field_defaults(decl).map(as_function),
+      .Use(_) => [],
+      .ExternFunction(_) => [],
+      .ExternType(_) => [],
+      .Stmt(_) => [],
+      .ErrorItem(_) => [],
+    }
+  })
+}
+
+fn of_fields(record: String, fields: Vector<RecordField>) Vector<FieldDefault> {
+  collect field in fields {
+    value: Expr = case field.default {
+      .Some(value) => value,
+      .None => continue,
+    }
+    body := Block.{ stmts: [], tail: .Some(value), span: value.span }
+    .{ function: function_name(record, field.name), field, body }
+  }
+}
+
+/// The function that computes the default.
+pub fn as_function(d: FieldDefault) FunctionDecl {
+  .{
+    is_pub: false,
+    test: .None,
+    name: d.function,
+    name_span: d.field.name_span,
+    type_params: [],
+    params: [],
+    return_type: .Some(d.field.ty),
+    body: d.body,
+    span: d.body.span,
+    doc: .None,
+  }
+}

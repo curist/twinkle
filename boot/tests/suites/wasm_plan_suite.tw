@@ -13,7 +13,7 @@ use compiler.codegen.wasm_plan_types.{CaptureEntry, FuncSigEntry, StringPoolEntr
 use compiler.core_ir.{FuncId, GlobalId, LocalId, Param, VariantId}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
-use compiler.resolver.{ResolvedEnv, ResolvedField, ResolvedTypeDef, TypeEntry}
+use compiler.resolver.{ResolvedEnv, ResolvedField, ResolvedTypeDef, TypeEntry, plain_field}
 use lib.source.span
 use tests.helpers.programs
 
@@ -98,9 +98,7 @@ fn env_with_two_records() ResolvedEnv {
   inner := TypeEntry.{
     id: .{ id: 10 },
     arity: 0,
-    def: .Some(
-      ResolvedTypeDef.Record("Inner", [], [ResolvedField.{ name: "value", ty: MonoType.Int }]),
-    ),
+    def: .Some(ResolvedTypeDef.Record("Inner", [], [plain_field("value", MonoType.Int)])),
     span: dummy_span(),
     is_extern: false,
     c_pointer: .None,
@@ -113,7 +111,7 @@ fn env_with_two_records() ResolvedEnv {
       ResolvedTypeDef.Record(
         "Outer",
         [],
-        [ResolvedField.{ name: "inner", ty: MonoType.Named(TypeId.{ id: 10 }, []) }],
+        [plain_field("inner", MonoType.Named(TypeId.{ id: 10 }, []))],
       ),
     ),
     span: dummy_span(),
@@ -132,12 +130,7 @@ fn env_with_recursive_record() ResolvedEnv {
       ResolvedTypeDef.Record(
         "Node",
         [],
-        [
-          ResolvedField.{
-            name: "next",
-            ty: MonoType.Optional(MonoType.Named(TypeId.{ id: 12 }, [])),
-          },
-        ],
+        [plain_field("next", MonoType.Optional(MonoType.Named(TypeId.{ id: 12 }, [])))],
       ),
     ),
     span: dummy_span(),
@@ -250,7 +243,7 @@ pub fn test_plan_record_type() Result<Void, String> {
   env := env_with_record(
     "Point",
     10,
-    [ResolvedField.{ name: "x", ty: MonoType.Int }, ResolvedField.{ name: "y", ty: MonoType.Int }],
+    [plain_field("x", MonoType.Int), plain_field("y", MonoType.Int)],
   )
   point_ty: MonoType = .Named(TypeId.{ id: 10 }, [])
   mono := mono1(0, point_ty)

@@ -87,6 +87,21 @@ pub fn has_contract_syntax(ty: MonoType) Bool {
   }
 }
 
+/// Whether the type parameter `name` is a part of the type.
+pub fn mentions_param(ty: MonoType, name: String) Bool {
+  case ty {
+    .Var(param) => param == name,
+    .Named(_, args) => args.any(fn(a) { a.mentions_param(name) }),
+    .Vector(inner) => inner.mentions_param(name),
+    .Dict(k, v) => k.mentions_param(name) or v.mentions_param(name),
+    .Function(params, ret) => ret.mentions_param(name)
+      or params.any(fn(p) { p.mentions_param(name) }),
+    .Optional(inner) => inner.mentions_param(name),
+    .Result(ok, err) => ok.mentions_param(name) or err.mentions_param(name),
+    _ => false,
+  }
+}
+
 pub fn mentions_never(ty: MonoType) Bool {
   case ty {
     .Never => true,

@@ -233,6 +233,11 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
       for f in fields {
         h = mix_word(h, keys.hash_text(f.name))
         h = mix_mono_type(h, f.ty)
+
+        // Which value it is matters to nobody else.
+        if f.default.is_some() {
+          h = mix_word(h, 1)
+        }
       }
 
       h
@@ -338,4 +343,12 @@ test "type definition change produces different fingerprint" {
   fp1 := fingerprint_of(src1)
   fp2 := fingerprint_of(src2)
   try assert.is_true(fp1 != fp2)
+}
+
+test "only whether a field has a default counts" {
+  without := fingerprint_of("pub type Point = .{ x: Int }")
+  one := fingerprint_of("pub type Point = .{ x: Int = 1 }")
+  other := fingerprint_of("pub type Point = .{ x: Int = 2 * 3 }")
+  try assert.is_true(without != one)
+  try assert.equal(one, other)
 }

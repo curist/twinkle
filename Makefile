@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes variants-without-name-mistakes inside-expressions-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes variants-without-name-mistakes inside-expressions-mistakes named-arguments-mistakes field-defaults-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -181,6 +181,10 @@ value-discarding-mistakes:
 # Mistakes in calls with names of arguments, each of which the tests have to notice, for the target/twk that exists.
 named-arguments-mistakes:
 	python3 tools/named_arguments_mistakes.py
+
+# Mistakes in defaults of fields, each of which the tests have to notice, for the target/twk that exists.
+field-defaults-mistakes:
+	python3 tools/field_defaults_mistakes.py
 
 # Mistakes in how `;` is reported and taken out, each of which the tests have to notice, for the
 # target/twk that exists.

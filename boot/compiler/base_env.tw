@@ -6,8 +6,8 @@ use compiler.imports
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{
-  FunctionSig, ResolvedEnv, ResolvedTypeDef, TypeEntry, method_entry, plain_resolved_type_params,
-  with_signature,
+  FunctionSig, ResolvedEnv, ResolvedTypeDef, TypeEntry, method_entry, plain_field,
+  plain_resolved_type_params, with_signature,
 }
 use compiler.signatures
 use compiler.signatures.{SignatureGroup}
@@ -112,7 +112,7 @@ fn builtin_type_entries() Vector<TypeEntry> {
       .Record(
         "Range",
         [],
-        [.{ name: "start", ty: .Int }, .{ name: "end", ty: .Int }, .{ name: "step", ty: .Int }],
+        [plain_field("start", .Int), plain_field("end", .Int), plain_field("step", .Int)],
       ),
     ),
   ]
@@ -126,7 +126,7 @@ fn builtin_type_entries() Vector<TypeEntry> {
         .Record(
           "IterItem",
           rtp_t,
-          [.{ name: "value", ty: t }, .{ name: "rest", ty: .Named(iterator_tid, [t]) }],
+          [plain_field("value", t), plain_field("rest", .Named(iterator_tid, [t]))],
         ),
       ),
       builtin_type_entry(
@@ -155,7 +155,7 @@ fn builtin_type_entries() Vector<TypeEntry> {
       builtin_type_entry(
         next_type_id,
         1,
-        .Record("Set", rtp_t, [.{ name: "entries", ty: .Dict(t, .Void) }]),
+        .Record("Set", rtp_t, [plain_field("entries", .Dict(t, .Void))]),
       ),
       builtin_type_entry(next_type_id, 1, .Record("Channel", rtp_t, [])),
       builtin_type_entry(
@@ -183,7 +183,7 @@ fn builtin_tuple_type_entries(start_id: Int) Vector<TypeEntry> {
       .Record(
         "Tuple2",
         plain_resolved_type_params(["A", "B"]),
-        [.{ name: "_0", ty: .Var("A") }, .{ name: "_1", ty: .Var("B") }],
+        [plain_field("_0", .Var("A")), plain_field("_1", .Var("B"))],
       ),
     ),
     builtin_type_entry(
@@ -192,11 +192,7 @@ fn builtin_tuple_type_entries(start_id: Int) Vector<TypeEntry> {
       .Record(
         "Tuple3",
         plain_resolved_type_params(["A", "B", "C"]),
-        [
-          .{ name: "_0", ty: .Var("A") },
-          .{ name: "_1", ty: .Var("B") },
-          .{ name: "_2", ty: .Var("C") },
-        ],
+        [plain_field("_0", .Var("A")), plain_field("_1", .Var("B")), plain_field("_2", .Var("C"))],
       ),
     ),
     builtin_type_entry(
@@ -206,10 +202,10 @@ fn builtin_tuple_type_entries(start_id: Int) Vector<TypeEntry> {
         "Tuple4",
         plain_resolved_type_params(["A", "B", "C", "D"]),
         [
-          .{ name: "_0", ty: .Var("A") },
-          .{ name: "_1", ty: .Var("B") },
-          .{ name: "_2", ty: .Var("C") },
-          .{ name: "_3", ty: .Var("D") },
+          plain_field("_0", .Var("A")),
+          plain_field("_1", .Var("B")),
+          plain_field("_2", .Var("C")),
+          plain_field("_3", .Var("D")),
         ],
       ),
     ),

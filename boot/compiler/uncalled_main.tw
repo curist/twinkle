@@ -22,6 +22,13 @@ pub fn uncalled_main(module: Module) Vector<LintFinding> {
       .any(fn(other) {
         block: Block = case other {
           .Function(f) => f.body,
+          .Type(t) => .{
+            stmts: collect value in t.default_values() {
+              .Expr(.{ expr: value, span: value.span })
+            },
+            tail: .None,
+            span: t.span,
+          },
           .Stmt(stmt) => .{ stmts: [stmt], tail: .None, span: decl.span },
           _ => return false,
         }

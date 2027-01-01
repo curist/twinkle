@@ -319,6 +319,10 @@ fn collect_used_names_type_decl(decl: TypeDecl, used: Cell<Dict<String, Bool>>) 
     .Record(fields) => {
       for f in fields {
         collect_used_names_type_expr(f.ty, used)
+        case f.default {
+          .Some(value) => collect_used_names_expr(value, used),
+          .None => {},
+        }
       }
     },
     .Sum(variants) => {
@@ -363,6 +367,10 @@ fn collect_used_names_type_expr(te: TypeExpr, used: Cell<Dict<String, Bool>>) {
     .Record(fields) => {
       for f in fields {
         collect_used_names_type_expr(f.ty, used)
+        case f.default {
+          .Some(value) => collect_used_names_expr(value, used),
+          .None => {},
+        }
       }
     },
     .Sum(variants) => {

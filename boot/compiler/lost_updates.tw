@@ -37,6 +37,7 @@ pub fn lost_updates(module: Module, checked: CheckResult, source: String) Vector
     fn(found: Vector<LintFinding>, item) {
       case item {
         .Function(decl) => ctx.in_block(found, decl.body),
+        .Type(decl) => decl.default_values().fold(found, fn(acc, e) { ctx.in_expr(acc, e) }),
         .Stmt(stmt) => stmt.fold_stmt(
           found,
           fn(acc, e) { ctx.in_expr(acc, e) },

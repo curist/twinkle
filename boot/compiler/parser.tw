@@ -775,12 +775,23 @@ fn parse_type_record_fields(c: Cursor) RecordFieldsParse {
     ty_parsed := parse_type_expr(c)
     diagnostics_out = .concat(ty_parsed.diagnostics)
     c = ty_parsed.cursor
-    field_span := c.tokens[field_start].span.merge(ty_parsed.value.span)
+    default: Expr? = .None
+    end := ty_parsed.value.span
+
+    if c.kind() == .Eq {
+      value_parsed := parse_expr_in(c.advance(), "default of a field")
+      diagnostics_out = .concat(value_parsed.diagnostics)
+      c = value_parsed.cursor
+      default = .Some(value_parsed.value)
+      end = value_parsed.value.span
+    }
+
     fields = .append(
       RecordField.{
         name: field_name,
         ty: ty_parsed.value,
-        span: field_span,
+        default,
+        span: c.tokens[field_start].span.merge(end),
         name_span: field_name_span,
       },
     )

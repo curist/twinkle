@@ -2,7 +2,8 @@
 //! works for a module with errors.
 
 use compiler.ast.{
-  Block, Expr, Item, Module, Param, Pattern, RecordEntry, Stmt, TypeDef, TypeExpr, TypeParam,
+  Block, Expr, Item, Module, Param, Pattern, RecordEntry, RecordField, Stmt, TypeDef, TypeExpr,
+  TypeParam,
 }
 use compiler.query.occurrence_build
 
@@ -81,11 +82,24 @@ fn in_signature(used: Used, params: Vector<Param>, return_type: TypeExpr?) Used 
 
 fn in_type_def(used: Used, def: TypeDef) Used {
   case def {
-    .Record(fields) => used.in_types(fields.map(fn(f) { f.ty })),
+    .Record(fields) => used.in_fields(fields),
     .Sum(variants) => variants.fold(used, fn(acc: Used, v) { acc.in_types(v.fields) }),
     .Alias(ty) => used.in_type(ty),
     .ErrorDef(_) => used,
   }
+}
+
+fn in_fields(used: Used, fields: Vector<RecordField>) Used {
+  for f in fields {
+    used = .in_type(f.ty)
+
+    case f.default {
+      .Some(value) => used = .in_expr(value),
+      .None => {},
+    }
+  }
+
+  used
 }
 
 fn in_annotation(used: Used, ty: TypeExpr?) Used {
@@ -101,7 +115,7 @@ fn in_type(used: Used, ty: TypeExpr) Used {
     .Path(path) => used.in_path(path.segments),
     .Applied(path, args) => used.in_path(path.segments).in_types(args),
     .Function(params, ret) => used.in_types(params).in_type(ret),
-    .Record(fields) => used.in_types(fields.map(fn(f) { f.ty })),
+    .Record(fields) => used.in_fields(fields),
     .Sum(variants) => variants.fold(used, fn(acc: Used, v) { acc.in_types(v.fields) }),
     .Optional(inner) => used.in_type(inner),
     .Result(ok, err) => used.in_type(ok).in_type(err),

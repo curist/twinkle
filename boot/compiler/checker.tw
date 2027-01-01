@@ -24,6 +24,7 @@ use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, Meth
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
+use .field_defaults.{FieldDefault, field_defaults}
 use .function_id.{FunctionId, builtin_function, builtin_module}
 use .graph_scc.{strongly_connected}
 use .lint_finding.{LintFinding}
@@ -142,7 +143,7 @@ pub type ShortForm = .{
 // assignment cannot rebind them.
 pub type Boundary = .{ first: Int, kind: BoundaryKind, errors: TryErrors }
 
-pub type BoundaryKind = { Function, Defer }
+pub type BoundaryKind = { Function, Defer, FieldDefault }
 
 /// What a `try` does with an error. A function returns it to its caller. A test and the top-level statements
 /// have none, so they end there and the error is shown. A test also fails at `.None`: who reads the report has the
@@ -293,6 +294,7 @@ fn pop_scope(ctx: InferCtx) InferCtx {
 fn enter(ctx: InferCtx, kind: BoundaryKind) InferCtx {
   errors := case kind {
     .Function => TryErrors.Returned,
+    .FieldDefault => TryErrors.Returned,
     .Defer => ctx.boundary.errors,
   }
   ctx.boundary = .{ first: ctx.locals.len(), kind, errors }
@@ -1113,10 +1115,10 @@ fn unknown_short_form(ctx: InferCtx, expr: Expr) DiagKind {
     .Record(entries) => {
       owner := ctx.only_type(fn(def) {
         case def {
-          .Record(_, _, fields) => fields.len() == entries.len()
-            and fields.all(fn(f) {
-              entries.any(fn(e) { e.name == f.name })
-            }),
+          .Record(_, _, fields) => entries.all(fn(e) {
+            fields.any(fn(f) { f.name == e.name })
+          })
+            and fields.all(fn(f) { f.default.is_some() or entries.any(fn(e) { e.name == f.name }) }),
           _ => false,
         }
       })
@@ -4559,7 +4561,7 @@ fn check_record_lit(
 
           // Check missing fields
           for f in fields {
-            if !entries.any(fn(e) { e.name == f.name }) {
+            if f.default.is_none() and !entries.any(fn(e) { e.name == f.name }) {
               cur_diags = .append(.Error(.MissingField(.{ span: s, name: f.name, ty: zonked })))
             }
           }
@@ -7818,8 +7820,8 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       r.ctx.synth_operator(.BitNot, r.ty, operand.span, r.ty, operand.span, s, r.diags)
     },
     .Try => {
-      if ctx.boundary.kind == .Defer {
-        return ctx.synth_try_in_defer(operand, s, diags)
+      if ctx.boundary.kind != .Function {
+        return ctx.synth_stuck_try(operand, s, diags)
       }
 
       if ctx.boundary.errors != .Returned {
@@ -7951,10 +7953,11 @@ fn synth_try_outside(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKi
   }
 }
 
-fn synth_try_in_defer(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+// A `try` where nobody is that the error could go to.
+fn synth_stuck_try(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
   r := ctx.synth(operand, diags)
   r.diags = .append(
-    cannot_leave_defer("try", s, "use `case`, or call a function that handles the error"),
+    ctx.cannot_leave("try", s, "use `case`, or call a function that handles the error"),
   )
 
   case zonk(r.ty, r.ctx.subst) {
@@ -8474,6 +8477,31 @@ fn cannot_leave_defer(what: String, span: Span, help: String) DiagKind {
   )
 }
 
+// The same for the default of a field: it is no function, as far as the source shows.
+fn cannot_leave_default(what: String, span: Span, help: String) DiagKind {
+  invalid_control_flow(
+    span,
+    "`${what}` cannot leave the default of a field",
+    ["a default always gives a value", help],
+  )
+}
+
+fn cannot_leave(ctx: InferCtx, what: String, span: Span, help: String) DiagKind {
+  if ctx.boundary.kind == .FieldDefault {
+    cannot_leave_default(what, span, help)
+  } else {
+    cannot_leave_defer(what, span, help)
+  }
+}
+
+fn stuck_return(ctx: InferCtx, span: Span) DiagKind {
+  if ctx.boundary.kind == .FieldDefault {
+    cannot_leave_default("return", span, "use `if` or `case`, or call a function")
+  } else {
+    cannot_jump_out("return", span)
+  }
+}
+
 // The same for a statement.
 fn cannot_jump_out(what: String, span: Span) DiagKind {
   cannot_leave_defer(what, span, "use `if` for what comes after it, or call a function")
@@ -8666,8 +8694,8 @@ fn check_let_pattern(lp: LetPatternStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  if ctx.boundary.kind == .Defer {
-    diags = .append(cannot_jump_out("return", rs.span))
+  if ctx.boundary.kind != .Function {
+    diags = .append(ctx.stuck_return(rs.span))
 
     return case (rs.value, ctx.current_ret) {
       (.Some(val), .Some(ret_ty)) => ctx.check_part(val, ret_ty, diags),
@@ -8819,6 +8847,18 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
     },
     .None => .{ ctx, diags },
   }
+}
+
+fn check_field_default(ctx: InferCtx, d: FieldDefault, diags: Vector<DiagKind>) CheckOut {
+  sig := case ctx.env.functions[d.function] {
+    .Some(sig) => sig,
+    .None => return .{ ctx, diags },
+  }
+  inside := ctx.enter(.FieldDefault).push_scope()
+  inside.current_ret = sig.ret
+  inside.type_var_scope = sig.type_params
+  r := check_body(d.body, sig.ret.unwrap_or(.ErrorType), inside, diags)
+  .{ ctx: r.ctx.pop_scope(), diags: r.diags }
 }
 
 // The type that the body gives, in the scope of the function. `ret` is linked to it.
@@ -10170,6 +10210,13 @@ fn check_module_functions(module: Module, ctx: InferCtx, diags: Vector<DiagKind>
         r := check_function(decl, ctx, diags)
         ctx = r.ctx
         diags = r.diags
+      },
+      .Type(decl) => {
+        for d in field_defaults(decl) {
+          r := ctx.check_field_default(d, diags)
+          ctx = r.ctx
+          diags = r.diags
+        }
       },
       _ => {},
     }

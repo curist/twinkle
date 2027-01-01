@@ -10,6 +10,7 @@ use lib.source.span.{Span}
 use .ast.{
   Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, argument_values, type_param_names,
 }
+use .field_defaults.{all_functions}
 use .function_id.{FunctionId}
 use .mono_type.{MonoType, TypeId}
 use .needs.{KeyUse}
@@ -251,6 +252,10 @@ fn keys_in_code(env: ResolvedEnv, module: Module) Vector<KeyError> {
         scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
         found = scope.types_in_block(found, decl.body)
       },
+      .Type(decl) => {
+        scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
+        found = decl.default_values().fold(found, fn(acc, e) { scope.types_in_expr(acc, e) })
+      },
       .Stmt(stmt) => found = TypeScope.{ env, type_vars: [] }.types_in_stmt(found, stmt),
       _ => {},
     }
@@ -373,13 +378,14 @@ pub fn key_errors(typed: TypedModule, in_expressions: Bool) KeyErrors {
   found := Inferred.{ sources: [], others: [] }
   statements := Inferred.{ sources: [], others: [] }
 
+  for decl in all_functions(typed.module) {
+    own := typed.keys_in_block(.{ sources: [], others: [] }, decl.body)
+    found.sources = .concat(own.sources)
+    found.others = .concat(own.others)
+  }
+
   for item in typed.module.items {
     case item {
-      .Function(decl) => {
-        own := typed.keys_in_block(.{ sources: [], others: [] }, decl.body)
-        found.sources = .concat(own.sources)
-        found.others = .concat(own.others)
-      },
       .Stmt(stmt) => statements = typed.keys_in_stmt(statements, stmt),
       _ => {},
     }

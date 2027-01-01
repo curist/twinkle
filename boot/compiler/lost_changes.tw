@@ -43,6 +43,7 @@ pub fn with_lost_changes(lints: Vector<LintFinding>, module: Module, known: Know
           found := acc.concat(ctx.in_body(.Some(decl), param_variables(decl.params), decl.body))
           ctx.in_block(found, decl.body)
         },
+        .Type(decl) => decl.default_values().fold(acc, fn(found, e) { ctx.in_expr(found, e) }),
         .Stmt(stmt) => ctx.in_stmt(acc, stmt),
         _ => acc,
       }

@@ -11,6 +11,8 @@ use compiler.ast.{
   Argument, Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern,
   RecordEntry, Stmt, TypeExpr, argument_values, param_variables,
 }
+use compiler.field_defaults.{field_defaults}
+use compiler.left_out_fields.{left_out_fields}
 use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -105,13 +107,19 @@ pub fn lint_module(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoTyp
   for item in module.items {
     case item {
       .Function(decl) => {
-        out = .concat(lint_record_copy(decl, env, source))
+        out = .concat(lint_record_copy(decl, cur))
         out = .concat(lint_constant_fn(decl, module, source))
 
         fn_ctx := in_function.with_params(decl.params)
         fn_ctx.types = param_types(decl)
         out = .concat(lint_block(decl.body, fn_ctx))
         out = .concat(lint_redundant_prefix_decl(decl, env, source))
+      },
+      .Type(decl) => {
+        for d in field_defaults(decl) {
+          out = .concat(lint_block(d.body, in_function))
+          out = .concat(lint_redundant_prefix_decl(d.as_function(), env, source))
+        }
       },
       .Stmt(stmt) => {
         out = .concat(lint_stmt(stmt, cur))
@@ -342,6 +350,11 @@ fn collect_name_refs(module: Module, name: String) NameRefs {
   for item in module.items {
     case item {
       .Function(decl) => out = .merge_name_refs(refs_in_block(decl.body, name)),
+      .Type(decl) => {
+        for d in field_defaults(decl) {
+          out = .merge_name_refs(refs_in_block(d.body, name))
+        }
+      },
       .Stmt(stmt) => out = .merge_name_refs(refs_in_stmt(stmt, name)),
       _ => {},
     }
@@ -2454,7 +2467,8 @@ fn inline_copy_finding_for_let(block: Block, i: Int, ls: LetStmt, ctx: LintCtx) 
         .None => false,
       }
       self_rebind := ls.is_rebind and ls.name == dom.src
-      sound := self_rebind or !source_used_after(block, i, dom.src)
+      sound := (self_rebind or !source_used_after(block, i, dom.src))
+        and !ctx.leaves_fields_out(ls.value, entries)
 
       if dom.majority and type_ok and sound {
         .Some(
@@ -3009,9 +3023,18 @@ fn copy_finding(decl: FunctionDecl, rec_type: String, edits: Vector<FixEdit>) Ve
   ]
 }
 
+// Whether the record literal leaves the value of a field to its default. Then it is no copy with changes: who changes the
+// original keeps the value that this field has there.
+fn leaves_fields_out(ctx: LintCtx, literal: Expr, entries: Vector<RecordEntry>) Bool {
+  case ctx.type_map[literal.id] {
+    .Some(ty) => left_out_fields(ctx.env, ty, entries).len() > 0,
+    .None => false,
+  }
+}
+
 type RecordResult = .{ rec_type: String, entries: Vector<RecordEntry> }
 
-fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector<LintFinding> {
+fn lint_record_copy(decl: FunctionDecl, ctx: LintCtx) Vector<LintFinding> {
   // The result expression is the body's trailing expression.
   result := case decl.body.tail {
     .Some(e) => e,
@@ -3035,8 +3058,12 @@ fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector
     .None => return [],
   }
 
+  if ctx.leaves_fields_out(result, found.entries) {
+    return []
+  }
+
   written := fn(ty: TypeExpr?) {
-    ty.map(fn(t) { source.slice(t.span.start(), t.span.end()) })
+    ty.map(fn(t) { ctx.source.slice(t.span.start(), t.span.end()) })
   }
 
   // Flag if some parameter of the same type is copied field-by-field. One with other type arguments cannot be rebound.
@@ -3044,7 +3071,7 @@ fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector
     same_type := param.ty.is_some() and written(param.ty) == written(decl.return_type)
 
     if same_type and is_copy_rebuild(param.name, found.entries) {
-      edits := updated_copy_edits(param.name, found.entries, result, source)
+      edits := updated_copy_edits(param.name, found.entries, result, ctx.source)
       return copy_finding(decl, found.rec_type, edits)
     }
   }

@@ -807,7 +807,7 @@ pub fn suite() runner.Suite {
             resolver.ResolvedTypeDef.Record(
               "dep.Point",
               [],
-              [resolver.ResolvedField.{ name: "x", ty: mono_type.MonoType.Int }],
+              [resolver.plain_field("x", mono_type.MonoType.Int)],
             ),
           ),
           span: span.new(0, 0, 0),
