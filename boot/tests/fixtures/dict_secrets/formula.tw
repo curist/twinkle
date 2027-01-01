@@ -1,0 +1,68 @@
+// The hash of texts of at most 16 bytes, calculated again from docs/design/dict-hash.md, for the secrets that `dict_secrets.tw` puts in. Ends with the
+// length of the first text that has another one, and 1 more.
+use @std.proc
+
+use .hooks
+
+low := 0xffffffff
+
+// The constants of wyhash v3.
+secrets := [
+  6380440055042464963,
+  -1800455987208640293,
+  -6884282663029611473,
+  -8167223561372836125,
+  6380440055042464963,
+  -1800455987208640293,
+]
+
+fn four(s: Vector<Byte>, at: Int) Int {
+  s[at].to_int() | s[at + 1].to_int() << 8 | s[at + 2].to_int() << 16 | s[at + 3].to_int() << 24
+}
+
+fn words(s: Vector<Byte>) (Int, Int) {
+  n := s.len()
+  cond {
+    n >= 4 => {
+      middle := n >> 3 << 2
+      last := n - 4
+      (four(s, 0) << 32 | four(s, middle), four(s, last) << 32 | four(s, last - middle))
+    },
+    n > 0 => (s[0].to_int() << 16 | s[n >> 1].to_int() << 8 | s[n - 1].to_int(), 0),
+    _ => (0, 0),
+  }
+}
+
+fn product(word: Int, i: Int) Int {
+  secrets[i].wrapping_add(word >> 32 & low).wrapping_mul(secrets[i + 1].wrapping_add(word & low))
+}
+
+fn fold(x: Int) Int {
+  x ^ x >> 16
+}
+
+fn expected(s: Vector<Byte>) Int {
+  (a, b) := words(s)
+  sum := product(a, 0)
+    .wrapping_add(product(b, 2))
+    .wrapping_add(s.len().wrapping_mul(secrets[4]))
+    .wrapping_add(secrets[5])
+  half := fold(fold(sum >> 32 & low) * 73244475 & low)
+  half << 32 | half
+}
+
+// Only a program with a dict has a hash.
+seen: Set<String> = Set.new()
+
+for n in 0..17 {
+  for start in 0..40 {
+    bytes := collect i in 0..n {
+      Byte.from_int((start * 31 + i * i * 7 + i) % 128).unwrap()
+    }
+    text := String.from_utf8(bytes).unwrap()
+    seen = .insert(text)
+    if !seen.contains(text) or hooks.hash_text(text) != expected(bytes) {
+      proc.exit(n + 1)
+    }
+  }
+}

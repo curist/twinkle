@@ -18,6 +18,7 @@ ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
 CHOICES = f'{NATIVE}/choices.tw'
 FAILURES = f'{NATIVE}/failures.tw'
+JOINED = f'{NATIVE}/joined_blocks.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
 KNOWN_KEYS = f'{NATIVE}/known.tw'
@@ -150,6 +151,10 @@ MISTAKES = [
     ('a far jump goes one word too far', ENCODE, 'jump_word(starts[j.to.id] - here - 1)', 'jump_word(starts[j.to.id] - here)'),
     # Rows of questions
     # The order of blocks
+    ('the start of a loop is joined with a block that others lead to', JOINED, ' or ways[next] != 1', ''),
+    ('the second part of the start has no arguments', JOINED, 'new[p.id] = new[args[i].id]', ''),
+    ('only steps know the names of the second part', JOINED, '    b.end = .end_with_values(new)\n', ''),
+    ('the start of a loop stays in two blocks', JOINED, 'if next <= at or ways[next] != 1 {', 'if true {'),
     ('failures stay where they are', FAILURES, '.Trap(_) => true,', '.Trap(_) => false,'),
     ('a block is a failure if one of its ways is', FAILURES, 'fails[yes.id] and fails[no.id]', 'fails[yes.id] or fails[no.id]'),
     ('only the last way of a choice counts', FAILURES, 'fails[other.id] and blocks.all(fn(to) { fails[to.id] })', 'fails[other.id]'),

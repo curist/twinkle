@@ -79,7 +79,7 @@ The reason, for the first formula:
   value for `x` is that plus something else random. The upper halves of both are independent.
 
 For strings the difference has more terms of the same kind, and the length is one of them. The steps
-at the end only give the values of `t` other names. `dict_secrets_suite.tw` checks both formulas for
+at the end only give the values of `t` other names. `dict_secrets.tw` checks both formulas for
 all secrets and all pairs of keys, with halves of two bits and of one.
 
 It follows that on average, over the secrets, a set of keys has no more pairs of keys with one place
@@ -112,10 +112,10 @@ no way to choose keys that meet.
 
 ## Tests
 
-`boot/tests/suites/dict_secrets_suite.tw` replaces the function that draws the secrets, in a
+`boot/tests/programs/dict_secrets.tw` replaces the function that draws the secrets, in a
 program that is already linked. It uses this to run programs with several secrets, and to count the
 steps of dicts for keys that were chosen for known secrets. With secrets that make the halves of a key
 interchangeable it gets keys with one hash. Neither the compiler nor a runtime has an
-option for it. `tools/js_runtime/dict_secrets.test.mjs` does the same from the side of the host.
+option for it. For known secrets it also calculates the hash of short strings again. `tools/js_runtime/dict_secrets.test.mjs` does the same from the side of the host.
 
 The stage0 compiler, which only builds the boot compiler, keeps a hash with public constants.

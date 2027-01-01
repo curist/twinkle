@@ -266,6 +266,8 @@ plus 2^31 times that constant. So one question in front of the loop is enough, a
 
 A check can go where the compiler knows that the result fits. **Nothing of this is needed for the change.** In the order of what it is worth:
 
+Our own machine code does this now, for points 2 to 4 and for a product with 1, see [Results that fit](../plans/known-facts.md#results-that-fit).
+
 1. **The variable of a loop.** In `for i in a..b`, `i + 1` is at most `b`. The compiler makes this addition itself and knows it from the start. Most additions in tight loops are of this kind.
 2. **Lengths.** `xs.len()` is between 0 and 2^31. So `xs.len() - 1` and `xs.len() + n` for a small `n` always fit.
 3. **Bytes and masks.** A `Byte` is at most 255, `x & 0xFF` too, `x % 10` between -9 and 9, `x >> 32` fits 32 bits. This is most of the arithmetic in lexers and codecs, and nearly all of SHA-256.

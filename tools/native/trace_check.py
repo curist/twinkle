@@ -42,6 +42,8 @@ CASES = {
     'unbound.tw': ['a text', 'its length', 'a longer text', 'a vector', 'an argument', 'a field', 'kept', 'an option', 'an enum', 'a function',
                    'a dict', 'a cell', 'a tuple', 'a part of a record', 'the same', 'nothing', 'no use', 'a number', 'a float', 'a flag', 'a byte', 'behind a check',
                    'by a function value', 'in a closure', 'in a task'],
+    'does_not_fit.tw': ['a sum', 'a difference', 'a product', 'a negated number', 'the first of two', 'the second of two', 'in a loop', 'not used',
+                        'in a function value', 'at the top', 'in a task', 'in a task that nobody waits for', 'caught'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],
     'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',

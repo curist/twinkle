@@ -8,11 +8,12 @@
 //!
 //! A search from the question back to what is known, as in "ABCD: Eliminating Array Bounds Checks on Demand" by Bodik, Gupta and Sarkar. Whoever finds
 //! no answer leaves the question in the program. All numbers have a sign here. A sum could go over the end of its 64 bits, so each rule has to say why
-//! it does not, mostly since a number is small, see `small_numbers`.
+//! it does not, mostly since a number is small, see `small_numbers`. Sums of 32 bits follow the same rules, with their own end.
 
 use compiler.codegen.native.known.{Form, Known, Walk}
 use compiler.codegen.native.small_numbers.{largest_start}
-use compiler.codegen.native.ssa.{Value}
+use compiler.codegen.native.ssa.{Arithmetic, Value}
+use compiler.codegen.native.widths.{all_of, unknown}
 
 // How many steps back are looked at. The benchmarks win nothing with more than 4, and more cost nothing, see tools/native/known_values_limits.py.
 deepest := 8
@@ -85,10 +86,11 @@ fn with_limits(known: Known, w: Walk, form: Form, is_so: Bool) Known {
     } else {
       with_most(known, w, y, x, 0)
     },
-    .IsLessUnsigned(x, y) => if is_so and is_at_least(known, w, y, 0, deepest) {
-      with_most(with_least(known, w, x, 0), w, x, y, -1)
-    } else {
-      known
+    .IsLessUnsigned(x, y) => cond {
+      !is_at_least(known, w, y, 0, deepest) => known,
+      is_so => with_most(with_least(known, w, x, 0), w, x, y, -1),
+      is_at_least(known, w, x, 0, deepest) => with_most(known, w, y, x, 0),
+      _ => known,
     },
     .IsZero(x) => if !is_so and is_at_least(known, w, x, 0, deepest) {
       with_least(known, w, x, 1)
@@ -166,6 +168,16 @@ fn is_below(known: Known, w: Walk, x: Int, y: Int) Bool {
 
 fn is_in_order(known: Known, w: Walk, x: Int, y: Int) Bool {
   is_at_least(known, w, x, 0, deepest) and is_at_most(known, w, x, y, -1, deepest)
+    or case sum(w, x) {
+      // So far below `y` that the sum does not go over the end.
+      .Some(parts) => {
+        (a, more) := parts
+        more > 0
+          and is_at_least(known, w, a, 0, deepest)
+          and is_at_most(known, w, a, y, -1 - more, deepest)
+      },
+      .None => false,
+    }
 }
 
 /// Whether `length` is that of an array which has room for more elements than `x`, see `Elements`.
@@ -253,11 +265,22 @@ fn is_at_least(known: Known, w: Walk, x: Int, n: Int, deep: Int) Bool {
     },
     .None => {},
   }
-  if n <= 0 and w.small[x] {
+  if n <= 0 and (w.small[x] or w.bits[x] < all_of(w.kinds[x])) {
     return true
   }
-  if deep == 0 or w.kinds[x] != .Int64 {
+  if deep == 0 or !is_integer(w, x) {
     return false
+  }
+  case w.ops[x] {
+    .Some(.Either(c, a, b)) => return is_at_least(
+      learn(known, w, c, true),
+      w,
+      w.names[a.id],
+      n,
+      deep - 1,
+    )
+      and is_at_least(learn(known, w, c, false), w, w.names[b.id], n, deep - 1),
+    _ => {},
   }
   case sum(w, x) {
     .Some(parts) => {
@@ -278,9 +301,47 @@ fn is_at_least(known: Known, w: Walk, x: Int, n: Int, deep: Int) Bool {
   }
 }
 
-/// Whether the sum of them fits into 64 bits.
+/// Whether the result of a calculation with these two is sure to fit 64 bits.
+pub fn fits(known: Known, w: Walk, how: Arithmetic, x: Int, y: Int) Bool {
+  case how {
+    .Add => w.bits[x] < unknown - 1 and w.bits[y] < unknown - 1
+      or case near(known.number(w, y)) {
+        .Some(n) => fits_with(known, w, x, n),
+        .None => case near(known.number(w, x)) {
+          .Some(n) => fits_with(known, w, y, n),
+          .None => w.small[x] and w.small[y],
+        },
+      },
+    .Sub => case near(known.number(w, y)) {
+      .Some(n) => fits_with(known, w, x, -n),
+      .None => is_at_least(known, w, x, 0, deepest) and is_at_least(known, w, y, 0, deepest),
+    },
+    .Mul => w.bits[x] + w.bits[y] < unknown
+      or is_factor_one(known, w, x)
+      or is_factor_one(known, w, y),
+    _ => false,
+  }
+}
+
+fn is_factor_one(known: Known, w: Walk, x: Int) Bool {
+  known.number(w, x) == .Some(1)
+}
+
+fn fits_with(known: Known, w: Walk, x: Int, more: Int) Bool {
+  cond {
+    more == 0 => true,
+    more > 0 => has_room(known, w, x, more),
+    _ => is_far_from_least(known, w, x, deepest),
+  }
+}
+
+/// Whether the sum of them fits into the bits of the kind.
 fn has_room(known: Known, w: Walk, x: Int, more: Int) Bool {
-  more <= largest_start and w.small[x]
+  is_small := case w.kinds[x] {
+    .Int64 => more <= largest_start and (w.small[x] or w.bits[x] < unknown - 1),
+    _ => more <= 1 << 30 and w.bits[x] < all_of(w.kinds[x]) - 1,
+  }
+  is_small
     // Less than some other number, so at least one more is there.
     or more == 1
     and known.most[x]
@@ -309,7 +370,7 @@ fn is_at_most(known: Known, w: Walk, x: Int, limit: Int, n: Int, deep: Int) Bool
       return true
     }
   }
-  if w.kinds[x] != .Int64 {
+  if !is_integer(w, x) {
     return false
   }
 
@@ -317,7 +378,7 @@ fn is_at_most(known: Known, w: Walk, x: Int, limit: Int, n: Int, deep: Int) Bool
     .Some(parts) => {
       (a, more) := parts
 
-      // A sum that is too large for 64 bits is far below 0.
+      // A sum that is too large for its bits is far below 0.
       if (more >= 0 or is_far_from_least(known, w, a, deep - 1))
         and is_at_most(known, w, a, limit, n - more, deep - 1) {
         return true
@@ -346,6 +407,17 @@ fn is_at_most(known: Known, w: Walk, x: Int, limit: Int, n: Int, deep: Int) Bool
       and is_at_most(learn(known, w, c, false), w, w.names[b.id], limit, n, deep - 1) {
       return true
     },
+    .Some(.Calculate(.ShiftRightUnsigned, a, by)) => if is_half_at_most(
+      known,
+      w,
+      w.names[a.id],
+      w.names[by.id],
+      limit,
+      n,
+      deep - 1,
+    ) {
+      return true
+    },
     _ => {},
   }
   case sum(w, limit) {
@@ -358,10 +430,26 @@ fn is_at_most(known: Known, w: Walk, x: Int, limit: Int, n: Int, deep: Int) Bool
   }
 }
 
-/// Whether some small number less is still one of 64 bits.
+/// x >> by <= limit + n. Without its last bits a number is not larger, and smaller if it was not 0.
+fn is_half_at_most(known: Known, w: Walk, x: Int, by: Int, limit: Int, n: Int, deep: Int) Bool {
+  is_shifted := case known.number(w, by) {
+    .Some(by) => 0 < by and by < 32,
+    .None => false,
+  }
+  is_at_least(known, w, x, 0, deep) and is_at_most(known, w, x, limit, n, deep)
+    or is_shifted and is_at_least(known, w, x, 1, deep)
+    and is_at_most(known, w, x, limit, n + 1, deep)
+}
+
+fn is_integer(w: Walk, x: Int) Bool {
+  w.kinds[x] == .Int64 or w.kinds[x] == .Int32
+}
+
+/// Whether some small number less still fits into the bits of the kind.
 fn is_far_from_least(known: Known, w: Walk, x: Int, deep: Int) Bool {
   is_at_least(known, w, x, 0, deep)
-    or case difference(w, x) {
+    or w.kinds[x] == .Int64
+    and case difference(w, x) {
       .Some(parts) => {
         (a, b) := parts
         deep > 0 and is_at_least(known, w, a, 0, deep - 1) and w.small[b]
