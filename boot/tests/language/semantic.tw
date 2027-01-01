@@ -57,6 +57,11 @@ fn show<T: Stringify>(x: T) String {
 // body, and that type must be usable consistently at every call site —
 // including forward references, recursion, and when the result is discarded as
 // a statement (which previously left a stray value on the wasm stack).
+fn inferred_with_effect(runs: Cell<Int>) {
+  runs.update(fn(n) { n + 1 })
+  runs.get()
+}
+
 fn inferred_value() {
   19 + 23
 }
@@ -91,7 +96,9 @@ test "unannotated function return type is inferred and usable" {
   try assert.equal(countdown_sum(5), 15)
 
   // Discarding the value as a statement must not corrupt the stack.
-  inferred_value()
+  runs := Cell.new(0)
+  inferred_with_effect(runs)
+  try assert.equal(runs.get(), 1)
 }
 
 test "closure capture by value" {
