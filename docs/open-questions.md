@@ -149,7 +149,7 @@ This overlaps with both FFI design and the broader ownership question.
 **The error for a top-level value that is read too early.** A function can read a
 top-level value, and run before the statement that sets it:
 
-```tw fragment
+```tw
 fn first() { names[0] }
 println(first())
 names := ["a"]
