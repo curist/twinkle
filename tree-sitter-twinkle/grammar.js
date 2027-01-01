@@ -827,8 +827,8 @@ module.exports = grammar({
     multiline_content: $ => token.immediate(prec(1, /[^\n$]+/)),
 
     int_literal: $ => choice(
-      /0x[0-9a-fA-F]+/,
-      /\d+/,
+      /0x[0-9a-fA-F](_?[0-9a-fA-F])*/,
+      /\d(_?\d)*/,
     ),
 
     // A character literal denotes an integer code point (e.g. `'A'` = 65).
@@ -836,7 +836,7 @@ module.exports = grammar({
     char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e$])|[^'\\\n])'/),
 
     // A literal with an exponent is a Float, also without a point.
-    float_literal: $ => /\d+\.\d+([eE][+-]?\d+)?|\d+[eE][+-]?\d+/,
+    float_literal: $ => /\d(_?\d)*(\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?|[eE][+-]?\d(_?\d)*)/,
 
     bool_literal: $ => choice('true', 'false'),
 

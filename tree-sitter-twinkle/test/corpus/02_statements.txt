@@ -1792,3 +1792,84 @@ y := case x {
                                                               (unary_expression
                                                                 operand: (unary_expression
                                                                   (int_literal))))))))))))))))))))))))))))))))))
+
+================================================================================
+Numbers with separators
+================================================================================
+
+a := 1_000_000
+b := 0xff_FF
+c := 1_0.2_5e-1_0
+d := 1_2e3
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (int_literal))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (int_literal))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (float_literal))))))))))))))))
+  (top_level_let_binding
+    (let_binding
+      name: (identifier)
+      value: (assignment_expression
+        (range_expression
+          (logical_or_expression
+            (logical_and_expression
+              (bitwise_or_expression
+                (bitwise_xor_expression
+                  (bitwise_and_expression
+                    (equality_expression
+                      (comparison_expression
+                        (shift_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (unary_expression
+                                (float_literal)))))))))))))))))

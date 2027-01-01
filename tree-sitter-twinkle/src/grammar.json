@@ -4311,11 +4311,11 @@
       "members": [
         {
           "type": "PATTERN",
-          "value": "0x[0-9a-fA-F]+"
+          "value": "0x[0-9a-fA-F](_?[0-9a-fA-F])*"
         },
         {
           "type": "PATTERN",
-          "value": "\\d+"
+          "value": "\\d(_?\\d)*"
         }
       ]
     },
@@ -4328,7 +4328,7 @@
     },
     "float_literal": {
       "type": "PATTERN",
-      "value": "\\d+\\.\\d+([eE][+-]?\\d+)?|\\d+[eE][+-]?\\d+"
+      "value": "\\d(_?\\d)*(\\.\\d(_?\\d)*([eE][+-]?\\d(_?\\d)*)?|[eE][+-]?\\d(_?\\d)*)"
     },
     "bool_literal": {
       "type": "CHOICE",

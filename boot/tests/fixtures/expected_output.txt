@@ -2013,3 +2013,13 @@ back, on, by -2, to the end, to -1, to 1, stay
 [1, 2, 3, 4]
 a b -1 c 1 d
 99999
+== syntax/number_separators.tw
+1000000 -10 1 9223372036854775807 -9223372036854775808
+65535 9223372036854775807 -1 171
+1000.5 1.0005 102500000000 1e-9 -12.5
+true true true
+1000 [10, 11, 12]
+255
+10 1000
+a thousand, a thousand less, sixteen, other
+None Some(1000) None

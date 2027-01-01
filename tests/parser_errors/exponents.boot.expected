@@ -10,7 +10,7 @@ hint: write `1e5` or `1.0e5`
 hint: write a point only before the `e`, as in `2.5e3`
 6:9: error: unexpected `x` after the number `1e5`
 hint: an exponent is only digits, with `+` or `-` before them
-7:9: error: unexpected `_000` after the number `1e5`
+7:9: error: unexpected `e3` after the number `1e5`
 hint: an exponent is only digits, with `+` or `-` before them
 10:9: error: the exponent of this number has no digits
 hint: `e` stands for a power of ten, as in `1e5` or `2.5e-3`

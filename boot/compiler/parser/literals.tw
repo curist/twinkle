@@ -2,6 +2,11 @@
 
 use compiler.escape
 
+// The literal without the `_` between its digits. They make no difference to the value.
+fn without_separators(raw: String) String {
+  raw.replace("_", "")
+}
+
 fn parse_hex(s: String) Int {
   result := 0
   i := 2 // skip "0x" or "0X"
@@ -58,6 +63,8 @@ pub fn int_literal_fits(raw: String, negated: Bool) Bool {
     return true
   }
 
+  raw = without_separators(raw)
+
   if raw.starts_with("0x") or raw.starts_with("0X") {
     return significant_digits(raw, 2).len() <= 16
   }
@@ -77,43 +84,24 @@ pub fn parse_int_literal(raw: String) Int {
     return parse_char_literal(raw)
   }
 
+  raw = without_separators(raw)
+
   if raw.starts_with("0x") or raw.starts_with("0X") {
     return parse_hex(raw)
   }
 
   result := 0
-  neg := false
-  start := 0
 
-  if raw.starts_with("-") {
-    neg = true
-    start = 1
+  for digit in raw {
+    result = result * 10 + (digit.to_int() - 0x30)
   }
 
-  i := start
-
-  for i < raw.len() {
-    ch := raw.slice(i, i + 1)
-
-    if ch == "_" {
-      i = .inc()
-      continue
-    }
-
-    result = result * 10 + (raw[i].to_int() - 0x30)
-    i = .inc()
-  }
-
-  if neg {
-    0 - result
-  } else {
-    result
-  }
+  result
 }
 
 /// The `Float` nearest to the literal. The host rounds the digits once; adding them up one by
 /// one would round at every digit. One that is too large gives infinity, and one that is closer to 0
 /// than to any other `Float` gives 0.
 pub fn parse_float_literal(raw: String) Float {
-  Float.from_string(raw).unwrap_or(0.0)
+  Float.from_string(without_separators(raw)).unwrap_or(0.0)
 }

@@ -148,6 +148,18 @@ error, and so is an `Int` that does not fit.
 
 An exponent is only digits, maybe with `+` or `-` before them. `1e`, `1.e5`, `1e5.2` and `1e5x` are errors.
 
+A `_` between two digits makes a long number easier to read and does not change it. It can stand in any part of a
+number:
+
+```tw
+million := 1_000_000
+mask := 0xffff_0000
+size := 1.602_176e-1_9
+```
+
+Only between two digits: `1_`, `1__0`, `1_.5`, `1_e5` and `0x_ff` are errors. `Int.from_string` and `Float.from_string` do not
+take a `_`.
+
 ### References (GC)
 
 * `String` — immutable, always-valid UTF-8 text.

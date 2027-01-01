@@ -649,7 +649,12 @@ Literal =
 
 IntLiteral =
       HexLiteral
-    | Digit { Digit } ;
+    | Digits ;
+
+(* A `_` can stand between two digits and nowhere else. It makes no difference to the value. At another place in
+   a number it is an error, as in `1_`, `1__0`, `1_.5`, `1_e5` and `0x_ff`. *)
+Digits =
+    Digit { [ "_" ] Digit } ;
 
 CharLiteral =
     "'" CharChar "'" ;
@@ -664,21 +669,21 @@ CharEscape =
       "n" | "t" | "r" | "'" | '"' | "\\" | "0" | "e" ;
 
 HexLiteral =
-    "0x" HexDigit { HexDigit } ;
+    "0x" HexDigit { [ "_" ] HexDigit } ;
 
 HexDigit =
     Digit | "a" | "b" | "c" | "d" | "e" | "f"
          | "A" | "B" | "C" | "D" | "E" | "F" ;
 
 FloatLiteral =
-      Digit { Digit } "." Digit { Digit } [ Exponent ]
-    | Digit { Digit } Exponent ;
+      Digits "." Digits [ Exponent ]
+    | Digits Exponent ;
 
-(* `1.5e3` is 1500.0. A literal with an exponent is always a Float, also without a point. No letter,
-   digit or `_` can follow it directly, and no point with a digit: `1e5x` and `1e5.2` are errors, as are
+(* `1.5e3` is 1500.0. A literal with an exponent is always a Float, also without a point. No
+   letter can follow it directly, and no point with a digit: `1e5x` and `1e5.2` are errors, as are
    `1e`, `1e+` and `1.e5`. Without digits, an `e` with more letters after it starts a word: `1else`. *)
 Exponent =
-    ( "e" | "E" ) [ "+" | "-" ] Digit { Digit } ;
+    ( "e" | "E" ) [ "+" | "-" ] Digits ;
 
 StringLiteral =
     '"' { StringChar } '"' ;
