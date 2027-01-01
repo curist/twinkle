@@ -159,6 +159,8 @@ def questions(f):
             # A wrong index in the source ends with a call of `error`.
             if kind == 'error' and isinstance(question, tuple) and (question[0] == 'Or' or 'Unsigned' in question[1]):
                 kind = 'index'
+            if isinstance(question, tuple) and question[0] == 'overflows':
+                kind = f'a result that may not fit, {question[1]}'
             if answer is not None:
                 found.append((f'{kind} known', b))
             else:

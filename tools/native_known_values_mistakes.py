@@ -4,7 +4,7 @@
     python3 tools/native_known_values_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
 
 Each mistake is one change in a copy of the compiler: in what is calculated or read again (`known_values.tw`, `known.tw`), in what changes memory
-(`loops.tw`, `memory.tw`), in which checks of an index cannot fail (`limits.tw`, `small_numbers.tw`), or in which arrays have room for what an object
+(`loops.tw`, `memory.tw`), in which checks of an index cannot fail (`limits.tw`, `small_numbers.tw`), in how many bits a number needs (`widths.tw`), or in which arrays have room for what an object
 counts (`lengths.tw`). NAME chooses the mistakes whose name contains it. See `compiler_mistakes.py`.
 """
 import sys
@@ -15,6 +15,7 @@ import compiler_mistakes
 NATIVE = 'compiler/codegen/native'
 VALUES, KNOWN, LIMITS, LOOPS, SMALL, MEMORY, SSA = (
     f'{NATIVE}/{name}.tw' for name in ('known_values', 'known', 'limits', 'loops', 'small_numbers', 'memory', 'ssa'))
+WIDTHS = f'{NATIVE}/widths.tw'
 LENGTHS = 'compiler/codegen/runtime/lengths.tw'
 
 SUITES = ['native_known_values', 'native_limits']
@@ -72,6 +73,28 @@ MISTAKES = [
     ('a number that is not less is', LIMITS, 'with_most(known, w, y, x, 0)', 'with_most(known, w, y, x, -1)'),
     ('an index can be negative', LIMITS, 'is_at_least(known, w, x, 0, deepest) and is_at_most(', 'is_at_most('),
     ('a negative number is less without a sign too', LIMITS, 'if is_so and is_at_least(known, w, y, 0, deepest) {', 'if is_so {'),
+    # Which results fit
+    ('any sum of a number with 63 bits fits', LIMITS, 'w.bits[x] < unknown - 1 and w.bits[y] < unknown - 1', 'w.bits[x] < unknown and w.bits[y] < unknown'),
+    ('a product of 64 bits fits', LIMITS, 'w.bits[x] + w.bits[y] < unknown', 'w.bits[x] + w.bits[y] <= unknown'),
+    ('a number that is at most another one has room for one more', LIMITS, '        (_, n) := limit\n        n < 0', '        (_, n) := limit\n        n <= 1'),
+    ('two more fit where one does', LIMITS, 'or more == 1\n', 'or more >= 1\n'),
+    ('one less always fits', LIMITS, '    _ => is_far_from_least(known, w, x, deepest),', '    _ => true,'),
+    ('a difference fits if the left number is not negative', LIMITS, '.None => is_at_least(known, w, x, 0, deepest) and is_at_least(known, w, y, 0, deepest),', '.None => is_at_least(known, w, x, 0, deepest),'),
+    ('any factor is 1', LIMITS, 'known.number(w, x) == .Some(1)', 'known.number(w, x).is_some()'),
+    ('a sum needs no more bits', WIDTHS, 'fits(x.max(y) + 1)', 'fits(x.max(y))'),
+    ('a product needs one bit less', WIDTHS, 'fits(x + y)', 'fits(x + y - 1)'),
+    ('an `and` needs the bits of the left number', WIDTHS, '.And => x.min(y)', '.And => x.min(y - 1)'),
+    ('an `or` needs the bits of the shorter number', WIDTHS, '.Or => x.max(y)', '.Or => x.min(y)'),
+    ('an `xor` needs the bits of the shorter number', WIDTHS, '.Xor => x.max(y)', '.Xor => x.min(y)'),
+    ('a rest needs one bit less than the divisor', WIDTHS, 'fits(x.min(y))', 'fits(x.min(y - 1))'),
+    ('shifted up it needs one bit less', WIDTHS, '        x + n\n', '        x + n - 1\n'),
+    ('shifted down it needs one bit less', WIDTHS, '.Some(n) => x - n.min(x),', '.Some(n) => x - (n + 1).min(x),'),
+    ('shifted down with its sign it needs one bit less', WIDTHS, 'x - known_shift.unwrap_or(0).min(x)', 'x - (known_shift.unwrap_or(0) + 1).min(x)'),
+    ('a number of 32 bits has no sign', WIDTHS, 'if of(a) < 32 {', 'if of(a) <= 32 {'),
+    ('a half needs 31 bits', WIDTHS, '.Convert(.WithZeros, a) => of(a),', '.Convert(.WithZeros, a) => of(a).min(31),'),
+    ('one of two numbers is always the first', WIDTHS, '.Either(_, a, b) => of(a).max(of(b))', '.Either(_, a, _) => of(a)'),
+    ('only the first way to a block has numbers', WIDTHS, 'w = .needs(f.kind_of(p), p, w.bits[jump.args[i].id])', 'if w.bits[p.id] == 0 {\n              w = .needs(f.kind_of(p), p, w.bits[jump.args[i].id])\n            }'),
+    ('the arguments need no bits', WIDTHS, 'w.bits[p.id] = all_of(f.kind_of(p))', 'w.bits[p.id] = 0'),
     ('what is added does not count', LIMITS, 'is_at_most(known, w, a, limit, n - more, deep - 1) {\n        return true', 'is_at_most(known, w, a, limit, n, deep - 1) {\n        return true'),
     ('what is added to a number below does not count', LIMITS, 'return is_at_least(known, w, a, n - more, deep - 1)', 'return is_at_least(known, w, a, n, deep - 1)'),
     ('a sum never goes over the end', LIMITS, 'and (more <= 0 and n >= 0 or more > 0 and has_room(known, w, a, more))', ''),
