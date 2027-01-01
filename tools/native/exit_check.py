@@ -37,7 +37,7 @@ OTHERS = ['others compute', 'others make objects', 'others print']
 
 # A name, the program and its case, the file, what is changed in it, and what the program then prints.
 MISTAKES = [
-    ('an exit is an error of the task', CASES, 'try_await', 'twinkle_host.h', r'  tw_exit\(\(int\)\(code & 255\)\);', '  tw_trap("an error");', r'^never: Err\(an error\)$'),
+    ('an exit is an error of the task', CASES, 'try_await', 'twinkle_host.h', r'  tw_exit\(\(int\)\(code & 255\)\);', '  tw_trap("an error");', r'^never: Err\("an error"\)$'),
     ('the exit code is that of any other end', CASES, 'try_await', 'twinkle_host.h', r'tw_exit\(\(int\)\(code & 255\)\)', 'tw_exit(0)', None),
     ('what was printed is lost', CASES, 'all output', 'twinkle.c', r'(tw_check_ends\(\);\n)  tw_flush_output\(\);\n', r'\1', None),
     ('every thread ends the program', LEAVE, 'at the same time', 'twinkle.c', r'if \(__atomic_compare_exchange_n\(&tw_ends, &nobody, me, [^;{]*\) \{', 'if ((tw_ends = me)) {',
@@ -45,7 +45,7 @@ MISTAKES = [
 ]
 # The same for Wasm: a name, the test, the file, what is changed in it, and what the test then says.
 MISTAKES_IN_JS = [
-    ('an exit is an error of the task', 'exit: try_await', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', r'never: Err\(host\.exit\(3\)\)'),
+    ('an exit is an error of the task', 'exit: try_await', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', r'never: Err\("host\.exit\(3\)"\)'),
     ('a task still gets a turn', 'exit: a library that ended', 'runtime.mjs', r'\n    if \(end\.reached\) return;\n    const entry', '\n    const entry', r"never: it started\\nnever: it waited"),
     ('timers go on', 'exit: others wait outside', 'runtime.mjs', r'end\.onEnd\(\(\) => clearTimeout\(timer\)\)', '() => {}', 'still open: Timeout'),
     ('input goes on', 'exit: others wait outside', 'node_host.mjs', r'process\.stdin\.pause\(\);', '{}', 'still open: input'),

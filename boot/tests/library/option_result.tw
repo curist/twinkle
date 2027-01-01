@@ -92,7 +92,7 @@ test "option to_string witnesses Stringify" {
 
   // Payload that is itself Stringify (a String) nests fine:
   word: String? = .Some("hi")
-  try assert.equal(word.to_string(), "Some(hi)")
+  try assert.equal(word.to_string(), "Some(\"hi\")")
 }
 
 test "enum tag: forward accessor uses resolved values" {
@@ -166,11 +166,11 @@ test "result to_string witnesses Stringify" {
   ok: Result<Int, String> = .Ok(7)
   err: Result<Int, String> = .Err("nope")
   try assert.equal(ok.to_string(), "Ok(7)")
-  try assert.equal(err.to_string(), "Err(nope)")
+  try assert.equal(err.to_string(), "Err(\"nope\")")
 
   // Interpolation goes through the Stringify witness:
   try assert.equal("${ok}", "Ok(7)")
-  try assert.equal("r=${err}", "r=Err(nope)")
+  try assert.equal("r=${err}", "r=Err(\"nope\")")
 }
 
 test "result pattern matching extracts ok" {

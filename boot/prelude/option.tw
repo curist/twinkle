@@ -135,7 +135,7 @@ pub fn transpose<T, E>(opt: Option<Result<T, E>>) Result<T?, E> {
 /// itself `Stringify` (so `${opt}` interpolates). None renders as "None".
 pub fn to_string<T: Stringify>(opt: Option<T>) String {
   case opt {
-    .Some(v) => "Some(${v.to_string()})",
+    .Some(v) => "Some(${String.from_part(v)})",
     .None => "None",
   }
 }

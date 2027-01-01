@@ -878,10 +878,10 @@ for x, i in range_step(9, 0, -1) {
     assert_eq!(
         output_of("range-directions", source),
         "\
-6 4 2 | 6:0 4:1 2:2 | [6:0, 4:1, 2:2]
-7 4 1 | 7:0 4:1 1:2 | [7:0, 4:1, 1:2]
-0 3 6 | 0:0 3:1 6:2 | [0:0, 3:1, 6:2]
--1 -2 -3 | -1:0 -2:1 -3:2 | [-1:0, -2:1, -3:2]
+6 4 2 | 6:0 4:1 2:2 | [\"6:0\", \"4:1\", \"2:2\"]
+7 4 1 | 7:0 4:1 1:2 | [\"7:0\", \"4:1\", \"1:2\"]
+0 3 6 | 0:0 3:1 6:2 | [\"0:0\", \"3:1\", \"6:2\"]
+-1 -2 -3 | -1:0 -2:1 -3:2 | [\"-1:0\", \"-2:1\", \"-3:2\"]
 9:0 7:2 6:3"
     );
 }
@@ -950,7 +950,7 @@ println("${collect x in count(4) {
 
     assert_eq!(
         output_of("collect-iterator-break", source),
-        "[1, 2] [] [1, 2, 3, 4, 5]\n[1@0, 3@2, 4@3]\n[[1], [1, 2], [1, 2, 3]]"
+        "[1, 2] [] [1, 2, 3, 4, 5]\n[\"1@0\", \"3@2\", \"4@3\"]\n[[1], [1, 2], [1, 2, 3]]"
     );
 }
 
@@ -1233,7 +1233,7 @@ fn closures_in_generic_functions() {
     let source = include_str!("run/closures_in_generic_functions.tw");
     assert_eq!(
         output_of("closures-in-generic-functions", source),
-        "4 3 ab\n[1, 2] [true, false] [x, y]\n[7] [z]\none 1 4 2.5\n[5, 5] [t, t]"
+        "4 3 ab\n[1, 2] [true, false] [\"x\", \"y\"]\n[7] [\"z\"]\none 1 4 2.5\n[5, 5] [\"t\", \"t\"]"
     );
 }
 
@@ -1284,4 +1284,24 @@ fn void_has_a_text() {
     let source = include_str!("run/void_text.tw");
     let expected = include_str!("run/void_text.expected");
     assert_eq!(output_of("void-text", source), expected.trim_end());
+}
+
+/// A string inside of another value is in quotes, as with the boot compiler. Anything else keeps its text.
+#[test]
+fn strings_in_containers_are_quoted() {
+    let source = r##"
+type Tag = .{ name: String }
+fn to_string(t: Tag) String { "#${t.name}" }
+fn show<T: Stringify>(x: T) String { x.to_string() }
+d: Dict<String, Int> = Dict.new()
+d["k"] = 1
+some: Option<String> = .Some("a\"")
+failed: Result<Int, String> = .Err("no")
+println("${["a", "b c"]} ${[["a"]]} ${some} ${failed} ${d} ${[1, 2]}")
+println("${"bare"} ${show("bare")} ${show(["a"])} ${[Tag.{ name: "t" }]} ${String.from_part("x")}")
+"##;
+    assert_eq!(
+        output_of("quoted", source),
+        "[\"a\", \"b c\"] [[\"a\"]] Some(\"a\\\"\") Err(\"no\") {\"k\": 1} [1, 2]\nbare bare [\"a\"] [#t] \"x\""
+    );
 }

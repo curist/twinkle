@@ -7,8 +7,8 @@ test "Tuple2 equality, ordering, and stringify" {
   try assert.ok(a == b, "equal tuples")
   try assert.ok(a != c, "unequal tuples")
   try assert.ok(a.compare(c) == .Lt, "lexicographic compare")
-  try assert.equal(a.to_string(), "(1, x)")
-  try assert.equal("${a}", "(1, x)")
+  try assert.equal(a.to_string(), "(1, \"x\")")
+  try assert.equal("${a}", "(1, \"x\")")
 }
 
 test "Tuple3 and Tuple4 witnesses" {

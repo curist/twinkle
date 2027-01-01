@@ -15,5 +15,5 @@ pub fn compare<A: Ord, B: Ord, C: Ord>(x: Tuple3<A, B, C>, y: Tuple3<A, B, C>) O
 }
 
 pub fn to_string<A: Stringify, B: Stringify, C: Stringify>(t: Tuple3<A, B, C>) String {
-  "(${t._0}, ${t._1}, ${t._2})"
+  "(${String.from_part(t._0)}, ${String.from_part(t._1)}, ${String.from_part(t._2)})"
 }

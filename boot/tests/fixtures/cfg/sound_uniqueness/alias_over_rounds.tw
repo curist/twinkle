@@ -65,7 +65,7 @@ fn show<T: Stringify>(name: String, got: T, want: String) {
 }
 
 show("vectors", vectors(6), "[10, 20, 30, 0, 1, 2]")
-show("vectors of texts", vectors_of_texts(6), "[a, b, c, 0, 1, 2]")
+show("vectors of texts", vectors_of_texts(6), "[\"a\", \"b\", \"c\", \"0\", \"1\", \"2\"]")
 show("dicts", dicts(6), "[10, 20, 30, 0, 1, 2]")
 
 if failed.get() {

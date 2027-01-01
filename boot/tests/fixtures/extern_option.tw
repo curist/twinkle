@@ -130,7 +130,7 @@ check("field after an update", show(holder.item), "some")
 items: Vector<Obj?> = [.None, present(), Object.getPrototypeOf(Object.create(.None))]
 items = .append(present())
 items[1] = .None
-check("elements", "${items.map(show)}", "[none, none, none, some]")
+check("elements", "${items.map(show)}", "[\"none\", \"none\", \"none\", \"some\"]")
 check("get", "${show_nested(items.get(0))} ${show_nested(items.get(3))}", "some none some some")
 check("get outside", show_nested(items.get(4)), "outer none")
 
@@ -140,7 +140,7 @@ dict["b"] = present()
 check("dict", "${show_nested(dict["a"])} ${show_nested(dict.get("b"))}", "some none some some")
 check("dict without the key", show_nested(dict["c"]), "outer none")
 check("dict keys", "${dict.has("a")} ${dict.has("c")}", "true false")
-check("dict values", "${dict.values().map(show)}", "[none, some]")
+check("dict values", "${dict.values().map(show)}", "[\"none\", \"some\"]")
 
 check("captured", "${show(capture(.None)())} ${show(capture(present())())}", "none some")
 functions: Vector<fn(Obj) Obj?> = [
@@ -153,7 +153,7 @@ functions: Vector<fn(Obj) Obj?> = [
 check(
   "functions",
   "${functions.map(fn(f) { show(f(Object.create(.None))) })}",
-  "[none, none, some]",
+  "[\"none\", \"none\", \"some\"]",
 )
 
 check("generic", "${show(same(absent()))} ${show(same(present()))}", "none some")
@@ -228,5 +228,9 @@ fn parents(start: Obj?) Iterator<Obj?> {
   )
 }
 
-check("iterator over options", "${parents(by_case(1)).map(show).to_vector()}", "[some, none]")
+check(
+  "iterator over options",
+  "${parents(by_case(1)).map(show).to_vector()}",
+  "[\"some\", \"none\"]",
+)
 proc.exit(7)
