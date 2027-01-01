@@ -39,7 +39,7 @@ fn ones(count: Int) Int {
   if count == 64 {
     -1
   } else {
-    (1 << count) - 1
+    ~(-1 << count)
   }
 }
 

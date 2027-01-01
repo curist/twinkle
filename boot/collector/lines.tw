@@ -89,7 +89,7 @@ pub fn use_for(origin: Address, object: Address, size: Int) Void {
   word := word_of(origin, object)
 
   // As many ones as there are lines. `more` is up to 63.
-  ones := (2 << more) - 1
+  ones := ~(-2 << more)
   set_new(word, ones << place)
 }
 
@@ -156,7 +156,7 @@ pub fn next_hole(h: Heap, at: Address, end: Address) Address {
 fn starts_of_runs(bits: Int, behind: Int) Int {
   length := 1
   for length < heap.least_hole() / heap.line_size() {
-    moved := bits >> length & (1 << 64 - length) - 1 | behind << 64 - length
+    moved := bits >> length & ~(-1 << 64 - length) | behind << 64 - length
     bits = bits & moved
     behind = behind & behind >> length
     length = 2 * length
