@@ -402,57 +402,70 @@ They are independent of each other, and names are the larger gain: they help in 
 
 ## Names in the library
 
-Names of parameters are now part of the interface of the library. These are the public ones that could say more. **Proposed, and none is changed yet.** One rule for the whole list: a name says what the value is for at the call. A receiver counts
-less, since it is seldom named, so receivers are left out here. A name of one letter stays where there is nothing to say: `map(f:)`, `min(a, b)`, `atan2(y, x)`.
+Names of parameters are now part of the interface of the library. The author agrees to change them where that is better in the long run, and to learn
+from other languages which short names are conventions. The conventions and the table are **proposed**.
 
-| Function | Old | New | Why |
+### What others do
+
+Read were the sources of the standard libraries of Clojure, Haskell, Rust, Gleam, Elixir and Swift, and two guides. Clojure's
+[library coding standards](https://clojure.org/dev/contrib_howto) list `f`, `n`, `index`, `x` and `y`, `s`, `coll` and `pred` as names to follow. Swift's
+[guidelines](https://www.swift.org/documentation/api-design-guidelines/) say "avoid abbreviations" and, next to it, "embrace precedent", as in `sin(x)`.
+
+| For | Short | A word |
+| --- | --- | --- |
+| A function | `f`: Clojure, Haskell, Rust | `fun`: Gleam, Elixir |
+| A question | `pred`: Clojure, Haskell, which also has `p` | `predicate`: Rust, Gleam |
+| How many, in `take`, `drop`, `repeat` | `n`: Clojure, Haskell, Rust, Gleam in `take` and `drop` | `amount`: Elixir. `times`: Gleam in `repeat` |
+| Two of the same kind, a number | `a`, `b`, `x`, `y`: Clojure, Haskell, Gleam | `other`: Rust |
+| A text | `s`: Clojure | `string`: Gleam, Elixir |
+| What stands between | `sep`: Clojure's core, Haskell, Rust | `separator`: Gleam, Elixir, Clojure for strings |
+| The start of a fold | `init`: Rust, Clojure in `transduce` | `initial`: Gleam. `initialResult`: Swift |
+| A place | `i`: Swift | `index`: Clojure, Rust, Gleam, Elixir |
+| A key and its value | `k`, `v`: Rust, Haskell, in part Clojure | `key`, `value`: Gleam, Elixir |
+| The order of two | `cmp`: Haskell | `compare`: Rust, Gleam |
+| Limits | | `min`, `max`: Rust, Gleam |
+
+So a short name is common for what a function does to every kind of value, and where there is one argument besides the collection. Places have a word nearly everywhere.
+
+### Our conventions
+
+1. **The same thing has the same name everywhere.** This counts more than the other rules.
+2. **A short name stays if several other languages have it and there is nothing to confuse:** `f`, `pred`, `n` for how many, `a` and `b` for two of the same kind, `x` and `y` for
+   numbers, `s` for a text, `sep`, `init`, and `xs` for a receiver. `err` belongs to them, since the variant is called `Err`.
+3. **A word where arguments can be confused at the call,** or where it tells a unit: `old` and `new`, `start` and `end`, `min` and `max`, `key` and `value`, `max_bytes`.
+4. **No short form of our own:** not `new_s`, `da`, `repl`, `cond_e`.
+
+### What changes
+
+| Function | Old | New | Rule |
 | --- | --- | --- | --- |
-| `String.replace` | `new_s` | `new` | The pair is `old`, `new` |
-| `String.split`, `Vector.join`, `Vector.intersperse` | `sep` | `separator` | A word instead of a short form |
-| `String.get`, `String.code_point_at`, `View.at` | `i` | `index` | As in `Vector.at` and `String.at` |
-| `String.repeat` | `n` | `times` | Says what is counted |
-| `String.concat`, `Vector.concat`, `Vector.zip_with` | `b` | `other` | As in `Dict.merge`. `a` is the receiver |
-| `Vector.append` | `x` | `value` | As in `Vector.set`, `Queue.push_back` and `Heap.push` |
-| `Vector.contains` | `elem` | `value` | The same thing as in `append` |
-| `Vector.take`, `Vector.drop`, also of `View` and `Iterator` | `n` | `count` | Says what is counted |
-| `Vector.filter`, `find`, `any`, `all`, `position` | `f` | `pred` | `View`, `Iterator` and `take_while` say `pred` already, and it tells that a `Bool` is wanted |
-| `Vector.min_by_key`, `max_by_key` | `f` | `key` | What the function gives |
-| `Vector.sort_by`, `min_by`, `max_by`, `heap.new`, `heap.from_vector` | `cmp` | `compare` | A word instead of a short form |
-| `Vector.fold`, `View.fold` | `init` | `initial` | The same |
-| `Vector.gather` | `idx` | `indices` | There are several |
-| `View.slice`, and the views of `@std.buffer` | `a`, `b` and `lo`, `hi` | `start`, `end` | As in `Vector.slice` and `String.slice` |
-| `Dict.get`, `has`, `set`, `remove` | `k`, `v` | `key`, `value` | As in `Dict.update` |
-| `Set.insert`, `remove`, `contains` | `k` | `value` | A set has no keys for its user |
-| `Set.union`, `intersection`, `difference`, `Heap.merge` | `b` | `other` | As in `Dict.merge` |
-| `Set.is_subset` | `b` | `of` | `small.is_subset(of: large)` |
-| `Byte.in_range` | `lo`, `hi` | `from`, `to` | Both ends belong to it |
-| `Int.clamp` | `lo`, `hi` | `min`, `max` | The result has these limits |
-| `Int.pow`, `Float.pow` | `exp` | `exponent` | `exp` is a function of `Float` |
-| `Int.from_string`, `Float.from_string` | `s` | `text` | As in `date.parse` |
-| `Option.ok_or` | `err` | `error` | A word instead of a short form |
-| `Option.ok_or_else` | `mk_err` | `make_error` | The same |
-| `buffer.new` | `nbytes` | `size` | The unit belongs in the comment, as for `Buffer.size` |
-| `Buffer.truncate` | `n` | `size` | What is left |
-| `Buffer.get_*`, `set_*`, `to_string` | `off`, `v` | `offset`, `value` | Words instead of short forms |
-| `Buffer.view_*` | `byte_off` | `byte_offset` | Here the unit matters: `count` is in elements |
-| `at` and `set` of the views of `@std.buffer` | `i`, `x` | `index`, `value` | As in `Vector.set` |
-| `Date.add_days`, `add_months`, `add_years` | `n` | `days`, `months`, `years` | Says what is counted |
-| `Timestamp.add_ms` | `n` | `ms` | The same |
-| `Regexp.test`, `find`, `find_all`, `replace`, `replace_all` | `s` | `text` | What is searched |
-| `Regexp.replace`, `replace_all` | `repl` | `replacement` | A word instead of a short form |
-| `Match.group` of `@std.regexp` | `i` | `index` | As in `Vector.at` |
-| `json.field`, `optional_field`, `index`, `nullable`, `list`, `dict` | `da` | `decoder` | `da` says nothing |
-| `json.index` | `i` | `at` | `json.index(at: 0, decoder: json.int())` |
-| `html.text`, `html.raw` | `s` | `text`, `html` | Tells which of them is escaped |
-| `net` `read` | `max` | `max_bytes` | As in `stdin.read_chunk` |
-| `fs.write_buffer` | `buf` | `buffer` | A word instead of a short form |
-| `proc.run` | `cmd` | `command` | A word instead of a short form |
-| `proc.run_wasm` | `argv` | `args` | As in `proc.args` |
-| `testing` `run_with`, `run_all_with` | `opts` | `options` | As in `http.serve` and `regexp.compile_with` |
-| `testing` `Suite.test` | `f` | `body` | What the test does |
-| `assert.ok`, `assert.fail` | `cond_e`, `msg` | `condition`, `message` | Words instead of short forms |
-| `assert.vec_len`, `vec_contains`, `is_some`, `is_none`, `is_ok`, `is_err`, `err_eq`, `err_contains` | `v`, `opt`, `res` | `actual` | The other checks say `actual` |
-| `assert.vec_contains` | `item` | `value` | As in `Vector.contains` |
+| `String.get`, `String.code_point_at`, `View.at`, `at` and `set` of the views of `@std.buffer`, `Match.group`, `json.index` | `i` | `index` | 1: as in `Vector.at`, `Vector.set`, `String.at` |
+| `Vector.append`, `set` of the views of `@std.buffer` | `x` | `value` | 1: as in `Vector.set`, `Cell.set`, `Queue.push_back`, `Heap.push` |
+| `Vector.contains` | `elem` | `value` | 1 |
+| `Set.insert`, `remove`, `contains` | `k` | `value` | 1. A set has no keys for its user |
+| `Dict.get`, `has`, `set`, `remove` | `k`, `v` | `key`, `value` | 1: as in `Dict.update`. 3 |
+| `Vector.filter`, `find`, `any`, `all`, `position` | `f` | `pred` | 1: as in `take_while`, `View` and `Iterator` |
+| `View.slice`; `slice` of the views of `@std.buffer` | `a`, `b`; `lo`, `hi` | `start`, `end` | 1: as in `Vector.slice` |
+| `Int.clamp`, `Byte.in_range` | `lo`, `hi` | `min`, `max` | 3. Both belong to it |
+| `Heap.merge` | `b` | `other` | 1: as in `Dict.merge` |
+| `Vector.sort_by`, `min_by`, `max_by`, `heap.new`, `heap.from_vector` | `cmp` | `compare` | Others say so, and so does our method |
+| `Vector.gather` | `idx` | `indices` | 4, and there are several |
+| `String.replace` | `new_s` | `new` | 4 |
+| `Option.ok_or_else` | `mk_err` | `err` | 4. `unwrap_or` and `unwrap_or_else` share their name too |
+| `Regexp.replace`, `replace_all` | `repl` | `replacement` | 4 |
+| `json.map`, `and_then`, `field`, `optional_field`, `index`, `nullable`, `list`, `dict` | `da` | `decoder` | 4 |
+| `buffer.new` | `nbytes` | `size` | 4. What `Buffer` calls it inside |
+| `Buffer.get_*`, `set_*`, `to_string` | `off`, `v` | `offset`, `value` | 1, 4 |
+| `Buffer.view_*` | `byte_off` | `byte_offset` | 3, 4: beside it, `count` is in elements |
+| `net` `read` | `max` | `max_bytes` | 1: as in `stdin.read_chunk` |
+| `proc.run_wasm` | `argv` | `args` | 1: as in `proc.args` |
+| `testing` `run_with`, `run_all_with` | `opts` | `options` | 1: as in `http.serve` |
+| `assert.ok`, `assert.fail` | `cond_e`, `msg` | `condition`, `message` | 4. 1: as in `json.fail` |
+| `assert.vec_len`, `vec_contains` | `v`, `item` | `actual`, `value` | 1: as in the other checks, and `contains` |
+
+**These stay on purpose:** `f` in `map`, `fold`, `update` and `min_by_key`; `n` in `take`, `drop`, `repeat`, `truncate`, `add_days` and `add_ms`, where the function tells what is counted;
+`sep` in `split`, `join` and `intersperse`; `init` in `fold`; `a` and `b` in `concat`, `min`, `compare`, `zip_with`, `union` and `is_subset`; `exp` in `pow`, as in Rust; `err` in `ok_or`, as in Rust; `s` in
+`Int.from_string`, `html.text` and `Regexp.find`; `opt` and `res` in `assert.is_some` and `is_ok`; `cmd` in `proc.run`; `buf` in `fs.write_buffer`, as in Rust; and all receivers.
 
 ## Steps
 
@@ -491,4 +504,5 @@ Read on January 1, 2027.
 - Zig: [default field values](https://ziglang.org/documentation/master/#Default-Field-Values), with "Faulty Default Field Values"
 - Rust: [default field values](https://doc.rust-lang.org/nightly/unstable-book/language-features/default-field-values.html), not stable
 - Roc: [records](https://roc-lang.org/docs/main/langref/records/), [Richard Feldman on defaults in the new compiler](https://roc-lang.github.io/zulip-export/stream/231634-beginners/topic/Record.20features.20in.20the.20new.20compiler.3F.html)
+- Names of parameters in the sources of Clojure ([core](https://github.com/clojure/clojure/blob/master/src/clj/clojure/core.clj), [string](https://github.com/clojure/clojure/blob/master/src/clj/clojure/string.clj), and the community's [style guide](https://github.com/bbatsov/clojure-style-guide#idiomatic-names)), Haskell ([lists](https://github.com/ghc/ghc/blob/master/libraries/ghc-internal/src/GHC/Internal/List.hs), [more lists](https://github.com/ghc/ghc/blob/master/libraries/ghc-internal/src/GHC/Internal/Data/OldList.hs), [maps](https://github.com/haskell/containers/blob/master/containers/src/Data/Map/Internal.hs)), Rust ([iterators](https://github.com/rust-lang/rust/blob/master/library/core/src/iter/traits/iterator.rs), [slices](https://github.com/rust-lang/rust/blob/master/library/alloc/src/slice.rs), [maps](https://github.com/rust-lang/rust/blob/master/library/std/src/collections/hash/map.rs)), Gleam ([stdlib](https://github.com/gleam-lang/stdlib/tree/main/src/gleam)), Elixir ([Enum](https://github.com/elixir-lang/elixir/blob/main/lib/elixir/lib/enum.ex), [String](https://github.com/elixir-lang/elixir/blob/main/lib/elixir/lib/string.ex)) and Swift ([collections](https://github.com/swiftlang/swift/tree/main/stdlib/public/core))
 - Elm: [release 0.16](https://elm-lang.org/news/compilers-as-assistants), [what changed in 0.16](https://github.com/elm-lang/elm-platform/blob/master/upgrade-docs/0.16.md), [types in the compiler](https://github.com/elm/compiler/blob/master/compiler/src/AST/Source.hs) (`TExtRec`)
