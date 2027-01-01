@@ -31,7 +31,6 @@ MISTAKES = [
     ('its own arm counts as one before it', FIND, 'patterns.slice(0, i)', 'patterns.slice(0, i + 1)'),
     ('what another pattern takes counts too', FIND, 'left.filter(fn(p) { fits(pattern, p) })', 'left'),
     ('variants without an arm of their own are left out', FIND, 'if names.contains(name) {', 'if !names.contains(name) {'),
-    ('a type with another name is not known', FIND, 'ctx.coverage.env.expand_aliases(ty)', 'ty'),
     ('only as many combinations as an error lists', FIND, 'max_missing := 10000', 'max_missing := 200'),
     ('the statements at the top of a module are left out', FIND,
      '.Stmt(stmt) => stmt.fold_stmt(\n          found,\n          fn(acc, e) { ctx.in_expr(acc, e) }',

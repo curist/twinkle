@@ -172,6 +172,24 @@ test "names with a type before them, type parameters and other types" {
   )
 }
 
+test "aliases" {
+  try assert_found(
+    "type Alias = Code\nfn f(a: Alias) Int { case a { .Br => 1, §_§ => 0 } }\nfn g(a: Vector<Alias>) Int { case a[0] { .Br => 1, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "type Pair<T> = (T, Bool)\nfn f(p: Pair<Code>) Int { case p { (.Br, _) => 1, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "type Alias = Code\na: Alias = .Br\nn := case a { .Br => 1, §_§ => 0 }\nprintln(n)\nfn f() Int { b: Alias = .Br\n case b { .Br => 1, §_§ => 0 } }\nfn g(h: fn() Alias) Int { case h() { .Br => 1, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "fn f(r: R) Int { case r.a { .Br => 1, §_§ => 0 } }\ntype R = .{ a: Later }\ntype Later = Code\n",
+  )
+  try assert_found(
+    "type Alias = Code\ntype R = .{ a: Alias? }\nfn f(r: R) Int { case r.a { .Some(.Br) => 1, §_§ => 0 } }\n",
+  )
+}
+
 // Somebody has just written the new variant, and other files do not know it yet.
 test "a new variant" {
   user := "use shapes.{Code}\nfn f(c: Code) Int { case c { .Br => 1, _ => 0 } }\nfn g(c: Code) Int { case c { .Br => 1, .Loop(_) => 2, .Call(_) => 3 } }\n"
