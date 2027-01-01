@@ -1854,6 +1854,10 @@
               {
                 "type": "SYMBOL",
                 "name": "wildcard_pattern"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "tuple_pattern"
               }
             ]
           }

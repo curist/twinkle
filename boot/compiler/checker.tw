@@ -4691,16 +4691,18 @@ fn synth_closure(
         cur_ctx = ann.ctx
         cur_diags = ann.diags
         param_tys = .append(ann.ty)
-        cur_ctx = .bind_local(p.name, ann.ty)
       },
       .None => {
         m := cur_ctx.fresh_meta()
         cur_ctx = m.ctx
         param_tys = .append(m.ty)
-        cur_ctx = .bind_local(p.name, m.ty)
       },
     }
   }
+
+  bound := cur_ctx.bind_params(params, param_tys, cur_diags)
+  cur_ctx = bound.ctx
+  cur_diags = bound.diags
 
   // Resolve return type or synth body
   case ret_ty_expr {
@@ -4731,6 +4733,34 @@ fn synth_closure(
       .{ ty: .Function(param_tys, ret_ty), ctx: cur_ctx, diags: ret_r.diags }
     },
   }
+}
+
+// Binds the names of a closure's parameters. Those in patterns come last, as if the body started with
+// `(a, b) := p`.
+fn bind_params(
+  ctx: InferCtx,
+  params: Vector<Param>,
+  types: Vector<MonoType>,
+  diags: Vector<DiagKind>,
+) CheckOut {
+  for p, i in params {
+    if p.pattern.is_none() {
+      ctx = .bind_local(p.name, types[i])
+    }
+  }
+
+  for p, i in params {
+    case p.pattern {
+      .Some(pattern) => {
+        r := check_binder(pattern, "a parameter", types[i], ctx, diags)
+        ctx = r.ctx
+        diags = r.diags
+      },
+      .None => {},
+    }
+  }
+
+  .{ ctx, diags }
 }
 
 fn wrong_parameter_count(expected: Int, found: Int, span: Span) DiagKind {
@@ -4771,6 +4801,8 @@ fn check_closure(
         cur_diags = .append(wrong_parameter_count(exp_params.len(), params.len(), s))
       }
 
+      param_tys: Vector<MonoType> = []
+
       for i in 0..params.len() {
         p := params[i]
 
@@ -4787,7 +4819,7 @@ fn check_closure(
               cur_diags = u.diags
             }
 
-            cur_ctx = .bind_local(p.name, ann.ty)
+            param_tys = .append(ann.ty)
           },
           .None => {
             // Use expected param type
@@ -4799,10 +4831,14 @@ fn check_closure(
               cur_ctx = fm.ctx
               fm.ty
             }
-            cur_ctx = .bind_local(p.name, pty)
+            param_tys = .append(pty)
           },
         }
       }
+
+      bound := cur_ctx.bind_params(params, param_tys, cur_diags)
+      cur_ctx = bound.ctx
+      cur_diags = bound.diags
 
       // If the closure has an explicit return annotation, it must agree with
       // the expected return type so generic call-site type variables can be
@@ -5889,22 +5925,10 @@ fn bind_iterable_vars(
   }
 
   case element_pattern {
-    .Some(pat) => if pattern_is_irrefutable(pat) {
-      pr := check_pattern(pat, info.elem_ty, cur_ctx, cur_diags)
+    .Some(pat) => {
+      pr := check_binder(pat, "a loop binding", info.elem_ty, cur_ctx, cur_diags)
       cur_ctx = pr.ctx
       cur_diags = pr.diags
-    } else {
-      cur_diags = .append(
-        .Error(
-          .ParseError(
-            .{
-              span: pat.span,
-              message: "refutable pattern not allowed in a loop binding; use `case`",
-              help_lines: [],
-            },
-          ),
-        ),
-      )
     },
     .None => {
       cur_ctx = .bind_optional(pattern, info.elem_ty)
@@ -5913,6 +5937,28 @@ fn bind_iterable_vars(
 
   cur_ctx = .bind_optional(index, info.index_ty)
   .{ ctx: cur_ctx, diags: cur_diags, elem_ty: info.elem_ty }
+}
+
+// A pattern in a place where it has to match every value.
+fn check_binder(pat: Pattern, place: String, ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  if pattern_is_irrefutable(pat) {
+    return check_pattern(pat, ty, ctx, diags)
+  }
+
+  .{
+    ctx,
+    diags: diags.append(
+      .Error(
+        .ParseError(
+          .{
+            span: pat.span,
+            message: "refutable pattern not allowed in ${place}; use `case`",
+            help_lines: [],
+          },
+        ),
+      ),
+    ),
+  }
 }
 
 fn check_optional_condition(cond_e: Expr?, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {

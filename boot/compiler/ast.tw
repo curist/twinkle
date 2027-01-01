@@ -134,7 +134,9 @@ pub type TypeExprKind = {
   ErrorType,
 }
 
-pub type Param = .{ name: String, ty: TypeExpr?, name_span: Span, span: Span }
+/// A parameter with a `pattern`, as in `fn((a, b)) { a + b }`, has no name, and `name_span` is the place of the
+/// pattern. Only closures have such parameters.
+pub type Param = .{ name: String, pattern: Pattern?, ty: TypeExpr?, name_span: Span, span: Span }
 
 pub type Block = .{ stmts: Vector<Stmt>, tail: Expr?, span: Span }
 
@@ -443,6 +445,19 @@ pub fn pattern_variables(pat: Pattern) Vector<String> {
     _ => [],
   }
   subs.fold([], fn(names: Vector<String>, sub) { names.concat(sub.pattern_variables()) })
+}
+
+/// All names that the parameters bind, in source order.
+pub fn param_variables(params: Vector<Param>) Vector<String> {
+  params.fold(
+    [],
+    fn(names: Vector<String>, p) {
+      case p.pattern {
+        .Some(pattern) => names.concat(pattern.pattern_variables()),
+        .None => names.append(p.name),
+      }
+    },
+  )
 }
 
 pub fn item_span(item: Item) Span {
@@ -771,7 +786,7 @@ fn in_expr(found: Rebinds, expr: Expr, name: String) Rebinds {
       on_expr(on_expr(found, target), value)
     },
     .Closure(params, _, body) => {
-      names := params.map(fn(p) { p.name })
+      names := param_variables(params)
       found.under(names, name, fn(acc) { on_block(acc, body) })
     },
     .Case(scrut, arms, _) => arms.fold(

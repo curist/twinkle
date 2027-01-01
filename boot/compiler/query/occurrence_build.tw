@@ -329,7 +329,7 @@ fn walk_stmt(ctx: Ctx, b: Builder, env: Env, stmt: Stmt) Walk {
     },
     .LetPattern(ls) => {
       b2 := ctx.walk_type_expr_opt(b, ls.ty)
-      ctx.bind_pattern(ctx.walk_expr(b2, env, ls.value), env, ls.pattern)
+      ctx.bind_pattern(ctx.walk_expr(b2, env, ls.value), env, ls.pattern, .Local)
     },
     .For(fs) => .{ b: ctx.walk_for(b, env, fs), env },
     .Return(rs) => .{ b: ctx.walk_opt_expr(b, env, rs.value), env },
@@ -383,7 +383,7 @@ fn bind_loop_var(ctx: Ctx, w: Walk, name: String?, name_span: Span?, fallback: S
 
 fn bind_element_pattern(ctx: Ctx, w: Walk, pattern: Pattern?) Walk {
   case pattern {
-    .Some(pat) => ctx.bind_pattern(w.b, w.env, pat),
+    .Some(pat) => ctx.bind_pattern(w.b, w.env, pat, .Local),
     .None => w,
   }
 }
@@ -443,7 +443,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
 
       for arm in arms {
         b = ctx.walk_pattern_refs(b, arm.pattern, scrut_ty)
-        w := ctx.bind_pattern(b, env, arm.pattern)
+        w := ctx.bind_pattern(b, env, arm.pattern, .Local)
         b = ctx.walk_expr(w.b, w.env, arm.expr)
       }
 
@@ -511,7 +511,10 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
 
       for p in params {
         w.b = ctx.walk_type_expr_opt(w.b, p.ty)
-        w = ctx.declare(w.b, w.env, p.name, p.name_span, .Parameter)
+        w = case p.pattern {
+          .Some(pattern) => ctx.bind_pattern(w.b, w.env, pattern, .Parameter),
+          .None => ctx.declare(w.b, w.env, p.name, p.name_span, .Parameter),
+        }
       }
 
       w.b = ctx.walk_type_expr_opt(w.b, ret_ty)
@@ -816,23 +819,23 @@ fn walk_record_entries(
   b
 }
 
-fn bind_pattern(ctx: Ctx, b: Builder, env: Env, pat: Pattern) Walk {
+fn bind_pattern(ctx: Ctx, b: Builder, env: Env, pat: Pattern, kind: occ.SymbolKind) Walk {
   case pat.kind {
-    .Ident(name) => ctx.declare(b, env, name, pat.name_span, .Local),
-    .Variant(_, subs) => ctx.bind_patterns(b, env, subs),
-    .QualifiedVariant(_, _, subs) => ctx.bind_patterns(b, env, subs),
-    .Tuple(subs) => ctx.bind_patterns(b, env, subs),
+    .Ident(name) => ctx.declare(b, env, name, pat.name_span, kind),
+    .Variant(_, subs) => ctx.bind_patterns(b, env, subs, kind),
+    .QualifiedVariant(_, _, subs) => ctx.bind_patterns(b, env, subs, kind),
+    .Tuple(subs) => ctx.bind_patterns(b, env, subs, kind),
     .Wildcard => .{ b, env },
     .Literal(_) => .{ b, env },
     .ErrorPattern => .{ b, env },
   }
 }
 
-fn bind_patterns(ctx: Ctx, b: Builder, env: Env, subs: Vector<Pattern>) Walk {
+fn bind_patterns(ctx: Ctx, b: Builder, env: Env, subs: Vector<Pattern>, kind: occ.SymbolKind) Walk {
   w := Walk.{ b, env }
 
   for sub in subs {
-    w = ctx.bind_pattern(w.b, w.env, sub)
+    w = ctx.bind_pattern(w.b, w.env, sub, kind)
   }
 
   w

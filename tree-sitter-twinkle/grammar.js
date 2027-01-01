@@ -308,7 +308,8 @@ module.exports = grammar({
     ),
 
     parameter: $ => seq(
-      field('name', choice($.identifier, $.wildcard_pattern)),
+      // Only a closure can have a pattern, which the compiler checks.
+      field('name', choice($.identifier, $.wildcard_pattern, $.tuple_pattern)),
       optional(seq(':', field('type', $.type))),
     ),
 

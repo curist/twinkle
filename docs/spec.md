@@ -2010,10 +2010,10 @@ meaningful names (coordinates, colors, parser state) want a record.
 * **Destructuring:** `case` arms can match tuple patterns — `(x, y)`,
   `(x, y, z)`, `(w, x, y, z)` — with the same arity of 2–4 and full nesting
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
-  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings and `for`/`collect` element binders
-  also destructure tuples, restricted to irrefutable patterns — see
+  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
+  and the parameters of closures also destructure tuples, restricted to irrefutable patterns — see
   "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
-  values — see "Tuple rebinding". Function-parameter tuple patterns are not supported.
+  values — see "Tuple rebinding".
 
 Tuples desugar to compiler-known nominal records `Tuple2`/`Tuple3`/`Tuple4`
 (fields `_0.._3`); the names are reserved and never written directly. Being
@@ -2044,7 +2044,7 @@ describe := fn(p: (Int, Int)) String {
 #### Binding-position destructuring
 
 Beyond `case`, tuple patterns can also appear as the binder in a `let`
-declaration, and as the element binder of `for`/`collect`:
+declaration, as the element binder of `for`/`collect`, and as a parameter of a closure:
 
 ```tw fragment
 (q, r) := divmod(17, 5)                 // inferred
@@ -2056,6 +2056,9 @@ for (x, y), i in pairs { println(i) }             // element + index
 
 collect (x, y) in pairs { x + y }
 collect (x, y), i in pairs { x + y + i }
+
+pairs.map(fn((x, y)) { x + y })
+pairs.fold(0, fn(sum, (x, y): (Int, Int)) { sum + x * y })
 ```
 
 Patterns nest and allow `_` wildcards, the same as inside a tuple:
@@ -2065,6 +2068,11 @@ Patterns nest and allow `_` wildcards, the same as inside a tuple:
 (_, total) := stats          // binds only the second element
 (_, _) := call_for_effect()  // evaluates the RHS, binds nothing
 ```
+
+A closure with such a parameter means the same as one that takes the tuple apart in its first line:
+`fn((x, y)) { x + y }` is `fn(p) { (x, y) := p  x + y }`. It still has one parameter, so its type is
+`fn((Int, Int)) Int`, and a function with two parameters does not fit in its place. Functions with a name do not
+have such parameters.
 
 Two rules apply to every binding-position tuple pattern:
 
@@ -2077,9 +2085,8 @@ Two rules apply to every binding-position tuple pattern:
   or literal — anywhere in the binder is a **compile-time error**; use `case`
   instead.
 
-These forms don't (yet) support function-parameter tuple patterns or `pub` (a
-module-level tuple-pattern `let` is always non-`pub`; `pub (a, b) := expr` is a
-parse error — export the individual names with separate `pub` bindings instead).
+These forms don't (yet) support `pub` (a module-level tuple-pattern `let` is
+always non-`pub`; `pub (a, b) := expr` is a parse error — export the individual names with separate `pub` bindings instead).
 
 #### Tuple rebinding
 

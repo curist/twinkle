@@ -1582,8 +1582,8 @@ case [1, 2, 3].pop() {
 ```
 
 Grouping is unaffected: `(a)` is still just a parenthesized expression, and `()`
-is not a value (use `{}` / `Void`). Tuple destructuring in `let`/`case` is not
-in this release.
+is not a value (use `{}` / `Void`). `(q, r) := divmod(17, 5)` takes a tuple apart, and
+so can `case`, loops and the parameters of closures: see [spec.md](spec.md), "Tuples".
 
 ### `@std.buffer`
 

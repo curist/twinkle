@@ -706,7 +706,7 @@ fn format_item(item: Item, tm: TriviaMap) Doc {
     .Use(decl) => format_use(decl, tm),
     .Type(decl) => format_type_decl(decl, tm),
     .Function(decl) => format_function(decl, tm),
-    .ExternFunction(decl) => format_extern_fn(decl),
+    .ExternFunction(decl) => format_extern_fn(decl, tm),
     .ExternType(decl) => format_extern_type(decl),
     .Stmt(stmt) => format_stmt(stmt, tm),
     .ErrorItem(sp) => format_empty_extern(sp, tm),
@@ -981,7 +981,7 @@ fn format_function(decl: FunctionDecl, tm: TriviaMap) Doc {
   }
 
   param_docs := collect p in decl.params {
-    format_param(p)
+    format_param(p, tm)
   }
   parts = .append(format_plain_items("(", ")", .Tight, param_docs, param_spans(decl.params), tm))
 
@@ -1109,7 +1109,7 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
   for item in items {
     inner_parts = .append(doc.hard_line())
     body := case item {
-      .ExternFunction(decl) => format_extern_fn_body(decl),
+      .ExternFunction(decl) => format_extern_fn_body(decl, tm),
       .ExternType(decl) => format_extern_type_body(decl),
       _ => doc.nil(),
     }
@@ -1142,15 +1142,15 @@ fn format_extern_block(module: String, is_pub: Bool, items: Vector<Item>, tm: Tr
   doc.concat(parts)
 }
 
-fn format_extern_fn_body(decl: ExternFunctionDecl) Doc {
+fn format_extern_fn_body(decl: ExternFunctionDecl, tm: TriviaMap) Doc {
   parts: Vector<Doc> = []
   parts = .append(doc.text("fn ${decl.name}"))
   outs := decl.c.map(fn(c) { c.outs }).unwrap_or([])
   param_docs := collect p, i in decl.params {
     if outs.contains(i) {
-      doc.concat([doc.text("out "), format_param(p)])
+      doc.concat([doc.text("out "), format_param(p, tm)])
     } else {
-      format_param(p)
+      format_param(p, tm)
     }
   }
   brackets := doc.tight_bracketed("(", ")", param_docs)
@@ -1185,7 +1185,7 @@ fn format_from(c: CDecl?) Doc {
   }
 }
 
-fn format_extern_fn(decl: ExternFunctionDecl) Doc {
+fn format_extern_fn(decl: ExternFunctionDecl, tm: TriviaMap) Doc {
   parts: Vector<Doc> = []
 
   if decl.is_pub {
@@ -1194,7 +1194,7 @@ fn format_extern_fn(decl: ExternFunctionDecl) Doc {
 
   parts = .append(doc.text("extern ${decl.module} fn ${decl.name}"))
   param_docs := collect p in decl.params {
-    format_param(p)
+    format_param(p, tm)
   }
   parts = .append(doc.tight_bracketed("(", ")", param_docs))
 
@@ -1220,10 +1220,15 @@ fn format_extern_type(decl: ExternTypeDecl) Doc {
   doc.concat(parts)
 }
 
-fn format_param(p: Param) Doc {
-  case p.ty {
-    .Some(ty) => doc.concat([doc.text("${p.name}: "), format_type_expr(ty)]),
+fn format_param(p: Param, tm: TriviaMap) Doc {
+  name := case p.pattern {
+    .Some(pattern) => format_pattern(pattern, tm),
     .None => doc.text(p.name),
+  }
+
+  case p.ty {
+    .Some(ty) => doc.concat([name, doc.text(": "), format_type_expr(ty)]),
+    .None => name,
   }
 }
 
@@ -2774,7 +2779,7 @@ fn expr_is_multiline(e: Expr, tm: TriviaMap) Bool {
 fn format_closure(params: Vector<Param>, ret_ty: TypeExpr?, body: Block, tm: TriviaMap) Doc {
   parts: Vector<Doc> = [doc.text("fn")]
   param_docs := collect p in params {
-    format_param(p)
+    format_param(p, tm)
   }
   parts = .append(format_plain_items("(", ")", .Tight, param_docs, param_spans(params), tm))
 

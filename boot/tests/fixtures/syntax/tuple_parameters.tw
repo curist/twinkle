@@ -1,0 +1,73 @@
+//! Closures whose parameters take tuples apart.
+
+pairs := [(1, 2), (3, 4), (5, 6)]
+
+println("${pairs.map(fn((a, b)) { a + b })}")
+println("${pairs.map(fn((a, _)) { a })} ${pairs.map(fn((_, _)) { 0 })}")
+println("${pairs.fold(0, fn(acc, (a, b)) { acc + a * b })}")
+println("${pairs.filter(fn((a, b)) { a * b > 5 }).len()}")
+
+// Nested, with types of its own, and with a comma at the end.
+nested := [((1, "a"), true), ((2, "b"), false)]
+println("${nested.map(fn(((n, s), is_on)) { "${n}${s}${is_on}" }).join(" ")}")
+println("${nested.map(fn(((_, s), _): ((Int, String), Bool)) { s }).join("")}")
+println("${nested.map(fn((rest, _,)) String { rest._1 }).join("")}")
+
+swap := fn((a, b): (Int, String)) (String, Int) { (b, a) }
+println("${swap((1, "one"))}")
+
+sum := fn((a, b), (c, d, e), f) Int { a + b + c + d + e + f }
+println("${sum((1, 2), (3, 4, 5), 6)}")
+
+sum_of_four := fn((a, b, c, d)) { a + b + c + d }
+println("${sum_of_four((1, 10, 100, 1000))}")
+
+// It is one parameter, for any function that wants a tuple.
+fn apply<A, B>(x: A, f: fn(A) B) B {
+  f(x)
+}
+
+println("${apply((1.5, 'a'), fn((x, c)) { x + c.to_float() })}")
+println("${apply((1, apply((2, 3), fn((a, b)) { a - b })), fn((a, b)) { a - b })}")
+
+// The names are variables of the body: it can rebind them, capture them and return early.
+counted := fn((n, step): (Int, Int)) Int {
+  if step == 0 {
+    return -1
+  }
+
+  n = n + step
+  add := fn(k: Int) { n * k + step }
+  add(10)
+}
+
+println("${counted((1, 2))} ${counted((1, 0))}")
+
+outer := 100
+println("${pairs.map(fn((a, outer)) { a + outer })} ${outer}")
+
+// Values that are objects, as parts of a tuple that lives on.
+type Point = .{ x: Int, name: String }
+
+kept := (Point.{ x: 1, name: "p" }, ["a", "b"])
+moved := apply(
+  kept,
+  fn((p, names)) {
+    p.x = 7
+    names = .append(p.name)
+    (p, names)
+  },
+)
+println("${kept._0.x} ${kept._1} ${moved._0.x} ${moved._1}")
+
+total := Cell.new(0)
+add := fn((a, b): (Int, Int)) { total.update(fn(n) { n + a * b }) }
+
+for pair in pairs {
+  add(pair)
+}
+
+println("${total.get()}")
+
+bytes: Vector<(Byte, Int)> = [(1, 2), (255, 3)]
+println("${bytes.map(fn((b, n)) { b.to_int() + n })}")

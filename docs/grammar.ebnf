@@ -207,11 +207,18 @@ CName =
 (* ===== Function Expressions (values) ===== *)
 
 FnExpr =
-    "fn" "(" [ ParamList ] ")"
+    "fn" "(" [ ClosureParam { "," ClosureParam } [ "," ] ] ")"
     [ Type ]          (* optional explicit return type *)
     Block ;
 
+ClosureParam =
+      Param
+    | TuplePattern [ ":" Type ] ;
+
 (* Implementation note:
+   - `fn((a, b)) { a + b }` has one parameter and takes it apart. The TuplePattern
+     is restricted to the irrefutable subset, as in a LetBinding. Only FnExpr has
+     such parameters.
    - FnExpr is a value; no mutual recursion is implied.
    - For mutual recursion, use FunctionDecls.
    - Grammar disambiguates by context: `fn` in expression position = FnExpr,

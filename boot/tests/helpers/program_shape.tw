@@ -88,7 +88,7 @@ fn params(found: Vector<Param>) String {
   list(
     "args",
     found.map(fn(p) {
-      "${p.name}: ${optional(p.ty, type_shape)}"
+      "${p.name} ${optional(p.pattern, pattern_shape)}: ${optional(p.ty, type_shape)}"
     }),
   )
 }
