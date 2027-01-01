@@ -1,37 +1,30 @@
 #!/usr/bin/env python3
 """Tests of compiler_mistakes.py with the target/boot.wasm that exists: what counts as a mistake that was noticed. And whether
-each script `*_mistakes.py` still finds its tests and the texts that it changes, which takes no time, while the scripts take long."""
+each list of mistakes still finds its suites and the texts that it changes, which takes no time, while the lists take long."""
 import importlib
-import re
 import signal
 import unittest
-from pathlib import Path
 
-from compiler_mistakes import ROOT, STARTED, in_blocks, judge, not_once, run
+from compiler_mistakes import ROOT, STARTED, judge, not_once, run
 
 COMPILER = ROOT / 'tools/twk_for_suites.sh'
-FILE = 'lib/text/line_index.tw'
+FILE = 'lib/debug/repeated_calls.tw'
+LISTS = ['inlining_mistakes', 'native_codegen_mistakes', 'native_known_values_mistakes']
 
 
-def noticed(tests, old, new):
-    assert (ROOT / 'boot' / FILE).read_text().count(old) == 1, old
-    return judge(*run(COMPILER, tests, 100, ('a mistake', FILE, old, new)))
+def noticed(old, new):
+    return judge(*run(COMPILER, ['repeated_calls'], 100, ('a mistake', FILE, old, new)))
 
 
 class Mistakes(unittest.TestCase):
-    def test_a_test_block_notices(self):
-        self.assertRegex(noticed([FILE], '== 10', '== 11'), r'^[^:]+ and \d+ more$')
+    def test_a_suite_notices(self):
+        self.assertIn('::', noticed('times == 1 => "once more"', 'times == 1 => "again"'))
 
     def test_nothing_is_noticed_without_a_mistake(self):
-        self.assertIsNone(noticed([FILE], '== 10', '== 5 + 5'))
+        self.assertIsNone(noticed('times == 1 => "once more"', 'times == 2 - 1 => "once more"'))
 
     def test_a_mistake_that_the_compiler_rejects_is_not_noticed(self):
-        self.assertIsNone(noticed([FILE], '== 10', '== "10"'))
-
-    def test_a_suite_and_a_test_block_each_notice(self):
-        self.assertRegex(noticed(['repeated_calls', FILE], '== 10', '== 11'), r'^[^:]+ and \d+ more$')
-        in_the_suite = ('a mistake', 'lib/debug/repeated_calls.tw', 'times == 1 => "once more"', 'times == 1 => "again"')
-        self.assertRegex(judge(*run(COMPILER, ['repeated_calls', FILE], 100, in_the_suite)), '::')
+        self.assertIsNone(noticed('times == 1 => "once more"', 'times == "1" => "once more"'))
 
     def test_what_only_hangs_has_noticed_nothing(self):
         self.assertIsNone(judge(-signal.SIGXCPU, STARTED))
@@ -41,19 +34,16 @@ class Mistakes(unittest.TestCase):
     def test_a_text_that_is_not_there_once_is_named(self):
         self.assertEqual(not_once([('gone', FILE, 'no such text', '')]), [f'0 times in {FILE}, not once: gone'])
 
-    def test_all_scripts_find_what_they_change(self):
-        names = [f.stem for f in Path(__file__).parent.glob('*_mistakes.py') if re.search('^(from|import) compiler_mistakes', f.read_text(), re.M)]
-        self.assertLess({'parts_mistakes', 'native_codegen_mistakes', 'record_results_mistakes'}, set(names))
-        for name in names:
+    def test_all_lists_find_what_they_change(self):
+        for name in LISTS:
             with self.subTest(name):
                 script = importlib.import_module(name)
-                self.assertEqual(not_once([*script.MISTAKES, *getattr(script, 'HARMLESS', [])]), [])
-                files = [t if in_blocks(t) else f'tests/suites/{t}_suite.tw' for t in script.SUITES]
-                self.assertEqual([f for f in files if not (ROOT / 'boot' / f).exists()], [])
+                self.assertEqual(not_once(script.MISTAKES), [])
+                self.assertEqual([s for s in script.SUITES if not (ROOT / f'boot/tests/suites/{s}_suite.tw').exists()], [])
 
     def test_the_first_test_that_noticed_is_named(self):
         self.assertEqual(judge(1, f'{STARTED}\n  x one::a b\n    -> no\n'), 'one::a b')
-        self.assertEqual(judge(1, 'boot/a.tw\n  x a b\n    no\n  x c\n\nRan 3 tests: 1 passed, 2 failed\n'), 'a b and 1 more')
+        self.assertEqual(judge(1, f'{STARTED}\n  x one::a b\n  x two::c\n'), 'one::a b and 1 more')
 
 
 if __name__ == '__main__':

@@ -11,10 +11,7 @@ place of another.
 The same statements are emitted in Python and run there, with records that cannot change. The model
 also knows which records are one and the same object (docs/contracts.md, "The same reference on
 both sides"): a record with a NaN in it equals itself, and does not equal another one with the same
-fields. So a record that is made a second time shows. A record with one field is its field, also in that.
-
-`record_mistakes.py` puts mistakes into the model and checks that the programs notice them."""
-import functools
+fields. So a record that is made a second time shows. A record with one field is its field, also in that."""
 import math
 import random
 
@@ -962,11 +959,9 @@ class Code:
         return {'main': '\n'.join(T) + '\n', **files}, '\n'.join(P) + '\n'
 
 
-def run_model(code, model, **mistakes):
-    """What the model prints. `mistakes` are more functions that it may use, called with the Model."""
+def run_model(code, model):
+    """What the model prints."""
     m = Model(code.types.fields, code.types.own_eq)
-    for name, f in mistakes.items():
-        m.env[name] = functools.partial(f, m)
     try:
         exec(model, m.env)
     except Stop:

@@ -8,8 +8,8 @@ same places. And they run as a program does, on all processors. One seed also ru
 object, and with -DTW_TASK_CHECK nothing that a task can get may have an owner. What these find depends little on the turns, and they
 make the suites many times slower. `--large` compiles the compiler itself in several tasks as well, on all processors.
 
-tools/parts_mistakes.py checks that these suites notice mistakes. Those that only matter if a turn ends between two steps are here:
-`--mistakes` builds each into a small program with the suite about dividing work, and one of the seeds has to notice it.
+Some mistakes only matter if a turn ends between two steps. `--mistakes` builds each into a small program with the suite about dividing
+work, and one of the seeds has to notice it.
 
 Needs about 400 s of processor time, most of it to compile the C of the suites three times, or one if that is not new. `--large` takes some
 minutes more.

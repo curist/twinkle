@@ -124,7 +124,7 @@ So each has its own work: ANF puts in place what changes how values are kept, an
 | The depth of the stack | `native_inline`: a call of a function that calls itself takes at most 32 bytes more | The mistake without limits |
 | What fails in a function in place is behind its caller, and names the function | `native_inline` | `tools/inlining_mistakes.py` |
 | A loop that came in with a function asks at its end, also if the question is a function in place, and the question there has its place in the source | `native_inline`, and a case in `tools/native/traces/callers.tw` | `tools/inlining_mistakes.py`, `machine_code_traces.py --mistakes` |
-| The same code for every number of tasks | `parts_output` | `tools/parts_mistakes.py` |
+| The same code for every number of tasks | `parts_output` | |
 
 Until the stack runs out, three of four functions that call themselves get as deep as before, and one, with dicts, gets 20% less deep.
 

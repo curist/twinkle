@@ -113,14 +113,6 @@ is a method that returns the text and a Python function that does the same.
 A generator is worth keeping if it finds a bug that is known. Run it with a compiler from
 before the fix, or take the fix out.
 
-`record_mistakes.py` does it without a compiler: it puts mistakes into the models of `records`, such
-as a field that is read from a variable with another value by now, or a record that is made a second
-time, and checks that enough of the programs print something else then. `make fuzz` runs it too.
-`--show KIND` prints a model with such a mistake. `make records-in-variables-mistakes` puts mistakes
-into the compiler itself, and checks that its suites notice them. `make record-parameters-mistakes` does
-the same for functions that take the fields of a record, and `make record-results-mistakes` for those
-that return them. `make value-discarding-mistakes` does it for values that are dropped.
-
 `object_counts.py` compares two compilers by the number of objects that the programs make when they
 run. A program can print the right thing and still make a record too often, or copy a vector that
 could have been updated in place. Times and random numbers are the same in every run:

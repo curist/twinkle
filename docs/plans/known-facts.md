@@ -157,7 +157,7 @@ The code of the compiler is 11.9% smaller, and that of `awfy` 9.6%.
 
 **Why `towers` needs 2.1% more.** What puts functions in place of calls sees their real size now, and most are smaller. So it decides otherwise in some places. In `towers` the slow way of `drop_last` was in place inside `move_top`, and is a call now, which saves and restores registers each time. Other limits were tried again with `inlining_limits.py`: 20 is still right. 26 makes programs 0.4% faster and the work to compile 1.4% more, 32 makes them 1.0% faster, and the work 7% and the code 10% more.
 
-**How mistakes are noticed:** `tools/unbound_reads_mistakes.py` has the mistakes in which reads are checked, `machine_code_traces.py --mistakes` leaves out the check itself, and `native_codegen_mistakes.py` the ones of tests that do not ask any more. `traces/unbound.tw` compares message, place and trace of all kinds of values with Wasm, for C and for our machine code.
+**How mistakes are noticed:** `machine_code_traces.py --mistakes` leaves out the check itself, and `native_codegen_mistakes.py` the ones of tests that do not ask any more. `traces/unbound.tw` compares message, place and trace of all kinds of values with Wasm, for C and for our machine code.
 
 ### The count after it
 
