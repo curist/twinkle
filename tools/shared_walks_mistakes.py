@@ -34,7 +34,8 @@ MISTAKES = [
     ('`any_part` leaves out the value of a `Result`', TYPES, 'f(ok) or f(err)', 'f(err)'),
     ('`any_part` leaves out the error of a `Result`', TYPES, 'f(ok) or f(err)', 'f(ok)'),
     ('`type_parts` leaves out the error of a `Result`', TYPE_UTIL, '[ok, err]', '[ok]'),
-    ('variables are only replaced at the top', TYPES, '_ => ty.map_parts(fn(part) { part.subst_vars(known) })', '_ => ty'),
+    ('variables are only replaced at the top', TYPES,
+     '    .Optional(inner) => .Optional(inner.subst_vars(known)),\n', '    .Optional(inner) => ty,\n'),
     ('type parameters are not replaced', TYPE_UTIL, 'if type_params.is_empty() {', 'if true {'),
     # Operations
     ('`bodies` leaves out `defer`', OPERATIONS, '.ADefer(body) => [body]', '.ADefer(_) => []'),

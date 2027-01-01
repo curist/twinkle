@@ -44,8 +44,8 @@ MISTAKES = [
     ('a loop takes alternatives', CHECKER, '  if pat.has_alternatives() {\n', '  if false {\n'),
     # Completeness
     ('only the first pattern of an arm is taken for the whole arm', CHECKER,
-     'cover_all(covered, arm.pattern.alternatives(), scrut_ty, ctx, diags)',
-     'cover_all(covered, [arm.pattern.alternatives()[0]], scrut_ty, ctx, diags)'),
+     'cover_all(covered, alternatives, scrut_ty, ctx, diags)',
+     'cover_all(covered, alternatives.slice(0, 1), scrut_ty, ctx, diags)'),
     ('patterns inside of others are not compared', CHECKER,
      'cover_all([], alternatives, expected, r.ctx, r.diags).diags', 'r.diags'),
     ('only the first pattern counts for completeness', COVERAGE,

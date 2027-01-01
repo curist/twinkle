@@ -105,7 +105,23 @@ pub fn mentions_param(ty: MonoType, name: String) Bool {
 pub fn mentions_never(ty: MonoType) Bool {
   case ty {
     .Never => true,
-    _ => ty.any_part(mentions_never),
+    .Named(_, args) => args.len() > 0 and args.any(mentions_never),
+    .Vector(inner) => inner.mentions_never(),
+    .Dict(k, v) => k.mentions_never() or v.mentions_never(),
+    .Function(params, ret) => ret.mentions_never() or params.any(mentions_never),
+    .Optional(inner) => inner.mentions_never(),
+    .Result(ok, err) => ok.mentions_never() or err.mentions_never(),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .MetaVar(_) => false,
+    .ErrorType => false,
   }
 }
 
@@ -132,7 +148,33 @@ pub fn result_type(ty: MonoType) MonoType {
 fn replace_never(ty: MonoType) MonoType {
   case ty {
     .Never => .Int,
-    _ => ty.map_parts(replace_never),
+    .Named(tid, args) => .Named(
+      tid,
+      collect a in args {
+        replace_never(a)
+      },
+    ),
+    .Vector(inner) => .Vector(replace_never(inner)),
+    .Dict(k, v) => .Dict(replace_never(k), replace_never(v)),
+    .Function(params, ret) => .Function(
+      collect p in params {
+        replace_never(p)
+      },
+      replace_never(ret),
+    ),
+    .Optional(inner) => .Optional(replace_never(inner)),
+    .Result(ok, err) => .Result(replace_never(ok), replace_never(err)),
+    .Int => ty,
+    .Float => ty,
+    .Bool => ty,
+    .Byte => ty,
+    .String => ty,
+    .Void => ty,
+    .Anyref_ => ty,
+    .ExternRef(_) => ty,
+    .Var(_) => ty,
+    .MetaVar(_) => ty,
+    .ErrorType => ty,
   }
 }
 
@@ -195,7 +237,37 @@ pub fn subst_vars(ty: MonoType, known: Dict<String, MonoType>) MonoType {
 
   case ty {
     .Var(name) => known[name].unwrap_or(ty),
-    _ => ty.map_parts(fn(part) { part.subst_vars(known) }),
+    .Named(tid, args) => if args.len() == 0 {
+      ty
+    } else {
+      .Named(
+        tid,
+        collect a in args {
+          a.subst_vars(known)
+        },
+      )
+    },
+    .Vector(inner) => .Vector(inner.subst_vars(known)),
+    .Dict(k, v) => .Dict(k.subst_vars(known), v.subst_vars(known)),
+    .Function(params, ret) => .Function(
+      collect p in params {
+        p.subst_vars(known)
+      },
+      ret.subst_vars(known),
+    ),
+    .Optional(inner) => .Optional(inner.subst_vars(known)),
+    .Result(ok, err) => .Result(ok.subst_vars(known), err.subst_vars(known)),
+    .Int => ty,
+    .Float => ty,
+    .Bool => ty,
+    .Byte => ty,
+    .String => ty,
+    .Void => ty,
+    .Anyref_ => ty,
+    .ExternRef(_) => ty,
+    .MetaVar(_) => ty,
+    .Never => ty,
+    .ErrorType => ty,
   }
 }
 
@@ -388,6 +460,38 @@ fn mono_vec_eq(a: Vector<MonoType>, b: Vector<MonoType>) Bool {
 pub fn contains_meta(ty: MonoType) Bool {
   case ty {
     .MetaVar(_) => true,
-    _ => ty.any_part(contains_meta),
+    .Vector(inner) => contains_meta(inner),
+    .Dict(k, v) => contains_meta(k) or contains_meta(v),
+    .Function(params, ret) => {
+      for p in params {
+        if contains_meta(p) {
+          return true
+        }
+      }
+
+      contains_meta(ret)
+    },
+    .Optional(inner) => contains_meta(inner),
+    .Result(ok, err) => contains_meta(ok) or contains_meta(err),
+    .Named(_, args) => {
+      for a in args {
+        if contains_meta(a) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .Never => false,
+    .ErrorType => false,
   }
 }

@@ -46,7 +46,22 @@ fn has_unusual_key(ty: MonoType) Bool {
   case ty {
     .Dict(key, value) => !is_usual_key(key) or has_unusual_key(value),
     .Named(_, args) => args.len() > 0 and !args.all(is_usual_key),
-    _ => ty.any_part(has_unusual_key),
+    .Vector(inner) => has_unusual_key(inner),
+    .Function(params, ret) => params.any(has_unusual_key) or has_unusual_key(ret),
+    .Optional(inner) => has_unusual_key(inner),
+    .Result(ok, err) => has_unusual_key(ok) or has_unusual_key(err),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .MetaVar(_) => false,
+    .Never => false,
+    .ErrorType => false,
   }
 }
 

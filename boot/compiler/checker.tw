@@ -25,7 +25,7 @@ use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, Meth
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{compared_parts, is_eq_signature}
-use .field_defaults.{FieldDefault, field_defaults}
+use .field_defaults.{FieldDefault, field_defaults, has_field_default}
 use .function_id.{FunctionId, builtin_function, builtin_module}
 use .graph_scc.{strongly_connected}
 use .lint_finding.{LintFinding}
@@ -6397,9 +6397,18 @@ fn check_unreachable_arms(
   covered: Vector<ArmCoverage> = []
 
   for arm in arms {
-    r := cover_all(covered, arm.pattern.alternatives(), scrut_ty, ctx, diags)
-    covered = r.covered
-    diags = r.diags
+    case arm.pattern.kind {
+      .AnyOf(alternatives) => {
+        r := cover_all(covered, alternatives, scrut_ty, ctx, diags)
+        covered = r.covered
+        diags = r.diags
+      },
+      _ => {
+        r := cover(covered, arm.pattern, scrut_ty, ctx, diags)
+        covered = r.covered
+        diags = r.diags
+      },
+    }
   }
 
   diags
@@ -6437,15 +6446,20 @@ fn cover(
     _ => {},
   }
 
-  covered_by := covered
-    .find(fn(cov) { cov.coverage_covers_pattern(pat, scrut_ty, ctx) })
-    .map(fn(cov) {
-      case cov {
-        .CatchAll(s) => s,
-        .Literal(_, s) => s,
-        .Variant(_, s) => s,
-      }
-    })
+  covered_by: Span? = .None
+
+  for cov in covered {
+    if cov.coverage_covers_pattern(pat, scrut_ty, ctx) {
+      covered_by = .Some(
+        case cov {
+          .CatchAll(s) => s,
+          .Literal(_, s) => s,
+          .Variant(_, s) => s,
+        },
+      )
+      break
+    }
+  }
 
   case covered_by {
     .Some(span) => diags = .append(
@@ -10684,7 +10698,7 @@ fn check_module_functions(module: Module, ctx: InferCtx, diags: Vector<DiagKind>
         ctx = r.ctx
         diags = r.diags
       },
-      .Type(decl) => {
+      .Type(decl) => if has_field_default(decl) {
         for d in field_defaults(decl) {
           r := ctx.check_field_default(d, diags)
           ctx = r.ctx

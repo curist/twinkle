@@ -10,17 +10,19 @@ use .type_util.{subst_type_params}
 pub type LeftOut = .{ at: Int, ty: MonoType, default: FunctionUse }
 
 /// The fields with a default that a literal of type `ty` has no entry for, in the order of the declaration.
-pub fn left_out_fields(env: ResolvedEnv, ty: MonoType, entries: Vector<RecordEntry>) Vector<LeftOut> {
+/// None when it leaves out none, as no literal without a default has to keep anything.
+pub fn left_out_fields(env: ResolvedEnv, ty: MonoType, entries: Vector<RecordEntry>) Vector<LeftOut>? {
   (tid, args) := case env.expand_aliases(ty) {
     .Named(tid, args) => (tid, args),
-    _ => return [],
+    _ => return .None,
   }
   (params, fields) := case env.lookup_type_def(tid) {
     .Some(.Record(_, params, fields)) => (params, fields),
-    _ => return [],
+    _ => return .None,
   }
+  found: Vector<LeftOut>? = .None
 
-  collect field, at in fields {
+  for field, at in fields {
     function := case field.default {
       .Some(function) => function,
       .None => continue,
@@ -43,6 +45,16 @@ pub fn left_out_fields(env: ResolvedEnv, ty: MonoType, entries: Vector<RecordEnt
 
       args[i]
     }
-    .{ at, ty: subst_type_params(field.ty, params, args), default: .{ function, type_args } }
+    left_out: LeftOut = .{
+      at,
+      ty: subst_type_params(field.ty, params, args),
+      default: .{ function, type_args },
+    }
+    found = case found {
+      .Some(list) => .Some(list.append(left_out)),
+      .None => .Some([left_out]),
+    }
   }
+
+  found
 }

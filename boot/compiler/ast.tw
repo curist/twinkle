@@ -515,7 +515,16 @@ pub fn variant_name(pat: Pattern) String? {
 
 /// Whether `pat` has alternatives, also inside of it.
 pub fn has_alternatives(pat: Pattern) Bool {
-  pat.alternatives().len() > 1 or pat.sub_patterns().any(has_alternatives)
+  case pat.kind {
+    .AnyOf(alternatives) => alternatives.len() > 1 or alternatives.any(has_alternatives),
+    .Tuple(subs) => subs.any(has_alternatives),
+    .Variant(_, subs) => subs.any(has_alternatives),
+    .QualifiedVariant(_, _, subs) => subs.any(has_alternatives),
+    .Wildcard => false,
+    .Ident(_) => false,
+    .Literal(_) => false,
+    .ErrorPattern => false,
+  }
 }
 
 /// Whether the parser could not read a part of `pat`.

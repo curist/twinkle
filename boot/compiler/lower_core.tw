@@ -338,7 +338,9 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   ctx := new_ctx(check_result, builtins)
 
   // First the functions of the module. They also hide those that the compiler builds.
-  for decl in all_functions(module) {
+  module_functions := all_functions(module)
+
+  for decl in module_functions {
     ctx = .declare_func(decl.name)
   }
 
@@ -386,7 +388,7 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   // Lower each function
   functions: Vector<FunctionDef> = []
 
-  for decl in all_functions(module) {
+  for decl in module_functions {
     case ctx.func_table[decl.name] {
       .Some(fid) => {
         r := lower_function(ctx, decl, fid, lower_block)

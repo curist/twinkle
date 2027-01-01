@@ -3036,7 +3036,7 @@ fn copy_finding(decl: FunctionDecl, rec_type: String, edits: Vector<FixEdit>) Ve
 // original keeps the value that this field has there.
 fn leaves_fields_out(ctx: LintCtx, literal: Expr, entries: Vector<RecordEntry>) Bool {
   case ctx.type_map[literal.id] {
-    .Some(ty) => left_out_fields(ctx.env, ty, entries).len() > 0,
+    .Some(ty) => left_out_fields(ctx.env, ty, entries).is_some(),
     .None => false,
   }
 }

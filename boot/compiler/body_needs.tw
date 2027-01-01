@@ -340,12 +340,17 @@ fn in_record(r: Reader, found: Found, record: Expr, entries: Vector<RecordEntry>
     found = r.in_expr(found, e.value.unwrap_or(e.punned_value()), depth)
   }
 
-  for left_out in left_out_fields(r.checked.env, r.type_of(record), entries) {
-    found.body.uses = .append(.Function(left_out.default, record.span))
+  case left_out_fields(r.checked.env, r.type_of(record), entries) {
+    .Some(left_outs) => {
+      for left_out in left_outs {
+        found.body.uses = .append(.Function(left_out.default, record.span))
 
-    if !r.in_closure {
-      found.body.defaults = .append(.{ function: left_out.default.function, span: record.span })
-    }
+        if !r.in_closure {
+          found.body.defaults = .append(.{ function: left_out.default.function, span: record.span })
+        }
+      }
+    },
+    .None => {},
   }
 
   found

@@ -100,7 +100,19 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
   last := columns.len() - 1
 
   // Each alternative is a row of its own.
-  if rows.any(fn(row) { row[last].alternatives().len() > 1 }) {
+  has_alternatives := false
+
+  for row in rows {
+    case row[last].kind {
+      .AnyOf(alternatives) => if alternatives.len() > 1 {
+        has_alternatives = true
+        break
+      },
+      _ => {},
+    }
+  }
+
+  if has_alternatives {
     rows = .flat_map(
       fn(row) {
         others := row.drop_last()
