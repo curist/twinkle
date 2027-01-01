@@ -22,17 +22,17 @@ pub fn len(v: U8View) Int {
   v.count
 }
 
-pub fn at(v: U8View, i: Int) Int {
-  __buf_load_u8(v.ptr, v.byte_off + i)
+pub fn at(v: U8View, index: Int) Int {
+  __buf_load_u8(v.ptr, v.byte_off + index)
 }
 
-pub fn set(v: U8View, i: Int, x: Int) {
-  __buf_store_u8(v.ptr, v.byte_off + i, x)
+pub fn set(v: U8View, index: Int, value: Int) {
+  __buf_store_u8(v.ptr, v.byte_off + index, value)
 }
 
-pub fn slice(v: U8View, lo: Int, hi: Int) U8View {
-  start := lo.clamp(0, v.count)
-  end := hi.clamp(start, v.count)
+pub fn slice(v: U8View, start: Int, end: Int) U8View {
+  start = .clamp(0, v.count)
+  end = .clamp(start, v.count)
   .{ ptr: v.ptr, byte_off: v.byte_off + start, count: end - start }
 }
 

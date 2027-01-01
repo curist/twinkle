@@ -90,7 +90,7 @@ MISTAKES = [
     ('names in defaults are no uses', PLACES,
      '  td.default_values().fold(b, fn(found, value) { inner.walk_expr(found, env, value) })', '  b'),
     ('defaults are not searched', FIND, 
-     '.Type(decl) => decl.default_values().fold(.None, unless_found(in_expr))', '.Type(_) => .None'),
+     '.Type(decl) => decl.default_values().fold(nothing, unless_found(in_expr))', '.Type(_) => .None'),
 ]
 
 if __name__ == '__main__':

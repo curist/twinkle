@@ -2579,6 +2579,46 @@ fn check_value_bounds(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   .{ ctx, diags }
 }
 
+fn is_in_signature(sig: FunctionSig, param: String) Bool {
+  sig.params.any(fn(ty) { ty.mentions_param(param) })
+    or sig.ret.map(fn(ty) { ty.mentions_param(param) }).unwrap_or(false)
+}
+
+// Whether `ty` is open, and stays so as the signature does not have the parameter it stands for.
+fn is_untold(ctx: InferCtx, owner: BoundsOwner, param: String, ty: MonoType) Bool {
+  is_open := case ty {
+    .MetaVar(_) => true,
+    _ => false,
+  }
+  is_open
+    and case owner {
+      .Function(id) => ctx.env
+        .signature_of(id)
+        .map(fn(sig) { !is_in_signature(sig, param) })
+        .unwrap_or(false),
+      .Type(_) => false,
+    }
+}
+
+// Every expression can have a known type, and the function still be open: nothing outside of its body has the type. There
+// would be no types to compile it for.
+fn untold_type_parameters(ctx: InferCtx, used: FunctionUse, span: Span) Vector<DiagKind> {
+  sig := case ctx.env.signature_of(used.function) {
+    .Some(found) => found,
+    .None => return [],
+  }
+  collect param, i in sig.type_params {
+    if !contains_meta(used.type_args[i]) {
+      continue
+    }
+    .Error(
+      .UntoldTypeParameter(
+        .{ span, function: ctx.env.shown_function_name(used.function), param: param.name },
+      ),
+    )
+  }
+}
+
 // Resolve a parameterized bound's declared element type arg against the owner's
 // instantiated type args. `IndexRead<E>` stores `E` as a `Var`; substituting the
 // owner's params -> args turns it into the call-site meta the FD must bind.
@@ -2623,6 +2663,11 @@ fn check_resolved_type_param_bounds(
     case satisfies_contract_with_elem(ty, next.contract, next.elem_hint, ctx) {
       .Ok(next_ctx) => ctx = next_ctx,
       .Err(reason) => {
+        // `untold_type_parameters` says it better.
+        if ctx.is_untold(owner, next.param.name, ty) {
+          continue
+        }
+
         owner_text := "${ctx.owner_name(owner)}<${next.param.name}: ${next.contract.name()}>"
         diags = .append(ctx.contract_violation(error_span, ty, next.contract, owner_text, reason))
       },
@@ -11539,10 +11584,23 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   uses := ctx.uses
 
+  // Any other error can be the reason that a type stays open.
+  must_be_told := !has_errors(cur_diags)
+
   for id, used in ctx.uses {
     if used.type_args.len() > 0 {
       used.type_args = .map(fn(ty) { zonk(ty, ctx.subst) })
       uses[id] = used
+
+      if must_be_told and used.type_args.any(contains_meta) {
+        starts = .or_else(
+          fn() {
+            .Some(module.expr_starts())
+          },
+        )
+        start := starts.unwrap_or(Dict.new())[id].unwrap_or(0)
+        cur_diags = .concat(ctx.untold_type_parameters(used, span.new(0, start, start)))
+      }
     }
   }
 

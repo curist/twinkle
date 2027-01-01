@@ -60,6 +60,26 @@ pub fn refused(args: Vector<Argument>, reason: ArgumentProblem) Vector<DiagKind>
   }
 }
 
+// The parameters that the call says nothing about.
+fn open_names(args: Vector<Argument>, names: Vector<String>) Vector<String> {
+  without_name := args.take_while(fn(arg) { arg.name.is_none() }).len()
+  written: Vector<String> = collect arg in args {
+    case arg.name {
+      .Some(name) => name.text,
+      .None => continue,
+    }
+  }
+  names.drop(without_name).filter(fn(name) { !written.contains(name) })
+}
+
+// A name can be wrong and not look like the right one. If a single parameter is left, it can only be this one.
+fn meant(name: String, open: Vector<String>) String? {
+  if open.len() == 1 {
+    return open.first()
+  }
+  similar_names.closest(name, open)
+}
+
 /// For a call with names. `call` is the place for the error that an argument is missing. If there are errors, the order
 /// says nothing.
 pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
@@ -69,6 +89,8 @@ pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
     0
   }
   names := params.names.drop(first)
+
+  open := open_names(args, names)
 
   // Of each parameter, or -1.
   places := collect _ in names {
@@ -123,7 +145,8 @@ pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
                 .{
                   function: params.function,
                   name: name.text,
-                  similar: similar_names.closest(name.text, names),
+                  open,
+                  similar: meant(name.text, open),
                 },
               )
             },

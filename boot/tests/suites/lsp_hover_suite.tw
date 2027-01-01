@@ -1236,7 +1236,7 @@ pub fn suite() runner.Suite {
             .Some("Vector<P>"),
             .Some("Int"),
             .Some("Vector<P>"),
-            .Some("fn append(xs: Vector<P>, x: P) Vector<P>"),
+            .Some("fn append(xs: Vector<P>, value: P) Vector<P>"),
             .Some("fn len(xs: Vector<P>) Int"),
             .Some("Int"),
             .Some("Vector<P>"),

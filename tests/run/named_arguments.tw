@@ -33,9 +33,9 @@ println(show(note("a", 1), c: note("c", true), b: note("b", "x")))
 println(order())
 
 // The receiver comes first.
-println(note("s", "a-b").replace(new_s: note("new", "+"), old: note("old", "-")))
+println(note("s", "a-b").replace(new: note("new", "+"), old: note("old", "-")))
 println(order())
-println(String.replace(new_s: note("new", "+"), s: note("s", "a-b"), old: note("old", "-")))
+println(String.replace(new: note("new", "+"), s: note("s", "a-b"), old: note("old", "-")))
 println(order())
 
 // A literal has no effect, and a variable is read at its place.

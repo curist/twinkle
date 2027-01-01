@@ -1,7 +1,7 @@
 use crate::runtime::types::*;
 use crate::wasm::ir::*;
 
-/// Build the `twinkle_text` module, which `boot/prelude/string.tw` reaches with `extern`. The same
+/// Build the `twinkle_text` module, which `string.tw` and `vector.tw` in `boot/prelude` reach with `extern`. The same
 /// functions as in `boot/compiler/codegen/runtime/text.tw`, in the simplest form.
 pub fn make() -> ModuleIR {
     let mut m = ModuleIR::new("twinkle_text");
@@ -17,6 +17,7 @@ pub fn make() -> ModuleIR {
     m.funcs.push(find_fn());
     m.funcs.push(same_at_fn());
     m.funcs.push(order_fn());
+    m.funcs.push(join_fn());
 
     for f in &m.funcs {
         m.exports.push(ExportDef {
@@ -160,5 +161,118 @@ fn order_fn() -> FuncDef {
             Instr::Call("rt_str__cmp".into()),
             Instr::I64ExtendI32S,
         ],
+    }
+}
+
+/// Runs `body` with the number of each string of the array p0 in p2. There is at least one.
+fn each_string(mut body: Vec<Instr>) -> Vec<Instr> {
+    body.extend([
+        Instr::LocalGet(2),
+        Instr::I32Const(1),
+        Instr::I32Add,
+        Instr::LocalTee(2),
+        Instr::LocalGet(0),
+        Instr::ArrayLen,
+        Instr::I32LtU,
+        Instr::BrIf("next_string".into()),
+    ]);
+    vec![
+        Instr::I32Const(0),
+        Instr::LocalSet(2),
+        Instr::Loop {
+            label: "next_string".into(),
+            result: None,
+            body,
+        },
+    ]
+}
+
+/// Copies the bytes of the string p5 to the place p4 of the array p3, and moves p4 behind them.
+fn copy_p5() -> Vec<Instr> {
+    vec![
+        Instr::LocalGet(3),
+        Instr::RefAsNonNull,
+        Instr::LocalGet(4),
+        Instr::LocalGet(5),
+        string_bytes(),
+        Instr::I32Const(0),
+        Instr::LocalGet(5),
+        string_len(),
+        Instr::ArrayCopy(T_BYTES.into(), T_BYTES.into()),
+        Instr::LocalGet(4),
+        Instr::LocalGet(5),
+        string_len(),
+        Instr::I32Add,
+        Instr::LocalSet(4),
+    ]
+}
+
+/// `join(xs: array of strings, sep: String) -> String`  — `xs` has at least one
+fn join_fn() -> FuncDef {
+    // Locals: p2=i, p3=bytes, p4=length, and then the place to write to, p5=the string to copy
+    let one = [
+        Instr::LocalGet(0),
+        Instr::LocalGet(2),
+        Instr::ArrayGet(T_ARRAY.into()),
+        Instr::RefCast {
+            nullable: true,
+            heap: HeapType::Named(T_STRING.into()),
+        },
+    ];
+    let mut add_length = vec![Instr::LocalGet(4)];
+    add_length.extend(one.clone());
+    add_length.extend([string_len(), Instr::I32Add, Instr::LocalSet(4)]);
+
+    let mut separator = vec![Instr::LocalGet(1), Instr::LocalSet(5)];
+    separator.extend(copy_p5());
+    let mut copy = vec![
+        Instr::LocalGet(2),
+        Instr::If {
+            result: None,
+            then_body: separator,
+            else_body: vec![],
+        },
+    ];
+    copy.extend(one);
+    copy.push(Instr::LocalSet(5));
+    copy.extend(copy_p5());
+
+    let mut body = vec![
+        Instr::LocalGet(0),
+        Instr::ArrayLen,
+        Instr::I32Const(1),
+        Instr::I32Sub,
+        Instr::LocalGet(1),
+        string_len(),
+        Instr::I32Mul,
+        Instr::LocalSet(4),
+    ];
+    body.extend(each_string(add_length));
+    body.extend([
+        Instr::I32Const(0),
+        Instr::LocalGet(4),
+        Instr::ArrayNew(T_BYTES.into()),
+        Instr::LocalSet(3),
+        Instr::I32Const(0),
+        Instr::LocalSet(4),
+    ]);
+    body.extend(each_string(copy));
+    body.extend([
+        Instr::LocalGet(3),
+        Instr::RefAsNonNull,
+        Instr::LocalGet(4),
+        Instr::StructNew(T_STRING.into()),
+    ]);
+    FuncDef {
+        name: "join".into(),
+        params: vec![ref_array_null(), ref_string_null()],
+        results: vec![ref_string()],
+        locals: vec![
+            ValType::I32,
+            ref_bytes_null(),
+            ValType::I32,
+            ref_string_null(),
+        ],
+        body,
     }
 }

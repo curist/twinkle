@@ -1,3 +1,4 @@
+use @std.buffer
 use @std.testing.assert
 use @std.view
 use @std.view.{View}
@@ -370,6 +371,77 @@ test "join concatenates with separator" {
   xs: Vector<String> = ["a", "b", "c"]
   try assert.equal(xs.join(", "), "a, b, c")
   try assert.equal(xs.join(""), "abc")
+}
+
+// Against concatenation, for elements and separators of all lengths that `concat` and the vector treat in different ways.
+test "join is the same as repeated concatenation" {
+  check := fn(xs: Vector<String>, sep: String) Result<Void, String> {
+    want := ""
+    for x, i in xs {
+      if i > 0 {
+        want = .concat(sep)
+      }
+      want = .concat(x)
+    }
+    got := xs.join(sep)
+    try assert.equal(got.len(), want.len())
+    assert.equal(got, want)
+  }
+  text := "häßlich: 日本語, 🙂 and some ASCII ".repeat(8)
+  letters := text.chars().to_vector()
+  piece := fn(length: Int, from: Int) String {
+    out := ""
+    for k in 0..length {
+      out = .concat(letters[(from + k) % letters.len()])
+    }
+    out
+  }
+  for sep in ["", ",", ", ", "é", piece(12, 3), text] {
+    for count in [0, 1, 2, 3, 31, 32, 33, 64, 65, 1100] {
+      // All of one length, then lengths that change, empty ones among them.
+      for length in [0, 1, 13] {
+        try check(Vector.make(count, piece(length, 5)), sep)
+      }
+      try check(
+        collect i in 0..count {
+          piece(i * 7 % 5, i)
+        },
+        sep,
+      )
+    }
+    try check(["", text, ""], sep)
+  }
+
+  // A vector that was cut, and a text that others go on behind.
+  many := collect i in 0..3000 {
+    "${i}"
+  }
+  try check(many.slice(700, 2000).concat(many.slice(5, 9)), ";")
+  grown := "twelve bytes".concat(" and more")
+  longer := grown.concat(", which is not in the other")
+  try check([grown, longer, grown], grown)
+}
+
+test "join does not look at the bytes" {
+  // Only a buffer can make a string that is no text.
+  b := buffer.new(2)
+  b.set_byte(0, 0xC3)
+  b.set_byte(1, 0xA9)
+  first := b.to_string(0, 1)
+  second := b.to_string(1, 1)
+  b.free()
+  try assert.equal([first, second].join(""), "é")
+  try assert.equal([first, first].join("").len(), 2)
+}
+
+test "a vector goes on after join" {
+  xs := ["a", "b"]
+  for i in 0..100 {
+    before := xs.join("")
+    xs = .append("c")
+    try assert.equal(xs.join(""), before.concat("c"))
+    try assert.equal(xs.len(), i + 3)
+  }
 }
 
 test "concat merges two vectors" {
