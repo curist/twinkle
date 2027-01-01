@@ -495,6 +495,9 @@ mod tests {
             prelude_ids::INT_TO_FLOAT.0,
             prelude_ids::FLOAT_TO_INT.0,
             prelude_ids::FLOAT_MAX.0,
+            prelude_ids::INT_WRAPPING_ADD.0,
+            prelude_ids::INT_WRAPPING_SUB.0,
+            prelude_ids::INT_WRAPPING_MUL.0,
             prelude_ids::INT_FROM_STRING.0,
             prelude_ids::FLOAT_FROM_STRING.0,
         ] {

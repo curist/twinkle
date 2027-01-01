@@ -200,6 +200,10 @@ def remainder(a, b):
     return int(math.copysign(1, a)) * (abs(a) % abs(b))
 
 
+def checked(n):
+    return (n,) if MIN <= n <= MAX else None
+
+
 def power(a, n):
     need(n >= 0)
     return wrap(pow(a, n, 2**64))
@@ -228,6 +232,12 @@ for name, code, args, result, model in [
     ('lcm', 'a.lcm(b)', [Int, Int], Int, lambda a, b: wrap(math.lcm(a, b))),
     ('lcm', 'a.lcm(b)', [Small, Small], Int, math.lcm),
     ('pow', 'a.pow(b)', [Int, variant(Int, lambda r, e: r.choice([-1, 0, 1, 2, 3, 5, 10, 62, 63, 64]))], Int, power),
+    ('wrapping_add', 'a.wrapping_add(b)', [Int, Int], Int, lambda a, b: wrap(a + b)),
+    ('wrapping_sub', 'a.wrapping_sub(b)', [Int, Int], Int, lambda a, b: wrap(a - b)),
+    ('wrapping_mul', 'a.wrapping_mul(b)', [Int, Int], Int, lambda a, b: wrap(a * b)),
+    ('checked_add', 'a.checked_add(b)', [Int, Int], OI, lambda a, b: checked(a + b)),
+    ('checked_sub', 'a.checked_sub(b)', [Int, Int], OI, lambda a, b: checked(a - b)),
+    ('checked_mul', 'a.checked_mul(b)', [Int, Int], OI, lambda a, b: checked(a * b)),
     ('isqrt', 'a.isqrt()', [Int], Int, lambda a: need(a >= 0) or math.isqrt(a)),
     ('to_hex', 'a.to_hex()', [Int], Text, lambda a: f'{a:x}'),
 ]:

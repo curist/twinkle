@@ -13,6 +13,15 @@ test "overflow, division and remainders" {
   }
 }
 
+// The same for the methods that wrap around, and those that say whether a result fits.
+test "wrapping and checked methods" {
+  case codegen_harness.run_path_exit_code("tests/run/wrapping_ints.tw") {
+    .Ok(0) => {},
+    .Ok(code) => try assert.fail("exit code ${code}"),
+    .Err(message) => try assert.fail(message),
+  }
+}
+
 // `expr`, in which `n` is the smallest `Int`, traps when it runs. The compiler can know its
 // operands, but it neither traps itself nor drops the trap of a value that is not used.
 test "divisions that trap" {

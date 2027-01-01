@@ -29,8 +29,17 @@ fn compile_and_run(source: &Path, name: &str) -> Output {
 
 #[test]
 fn values_at_the_ends_of_the_range() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/run/number_rules.tw");
-    let output = compile_and_run(&source, "values");
+    runs_to_the_end("number_rules");
+}
+
+#[test]
+fn methods_for_results_that_do_not_fit() {
+    runs_to_the_end("wrapping_ints");
+}
+
+fn runs_to_the_end(name: &str) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/run/{name}.tw"));
+    let output = compile_and_run(&source, name);
     assert!(
         output.status.success() && output.stdout == b"ok\n",
         "{}{}",

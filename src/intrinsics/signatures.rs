@@ -143,6 +143,33 @@ pub fn contract(func_id: FuncId) -> Option<IntrinsicContract> {
             ret: MonoType::Int,
             abi_result: Some(IntrinsicAbiResult::I64),
         }),
+        id if id == prelude_ids::INT_WRAPPING_ADD => Some(IntrinsicContract {
+            func_id,
+            twinkle_name: "Int.wrapping_add",
+            dispatch: IntrinsicDispatch::Intrinsic,
+            type_params: vec![],
+            params: vec![MonoType::Int, MonoType::Int],
+            ret: MonoType::Int,
+            abi_result: Some(IntrinsicAbiResult::I64),
+        }),
+        id if id == prelude_ids::INT_WRAPPING_SUB => Some(IntrinsicContract {
+            func_id,
+            twinkle_name: "Int.wrapping_sub",
+            dispatch: IntrinsicDispatch::Intrinsic,
+            type_params: vec![],
+            params: vec![MonoType::Int, MonoType::Int],
+            ret: MonoType::Int,
+            abi_result: Some(IntrinsicAbiResult::I64),
+        }),
+        id if id == prelude_ids::INT_WRAPPING_MUL => Some(IntrinsicContract {
+            func_id,
+            twinkle_name: "Int.wrapping_mul",
+            dispatch: IntrinsicDispatch::Intrinsic,
+            type_params: vec![],
+            params: vec![MonoType::Int, MonoType::Int],
+            ret: MonoType::Int,
+            abi_result: Some(IntrinsicAbiResult::I64),
+        }),
         id if id == prelude_ids::FLOAT_MAX => Some(IntrinsicContract {
             func_id,
             twinkle_name: "Float.max",
@@ -950,6 +977,9 @@ fn builtin_doc(name: &str) -> Option<&'static str> {
 
         // Int
         "Int.to_float" => "Convert an integer to a float (`f64.convert_i64_s`).",
+        "Int.wrapping_add" => "The lowest 64 bits of `a + b`.",
+        "Int.wrapping_sub" => "The lowest 64 bits of `a - b`.",
+        "Int.wrapping_mul" => "The lowest 64 bits of `a * b`.",
 
         // Float
         "Float.to_int" => "Truncate a float toward zero to an integer (`i64.trunc_f64_s`).",

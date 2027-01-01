@@ -215,6 +215,12 @@ names.sort_by(String.compare)
 | `Int.gcd` | `fn(a: Int, b: Int) Int` | Greatest common divisor (non-negative; `gcd(0,0)=0`). Only 2^63, the divisor of the smallest `Int` and itself or 0, does not fit and wraps |
 | `Int.lcm` | `fn(a: Int, b: Int) Int` | Least common multiple (`0` when either is `0`). One that does not fit in an `Int` wraps |
 | `Int.pow` | `fn(base: Int, exp: Int) Int` | Integer exponentiation; traps on negative `exp`; `pow(0,0)=1` |
+| `Int.wrapping_add` | `fn(a: Int, b: Int) Int` | The lowest 64 bits of `a + b`, for hashes, random numbers and checksums |
+| `Int.wrapping_sub` | `fn(a: Int, b: Int) Int` | The lowest 64 bits of `a - b` |
+| `Int.wrapping_mul` | `fn(a: Int, b: Int) Int` | The lowest 64 bits of `a * b` |
+| `Int.checked_add` | `fn(a: Int, b: Int) Int?` | `a + b`, or `.None` if that does not fit an `Int` |
+| `Int.checked_sub` | `fn(a: Int, b: Int) Int?` | `a - b`, or `.None` if that does not fit an `Int` |
+| `Int.checked_mul` | `fn(a: Int, b: Int) Int?` | `a * b`, or `.None` if that does not fit an `Int` |
 | `Int.isqrt` | `fn(n: Int) Int` | Floor of the integer square root; traps when `n < 0` |
 | `Int.to_hex` | `fn(n: Int) String` | Render `n` as lowercase hexadecimal, no `0x` prefix, leading `-` for negatives (signed); `"0"` for zero |
 

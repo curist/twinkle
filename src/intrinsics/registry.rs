@@ -107,6 +107,12 @@ pub enum LoweringKind {
     FloatToInt,
     /// Float.max: the larger of two f64 (single Wasm instruction).
     FloatMax,
+    /// Int.wrapping_add: the lowest 64 bits of the result (single Wasm instruction).
+    IntWrappingAdd,
+    /// Int.wrapping_sub: the lowest 64 bits of the result (single Wasm instruction).
+    IntWrappingSub,
+    /// Int.wrapping_mul: the lowest 64 bits of the result (single Wasm instruction).
+    IntWrappingMul,
     /// Byte.to_int: i32 → i64 extend (trivial instruction).
     ByteToInt,
     /// Byte.from_int: i64 → i32 wrap with range check.
@@ -449,6 +455,30 @@ const INTRINSIC_SPECS: &[IntrinsicSpec] = &[
         FloatToInt
     ),
     spec!(FLOAT_MAX, "Float.max", Intrinsic, true, true, FloatMax),
+    spec!(
+        INT_WRAPPING_ADD,
+        "Int.wrapping_add",
+        Intrinsic,
+        true,
+        true,
+        IntWrappingAdd
+    ),
+    spec!(
+        INT_WRAPPING_SUB,
+        "Int.wrapping_sub",
+        Intrinsic,
+        true,
+        true,
+        IntWrappingSub
+    ),
+    spec!(
+        INT_WRAPPING_MUL,
+        "Int.wrapping_mul",
+        Intrinsic,
+        true,
+        true,
+        IntWrappingMul
+    ),
     spec!(
         INT_COMPARE,
         "Int.compare",

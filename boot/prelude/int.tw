@@ -52,6 +52,47 @@ pub fn abs(n: Int) Int {
   }
 }
 
+/// `a + b`, or `.None` if that does not fit an `Int`.
+pub fn checked_add(a: Int, b: Int) Int? {
+  sum := a.wrapping_add(b)
+
+  // Both have the sign that the sum does not have.
+  if ((a ^ sum) & (b ^ sum)) < 0 {
+    .None
+  } else {
+    .Some(sum)
+  }
+}
+
+/// `a - b`, or `.None` if that does not fit an `Int`.
+pub fn checked_sub(a: Int, b: Int) Int? {
+  difference := a.wrapping_sub(b)
+
+  if ((a ^ b) & (a ^ difference)) < 0 {
+    .None
+  } else {
+    .Some(difference)
+  }
+}
+
+/// `a * b`, or `.None` if that does not fit an `Int`.
+pub fn checked_mul(a: Int, b: Int) Int? {
+  product := a.wrapping_mul(b)
+
+  // Dividing tells, except by 0 and by -1, for which the smallest `Int` has no quotient.
+  fits := cond {
+    a == 0 => true,
+    a == -1 => b == 0 or b != product,
+    _ => product / a == b,
+  }
+
+  if fits {
+    .Some(product)
+  } else {
+    .None
+  }
+}
+
 /// True when `n` is even (divisible by two).
 pub fn is_even(n: Int) Bool {
   n % 2 == 0

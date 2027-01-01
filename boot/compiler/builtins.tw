@@ -532,6 +532,9 @@ fn builtin_abi(name: String) AbiContract {
     "float$bits" => abi([.F64], [.I64]),
     "int$to_float" => abi([.I64], [.F64]),
     "float$to_int" => abi([.F64], [.I64]),
+    "int$wrapping_add" => abi([.I64, .I64], [.I64]),
+    "int$wrapping_sub" => abi([.I64, .I64], [.I64]),
+    "int$wrapping_mul" => abi([.I64, .I64], [.I64]),
     // Range intrinsics
     "range" => abi([.I64], [.Anyref]),
     "range_from" => abi([.I64, .I64], [.Anyref]),
@@ -856,6 +859,10 @@ fn builtin_specs() Vector<BuiltinSpec> {
     .append(intr("dict$entry_value", .None))
     .concat(resize_rt_defs(""))
     .append(rt("task$parallelism", "rt.task", "parallelism", .Some("Task.parallelism")))
+    // Calls of these become operators, see `wrapping.tw`. As values they are functions like all others.
+    .append(intr("int$wrapping_add", .Some("Int.wrapping_add")))
+    .append(intr("int$wrapping_sub", .Some("Int.wrapping_sub")))
+    .append(intr("int$wrapping_mul", .Some("Int.wrapping_mul")))
 }
 
 // ── Full registry ──

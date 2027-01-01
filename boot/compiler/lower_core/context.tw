@@ -10,6 +10,7 @@ use compiler.mono_type.{MonoType, result_type, stored_type}
 use compiler.resolver.{ExternModule, FunctionSig, ResolvedEnv}
 use compiler.symbol_names
 use compiler.symbol_names.{unnamed_function}
+use compiler.wrapping
 use lib.source.span.{Span}
 
 /// Where a named function finds a variable whose own global may be out of date. While
@@ -329,6 +330,16 @@ pub fn unexpected(at: Span, detail: String) Never {
 
 /// A call whose result has type `ty`, unless the callee itself never returns.
 pub fn call_expr(ctx: LowerCtx, callee: CoreExpr, args: Vector<CoreExpr>, ty: MonoType, s: Span) CoreExpr {
+  operator := case callee.kind {
+    .GlobalFunc(func_id) => wrapping.operator_of(func_id, ctx.builtins),
+    _ => .None,
+  }
+
+  case operator {
+    .Some(op) => return .{ kind: .BinOp(op, args[0], args[1]), ty, span: s },
+    .None => {},
+  }
+
   stops := case callee.kind {
     .GlobalFunc(func_id) => ctx.stopping.has(func_id.id),
     _ => false,

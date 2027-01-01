@@ -18,3 +18,19 @@ pub fn from_string(s: String) Option<Int> {
 pub fn to_float(n: Int) Float {
   0.0
 }
+
+/// The lowest 64 bits of `a + b`. Unlike `+`, it gives a wrong number if the sum does not fit an `Int`:
+/// for hashes, random numbers and checksums, which are defined that way.
+pub fn wrapping_add(a: Int, b: Int) Int {
+  0
+}
+
+/// The lowest 64 bits of `a - b`. `0.wrapping_sub(a)` is `-a`, and the smallest `Int` for itself.
+pub fn wrapping_sub(a: Int, b: Int) Int {
+  0
+}
+
+/// The lowest 64 bits of `a * b`.
+pub fn wrapping_mul(a: Int, b: Int) Int {
+  0
+}
