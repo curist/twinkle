@@ -28,7 +28,14 @@ static void failed(struct tw_image_memory *m, const char *what) {
 #ifdef __linux__
 static int new_file(struct tw_image_memory *m) {
   int file = memfd_create("twinkle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-  if (file < 0) failed(m, "there is no memory for the program");
+  if (file < 0) {
+    failed(m, "there is no memory for the program");
+  } else if (fchmod(file, 0)) {
+    // The system gives rights to all, for whoever may look into /proc.
+    m->file = file;
+    failed(m, "the memory for the program keeps its rights");
+    return -1;
+  }
   return file;
 }
 // From here on nobody can write to it, or change its size.

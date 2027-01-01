@@ -208,6 +208,7 @@ MISTAKES = [
 ]
 # The same for system/start_image.c, on each system: with the case that notices it.
 OVER = [
+    ('others keep their rights', 'linux', 'as usual', 'fchmod(file, 0)', '0'),
     ('a name that stays does not matter', 'darwin', 'the name stays', '    m->file = file;\n    failed(m, "the memory for the program keeps its name");\n    return -1;\n', ''),
     ('a name that is there ends it', 'darwin', 'the name is there already', 'file < 0 && tw_errno() == EEXIST', 'false'),
     ('others have rights', 'darwin', 'as usual', 'O_EXCL, 0)', 'O_EXCL, 0666)'),

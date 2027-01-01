@@ -58,6 +58,20 @@ From the end of the work until the program can begin, in milliseconds. The least
 - **The first start of a new program file takes about 90 ms,** since macOS looks at it. The second start here is never that one: `twk` is running already. Today each changed program is such a new file.
 - In the Linux container giving back 1 GB took 55 to 135 ms, in a virtual machine and with musl. To be measured again on a real machine.
 
+**From Enter to the first output,** in milliseconds, for a program of one line. The least of 15 runs and the median, on a machine with other work:
+
+| | Least | Median |
+| --- | --- | --- |
+| From memory | 22 | 24 |
+| of it compiling, until the image is ready | 18 | 20 |
+| of it starting | 4 | 4 |
+| Through the C compiler, changed | 719 | 755 |
+| Through the C compiler, the same again | 181 | 192 |
+| `twk` with Deno, on V8 | 161 | 170 |
+| A program file that clang has made before | 3 | 3 |
+
+The two through C are for a program that also calls a function of C, since only such a one goes that way. The runtime was compiled before.
+
 ### How the image gets there
 
 Tried with images of 1 MB to 4 GB on macOS and up to 100 MB on Linux. All three survive `exec` when their name is gone:
@@ -76,7 +90,7 @@ Tried with images of 1 MB to 4 GB on macOS and up to 100 MB on Linux. All three 
 
 - **macOS:** a short random name that must not exist yet, no rights for anybody (mode 0), and the name removed before the size is set or anything is written. Our own number for it still works, and no other process can open it in between (both tried). A name that cannot be removed is an error.
   If `kill -9` hits exactly between these two calls, an empty object stays until the machine starts again. The new program maps it with `MAP_SHARED`, since macOS refuses `MAP_PRIVATE` here, and only for reading. The system rounds its size up, so the length is in the image.
-- **Linux:** there never is a name. Before the handover the memory is sealed (`F_SEAL_WRITE` and the others), so that nobody can change it any more. After that neither writing, mapping for writing nor shortening works (tried, also in a container that is read-only).
+- **Linux:** there never is a name, but the system gives rights to everybody, so they are taken away as on macOS. Before the handover the memory is sealed (`F_SEAL_WRITE` and the others), so that nobody can change it any more. After that neither writing, mapping for writing nor shortening works (tried, also in a container that is read-only).
 - **Another program of the same user that wants to do harm** can do so anyway, since it can replace `twk` itself. So there is no second hash against that.
 
 Both are made with the mark "not for other programs" (`FD_CLOEXEC`), which also closes them at `exec`. So it has to go, but only after the image is written. The mark goes under the lock for new files (`twinkle_files.h`), so that no program that starts at the same time gets the image too.
