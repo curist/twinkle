@@ -62,9 +62,9 @@ pub type World = .{
 
 /// A number from 0 to `n - 1` that depends on nothing but the arguments.
 pub fn random(seed: Int, a: Int, b: Int, n: Int) Int {
-  x := (seed * 31 + a) * 1000003 + b
-  x = (x ^ x >> 30) * 0x3F58476D1CE4E5B9
-  x = (x ^ x >> 27) * 0x14D049BB133111EB
+  x := (seed * 31 + a).wrapping_mul(1000003).wrapping_add(b)
+  x = (x ^ x >> 30).wrapping_mul(0x3F58476D1CE4E5B9)
+  x = (x ^ x >> 27).wrapping_mul(0x14D049BB133111EB)
   ((x ^ x >> 31) & 0xFFFFFFFF) % n
 }
 

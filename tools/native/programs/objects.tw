@@ -120,7 +120,7 @@ println(text.utf8_bytes().map(fn(b) { b.to_int() }))
 bytes := collect i in 0..300 {
   Byte.from_int(i % 256).unwrap()
 }
-println(bytes.fold(0, fn(n, b) { n * 31 + b.to_int() }))
+println(bytes.fold(0, fn(n, b) { n.wrapping_mul(31).wrapping_add(b.to_int()) }))
 
 d: Dict<String, Int> = Dict.new()
 for i in 0..2000 {

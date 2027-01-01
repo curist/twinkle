@@ -169,8 +169,8 @@ samples: Vector<Sample> = [
     },
   },
   with_half("sum", half.concat([.I32Add, .I64ExtendI32U]), fn(n) { low(2 * low(n)) }),
-  with_half("below 0", [.I32Const(6), .I32Sub, .I64ExtendI32U], fn(n) { low(n - 6) }),
-  with_half("product", half.concat([.I32Mul, .I64ExtendI32U]), fn(n) { low(n * n) }),
+  with_half("below 0", [.I32Const(6), .I32Sub, .I64ExtendI32U], fn(n) { low(n.wrapping_sub(6)) }),
+  with_half("product", half.concat([.I32Mul, .I64ExtendI32U]), fn(n) { low(n.wrapping_mul(n)) }),
   with_half("quotient", [.I32Const(3), .I32DivS, .I64ExtendI32U], fn(n) { low(signed(n) / 3) }),
   with_half("rest", [.I32Const(7), .I32RemS, .I64ExtendI32U], fn(n) { low(signed(n) % 7) }),
   with_half("shifted", [.I32Const(4), .I32Shl, .I64ExtendI32U], fn(n) { low(n << 4) }),
@@ -207,7 +207,7 @@ samples: Vector<Sample> = [
   .{
     name: "sum of 64 bits",
     body: [.LocalGet(0), .LocalGet(0), .I64Add, .I32WrapI64, .I64ExtendI32U],
-    gives: fn(n) { low(2 * n) },
+    gives: fn(n) { low(n.wrapping_mul(2)) },
   },
   .{
     name: "large constant",
@@ -308,17 +308,17 @@ fn shifted(by: Int, op: Instr) Vector<Instr> {
 }
 
 inside: Vector<Sample> = [
-  with_changed("plus 8 times", shifted(3, .I64Shl), .I64Add, fn(n) { n + (n << 3) }),
-  with_changed("minus 8 times", shifted(3, .I64Shl), .I64Sub, fn(n) { n - (n << 3) }),
+  with_changed("plus 8 times", shifted(3, .I64Shl), .I64Add, fn(n) { n.wrapping_add(n << 3) }),
+  with_changed("minus 8 times", shifted(3, .I64Shl), .I64Sub, fn(n) { n.wrapping_sub(n << 3) }),
   .{
     name: "8 times minus",
     body: [.LocalGet(0), .I64Const(3), .I64Shl, .LocalGet(0), .I64Const(1), .I64Add, .I64Sub],
-    gives: fn(n) { (n << 3) - (n + 1) },
+    gives: fn(n) { (n << 3).wrapping_sub(n.wrapping_add(1)) },
   },
   .{
     name: "8 times plus",
     body: [.LocalGet(0), .I64Const(3), .I64Shl, .LocalGet(0), .I64Const(1), .I64Add, .I64Add],
-    gives: fn(n) { (n << 3) + n + 1 },
+    gives: fn(n) { (n << 3).wrapping_add(n).wrapping_add(1) },
   },
   with_changed("bits further up", shifted(40, .I64Shl), .I64Or, fn(n) { n | n << 40 }),
   with_changed(
@@ -329,19 +329,24 @@ inside: Vector<Sample> = [
   ),
   with_changed("bits with sign", shifted(5, .I64ShrS), .I64And, fn(n) { n & n >> 5 }),
   // Only 6 bits of the number count, or 5.
-  with_changed("a shift by more than all", shifted(67, .I64Shl), .I64Add, fn(n) { n + (n << 3) }),
+  with_changed(
+    "a shift by more than all",
+    shifted(67, .I64Shl),
+    .I64Add,
+    fn(n) { n.wrapping_add(n << 3) },
+  ),
   with_half(
     "a half shifted by more than all",
     [.LocalTee(1), .LocalGet(1), .I32Const(35), .I32Shl, .I32Add, .I64ExtendI32U],
-    fn(n) { low(n + (n << 3)) },
+    fn(n) { low(n.wrapping_add(n << 3)) },
   ),
   with_half(
     "a half and its upper part",
     [.LocalTee(1), .LocalGet(1), .I32Const(5), .I32ShrU, .I32Xor, .I64ExtendI32U],
     fn(n) { low(n) ^ low(n) >> 5 },
   ),
-  with_changed("plus the half", cut, .I64Add, fn(n) { n + low(n) }),
-  with_changed("minus the half", cut, .I64Sub, fn(n) { n - low(n) }),
+  with_changed("plus the half", cut, .I64Add, fn(n) { n.wrapping_add(low(n)) }),
+  with_changed("minus the half", cut, .I64Sub, fn(n) { n.wrapping_sub(low(n)) }),
   with_changed("bits of the half", cut, .I64And, fn(n) { n & low(n) }),
   with_changed(
     "bits of the half further up",
@@ -353,7 +358,7 @@ inside: Vector<Sample> = [
     "plus the half with sign",
     [Instr.I32WrapI64, .I64ExtendI32S].concat(shifted(2, .I64Shl)),
     .I64Add,
-    fn(n) { n + (signed(n) << 2) },
+    fn(n) { n.wrapping_add(signed(n) << 2) },
   ),
   .{
     name: "shifted, and needed again",
@@ -367,7 +372,7 @@ inside: Vector<Sample> = [
       .LocalGet(2),
       .I64Xor,
     ],
-    gives: fn(n) { (n << 3) + n ^ n << 3 },
+    gives: fn(n) { (n << 3).wrapping_add(n) ^ n << 3 },
   },
 ].concat(
   [1, 4, 5, 31, 63].map(fn(by) {
@@ -375,7 +380,7 @@ inside: Vector<Sample> = [
       "plus the half shifted by ${by}",
       cut.concat(shifted(by, .I64Shl)),
       .I64Add,
-      fn(n) { n + (low(n) << by) },
+      fn(n) { n.wrapping_add(low(n) << by) },
     )
   }),
 )

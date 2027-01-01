@@ -22,11 +22,11 @@ fn short_secret(i: Int) Int {
 }
 
 pub fn mix(a: Int, b: Int) Int {
-  t1 := (a & low) * (b >> 32 & low)
-  t2 := (a >> 32 & low) * (b & low)
-  cross := ((a & low) * (b & low) >> 32 & low) + (t1 & low) + (t2 & low)
-  high := (a >> 32 & low) * (b >> 32 & low)
-  a * b ^ high + (t1 >> 32 & low) + (t2 >> 32 & low) + (cross >> 32 & low)
+  t1 := (a & low).wrapping_mul(b >> 32 & low)
+  t2 := (a >> 32 & low).wrapping_mul(b & low)
+  cross := ((a & low).wrapping_mul(b & low) >> 32 & low) + (t1 & low) + (t2 & low)
+  high := (a >> 32 & low).wrapping_mul(b >> 32 & low)
+  a.wrapping_mul(b) ^ high.wrapping_add((t1 >> 32 & low) + (t2 >> 32 & low) + (cross >> 32 & low))
 }
 
 fn from_upper_half(product: Int) Int {
@@ -36,9 +36,16 @@ fn from_upper_half(product: Int) Int {
   t << 32 | t
 }
 
+// `(a + x) * (b + y)`, as all of the hash in the lowest 64 bits.
+fn sum_times_sum(a: Int, x: Int, b: Int, y: Int) Int {
+  a.wrapping_add(x).wrapping_mul(b.wrapping_add(y))
+}
+
 pub fn hash_int(v: Int) Int {
   from_upper_half(
-    (number_secret(0) + (v >> 32 & low)) * (number_secret(1) + (v & low)) + number_secret(2),
+    sum_times_sum(number_secret(0), v >> 32 & low, number_secret(1), v & low).wrapping_add(
+      number_secret(2),
+    ),
   )
 }
 
@@ -47,8 +54,10 @@ pub fn hash_eight(v: Int) Int {
   x := v & low
   y := v >> 32 & low
   from_upper_half(
-    (short_secret(0) + x) * (short_secret(1) + y)
-      + (short_secret(2) + y) * (short_secret(3) + x) + 8 * short_secret(4) + short_secret(5),
+    sum_times_sum(short_secret(0), x, short_secret(1), y)
+      .wrapping_add(sum_times_sum(short_secret(2), y, short_secret(3), x))
+      .wrapping_add(short_secret(4).wrapping_mul(8))
+      .wrapping_add(short_secret(5)),
   )
 }
 

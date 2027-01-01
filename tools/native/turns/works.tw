@@ -101,7 +101,7 @@ fn work_collect(n: Int) Int {
 fn work_vector(xs: Vector<Int>) Int {
   sum := 0
   for x in xs {
-    sum = sum * 31 + x
+    sum = .wrapping_mul(31).wrapping_add(x)
   }
   sum
 }
@@ -109,7 +109,7 @@ fn work_vector(xs: Vector<Int>) Int {
 fn work_index(xs: Vector<Int>) Int {
   sum := 0
   for i in 0..xs.len() {
-    sum = sum * 31 + xs[i]
+    sum = .wrapping_mul(31).wrapping_add(xs[i])
   }
   sum
 }
@@ -132,7 +132,7 @@ fn work_strings(xs: Vector<String>) Int {
 fn work_bytes(s: String) Int {
   sum := 0
   for b in s {
-    sum = sum * 31 + b.to_int()
+    sum = .wrapping_mul(31).wrapping_add(b.to_int())
   }
   sum
 }
@@ -164,7 +164,7 @@ fn work_iterator(n: Int) Int {
 
 // The loop is in the library.
 fn work_fold(xs: Vector<Int>) Int {
-  xs.fold(0, fn(sum, x) { sum * 31 + x })
+  xs.fold(0, fn(sum, x) { sum.wrapping_mul(31).wrapping_add(x) })
 }
 
 fn work_itself(n: Int) Int {

@@ -105,7 +105,7 @@ fn expected(r: Row, is_half: Bool, n: Int) Int {
     }
   }
   case r.numbers.position(same) {
-    .Some(i) => i + n,
+    .Some(i) => n.wrapping_add(i),
     .None => -1,
   }
 }
@@ -115,7 +115,7 @@ pub calls: Vector<Expected> = rows
     // Each number, those next to it, and those that only have the same lower half.
     values := r.numbers
       .flat_map(fn(n) {
-        [n, n - 1, n + 1, n ^ 1 << 32]
+        [n, n.wrapping_sub(1), n.wrapping_add(1), n ^ 1 << 32]
       })
       .concat(interesting)
     kinds.flat_map(fn(k) {

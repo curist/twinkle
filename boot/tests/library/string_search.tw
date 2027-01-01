@@ -18,7 +18,7 @@ fn text_of(bytes: Vector<Int>) String {
 fn random_bytes(seed: Int, count: Int, letters: Vector<Int>) Vector<Int> {
   state := seed
   collect _ in 0..count {
-    state = state * 6364136223846793005 + 1442695040888963407
+    state = .wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
     letters[(state >> 33 & 0xffff) % letters.len()]
   }
 }

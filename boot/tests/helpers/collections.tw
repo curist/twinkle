@@ -15,7 +15,7 @@ pub source: String =
   \\fn letters(n: Int) Int {
   \\  s := joined(n)
   \\  h := s.len()
-  \\  for b in s.utf8_bytes() { h = h * 31 + b.to_int() }
+  \\  for b in s.utf8_bytes() { h = h.wrapping_mul(31).wrapping_add(b.to_int()) }
   \\  h
   \\}
   \\fn order(a: String, b: String) Int { if a == b { 0 } else if a < b { 1 } else { 2 } }
