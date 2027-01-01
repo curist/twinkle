@@ -33,6 +33,7 @@ Language design notes, rationale, and open questions.
 - [web.md](design/web.md) — HTTP server and client: the `@std.http` contract, middleware and dependencies, HTML as values
 - [api-conventions.md](design/api-conventions.md) — Naming and return-type conventions (Option/Result/trap, unwrap/must/_unsafe)
 - [named-arguments.md](design/named-arguments.md) — Names of arguments at the call, default values for fields of records, and why there is no row polymorphism: what others do, rules, steps, questions
+- [integer-overflow.md](design/integer-overflow.md) — What happens when a number does not fit an `Int`: why to stop, the alternatives, which of our code wraps, how to check it on Wasm, in C and in machine code
 - [contracts.md](design/contracts.md) — Contract-system design rationale and non-goals
 - [stringify-vector.md](design/stringify-vector.md) — Historical plan for `Vector<T>` stringification under the earlier `Stringify` design
 
