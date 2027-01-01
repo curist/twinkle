@@ -654,8 +654,8 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
     },
     .AlternativeWithoutNames(d) => {
       names := d.missing
-        .map(fn((name, _)) {
-          "`${name}`"
+        .map(fn(named) {
+          "`${named._0}`"
         })
         .join(", ")
       labels := [primary(d.span, .None)]

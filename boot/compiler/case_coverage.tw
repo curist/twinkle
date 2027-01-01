@@ -132,12 +132,6 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
 
   // Literals never cover a type, so what they leave out is what all other values leave out.
   if constructors.len() == 0 or naming.len() == 0 and rows.len() > 0 {
-    // A type without values needs no arm.
-    if rows.len() == 0 and ctx.is_empty(ty) {
-      search.found = []
-      return search
-    }
-
     search = ctx.missing_rows(any_rows.map(fn(row) { row.drop_last() }), others, search)
     search.found = .map(fn(row) { row.append(MissingPattern.Any) })
     return search
@@ -150,7 +144,7 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
   unnamed: Vector<MissingRow>? = .None
 
   for c in constructors {
-    if c.payloads.any(fn(p) { ctx.is_empty(p) }) {
+    if c.payloads.contains(.Never) {
       continue
     }
 
@@ -359,18 +353,6 @@ fn name_for(ctx: CoverageCtx, ty: MonoType) String {
       }
     },
     _ => "",
-  }
-}
-
-// Whether the type has no values. One whose payloads have none is not found.
-fn is_empty(ctx: CoverageCtx, ty: MonoType) Bool {
-  case ty {
-    .Never => true,
-    .Named(tid, _) => case ctx.env.visible_type_def(tid) {
-      .Some(.Sum(_, _, variants)) => variants.len() == 0,
-      _ => false,
-    },
-    _ => false,
   }
 }
 

@@ -95,7 +95,7 @@ RecordFieldDecl =
 (* ===== Sum Types (Algebraic Data Types) ===== *)
 
 SumTypeDef =
-    "{" [ VariantDefList ] "}" ;   (* without variants there is no value of the type *)
+    "{" [ VariantDefList ] "}" ;   (* without variants it is read, and refused afterwards *)
 
 VariantDefList =
     VariantDef { "," VariantDef } [ "," ] ;
@@ -414,7 +414,7 @@ ArmBreakStmt =
 (* ===== Pattern Matching ===== *)
 
 CaseExpr =
-    "case" Expr "{" [ CaseArms ] "}" ;   (* without arms for a type without variants *)
+    "case" Expr "{" [ CaseArms ] "}" ;   (* without arms for a `Never` *)
 
 CaseArms =
     CaseArm { "," CaseArm } [ "," ] ;

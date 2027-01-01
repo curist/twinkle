@@ -334,6 +334,13 @@ impl Resolver {
                 }
             }
             AstTypeDef::Sum { variants } => {
+                if variants.is_empty() {
+                    self.errors.push(TypeError::NoVariants {
+                        name: decl.name.clone(),
+                        span: decl.span,
+                    });
+                }
+
                 let mut resolved_variants = Vec::new();
                 // First variant defaults to 0; each subsequent resumes one past the
                 // previous resolved value unless an explicit `= N` overrides it.

@@ -298,6 +298,10 @@ Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
 in its nested patterns (§12), unless it uses a `_ => ...` catch-all. One arm can take several variants, as in
 `.Circle(_) | .UnitSquare => ...`, see "Several patterns in one arm" (§12).
 
+An enum needs a variant. `type Shape = { }` is an error: it could never have a value, and most often the type is
+not finished. The type that has no values is `Never` (§6). A record without fields, `.{ }`, is allowed, and has one
+value.
+
 ### Leaving out a `Void` payload
 
 A variant with exactly one payload can be written without it, and `.Ok` then means `.Ok({})`. `{}` is
