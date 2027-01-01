@@ -304,7 +304,7 @@ such a `try` does not import them.
 | Import | Signature | Description |
 |---|---|---|
 | `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
-| `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, what a single test printed, the `times` of `tests_ran` or `""`, and the microseconds that the run took and in which its process worked, as two numbers in one text. The second one is missing if the process ended too early |
+| `twinkle_runtime.run_test` | `(i64, i64) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. A single test fails at [its limits](../design/test-blocks.md#how-it-works). If somebody interrupts it, returns only the exit code for `twk`. Otherwise returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, what a single test printed, the `times` of `tests_ran` or `""`, and the microseconds that the run took and in which its process worked, as two numbers in one text. The second one is missing if the process ended too early, and the text is `""` for a test that was stopped at a limit |
 | `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
 | `twinkle_runtime.tests_ran` | `(i64, i64, i64, ref null $String) → (i32)` | How many tests of the suites passed, failed and were left out, and `times`, which tests took long, as the text of `boot/stdlib/testing/long_tests.tw`. True (1) if the host tells the user, so that the program does not |
 
@@ -321,7 +321,7 @@ starts a new process. Programs that run as tests have no input and no terminal.
 |---|---|---|
 | `twinkle_runtime.start_tests` | `(ref null $String, ref null $Array) → (ref $String)` | For `twk test`: start the native program at this path, which has test blocks or is a test program, with these arguments. Returns `""`, or why it does not start |
 | `twinkle_runtime.start_tests_from_memory` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | The same for a program in an [image](../design/running-from-memory.md#the-image), which a new start of the running one takes over in another process |
-| `twinkle_runtime.next_result` | `() → (ref $Array)` | Wait for the next test that ends: its number, and what `run_test` returns. Only the number if somebody interrupted it. After the last one, `""` and the exit code of the program |
+| `twinkle_runtime.next_result` | `() → (ref $Array)` | Wait for the next test that ends: its number, and what `run_test` returns. Only the number and the report if somebody interrupted it. After the last one, `""` and the exit code of the program |
 
 A native `twk` has no `test_program` and `run_test`. Its test program splits into a process for each test, see [the design](../design/test-blocks.md#native-tests).
 
