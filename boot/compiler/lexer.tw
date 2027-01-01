@@ -25,35 +25,6 @@ fn scan_host_segment(source: String, from: Int, content_start: Int, host: String
   }
 }
 
-fn keyword_or_ident(text: String) TokenKind {
-  case text {
-    "use" => .Use,
-    "as" => .As,
-    "fn" => .Fn,
-    "pub" => .Pub,
-    "type" => .Type,
-    "extern" => .Extern,
-    "if" => .If,
-    "else" => .Else,
-    "case" => .Case,
-    "cond" => .Cond,
-    "for" => .For,
-    "in" => .In,
-    "collect" => .Collect,
-    "return" => .Return,
-    "break" => .Break,
-    "continue" => .Continue,
-    "true" => .True,
-    "false" => .False,
-    "try" => .Try,
-    "and" => .And,
-    "or" => .Or,
-    "let" => .Let,
-    "defer" => .Defer,
-    _ => .Ident,
-  }
-}
-
 fn is_ident_start(c: Byte) Bool {
   c.is_upper() or c.is_lower() or c == '_'
 }
@@ -894,12 +865,14 @@ pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
 
       text := source.slice(token_start, i)
       out = .append(
-        keyword_or_ident(text).make_with_trivia(
-          text,
-          span.new(file_id, token_start, i),
-          preceded_by_newline,
-          leading_trivia,
-        ),
+        tokens
+          .keyword_or_ident(text)
+          .make_with_trivia(
+            text,
+            span.new(file_id, token_start, i),
+            preceded_by_newline,
+            leading_trivia,
+          ),
       )
       continue
     }

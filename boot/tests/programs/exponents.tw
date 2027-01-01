@@ -170,7 +170,10 @@ test "an exponent makes a Float" {
     ("x := [1, 2]\nx[0] = 1e3", [int, whole("1000")]),
     ("x: Vector<Int> = [1, 1e3]", [int, whole("1000")]),
     ("x: Dict<Int, Int> = Dict.new()\nx[1e3] = 1", [int, whole("1000")]),
-    ("x: String = 1e3", ["type mismatch: expected String, found Float"]),
+    (
+      "x: String = 1e3",
+      ["type mismatch: expected String, found Float", "`\"\${value}\"` makes a text of it"],
+    ),
     (
       "x := case 1 { 1e3 => 1, _ => 2 }",
       ["type mismatch: expected Int, found Float", whole("1000")],

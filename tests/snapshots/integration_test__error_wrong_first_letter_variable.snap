@@ -1,0 +1,5 @@
+---
+source: tests/integration_test.rs
+expression: err_msg
+---
+"wrong_first_letter_variable.tw:2:1: binding name 'Count' must start with a lowercase letter\n   2 | Count := 3\n\n      ^----"

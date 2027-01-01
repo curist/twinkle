@@ -1,0 +1,98 @@
+//! How names are spelled: types and variants as `TextRange`, all other names as `text_range`. The first letter tells
+//! the parser which of them a name is.
+
+use @std.testing.assert
+
+/// What a name stands for.
+pub type Named = { Type, TypeParam, Variant, Function, Variable, Parameter, Field, Module, Import }
+
+/// Whether the first letter of `name` fits. An underscore before the name of a value is fine.
+pub fn fits(named: Named, name: String) Bool {
+  if starts_uppercase(named) {
+    name[0].is_upper()
+  } else {
+    !name[0].is_upper()
+  }
+}
+
+pub fn starts_uppercase(named: Named) Bool {
+  case named {
+    .Type => true,
+    .TypeParam => true,
+    .Variant => true,
+    .Function => false,
+    .Variable => false,
+    .Parameter => false,
+    .Field => false,
+    .Module => false,
+    .Import => false,
+  }
+}
+
+/// `name` as it is spelled for this, if there is a letter in it.
+pub fn respelled(named: Named, name: String) String? {
+  found := if starts_uppercase(named) {
+    pascal_case(name)
+  } else {
+    snake_case(name)
+  }
+
+  if found != "" and named.fits(found) {
+    .Some(found)
+  } else {
+    .None
+  }
+}
+
+/// `text_range` as `TextRange`.
+pub fn pascal_case(name: String) String {
+  words := collect word in name.split("_") {
+    word
+      .slice(0, word.len().min(1))
+      .to_ascii_upper()
+      .concat(word.slice(word.len().min(1), word.len()))
+  }
+  words.join("")
+}
+
+/// `TextRange` as `text_range`, and `HTTPServer` as `http_server`.
+pub fn snake_case(name: String) String {
+  words := ""
+
+  for i in 0..name.len() {
+    if name[i].is_upper() and i > 0 {
+      follows_small := !name[i - 1].is_upper() and name[i - 1] != '_'
+      starts_word := name[i - 1].is_upper() and i + 1 < name.len() and name[i + 1].is_lower()
+
+      if follows_small or starts_word {
+        words = .concat("_")
+      }
+    }
+
+    words = .concat(name.slice(i, i + 1))
+  }
+
+  words.to_ascii_lower()
+}
+
+test "how a name is spelled for what it stands for" {
+  for (named, name, expected) in [
+    (Named.Type, "point", Option.Some("Point")),
+    (.Type, "text_range", .Some("TextRange")),
+    (.Variant, "_red", .Some("Red")),
+    (.Type, "_", .None),
+    (.Type, "_1", .None),
+    (.Variable, "Count", .Some("count")),
+    (.Variable, "TextRange", .Some("text_range")),
+    (.Field, "MAX_SIZE", .Some("max_size")),
+    (.Variable, "HTTPServer", .Some("http_server")),
+    (.Parameter, "X", .Some("x")),
+  ] {
+    try assert.equal(named.respelled(name), expected)
+  }
+}
+
+test "an underscore before a value" {
+  try assert.is_true(Named.Variable.fits("_x"))
+  try assert.is_false(Named.Type.fits("_X"))
+}

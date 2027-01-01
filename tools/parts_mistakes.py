@@ -40,7 +40,7 @@ MISTAKES = [
     ('nobody is woken when a thing is finished', PARTS,
      'p.waiting.min(p.ready.len())', '0'),
     ('things start with the last one that is ready', PARTS,
-     'heap.new_ord()', 'heap.new(fn(a, b) { b.compare(a) })'),
+     'heap.new(fn(a, b) { a.compare(b) })', 'heap.new(fn(a, b) { b.compare(a) })'),
     ('one missing thing is enough to start', PARTS,
      'if p.missing[user] == 0 {', 'if p.missing[user] <= 1 and !p.ready.to_vector().contains(user) {'),
     ('the errors of a method do not keep others from being checked', ANALYSIS,

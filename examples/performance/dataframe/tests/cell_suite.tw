@@ -9,10 +9,10 @@ pub fn suite() {
     .test(
       "to_string renders each variant",
       fn() {
-        ok1 := try assert.equal(Scalar.CInt(42).to_string(), "42")
-        ok2 := try assert.equal(Scalar.CFloat(1.5).to_string(), "1.5")
-        ok3 := try assert.equal(Scalar.CStr("hi").to_string(), "hi")
-        ok4 := try assert.equal(Scalar.CBool(true).to_string(), "true")
+        try assert.equal(Scalar.CInt(42).to_string(), "42")
+        try assert.equal(Scalar.CFloat(1.5).to_string(), "1.5")
+        try assert.equal(Scalar.CStr("hi").to_string(), "hi")
+        try assert.equal(Scalar.CBool(true).to_string(), "true")
         assert.equal(Scalar.CNull.to_string(), "null")
       },
     )

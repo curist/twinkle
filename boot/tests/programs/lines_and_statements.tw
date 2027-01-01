@@ -89,6 +89,6 @@ test "the server shows each semicolon and later mistakes" {
   shown := "${not_used}\nhelp: leave it out, or start a new line"
   try assert.equal(
     found,
-    [shown, shown, shown, "expected ',' or ']' in array literal", "expected expression"],
+    [shown, shown, "expected ',' or ']' in array literal", "expected expression", shown],
   )
 }

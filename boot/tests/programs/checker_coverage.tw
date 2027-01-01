@@ -185,11 +185,11 @@ test "inferred return type used in top-level binding" {
 test "cond expression position requires default arm" {
   src := "fn f(x: Int) String { cond { x > 0 => \"pos\" } }"
   msgs := try check_errs(src)
-  try assert.is_true(msgs[0].contains("default arm"))
+  try assert.is_true(msgs[0].contains("type mismatch: expected String, found Void"))
 }
 
 test "cond statement position allows no default arm" {
-  src := "fn f(x: Int) { cond { x > 0 => { x } } }"
+  src := "fn f(x: Int) Void { cond { x > 0 => { x } } }"
   r := try check_ok(src)
 }
 

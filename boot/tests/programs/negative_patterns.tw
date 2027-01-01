@@ -46,7 +46,7 @@ test "mistakes with a negative number in a pattern" {
     ("Byte", "-1 => 1, _ => 2", "type mismatch: expected Byte, found Int"),
     ("Float?", ".Some(-1.5) => 1, _ => 2", no_float),
     ("Float?", ".Some(1.5) => 1, _ => 2", no_float),
-    ("Int", "-1 => 1", "non-exhaustive"),
+    ("Int", "-1 => 1", "does not handle every `Int`"),
   ] {
     found := errors_of(ty, arms)
     try assert.ok(

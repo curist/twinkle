@@ -1,0 +1,31 @@
+//! The lint rule `void-name`: a name for a value of the type `Void`, as in `x := println("hi")`. There is only one such
+//! value, so the name tells nothing, and mostly the one who wrote it expected another.
+//!
+//! It looks at the type of each name that `:=`, a pattern or a loop binds. A type parameter is no `Void`, even if it
+//! stands for one somewhere. Parameters are not meant: their types have to be what the caller wants.
+
+use compiler.lint_finding.{LintFinding}
+use compiler.mono_type.{MonoType}
+use lib.source.span.{Span}
+
+pub type NamedValue = .{ name: String, span: Span, ty: MonoType }
+
+/// `found_type` gives what the check found out about a type.
+pub fn findings(names: Vector<NamedValue>, found_type: fn(MonoType) MonoType) Vector<LintFinding> {
+  // A place can be checked more than once.
+  seen: Dict<Int, Bool> = Dict.new()
+
+  collect n in names {
+    if n.name == "_" or seen.has(n.span.start()) or found_type(n.ty) != .Void {
+      continue
+    }
+
+    seen[n.span.start()] = true
+    .{
+      span: n.span,
+      message: "`${n.name}` is a name for `Void`, which has nothing in it; write the expression as a statement of its own, or `_` in a pattern or loop",
+      rule: "void-name",
+      edits: [],
+    }
+  }
+}

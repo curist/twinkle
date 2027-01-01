@@ -7,6 +7,7 @@
 
 use compiler.lexer
 use compiler.query.other_languages
+use compiler.tokens
 use compiler.tokens.{Token, TokenKind}
 use lib.module.core_lib
 use lib.module.loader
@@ -135,7 +136,9 @@ fn without_follow_ups(scan: Scan, diags: Vector<DiagKind>) Vector<DiagKind> {
     // What is on the same line as the error before, or the very next that the parser has read.
     follows := is_lost(d) and last_end >= 0 and scan.is_near(last_end, span.start())
 
-    if last_end < span.end() {
+    // Behind a `;`, the parser goes on as on a new line, so nothing follows from that.
+    is_semicolon := !is_lost(d) and scan.source.slice(span.start(), span.end()) == ";"
+    if last_end < span.end() and !is_semicolon {
       last_end = span.end()
     }
 
@@ -1350,32 +1353,7 @@ fn comment_at(scan: Scan, i: Int, opening: String, closing: String) Found? {
 
 // `type := 1`, `fn f(in: Int)` and `.{ case: Int }`.
 fn keyword_as_name_at(scan: Scan, i: Int) Found? {
-  is_keyword := case scan.kind(i) {
-    .Use => true,
-    .As => true,
-    .Fn => true,
-    .Pub => true,
-    .Type => true,
-    .Extern => true,
-    .If => true,
-    .Else => true,
-    .Case => true,
-    .Cond => true,
-    .For => true,
-    .In => true,
-    .Collect => true,
-    .Return => true,
-    .Break => true,
-    .Continue => true,
-    .True => true,
-    .False => true,
-    .Try => true,
-    .And => true,
-    .Or => true,
-    .Let => true,
-    .Defer => true,
-    _ => false,
-  }
+  is_keyword := tokens.is_keyword(scan.text(i))
 
   if !is_keyword {
     return .None

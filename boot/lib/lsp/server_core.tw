@@ -653,9 +653,7 @@ fn handle_references(state: State, req: protocol.Request) Step {
     .None => return state.empty_array_response_step(req),
   }
 
-  if state.is_outdated() {
-    state = .with_checked_workspace()
-  }
+  state = .still_current().unwrap_or_else(fn() { state.with_checked_workspace() })
 
   // A search looks into all modules in the cache, so what the open files lead to has to be there.
   for root, docs in by_project(state.documents.documents()) {
@@ -767,9 +765,14 @@ fn with_checked_workspace(state: State) State {
   state
 }
 
-// Whether the places that are known in other files may be wrong. A client need not tell of changes on disk, so this looks itself.
-fn is_outdated(state: State) Bool {
-  state.full_dirty or !state.query_cache.disk.is_current()
+// Nothing if the places that are known in other files may be wrong. A client need not tell of changes on disk, so this looks itself.
+fn still_current(state: State) State? {
+  if state.full_dirty {
+    return .None
+  }
+
+  state.query_cache.disk = try state.query_cache.disk.still_current()
+  .Some(state)
 }
 
 fn handle_prepare_rename(state: State, req: protocol.Request) Step {
@@ -830,10 +833,12 @@ fn handle_rename(state: State, req: protocol.Request) Step {
     return state.renamed_step(req, renamed.edits)
   }
 
-  known: semantic.SemanticSnapshot? = if state.is_outdated() {
-    .None
-  } else {
-    state.workspace_snapshot_cached(doc)
+  known: semantic.SemanticSnapshot? = case state.still_current() {
+    .Some(current) => {
+      state = current
+      state.workspace_snapshot_cached(doc)
+    },
+    .None => .None,
   }
   snap := case known {
     .Some(found) => found,

@@ -417,7 +417,7 @@ test "names do not arrive" {
   for (a, expected) in [
     ("use b\npub fn g() { x: D = b.mk()\n x.n }", "undefined type"),
     ("use b.{D, mk}\npub fn g() { x: D = mk()\n x.n }", "module `b` has no `D`"),
-    ("use b\npub fn g() { get(b.mk()) }", "undefined variable"),
+    ("use b\npub fn g() { get(b.mk()) }", "there is no function `get`"),
     ("use b\npub fn g() { d.get(b.mk()) }", "undefined variable"),
     ("use b\npub fn g() { D.get(b.mk()) }", "undefined variable"),
     ("use b\npub fn g() { b.D.get(b.mk()) }", ""),

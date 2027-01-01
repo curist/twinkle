@@ -1,0 +1,2 @@
+2:1: error: the name of a variable starts with a lowercase letter
+hint: write `count`

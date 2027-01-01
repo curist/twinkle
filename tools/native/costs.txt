@@ -7,16 +7,16 @@
 22,371,407,067	instructions	clang for the code of the benchmark parser
 16,627,788	instructions	hello
 115,852,908	instructions	a million short calls of C
-6,481,921,930	instructions	the compiler checks itself
-43,212,169,628	instructions	the compiler builds itself for Wasm
-12,820,870,880	instructions	the server, first check
-162,597,888	bytes	the server, in use after the first check
+6,685,784,014	instructions	the compiler checks itself
+44,737,622,532	instructions	the compiler builds itself for Wasm
+13,308,285,517	instructions	the server, first check
+165,951,168	bytes	the server, in use after the first check
 843,655,602	instructions	the server, check after an edit
-397,891,240	instructions	the server, completion after a key
-163,331,456	bytes	the server, in use after edits
-46,668,459	instructions	the server, references
-295,476,616	instructions	the server, rename
-170,186,128	bytes	the server, in use after searches
+421,693,970	instructions	the server, completion after a key
+167,852,992	bytes	the server, in use after edits
+83,687,190	instructions	the server, references
+336,297,250	instructions	the server, rename
+173,824,976	bytes	the server, in use after searches
 43,837,340	instructions	vector_updates set_owned
 295,105,788	instructions	vector_updates set_shared_once
 270,233,434	instructions	vector_updates set_keep_100

@@ -1,9 +1,10 @@
 //! What one lint rule finds in a program.
 
+use @std.testing.assert
+
 use commands.lint
 use compiler.lint_finding.{LintFinding}
 use compiler.query.analyze
-use compiler.query.cache
 use lib.source.identity
 use lib.source.overlay
 use tests.helpers.programs
@@ -15,9 +16,39 @@ pub fn findings_of(rule: String, source: String) Vector<LintFinding>!String {
 
 /// The same, where `source` can use the files in the folder `root`.
 pub fn findings_in(rule: String, root: String, source: String) Vector<LintFinding>!String {
+  .Ok((try all_in(root, source)).filter(fn(f) { f.rule == rule }))
+}
+
+/// Whether each source, with `declarations` before it, has findings of `rule` at these texts, and none of the other
+/// `rules`.
+pub fn finds(
+  declarations: String,
+  rules: Vector<String>,
+  rule: String,
+  cases: Vector<(String, Vector<String>)>,
+) Void!String {
+  assert.all(collect (source, wanted) in cases {
+    text := "${declarations}${source}\n"
+    found := (try all_in("/tmp/lint_findings", text)).filter(fn(f) { rules.contains(f.rule) })
+    assert
+      .equal(
+        found.map(fn(f) {
+          "${f.rule}: ${text.slice(f.span.start(), f.span.end())}"
+        }),
+        wanted.map(fn(part) {
+          "${rule}: ${part}"
+        }),
+      )
+      .map_err(fn(problem) {
+        "${source}: ${problem}"
+      })
+  })
+}
+
+fn all_in(root: String, source: String) Vector<LintFinding>!String {
   id := identity.from_path("${root}/main.tw")
   documents := overlay.from_documents([.{ identity: id, text: source, version: .Some(1) }])
-  state := analyze.new_state(programs.base_env, cache.empty(), documents, root)
+  state := analyze.new_state(programs.base_env, programs.prelude, documents, root)
   state.lint_mode = true
   result := analyze.analyze_module(id, programs.base_env, state)
   errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.to_report().summary() })
@@ -26,13 +57,5 @@ pub fn findings_in(rule: String, root: String, source: String) Vector<LintFindin
     return .Err("${source}: ${errors}")
   }
 
-  .Ok(
-    collect l in result.lints {
-      if l.finding.rule == rule {
-        l.finding
-      } else {
-        continue
-      }
-    },
-  )
+  .Ok(result.lints.map(fn(l) { l.finding }))
 }

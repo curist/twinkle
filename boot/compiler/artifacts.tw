@@ -36,6 +36,8 @@ pub type PipelineArtifacts = .{
   builtins: BuiltinRegistry,
   opt: AnfModule,
   warnings: Vector<AnalysisDiag>,
+  // For somebody who is about to run the program: its entry has a `main` that nothing calls.
+  uncalled_main: Vector<AnalysisDiag>,
   // Absolute project root, so downstream consumers (e.g. the renderer) can
   // resolve `debug_files` paths without re-deriving it.
   project_root: String,

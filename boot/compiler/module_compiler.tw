@@ -26,7 +26,7 @@ use compiler.mono_type.{MonoType, TypeId}
 use compiler.one_field.{OneFieldRecords, one_field_records}
 use compiler.program_steps
 use compiler.program_steps.{About, Separate}
-use compiler.query.analysis_diag.{AnalysisDiag, type_name_snapshot}
+use compiler.query.analysis_diag.{AnalysisDiag, empty_type_names, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
 use compiler.resolver.{ResolvedEnv}
@@ -34,6 +34,7 @@ use compiler.symbol_names
 use compiler.test_blocks
 use compiler.test_blocks.{Chosen, Tests}
 use compiler.test_program.{running_tests}
+use compiler.uncalled_main.{uncalled_main}
 use lib.module.loader
 use lib.source.identity
 use lib.source.overlay
@@ -315,10 +316,28 @@ fn finish(c: Compilation, result: analyze.ModuleResult, lowered: Vector<LoweredM
     builtins: c.lowering.builtins,
     target: c.target,
     warnings,
+    uncalled_main: uncalled_main_of(state.cache, c.entry),
     project_root: c.roots.project,
     debug_files,
   }
   .Ok(.{ modules, entry: c.entry, about })
+}
+
+// What the lint rule says of the entry, for somebody who is about to run it.
+fn uncalled_main_of(store: query_cache.Store, entry: String) Vector<AnalysisDiag> {
+  case store.latest_parsed(entry) {
+    .Some(parsed) => collect found in uncalled_main(parsed.module) {
+      .{
+        identity: identity.from_path(entry),
+        version: .None,
+        kind: .Warning(.UncalledMain(.{ span: found.span, message: found.message, help_lines: [] })),
+        stage: "run",
+        data: .None,
+        type_names: empty_type_names(),
+      }
+    },
+    .None => [],
+  }
 }
 
 // Resolve `p` to an absolute, normalized path. Relative paths are joined

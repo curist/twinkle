@@ -8,8 +8,9 @@ use @std.proc
 
 use commands.build.{native_program}
 use commands.from_memory.{image_of}
-use commands.linked.{linked_for_wasm}
+use commands.linked.{linked}
 use commands.way_to_run.{way_of}
+use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.project.context
@@ -66,8 +67,22 @@ fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
   }
 }
 
+// The warnings are printed before the program starts. One more is only for somebody who runs it.
+fn about_to_run(compiled: Result<PipelineArtifacts, CompileError>) Result<
+  PipelineArtifacts,
+  CompileError,
+> {
+  program := try compiled
+  program.warnings = .concat(program.uncalled_main)
+  .Ok(program)
+}
+
 fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
-  case native_program(fn() { pipeline.compile_entry_path_native(file) }, .Once, parsed) {
+  case native_program(
+    fn() { about_to_run(pipeline.compile_entry_path_native(file)) },
+    .Once,
+    parsed,
+  ) {
     .Some(b) => case way_of(b) {
       .FromMemory => case image_of(b) {
         .Some(image) => eprintln("error: ${twinkle_runtime.start_image(image, argv)}"),
@@ -98,6 +113,6 @@ type Written = .{ wasm: Vector<Byte>, project_root: String }
 
 // While the program runs, the compiler keeps nothing else of it.
 fn write(file: String) Written? {
-  program := try linked_for_wasm(file)
+  program := try linked(fn() { about_to_run(pipeline.compile_entry_path(file)) })
   .Some(.{ wasm: program.emit_wasm(), project_root: program.project_root })
 }

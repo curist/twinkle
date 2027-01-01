@@ -1,0 +1,5 @@
+---
+source: tests/integration_test.rs
+expression: err_msg
+---
+"wrong_first_letter_field.tw:1:17: record field name 'X' must start with a lowercase letter\n   1 | type Point = .{ X: Int }\n\n                      ^"
