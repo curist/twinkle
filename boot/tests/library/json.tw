@@ -144,6 +144,54 @@ test "parse arrays and objects" {
   }
 }
 
+// The simplest way to quote a text: one byte after the other, as its code.
+fn quoted(codes: Vector<Int>) String {
+  out := "\""
+  for code in codes {
+    out = .concat(
+      case code {
+        34 => "\\\"",
+        92 => "\\\\",
+        8 => "\\b",
+        12 => "\\f",
+        10 => "\\n",
+        13 => "\\r",
+        9 => "\\t",
+        _ => if code < 16 {
+          "\\u000${"0123456789abcdef"[code..code + 1]}"
+        } else if code < 32 {
+          "\\u001${"0123456789abcdef"[code - 16..code - 15]}"
+        } else {
+          String.from_utf8([Byte.from_int(code).unwrap()]).unwrap()
+        },
+      },
+    )
+  }
+  out.concat("\"")
+}
+
+test "to_string of texts with escapes at each place" {
+  check := fn(codes: Vector<Int>) Result<Void, String> {
+    bytes := codes.map(fn(code) { Byte.from_int(code).unwrap() })
+    assert.equal(json.to_string(.Str(String.from_utf8(bytes).unwrap())), quoted(codes))
+  }
+  for n in 0..6 {
+    plain := Vector.make(n, 97)
+    try check(plain)
+    for at in 0..n {
+      for code in 0..128 {
+        one := plain
+        one[at] = code
+        try check(one)
+        two := one
+        two[n - 1 - at] = 34
+        try check(two)
+      }
+    }
+  }
+  try assert.equal(json.to_string(.Str("é\nü\"—")), "\"é\\nü\\\"—\"")
+}
+
 test "parse unicode escapes" {
   case try json.parse("\"\\u0041\\u00df\"") {
     .Str(s) => try assert.equal(s, "Aß"),
