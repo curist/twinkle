@@ -42,6 +42,14 @@ static void never_blocks(int fd) { must(!fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) |
 
 // What was there before the program.
 static size_t filled;
+static void fill(int fd) {
+  char filler[1000] = {0};
+  // The last bytes one by one, since a pipe takes a small piece only as a whole.
+  for (size_t size = sizeof filler; size; size = size == 1 ? 0 : 1) {
+    for (ssize_t n; (n = write(fd, filler, size)) > 0;) filled += (size_t)n;
+    must(errno == EAGAIN, "the place does not get full");
+  }
+}
 static void show(const char *bytes, size_t length) {
   size_t first = length < filled ? length : filled;
   filled -= first;
@@ -73,12 +81,15 @@ int main(int argc, char **argv) {
   must(!pipe(told) && !pipe(go) && !pipe(input), "pipe");
   stays_here(ends[0]), stays_here(ends[1]), stays_here(told[0]), stays_here(go[1]), stays_here(input[0]), stays_here(input[1]);
   never_blocks(ends[1]), never_blocks(input[0]);
-  char filler[1000] = {0};
-  // The last bytes one by one, since a pipe takes a small piece only as a whole.
-  for (size_t size = sizeof filler; size; size = size == 1 ? 0 : 1) {
-    for (ssize_t n; (n = write(ends[1], filler, size)) > 0;) filled += (size_t)n;
-    must(errno == EAGAIN, "the place does not get full");
+  fill(ends[1]);
+#ifdef __linux__
+  // The system moves the first bytes of a terminal on to who reads it, a little later and as many as fit there. Then there is room once more.
+  for (int ready = 0; !is_pipe && ready < 4095;) {
+    must(!ioctl(ends[0], FIONREAD, &ready), "ioctl");
+    poll(0, 0, 1);
   }
+  fill(ends[1]);
+#endif
 
   pid_t program = fork();
   must(program >= 0, "fork");

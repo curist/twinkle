@@ -82,8 +82,10 @@ SLOW += [('pipe', 'much', 'goes', 0), ('pipe', 'fails', 'goes', 0)]
 # Another task goes on while one waits for the reader.
 SLOW += [('pipe', 'another task', 'asks', 0), ('terminal', 'another task', 'asks', 0)]
 SLOW += [] if LINUX else [('pipe', 'by their names', 'answers', 0)]
-# The same for a library of C, in calls/prints. On Linux, more than the buffer holds goes wrong in one call, but not without a word.
-SLOW_LIBRARY = [('pipe', 'little by little', 'reads', 0), ('terminal', 'in order', 'reads', 1 if LINUX else 0), ('pipe', 'in order', 'reads', 1 if LINUX else 0)]
+# The same for a library of C, in calls/prints. On Linux, more than the buffer holds goes wrong in one call, but not without a word. In `ends` nobody has
+# waited before that call, so the place is certainly full then.
+SLOW_LIBRARY = [('pipe', 'little by little', 'reads', 0), *((place, 'ends', 'reads', 1 if LINUX else 0) for place in ('pipe', 'terminal'))]
+SLOW_LIBRARY += [] if LINUX else [('pipe', 'in order', 'reads', 0), ('terminal', 'in order', 'reads', 0)]
 NO_WAITING = 'error: cannot write the output: Resource temporarily unavailable\n'
 # Mistakes: a name, a file, a pattern, its replacement, the case that has to notice it, and what is wrong then. None is for the exit code alone.
 OUTPUT = 'twinkle_output.c'
@@ -100,7 +102,7 @@ SLOW_MISTAKES = [
     *([('the C library writes what it keeps', OUTPUT, r'size_t count = count_kept\(\);', 'size_t count = 0;', ('pipe', 'much', 'reads'), 'ended with 1 instead of 0'),
        ('what libraries print little by little is not written in between', OUTPUT, r'__fpending\(stdout\) > ROOM / 2', 'false', ('pipe', 'little by little', 'reads'),
         'ended with 1 instead of 0')] if LINUX else
-      [('the C library writes as it likes', OUTPUT, r'stream->_write = write_for_library;', '', ('pipe', 'in order', 'reads'), 'ended with 1 instead of 0'),
+      [('the C library writes as it likes', OUTPUT, r'stream->_write = write_for_library;', '', ('pipe', 'ends', 'reads'), 'ended with 1 instead of 0'),
        ('only what can be asked with poll is waited for', OUTPUT, r'!\(question\.revents & POLLNVAL\)', 'true', ('/dev/tty', 'much', 'reads'), 'ended with 71, and never waited instead of 0'),
        ('a file that gives nothing yet is an error', 'twinkle_host.h', r'if \(error == EAGAIN\) \{', 'if (false) {', ('pipe', 'by their names', 'answers'),
         'printed something else')]),
@@ -237,7 +239,7 @@ def main():
             if then == 'goes':
                 return None
             if code == 1 and NO_WAITING.encode() in run.stdout:
-                return None if LINUX and case == 'in order' else 'did not wait'
+                return None if LINUX and case == 'ends' else 'did not wait'
             # The same with a pipe as others have it.
             usual = subprocess.run(natively(limited(['sh', '-c', 'echo an answer | "$@" 2>&1 | cat', 'sh', *program, case, '/dev/null', '/dev/null'], LIMIT)),
                                    capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, 'NO_COLOR': '1'}).stdout
