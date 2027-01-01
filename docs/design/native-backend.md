@@ -1108,7 +1108,7 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 ### `twk run`
 
-**On macOS with arm64 most programs run from memory, by our own machine code and without a C compiler,** see [Running from memory](running-from-memory.md). What follows is for the others: programs with functions, files or libraries of C, and all programs on other systems.
+**On macOS with arm64 most programs and tests run from memory, by our own machine code and without a C compiler,** see [Running from memory](running-from-memory.md). What follows is for the others: programs with functions, files or libraries of C, and all programs on other systems.
 
 **They go through the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
 `twk`: it has its input, output, signals and exit code. The program stays in the store, so a program that did not change starts without compiling or linking. [`twk test`](test-blocks.md) builds
@@ -1457,7 +1457,7 @@ Open, and yours to decide:
 1. Is the [result of stage 1](#what-the-first-stage-showed) good enough to go on? The mark was: level with V8 over all of AWFY, and no program more than 1.5x slower, **as a mark and not as a verdict**.
    What misses it is looked into, and the cause decides: objects that need not be made, and repeated reads and checks, have known remedies.
    Slow calls, casts or allocation do not, and would be a reason to stop. Even without a gain in speed there remain a `twk` that stands on its own and the use of C.
-2. **Settled (author, 2026-12-31):** a native code generator replaces the C compiler for [`twk run`](#twk-run) and `twk test`, once it can do all that they need, see [Running from memory](running-from-memory.md). `twk build --native` keeps the C compiler.
+2. **Settled (author, 2026-12-31):** a native code generator replaces the C compiler for [`twk run`](#twk-run) and `twk test`, see [Running from memory](running-from-memory.md). On macOS with arm64 it does so for all programs that do not use C. **Settled (author, 2027-01-01):** the native `twk` is the canonical one, and `twk build` uses that generator by default once it covers macOS and Linux. The C compiler and Wasm are then behind flags.
 
 ## All ideas in one table
 

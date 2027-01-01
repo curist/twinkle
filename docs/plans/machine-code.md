@@ -1,16 +1,18 @@
 # A native code generator: outline and roadmap
 
-**Status: outline.** It starts after the C backend is merged into `main`, and only when the author says so. The first three stages lead to a decision, the others to a backend. A first slice goes through
-all steps for functions that only work on numbers, to try out the [contracts](#contracts). `twk` does not use it.
+**Status: built for macOS with arm64, as far as `twk run` and `twk test` need it.** A native `twk` there runs programs and tests [from memory](../design/running-from-memory.md) with it. Calls of C libraries,
+program files, Linux and x86-64 are still to do, see the [roadmap](#roadmap).
+
+**Decided by the author on January 1, 2027: the native `twk` is the canonical one, and `twk build` uses our own generator by default** once it covers macOS and Linux. Wasm and clang are then behind flags. Until then `twk build` stays as it is.
 
 ## What it is for
 
-The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` would run programs and tests natively on a
-machine without a C compiler ([`twk run`](../design/running-from-memory.md) already does on macOS, `twk test` needs one until then), and build in much less time. Most of the time of a complete native build is spent inside
+The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` runs programs and tests natively on a
+machine without a C compiler ([on macOS it does](../design/running-from-memory.md)), and will build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
-final program. That means two native backends, and the survey has to show that this is worth it.
+final program, behind a flag.
 
 **What counts, in this order** (the author, 2026-12-31):
 
@@ -70,7 +72,9 @@ Measured on December 31, 2026, with the benchmarks of `examples/performance/nati
 
 ## Roadmap
 
-It begins after the C backend is in `main`, and when the author says so. Sizes are relative to each other. Each stage is of use or tells us something, and it is possible to stop after any of them.
+Sizes are relative to each other. Each stage is of use or tells us something.
+
+**Where we are:** stages 2 to 4 are done, and the author has decided to go on. Of stage 5, `twk run` and `twk test` are done, program files and C libraries are not. Inlining and other steps of stage 7 came earlier, as did some facts about values that stage 1 is about.
 
 | | Stage | Size | Gives or tells us | Stop if |
 | --- | --- | --- | --- | --- |
@@ -82,7 +86,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 | 5 | **`twk run` from memory, then program files for macOS.** The compiled runtime inside of `twk`, stack traces, installed C libraries. Then Mach-O with its signature for `twk build`. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
 | 6 | **Linux, then x86-64.** ELF for arm64 first, so that only one thing is new at a time | L | One `twk` for each system that needs nothing else. Programs for Linux from a Mac | |
 | 7 | **Speed.** Better registers, more patterns, functions of the runtime in Twinkle | L | Each part measured alone, and dropped if it does not pay | |
-| 8 | **Does clang stay?** For the fastest programs, for C libraries in source form, or not at all | S | One native backend or two | |
+| 8 | **Our generator becomes the default of `twk build`,** when it can do on macOS and Linux all that a program may need. Wasm and clang each get a flag. Clang stays for the fastest and smallest programs, and for C files of a project | S | `run`, `test` and `build` by one generator | |
 
 - **Stage 1 pays for itself.** It is worth doing even if nothing follows.
 - **Stage 1 does not begin at zero.** Until December 2026 there was a control-flow graph beside ANF, for the ownership analysis. It already gave parameters to the blocks where branches and loops meet, for the values that need it. See `boot/compiler/cfg.tw` before
@@ -345,6 +349,8 @@ The code of `fib` shows a simple step that is left for later: a result is copied
 
 ## Settled so far
 
+- **It is the native backend for all three commands,** and not one for development only (the author, 2027-01-01). Clang stays beside it, behind a flag, for the fastest and smallest programs.
+- **How it is tested:** all programs of the native tests and random programs, compared with C and Wasm.
 - **No comparison with Cranelift or MIR** (the author, 2026-12-31). Our C backend, with clang's `-O2` and `-O0`, tells enough. A library would need an adapter only to be measured, brings its own rules for calls and stacks, and cannot be told all that we know: to it, a field that never changes is
   memory that anybody may have written. If the trial is slow, the numbers in the papers have to show whether the way or our version of it is the reason.
 - **libc stays.** On macOS, only its functions are guaranteed to go on working, not direct system calls.
@@ -353,8 +359,7 @@ The code of `fib` shows a simple step that is left for later: a result is copied
 
 ## Open
 
-- Is it one backend for development, or the only native one some day?
-- How do we test it: all programs of the native tests and the random programs, compared with C and Wasm?
+- The names of the flags for Wasm and clang, see [the commands in the end](../design/running-from-memory.md#the-commands-in-the-end).
 
 ## Name, and where processors and systems belong
 
@@ -378,7 +383,7 @@ A code generator for one function only reads what all share: layouts, signatures
 
 ## Contracts
 
-The types are in `boot/compiler/codegen/native/`. A slice of the generator goes through all of them: functions of numbers, with loops, calls and calls at the end, for arm64 on macOS. Nothing in `twk` uses it yet.
+The types are in `boot/compiler/codegen/native/`. `twk run` and `twk test` go through all of them, for arm64 on macOS.
 
     LinkedModule -> ssa.Function -> Selected<I> -> Allocated<I> -> Piece -> memory or file
                     shared          processor      shared          processor  system
@@ -560,8 +565,8 @@ Found on the way. After the present round is merged:
 
 ### Still missing
 
-Calls of C libraries, `twk test` (which also needs something before each call that others can notice, `TW_OUTSIDE_CALL`), `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
-`twk run` does not use any of this yet. [Running from memory](../design/running-from-memory.md) says what is left for that.
+Calls of C libraries, `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
+A program that calls C never comes here: `twk run` and `twk test` [take the way through C](../design/running-from-memory.md#what-still-goes-through-c) for it.
 
 ## Later: code that is added to a running program
 
