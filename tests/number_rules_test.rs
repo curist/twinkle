@@ -18,12 +18,11 @@ fn compile_and_run(source: &Path, name: &str) -> Output {
     .unwrap_or_else(|e| panic!("compile failed: {e}"));
     let runner =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/js_runtime/run_wasm_file.mjs");
-    let output = Command::new("deno")
-        .args(["run", "--allow-read", "--allow-env", "--allow-write"])
+    let output = Command::new("node")
         .arg(runner)
         .arg(&wasm)
         .output()
-        .expect("`deno` must be on PATH to run this test");
+        .expect("`node` must be on PATH to run this test");
     let _ = std::fs::remove_file(&wasm);
     output
 }

@@ -1,4 +1,4 @@
-// Connects clients to a program that accepts nobody, for waiting_clients.test.mjs, in Node and in Deno.
+// Connects clients to a program that accepts nobody, for waiting_clients.test.mjs.
 //
 // Nothing here depends on time. The clients come one after the other, and one that may not wait hears that.
 

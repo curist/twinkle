@@ -1,7 +1,7 @@
 //! Programs that stage0 compiled wrongly once, or that use what the compiler itself relies on, with
 //! what they print.
 //!
-//! The programs run in the JavaScript runtime of the project (`run_wasm_file.mjs` under `deno`),
+//! The programs run in the JavaScript runtime of the project (`run_wasm_file.mjs`, with Node),
 //! since the faults only showed there: the module was valid, and trapped or gave a wrong value.
 
 use std::path::PathBuf;
@@ -32,12 +32,11 @@ fn output_of_modules(name: &str, modules: &[(&str, &str)]) -> String {
 
     let runner =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/js_runtime/run_wasm_file.mjs");
-    let output = Command::new("deno")
-        .args(["run", "--allow-read", "--allow-env", "--allow-write"])
+    let output = Command::new("node")
         .arg(runner)
         .arg(&wasm)
         .output()
-        .expect("deno has to be on PATH to run this test");
+        .expect("node has to be on PATH to run this test");
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(
         output.status.success(),

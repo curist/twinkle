@@ -1,4 +1,4 @@
-// Comes before a program of Node or Deno, for slow_reader.test.mjs. When something cannot be written, and the program sleeps for that for the first
+// Comes before a program of Node, for slow_reader.test.mjs. When something cannot be written, and the program sleeps for that for the first
 // time, this writes to the file TELLS, or to the one with the number TW_TELLS (tools/native/system/slow_reader.c). Who tries again and again without sleeping ends with the code 71.
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -28,6 +28,3 @@ Atomics.wait = (...args) => {
 
 fs.writeSync = noting(writeSync);
 syncBuiltinESMExports();
-if (globalThis.Deno) {
-  for (const stream of [Deno.stdout, Deno.stderr]) stream.writeSync = noting(stream.writeSync.bind(stream));
-}

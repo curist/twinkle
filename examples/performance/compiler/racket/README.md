@@ -12,7 +12,7 @@ RRB structures (`BITS = 5`), so this isolates the design differences:
 
 ## What this does and does not measure
 
-Twinkle runs as AOT WebAssembly on Deno/V8; Racket treelist runs on Racket CS.
+Twinkle runs as AOT WebAssembly on V8; Racket treelist runs on Racket CS.
 Absolute milliseconds therefore compare **two whole stacks**, not data structures
 in a vacuum. Trust:
 

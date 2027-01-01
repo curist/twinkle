@@ -1,57 +1,34 @@
-// Minimal Deno runner: execute a stage0-emitted Twinkle Wasm module through the
-// project's own JS<->Wasm-GC runtime (the same `runWasmBytesAsync` the boot CLI
-// and boot test suite use), rather than shelling out to an external engine.
+// Runs a Wasm module of Twinkle, for example one of stage0, in the runtime of the project, without a compiler in the same process.
 //
-// Usage: deno run --allow-read --allow-env run_wasm_file.mjs <module.wasm>
+//   node run_wasm_file.mjs MODULE.wasm [ARGUMENT ...]
 //
-// Exit code mirrors the guest: 0 on clean completion, the guest's `proc.exit`
-// code when it exits explicitly, and non-zero when the module traps (e.g. an
-// `error(...)` call). Used by tests/tuple_pattern_run_test.rs to assert on the
-// actual runtime value a compiled program computes.
+// Ends with the code of the program, and with 1 if it ends with an error.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runWasmBytesAsync } from "./runtime.mjs";
-import { nodeHost } from "./node_host.mjs";
-import { writeToDeno } from "./deno_output.mjs";
+import { enlargeWasmStacks, nodeHost } from "./node_host.mjs";
+import { nodeStream } from "./write_all.mjs";
 
-const textEncoder = new TextEncoder();
-
-function denoStream(stream) {
-  return {
-    write(chunk) {
-      const bytes = typeof chunk === "string"
-        ? textEncoder.encode(chunk)
-        : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      writeToDeno(stream, bytes);
-      return true;
-    },
-  };
-}
-
-const modulePath = Deno.args[0];
+const [modulePath, ...guestArgs] = process.argv.slice(2);
 if (!modulePath) {
-  console.error("usage: run_wasm_file.mjs <module.wasm>");
-  Deno.exit(2);
+  console.error("usage: run_wasm_file.mjs MODULE.wasm [ARGUMENT ...]");
+  process.exit(2);
 }
 
-const bytes = readFileSync(resolve(modulePath));
-
+enlargeWasmStacks();
+let code = 1;
 try {
-  const exitCode = await runWasmBytesAsync(bytes, {
+  code = await runWasmBytesAsync(readFileSync(resolve(modulePath)), {
     programPath: resolve(modulePath),
-    guestArgs: Deno.args.slice(1),
-    cwd: Deno.cwd(),
-    env: Deno.env.toObject(),
-    stdout: denoStream(Deno.stdout),
-    stderr: denoStream(Deno.stderr),
+    guestArgs,
+    cwd: process.cwd(),
+    env: { ...process.env },
+    stdout: nodeStream(1),
+    stderr: nodeStream(2),
     host: nodeHost,
   });
-  Deno.exit(exitCode);
 } catch (e) {
-  // A guest trap (e.g. `error("mismatch")` or a failed cast) surfaces as a
-  // thrown error here; report it and exit non-zero so callers can distinguish
-  // "ran to completion" from "trapped".
-  console.error(e?.stack || e?.message || String(e));
-  Deno.exit(1);
+  nodeStream(2).write(`${e?.stack || e?.message || e}\n`);
 }
+process.exit(code);

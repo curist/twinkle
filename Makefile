@@ -2,10 +2,8 @@
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
-# The compiler and the programs it runs get a stack of 128 MB. V8 gives a stack for
-# suspendable Wasm the smaller of the two sizes in this file, so both must be raised.
-DENO_V8_FLAGS := $(shell cat tools/deno_v8_flags)
-TWK_CLI     ?= $(DENO_BIN) run --v8-flags=$(DENO_V8_FLAGS) --allow-read --allow-write --allow-env --allow-run tools/js_runtime/deno_main.mjs
+# Runs the compiler in $$BOOT_WASM, or in target/boot.wasm.
+TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 
 # Source file sets — used for dependency tracking.
 RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
@@ -229,8 +227,8 @@ target/release/twk: $(RUST_SRCS)
 # reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
-	DENO_BIN="$(DENO_BIN)" TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
+	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
 # The same compiler from the current sources through stage0, without a seed. Seeds are made by this
 # target, in a copy of their commit, so its name and the place of its result have to stay.
@@ -252,7 +250,7 @@ check-stage0: $(STAGE2_WASM)
 # Builds start from the compiler of this commit from now on. Needed when the source of the compiler
 # uses a feature or a library module that the seed does not know. COMMIT=... names another commit.
 pin-seed:
-	DENO_BIN="$(DENO_BIN)" tools/seed.py pin $(COMMIT)
+	tools/seed.py pin $(COMMIT)
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.

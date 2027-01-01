@@ -1,5 +1,5 @@
 // The host part of `@std.http.client`: which calls are open, that `fetch` is told when one ends, and that nobody waits for longer.
-// http_client.test.mjs runs this with Node and with Deno before anything else.
+// http_client.test.mjs runs this before anything else.
 //
 // A mistake here must not become a test that waits forever. So no test waits for a call itself, but for `soon`, time passes only when a test
 // says so, and a test looks at what `fetch` was told before it waits for a server to see what `fetch` did.
@@ -54,7 +54,6 @@ const standIn = (...pieces) => {
 const timers = (t) => {
   const waiting = new Map();
   let last = 0;
-  // Without `t.mock`, which Deno does not have for globals.
   const { setTimeout, clearTimeout } = globalThis;
   t.after(() => Object.assign(globalThis, { setTimeout, clearTimeout }));
   globalThis.setTimeout = (f, ms) => {
@@ -162,12 +161,8 @@ test("an empty piece is not the end", async () => {
   assertOver();
 });
 
-test("a reason without what is around it", async () => {
-  const unknown = "dns error: failed to lookup address information: nodename nor servname provided, or not known";
+test("the reason comes from the cause", async () => {
   for (const [cause, want] of [
-    [{ message: `error sending request for url (http://nobody.invalid/x?key=secret): client error (Connect): ${unknown}` }, unknown],
-    [{ message: "error sending request from 127.0.0.1:5 for http://127.0.0.1:6/ (127.0.0.1:6): client error (SendRequest): it broke" }, "it broke"],
-    [{ message: "error sending request for url (http://there/): it broke" }, "it broke"],
     [{ message: "getaddrinfo ENOTFOUND nobody.invalid", code: "ENOTFOUND" }, "getaddrinfo ENOTFOUND nobody.invalid"],
     [{ message: "80FF:error:0A00010B:SSL routines:x:wrong version number:ssl/x.c:71:\n", reason: "wrong version number" }, "wrong version number"],
     [{ message: "", code: "ECONNREFUSED" }, "ECONNREFUSED"],

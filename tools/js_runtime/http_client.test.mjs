@@ -1,4 +1,4 @@
-// `@std.http.client`, on `fetch`. The calls themselves are in http_client.tw. Here it runs on both engines that `twk` runs on, and there is what
+// `@std.http.client`, on `fetch`. The calls themselves are in http_client.tw. Here it runs, and there is what
 // belongs to where a program is embedded.
 
 import { test } from "node:test";
@@ -14,28 +14,18 @@ const at = (name) => fileURLToPath(new URL(name, import.meta.url));
 
 // Without the variable that tells Node that it runs inside of a test, and so says nothing of its own.
 const { NODE_TEST_CONTEXT, ...env } = { ...process.env, NO_COLOR: "1" };
-const run = (command, args) => new Promise((resolve) => {
-  execFile(command, args, { env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, said: stdout + stderr }));
+const run = (args) => new Promise((resolve) => {
+  execFile(process.execPath, args, { env }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, said: stdout + stderr }));
 });
 
 // http_calls.test.mjs notices at once what would let the tests here wait forever, so nothing begins before it has passed.
-const engines = [
-  { name: "Node", run: [process.execPath], test: [process.execPath, "--test"] },
-  { name: "Deno", run: ["deno", "run", "--allow-all"], test: ["deno", "test", "--allow-all"] },
-];
-for (const engine of engines) {
-  const [command, ...args] = engine.test;
-  const { code, said } = await run(command, [...args, at("http_calls.test.mjs")]);
-  assert.equal(code, 0, `the calls of the host with the fetch of ${engine.name}:\n${said}`);
-}
+const { code, said } = await run(["--test", at("http_calls.test.mjs")]);
+assert.equal(code, 0, `the calls of the host:\n${said}`);
 
-for (const engine of engines) {
-  test(`calls with the fetch of ${engine.name}`, async () => {
-    const [command, ...args] = engine.run;
-    const { code, said } = await run(command, [...args, at("node_main.mjs"), "run", at("http_client.tw")]);
-    assert.equal(code, 0, said);
-  });
-}
+test("calls of a program", async () => {
+  const { code, said } = await run([at("node_main.mjs"), "run", at("http_client.tw")]);
+  assert.equal(code, 0, said);
+});
 
 // Its address. It ends with the test, also after a mistake: it would keep this process from ending.
 const listen = async (t, server) => {
