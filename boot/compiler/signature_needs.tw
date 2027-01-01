@@ -131,6 +131,7 @@ fn spread_needs(st: Settling) Settling {
           needs: own,
           has_need: false,
           seen: Dict.new(),
+          hidden: .None,
         }
 
         case body.failure {
@@ -242,7 +243,12 @@ type UseSite = .{
   has_need: Bool,
   // The methods that are already looked at, by the text of the type and the method.
   seen: Dict<String, (MonoType, String)>,
+  // The opaque type of another module whose parts are compared here. An error does not name them.
+  hidden: HiddenType?,
 }
+
+// `used_by` is the function that compares values of type `ty`.
+type HiddenType = .{ ty: MonoType, used_by: String? }
 
 // Add what `used` in a body needs.
 fn add_use(at: UseSite, used: BodyUse) UseSite {
@@ -361,20 +367,35 @@ fn fail(at: UseSite, error: diag.DiagKind) UseSite {
   at.add(.Fails(.{ module: at.m.path, index }, .GenericFunction))
 }
 
+// The name of a function of another module says where it is from.
+fn short_name(function: String) String {
+  function.split(".").last().unwrap_or("").split("$").last().unwrap_or("")
+}
+
 fn key(at: UseSite, hashed: HashedType) UseSite {
   case at.m.env.expand_aliases(hashed.ty) {
     .Var(name) => at.add(.Key(name, hashed.used_as)),
     _ => if is_key_type(at.m.env, hashed.ty) {
       at
     } else {
-      name := at.reason.unwrap_or("")
-
-      // The name of a function of another module says where it is from.
-      for separator in [".", "$"] {
-        name = .split(separator).last().unwrap_or("")
-      }
-
-      at.fail(unsupported_key_error(at.span, hashed, .Some("`${name}` makes it one")))
+      at.fail(case at.hidden {
+        .Some(whole) => .Error(
+          .ContractViolation(
+            .{
+              span: at.span,
+              ty: whole.ty,
+              contract: BuiltinContract.Eq.name(),
+              owner: whole.used_by.map(short_name).unwrap_or("=="),
+              reason: .None,
+            },
+          ),
+        ),
+        .None => unsupported_key_error(
+          at.span,
+          hashed,
+          .Some("`${short_name(at.reason.unwrap_or(""))}` makes it one"),
+        ),
+      })
     },
   }
 }
@@ -407,10 +428,17 @@ fn method(at: UseSite, ty: MonoType, name: String) UseSite {
 
   if name == "eq" and !sig.map(fn(s) { is_eq_signature(s, ty) }).unwrap_or(false) {
     // Without a rule of its own, a type is compared part by part.
+    hidden := at.hidden
+
+    if at.hidden.is_none() and env.is_opaque_here(ty) {
+      at.hidden = .Some(.{ ty, used_by: at.reason })
+    }
+
     for part in at.parts(ty) {
       at = .method(part, name)
     }
 
+    at.hidden = hidden
     return at
   }
 

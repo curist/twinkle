@@ -403,6 +403,14 @@ pub fn hidden_in(env: ResolvedEnv, tid: TypeId) String? {
   }
 }
 
+/// Whether `ty` is an opaque type of another module, so that no error may name its parts.
+pub fn is_opaque_here(env: ResolvedEnv, ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => env.hidden_in(tid).is_some(),
+    _ => false,
+  }
+}
+
 /// The definition of a type, if the source of the module of `env` may use its fields or variants.
 /// The compiler itself uses `lookup_type_def`, as for the equality of opaque values.
 pub fn visible_type_def(env: ResolvedEnv, tid: TypeId) ResolvedTypeDef? {

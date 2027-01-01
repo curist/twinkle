@@ -206,6 +206,100 @@ fn test_message() Void!String {
   .Ok
 }
 
+// What is wrong with a part of an opaque type is the business of its module.
+fn test_equality_does_not_name_hidden_parts() Void!String {
+  no_eq := fn(ty: String) {
+    "type argument `${ty}` does not satisfy `Eq` required by `==`"
+  }
+
+  for (source, message) in [
+    ("x := shapes.box() == shapes.box()", no_eq("Box")),
+    ("x := [shapes.box()] == []", "${no_eq("Vector<Box>")}: type Box does not satisfy Eq"),
+    ("x := shapes.open() == shapes.open()", "${no_eq("Open")}: type Box does not satisfy Eq"),
+  ] {
+    try assert.equal((source, errors(source)), (source, [message]))
+  }
+
+  // In its own module nothing is hidden.
+  try assert.equal(
+    quick_fixes.messages([("main.tw", "${shapes}\nx := box() == box()")]),
+    ["${no_eq("Box")}: type fn(Int) Int does not satisfy Eq"],
+  )
+  .Ok
+}
+
+// A hidden part can be compared by a method that only some types allow.
+fn test_equality_does_not_name_hidden_keys() Void!String {
+  bag := "pub type Bag<T> = .{ items: Vector<T> }\npub fn eq<T>(a: Bag<T>, b: Bag<T>) Bool {\n  Set.from_vector(a.items).len() == Set.from_vector(b.items).len()\n}\npub opaque type Box = .{ bag: Bag<Float> }\npub fn box() Box { .{ bag: .{ items: [1.5] } } }\n"
+  messages := fn(main: String) {
+    quick_fixes.messages([("main.tw", "use bags\n${main}\n"), ("bags.tw", bag)])
+  }
+  no_eq := fn(owner: String) {
+    "type argument `Box` does not satisfy `Eq` required by `${owner}`"
+  }
+
+  try assert.equal(messages("x := bags.box() == bags.box()"), [no_eq("==")])
+  try assert.equal(messages("x := [bags.box()] == []"), [no_eq("==")])
+  try assert.equal(messages("x := [bags.box()].contains(bags.box())"), [no_eq("contains")])
+
+  // In its own module nothing is hidden.
+  assert.equal(
+    quick_fixes
+      .messages([("main.tw", "${bag}x := box() == box()\n")])
+      .map(fn(m) { m.split("\n")[0] }),
+    ["`Float` cannot be an element of a `Set`: `eq` makes it one"],
+  )
+}
+
+// ── Around a type of C ──────────────────────────────────────────────
+files :=
+  \\extern "c" c from "stdio.h" {
+  \\  type Raw from "FILE"
+  \\  fn tmpfile() Raw? from "tmpfile"
+  \\  fn fclose(f: Raw) Int from "fclose"
+  \\}
+  \\pub opaque type File = .{ raw: Raw }
+  \\pub type Named = .{ file: File, name: String }
+  \\pub fn temporary() File? { c.tmpfile().map(fn(raw) { File.{ raw } }) }
+  \\pub fn close(f: File) Bool { c.fclose(f.raw) == 0 }
+  \\
+
+fn with_files(main: String) Vector<(String, String)> {
+  [
+    ("main.tw", "use files\nuse files.{File}\nfn f(a: File, n: files.Named) {\n  ${main}\n}\n"),
+    ("files.tw", files),
+  ]
+}
+
+fn test_around_a_type_of_c() Void!String {
+  for source in [
+    "_ := (a.close(), files.close(a))",
+    "_ := ([a, n.file], Dict.new().set(1, a), n.name)",
+    "_ := files.Named.{ file: a, name: n.name }",
+    "_ := files.temporary().map(fn(x) { x.close() })",
+  ] {
+    try assert.equal((source, quick_fixes.messages(with_files(source))), (source, []))
+  }
+
+  only_files := fn(action: String) {
+    "`File` is opaque: only module `files` can ${action}"
+  }
+  for (source, message) in [
+    ("_ := a.raw", only_files("use field `raw`")),
+    ("a.raw = n.file.raw", only_files("use field `raw`")),
+    ("_ := fn(r) { File.{ raw: r } }", only_files(literal)),
+  ] {
+    found := quick_fixes.messages(with_files(source)).map(fn(m) { m.split("\n")[0] })
+    try assert.equal((source, found.filter(fn(m) { m.contains("opaque") })), (source, [message]))
+  }
+
+  try assert.equal(
+    quick_fixes.messages(with_files("_ := a == n.file")),
+    ["type argument `File` does not satisfy `Eq` required by `==`"],
+  )
+  .Ok
+}
+
 // ── Declarations ────────────────────────────────────────────────────
 fn test_wrong_declarations() Void!String {
   for (source, message) in [
@@ -843,6 +937,9 @@ pub fn suite() runner.Suite {
     .test("missing arms do not name variants", test_missing_arms_do_not_name_variants)
     .test("a name that does not exist is another error", test_names_that_do_not_exist)
     .test("the error names functions of the module", test_message)
+    .test("`==` does not name hidden parts", test_equality_does_not_name_hidden_parts)
+    .test("`==` does not name hidden keys", test_equality_does_not_name_hidden_keys)
+    .test("a type of C in an opaque one", test_around_a_type_of_c)
     .test("a set is opaque", test_set)
     .test("wrong declarations have their own errors", test_wrong_declarations)
     .test("`opaque` stays a name", test_opaque_as_a_name)

@@ -2186,7 +2186,14 @@ fn prove_contract(
             ctx.contract_cache[cache_key] = false
           }
 
-          return .Err(e)
+          // What is wrong with a part of an opaque type is the business of its module.
+          return .Err(
+            if ctx.env.is_opaque_here(zonked) {
+              ctx.does_not_satisfy(zonked, contract)
+            } else {
+              e
+            },
+          )
         },
       },
       .None => {},
