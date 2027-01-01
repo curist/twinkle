@@ -114,7 +114,7 @@ MISTAKES = [
     # What somebody else would write into the memory after that.
     ('copies that go too early', 'calls', r'((?:const char \*problem\d = 0;\s*|#line.*\s*)*tw_ref r\d = tw_text_from_c.*\n)((?:#line.*\n|_Pragma.*\n)*)#line.*\nfree\(\(void \*\)c0\);',
      r'memset((void *)c0, 63, strlen(c0));\n\1\2', None,
-     '[grüße, unsigned, abc, ???]'.encode(), None),
+     '["grüße", "unsigned", "abc", "???"]'.encode(), None),
     # In the library.
     ('the zero at the end comes along', 'calls', r'= strlen\(', '= 1 + strlen(', None,
      '[97, 255, 0]'.encode(), None),
