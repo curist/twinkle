@@ -3,6 +3,7 @@
 //! Serializes the Wasm IR into S-expression text format.
 //! Uses Vector<String> line buffer to avoid quadratic string concatenation.
 
+use compiler.codegen.checked_arithmetic.{not_spelled_out, spell_out}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.refs.{declared}
 use compiler.codegen.type_order.{compute_type_order, find_type_def, type_def_has_self_edge}
@@ -79,6 +80,7 @@ fn emit_wat_parts(
   data: Vector<DataSegment>,
   start: String?,
 ) String {
+  funcs = spell_out(funcs)
   lines: Vector<String> = ["(module"]
 
   for block in emit_typedef_blocks(types) {
@@ -430,6 +432,9 @@ fn emit_instr(instr: Instr, indent: Int) Vector<String> {
     .I64Mul => ["${pad}i64.mul"],
     .I64DivS => ["${pad}i64.div_s"],
     .I64RemS => ["${pad}i64.rem_s"],
+    .I64AddChecked => not_spelled_out(),
+    .I64SubChecked => not_spelled_out(),
+    .I64MulChecked => not_spelled_out(),
     .I64Eqz => ["${pad}i64.eqz"],
     .I64Eq => ["${pad}i64.eq"],
     .I64Ne => ["${pad}i64.ne"],

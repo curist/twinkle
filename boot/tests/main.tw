@@ -14,6 +14,7 @@ use .suites.call_table_suite
 use .suites.calling_c_suite
 use .suites.cell_update_suite
 use .suites.channel_suite
+use .suites.checked_arithmetic_suite
 use .suites.checker_suite
 use .suites.collector_suite
 use .suites.core_ir_suite
@@ -132,6 +133,7 @@ suites := [
   exports_suite.suite(),
   fixture_output_suite.suite(),
   one_field_suite.suite(),
+  checked_arithmetic_suite.suite(),
   checker_suite.suite(),
   call_table_suite.suite(),
   core_ir_suite.suite(),

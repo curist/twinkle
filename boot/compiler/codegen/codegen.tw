@@ -35,6 +35,7 @@ use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.flat_dict
 use compiler.codegen.runtime.flat_vec
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.runtime.locked_memory.{with_locked_memory}
 use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
@@ -93,6 +94,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     raw_memory.module(),
     text_search.module(),
     parallelism.module(),
+    int_overflow.module(),
   ]
 }
 
@@ -305,6 +307,7 @@ pub fn runtime_for(switches: Switches) Runtime {
     raw_memory.module(),
     text_search.module(),
     parallelism.module(),
+    int_overflow.module(),
   ])
   made := Runtime.{
     modules: case switches {

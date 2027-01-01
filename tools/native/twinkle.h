@@ -444,6 +444,29 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
 #define TW_SHR64_S(a, b) ((int64_t)(a) >> ((b) & 63))
 #define TW_SHR64_U(a, b) ((int64_t)((uint64_t)(a) >> ((b) & 63)))
 
+// Results that have to fit. `stop` never returns. After an addition or a subtraction it gets the result and the right operand, and not
+// the left one, which would have to be kept for it: see boot/compiler/codegen/runtime/int_overflow.tw.
+#define TW_ADD64_CHECKED(a, b, stop) TW_SUM64_CHECKED(add, a, b, stop)
+#define TW_SUB64_CHECKED(a, b, stop) TW_SUM64_CHECKED(sub, a, b, stop)
+#define TW_SUM64_CHECKED(op, a, b, stop)                                                       \
+  ({                                                                                           \
+    int64_t b_ = (b), result_;                                                                 \
+    if (TW_UNLIKELY(__builtin_##op##_overflow((int64_t)(a), b_, &result_))) {                  \
+      stop(result_, b_);                                                                       \
+      __builtin_unreachable();                                                                 \
+    }                                                                                          \
+    result_;                                                                                   \
+  })
+#define TW_MUL64_CHECKED(a, b, stop)                                                           \
+  ({                                                                                           \
+    int64_t a_ = (a), b_ = (b), result_;                                                       \
+    if (TW_UNLIKELY(__builtin_mul_overflow(a_, b_, &result_))) {                               \
+      stop(a_, b_);                                                                            \
+      __builtin_unreachable();                                                                 \
+    }                                                                                          \
+    result_;                                                                                   \
+  })
+
 // These checks are part of what the operation means, so TW_NO_CHECKS leaves them in.
 #define TW_DIVISION(bits)                                                                      \
   TW_INLINE int##bits##_t tw_div##bits(int##bits##_t a, int##bits##_t b) {                     \

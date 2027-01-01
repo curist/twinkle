@@ -11,6 +11,7 @@ use compiler.codegen.c.values.{
   unpacked,
 }
 use compiler.codegen.refs.{inside}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FieldDef, GlobalDef, HeapType, ImportDef, Instr, ValType}
 use lib.source.span
 use lib.source.span.{Span}
@@ -137,6 +138,11 @@ fn pure_call(ctx: Context, b: Body, n: Int, f: String, ty: ValType) Body {
 // The same for an `f` that can trap or reads what can change.
 fn stored_call(ctx: Context, b: Body, n: Int, f: String, ty: ValType) Body {
   ctx.stored(b, n, call(f, b.expressions(n)), ty)
+}
+
+// With the function that is called if the result does not fit.
+fn checked_arithmetic(ctx: Context, b: Body, macro: String, stop: String) Body {
+  ctx.stored(b, 2, call(macro, b.expressions(2).append(.Name(ctx.name_of(stop)))), .I64)
 }
 
 fn stored(ctx: Context, b: Body, n: Int, expr: CExpr, ty: ValType) Body {
@@ -750,6 +756,9 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
     .I64Sub => ctx.pure_call(b, 2, "TW_SUB64", .I64),
     .I64Mul => ctx.pure_call(b, 2, "TW_MUL64", .I64),
     .I64DivS => ctx.stored_call(b, 2, "tw_div64", .I64),
+    .I64AddChecked => ctx.checked_arithmetic(b, "TW_ADD64_CHECKED", int_overflow.add_does_not_fit),
+    .I64SubChecked => ctx.checked_arithmetic(b, "TW_SUB64_CHECKED", int_overflow.sub_does_not_fit),
+    .I64MulChecked => ctx.checked_arithmetic(b, "TW_MUL64_CHECKED", int_overflow.mul_does_not_fit),
     .I64RemS => ctx.stored_call(b, 2, "tw_rem64", .I64),
     .I64Eqz => ctx.prefix(b, .I32, "!"),
     .I64Eq => ctx.infix(b, .I32, "=="),

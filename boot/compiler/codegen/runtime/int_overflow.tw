@@ -1,0 +1,80 @@
+//! What a program does when the result of `+`, `-` or `*` does not fit an `Int`: it stops, with the numbers.
+//!
+//! There is one function for each operator, and none of them returns. Their calls are part of the instructions `I64AddChecked`,
+//! `I64SubChecked` and `I64MulChecked`, whoever writes these down: for Wasm that is `checked_arithmetic.tw`.
+
+use compiler.codegen.runtime.string_layout.{string_of_text}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, WasmModule}
+
+pub namespace := "rt.int"
+
+// Names in this module.
+add_NAME := "add_does_not_fit"
+
+sub_NAME := "sub_does_not_fit"
+
+mul_NAME := "mul_does_not_fit"
+
+// Written out, since the linker asks for the names of these itself.
+fn linked(name: String) String {
+  "rt_int__${name}"
+}
+
+/// The functions in a linked module.
+///
+/// This one gets the sum, without the bits above 64, and the right operand.
+pub add_does_not_fit := linked(add_NAME)
+
+/// This one gets the difference, without the bits above 64, and the right operand.
+pub sub_does_not_fit := linked(sub_NAME)
+
+/// This one gets both operands, since the product does not tell them.
+pub mul_does_not_fit := linked(mul_NAME)
+
+pub stops: Vector<String> = [add_does_not_fit, sub_does_not_fit, mul_does_not_fit]
+
+pub fn module() WasmModule {
+  (result, a, b) := (Instr.LocalGet(0), Instr.LocalGet(0), Instr.LocalGet(1))
+  funcs := [
+    // The left operand is found again by calculating back. That wraps too, and so gives the exact one. A program that keeps
+    // the left operand for this call would need one more register in each loop that counts.
+    stop(add_NAME, [result, b, .I64Sub], "+"),
+    stop(sub_NAME, [result, b, .I64Add], "-"),
+    stop(mul_NAME, [a], "*"),
+  ]
+  .{
+    namespace,
+    types: [],
+    imports: [],
+    funcs,
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: funcs.map(fn(f) { .{ wasm_name: f.name, func_sym: f.name } }),
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+}
+
+// Ends like `error("...")`. Functions of other parts of the runtime are called by their linked names, as `__panic_oob` in `arr.tw` does.
+fn stop(name: String, left: Vector<Instr>, operator: String) FuncDef {
+  .{
+    name,
+    params: [.I64, .I64],
+    results: [],
+    locals: [],
+    body: left
+      .append(.Call("rt_str__from_i64"))
+      .concat(string_of_text(" ${operator} "))
+      .concat([
+        .Call("rt_str__concat"),
+        .LocalGet(1),
+        .Call("rt_str__from_i64"),
+        .Call("rt_str__concat"),
+      ])
+      .concat(string_of_text(" does not fit an `Int`"))
+      .concat([.Call("rt_str__concat"), .Call("rt_core__trap"), .Unreachable]),
+  }
+}

@@ -57,6 +57,7 @@ pub fn add(u: Uses, ctx: Context, body: Vector<Instr>) Uses {
         .Nothing => {},
         .Bodies(_, _) => {},
         .Calls(sym, _) => u = .add_function(ctx, sym),
+        .Stops(sym) => u = .add_function(ctx, sym),
         .CallsValue(ty, _) => u = .add_pointer(ctx, ty),
         .TakesFunction(sym) => u = .add_function(ctx, sym),
         .Makes(sym) => u.types[sym] = true,
