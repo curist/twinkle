@@ -7,12 +7,12 @@ fn is_even(n: Int, state: Int) Int {
   if n == 0 {
     return state
   }
-  return is_odd(n - 1, state * 3 + n)
+  return is_odd(n - 1, state.wrapping_mul(3).wrapping_add(n))
 }
 
 fn is_odd(n: Int, state: Int) Int {
   if n == 0 {
-    return -state
+    return 0.wrapping_sub(state)
   }
   return is_even(n - 1, state ^ n >> 1)
 }
@@ -104,11 +104,11 @@ fn dispatch(left: Int, state: Int) Int {
 }
 
 fn add(left: Int, state: Int) Int {
-  return dispatch(left, state + left)
+  return dispatch(left, state.wrapping_add(left))
 }
 
 fn multiply(left: Int, state: Int) Int {
-  return dispatch(left, state * 3 + 1)
+  return dispatch(left, state.wrapping_mul(3).wrapping_add(1))
 }
 
 fn shift(left: Int, state: Int) Int {
@@ -116,7 +116,7 @@ fn shift(left: Int, state: Int) Int {
 }
 
 fn subtract(left: Int, state: Int) Int {
-  return dispatch(left, state * 5 - left * 7)
+  return dispatch(left, state.wrapping_mul(5).wrapping_sub(left * 7))
 }
 
 instructions: Vector<Instruction> = [add, multiply, shift, subtract]
@@ -128,7 +128,7 @@ fn bounce(left: Int, state: Int, there: Player, back: Player) Int {
   if left == 0 {
     return state
   }
-  return there.play(left - 1, state * 5 + left, back, there)
+  return there.play(left - 1, state.wrapping_mul(5).wrapping_add(left), back, there)
 }
 
 type Tree = { Leaf(Int), Node(Tree, Tree) }
