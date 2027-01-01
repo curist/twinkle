@@ -890,6 +890,10 @@ In a folder of `make_temp_dir` nobody else can.
 
 The input and the two outputs of a program. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
 
+**A slow reader.** If whoever reads the output is slower than the program, the program waits for it, and nothing is lost. That is so for everything here, for `println` and the functions
+beside it, and for the message of an error. In a native program only the tasks that print wait. On Wasm all tasks stand still until the output is written, also those that serve
+connections. A server on Wasm should not print much to somebody who may not read it.
+
 `@std.io.stdin`:
 
 | Function | Signature | Description |

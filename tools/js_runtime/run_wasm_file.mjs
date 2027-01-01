@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runWasmBytesAsync } from "./runtime.mjs";
 import { nodeHost } from "./node_host.mjs";
+import { writeToDeno } from "./deno_output.mjs";
 
 const textEncoder = new TextEncoder();
 
@@ -22,7 +23,7 @@ function denoStream(stream) {
       const bytes = typeof chunk === "string"
         ? textEncoder.encode(chunk)
         : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      stream.writeSync(bytes);
+      writeToDeno(stream, bytes);
       return true;
     },
   };
