@@ -1909,7 +1909,7 @@ fn resolve_variant_tags(type_name: String, variants: Vector<VariantDecl>) Varian
 
   for v in variants {
     resolved := case v.tag {
-      .Some(n) => n,
+      .Some(tag) => tag.value,
       .None => {
         if tags.len() > 0 and next < tags[tags.len() - 1] {
           diags = .append(

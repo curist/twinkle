@@ -1,0 +1,123 @@
+//! Negative numbers in the patterns of `case`.
+
+fn name(n: Int) String {
+  case n {
+    -9223372036854775808 => "smallest",
+    -9223372036854775807 => "next",
+    -1 => "minus one",
+    0 => "zero",
+    1 => "one",
+    -0x10 => "minus sixteen",
+    9223372036854775807 => "largest",
+    _ => "other",
+  }
+}
+
+for n in [
+  -9223372036854775807 - 1,
+  -9223372036854775807,
+  -9223372036854775806,
+  -17,
+  -16,
+  -1,
+  0,
+  1,
+  16,
+  9223372036854775807,
+] {
+  println(name(n))
+}
+
+// Numbers close to each other with numbers as values, which are looked up in a table.
+fn digit(n: Int) Int {
+  case n {
+    -3 => 30,
+    -2 => 20,
+    -1 => 10,
+    0 => 0,
+    2 => 200,
+    _ => -7,
+  }
+}
+
+println("${collect n in -6..5 { digit(n) }}")
+println("${digit(-9223372036854775807 - 1)} ${digit(9223372036854775807)}")
+
+fn only_below(n: Int) Int {
+  case n {
+    -13 => 3,
+    -10 => 0,
+    -12 => 2,
+    -11 => 1,
+    other => -1,
+  }
+}
+
+println("${collect n in -15..-8 { only_below(n) }} ${only_below(10)}")
+
+// From one end to the other there are more numbers than an `Int` can count.
+fn far_apart(n: Int) Int {
+  case n {
+    -9223372036854775808 => 1,
+    9223372036854775807 => 2,
+    -5 => 3,
+    5 => 4,
+    _ => 0,
+  }
+}
+
+println("${far_apart(-9223372036854775807 - 1)} ${far_apart(9223372036854775807)}")
+println("${far_apart(-5)} ${far_apart(5)} ${far_apart(0)}")
+
+type Step = { By(Int), To(Int, String), Stay }
+
+fn show(s: Step) String {
+  case s {
+    .By(-1) => "back",
+    .By(1) => "on",
+    .By(n) => "by ${n}",
+    .To(-1, "end") => "to the end",
+    .To(n, _) => "to ${n}",
+    .Stay => "stay",
+  }
+}
+
+println(
+  [Step.By(-1), .By(1), .By(-2), .To(-1, "end"), .To(-1, ""), .To(1, "end"), .Stay]
+    .map(show)
+    .join(", "),
+)
+
+fn in_option(n: Int?) Int {
+  case n {
+    .Some(-1) => 1,
+    .Some(-2) => 2,
+    .Some(_) => 3,
+    .None => 4,
+  }
+}
+
+println("${[Option.Some(-1), .Some(-2), .Some(1), .None].map(in_option)}")
+
+fn in_tuple(p: (Int, (Int, Bool))) String {
+  case p {
+    (-1, (-1, true)) => "a",
+    (-1, (n, false)) => "b ${n}",
+    (n, (-1, _)) => "c ${n}",
+    _ => "d",
+  }
+}
+
+println(
+  "${in_tuple((-1, (-1, true)))} ${in_tuple((-1, (-1, false)))} ${in_tuple((1, (-1, true)))} ${in_tuple((1, (1, true)))}",
+)
+
+// A `return` in an arm, and a function that calls itself.
+fn up(n: Int, steps: Int) Int {
+  case n {
+    -1 => return steps,
+    _ => up(n + 1, steps + 1),
+  }
+}
+
+println("${up(-100000, 0)}")

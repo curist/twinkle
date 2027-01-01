@@ -1,0 +1,27 @@
+//! `_` between the digits of numbers.
+
+println("${1_000_000} ${-1_0} ${0_1} ${9_223_372_036_854_775_807} ${-9_223_372_036_854_775_808}")
+println("${0xff_ff} ${0x7fff_ffff_ffff_ffff} ${0xffff_ffff_ffff_ffff} ${0xA_b}")
+println("${1_000.5} ${1.000_5} ${1_0.2_5e1_0} ${1_0e-1_0} ${-1_2.5}")
+println("${1_000 == 1000} ${1_000.000_1 == 1000.0001} ${1_2e3 == 12000.0}")
+println("${1_000.to_string()} ${collect i in 1_0..1_3 { i }}")
+
+small: Byte = 2_5_5
+println("${small}")
+
+type Size = { Small = 1_0, Large = 1_000 }
+
+println("${Size.Small.tag} ${Size.Large.tag}")
+
+fn name(n: Int) String {
+  case n {
+    1_000 => "a thousand",
+    -1_000 => "a thousand less",
+    0x1_0 => "sixteen",
+    _ => "other",
+  }
+}
+
+println("${name(1000)}, ${name(-1000)}, ${name(16)}, ${name(1)}")
+
+println("${Int.from_string("1_000")} ${Int.from_string("1000")} ${Float.from_string("1_0.5")}")

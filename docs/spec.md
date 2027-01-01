@@ -148,6 +148,18 @@ error, and so is an `Int` that does not fit.
 
 An exponent is only digits, maybe with `+` or `-` before them. `1e`, `1.e5`, `1e5.2` and `1e5x` are errors.
 
+A `_` between two digits makes a long number easier to read and does not change it. It can stand in any part of a
+number:
+
+```tw
+million := 1_000_000
+mask := 0xffff_0000
+size := 1.602_176e-1_9
+```
+
+Only between two digits: `1_`, `1__0`, `1_.5`, `1_e5` and `0x_ff` are errors. `Int.from_string` and `Float.from_string` do not
+take a `_`.
+
 ### References (GC)
 
 * `String` — immutable, always-valid UTF-8 text.
@@ -1677,6 +1689,22 @@ values for that, so they need `_` or a name, also inside of other patterns. A `F
 not compared with a literal. A variant with a payload of type `Never` needs no arm. If the patterns
 combine in too many ways to check, the compiler says so and asks for a `_` arm.
 
+A number in a pattern can be negative, also inside of other patterns:
+
+```tw
+fn direction(step: Int?) String {
+  case step {
+    .Some(-1) => "back",
+    .Some(1) => "on",
+    .Some(_) => "a jump",
+    .None => "nowhere",
+  }
+}
+```
+
+`-` stands only before a number there. The smallest `Int`, `-9223372036854775808`, is a pattern like the others,
+and `-0x10` is the same pattern as `-16`.
+
 Arm bodies are normally expressions; terminal control flow may be written without an
 extra block:
 
@@ -1982,10 +2010,10 @@ meaningful names (coordinates, colors, parser state) want a record.
 * **Destructuring:** `case` arms can match tuple patterns — `(x, y)`,
   `(x, y, z)`, `(w, x, y, z)` — with the same arity of 2–4 and full nesting
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
-  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings and `for`/`collect` element binders
-  also destructure tuples, restricted to irrefutable patterns — see
+  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
+  and the parameters of closures also destructure tuples, restricted to irrefutable patterns — see
   "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
-  values — see "Tuple rebinding". Function-parameter tuple patterns are not supported.
+  values — see "Tuple rebinding".
 
 Tuples desugar to compiler-known nominal records `Tuple2`/`Tuple3`/`Tuple4`
 (fields `_0.._3`); the names are reserved and never written directly. Being
@@ -2016,7 +2044,7 @@ describe := fn(p: (Int, Int)) String {
 #### Binding-position destructuring
 
 Beyond `case`, tuple patterns can also appear as the binder in a `let`
-declaration, and as the element binder of `for`/`collect`:
+declaration, as the element binder of `for`/`collect`, and as a parameter of a closure:
 
 ```tw fragment
 (q, r) := divmod(17, 5)                 // inferred
@@ -2028,6 +2056,9 @@ for (x, y), i in pairs { println(i) }             // element + index
 
 collect (x, y) in pairs { x + y }
 collect (x, y), i in pairs { x + y + i }
+
+pairs.map(fn((x, y)) { x + y })
+pairs.fold(0, fn(sum, (x, y): (Int, Int)) { sum + x * y })
 ```
 
 Patterns nest and allow `_` wildcards, the same as inside a tuple:
@@ -2037,6 +2068,11 @@ Patterns nest and allow `_` wildcards, the same as inside a tuple:
 (_, total) := stats          // binds only the second element
 (_, _) := call_for_effect()  // evaluates the RHS, binds nothing
 ```
+
+A closure with such a parameter means the same as one that takes the tuple apart in its first line:
+`fn((x, y)) { x + y }` is `fn(p) { (x, y) := p  x + y }`. It still has one parameter, so its type is
+`fn((Int, Int)) Int`, and a function with two parameters does not fit in its place. Functions with a name do not
+have such parameters.
 
 Two rules apply to every binding-position tuple pattern:
 
@@ -2049,9 +2085,8 @@ Two rules apply to every binding-position tuple pattern:
   or literal — anywhere in the binder is a **compile-time error**; use `case`
   instead.
 
-These forms don't (yet) support function-parameter tuple patterns or `pub` (a
-module-level tuple-pattern `let` is always non-`pub`; `pub (a, b) := expr` is a
-parse error — export the individual names with separate `pub` bindings instead).
+These forms don't (yet) support `pub` (a module-level tuple-pattern `let` is
+always non-`pub`; `pub (a, b) := expr` is a parse error — export the individual names with separate `pub` bindings instead).
 
 #### Tuple rebinding
 

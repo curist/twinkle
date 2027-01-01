@@ -1,0 +1,104 @@
+//! Numbers with `_` between their digits. Where such a number ends, and its mistakes, is tested in
+//! compiler/lexer/numbers.tw, and what programs do with them in fixtures/syntax/number_separators.tw.
+
+use @std.testing.assert
+
+use compiler.ast.{Expr}
+use compiler.parser
+use compiler.query.diag_render
+use tests.helpers.quick_fixes
+
+fn text_of(e: Expr) String!String {
+  case e.kind {
+    .IntLit(n) => .Ok("${n}"),
+    .FloatLit(n) => .Ok("${n}"),
+    _ => .Err("no number"),
+  }
+}
+
+// The number in the program `literal`.
+fn literal_value(literal: String) String!String {
+  parsed := parser.parse(literal, 0)
+
+  if parsed.diagnostics.len() > 0 {
+    return .Err("${literal}: ${diag_render.summary(parsed.diagnostics[0])}")
+  }
+
+  case parsed.value.items.get(0) {
+    .Some(.Stmt(.Expr(stmt))) => text_of(stmt.expr),
+    _ => .Err("${literal}: not one number"),
+  }
+}
+
+test "a `_` does not change the number" {
+  for literal in [
+    "1_0",
+    "1_000_000",
+    "00_1",
+    "9_223_372_036_854_775_807",
+    "0xf_f",
+    "0xffff_ffff_ffff_ffff",
+    "1_000.000_1",
+    "1_2e1_0",
+    "1.7976931348623157e3_08",
+    "1e-3_2_3",
+  ] {
+    try assert.equal(literal_value(literal), literal_value(literal.replace("_", "")))
+    try assert.ok(literal_value(literal).is_ok(), literal)
+  }
+
+  // It is no digit either, and a character.
+  try assert.equal(literal_value("'_'"), .Ok("95"))
+}
+
+test "a number with `_` has the same limits" {
+  for (literal, message) in [
+    ("9_223_372_036_854_775_808", "integer literal does not fit in `Int`"),
+    ("0x1_0000_0000_0000_0000", "integer literal does not fit in `Int`"),
+    ("1e3_09", "number literal does not fit in `Float`"),
+  ] {
+    try assert.equal(literal_value(literal), .Err("${literal}: ${message}"))
+  }
+}
+
+test "a misplaced `_` is one error, at the whole number" {
+  for (source, number) in [
+    ("x := 1_", "1_"),
+    ("x := 1__000 + 1", "1__000"),
+    ("x := [1, 2_, 3]", "2_"),
+    ("x := 1._5", "1._5"),
+    ("x := 1_e5", "1_e5"),
+    ("x := 0x_ff", "0x_ff"),
+    ("x := 1_st", "1_st"),
+    ("x := \"\${1_}\"", "1_"),
+    ("x := case y { 1_ => 1, _ => 2 }", "1_"),
+    ("type E = { A = 1_ }", "1_"),
+  ] {
+    found := collect d in parser.parse(source, 0).diagnostics {
+      "${source.slice(d.span().start(), d.span().end())}: ${diag_render.summary(d)}"
+    }
+    try assert.equal(found, ["${number}: a `_` in a number has to be between two digits"])
+  }
+}
+
+test "a hexadecimal number has digits" {
+  for (source, number) in [("x := 0x", "0x"), ("x := 0x + 1", "0x"), ("x := 0xyz", "0xyz")] {
+    found := collect d in parser.parse(source, 0).diagnostics {
+      "${source.slice(d.span().start(), d.span().end())}: ${diag_render.summary(d)}"
+    }
+    try assert.equal(found, ["${number}: a hexadecimal number needs digits after `0x`"])
+  }
+}
+
+test "the formatter keeps what was written" {
+  for source in [
+    "a := 1_000_000\n",
+    "a := 1_0_0 + 0xFF_ff\n",
+    "a := -1_2.5_0e-1_0\n",
+    "a := 1_000.to_string()\n",
+    "type E = { A = 1_0, B = 1_1 }\n",
+    "case n {\n  1_000 => 1,\n  _ => 2,\n}\n",
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), source)
+  }
+}

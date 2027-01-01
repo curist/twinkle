@@ -207,11 +207,18 @@ CName =
 (* ===== Function Expressions (values) ===== *)
 
 FnExpr =
-    "fn" "(" [ ParamList ] ")"
+    "fn" "(" [ ClosureParam { "," ClosureParam } [ "," ] ] ")"
     [ Type ]          (* optional explicit return type *)
     Block ;
 
+ClosureParam =
+      Param
+    | TuplePattern [ ":" Type ] ;
+
 (* Implementation note:
+   - `fn((a, b)) { a + b }` has one parameter and takes it apart. The TuplePattern
+     is restricted to the irrefutable subset, as in a LetBinding. Only FnExpr has
+     such parameters.
    - FnExpr is a value; no mutual recursion is implied.
    - For mutual recursion, use FunctionDecls.
    - Grammar disambiguates by context: `fn` in expression position = FnExpr,
@@ -445,10 +452,15 @@ WildcardPattern =
     "_" ;
 
 LiteralPattern =
-      IntLiteral
-    | CharLiteral
+      [ "-" ] IntLiteral
+    | [ "-" ] CharLiteral
     | BoolLiteral
     | StringLiteral ;
+
+(* Implementation note:
+   - After `-`, only a number can follow. `-9223372036854775808`, the smallest
+     Int, is a pattern too.
+   - Also parses [ "-" ] FloatLiteral, which the type checker rejects. *)
 
 IdentifierPattern =
     Identifier ;
@@ -644,7 +656,12 @@ Literal =
 
 IntLiteral =
       HexLiteral
-    | Digit { Digit } ;
+    | Digits ;
+
+(* A `_` can stand between two digits and nowhere else. It makes no difference to the value. At another place in
+   a number it is an error, as in `1_`, `1__0`, `1_.5`, `1_e5` and `0x_ff`. *)
+Digits =
+    Digit { [ "_" ] Digit } ;
 
 CharLiteral =
     "'" CharChar "'" ;
@@ -659,21 +676,21 @@ CharEscape =
       "n" | "t" | "r" | "'" | '"' | "\\" | "0" | "e" ;
 
 HexLiteral =
-    "0x" HexDigit { HexDigit } ;
+    "0x" HexDigit { [ "_" ] HexDigit } ;
 
 HexDigit =
     Digit | "a" | "b" | "c" | "d" | "e" | "f"
          | "A" | "B" | "C" | "D" | "E" | "F" ;
 
 FloatLiteral =
-      Digit { Digit } "." Digit { Digit } [ Exponent ]
-    | Digit { Digit } Exponent ;
+      Digits "." Digits [ Exponent ]
+    | Digits Exponent ;
 
-(* `1.5e3` is 1500.0. A literal with an exponent is always a Float, also without a point. No letter,
-   digit or `_` can follow it directly, and no point with a digit: `1e5x` and `1e5.2` are errors, as are
+(* `1.5e3` is 1500.0. A literal with an exponent is always a Float, also without a point. No
+   letter can follow it directly, and no point with a digit: `1e5x` and `1e5.2` are errors, as are
    `1e`, `1e+` and `1.e5`. Without digits, an `e` with more letters after it starts a word: `1else`. *)
 Exponent =
-    ( "e" | "E" ) [ "+" | "-" ] Digit { Digit } ;
+    ( "e" | "E" ) [ "+" | "-" ] Digits ;
 
 StringLiteral =
     '"' { StringChar } '"' ;
