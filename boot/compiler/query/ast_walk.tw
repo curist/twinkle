@@ -3,7 +3,9 @@
 //! Finds the deepest AST node at a given byte offset, returning a NodeContext
 //! that both hover and definition can pattern-match on to do their specific work.
 
-use compiler.ast.{Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart}
+use compiler.ast.{
+  Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart, argument_values,
+}
 use compiler.query.util.{find_map}
 
 /// A node found at a byte offset, with context about where it sits.
@@ -86,7 +88,7 @@ fn find_child_node(expr: Expr, offset: Int) NodeContext? {
       offset,
     ) }),
     .Call(callee, args) => find_node_in_expr(callee, offset).or_else(fn() { find_node_in_exprs(
-      args,
+      argument_values(args),
       offset,
     ) }),
     .Field(base, field) => {

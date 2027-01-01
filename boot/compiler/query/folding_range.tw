@@ -235,7 +235,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
       result := ranges_from_expr(callee)
 
       for arg in args {
-        result = .concat(ranges_from_expr(arg))
+        result = .concat(ranges_from_expr(arg.value))
       }
 
       result

@@ -1,7 +1,9 @@
 //! Signature help query: find the active call at a cursor position and return
 //! the callee's signature with active parameter index.
 
-use compiler.ast.{Block, CaseArm, CondArm, Expr, FunctionDecl, Item, RecordEntry, Stmt, StringPart}
+use compiler.ast.{
+  Argument, Block, CaseArm, CondArm, Expr, FunctionDecl, Item, RecordEntry, Stmt, StringPart,
+}
 use compiler.check_result.{CheckResult}
 use compiler.query.call_resolve
 use compiler.query.cursor_context
@@ -42,7 +44,7 @@ pub fn signature_help(snap: SemanticSnapshot, byte_offset: Int, source: String) 
 }
 
 // ── Call site finding ──────────────────────────────────────────────
-type CallInfo = .{ callee: Expr, args: Vector<Expr>, call_span: Span }
+type CallInfo = .{ callee: Expr, args: Vector<Argument>, call_span: Span }
 
 fn find_call_in_item(item: Item, offset: Int) CallInfo? {
   case item {
@@ -119,7 +121,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) CallInfo? {
     .Call(callee, args) => {
       // First try to find a call deeper in the arguments (innermost wins)
       for arg in args {
-        case find_call_in_expr(arg, offset) {
+        case find_call_in_expr(arg.value, offset) {
           .Some(r) => return .Some(r),
           .None => {},
         }

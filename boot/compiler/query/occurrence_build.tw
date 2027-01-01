@@ -424,7 +424,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
       b = ctx.walk_expr(b, env, callee)
 
       for a in args {
-        b = ctx.walk_expr(b, env, a)
+        b = ctx.walk_expr(b, env, a.value)
       }
 
       b

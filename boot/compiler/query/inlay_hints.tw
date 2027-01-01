@@ -1,7 +1,9 @@
 //! Inlay hints query: emit type hints for inferred `:=` bindings
 //! and parameter name hints at call sites.
 
-use compiler.ast.{Block, CollectExpr, Expr, ForStmt, FunctionDecl, Item, LetStmt, Param, Stmt}
+use compiler.ast.{
+  Argument, Block, CollectExpr, Expr, ForStmt, FunctionDecl, Item, LetStmt, Param, Stmt,
+}
 use compiler.check_result.{CheckResult}
 use compiler.mono_type.{MonoType}
 use compiler.query.call_resolve
@@ -134,7 +136,7 @@ fn hints_from_expr(ctx: HintCtx, expr: Expr) Vector<InlayHint> {
       inner := ctx.hints_from_expr(callee)
 
       for arg in args {
-        inner = .concat(ctx.hints_from_expr(arg))
+        inner = .concat(ctx.hints_from_expr(arg.value))
       }
 
       call_hints.concat(inner)
@@ -323,7 +325,7 @@ fn iter_element_type(ty: MonoType) MonoType {
   }
 }
 
-fn param_hints_for_call(ctx: HintCtx, callee: Expr, args: Vector<Expr>) Vector<InlayHint> {
+fn param_hints_for_call(ctx: HintCtx, callee: Expr, args: Vector<Argument>) Vector<InlayHint> {
   if args.len() == 0 {
     return []
   }
@@ -356,7 +358,12 @@ fn param_hints_for_call(ctx: HintCtx, callee: Expr, args: Vector<Expr>) Vector<I
       continue
     }
 
-    arg := args[i]
+    // It says so itself, and so do all after it.
+    if args[i].name.is_some() {
+      break
+    }
+
+    arg := args[i].value
 
     // Skip if the argument is already a variable with the same name
     if arg_matches_param_name(arg, name) {

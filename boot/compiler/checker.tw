@@ -14,9 +14,9 @@ use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
-  BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
-  ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, rebinds_of,
+  Argument, BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt,
+  Expr, ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry,
+  ReturnStmt, Stmt, StringPart, TypeExpr, UnOp, argument_values, rebinds_of,
 }
 use .builtin_refs
 use .case_coverage.{CoverageCtx}
@@ -30,6 +30,8 @@ use .lint_finding.{LintFinding}
 use .mono_type.{MonoType, TypeId}
 use .name_hints
 use .needs.{FunctionUse}
+use .placed_arguments
+use .placed_arguments.{Placed}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
   inferred_type_param, is_inferred_type_param, is_tuple_type_name, module_display_name,
@@ -88,6 +90,7 @@ type InferCtx = .{
   call_expected_ret: MonoType?,
   pub_names: Dict<String, Bool>,
   method_calls: Dict<Int, MethodCallInfo>,
+  argument_orders: Dict<Int, Vector<Int>>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
   // a `try` in a test, it is how to turn its error into one.
@@ -257,6 +260,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     call_expected_ret: .None,
     pub_names: Dict.new(),
     method_calls: Dict.new(),
+    argument_orders: Dict.new(),
     interpolations: Dict.new(),
     uses: Dict.new(),
     contract_cache: Dict.new(),
@@ -2624,7 +2628,29 @@ fn check_args(
   cur_ctx.check_known_short_forms(outer, cur_diags)
 }
 
-// Shared post-instantiation pipeline: arity check → check args → record callee
+// What a call says with names: nothing if the method comes from a bound, as each type can name its parameters differently.
+type NamesOf = {
+  Function(.{ sig: FunctionSig, called_as: String, has_receiver: Bool }),
+  Bound(String),
+}
+
+fn place_arguments(names_of: NamesOf, args: Vector<Argument>, call: Span) Placed {
+  case names_of {
+    .Function(f) => placed_arguments.place(
+      args,
+      .{
+        function: f.called_as,
+        names: f.sig.param_names,
+        types: f.sig.params,
+        has_receiver: f.has_receiver,
+      },
+      call,
+    ),
+    .Bound(method) => .{ order: [], diags: placed_arguments.refused(args, .OfBound(.{ method })) },
+  }
+}
+
+// Shared post-instantiation pipeline: names and arity check → check args → record callee
 // type and optional method metadata.  Callers are responsible for instantiation
 // and pre_unify_return before calling this.
 fn check_instantiated_call(
@@ -2632,12 +2658,24 @@ fn check_instantiated_call(
   diags: Vector<DiagKind>,
   params: Vector<MonoType>,
   ret: MonoType,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
+  names_of: NamesOf,
   error_span: Span,
   callee_id: Int,
   method_meta: MethodCallInfo?,
 ) SynthOut {
-  if args.len() != params.len() {
+  order: Vector<Int>? = .None
+  errors: Vector<DiagKind> = []
+
+  if placed_arguments.has_names(args) {
+    placed := place_arguments(names_of, args, error_span)
+    order = .Some(placed.order)
+    errors = placed.diags
+  } else if args.len() != params.len() {
+    errors = [.Error(.WrongArity(.{ span: error_span, expected: params.len(), found: args.len() }))]
+  }
+
+  if errors.len() > 0 {
     // What the arguments would have told of these types is missing, which is no error of its own.
     return .{
       ty: ret,
@@ -2647,13 +2685,18 @@ fn check_instantiated_call(
           ctx.set_type_map(callee_id, MonoType.Function(params, ret)),
           fn(c, ty) { c.note_failed(ty, error_span) },
         ),
-      diags: diags.append(
-        .Error(.WrongArity(.{ span: error_span, expected: params.len(), found: args.len() })),
-      ),
+      diags: diags.concat(errors),
     }
   }
 
-  ar := ctx.check_args(args, params, diags)
+  case order {
+    .Some(places) => if !placed_arguments.is_as_written(places) {
+      ctx.argument_orders[callee_id] = places
+    },
+    .None => {},
+  }
+
+  ar := ctx.check_args(placed_arguments.in_order(args, order), params, diags)
   callee_ty := MonoType.Function(params, ret)
   final_ctx := ar.ctx.set_type_map(callee_id, callee_ty)
 
@@ -3032,7 +3075,7 @@ fn synth_ident(name: String, id: Int, s: Span, ctx: InferCtx, diags: Vector<Diag
 
 fn synth_call(
   callee: Expr,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
   call_id: Int,
   s: Span,
   call_span: Span,
@@ -3109,7 +3152,7 @@ fn synth_call(
               cur_ctx := pu.ctx
               cur_diags := pu.diags
 
-              ar := cur_ctx.check_args(args, payloads, cur_diags)
+              ar := cur_ctx.check_args(argument_values(args), payloads, cur_diags)
               cur_ctx = ar.ctx
               cur_diags = ar.diags
 
@@ -3127,7 +3170,15 @@ fn synth_call(
 
           // Reserved static `T.from_tag(n)` on a field-less enum.
           if method_name == "from_tag" {
-            case resolved.try_synth_from_tag_call(named_ty, args, s, resolved.ctx, diags) {
+            case resolved.try_synth_from_tag_call(
+              named_ty,
+              argument_values(args),
+              s,
+              resolved.ctx,
+              diags.concat(
+                placed_arguments.refused(args, .OfValue(.{ function: .Some("from_tag") })),
+              ),
+            ) {
               .Some(r) => return r,
               .None => {},
             }
@@ -3166,6 +3217,7 @@ fn synth_call(
             inst.params,
             inst.ret,
             args,
+            .Function(.{ sig, called_as: name, has_receiver: false }),
             s,
             callee.id,
             .None,
@@ -3185,7 +3237,7 @@ fn synth_call(
 
 fn synth_call_general(
   callee: Expr,
-  args: Vector<Expr>,
+  arguments: Vector<Argument>,
   call_id: Int,
   s: Span,
   ctx: InferCtx,
@@ -3196,6 +3248,13 @@ fn synth_call_general(
   callee_r := ctx.synth_exact(callee, diags)
   cur_ctx := callee_r.ctx
   cur_diags := callee_r.diags
+  args := argument_values(arguments)
+
+  // With an unknown function, there is another error.
+  if cur_diags.len() == diags.len() {
+    function := extract_type_name_expr(callee)
+    cur_diags = .concat(placed_arguments.refused(arguments, .OfValue(.{ function })))
+  }
 
   // If callee type is Function(param_tys, ret), check args against param types
   callee_ty := written(callee_r.ty, cur_ctx.subst)
@@ -3219,7 +3278,7 @@ fn synth_call_general(
 
   // Without a function type to check them against, the arguments give the parameter types.
   arg_tys: Vector<MonoType> = []
-  callee_errors := diags.len()..cur_diags.len()
+  callee_errors := diags.len()..callee_r.diags.len()
   is_failed := cur_ctx.is_from_failed(callee_ty)
 
   for arg in args {
@@ -3403,9 +3462,10 @@ fn maybe_inherent_rewrite(
   sig: FunctionSig,
   called_as: String,
   params: Vector<MonoType>,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
 ) InferCtx {
-  if !ctx.lint_mode or args.len() < 1 or params.len() < 1 {
+  // With a name, the first one is not for the first parameter, or the name would have to go.
+  if !ctx.lint_mode or args.len() < 1 or params.len() < 1 or args[0].name.is_some() {
     return ctx
   }
   method := case name_elsewhere(ctx.env, sig, called_as) {
@@ -3420,7 +3480,7 @@ fn maybe_inherent_rewrite(
     return ctx
   }
 
-  arg0 := args[0]
+  arg0 := args[0].value
 
   if !rewrite.is_postfix_atomic(arg0.kind) {
     return ctx
@@ -3728,7 +3788,7 @@ fn try_synth_module_qualified_value(
 fn try_synth_module_qualified_call(
   alias: String,
   method_name: String,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
   callee_id: Int,
   callee_span: Span,
   call_span: Span,
@@ -3769,6 +3829,7 @@ fn try_synth_module_qualified_call(
     inst.params,
     inst.ret,
     args,
+    .Function(.{ sig, called_as: "${alias}.${method_name}", has_receiver: false }),
     callee_span,
     callee_id,
     .Some(meta),
@@ -3783,7 +3844,7 @@ fn try_synth_module_qualified_call(
 fn try_synth_method_call(
   base: Expr,
   method_name: String,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
   callee_id: Int,
   callee_span: Span,
   ctx: InferCtx,
@@ -3816,6 +3877,7 @@ fn try_synth_method_call(
           types.params,
           types.ret,
           args,
+          .Bound(method_name),
           callee_span,
           callee_id,
           .Some(meta),
@@ -3887,6 +3949,7 @@ fn try_synth_method_call(
     expected_args,
     inst.ret,
     args,
+    .Function(.{ sig, called_as: method_name, has_receiver: true }),
     callee_span,
     callee_id,
     .Some(meta),
@@ -8303,7 +8366,9 @@ fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
         .Some(ty) => zonk(ty, ctx.subst) == .Never,
         .None => callee_never_returns(callee, ctx),
       }
-      never_returns or expr_diverges(callee, ctx) or args.any(fn(arg) { expr_diverges(arg, ctx) })
+      never_returns
+        or expr_diverges(callee, ctx)
+        or args.any(fn(arg) { expr_diverges(arg.value, ctx) })
     },
     .If(cond_e, then_block, else_expr) => {
       if expr_diverges(cond_e, ctx) {
@@ -11084,6 +11149,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     diagnostics: cur_diags,
     follow_ups,
     method_calls: ctx.method_calls,
+    argument_orders: ctx.argument_orders,
     interpolations: ctx.interpolations,
     uses,
     bodies: [],

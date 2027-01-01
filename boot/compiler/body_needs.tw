@@ -7,7 +7,7 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{BinOp, Block, Expr, Module, Stmt}
+use .ast.{BinOp, Block, Expr, Module, Stmt, argument_values}
 use .check_result.{CheckResult}
 use .dict_keys.{hashed_vars}
 use .equality.{has_primitive_eq}
@@ -238,7 +238,10 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
   block := fn(acc: Found, b: Block) { r.in_block(acc.enter(depth, expr.span), b, depth + 1) }
 
   case expr.kind {
-    .Call(callee, args) => args.fold(r.in_used(found, callee, expr.span, depth), part),
+    .Call(callee, args) => argument_values(args).fold(
+      r.in_used(found, callee, expr.span, depth),
+      part,
+    ),
     .Ident(_) => r.in_used(found, expr, expr.span, depth),
     .Field(_, _) => r.in_used(found, expr, expr.span, depth),
     .Binary(op, lhs, rhs) => case op {

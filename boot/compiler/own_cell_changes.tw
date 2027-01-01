@@ -57,7 +57,7 @@ fn findings(checked: CheckResult, expr: Expr) Vector<LintFinding> {
     .None => return [],
   }
   (params, body) := case args.get(0) {
-    .Some(arg) => case arg.kind {
+    .Some(arg) => case arg.value.kind {
       .Closure(params, _, body) => (params, body),
       _ => return [],
     },

@@ -9,6 +9,7 @@ use @std.fs
 
 use compiler.ast.{
   Block, Expr, FunctionDecl, Item, Pattern, RecordEntry, Stmt, TypeDecl, TypeDef, TypeExpr, TypePath,
+  argument_values,
 }
 use compiler.function_id.{FunctionId}
 use compiler.imports
@@ -887,7 +888,7 @@ fn find_pattern_variant_in_expr(expr: Expr, offset: Int) Ref? {
     },
     .Call(callee, args) => case find_pattern_variant_in_expr(callee, offset) {
       .Some(r) => .Some(r),
-      .None => find_pattern_variant_in_exprs(args, offset),
+      .None => find_pattern_variant_in_exprs(argument_values(args), offset),
     },
     .Field(base, _) => find_pattern_variant_in_expr(base, offset),
     .Index(base, idx) => case find_pattern_variant_in_expr(base, offset) {

@@ -104,8 +104,8 @@ pub type Habit = {
   Operator(String),
   // `` `text` `` or `f"text"`
   TextQuotes(String),
-  // `f(name: value)`
-  NamedArgument,
+  // `f(name = value)`
+  ArgumentWithEquals,
   // `fn f(x: Int = 1)`
   DefaultArgument,
   // `if x:`
@@ -128,6 +128,25 @@ pub type Habit = {
   ChainedComparison(String),
   // A word of this language as a name.
   KeywordAsName(String),
+}
+
+/// What is wrong with the names in a call.
+pub type ArgumentProblem = {
+  // `function` has no parameter `name`, maybe a `similar` one.
+  Unknown(.{ function: String, name: String, similar: String? }),
+  // It has no name, and stands behind one that has.
+  Unnamed,
+  // The parameter has a value already, at `first`.
+  Twice(.{ name: String, first: Span }),
+  // The parameter has none.
+  Missing(.{ function: String, name: String, ty: MonoType }),
+  // The value of this parameter stands before the dot.
+  OfReceiver(.{ name: String }),
+  // The call is one of a function value, which is called this in the source.
+  OfValue(.{ function: String? }),
+  // The call is one of a method that a bound gives.
+  OfBound(.{ method: String }),
+  OfVariant,
 }
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
@@ -156,6 +175,7 @@ pub type ErrorDiag = {
   UndefinedVar(.{ span: Span, name: String, hint: NameHint, is_called: Bool }),
   UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
+  ArgumentNames(.{ span: Span, problem: ArgumentProblem }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
   MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
@@ -308,6 +328,7 @@ pub fn span(kind: DiagKind) Span {
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
+      .ArgumentNames(d) => d.span,
       .TypeArityMismatch(d) => d.span,
       .MissingVariants(d) => d.span,
       .DuplicateField(d) => d.span,

@@ -10,7 +10,7 @@
 use @std.fs
 use @std.path
 
-use compiler.ast.{Block, CaseArm, Expr, Item, Stmt}
+use compiler.ast.{Block, CaseArm, Expr, Item, Stmt, argument_values}
 use compiler.check_result.{CheckResult}
 use compiler.lexer
 use compiler.mono_type.{MonoType}
@@ -1382,7 +1382,7 @@ fn find_case_info_in_expr(expr: Expr, offset: Int) CaseInfo? {
     },
     .Closure(_, _, body) => find_case_info_in_block(body, offset),
     .Call(callee, args) => find_case_info_in_expr(callee, offset).or_else(fn() { find_case_info_in_exprs(
-      args,
+      argument_values(args),
       offset,
     ) }),
     .Binary(_, lhs, rhs) => find_case_info_in_expr(lhs, offset).or_else(fn() { find_case_info_in_expr(

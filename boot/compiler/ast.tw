@@ -201,7 +201,7 @@ pub type ExprKind = {
   BoolLit(Bool),
   Unary(UnOp, Expr),
   Binary(BinOp, Expr, Expr),
-  Call(Expr, Vector<Expr>),
+  Call(Expr, Vector<Argument>),
   Field(Expr, String),
   Index(Expr, Expr),
   BlockExpr(Block),
@@ -216,6 +216,25 @@ pub type ExprKind = {
   Closure(Vector<Param>, TypeExpr?, Block),
   Collect(CollectExpr),
   ErrorExpr,
+}
+
+/// What a call gives to a parameter. `name` is there if the call says which one, as in `f(width: 2)`. Without a name, `span` is
+/// that of the value.
+pub type Argument = .{ name: ArgumentName?, value: Expr, span: Span }
+
+/// `is_short` is set for `f(width:)`. The value is then the variable of this name, and its place is that of the name.
+pub type ArgumentName = .{ text: String, span: Span, is_short: Bool }
+
+/// The values of the arguments of a call, in the order in which they are written and computed. It is not that of the
+/// parameters if some have a name, see `argument_names`.
+pub fn argument_values(args: Vector<Argument>) Vector<Expr> {
+  collect arg in args {
+    arg.value
+  }
+}
+
+pub fn unnamed_argument(value: Expr) Argument {
+  .{ name: .None, value, span: value.span }
 }
 
 pub type CollectExpr = .{
@@ -891,7 +910,7 @@ pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A,
     ),
     .Unary(_, operand) => on_expr(acc, operand),
     .Binary(_, lhs, rhs) => on_expr(on_expr(acc, lhs), rhs),
-    .Call(callee, args) => args.fold(on_expr(acc, callee), on_expr),
+    .Call(callee, args) => args.fold(on_expr(acc, callee), fn(cur, arg) { on_expr(cur, arg.value) }),
     .Field(base, _) => on_expr(acc, base),
     .Index(base, idx) => on_expr(on_expr(acc, base), idx),
     .BlockExpr(block) => on_block(acc, block),

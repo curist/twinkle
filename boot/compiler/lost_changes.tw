@@ -4,7 +4,9 @@
 //! It only reports what is certain. What stands after the change in the text runs after it, and so does everything in a
 //! loop around both. Where a name stands for more than the parameter, or a function or a `defer` uses it, it is silent.
 
-use compiler.ast.{Block, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, param_variables}
+use compiler.ast.{
+  Block, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, argument_values, param_variables,
+}
 use compiler.lint_finding.{LintFinding}
 use compiler.unused_values
 use compiler.unused_values.{Known}
@@ -229,7 +231,7 @@ fn expr(ctx: Ctx, seen: Seen, e: Expr) Seen {
     },
     .Call(callee, args) => case ctx.lost_call(e, callee) {
       .Some((name, method, base)) => {
-        seen = args.fold(ctx.indexes(seen, base), on_expr)
+        seen = argument_values(args).fold(ctx.indexes(seen, base), on_expr)
         seen.changes = .append(.{ name, span: e.span, method: .Some(method) })
         seen
       },

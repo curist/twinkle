@@ -4,11 +4,11 @@ use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
-  BinOp, Block, BreakStmt, CDecl, CName, CaseArm, CollectExpr, CondArm, ContinueStmt, DeferStmt,
-  Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
-  ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
+  Argument, BinOp, Block, BreakStmt, CDecl, CName, CaseArm, CollectExpr, CondArm, ContinueStmt,
+  DeferStmt, Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl,
+  ImportItem, ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
   PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr,
-  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag,
+  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag, argument_values,
 }
 use .cursor
 use .cursor.{Cursor}
@@ -541,6 +541,98 @@ fn parse_expr_list_ctx(c: Cursor, end_kind: TokenKind, error_msg: String, contex
   }
 
   .{ value: exprs, cursor: c, diagnostics: diagnostics_out }
+}
+
+// The arguments of a call up to the closing parenthesis. The values of a variant have no names.
+fn parse_arguments(c: Cursor, of_variant: Bool) Parse<Vector<Argument>> {
+  diagnostics_out: Vector<DiagKind> = []
+  args: Vector<Argument> = []
+
+  for c.pos < c.tokens.len() and c.kind() != .RParen {
+    if c.kind() == .CursorHole {
+      c = .advance()
+      break
+    }
+
+    parsed := parse_argument(c)
+    diagnostics_out = .concat(parsed.diagnostics)
+    args = .append(parsed.value)
+    c = parsed.cursor
+
+    case parsed.value.name {
+      .Some(name) => if of_variant {
+        diagnostics_out = .append(.Error(.ArgumentNames(.{ span: name.span, problem: .OfVariant })))
+      },
+      .None => {},
+    }
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != .RParen {
+      diagnostics_out = .append(diag.error(c.span(), "expected ',' or ')' in call arguments"))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+    }
+  }
+
+  .{ value: args, cursor: c, diagnostics: diagnostics_out }
+}
+
+// `value`, `name: value` or `name:`
+fn parse_argument(c: Cursor) Parse<Argument> {
+  if c.kind() != .Ident or c.at(1).kind() != .Colon {
+    parsed := parse_expr_in(c, "call argument")
+    return .{
+      value: .{ name: .None, value: parsed.value, span: parsed.value.span },
+      cursor: parsed.cursor,
+      diagnostics: parsed.diagnostics,
+    }
+  }
+
+  start := c.pos
+  text := c.text()
+  span := c.span()
+  c = .at(2)
+
+  case c.kind() {
+    .Comma => {},
+    .RParen => {},
+    .Eof => {},
+    _ => {
+      parsed := parse_expr_in(c, "call argument")
+      return .{
+        value: .{
+          name: .Some(.{ text, span, is_short: false }),
+          value: parsed.value,
+          span: parsed.cursor.span_from(start),
+        },
+        cursor: parsed.cursor,
+        diagnostics: parsed.diagnostics,
+      }
+    },
+  }
+
+  .{
+    value: .{
+      name: .Some(.{ text, span, is_short: true }),
+      value: new_expr(c, .Ident(text), span),
+      span: c.span_from(start),
+    },
+    cursor: c,
+    diagnostics: [],
+  }
+}
+
+// Whether `callee` is written as a variant, as `Shape.Circle`.
+fn names_variant(callee: Expr) Bool {
+  case callee.kind {
+    .Field(_, name) => is_upper_ascii_name(name),
+    _ => false,
+  }
 }
 
 fn parse_pattern_list(c: Cursor, end_kind: TokenKind, error_msg: String) PatternListParse {
@@ -2634,12 +2726,8 @@ fn parse_prefix(c: Cursor) ExprParse {
         args: Vector<Expr> = []
 
         if c.opens_payload() {
-          parsed_args := parse_expr_list(
-            c.advance(),
-            TokenKind.RParen,
-            "expected ',' or ')' in variant argument list",
-          )
-          args = parsed_args.value
+          parsed_args := parse_arguments(c.advance(), true)
+          args = argument_values(parsed_args.value)
           diagnostics_out = .concat(parsed_args.diagnostics)
           c = parsed_args.cursor
 
@@ -3042,12 +3130,7 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
     }
 
     if k == .LParen {
-      parsed_args := parse_expr_list_ctx(
-        c.advance(),
-        TokenKind.RParen,
-        "expected ',' or ')' in call arguments",
-        .Some("call argument"),
-      )
+      parsed_args := parse_arguments(c.advance(), names_variant(expr))
       args := parsed_args.value
       diagnostics_out = .concat(parsed_args.diagnostics)
       c = parsed_args.cursor

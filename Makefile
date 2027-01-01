@@ -176,6 +176,10 @@ void-payload-mistakes:
 value-discarding-mistakes:
 	python3 tools/value_discarding_mistakes.py
 
+# Mistakes in calls with names of arguments, each of which the tests have to notice, for the target/twk that exists.
+named-arguments-mistakes:
+	python3 tools/named_arguments_mistakes.py
+
 # Mistakes in how `;` is reported and taken out, each of which the tests have to notice, for the
 # target/twk that exists.
 semicolon-mistakes:

@@ -10,7 +10,7 @@
 
 use compiler.ast.{
   Block, CaseArm, CollectExpr, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, TypeDecl,
-  UseDecl,
+  UseDecl, argument_values,
 }
 
 // ── Node types ───────────────────────────────────────────────────────
@@ -221,7 +221,7 @@ fn path_in_expr_children(expr: Expr, offset: Int) Vector<NodeRef> {
         return c
       }
 
-      path_in_exprs(args, offset)
+      path_in_exprs(argument_values(args), offset)
     },
     .Field(base, _) => path_in_expr(base, offset),
     .Index(base, idx) => {
