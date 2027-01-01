@@ -39,7 +39,7 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     )
   }
   order := order_of(f)
-  f = order.without_detours(f)
+  f = order.without_detours(order.with_copied_ends(f, frame))
   f = order.with_far_jumps(f, frame)
   starts := order.block_starts(f, frame)
   w := Writing.{ words: enter(frame), fixups: [], calls: [], span: span.unknown() }
@@ -167,11 +167,41 @@ fn goes_on(o: BlockOrder, f: Allocated<Instruction>, i: Int) Int? {
   }
 }
 
+/// A jump back to the start of a loop that only asks whether to go on asks itself. So each round has one jump and not two.
+most_copied := 6
+
+fn with_copied_ends(o: BlockOrder, f: Allocated<Instruction>, frame: Frame) Allocated<Instruction> {
+  blocks := f.blocks
+  f.blocks = collect b, i in blocks {
+    case o.goes_on(f, i).filter(fn(to) { to <= i }) {
+      .Some(to) => {
+        start := blocks[to]
+        words := start.code.fold(0, fn(n, item) { n + words_of(item._0, frame) })
+        asks := case start.code.last() {
+          .Some((step, _)) => case step {
+            .Runs(i) => reach_of(i).is_some(),
+            _ => false,
+          },
+          .None => false,
+        }
+        if asks and words <= most_copied {
+          .{ code: b.code.concat(start.code), next: start.next }
+        } else {
+          b
+        }
+      },
+      .None => b,
+    }
+  }
+  f
+}
+
 /// Where a jump with a condition only skips the jump behind it, one with the opposite condition goes there at once.
 fn without_detours(o: BlockOrder, f: Allocated<Instruction>) Allocated<Instruction> {
   f.blocks = collect b, i in f.blocks {
     case o.goes_on(f, i).and_then(fn(_) { turned_around(b) }) {
-      .Some(turned) => if o.leads_to[turned.next.unwrap().id] == o.behind[i] {
+      .Some(turned) => if o.leads_to[turned.next.unwrap().id] == o.behind[i]
+        or o.leads_to[b.next.unwrap().id] <= i {
         turned
       } else {
         b
