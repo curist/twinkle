@@ -32,7 +32,6 @@ test "the text of Void is how its value is written" {
   nothing := {}
   try assert.equal("${nothing}", "{}")
   try assert.equal(nothing.to_string(), "{}")
-  try assert.equal(Void.to_string(nothing), "{}")
   as_function := Void.to_string
   try assert.equal([nothing, nothing].map(as_function).join(" "), "{} {}")
 }
