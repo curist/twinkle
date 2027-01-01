@@ -739,7 +739,7 @@ type CodeSectionCache = .{
 }
 
 fn record_line(cache: CodeSectionCache, offset: Int, span: Span) CodeSectionCache {
-  cache.lines = .append(.{ offset, span })
+  cache.lines = .append(.{ offset, span, function: .None })
   cache
 }
 

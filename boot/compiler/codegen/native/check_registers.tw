@@ -7,7 +7,7 @@
 use compiler.codegen.native.processor.{
   Allocated, AllocatedStep, Operands, Real, Register, Selected, real_registers,
 }
-use lib.source.span.{Span}
+use compiler.codegen.native.sites.{At}
 
 // Real registers first, by their `index`, then the places on the stack.
 type State = Vector<Vector<Register>>
@@ -154,7 +154,7 @@ fn need(right: Bool, text: String) Result<Void, String> {
 }
 
 /// Follows the steps that move values, up to the next instruction, which comes with the place behind it.
-fn carried<I>(state: State, code: Vector<(AllocatedStep<I>, Span)>, at: Int) Result<
+fn carried<I>(state: State, code: Vector<(AllocatedStep<I>, At)>, at: Int) Result<
   (State, (I, Int)?),
   String,
 > {

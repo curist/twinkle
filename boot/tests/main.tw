@@ -61,6 +61,7 @@ use .suites.machine_code_traces_suite
 use .suites.modules_in_parts_suite
 use .suites.mutvec_region_suite
 use .suites.native_build_suite
+use .suites.native_inline_suite
 use .suites.native_known_values_suite
 use .suites.native_registers_suite
 use .suites.native_shared_suite
@@ -155,6 +156,7 @@ suites := [
   symbolicate_suite.suite(),
   native_trace_suite.suite(),
   native_ssa_suite.suite(),
+  native_inline_suite.suite(),
   native_known_values_suite.suite(),
   native_shared_suite.suite(),
   arm64_suite.suite(),

@@ -35,12 +35,12 @@ fn test_positions() Result<Void, String> {
   index := at(source, "\"äö\"[9]")
   call := at(source, "f(\n  1,\n)")
   lines: Vector<RawLine> = [
-    .{ offset: 1, span: index },
+    .{ offset: 1, span: index, function: .None },
     // The same again, and two at the same place, where the second one counts.
-    .{ offset: 4, span: index },
-    .{ offset: 6, span: at(source, "x") },
-    .{ offset: 6, span: call },
-    .{ offset: 9, span: span.unknown() },
+    .{ offset: 4, span: index, function: .None },
+    .{ offset: 6, span: at(source, "x"), function: .None },
+    .{ offset: 6, span: call, function: .None },
+    .{ offset: 9, span: span.unknown(), function: .None },
   ]
   entries := located(source, "main::$init", lines).lines[0]
   want: Vector<LineEntry> = [
@@ -55,7 +55,7 @@ fn test_positions() Result<Void, String> {
 // The names that a trace shows for the places of `texts` in the code of the function `name`, empty for that name itself.
 fn names(source: String, name: String, texts: Vector<String>) Vector<String> {
   lines := collect text, i in texts {
-    RawLine.{ offset: i, span: at(source, text) }
+    RawLine.{ offset: i, span: at(source, text), function: .None }
   }
   all := located(source, name, lines)
   collect e in all.lines[0] {
@@ -84,6 +84,23 @@ fn test_functions() Result<Void, String> {
   assert.equal(names(source, "main::outer", ["fn(m)"]), [""])
 }
 
+// A backend has put `function` in place of a call in `outer`, at a place where its own optimizer had put code of yet another one.
+fn test_functions_in_place() Result<Void, String> {
+  source := "fn pick(n: Int) Int { 1 / n }\nfn outer(n: Int) Int { n + pick(n) }\nvalue := outer(3)\n"
+  shown := fn(function: String, text: String) {
+    line := RawLine.{ offset: 1, span: at(source, text), function: .Some(function) }
+
+    // The same place in `outer` itself comes first, and is no reason to leave out this one.
+    all := located(source, "main::outer", [.{ offset: 0, span: line.span, function: .None }, line])
+    all.origins[all.lines[0][1].origin].function
+  }
+  try assert.equal(shown("user__$main::pick", "1 / n"), "pick")
+  try assert.equal(shown("user__$main::outer", "n + pick(n)"), "outer")
+  try assert.equal(shown("user__$main::other", "1 / n"), "pick")
+  try assert.equal(shown("user__$main::$init", "outer(3)"), "<script>")
+  assert.equal(shown("eq<main::Point>", "1 / n"), "eq<main::Point>")
+}
+
 // Functions far apart have origins in common, and each new one gets the next number.
 fn test_functions_of_a_program() Result<Void, String> {
   source := "fn pick(n: Int) Int { 1 / n }\nfn outer(n: Int) Int { n + pick(n) }\nvalue := outer(3)\n"
@@ -101,8 +118,8 @@ fn test_functions_of_a_program() Result<Void, String> {
     debug_lines.Code.{
       name: "user__$${name}",
       lines: [
-        .{ offset: 1, span: from },
-        .{ offset: 2, span: span.new(2 + i % 3, at(source, "1 / n").start(), 30) },
+        .{ offset: 1, span: from, function: .None },
+        .{ offset: 2, span: span.new(2 + i % 3, at(source, "1 / n").start(), 30), function: .None },
       ],
     }
   }
@@ -120,5 +137,6 @@ pub fn suite() runner.Suite {
     .suite("debug_lines")
     .test("a position has the characters of its line, and is there once", test_positions)
     .test("a place has the name of the function that it is in", test_functions)
+    .test("functions in place of calls", test_functions_in_place)
     .test("the origins of a program do not depend on the parts", test_functions_of_a_program)
 }

@@ -16,7 +16,7 @@ use tests.helpers.numbers
 use tests.helpers.random_numbers.{random_functions}
 use tests.helpers.records
 use tests.helpers.run_ssa
-use tests.helpers.run_ssa.{Number, Outcome}
+use tests.helpers.run_ssa.{Number, agree}
 
 nothing := program_of(machine_code.linked([]))
 
@@ -41,7 +41,7 @@ fn check_programs(source: String, cases: Vector<Case>) Result<Void, String> {
     native_programs.run(again, program_again, c)
   }
   for outcome, i in expected {
-    try assert.ok(same(outcome, got[i]), cases[i].call_source())
+    try assert.ok(agree(outcome, got[i]), cases[i].call_source())
   }
   .Ok
 }
@@ -69,20 +69,6 @@ fn test_instructions_by_hand() Result<Void, String> {
   .Ok
 }
 
-fn same(a: Outcome, b: Outcome) Bool {
-  case (a, b) {
-    (.Gives(xs), .Gives(ys)) => {
-      for x, i in xs {
-        if !x.same(ys[i]) {
-          return false
-        }
-      }
-      xs.len() == ys.len()
-    },
-    _ => a == b,
-  }
-}
-
 fn int(n: Number) Int {
   case n {
     .I(n) => n,
@@ -98,7 +84,7 @@ fn test_random_functions() Result<Void, String> {
     if i % 3 == 2 {
       args: Vector<Number> = [.I(5), .I(-3), .F(2.5), .I(1)]
       try assert.ok(
-        same(run_ssa.run(program, f.name, args), run_ssa.run(again, f.name, args)),
+        agree(run_ssa.run(program, f.name, args), run_ssa.run(again, f.name, args)),
         f.name,
       )
     }

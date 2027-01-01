@@ -56,23 +56,37 @@ pub fn program_of(linked: LinkedModule) Program {
 
 type Context = .{ program: Program, results: Int }
 
+/// A function on its own, with nothing in place of its calls.
 pub fn make_ssa(f: FuncDef, program: Program) Result<Function, String> {
-  .Ok(finished((try make_without_known(f, program)).f))
+  .Ok(finished(try make_without_known(f, program)))
 }
 
-/// The last steps, which are also right for a function that got back what was left out.
-pub fn finished(f: Function) Function {
-  with_failures_behind(with_choices(without_unused(f)))
-}
-
-pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
+/// What the instructions say, without what nobody uses. `known_of` goes on, when other functions are in place of the calls in it.
+pub fn make_first(f: FuncDef, program: Program) Result<Function, String> {
   ctx := Context.{ program, results: f.results.len() }
-  made := ctx
+  ctx
     .function(f)
+    .map(without_unused)
     .map_err(fn(problem) {
       "${f.name}: ${problem}"
     })
-  .Ok(without_known_values(without_known_branches(without_unused(try made))))
+}
+
+pub fn known_of(f: Function) WithoutKnown {
+  without_known_values(without_known_branches(f))
+}
+
+pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
+  .Ok(known_of(try make_first(f, program)))
+}
+
+pub fn finished(w: WithoutKnown) Function {
+  last_steps(w.f)
+}
+
+/// Also right for a function that got back what was left out.
+pub fn last_steps(f: Function) Function {
+  with_failures_behind(with_choices(without_unused(f)))
 }
 
 fn function(ctx: Context, f: FuncDef) Result<Function, String> {
@@ -98,7 +112,15 @@ fn function(ctx: Context, f: FuncDef) Result<Function, String> {
   if b.live {
     b = .leave(.Return(b.top(ctx.results)))
   }
-  .Ok(.{ name: f.name, kinds: b.kinds, results: f.results.map(kind_of), blocks: b.blocks })
+  .Ok(
+    .{
+      name: f.name,
+      kinds: b.kinds,
+      results: f.results.map(kind_of),
+      blocks: b.blocks,
+      sites: b.sites,
+    },
+  )
 }
 
 // ── Division and conversion ────────────────────────────────────────────
@@ -353,10 +375,7 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .BrIf(label) => b.jump_if(label),
     .BrTable(labels, default) => b.jump_table(labels, default),
     // Without effect on the program. Where the code goes that is hardly ever run is for later.
-    .SpanMark(at) => {
-      b.span = at
-      .Ok(b)
-    },
+    .SpanMark(at) => .Ok(b.comes_from(at)),
     .Unlikely => .Ok(b),
     // Nobody makes these.
     .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),

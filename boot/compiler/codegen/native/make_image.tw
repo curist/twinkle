@@ -4,7 +4,8 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.agreed
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.image
-use compiler.codegen.native.make_ssa.{make_ssa}
+use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
@@ -15,11 +16,7 @@ pub fn make_image(linked: LinkedModule, starts: Starts, project_root: String, ta
   Vector<Byte>,
   Vector<String>,
 > {
-  program := try whole_program(
-    linked,
-    starts,
-    fn(f, known) { compile(try make_ssa(f, known), target) },
-  )
+  program := try whole_program(linked, starts, fn(w) { compile(finished(w), target) }, chosen)
   data := program.data()
   data.positions = traces.positions(project_root, linked.debug_files, program.functions)
   one := fn(message: String) {

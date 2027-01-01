@@ -1,0 +1,58 @@
+//! Where the parts of a function come from: a place in the source, and for a function that went in place of its call also that call.
+//!
+//! Steps, instructions and calls only have a number, an `At`. What it stands for is in the `sites` of the function. So nobody between SSA and the
+//! tables for traces has to know that functions go in place of calls.
+
+use lib.source.span
+use lib.source.span.{Span}
+
+/// The place of a site in `sites`, or `nowhere`.
+pub type At = .{ number: Int }
+
+pub nowhere: At = .{ number: -1 }
+
+/// `function` is the one that this is in, if that is another one than the whole. `call` is the call that it is in place of, and `nowhere`
+/// if it has none any more, since it was the last thing that its caller did.
+pub type Site = .{ span: Span, function: String?, call: At }
+
+pub type Sites = Vector<Site>
+
+pub fn is_nowhere(at: At) Bool {
+  at.number < 0
+}
+
+pub fn span_of(at: At, sites: Sites) Span {
+  if at.is_nowhere() {
+    span.unknown()
+  } else {
+    sites[at.number].span
+  }
+}
+
+/// The sites of `caller` with those of `f` behind them, which goes in place of a call at `call`. Without a call it goes on in place of its caller.
+pub fn together(caller: Sites, name: String, f: Sites, call: At) Sites {
+  first := caller.len()
+  for s in f {
+    caller = .append(
+      .{
+        span: s.span,
+        function: .Some(s.function.unwrap_or(name)),
+        call: if s.call.is_nowhere() {
+          call
+        } else {
+          s.call.behind(first)
+        },
+      },
+    )
+  }
+  caller
+}
+
+/// The same site, when there are `others` in front.
+pub fn behind(at: At, others: Int) At {
+  if at.is_nowhere() {
+    at
+  } else {
+    .{ number: others + at.number }
+  }
+}

@@ -227,10 +227,10 @@ MISTAKES = [
     ('a frame is there from the start', ENCODE, 'if frame.exists {\n      8', 'if frame.exists {\n      0'),
     ('each function has a frame', ENCODE, '      8\n    } else {\n      0', '      8\n    } else {\n      8'),
     ('the last functions are in no table', TRACES, '(pieces.len() + functions_in_table - 1) / functions_in_table', 'pieces.len() / functions_in_table'),
-    ('functions have the names of the first table', TRACES, 't.names.len() / key_size, piece', '0, piece'),
-    ('distances count from the start of the function', TRACES, '      before = at\n      line = call', '      line = call'),
+    ('functions have the names of the first table', TRACES, 'name := t.names.len() / key_size', 'name := 0'),
+    ('distances count from the start of the function', TRACES, '      before = at\n      line = place.line', '      line = place.line'),
     ('a table does not know where it is', TRACES, 'starts[symbol].unwrap() - at', 'starts[symbol].unwrap()'),
-    ('each call has the line behind it', TRACES, 'if line > lines.len() {', 'if line >= lines.len() and line > 1 {'),
+    ('each call has the line behind it', TRACES, 'n.line_of[at.number] = n.sites.len()', 'n.line_of[at.number] = n.sites.len() + 1'),
     ('a function without positions says that it has some', TRACES, 'if !has_positions(piece) {', 'if piece.calls.len() == 0 {'),
     ('a program without positions has tables', PLACE, 'if all.positions.len() == 0 {', 'if all.positions.len() < 0 {'),
 ]

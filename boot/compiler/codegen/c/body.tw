@@ -61,7 +61,7 @@ pub fn line(b: Body, text: String) Body {
     .None => span.unknown(),
   }
   if before != b.span and calls_something(text) {
-    b.marks = .append(.{ offset: b.lines.len(), span: b.span })
+    b.marks = .append(.{ offset: b.lines.len(), span: b.span, function: .None })
   }
   b.lines = .append("${"  ".repeat(b.depth)}${text}")
   b

@@ -12,8 +12,8 @@ use compiler.codegen.native.processor.{
   Allocated, AllocatedStep, Class, Register, Selected, SelectedStep,
 }
 use compiler.codegen.native.registers.{allocate}
+use compiler.codegen.native.sites.{nowhere}
 use compiler.codegen.wasm_ir.{Instr}
-use lib.source.span
 use tests.helpers.machine_code
 use tests.helpers.native_programs
 use tests.helpers.numbers
@@ -71,7 +71,7 @@ fn of_steps(steps: Vector<Instruction>, wanted: Int) Selected<Instruction> {
       .{
         params: [],
         code: steps.map(fn(i) {
-          (SelectedStep.Run(i), span.unknown())
+          (SelectedStep.Run(i), nowhere)
         }),
         end: .Leaves,
       },
@@ -149,7 +149,7 @@ fn test_copies_go_away() Result<Void, String> {
     selected := of_steps([], 4)
     selected.classes[3] = .Floating
     selected.blocks[0].code = before.map(fn(step) {
-      (step, span.unknown())
+      (step, nowhere)
     })
     selected.blocks[0].end = .Goes(.{ id: 1 }, [2, 0])
     selected = without_copies(selected, operands, renamed)
@@ -224,7 +224,7 @@ fn test_the_check_finds_other_mistakes() Result<Void, String> {
       blocks: [
         .{
           code: steps.map(fn(i) {
-            (AllocatedStep.Runs(i), span.unknown())
+            (AllocatedStep.Runs(i), nowhere)
           }),
           next: .None,
         },

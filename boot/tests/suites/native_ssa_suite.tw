@@ -6,11 +6,11 @@ use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.failures.{with_failures_behind}
 use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
+use compiler.codegen.native.sites.{nowhere}
 use compiler.codegen.native.ssa.{
   Block, BlockId, End, Function, Kind, Op, Signature, Step, TrapReason, Value,
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use lib.source.span
 use tests.helpers.by_hand
 use tests.helpers.collections
 use tests.helpers.machine_code
@@ -474,10 +474,10 @@ fn test_the_first_of_two_questions_about_a_number_counts() Result<Void, String> 
     params,
     steps,
     end,
-    span: span.unknown(),
+    span: nowhere,
   } }
   step := fn(result: Value, op: Op) Step {
-    .{ results: [result], op, span: span.unknown() }
+    .{ results: [result], op, span: nowhere }
   }
 
   // One block for each question. Behind them those that give the place of the number, and one for no number.
@@ -500,7 +500,13 @@ fn test_the_first_of_two_questions_about_a_number_counts() Result<Void, String> 
     kinds = .append(.Int64)
     block([], [step(place, .ConstInt(i))], .Return([place]))
   }
-  f := Function.{ name: "f", kinds, results: [.Int64], blocks: questions.concat(answers) }
+  f := Function.{
+    name: "f",
+    kinds,
+    results: [.Int64],
+    blocks: questions.concat(answers),
+    sites: [],
+  }
   chosen := with_choices(f)
   try assert.equal(choices(chosen), 1)
   for f in [f, chosen] {
@@ -542,32 +548,32 @@ fn test_failures_are_behind_the_rest() Result<Void, String> {
       },
       steps: [],
       end,
-      span: span.new(0, i, i),
+      span: .{ number: i },
     }
   }
-  f := Function.{ name: "f", kinds: [.Int32], results: [.Int32], blocks }
+  f := Function.{ name: "f", kinds: [.Int32], results: [.Int32], blocks, sites: [] }
   signatures: Signatures = Dict.new()
   signatures["f"] = f.signature()
   try check_ssa(f, signatures)
   ordered := with_failures_behind(f)
   try check_ssa(ordered, signatures)
-  old := ordered.blocks.map(fn(b) { b.span.start() })
+  old := ordered.blocks.map(fn(b) { b.span.number })
   try assert.equal(old, [0, 1, 2, 4, 5, 9, 11, 13, 3, 6, 7, 8, 10, 12])
 
   // Each block still leads to the same ones.
   for b in ordered.blocks {
     try assert.ok(
-      b.end.renumbered(old) == ends[b.span.start()],
-      "block ${b.span.start()} leads somewhere else",
+      b.end.renumbered(old) == ends[b.span.number],
+      "block ${b.span.number} leads somewhere else",
     )
   }
 
   // The first block stays the first one.
   only := f
   only.blocks = [
-    Block.{ params: [c], steps: [], end: .Branch(c, to(1), to(2)), span: span.unknown() },
-    Block.{ params: [], steps: [], end: .Trap(.Unreachable), span: span.unknown() },
-    Block.{ params: [], steps: [], end: .Never, span: span.unknown() },
+    Block.{ params: [c], steps: [], end: .Branch(c, to(1), to(2)), span: nowhere },
+    Block.{ params: [], steps: [], end: .Trap(.Unreachable), span: nowhere },
+    Block.{ params: [], steps: [], end: .Never, span: nowhere },
   ]
   assert.ok(with_failures_behind(only).blocks == only.blocks, "the order has changed")
 }
@@ -631,11 +637,11 @@ fn v(id: Int) Value {
 }
 
 fn step(result: Int, op: Op) Step {
-  .{ results: [v(result)], op, span: span.unknown() }
+  .{ results: [v(result)], op, span: nowhere }
 }
 
 fn block(params: Vector<Int>, steps: Vector<Step>, end: End) Block {
-  .{ params: params.map(v), steps, end, span: span.unknown() }
+  .{ params: params.map(v), steps, end, span: nowhere }
 }
 
 fn test_mistakes_are_found() Result<Void, String> {
@@ -724,7 +730,7 @@ fn test_mistakes_are_found() Result<Void, String> {
   kinds: Vector<Kind> = [.Int64, .Int32, .Int64, .Int64]
   for mistake in mistakes {
     (blocks, message) := mistake
-    case check_ssa(.{ name: "f", kinds, results: [.Int64], blocks }, signatures) {
+    case check_ssa(.{ name: "f", kinds, results: [.Int64], blocks, sites: [] }, signatures) {
       .Ok(_) => return .Err("not found: ${message}"),
       .Err(said) => try assert.equal(said, "f: ${message}"),
     }

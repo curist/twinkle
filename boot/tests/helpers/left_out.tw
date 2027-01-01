@@ -6,7 +6,7 @@
 use compiler.codegen.native.agreed
 use compiler.codegen.native.agreed.{Agreed}
 use compiler.codegen.native.known_values.{WithoutKnown}
-use compiler.codegen.native.make_ssa.{Signatures, finished, make_without_known}
+use compiler.codegen.native.make_ssa.{Signatures, last_steps, make_without_known}
 use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Function, Kind, Op, Step, Value}
 use compiler.codegen.wasm_ir.{FuncDef}
@@ -38,7 +38,11 @@ pub fn with_signatures(known: Signatures) Signatures {
 
 /// Like `make_ssa`, and with everything that it leaves out.
 pub fn make_with_left_out(f: FuncDef, program: Program) Result<Function, String> {
-  .Ok(finished(with_left_out(try make_without_known(f, program))))
+  .Ok(finished_with_left_out(try make_without_known(f, program)))
+}
+
+pub fn finished_with_left_out(w: WithoutKnown) Function {
+  last_steps(with_left_out(w))
 }
 
 fn with_left_out(w: WithoutKnown) Function {

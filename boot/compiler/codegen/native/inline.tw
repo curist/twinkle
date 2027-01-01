@@ -1,0 +1,377 @@
+//! Puts functions in place of calls of them, in SSA.
+//!
+//! ```text
+//!   caller:  b0: x = ..; y = call f(x); z = y + 1; go b1(z)
+//!   f:       b0(p): branch p < 0, b1, b2      b1: trap      b2: q = p * 2; return q
+//!
+//!   caller:  b0: x = ..; branch x < 0, b1, b2      b1: trap      b2: q = x * 2; z = q + 1; go b3(z)
+//! ```
+//!
+//! The arguments are made before, as for a call, and take the place of the parameters. A block with a call in it ends there, and goes on behind the
+//! function: in its last block if it returns in one place only, or else in a block of its own, which gets the results as parameters.
+//!
+//! A call at the end of the caller stays one: what the function gives, the caller gives.
+
+use compiler.codegen.native.sites.{At, Sites, nowhere, together}
+use compiler.codegen.native.ssa.{Block, BlockId, Callee, End, Function, Kind, Step, Value}
+use lib.source.span
+
+/// A function that can go in place of its calls. Its values have all numbers up to the number of values, and if it ends in one
+/// place only, that is its last block.
+pub type Body = .{
+  f: Function,
+  // How many ends it has that give back something.
+  exits: Int,
+  size: Int,
+  // Whether it is a function in the source. One that only the compiler knows is in no trace, and what it calls counts for its caller.
+  in_source: Bool,
+}
+
+/// Which body goes in place of a call of `sym` in the block `at`.
+pub type Choice = fn(String, Int) Body?
+
+fn is_exit(end: End) Bool {
+  case end {
+    .Return(_) => true,
+    .TailCall(_, _) => true,
+    _ => false,
+  }
+}
+
+/// `f` as it can be put in place, with its size. `is_copied` if that can be for more than one call. None if it never returns.
+pub fn body_of(f: Function, size: Int, is_copied: Bool) Body? {
+  exits := collect b, at in f.blocks {
+    if !is_exit(b.end) {
+      continue
+    }
+    at
+  }
+  if exits.len() == 0 {
+    return .None
+  }
+  if exits.len() == 1 and exits[0] != f.blocks.len() - 1 {
+    f = with_last(f, exits[0])
+  }
+  in_source := f.sites.len() > 0
+  if is_copied {
+    f = compact(f)
+  }
+  .Some(.{ f, exits: exits.len(), size, in_source })
+}
+
+/// With the block `last` behind all others. It leads to none, so the order stays right.
+fn with_last(f: Function, last: Int) Function {
+  new := collect at in 0..f.blocks.len() {
+    cond {
+      at == last => f.blocks.len() - 1,
+      at > last => at - 1,
+      _ => at,
+    }
+  }
+  blocks := f.blocks.slice(0, last).concat(f.blocks.drop(last + 1)).append(f.blocks[last])
+  f.blocks = .map(
+    fn(_) {
+      .{ params: [], steps: [], end: .Never, span: f.blocks[0].span }
+    },
+  )
+  for b, at in blocks {
+    b.end = .renumbered(new)
+    f.blocks[at] = b
+  }
+  f
+}
+
+/// With numbers for only those values that there are.
+fn compact(f: Function) Function {
+  new: Vector<Value> = Vector.make(f.kinds.len(), .{ id: -1 })
+  kinds: Vector<Kind> = []
+  for b in f.blocks {
+    for v in b.params {
+      new[v.id] = .{ id: kinds.len() }
+      kinds = .append(f.kinds[v.id])
+    }
+    for s in b.steps {
+      for v in s.results {
+        new[v.id] = .{ id: kinds.len() }
+        kinds = .append(f.kinds[v.id])
+      }
+    }
+  }
+  f.kinds = kinds
+  f.blocks = .map(
+    fn(b) {
+      b.params = .map(fn(v) { new[v.id] })
+      b.steps = .map(fn(s) { with_new(s, new) })
+      b.end = .end_with_values(new)
+      b
+    },
+  )
+  f
+}
+
+fn with_new(s: Step, new: Vector<Value>) Step {
+  s.results = .map(fn(v) { new[v.id] })
+  s.op = .with_values(new)
+  s
+}
+
+/// About how many instructions it becomes, without those on ways that end in an error, for which there is `failures`. What is larger than
+/// `most` is not counted to its end.
+pub fn size_of(f: Function, is_cold: Vector<Bool>, most: Int) Int {
+  size := 0
+  for b, at in f.blocks {
+    if is_cold[at] {
+      continue
+    }
+    if size > most {
+      break
+    }
+    for s in b.steps {
+      size = size
+        + case s.op {
+          .ConstInt(_) => 0,
+          .LastOfStack => 0,
+          .Call(callee, args) => size_of_call(callee, args.len()),
+          _ => 1,
+        }
+    }
+    size = size
+      + case b.end {
+        .Go(jump) => jump.args.len(),
+        .Branch(_, _, _) => 1,
+        .Choose(_, _, _) => 5,
+        .Return(_) => 0,
+        .TailCall(callee, args) => size_of_call(callee, args.len()),
+        .Trap(_) => 0,
+        .Never => 0,
+      }
+  }
+  size
+}
+
+/// What a call costs besides the function: an instruction for each argument, and the call.
+pub fn size_of_call(_: Callee, args: Int) Int {
+  args + 1
+}
+
+// ── Putting in place ───────────────────────────────────────────────────
+
+type Writing = .{
+  kinds: Vector<Kind>,
+  blocks: Vector<Block>,
+  sites: Sites,
+  // The block that steps go to, until it ends.
+  params: Vector<Value>,
+  steps: Vector<Step>,
+  // For each value of the caller the one that is used in its place.
+  new: Vector<Value>,
+}
+
+/// What goes in place in one block: by the number of the step, and at its end.
+type InBlock = .{ steps: Dict<Int, Body>, end: Body?, more: Int }
+
+/// `f` with bodies in place of the calls for which `choice` has one.
+pub fn with_bodies(f: Function, choice: Choice) Function {
+  found := false
+  place: Vector<Int> = []
+  next := 0
+  chosen := collect b, at in f.blocks {
+    place = .append(next)
+    c := InBlock.{ steps: Dict.new(), end: .None, more: 0 }
+    for s, i in b.steps {
+      case s.op {
+        .Call(.Known(sym), _) => case choice(sym, at) {
+          .Some(body) => {
+            c.steps[i] = body
+            c.more = c.more + body.f.blocks.len() - 1
+            + if body.exits > 1 {
+              1
+            } else {
+              0
+            }
+          },
+          .None => {},
+        },
+        _ => {},
+      }
+    }
+    case b.end {
+      .TailCall(.Known(sym), _) => case choice(sym, at) {
+        .Some(body) => {
+          c.end = .Some(body)
+          c.more = c.more + body.f.blocks.len() - 1
+        },
+        .None => {},
+      },
+      _ => {},
+    }
+    found = found or c.steps.len() > 0 or c.end.is_some()
+    next = next + 1 + c.more
+    c
+  }
+  if !found {
+    return f
+  }
+
+  w := Writing.{
+    kinds: f.kinds,
+    blocks: [],
+    sites: f.sites,
+    params: [],
+    steps: [],
+    new: collect id in 0..f.kinds.len() {
+      Value.{ id }
+    },
+  }
+  for b, at in f.blocks {
+    c := chosen[at]
+    w.params = b.params
+    w.steps = []
+    for s, i in b.steps {
+      s.op = .with_values(w.new)
+      case c.steps.get(i) {
+        .Some(body) => case s.op {
+          .Call(_, args) => w = .call(body, args, s),
+          _ => error("internal: not a call"),
+        },
+        .None => w.steps = .append(s),
+      }
+    }
+    b.end = .end_with_values(w.new)
+    case (c.end, b.end) {
+      (.Some(body), .TailCall(_, args)) => w = .last_call(body, args, b.span),
+      _ => w = .finish(b.end.renumbered(place), b),
+    }
+  }
+  f.kinds = w.kinds
+  f.blocks = w.blocks
+  f.sites = w.sites
+  f
+}
+
+fn finish(w: Writing, end: End, b: Block) Writing {
+  w.blocks = .append(.{ params: w.params, steps: w.steps, end, span: b.span })
+  w
+}
+
+/// The values of a body in the caller. The arguments take the place of its parameters.
+fn values_for(w: Writing, body: Body, args: Vector<Value>) (Writing, Vector<Value>) {
+  first := w.kinds.len()
+  new := collect id in 0..body.f.kinds.len() {
+    Value.{ id: first + id }
+  }
+  for p, i in body.f.blocks[0].params {
+    new[p.id] = args[i]
+  }
+  w.kinds = .concat(body.f.kinds)
+  (w, new)
+}
+
+/// Where its parts come from, in the caller. `first` is how many sites that had before.
+type From = .{ first: Int, call: At, in_source: Bool, somewhere: At }
+
+/// A body goes in place of a call at `call`, and its caller goes on behind it if `comes_back`.
+fn sites_for(w: Writing, body: Body, call: At, comes_back: Bool) (Writing, From) {
+  first := w.sites.len()
+  from := From.{ first, call, in_source: body.in_source, somewhere: .{ number: first } }
+  if body.in_source {
+    last := if comes_back {
+      call
+    } else {
+      nowhere
+    }
+
+    // What has no place in the source is in this function as well, and a trace has to name it.
+    w.sites = .append(.{ span: span.unknown(), function: .Some(body.f.name), call: last })
+    w.sites = together(w.sites, body.f.name, body.f.sites, last)
+    from.first = first + 1
+  }
+  (w, from)
+}
+
+fn at(from: From, in_body: At) At {
+  cond {
+    !from.in_source => from.call,
+    in_body.is_nowhere() => from.somewhere,
+    _ => in_body.behind(from.first),
+  }
+}
+
+/// Where the blocks of a body go: its first one continues the block that is open.
+fn places_for(w: Writing, body: Body) Vector<Int> {
+  first := w.blocks.len()
+  collect i in 0..body.f.blocks.len() {
+    first + i
+  }
+}
+
+fn last_call(w: Writing, body: Body, args: Vector<Value>, call: At) Writing {
+  places := w.places_for(body)
+  (with_sites, from) := w.sites_for(body, call, false)
+  w = with_sites
+  (after, new) := w.values_for(body, args)
+  w = after
+  for b, at in body.f.blocks {
+    b.span = from.at(b.span)
+    w = .block(b, at, new, from)
+    w = .finish(b.end.end_with_values(new).renumbered(places), b)
+  }
+  w
+}
+
+/// Begins with the block `at` of a body, and writes its steps.
+fn block(w: Writing, b: Block, at: Int, new: Vector<Value>, from: From) Writing {
+  if at > 0 {
+    w.params = b.params.map(fn(v) { new[v.id] })
+    w.steps = []
+  }
+  for s in b.steps {
+    s.span = from.at(s.span)
+    w.steps = .append(with_new(s, new))
+  }
+  w
+}
+
+fn call(w: Writing, body: Body, args: Vector<Value>, s: Step) Writing {
+  places := w.places_for(body)
+  (with_sites, from) := w.sites_for(body, s.span, true)
+  w = with_sites
+  (after, new) := w.values_for(body, args)
+  w = after
+  behind := BlockId.{ id: w.blocks.len() + body.f.blocks.len() }
+  for b, at in body.f.blocks {
+    b.span = from.at(b.span)
+    w = .block(b, at, new, from)
+    given: Vector<Value>? = .None
+    case b.end.end_with_values(new) {
+      .Return(vs) => given = .Some(vs),
+      .TailCall(callee, args) => {
+        results: Vector<Value> = []
+        for kind in body.f.results {
+          results = .append(.{ id: w.kinds.len() })
+          w.kinds = .append(kind)
+        }
+
+        // The body would be left here, and its caller goes on behind the call. So that is who a trace names.
+        w.steps = .append(.{ results, op: .Call(callee, args), span: s.span })
+        given = .Some(results)
+      },
+      end => w = .finish(end.renumbered(places), b),
+    }
+    case given {
+      .Some(vs) => if body.exits == 1 {
+        for v, i in s.results {
+          w.new[v.id] = vs[i]
+        }
+      } else {
+        w = .finish(.Go(.{ to: behind, args: vs }), b)
+      },
+      .None => {},
+    }
+  }
+  if body.exits > 1 {
+    w.params = s.results
+    w.steps = []
+  }
+  w
+}

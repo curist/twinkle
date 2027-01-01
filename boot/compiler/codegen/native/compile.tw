@@ -27,7 +27,13 @@ no_x64 := "no support for x86-64 yet"
 
 /// Only here is `I` known. All that comes behind is about bytes.
 pub fn compile_for<I>(p: Processor<I>, f: Function) Result<Piece, String> {
-  p.select(f).map(fn(selected) { p.encode(allocate(p, selected)) })
+  p
+    .select(f)
+    .map(fn(selected) {
+      piece := p.encode(allocate(p, selected))
+      piece.sites = f.sites
+      piece
+    })
 }
 
 pub fn compile_all<I>(p: Processor<I>, functions: Vector<Function>, data: Data) Result<

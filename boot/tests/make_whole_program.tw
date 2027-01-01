@@ -1,6 +1,6 @@
 // Writes the image of a program, which tools/native/machine_code/program.c runs:
 //
-//   make_whole_program ENTRY OUT [counted | none | known | tests]
+//   make_whole_program ENTRY OUT [counted | none | known | facts | tests]
 //
 // with the test blocks of the file instead of the program for `tests`,
 // writes OUT.image, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
@@ -12,17 +12,18 @@ use @std.time
 use commands.test_choice
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.codegen.native.compile.{compile, place_for}
-use compiler.codegen.native.make_ssa.{make_ssa}
+use compiler.codegen.native.inline_choice.{Limits, chosen}
+use compiler.codegen.native.known_values.{WithoutKnown}
+use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
-use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
 use compiler.codegen.starts.{Starts}
-use compiler.codegen.wasm_ir.{FuncDef}
 use compiler.pipeline
-use tests.helpers.left_out.{counted, make_with_left_out}
+use tests.helpers.facts
+use tests.helpers.left_out.{counted, finished_with_left_out}
 use tests.helpers.native_programs
 
 fn unwrap<T>(result: Result<T, String>) T {
@@ -59,14 +60,18 @@ fn with_checks(f: Function, how: String) Function {
 }
 
 /// `known`: does all that is left out because it is known, and compares.
-fn ssa_of(f: FuncDef, p: Program) Result<Function, String> {
-  if args.len() <= 3 or args[3] == "tests" {
-    return make_ssa(f, p)
+fn ssa_of(w: WithoutKnown) Function {
+  if args.len() <= 3 {
+    return finished(w)
   }
-  if args[3] == "known" {
-    make_with_left_out(f, p)
-  } else {
-    .Ok(with_checks(try make_ssa(f, p), args[3]))
+  case args[3] {
+    "known" => finished_with_left_out(w),
+    "tests" => finished(w),
+    "facts" => {
+      f := finished(w)
+      facts.with_counters(f, numbers.get(f.name).unwrap_or(0))
+    },
+    how => with_checks(finished(w), how),
   }
 }
 
@@ -93,8 +98,8 @@ fn compiled() (Result<PipelineArtifacts, CompileError>, Starts) {
     test_choice.choose(.{ paths: [entry], file: .None, name: .None }, proc.cwd(), proc.cwd()),
   )
   root := choice.blocks.keys()[0]
-  chosen := choice.blocks[root].unwrap()
-  (pipeline.compile_tests_native(root, chosen), .ForBlocks(chosen.in_order().len()))
+  blocks := choice.blocks[root].unwrap()
+  (pipeline.compile_tests_native(root, blocks), .ForBlocks(blocks.in_order().len()))
 }
 
 (artifacts, starts) := compiled()
@@ -110,11 +115,51 @@ at = took("front", at)
 
 target := Target.{ cpu: .Arm64, system: .MacOs }
 
-fn make(f: FuncDef, p: Program) Result<Piece, String> {
-  compile(try ssa_of(f, p), target)
+fn make(w: WithoutKnown) Result<Piece, String> {
+  compile(ssa_of(w), target)
 }
 
-program := case whole_program(linked.code, starts, make) {
+limit := fn(name: String, default: Int) {
+  case proc.env(name) {
+    .Some(text) => text.utf8_bytes().fold(0, fn(n, b) { 10 * n + b.to_int() - 48 }),
+    .None => default,
+  }
+}
+limits := Limits.{
+  copied: limit("INLINE_COPIED", chosen.copied),
+  moved: limit("INLINE_MOVED", chosen.moved),
+  growth: limit("INLINE_GROWTH", chosen.growth),
+  bodies_as_made: args.len() > 3 and args[3] == "known",
+}
+
+/// With `facts`: the functions as text. The place in it is the number of a function, for its counters.
+numbers: Dict<String, Int> = Dict.new()
+if args.len() > 3 and args[3] == "facts" {
+  case whole_program(
+    linked.code,
+    starts,
+    fn(w) {
+      .Ok(finished(w))
+    },
+    limits,
+  ) {
+    .Ok(program) => {
+      for f, i in program.functions {
+        numbers[f.name] = i
+      }
+      unwrap(
+        fs
+          .write_text("${out}.ssa", program.functions.map(facts.text_of).join("\n"))
+          .map_err(fn(e) {
+            "${e}"
+          }),
+      )
+    },
+    .Err(problems) => error(problems.join("\n")),
+  }
+}
+
+program := case whole_program(linked.code, starts, make, limits) {
   .Ok(program) => program,
   .Err(problems) => {
     eprintln(problems.join("\n"))

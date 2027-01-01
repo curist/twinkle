@@ -40,7 +40,7 @@ pub fn with_failures_behind(f: Function) Function {
 
 /// By block, whether each way from there ends with an error. From the last block to the first, so all that a block leads to is known, except for
 /// the start of a loop, which is no failure.
-fn failures(f: Function) Vector<Bool> {
+pub fn failures(f: Function) Vector<Bool> {
   fails := Vector.make(f.blocks.len(), false)
   for back in 1..f.blocks.len() + 1 {
     at := f.blocks.len() - back

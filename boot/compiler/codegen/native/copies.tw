@@ -6,7 +6,7 @@
 use compiler.codegen.native.processor.{
   Move, Operands, Register, Selected, SelectedEnd, SelectedStep,
 }
-use lib.source.span.{Span}
+use compiler.codegen.native.sites.{At}
 
 /// `renamed` gives the same instruction with other registers.
 pub fn without_copies<I>(
@@ -71,7 +71,7 @@ pub fn without_copies<I>(
   }
   s.blocks = .map(
     fn(b) {
-      code: Vector<(SelectedStep<I>, Span)> = []
+      code: Vector<(SelectedStep<I>, At)> = []
       for item in b.code {
         (step, at) := item
         case step {

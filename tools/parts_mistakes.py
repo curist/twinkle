@@ -27,7 +27,7 @@ BYTES = 'compiler/codegen/wasm.tw'
 GENERIC = 'compiler/monomorphize.tw'
 FILES = 'compiler/query/files.tw'
 C_MODULE = 'compiler/codegen/c/module.tw'
-MACHINE_CODE = 'compiler/codegen/native/program.tw'
+MACHINE_CODE = 'compiler/codegen/native/inline_choice.tw'
 ANALYSIS = 'compiler/query/analyze.tw'
 
 MISTAKES = [
@@ -40,9 +40,9 @@ MISTAKES = [
     ('nobody is woken when a thing is finished', PARTS,
      'p.waiting.min(p.ready.len())', '0'),
     ('things start with the last one that is ready', PARTS,
-     '.sort_by(fn(a, b) { a.compare(b) })', '.sort_by(fn(a, b) { b.compare(a) })'),
+     'heap.new_ord()', 'heap.new(fn(a, b) { b.compare(a) })'),
     ('one missing thing is enough to start', PARTS,
-     'if p.missing[user] == 0 {', 'if p.missing[user] <= 1 and !p.ready.contains(user) {'),
+     'if p.missing[user] == 0 {', 'if p.missing[user] <= 1 and !p.ready.to_vector().contains(user) {'),
     ('the errors of a method do not keep others from being checked', ANALYSIS,
      'if unit.interfaces.len() < known {', 'if unit.interfaces.len() > known {'),
     ('a unit that nobody has checked is no matter', ANALYSIS,
@@ -107,11 +107,12 @@ MISTAKES = [
     ('a check keeps what it finds of a module', ANALYSIS,
      '      keep: fn(_, _) {\n        {}\n      },\n      changes: fn(_) {\n        []\n      },',
      '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
-    ('one task makes machine code', MACHINE_CODE, 'parts.map(prepared.ours,', 'prepared.ours.map('),
+    ('one task makes machine code', MACHINE_CODE, '  parts.map(\n    left,\n', '  left.map(\n'),
+    ('one task looks which functions call others', 'compiler/codegen/native/inline_order.tw', 'parts.map(\n    functions,\n', 'functions.map(\n'),
     ('functions of machine code are in the order in which they are finished', MACHINE_CODE,
-     'for made in parts.map(prepared.ours, fn(f) { make(f, known) }) {',
-     'finished := Cell.new([])\n  _ := parts.map(prepared.ours, fn(f) {\n    made := make(f, known)\n'
-     '    finished.update(fn(all) { all.append(made) })\n    made\n  })\n  for made in finished.get() {'),
+     '  parts.map(\n    left,\n    fn(i) {\n      d := done[place[i]]._1\n      case d.later {',
+     '  finished := Cell.new([])\n  _ := parts.map(\n    left,\n    fn(i) {\n      finished.update(fn(all) { all.append(i) })\n    },\n'
+     '  )\n  finished.get().map(\n    fn(i) {\n      d := done[place[i]]._1\n      case d.later {'),
 ]
 
 if __name__ == '__main__':

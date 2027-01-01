@@ -1,0 +1,131 @@
+//! In which order the functions of a program become SSA, so that one that goes in place of its calls is finished before its callers need it.
+//!
+//! Of functions that call each other in a circle, some are never put in place, so that the others have an order. A function that calls itself is
+//! such a circle as well.
+
+use compiler.codegen.refs.{fold_refs}
+use compiler.codegen.wasm_ir.{FuncDef}
+use compiler.graph_scc
+use compiler.parts
+
+/// What of a program is known before any function is SSA. The functions are numbers, by their place in the program.
+pub type CalleesFirst = .{
+  // Each after those that it calls, except for those that break a circle.
+  functions: Vector<Int>,
+  // For each function those that it calls and that do not break a circle, each of them once.
+  calls: Vector<Vector<Int>>,
+  breaks_circle: Vector<Bool>,
+  // How many calls of it there are, and whether something else refers to it: it is a value somewhere.
+  sites: Vector<Int>,
+  is_value: Vector<Bool>,
+}
+
+type Mentions = .{ calls: Vector<Int>, values: Vector<Int> }
+
+pub fn callees_first(functions: Vector<FuncDef>) CalleesFirst {
+  number: Dict<String, Int> = Dict.new()
+  for f, i in functions {
+    number[f.name] = i
+  }
+  mentions := parts.map(
+    functions,
+    fn(f) {
+      fold_refs(
+        f.body,
+        Mentions.{ calls: [], values: [] },
+        fn(m, r) {
+          case r {
+            .Calls(sym, _) => case number.get(sym) {
+              .Some(i) => m.calls = .append(i),
+              .None => {},
+            },
+            .TakesFunction(sym) => case number.get(sym) {
+              .Some(i) => m.values = .append(i),
+              .None => {},
+            },
+            _ => {},
+          }
+          m
+        },
+      )
+    },
+  )
+  sites := Vector.make(functions.len(), 0)
+  is_value := Vector.make(functions.len(), false)
+  for m in mentions {
+    for i in m.calls {
+      sites[i] = .inc()
+    }
+    for i in m.values {
+      is_value[i] = true
+    }
+  }
+  edges := mentions.map(fn(m) { m.calls.sort().dedup() })
+
+  breaks := collect calls, i in edges {
+    calls.contains(i)
+  }
+  order: Vector<Int> = []
+  left := breaks.map(fn(b) { !b })
+  for true {
+    circles: Vector<Vector<Int>> = []
+    order = []
+    for group in graph_scc.components(edges, left) {
+      if group.len() > 1 {
+        circles = .append(group)
+      }
+      order = .concat(group)
+    }
+    if circles.len() == 0 {
+      break
+    }
+    for group in circles {
+      most := busiest(edges, group)
+      breaks[most] = true
+      left[most] = false
+    }
+  }
+  for is_last, i in breaks {
+    if is_last {
+      order = .append(i)
+    }
+  }
+  .{
+    functions: order,
+    calls: edges.map(fn(calls) {
+      calls.filter(fn(i) { !breaks[i] })
+    }),
+    breaks_circle: breaks,
+    sites,
+    is_value,
+  }
+}
+
+/// Where most ways lead through in a circle, so that few functions have to break it. Of several that are equal, the first.
+fn busiest(edges: Vector<Vector<Int>>, group: Vector<Int>) Int {
+  come: Dict<Int, Int> = Dict.new()
+  go: Dict<Int, Int> = Dict.new()
+  for i in group {
+    come[i] = 0
+    go[i] = 0
+  }
+  for i in group {
+    for to in edges[i] {
+      if come.has(to) {
+        come[to] = come[to].unwrap() + 1
+        go[i] = go[i].unwrap() + 1
+      }
+    }
+  }
+  group.fold(
+    group[0],
+    fn(best, i) {
+      (a, b) := (come[i].unwrap() * go[i].unwrap(), come[best].unwrap() * go[best].unwrap())
+      if a > b or a == b and i < best {
+        i
+      } else {
+        best
+      }
+    },
+  )
+}

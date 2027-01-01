@@ -1,0 +1,248 @@
+//! Which calls get the function in their place, and which functions are left behind that.
+
+use compiler.codegen.native.failures.{failures}
+use compiler.codegen.native.inline.{Body, body_of, size_of, with_bodies}
+use compiler.codegen.native.inline_order.{CalleesFirst, callees_first}
+use compiler.codegen.native.known_values.{WithoutKnown}
+use compiler.codegen.native.make_ssa.{known_of, make_first}
+use compiler.codegen.native.references.{Program}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.wasm_ir.{FuncDef}
+use compiler.parts
+
+/// How much larger than a call a function may be that goes in its place: one that is copied, and one that is moved, since it has only this call.
+/// `growth` is how much a function may gain by copies in all, in percent of its size or in instructions.
+pub type Limits = .{
+  copied: Int,
+  moved: Int,
+  growth: Int,
+  // For tests: bodies still do what is left out because it is known. So the caller finds it, and it can be done again.
+  bodies_as_made: Bool,
+}
+
+/// From tools/native/inlining_limits.py, which shows what others give. docs/plans/inlining.md has the numbers.
+pub chosen: Limits = .{ copied: 20, moved: 200, growth: 200, bodies_as_made: false }
+
+/// Larger than any function that is counted to its end.
+largest := 1 << 40
+
+/// A function that is finished. `later` has it if it can be in place of all its calls, so that nobody may need it.
+type Done<F> = .{ made: Result<F, String>, refers_to: Vector<String>, later: Later? }
+
+/// One that has only one call is hardly ever needed once it is in place of that, so nobody has looked at its values yet.
+type Later = { AsMade(Function), Known(WithoutKnown) }
+
+type Choosing = .{
+  functions: Vector<FuncDef>,
+  order: CalleesFirst,
+  limits: Limits,
+  // By the number of a function, whether its only call is the one that is there.
+  is_single: Vector<Bool>,
+}
+
+fn refers_to(f: Function) Vector<String> {
+  out: Vector<String> = []
+  for b in f.blocks {
+    for s in b.steps {
+      case s.op {
+        .Call(.Known(sym), _) => out = .append(sym),
+        .AddressOf(sym) => out = .append(sym),
+        _ => {},
+      }
+    }
+    case b.end {
+      .TailCall(.Known(sym), _) => out = .append(sym),
+      _ => {},
+    }
+  }
+  out
+}
+
+/// How many instructions it is more than a call of it.
+fn more_than_call(f: Function, size: Int) Int {
+  size - f.blocks[0].params.len() - 1
+}
+
+/// `found` are the bodies of those that `f`, which has the number `i`, calls.
+fn with_callees(c: Choosing, i: Int, f: Function, found: Vector<Body?>) Function {
+  bodies: Dict<String, (Body, Bool)> = Dict.new()
+  for body, n in found {
+    case body {
+      // A caller that only the compiler knows is in no trace, and neither would be what is in place in it.
+      .Some(b) => if !b.in_source or f.sites.len() > 0 {
+        callee := c.order.calls[i][n]
+        bodies[c.functions[callee].name] = (b, c.is_single[callee])
+      },
+      .None => {},
+    }
+  }
+  if bodies.len() == 0 {
+    return f
+  }
+  is_cold := failures(f)
+
+  size := size_of(f, is_cold, largest)
+  room := Cell.new(c.limits.growth.max(size * c.limits.growth / 100))
+  with_bodies(
+    f,
+    fn(sym, at) {
+      if is_cold[at] {
+        return .None
+      }
+      (b, single) := try bodies.get(sym)
+      size := more_than_call(b.f, b.size)
+      if size <= 0 or single {
+        return .Some(b)
+      }
+      if size > c.limits.copied or size > room.get() {
+        return .None
+      }
+      room.update(fn(old) { old - size })
+      .Some(b)
+    },
+  )
+}
+
+/// None if `f`, which has the number `i`, goes nowhere in place of a call. `as_made` is the function before anybody has looked at its values.
+fn body(c: Choosing, i: Int, f: Function, as_made: Function) Body? {
+  if c.order.breaks_circle[i] {
+    return .None
+  }
+  limit := if c.is_single[i] {
+    c.limits.moved
+  } else {
+    c.limits.copied
+  }
+  most := limit + f.blocks[0].params.len() + 1
+  size := size_of(f, failures(f), most)
+  if size > most {
+    return .None
+  }
+  body_of(
+    if c.limits.bodies_as_made {
+      as_made
+    } else {
+      f
+    },
+    size,
+    !c.is_single[i],
+  )
+}
+
+/// All that is left of the functions. `kept` are the names of those that somebody outside of the program calls.
+pub fn all_with_inlining<F>(
+  functions: Vector<FuncDef>,
+  kept: Vector<String>,
+  program: Program,
+  limits: Limits,
+  make: fn(WithoutKnown) Result<F, String>,
+) Vector<Result<F, String>> {
+  order := callees_first(functions)
+  c := Choosing.{
+    functions,
+    order,
+    limits,
+    is_single: collect sites, i in order.sites {
+      sites == 1 and !order.is_value[i] and !kept.contains(functions[i].name)
+    },
+  }
+  place := Vector.make(functions.len(), 0)
+  for i, k in order.functions {
+    place[i] = k
+  }
+  needs := order.functions.map(fn(i) {
+    order.calls[i].map(fn(callee) { place[callee] })
+  })
+  done := parts.after_with_rest(
+    needs,
+    fn(k: Int, found: Vector<Body?>) {
+      i := order.functions[k]
+      made := case make_first(functions[i], program) {
+        .Ok(f) => c.with_callees(i, f, found),
+        .Err(problem) => return (
+          .None,
+          fn() Done<F> {
+            .{ made: .Err(problem), refers_to: [], later: .None }
+          },
+        ),
+      }
+      nothing: Result<F, String> = .Err("internal: not made")
+      if c.is_single[i] {
+        body := c.body(i, made, made)
+        if body.is_some() {
+          return (
+            body,
+            fn() {
+              .{ made: nothing, refers_to: refers_to(made), later: .Some(.AsMade(made)) }
+            },
+          )
+        }
+      }
+      w := known_of(made)
+      body := if c.is_single[i] {
+        .None
+      } else {
+        c.body(i, w.f, made)
+      }
+      (
+        body,
+        fn() {
+          refers_to := refers_to(w.f)
+          if body.is_some() and !kept.contains(functions[i].name) {
+            Done.{ made: nothing, refers_to, later: .Some(.Known(w)) }
+          } else {
+            .{ made: make(w), refers_to, later: .None }
+          }
+        },
+      )
+    },
+  )
+  is_made := done.map(fn(both) { both._1.later.is_none() })
+  left := c.needed(is_made, fn(i) { done[place[i]]._1.refers_to })
+  parts.map(
+    left,
+    fn(i) {
+      d := done[place[i]]._1
+      case d.later {
+        .Some(.Known(w)) => make(w),
+        .Some(.AsMade(f)) => make(known_of(f)),
+        .None => d.made,
+      }
+    },
+  )
+}
+
+/// The functions that are made already, by their place in the order, and all that they refer to.
+fn needed(c: Choosing, is_made: Vector<Bool>, refers_to: fn(Int) Vector<String>) Vector<Int> {
+  number: Dict<String, Int> = Dict.new()
+  for f, i in c.functions {
+    number[f.name] = i
+  }
+  needed := Vector.make(c.functions.len(), false)
+  waiting: Vector<Int> = []
+  for is_made, k in is_made {
+    if is_made {
+      waiting = .append(c.order.functions[k])
+    }
+  }
+  for waiting.len() > 0 {
+    i := waiting[waiting.len() - 1]
+    waiting = .drop_last()
+    if needed[i] {
+      continue
+    }
+    needed[i] = true
+    for sym in refers_to(i) {
+      case number.get(sym) {
+        .Some(n) => waiting = .append(n),
+        .None => {},
+      }
+    }
+  }
+  collect is_needed, i in needed {
+    if !is_needed {
+      continue
+    }
+    i
+  }
+}

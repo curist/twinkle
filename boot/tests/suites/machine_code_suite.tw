@@ -9,7 +9,8 @@ use compiler.codegen.native.agreed
 use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile_all}
-use compiler.codegen.native.make_ssa.{Signatures, make_ssa}
+use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.make_ssa.{Signatures, finished}
 use compiler.codegen.native.place.{Data, no_data, place}
 use compiler.codegen.native.processor.{Fixup, Piece}
 use compiler.codegen.native.program.{prepare, whole_program}
@@ -120,7 +121,14 @@ fn test_random_functions_give_the_same_as_wasm() Result<Void, String> {
 
 fn problems_of(change: fn(LinkedModule) LinkedModule, starts: Starts) Vector<String> {
   program := change(machine_code.linked([long_functions.one()]))
-  case whole_program(program, starts, make_ssa) {
+  case whole_program(
+    program,
+    starts,
+    fn(f) {
+      .Ok(finished(f))
+    },
+    chosen,
+  ) {
     .Ok(_) => [],
     .Err(problems) => problems,
   }
@@ -135,7 +143,7 @@ fn test_addresses_are_filled_in() Result<Void, String> {
     .Ok(before)
   }
   piece := fn(symbol: String, words: Int, fixups: Vector<Fixup>) {
-    Piece.{ symbol, bytes: Vector.make(4 * words, byte(1)), fixups, calls: [], frame: 0 }
+    Piece.{ symbol, bytes: Vector.make(4 * words, byte(1)), fixups, calls: [], frame: 0, sites: [] }
   }
   pieces := [
     piece("a", 2, [.{ at: 4, kind: .CallTo, symbol: "b", plus: 0 }]),

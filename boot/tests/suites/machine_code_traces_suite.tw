@@ -5,7 +5,8 @@ use @std.testing as runner
 
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.native.compile.{compile, place_for}
-use compiler.codegen.native.make_ssa.{make_ssa}
+use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
@@ -39,6 +40,15 @@ source :=
   \\  sum + invert(sum - 3)
   \\}
   \\
+  \\fn two_inverted(n: Int) Int {
+  \\  invert(n) + invert(n - 9)
+  \\}
+  \\
+  \\fn more_inverted(n: Int) Int {
+  \\  n + two_inverted(n + 1)
+  \\}
+  \\
+  \\println(more_inverted(3))
   \\println(outer([1, 2, 3], fn(x) { x + 1 }))
   \\println(Task.spawn(fn() { outer([4], invert) }).await())
 
@@ -59,7 +69,8 @@ fn made() Result<Made, String> {
   program := try whole_program(
     linked.code,
     linked.starts,
-    fn(f, p) { compile(try make_ssa(f, p), target) },
+    fn(f) { compile(finished(f), target) },
+    chosen,
   ).map_err(fn(problems) { problems.join("\n") })
   data := program.data()
   data.positions = traces.positions("/root", linked.code.debug_files, program.functions)
@@ -121,6 +132,7 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
     by_key[known.key] = known.function
   }
   in_the_program := 0
+  deepest := 0
   for piece in m.pieces {
     start := base + m.placed.starts[piece.symbol].unwrap()
     frames := m.tables.map(fn(t) { t.has_frame(start) }).filter(fn(f) { f.is_some() })
@@ -128,32 +140,45 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
     frames = m.tables.map(fn(t) { t.has_frame(start + 8) }).filter(fn(f) { f.is_some() })
     try assert.equal((piece.symbol, frames.contains(.Some(true))), (piece.symbol, piece.frame > 0))
     for call in piece.calls {
-      (at, span) := call
+      (at, site) := call
       places := m.tables.flat_map(fn(t) { t.places(start + at) })
-      if piece.calls.all(fn(c) { c._1.is_unknown() }) {
+      if piece.calls.all(fn(c) { c._1.span_of(piece.sites).is_unknown() }) {
         try assert.equal((piece.symbol, places.len()), (piece.symbol, 0))
         continue
       }
-      try assert.equal((piece.symbol, places.len()), (piece.symbol, 1))
+
+      // All lines are in the list of the piece itself, also those of functions that went in place of calls.
       f := by_key[places[0].function].unwrap()
       try assert.equal(f.name, piece.symbol)
-      found := entry_in(f.lines, places[0].line)
-        .filter(section.is_known)
-        .map(fn(e) {
-          (e.line, e.column)
-        })
-      want := m.files
-        .line_col(span)
-        .map(fn(p) {
-          (p.line, p.column)
-        })
+      found := collect place in places {
+        entry_in(f.lines, place.line)
+          .filter(section.is_known)
+          .map(fn(e) {
+            (e.line, e.column)
+          })
+      }
+      want: Vector<(Int, Int)?> = []
+      for true {
+        want = .append(
+          m.files
+            .line_col(site.span_of(piece.sites))
+            .map(fn(p) {
+              (p.line, p.column)
+            }),
+        )
+        if site.is_nowhere() or piece.sites[site.number].call.is_nowhere() {
+          break
+        }
+        site = piece.sites[site.number].call
+      }
       try assert.equal((piece.symbol, at, found), (piece.symbol, at, want))
-      if piece.symbol.contains("invert") {
-        try assert.equal(found, .Some((2, 3)))
+      deepest = .max(found.len())
+      if found[0] == .Some((2, 3)) {
         in_the_program = .inc()
       }
     }
   }
+  try assert.ok(deepest > 2, "no function is in place of a call in another one that is")
   assert.ok(in_the_program > 0, "no call of the program was looked at")
 }
 
@@ -163,7 +188,8 @@ fn test_no_traces() Result<Void, String> {
   program := try whole_program(
     linked.code,
     linked.starts,
-    fn(f, p) { compile(try make_ssa(f, p), target) },
+    fn(f) { compile(finished(f), target) },
+    chosen,
   ).map_err(fn(problems) { problems.join("\n") })
   placed := try place_for(program.functions, program.data(), target)
   assert.equal((placed.tables.len(), placed.positions_size), (0, 0))

@@ -13,13 +13,42 @@ use compiler.codegen.native.ssa.{
   Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
   Step, TrapReason, Value, Width,
 }
-use compiler.codegen.native.symbols.{address_of_c}
+use compiler.codegen.native.symbols.{address_of_c, trap_function}
 
 /// Numbers of 32 bits are here with their sign.
 pub type Number = { I(Int), F(Float) }
 
 /// `Stopped` is a trap by a function in C, with its message. `Unknown` is for a function in C that only C has, which it names.
 pub type Outcome = { Gives(Vector<Number>), Trapped(TrapReason), Stopped(String), Unknown(String) }
+
+/// Whether both end in the same way.
+pub fn agree(a: Outcome, b: Outcome) Bool {
+  case (a, b) {
+    (.Gives(xs), .Gives(ys)) => {
+      for x, i in xs {
+        if !x.same(ys[i]) {
+          return false
+        }
+      }
+      xs.len() == ys.len()
+    },
+    _ => a == b,
+  }
+}
+
+pub fn text(o: Outcome) String {
+  case o {
+    .Gives(results) => "${results.map(fn(x) {
+      case x {
+        .I(n) => "${n}",
+        .F(n) => "${n}",
+      }
+    })}",
+    .Trapped(reason) => trap_function(reason),
+    .Stopped(message) => "the error `${message}`",
+    .Unknown(function) => "a call of ${function}, which is in C",
+  }
+}
 
 pub type Program = Dict<String, Function>
 

@@ -14,17 +14,11 @@ use compiler.codegen.native.objects.{place_in_state}
 use compiler.codegen.native.processor.{
   Allocated, AllocatedBlock, AllocatedStep, Fixup, FixupKind, Piece, Real, Register, real_registers,
 }
+use compiler.codegen.native.sites.{At, nowhere}
 use compiler.codegen.native.ssa.{BlockId}
-use lib.source.span
-use lib.source.span.{Span}
 
 /// The bytes while they are written. A jump to a block that comes later is filled in at the end.
-type Writing = .{
-  words: Vector<Int>,
-  fixups: Vector<Fixup>,
-  calls: Vector<(Int, Span)>,
-  span: Span,
-}
+type Writing = .{ words: Vector<Int>, fixups: Vector<Fixup>, calls: Vector<(Int, At)>, span: At }
 
 /// `outgoing` is how many bytes the arguments for others need. The places of the allocator are behind them.
 type Frame = .{ outgoing: Int, slots: Int, saved: Vector<Real>, exists: Bool }
@@ -42,7 +36,7 @@ pub fn encode(f: Allocated<Instruction>) Piece {
   f = order.without_detours(order.with_copied_ends(f, frame))
   f = order.with_far_jumps(f, frame)
   starts := order.block_starts(f, frame)
-  w := Writing.{ words: enter(frame), fixups: [], calls: [], span: span.unknown() }
+  w := Writing.{ words: enter(frame), fixups: [], calls: [], span: nowhere }
   for b, i in f.blocks {
     for item in b.code {
       (step, at) := item
@@ -70,6 +64,7 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     } else {
       0
     },
+    sites: [],
   }
 }
 
@@ -977,5 +972,6 @@ pub fn jump_through(symbol: String, address: String) Piece {
     ],
     calls: [],
     frame: 0,
+    sites: [],
   }
 }

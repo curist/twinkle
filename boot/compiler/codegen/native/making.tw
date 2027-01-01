@@ -2,12 +2,12 @@
 //!
 //! `make_ssa` goes through the instructions, and `references` has those for objects.
 
+use compiler.codegen.native.sites.{At, Sites, nowhere}
 use compiler.codegen.native.ssa.{
   Arithmetic, Block, BlockId, Comparison, End, FloatArithmetic, Kind, OneOperand, Op, TrapReason,
   Value,
 }
 use compiler.codegen.wasm_ir.{ValType}
-use lib.source.span
 use lib.source.span.{Span}
 
 pub fn kind_of(ty: ValType) Kind {
@@ -54,7 +54,8 @@ pub type Making = .{
   labels: Dict<String, Int>,
   // Whether control reaches this point. What follows a jump is never run, and not written.
   live: Bool,
-  span: Span,
+  span: At,
+  sites: Sites,
   // The values that are known to be this number.
   constants: Dict<Int, Int>,
   // What is known of references here. A value never changes, but whoever has checked it knows more, up to where the ways meet again.
@@ -75,11 +76,21 @@ pub fn empty(local_types: Vector<ValType>) Making {
     targets: [],
     labels: Dict.new(),
     live: true,
-    span: span.unknown(),
+    span: nowhere,
+    sites: [],
     constants: Dict.new(),
     refs: Dict.new(),
     local_types,
   }
+}
+
+/// What follows comes from this place in the source.
+pub fn comes_from(b: Making, at: Span) Making {
+  if at != b.span.span_of(b.sites) {
+    b.span = At.{ number: b.sites.len() }
+    b.sites = .append(.{ span: at, function: .None, call: nowhere })
+  }
+  b
 }
 
 // ── Values and steps ───────────────────────────────────────────────────

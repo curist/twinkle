@@ -4,8 +4,8 @@
 //! The order is: `select` chooses instructions with any number of registers, the allocator (shared) decides which of
 //! them are real, and `encode` writes the bytes.
 
+use compiler.codegen.native.sites.{At, Sites}
 use compiler.codegen.native.ssa.{BlockId, Function}
-use lib.source.span.{Span}
 
 pub type Class = { General, Floating }
 
@@ -56,7 +56,7 @@ pub type SelectedEnd = {
 // `params` are wanted registers. The first block has none, and begins by moving the arguments out of their fixed registers.
 pub type SelectedBlock<I> = .{
   params: Vector<Int>,
-  code: Vector<(SelectedStep<I>, Span)>,
+  code: Vector<(SelectedStep<I>, At)>,
   end: SelectedEnd,
 }
 
@@ -77,7 +77,7 @@ pub fn targets(end: SelectedEnd) Vector<BlockId> {
 pub type AllocatedStep<I> = { Runs(I), Copy(Real, Real), Save(Real, Int), Load(Int, Real) }
 
 // `next` is where it goes on behind the last instruction.
-pub type AllocatedBlock<I> = .{ code: Vector<(AllocatedStep<I>, Span)>, next: BlockId? }
+pub type AllocatedBlock<I> = .{ code: Vector<(AllocatedStep<I>, At)>, next: BlockId? }
 
 // All registers are fixed, and what `Together` and the ends of blocks move is a row of steps.
 pub type Allocated<I> = .{ name: String, blocks: Vector<AllocatedBlock<I>>, slots: Int }
@@ -90,13 +90,14 @@ pub type Fixup = .{ at: Int, kind: FixupKind, symbol: String, plus: Int }
 
 // A finished function. It knows nothing of others but their names, so that all can be made at the same time. The rest is for stack
 // traces: `calls` are the places in `bytes` that something returns to, in their order, and where in the source it was called. From `frame` on, the
-// function has a frame of its own, or 0 if it never has.
+// function has a frame of its own, or 0 if it never has. `sites` are those of the function, which `compile_for` adds.
 pub type Piece = .{
   symbol: String,
   bytes: Vector<Byte>,
   fixups: Vector<Fixup>,
-  calls: Vector<(Int, Span)>,
+  calls: Vector<(Int, At)>,
   frame: Int,
+  sites: Sites,
 }
 
 pub type Processor<I> = .{

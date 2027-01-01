@@ -16,13 +16,12 @@ use compiler.codegen.native.copies.{without_copies}
 use compiler.codegen.native.processor.{
   Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
 }
+use compiler.codegen.native.sites.{At, nowhere}
 use compiler.codegen.native.ssa.{
   Address, Arithmetic, Block, Callee, Comparison, End, FloatArithmetic, Function, Kind, OneOperand,
   Op, Step, Value, Width, distinct,
 }
 use compiler.codegen.native.symbols.{of_c, trap_function}
-use lib.source.span
-use lib.source.span.{Span}
 
 type Context = .{
   f: Function,
@@ -38,8 +37,8 @@ type Choosing = .{
   needed: Vector<Bool>,
   classes: Vector<Class>,
   // Of the block, the last steps first.
-  code: Vector<(Steps, Span)>,
-  span: Span,
+  code: Vector<(Steps, At)>,
+  span: At,
 }
 
 pub fn select(f: Function) Result<Selected<Instruction>, String> {
@@ -56,7 +55,7 @@ pub fn select(f: Function) Result<Selected<Instruction>, String> {
     needed: f.kinds.map(fn(_) { false }),
     classes: f.kinds.map(class_of),
     code: [],
-    span: span.unknown(),
+    span: nowhere,
   }
   blocks: Vector<SelectedBlock<Instruction>> = []
   for back in 0..f.blocks.len() {
@@ -124,7 +123,7 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
     c = .together(moves)
     params = []
   }
-  code: Vector<(SelectedStep<Instruction>, Span)> = c.code
+  code: Vector<(SelectedStep<Instruction>, At)> = c.code
     .reverse()
     .flat_map(fn(group) {
       (steps, at) := group
