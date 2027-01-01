@@ -5,7 +5,9 @@
 
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
-use lib.source.diagnostics.{DiagKind, ErrorDiag, MissingImportReason, NameHint, WarningDiag}
+use lib.source.diagnostics.{
+  DiagKind, ErrorDiag, HalfKind, MissingImportReason, NameHint, WarningDiag,
+}
 use lib.source.report.{Report, SpanLabel}
 use lib.source.span.{Span}
 
@@ -62,6 +64,25 @@ fn whole_literal_help(value: Float) Vector<String> {
   ["${rule}; without them, this number is `${whole}`"]
 }
 
+fn half_value_report(span: Span, value: Span, kind: HalfKind) Report {
+  (title, help) := case kind {
+    .If => (
+      "this `if` has a value only when its condition is true",
+      "add an `else` with the other value: `if condition { a } else { b }`",
+    ),
+    .Cond => (
+      "this `cond` has a value only when one of its conditions is true",
+      "add a last arm with the other value: `_ => ...`",
+    ),
+  }
+  .{
+    severity: .Error,
+    title,
+    labels: [primary(span, .Some("its value is used here")), secondary(value, .Some("this value"))],
+    help_lines: [help, "if nobody needs the value, drop it where it is: `_ := ...`"],
+  }
+}
+
 fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
   case e {
     .TypeMismatch(d) => .{
@@ -75,12 +96,16 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       ],
       help_lines: mismatch_help(d.expected, d.found, d.is_literal),
     },
-    .NoElse(d) => .{
+    .HalfValue(d) => half_value_report(d.span, d.value, d.kind),
+    .SometimesVoid(d) => .{
       severity: .Error,
       title: "type mismatch",
       labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, names)}, found Void"))],
       help_lines: [
-        "an `if` without `else` gives no value: when the condition is false, there is none",
+        case d.kind {
+          .If => "an `if` without `else` gives no value: when the condition is false, there is none",
+          .Cond => "a `cond` without a last arm `_ => ...` gives no value: when no condition is true, there is none",
+        },
       ],
     },
     .NotCallable(d) => simple_error(
@@ -509,12 +534,6 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
     ),
     .CircularAlias(d) => simple_error("circular type alias: `${d.name}`", d.span, .None),
     .EmptyTypePath(d) => simple_error("empty type path", d.span, .None),
-    .MissingCondDefault(d) => .{
-      severity: .Error,
-      title: "cond expression used as a value must have a default arm",
-      labels: [primary(d.span, .None)],
-      help_lines: ["add a `_ => ...` arm as the last arm"],
-    },
     .CondDefaultNotLast(d) => .{
       severity: .Error,
       title: "`_ =>` arm must be the last arm in a cond expression",

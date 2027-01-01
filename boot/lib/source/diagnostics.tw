@@ -129,9 +129,14 @@ pub type Habit = {
 /// A value that has to become text, and why its type does not allow that.
 pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
 
+/// What has a value only in some cases: an `if` without `else`, or a `cond` without a last arm that always runs.
+pub type HalfKind = { If, Cond }
+
 pub type ErrorDiag = {
-  // An `if` without `else`, where a value is expected.
-  NoElse(.{ span: Span, expected: MonoType }),
+  // An `if` or `cond` at `span` whose value is used, though there is only one in some cases, as `value`.
+  HalfValue(.{ span: Span, value: Span, kind: HalfKind }),
+  // An `if` or `cond` at `span` that gives nothing in some cases, where a value is expected.
+  SometimesVoid(.{ span: Span, expected: MonoType, kind: HalfKind }),
   NotCallable(.{ span: Span, ty: MonoType }),
   // `is_literal` is set for a literal, which somebody writes differently instead of converting it.
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType, is_literal: Bool }),
@@ -223,7 +228,6 @@ pub type ErrorDiag = {
   AnonymousTypeNotAllowed(.{ span: Span }),
   CircularAlias(.{ span: Span, name: String }),
   EmptyTypePath(.{ span: Span }),
-  MissingCondDefault(.{ span: Span }),
   CondDefaultNotLast(.{ span: Span }),
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
@@ -285,7 +289,8 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
-      .NoElse(d) => d.span,
+      .HalfValue(d) => d.span,
+      .SometimesVoid(d) => d.span,
       .NotCallable(d) => d.span,
       .BareReturn(d) => d.span,
       .WantedWholeLiteral(d) => d.span,
@@ -344,7 +349,6 @@ pub fn span(kind: DiagKind) Span {
       .AnonymousTypeNotAllowed(d) => d.span,
       .CircularAlias(d) => d.span,
       .EmptyTypePath(d) => d.span,
-      .MissingCondDefault(d) => d.span,
       .CondDefaultNotLast(d) => d.span,
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,

@@ -1116,6 +1116,9 @@ msg := if n > 3 { "big" }
 println(msg)
 label := if n > 3 { "big" } else if n > 1 { "mid" }
 println(label)
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
 --- type mismatch: expected String, found Void
 help: an `if` without `else` gives no value: when the condition is false, there is none
 
@@ -1178,3 +1181,121 @@ z := x: 4
 help: a variable gets its value where it is declared, as in `count: Int = 0`
 --- expected type
 --- expected expression
+
+=== an if without else as a value
+c := true
+x := if c { 1 }
+println(x + 1)
+println("${if c { "a" }}")
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else behind a colon, in a call, a vector and a tuple
+c := true
+fn same<T>(x: T) T { x }
+x: Void = if c { 1 }
+println(same(if c { 1 }))
+println([if c { 1 }])
+println((if c { same(same(3)) }, 2))
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else as the result of a function
+fn half(n: Int) { if n > 1 { n } }
+f := fn(n: Int) { if n > 1 { n } }
+t := Task.spawn(fn() { if f(1) == f(2) { 1 } })
+println(half(1))
+t.await()
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else around other branches
+c := true
+x := if c { if !c { 1 } else { "a" } }
+y := if c { case x { _ => { println("a") }, } } else { println("b") }
+z := if c { cond { c => 1, _ => println("a") } }
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else with a short form or a type that is open
+c := true
+fn run<T>(f: fn() T) Void { x := if c { f() } }
+a := if c { .None }
+b := if c { [] }
+d := if c { Dict.new() }
+e := if c { Result.Ok(1) }
+run(fn() { 1 })
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== a cond without a last arm as a value
+c := true
+x := cond { c => 1, !c => "a" }
+println(cond { c => [] })
+y: Int = cond { c => 1 }
+--- this `cond` has a value only when one of its conditions is true: its value is used here
+help: add a last arm with the other value: `_ => ...`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `cond` has a value only when one of its conditions is true: its value is used here
+help: add a last arm with the other value: `_ => ...`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- type mismatch: expected Int, found Void
+help: a `cond` without a last arm `_ => ...` gives no value: when no condition is true, there is none
+
+=== an if without else whose value is Void or dropped
+c := true
+log := Cell.new([1])
+fn same<T>(x: T) T { x }
+fn put(c: Bool) Void { if c { log.update(fn(l) { l.append(1) }) } }
+fn twice(f: fn(Int) Void) Void { f(1) }
+fn say(c: Bool) { if c { println("a") } }
+put(c)
+say(c)
+if c { same(1) }
+cond { c => same(1), !c => "a" }
+for i in 0..2 { if c { same(i) } }
+twice(fn(n) { if c { log.update(fn(l) { l.append(n) }) } })
+f := fn(n: Int) { if n > 1 { return } }
+f(1)
+same(if c { println("a") })
+same(if c { same(println("a")) })
+same(if c { error("stop") })
+same(cond { c => println("a") })

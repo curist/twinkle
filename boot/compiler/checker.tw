@@ -5,7 +5,9 @@
 
 use @std.time
 
-use lib.source.diagnostics.{DiagKind, ErrorDiag, NameHint, TextProblem, error_with_help, has_errors}
+use lib.source.diagnostics.{
+  DiagKind, ErrorDiag, HalfKind, NameHint, TextProblem, error_with_help, has_errors,
+}
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
 use lib.source.span
@@ -105,6 +107,8 @@ type InferCtx = .{
   dropped_types: Vector<MonoType>,
   // The places of values, by id, that are not used and are a `Result`, or can turn out to be one.
   dropped_results: Dict<Int, Span>,
+  // The values in an `if` or `cond` whose own value is used, though it does not always have one.
+  half_values: Vector<HalfValue>,
   // Review (twk lint): only populated when lint_mode is on (off for build/check).
   lint_mode: Bool,
   rewrites: Vector<Rewrite>,
@@ -259,6 +263,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     dropped: Dict.new(),
     dropped_types: [],
     dropped_results: Dict.new(),
+    half_values: [],
     lint_mode,
     rewrites: [],
     lints: [],
@@ -5027,13 +5032,45 @@ fn check_closure(
 //
 // `Deferred` is the dropped value of a `defer`. It is the same, except that a `defer` cannot hand an error on to
 // anybody. So it may be a `Result`, and `unused-must-use` does not ask for an `Option`.
-type ValueUse = { Kept, Dropped, Deferred }
+//
+// `Half` is the value of an `if` without `else`, or of a `cond` without a last arm that always runs, if that is used
+// itself. Then it can only be `Void`, as that is what there is when no condition is true.
+type ValueUse = { Kept, Dropped, Deferred, Half(Halved) }
+
+fn is_deferred(value_use: ValueUse) Bool {
+  case value_use {
+    .Deferred => true,
+    _ => false,
+  }
+}
+
+// An `if` or `cond` that does not give a value in all cases.
+type Halved = .{ span: Span, kind: HalfKind }
+
+// A value in it. `is_wrong` if it cannot be `Void`, or else its type decides.
+type HalfValue = .{ id: Int, span: Span, of: Halved, is_wrong: Bool }
+
+// What the parts of an `if` or `cond` do that has no value in some cases.
+fn of_half(value_use: ValueUse, span: Span, kind: HalfKind) ValueUse {
+  case value_use {
+    .Kept => .Half(.{ span, kind }),
+    _ => value_use,
+  }
+}
+
+fn is_kept(value_use: ValueUse) Bool {
+  case value_use {
+    .Kept => true,
+    _ => false,
+  }
+}
 
 fn synth_for(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   case value_use {
     .Kept => ctx.synth_part(expr, diags),
     .Dropped => ctx.synth_dropped(expr, value_use, diags),
     .Deferred => ctx.synth_dropped(expr, value_use, diags),
+    .Half(_) => ctx.synth_dropped(expr, value_use, diags),
   }
 }
 
@@ -5080,6 +5117,11 @@ fn synth_statement(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector
 }
 
 fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
+  case value_use {
+    .Half(of) => return ctx.synth_half(expr, of, diags),
+    _ => {},
+  }
+
   case expr.kind {
     .Array(elems) => if elems.len() == 0 {
       return ctx.failed(expr.span, dropped_form("[]", expr.span), diags)
@@ -5105,11 +5147,11 @@ fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<Di
     _ => {},
   }
 
-  if value_use != .Deferred and can_be_result(ty) {
+  if !value_use.is_deferred() and can_be_result(ty) {
     r.ctx.dropped_results[expr.id] = expr.span
   }
 
-  if value_use != .Deferred and !r.ctx.is_cell_update(expr) {
+  if !value_use.is_deferred() and !r.ctx.is_cell_update(expr) {
     r.ctx = .maybe_unused_value(expr.span, ty)
   }
 
@@ -5118,6 +5160,94 @@ fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<Di
   }
 
   .{ ty: .Void, ctx: r.ctx, diags: r.diags }
+}
+
+// A value in the `if` or `cond` `of`, which must be `Void`. `errors_of_half_values` says so if it is not.
+fn synth_half(ctx: InferCtx, expr: Expr, of: Halved, diags: Vector<DiagKind>) SynthOut {
+  half: HalfValue = .{ id: expr.id, span: expr.span, of, is_wrong: true }
+
+  // These have a value, whatever their type is.
+  is_open_form := case expr.kind {
+    .Variant(_, _) => true,
+    .Record(_) => true,
+    .Array(elems) => elems.len() == 0,
+    _ => false,
+  }
+
+  if is_open_form {
+    ctx.half_values = .append(half)
+    return .{ ty: .Void, ctx, diags }
+  }
+
+  r := ctx.synth(expr, diags)
+  ty := zonk(r.ty, r.ctx.subst)
+
+  if ty == .Never {
+    return .{ ty, ctx: r.ctx, diags: r.diags }
+  }
+
+  half.is_wrong = false
+
+  case ty {
+    .MetaVar(id) => if r.ctx.is_literal_type(id) {
+      half.is_wrong = true
+    } else {
+      r.ctx.dropped_types = .append(ty)
+    },
+    .Void => {},
+    // What is still open in this type is no error of its own.
+    _ => r.ctx = .note_failed(ty, expr.span),
+  }
+
+  r.ctx.half_values = .append(half)
+  .{ ty: .Void, ctx: r.ctx, diags: r.diags }
+}
+
+// The type of the `if` or `cond` `of`, whose parts were checked with `out`: `Void`, or an unknown one if one of them has
+// another value.
+fn half_type(out: SynthOut, of: Halved) SynthOut {
+  ctx := out.ctx
+  is_wrong := fn(half: HalfValue) { half.of == of and (half.is_wrong or ctx.is_no_void(half.id)) }
+
+  case ctx.half_values.find(is_wrong) {
+    .Some(half) => ctx.without_half_values(of).failed(of.span, half_error(half), out.diags),
+    .None => .{ ty: .Void, ctx, diags: out.diags },
+  }
+}
+
+// One error for `of` is enough.
+fn without_half_values(ctx: InferCtx, of: Halved) InferCtx {
+  ctx.half_values = .filter(fn(half) { half.of != of })
+  ctx
+}
+
+fn half_error(half: HalfValue) DiagKind {
+  .Error(.HalfValue(.{ span: half.of.span, value: half.span, kind: half.of.kind }))
+}
+
+fn is_no_void(ctx: InferCtx, id: Int) Bool {
+  case ctx.env.expand_aliases(zonk(ctx.type_map[id].unwrap_or(.Void), ctx.subst)) {
+    .Void => false,
+    .Never => false,
+    .ErrorType => false,
+    .MetaVar(_) => false,
+    _ => true,
+  }
+}
+
+// Those whose type was not known at their place. `types` has the type of each expression.
+fn errors_of_half_values(ctx: InferCtx, types: Dict<Int, MonoType>) Vector<DiagKind> {
+  ctx.type_map = types
+  seen: Dict<Int, Bool> = Dict.new()
+
+  collect half in ctx.half_values {
+    if seen.has(half.of.span.start()) or !ctx.is_no_void(half.id) {
+      continue
+    }
+
+    seen[half.of.span.start()] = true
+    half_error(half)
+  }
 }
 
 fn can_be_result(ty: MonoType) Bool {
@@ -5181,8 +5311,10 @@ fn synth_if(
   u := cr.ctx.unify(cr.ty, MonoType.Bool, cond_e.span, cr.diags)
 
   // Without an `else` there is no value.
-  if else_expr.is_none() and value_use == .Kept {
-    value_use = .Dropped
+  is_half := else_expr.is_none() and value_use.is_kept()
+
+  if is_half {
+    value_use = .of_half(s, .If)
   }
 
   // Synth then branch
@@ -5195,7 +5327,7 @@ fn synth_if(
         return then_r.ctx.synth_for(else_e, value_use, then_r.diags)
       }
 
-      if value_use != .Kept {
+      if !value_use.is_kept() {
         else_r := then_r.ctx.synth_dropped(else_e, value_use, then_r.diags)
         return .{ ty: .Void, ctx: else_r.ctx, diags: else_r.diags }
       }
@@ -5219,8 +5351,11 @@ fn synth_if(
       }
     },
     .None => {
-      // No else — result is Void
-      .{ ty: MonoType.Void, ctx: then_r.ctx, diags: then_r.diags }
+      if !is_half {
+        return .{ ty: .Void, ctx: then_r.ctx, diags: then_r.diags }
+      }
+
+      then_r.half_type(.{ span: s, kind: .If })
     },
   }
 }
@@ -5260,17 +5395,28 @@ fn check_if(
       }
     },
     .None => {
-      then_r := synth_block(then_block, .Dropped, u.ctx, u.diags)
-      u2 := then_r.ctx.unify(.Void, expected, s, then_r.diags)
-
-      if u2.diags.len() > then_r.diags.len() {
-        ty := u2.ctx.type_as_written(zonk(expected, u2.ctx.subst))
-        u2.diags = then_r.diags.append(.Error(.NoElse(.{ span: s, expected: ty })))
-      }
-
-      .{ ctx: u2.ctx, diags: u2.diags }
+      of: Halved = .{ span: s, kind: .If }
+      then_r := synth_block(then_block, .Half(of), u.ctx, u.diags)
+      then_r.check_half_type(of, expected)
     },
   }
+}
+
+// An `if` or `cond` with no value in some cases, where `expected` is wanted.
+fn check_half_type(out: SynthOut, of: Halved, expected: MonoType) CheckOut {
+  u := out.ctx.unify(.Void, expected, of.span, out.diags)
+
+  if u.diags.len() > out.diags.len() {
+    ty := u.ctx.type_as_written(zonk(expected, u.ctx.subst))
+    u.diags = out.diags.append(
+      .Error(.SometimesVoid(.{ span: of.span, expected: ty, kind: of.kind })),
+    )
+    return .{ ctx: u.ctx.without_half_values(of), diags: u.diags }
+  }
+
+  r := out.half_type(of)
+  u = r.ctx.unify(.Void, expected, of.span, r.diags)
+  .{ ctx: u.ctx, diags: u.diags }
 }
 
 fn has_cond_default(arms: Vector<CondArm>) Bool {
@@ -5323,8 +5469,10 @@ fn synth_cond(
   has_default := has_cond_default(arms)
 
   // Without a last arm that always runs there is no value.
-  if !has_default and value_use == .Kept {
-    value_use = .Dropped
+  is_half := !has_default and value_use.is_kept()
+
+  if is_half {
+    value_use = .of_half(s, .Cond)
   }
 
   for arm in arms {
@@ -5339,7 +5487,7 @@ fn synth_cond(
       .None => {},
     }
 
-    if value_use == .Kept and is_short_form(arm.body) {
+    if value_use.is_kept() and is_short_form(arm.body) {
       short_arms = .append(arm)
     } else {
       joined = .join_arm(joined.ctx.synth_for(arm.body, value_use, joined.diags), arm.span)
@@ -5359,6 +5507,11 @@ fn synth_cond(
 
   cur_ctx := joined.ctx
   cur_diags := joined.diags
+
+  if is_half {
+    out: SynthOut = .{ ty: .Void, ctx: cur_ctx, diags: cur_diags }
+    return out.half_type(.{ span: s, kind: .Cond })
+  }
 
   case joined.ty {
     .Some(join_ty) => {
@@ -5392,7 +5545,12 @@ fn check_cond(
 ) CheckOut {
   cur_ctx := ctx
   cur_diags := diags
-  has_default := has_cond_default(arms)
+
+  if !has_cond_default(arms) {
+    of: Halved = .{ span: s, kind: .Cond }
+    out := synth_cond(arms, .Half(of), s, ctx, diags)
+    return out.check_half_type(of, expected)
+  }
 
   for arm in arms {
     case arm.condition {
@@ -5408,10 +5566,6 @@ fn check_cond(
     body_r := cur_ctx.check_part(arm.body, expected, cur_diags)
     cur_ctx = body_r.ctx
     cur_diags = body_r.diags
-  }
-
-  if !has_default and zonk(expected, ctx.subst) != .Void {
-    cur_diags = .append(.Error(.MissingCondDefault(.{ span: s })))
   }
 
   .{ ctx: cur_ctx, diags: cur_diags }
@@ -5496,7 +5650,7 @@ fn synth_case(
   joined: JoinedArms = .{ ty: .None, ctx: cur_ctx, diags: cur_diags }
 
   // In the same order as the arms of `cond`, for the same reason.
-  is_last := fn(arm: CaseArm) { value_use == .Kept and is_short_form(arm.expr) }
+  is_last := fn(arm: CaseArm) { value_use.is_kept() and is_short_form(arm.expr) }
 
   for arm in arms {
     if !is_last(arm) {
@@ -10834,6 +10988,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   }
 
   cur_diags = .concat(ctx.errors_of_dropped_results(final_map))
+  cur_diags = .concat(ctx.errors_of_half_values(final_map))
 
   // Collect pub value types from module-level scope.
   pub_values: Dict<String, MonoType> = Dict.new()
