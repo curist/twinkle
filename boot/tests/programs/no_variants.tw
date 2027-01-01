@@ -115,3 +115,10 @@ test "a `Never` needs no arm, wherever it comes from" {
     }
   }
 }
+
+test "nothing to write out for a `_` that takes a `Never`" {
+  text := "fn f(n: Never) Int { case n { _ => 1 } }\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  titles := (try quick_fixes.offered(state, "main.tw", text, "_ =>")).map(fn(o) { o.title })
+  try assert.equal(titles, [])
+}

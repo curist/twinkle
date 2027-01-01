@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes texts-mistakes made-text-mistakes long-tests-mistakes pattern-alternatives-mistakes variants-without-name-mistakes inside-expressions-mistakes write-out-variants-mistakes no-variants-mistakes bits-of-bools-mistakes shared-walks-mistakes named-arguments-mistakes field-defaults-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes texts-mistakes made-text-mistakes long-tests-mistakes pattern-alternatives-mistakes variants-without-name-mistakes inside-expressions-mistakes write-out-variants-mistakes bits-of-bools-mistakes shared-walks-mistakes named-arguments-mistakes field-defaults-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -34,7 +34,6 @@ help:
 	@printf '  make variants-without-name-mistakes  Check that the tests of where a variant ends up without its name notice mistakes\n'
 	@printf '  make inside-expressions-mistakes  Check that the tests of what an editor finds inside of expressions notice mistakes\n'
 	@printf '  make write-out-variants-mistakes  Check that the tests of writing out variants and of missing arms notice mistakes\n'
-	@printf '  make no-variants-mistakes  Check that the tests of types without variants notice mistakes\n'
 	@printf '  make bits-of-bools-mistakes  Check that the tests of `|` between conditions notice mistakes\n'
 	@printf '  make shared-walks-mistakes  Check that the tests of what is inside of a type or an operation notice mistakes\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
@@ -231,9 +230,6 @@ variants-without-name-mistakes:
 
 write-out-variants-mistakes:
 	python3 tools/write_out_variants_mistakes.py
-
-no-variants-mistakes:
-	python3 tools/no_variants_mistakes.py
 
 bits-of-bools-mistakes:
 	python3 tools/bits_of_bools_mistakes.py

@@ -2194,11 +2194,7 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
     },
     .Sum(variants) => {
       if variants.len() == 0 {
-        // Known from here on, and nothing more is said about its uses.
-        return .{
-          env: env.set_type_def(decl.name, .Alias(decl.name, type_params, .ErrorType)),
-          diagnostics: diags.concat(no_variants(decl)),
-        }
+        diags = .concat(no_variants(decl))
       }
 
       variant_names := collect v in variants {
