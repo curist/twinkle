@@ -24,6 +24,10 @@ pub struct TypeMap {
     /// Expressions that are evaluated for their effects only, although they are at the end of a
     /// branch, an arm, a block or a body. A statement needs no such note.
     dropped: HashSet<ExprId>,
+
+    /// For calls that name arguments, by the callee: the place among the explicit parameters that
+    /// each argument is for.
+    argument_places: HashMap<ExprId, Vec<usize>>,
 }
 
 impl TypeMap {
@@ -34,6 +38,7 @@ impl TypeMap {
             method_calls: HashMap::new(),
             generic_instantiations: HashMap::new(),
             dropped: HashSet::new(),
+            argument_places: HashMap::new(),
         }
     }
 
@@ -60,6 +65,16 @@ impl TypeMap {
                 self.expr_types.get(&expr_id),
                 None | Some(MonoType::Void | MonoType::Never)
             )
+    }
+
+    /// Record which parameter each argument of a call is for
+    pub fn set_argument_places(&mut self, callee: ExprId, places: Vec<usize>) {
+        self.argument_places.insert(callee, places);
+    }
+
+    /// The places of the arguments of a call that names some
+    pub fn get_argument_places(&self, callee: ExprId) -> Option<&Vec<usize>> {
+        self.argument_places.get(&callee)
     }
 
     /// Record a method call resolution

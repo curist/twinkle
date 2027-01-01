@@ -356,6 +356,19 @@ impl TypeDef {
 pub struct RecordField {
     pub name: String,
     pub ty: MonoType,
+    /// The function that computes the value where a literal leaves the field out
+    pub default: Option<String>,
+}
+
+impl RecordField {
+    /// A field without a default
+    pub fn plain(name: &str, ty: MonoType) -> Self {
+        Self {
+            name: name.to_string(),
+            ty,
+            default: None,
+        }
+    }
 }
 
 /// Sum type variant with name and field types

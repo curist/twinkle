@@ -1118,6 +1118,42 @@ fn numbers_with_an_exponent_are_the_nearest_float() {
     assert_eq!(output_of("exponents", source), expected.trim_end());
 }
 
+/// The values are computed in the order of the call, whatever the order of the parameters.
+#[test]
+fn arguments_go_to_the_parameters_that_they_name() {
+    let source = include_str!("run/named_arguments.tw");
+    let expected = include_str!("run/named_arguments.expected");
+    assert_eq!(output_of("named_arguments", source), expected.trim_end());
+}
+
+/// The defaults are computed for each record, after the values that are written.
+#[test]
+fn fields_that_are_left_out_get_their_defaults() {
+    let source = include_str!("run/field_defaults.tw");
+    let expected = include_str!("run/field_defaults.expected");
+    assert_eq!(output_of("field_defaults", source), expected.trim_end());
+}
+
+/// They use what only the module of the type knows. The program checks that and prints nothing.
+#[test]
+fn defaults_are_computed_in_the_module_of_the_type() {
+    let modules = [
+        (
+            "main",
+            include_str!("../boot/tests/fixtures/field_defaults/main.tw"),
+        ),
+        (
+            "options",
+            include_str!("../boot/tests/fixtures/field_defaults/options.tw"),
+        ),
+        (
+            "base",
+            include_str!("../boot/tests/fixtures/field_defaults/base.tw"),
+        ),
+    ];
+    assert_eq!(output_of_modules("field_default_modules", &modules), "");
+}
+
 /// The end of these functions is never reached. What they give back is only known from a `return` before it.
 #[test]
 fn a_function_can_return_before_an_end_that_is_never_reached() {

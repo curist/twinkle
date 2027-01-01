@@ -907,7 +907,7 @@ fn compile_module_with_adapter<A: ModuleSourceAdapter>(
     state.module_hashes.insert(canonical.clone(), module_hash);
     with_global_cache(|cache| cache.set_module_hash(&canonical, module_hash));
 
-    cleanup_module_local_bindings(&ast, alias, state);
+    cleanup_module_local_bindings(&ast, alias, &canonical, state);
 
     importing_stack.pop();
 
@@ -1735,6 +1735,7 @@ fn register_inherent_methods(
 fn cleanup_module_local_bindings(
     ast: &crate::syntax::ast::SourceFile,
     alias: &str,
+    canonical: &Path,
     state: &mut CompileState,
 ) {
     // This module's declarations were needed during its own resolve/typecheck/lower
@@ -1747,6 +1748,19 @@ fn cleanup_module_local_bindings(
             }
             Item::Function(decl) => {
                 let sig = state.value_env.get_function(&decl.name).cloned();
+
+                // Literals in other modules call the function for the default of a field.
+                if decl.is_field_default()
+                    && let Some(&local_func_id) = state.func_table.get(&decl.name)
+                {
+                    state.method_func_targets.insert(
+                        decl.name.clone(),
+                        ExternalFuncRef {
+                            module_path: canonical.to_path_buf(),
+                            local_func_id,
+                        },
+                    );
+                }
 
                 state.value_env.remove_function(&decl.name);
                 state.func_table.remove(&decl.name);
