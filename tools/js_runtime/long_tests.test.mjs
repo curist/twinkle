@@ -73,7 +73,8 @@ test("twk test: the failures come first, and the last line is the same", () => {
   const { code, before, behind, rows } = twk("fails", files, ["test", "tests.tw"]);
   assert.equal(before, "x\n\nFailed tests:\n  x s::waits\n    -> on purpose\n\n");
   assert.deepEqual([code, behind], [1, "Ran 1 test: 0 passed, 1 failed\n"]);
-  assert.equal(rows[0].name.split(" (")[0].replace("tests.tw, all of it", "s::waits"), "s::waits");
+  // The only test of the run. The program itself is there too, if it hardly worked.
+  assert.ok(rows.some(({ part, name }) => part === 100 && name === "s::waits"), "the test is not in the list");
 });
 
 test("twk run: a program names its long tests itself", () => {

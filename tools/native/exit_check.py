@@ -77,9 +77,9 @@ MISTAKES_IN_JS = [
     ('a library is loaded after a failed `try`', 'top-level try: a library', 'runtime.mjs', r'if \(!failure\) return;', 'return;', 'Missing expected rejection'),
     ('what a test printed is lost', 'twk test: each way to fail', 'runtime.mjs', r'else printed\.push\(bytes\);', '', 'cleaned up'),
     ('a full memory is no reason', 'twk test: each way to fail', 'test_process.mjs', r'/out of memory/i\.test\(said\)', 'false', 'the process of the test ended with'),
-    ('nobody knows how long a test took', 'twk test: a test block that waits', 'test_process.mjs', r'\(performance\.now\(\) - started\)', '0', 'length'),
+    ('nobody knows how long a test took', 'twk test: a test block that waits', 'test_process.mjs', r'\(performance\.now\(\) - started\)', '0', r'passed\\n.,\n.*undefined'),
     ('a test that waits seems to work', 'twk test: a test block that waits', 'test_process.mjs', r'user \+ system', '1e9', 'worked'),
-    ('what a program says about times is lost', 'twk test: the failures come first', 'runtime.mjs', r'(testRun\.times = ).*;', r'\1"";', 'undefined'),
+    ('what a program says about times is lost', 'twk test: the failures come first', 'runtime.mjs', r'(testRun\.times = ).*;', r'\1"";', 'the test is not in the list'),
     ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'process\.stderr\.write\(`.*\);', '', 'interrupted while this was running'),
 ]
 
