@@ -11,6 +11,8 @@ The whole way from source to a running program would be ours: no clang, no zig, 
 machine without a C compiler ([on macOS it does](../design/running-from-memory.md)), and will build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
+**Original forecast for the trial**
+
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
 final program, behind a flag.
 
@@ -22,6 +24,11 @@ final program, behind a flag.
 
 Everything else is an [extended goal](#later-code-that-is-added-to-a-running-program), and nothing in the contracts prepares for it now. We work as with the C backend: first it has to work and be correct, and then it gets faster step by step, each
 measured. No stage works on speed before its results are right.
+
+**Performance goal adopted on January 1, 2027.** [Beat LLVM `-O2` on the native suite](../design/native-policies.md#performance-goal)
+while keeping `twk run` fast. The [research brief](../design/native-policies.md#brief-for-the-agent)
+leaves the choice of approach to the agent. The first version's forecast describes where we expected to start.
+The [early measurements](#first-numbers) below predate subsequent optimizations.
 
 ## What we have already
 
@@ -594,7 +601,7 @@ Agreed with the author as good enough for an early version. Each part is a known
 2. **Greedy instruction selection.** Take the largest pattern that fits, with a handful of patterns: a comparison with its branch, an address with its load or store, constants inside of instructions.
 3. **Linear scan for registers, directly on SSA.** Most of the care goes here.
 
-The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so stage 2 has to.
+The initial estimate for this version was 50 to 70% of the speed of clang's `-O2`. Stage 2 was intended to measure it.
 
 **Two things that were better in clang's code, now in ours too** (January 1, 2027). Counted one after the other:
 
@@ -777,7 +784,7 @@ To find out which ones are too far, distances are measured as if all of them wer
 
 **Built, counted and dropped:** one trap for all checks that have the same reason and the same place in the source, which stack traces allow. That saves 200 instructions in all of the compiler. Traps of different places cannot be one, since the trace has to tell them apart.
 
-**Not done:** blocks that are only unlikely. Nothing says which those are, except for failures.
+**Open:** which ordinary blocks are unlikely? [Which way a branch goes](branch-layout.md) explores one possible offline estimate.
 
 ## Merging small functions into their callers
 

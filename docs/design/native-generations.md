@@ -1,0 +1,162 @@
+# How one generation of compiler experiments builds on the last
+
+A fresh agent should be able to improve the compiler without reading the last
+agent's conversation. Give it a working Git commit, evidence it can inspect
+and the [same objective](native-policies.md#brief-for-the-agent). Leave the
+choice of method open.
+
+In the [ImageNet experiment](https://trinkle23897.github.io/beating-neural-nets/),
+independent sessions improved the same program. The next round started with the
+selected version. The [second round's inputs](https://trinkle23897.github.io/beating-neural-nets/prompts/imagenet/6.3/round-2/task.md)
+included source, configuration, cached computations and predictions. In Twinkle,
+the equivalent of a prediction might be the code emitted for a function beside
+the work it does on a particular input. That gives the next agent something to
+investigate even when the last agent's explanation was wrong.
+
+## The smallest useful loop
+
+One generation runs from choosing a starting commit to recording which commit
+the next session should use. A person or a coordinating agent can do this with
+Git and a journal. It needs no service or parallel runners.
+
+1. **Start.** Record the parent commit, the evaluation conditions and what work
+   the CPU budget allows. Give a fresh session a worktree at that commit.
+2. **Explore.** The agent can try, measure, discard and combine ideas within
+   the session. It may build its own tools. It returns a candidate commit and
+   evidence, or a finding that explains why it kept the parent.
+3. **Compare.** The coordinator checks the candidate against the unchanged
+   parent on the same inputs. The parent is always an option.
+4. **Hand off.** Record the decision and the next parent, preserve the relevant
+   commits and start a fresh session when another experiment is worthwhile.
+
+If the candidate loses, the next session still inherits the finding. For example,
+knowing which programs got slower and where saves more work than a note saying
+that a particular optimization failed.
+
+## What survives a session
+
+| What | Where to keep it | What the next agent gets |
+| --- | --- | --- |
+| Implementation | A named Git branch or tag for each candidate worth revisiting | An exact parent commit, including changes and tests needed to reproduce it |
+| Evidence | A run directory outside the candidate worktree | Matching profiles, generated code, individual results and the commands that produced them |
+| Research history | A journal kept by the coordinator, separate from candidate commits | Decisions, failed ideas, counterexamples, unresolved questions and links to evidence |
+
+Record the baseline, candidate and evaluator by commit ID. A branch name can move.
+Keep the journal and evidence available before retiring a worktree. A local
+`target/` directory is a cache and may disappear. Preserve small reproductions
+and enough information to regenerate large inputs. Never rely on uncommitted
+changes in a previous session's directory.
+
+There are two useful ways to brief a fresh agent. Give it the full journal when
+continuing an investigation. To get an independent approach, give it just the
+parent, development evidence, constraints and objective. Withhold previous
+interpretations in that case. Both sessions need to know about unresolved
+correctness issues and which evidence is out of date.
+
+## What counts as progress
+
+Keep two commit IDs in the journal. Initially both point to the chosen baseline.
+
+- **Next parent** is where exploration resumes. A promising prototype can be
+  worth building on before we know whether it runs faster.
+- **Last confirmed version** is the fallback. Advance it only after correctness
+  checks and a repeatable measured gain against the previous confirmed version.
+  Record the initial baseline as the starting point, with no claim of improvement.
+
+This distinction lets the work continue cheaply. It also prevents a succession
+of estimated wins from becoming a performance claim.
+
+| Evidence at the end of the round | Decision |
+| --- | --- |
+| Wrong output, a changed trap or another correctness failure | Keep the parent if sound. Save a reproducer and identify the earliest affected commit. |
+| A promising estimate or an enabling change with a specific follow-up | The candidate may become the next parent. Mark it provisional and name what would disprove the idea. |
+| No clear advantage, or candidates measured on incompatible scales | Keep the parent. Preserve interesting alternatives for a comparison on common ground. |
+| A repeatable gain with correct behavior and acceptable compile and startup costs | Advance the confirmed version. Review it separately for integration. |
+| A later check overturns the estimate | Resume from the last sound confirmed version. Recheck any useful descendant changes independently. |
+
+If several provisional rounds accumulate, compare the whole result with the
+last confirmed version as well as its immediate parent. Check the original
+baseline occasionally to catch gradual regressions. A new upstream compiler
+revision starts a new comparison. Replay the candidate on it and compare with
+that revision unchanged before attributing any gain.
+
+## Spend CPU where it changes a decision
+
+Default to offline exploration. Reuse matching evidence and let agents devise
+inexpensive estimates. Record which revision, input, flags and target produced
+each artifact. A change to inlining can invalidate the block counts used to
+score a layout. If an input no longer matches, mark the estimate unavailable
+or explain the approximation. Missing data never triggers an automatic rerun.
+
+Agents can change their own diagnostics. The coordinator keeps the comparison
+inputs, expected results, reference compiler and scoring method independent of
+candidate changes. When a better estimate replaces an old one, rescore the
+parent and contenders together or leave the comparison open.
+
+Live profiling and benchmarking remain opt-in. When available, spend that budget
+on comparisons that could change the choice. Include the cost to compile and
+time to first output. Keep individual regressions visible. Repeated comparisons
+used to select parents are development evidence. Reserve fresh inputs for
+confirmation and keep the [full comparison with LLVM](native-policies.md#performance-goal)
+for a frozen milestone. Report any overlap with development workloads.
+
+## More than one candidate
+
+Independent attempts can run sequentially from the same commit. If several
+sessions run together, give each its own worktree and share a total CPU budget.
+Keep their build outputs separate and give each the same starting evidence.
+Avoid competing for the machine during timing runs.
+
+Two candidates can help in different places. Try a combined commit when the
+evidence warrants it. Compare the parent, each candidate alone and the combination.
+For example, an inliner might expose more opportunities for a selector while also
+causing spills. Adding the gains measured in isolation would miss both effects.
+Keep a reference to each contributing commit even if the combined patch needed
+manual changes.
+
+## Example handoff
+
+Suppose a candidate changes instruction selection. The emitted code is shorter
+on the development inputs. No program was timed. The next agent starts from that
+candidate and discovers that it keeps more values live across calls. It can fix
+the problem, try a different approach or go back to the confirmed version. It
+does not have to defend the earlier choice.
+
+The coordinator can use this journal entry for each round. Bracketed fields are
+filled in at handoff.
+
+```text
+Generation       [name]
+Started from     [commit]
+Candidates       [commits and their relationships]
+Comparison       [evaluator revision, inputs, target and commands]
+Evidence         [location, estimated and measured results kept separate]
+Correctness      [checks run, failures, reproducers and checks still pending]
+Decision         [what survived, why, and what would change the decision]
+Next parent      [commit and whether provisional]
+Last confirmed   [commit and evidence, or original baseline]
+Open questions   [uncertainties, rejected ideas and when to revisit them]
+Resources        [work already done and remaining budget]
+```
+
+Use a new branch name and worktree path for each attempt. For example, from
+the repository root with `PARENT` set to the recorded next commit, the coordinator
+can prepare a worktree and verify its starting point.
+
+```sh
+git worktree add -b native-trial-02a .worktrees/native-trial-02a "${PARENT:?set PARENT to the recorded commit}"
+git -C .worktrees/native-trial-02a rev-parse HEAD
+```
+
+Start a fresh session in that directory with a message like this.
+
+> Follow the brief in `docs/design/native-policies.md`. Your starting commit is
+> [commit], currently [status]. The last confirmed version is [commit].
+> Development evidence is in [location]. [Budget and reserved inputs.]
+> Choose your approach. Leave a reproducible candidate commit or explain why
+> you kept the parent. Report the evidence, regressions and remaining uncertainty.
+
+If the parent predates these documents, supply the brief separately. Stop when
+the budget is spent, the goal is met or the next decision needs unavailable
+evidence. Selecting a commit for the next generation leaves the default compiler
+unchanged. Merging it is a separate decision after [integration review](native-policies.md#integration).

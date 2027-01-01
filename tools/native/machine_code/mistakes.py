@@ -159,7 +159,7 @@ def says_no_to_others(compilers, source):
     """Whether a number that no mistake has is an error, and so is none at all."""
     for command in compilers.without(source):
         for instead in (['env', 'TWK_MISTAKE=999999'], ['env', 'TWK_MISTAKE=x'], ['env', '-u', 'TWK_MISTAKE']):
-            p = subprocess.run([*instead, command[-1]], capture_output=True, text=True)
+            p = subprocess.run([*instead, command[-1]], capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
             if p.returncode != 1 or 'error: TWK_MISTAKE' not in p.stderr:
                 return False
     return True

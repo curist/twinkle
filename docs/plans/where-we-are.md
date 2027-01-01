@@ -13,10 +13,7 @@ Its complete run was stopped before the end. The linter, the examples in the doc
 | What | State |
 | --- | --- |
 | Random programs, and the mistake "an error of the library has no text" | The tests were wrong. Fixed on `no-deno`, and these two were tried again |
-| `tests`, `test_limits` | What was running in C is named without its place, when a test reaches its limit or somebody presses Ctrl-C. `test-limits` has a fix |
-| The fix on `test-limits` | **Not to be merged yet.** The test "an error in a call" in `test_limits_check.py` was wrong and is corrected, but has not run since. And in `long_call_check.py`, the program `3_places_seen_twice` with `taken_in_a_stop` once did not end in 10 minutes, on a busy machine. Nobody knows why. Run it several times there and on `main`, to see if the branch is the cause |
-| `machine_code_mistakes` | No test notices the mistake "a number without a mistake is an error". Not looked at |
-| `costs` | 11 rows are above their limits. The compiler checks itself with 5.7% more instructions. On the same source it is 1% to 2% slower than `round-6`, and the source has grown. The language server needs 4% to 9% more instructions and 6% to 8% more memory, and nobody knows why yet. Do not raise the limits before that |
+| `costs` | 10 rows are above their limits, and one more passed narrowly. The causes are known: the source grew, and round-7 features cost more for each unit of source, above all the arguments of calls that the compiler and the language server keep, the scans of a completion, and other work on each node. The rows of the language server also move with the length of the temporary path of the check. Fix the regressions first, then raise the limits for what is growth |
 | Not run | `suite`, `make check-stage0`, `make seed-test`, Linux |
 
 ## Next, in this order

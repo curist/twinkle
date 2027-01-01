@@ -205,6 +205,15 @@ def measure(folder, limits):
                     print(f'left out, too little work: {name}, {count:,} instructions')
 
 
+def temporary_folder():
+    """The folder of the project to measure, at a fixed path length.
+
+    The server measures work over the absolute paths of the project, so a TMPDIR of another length changes its numbers.
+    A name of fixed length directly under /tmp keeps them the same on every machine; the random part keeps concurrent runs apart.
+    """
+    return tempfile.TemporaryDirectory(prefix='tw-costs-', dir='/tmp')
+
+
 def read_limits():
     with open(LIMITS) as f:
         lines = [x.rstrip('\n').split('\t') for x in f if x.strip() and not x.startswith('#')]
@@ -242,7 +251,7 @@ def main():
     assert compare({a: 100 * m}, {a: 100 * m, b: 2})[0] and compare({a: 100 * m, b: 2}, {a: 100 * m})[0]
     assert compare({a: 102 * m, b: 2}, {a: 100 * m, b: 2}) == ([], []) and compare({a: 90 * m}, {a: 100 * m})[1]
 
-    with tempfile.TemporaryDirectory() as folder:
+    with temporary_folder() as folder:
         found = {(name, unit): number for name, unit, number in measure(folder, read_limits())}
     if args.write:
         with open(LIMITS, 'w') as f:

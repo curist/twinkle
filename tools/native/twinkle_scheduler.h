@@ -236,6 +236,9 @@ void tw_look_at_stack(const struct task *t, void (*place)(tw_ref *), void (*word
 void tw_leave_call(struct tw_thread *t);
 // twinkle_trace.c. The same as `tw_trace_calls` behind those that are there, for a stack that is `moved` from where it belongs.
 void tw_trace_more_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack, ptrdiff_t moved);
+// The same from a place on, as `tw_switch` leaves it. The function that stopped there can be one of Twinkle: the C compiler puts functions of the runtime into
+// those that call them, and then no frame returns to it.
+void tw_trace_place(struct tw_trace *trace, const char *place, const struct tw_state *stack, ptrdiff_t moved);
 
 // twinkle_loop.c. The task that runs has ended.
 _Noreturn void tw_end_task(void);

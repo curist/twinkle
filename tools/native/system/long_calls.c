@@ -54,12 +54,14 @@ static void run_ends(void) { ADD(running, -1); }
 // ── Calls ─────────────────────────────────────────────────────────────────────────────────
 
 // Every thread that could give turns is in a call here, and somebody is ready. A call is only long when it was there at both looks, so one that begins
-// meanwhile proves nothing. Whoever asks looks again then.
+// meanwhile proves nothing. Whoever asks looks again then. The same for a task that becomes ready after the looks: no look took a call away for it yet.
 static void look_for_others(void) {
   int begun = GET(calls_begun);
+  bool ready_at_looks = true;
 #ifndef TW_LONG_CALLS
   for (int i = 0; i < 2; i++) {
     tw_lock_tasks();
+    ready_at_looks = ready_at_looks && tw_tasks.ready.first != 0;
     tw_look_at_turns();
     tw_unlock_tasks();
   }
@@ -69,7 +71,7 @@ static void look_for_others(void) {
   for (struct tw_thread *t = tw_tasks.idle; t; t = t->next_idle) idle++;
   bool nobody = tw_tasks.ready.first && tw_tasks.worker_count <= idle + (uint32_t)GET(in_calls);
   pthread_mutex_unlock(&tw_tasks.lock);
-  if (nobody && GET(calls_begun) == begun) wrong("a task is ready, and all threads are in calls");
+  if (nobody && ready_at_looks && GET(calls_begun) == begun) wrong("a task is ready, and all threads are in calls");
 }
 
 struct call {
@@ -222,6 +224,7 @@ static void take_it_out(void) {
     tw_lock_tasks();
     if (GET(in_calls)) tw_take_out_of_call(in_long_call);
     tw_unlock_tasks();
+    tw_check();
     sched_yield();
   }
 }
@@ -250,7 +253,11 @@ static void until_it_has_collected(int me) {
 static void taken_in_a_stop(int me) {
   static int who_collects_is_there;
   if (!me) {
-    while (!GET(who_collects_is_there)) sched_yield();
+    // A task runs here, so a collection may stop this thread; a loop waits with a check for that.
+    while (!GET(who_collects_is_there)) {
+      tw_check();
+      sched_yield();
+    }
     in_long_call = TW_STATE->room.thread;
     tw_while_taking = until_somebody_stops_all;
     call(until_it_has_collected, me);
@@ -259,7 +266,10 @@ static void taken_in_a_stop(int me) {
     tw_check();
   } else {
     SET(who_collects_is_there, 1);
-    until_it_is_taken(me);
+    while (!GET(in_the_middle)) {
+      tw_check();
+      sched_yield();
+    }
     for (int i = 0; i < 3; i++) new_number(i); // With TW_GC_EVERY=1.
     SET(went_on, 1);
   }

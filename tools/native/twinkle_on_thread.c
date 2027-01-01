@@ -189,7 +189,7 @@ void tw_trace_task_of_call(struct tw_trace *trace) {
     copy = t->copy;
   }
   ptrdiff_t moved = copy ? copy - place : 0;
-  tw_trace_more_calls(trace, TW_FRAME_OF_PLACE(place + moved), t->stack, moved);
+  tw_trace_place(trace, place, t->stack, moved);
   tw_unlock_tasks();
 }
 

@@ -43,6 +43,7 @@ throughput.
 |------|-------------|--------|---------|
 | Performance | Track compiled-program runtime performance, compiler performance, vector/order-by work, and dataframe benchmark context | In Progress | [performance/](performance/README.md) |
 | AWFY gaps | `towers` and `bounce`, the programs furthest behind Node: what was tried, what is not known, and how to start | Planned | [towers-and-bounce.md](towers-and-bounce.md) |
+| Native compiler experiments | Beat LLVM `-O2` while keeping `twk run` fast. The agent chooses the approach | Open | [Research brief](../design/native-policies.md), [generations and handoff](../design/native-generations.md), [optional branch layout example](branch-layout.md) |
 | Reuse between builds | Generate code again only for functions that changed, and check only modules that changed. Stable names and stable C files are done, the rest waits for a decision. Design: [per-module-compilation.md](../design/per-module-compilation.md) | In progress | [per-module-compilation.md](per-module-compilation.md) |
 
 

@@ -21,6 +21,8 @@ Language design notes, rationale, and open questions.
 - [values-in-parts.md](design/values-in-parts.md) — How `Option` and `Result` are passed without an object
 - [vector-tails.md](design/vector-tails.md) — How versions of a vector share the room behind their last element
 - [native-backend.md](design/native-backend.md) — Exploration of native programs through C: objects, garbage collection, calling C, and in which order
+- [Native compiler experiments](design/native-policies.md) — Open-ended research brief, comparison with LLVM `-O2` and criteria for integrating a result
+- [Generations of compiler experiments](design/native-generations.md) — How fresh sessions inherit code and evidence, compare candidates and choose the next starting commit
 - [running-from-memory.md](design/running-from-memory.md) — How the native `twk` will run programs and tests with its own machine code, without a C compiler: handing over the code, the runtime inside of `twk`, what still goes through C, steps, tests
 - [parallel-tasks.md](design/parallel-tasks.md) — How native programs can run tasks on several cores: alternatives, measurements, proposed text for the specification
 - [moving-objects.md](design/moving-objects.md) — Why a native program with free memory could run out of it, how objects move then, who may hold an address, tests
