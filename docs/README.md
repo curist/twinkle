@@ -3,6 +3,7 @@
 ## Language
 
 - [spec.md](spec.md) — Language specification (canonical reference)
+- [projects.md](projects.md) — Guide: `twinkle.toml`, and how to run tests
 - [API.md](API.md) — Built-in and standard-library API reference
 - [calling-c.md](calling-c.md) — Guide: how to use a C library in a native program
 - [contracts.md](contracts.md) — Builtin contract reference (`Stringify`, `Eq`, `Ord`, `Concat`)
