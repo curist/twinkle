@@ -543,7 +543,8 @@ An error prints the same text as on Wasm and through C. `boot/compiler/codegen/n
 - **From a call to the source:** where the C backend has a line of C, we have a number that grows by one when the place in the source changes. `lib/debug/native_positions.tw` does not notice the difference.
 - **Both are behind the constants of the code,** and each table of calls knows its functions by the distance from itself. So they can go into memory or a file as they are.
 - **The runtime wants the positions as an array with a name,** which the linker gives it. A program in memory has none, so `tools/native/machine_code/tables.c` keeps room for them and copies them there. A pointer in the runtime would do without the copy.
-- **A function that our optimizer has put into another one** has no line of its own, as on Wasm.
+- **A function that the optimizer on ANF has put into another one** has no line of its own, as on Wasm.
+- **One that went in place of a call on SSA** has its line as before. A step only has a number, and `native/sites.tw` says what it stands for: a place in the source, the function that it is in, and the call that this is in place of. The table of calls has a list of places for such a step, as it has for clang.
 
 For the compiler the tables are 1.0 MB behind 11.9 MB of code. Making them costs nothing that can be seen among all else.
 
@@ -718,9 +719,9 @@ The code of the compiler is 4% smaller. A comparison without a known answer is m
 
 ## Merging small functions into their callers
 
-The [proposal](inlining.md) says how it would choose.
+**Built on SSA, see [Inlining for our own machine code](inlining.md)** for how it chooses, what it brings and what it costs. This section is from before, and says what clang wins. All "ours" in it are without it.
 
-**Not built.** Clang does this for the C backend. For `strings` and `tail_calls` it explains a third of the gap between ours and `-O2`, for the compiler about a fifth. This is what it would take, and what each kind of function is worth.
+Clang does this for the C backend. For `strings` and `tail_calls` it explains a third of the gap between ours and `-O2`, for the compiler about a fifth. This is what it would take, and what each kind of function is worth.
 
 **What we have already** is `boot/compiler/opt/inline.tw`, which works on ANF for all backends. It copies a function of at most 16 operations without a loop, closure or deferred code. It leaves most calls alone, for these reasons:
 
@@ -774,7 +775,7 @@ error, should stay.
 ## The memory it takes to make code
 
 **Functions are finished one by one.** `whole_program` gets a function that makes something from the SSA form of each of them, and calls it right behind `make_ssa`. For machine code that is `compile`, which chooses instructions, gives out registers and writes bytes. So only the SSA form of one
-function for each task is in use. Tests give `whole_program` a function that changes nothing and get the SSA form of all. An error in one function does not keep the others from being tried, so all problems are still said at once.
+function for each task is in use, and besides the small functions that can go in place of calls and those that wait for somebody who still calls them. For the compiler these make the highest point 2.2 GB in place of 1.9 GB. Tests give `whole_program` a function that changes nothing and get the SSA form of all. An error in one function does not keep the others from being tried, so all problems are still said at once.
 
 For the code of the compiler, on January 1, 2027. The bytes are the same as before, with one thread and with several:
 
