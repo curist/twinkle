@@ -62,6 +62,31 @@ pub fn change(c: Client, name: String, text: String) Client {
   )
 }
 
+/// The client says that these files were changed, created or deleted on disk.
+pub fn changed_on_disk(c: Client, names: Vector<String>) Client {
+  changes := names.map(fn(name) {
+    json.object([("uri", c.uri(name)), ("type", .Int(2))])
+  })
+  c.server = .handle_message(
+    .Notification(
+      .{
+        method: "workspace/didChangeWatchedFiles",
+        params: .Some(json.object([("changes", .Array(changes))])),
+      },
+    ),
+  ).state
+  c
+}
+
+/// The messages that the client has for a file.
+pub fn errors_of(c: Client, name: String) Vector<String> {
+  c.server.last_published["file://${c.folder}/${name}"]
+    .map(fn(p) {
+      p.diagnostics.map(fn(d) { d.message })
+    })
+    .unwrap_or(["nothing published"])
+}
+
 /// Wait until the server has checked all that it wants to.
 pub fn pause(c: Client) Client {
   for c.server.diagnostics_pending {

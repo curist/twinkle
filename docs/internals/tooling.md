@@ -156,6 +156,18 @@ a label at each place, and help lines. The command line draws this report at the
 as text: the title, the label at the main place and the help lines. Labels at other places are
 `relatedInformation`, for an editor that can show it.
 
+#### Files that change outside of the editor
+
+`git checkout`, a formatter or a generator of code can change files that no editor tab shows. If the client can
+watch files (`workspace.didChangeWatchedFiles.dynamicRegistration`), the server asks it to do so for `**/*.tw` and
+`**/twinkle.toml`. After `workspace/didChangeWatchedFiles` it waits a moment for more such messages, and then checks the
+open files once. Each check looks at the files again (`boot/lib/source/disk.tw`), so the message only says that it
+is time for one, and the server does not remember which files changed. A file that is open counts as it is in the
+editor. Edits and requests come first, as with any other check.
+
+With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
+themselves, with any client, since an edit at an old place would destroy a file.
+
 ### Architecture requirements
 
 1. **Query-friendly pipeline** — re-run only affected stages on change

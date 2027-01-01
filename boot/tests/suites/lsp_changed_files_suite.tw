@@ -1,0 +1,524 @@
+//! Files that change on disk while an editor has others open: after `git checkout`, a formatter or a generator of code. The
+//! client tells the server of them, if it can.
+
+use @std.fs
+use @std.json
+use @std.json.{Json}
+use @std.path
+use @std.testing.assert as assert
+use @std.testing as runner
+use @std.time
+
+use lib.lsp.protocol
+use lib.lsp.server_core
+use lib.lsp.server_core.{Step}
+use tests.helpers.editor
+use tests.helpers.editor.{Client, marks}
+
+lib := "pub fn twice(n: Int) Int { n * 2 }\n"
+
+main := "use lib\nx: Int = lib.twice(4)\n"
+
+mismatch := "type mismatch: expected Int, found String"
+
+fn write(folder: String, name: String, text: String) {
+  place := path.join(folder, name)
+  fs.mkdirp(path.dirname(place)).ok().unwrap()
+  fs.write_text(place, text).ok().unwrap()
+}
+
+fn remove(folder: String, name: String) {
+  fs.remove(path.join(folder, name)).ok().unwrap()
+}
+
+/// A project on disk, with `main.tw` open and checked.
+fn in_project(test: fn(Client) Void!String) Void!String {
+  folder := fs.make_temp_dir().ok().unwrap()
+  defer fs.remove_all(folder).ok().unwrap()
+  write(folder, "twinkle.toml", "")
+  write(folder, "lib.tw", lib)
+  write(folder, "main.tw", main)
+  c := editor.in_folder(folder).open("main.tw", main).pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  test(c)
+}
+
+fn has_error(c: Client, name: String, part: String) Void!String {
+  assert.str_contains(c.errors_of(name).join("\n"), part)
+}
+
+fn test_change(c: Client) Void!String {
+  write(c.folder, "lib.tw", "pub fn double(n: Int) Int { n * 2 }\n")
+  c = .changed_on_disk(["lib.tw"]).pause()
+  try has_error(c, "main.tw", "twice")
+
+  // Of the same size, and probably in the same second.
+  write(c.folder, "lib.tw", "pub fn tripel(n: Int) Int { n * 3 }\n")
+  c = .changed_on_disk(["lib.tw"]).pause()
+  write(c.folder, "lib.tw", lib)
+  c = .changed_on_disk(["lib.tw"]).pause()
+  assert.equal(c.errors_of("main.tw"), [])
+}
+
+// The file that changes is not imported by an open one, but by one in between.
+fn test_change_far_away(c: Client) Void!String {
+  write(c.folder, "far.tw", "pub n := 1\n")
+  write(c.folder, "lib.tw", "use far\npub fn twice(n: Int) { far.n }\n")
+  c = .changed_on_disk(["far.tw", "lib.tw"]).pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  write(c.folder, "far.tw", "pub n := \"1\"\n")
+  c = .changed_on_disk(["far.tw"]).pause()
+  assert.equal(c.errors_of("main.tw"), [mismatch])
+}
+
+fn test_delete_and_create(c: Client) Void!String {
+  remove(c.folder, "lib.tw")
+  c = .changed_on_disk(["lib.tw"]).pause()
+  try has_error(c, "main.tw", "lib")
+  write(c.folder, "lib.tw", lib)
+  c = .changed_on_disk(["lib.tw"]).pause()
+  assert.equal(c.errors_of("main.tw"), [])
+}
+
+// An import that was never there.
+fn test_create(c: Client) Void!String {
+  c = .open("user.tw", "use new\ny: Int = new.n\n").pause()
+  try has_error(c, "user.tw", "new")
+  write(c.folder, "new.tw", "pub n := \"1\"\n")
+  c = .changed_on_disk(["new.tw"]).pause()
+  try assert.equal(c.errors_of("user.tw"), [mismatch])
+  try assert.equal(c.errors_of("main.tw"), [])
+  write(c.folder, "new.tw", "pub n := 1\n")
+  c = .changed_on_disk(["new.tw"]).pause()
+  assert.equal(c.errors_of("user.tw"), [])
+}
+
+// Where imports start depends on the place of `twinkle.toml`.
+fn test_project_file(c: Client) Void!String {
+  user := "use inner.lib\nz := lib.twice(1)\n"
+  write(c.folder, "inner/lib.tw", lib)
+  c = .open("inner/user.tw", user).pause()
+  try assert.equal(c.errors_of("inner/user.tw"), [])
+  write(c.folder, "inner/twinkle.toml", "")
+  c = .changed_on_disk(["inner/twinkle.toml"]).pause()
+  try has_error(c, "inner/user.tw", "inner")
+  remove(c.folder, "inner/twinkle.toml")
+  c = .changed_on_disk(["inner/twinkle.toml"]).pause()
+  assert.equal(c.errors_of("inner/user.tw"), [])
+}
+
+// An entry is a program of its own, so another one decides which uses there are, and which errors.
+fn test_entries(c: Client) Void!String {
+  write(c.folder, "b.tw", "use lib\npub type Shape = lib.Shape\npub fn size(s: Shape) Int { 2 }\n")
+  write(c.folder, "both.tw", "use a\nuse b\n")
+  shape := "${lib}pub type Shape = .{ n: Int }\n"
+  size := "use lib\npub type Shape = lib.Shape\npub fn size(s: Shape) Int { 1 }\n"
+  c = .open("lib.tw", shape).open("a.tw", size).pause()
+  try assert.equal(c.errors_of("a.tw"), [])
+  write(c.folder, "twinkle.toml", "[project]\nentries = [\"both.tw\"]\n")
+  c = .changed_on_disk(["twinkle.toml"]).pause()
+  has_error(c, "a.tw", "duplicate method")
+}
+
+// What is open in the editor counts, whatever the disk has.
+fn test_open_file(c: Client) Void!String {
+  c = .open("lib.tw", lib).change("lib.tw", "pub fn twice(n: Int) String { \"\" }\n").pause()
+  try assert.equal(c.errors_of("main.tw"), [mismatch])
+  write(c.folder, "lib.tw", "pub fn other() Int { 1 }\n")
+  c = .changed_on_disk(["lib.tw"])
+  try assert.is_false(c.server.diagnostics_pending)
+
+  // Together with a file that is not open, so the server does check.
+  write(c.folder, "far.tw", "pub n := 1\n")
+  c = .changed_on_disk(["lib.tw", "far.tw"]).pause()
+  try assert.equal(c.errors_of("main.tw"), [mismatch])
+  remove(c.folder, "lib.tw")
+  c = .changed_on_disk(["lib.tw", "far.tw"]).pause()
+  try assert.equal(c.errors_of("main.tw"), [mismatch])
+
+  // The disk counts again.
+  c = .close("lib.tw").pause()
+  has_error(c, "main.tw", "lib")
+}
+
+// An editor may write a URI in another way than this compiler does.
+fn test_open_file_with_another_uri(c: Client) Void!String {
+  uri := "file://${c.folder}/%6Dain.tw"
+  params := json.object([
+    ("changes", .Array([json.object([("uri", .Str(uri)), ("type", .Int(2))])])),
+  ])
+  step := c.server.handle_message(
+    .Notification(.{ method: "workspace/didChangeWatchedFiles", params: .Some(params) }),
+  )
+  assert.is_false(step.state.diagnostics_pending)
+}
+
+fn run_once(c: Client) Client {
+  c.server.diagnostics_deadline_ms = 0.0
+  c.server = .publish_due_diagnostics().state
+  c
+}
+
+fn test_many_files(c: Client) Void!String {
+  names := collect i in 0..40 {
+    "part_${i}.tw"
+  }
+  uses := names
+    .map(fn(name) {
+      "use ${name.replace(".tw", "")}\n"
+    })
+    .join("")
+  sum := names
+    .map(fn(name) {
+      "${name.replace(".tw", "")}.n"
+    })
+    .join(" + ")
+
+  for name in names {
+    write(c.folder, name, "pub n := 1\n")
+  }
+
+  c = .open("all.tw", "${uses}x := ${sum}\n").pause()
+  try assert.equal(c.errors_of("all.tw"), [])
+
+  // One message, and then one for each file.
+  for messages in [
+    [names],
+    names.map(fn(name) {
+      [name]
+    }),
+  ] {
+    for name in names {
+      write(c.folder, name, "pub n := \"1\"\n")
+    }
+
+    before := time.now()
+
+    for message in messages {
+      c = .changed_on_disk(message)
+    }
+
+    // There is time for more messages, and then one check for all of them.
+    try assert.is_true(c.server.diagnostics_deadline_ms > before + 100.0)
+    c = run_once(c)
+    try assert.is_false(c.server.diagnostics_pending)
+    try assert.is_true(c.errors_of("all.tw").len() > 0)
+
+    for name in names {
+      write(c.folder, name, "pub n := 1\n")
+    }
+
+    c = .changed_on_disk(names).pause()
+    try assert.equal(c.errors_of("all.tw"), [])
+  }
+
+  .Ok
+}
+
+// The check of an edit does not wait for the files, and a syntax error does not keep their errors back.
+fn test_while_typing(c: Client) Void!String {
+  c = .open("typed.tw", "x := 1\n").pause()
+  broken := fn(c: Client) { c.change("typed.tw", "x := (\n") }
+  told := fn(c: Client) {
+    c.changed_on_disk(["lib.tw"])
+  }
+
+  for types_first in [true, false] {
+    (first, second) := if types_first {
+      (broken, told)
+    } else {
+      (told, broken)
+    }
+    write(c.folder, "lib.tw", "pub fn twice(n: Int) String { \"\" }\n")
+    c = first(c)
+    deadline := c.server.diagnostics_deadline_ms
+    c = second(c)
+    try assert.is_true(c.server.diagnostics_tier == .ParseFirst)
+    if types_first {
+      try assert.equal(c.server.diagnostics_deadline_ms, deadline)
+    }
+
+    // First the syntax.
+    c = run_once(c)
+    try has_error(c, "typed.tw", "expected")
+    try assert.equal(c.errors_of("main.tw"), [])
+    c = .pause()
+    try assert.equal(c.errors_of("main.tw"), [mismatch])
+    try has_error(c, "typed.tw", "expected")
+
+    // After that, only the syntax is of interest until it is right.
+    c = .change("typed.tw", "x := ((\n")
+    try assert.is_true(c.server.diagnostics_tier == .Parse)
+    c = run_once(c)
+    try assert.is_false(c.server.diagnostics_pending)
+
+    write(c.folder, "lib.tw", lib)
+    c = .changed_on_disk(["lib.tw"]).change("typed.tw", "x := 1\n").pause()
+    try assert.equal(c.errors_of("main.tw"), [])
+    try assert.equal(c.errors_of("typed.tw"), [])
+  }
+
+  .Ok
+}
+
+// The message comes while the worker checks what was there before.
+fn test_during_a_check(c: Client) Void!String {
+  c = .change("main.tw", "${main}\n").pause().change("main.tw", main)
+  c.server.diagnostics_deadline_ms = 0.0
+  c.server.diagnostics_tier = .Full
+  checked := c.server.publish_due_diagnostics().state
+  write(c.folder, "lib.tw", "pub fn twice(n: Int) String { \"\" }\n")
+  round := c.server.diagnostics_round
+  c = .changed_on_disk(["lib.tw"])
+
+  // So the result is not taken, except for the cache.
+  try assert.is_true(c.server.diagnostics_round != round)
+  c.server = .take_over_checks(checked)
+  c = .pause()
+  assert.equal(c.errors_of("main.tw"), [mismatch])
+}
+
+// Nothing is open, so there is nobody to tell. What is opened later is checked anyway.
+fn test_nothing_open(c: Client) Void!String {
+  c = .close("main.tw").pause()
+  write(c.folder, "lib.tw", "pub fn twice(n: Int) String { \"\" }\n")
+  c = .changed_on_disk(["lib.tw"])
+  try assert.is_false(c.server.diagnostics_pending)
+  c = .open("main.tw", main).pause()
+  assert.equal(c.errors_of("main.tw"), [mismatch])
+}
+
+// ── Requests ────────────────────────────────────────────────────────
+requests := [
+  "textDocument/hover",
+  "textDocument/definition",
+  "textDocument/references",
+  "textDocument/rename",
+  "textDocument/prepareRename",
+  "textDocument/completion",
+  "textDocument/signatureHelp",
+  "textDocument/inlayHint",
+  "textDocument/documentSymbol",
+  "textDocument/semanticTokens/full",
+]
+
+fn symbols(c: Client, query: String) String {
+  params := json.object([("query", .Str(query))])
+  step := c.server.handle_message(
+    .Request(.{ id: .IntId(1), method: "workspace/symbol", params: .Some(params) }),
+  )
+  step.outgoing[0].to_string()
+}
+
+moved := "// One more line.\n/// Twice as many.\npub fn twice(number: Int) Int { number * 2 }\npub fn thrice(n: Int) Int { twice(n) + n }\n"
+
+// The answers are those of a server that never saw the old files.
+fn test_requests(c: Client) Void!String {
+  marked := "use lib\nx: Int = §lib§.§twice§(§4)§\n"
+  write(c.folder, "lib.tw", moved)
+  c = .changed_on_disk(["lib.tw"]).pause()
+  fresh := editor.in_folder(c.folder).open("main.tw", main).pause()
+
+  for method in requests {
+    for (offset, part) in marks(marked) {
+      a := c.ask(method, "main.tw", offset).result
+      b := fresh.ask(method, "main.tw", offset).result
+      try assert.ok(a == b, "${method} at `${part}`: expected ${b}, got ${a}")
+    }
+  }
+
+  try assert.equal(symbols(c, "thrice"), symbols(fresh, "thrice"))
+  assert.str_contains(symbols(c, "thrice"), "lib.tw")
+}
+
+// Edits at the places of old texts would destroy a file, so these look at the disk themselves. Nobody has told the
+// server.
+fn test_places_without_a_message(c: Client) Void!String {
+  at := main.index_of("twice").unwrap()
+  methods := ["textDocument/references", "textDocument/rename"]
+
+  // A file that the open one does not import, and that is gone later.
+  write(c.folder, "twinkle.toml", "[project]\nentries = [\"main.tw\", \"other.tw\"]\n")
+  other := "use lib\ny := lib.twice(1)\n"
+  write(c.folder, "other.tw", other)
+  c = .changed_on_disk(["other.tw"]).pause()
+  steps: Vector<fn() Void> = [
+    fn() { write(c.folder, "lib.tw", moved) },
+    fn() {
+      write(c.folder, "other.tw", "// Moved.\n${other}")
+    },
+    fn() { remove(c.folder, "other.tw") },
+    // The declaration is gone.
+    fn() { remove(c.folder, "lib.tw") },
+  ]
+
+  // Each alone, so that none is found because of another one.
+  for step in steps {
+    write(c.folder, "lib.tw", lib)
+    write(c.folder, "other.tw", other)
+    step()
+    fresh := editor.in_folder(c.folder).open("main.tw", main).pause()
+
+    for method in methods {
+      a := c.ask(method, "main.tw", at).result
+      b := fresh.ask(method, "main.tw", at).result
+      try assert.ok(a == b, "${method}: expected ${b}, got ${a}")
+    }
+  }
+
+  // The errors are left to the check that publishes them.
+  before := c.errors_of("main.tw")
+  write(c.folder, "lib.tw", "pub fn twice(n: Int) String { \"\" }\n")
+  c = c.ask(methods[0], "main.tw", at).client
+  try assert.equal(c.errors_of("main.tw"), before)
+  c = .change("main.tw", main).pause()
+  assert.equal(c.errors_of("main.tw"), [mismatch])
+}
+
+// Old places can be behind the end of the new text. These answers may be old, but there has to be one.
+fn test_shorter_file_without_a_message(c: Client) Void!String {
+  at := main.index_of("twice").unwrap()
+  c = c.ask("textDocument/definition", "main.tw", at).client
+
+  for step in [fn() { write(c.folder, "lib.tw", "") }, fn() { remove(c.folder, "lib.tw") }] {
+    step()
+
+    for method in requests {
+      answer := c.ask(method, "main.tw", at).result
+      try assert.ok(
+        answer.get("result").is_some() or answer.get("error").is_some(),
+        "${method}: ${answer}",
+      )
+    }
+
+    try assert.str_contains(symbols(c, "twice"), "result")
+  }
+
+  .Ok
+}
+
+// The names of modules come from the folders, without any check.
+fn test_names_of_modules(c: Client) Void!String {
+  text := "use l\n"
+  c = .change("main.tw", text)
+  found := fn() { c.ask("textDocument/completion", "main.tw", 5).result
+    .to_string()
+    .contains("\"lion\"") }
+  try assert.is_false(found())
+  write(c.folder, "lion.tw", lib)
+  try assert.is_true(found())
+  remove(c.folder, "lion.tw")
+  assert.is_false(found())
+}
+
+// ── Asking the client ───────────────────────────────────────────────
+fn start(watched_files: Json) Step {
+  capabilities := json.object([
+    ("workspace", json.object([("didChangeWatchedFiles", watched_files)])),
+  ])
+  state := server_core
+    .initial_state()
+    .handle_message(
+      .Request(
+        .{
+          id: .IntId(1),
+          method: "initialize",
+          params: .Some(json.object([("capabilities", capabilities)])),
+        },
+      ),
+    ).state
+  state.handle_message(.Notification(.{ method: "initialized", params: .None }))
+}
+
+fn test_registration() Void!String {
+  step := start(json.object([("dynamicRegistration", .Bool(true))]))
+  try assert.equal(step.outgoing.len(), 1)
+  request := step.outgoing[0]
+  try assert.equal(
+    try json.field("method", json.string()).decode(request),
+    "client/registerCapability",
+  )
+  registrations := try json
+    .field("params", json.field("registrations", json.raw().list()))
+    .decode(request)
+  try assert.equal(registrations.len(), 1)
+  try assert.equal(
+    try json.field("method", json.string()).decode(registrations[0]),
+    "workspace/didChangeWatchedFiles",
+  )
+  patterns := try json
+    .field(
+      "registerOptions",
+      json.field("watchers", json.field("globPattern", json.string()).list()),
+    )
+    .decode(registrations[0])
+  try assert.equal(patterns, ["**/*.tw", "**/twinkle.toml"])
+
+  id := case request.get("id").unwrap() {
+    .Str(id) => id,
+    _ => return .Err("the id is not a text"),
+  }
+  accepted := step.state.handle_message(
+    .Response(.{ id: .StringId(id), result: .Some(.Null), error: .None }),
+  )
+  try assert.equal(accepted.outgoing, [])
+  error := Option.Some(protocol.RpcError.{ code: -32601, message: "no such method", data: .None })
+  refused := step.state.handle_message(.Response(.{ id: .StringId(id), result: .None, error }))
+  try assert.equal(refused.outgoing.len(), 1)
+  try assert.equal(
+    try json.field("method", json.string()).decode(refused.outgoing[0]),
+    "window/logMessage",
+  )
+  try assert.str_contains(refused.outgoing[0].to_string(), "no such method")
+
+  // The answer to another request.
+  other := step.state.handle_message(.Response(.{ id: .StringId("x"), result: .None, error }))
+  assert.equal(other.outgoing, [])
+}
+
+fn test_client_that_cannot() Void!String {
+  for said in [Json.Null, json.object([("dynamicRegistration", .Bool(false))])] {
+    try assert.equal(start(said).outgoing, [])
+  }
+
+  .Ok
+}
+
+// A message that makes no sense changes nothing.
+fn test_wrong_message(c: Client) Void!String {
+  for params in [Option.None, .Some(Json.Null), .Some(json.object([("changes", .Array([]))]))] {
+    step := c.server.handle_message(
+      .Notification(.{ method: "workspace/didChangeWatchedFiles", params }),
+    )
+    try assert.is_false(step.state.diagnostics_pending)
+  }
+
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp changed files")
+    .test("a change", fn() { in_project(test_change) })
+    .test("a change behind another file", fn() { in_project(test_change_far_away) })
+    .test("a file that goes and comes back", fn() { in_project(test_delete_and_create) })
+    .test("a file that was missing", fn() { in_project(test_create) })
+    .test("a twinkle.toml that comes and goes", fn() { in_project(test_project_file) })
+    .test("other entries in twinkle.toml", fn() { in_project(test_entries) })
+    .test("a file that is open and edited", fn() { in_project(test_open_file) })
+    .test("another form of a URI", fn() { in_project(test_open_file_with_another_uri) })
+    .test("many files, in one message and in several", fn() { in_project(test_many_files) })
+    .test("a change while somebody types", fn() { in_project(test_while_typing) })
+    .test("a change during a check", fn() { in_project(test_during_a_check) })
+    .test("no file is open", fn() { in_project(test_nothing_open) })
+    .test("requests after a change", fn() { in_project(test_requests) })
+    .test("places in files without a message", fn() { in_project(test_places_without_a_message) })
+    .test(
+      "a file that gets shorter without a message",
+      fn() { in_project(test_shorter_file_without_a_message) },
+    )
+    .test("names of modules", fn() { in_project(test_names_of_modules) })
+    .test("the client is asked to watch files", test_registration)
+    .test("a client that cannot watch files", test_client_that_cannot)
+    .test("a message without files", fn() { in_project(test_wrong_message) })
+}
