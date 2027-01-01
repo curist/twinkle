@@ -4,15 +4,14 @@
 [![npm](https://img.shields.io/npm/v/%40twinkle-lang%2Ftwinkle)](https://www.npmjs.com/package/@twinkle-lang/twinkle)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Twinkle is a statically typed language with immutable values and everyday syntax. The same program
-can become a native program for macOS or Linux, or WebAssembly for Node.js and the browser.
+Twinkle is a statically typed language with immutable values. It compiles to WebAssembly GC, and to native
+programs for macOS and Linux.
 
 **Try it:** [Twinkle Playground](https://curist.github.io/twinkle/)
 
-## Why Twinkle
+## What it is like
 
-Immutable values make programs easier to trust: nobody can change what you hold. But they often come with a style in
-which a simple loop turns into a puzzle. Twinkle keeps the values and drops the puzzle:
+Values are immutable, variables are not. An assignment to a field or an element gives the variable a new value:
 
 ```twinkle
 type Player = .{ name: String, scores: Vector<Int> }
@@ -28,18 +27,18 @@ better := ada.with_bonus()
 println("${ada.scores} ${better.scores}") // [1, 2, 3] [11, 2, 3]
 ```
 
-It looks like a change, and it is a new value for one variable. `ada` stays as it was. Where nobody else
-holds the old value, the program reuses its memory instead of copying it.
+Code is written with loops, early returns, and functions called as methods.
 
-- **Plain code.** Loops, early returns, and functions called as methods: `ada.with_bonus()`.
-- **Types that help and stay out of the way.** They are inferred inside of functions. There is no `null` and there are no
-  exceptions: `Option` and `Result` say what can be missing or fail, `try` passes it on, and `case` has to cover everything.
-- **Few concepts.** No traits, no macros, no inheritance. Shared state that changes exists only where you ask for it, with `Cell`.
-- **Tasks and channels.** They read like ordinary code, without `async`. In native programs they run on all processors.
-- **Tools included.** `twk` is the compiler, formatter, linter, test runner and language server.
-- **Made with itself.** The compiler and its tools are written in Twinkle, and so is the garbage collector of native programs.
+- Types are inferred inside of functions. Records and enums are nominal, and functions and types can be generic.
+- There is no `null` and there are no exceptions. `Option` and `Result` are ordinary enums, `try` returns early, and `case` has to
+  be exhaustive.
+- `Vector` and `Dict` are persistent values. `Cell` holds state that changes.
+- There are no traits, no macros and no inheritance. A few built-in contracts stand behind interpolation, equality, ordering,
+  indexing, and `for`.
+- Tasks and channels need no `async`. In native programs, tasks run on several processors.
+- `twk` is the compiler, formatter, linter, test runner and language server. It is written in Twinkle.
 
-Twinkle is young, and it still changes in ways that break programs when that makes the language better.
+The language still changes, also in ways that break programs.
 
 ## A Larger Example
 
