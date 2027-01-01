@@ -4,14 +4,12 @@
 //
 // The model of a vector is the `Vector<Int>` of its keys, made by `collect` for each version. So
 // it never appends, and a wrong vector cannot have the same mistake as its model.
-use @std.proc
 use @std.testing.assert
 
 use commands.common.{format_compile_error}
 use compiler.always_copy.{always_copies}
 use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{own_TAIL, pv_ROOT, pv_TAIL, t_NODE, vi_OWN}
-use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_ir.{Instr}
 use tests.helpers.programs
 
@@ -494,7 +492,7 @@ fn in_every_place(n: Int) Result<Void, String> {
 // The exit code of the program `name` of `fixtures/vectors`, with other bodies for the functions
 // that are in `bodies`.
 fn run_fixture(name: String, bodies: Dict<String, Vector<Instr>>) Result<Int, String> {
-  linked := case programs.compile_entry_path("boot/tests/fixtures/vectors/${name}.tw") {
+  linked := case programs.compile_entry_to_run("boot/tests/fixtures/vectors/${name}.tw") {
     .Ok(artifacts) => programs.link(artifacts),
     .Err(err) => return .Err(format_compile_error(err)),
   }
@@ -509,7 +507,7 @@ fn run_fixture(name: String, bodies: Dict<String, Vector<Instr>>) Result<Int, St
     }
     try assert.equal(found, 1)
   }
-  .Ok(proc.run_wasm(emit_linked_wasm(linked, true), ["test"], ""))
+  .Ok(programs.run(programs.runnable_linked(linked), ["test"]))
 }
 
 // No type of the language has a value that is a null reference. The runtime must not depend on

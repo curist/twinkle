@@ -287,8 +287,8 @@ test "an import that the program needs is used" {
 
 test "an import that the program does not need is unused" {
   store := programs.prelude
-  e := ("e", "pub extern Math { fn abs(x: Float) Float }\npub foo := 3\n")
-  f := ("f", "pub extern Math { fn sqrt(x: Float) Float }\n")
+  e := ("e", "pub extern Math { fn log2(x: Float) Float }\npub foo := 3\n")
+  f := ("f", "pub extern Math { fn cbrt(x: Float) Float }\n")
   g := (
     "g",
     "extern Math { fn floor(x: Float) Float }\npub fn low(x: Float) Float { Math.floor(x) }\n",
@@ -299,22 +299,22 @@ test "an import that the program does not need is unused" {
     ("use e as x\nproc.exit(5)\n", "proc.exit(5)\n"),
     // Another module provides the function that is used.
     (
-      "use e\nuse f\nproc.exit(Math.sqrt(4.0).to_int())\n",
-      "use f\nproc.exit(Math.sqrt(4.0).to_int())\n",
+      "use e\nuse f\nproc.exit(Math.cbrt(8.0).to_int())\n",
+      "use f\nproc.exit(Math.cbrt(8.0).to_int())\n",
     ),
     (
-      "use e\nuse e.{foo}\nproc.exit(Math.abs(-3.0).to_int())\n",
-      "use e\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nuse e.{foo}\nproc.exit(Math.log2(8.0).to_int())\n",
+      "use e\nproc.exit(Math.log2(8.0).to_int())\n",
     ),
     // The program declares it itself.
     (
-      "use e\nextern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
-      "extern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nextern Math fn log2(x: Float) Float\nproc.exit(Math.log2(8.0).to_int())\n",
+      "extern Math fn log2(x: Float) Float\nproc.exit(Math.log2(8.0).to_int())\n",
     ),
     // What the module keeps to itself does not count.
     (
-      "use e\nuse g\nproc.exit(Math.abs(-3.0).to_int())\n",
-      "use e\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nuse g\nproc.exit(Math.log2(8.0).to_int())\n",
+      "use e\nproc.exit(Math.log2(8.0).to_int())\n",
     ),
   ] {
     try assert_fixed([("main", main), e, f, g], "unused-imports", expected, store)

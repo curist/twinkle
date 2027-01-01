@@ -8,7 +8,7 @@ use @std.fs
 use @std.path
 
 use commands.common.{format_compile_error}
-use compiler.artifacts.{PipelineArtifacts}
+use compiler.artifacts.{PipelineArtifacts, Target}
 use compiler.codegen.codegen
 use compiler.codegen.collector_check.{check_collector}
 use compiler.codegen.linker.{LinkedModule}
@@ -24,8 +24,15 @@ use tests.helpers.programs
 /// exactly once, or the change says something else than when it was written.
 pub type Edit = .{ file: String, from: String, to: String }
 
-/// The program `boot/tests/collector/<name>.tw`, with the collector it uses.
+/// The program `boot/tests/collector/<name>.tw`, with the collector it uses, for `programs.runnable`.
 pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, String> {
+  compile_for(programs.target, name, edits)
+}
+
+pub fn compile_for(target: Target, name: String, edits: Vector<Edit>) Result<
+  PipelineArtifacts,
+  String,
+> {
   sources := overlay.empty()
   for folder in ["collector", "tests/collector"] {
     for entry in try fs
@@ -42,7 +49,7 @@ pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, Stri
   state := analyze.new_state(base.env, base.store, sources, core_lib.root)
   program_steps.compile(fn() {
     module_compiler
-      .lower(id, state, .Wasm)
+      .lower(id, state, target)
       .map_err(fn(result) {
         format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env }))
       })

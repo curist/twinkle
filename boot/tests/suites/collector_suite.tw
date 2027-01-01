@@ -15,7 +15,7 @@ use tests.helpers.programs
 fn compiled(edits: Vector<Edit>) Result<Vector<Byte>, String> {
   artifacts := try collector_programs.compile("run_silently", edits)
   artifacts.strip_debug = true
-  .Ok(programs.emit_wasm(artifacts))
+  .Ok(programs.runnable(artifacts))
 }
 
 // The one without changes. Most tests run it, so the first of them compiles it for all.
@@ -30,15 +30,15 @@ fn run(args: Vector<String>) Result<Int, String> {
       p
     },
   }
-  .Ok(proc.run_wasm(program, ["run_silently"].concat(args), ""))
+  .Ok(programs.run(program, ["run_silently"].concat(args)))
 }
 
 // The collector as it is.
 fn passes(args: Vector<String>) Result<Void, String> {
   if try run(args) != 0 {
     // Once more, now with the message, which has the seed.
-    talking := programs.emit_wasm(try collector_programs.compile("run", []))
-    proc.run_wasm(talking, ["run"].concat(args), "")
+    talking := programs.runnable(try collector_programs.compile("run", []))
+    programs.run(talking, ["run"].concat(args))
     return .Err("this fails: ${args.join(" ")}")
   }
   .Ok
@@ -50,12 +50,24 @@ fn test_raw_memory() Result<Void, String> {
     "load an address of 32 bits",
     "store at an address of 32 bits",
     "load from null",
-    "copy to itself",
     "stop",
   ] {
     if try run(["raw_memory", name]) == 0 {
       return .Err("no error: ${name}")
     }
+  }
+  .Ok
+}
+
+// Only the copy of raw memory for Wasm looks whether the two ranges have something in common. The one for native programs checks nothing.
+fn test_copy_on_wasm() Result<Void, String> {
+  artifacts := try collector_programs.compile_for(.Wasm, "run_silently", [])
+  program := programs.emit_wasm(artifacts)
+  if proc.run_wasm(program, ["run_silently", "raw_memory", "everything"], "") != 0 {
+    return .Err("raw memory does not work")
+  }
+  if proc.run_wasm(program, ["run_silently", "raw_memory", "copy to itself"], "") == 0 {
+    return .Err("no error: copy to itself")
   }
   .Ok
 }
@@ -139,8 +151,7 @@ fn test_limit() Result<Void, String> {
 fn test_wrong_results() Result<Void, String> {
   for m in collector_mistakes.wrong_results {
     case m.noticed {
-      .ByTest(args, _) => if proc.run_wasm(try compiled(m.edits), ["run_silently"].concat(args), "")
-        == 0 {
+      .ByTest(args, _) => if programs.run(try compiled(m.edits), ["run_silently"].concat(args)) == 0 {
         return .Err("nobody notices: ${m.name}")
       },
       .ByCompiler(_) => return .Err("${m.name} is not for a test"),
@@ -267,6 +278,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("collector")
     .test("raw memory loads, stores, copies and clears", test_raw_memory)
+    .test("raw memory of Wasm refuses to copy to itself", test_copy_on_wasm)
     .test("programs cannot reach raw memory", test_not_for_programs)
     .test(
       "files beside the library cannot declare it either",

@@ -324,7 +324,8 @@ such an address the program splits if it has not yet, and then does what was ask
 
 **With C libraries it splits before it opens them.** A library can start threads or write something as soon as it is opened, and then a split is no longer safe. Such programs make the values of their modules for each test. Until there is a way for C libraries, such projects go through the C compiler, which does the same.
 
-**Tests that run Wasm** cannot pass in a native program, on either way. That is what keeps all tests of this repository from running natively, see [there](test-blocks.md#native-tests).
+**Tests that compile a program and run it** start it from memory too, as another process (`twinkle_runtime.run_image`, which is only for them). So nearly all tests of this repository run natively, and test our own generator. The few about Wasm itself
+need V8, see [there](test-blocks.md#native-tests).
 
 ## In which order
 
@@ -339,7 +340,7 @@ Each step works on its own.
 | 5, done on macOS | **`twk run`,** by the rule above, in `boot/commands/way_to_run.tw` | `run_check.py` and the tests below |
 | 6, done on macOS | **`twk test`,** by the same rule | `tests_check.py`, from memory and through C |
 | 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
-| 8 | **Linux on arm64,** in memory and as a file | The same tests in the container |
+| 8 | **Linux on arm64,** in memory and as a file | The same tests in the container. Until then the workflow `Native` runs all test blocks on Linux through the C compiler. After that none does by itself, so one file with C has to be among them |
 | 9 | **C libraries and callbacks,** after their own design. **x86-64** independently of it | |
 
 Linux comes before C libraries, since it is smaller. One thing has to be decided there: our code for tasks uses an instruction (`casal`) that every Apple processor has, but not every older one for Linux, such as the one in a Raspberry Pi 4. Either we demand it and say so when `twk` starts, or we write the longer form for all.

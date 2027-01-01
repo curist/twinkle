@@ -1254,7 +1254,7 @@ A frame that it has to give up has no position, in case it stays.
 
 Two backends for the same module are the best test we can have: **every program must behave the same in both.**
 
-1. Fixtures and the boot suite, compiled natively. Some tests of the suite run Wasm themselves. They are named in a list, and `tools/native/suite_check.py` makes sure that they and no others stop at that.
+1. Fixtures and the boot suite, compiled natively. A few tests are about Wasm itself. They are named in a list, and `tools/native/suite_check.py` makes sure that they and no others stop at that.
 2. `program_fuzz`, `vector_fuzz` and `library_check` with a choice of target.
 3. The compiler, built natively, must write exactly the same Wasm for itself as the Deno version does. This exercises almost everything at once.
 4. Modes of the collector, chosen when a program starts (`tools/native/twinkle_heap.c`): collect at every allocation, or every n-th; fill freed memory with a pattern; check
@@ -1314,7 +1314,7 @@ when everything works natively, but when this holds, measured against the versio
 | The same after a small change | 4.1 s | 4.0 s | under 1 s, by reusing results |
 | Start of an empty program | 23 ms | 2.5 ms | reached, keep it |
 | Size of `twk` | 78 MB | 9 MB | keep it near 10 MB, with traces and the C runtime |
-| `twk test` on the compiler's own suites | one core | several cores for running, but none of the tests that run Wasm | several cores, for compiling and for running |
+| `twk test` on the compiler's own suites | one core | several cores for running, but not the few tests about Wasm itself | several cores, for compiling and for running |
 | Memory while the compiler builds itself | to measure | to measure | clearly less |
 | Abilities | | | programs that stand alone, C libraries, tasks on all cores |
 
