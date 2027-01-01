@@ -76,6 +76,11 @@ pub fn with_range(s: Span, start: Int, end: Int) Span {
   }
 }
 
+/// Whether all of `inner` is in `outer`.
+pub fn encloses(outer: Span, inner: Span) Bool {
+  outer.start() <= inner.start() and inner.end() <= outer.end()
+}
+
 pub fn contains(s: Span, offset: Int) Bool {
   s.start() <= offset and offset < s.end()
 }

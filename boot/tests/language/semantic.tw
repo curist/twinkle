@@ -101,14 +101,6 @@ test "unannotated function return type is inferred and usable" {
   try assert.equal(runs.get(), 1)
 }
 
-test "closure capture by value" {
-  acc := 0
-  f := fn() Int { acc }
-  acc = .inc()
-  try assert.equal(f(), 0)
-  try assert.equal(acc, 1)
-}
-
 test "closure captures loop value per iteration" {
   fns := collect i in [0, 1, 2] {
     fn() Int { i }

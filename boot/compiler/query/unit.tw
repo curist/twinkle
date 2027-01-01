@@ -34,6 +34,7 @@ use compiler.query.uses
 use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
 use compiler.similar_names
+use compiler.stale_captures.{stale_captures}
 use compiler.test_blocks
 use compiler.uncalled_main.{uncalled_main}
 use compiler.unused_imports
@@ -762,6 +763,7 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
     .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(stale_captures(input.parsed.module, checked, text))
     .concat(uncalled_main(input.parsed.module))
     .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
   .{

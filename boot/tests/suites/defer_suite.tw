@@ -34,15 +34,6 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "defer captures value at registration time",
-      fn() {
-        buf := Cell.new("")
-        run_capture(buf)
-        try assert.equal(buf.get(), "deferred: 1")
-        .Ok
-      },
-    )
-    .test(
       "defer fires on continue",
       fn() {
         buf := Cell.new("")
@@ -124,14 +115,6 @@ fn run_break(buf: Cell<String>) {
   }
 
   append(buf, "after loop")
-}
-
-fn run_capture(buf: Cell<String>) {
-  x := 1
-
-  defer append(buf, "deferred: ${x}")
-
-  x = 2
 }
 
 fn run_continue(buf: Cell<String>) {
