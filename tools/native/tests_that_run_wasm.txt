@@ -573,3 +573,4 @@ tests/programs/vector_versions.tw: an owner grows and shrinks in place
 tests/programs/void_payload.tw: the program that stage0 runs too prints what is expected
 tests/programs/void_payload.tw: a payload starts on the line of its variant
 tests/programs/void_payload.tw: goes through tasks and channels
+tests/programs/void_payload.tw: has a text in both compilers

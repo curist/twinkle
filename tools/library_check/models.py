@@ -305,6 +305,7 @@ for name, code, args, result, model in [
     ('Float.to_string', 'a.to_string()', [Float], Text, js_number),
     ('Float.to_fixed', 'a.to_fixed(b)', [Float, Digits], Text, to_fixed),
     ('Bool.to_string', 'a.to_string()', [Bool], Text, lambda a: str(a).lower()),
+    ('Void.to_string', 'Void.to_string({})', [], Text, lambda: '{}'),
     ('String.to_string', 'a.to_string()', [Text], Text, lambda a: a),
     ('Int.from_string', 'Int.from_string(a)', [NumberText], OI, parse_int),
     ('Float.from_string', 'Float.from_string(a)', [DecimalText], Opt(Float), parse_float),

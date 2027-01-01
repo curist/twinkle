@@ -10,6 +10,7 @@ use @std.fs
 use @std.math
 use @std.path
 
+use lib.native.failures
 use lib.native.request.{Request}
 use lib.native.toolchain.{absolute}
 
@@ -34,9 +35,7 @@ pub fn open(req: Request) Result<Store, String> {
 
   case fs.mkdirp(folder) {
     .Ok(_) => .Ok(.{ folder, most_mb }),
-    .Err(_) => .Err(
-      "cannot make the folder '${folder}' for compiled files (TWINKLE_STORE chooses another)",
-    ),
+    .Err(err) => .Err(failures.cannot_write(folder, err.to_string())),
   }
 }
 
@@ -80,7 +79,7 @@ pub fn building_folder(store: Store) Result<String, String> {
   folder := path.join(store.folder, "building.${number.to_hex()}")
   case fs.mkdirp(folder) {
     .Ok(_) => .Ok(folder),
-    .Err(_) => .Err("cannot write into '${store.folder}'"),
+    .Err(err) => .Err(failures.cannot_write(store.folder, err.to_string())),
   }
 }
 

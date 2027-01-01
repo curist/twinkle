@@ -58,6 +58,7 @@ pub fn method_table_key(receiver_ty: MonoType, method_name: String) String? {
     .Float => .Some("Float"),
     .Bool => .Some("Bool"),
     .Byte => .Some("Byte"),
+    .Void => .Some("Void"),
     .String => .Some("String"),
     .Vector(_) => .Some("Vector"),
     .Dict(_, _) => .Some("Dict"),

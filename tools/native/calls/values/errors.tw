@@ -28,6 +28,9 @@ fn fail(which: String) {
       (code, _) := c.open_counter_always("bad")
       println(code)
     },
+    "negative length" => println(c.greeting_at().bytes(-1)),
+    "large length" => println(c.greeting_at().bytes(0x70000001)),
+    "null address" => println(c.never_nothing_at().bytes_until_zero()),
     "not utf8" => println(c.not_utf8()),
     _ => error("no case ${which}"),
   }
@@ -48,6 +51,13 @@ if which == "leaks" {
       code
     })
     _ := null.try_await()
+  }
+
+  // What the library copies them into for a moment.
+  for _ in 0..600 {
+    at := c.new_bytes(text)
+    _ := at.bytes_until_zero()
+    c.free_bytes(at)
   }
   println(c.peak_kilobytes() < 300000)
 } else {

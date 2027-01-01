@@ -1270,3 +1270,11 @@ case work(true) {
          deferred early\ndeferred b\ndeferred a\nerr early"
     );
 }
+
+/// The boot compiler runs the same program in its own tests.
+#[test]
+fn void_has_a_text() {
+    let source = include_str!("run/void_text.tw");
+    let expected = include_str!("run/void_text.expected");
+    assert_eq!(output_of("void-text", source), expected.trim_end());
+}

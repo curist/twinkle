@@ -14,7 +14,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 | `Float` | f64 | 64-bit floating-point |
 | `Bool` | i32 | Boolean (`true` / `false`) |
 | `Byte` | i32 | Single byte (0–255) |
-| `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2). A function declared to return it may end in any value, which is dropped (spec §7.10) |
+| `Void` | — | The type of what gives no result. Its only value is `{}` (spec §2). A function declared to return it may end in any value, which is dropped (spec §7.10) |
 | `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used mostly as a return type |
 
 ## Built-in Types
@@ -264,6 +264,7 @@ else gives the same result everywhere: arithmetic, `sqrt`, rounding, and how a `
 | `Float.to_string` | `fn(f: Float) String` | Shortest digits that read back as the same value, as in JavaScript: `1e21`, `NaN`, `Infinity`. Negative zero gives `0` |
 | `Float.to_fixed` | `fn(f: Float, digits: Int) String` | Format with exactly `digits` decimal places, rounded to nearest, with halves toward +∞. What is rounded is the number that `to_string` prints, so `1.45.to_fixed(1)` is `1.5`. Negative `digits` clamp to 0; NaN and the infinities give `NaN`, `Infinity` and `-Infinity` |
 | `Bool.to_string` | `fn(b: Bool) String` | Convert `Bool` to `String` |
+| `Void.to_string` | `fn(v: Void) String` | `{}`, so the text of `.Ok` for a `Result<Void, E>` is `Ok({})` |
 | `String.to_string` | `fn(s: String) String` | Identity (returns input) |
 | `Int.from_string` | `fn(s: String) Option<Int>` | Parse decimal digits with an optional `+` or `-`; `None` for anything else, also for spaces and for a number that does not fit in `Int` |
 | `Float.from_string` | `fn(s: String) Option<Float>` | Parse a whole string as a decimal number. Spaces around it and `Infinity` are accepted. `.None` if it is empty or not a number, `NaN` included |
@@ -632,7 +633,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`, `use @std.cffi`.
 
 ### `@std.crypto`
 
@@ -1677,3 +1678,28 @@ site (a `defer` runs when its enclosing `{ }` block exits). At top level, the mo
 initialization sequence acts as the enclosing block, so deferred cleanup runs when it
 completes. A freed region may be reused by the next `buffer.new` call (address-ordered
 free-list coalescing), so use-after-free silently reads or corrupts the next allocation.
+
+### `@std.cffi`
+
+What a program needs around [functions of C](calling-c.md), besides the declarations in a block `extern "c"`. **It works only in
+native programs:** a build to Wasm that uses it is an error.
+
+```tw
+use @std.cffi.{Address}
+
+extern "c" libc from "stdlib.h" {
+  fn getenv(name: String) Address?
+}
+
+fn variable(name: String) Vector<Byte>? {
+  libc.getenv(name).map(fn(address) { address.bytes_until_zero() })
+}
+```
+
+**Types:** `Address` is a pointer of C to anything. In a declaration it fits every pointer, as a parameter and as a result. Write
+`Address?` if it can be null.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `address.bytes(count)` | `fn(from: Address, count: Int) Vector<Byte>` | Copy the `count` bytes that start there. Traps if `count` is negative or more than a `Buffer` can have. Nothing can check that C has so many bytes there |
+| `address.bytes_until_zero()` | `fn(from: Address) Vector<Byte>` | Copy the bytes up to the first zero, without it. `String.from_utf8` makes a text of them |

@@ -39,7 +39,7 @@ MISTAKES = [
     ('texts are not copied when they are bound', C, r'length, SQLITE_TRANSIENT, SQLITE_UTF8', 'length, SQLITE_STATIC, SQLITE_UTF8', 'several values at once', 'expected text'),
     ('blobs are not copied when they are bound', C, r'bytes, length, SQLITE_TRANSIENT\)', 'bytes, length, SQLITE_STATIC)', 'several values at once', 'expected text'),
     ('a text is bound up to its first zero', C, r'bytes, length, SQLITE_TRANSIENT, SQLITE_UTF8', 'bytes, strlen(bytes), SQLITE_TRANSIENT, SQLITE_UTF8', 'zero bytes', 'expected text'),
-    ('a text is read up to its first zero', M, r'bytes_at\(from, statement\.column_length\(i\)\)\)\.map', 'bytes_at(from, from.map(fn(p) { p.length() }).unwrap_or(0))).map', 'values there and back',
+    ('a text is read up to its first zero', M, r'bytes_at\(from, statement\.column_length\(i\)\)\)\.map', 'from.map(fn(p) { p.bytes_until_zero() }).unwrap_or([])).map', 'values there and back',
      'expected text'),
     ('a statement too many is not ended', M, r'(only_comment\(rest.*\n)    _ := statement\.finalize\(\)\n', r'\1', 'wrong SQL', 'does not close the database'),
     ('the one behind it is not ended', M, r'(\.Some\(statement\) => \{\n)      _ := statement\.finalize\(\)\n', r'\1', 'wrong SQL', 'does not close the database'),
@@ -48,7 +48,6 @@ MISTAKES = [
      'does not close the database'),
     ('a statement is not reset', M, r'  _ := statement\.reset\(\)\n', '', 'an error in the middle', 'bad parameter|expected'),
     ('a database that did not open stays', M, r'(problem := connection\.problem\(code\)\n)    _ := connection\.close\(\)\n', r'\1', 'cannot be opened', 'expected 0, got'),
-    ('buffers for reading are not freed', M, r'(b := buffer\.new\(length\)\n)      defer b\.free\(\)\n', r'\1', 'large values', 'were not freed'),
     ('buffers for binding are not freed', M, r'(b := buffer\.from_bytes\(bytes\)\n)  defer b\.free\(\)\n', r'\1', 'large values', 'were not freed'),
     # Each call still has a turn, but not the transaction as a whole. Without any turns two tasks would be in SQLite at once, which can end in any way.
     ('others have their turn in the middle of a transaction', M, r'(    tx := new_database\(.*\)\n)((?:.*\n)*?)    _ := tx\.turn\.send\(true\)\n',
