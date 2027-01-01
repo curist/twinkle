@@ -109,6 +109,7 @@ twk build program.tw -o out.wasm
 twk check program.tw          # type-check only
 twk fmt program.tw            # format in place
 twk lint program.tw           # report lints and rewrites
+twk fix program.tw:12         # make the change that an editor offers on line 12
 ```
 
 ### Native programs

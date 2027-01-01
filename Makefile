@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes pattern-alternatives-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes made-text-mistakes variants-without-name-mistakes inside-expressions-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes pattern-alternatives-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes made-text-mistakes variants-without-name-mistakes inside-expressions-mistakes write-out-variants-mistakes bits-of-bools-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -32,6 +32,8 @@ help:
 	@printf '  make vector-trees-mistakes Check that the tests of the trees of vectors notice mistakes in them\n'
 	@printf '  make variants-without-name-mistakes  Check that the tests of where a variant ends up without its name notice mistakes\n'
 	@printf '  make inside-expressions-mistakes  Check that the tests of what an editor finds inside of expressions notice mistakes\n'
+	@printf '  make write-out-variants-mistakes  Check that the tests of writing out variants and of missing arms notice mistakes\n'
+	@printf '  make bits-of-bools-mistakes  Check that the tests of `|` between conditions notice mistakes\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make index-checks-mistakes  Check that the tests of indices out of range notice mistakes in their check\n'
@@ -209,6 +211,12 @@ semicolon-mistakes:
 
 variants-without-name-mistakes:
 	python3 tools/variants_without_name_mistakes.py
+
+write-out-variants-mistakes:
+	python3 tools/write_out_variants_mistakes.py
+
+bits-of-bools-mistakes:
+	python3 tools/bits_of_bools_mistakes.py
 
 inside-expressions-mistakes:
 	python3 tools/inside_expressions_mistakes.py

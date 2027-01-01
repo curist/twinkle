@@ -1,0 +1,127 @@
+//! `|`, `&` and `^` between conditions are one error each time, and an editor can write `or` and `and` instead.
+
+use @std.testing.assert
+
+use tests.helpers.quick_fixes
+
+head := "fn f(a: Bool, b: Bool, c: Bool, x: Int) Bool {\n  "
+
+// What a server says about a function with this body.
+fn messages(body: String) Vector<String> {
+  quick_fixes.messages([("main.tw", "${head}${body}\n}\n")])
+}
+
+fn of_operator(text: String, word: String) String {
+  "`${text}` works on the bits of an `Int`, not on conditions\nhelp: write `${word}` for `${text}`"
+}
+
+test "one error, wherever a condition stands" {
+  for body in [
+    "cond { x < 0 | x > 100 => true, _ => false }",
+    "if x < 0 | x > 100 { a } else { b }",
+    "for a | x == 1 { break }\n  a",
+    "found := a | b\n  if found { found } else { !found }",
+    "[a].filter(fn(y) { y | b }).len() == 1",
+    "n: Int = a | b\n  n == 1",
+    "a | b",
+    "a | b | c",
+    "!(a | b)",
+    "println(a | b)\n  a",
+  ] {
+    try assert.equal((body, messages(body)), (body, [of_operator("|", "or")]))
+  }
+  try assert.equal(messages("a & b & c"), [of_operator("&", "and")])
+  try assert.equal(messages("a ^ b"), [of_operator("^", "!=")])
+  for body in ["a & b | c", "a & b | c & a"] {
+    try assert.equal(
+      (body, messages(body)),
+      (
+        body,
+        [
+          "`&` and `|` work on the bits of an `Int`, not on conditions\nhelp: write `and` for `&` and `or` for `|`",
+        ],
+      ),
+    )
+  }
+}
+
+test "an operand with an error of its own" {
+  try assert.equal(messages("unknown | a").len(), 1)
+  try assert.equal(messages("unknown | unknown").len(), 2)
+  try assert.equal(messages("unknown & 1 | 2 == x").len(), 1)
+}
+
+test "other types have no bits either, and that is one error" {
+  for body in ["if 1.0 << 2 { a } else { b }", "if x | \"text\" { a } else { b }"] {
+    found := messages(body)
+    try assert.equal(found.len(), 1)
+    try assert.str_contains(found[0], "bitwise operator not supported for")
+  }
+
+  found := messages("if a | x { a } else { b }")
+  try assert.equal(
+    found,
+    [
+      "bitwise operator not supported for `Bool`\nhelp: between conditions write `or`, `and` or `!=`",
+    ],
+  )
+}
+
+test "variants" {
+  types := "type S = { A, B(Int), C }\n\n"
+  expected := [
+    "only an arm of a `case` can have several patterns with `|`\nhelp: write `case value { .First | .Second => result }`",
+  ]
+  for condition in [".A | .B(_x) | .C", ".A | .C", "S.A | S.B(1)"] {
+    text := "${types}fn f(s: S, _x: Int) Int {\n  cond {\n    ${condition} => 1,\n    _ => 2,\n  }\n}\n"
+    try assert.equal((condition, quick_fixes.messages([("main.tw", text)])), (condition, expected))
+  }
+}
+
+test "integers keep their operators" {
+  try assert.equal(messages("(x | 1 & 3 ^ 4) == x"), [])
+}
+
+// The body after the only action with the cursor at its start, or "" if there is none.
+fn fixed(body: String) String!String {
+  text := "${head}${body}\n}\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  offered := try quick_fixes.offered_at(state, "main.tw", text, head.len())
+
+  case offered.first() {
+    .Some(action) => {
+      try assert.equal(offered.len(), 1)
+      try assert.equal(
+        (action.text, quick_fixes.messages([("main.tw", action.text)])),
+        (action.text, []),
+      )
+      .Ok(action.text.slice(head.len(), action.text.len() - 3))
+    },
+    .None => .Ok(""),
+  }
+}
+
+test "the operators are replaced" {
+  for (body, expected) in [
+    ("a | b", "a or b"),
+    ("x < 0 | x > 100", "x < 0 or x > 100"),
+    ("a | b | c", "a or b or c"),
+    ("a & b | c & a", "a and b or c and a"),
+    ("(a | b) & c", "(a or b) and c"),
+    ("(a) | (b)", "(a) or (b)"),
+    // `or` would leave the `and` only its first operand.
+    ("a | b and c", "(a or b) and c"),
+    ("(a | b) and c", "(a or b) and c"),
+    ("a & b and c", "a and b and c"),
+    ("a | b or c", "a or b or c"),
+  ] {
+    try assert.equal((body, try fixed(body)), (body, expected))
+  }
+}
+
+// `!=` does not group as `^` does, and a comment can have the operator too.
+test "what the author has to change" {
+  for body in ["a ^ b", "a ^ b | c", "a // one | two\n  | b"] {
+    try assert.equal((body, try fixed(body)), (body, ""))
+  }
+}

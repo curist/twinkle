@@ -14,6 +14,7 @@ Done:
 * Remove an unused import, or all unused names of its `use`.
 * A1: add the missing arms of a `case`.
 * A2: import an unknown name.
+* Write out the variants that a `_` stands for.
 * Move a type to its own file.
 
 How it works:
@@ -58,10 +59,35 @@ other arms in the order of the declaration, qualified as those are, and laid out
 `case` on one line is broken into lines, except inside of a `\\` string.
 
 The patterns come from `boot/compiler/case_coverage.tw`, so they nest: `.Some(.Circle(_))`, or
-`(.None, _)` for a tuple.
+`(.None, _)` for a tuple. A payload that is a record gets a name from its type, as in `.Moved(position)`. It is `_`
+for any other type, and if two payloads would get the same name.
 
 Not offered: if more is missing than the checker lists, and for arms that give a value where the file has
 its own `error`, as nothing else fits every type.
+
+### Write Out the Variants (done)
+
+On a `_` in an arm of a `case`, or on a variable there that nothing uses, "write out the variants" puts those in its place that
+come to it: `.Push(_) | .Add | .Call(_)`. They are qualified as in the other arms. The kind is `refactor.rewrite`.
+`boot/compiler/catch_alls.tw` knows what comes to a pattern, and `boot/compiler/query/write_out.tw` makes the edit: the file
+as `twk fmt` writes it, and of that the lines that are not the same.
+
+Not offered:
+
+* for numbers, strings and `Bool`;
+* for a `_` in a tuple, or beside other payloads: that would take an arm for each combination;
+* for `.Some(_)` if no other arm looks into the payload, as nothing was chosen there;
+* if nothing comes to the `_`.
+
+### Without an Editor (done)
+
+`twk fix FILE:LINE` makes the change that an editor offers on this line: the fixes of the diagnostics that start there, and the
+variants of a `_`. If there are several it lists them, and `FILE:LINE:COLUMN` chooses. An import for an unknown name
+and moving a type are not among them yet: the first is a choice most times, and the second has more than one file.
+
+### `|` Between Conditions (done)
+
+`a | b` with conditions is an error, and the fix writes `or`, and `and` for `&`. There is none for `^`, since `!=` groups in another way.
 
 ### A2 — Import for an Unknown Name (done)
 

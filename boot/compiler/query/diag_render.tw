@@ -435,11 +435,16 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: operand_help(d.operator, d.left, d.right),
     },
-    .InvalidOperand(d) => simple_error(
-      "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
-      d.span,
-      .None,
-    ),
+    .InvalidOperand(d) => .{
+      severity: .Error,
+      title: "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
+      labels: [primary(d.span, .None)],
+      help_lines: if d.ty == .Bool and d.operation == "bitwise operator" {
+        ["between conditions write `or`, `and` or `!=`"]
+      } else {
+        []
+      },
+    },
     .TryOperandError(d) => simple_error(
       "try requires Option or Result, got `${fmt_ty(d.ty, names)}`",
       d.span,
@@ -593,6 +598,12 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       d.span,
       .Some("`${d.operator}` is not valid syntax"),
     ),
+    .BitsOfBools(d) => .{
+      severity: .Error,
+      title: d.title(),
+      labels: [primary(d.span, .None)],
+      help_lines: [d.help()],
+    },
     .UnreachableCaseArm(d) => .{
       severity: .Error,
       title: "unreachable case arm",

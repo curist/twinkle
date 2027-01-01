@@ -2333,7 +2333,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("bitwise") {
+          if m.contains("work on the bits") or m.contains("works on the bits") {
             found = true
           }
         }

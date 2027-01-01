@@ -5,6 +5,7 @@
 
 use @std.time
 
+use lib.source.bits_of_bools.{BitOperator}
 use lib.source.diagnostics.{
   DiagKind, ErrorDiag, HalfKind, NameHint, TextProblem, error_with_help, has_errors,
 }
@@ -6714,11 +6715,11 @@ fn synth_binary(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
     .Le => synth_cmp_op(op, lhs, rhs, s, ctx, diags),
     .Gt => synth_cmp_op(op, lhs, rhs, s, ctx, diags),
     .Ge => synth_cmp_op(op, lhs, rhs, s, ctx, diags),
-    .BitAnd => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .BitOr => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .BitXor => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .Shl => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .Shr => synth_bitwise_op(lhs, rhs, s, ctx, diags),
+    .BitAnd => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .BitOr => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .BitXor => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .Shl => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .Shr => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
     _ => synth_arith_op(op, lhs, rhs, s, ctx, diags),
   }
 }
@@ -7626,10 +7627,101 @@ fn operator_metas(ctx: InferCtx, o: OpenOperator) Vector<Int> {
   [o.left, o.right, o.ret].fold([], fn(ids: Vector<Int>, ty) { metas_of(zonk(ty, ctx.subst), ids) })
 }
 
-fn synth_bitwise_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+fn synth_bitwise_op(
+  op: BinOp,
+  lhs: Expr,
+  rhs: Expr,
+  s: Span,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) SynthOut {
+  if op == .BitOr and is_like_pattern(lhs) and is_like_pattern(rhs) {
+    return ctx.failed(
+      s,
+      error_with_help(
+        s,
+        "only an arm of a `case` can have several patterns with `|`",
+        ["write `case value { .First | .Second => result }`"],
+      ),
+      diags,
+    )
+  }
+
   lr := ctx.synth(lhs, diags)
   rr := lr.ctx.synth(rhs, lr.diags)
-  rr.ctx.synth_operator(.Bitwise, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  ctx = rr.ctx
+  left := zonk(lr.ty, ctx.subst)
+  right := zonk(rr.ty, ctx.subst)
+
+  are_conditions := [left, right].all(fn(ty) { ty == .Bool or is_meta_var(ty) })
+    and (left == .Bool or right == .Bool or ctx.is_from_failed(left) and ctx.is_from_failed(right))
+
+  if is_between_bits(op) and are_conditions {
+    return ctx.bits_of_bools(op, lhs, rhs, s, rr.diags)
+  }
+
+  out := ctx.synth_operator(.Bitwise, left, lhs.span, right, rhs.span, s, rr.diags)
+
+  // The result of a wrong operator is no second error, nor is that of an operator on one.
+  if out.diags.len() > rr.diags.len() or ctx.is_from_failed(left) or ctx.is_from_failed(right) {
+    m := out.ctx.fresh_meta()
+    return .{ ty: m.ty, ctx: m.ctx.note_failed(m.ty, s), diags: out.diags }
+  }
+
+  out
+}
+
+// Whether `&`, `|` or `^`, for each of which conditions have another operator.
+fn is_between_bits(op: BinOp) Bool {
+  case op {
+    .BitAnd => true,
+    .BitOr => true,
+    .BitXor => true,
+    _ => false,
+  }
+}
+
+// A variant, or several of them with `|`.
+fn is_like_pattern(expr: Expr) Bool {
+  case expr.kind {
+    .Variant(_, _) => true,
+    .Field(_, name) => name[0].is_upper(),
+    .Call(callee, _) => case callee.kind {
+      .Field(_, _) => is_like_pattern(callee),
+      _ => false,
+    },
+    .Binary(.BitOr, left, right) => is_like_pattern(left) and is_like_pattern(right),
+    _ => false,
+  }
+}
+
+// One error for all operators of an expression such as `a & b | c`.
+fn bits_of_bools(ctx: InferCtx, op: BinOp, lhs: Expr, rhs: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+  operators := [BitOperator.{ text: op.symbol(), after: lhs.span.end(), before: rhs.span.start() }]
+
+  has_error := [lhs, rhs].any(fn(e) { ctx.type_map[e.id]
+    .map(fn(ty) { ctx.is_from_failed(ty) })
+    .unwrap_or(false) })
+
+  for operand in [rhs, lhs] {
+    case diags.last() {
+      .Some(.Error(.BitsOfBools(inner))) => if inner.span == operand.span {
+        operators = .concat(inner.operators)
+        diags = .drop_last()
+      },
+      _ => {},
+    }
+  }
+
+  // An operand has an error of its own, such as an unknown name.
+  if has_error and operators.len() == 1 {
+    m := ctx.fresh_meta()
+    return .{ ty: m.ty, ctx: m.ctx.note_failed(m.ty, s), diags }
+  }
+
+  // As in the source.
+  operators = .sort_by(fn(a, b) { a.after.compare(b.after) })
+  ctx.failed(s, .Error(.BitsOfBools(.{ span: s, operators, is_in_and: false })), diags)
 }
 
 fn arithmetic_op_name(op: BinOp) String {
@@ -7771,6 +7863,14 @@ fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<D
 
   for operand in chain.operands {
     r := ctx.synth(operand, diags)
+    case r.diags.last() {
+      .Some(.Error(.BitsOfBools(d))) => if op == .LogicalAnd and d.span == operand.span {
+        d.is_in_and = has_no_parentheses(operand)
+        r.diags[r.diags.len() - 1] = .Error(.BitsOfBools(d))
+      },
+      _ => {},
+    }
+
     u := r.ctx.unify(r.ty, MonoType.Bool, operand.span, r.diags)
     ctx = u.ctx
     diags = u.diags
@@ -7781,6 +7881,13 @@ fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<D
   }
 
   .{ ty: MonoType.Bool, ctx, diags }
+}
+
+fn has_no_parentheses(expr: Expr) Bool {
+  case expr.kind {
+    .Binary(_, left, _) => left.span.start() == expr.span.start(),
+    _ => false,
+  }
 }
 
 // The types of the side that was checked first and of the other one.

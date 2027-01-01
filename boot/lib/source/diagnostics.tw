@@ -7,6 +7,7 @@
 use compiler.mono_type.{MonoType}
 use compiler.spelling.{Named}
 
+use .bits_of_bools.{BitsOfBools}
 use .missing_arms.{MissingArms}
 use .report.{SuggestedFix}
 use .span.{Span}
@@ -237,6 +238,8 @@ pub type ErrorDiag = {
   CondDefaultNotLast(.{ span: Span }),
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
+  // `|` and the like between conditions.
+  BitsOfBools(BitsOfBools),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
   // One of several patterns of an arm binds fewer names than the others. Each of `missing` has the place where the first
   // of them binds it.
@@ -365,6 +368,7 @@ pub fn span(kind: DiagKind) Span {
       .CondDefaultNotLast(d) => d.span,
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
+      .BitsOfBools(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
       .AlternativeWithoutNames(d) => d.span,
       .AlternativeTypes(d) => d.span,
@@ -387,6 +391,12 @@ pub fn span(kind: DiagKind) Span {
 pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
   case kind {
     .Error(.MissingVariants(d)) => d.missing
+      .fix(source)
+      .map(fn(fix) {
+        [fix]
+      })
+      .unwrap_or([]),
+    .Error(.BitsOfBools(d)) => d
       .fix(source)
       .map(fn(fix) {
         [fix]
