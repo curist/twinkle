@@ -1,0 +1,62 @@
+//! A closure and a `defer` take the value that a variable has when they are made. The linter would point at each of them
+//! here, so this is a program of its own and no test block. It ends with 0 if all values are right.
+
+use @std.proc
+
+type Point = .{ x: Int, y: Int }
+
+fn closure_before_changes() Bool {
+  x := 1
+  f := fn() Int { x }
+  x = 2
+  x = 3
+  f() == 1 and x == 3
+}
+
+fn closures_with_a_change_between() Bool {
+  x := 10
+  f := fn() Int { x }
+  x = 20
+  g := fn() Int { x }
+  f() == 10 and g() == 20
+}
+
+fn part_of_a_value() Bool {
+  p := Point.{ x: 1, y: 2 }
+  xs := [1, 2]
+  f := fn() Int { p.x + xs[0] }
+  p.x = 10
+  xs[0] = 20
+  f() == 2 and p.x + xs[0] == 30
+}
+
+fn write_later(buf: Cell<String>) {
+  x := 1
+  defer buf.set("deferred: ${x}")
+  x = 2
+  buf.set("body: ${x}")
+}
+
+fn with_defer() Bool {
+  buf := Cell.new("")
+  write_later(buf)
+  buf.get() == "deferred: 1"
+}
+
+at_top := 1
+take := fn() Int { at_top }
+at_top = 2
+
+all := [
+  closure_before_changes(),
+  closures_with_a_change_between(),
+  part_of_a_value(),
+  with_defer(),
+  take() == 1 and at_top == 2,
+]
+println(all)
+proc.exit(if all.contains(false) {
+  1
+} else {
+  0
+})

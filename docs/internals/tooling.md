@@ -110,6 +110,16 @@ twk lint --only=unused-vars file.tw
   It does not run, as a program runs the statements at its top level.
   `twk run` says the same of the entry, on stderr, before the program starts.
 
+### A rule about closures
+
+- `stale-capture`: a closure or a `defer` took the value of a variable, the
+  variable gets a new one, and the closure can still run after that. It has
+  the old value then. In a loop, the change can be in one round and the call in
+  the next. What a closure is only given to, as `map`, calls it at once, so it
+  counts only if its result can have the closure in it. Not seen: a closure
+  that a function or a `Cell` keeps, one that another variable got from the
+  first, and one in a pattern as `(get, set) := ...`.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the

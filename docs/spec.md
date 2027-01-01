@@ -791,6 +791,9 @@ Consequences:
   fns[2]()  // 2
   ```
 
+* **A closure in a variable keeps the old value.** The linter points at one that can run after
+  the variable got a new value (rule `stale-capture`), as most languages would have the new one there.
+
 * **A closure cannot rebind a captured variable** — `x = ...` targets local
   bindings in the current function, so assigning to an outer variable is a
   compile-time error. For shared mutable state, capture a `Cell<T>`: the closure

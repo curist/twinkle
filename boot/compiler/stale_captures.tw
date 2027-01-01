@@ -1,0 +1,682 @@
+//! The lint rule `stale-capture`: a closure takes the value of a variable when it is made. If the variable gets a new
+//! value after that, the closure keeps the old one: `n := 1  f := fn() { n }  n = 2  f()` gives 1. In most languages it
+//! would be 2.
+//!
+//! It reports a closure that the program still has after the change, in a variable that it mentions there. So it says
+//! nothing about a closure that is only given to a call, as `xs.map(fn(x) { x + n })`, unless the variable keeps what
+//! that gives and a function can be in it. A `defer` takes values in the same way, and always runs later.
+
+use compiler.ast.{
+  Block, CollectExpr, Expr, ForStmt, Module, Pattern, RecordEntry, Stmt, param_variables,
+}
+use compiler.builtin_refs
+use compiler.check_result.{CheckResult}
+use compiler.lint_finding.{LintFinding}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.type_util.{contains_var}
+use lib.source.span.{Span}
+
+rule := "stale-capture"
+
+type Ctx = .{ checked: CheckResult, source: String }
+
+// What a name stands for at a place, as an index into `Seen.variables`. `block_end` is where the block ends whose `defer` run there,
+// and `loop_end` where the loop ends, if there is one around it.
+type Scope = .{ names: Dict<String, Int>, block_end: Int, loop_end: Int? }
+
+type Variable = .{ name: String, at: Int }
+
+// `path` has the fields that are named after the variable: `a` and `b` in `x.a.b`.
+type Mention = .{ variable: Int, path: Vector<String>, span: Span }
+
+// A new value for a variable, or something that takes the place of all that was in it.
+type Change = .{ variable: Int, path: Vector<String>, span: Span, replaces: Bool }
+
+// Something took a value at `taken`, and was done at `done`.
+type Taken = .{ taken: Mention, done: Span, later: Later }
+
+// It is in a part of a variable, or runs at the end of its block.
+type Later = { Held(Held), Deferred(Int) }
+
+type Held = .{ variable: Int, path: Vector<String>, inside: Inside }
+
+// A closure in a value, and the part where it is. `calls` got it, and may have kept it in what they gave, or not.
+type Inside = .{ closure: Expr, path: Vector<String>, calls: Vector<Expr> }
+
+// A block that is left at its end, and does not go on with what stands before `until`. `again` is for `continue`.
+type Exit = .{ block: Span, until: Int, again: Bool }
+
+// The names of a function or of the top level, with what happens to them. All places are those in the text.
+type Seen = .{
+  variables: Vector<Variable>,
+  mentions: Vector<Mention>,
+  changes: Vector<Change>,
+  takings: Vector<Taken>,
+  // What each closure mentions, by its id. Its own variables do no harm, as nothing changes them after it.
+  closures: Dict<Int, Vector<Mention>>,
+  loops: Vector<Span>,
+  // Only one of each of these runs.
+  branches: Vector<Vector<Span>>,
+  exits: Vector<Exit>,
+}
+
+pub fn stale_captures(module: Module, checked: CheckResult, source: String) Vector<LintFinding> {
+  ctx := Ctx.{ checked, source }
+  at_top := collect item in module.items {
+    case item {
+      .Stmt(stmt) => stmt,
+      _ => continue,
+    }
+  }
+  end := source.len()
+  found: Vector<LintFinding> = []
+  if at_top.fold(no_signs, signs_in_stmt) == both_signs {
+    found = ctx.findings(ctx.statements(nothing(), outside(end), at_top)._0)
+  }
+
+  for item in module.items {
+    case item {
+      .Function(decl) => if signs_in_block(no_signs, decl.body) == both_signs {
+        (seen, scope) := nothing().bind(
+          outside(end),
+          param_variables(decl.params),
+          decl.span.start(),
+        )
+        found = .concat(ctx.findings(ctx.block(seen, scope, decl.body)))
+      },
+      _ => {},
+    }
+  }
+
+  found
+}
+
+// Most functions have no closure or `defer`, or give no variable a new value. There is nothing to follow in those.
+type Signs = .{ takes: Bool, changes: Bool }
+
+no_signs: Signs = .{ takes: false, changes: false }
+
+both_signs: Signs = .{ takes: true, changes: true }
+
+fn signs_in_block(found: Signs, b: Block) Signs {
+  b.fold_block(found, signs_in_stmt, signs_in_expr)
+}
+
+fn signs_in_stmt(found: Signs, s: Stmt) Signs {
+  case s {
+    .Let(ls) => found.changes = found.changes or ls.is_rebind,
+    .Defer(_) => found.takes = true,
+    _ => {},
+  }
+
+  s.fold_stmt(found, signs_in_expr, signs_in_block)
+}
+
+fn signs_in_expr(found: Signs, e: Expr) Signs {
+  case e.kind {
+    .Closure(_, _, _) => found.takes = true,
+    .Binary(.Assign, _, _) => found.changes = true,
+    _ => {},
+  }
+
+  e.fold_parts(found, signs_in_expr, signs_in_block)
+}
+
+fn nothing() Seen {
+  .{
+    variables: [],
+    mentions: [],
+    changes: [],
+    takings: [],
+    closures: Dict.new(),
+    loops: [],
+    branches: [],
+    exits: [],
+  }
+}
+
+fn outside(end: Int) Scope {
+  .{ names: Dict.new(), block_end: end, loop_end: .None }
+}
+
+// ── What is wrong ───────────────────────────────────────────────────
+fn findings(ctx: Ctx, seen: Seen) Vector<LintFinding> {
+  collect t in seen.takings {
+    change := case seen.changes.find(fn(c) { seen.is_missed(t, c) and ctx.is_kept_by_calls(t) }) {
+      .Some(c) => c,
+      .None => continue,
+    }
+
+    name := seen.variables[t.taken.variable].name
+    .{ span: t.taken.span, message: ctx.message(name, t, change), rule, edits: [] }
+  }
+}
+
+fn message(ctx: Ctx, name: String, t: Taken, change: Change) String {
+  (taker, when) := case t.later {
+    .Held(_) => ("this function", "it was made"),
+    .Deferred(_) => ("this `defer`", "it was reached"),
+  }
+  line := ctx.source.slice(0, change.span.start()).split("\n").len()
+  "${taker} keeps the value that `${name}` had when ${when}, and does not see the new one from line ${line}; write it after the change, or keep the value in a `Cell`"
+}
+
+// Whether one of them is a part of the other, or both are the same.
+fn overlap(a: Vector<String>, b: Vector<String>) Bool {
+  common := a.len().min(b.len())
+  a.slice(0, common) == b.slice(0, common)
+}
+
+// Whether the closure or `defer` can run after the change, and has the value from before it.
+fn is_missed(seen: Seen, t: Taken, c: Change) Bool {
+  if c.variable != t.taken.variable or !overlap(c.path, t.taken.path) {
+    return false
+  }
+
+  h := case t.later {
+    .Deferred(end) => return c.span.end() <= end and seen.comes_after(c.span, t.done),
+    .Held(h) => h,
+  }
+  around := seen.loops.filter(fn(l) { l.encloses(c.span)
+    and l.encloses(t.done) and seen.variables[c.variable].at < l.start() })
+  seen.mentions
+    .filter(fn(m) { m.variable == h.variable and overlap(m.path, h.path) and !seen.is_passed_on(m) })
+    .any(fn(usage) {
+      // What is made in each round has the value of its round, which is what somebody wants who uses it after the loop.
+      around.all(fn(l) { l.encloses(usage.span) })
+        and (seen.comes_after(c.span, t.done) and seen.comes_after(usage.span, c.span)
+        and seen.is_kept(h, t.done.end(), usage.span.start())
+          or seen.loops.any(fn(l) { seen.is_used_in_next_round(l, h, t, c, usage) }))
+    })
+}
+
+// `xs` in `xs = xs.append(f)`.
+fn is_passed_on(seen: Seen, m: Mention) Bool {
+  seen.changes.any(fn(c) { c.variable == m.variable and c.span.encloses(m.span) })
+}
+
+fn is_used_in_next_round(seen: Seen, l: Span, h: Held, t: Taken, c: Change, usage: Mention) Bool {
+  l.encloses(c.span)
+    and l.encloses(usage.span) and seen.variables[h.variable].at < l.start()
+    and seen.variables[c.variable].at < l.start() and t.done.end() <= l.end()
+    and seen.is_kept(h, l.start(), l.end()) and seen.goes_round(c)
+}
+
+// Whether nothing takes the place of the closure from `from` to `to`.
+fn is_kept(seen: Seen, h: Held, from: Int, to: Int) Bool {
+  !seen.changes.any(fn(c) { c.replaces
+    and c.variable == h.variable and c.path.len() <= h.path.len() and overlap(c.path, h.path)
+    and from <= c.span.start() and c.span.start() <= to })
+}
+
+// Whether `later` can run after `first`, as it stands further down.
+fn comes_after(seen: Seen, later: Span, first: Span) Bool {
+  place := fn(branches: Vector<Span>, span: Span) {
+    branches.position(fn(b) { b.encloses(span) })
+  }
+
+  first.end() <= later.start()
+    and !seen.branches.any(fn(branches) {
+      case (place(branches, first), place(branches, later)) {
+        (.Some(a), .Some(b)) => a != b,
+        _ => false,
+      }
+    })
+    and !seen.exits.any(fn(e) { e.block.encloses(first)
+      and !e.block.encloses(later) and later.start() < e.until })
+}
+
+fn goes_round(seen: Seen, c: Change) Bool {
+  !seen.exits.any(fn(e) { !e.again and e.block.encloses(c.span) })
+}
+
+// ── What a body does ────────────────────────────────────────────────
+// A variable for the name, known from `at` on.
+fn bind(seen: Seen, scope: Scope, names: Vector<String>, at: Int) (Seen, Scope) {
+  for name in names {
+    scope.names[name] = seen.variables.len()
+    seen.variables = .append(.{ name, at })
+  }
+
+  (seen, scope)
+}
+
+fn block(ctx: Ctx, seen: Seen, scope: Scope, b: Block) Seen {
+  scope.block_end = b.span.end()
+  (after, inner) := ctx.statements(seen, scope, b.stmts)
+  after = case b.tail {
+    .Some(tail) => ctx.expr(after, inner, tail),
+    .None => after,
+  }
+
+  exit: Exit? = case b.stmts.last() {
+    .Some(.Return(_)) => .Some(.{ block: b.span, until: ctx.source.len(), again: false }),
+    .Some(.Break(_)) => .Some(.{ block: b.span, until: scope.loop_end.unwrap_or(0), again: false }),
+    .Some(.Continue(_)) => .Some(
+      .{ block: b.span, until: scope.loop_end.unwrap_or(0), again: true },
+    ),
+    _ => if b.tail.and_then(fn(tail) { ctx.checked.type_map[tail.id] }) == .Some(.Never) {
+      .Some(.{ block: b.span, until: ctx.source.len(), again: false })
+    } else {
+      .None
+    },
+  }
+
+  case exit {
+    .Some(e) => after.exits = .append(e),
+    .None => {},
+  }
+
+  after
+}
+
+fn statements(ctx: Ctx, seen: Seen, scope: Scope, stmts: Vector<Stmt>) (Seen, Scope) {
+  for stmt in stmts {
+    (seen, scope) = ctx.stmt(seen, scope, stmt)
+  }
+
+  (seen, scope)
+}
+
+fn stmt(ctx: Ctx, seen: Seen, scope: Scope, s: Stmt) (Seen, Scope) {
+  case s {
+    .Let(ls) => {
+      seen = ctx.expr(seen, scope, ls.value)
+      if ls.is_rebind {
+        target := Target.{ name: ls.name, path: [], is_whole: true }
+        return (ctx.assign(seen, scope, [target], ls.value, ls.span), scope)
+      }
+      (seen, scope) = seen.bind(scope, [ls.name], ls.span.start())
+      (ctx.hold(seen, scope, ls.name, [], ls.value, ls.span), scope)
+    },
+    .LetPattern(lp) => ctx
+      .expr(seen, scope, lp.value)
+      .bind(scope, lp.pattern.pattern_variables(), lp.span.start()),
+    .For(f) => (ctx.for_loop(seen, scope, f), scope),
+    .Defer(d) => {
+      count := seen.mentions.len()
+      seen = ctx.expr(seen, scope, d.expr)
+      for taken in seen.mentions.slice(count, seen.mentions.len()) {
+        seen.takings = .append(.{ taken, done: d.span, later: .Deferred(scope.block_end) })
+      }
+      (seen, scope)
+    },
+    _ => (
+      s.fold_stmt(
+        seen,
+        fn(acc, e) { ctx.expr(acc, scope, e) },
+        fn(acc, b) { ctx.block(acc, scope, b) },
+      ),
+      scope,
+    ),
+  }
+}
+
+// The variables that one round of a loop gets.
+fn loop_scope(
+  seen: Seen,
+  scope: Scope,
+  pattern: String?,
+  element: Pattern?,
+  index: String?,
+  body: Block,
+) (Seen, Scope) {
+  names := [pattern, index].flat_map(fn(name) {
+    case name {
+      .Some(n) => [n],
+      .None => [],
+    }
+  })
+  names = case element {
+    .Some(p) => names.concat(p.pattern_variables()),
+    .None => names,
+  }
+  scope.loop_end = .Some(body.span.end())
+  seen.bind(scope, names, body.span.start())
+}
+
+fn for_loop(ctx: Ctx, seen: Seen, scope: Scope, f: ForStmt) Seen {
+  ctx.any_loop(
+    seen,
+    scope,
+    .{
+      pattern: f.pattern,
+      pattern_span: f.pattern_span,
+      element_pattern: f.element_pattern,
+      index: f.index,
+      index_span: f.index_span,
+      iter: f.iter,
+      condition: f.condition,
+      body: f.body,
+    },
+    f.span,
+  )
+}
+
+fn any_loop(ctx: Ctx, seen: Seen, scope: Scope, l: CollectExpr, span: Span) Seen {
+  for part in [l.iter, l.condition] {
+    case part {
+      .Some(e) => seen = ctx.expr(seen, scope, e),
+      .None => {},
+    }
+  }
+
+  // A condition is computed for each round.
+  seen.loops = .append(
+    if l.condition.is_some() {
+      span
+    } else {
+      l.body.span
+    },
+  )
+  (bound, inner) := seen.loop_scope(scope, l.pattern, l.element_pattern, l.index, l.body)
+  ctx.block(bound, inner, l.body)
+}
+
+// What an assignment gives a value. `is_whole` if all of that gets it, and not only an element in there.
+type Target = .{ name: String, path: Vector<String>, is_whole: Bool }
+
+fn assign(ctx: Ctx, seen: Seen, scope: Scope, targets: Vector<Target>, value: Expr, span: Span) Seen {
+  for target in targets {
+    variable := case scope.names[target.name] {
+      .Some(v) => v,
+      .None => continue,
+    }
+    reads_itself := seen.is_mentioned_in(variable, value)
+    seen.changes = .append(
+      .{ variable, path: target.path, span, replaces: target.is_whole and !reads_itself },
+    )
+  }
+
+  // Of a tuple, nobody tells here which part the closure is.
+  if targets.len() == 1 {
+    ctx.hold(seen, scope, targets[0].name, targets[0].path, value, span)
+  } else {
+    seen
+  }
+}
+
+// Whether `value`, which was looked at last, mentions the variable.
+fn is_mentioned_in(seen: Seen, variable: Int, value: Expr) Bool {
+  i := seen.mentions.len() - 1
+  for i >= 0 and seen.mentions[i].span.start() >= value.span.start() {
+    if seen.mentions[i].variable == variable {
+      return true
+    }
+    i = .dec()
+  }
+
+  false
+}
+
+// This part of the variable `name` has `value` now, and with it the closures in there.
+fn hold(
+  ctx: Ctx,
+  seen: Seen,
+  scope: Scope,
+  name: String,
+  path: Vector<String>,
+  value: Expr,
+  span: Span,
+) Seen {
+  variable := case scope.names[name] {
+    .Some(v) => v,
+    .None => return seen,
+  }
+
+  for inside in closures_in(value) {
+    later: Later = .Held(.{ variable, path: path.concat(inside.path), inside })
+    for taken in seen.closures[inside.closure.id].unwrap_or([]) {
+      seen.takings = .append(.{ taken, done: span, later })
+    }
+  }
+
+  seen
+}
+
+fn mention(seen: Seen, scope: Scope, name: String, path: Vector<String>, span: Span) Seen {
+  case scope.names[name] {
+    .Some(variable) => seen.mentions = .append(.{ variable, path, span }),
+    .None => {},
+  }
+
+  seen
+}
+
+// `x.a.b` as the name and its fields.
+fn path_of(ctx: Ctx, e: Expr) (String, Vector<String>)? {
+  case e.kind {
+    .Ident(name) => .Some((name, [])),
+    .Field(base, field) => {
+      (name, path) := try ctx.path_of(base)
+      if ctx.has_field(base, field) {
+        .Some((name, path.append(field)))
+      } else {
+        .None
+      }
+    },
+    _ => .None,
+  }
+}
+
+// A method has the whole value.
+fn has_field(ctx: Ctx, base: Expr, field: String) Bool {
+  case ctx.type_of(base) {
+    .Some(.Named(tid, _)) => case ctx.checked.env.visible_type_def(tid) {
+      .Some(.Record(_, _, fields)) => fields.any(fn(f) { f.name == field }),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+fn expr(ctx: Ctx, seen: Seen, scope: Scope, e: Expr) Seen {
+  on_expr := fn(acc: Seen, part: Expr) { ctx.expr(acc, scope, part) }
+  on_block := fn(acc: Seen, b: Block) { ctx.block(acc, scope, b) }
+
+  case e.kind {
+    .Ident(name) => seen.mention(scope, name, [], e.span),
+    .Field(base, _) => case ctx.path_of(e) {
+      .Some((name, path)) => seen.mention(scope, name, path, e.span),
+      .None => on_expr(seen, base),
+    },
+    .Record(entries) => e.fold_parts(seen.short_entries(scope, entries), on_expr, on_block),
+    .NamedRecord(_, entries) => e.fold_parts(seen.short_entries(scope, entries), on_expr, on_block),
+    .Binary(.Assign, target, value) => ctx.assign(
+      on_expr(ctx.indexes(seen, scope, target), value),
+      scope,
+      targets_in(target),
+      value,
+      e.span,
+    ),
+    .Closure(params, _, body) => {
+      count := seen.mentions.len()
+      (bound, inner) := seen.bind(scope, param_variables(params), e.span.start())
+      inner.loop_end = .None
+      seen = ctx.block(bound, inner, body)
+      seen.closures[e.id] = seen.mentions.slice(count, seen.mentions.len())
+      seen
+    },
+    .If(_, then_block, else_expr) => {
+      case else_expr {
+        .Some(other) => seen.branches = .append([then_block.span, other.span]),
+        .None => {},
+      }
+      e.fold_parts(seen, on_expr, on_block)
+    },
+    .Cond(arms) => {
+      seen.branches = .append(arms.map(fn(arm) { arm.body.span }))
+      e.fold_parts(seen, on_expr, on_block)
+    },
+    .Case(value, arms, _) => {
+      seen.branches = .append(arms.map(fn(arm) { arm.expr.span }))
+      seen = on_expr(seen, value)
+      for arm in arms {
+        (bound, inner) := seen.bind(scope, arm.pattern.pattern_variables(), arm.span.start())
+        seen = ctx.expr(bound, inner, arm.expr)
+      }
+      seen
+    },
+    .Collect(ce) => ctx.any_loop(seen, scope, ce, e.span),
+    _ => e.fold_parts(seen, on_expr, on_block),
+  }
+}
+
+fn short_entries(seen: Seen, scope: Scope, entries: Vector<RecordEntry>) Seen {
+  for entry in entries {
+    if entry.value.is_none() {
+      seen = .mention(scope, entry.name, [], entry.span)
+    }
+  }
+
+  seen
+}
+
+// What `u.name = …`, `xs[0] = …` and `(a, b) = …` change.
+fn targets_in(target: Expr) Vector<Target> {
+  case target.kind {
+    .Ident(name) => [.{ name, path: [], is_whole: true }],
+    .Field(base, field) => targets_in(base).map(fn(t) {
+      if t.is_whole {
+        t.path = .append(field)
+      }
+      t
+    }),
+    .Index(base, _) => targets_in(base).map(fn(t) {
+      t.is_whole = false
+      t
+    }),
+    .Tuple(parts) => parts.flat_map(targets_in),
+    _ => [],
+  }
+}
+
+// What an assignment reads to find its place.
+fn indexes(ctx: Ctx, seen: Seen, scope: Scope, target: Expr) Seen {
+  case target.kind {
+    .Field(base, _) => ctx.indexes(seen, scope, base),
+    .Index(base, at) => ctx.expr(ctx.indexes(seen, scope, base), scope, at),
+    .Tuple(parts) => parts.fold(seen, fn(acc, part) { ctx.indexes(acc, scope, part) }),
+    _ => seen,
+  }
+}
+
+// ── Which closures a value has ──────────────────────────────────────
+fn type_of(ctx: Ctx, e: Expr) MonoType? {
+  .Some(ctx.checked.env.expand_aliases(try ctx.checked.type_map[e.id]))
+}
+
+fn closures_in(value: Expr) Vector<Inside> {
+  somewhere := fn(e: Expr) {
+    closures_in(e).map(fn(found) {
+      found.path = []
+      found
+    })
+  }
+
+  case value.kind {
+    .Closure(_, _, _) => [.{ closure: value, path: [], calls: [] }],
+    .Array(parts) => parts.flat_map(somewhere),
+    .Tuple(parts) => parts.flat_map(somewhere),
+    .Variant(_, parts) => parts.flat_map(somewhere),
+    .Record(entries) => closures_in_entries(entries),
+    .NamedRecord(_, entries) => closures_in_entries(entries),
+    .BlockExpr(b) => closures_in_block(b),
+    .If(_, then_block, else_expr) => closures_in_block(then_block).concat(
+      else_expr.map(closures_in).unwrap_or([]),
+    ),
+    .Cond(arms) => arms.flat_map(fn(arm) { closures_in(arm.body) }),
+    .Case(_, arms, _) => arms.flat_map(fn(arm) { closures_in(arm.expr) }),
+    .Call(_, args) => args
+      .flat_map(somewhere)
+      .map(fn(found) {
+        found.calls = .append(value)
+        found
+      }),
+    _ => [],
+  }
+}
+
+fn closures_in_block(b: Block) Vector<Inside> {
+  b.tail.map(closures_in).unwrap_or([])
+}
+
+fn closures_in_entries(entries: Vector<RecordEntry>) Vector<Inside> {
+  entries.flat_map(fn(entry) {
+    entry.value
+      .map(closures_in)
+      .unwrap_or([])
+      .map(fn(found) {
+        found.path = [entry.name].concat(found.path)
+        found
+      })
+  })
+}
+
+// Whether what the calls gave can have the closure in it.
+fn is_kept_by_calls(ctx: Ctx, t: Taken) Bool {
+  case t.later {
+    .Held(h) => h.inside.calls.all(fn(call) {
+      case (ctx.type_of(call), ctx.type_of(h.inside.closure)) {
+        (.Some(given), .Some(closure)) => ctx.can_have(given, closure),
+        _ => false,
+      }
+    }),
+    .Deferred(_) => true,
+  }
+}
+
+// Whether a value of type `ty` can have a function of type `closure` in it. An iterator can have any, as it calls them
+// for the next element.
+fn can_have(ctx: Ctx, ty: MonoType, closure: MonoType) Bool {
+  known: Dict<Int, Bool> = Dict.new()
+  parts := [ty]
+
+  for parts.len() > 0 {
+    part := parts[parts.len() - 1]
+    parts = .drop_last()
+
+    case part {
+      .Function(_, _) => if can_be(part, closure) {
+        return true
+      },
+      .Vector(inner) => parts = .append(inner),
+      .Dict(_, inner) => parts = .append(inner),
+      .Optional(inner) => parts = .append(inner),
+      .Result(a, b) => parts = .append(a).append(b),
+      .Named(tid, args) => {
+        if builtin_refs.is_iterator_type(ctx.checked.env, tid) {
+          return true
+        }
+        parts = .concat(args)
+        if !known.has(tid.id) {
+          known[tid.id] = true
+          parts = .concat(ctx.types_in(tid))
+        }
+      },
+      _ => {},
+    }
+  }
+
+  false
+}
+
+// The types in the declaration of a type, with its type parameters as they are there.
+fn types_in(ctx: Ctx, tid: TypeId) Vector<MonoType> {
+  case ctx.checked.env.visible_type_def(tid) {
+    .Some(.Record(_, _, fields)) => fields.map(fn(f) { f.ty }),
+    .Some(.Sum(_, _, variants)) => variants.flat_map(fn(v) { v.fields }),
+    _ => [],
+  }
+}
+
+// Whether a function of type `closure` can be where `declared` stands. A type parameter in there can be anything.
+fn can_be(declared: MonoType, closure: MonoType) Bool {
+  fits := fn(a: MonoType, b: MonoType) { a == b or contains_var(a) }
+
+  case (declared, closure) {
+    (.Function(params, result), .Function(own, given)) => params.len() == own.len()
+      and fits(result, given) and params.zip_with(own, fits).all(fn(fit) { fit }),
+    _ => false,
+  }
+}
