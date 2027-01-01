@@ -37,8 +37,8 @@ pub type Known = .{
   now: Now,
 }
 
-/// Each of them is another number when something has happened since. `since` counts what objects can move at. `fields` are of objects, with those of them that hold `lengths` apart, and `places` is
-/// all other memory, like elements and globals. What is written to one is never in the other.
+/// Each of them is another number when something has happened since. `since` counts what objects can move at. `fields` are of objects, with
+/// those of them that hold `lengths` apart, and `places` is all other memory, like elements and globals. What is written to one is never in the other.
 pub type Now = .{ since: Int, lengths: Int, fields: Int, places: Int }
 
 /// The array has at least as many elements as the value with the key `length` says, if that was read when `lengths` was the same.

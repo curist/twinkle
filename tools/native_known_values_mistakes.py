@@ -30,7 +30,9 @@ MISTAKES = [
     ('the same place in two objects is the same', KNOWN, 'pack(kind_of_read(width), w.names[base.id], offset)', 'pack(kind_of_read(width), 0, offset)'),
     ('all fields of an object are the same', KNOWN, 'pack(kind_of_read(width), w.names[base.id], offset)', 'pack(kind_of_read(width), w.names[base.id], 0)'),
     ('a value that is added to 0 is lost', VALUES, '(.Some(0), _) => .Some(.Same(b))', '(.Some(0), _) => .Some(.Same(a))'),
-    ('a part of an `and` need not be 0', VALUES, 'known.number(w, w.names[v.id]) == .Some(0)', 'known.number(w, w.names[v.id]) != .None'),
+    ('a part of an `and` need not be 0', VALUES, 'is(known, w, a, 0) or is(known, w, b, 0) =>', 'is(known, w, a, 1) or is(known, w, b, 0) =>'),
+    ('an `and` with 1 is any number', VALUES, 'is(known, w, a, 1) and is_answer(w, b)', 'is(known, w, a, 1)'),
+    ('an `or` with 0 is 0', VALUES, 'is(known, w, a, 0) => .Some(.Same(b))', 'is(known, w, a, 0) => .Some(.Same(a))'),
     ('a block that nothing leads to stays', VALUES, 'is_gone[at] = true', 'is_gone[at] = false'),
     # What changes memory, and when
     ('a call on one of two ways is not seen behind them', VALUES, 'in_loop.moves or ways.any(fn(n) { n.since != first.since })', 'in_loop.moves'),

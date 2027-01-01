@@ -506,6 +506,22 @@ samples: Vector<Sample> = [
     gives: [(0, 0, 1011), (0, 1, 1100), (1, 0, 0), (1, 1, 0)],
   },
   .{
+    name: "an or with an answer that is no, and an and with one that is yes",
+    body: ask(
+      [a, .I64Eqz],
+      [],
+      digit([a, .I64Eqz, b, .I64Eqz, .I32Or], 1).concat(
+        digit([a, .I64Eqz, .I32Eqz, b, .I64Eqz, .I32And], 10),
+      ),
+    )
+      // And with any number
+      .concat(digit([.I32Const(1), b, .I32WrapI64, .I32And], 100))
+      .append(.LocalGet(2)),
+    left_out: 6,
+    blocks: 0,
+    gives: [(0, 0, 0), (1, 0, 11), (1, 2, 0), (1, 3, 100)],
+  },
+  .{
     // C can write there at any time, so what leads to the address is left out, and the read is not.
     name: "a number in the linear memory twice",
     body: sum([loaded, loaded]),

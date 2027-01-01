@@ -10,8 +10,8 @@ use compiler.codegen.runtime.owned_vec.{
 use compiler.codegen.runtime.string_layout.{get_BYTES, get_LENGTH, t_STRING}
 use compiler.codegen.wasm_ir.{Instr}
 
-/// Fields of one object. None of `all_lengths` is ever negative. If `flat` is not empty, it only holds while one of these fields has that number: else the vector is a tree, and the array is
-/// only the end of it.
+/// Fields of one object. None of `all_lengths` is ever negative. If `flat` is not empty, it only holds while one of these fields has that number: else
+/// the vector is a tree, and the array is only the end of it.
 pub type Counted = .{ array: Int, length: Int, flat: Vector<(Int, Int)>, all_lengths: Vector<Int> }
 
 /// By the name of a type in a linked program.

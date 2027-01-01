@@ -273,16 +273,28 @@ fn answer(known: Known, w: Walk, v: Value, op: Op) Is? {
       (_, .Some(1)) => .Some(.Same(a)),
       _ => same_again(known, w, op),
     },
-    .Calculate(.And, a, b) => {
-      zero := fn(v: Value) Bool { known.number(w, w.names[v.id]) == .Some(0) }
-      if zero(a) or zero(b) {
-        .Some(.Number(0))
-      } else {
-        same_again(known, w, op)
-      }
+    .Calculate(.And, a, b) => cond {
+      is(known, w, a, 0) or is(known, w, b, 0) => .Some(.Number(0)),
+      // The other one is 0 or 1 too.
+      is(known, w, a, 1) and is_answer(w, b) => .Some(.Same(b)),
+      is(known, w, b, 1) and is_answer(w, a) => .Some(.Same(a)),
+      _ => same_again(known, w, op),
+    },
+    .Calculate(.Or, a, b) => cond {
+      is(known, w, a, 0) => .Some(.Same(b)),
+      is(known, w, b, 0) => .Some(.Same(a)),
+      _ => same_again(known, w, op),
     },
     _ => same_again(known, w, op),
   }
+}
+
+fn is(known: Known, w: Walk, v: Value, n: Int) Bool {
+  known.number(w, w.names[v.id]) == .Some(n)
+}
+
+fn is_answer(w: Walk, v: Value) Bool {
+  w.asked[w.names[v.id]].is_some()
 }
 
 fn constant_of(w: Walk, v: Value) Int? {
