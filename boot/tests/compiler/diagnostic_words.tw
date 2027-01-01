@@ -44,6 +44,8 @@ fn samples(decls: Vector<TypeDecl>, name: String, ty: TypeExpr) Vector<String>!S
     .Path(path) => case path.segments.join(".") {
       "Span" => .Ok(["next_place()"]),
       "Int" => .Ok(["0", "3"]),
+      // Whole numbers have a help of their own.
+      "Float" => .Ok(["0.0", "2.5", "1000.0"]),
       "Bool" => .Ok(["false", "true"]),
       "String" => .Ok(["\"some ${name}\""]),
       "MonoType" => .Ok(
