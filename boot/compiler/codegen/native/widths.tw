@@ -1,0 +1,169 @@
+//! How many bits a number needs at most if it is not negative: `x & 0xFF` needs 8, and a byte too. Programs see to these limits themselves, for
+//! example in lexers and codecs, and `limits` leaves out questions whose answer follows from them.
+
+use compiler.codegen.native.ssa.{Arithmetic, Function, Kind, Op, Value, Width}
+
+/// For a value that can be anything, also negative.
+pub unknown := 64
+
+// How often a value may get wider. One that grows in a loop would take a round for each bit.
+most_changes := 4
+
+type Widths = .{
+  bits: Vector<Int>,
+  changes: Vector<Int>,
+  constants: Vector<Int?>,
+  has_changed: Bool,
+}
+
+/// By value. First all are taken to need no bits, and then each gets those that it needs, until nothing changes. A number of 32 bits counts without its
+/// sign, so it never needs more than 32.
+pub fn widths(f: Function) Vector<Int> {
+  w := Widths.{
+    bits: Vector.make(f.kinds.len(), 0),
+    changes: Vector.make(f.kinds.len(), 0),
+    constants: Vector.make(f.kinds.len(), .None),
+    has_changed: true,
+  }
+  for p in f.blocks[0].params {
+    w.bits[p.id] = all_of(f.kind_of(p))
+  }
+  for b in f.blocks {
+    for s in b.steps {
+      case s.op {
+        .ConstInt(n) => w.constants[s.results[0].id] = .Some(n),
+        _ => {},
+      }
+    }
+  }
+  for w.has_changed {
+    w.has_changed = false
+    for b in f.blocks {
+      for s in b.steps {
+        for v in s.results {
+          w = .needs(f.kind_of(v), v, w.of(f, f.kind_of(v), s.op))
+        }
+      }
+      case b.end {
+        .Go(jump) => {
+          for p, i in f.blocks[jump.to.id].params {
+            w = .needs(f.kind_of(p), p, w.bits[jump.args[i].id])
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  w.bits
+}
+
+fn needs(w: Widths, kind: Kind, v: Value, bits: Int) Widths {
+  if bits <= w.bits[v.id] {
+    return w
+  }
+  w.changes[v.id] = .inc()
+  w.bits[v.id] = if w.changes[v.id] > most_changes {
+    all_of(kind)
+  } else {
+    bits
+  }
+  w.has_changed = true
+  w
+}
+
+/// What needs fewer is not negative.
+pub fn all_of(kind: Kind) Int {
+  case kind {
+    .Int32 => 32,
+    _ => unknown,
+  }
+}
+
+pub fn bits_of(n: Int) Int {
+  if n < 0 {
+    return unknown
+  }
+  bits := 0
+  for n > 0 {
+    n = n >> 1
+    bits = .inc()
+  }
+  bits
+}
+
+fn of(w: Widths, f: Function, kind: Kind, op: Op) Int {
+  all := all_of(kind)
+  of := fn(v: Value) Int { w.bits[v.id] }
+  found := case op {
+    .ConstInt(n) => bits_of(n),
+    .Calculate(how, a, b) => w.of_result(how, all, a, b),
+    .Convert(.WithZeros, a) => of(a),
+    // Those with the highest of 32 bits are negative.
+    .Convert(.WithSign, a) => if of(a) < 32 {
+      of(a)
+    } else {
+      all
+    },
+    .Convert(.LowerHalf, a) => of(a),
+    .Convert(.CountOnes, _) => 6,
+    .Compare(_, _, _) => 1,
+    .Overflows(_, _, _) => 1,
+    .Either(_, a, b) => of(a).max(of(b)),
+    .Read(_, width, _, _) => of_width(width),
+    .ReadCell(_, width) => of_width(width),
+    .Swap(_, _, _, _) => 1,
+    _ => all,
+  }
+  found.min(all)
+}
+
+fn of_width(width: Width) Int {
+  case width {
+    .Byte1 => 8,
+    .Bytes4 => 32,
+    .Bytes8 => unknown,
+    .Float8 => unknown,
+  }
+}
+
+/// `all` is how many bits the kind has. What is not negative needs fewer.
+fn of_result(w: Widths, how: Arithmetic, all: Int, a: Value, b: Value) Int {
+  (x, y) := (w.bits[a.id], w.bits[b.id])
+  known := x < all and y < all
+  known_shift := w.constants[b.id].map(fn(n) { n & all - 1 })
+  fits := fn(bits: Int) Int {
+    if known and bits < all {
+      bits
+    } else {
+      all
+    }
+  }
+  case how {
+    .Add => fits(x.max(y) + 1),
+    .Mul => fits(x + y),
+    .And => x.min(y),
+    .Or => x.max(y),
+    .Xor => x.max(y),
+    .DivSigned => fits(x),
+    // Less than the divisor, and no more than the other one.
+    .RemSigned => fits(x.min(y)),
+    .ShiftLeft => case known_shift {
+      .Some(n) => if x + n < all {
+        x + n
+      } else {
+        all
+      },
+      .None => all,
+    },
+    .ShiftRight => if x < all {
+      x - known_shift.unwrap_or(0).min(x)
+    } else {
+      all
+    },
+    .ShiftRightUnsigned => case known_shift {
+      .Some(n) => x - n.min(x),
+      .None => x,
+    },
+    .Sub => all,
+  }
+}

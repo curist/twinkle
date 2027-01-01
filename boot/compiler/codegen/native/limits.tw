@@ -12,7 +12,8 @@
 
 use compiler.codegen.native.known.{Form, Known, Walk}
 use compiler.codegen.native.small_numbers.{largest_start}
-use compiler.codegen.native.ssa.{Value}
+use compiler.codegen.native.ssa.{Arithmetic, Value}
+use compiler.codegen.native.widths.{all_of, unknown}
 
 // How many steps back are looked at. The benchmarks win nothing with more than 4, and more cost nothing, see tools/native/known_values_limits.py.
 deepest := 8
@@ -253,7 +254,7 @@ fn is_at_least(known: Known, w: Walk, x: Int, n: Int, deep: Int) Bool {
     },
     .None => {},
   }
-  if n <= 0 and w.small[x] {
+  if n <= 0 and (w.small[x] or w.bits[x] < all_of(w.kinds[x])) {
     return true
   }
   if deep == 0 or w.kinds[x] != .Int64 {
@@ -278,9 +279,43 @@ fn is_at_least(known: Known, w: Walk, x: Int, n: Int, deep: Int) Bool {
   }
 }
 
+/// Whether the result of a calculation with these two is sure to fit 64 bits.
+pub fn fits(known: Known, w: Walk, how: Arithmetic, x: Int, y: Int) Bool {
+  case how {
+    .Add => w.bits[x] < unknown - 1 and w.bits[y] < unknown - 1
+      or case near(known.number(w, y)) {
+        .Some(n) => fits_with(known, w, x, n),
+        .None => case near(known.number(w, x)) {
+          .Some(n) => fits_with(known, w, y, n),
+          .None => w.small[x] and w.small[y],
+        },
+      },
+    .Sub => case near(known.number(w, y)) {
+      .Some(n) => fits_with(known, w, x, -n),
+      .None => is_at_least(known, w, x, 0, deepest) and is_at_least(known, w, y, 0, deepest),
+    },
+    .Mul => w.bits[x] + w.bits[y] < unknown
+      or is_factor_one(known, w, x)
+      or is_factor_one(known, w, y),
+    _ => false,
+  }
+}
+
+fn is_factor_one(known: Known, w: Walk, x: Int) Bool {
+  known.number(w, x) == .Some(1)
+}
+
+fn fits_with(known: Known, w: Walk, x: Int, more: Int) Bool {
+  cond {
+    more == 0 => true,
+    more > 0 => has_room(known, w, x, more),
+    _ => is_far_from_least(known, w, x, deepest),
+  }
+}
+
 /// Whether the sum of them fits into 64 bits.
 fn has_room(known: Known, w: Walk, x: Int, more: Int) Bool {
-  more <= largest_start and w.small[x]
+  more <= largest_start and (w.small[x] or w.bits[x] < unknown - 1 and w.kinds[x] == .Int64)
     // Less than some other number, so at least one more is there.
     or more == 1
     and known.most[x]

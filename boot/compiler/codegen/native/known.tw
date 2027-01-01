@@ -68,6 +68,8 @@ pub type Walk = .{
   ops: Vector<Op?>,
   // By name, see `small_numbers`.
   small: Vector<Bool>,
+  // By name, see `widths`.
+  bits: Vector<Int>,
   // The largest number in `Now` so far.
   last: Int,
 }

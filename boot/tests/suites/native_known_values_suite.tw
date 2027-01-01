@@ -13,6 +13,7 @@ use tests.helpers.machine_code
 use tests.helpers.many_arguments
 use tests.helpers.native_programs
 use tests.helpers.native_programs.{Case}
+use tests.helpers.number_widths
 use tests.helpers.numbers
 use tests.helpers.random_numbers.{random_functions}
 use tests.helpers.records
@@ -787,10 +788,55 @@ fn test_what_never_changes_is_not_written() Result<Void, String> {
   .Ok
 }
 
+/// Whether the result of a sum, a difference or a product fits.
+fn test_checks_of_results_are_left_out() Result<Void, String> {
+  functions := native_programs.program((try native_programs.compiled("", [])).functions)
+  by_width := number_widths.samples.flat_map(fn(s) {
+    [(s.function_name(63 - s.bits), 0), (s.function_name(64 - s.bits), 1)]
+  })
+  others := [
+    ("+ 1 if it is less than, 0", 0),
+    ("+ 2 if it is less than, 0", 1),
+    ("+ 1 if it is at most, 0", 1),
+    ("- -1 if it is less than, 0", 0),
+    ("- 1 if it is less than, 0", 1),
+    ("+ without signs, 0", 1),
+    ("- without signs, 0", 0),
+    ("- with a sign on the right, 0", 1),
+    ("+ with 62 bits, 0", 0),
+    ("* with 32 and 31 bits, 0", 0),
+    ("* with 32 bits, 0", 1),
+    ("* with a known number, 1", 0),
+    ("* with a known number, 2", 1),
+    ("+ twice the same, 10", 1),
+    ("- both ways around, 10", 2),
+  ]
+  problems: Vector<String> = []
+  for (name, expected) in by_width.concat(others) {
+    checks := functions[name].unwrap().blocks.fold(
+      0,
+      fn(sum, b) { sum
+        + b.steps
+          .filter(fn(s) {
+            case s.op {
+              .Overflows(_, _, _) => true,
+              _ => false,
+            }
+          })
+          .len() },
+    )
+    if checks != expected {
+      problems = .append("${name}: ${checks}")
+    }
+  }
+  assert.equal(problems, [])
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("native known values")
     .test("samples", test_samples)
+    .test("checks of results that fit are left out", test_checks_of_results_are_left_out)
     .test("memory of C is read each time", test_memory_of_c_is_read_each_time)
     .test("what never changes is not written", test_what_never_changes_is_not_written)
     .test("programs", test_programs)

@@ -9,6 +9,7 @@ use tests.helpers.checked_numbers
 use tests.helpers.halves
 use tests.helpers.joined_comparisons
 use tests.helpers.memory_instructions
+use tests.helpers.number_widths
 use tests.helpers.pieces
 use tests.helpers.rows
 
@@ -24,6 +25,7 @@ pub functions: Vector<FuncDef> = casts.functions
   .concat(halves.functions)
   .concat(rows.functions)
   .concat(checked_numbers.functions)
+  .concat(number_widths.functions)
 
 /// Those that already have what `with_checks` puts into others.
 pub with_checks: Vector<FuncDef> = pieces.functions
@@ -36,4 +38,5 @@ pub calls: Vector<Expected> = casts.calls
   .concat(halves.calls)
   .concat(rows.calls)
   .concat(checked_numbers.calls)
+  .concat(number_widths.calls)
   .concat(pieces.calls)

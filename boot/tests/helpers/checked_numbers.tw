@@ -142,6 +142,59 @@ after_a_sum := Form.{
   },
 }
 
+// Where the answer to a question before says whether one more or less fits.
+fn step_if(name: String, asked: Instr, is_so: fn(Int, Int) Bool, step: Int) Form {
+  .{
+    name: "${step} ${name}",
+    body: fn(i, b) {
+      hidden(b).concat([
+        .LocalSet(1),
+        .LocalGet(0),
+        .LocalGet(1),
+        asked,
+        .If(.Some(.I64), [.LocalGet(0), .I64Const(step), i], [.I64Const(0)]),
+      ])
+    },
+    gives: fn(op, a, b) {
+      if is_so(a, b) {
+        result(op, a, step)
+      } else {
+        .Some(0)
+      }
+    },
+  }
+}
+
+questions: Vector<Form> = [1, 2, -1].flat_map(fn(step) {
+  [
+    step_if("if it is less than", .I64LtS, fn(a, b) { a < b }, step),
+    step_if("if it is at most", .I64LeS, fn(a, b) { a <= b }, step),
+    step_if("if it is more than", .I64GtS, fn(a, b) { a > b }, step),
+    step_if("if it is at least", .I64GeS, fn(a, b) { a >= b }, step),
+  ]
+})
+
+// Without some of the highest bits, so without a sign if that is one of them.
+fn of_lower_bits(name: String, left: Int, right: Int) Form {
+  .{
+    name,
+    body: fn(i, b) {
+      [Instr.LocalGet(0), .I64Const(left), .I64And]
+        .concat(hidden(b))
+        .concat([.I64Const(right), .I64And, i])
+    },
+    gives: fn(op, a, b) { result(op, a & left, b & right) },
+  }
+}
+
+lower_bits: Vector<Form> = [
+  of_lower_bits("without signs", largest, largest),
+  of_lower_bits("with a sign on the right", largest, -1),
+  of_lower_bits("with 62 bits", largest >> 1, largest >> 1),
+  of_lower_bits("with 32 bits", 0xFFFFFFFF, 0xFFFFFFFF),
+  of_lower_bits("with 32 and 31 bits", 0xFFFFFFFF, 0x7FFFFFFF),
+]
+
 type Sample = .{ op: Operator, form: Form, number: Int, values: Vector<Int> }
 
 fn known_by_name(s: Sample) String {
@@ -204,7 +257,12 @@ samples: Vector<Sample> = (collect op in [add, subtract, multiply] {
       Sample.{ op, form, number, values: [0, 1, -1, 10, largest, smallest] }
     }
   }
-  by_number.concat(others.flat_map(fn(s) { s }))
+  followed := collect form in questions.concat(lower_bits) {
+    collect number in [0, -1, largest, smallest] {
+      Sample.{ op, form, number, values: [largest, largest - 1, 0, -1, smallest + 1, smallest] }
+    }
+  }
+  by_number.concat(others.concat(followed).flat_map(fn(s) { s }))
 }).flat_map(fn(s) { s })
 
 pub functions: Vector<FuncDef> = helpers.concat(
