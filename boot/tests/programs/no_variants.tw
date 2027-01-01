@@ -1,0 +1,124 @@
+//! A declared type without variants is an error, once, and its uses are none.
+
+use @std.testing.assert
+
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+fn said(name: String) String {
+  "`${name}` has no variants, so it can never have a value\nhelp: add a variant, or use `Never` if that is what you mean"
+}
+
+test "one error for each declaration" {
+  for (text, names) in [
+    ("type Nothing = { }\n", ["Nothing"]),
+    ("type Nothing = {}\n", ["Nothing"]),
+    ("type Nothing = {\n  // later\n}\n", ["Nothing"]),
+    ("pub type Nothing<T> = { }\n", ["Nothing"]),
+    ("pub opaque type Nothing = { }\n", ["Nothing"]),
+    ("type A = { }\ntype B<T> = { }\n", ["A", "B"]),
+  ] {
+    try assert.equal(quick_fixes.messages([("main.tw", text)]), names.map(said))
+  }
+}
+
+test "nothing more about what uses it" {
+  for use_of in [
+    "fn f(n: Nothing) Int { case n { } }",
+    "fn f(n: Nothing) Int { case n { .A => 1, .B(x) => x } }",
+    "fn f(n: Nothing) Int { case n { _ => 1 } }",
+    "fn f() Nothing { .A }",
+    "fn f() Nothing { Nothing.A(1) }",
+    "fn f(n: Nothing) Int { n.field + n.method(1) }",
+    "fn f(n: Nothing, m: Nothing) Bool { n == m and n < m }",
+    "fn f(d: Dict<Nothing, Int>) Int { d.len() }",
+    "fn f(n: Nothing) String { \"\${n}\" }",
+    "fn f(n: Nothing?) Int { case n { .None => 1, .Some(_) => 2 } }",
+    "type Other = Nothing\nfn f(n: Other) Nothing { n }",
+    "type R = .{ n: Nothing }\nfn f(r: R) Nothing { r.n }",
+  ] {
+    found := quick_fixes.messages([("main.tw", "type Nothing = { }\n${use_of}\n")])
+
+    if found != [said("Nothing")] {
+      try assert.fail("${use_of}: ${found}")
+    }
+  }
+}
+
+test "another module that uses it" {
+  files := [
+    ("main.tw", "use other.{Nothing}\nfn f(n: Nothing) Int { case n { } }\n"),
+    ("other.tw", "pub type Nothing = { }\n"),
+  ]
+  found := quick_fixes
+    .messages(files)
+    .filter(fn(m) { m.contains("variants") or m.contains("case") })
+  try assert.equal(found, [])
+}
+
+test "an unfinished type has only the error of the parser" {
+  for text in ["type T = { 1 }\n", "type T = {\n\nfn f() Int { 1 }\n", "type T = {"] {
+    found := quick_fixes.messages([("main.tw", text)])
+
+    if found.len() != 1 or found[0].contains("has no variants") {
+      try assert.fail("${text}: ${found}")
+    }
+  }
+}
+
+test "a reserved name has only the error about the name" {
+  try assert.equal(quick_fixes.messages([("main.tw", "type Never = { }\n")]).len(), 1)
+}
+
+test "the compiler refuses it" {
+  case programs.compile_source("type Nothing = { }\nprintln(1)\n") {
+    .Ok(_) => try assert.fail("it compiles"),
+    .Err(e) => try assert.is_true(
+      e.contains("`Nothing` has no variants, so it can never have a value"),
+    ),
+  }
+}
+
+test "what stays right" {
+  text :=
+    \\type Empty = .{ }
+    \\
+    \\type No = Never
+    \\
+    \\fn f(n: Never) Int { case n { } }
+    \\
+    \\fn g(n: No) Int { case n { } }
+    \\
+    \\fn h(r: Result<Int, No>) Int { case r { .Ok(n) => n } }
+    \\
+    \\println(h(.Ok(1)))
+    \\
+  try assert.equal(quick_fixes.messages([("main.tw", text)]), [])
+}
+
+test "a `Never` needs no arm, wherever it comes from" {
+  for function in [
+    "fn f(r: R) Int { case r.n { } }",
+    "fn f(r: R) Int { case r.m { } }",
+    "fn f(xs: Vector<Never>) Int { case xs[0] { } }",
+    "fn f(t: (Never, Int)) Int { case t { } }",
+    "fn f(t: (Never, Int)) Int { case t._0 { } }",
+    "fn f(g: fn() Never) Int { case g() { } }",
+    "fn f(r: Result<Int, Never>) Int { case r { .Ok(n) => n, .Err(x) => case x { } } }",
+    "fn f(n: Never) Int { m: No = n case m { } }",
+  ] {
+    text := "type No = Never\ntype R = .{ n: Never, m: No }\n${function}\n"
+    found := quick_fixes.messages([("main.tw", text)])
+
+    if found.len() > 0 {
+      try assert.fail("${function}: ${found}")
+    }
+  }
+}
+
+test "nothing to write out for a `_` that takes a `Never`" {
+  text := "fn f(n: Never) Int { case n { _ => 1 } }\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  titles := (try quick_fixes.offered(state, "main.tw", text, "_ =>")).map(fn(o) { o.title })
+  try assert.equal(titles, [])
+}

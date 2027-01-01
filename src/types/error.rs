@@ -86,6 +86,9 @@ pub enum TypeError {
     /// Scrutinee of case expression must be a sum type
     CaseScrutineeNotSumType { actual_type: MonoType, span: Span },
 
+    /// A sum type without variants, which has no values
+    NoVariants { name: String, span: Span },
+
     /// Field and method with the same name on a type
     FieldMethodCollision {
         type_name: String,
@@ -280,6 +283,12 @@ impl TypeError {
                 *span,
                 "Case scrutinee must be a sum type",
                 Some(&format!("Found type: {}", fmt_type(actual_type))),
+            ),
+            TypeError::NoVariants { name, span } => self.format_error(
+                registry,
+                *span,
+                &format!("`{}` has no variants, so it can never have a value", name),
+                Some("add a variant, or use `Never` if that is what you mean"),
             ),
             TypeError::FieldMethodCollision { type_name, name, span } => self.format_error(
                 registry,

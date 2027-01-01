@@ -6,6 +6,9 @@
 //! document-highlight, and semantic-token classification without a private
 //! symbol-identity model or local lexical walker.
 
+use compiler.catch_alls.{may_have}
+use compiler.query.check_again
+use compiler.query.occurrence_build
 use compiler.query.occurrences as occ
 use compiler.query.semantic
 use compiler.query.semantic.{SemanticSnapshot}
@@ -39,23 +42,48 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
 }
 
 fn places_without_name(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocation> {
-  case key {
-    .Variant(_, _, _) => {},
+  (declared_in, type_name, variant) := case key {
+    .Variant(declared_in, type_name, variant) => (declared_in, type_name, variant),
     _ => return [],
   }
+  of_type := occ.SymbolKey.TypeDef(declared_in, type_name)
 
   semantic
     .uses_of_modules(snap.cache)
     .flat_map(fn(module) {
-      collect span in module.uses.without_name(key) {
-        ReferenceLocation.{
-          uri: module.uri,
-          span,
-          name: module.text.slice(span.start(), span.end()),
-          role: .Reference,
+      found: Vector<ReferenceLocation> = []
+      named := module.uses.of_variants(declared_in, type_name)
+
+      for c in catch_alls_in(snap, module.path, named).unwrap_or([]) {
+        // A `_` for a tuple can take it in several elements.
+        if c.of_type == of_type
+          and !c.without.contains(variant) and found.last().map(fn(l) { l.span }) != .Some(c.span) {
+          found = .append(
+            .{
+              uri: module.uri,
+              span: c.span,
+              name: module.text.slice(c.span.start(), c.span.end()),
+              role: .Reference,
+            },
+          )
         }
       }
+
+      found
     })
+}
+
+// Which patterns they are depends on types. A module that is not open is checked again for it, so the syntax tree has to show
+// first that there can be one. `named` are the places with a variant of the enum.
+fn catch_alls_in(snap: SemanticSnapshot, module: String, named: Vector<Span>) Vector<occ.CatchAll>? {
+  parsed := try snap.cache.latest_parsed(module)
+
+  if !may_have(parsed.module, named) {
+    return .None
+  }
+
+  typed := try check_again.typed_of_parsed(snap.cache, module)
+  .Some(occurrence_build.catch_alls_of(module, parsed.module, typed))
 }
 
 /// All places of the symbol that `target`, an occurrence in the file of `snap`, stands for.

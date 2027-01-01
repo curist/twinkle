@@ -2153,6 +2153,21 @@ fn set_opaque(env: ResolvedEnv, decl: TypeDecl) ResolvedEnv {
   env
 }
 
+fn no_variants(decl: TypeDecl) Vector<diag.DiagKind> {
+  // A name that no type can have has an error already.
+  if is_reserved_type_name(decl.name) {
+    return []
+  }
+
+  [
+    diag.error_with_help(
+      decl.name_span,
+      "`${decl.name}` has no variants, so it can never have a value",
+      ["add a variant, or use `Never` if that is what you mean"],
+    ),
+  ]
+}
+
 fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
   r := env.resolve_ast_type_params(decl.type_params, decl.span)
   type_params := r.params
@@ -2178,6 +2193,10 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
       .{ env: env.with_defaults(type_params, resolved_fields), diagnostics: diags }
     },
     .Sum(variants) => {
+      if variants.len() == 0 {
+        diags = .concat(no_variants(decl))
+      }
+
       variant_names := collect v in variants {
         v.name
       }

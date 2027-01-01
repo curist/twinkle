@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that the tests notice mistakes in arms with several patterns (docs/spec.md, "Several patterns in one arm").
+"""Checks that the tests notice mistakes in arms with several patterns (docs/spec.md, "Several patterns in one arm"), and in types without variants.
 
     python3 tools/pattern_alternatives_mistakes.py [NAME ...]
 """
@@ -7,10 +7,11 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['tests/programs/pattern_alternatives.tw', 'tests/compiler/first_mistakes.tw', 'fixture_output']
+SUITES = ['tests/programs/no_variants.tw', 'tests/programs/case_coverage.tw', 'tests/programs/pattern_alternatives.tw', 'tests/compiler/first_mistakes.tw', 'fixture_output']
 PARSER = 'compiler/parser.tw'
 CHECKER = 'compiler/checker.tw'
 COVERAGE = 'compiler/case_coverage.tw'
+RESOLVER = 'compiler/resolver.tw'
 OTHER = 'compiler/other_syntax.tw'
 LOWER = 'compiler/lower_core/patterns.tw'
 PATTERNS = 'compiler/codegen/emit/patterns.tw'
@@ -92,6 +93,14 @@ MISTAKES = [
      'for pat in arm.pattern.alternatives() {', 'for pat in [arm.pattern] {'),
     ('the uses in a later pattern are not seen', 'compiler/unused_imports.tw',
      'for p in alternatives {', 'for p in alternatives.slice(0, 1) {'),
+    # Types without variants, and `Never`
+    ('a type without variants is fine', RESOLVER, 'if variants.len() == 0 {', 'if false {'),
+    ('nothing is said about it', RESOLVER, 'diags = .concat(no_variants(decl))', '{}'),
+    ('a reserved name gets a second error', RESOLVER,
+     'if is_reserved_type_name(decl.name) {\n    return []', 'if false {\n    return []'),
+    ('a `case` on a `Never` needs an arm where its type is known', CHECKER,
+     'if sr.ty == .Never {\n    return .{ ctx', 'if false {\n    return .{ ctx'),
+    ('a variant with a `Never` needs an arm', COVERAGE, 'c.payloads.contains(.Never)', 'false'),
 ]
 
 if __name__ == '__main__':

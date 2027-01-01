@@ -7,8 +7,6 @@ types :=
   \\
   \\type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }
   \\
-  \\type Nothing = {}
-  \\
   \\type Name = Shape?
   \\
   \\type Box<T> = { Full(T), Empty }
@@ -46,8 +44,8 @@ test "complete" {
     // No value can be made for the others.
     ("Result<Int, Never>", ".Ok(n) => n"),
     ("Result<Int, Never>", ".Ok(n) => n, .Err(_) => 2"),
-    ("Box<Nothing>", ".Empty => 1"),
-    ("Nothing", ""),
+    ("Box<Never>", ".Empty => 1"),
+    ("Never", ""),
   ] {
     found := errors_of(source(ty, arms))
 

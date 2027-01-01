@@ -151,6 +151,7 @@ test "patterns that do not take it" {
     "fn f(a: Code, b: Int) Int { case (a, b) { (_, 1) => 1, _ => 0 } }\n",
     // Other types.
     "fn f(o: Other) Int { case o { .Call => 1, _ => 0 } }\n",
+    "fn f(o: Other) Int { case o { .Call => 1, _ => 0 } }\nfn g(c: Code) Int { case c { .Br => 1, §_§ => 0 } }\n",
     "fn f(n: Int) Int { case n { 1 => 1, _ => 0 } }\n",
   ] {
     try assert_found(code)

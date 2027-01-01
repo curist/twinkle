@@ -3,8 +3,8 @@
 
     python3 tools/variants_without_name_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
 
-Each mistake is one change in a copy of the compiler: in what such a pattern is (`catch_alls.tw`), in what is kept of it for
-a module, or in who asks for it. NAME chooses the mistakes whose name contains it. See `compiler_mistakes.py`.
+Each mistake is one change in a copy of the compiler: in what such a pattern is (`catch_alls.tw`), in which
+modules are checked again to find them, or in who asks for them. NAME chooses the mistakes whose name contains it. See `compiler_mistakes.py`.
 """
 import sys
 
@@ -12,9 +12,6 @@ sys.dont_write_bytecode = True
 import compiler_mistakes
 
 FIND = 'compiler/catch_alls.tw'
-USES = 'compiler/query/uses.tw'
-UNIT = 'compiler/query/unit.tw'
-BUILD = 'compiler/query/occurrence_build.tw'
 SEARCH = 'compiler/query/references.tw'
 
 SUITES = ['tests/programs/variants_without_name.tw']
@@ -35,14 +32,16 @@ MISTAKES = [
     ('variants without an arm of their own are left out', FIND, 'if names.contains(name) {', 'if !names.contains(name) {'),
     ('only as many combinations as an error lists', FIND, 'max_missing := 10000', 'max_missing := 200'),
     ('the statements at the top of a module are left out', FIND,
-     '.Stmt(stmt) => stmt.fold_stmt(\n          found,\n          fn(acc, e) { ctx.in_expr(acc, e) }',
-     '.Stmt(stmt) => stmt.fold_stmt(\n          found,\n          fn(acc, _) { acc }'),
-    # What is kept of a module
-    ('the name does not matter', USES, '!c.without.contains(variant) and ', ''),
-    ('the enum does not matter', USES, 'c.of_type == of_type and ', ''),
-    ('one pattern can be listed twice', USES, ' and found.last() != .Some(c.span)', ''),
-    ('a closed file keeps none', UNIT, 'occurrence_build.catch_alls_of(canonical, parsed.module, checked)', '[]'),
-    ('an open file has none', BUILD, 'index.catch_alls = catch_alls_of(mod, module, typed)', '{}'),
+     '.Stmt(stmt) => stmt.fold_stmt(found, in_expr, in_block)', '.Stmt(_) => found'),
+    # Which modules can have one
+    ('no module is looked at', SEARCH, 'if !may_have(parsed.module, named) {', 'if true {'),
+    ('a `_` before all names is forgotten', FIND, '.Some(first) => is_catch_all(first.alternatives()[0])', '.Some(_) => false'),
+    ('only a `_` before all names is thought of', FIND, 'p.span.contains(place.start())', 'false'),
+    ('a `_` within a pattern is not thought of', FIND, 'and patterns.any(has_catch_all)', 'and patterns.any(is_catch_all)'),
+    # Which of them take the variant
+    ('the name does not matter', SEARCH, '!c.without.contains(variant) and ', ''),
+    ('the enum does not matter', SEARCH, 'c.of_type == of_type\n          and ', ''),
+    ('one pattern can be listed twice', SEARCH, ' and found.last().map(fn(l) { l.span }) != .Some(c.span)', ''),
     # Who asks
     ('a search never lists them', SEARCH, 'if target.role == .Declaration {', 'if false {'),
     ('a search always lists them', SEARCH, 'if target.role == .Declaration {', 'if true {'),

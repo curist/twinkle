@@ -90,7 +90,6 @@ pub type OccurrenceIndex = .{
   by_expr: Dict<Int, Int>,
   by_symbol: Dict<String, Vector<Int>>,
   sorted_spans: Vector<Int>,
-  catch_alls: Vector<CatchAll>,
 }
 
 /// Total, injective encoding of a symbol key into a `Dict`-safe string.
@@ -126,7 +125,6 @@ pub fn empty(module_path: String, uri: String) OccurrenceIndex {
     by_expr: Dict.new(),
     by_symbol: Dict.new(),
     sorted_spans: [],
-    catch_alls: [],
   }
 }
 
