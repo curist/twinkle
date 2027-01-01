@@ -6,18 +6,21 @@
 //! editable workspace module) and the requested new name obeys Twinkle's
 //! parser-enforced naming conventions.
 //!
-//! `.{ name }` stands for a field and for the value that it gets. Only one of them
-//! is renamed, so the edit there writes out both: `.{ field: value }`. With the
-//! cursor on it, the value is renamed, which is also what go-to-definition shows.
+//! `.{ name }` stands for a field and for the value that it gets, and `f(name:)` for a
+//! parameter and its value. Only one of them is renamed, so the edit there writes out both:
+//! `.{ field: value }`. With the cursor on it, the value is renamed, which is also what
+//! go-to-definition shows.
 
+use compiler.lexer
 use compiler.query.cache
 use compiler.query.diagnostics.{WorkspaceInput}
-use compiler.query.edit_check.{FileEdit}
+use compiler.query.edit_check.{FileEdit, path_of_uri}
 use compiler.query.occurrences as occ
 use compiler.query.references
 use compiler.query.references.{ReferenceLocation}
 use compiler.query.rename_check.{Rename}
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.tokens
 use lib.source.diagnostics.{has_errors}
 use lib.source.span.{Span}
 
@@ -36,6 +39,19 @@ pub fn is_document_local_rename(snap: SemanticSnapshot, byte_offset: Int) Bool {
     .Local(_, _) => true,
     .TypeParam(_, _) => true,
     .ModuleAlias(_, _) => true,
+    .Parameter(module, function, _) => module == snap.canonical_path
+      and snap.parsed
+        .map(fn(parsed) { parsed.module.declared(function) == .Private })
+        .unwrap_or(false),
+    _ => false,
+  }
+}
+
+/// Whether the places of the symbol under the cursor are only known with the types of its file, and so with the files that
+/// it imports: a call can name a parameter.
+pub fn needs_types(snap: SemanticSnapshot, byte_offset: Int) Bool {
+  case occurrence_at(snap, byte_offset).map(fn(target) { target.symbol_key }) {
+    .Some(.Parameter(_, _, _)) => true,
     _ => false,
   }
 }
@@ -83,8 +99,8 @@ pub fn compute_rename(snap: SemanticSnapshot, byte_offset: Int, new_name: String
   .Ok(
     locations.map(fn(loc) { .{
       uri: loc.uri,
-      span: loc.span,
-      new_text: text_at(loc, target.kind, new_name),
+      span: replaced_at(snap, loc),
+      new_text: text_at(loc, new_name),
     } }),
   )
 }
@@ -162,11 +178,31 @@ fn no_symbol(snap: SemanticSnapshot) String {
 }
 
 // What to write at a place of the renamed symbol.
-fn text_at(loc: ReferenceLocation, kind: occ.SymbolKind, new_name: String) String {
-  cond {
-    loc.role != .Shorthand => new_name,
-    kind == .Field => "${new_name}: ${loc.name}",
-    _ => "${loc.name}: ${new_name}",
+fn text_at(loc: ReferenceLocation, new_name: String) String {
+  case loc.role {
+    .ShorthandName => "${new_name}: ${loc.name}",
+    .Shorthand => "${loc.name}: ${new_name}",
+    _ => new_name,
+  }
+}
+
+// What the text stands for. In `f(name:)` the colon is there already.
+fn replaced_at(snap: SemanticSnapshot, loc: ReferenceLocation) Span {
+  if loc.role != .Shorthand and loc.role != .ShorthandName {
+    return loc.span
+  }
+
+  end := loc.span.end()
+  source := snap.cache
+    .latest_parsed(path_of_uri(loc.uri))
+    .map(fn(parsed) { parsed.source })
+    .unwrap_or("")
+  next := lexer.lex(source.slice(end, source.len()), 0).value[0]
+
+  if next.kind == .Colon {
+    loc.span.with_range(loc.span.start(), end + next.span.end())
+  } else {
+    loc.span
   }
 }
 
@@ -223,7 +259,7 @@ fn validate_new_name(kind: occ.SymbolKind, new_name: String) Result<Void, String
     return .Err(msg)
   }
 
-  if is_keyword(new_name) {
+  if tokens.is_keyword(new_name) {
     return .Err("'${new_name}' is a reserved keyword")
   }
 
@@ -279,33 +315,4 @@ fn is_digit_cp(c: Int) Bool {
 
 fn is_alnum_cp(c: Int) Bool {
   is_upper_cp(c) or is_lower_cp(c) or is_digit_cp(c)
-}
-
-fn is_keyword(name: String) Bool {
-  case name {
-    "use" => true,
-    "as" => true,
-    "fn" => true,
-    "pub" => true,
-    "type" => true,
-    "extern" => true,
-    "if" => true,
-    "else" => true,
-    "case" => true,
-    "cond" => true,
-    "for" => true,
-    "in" => true,
-    "collect" => true,
-    "return" => true,
-    "break" => true,
-    "continue" => true,
-    "true" => true,
-    "false" => true,
-    "try" => true,
-    "and" => true,
-    "or" => true,
-    "let" => true,
-    "defer" => true,
-    _ => false,
-  }
 }

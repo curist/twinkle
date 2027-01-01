@@ -5,20 +5,20 @@ pub fn new<K>() Set<K> {
 }
 
 /// Return a new set with the element inserted.
-pub fn insert<K>(s: Set<K>, k: K) Set<K> {
-  s.entries = .set(k, {})
+pub fn insert<K>(s: Set<K>, value: K) Set<K> {
+  s.entries = .set(value, {})
   s
 }
 
 /// Return a new set with the element removed.
-pub fn remove<K>(s: Set<K>, k: K) Set<K> {
-  s.entries = .remove(k)
+pub fn remove<K>(s: Set<K>, value: K) Set<K> {
+  s.entries = .remove(value)
   s
 }
 
 /// Return true if the set contains the element.
-pub fn contains<K>(s: Set<K>, k: K) Bool {
-  s.entries.has(k)
+pub fn contains<K>(s: Set<K>, value: K) Bool {
+  s.entries.has(value)
 }
 
 /// Return the number of elements in the set.
@@ -131,11 +131,11 @@ pub fn is_subset<K>(a: Set<K>, b: Set<K>) Bool {
   true
 }
 
-/// Convert a set to its string representation, e.g. "{1, 2, 3}". The elements are in the order of
+/// Convert a set to its string representation, e.g. `{1, 2, 3}` or `{"a", "b"}`. The elements are in the order of
 /// iteration, so equal sets can have different strings.
 pub fn to_string<K: Stringify>(s: Set<K>) String {
   parts: Vector<String> = collect k in s.entries {
-    k.to_string()
+    String.from_part(k)
   }
   "{${parts.join(", ")}}"
 }

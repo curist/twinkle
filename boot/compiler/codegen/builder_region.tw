@@ -20,7 +20,7 @@ use compiler.codegen.builder_region_produce
 use compiler.codegen.builder_region_produce.{BuilderRegionDecision, BuilderRegionDecisionTable}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bodies}
+use compiler.opt.analysis.{bodies, map_bodies}
 use compiler.parts
 use lib.source.span
 
@@ -90,21 +90,7 @@ fn rewrite_folds(rw: Rewrite, expr: AnfExpr, so_far: LocalId) AnfExpr {
 }
 
 fn rewrite_bodies(rw: Rewrite, op: AnfOp) AnfOp {
-  case op {
-    .AIf(cond_e, then_e, else_e) => .AIf(
-      cond_e,
-      rw.rewrite_loop_expr(then_e),
-      rw.rewrite_loop_expr(else_e),
-    ),
-    .AMatch(scrutinee, arms) => .AMatch(
-      scrutinee,
-      collect arm in arms {
-        .{ pattern: arm.pattern, body: rw.rewrite_loop_expr(arm.body) }
-      },
-    ),
-    .ALoop(body) => .ALoop(rw.rewrite_loop_expr(body)),
-    _ => op,
-  }
+  map_bodies(op, fn(body) { rw.rewrite_loop_expr(body) })
 }
 
 // ── Coverage guard ──

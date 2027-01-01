@@ -7,7 +7,10 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, type_param_names}
+use .ast.{
+  Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, argument_values, type_param_names,
+}
+use .field_defaults.{all_functions}
 use .function_id.{FunctionId}
 use .mono_type.{MonoType, TypeId}
 use .needs.{KeyUse}
@@ -41,13 +44,9 @@ pub fn has_unsupported_key(env: ResolvedEnv, ty: MonoType) Bool {
 // A quick look that can only be wrong if it says yes. Nearly all types end here.
 fn has_unusual_key(ty: MonoType) Bool {
   case ty {
-    .Vector(inner) => has_unusual_key(inner),
     .Dict(key, value) => !is_usual_key(key) or has_unusual_key(value),
     .Named(_, args) => args.len() > 0 and !args.all(is_usual_key),
-    .Function(params, ret) => has_unusual_key(ret) or params.any(has_unusual_key),
-    .Optional(inner) => has_unusual_key(inner),
-    .Result(ok, err) => has_unusual_key(ok) or has_unusual_key(err),
-    _ => false,
+    _ => ty.any_part(has_unusual_key),
   }
 }
 
@@ -111,16 +110,7 @@ fn hashed_types(
 
       found
     },
-    .Vector(inner) => hashed_types(env, inner, wanted, found),
-    .Optional(inner) => hashed_types(env, inner, wanted, found),
-    .Result(ok, err) => hashed_types(env, err, wanted, hashed_types(env, ok, wanted, found)),
-    .Function(params, ret) => hashed_types(
-      env,
-      ret,
-      wanted,
-      params.fold(found, fn(acc, param) { hashed_types(env, param, wanted, acc) }),
-    ),
-    _ => found,
+    _ => type_parts(ty).fold(found, fn(acc, part) { hashed_types(env, part, wanted, acc) }),
   }
 }
 
@@ -249,6 +239,10 @@ fn keys_in_code(env: ResolvedEnv, module: Module) Vector<KeyError> {
         scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
         found = scope.types_in_block(found, decl.body)
       },
+      .Type(decl) => {
+        scope := TypeScope.{ env, type_vars: type_param_names(decl.type_params) }
+        found = decl.default_values().fold(found, fn(acc, e) { scope.types_in_expr(acc, e) })
+      },
       .Stmt(stmt) => found = TypeScope.{ env, type_vars: [] }.types_in_stmt(found, stmt),
       _ => {},
     }
@@ -371,13 +365,14 @@ pub fn key_errors(typed: TypedModule, in_expressions: Bool) KeyErrors {
   found := Inferred.{ sources: [], others: [] }
   statements := Inferred.{ sources: [], others: [] }
 
+  for decl in all_functions(typed.module) {
+    own := typed.keys_in_block(.{ sources: [], others: [] }, decl.body)
+    found.sources = .concat(own.sources)
+    found.others = .concat(own.others)
+  }
+
   for item in typed.module.items {
     case item {
-      .Function(decl) => {
-        own := typed.keys_in_block(.{ sources: [], others: [] }, decl.body)
-        found.sources = .concat(own.sources)
-        found.others = .concat(own.others)
-      },
       .Stmt(stmt) => statements = typed.keys_in_stmt(statements, stmt),
       _ => {},
     }
@@ -430,7 +425,8 @@ fn keys_in_expr(typed: TypedModule, found: Inferred, expr: Expr) Inferred {
 
   case expr.kind {
     // The type of a function shows what the call makes of it, so the call counts instead.
-    .Call(callee, args) => {
+    .Call(callee, arguments) => {
+      args := argument_values(arguments)
       is_source = typed.names_generic(callee)
       operands := case callee.kind {
         .Field(base, _) => [base].concat(args),

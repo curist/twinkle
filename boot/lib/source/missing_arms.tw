@@ -17,6 +17,8 @@ pub type MissingVariant = .{
   qualifier: String,
   name: String,
   payloads: Vector<MissingPattern>,
+  // For each payload a name that its type suggests, or "". Empty if nobody has looked for them.
+  names: Vector<String>,
 }
 
 /// What a `case` lacks and where it is. All places are byte offsets.
@@ -120,44 +122,81 @@ fn example(p: MissingPattern) String {
   }
 }
 
-// With names for the payloads that can be anything.
-fn pattern(p: MissingPattern) String {
-  p.named(0).text
+/// One pattern for all of these, as in `.Push(_) | .Add`, whatever the payloads are. It is empty if one of them is no variant.
+pub fn any_of_variants(patterns: Vector<MissingPattern>) String {
+  texts: Vector<String> = []
+
+  for p in patterns {
+    v := case p {
+      .Variant(v) => v,
+      .Any => return "",
+      .Bool(_) => return "",
+      .Tuple(_) => return "",
+    }
+    v.payloads = .map(fn(_) { MissingPattern.Any })
+    v.names = []
+    text := MissingPattern.Variant(v).pattern()
+
+    if !texts.contains(text) {
+      texts = .append(text)
+    }
+  }
+
+  texts.join(" | ")
 }
 
-type Named = .{ text: String, next: Int }
+// As in the source: with the qualifiers, and with names for payloads that can be anything.
+fn pattern(p: MissingPattern) String {
+  p.named(p.suggested_names())
+}
 
-// `next` is the number of the next payload without a name.
-fn named(p: MissingPattern, next: Int) Named {
+// The names for all payloads that can be anything.
+fn suggested_names(p: MissingPattern) Vector<String> {
   case p {
-    .Any => .{ text: "_", next },
-    .Bool(value) => .{ text: "${value}", next },
-    .Tuple(elements) => {
-      texts := collect element in elements {
-        r := element.named(next)
-        next = r.next
-        r.text
+    .Any => [],
+    .Bool(_) => [],
+    .Tuple(elements) => elements.flat_map(suggested_names),
+    .Variant(v) => {
+      names: Vector<String> = []
+
+      for payload, i in v.payloads {
+        names = .concat(
+          if payload.is_any() {
+            [v.names.get(i).unwrap_or("")]
+          } else {
+            payload.suggested_names()
+          },
+        )
       }
-      .{ text: "(${texts.join(", ")})", next }
+
+      names
     },
+  }
+}
+
+// A name that several payloads would get does not tell them apart, so none of them has it.
+fn named(p: MissingPattern, suggested: Vector<String>) String {
+  case p {
+    .Any => "_",
+    .Bool(value) => "${value}",
+    .Tuple(elements) => "(${elements.map(fn(e) { e.named(suggested) }).join(", ")})",
     .Variant(v) => {
       name := "${v.qualifier}.${v.name}"
 
       if v.payloads.len() == 0 {
-        return .{ text: name, next }
+        return name
       }
 
-      texts := collect payload in v.payloads {
-        if payload.is_any() {
-          next = .inc()
-          "value${next - 1}"
+      texts := collect payload, i in v.payloads {
+        own := v.names.get(i).unwrap_or("")
+
+        if payload.is_any() and own != "" and suggested.filter(fn(n) { n == own }).len() == 1 {
+          own
         } else {
-          r := payload.named(next)
-          next = r.next
-          r.text
+          payload.named(suggested)
         }
       }
-      .{ text: "${name}(${texts.join(", ")})", next }
+      "${name}(${texts.join(", ")})"
     },
   }
 }

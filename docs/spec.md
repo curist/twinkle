@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Twinkle is a statically typed language for value-oriented programs that compile to **WebAssembly GC**. It favors a concise, low-ceremony surface over breadth, and deliberately leaves out several big-ticket features — no traits or typeclasses, no higher-kinded types, and no exceptions.
+Twinkle is a statically typed language for value-oriented programs that compile to **WebAssembly GC** or to **native programs**. It favors a concise, low-ceremony surface over breadth, and deliberately leaves out several big-ticket features — no traits or typeclasses, no higher-kinded types, and no exceptions.
 
 Source files end with `.tw`. A source file is a module, and its top-level statements execute directly — there is no `main` function (see §8).
 
@@ -41,7 +41,7 @@ f := fn(x: Int) { println(x) x + 1 }
 with an operator, or a bracket is still open. The other is that the next line starts with something
 that only goes on with an expression:
 
-* an infix operator, and also `=` and `:=`;
+* an infix operator, and also `=` and `:=`, and the `|` between patterns;
 * `.lowercase`, a field or a method;
 * `else`.
 
@@ -148,6 +148,18 @@ error, and so is an `Int` that does not fit.
 
 An exponent is only digits, maybe with `+` or `-` before them. `1e`, `1.e5`, `1e5.2` and `1e5x` are errors.
 
+A `_` between two digits makes a long number easier to read and does not change it. It can stand in any part of a
+number:
+
+```tw
+million := 1_000_000
+mask := 0xffff_0000
+size := 1.602_176e-1_9
+```
+
+Only between two digits: `1_`, `1__0`, `1_.5`, `1_e5` and `0x_ff` are errors. `Int.from_string` and `Float.from_string` do not
+take a `_`.
+
 ### References (GC)
 
 * `String` — immutable, always-valid UTF-8 text.
@@ -209,6 +221,39 @@ p3: Point = .{ x, y: 99 } // mixed shorthand + explicit value
 
 Field access: `p.x`.
 
+### Default values of fields
+
+A field can have a default value. A literal can leave it out, and then has this value:
+
+```tw
+type Options = .{
+  port: Int,
+  host: String = "127.0.0.1",
+  tries: Int = 3,
+}
+
+local: Options = .{ port: 8080 }
+open := Options.{ port: 8080, host: "0.0.0.0" }
+```
+
+Afterwards nobody can tell whether the value was written. A missing field without a default is an error.
+
+- **A default is any expression.** It is computed each time a literal leaves the field out, so
+  `seen: Cell<Int> = Cell.new(0)` gives each record a cell of its own. First the written values are computed, in
+  the order of the literal, and then the missing ones, in the order of the declaration.
+- **It means what it means in the module of the type**, wherever the record is made, and can use private names
+  of that module. It does not see the other fields. `return` and `try` cannot leave it.
+- **In a generic record** it has to fit every type argument: `items: Vector<T> = []` does, `value: T = 0` does
+  not. It does not tell the type argument.
+- **It cannot need itself.** `type A = .{ next: A? = .Some(.{}) }` is an error at the declaration, also through other
+  types. A way through a function is fine.
+- The record of a variant can have defaults as well: `Listen(.{ port: Int, tries: Int = 3 })`.
+
+A default is for options, where leaving the field out means "no wish". In other records it takes away a help:
+without one, the compiler shows every literal that a new field makes wrong.
+
+### Records with one field
+
 A record with exactly one field costs nothing when the program runs: it is compiled to its field, in
 variables, calls, vectors, enums and closures alike. So a type of its own keeps apart what must not
 be mixed up, and is as fast as the plain value:
@@ -250,7 +295,8 @@ case s {
 Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)` (§14).
 
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
-in its nested patterns (§12), unless it uses a `_ => ...` catch-all.
+in its nested patterns (§12), unless it uses a `_ => ...` catch-all. One arm can take several variants, as in
+`.Circle(_) | .UnitSquare => ...`, see "Several patterns in one arm" (§12).
 
 ### Leaving out a `Void` payload
 
@@ -448,6 +494,30 @@ return types may be omitted when a contextual function type is available (from a
 parameter type or an annotated binding). Explicit callback annotations, if
 present, must agree with that contextual type. Where the contextual type has the result
 `Void`, the value of the body is dropped (§7.10).
+
+**Names of arguments.** A call can name its arguments, with the names of the parameters:
+
+```tw
+fn area(width: Int, height: Int, is_open: Bool) Int {
+  if is_open { width * height } else { 0 }
+}
+
+a := area(2, 3, is_open: true)
+b := area(height: 3, width: 2, is_open: false)
+
+height := 5
+c := area(2, is_open: true, height:)   // `height:` is short for `height: height`
+```
+
+- After the first argument with a name, all have one. They can be in any order.
+- Each parameter gets exactly one argument. A parameter has no default value: a function with options takes a record
+  (§4, default values of fields).
+- The arguments are computed in the order in which they are written. Types are checked in the order of the
+  parameters, so the order in the text does not change what can be inferred.
+- Names belong to a declared function: one of this or another module, a method, or one of the host or of C. The receiver of
+  a method stands before the dot and has no name there: `s.pad_start(width: 8, fill: "0")`.
+- A function value has none, since its type does not tell them (§7.8). Neither has a method of a contract that is called on a type
+  parameter, nor a variant.
 
 Functions cannot mutate caller-visible values via assignment; all assignment-like
 updates create new values and rebind local names. Side effects are explicit
@@ -779,6 +849,9 @@ Consequences:
   fns[2]()  // 2
   ```
 
+* **A closure in a variable keeps the old value.** The linter points at one that can run after
+  the variable got a new value (rule `stale-capture`), as most languages would have the new one there.
+
 * **A closure cannot rebind a captured variable** — `x = ...` targets local
   bindings in the current function, so assigning to an outer variable is a
   compile-time error. For shared mutable state, capture a `Cell<T>`: the closure
@@ -919,8 +992,7 @@ each([1, 2], fn(x) { x * 2 })         // the closure is a `fn(Int) Void`
   an annotated binding or a declared result;
 * at the end of the body of a `for`;
 * in the branches of an `if` and the arms of a `case` or `cond` that stand in one of these
-  places, and in those of an `if` without `else` or a `cond` without a last arm that takes
-  everything, which have no value anywhere.
+  places, with or without an `else` or a last arm that takes everything.
 
 A block in one of these places passes this on to its last expression. The branches and arms need
 not have the same type there:
@@ -1130,6 +1202,11 @@ found; otherwise the entry file's directory is the root (single-file scripts).
 `println`, `Vector`, `Dict`, `Set`, `String`, `Range`, etc.) is always implicitly
 in scope — no `use` needed. Richer stdlib modules require an explicit `use @...`.
 
+The functions of the prelude are methods of its types: `xs.len()`, or `Vector.len` as a value. `len(xs)`
+is an error. These functions are called by their name alone: `print`, `println`, `eprint`, `eprintln`
+and `error`, which take any value that has a text, and `range`, `range_from` and `range_step`, which
+make a `Range` from numbers.
+
 **Aliasing** is required when two imports share the same last-segment name;
 importing two same-identifier modules without `as` is a compile-time error:
 
@@ -1233,7 +1310,7 @@ Wildcard imports (`use foo.*`) will never be supported.
 
 * A function or top-level binding of the module hides an imported function or value of the
   same name. It is still available through its module: `use e` and `e.x`.
-* An imported function or value hides a prelude function of the same name.
+* An imported function or value hides a prelude function of the same name, such as `error`.
 * Declaring a type with the name of an imported type is a compile-time error.
 * So is giving one name to two imported things, of two modules or of one, as in
   `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one
@@ -1459,6 +1536,7 @@ builtin witness rules, or compiler-supported derivation where noted in
 | `Stringify` | `to_string(self) String` | string interpolation, generic stringification, print/error sinks |
 | `Eq` | `eq(self, Self) Bool` | `==`, `!=` |
 | `Ord` | `compare(self, Self) Order` | `<`, `<=`, `>`, `>=`, canonical sorting APIs |
+| `Concat` | `concat(self, Self) Self` | `+` between values that are not numbers |
 
 **Access contracts** gate collection syntax; each has a functional dependency
 `Self -> Elem`, so the element type is recovered from the satisfier:
@@ -1490,7 +1568,8 @@ neither `IndexRead` nor `IndexWrite`.
 A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
 enums and collections. A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself.
 All other parts are compared structurally. [docs/contracts.md](contracts.md) has the
-details, including how NaN behaves.
+details, including how NaN behaves. In the same way, a type's own `to_string` decides its text, and
+that of a record or enum without one shows the parts (§11).
 
 ### 10.2 Capability Records
 
@@ -1613,8 +1692,9 @@ Interpolation `"hello ${x}"` is driven by the `Stringify` contract (§10.1): for
 each `${expr}`, the compiler proves the expression type satisfies `Stringify` and
 emits the corresponding `to_string` witness call. Builtin witnesses exist for
 `String` (identity), `Int`, `Float`, `Bool`, `Byte`, and `Vector<T>` when
-`T: Stringify`. User-defined types are interpolable when they define an inherent
-`fn to_string(x: MyType) String`. If no witness is available, interpolation is a
+`T: Stringify`. A record or an enum has a text made by the compiler if all its parts have
+one, and a type that defines an inherent `fn to_string(x: MyType) String` has that text
+instead, wherever a value of it occurs. If there is no text, interpolation is a
 compile-time error.
 
 ```tw
@@ -1622,7 +1702,18 @@ type User = .{ name: String, age: Int }
 fn to_string(u: User) String { "${u.name} (${u.age})" }
 user: User = .{ name: "Ada", age: 30 }
 "user=${user}"                    // uses User.to_string()
+
+type Shape = { Dot, Circle(Float) }
+type Sign = .{ label: String, shape: Shape }
+sign := Sign.{ label: "stop", shape: .Circle(1.5) }
+"${sign}"                         // Sign { label: "stop", shape: Circle(1.5) }
 ```
+
+A string by itself is shown as it is. One that is a part of another value, as an element, a key,
+a field or a payload, is in quotes, with escapes as in source code: `["a", "b"]`, `Some("hi")`.
+Functions, values with an identity such as a `Cell`, and opaque types without
+a `to_string` have no text, and neither has a type with such a part.
+[docs/contracts.md](contracts.md#text-made-by-the-compiler) has the details.
 
 The print/error sink family (`print`, `println`, `eprint`, `eprintln`, and
 `error`) uses the same `Stringify` proof as interpolation. At runtime these
@@ -1650,7 +1741,22 @@ if x > 0 { a } else { b }     // expression
 ```
 
 The branches have the same type, unless the value is not used: as a statement, or at the end of a
-function that returns `Void`, they may have any types (§7.10). An `if` without `else` has no value.
+function that returns `Void`, they may have any types (§7.10).
+
+An `if` without `else` has nothing to give when its condition is false. So where its value is used, its
+branch has to be `Void` too, or not complete. Anything else would be a value in one case and none in the
+other, and is an error:
+
+```tw fragment
+x := if c { 1 }                      // error: add an `else`
+println("${if c { 1 }}")             // error
+fn f(c: Bool) { if c { 1 } }         // error: this is the result of `f`
+fn g(c: Bool) Void { if c { 1 } }    // fine: the value is dropped
+if c { 1 }                           // fine
+y := if c { println("a") }           // fine: `Void` in both cases
+```
+
+A `cond` without a last arm `_ => ...` follows the same rule.
 
 ### `case`
 
@@ -1677,6 +1783,65 @@ values for that, so they need `_` or a name, also inside of other patterns. A `F
 not compared with a literal. A variant with a payload of type `Never` needs no arm. If the patterns
 combine in too many ways to check, the compiler says so and asks for a `_` arm.
 
+A number in a pattern can be negative, also inside of other patterns:
+
+```tw
+fn direction(step: Int?) String {
+  case step {
+    .Some(-1) => "back",
+    .Some(1) => "on",
+    .Some(_) => "a jump",
+    .None => "nowhere",
+  }
+}
+```
+
+`-` stands only before a number there. The smallest `Int`, `-9223372036854775808`, is a pattern like the others,
+and `-0x10` is the same pattern as `-16`.
+
+**Several patterns in one arm** have `|` between them. The arm is taken if one of them fits:
+
+```tw
+type Shape = { Circle(Float), Ball(Float), Rect(Float, Float), Dot }
+
+fn describe(shape: Shape) String {
+  case shape {
+    .Circle(r) | .Ball(r) => "radius ${r}",
+    .Rect(_, _) | .Dot => "no radius",
+  }
+}
+
+fn days(month: Int) Int {
+  case month {
+    4 | 6 | 9 | 11 => 30,
+    2 => 28,
+    _ => 31,
+  }
+}
+```
+
+* All of them bind the same names, each with the same type. A name can come from another place in each, as in
+  `.Rect(_, x) | .Circle(x)`. If only some of them could bind a name, write `_` there, or an arm of its own.
+* This works in every place inside of a pattern: `.Some(.Red | .Blue)`, `(.Red | .Blue, n)`, `.Ok(1 | 2)`. `|` binds less than
+  everything else in a pattern, and there are no parentheses only for grouping.
+* For completeness each alternative counts as an arm. One that can match nothing, because of the patterns before it, is an
+  error like such an arm. So `.Dot | _` is allowed, and `_ | .Dot` is not.
+* They are tried from left to right, and the first one that fits binds the names. Matching runs no code, so this can only be seen where two
+  alternatives fit the same value and take a name from different places: for `(1, 2)`, the pattern `(x, 2) | (1, x)` gives `x`
+  the value 1.
+* `|` is an infix operator at a line break too, so the next line can start with it. It does not stand before the first
+  pattern. `twk fmt` fills the lines:
+
+```tw fragment
+case token {
+  .Plus | .Minus | .Star | .Slash | .Percent | .Ampersand | .Caret | .ShiftLeft | .ShiftRight
+    | .Less | .Greater => .Operator,
+  _ => .Other,
+}
+```
+
+* Only the arms of a `case` have alternatives. A variable, a loop and the parameters of a closure take every value with one pattern.
+
 Arm bodies are normally expressions; terminal control flow may be written without an
 extra block:
 
@@ -1694,11 +1859,10 @@ As with `if`, the arms have the same type, unless the value is not used (§7.10)
 ### `cond`
 
 Multi-way conditional; the first arm whose boolean condition is `true` wins, with
-`_` as default. As an **expression** a `_` arm is required for exhaustiveness; in
-statement position it may be omitted (the `cond` evaluates to `Void` if nothing
-matches). `return`/`break`/`continue` are allowed as terminal arm bodies; use a
-block for multi-statement bodies. `cond` nests. The arms have the same type, unless the
-value is not used (§7.10).
+`_` as default. Without a `_` arm there is no value when nothing matches, as with an `if`
+without `else`. So where the value is used, a `_` arm is required, unless all arms are `Void`.
+`return`/`break`/`continue` are allowed as terminal arm bodies; use a block for multi-statement
+bodies. `cond` nests. The arms have the same type, unless the value is not used (§7.10).
 
 ```tw fragment
 result := cond {
@@ -1982,10 +2146,10 @@ meaningful names (coordinates, colors, parser state) want a record.
 * **Destructuring:** `case` arms can match tuple patterns — `(x, y)`,
   `(x, y, z)`, `(w, x, y, z)` — with the same arity of 2–4 and full nesting
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
-  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings and `for`/`collect` element binders
-  also destructure tuples, restricted to irrefutable patterns — see
+  binding patterns, and several of them with `|` between them). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
+  and the parameters of closures also destructure tuples, restricted to irrefutable patterns — see
   "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
-  values — see "Tuple rebinding". Function-parameter tuple patterns are not supported.
+  values — see "Tuple rebinding".
 
 Tuples desugar to compiler-known nominal records `Tuple2`/`Tuple3`/`Tuple4`
 (fields `_0.._3`); the names are reserved and never written directly. Being
@@ -2016,7 +2180,7 @@ describe := fn(p: (Int, Int)) String {
 #### Binding-position destructuring
 
 Beyond `case`, tuple patterns can also appear as the binder in a `let`
-declaration, and as the element binder of `for`/`collect`:
+declaration, as the element binder of `for`/`collect`, and as a parameter of a closure:
 
 ```tw fragment
 (q, r) := divmod(17, 5)                 // inferred
@@ -2028,6 +2192,9 @@ for (x, y), i in pairs { println(i) }             // element + index
 
 collect (x, y) in pairs { x + y }
 collect (x, y), i in pairs { x + y + i }
+
+pairs.map(fn((x, y)) { x + y })
+pairs.fold(0, fn(sum, (x, y): (Int, Int)) { sum + x * y })
 ```
 
 Patterns nest and allow `_` wildcards, the same as inside a tuple:
@@ -2038,6 +2205,11 @@ Patterns nest and allow `_` wildcards, the same as inside a tuple:
 (_, _) := call_for_effect()  // evaluates the RHS, binds nothing
 ```
 
+A closure with such a parameter means the same as one that takes the tuple apart in its first line:
+`fn((x, y)) { x + y }` is `fn(p) { (x, y) := p  x + y }`. It still has one parameter, so its type is
+`fn((Int, Int)) Int`, and a function with two parameters does not fit in its place. Functions with a name do not
+have such parameters.
+
 Two rules apply to every binding-position tuple pattern:
 
 * **Single evaluation.** The right-hand side (or, for `for`/`collect`, the
@@ -2046,12 +2218,11 @@ Two rules apply to every binding-position tuple pattern:
   arity or nesting.
 * **Irrefutable only.** A binder may use only identifiers, `_`, and nested
   tuples. A refutable sub-pattern — a variant (`.Some(x)`), qualified variant,
-  or literal — anywhere in the binder is a **compile-time error**; use `case`
+  or literal — and alternatives (`a | b`) anywhere in the binder are a **compile-time error**; use `case`
   instead.
 
-These forms don't (yet) support function-parameter tuple patterns or `pub` (a
-module-level tuple-pattern `let` is always non-`pub`; `pub (a, b) := expr` is a
-parse error — export the individual names with separate `pub` bindings instead).
+These forms don't (yet) support `pub` (a module-level tuple-pattern `let` is
+always non-`pub`; `pub (a, b) := expr` is a parse error — export the individual names with separate `pub` bindings instead).
 
 #### Tuple rebinding
 
@@ -2183,6 +2354,8 @@ with a value of unknown type waits for that type like the operator (§8.1).
    open part, because its type is not known there.
    Type parameters can be declared in any order, also if the bound of one names another:
    `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
+   Each use has to tell all type parameters, and nobody can write them at the call. So a use of
+   `fn make<T>() Int { xs: Vector<T> = [] xs.len() }` is an error: only its body has `T`.
 2. **`:=` bindings are monomorphic** — after `f := id`, `f` has one type for all uses, and
    the uses can tell it. It is an error only if none does; annotate (`f: fn(Int) Int = id`)
    or use `fn`.
@@ -2205,6 +2378,11 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Byte × Byte -> Int`, `Int × Byte -> Int`, `Byte × Int -> Int`
 * `Float × Float -> Float`
 * unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
+
+For two values of another type, `a + b` means `a.concat(b)`. It puts strings and vectors together, and
+works on every type that satisfies the contract `Concat` (§10), also on a type parameter with that bound.
+Both operands have the same type, and no value is converted: `"a" + 1` is an error, and `"a${1}"` is the
+way to write it. `a` is evaluated before `b`. The other operators of this list are only for numbers.
 
 An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
 unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`
@@ -2367,9 +2545,13 @@ exception — they may use either case (e.g. `Math` or `console`).
 
 There is **no** `SCREAMING_SNAKE_CASE` for constants: a module global is an ordinary
 value binding, so `max_retries := 5` is legal but `MAX_RETRIES := 5` is a parse
-error — the parser reads `MAX_RETRIES` as a type name. (A host object bound with
+error, which proposes `max_retries`. (A host object bound with
 `extern Math { ... }` may be `PascalCase`, but the Twinkle *values* it exports are
 still bound to lowercase names, e.g. `pub pi := 3.14159`.)
+
+The rule holds where a name is made: in a declaration, for a type parameter, a parameter, the
+variables of a loop, and for the name after `as` in an import. The name of anything but a type or a
+variant can also start with an underscore.
 
 ### Parser disambiguation
 

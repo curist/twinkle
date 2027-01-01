@@ -3,7 +3,6 @@
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,22 +23,9 @@ function changed(name, text, replacement) {
   return pathToFileURL(path);
 }
 
-test("only so many clients wait in Node", async () => {
+test("only so many clients wait", async () => {
   const { openNet } = await import("./node_net.mjs");
   assert.equal(await problemOf(openNet), undefined);
-});
-
-const hasDeno = spawnSync("deno", ["--version"]).status === 0;
-test("and in Deno", { skip: hasDeno ? false : "there is no Deno" }, () => {
-  const script = `
-import { problemOf } from ${JSON.stringify(pathToFileURL(join(here, "fixtures/waiting_clients.mjs")))};
-import { openNet } from ${JSON.stringify(pathToFileURL(join(here, "node_net.mjs")))};
-console.log(await problemOf(openNet));
-process.exit(0);
-`;
-  writeFileSync(join(folder, "deno.mjs"), script);
-  const { stdout, stderr } = spawnSync("deno", ["run", "--no-check", "-A", join(folder, "deno.mjs")], { encoding: "utf8" });
-  assert.equal(stdout, "undefined\n", stderr);
 });
 
 for (const [name, text, replacement, shows] of [

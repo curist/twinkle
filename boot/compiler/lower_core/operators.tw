@@ -4,6 +4,7 @@ use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
+use compiler.lower_core.calls.{builtin_type_name}
 use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx, unexpected}
 use compiler.lower_core.control_flow.{lower_try}
 use compiler.lower_core.helpers.{global_func_expr, variant_pattern}
@@ -329,6 +330,32 @@ fn lower_ord_cmp(ctx: LowerCtx, ast_op: AstBinOp, left: CoreExpr, right: CoreExp
   .None
 }
 
+fn is_number(ty: MonoType) Bool {
+  case ty {
+    .Int => true,
+    .Float => true,
+    .Byte => true,
+    .Never => true,
+    _ => false,
+  }
+}
+
+// `a + b` is `a.concat(b)`. What is a direct call when written like that is one here as well, and
+// what depends on a type parameter is found once it is known.
+fn concat_call(ctx: LowerCtx, left: CoreExpr, right: CoreExpr, ty: MonoType, s: Span) CoreExpr {
+  kind := case builtin_type_name(ty).and_then(fn(owner) { ctx.builtins.try_method_id(
+    owner,
+    "concat",
+  ) }) {
+    .Some(id) => {
+      callee_ty := MonoType.Function([ty, ty], ty)
+      CoreExprKind.Call(.{ kind: .GlobalFunc(id), ty: callee_ty, span: s }, [left, right])
+    },
+    .None => .ContractCall(.Concat, "concat", left, [right]),
+  }
+  .{ kind, ty, span: s }
+}
+
 fn lower_logical(
   ctx: LowerCtx,
   ast_op: AstBinOp,
@@ -446,6 +473,10 @@ pub fn lower_binary(
               return out
             },
             .None => {},
+          }
+
+          if ast_op == .Add and !is_number(ty) {
+            return .{ expr: concat_call(rr.ctx, lr.expr, rr.expr, ty, s), ctx: rr.ctx }
           }
 
           .{

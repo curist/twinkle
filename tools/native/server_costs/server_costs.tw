@@ -46,79 +46,68 @@ fn middle(counts: Vector<Int>) Int {
   counts.sort()[counts.len() / 2]
 }
 
-type Counted = .{ client: Client, count: Int }
+// The client between the steps, and nowhere else. A number on a stack that looks like a reference keeps an object, and a compiler leaves
+// old numbers there. So each step is a task of its own: when that has ended, its stack is gone, and what is in use after it is only
+// what the server wants to keep.
+client: Cell<Client> = Cell.new({
+  c := editor.in_folder(folder)
 
-fn count(c: Client, step: fn(Client) Client) Counted {
-  before := measure.instructions()
-  c = step(c)
-  .{ client: c, count: measure.instructions() - before }
-}
-
-fn count_middle(c: Client, unit: String, what: String, step: fn(Client, Int) Client) Client {
-  counts: Vector<Int> = []
-
-  for i in 0..7 {
-    counted := count(c, fn(c) { step(c, i) })
-    c = counted.client
-    counts = .append(counted.count)
-  }
-
-  show(unit, middle(counts), what)
+  // A file is only trusted once it has looked the same for a while. For a clock that jumps, that is so at the second look,
+  // however fast the machine is.
+  now := Cell.new(0.0)
+  c.server.query_cache.disk = disk.with_clock(fn() {
+    now.update(fn(ms) { ms + 10000.0 })
+    now.get()
+  })
   c
-}
-
-// A file is only trusted once it has looked the same for a while. For a clock that jumps, that is so at the second look, however
-// fast the machine is.
-now := Cell.new(0.0)
-start := editor.in_folder(folder)
-start.server.query_cache.disk = disk.with_clock(fn() {
-  now.update(fn(ms) { ms + 10000.0 })
-  now.get()
 })
-// Everything is done by one task, in the same order each time.
-parts.with_tasks(1, fn(_) {}, fn() { work(start) })
 
-fn work(start: Client) {
-  first := count(start, fn(c) { c.open(file, original).pause() })
-  c := first.client
-  show("instructions", first.count, "the server, first check")
-  show("bytes", in_use(), "the server, in use after the first check")
-
-  c = count_middle(
-    c,
-    "instructions",
-    "the server, check after an edit",
-    fn(c, i) { c.change(file, "${original}\nfn added() Int { ${i} }\n").pause() },
-  )
-  c = count_middle(
-    c,
-    "instructions",
-    "the server, completion after a key",
-    fn(c, i) {
-      c = .change(file, "${original}\nfn added() Int { ${i} }\n ")
-      c.ask("textDocument/completion", file, original.len()).client
-    },
-  )
-  c = .change(file, original).pause()
-  show("bytes", in_use(), "the server, in use after edits")
-
-  name := place("pub fn ") + "pub fn ".len()
-  c = count_middle(
-    c,
-    "instructions",
-    "the server, references",
-    fn(c, _) { c.ask("textDocument/references", file, name).client },
-  )
-  c = count_middle(
-    c,
-    "instructions",
-    "the server, rename",
-    fn(c, _) { c.ask("textDocument/rename", file, name).client },
-  )
-  show("bytes", in_use(), "the server, in use after searches")
-
-  // The collector frees what the program does not need any more, so somebody has to need the server here.
-  if c.ask("textDocument/hover", file, name).result == .Null {
-    error("the server is gone")
-  }
+// Says how many instructions it took.
+fn step(work: fn(Client) Client) Int {
+  Task
+    .spawn(fn() {
+      before := measure.instructions()
+      client.set(work(client.get()))
+      measure.instructions() - before
+    })
+    .await()
 }
+
+fn count_middle(what: String, work: fn(Client, Int) Client) {
+  counts := collect i in 0..7 {
+    step(fn(c) { work(c, i) })
+  }
+  show("instructions", middle(counts), what)
+}
+
+// Everything is done by one task at a time, in the same order each time.
+parts.with_tasks(
+  1,
+  fn(_) {},
+  fn() {
+    show("instructions", step(fn(c) { c.open(file, original).pause() }), "the server, first check")
+    show("bytes", in_use(), "the server, in use after the first check")
+
+    count_middle(
+      "the server, check after an edit",
+      fn(c, i) { c.change(file, "${original}\nfn added() Int { ${i} }\n").pause() },
+    )
+    count_middle(
+      "the server, completion after a key",
+      fn(c, i) {
+        c = .change(file, "${original}\nfn added() Int { ${i} }\n ")
+        c.ask("textDocument/completion", file, original.len()).client
+      },
+    )
+    _ := step(fn(c) { c.change(file, original).pause() })
+    show("bytes", in_use(), "the server, in use after edits")
+
+    name := place("pub fn ") + "pub fn ".len()
+    count_middle(
+      "the server, references",
+      fn(c, _) { c.ask("textDocument/references", file, name).client },
+    )
+    count_middle("the server, rename", fn(c, _) { c.ask("textDocument/rename", file, name).client })
+    show("bytes", in_use(), "the server, in use after searches")
+  },
+)

@@ -7,6 +7,7 @@ use compiler.ast.{FunctionDecl, ImportItem, Item, Module, TypeDecl, UseDecl, typ
 use compiler.imports
 use compiler.lexer
 use compiler.query.names_used.{names_used}
+use compiler.spelling.{snake_case}
 use compiler.unused_imports.{acts_on_load}
 use lib.source.span
 
@@ -172,26 +173,6 @@ pub fn shown(source: Source, file: String) String {
   } else {
     file
   }
-}
-
-/// `TextRange` as `text_range`, and `HTTPServer` as `http_server`.
-pub fn snake_case(name: String) String {
-  words := ""
-
-  for i in 0..name.len() {
-    if name[i].is_upper() and i > 0 {
-      follows_small := !name[i - 1].is_upper() and name[i - 1] != '_'
-      starts_word := name[i - 1].is_upper() and i + 1 < name.len() and name[i + 1].is_lower()
-
-      if follows_small or starts_word {
-        words = .concat("_")
-      }
-    }
-
-    words = .concat(name.slice(i, i + 1))
-  }
-
-  words.to_ascii_lower()
 }
 
 // Whether `use` can name a file like that.

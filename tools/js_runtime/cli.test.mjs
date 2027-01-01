@@ -45,9 +45,14 @@ test("an error of a file names it once, as it was given", () => {
     for (const [args, message] of [
       [["parse", "none.tw"], "error: failed to read none.tw: no such file or directory\n"],
       [["build", "main.tw", "-o", "main.tw/out.wasm"], "error: failed to create main.tw: file already exists\n"],
+      [["run", "none.tw"], "error: cannot read none.tw: no such file or directory\n"],
       [["test", "./src/none.tw"], "error: src/none.tw: no such file or directory\n"],
     ]) {
-      const { status, stderr } = spawnSync("node", [entry, ...args], { cwd: root, encoding: "utf8" });
+      const { status, stderr } = spawnSync("node", [entry, ...args], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, NO_COLOR: "1" },
+      });
       assert.deepEqual([args[0], status, stderr], [args[0], 1, message]);
     }
   } finally {

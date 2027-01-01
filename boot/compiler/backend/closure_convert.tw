@@ -433,7 +433,11 @@ fn max_local_id_pattern(pattern: CorePattern) Int {
 
       max_id
     },
-    _ => -1,
+    .AnyOf(alternatives) => max_local_id_pattern(alternatives[0]),
+    .Wildcard => -1,
+    .LitInt(_) => -1,
+    .LitBool(_) => -1,
+    .LitStr(_) => -1,
   }
 }
 

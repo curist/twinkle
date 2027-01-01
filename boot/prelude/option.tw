@@ -110,12 +110,12 @@ pub fn ok_or<T, E>(opt: T?, err: E) Result<T, E> {
   }
 }
 
-/// Convert Option to Result lazily: Some(v) → Ok(v), None → Err(mk_err()).
-/// mk_err is only called when opt is None.
-pub fn ok_or_else<T, E>(opt: T?, mk_err: fn() E) Result<T, E> {
+/// Convert Option to Result lazily: Some(v) → Ok(v), None → Err(err()).
+/// err is only called when opt is None.
+pub fn ok_or_else<T, E>(opt: T?, err: fn() E) Result<T, E> {
   case opt {
     .Some(v) => .Ok(v),
-    .None => .Err(mk_err()),
+    .None => .Err(err()),
   }
 }
 
@@ -135,7 +135,7 @@ pub fn transpose<T, E>(opt: Option<Result<T, E>>) Result<T?, E> {
 /// itself `Stringify` (so `${opt}` interpolates). None renders as "None".
 pub fn to_string<T: Stringify>(opt: Option<T>) String {
   case opt {
-    .Some(v) => "Some(${v.to_string()})",
+    .Some(v) => "Some(${String.from_part(v)})",
     .None => "None",
   }
 }

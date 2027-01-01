@@ -4,10 +4,17 @@
 //! "type mismatch: expected Int, found String", so a label only says what the title does not.
 
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ty_to_string_named}
-use lib.source.diagnostics.{DiagKind, ErrorDiag, MissingImportReason, WarningDiag}
+use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
+use compiler.spelling.{Named}
+use compiler.tokens
+use lib.source.diagnostics.{
+  ArgumentProblem, DiagKind, ErrorDiag, GenericDiag, HalfKind, MissingImportReason, NameHint, Remedy,
+  WarningDiag,
+}
 use lib.source.report.{Report, SpanLabel}
 use lib.source.span.{Span}
+
+use .other_languages
 
 /// The names of types by their ids, as the module of a diagnostic has them.
 pub type TypeNames = Dict<Int, String>
@@ -60,6 +67,121 @@ fn whole_literal_help(value: Float) Vector<String> {
   ["${rule}; without them, this number is `${whole}`"]
 }
 
+fn generic_warning(d: GenericDiag) Report {
+  .{
+    severity: .Warning,
+    title: d.message,
+    labels: [primary(d.span, .None)],
+    help_lines: d.help_lines,
+  }
+}
+
+fn argument_report(span: Span, problem: ArgumentProblem, names: TypeNames) Report {
+  labels := [primary(span, .None)]
+  (title, help_lines) := case problem {
+    .Unknown(p) => (
+      "`${p.function}` has no parameter `${p.name}`",
+      if p.similar.is_none() and p.open.len() > 0 {
+        [
+          "these parameters have no value yet: ${p.open
+            .map(fn(name) {
+              "`${name}`"
+            })
+            .join(", ")}",
+        ]
+      } else {
+        did_you_mean(p.similar)
+      },
+    ),
+    .Unnamed => (
+      "an argument without a name cannot follow one with a name",
+      ["write the name of its parameter before it, as in `name: value`"],
+    ),
+    .Twice(p) => {
+      labels = .append(secondary(p.first, .Some("the first one")))
+      ("`${p.name}` gets two values", [])
+    },
+    .Missing(p) => ("`${p.function}` also needs `${p.name}: ${fmt_ty(p.ty, names)}`", []),
+    .OfReceiver(p) => (
+      "`${p.name}` cannot be an argument here",
+      ["its value is what stands before the dot"],
+    ),
+    .OfValue(p) => (
+      case p.function {
+        .Some(name) => "the parameters of `${name}` have no names",
+        .None => "the parameters of this function have no names",
+      },
+      [
+        "only a declared function has names for them, and this is a value",
+        "write only the values, in the order of the parameters",
+      ],
+    ),
+    .OfBound(p) => (
+      "the parameters of `${p.method}` have no names here",
+      [
+        "the method is known from a bound, and each type can name its parameters differently",
+        "write only the values, in the order of the parameters",
+      ],
+    ),
+    .OfVariant => (
+      "the values of a variant have no names",
+      ["for names, let it hold a record: `.Size(.{ width: 1, height: 2 })`"],
+    ),
+  }
+  .{ severity: .Error, title, labels, help_lines }
+}
+
+fn spelling_report(span: Span, name: String, named: Named) Report {
+  what := case named {
+    .Type => "a type",
+    .TypeParam => "a type parameter",
+    .Variant => "a variant",
+    .Function => "a function",
+    .Variable => "a variable",
+    .Parameter => "a parameter",
+    .Field => "a field",
+    .Module => "a module",
+    .Import => "a function or value",
+  }
+  letter := if named.starts_uppercase() {
+    "an uppercase"
+  } else {
+    "a lowercase"
+  }
+  .{
+    severity: .Error,
+    title: "the name of ${what} starts with ${letter} letter",
+    labels: [primary(span, .None)],
+    help_lines: case named.respelled(name) {
+      .Some(other) => if tokens.is_keyword(other) {
+        []
+      } else {
+        ["write `${other}`"]
+      },
+      .None => [],
+    },
+  }
+}
+
+fn half_value_report(span: Span, value: Span, kind: HalfKind) Report {
+  (title, help) := case kind {
+    .If => (
+      "this `if` has a value only when its condition is true",
+      "add an `else` with the other value: `if condition { a } else { b }`",
+    ),
+    .Cond => (
+      "this `cond` has a value only when one of its conditions is true",
+      "add a last arm with the other value: `_ => ...`",
+    ),
+  }
+  .{
+    severity: .Error,
+    title,
+    labels: [primary(span, .Some("its value is used here")), secondary(value, .Some("this value"))],
+    help_lines: [help, "if nobody needs the value, drop it where it is: `_ := ...`"],
+  }
+}
+
 fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
   case e {
     .TypeMismatch(d) => .{
@@ -71,12 +193,26 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
           .Some("expected ${fmt_ty(d.expected, names)}, found ${fmt_ty(d.found, names)}"),
         ),
       ],
-      help_lines: if d.expected == .Void {
-        ["`Void` has no value to give; to ignore this one, write `_ := ...`"]
-      } else {
-        []
-      },
+      help_lines: mismatch_help(d.expected, d.found, d.is_literal),
     },
+    .WrongSpelling(d) => spelling_report(d.span, d.name, d.named),
+    .HalfValue(d) => half_value_report(d.span, d.value, d.kind),
+    .SometimesVoid(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, names)}, found Void"))],
+      help_lines: [
+        case d.kind {
+          .If => "an `if` without `else` gives no value: when the condition is false, there is none",
+          .Cond => "a `cond` without a last arm `_ => ...` gives no value: when no condition is true, there is none",
+        },
+      ],
+    },
+    .NotCallable(d) => simple_error(
+      "a value of type `${fmt_ty(d.ty, names)}` cannot be called, only a function can",
+      d.span,
+      .None,
+    ),
     .BareReturn(d) => .{
       severity: .Error,
       title: "type mismatch",
@@ -89,12 +225,28 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, names)}, found Float"))],
       help_lines: whole_literal_help(d.value),
     },
-    .UndefinedVar(d) => simple_error("undefined variable `${d.name}`", d.span, .None),
+    .WantedFloatLiteral(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected Float, found Int"))],
+      help_lines: ["a `Float` has a point: write `${d.value}.0`"],
+    },
+    .UndefinedVar(d) => .{
+      severity: .Error,
+      title: if d.is_called {
+        "there is no function `${d.name}`"
+      } else {
+        "undefined variable `${d.name}`"
+      },
+      labels: [primary(d.span, .None)],
+      help_lines: name_help(d.name, d.hint),
+    },
     .WrongArity(d) => simple_error(
       "wrong number of arguments: expected ${d.expected}, found ${d.found}",
       d.span,
       .None,
     ),
+    .ArgumentNames(d) => argument_report(d.span, d.problem, names),
     .MissingVariants(d) => {
       arms := collect text in d.missing.texts() {
         "\n    ${text},"
@@ -106,9 +258,9 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
 
       .{
         severity: .Error,
-        title: "non-exhaustive match on `${fmt_ty(d.scrutinee_ty, names)}`",
+        title: "this `case` does not handle every `${fmt_ty(d.scrutinee_ty, names)}`",
         labels: [primary(d.span, .Some("missing ${d.missing.shown()}"))],
-        help_lines: ["add missing arms:${arms.join("")}"],
+        help_lines: ["add what is missing, or `_ => ...` for all other values:${arms.join("")}"],
       }
     },
     .DuplicateField(d) => .{
@@ -123,22 +275,36 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .Some("the type would contain itself"))],
       help_lines: ["use indirection (e.g. wrap in a record or closure) to break the cycle"],
     },
-    .UndefinedType(d) => simple_error("undefined type `${d.name}`", d.span, .None),
+    .UndefinedType(d) => .{
+      severity: .Error,
+      title: "undefined type `${d.name}`",
+      labels: [primary(d.span, .None)],
+      help_lines: case other_languages.type_help(d.name) {
+        .Some(text) => [text],
+        .None => did_you_mean(d.similar),
+      },
+    },
     .TypeArityMismatch(d) => simple_error(
-      "`${d.name}` expects ${d.expected} type argument(s), got ${d.found}",
+      "`${d.name}` expects ${counted(d.expected, "type argument")}, got ${d.found}",
       d.span,
       .None,
     ),
-    .NoField(d) => simple_error(
-      "no field `${d.name}` on type `${fmt_ty(d.ty, names)}`",
-      d.span,
-      .None,
-    ),
+    .NoField(d) => .{
+      severity: .Error,
+      title: "no field `${d.name}` on type `${fmt_ty(d.ty, names)}`",
+      labels: [primary(d.span, .None)],
+      help_lines: did_you_mean(d.similar).concat(unpacking(d.ty)),
+    },
     .NotIterable(d) => .{
       severity: .Error,
       title: "cannot iterate over `${fmt_ty(d.ty, names)}`",
       labels: [primary(d.span, .None)],
-      help_lines: d.help_lines,
+      help_lines: case d.ty {
+        .Int => [
+          "`0..n` is the range of the numbers from 0 to n - 1, as in `for i in 0..10 { ... }`",
+        ],
+        _ => d.help_lines.concat(unpacking(d.ty)),
+      },
     },
     .NotIndexable(d) => .{
       severity: .Error,
@@ -147,23 +313,62 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
         .None => "cannot index into `${fmt_ty(d.ty, names)}`",
       },
       labels: [primary(d.span, .None)],
-      help_lines: d.help_lines,
+      help_lines: case d.ty {
+        .Named(tid, _) => if d.help_lines.len() == 0
+          and is_tuple_type_name(names[tid.id].unwrap_or("")) {
+          ["the parts of a tuple are `t._0`, `t._1` and so on, or take it apart with `(a, b) := t`"]
+        } else {
+          d.help_lines
+        },
+        _ => d.help_lines,
+      },
     },
-    .NoMethod(d) => simple_error(
-      "type `${fmt_ty(d.ty, names)}` has no method `${d.name}`",
-      d.span,
-      .None,
-    ),
+    .NoMethod(d) => .{
+      severity: .Error,
+      title: "type `${fmt_ty(d.ty, names)}` has no method `${d.name}`",
+      labels: [primary(d.span, .None)],
+      help_lines: if d.is_function {
+        [
+          "`${d.name}` is a function here: write `${d.name}(value)`; only functions in the file of a type are its methods",
+        ]
+      } else {
+        did_you_mean(d.similar)
+          .concat(unpacking(d.ty))
+          .concat(case other_languages.method_help(d.name) {
+            .Some(help) => [help],
+            .None => [],
+          })
+      },
+    },
+    .NoMember(d) => .{
+      severity: .Error,
+      title: if d.name[0].is_upper() {
+        "type `${d.type_name}` has no variant `${d.name}`"
+      } else {
+        "type `${d.type_name}` has no function `${d.name}`"
+      },
+      labels: [primary(d.span, .None)],
+      help_lines: if d.is_method {
+        ["`${d.name}` is a method: call it on a value of the type"]
+      } else {
+        did_you_mean(d.similar)
+      },
+    },
     .MissingField(d) => simple_error(
       "missing field `${d.name}` in record literal for `${fmt_ty(d.ty, names)}`",
       d.span,
       .None,
     ),
-    .ContractViolation(d) => simple_error(
-      "type argument `${fmt_ty(d.ty, names)}` does not satisfy `${d.contract}` required by `${d.owner}`",
-      d.span,
-      d.reason,
-    ),
+    .ContractViolation(d) => .{
+      severity: .Error,
+      title: if d.owner[0].is_alpha() {
+        "type argument `${fmt_ty(d.ty, names)}` does not satisfy `${d.contract}` required by `${d.owner}`"
+      } else {
+        "`${d.owner}` does not work on `${fmt_ty(d.ty, names)}`, which does not satisfy `${d.contract}`"
+      },
+      labels: [primary(d.span, d.reason)],
+      help_lines: remedy_help(d.remedy, d.contract, d.ty, names),
+    },
     .UnsupportedKey(d) => .{
       severity: .Error,
       title: "`${fmt_ty(d.ty, names)}` cannot be ${d.used_as}",
@@ -195,6 +400,14 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       title: "cannot infer type for this expression",
       labels: [primary(d.span, .None)],
       help_lines: ["add a type annotation to resolve the ambiguity"],
+    },
+    .UntoldTypeParameter(d) => .{
+      severity: .Error,
+      title: "nothing tells the type `${d.param}` of `${d.function}` here",
+      labels: [primary(d.span, .None)],
+      help_lines: [
+        "no use can tell it, as no parameter and no result has this type; take a value of it, or a function that gives one",
+      ],
     },
     .InvalidMethodSig(d) => simple_error(
       "invalid method signature for `${d.name}`",
@@ -273,29 +486,45 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: ["only variables, record fields, and array/dict indices can be assigned"],
     },
-    .InvalidOperand(d) => simple_error(
-      "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
-      d.span,
-      .None,
-    ),
-    .StringConcatOperator(d) => .{
+    .OperandTypes(d) => .{
       severity: .Error,
-      title: "cannot concatenate strings with `+`",
-      labels: [primary(d.span, .Some("it only adds numbers"))],
-      help_lines: [
-        "prefer string interpolation (`\"\${...}\"`); use `String.concat(a, b)` for explicit function calls",
-      ],
+      title: "`${d.operator}` does not work on `${fmt_ty(d.left, names)}` and `${fmt_ty(
+        d.right,
+        names,
+      )}`",
+      labels: [primary(d.span, .None)],
+      help_lines: operand_help(d.operator, d.left, d.right),
+    },
+    .InvalidOperand(d) => .{
+      severity: .Error,
+      title: "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
+      labels: [primary(d.span, .None)],
+      help_lines: if d.ty == .Bool and d.operation == "bitwise operator" {
+        ["between conditions write `or`, `and` or `!=`"]
+      } else {
+        []
+      },
     },
     .TryOperandError(d) => simple_error(
       "try requires Option or Result, got `${fmt_ty(d.ty, names)}`",
       d.span,
       .None,
     ),
-    .TryReturnMismatch(d) => simple_error(
-      "try on ${d.expected_kind} requires the enclosing function to return ${d.expected_kind}",
-      d.span,
-      .None,
-    ),
+    .TryReturnMismatch(d) => .{
+      severity: .Error,
+      title: "try on ${d.expected_kind} requires the enclosing function to return ${d.expected_kind}",
+      labels: [primary(d.span, .None)],
+      help_lines: if d.expected_kind == "Option" {
+        [
+          "`try` hands on `.None`: give the function a result such as `Int?`, or look at the value here with `case`",
+          "in a function that returns a `Result`, say what is wrong: `try value.ok_or(\"...\")`",
+        ]
+      } else {
+        [
+          "`try` hands on the error: give the function a result such as `Int!String`, or look at the value here with `case`",
+        ]
+      },
+    },
     .TryWithoutError(d) => .{
       severity: .Error,
       title: "`try` on Option has no error to show here",
@@ -308,14 +537,17 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       severity: .Error,
       title: "cannot interpolate `${fmt_ty(d.ty, names)}`",
       labels: [primary(d.span, .Some(d.reason))],
-      help_lines: ["implement an inherent to_string() -> String method"],
+      help_lines: remedy_help(d.remedy, "Stringify", d.ty, names),
     },
     .ErrorWithoutText(d) => .{
       severity: .Error,
       title: "the error of this `try` has no text, its type is `${fmt_ty(d.ty, names)}`",
       labels: [primary(d.span, .Some(d.reason))],
       help_lines: [
-        "no function returns it to a caller here, so it is shown: implement an inherent to_string() -> String method, or use `map_err` before `try`",
+        case d.remedy {
+          .OwnFunction => "no function returns it to a caller here, so it is shown: give its type a function `to_string`, or use `map_err` before `try`",
+          _ => "no function returns it to a caller here, so it is shown: use `map_err` before `try`",
+        },
       ],
     },
     .DeferDiverge(d) => simple_error(
@@ -378,7 +610,7 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       title: if d.expected == 0 {
         "contract `${d.contract}` does not take type arguments"
       } else {
-        "contract `${d.contract}` expects ${d.expected.to_string()} type argument(s), but got ${d.found.to_string()}"
+        "contract `${d.contract}` expects ${counted(d.expected, "type argument")}, got ${d.found}"
       },
       labels: [primary(d.span, .None)],
       help_lines: if d.expected == 0 {
@@ -393,11 +625,18 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: ["use Int, Float, Bool, or Void at extern boundaries"],
     },
-    .MissingTypeAnnotation(d) => simple_error(
-      "missing type annotation for a parameter",
-      d.span,
-      .None,
-    ),
+    .MissingTypeAnnotation(d) => .{
+      severity: .Error,
+      title: "the parameter `${d.name}` has no type",
+      labels: [primary(d.span, .None)],
+      help_lines: [
+        if d.name == "self" or d.name == "this" {
+          "write the type on which this is a method, as in `${d.name}: Shape`"
+        } else {
+          "write it after a `:`, as in `${d.name}: Int`"
+        },
+      ],
+    },
     .AnonymousTypeNotAllowed(d) => simple_error(
       "anonymous record/sum types not supported in type expressions",
       d.span,
@@ -405,12 +644,6 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
     ),
     .CircularAlias(d) => simple_error("circular type alias: `${d.name}`", d.span, .None),
     .EmptyTypePath(d) => simple_error("empty type path", d.span, .None),
-    .MissingCondDefault(d) => .{
-      severity: .Error,
-      title: "cond expression used as a value must have a default arm",
-      labels: [primary(d.span, .None)],
-      help_lines: ["add a `_ => ...` arm as the last arm"],
-    },
     .CondDefaultNotLast(d) => .{
       severity: .Error,
       title: "`_ =>` arm must be the last arm in a cond expression",
@@ -428,11 +661,70 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       d.span,
       .Some("`${d.operator}` is not valid syntax"),
     ),
+    .BitsOfBools(d) => .{
+      severity: .Error,
+      title: d.title(),
+      labels: [primary(d.span, .None)],
+      help_lines: [d.help()],
+    },
     .UnreachableCaseArm(d) => .{
       severity: .Error,
       title: "unreachable case arm",
       labels: [primary(d.span, .None), secondary(d.covered_by, .Some("already covered here"))],
       help_lines: [],
+    },
+    .AlternativeWithoutNames(d) => {
+      names := collect (name, _) in d.missing {
+        "`${name}`"
+      }
+      labels := [primary(d.span, .None)]
+
+      for (name, at) in d.missing {
+        labels = .append(secondary(at, .Some("`${name}` is bound here")))
+      }
+
+      .{
+        severity: .Error,
+        title: "this pattern does not bind ${names.join(", ")}, but another one of the arm does",
+        labels,
+        help_lines: [
+          "all patterns of an arm bind the same names: write `_` for a value that the arm does not need, or an arm of its own for this one",
+        ],
+      }
+    },
+    .AlternativeTypes(d) => {
+      ty := fmt_ty(d.ty, names)
+      first := fmt_ty(d.first_ty, names)
+      .{
+        severity: .Error,
+        title: "`${d.name}` has another type than in the first pattern of the arm: expected ${first}, found ${ty}",
+        labels: [primary(d.span, .None), secondary(d.first, .Some("${first} here"))],
+        help_lines: [
+          "a name has the same type in all patterns of an arm; write an arm of its own for this one",
+        ],
+      }
+    },
+    .MissingModule(d) => missing_module(
+      d.span,
+      d.name,
+      d.file,
+      did_you_mean(d.similar).concat(member_import(d.name, d.member_of)),
+    ),
+    .Unpaired(d) => .{
+      severity: .Error,
+      title: "this `${d.bracket}` has no `${d.missing}`",
+      labels: [primary(d.span, .None)],
+      help_lines: if d.by_indent {
+        ["the next `${d.missing}` is indented like one for something further out"]
+      } else {
+        []
+      },
+    },
+    .OtherLanguage(d) => .{
+      severity: .Error,
+      title: other_languages.title(d.habit),
+      labels: [primary(d.span, .None)],
+      help_lines: other_languages.help(d.habit),
     },
     .ParseError(d) => .{
       severity: .Error,
@@ -461,12 +753,8 @@ fn warning_to_report(w: WarningDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: ["a one-line `\\\\` block reads better as ${d.suggestion}"],
     },
-    .LibExportSkipped(d) => .{
-      severity: .Warning,
-      title: d.message,
-      labels: [primary(d.span, .None)],
-      help_lines: d.help_lines,
-    },
+    .LibExportSkipped(d) => generic_warning(d),
+    .UncalledMain(d) => generic_warning(d),
     .NotChecked(d) => .{
       severity: .Warning,
       title: "this file is not checked",
@@ -490,7 +778,12 @@ fn missing_import(span: Span, name: String, module_name: String, reason: Missing
   missing := "module `${module_name}` has no `${name}`"
 
   case reason {
-    .NotThere => simple_error(missing, span, .None),
+    .NotThere(n) => .{
+      severity: .Error,
+      title: missing,
+      labels: [primary(span, .None)],
+      help_lines: did_you_mean(n.similar),
+    },
     .Private(p) => .{
       severity: .Error,
       title: "`${name}` of module `${module_name}` is not `pub`",
@@ -509,6 +802,260 @@ fn missing_import(span: Span, name: String, module_name: String, reason: Missing
         "it exports the extern function `${block}.${name}`: import the module without `{..}` and call it by that name",
       ],
     },
+  }
+}
+
+// `use folder.file.name`, where only `folder.file` is a module.
+fn member_import(name: String, member_of: String?) Vector<String> {
+  case member_of {
+    .Some(module) => {
+      member := name.slice(module.len() + 1, name.len())
+      ["`${module}` is the module: write `use ${module}.{${member}}` for a name from it"]
+    },
+    .None => [],
+  }
+}
+
+fn missing_module(span: Span, name: String, file: String?, help_lines: Vector<String>) Report {
+  .{
+    severity: .Error,
+    title: if name.starts_with("@std.") {
+      "the standard library has no module `${name}`"
+    } else {
+      "there is no module `${name}`"
+    },
+    labels: [
+      primary(
+        span,
+        file.map(fn(path) {
+          "it would be the file `${path}`"
+        }),
+      ),
+    ],
+    help_lines,
+  }
+}
+
+// What to do about a type that does not satisfy a contract.
+fn remedy_help(remedy: Remedy, contract: String, ty: MonoType, names: TypeNames) Vector<String> {
+  case (remedy, ty) {
+    (.OwnFunction, _) => contract_function(contract, fmt_ty(ty, names)),
+    (.ValueInside(method), .Named(tid, _)) => {
+      example := names[tid.id].unwrap_or("value").to_ascii_lower()
+      ["use the value in it: `${example}.${method}()`"]
+    },
+    (_, .Function(_, _)) => if contract == "Stringify" {
+      ["call the function, and show what it gives"]
+    } else {
+      ["functions cannot be compared; compare what they give"]
+    },
+    _ => [],
+  }
+}
+
+// The function that makes a type fulfil a contract. Only the author of a type can write one, in the same file.
+fn contract_function(contract: String, shown: String) Vector<String> {
+  case contract {
+    "Stringify" => [
+      "a type says how it is shown with a function in its file: `pub fn to_string(value: ${shown}) String`",
+    ],
+    "Ord" => [
+      "a type says what comes first with a function in its file: `pub fn compare(a: ${shown}, b: ${shown}) Order`",
+    ],
+    "Concat" => [
+      "a type says what `+` does with a function in its file: `pub fn concat(a: ${shown}, b: ${shown}) ${shown}`",
+    ],
+    _ => [],
+  }
+}
+
+fn counted(count: Int, what: String) String {
+  if count == 1 {
+    "1 ${what}"
+  } else {
+    "${count} ${what}s"
+  }
+}
+
+// Only a question: what was meant is not known.
+fn did_you_mean(similar: String?) Vector<String> {
+  case similar {
+    .Some(name) => ["did you mean `${name}`?"],
+    .None => [],
+  }
+}
+
+fn name_help(name: String, hint: NameHint) Vector<String> {
+  case hint {
+    .LibraryModule => ["the standard library has a module of this name: `use @std.${name}`"],
+    .VariantOf(type_name) => [
+      "a variant is written with a dot: `.${name}` where the type is known, or else `${type_name}.${name}`",
+    ],
+    .Assigned => [
+      "`${name} := ...` declares a variable, and `=` only gives a new value to one that is there",
+    ],
+    .MethodOfArgument(m) => {
+      receiver := m.argument.unwrap_or("value")
+      more := if m.has_more {
+        "..."
+      } else {
+        ""
+      }
+      ["`${name}` is a method: write `${receiver}.${name}(${more})`"]
+    },
+    .Similar(other) => case other_languages.word_help(name) {
+      .Some(text) => [text],
+      .None => ["did you mean `${other}`?"],
+    },
+    .Method => case other_languages.word_help(name) {
+      .Some(text) => [text],
+      .None => ["`${name}` is a method: `fn(x) { x.${name}() }` is a function that calls it"],
+    },
+    .NoHint => case other_languages.word_help(name) {
+      .Some(text) => [text],
+      .None => [],
+    },
+  }
+}
+
+// ── Help for types that do not fit ──────────────────────────────────
+fn is_inner(ty: MonoType, other: MonoType) Bool {
+  case ty {
+    .MetaVar(_) => false,
+    _ => ty == other,
+  }
+}
+
+// How to get at the value in an `Option` or a `Result`.
+fn unpacking(ty: MonoType) Vector<String> {
+  case ty {
+    .Optional(_) => [
+      "the value may be missing: `case` tells `.Some(v)` and `.None` apart, `.unwrap_or(default)` takes a default, and `try` hands on `.None`",
+    ],
+    .Result(_, _) => [
+      "there may be an error instead of the value: `try` hands it on, and `case` tells `.Ok(v)` and `.Err(e)` apart",
+    ],
+    _ => [],
+  }
+}
+
+// How to get from the type that is there to the one that is needed, if there is a usual way.
+fn mismatch_help(expected: MonoType, found: MonoType, is_literal: Bool) Vector<String> {
+  case expected {
+    .Void => return ["`Void` has no value to give; to ignore this one, write `_ := ...`"],
+    .Optional(inner) => if is_inner(inner, found) {
+      return ["an `Option` with a value is `.Some(...)`"]
+    },
+    .Result(ok, err) => if is_inner(ok, found) {
+      return ["a `Result` with a value is `.Ok(...)`"]
+    } else if is_inner(err, found) {
+      return ["a `Result` with an error is `.Err(...)`"]
+    },
+    _ => {},
+  }
+
+  case found {
+    .Void => {
+      no_value := "nothing gives a value here: the value of a block is the expression at its end"
+      return case expected {
+        .Dict(_, _) => [no_value, "an empty `Dict` is `Dict.new()`"],
+        _ => [no_value],
+      }
+    },
+    .Optional(inner) => if is_inner(inner, expected) {
+      return unpacking(found)
+    },
+    .Result(inner, _) => if is_inner(inner, expected) {
+      return unpacking(found)
+    },
+    _ => {},
+  }
+
+  if is_literal and expected != .Bool and expected != .Byte and found != .Byte {
+    return []
+  }
+
+  case (expected, found) {
+    (.Float, .Int) => ["`.to_float()` converts it"],
+    (.Float, .Byte) => ["`.to_int().to_float()` converts it"],
+    (.Int, .Float) => [
+      "`.to_int()` converts it and drops the fraction; `.round()` before that rounds",
+    ],
+    (.Int, .String) => [
+      "`Int.from_string(text)` reads a number, and gives an `Int?`, since there may be none",
+    ],
+    (.Float, .String) => [
+      "`Float.from_string(text)` reads a number, and gives a `Float?`, since there may be none",
+    ],
+    (.String, .Int) => [as_text],
+    (.String, .Float) => [as_text],
+    (.String, .Bool) => [as_text],
+    (.String, .Byte) => [as_character],
+    (.Byte, .String) => [as_character],
+    (.Bool, .Int) => ["only a `Bool` is a condition: compare, as in `n != 0`"],
+    (.Bool, .String) => ["only a `Bool` is a condition: compare, as in `text != \"\"`"],
+    (.Bool, .Optional(_)) => [
+      "only a `Bool` is a condition: `.is_some()` tells whether there is a value",
+    ],
+    (.Bool, .Result(_, _)) => [
+      "only a `Bool` is a condition: `.is_ok()` tells whether it went well",
+    ],
+    (.Bool, .Vector(_)) => [
+      "only a `Bool` is a condition: `.is_empty()` tells whether there are no elements",
+    ],
+    _ => [],
+  }
+}
+
+as_text := "`\"\${value}\"` makes a text of it"
+
+as_character := "an element of a `String` is a `Byte`, and a single one is written `'a'`; `\"a\"` is a `String`"
+
+fn is_number(ty: MonoType) Bool {
+  ty == .Int or ty == .Byte or ty == .Float
+}
+
+fn operand_help(operator: String, left: MonoType, right: MonoType) Vector<String> {
+  if is_number(left) and is_number(right) {
+    return [
+      "both sides need the same type, and numbers are not converted by themselves",
+      if left == .Byte or right == .Byte {
+        "`.to_int().to_float()` makes a `Float` of the `Byte`"
+      } else {
+        "`.to_float()` makes a `Float` of the `Int`, and a literal is one if it has a point, as `2.0`"
+      },
+    ]
+  }
+
+  for ty in [left, right] {
+    lines := unpacking(ty)
+
+    if lines.len() > 0 {
+      return lines
+    }
+  }
+
+  if operator != "+" {
+    return ["`${operator}` only works on numbers"]
+  }
+
+  if left == .String or right == .String {
+    return [
+      "both sides need the same type, and no value becomes a string by itself: write `\"\${a}\${b}\"`",
+    ]
+  }
+
+  case left {
+    .Vector(elem) => if elem == right {
+      return ["`xs.append(x)` adds one element, and `xs + ys` puts two vectors together"]
+    },
+    _ => {},
+  }
+
+  if left == right {
+    ["`+` adds numbers, and puts two strings or two vectors together"]
+  } else {
+    ["both sides need the same type"]
   }
 }
 
@@ -538,7 +1085,9 @@ no_names: TypeNames = Dict.new()
 
 test "TypeMismatch: severity is Error" {
   kind := DiagKind.Error(
-    .TypeMismatch(.{ span: s(0, 5), expected: MonoType.Int, found: MonoType.Bool }),
+    .TypeMismatch(
+      .{ span: s(0, 5), expected: MonoType.Int, found: MonoType.Bool, is_literal: false },
+    ),
   )
   r := to_report(kind, no_names)
 
@@ -550,7 +1099,9 @@ test "TypeMismatch: severity is Error" {
 
 test "TypeMismatch: title is 'type mismatch'" {
   kind := DiagKind.Error(
-    .TypeMismatch(.{ span: s(0, 5), expected: MonoType.Int, found: MonoType.Bool }),
+    .TypeMismatch(
+      .{ span: s(0, 5), expected: MonoType.Int, found: MonoType.Bool, is_literal: false },
+    ),
   )
   r := to_report(kind, no_names)
   try assert.equal(r.title, "type mismatch")
@@ -558,7 +1109,9 @@ test "TypeMismatch: title is 'type mismatch'" {
 
 test "TypeMismatch: primary label contains expected and found types" {
   kind := DiagKind.Error(
-    .TypeMismatch(.{ span: s(3, 8), expected: MonoType.Int, found: MonoType.String }),
+    .TypeMismatch(
+      .{ span: s(3, 8), expected: MonoType.Int, found: MonoType.String, is_literal: false },
+    ),
   )
   r := to_report(kind, no_names)
   try assert.equal(r.labels.len(), 1)
@@ -576,7 +1129,9 @@ test "TypeMismatch: primary label contains expected and found types" {
 }
 
 test "UndefinedVar: title contains the variable name" {
-  kind := DiagKind.Error(.UndefinedVar(.{ span: s(4, 7), name: "foo" }))
+  kind := DiagKind.Error(
+    .UndefinedVar(.{ span: s(4, 7), name: "foo", hint: .NoHint, is_called: false }),
+  )
   r := to_report(kind, no_names)
 
   case r.severity {
@@ -653,8 +1208,8 @@ test "MissingVariants: help lines include the fix preview arms" {
         scrutinee_ty: MonoType.Int,
         missing: .{
           patterns: [
-            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any] }),
-            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [] }),
+            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),
+            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [], names: [] }),
           ],
           has_more: false,
           gives_value: false,
@@ -671,7 +1226,9 @@ test "MissingVariants: help lines include the fix preview arms" {
   r := to_report(kind, no_names)
   try assert.equal(
     r.help_lines,
-    ["add missing arms:\n    .Circle(value0) => {},\n    .UnitSquare => {},"],
+    [
+      "add what is missing, or `_ => ...` for all other values:\n    .Circle(_) => {},\n    .UnitSquare => {},",
+    ],
   )
 }
 
@@ -720,15 +1277,16 @@ test "MethodNameTaken: says how each type gets its own method" {
   )
 }
 
-test "StringConcatOperator: suggests String.concat or interpolation" {
-  kind := DiagKind.Error(.StringConcatOperator(.{ span: s(1, 10) }))
+test "OperandTypes: a string and another value suggest interpolation" {
+  kind := DiagKind.Error(
+    .OperandTypes(.{ span: s(1, 10), operator: "+", left: .String, right: .Int }),
+  )
   r := to_report(kind, no_names)
-  try assert.equal(r.title, "cannot concatenate strings with `+`")
+  try assert.equal(r.title, "`+` does not work on `String` and `Int`")
   try assert.equal(r.labels.len(), 1)
   try assert.is_true(r.labels[0].is_primary)
   try assert.equal(r.help_lines.len(), 1)
-  try assert.is_true(r.help_lines[0].contains("String.concat"))
-  try assert.is_true(r.help_lines[0].contains("interpolation"))
+  try assert.str_contains(r.help_lines[0], "\"\${a}\${b}\"")
 }
 
 test "ParseError: title is the message" {
@@ -807,7 +1365,9 @@ test "type names within other types come from the snapshot" {
 }
 
 test "primary label span matches the diagnostic span" {
-  kind := DiagKind.Error(.UndefinedVar(.{ span: s(7, 14), name: "bar" }))
+  kind := DiagKind.Error(
+    .UndefinedVar(.{ span: s(7, 14), name: "bar", hint: .NoHint, is_called: false }),
+  )
   r := to_report(kind, no_names)
   try assert.equal(r.labels[0].span.start(), 7)
   try assert.equal(r.labels[0].span.end(), 14)
@@ -835,7 +1395,9 @@ test "TypeMismatch: tuple types render as (A, B), not Tuple2<..>" {
   names: TypeNames = Dict.new()
   names[1] = "Tuple2"
   tup := MonoType.Named(.{ id: 1 }, [MonoType.Int, MonoType.Int])
-  kind := DiagKind.Error(.TypeMismatch(.{ span: s(0, 5), expected: MonoType.String, found: tup }))
+  kind := DiagKind.Error(
+    .TypeMismatch(.{ span: s(0, 5), expected: MonoType.String, found: tup, is_literal: false }),
+  )
   r := to_report(kind, names)
   label := try r.labels[0].label.ok_or("expected a primary label")
   try assert.is_true(label.contains("(Int, Int)"))

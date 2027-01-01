@@ -1,0 +1,137 @@
+//! `twk fix FILE:LINE` makes the change that an editor offers there: the missing arms of a `case`, or the variants that a
+//! `_` stands for. It is for those who work without an editor.
+
+use @std.fs
+use @std.path
+use @std.proc
+
+use commands.common.{display_path, exit_usage_error, get_positional}
+use commands.lint.{apply_to_files}
+use compiler.module_compiler.{abspath}
+use compiler.query.cache
+use compiler.query.semantic
+use compiler.query.write_out.{write_out}
+use lib.argparse.app.{ParseResult}
+use lib.lsp.code_action.{fixes_of}
+use lib.module.loader
+use lib.source.identity
+use lib.source.report.{SuggestedFix}
+use lib.text.line_index
+
+/// Both count from 1, as in the messages of the compiler.
+pub type Place = .{ file: String, line: Int, column: Int? }
+
+pub fn parse_place(text: String) Place!String {
+  parts := text.split(":")
+  numbers: Vector<Int> = []
+
+  for parts.len() > 1 and numbers.len() < 2 {
+    case Int.from_string(parts[parts.len() - 1]) {
+      .Some(n) => numbers = [n].concat(numbers),
+      .None => break,
+    }
+    parts = .drop_last()
+  }
+
+  if numbers.len() == 0 or numbers.any(fn(n) { n < 1 }) {
+    return .Err("'${text}' is no place: write FILE:LINE or FILE:LINE:COLUMN")
+  }
+
+  .Ok(.{ file: parts.join(":"), line: numbers[0], column: numbers.get(1) })
+}
+
+/// What can be changed at a place of a file that has this text. Without a column, all that is on the line counts.
+pub fn offers(place: Place, text: String) Vector<SuggestedFix>!String {
+  id := identity.from_path(abspath(place.file))
+  snap := semantic.snapshot_workspace_for_editor(
+    cache.empty(),
+    .{
+      entry_uri: id.uri,
+      project_root: loader.find_project_root(path.dirname(id.path)),
+      open_documents: [.{ uri: id.uri, text, version: .None }],
+    },
+  )
+  index := line_index.new(text)
+  first := try index
+    .position_to_byte_offset(.{ line: place.line - 1, character: 0 }, .Utf8)
+    .ok_or("'${place.file}' has no line ${place.line}")
+  end := text.slice(first, text.len()).index_of("\n").map(fn(n) { first + n }).unwrap_or(text.len())
+  (from, to) := case place.column {
+    .Some(column) => (first + column - 1, first + column - 1),
+    .None => (first, end),
+  }
+  found: Vector<SuggestedFix> = []
+
+  for d in snap.diagnostics {
+    start := d.span.map(fn(s) { s.start() }).unwrap_or(-1)
+
+    if d.uri == id.uri and start >= from and start <= to {
+      found = .concat(d.data.map(fixes_of).unwrap_or([]))
+    }
+  }
+
+  for at in from..to + 1 {
+    written := case (snap.parsed, snap.typed) {
+      (.Some(parsed), .Some(typed)) => write_out(text, parsed.module, typed.env, typed.type_map, at),
+      _ => .None,
+    }
+
+    case written {
+      .Some(fix) => if !found.contains(fix) {
+        found = .append(fix)
+      },
+      .None => {},
+    }
+  }
+
+  .Ok(found)
+}
+
+/// Changes the file, and tells what was done.
+pub fn fix_at(place: Place) String!String {
+  text := try fs
+    .read_text(place.file)
+    .map_err(fn(e) {
+      "failed to read ${e}"
+    })
+  found := try place.offers(text)
+  shown := "${display_path(place.file)}:${place.line}"
+
+  if found.len() == 0 {
+    return .Err("nothing to change at ${shown}")
+  }
+
+  if found.len() > 1 {
+    titles := found
+      .map(fn(fix) {
+        "  ${fix.title}"
+      })
+      .join("\n")
+    return .Err("there are several changes at ${shown}, so add the column of one:\n${titles}")
+  }
+
+  written := apply_to_files(
+    Dict.new().set(place.file, found[0].edits),
+    Dict.new().set(place.file, text),
+  )
+
+  case written.problems.first() {
+    .Some(problem) => .Err(problem),
+    .None => .Ok("${shown}: ${found[0].title}"),
+  }
+}
+
+pub fn run_fix_command(parsed: ParseResult) {
+  place := case get_positional(parsed, 0, "place").and_then(parse_place) {
+    .Ok(found) => found,
+    .Err(message) => exit_usage_error("error: ${message}"),
+  }
+
+  case fix_at(place) {
+    .Ok(done) => println(done),
+    .Err(message) => {
+      eprintln("error: ${message}")
+      proc.exit(1)
+    },
+  }
+}

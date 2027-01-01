@@ -8,7 +8,7 @@ pub fn suite() {
       "generates the requested shape",
       fn() {
         t := gen.table(100, 8)
-        ok1 := try assert.equal(t.nrows, 100)
+        try assert.equal(t.nrows, 100)
         assert.equal(t.names, ["key", "amount", "score"])
       },
     )

@@ -25,9 +25,12 @@ use crate::query::keys as query_keys;
 use crate::syntax::ast::{ImportDecl, Item, Pattern, Stmt};
 use crate::syntax::span::FileRegistry;
 use crate::types::env::{TypeEnv, ValueEnv};
-use crate::types::ty::{FunctionSignature, TypeId, builtin_method_alias, method_receiver_type_id};
+use crate::types::ty::{
+    FunctionSignature, MonoType, TypeId, builtin_method_alias, method_receiver_type_id,
+};
 
 pub use artifacts::{ExternalFuncRef, LoweredModule, ResolvedModule, TypedModule};
+use context::prelude_function_owner;
 pub use context::{CompilationContext, CompileState, ModuleExports};
 use env_integration::{
     DependencyProjection, project_dependency_exports, restore_compile_env, snapshot_compile_env,
@@ -472,10 +475,7 @@ fn pre_register_prelude_exports_with_internal_methods(
     exports: &ModuleExports,
 ) {
     for (func_name, sig) in &exports.public_functions {
-        let Some(receiver_ty) = sig.params.first() else {
-            continue;
-        };
-        let Some(receiver_type_id) = method_receiver_type_id(receiver_ty) else {
+        let Some(receiver_type_id) = prelude_function_owner(exports, sig) else {
             continue;
         };
         let Some(alias_name) = builtin_method_alias(receiver_type_id) else {
@@ -504,7 +504,14 @@ fn pre_register_prelude_exports_with_internal_methods(
             state.func_table.insert(internal_name.clone(), func_id);
             state
                 .qualified_func_targets
-                .insert(internal_name.clone(), target);
+                .insert(internal_name.clone(), target.clone());
+            if matches!(sig.params.first(), Some(MonoType::Var(_))) {
+                // No value has it as a method, so it is called by the name of the type.
+                state.func_table.insert(builtin_name.clone(), func_id);
+                state
+                    .qualified_func_targets
+                    .insert(builtin_name.clone(), target);
+            }
         }
 
         let method_sig = FunctionSignature {
@@ -907,7 +914,7 @@ fn compile_module_with_adapter<A: ModuleSourceAdapter>(
     state.module_hashes.insert(canonical.clone(), module_hash);
     with_global_cache(|cache| cache.set_module_hash(&canonical, module_hash));
 
-    cleanup_module_local_bindings(&ast, alias, state);
+    cleanup_module_local_bindings(&ast, alias, &canonical, state);
 
     importing_stack.pop();
 
@@ -1735,6 +1742,7 @@ fn register_inherent_methods(
 fn cleanup_module_local_bindings(
     ast: &crate::syntax::ast::SourceFile,
     alias: &str,
+    canonical: &Path,
     state: &mut CompileState,
 ) {
     // This module's declarations were needed during its own resolve/typecheck/lower
@@ -1747,6 +1755,19 @@ fn cleanup_module_local_bindings(
             }
             Item::Function(decl) => {
                 let sig = state.value_env.get_function(&decl.name).cloned();
+
+                // Literals in other modules call the function for the default of a field.
+                if decl.is_field_default()
+                    && let Some(&local_func_id) = state.func_table.get(&decl.name)
+                {
+                    state.method_func_targets.insert(
+                        decl.name.clone(),
+                        ExternalFuncRef {
+                            module_path: canonical.to_path_buf(),
+                            local_func_id,
+                        },
+                    );
+                }
 
                 state.value_env.remove_function(&decl.name);
                 state.func_table.remove(&decl.name);

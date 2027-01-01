@@ -16,7 +16,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-V8_FLAGS = (ROOT / "tools/deno_v8_flags").read_text().strip()
 WASM_RUNNER = ROOT / "tools/js_runtime/run_wasm_file.mjs"
 NATIVE_BUILD = "TWK={twk} {root}/tools/native/build.sh {src} -o {out}"
 
@@ -27,7 +26,7 @@ SIDES = {
     # The runtime and the V8 of `twk run`, without the time and memory of the compiler.
     "v8": (
         "{twk} build {src} -o {out}.wasm",
-        f"deno run -A --v8-flags={V8_FLAGS} {WASM_RUNNER} {{out}}.wasm",
+        f"node {WASM_RUNNER} {{out}}.wasm",
     ),
     "twk": ("true", "{twk} run {src}"),
     # The one place for the C backend.
@@ -268,8 +267,7 @@ def measure(sides, programs, count, column):
 
 def allocated(side, program, flags):
     """All bytes that a program allocates on V8, from what the collector reports."""
-    command = ["deno", "run", "-A", f"--v8-flags={V8_FLAGS},--trace-gc{flags}",
-               str(WASM_RUNNER), str(side.directory / f"{program}.wasm")]
+    command = ["node", "--trace-gc", *flags, str(WASM_RUNNER), str(side.directory / f"{program}.wasm")]
     output = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True).stdout
     total, after = 0.0, 0.0
     for before, left in re.findall(r"ms: [^\n]*? ([\d.]+) \([\d.]+\) -> ([\d.]+) \([\d.]+\) MB", output):
@@ -284,7 +282,7 @@ def print_allocations(side, programs):
         _, error = side.build(program)
         if error:
             raise SystemExit(error)
-        rows.append([f"  {program}"] + [f"{allocated(side, program, f):.0f} MB" for f in ("", ",--liftoff-only")])
+        rows.append([f"  {program}"] + [f"{allocated(side, program, f):.0f} MB" for f in ([], ["--liftoff-only"])])
     table(rows)
 
 

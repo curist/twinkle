@@ -33,6 +33,7 @@ pub type About = .{
   builtins: BuiltinRegistry,
   target: Target,
   warnings: Vector<AnalysisDiag>,
+  uncalled_main: Vector<AnalysisDiag>,
   project_root: String,
   debug_files: Vector<DebugFile>,
 }
@@ -121,6 +122,7 @@ fn optimize(p: InAnf) PipelineArtifacts {
     builtins: about.builtins,
     opt,
     warnings: about.warnings,
+    uncalled_main: about.uncalled_main,
     project_root: about.project_root,
     debug_files: about.debug_files,
     strip_debug: false,

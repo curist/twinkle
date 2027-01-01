@@ -371,7 +371,7 @@ test "a statement only knows those before it" {
 
   try assert_rejected(
     .{ values: "", functions: [], uses: "g := fn(n: Int) { if n == 0 { 0 } else { g(n - 1) } }" },
-    "undefined variable `g`",
+    "there is no function `g`",
   )
 }
 
@@ -460,7 +460,7 @@ test "an error in a later value" {
     "c := Cell.new([])\nfn f() Void { c.set([k]) }\nfn g() Int { c.get()[0].len() }\nk := \"a\" + 1\nf()\nprintln(\"\${g()}\")",
   )
 
-  if found.len() == 1 and found[0].contains("cannot concatenate strings") {} else {
+  if found.len() == 1 and found[0].contains("does not work on `String` and `Int`") {} else {
     try assert.fail("${found}")
   }
 }

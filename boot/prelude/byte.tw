@@ -12,9 +12,9 @@ pub fn compare(a: Byte, b: Byte) Order {
   }
 }
 
-/// Return true when the byte is in the inclusive ASCII range [lo, hi].
-pub fn in_range(b: Byte, lo: Int, hi: Int) Bool {
-  b >= lo and b <= hi
+/// Return true when the byte is in the inclusive ASCII range [min, max].
+pub fn in_range(b: Byte, min: Int, max: Int) Bool {
+  b >= min and b <= max
 }
 
 /// Return true when the byte is an ASCII uppercase letter.

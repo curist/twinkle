@@ -183,7 +183,7 @@ pub fn assert_renames(files: Marked, new_name: String) Void!String {
 }
 
 // A rename from any of the marked places makes `files` into `wanted`.
-fn assert_renames_to(files: Marked, new_name: String, wanted: Vector<String>) Void!String {
+pub fn assert_renames_to(files: Marked, new_name: String, wanted: Vector<String>) Void!String {
   docs := files.fold(
     document_store.empty(),
     fn(docs, file) {

@@ -1604,6 +1604,19 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "prefer-multiline-string: a chain of `+` counts as one of `.concat`",
+      fn() {
+        fs := ml_findings("fn f() String {\n  \"a\\n\" + \"b\\n\" + \"c\\n\"\n}\n")
+        try assert.equal(fs.len(), 1)
+        try assert.ok(fs[0].edits.len() == 1, "expected an auto-fix edit")
+        try assert.equal(
+          ml_findings("fn f(s: String) String {\n  \"a\\n\" + s + \"c\\n\"\n}\n").len(),
+          0,
+        )
+        .Ok
+      },
+    )
+    .test(
       "prefer-multiline-string: single literal is not flagged",
       fn() {
         try assert.equal(ml_findings("fn f() String {\n  \"a\\nb\\n\"\n}\n").len(), 0)

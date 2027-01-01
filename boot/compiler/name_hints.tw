@@ -1,0 +1,178 @@
+//! What can be said of a name that does not exist: the one that it nearly is, or how it is meant to be written.
+//!
+//! Only asked for an error.
+
+use lib.source.diagnostics.{NameHint}
+
+use .mono_type.{MonoType}
+use .resolver.{MethodEntry, ResolvedEnv, ResolvedTypeDef}
+use .similar_names
+use .type_util.{type_parts}
+
+/// The hint for `name`, where a value is expected. `locals` are the variables there.
+pub fn for_value(env: ResolvedEnv, name: String, locals: Vector<String>) NameHint {
+  if name[0].is_upper() {
+    case enum_with(env, name) {
+      .Some(type_name) => return .VariantOf(type_name),
+      .None => {},
+    }
+  }
+
+  // Names with a dot are those of other modules.
+  known := env.function_bindings
+    .keys()
+    .concat(env.value_bindings.keys())
+    .concat(env.type_bindings.keys())
+    .filter(fn(n) { !n.contains(".") and !n.contains("$") })
+
+  case similar_names.closest(name, locals.concat(known)) {
+    .Some(similar) => .Similar(similar),
+    .None => if is_builtin_method(env, name) {
+      .Method
+    } else {
+      .NoHint
+    },
+  }
+}
+
+// A type in scope that has the variant.
+fn enum_with(env: ResolvedEnv, variant: String) String? {
+  case variant {
+    "Some" => return .Some("Option"),
+    "None" => return .Some("Option"),
+    "Ok" => return .Some("Result"),
+    "Err" => return .Some("Result"),
+    _ => {},
+  }
+
+  for name, tid in env.type_bindings {
+    case env.visible_type_def(tid) {
+      .Some(.Sum(_, _, variants)) => if variants.any(fn(v) { v.name == variant }) {
+        return .Some(name)
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+/// The function of the module or type `owner` that `name` nearly is, as it is called.
+pub fn for_function(env: ResolvedEnv, owner: String, name: String) String? {
+  prefix := "${owner}."
+  of_module := env.function_bindings
+    .keys()
+    .concat(env.value_bindings.keys())
+    .filter(fn(n) { n.starts_with(prefix) })
+    .map(fn(n) { n.slice(prefix.len(), n.len()) })
+  found := try similar_names.closest(
+    name,
+    of_module.concat(usable_methods(env, env.methods_of(owner))),
+  )
+  .Some("${prefix}${found}")
+}
+
+/// The variant of a type that `name` nearly is.
+pub fn for_variant(def: ResolvedTypeDef?, name: String) String? {
+  case def {
+    .Some(.Sum(_, _, variants)) => {
+      found := try similar_names.closest(name, variants.map(fn(v) { v.name }))
+      .Some(".${found}")
+    },
+    _ => .None,
+  }
+}
+
+/// The field or method of a value of type `ty` that `name` nearly is, as it is used.
+pub fn for_member(env: ResolvedEnv, ty: MonoType, name: String) String? {
+  fields: Vector<String> = case ty {
+    .Named(tid, _) => case env.visible_type_def(tid) {
+      .Some(.Record(_, _, fields)) => fields.map(fn(f) { f.name }),
+      _ => [],
+    },
+    _ => [],
+  }
+  found := try similar_names.closest(name, fields.concat(method_names(env, ty)))
+  .Some(
+    if fields.contains(found) {
+      found
+    } else {
+      "${found}()"
+    },
+  )
+}
+
+/// Whether a value of type `ty` has the method, and it can be called here.
+pub fn has_method(env: ResolvedEnv, ty: MonoType, name: String) Bool {
+  method_names(env, ty).contains(name)
+}
+
+/// The method that gives the value of type `inside` in a value of type `ty`, as `Cell.get` does.
+pub fn unpacking_method(env: ResolvedEnv, ty: MonoType, inside: MonoType) String? {
+  if type_parts(ty) != [inside] {
+    return .None
+  }
+
+  method_names(env, ty).find(fn(name) {
+    case env.method_signature(ty, name) {
+      .Some(sig) => case sig.ret {
+        .Some(given) => sig.params.len() == 1 and type_parts(sig.params[0]) == [given],
+        .None => false,
+      },
+      .None => false,
+    }
+  })
+}
+
+// Whether a builtin type has a method of this name.
+fn is_builtin_method(env: ResolvedEnv, name: String) Bool {
+  builtin_types := [
+    "Int",
+    "Float",
+    "Bool",
+    "Byte",
+    "String",
+    "Vector",
+    "Dict",
+    "Option",
+    "Result",
+    "Iterator",
+    "Set",
+  ]
+  builtin_types.any(fn(owner) { usable_methods(env, env.methods_of(owner)).contains(name) })
+}
+
+fn method_names(env: ResolvedEnv, ty: MonoType) Vector<String> {
+  entries := case ty {
+    .Int => env.methods_of("Int"),
+    .Float => env.methods_of("Float"),
+    .Bool => env.methods_of("Bool"),
+    .Byte => env.methods_of("Byte"),
+    .Void => env.methods_of("Void"),
+    .String => env.methods_of("String"),
+    .Vector(_) => env.methods_of("Vector"),
+    .Dict(_, _) => env.methods_of("Dict"),
+    .Optional(_) => env.methods_of("Option"),
+    .Result(_, _) => env.methods_of("Result"),
+    .Named(tid, _) => env.lookup_type_methods(tid).unwrap_or([]),
+    .ExternRef(tid) => env.lookup_type_methods(tid).unwrap_or([]),
+    _ => [],
+  }
+  usable_methods(env, entries)
+}
+
+// Without those that another module keeps to itself.
+fn usable_methods(env: ResolvedEnv, entries: Vector<MethodEntry>) Vector<String> {
+  collect entry in entries {
+    is_hidden := case env.signature_of(entry.function) {
+      .Some(sig) => env.private_elsewhere(sig).is_some(),
+      .None => true,
+    }
+
+    if is_hidden or entry.method_name.contains("$") {
+      continue
+    }
+
+    entry.method_name
+  }
+}

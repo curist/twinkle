@@ -1116,7 +1116,7 @@ pub fn suite() runner.Suite {
       "hover on an undefined name gives nothing",
       fn() {
         try check_marked_hovers(
-          "a := §nope§\nb := §nope§(1)\n§nope§ = 2\nc := [1, §nope§]\nd := §nope§.x + 1\n(§nope§, _) = (1, 2)\n",
+          "a := §nope§\nb := §nope§(1)\n§other§ = 2\nc := [1, §nope§]\nd := §nope§.x + 1\n(§more§, _) = (1, 2)\n",
           [.None, .None, .None, .None, .None, .None],
         )
         check_marked_hovers("fn f(x: §Nope§) §Nope§ { x }\n", [.None, .None])
@@ -1236,7 +1236,7 @@ pub fn suite() runner.Suite {
             .Some("Vector<P>"),
             .Some("Int"),
             .Some("Vector<P>"),
-            .Some("fn append(xs: Vector<P>, x: P) Vector<P>"),
+            .Some("fn append(xs: Vector<P>, value: P) Vector<P>"),
             .Some("fn len(xs: Vector<P>) Int"),
             .Some("Int"),
             .Some("Vector<P>"),

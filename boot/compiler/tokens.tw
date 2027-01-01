@@ -184,3 +184,65 @@ pub fn name(kind: TokenKind) String {
     .Error => "error token",
   }
 }
+
+/// The words of `keyword_or_ident`. A test compares the two.
+pub keywords := [
+  "use",
+  "as",
+  "fn",
+  "pub",
+  "type",
+  "extern",
+  "if",
+  "else",
+  "case",
+  "cond",
+  "for",
+  "in",
+  "collect",
+  "return",
+  "break",
+  "continue",
+  "true",
+  "false",
+  "try",
+  "and",
+  "or",
+  "let",
+  "defer",
+]
+
+/// What a word is: one of the language, or a name.
+pub fn keyword_or_ident(text: String) TokenKind {
+  case text {
+    "use" => .Use,
+    "as" => .As,
+    "fn" => .Fn,
+    "pub" => .Pub,
+    "type" => .Type,
+    "extern" => .Extern,
+    "if" => .If,
+    "else" => .Else,
+    "case" => .Case,
+    "cond" => .Cond,
+    "for" => .For,
+    "in" => .In,
+    "collect" => .Collect,
+    "return" => .Return,
+    "break" => .Break,
+    "continue" => .Continue,
+    "true" => .True,
+    "false" => .False,
+    "try" => .Try,
+    "and" => .And,
+    "or" => .Or,
+    "let" => .Let,
+    "defer" => .Defer,
+    _ => .Ident,
+  }
+}
+
+/// Whether `text` is a word of the language, which cannot be a name.
+pub fn is_keyword(text: String) Bool {
+  keyword_or_ident(text) != .Ident
+}

@@ -35,8 +35,8 @@ fn samples(decls: Vector<TypeDecl>, name: String, ty: TypeExpr) Vector<String>!S
         }),
       ),
     ),
-    .Applied(path, _) => if path.segments == ["Vector"] {
-      .Ok(["[]", "[\"some ${name}\"]"])
+    .Applied(path, args) => if path.segments == ["Vector"] {
+      .Ok(["[]", "[${(try samples(decls, name, args[0]))[0]}]"])
     } else {
       .Err("no sample for the generic type of `${name}`")
     },
@@ -51,10 +51,17 @@ fn samples(decls: Vector<TypeDecl>, name: String, ty: TypeExpr) Vector<String>!S
         ["shape", ".Vector(shape)", ".Void", ".Bool", ".MetaVar(5)", ".ExternRef(.{ id: 7 })"],
       ),
       "MissingArms" => .Ok(["missing"]),
+      "BitsOfBools" => .Ok(["bits([\"|\"])", "bits([\"&\", \"^\"])"]),
       other => case decls.find(fn(d) { d.name == other }) {
         .Some(decl) => samples_of_type(decls, decl),
         .None => .Err("no sample for the type `${other}` of `${name}`"),
       },
+    },
+    .Tuple(parts) => {
+      written := collect part in parts {
+        (try samples(decls, name, part))[0]
+      }
+      .Ok(["(${written.join(", ")})"])
     },
     _ => .Err("no sample for the type of `${name}`"),
   }
@@ -124,24 +131,31 @@ fn run_in_compiler(source: String) Int!String {
   }
 }
 
-test "every diagnostic has the same words in an editor and on the command line" {
-  file := "${loader.find_project_root("boot")}/lib/source/diagnostics.tw"
+// The types that a file of the compiler declares.
+fn types_of(file: String) Vector<TypeDecl>!String {
   text := try fs
-    .read_text(file)
+    .read_text("${loader.find_project_root("boot")}/${file}")
     .map_err(fn(_) {
       "cannot read ${file}"
     })
-  decls := collect item in parser.parse(text, 0).value.items {
-    case item {
-      .Type(decl) => decl,
-      _ => continue,
-    }
-  }
+  .Ok(
+    collect item in parser.parse(text, 0).value.items {
+      case item {
+        .Type(decl) => decl,
+        _ => continue,
+      }
+    },
+  )
+}
+
+test "every diagnostic has the same words in an editor and on the command line" {
+  decls := (try types_of("lib/source/diagnostics.tw")).concat(try types_of("compiler/spelling.tw"))
   kinds := try decls.find(fn(d) { d.name == "DiagKind" }).ok_or("no type `DiagKind`")
   made := try samples_of_type(decls, kinds)
   exit_code := try run_in_compiler(
     \\use @std.proc
     \\use compiler.mono_type.{MonoType}
+    \\use lib.source.bits_of_bools.{BitOperator, BitsOfBools}
     \\use lib.source.diagnostics.{DiagKind}
     \\use lib.source.missing_arms.{MissingArms}
     \\use tests.helpers.wording
@@ -151,6 +165,9 @@ test "every diagnostic has the same words in an editor and on the command line" 
     \\missing := MissingArms.{
     \\  patterns: [.Bool(true), .Any], has_more: false, gives_value: false, has_error: true,
     \\  start: 0, open: 1, close: 2, arm_starts: [], comma_at: .None,
+    \\}
+    \\fn bits(operators: Vector<String>) BitsOfBools {
+    \\  .{ span: next_place(), is_in_and: false, operators: operators.map(fn(text) { BitOperator.{ text, after: 0, before: 1 } }) }
     \\}
     \\kinds: Vector<DiagKind> = [
     \\  ${made.join(",\n  ")},
@@ -171,7 +188,7 @@ fn shown(files: Vector<(String, String)>) Vector<String> {
 
 shapes := (
   "shapes.tw",
-  "pub type Shape = .{ n: Int }\npub type Box<T> = .{ v: T, f: fn(T) T }\npub fn make() Shape { .{ n: 1 } }\npub fn box<T>(v: T) Box<T> { .{ v, f: fn(x) { x } } }\n",
+  "pub type Shape = .{ n: Int }\npub type Pen = .{ draw: fn(Shape) Void }\npub fn pen() Pen { .{ draw: fn(_) {} } }\npub type Box<T> = .{ v: T, f: fn(T) T }\npub fn make() Shape { .{ n: 1 } }\npub fn box<T>(v: T) Box<T> { .{ v, f: fn(x) { x } } }\n",
 )
 
 test "an editor gets the types, the reason and the help" {
@@ -182,15 +199,15 @@ test "an editor gets the types, the reason and the help" {
     ("x := shapes.box([1]).size", "no field `size` on type `Box<Vector<Int>>`"),
     (
       "x := [shapes.make()].sort()",
-      "type argument `Shape` does not satisfy `Ord` required by `sort<T: Ord>`",
+      "type argument `Shape` does not satisfy `Ord` required by `sort<T: Ord>`\nhelp: a type says what comes first with a function in its file: `pub fn compare(a: Shape, b: Shape) Order`",
     ),
     (
       "x := shapes.box(1) == shapes.box(2)",
-      "type argument `Box<Int>` does not satisfy `Eq` required by `==`: type fn(Int) Int does not satisfy Eq",
+      "`==` does not work on `Box<Int>`, which does not satisfy `Eq`: type fn(Int) Int does not satisfy Eq",
     ),
     (
-      "x := \"${"$"}{shapes.make()}\"",
-      "cannot interpolate `Shape`: type Shape does not satisfy Stringify\nhelp: implement an inherent to_string() -> String method",
+      "x := \"${"$"}{shapes.pen()}\"",
+      "cannot interpolate `Pen`: the field `draw` of `Pen` has type `fn(Shape) Void`, which has no text\nhelp: a type says how it is shown with a function in its file: `pub fn to_string(value: Pen) String`",
     ),
     (
       "x := Dict.new().set(1.5, 1)",

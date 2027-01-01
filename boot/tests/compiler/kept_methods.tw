@@ -1,0 +1,86 @@
+//! Which functions `to_string` and `==` of a value can lead to, before the types are concrete. The linker drops all others.
+
+use @std.testing.assert
+
+use compiler.core_linker.dce
+use tests.helpers.programs
+
+types: String =
+  \\type Own = .{ n: Int }
+  \\fn to_string(o: Own) String { "own" }
+  \\
+  \\fn eq(a: Own, b: Own) Bool { true }
+  \\type Plain = .{ n: Int }
+  \\type Holds = { Nothing, Some(Own) }
+  \\type Named = .{ name: String, all: Vector<Int> }
+  \\type Tree<T> = .{ v: T, more: Vector<Tree<T>> }
+  \\
+
+// The functions that the body of `f` needs for a value of type `ty`, by name.
+fn needs(ty: String, body: String) Vector<String>!String {
+  generic := if ty == "T" {
+    "<T: Stringify + Eq>"
+  } else {
+    ""
+  }
+  forms := try programs.compile_source_forms("${types}fn f${generic}(x: ${ty}) { ${body} }\n")
+  core := forms.core
+  f := try core.functions.find(fn(d) { d.name.ends_with("::f") }).ok_or("no function f")
+  by_id := core.functions.fold(Dict.new(), fn(all, d) { all.set(d.func_id.id, d) })
+  refs := dce.collect_func_refs(f.body, by_id, core.method_table, core.type_env)
+  names := refs.map(fn(id) { by_id[id].map(fn(d) { d.name }).unwrap_or("builtin") })
+  .Ok(names.sort())
+}
+
+fn check(cases: Vector<(String, Vector<String>)>, body: String) Void!String {
+  for (ty, wanted) in cases {
+    got := try needs(ty, body)
+    try assert.equal("${ty}: ${got.join(" ")}", "${ty}: ${wanted.join(" ")}")
+  }
+
+  .Ok
+}
+
+// A builtin container leads to its own function, which asks for the text of a `T`.
+test "the text of a value" {
+  quoted := "@prelude/string::quoted"
+  vector := "@prelude/vector::to_string"
+  try check(
+    [
+      ("Int", ["builtin"]),
+      ("Own", ["input::to_string"]),
+      ("Plain", ["builtin"]),
+      ("Holds", ["input::to_string"]),
+      ("Named", [quoted, vector, "builtin"]),
+      ("Vector<Own>", [vector]),
+      ("Tree<Own>", [vector, "input::to_string"]),
+      ("Tree<String>", [quoted, vector, "builtin"]),
+      ("Tree<Int>", [vector, "builtin"]),
+    ],
+    "\"\${x}\"",
+  )
+}
+
+test "== of values" {
+  try check(
+    [
+      ("Int", []),
+      ("Own", ["input::eq"]),
+      ("Plain", []),
+      ("Holds", ["input::eq"]),
+      ("Named", []),
+      ("Vector<Own>", ["input::eq"]),
+      ("Tree<Own>", ["input::eq"]),
+      ("Tree<Int>", []),
+    ],
+    "x == x",
+  )
+}
+
+test "a type parameter can lead to all" {
+  text := try needs("T", "\"\${x}\"")
+  for name in ["input::to_string", "@prelude/string::quoted", "@prelude/vector::to_string"] {
+    try assert.is_true(text.contains(name))
+  }
+  try assert.is_true((try needs("T", "x == x")).contains("input::eq"))
+}

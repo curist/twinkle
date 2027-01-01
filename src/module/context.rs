@@ -7,7 +7,8 @@ use crate::ir::lower::prelude;
 use crate::syntax::ast::ImportItem;
 use crate::types::env::{TypeEnv, ValueEnv};
 use crate::types::ty::{
-    FunctionSignature, MonoType, TypeId, builtin_method_alias, method_receiver_type_id,
+    BUILTIN_STRING_TYPE_ID, FunctionSignature, MonoType, TypeId, builtin_method_alias,
+    method_receiver_type_id,
 };
 
 use super::artifacts::{ExternalFuncRef, LoweredModule};
@@ -392,10 +393,7 @@ impl CompileState {
     /// `__prelude_vector`.
     pub fn register_prelude_exports(&mut self, exports: &ModuleExports) {
         for (func_name, sig) in &exports.public_functions {
-            let Some(receiver_ty) = sig.params.first() else {
-                continue;
-            };
-            let Some(receiver_type_id) = method_receiver_type_id(receiver_ty) else {
+            let Some(receiver_type_id) = prelude_function_owner(exports, sig) else {
                 continue;
             };
             let Some(alias_name) = builtin_method_alias(receiver_type_id) else {
@@ -433,6 +431,17 @@ impl CompileState {
                 Some(sig.clone()),
             );
         }
+    }
+}
+
+/// The type whose name a function of the prelude goes by, as in `String.from_part(x)`: that of its first
+/// parameter. One that takes a value of any type belongs to the type of its file.
+pub fn prelude_function_owner(exports: &ModuleExports, sig: &FunctionSignature) -> Option<TypeId> {
+    match sig.params.first()? {
+        MonoType::Var(_) if exports.canonical_path.ends_with("prelude/string.tw") => {
+            Some(BUILTIN_STRING_TYPE_ID)
+        }
+        receiver => method_receiver_type_id(receiver),
     }
 }
 

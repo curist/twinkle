@@ -19,7 +19,7 @@ lib := "pub fn twice(n: Int) Int { n * 2 }\n"
 
 main := "use lib\nx: Int = lib.twice(4)\n"
 
-mismatch := "type mismatch: expected Int, found String"
+mismatch := "type mismatch: expected Int, found String\nhelp: `Int.from_string(text)` reads a number, and gives an `Int?`, since there may be none"
 
 fn write(folder: String, name: String, text: String) {
   place := path.join(folder, name)
@@ -189,7 +189,7 @@ fn test_many_files(c: Client) Void!String {
     }),
   ] {
     for name in names {
-      write(c.folder, name, "pub n := \"1\"\n")
+      write(c.folder, name, "pub n := true\n")
     }
 
     before := time.now()
@@ -240,11 +240,11 @@ fn test_while_typing(c: Client) Void!String {
 
     // First the syntax.
     c = run_once(c)
-    try has_error(c, "typed.tw", "expected")
+    try has_error(c, "typed.tw", "this `(` has no `)`")
     try assert.equal(c.errors_of("main.tw"), [])
     c = .pause()
     try assert.equal(c.errors_of("main.tw"), [mismatch])
-    try has_error(c, "typed.tw", "expected")
+    try has_error(c, "typed.tw", "this `(` has no `)`")
 
     // After that, only the syntax is of interest until it is right.
     c = .change("typed.tw", "x := ((\n")
@@ -316,7 +316,7 @@ fn test_no_pause_while_typing(c: Client) Void!String {
   c.server.diagnostics_latest_ms = 0.0
   write(c.folder, "lib.tw", lib_giving("String", "\"\""))
   c = .changed_on_disk(["lib.tw"]).pause()
-  try has_error(c, "typed.tw", "expected")
+  try has_error(c, "typed.tw", "this `(` has no `)`")
   assert.equal(c.errors_of("main.tw"), [mismatch])
 }
 

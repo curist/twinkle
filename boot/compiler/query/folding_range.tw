@@ -5,6 +5,7 @@
 
 use compiler.ast
 use compiler.query.semantic.{SemanticSnapshot}
+use lib.source.span.{Span}
 
 pub type FoldingRange = .{ start: Int, end: Int, kind: FoldingRangeKind }
 
@@ -16,16 +17,7 @@ pub fn folding_ranges(snap: SemanticSnapshot) Vector<FoldingRange> {
     .None => return [],
   }
 
-  result: Vector<FoldingRange> = []
-
-  // Collect consecutive import groups.
-  result = .concat(import_ranges(parsed.module.items))
-
-  for item in parsed.module.items {
-    result = .concat(ranges_from_item(item))
-  }
-
-  result
+  parsed.module.items.fold(import_ranges(parsed.module.items), add_item)
 }
 
 fn import_ranges(items: Vector<ast.Item>) Vector<FoldingRange> {
@@ -73,195 +65,68 @@ fn import_ranges(items: Vector<ast.Item>) Vector<FoldingRange> {
   result
 }
 
-fn ranges_from_item(item: ast.Item) Vector<FoldingRange> {
+fn add_region(found: Vector<FoldingRange>, span: Span) Vector<FoldingRange> {
+  found.append(.{ start: span.start(), end: span.end(), kind: .Region })
+}
+
+fn add_item(found: Vector<FoldingRange>, item: ast.Item) Vector<FoldingRange> {
   case item {
-    .Function(decl) => {
-      result: Vector<FoldingRange> = [
-        .{ start: decl.span.start(), end: decl.span.end(), kind: .Region },
-      ]
-      result.concat(ranges_from_block(decl.body))
-    },
-    .Type(decl) => [.{ start: decl.span.start(), end: decl.span.end(), kind: .Region }],
-    .ExternFunction(decl) => [.{ start: decl.span.start(), end: decl.span.end(), kind: .Region }],
-    .ExternType(_) => [],
-    .Use(_) => [],
-    .Stmt(stmt) => ranges_from_stmt(stmt),
-    .ErrorItem(_) => [],
+    .Function(decl) => add_block(add_region(found, decl.span), decl.body),
+    .Type(decl) => decl.default_values().fold(add_region(found, decl.span), add_expr),
+    .ExternFunction(decl) => add_region(found, decl.span),
+    .ExternType(_) => found,
+    .Use(_) => found,
+    .Stmt(stmt) => add_stmt(found, stmt),
+    .ErrorItem(_) => found,
   }
 }
 
-fn ranges_from_block(block: ast.Block) Vector<FoldingRange> {
-  result: Vector<FoldingRange> = []
-
-  for stmt in block.stmts {
-    result = .concat(ranges_from_stmt(stmt))
-  }
-
-  case block.tail {
-    .Some(expr) => result.concat(ranges_from_expr(expr)),
-    .None => result,
-  }
+fn add_block(found: Vector<FoldingRange>, block: ast.Block) Vector<FoldingRange> {
+  block.fold_block(found, add_stmt, add_expr)
 }
 
-fn ranges_from_stmt(stmt: ast.Stmt) Vector<FoldingRange> {
+fn add_stmt(found: Vector<FoldingRange>, stmt: ast.Stmt) Vector<FoldingRange> {
   case stmt {
-    .Let(s) => ranges_from_expr(s.value),
-    .LetPattern(s) => ranges_from_expr(s.value),
-    .For(s) => {
-      result: Vector<FoldingRange> = [.{ start: s.span.start(), end: s.span.end(), kind: .Region }]
-      result.concat(ranges_from_block(s.body))
-    },
-    .Return(s) => case s.value {
-      .Some(expr) => ranges_from_expr(expr),
-      .None => [],
-    },
-    .Break(s) => case s.value {
-      .Some(expr) => ranges_from_expr(expr),
-      .None => [],
-    },
-    .Continue(_) => [],
-    .Defer(s) => ranges_from_expr(s.expr),
-    .Expr(s) => ranges_from_expr(s.expr),
-    .ErrorStmt(_) => [],
+    .For(s) => found = add_region(found, s.span),
+    _ => {},
   }
+
+  stmt.fold_stmt(found, add_expr, add_block)
 }
 
-fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
-  case expr.kind {
-    .BlockExpr(block) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-      result.concat(ranges_from_block(block))
-    },
-    .If(condition, then_block, else_expr) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-      result = .concat(ranges_from_expr(condition))
-      result = .concat(ranges_from_block(then_block))
+fn add_expr(found: Vector<FoldingRange>, expr: ast.Expr) Vector<FoldingRange> {
+  if can_fold(expr.kind) {
+    found = add_region(found, expr.span)
+  }
 
-      case else_expr {
-        .Some(e) => result.concat(ranges_from_expr(e)),
-        .None => result,
-      }
-    },
-    .Case(scrutinee, arms, _) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-      result = .concat(ranges_from_expr(scrutinee))
+  expr.fold_parts(found, add_expr, add_block)
+}
 
-      for arm in arms {
-        result = .concat(ranges_from_expr(arm.expr))
-      }
-
-      result
-    },
-    .Cond(arms) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-
-      for arm in arms {
-        result = .concat(ranges_from_expr(arm.body))
-      }
-
-      result
-    },
-    .Closure(_, _, body) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-      result.concat(ranges_from_block(body))
-    },
-    .Collect(c) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-      result.concat(ranges_from_block(c.body))
-    },
-    .Array(elems) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-
-      for elem in elems {
-        result = .concat(ranges_from_expr(elem))
-      }
-
-      result
-    },
-    .Tuple(elems) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-
-      for elem in elems {
-        result = .concat(ranges_from_expr(elem))
-      }
-
-      result
-    },
-    .Record(entries) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-
-      for entry in entries {
-        case entry.value {
-          .Some(v) => result = .concat(ranges_from_expr(v)),
-          .None => {},
-        }
-      }
-
-      result
-    },
-    .NamedRecord(_, entries) => {
-      result: Vector<FoldingRange> = [
-        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
-      ]
-
-      for entry in entries {
-        case entry.value {
-          .Some(v) => result = .concat(ranges_from_expr(v)),
-          .None => {},
-        }
-      }
-
-      result
-    },
-    .Call(callee, args) => {
-      result := ranges_from_expr(callee)
-
-      for arg in args {
-        result = .concat(ranges_from_expr(arg))
-      }
-
-      result
-    },
-    .Binary(_, left, right) => {
-      result := ranges_from_expr(left)
-      result.concat(ranges_from_expr(right))
-    },
-    .Unary(_, inner) => ranges_from_expr(inner),
-    .Field(inner, _) => ranges_from_expr(inner),
-    .Index(inner, idx) => {
-      result := ranges_from_expr(inner)
-      result.concat(ranges_from_expr(idx))
-    },
-    .StringInterp(parts) => {
-      result: Vector<FoldingRange> = []
-
-      for part in parts {
-        case part {
-          .Interpolation(e) => result = .concat(ranges_from_expr(e)),
-          .Literal(_) => {},
-        }
-      }
-
-      result
-    },
-    _ => [],
+// Whether it has something around its parts that stays when they are folded.
+fn can_fold(kind: ast.ExprKind) Bool {
+  case kind {
+    .BlockExpr(_) => true,
+    .If(_, _, _) => true,
+    .Case(_, _, _) => true,
+    .Cond(_) => true,
+    .Closure(_, _, _) => true,
+    .Collect(_) => true,
+    .Array(_) => true,
+    .Tuple(_) => true,
+    .Record(_) => true,
+    .NamedRecord(_, _) => true,
+    .Call(_, _) => false,
+    .Variant(_, _) => false,
+    .StringInterp(_) => false,
+    .Unary(_, _) => false,
+    .Binary(_, _, _) => false,
+    .Field(_, _) => false,
+    .Index(_, _) => false,
+    .Ident(_) => false,
+    .IntLit(_) => false,
+    .FloatLit(_) => false,
+    .StringLit(_) => false,
+    .BoolLit(_) => false,
+    .ErrorExpr => false,
   }
 }

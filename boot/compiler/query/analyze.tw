@@ -337,8 +337,8 @@ fn discover_module(acc: DiscoveryAcc, read: Dict<String, FileRead>, canonical: S
     },
     .Unparsed(source, parsed) => return acc.record_failure(canonical, parse_diags(source, parsed)),
     .Unplanned(source, parsed, err) => {
-      d := synthetic_diag(source.identity, source.version, err.span, "import", err.message)
-      return acc.record_failure(canonical, parse_diags(source, parsed).append(d))
+      found := wrap_diags(source, "import", [err.problem], empty_type_names())
+      return acc.record_failure(canonical, parse_diags(source, parsed).concat(found))
     },
     .Read(input) => input,
   }

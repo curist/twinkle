@@ -1,4 +1,4 @@
-// Calls to other servers, for @std.http.client: `fetch` as Node, Deno and browsers have it. Where one of them differs, this makes it the same.
+// Calls to other servers, for @std.http.client: `fetch` as Node and browsers have it. Where one of them differs, this makes it the same.
 
 // setTimeout takes no more than this. It is 24 days, and whoever waits longer waits without a limit.
 const LONGEST_TIMEOUT = 2 ** 31 - 1;
@@ -7,8 +7,8 @@ const nothing = new Uint8Array(0);
 
 const CLOSED = "the reply is closed";
 
-// What `fetch` unpacks. It leaves the headers as they came. Deno asks for these two only, and passes on anything else as it is.
-const UNPACKED = globalThis.Deno ? ["gzip", "br"] : ["gzip", "x-gzip", "deflate", "br", "zstd"];
+// What `fetch` unpacks. It leaves the headers as they came.
+const UNPACKED = ["gzip", "x-gzip", "deflate", "br", "zstd"];
 
 // `fetch` takes and gives one character for each byte of a header, and texts of programs are UTF-8.
 const toHeader = (text) => String.fromCharCode(...new TextEncoder().encode(text));
@@ -20,11 +20,8 @@ const fromHeader = (value) => {
   }
 };
 
-// What Deno says before the reason: "error sending request for url (http://...): client error (Connect): ".
-const AROUND = /^error [a-z ]+(from \S+ )?for (url \(\S+\)|\S+ \(\S+\)): (client error \(\w+\): )?/;
-
 // The message of the error itself is often only "fetch failed". Errors of TLS in Node have a short reason besides.
-const reasonFor = (e) => (e?.cause?.reason || e?.cause?.message || e?.cause?.code || e?.message || String(e)).replace(AROUND, "");
+const reasonFor = (e) => e?.cause?.reason || e?.cause?.message || e?.cause?.code || e?.message || String(e);
 
 // Without a body there was nothing to unpack, as after HEAD.
 const wasUnpacked = (response) => {

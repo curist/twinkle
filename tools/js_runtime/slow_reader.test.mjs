@@ -11,26 +11,20 @@ import { Socket } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeAll } from "./write_all.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 const PROGRAM = join(here, "../native/system/slow_reader.tw");
 const HOOK = join(here, "fixtures/tells_of_waits.mjs");
-const V8_FLAGS = readFileSync(join(root, "tools/deno_v8_flags"), "utf8").trim();
-const hasDeno = spawnSync("deno", ["--version"]).status === 0;
 
 const folder = mkdtempSync(join(tmpdir(), "twinkle-slow-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
 // `twk` from the files in this folder.
-const HOSTS = {
-  node: (runtime) => ["node", "--import", HOOK, join(runtime, "node_main.mjs")],
-  deno: (runtime) => ["deno", "run", "--no-check", "-A", `--v8-flags=${V8_FLAGS}`, "--preload", HOOK, join(runtime, "deno_main.mjs")],
-};
+const twk = (runtime) => ["node", "--import", HOOK, join(runtime, "node_main.mjs")];
 const environment = { ...process.env, BOOT_WASM: join(root, "target/boot.wasm"), RENDERER_WASM: join(root, "target/renderer.wasm"), NO_COLOR: "1" };
-
 
 function readUntilEmpty(fd) {
   const pieces = [];
@@ -91,8 +85,8 @@ async function withSlowReader(command, { goesAway = false } = {}) {
 }
 
 /** What is wrong when a program prints, or undefined. */
-async function problemOf(host, name, runtime = here, options = {}) {
-  const command = [...HOSTS[host](runtime), "run", PROGRAM, "--", name];
+async function problemOf(name, runtime = here, options = {}) {
+  const command = [...twk(runtime), "run", PROGRAM, "--", name];
   const got = await withSlowReader(command, options);
   if (!got.hasWaited) return `ended with ${got.code}, and never waited`;
   if (options.goesAway) return got.code;
@@ -102,58 +96,66 @@ async function problemOf(host, name, runtime = here, options = {}) {
   return `${got.printed}code ${got.code}\n` === usual.stdout.toString() ? undefined : "printed something else";
 }
 
-for (const host of Object.keys(HOSTS)) {
-  const skip = host === "deno" && !hasDeno ? "there is no Deno" : false;
-  for (const name of ["little", "much", "both", "much as an error", "fails", "only fails", "exits"]) {
-    test(`${host}: a program waits for a slow reader: ${name}`, { skip }, async () => {
-      assert.equal(await problemOf(host, name), undefined);
-    });
-  }
-  // As without waiting: Node makes an error of it.
-  test(`${host}: a program ends when the slow reader goes away`, { skip }, async () => {
-    assert.equal(await problemOf(host, "much", here, { goesAway: true }), host === "node" ? 1 : 0);
+for (const name of ["little", "much", "both", "much as an error", "fails", "only fails", "exits"]) {
+  test(`a program waits for a slow reader: ${name}`, async () => {
+    assert.equal(await problemOf(name), undefined);
   });
 }
+// As without waiting: Node makes an error of it.
+test("a program ends when the slow reader goes away", async () => {
+  assert.equal(await problemOf("much", here, { goesAway: true }), 1);
+});
 
-// The runtime in another folder, where `file` is changed.
-function withMistake(name, file, text, replacement) {
-  // The flags of Deno are found from there.
+// The runtime in another folder, where write_all.mjs is changed.
+function withMistake(name, text, replacement) {
   const changed = join(folder, name, "tools/js_runtime");
-  cpSync(join(root, "tools/deno_v8_flags"), join(folder, name, "tools/deno_v8_flags"));
   for (const f of readdirSync(here)) {
     if (f.endsWith(".mjs") && !f.endsWith(".test.mjs")) cpSync(join(here, f), join(changed, f));
   }
-  const before = readFileSync(join(changed, file), "utf8");
+  const before = readFileSync(join(changed, "write_all.mjs"), "utf8");
   assert.equal(before.split(text).length, 2);
-  writeFileSync(join(changed, file), before.replace(text, () => replacement));
+  writeFileSync(join(changed, "write_all.mjs"), before.replace(text, () => replacement));
   return changed;
 }
 
-for (const [host, file, name, text, replacement, shows] of [
-  ["node", "write_all.mjs", "a slow reader is an error", 'e?.code !== "EAGAIN"', "true", "ended with 1, and never waited"],
-  ["node", "write_all.mjs", "it asks all the time", "wait(moment);", "", "ended with 71, and never waited"],
-  ["node", "write_all.mjs", "it starts again from the beginning", "bytes.subarray(done)", "bytes", "printed something else"],
-  ["node", "write_all.mjs", "it forgets the rest", "done += written;", "done = bytes.byteLength;", "printed something else"],
-  ["deno", "deno_output.mjs", "Deno gets all at once", 'kind === "file"', "true", "printed something else"],
-  ["deno", "deno_output.mjs", "what Deno keeps is written again", "given = nothing;", "", "printed something else"],
+for (const [name, text, replacement, shows] of [
+  ["a slow reader is an error", 'e?.code !== "EAGAIN"', "true", "ended with 1, and never waited"],
+  ["it asks all the time", "wait(moment);", "", "ended with 71, and never waited"],
 ]) {
-  test(`noticed: ${name}`, { skip: host === "deno" && !hasDeno ? "there is no Deno" : false }, async () => {
-    const program = host === "node" ? "much as an error" : "much";
-    assert.equal(await problemOf(host, program, withMistake(name.replaceAll(" ", "_"), file, text, replacement)), shows);
+  test(`noticed: ${name}`, async () => {
+    assert.equal(await problemOf("much as an error", withMistake(name.replaceAll(" ", "_"), text, replacement)), shows);
   });
 }
 
-test("the moments get longer until something was written", () => {
-  const says = (code) => Object.assign(new Error(code), { code });
+const says = (code) => Object.assign(new Error(code), { code });
+
+/** What comes out of three bytes, and how long the moments were, when the system takes two of them and later the last one. */
+function inTwoParts(write) {
   const answers = [...Array(9).fill(says("EAGAIN")), says("EINTR"), 2, says("EAGAIN"), 1];
   const pieces = [], moments = [];
-  writeAll((rest) => {
+  write((rest) => {
     const answer = answers.shift();
     if (answer instanceof Error) throw answer;
     pieces.push(...rest.subarray(0, answer));
     return answer;
   }, new Uint8Array([1, 2, 3]), (ms) => moments.push(ms));
+  return { pieces, moments };
+}
+
+test("the moments get longer until something was written", () => {
+  const { pieces, moments } = inTwoParts(writeAll);
   assert.deepEqual(pieces, [1, 2, 3]);
   assert.deepEqual(moments, [0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 10, 10, 0.1]);
   assert.throws(() => writeAll(() => { throw says("ENOSPC"); }, new Uint8Array(1), () => {}), { code: "ENOSPC" });
 });
+
+// Not with a pipe: a reader that is fast enough makes room while the system writes, and then it takes all at once.
+for (const [name, text, replacement, shows] of [
+  ["it starts again from the beginning", "bytes.subarray(done)", "bytes", [1, 2, 1]],
+  ["it forgets the rest", "done += written;", "done = bytes.byteLength;", [1, 2]],
+]) {
+  test(`noticed: ${name}`, async () => {
+    const changed = await import(pathToFileURL(join(withMistake(name.replaceAll(" ", "_"), text, replacement), "write_all.mjs")));
+    assert.deepEqual(inTwoParts(changed.writeAll).pieces, shows);
+  });
+}

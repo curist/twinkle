@@ -24,5 +24,5 @@ pub fn compare<A: Ord, B: Ord>(x: Tuple2<A, B>, y: Tuple2<A, B>) Order {
 }
 
 pub fn to_string<A: Stringify, B: Stringify>(t: Tuple2<A, B>) String {
-  "(${t._0}, ${t._1})"
+  "(${String.from_part(t._0)}, ${String.from_part(t._1)})"
 }

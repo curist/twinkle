@@ -1,0 +1,2 @@
+2:6: error: the name of a type starts with an uppercase letter
+hint: write `Point`

@@ -14,9 +14,10 @@
 //! checker type map are a later refinement (Phase 3b).
 
 use compiler.ast.{
-  Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module, Pattern,
-  RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
+  Argument, Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module,
+  Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
+use compiler.catch_alls.{catch_alls}
 use compiler.check_result.{CheckResult, MethodCallInfo}
 use compiler.function_id.{FunctionId, builtin_module}
 use compiler.lower_core.helpers.{extract_type_name_expr}
@@ -68,7 +69,9 @@ pub fn build_lexical(mod: String, uri: String, module: Module) occ.OccurrenceInd
 /// Build a fully enriched occurrence index using resolver/checker metadata.
 pub fn build(mod: String, uri: String, module: Module, env: ResolvedEnv, typed: CheckResult) occ.OccurrenceIndex {
   ctx := with_types(mod, uri, env, typed)
-  ctx.walk_module(module).indexed(ctx)
+  index := ctx.walk_module(module).indexed(ctx)
+  index.catch_alls = catch_alls_of(mod, module, typed)
+  index
 }
 
 /// The occurrences that the index of `build` has, in no order.
@@ -76,6 +79,18 @@ pub fn occurrences(mod: String, uri: String, module: Module, typed: CheckResult)
   occ.Occurrence,
 > {
   with_types(mod, uri, typed.env, typed).walk_module(module).occurrences
+}
+
+/// The patterns that take variants without their names.
+pub fn catch_alls_of(mod: String, module: Module, typed: CheckResult) Vector<occ.CatchAll> {
+  ctx := with_types(mod, "", typed.env, typed)
+  collect c in catch_alls(module, typed.env, typed.type_map) {
+    name := case typed.env.lookup_type_def(c.of_type) {
+      .Some(.Sum(name, _, _)) => name,
+      _ => continue,
+    }
+    .{ span: c.place, of_type: ctx.type_key_for_id(typed.env, c.of_type, name), without: c.without }
+  }
 }
 
 fn with_types(mod: String, uri: String, env: ResolvedEnv, typed: CheckResult) Ctx {
@@ -95,15 +110,9 @@ fn walk_module(ctx: Ctx, module: Module) Builder {
   for item in module.items {
     case item {
       .Function(fd) => b = ctx.walk_function_item(b, function_env, fd),
-      .Type(td) => b = ctx.walk_type_item(b, td),
+      .Type(td) => b = ctx.walk_type_item(b, function_env, td),
       .Use(ud) => b = ctx.walk_use_item(b, ud),
-      .ExternFunction(ed) => b = ctx.emit_decl(
-        b,
-        ed.name,
-        ed.name_span,
-        .Function,
-        .Function(ctx.mod, extern_name(ed)),
-      ),
+      .ExternFunction(ed) => b = ctx.walk_extern_function(b, ed),
       .Stmt(s) => {
         w := ctx.walk_top_level_stmt(b, top_env, s)
         b = w.b
@@ -111,6 +120,17 @@ fn walk_module(ctx: Ctx, module: Module) Builder {
       },
       _ => {},
     }
+  }
+
+  b
+}
+
+fn walk_extern_function(ctx: Ctx, b: Builder, ed: ExternFunctionDecl) Builder {
+  name := extern_name(ed)
+  b = ctx.emit_decl(b, ed.name, ed.name_span, .Function, .Function(ctx.mod, name))
+
+  for p in ed.params {
+    b = ctx.emit_decl(b, p.name, p.name_span, .Parameter, .Parameter(ctx.mod, name, p.name))
   }
 
   b
@@ -154,23 +174,9 @@ fn top_level_names(stmt: Stmt) Vector<(String, Span)> {
     } else {
       [(ls.name, ls.name_span)]
     },
-    .LetPattern(lp) => names_in_pattern(lp.pattern),
+    .LetPattern(lp) => lp.pattern.places_in_pattern(),
     _ => [],
   }
-}
-
-fn names_in_pattern(pat: Pattern) Vector<(String, Span)> {
-  case pat.kind {
-    .Ident(name) => [(name, pat.name_span)],
-    .Tuple(subs) => names_in_patterns(subs),
-    .Variant(_, subs) => names_in_patterns(subs),
-    .QualifiedVariant(_, _, subs) => names_in_patterns(subs),
-    _ => [],
-  }
-}
-
-fn names_in_patterns(pats: Vector<Pattern>) Vector<(String, Span)> {
-  pats.fold([], fn(found: Vector<(String, Span)>, pat) { found.concat(names_in_pattern(pat)) })
 }
 
 // A statement sees the variables that the statements before it bind.
@@ -214,14 +220,20 @@ fn walk_function_item(ctx: Ctx, b: Builder, env: Env, fd: FunctionDecl) Builder 
 
   for p in fd.params {
     w.b = inner.walk_type_expr_opt(w.b, p.ty)
-    w = inner.declare(w.b, w.env, p.name, p.name_span, .Parameter)
+    key := occ.SymbolKey.Parameter(ctx.mod, fd.name, p.name)
+    w = if p.name == "_" {
+      // Each is another one.
+      inner.declare(w.b, w.env, p.name, p.name_span, .Parameter)
+    } else {
+      inner.bind(w.b, w.env, p.name, p.name_span, .{ key, kind: .Parameter, declared: .None })
+    }
   }
 
   w.b = inner.walk_type_expr_opt(w.b, fd.return_type)
   inner.walk_block(w.b, w.env, fd.body)
 }
 
-fn walk_type_item(ctx: Ctx, b: Builder, td: TypeDecl) Builder {
+fn walk_type_item(ctx: Ctx, b: Builder, env: Env, td: TypeDecl) Builder {
   b = ctx.emit_decl(b, td.name, td.name_span, .Type, ctx.type_decl_key(td.name))
 
   alloc := ctx.alloc_tparams(b, td.type_params)
@@ -254,7 +266,7 @@ fn walk_type_item(ctx: Ctx, b: Builder, td: TypeDecl) Builder {
     .ErrorDef(_) => {},
   }
 
-  b
+  td.default_values().fold(b, fn(found, value) { inner.walk_expr(found, env, value) })
 }
 
 fn walk_use_item(ctx: Ctx, b: Builder, ud: UseDecl) Builder {
@@ -329,7 +341,7 @@ fn walk_stmt(ctx: Ctx, b: Builder, env: Env, stmt: Stmt) Walk {
     },
     .LetPattern(ls) => {
       b2 := ctx.walk_type_expr_opt(b, ls.ty)
-      ctx.bind_pattern(ctx.walk_expr(b2, env, ls.value), env, ls.pattern)
+      ctx.bind_pattern(ctx.walk_expr(b2, env, ls.value), env, ls.pattern, .Local)
     },
     .For(fs) => .{ b: ctx.walk_for(b, env, fs), env },
     .Return(rs) => .{ b: ctx.walk_opt_expr(b, env, rs.value), env },
@@ -383,7 +395,7 @@ fn bind_loop_var(ctx: Ctx, w: Walk, name: String?, name_span: Span?, fallback: S
 
 fn bind_element_pattern(ctx: Ctx, w: Walk, pattern: Pattern?) Walk {
   case pattern {
-    .Some(pat) => ctx.bind_pattern(w.b, w.env, pat),
+    .Some(pat) => ctx.bind_pattern(w.b, w.env, pat, .Local),
     .None => w,
   }
 }
@@ -424,7 +436,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
       b = ctx.walk_expr(b, env, callee)
 
       for a in args {
-        b = ctx.walk_expr(b, env, a)
+        b = ctx.walk_argument(b, env, callee, a)
       }
 
       b
@@ -443,7 +455,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
 
       for arm in arms {
         b = ctx.walk_pattern_refs(b, arm.pattern, scrut_ty)
-        w := ctx.bind_pattern(b, env, arm.pattern)
+        w := ctx.bind_pattern(b, env, arm.pattern, .Local)
         b = ctx.walk_expr(w.b, w.env, arm.expr)
       }
 
@@ -511,13 +523,62 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
 
       for p in params {
         w.b = ctx.walk_type_expr_opt(w.b, p.ty)
-        w = ctx.declare(w.b, w.env, p.name, p.name_span, .Parameter)
+        w = case p.pattern {
+          .Some(pattern) => ctx.bind_pattern(w.b, w.env, pattern, .Parameter),
+          .None => ctx.declare(w.b, w.env, p.name, p.name_span, .Parameter),
+        }
       }
 
       w.b = ctx.walk_type_expr_opt(w.b, ret_ty)
       ctx.walk_block(w.b, w.env, body)
     },
     .Collect(ce) => ctx.walk_collect(b, env, ce),
+  }
+}
+
+// The name is a use of the parameter. One that stands for the value too is a use of both.
+fn walk_argument(ctx: Ctx, b: Builder, env: Env, callee: Expr, arg: Argument) Builder {
+  name := case arg.name {
+    .Some(name) => name,
+    .None => return ctx.walk_expr(b, env, arg.value),
+  }
+
+  case ctx.parameter_key(callee, name.text) {
+    .Some(key) => {
+      role := if name.is_short {
+        occ.OccurrenceRole.ShorthandName
+      } else {
+        .Reference
+      }
+      b = ctx.add_occ(b, key, name.text, .Parameter, role, name.span, .None)
+    },
+    .None => {},
+  }
+
+  if name.is_short {
+    ctx.ref_value(b, env, name.text, .Shorthand, name.span, .Some(arg.value.id))
+  } else {
+    ctx.walk_expr(b, env, arg.value)
+  }
+}
+
+// The parameter `name` of the function that the checker found for a call.
+fn parameter_key(ctx: Ctx, callee: Expr, name: String) occ.SymbolKey? {
+  typed := try ctx.typed
+  id := try typed.method_calls[callee.id]
+    .and_then(fn(meta) { meta.function })
+    .or_else(fn() {
+      typed.uses[callee.id].map(fn(used) { used.function })
+    })
+  sig := try typed.env.signature_of(id)
+
+  if !sig.param_names.contains(name) {
+    return .None
+  }
+
+  case ctx.key_of_function(id) {
+    .Function(module, function) => .Some(.Parameter(module, function, name)),
+    _ => .None,
   }
 }
 
@@ -712,7 +773,14 @@ fn walk_pattern_refs(ctx: Ctx, b: Builder, pat: Pattern, expected: MonoType?) Bu
       }
       ctx.walk_subpattern_refs(b, subs, elems)
     },
-    _ => b,
+    .AnyOf(alternatives) => alternatives.fold(
+      b,
+      fn(acc, sub) { ctx.walk_pattern_refs(acc, sub, expected) },
+    ),
+    .Wildcard => b,
+    .Ident(_) => b,
+    .Literal(_) => b,
+    .ErrorPattern => b,
   }
 }
 
@@ -785,7 +853,7 @@ fn walk_record_entries(
 ) Builder {
   for entry in entries {
     role := if entry.value.is_none() {
-      occ.OccurrenceRole.Shorthand
+      occ.OccurrenceRole.ShorthandName
     } else {
       occ.OccurrenceRole.Reference
     }
@@ -808,7 +876,7 @@ fn walk_record_entries(
       },
       // Shorthand `.{ x }` is a use of the value `x` (and the field).
       .None => {
-        b = ctx.ref_value(b, env, entry.name, role, entry.span, .None)
+        b = ctx.ref_value(b, env, entry.name, .Shorthand, entry.span, .None)
       },
     }
   }
@@ -816,23 +884,48 @@ fn walk_record_entries(
   b
 }
 
-fn bind_pattern(ctx: Ctx, b: Builder, env: Env, pat: Pattern) Walk {
+fn bind_pattern(ctx: Ctx, b: Builder, env: Env, pat: Pattern, kind: occ.SymbolKind) Walk {
   case pat.kind {
-    .Ident(name) => ctx.declare(b, env, name, pat.name_span, .Local),
-    .Variant(_, subs) => ctx.bind_patterns(b, env, subs),
-    .QualifiedVariant(_, _, subs) => ctx.bind_patterns(b, env, subs),
-    .Tuple(subs) => ctx.bind_patterns(b, env, subs),
+    .Ident(name) => ctx.declare(b, env, name, pat.name_span, kind),
+    .Variant(_, subs) => ctx.bind_patterns(b, env, subs, kind),
+    .QualifiedVariant(_, _, subs) => ctx.bind_patterns(b, env, subs, kind),
+    .Tuple(subs) => ctx.bind_patterns(b, env, subs, kind),
+    .AnyOf(alternatives) => ctx.bind_alternatives(b, env, alternatives, kind),
     .Wildcard => .{ b, env },
     .Literal(_) => .{ b, env },
     .ErrorPattern => .{ b, env },
   }
 }
 
-fn bind_patterns(ctx: Ctx, b: Builder, env: Env, subs: Vector<Pattern>) Walk {
+fn bind_patterns(ctx: Ctx, b: Builder, env: Env, subs: Vector<Pattern>, kind: occ.SymbolKind) Walk {
   w := Walk.{ b, env }
 
   for sub in subs {
-    w = ctx.bind_pattern(w.b, w.env, sub)
+    w = ctx.bind_pattern(w.b, w.env, sub, kind)
+  }
+
+  w
+}
+
+// Each alternative binds the same variables, so a name is one symbol with a declaration in each of them.
+fn bind_alternatives(
+  ctx: Ctx,
+  b: Builder,
+  env: Env,
+  alternatives: Vector<Pattern>,
+  kind: occ.SymbolKind,
+) Walk {
+  w := Walk.{ b, env }
+  shared: Env = Dict.new()
+
+  for (name, at) in alternatives.flat_map(fn(pat) { pat.places_in_pattern() }) {
+    case shared.get(name) {
+      .Some(bound) => w.b = ctx.ref_binding(w.b, bound, name, .Declaration, at, .None),
+      .None => {
+        w = ctx.declare(w.b, w.env, name, at, kind)
+        shared[name] = w.env[name].unwrap()
+      },
+    }
   }
 
   w

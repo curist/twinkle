@@ -26,6 +26,16 @@ fn skip(text: Text, at: Int, wanted: fn(Byte) Bool) Int {
   at
 }
 
+// The end of the digits from `at` on, with each `_` among them, or `at` if there are none. Whether the `_` are at
+// the right places is for `separators`.
+fn skip_digits(text: Text, at: Int, is_digit: fn(Byte) Bool) Int {
+  if text.has(text.skip(at, fn(c) { c == '_' }), is_digit) {
+    text.skip(at, fn(c) { is_digit(c) or c == '_' })
+  } else {
+    at
+  }
+}
+
 // Where the digits of an exponent start if there is an `e` at `at`, and digits after it or not.
 fn exponent_digits(text: Text, at: Int) Int? {
   if !text.has(at, fn(c) { c == 'e' or c == 'E' }) {
@@ -47,8 +57,9 @@ fn exponent_digits(text: Text, at: Int) Int? {
 fn is_exponent(text: Text, at: Int) Bool {
   case text.exponent_digits(at) {
     .Some(digits) => {
-      end := text.skip(digits, fn(c) { c.is_digit() })
-      end > digits and !text.has(end, fn(c) { is_word_byte(c) or c == '(' })
+      end := text.skip_digits(digits, fn(c) { c.is_digit() })
+      text.has(digits, fn(c) { c.is_digit() })
+        and !text.has(end, fn(c) { is_word_byte(c) or c == '(' })
     },
     .None => false,
   }
@@ -59,9 +70,70 @@ pub fn scan(source: String, start: Int, file_id: Int) Number {
   text := Text.{ source }
 
   if source[start] == '0' and text.has(start + 1, fn(c) { c == 'x' }) {
-    end := text.skip(start + 2, fn(c) { c.is_hex_digit() })
-    return .{ end, is_float: false, diagnostic: .None }
+    end := text.skip(start + 2, fn(c) { c.is_hex_digit() or c == '_' })
+    number := Number.{ end, is_float: false, diagnostic: .None }
+    if end == start + 2 {
+      // As for a `_`: what follows without a blank is no name of its own.
+      number.end = text.skip(end, is_word_byte)
+      number.diagnostic = .Some(
+        diag.error(
+          span.new(file_id, start, number.end),
+          "a hexadecimal number needs digits after `0x`",
+        ),
+      )
+      return number
+    }
+    return number.separators(text, start, file_id, fn(c) { c.is_hex_digit() })
   }
+
+  scan_decimal(text, start, file_id).separators(text, start, file_id, fn(c) { c.is_digit() })
+}
+
+// The number with an error if one of its `_` is not between two digits.
+fn separators(number: Number, text: Text, start: Int, file_id: Int, is_digit: fn(Byte) Bool) Number {
+  if number.diagnostic.is_some() {
+    return number
+  }
+
+  written := text.source.slice(start, number.end)
+  if !written.contains("_") {
+    return number
+  }
+  kept := ""
+
+  for c, i in written {
+    is_kept := c != '_'
+      or kept != "" and is_digit(kept[kept.len() - 1]) and i + 1 < written.len()
+      and is_digit(written[i + 1])
+
+    if is_kept {
+      kept = .concat(written.slice(i, i + 1))
+    }
+  }
+
+  if kept == written {
+    return number
+  }
+
+  // What follows without a blank is no name of its own.
+  end := text.skip(number.end, is_word_byte)
+  number.end = end
+  number.diagnostic = .Some(
+    diag.error_with_help(
+      span.new(file_id, start, end),
+      "a `_` in a number has to be between two digits",
+      if end == start + written.len() and is_digit(kept[kept.len() - 1]) {
+        ["write `${kept}`"]
+      } else {
+        []
+      },
+    ),
+  )
+  number
+}
+
+fn scan_decimal(text: Text, start: Int, file_id: Int) Number {
+  source := text.source
 
   wrong := fn(from: Int, end: Int, message: String, help: String) Number {
     .{
@@ -71,15 +143,17 @@ pub fn scan(source: String, start: Int, file_id: Int) Number {
     }
   }
 
-  at := text.skip(start, fn(c) { c.is_digit() })
+  at := text.skip(start, fn(c) { c.is_digit() or c == '_' })
   is_float := false
 
   if text.has(at, fn(c) { c == '.' }) {
-    if text.has(at + 1, fn(c) { c.is_digit() }) {
+    fraction := text.skip_digits(at + 1, fn(c) { c.is_digit() })
+
+    if fraction > at + 1 {
       is_float = true
-      at = text.skip(at + 1, fn(c) { c.is_digit() })
+      at = fraction
     } else if text.is_exponent(at + 1) {
-      end := text.skip(text.exponent_digits(at + 1).unwrap_or(at), fn(c) { c.is_digit() })
+      end := text.skip_digits(text.exponent_digits(at + 1).unwrap_or(at), fn(c) { c.is_digit() })
       whole := source.slice(start, at)
       exponent := source.slice(at + 1, end)
       return wrong(
@@ -95,7 +169,7 @@ pub fn scan(source: String, start: Int, file_id: Int) Number {
     .Some(digits) => digits,
     .None => return .{ end: at, is_float, diagnostic: .None },
   }
-  end := text.skip(digits, fn(c) { c.is_digit() })
+  end := text.skip_digits(digits, fn(c) { c.is_digit() })
 
   if end == digits {
     // A longer word is not meant as an exponent, for example `else`.
@@ -198,8 +272,74 @@ test "mistakes in an exponent" {
     ("1e5.2e3+4", "1e5.2e3", "1e5.2e3: ${not_whole}"),
     ("1e5x", "1e5x", "x: unexpected `x` after the number `1e5`"),
     ("1e5e3", "1e5e3", "e3: unexpected `e3` after the number `1e5`"),
-    ("1.5e+5_000", "1.5e+5_000", "_000: unexpected `_000` after the number `1.5e+5`"),
+    ("1.5e+5x_0", "1.5e+5x_0", "x_0: unexpected `x_0` after the number `1.5e+5`"),
   ] {
     try assert.equal(scanned(source), (number, wrong != "", wrong))
+  }
+}
+
+test "a `_` between two digits belongs to the number" {
+  for (source, is_float) in [
+    ("1_0", false),
+    ("1_000_000", false),
+    ("1_2_3", false),
+    ("0_1", false),
+    ("0xff_ff", false),
+    ("0xA_b_0", false),
+    ("0x1_e5", false),
+    ("1_000.5", true),
+    ("1.000_5", true),
+    ("1_0.0_1", true),
+    ("1e1_0", true),
+    ("1_0e-1_0", true),
+    ("1_0.2_5E+0_1", true),
+  ] {
+    for after in ["", ")", " _", "..2_0", ".to_int()", "+1", "._", "._a", "\n_1", "\u{e9}"] {
+      try assert.equal(scanned(source.concat(after)), (source, is_float, ""))
+    }
+  }
+}
+
+test "a `_` at another place in a number" {
+  rule := "a `_` in a number has to be between two digits"
+
+  for (source, number, kept) in [
+    ("1_", "1_", "1"),
+    ("1_ 000", "1_", "1"),
+    ("1__000", "1__000", "1_000"),
+    ("1_000_)", "1_000_", "1_000"),
+    ("1_.5", "1_.5", "1.5"),
+    ("1._5", "1._5", "1.5"),
+    ("1.5_", "1.5_", "1.5"),
+    ("1.5_.to_int()", "1.5_", "1.5"),
+    ("1_.to_string()", "1_", "1"),
+    ("1_..2", "1_", "1"),
+    ("1_e5", "1_e5", "1e5"),
+    ("1e_5", "1e_5", "1e5"),
+    ("1e-_5", "1e-_5", "1e-5"),
+    ("1e5_", "1e5_", "1e5"),
+    ("1e5_ + 2", "1e5_", "1e5"),
+    ("0x_ff", "0x_ff", "0xff"),
+    ("0xff_", "0xff_", "0xff"),
+    ("0xf__f", "0xf__f", "0xf_f"),
+    ("0x_", "0x_", ""),
+    ("0_x1", "0_x1", ""),
+    ("1_a", "1_a", ""),
+    ("1_000_else", "1_000_else", ""),
+    ("0xff_g", "0xff_g", ""),
+  ] {
+    try assert.equal(scanned(source), (number, scan(source, 0, 0).is_float, "${number}: ${rule}"))
+    help := case scan(source, 0, 0).diagnostic {
+      .Some(d) => diag_render.to_report(d, Dict.new()).help_lines,
+      .None => [],
+    }
+    try assert.equal(
+      help,
+      if kept == "" {
+        []
+      } else {
+        ["write `${kept}`"]
+      },
+    )
   }
 }

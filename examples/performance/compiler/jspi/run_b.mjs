@@ -9,7 +9,6 @@
 // Build the wasm first, then run on each target runtime:
 //   target/twk build examples/performance/compiler/jspi/phase_b.tw -o examples/performance/compiler/jspi/phase_b.wasm
 //   node examples/performance/compiler/jspi/run_b.mjs
-//   deno run -A examples/performance/compiler/jspi/run_b.mjs
 
 import { readFileSync } from "node:fs";
 import { runWasmBytesAsync, hasJspi } from "../../../../tools/js_runtime/runtime.mjs";
@@ -68,10 +67,7 @@ const median = (xs) => {
 };
 const usPer = (ms, n) => (ms * 1000) / n; // ms-total -> us-per-operation
 
-const runtimeName =
-  typeof globalThis.Deno !== "undefined"
-    ? `Deno ${globalThis.Deno.version.deno}`
-    : `Node ${globalThis.process?.versions?.node}`;
+const runtimeName = `Node ${process.versions.node}`;
 
 for (let i = 0; i < WARMUP; i++) await oneRun();
 const samples = [];

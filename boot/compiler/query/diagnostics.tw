@@ -11,6 +11,7 @@
 use @std.json.{Json}
 
 use compiler.imports
+use compiler.other_syntax
 use compiler.query.analysis_diag.{AnalysisDiag, empty_type_names, type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache
@@ -348,5 +349,9 @@ pub fn convert_diagnostics(
 pub fn convert_parse_diagnostics(input: DocumentInput, diagnostics: Vector<DiagKind>) Vector<
   Diagnostic,
 > {
-  input.convert_diagnostics("parse", diagnostics, empty_type_names())
+  input.convert_diagnostics(
+    "parse",
+    other_syntax.explained(diagnostics, input.text),
+    empty_type_names(),
+  )
 }

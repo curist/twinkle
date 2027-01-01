@@ -4,9 +4,11 @@
 // the error EAGAIN instead (O_NONBLOCK). That belongs to the open file and not to this process, so whoever shares it can have done it: another Node,
 // ssh, a service that runs tests. Nobody here may change it back, since the others count on it.
 //
-// `print` of a program returns only when all is written, so no event can tell when there is room again, and neither Node nor Deno has a
+// `print` of a program returns only when all is written, so no event can tell when there is room again, and Node has no
 // call that waits for that. So this sleeps for a moment and tries again. The moments get longer, up to one that nobody notices and that costs next to nothing.
 // Nothing else runs in this process meanwhile, as with a system that waits.
+
+import { writeSync } from "node:fs";
 
 const SHORTEST_MS = 0.1;
 const LONGEST_MS = 10;
@@ -32,4 +34,24 @@ export function writeAll(writeSome, bytes, wait = sleep) {
     done += written;
     moment = SHORTEST_MS;
   }
+}
+
+export function writeAllFd(fd, bytes) {
+  writeAll((rest) => writeSync(fd, rest), bytes);
+}
+
+const textEncoder = new TextEncoder();
+
+/** An output of this process, as the runtime wants it. */
+export function nodeStream(fd) {
+  return {
+    fd,
+    write(chunk) {
+      const bytes = typeof chunk === "string"
+        ? textEncoder.encode(chunk)
+        : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+      writeAllFd(fd, bytes);
+      return true;
+    },
+  };
 }

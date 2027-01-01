@@ -1,0 +1,191 @@
+//! The lint rule `stale-capture`.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.lint_findings
+
+declarations := "type Point = .{ x: Int, y: Int }\ntype Button = .{ click: fn() Int, name: String }\nfn button(click: fn() Int) Button { .{ click, name: \"b\" } }\nfn total(xs: Vector<Int>, f: fn(Int) Int) Int { xs.fold(0, fn(sum, x) { sum + f(x) }) }\nfn numbers() Iterator<Int> { Iterator.unfold(0, fn(k) { if k < 3 { .Yield(k, k + 1) } else { .Done } }) }\n"
+
+fn finds(cases: Vector<(String, Vector<String>)>) Void!String {
+  lint_findings.finds(declarations, ["stale-capture"], "stale-capture", cases)
+}
+
+test "a closure that runs after the change" {
+  try finds([
+    ("n := 1\nf := fn() { n }\nn = 2\nprintln(f())", ["n"]),
+    ("fn g(n: Int) Int { f := fn() { n + 1 } n = .inc() f() }", ["n"]),
+    ("fn g() { xs := [1] f := fn(i: Int) { xs[i] } xs[0] = 2 f(0) }", ["xs"]),
+    ("fn g() { xs := [1] f := fn() { xs.len() } xs = .append(2) f() }", ["xs"]),
+    ("fn g() { p := Point.{ x: 1, y: 2 } f := fn() { p.x } p.x = 3 f() }", ["p.x"]),
+    ("fn g() { p := Point.{ x: 1, y: 2 } f := fn() { p } p.x = 3 f() }", ["p"]),
+    ("fn g() { n := 1 f := fn() { fn() { n } } n = 2 f()() }", ["n"]),
+    ("fn g() { h := fn() { n := 1 f := fn() { n } n = 2 f() } h() }", ["n"]),
+    ("fn g(b: Bool) { n := 1 f := fn() { n } if b { n = 2 } f() }", ["n"]),
+    ("fn g() { n := 1 m := 1 f := fn() { n }\n (n, m) = (2, 3)\n f() + m }", ["n"]),
+    // Another part, or another element, is replaced.
+    (
+      "fn g() { n := 1 b := Button.{ click: fn() { n }, name: \"b\" } n = 2 b.name = \"c\" b.click() }",
+      ["n"],
+    ),
+    ("fn g() { n := 1 b := button(fn() { n }) n = 2 b.name = \"c\" b.click() }", ["n"]),
+    ("fn g() { n := 1 fs := [fn() { n }, fn() { 0 }] n = 2 fs[1] = fn() { 0 } fs[0]() }", ["n"]),
+    ("fn g(xs: Vector<Int>) { n := 1 f := fn() { n } n = 2 xs[f()] = 1 xs }", ["n"]),
+    ("fn g() { n := 1 f := fn() { n } for i in 0..3 { if i == 1 { n = 2 break } } f() }", ["n"]),
+    // It is given away, and not called here.
+    ("fn g() { n := 1 f := fn() { n } n = 2\n ys := [1].map(fn(x) { x + f() }) ys }", ["n"]),
+    ("fn g() { n := 1 click := fn() { n } n = 2 Button.{ click, name: \"b\" } }", ["n"]),
+  ])
+}
+
+test "a closure in something else" {
+  try finds([
+    ("fn g() { n := 1 b := Button.{ click: fn() { n }, name: \"b\" } n = 2 b }", ["n"]),
+    ("fn g() { n := 1 b := button(fn() { n }) n = 2 b.click() }", ["n"]),
+    ("fn g(b: Button) { n := 1 b.click = fn() { n } n = 2 b.click() }", ["n"]),
+    ("fn g() { n := 1 fs := [fn() { n }] n = 2 fs[0]() }", ["n"]),
+    ("fn g() { n := 1 c := Cell.new(fn() { n }) n = 2 c.get()() }", ["n"]),
+    ("fn g(fs: Vector<fn() Int>) { n := 1 fs = .append(fn() { n }) n = 2 fs[0]() }", ["n"]),
+    ("fn g(b: Bool) { n := 1 f := if b { fn() { n } } else { fn() { 0 } } n = 2 f() }", ["n"]),
+    ("fn g(b: Bool) { n := 1 f := cond { b => fn() { n }, _ => fn() { 0 } } n = 2 f() }", ["n"]),
+    ("fn g(k: Int) { n := 1 f := case k { 1 => fn() { n }, _ => fn() { 0 } } n = 2 f() }", ["n"]),
+    ("fn g() { n := 1 f := Option.Some(fn() { n }) n = 2 f }", ["n"]),
+    ("fn g() { n := 1 f: Option<fn() Int> = .Some(fn() { n }) n = 2 f }", ["n"]),
+    ("fn g() { n := 1 f := (fn() { n }, 1) n = 2 f }", ["n"]),
+    ("fn g() { n := 1 f := { m := 1 fn() { n + m } } n = 2 f() }", ["n"]),
+    // An iterator calls its function when somebody asks for the next element.
+    (
+      "fn g() { n := 1 it := numbers().map(fn(x) { x + n }) n = 2 for x in it { println(x) } }",
+      ["n"],
+    ),
+  ])
+}
+
+test "the next round of a loop" {
+  try finds([
+    ("fn g() { n := 0 f := fn() { n } for n < 3 { println(f()) n = .inc() } }", ["n"]),
+    (
+      "fn g(fs: Vector<fn() Int>) { n := 0 for i in 0..3 { for f in fs { println(f()) } fs = .append(fn() { n }) n = .inc() } }",
+      ["n"],
+    ),
+    ("fn g() { n := 0 f := fn() { n } for f() < 3 { n = .inc() } }", ["n"]),
+    (
+      "fn g() { n := 0 f := fn() { n } for i in 0..3 { println(f()) if i == 1 { n = 2 continue } println(i) } }",
+      ["n"],
+    ),
+    // Each round makes its own.
+    (
+      "fn g(fs: Vector<fn() Int>) { for i in 0..3 { for f in fs { println(f()) } n := i n = 2 fs = .append(fn() { n }) } }",
+      [],
+    ),
+    ("fn g() { n := 0 for n < 3 { f := fn() { n } println(f()) n = .inc() } }", []),
+    ("fn g() { n := 0 f := fn() { 0 } for n < 3 { f = fn() { n } println(f()) n = .inc() } }", []),
+    ("fn g() { for i in 0..3 { n := i f := fn() { n } println(f()) n = 2 } }", []),
+    // Here each one has the value of its round, which is what somebody wants.
+    (
+      "fn g(fs: Vector<fn() Int>) { n := 0 for i in 0..3 { fs = .append(fn() { n }) n = .inc() } fs[0]() }",
+      [],
+    ),
+    // There is no next round after the change.
+    ("fn g() { n := 0 f := fn() { n } for i in 0..3 { println(f()) n = 2 break } }", []),
+  ])
+}
+
+test "a defer" {
+  try finds([
+    ("fn g() { n := 1 defer println(n) n = 2 }", ["n"]),
+    ("fn g() { n := 1 if true { defer println(n) println(1) } n = 2 }", []),
+    ("fn g() { n := 1 defer println(n) println(n) }", []),
+    ("fn g() { n := 1 n = 2 defer println(n) }", []),
+  ])
+}
+
+test "no closure runs with an old value" {
+  try finds([
+    // It is called at once.
+    ("fn g(xs: Vector<Int>) { n := 1 ys := xs.map(fn(x) { x + n }) n = 2 println(ys) }", []),
+    ("fn g(xs: Vector<Int>) { n := 1 t := total(xs, fn(x) { x + n }) n = 2 t }", []),
+    ("fn g(c: Cell<Int>) { n := 1 c.update(fn(old) { old + n }) n = 2 c.get() }", []),
+    ("fn g(xs: Vector<Int>) { n := 1 xs = .sort_by(fn(a, b) { (a * n).compare(b) }) n = 2 xs }", []),
+    // `b` has a function in it, but not one that gives a `Button`.
+    (
+      "fn g(b: Button?) { n := \"a\" c := b.unwrap_or_else(fn() { Button.{ click: fn() { 1 }, name: n } }) n = \"b\" c }",
+      [],
+    ),
+    (
+      "fn g(bs: Vector<Button>) Button { n := 1 b := bs.fold(bs[0], fn(a, b) { if n == 1 { a } else { b } }) n = 2 b }",
+      [],
+    ),
+    // It does not run after the change.
+    ("fn g() { n := 1 f := fn() { n } println(f()) n = 2 }", []),
+    ("fn g() { n := 1 n = 2 f := fn() { n } f() }", []),
+    ("fn g(b: Bool) { n := 1 f := fn() { n } if b { n = 2 } else { println(f()) } }", []),
+    ("fn g(k: Int) { n := 1 f := fn() { n } case k { 1 => { n = 2 }, _ => println(f()) } }", []),
+    ("fn g(b: Bool) Int { n := 1 f := fn() { n } if b { n = 2 return n } f() }", []),
+    ("fn g(b: Bool) Int { n := 1 f := fn() { n } if b { n = 2 error(n) } f() }", []),
+    // Another one has taken its place.
+    ("fn g() { n := 1 f := fn() { n } println(f()) n = 2 f = fn() { n } f() }", []),
+    (
+      "fn g(b: Button) { n := 1 b.click = fn() { n } println(b.click()) n = 2 b.click = fn() { n } b.click() }",
+      [],
+    ),
+    // Another part of the value, and another variable.
+    ("fn g() { p := Point.{ x: 1, y: 2 } f := fn() { p.x } p.y = 3 f() }", []),
+    ("fn g() { n := 1 b := Button.{ click: fn() { n }, name: \"b\" } n = 2 b.name }", []),
+    ("fn g() { n := 1 f := fn() { n } n := 2 f() + n }", []),
+    ("fn g() { n := 1 f := fn(n: Int) { n } n = 2 f(n) }", []),
+    // `Cell` is the same one, and a function that is declared reads what is there when it runs.
+    ("fn g() { c := Cell.new(1) f := fn() { c.get() } c.set(2) f() }", []),
+    ("n := 1\nfn f() Int { n }\nn = 2\nprintln(f())", []),
+    // The old value has a name.
+    ("fn g() { n := 1 old := n f := fn() { old } n = 2 f() + n }", []),
+  ])
+}
+
+test "types that can have the closure in them" {
+  generic := "type Box<T> = .{ value: T, show: fn(T) Int }\nfn box<T>(value: T, show: fn(T) Int) Box<T> { .{ value, show } }\nfn measure<T>(value: T, show: fn(T) Int) Vector<Int> { [show(value)] }\ntype Ring = { End, Link(fn() Int, Ring) }\nfn link(f: fn() Int) Ring { .Link(f, .End) }\ntype Named = .{ click: Click }\ntype Click = fn() Int\nfn sizes(key: fn(Int) Int) fn(String) Int { k := key(1) fn(s) { s.len() + k } }\nfn pick(key: fn(Int) Int) Click { k := key(1) fn() { k } }\nfn named(click: Click) Named { .{ click } }\nfn on(each: fn() Void) Dict<String, fn() Void> { Dict.new().set(\"a\", each) }\n"
+
+  try finds(
+    [
+      ("fn g() { n := 1 b := box(\"a\", fn(s) { s.len() + n }) n = 2 b }", ["n"]),
+      ("fn g() { n := 1 b := link(fn() { n }) n = 2 b }", ["n"]),
+      ("fn g() { n := 1 b := named(fn() { n }) n = 2 b }", ["n"]),
+      ("fn g() { n := 1 b := on(fn() { println(n) }) n = 2 b }", ["n"]),
+      ("fn g() { n := 1 b := measure(\"a\", fn(s) { s.len() + n }) n = 2 b }", []),
+      ("fn g() { n := 1 b := on(fn() { n }) n = 2 b }", ["n"]),
+      ("fn g() { n := 1 b := sizes(fn(x) { x + n }) n = 2 b(\"a\") }", []),
+      ("fn g() { n := 1 b := pick(fn(x) { x + n }) n = 2 b() }", []),
+      // It has a function, but one with other parameters or another result.
+      ("fn g() { n := 1 b := box(1, fn(k) { [1].map(fn(x) { x + n })[0] + k }) n = 2 b }", ["n"]),
+      (
+        "fn g(f: Click, xs: Vector<Int>) { n := 1 b := xs.fold(f, fn(a, x) { if x > n { a } else { f } }) n = 2 b }",
+        [],
+      ),
+    ].map(fn(c) {
+      ("${generic}${c._0}", c._1)
+    }),
+  )
+}
+
+test "what the values are" {
+  try assert.equal(
+    codegen_harness.run_path_exit_code("boot/tests/fixtures/syntax/values_taken.tw"),
+    .Ok(0),
+  )
+}
+
+test "what happens, and what to do" {
+  for (source, message) in [
+    (
+      "n := 1\nf := fn() { n }\n\nn = 2\nprintln(f())",
+      "this function keeps the value that `n` had when it was made, and does not see the new one from line 9; write it after the change, or keep the value in a `Cell`",
+    ),
+    (
+      "fn g() {\n  n := 1\n  defer println(n)\n  n = 2\n}",
+      "this `defer` keeps the value that `n` had when it was reached, and does not see the new one from line 9; write it after the change, or keep the value in a `Cell`",
+    ),
+  ] {
+    found := try lint_findings.findings_of("stale-capture", "${declarations}${source}\n")
+    try assert.equal(found.map(fn(f) { f.message }), [message])
+  }
+}

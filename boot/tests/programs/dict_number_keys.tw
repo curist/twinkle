@@ -194,6 +194,10 @@ fn two_owners<K>(keys: Keys<K>, n: Int) Result<Void, String> {
 
 type Holder = .{ d: Dict<Int, Int>, list: Vector<Dict<Int, Int>>, read: fn(Int) Int }
 
+fn reader(d: Dict<Int, Int>) fn(Int) Int {
+  fn(k) { d.get(k).unwrap_or(-1) }
+}
+
 // ── What the compiler makes of it ───────────────────────────────────
 fn makes_key_objects(params: String, body: String) Result<Bool, String> {
   src := "fn f(${params}) ${body}\nd: Dict<Int, String> = Dict.new()\nprintln(\"\${f(d, 3)}\")\n"
@@ -217,7 +221,7 @@ test "records, vectors and closures" {
   for n in sizes {
     d := int_keys()[2].filled(n).d
     wanted := d.keys()
-    h := Holder.{ d, list: [d, d], read: fn(k) { d.get(k).unwrap_or(-1) } }
+    h := Holder.{ d, list: [d, d], read: reader(d) }
     h.d[5000] = 1
     h.list[0][6000] = 2
     h.list[1] = .remove(-25)

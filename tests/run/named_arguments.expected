@@ -1,0 +1,30 @@
+1 two true
+1 two false
+3 x true
+7 short true
+7 names false
+1 x true
+c a b
+1 x true
+a c b
+a+b
+s new old
+a+b
+new s old
+5 x true
+1 5 true
+1 2 in false true.
+007
+42!
+16
+Ok("2 3 true") c a
+Err("odd 5") c
+Err("odd 3") c
+1 stays true c a
+left c
+600001
+4 9
+21 12
+6 5
+before
+0 last false

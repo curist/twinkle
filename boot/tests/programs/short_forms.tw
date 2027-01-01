@@ -324,14 +324,14 @@ test "errors point at the wrong part" {
     [(".Dot", "variant `.Dot` does not belong to `Int`")],
   )
   try assert_errors(
-    "fn text<A: Stringify>(x: A) A { x }\ns := [text(.Dot), Shape.Dot]",
-    [(".Dot", "does not satisfy `Stringify`")],
+    "fn least<A: Ord>(x: A) A { x }\ns := [least(.Dot), Shape.Dot]",
+    [(".Dot", "does not satisfy `Ord`")],
   )
   try assert_errors(
     "s := [.Circle(missing), Shape.Dot]",
     [("missing", "undefined variable `missing`")],
   )
-  try assert_errors("xs := [.Oval, Shape.Dot]", [(".Oval", "unknown variant .Oval")])
+  try assert_errors("xs := [.Oval, Shape.Dot]", [(".Oval", "type `Shape` has no variant `Oval`")])
 }
 
 // Nesting must not repeat the work for the inner parts at every level.
@@ -485,7 +485,7 @@ test "suggested arms type check" {
   void_case := "fn f(s: Shape) Void { case s { .Circle(_) => {}, .Dot => {}, } }"
 
   case try apply_fix(types.concat(void_case)) {
-    fixed => if !fixed.contains(".Rect(value0, value1) => {},") {
+    fixed => if !fixed.contains(".Rect(_, _) => {},") {
       try assert.fail("expected an empty arm: ${fixed}")
     },
   }

@@ -33,10 +33,14 @@ CASES = {
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
                    'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'question of a loop', 'deep', 'deep in turns',
                    'put in place', 'put in place by turns',
-                   'library', 'library with its own error', 'without a pattern', 'too deep', 'deep before'],
+                   'library', 'library with its own error', 'without a pattern', 'too deep', 'deep before', 'default of a field'],
     'in_place.tw': ['first call', 'second call', 'second call, in the second', 'in a loop', 'behind a loop', 'an argument that nobody reads',
                     'the last call', 'one in the other',
                     'the last call of a function in place', 'in a function value', 'in a task', 'in a task of a task'],
+    'indexes.tw': ['behind the end', 'before the start', 'of a shorter vector', 'getting shorter', 'the next one', 'the same twice', 'letters'],
+    'unbound.tw': ['a text', 'its length', 'a longer text', 'a vector', 'an argument', 'a field', 'kept', 'an option', 'an enum', 'a function',
+                   'a dict', 'a cell', 'a tuple', 'a part of a record', 'the same', 'nothing', 'no use', 'behind a check',
+                   'by a function value', 'in a closure', 'in a task'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],
     'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',
@@ -49,6 +53,8 @@ CASES = {
 FUNCTIONS = {
     ('callers.tw', 'put in place'): ['pick', '<script>'],
     ('callers.tw', 'library'): ['cut', '<script>'],
+    # Of `default Filled.amount`, the first word.
+    ('callers.tw', 'default of a field'): ['invert', 'default', 'filled', '<script>'],
     ('callers.tw', 'library with its own error'): ['seen', '<script>'],
 }
 # Here Wasm has no trace: V8 has the calls of whoever runs, and nobody does when the last task has ended. Natively it is the one that stopped last

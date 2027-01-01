@@ -185,11 +185,11 @@ test "inferred return type used in top-level binding" {
 test "cond expression position requires default arm" {
   src := "fn f(x: Int) String { cond { x > 0 => \"pos\" } }"
   msgs := try check_errs(src)
-  try assert.is_true(msgs[0].contains("default arm"))
+  try assert.is_true(msgs[0].contains("type mismatch: expected String, found Void"))
 }
 
 test "cond statement position allows no default arm" {
-  src := "fn f(x: Int) { cond { x > 0 => { x } } }"
+  src := "fn f(x: Int) Void { cond { x > 0 => { x } } }"
   r := try check_ok(src)
 }
 
@@ -212,7 +212,7 @@ test "tuple pattern with all-irrefutable elements is exhaustive" {
 test "tuple pattern with refutable elements and no catch-all is non-exhaustive" {
   src := "fn f(pair: (Int, Int)) Int { case pair { (0, y) => y } }"
   msgs := try check_errs_builtins(src)
-  try assert.str_contains(msgs[0], "non-exhaustive")
+  try assert.str_contains(msgs[0], "does not handle every")
 }
 
 test "tuple catch-all arm makes a following wildcard arm unreachable" {

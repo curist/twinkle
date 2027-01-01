@@ -268,7 +268,15 @@ fn test_other_entries() Void!String {
       toml := "[project]\nentries = [\"main.tw\", \"warned.tw\", \"other.tw\"]\n"
       write(c.folder, "twinkle.toml", toml)
       c = open(c, "main.tw").pause()
-      shows(c, [("other.tw", ["type mismatch: expected String, found Int"])])
+      shows(
+        c,
+        [
+          (
+            "other.tw",
+            ["type mismatch: expected String, found Int\nhelp: `\"\${value}\"` makes a text of it"],
+          ),
+        ],
+      )
     },
   )
 }

@@ -32,7 +32,7 @@ pub fn mistake_is(n: Int) Bool {{
 '''
 
 NATIVE = 'compiler/codegen/native'
-INLINE, SITES, CALLS, ENCODE = (f'{NATIVE}/{name}.tw' for name in ('inline', 'sites', 'calls', 'arm64/encode'))
+INLINE, SITES, CALLS, MAKE_SSA, ENCODE = (f'{NATIVE}/{name}.tw' for name in ('inline', 'sites', 'calls', 'make_ssa', 'arm64/encode'))
 # What the code of whole programs can have wrong, for machine_code_traces.py and machine_code_tasks.py. Both build the same compiler, so that clang
 # has to compile it once.
 IN_TRACES = [
@@ -40,6 +40,7 @@ IN_TRACES = [
     ('a function in place is still there when it has called another one at its end', [(INLINE, 'op: .Call(callee, args), span: «s.span» }', 'b.span')]),
     ('a function that is in place of the last call comes back', [(INLINE, 'w.sites_for(body, call, «false»)', 'true')]),
     ('a question that is written again at the end of a loop has no place', [(ENCODE, 'b.code.concat(«start.code»)', 'start.code.map(fn(i) { (i._0, nowhere) })')]),
+    ('a variable that has no value yet is not noticed', [(MAKE_SSA, '.Ok(«references.trap_if_null(b, b.peek(0))»)', 'b')]),
     ('a function in place counts as its caller', [(INLINE, 'in_source := «f.sites.len() > 0»', 'false')]),
 ]
 IN_TASKS = [

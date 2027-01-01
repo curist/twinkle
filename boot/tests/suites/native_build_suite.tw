@@ -530,6 +530,7 @@ fn test_failures() Result<Void, String> {
 pub fn suite() runner.Suite {
   .{
     name: "native build",
+    has_times: true,
     tests: [
       key_test(
         "another option",

@@ -45,7 +45,7 @@ nearly identically to their `*_regular` twin (confirmed below).
 
 ## Baseline results — current non-RRB runtime (2026-05-30)
 
-Single-run, `target/twk run`, Apple Silicon / Deno. Treat absolute ms as
+Single-run, `target/twk run`, Apple Silicon / V8. Treat absolute ms as
 machine-relative; the **per-doubling ratio** is the signal. `~×` = factor vs the
 previous (half-size) N.
 
@@ -135,7 +135,7 @@ pre-materialized outside the timed region so only the dict op is measured).
 
 ## Baseline results — current generic HAMT runtime (2026-06-12)
 
-Single-run, `target/twk run`, Apple Silicon / Deno. Absolute ms is
+Single-run, `target/twk run`, Apple Silicon / V8. Absolute ms is
 machine-relative; the **cross-bench deltas** are the signal. Values at N=32000.
 
 ```

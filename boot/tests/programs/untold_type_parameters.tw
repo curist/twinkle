@@ -1,0 +1,82 @@
+//! Type parameters that no call tells: `fn make<T>() Int { xs: Vector<T> = [] .. }`. Nobody can write a type argument, so each use
+//! is an error.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.quick_fixes
+
+fn errors_of(source: String) Vector<String> {
+  quick_fixes
+    .messages([("main.tw", "${source}\n")])
+    .filter(fn(text) { !text.starts_with("unused ") })
+}
+
+declared :=
+  \\type P = .{ x: Int }
+  \\type Same<T> = Int
+  \\fn make<T>() Int { xs: Vector<T> = []
+  \\  xs.len() }
+  \\fn sized<T: Stringify>(n: Int) Int { n }
+  \\fn pair<A, B>(a: A) A { b: B? = .None
+  \\  if b.is_some() { a } else { a } }
+  \\fn moved<T>(p: P) P { p }
+  \\fn same<T>(n: Same<T>) Int { n }
+  \\fn empty<T>() Vector<T> { [] }
+  \\
+
+help := "no use can tell it, as no parameter and no result has this type; take a value of it, or a function that gives one"
+
+fn untold(function: String, param: String) String {
+  "nothing tells the type `${param}` of `${function}` here\nhelp: ${help}"
+}
+
+test "each use is an error" {
+  for (code, expected) in [
+    ("_ := make()", [untold("make", "T")]),
+    ("_ := [make(), make()]", [untold("make", "T"), untold("make", "T")]),
+    // The type of the caller is another one.
+    ("fn outer<T>(x: T) Int { make() }", [untold("make", "T")]),
+    ("f := make\n_ := f()", [untold("make", "T")]),
+    ("f: fn() Int = make", [untold("make", "T")]),
+    ("_ := sized(1)", [untold("sized", "T")]),
+    ("f := sized", [untold("sized", "T")]),
+    // `A` is known.
+    ("_ := pair(1)", [untold("pair", "B")]),
+    ("_ := P.{ x: 1 }.moved()", [untold("moved", "T")]),
+    ("type Q = .{ n: Int = make() }", [untold("make", "T")]),
+    // `Same<T>` is just an `Int`.
+    ("_ := same(1)", [untold("same", "T")]),
+  ] {
+    try assert.equal(errors_of("${declared}${code}"), expected)
+  }
+}
+
+test "only the reason is an error" {
+  for (code, expected) in [
+    (
+      "x := empty()",
+      [
+        "cannot infer type for this expression\nhelp: add a type annotation to resolve the ambiguity",
+      ],
+    ),
+    ("_ := make(1)", ["wrong number of arguments: expected 0, found 1"]),
+    ("_ := make()\ny: String = 1", ["type mismatch: expected String, found Int"]),
+  ] {
+    try assert.equal(errors_of("${declared}${code}"), expected)
+  }
+}
+
+test "told by something else than an argument" {
+  source :=
+    \\use @std.proc
+    \\fn empty<T>() Vector<T> { [] }
+    \\fn first<C: IndexRead<T>, T>(c: C) Int { kept: Vector<T> = [c[0]]
+    \\  kept.len() }
+    \\fn given<T>(give: fn() T) Int { xs: Vector<T> = [give()]
+    \\  xs.len() }
+    \\xs: Vector<Int> = empty()
+    \\proc.exit(first([1, 2]) + given(fn() { "a" }) + xs.len())
+    \\
+  try assert.equal(try codegen_harness.run_exit_code(source), 2)
+}

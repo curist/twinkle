@@ -5,7 +5,7 @@ extern twinkle_runtime {
   fn args() Vector<String>
   fn env(name: String) Vector<String>
   fn runs_wasm() Bool
-  fn run_wasm(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int
+  fn run_wasm(bytes: Vector<Byte>, args: Vector<String>, source_root: String) Int
 }
 
 /// Return the current process argument vector.
@@ -18,16 +18,16 @@ pub fn runs_wasm() Bool {
   twinkle_runtime.runs_wasm()
 }
 
-/// Run a compiled Wasm module with the provided argv vector.
+/// Run a compiled Wasm module with these `args`.
 ///
-/// `argv[0]` should be the logical program path presented to the guest.
+/// `args[0]` should be the logical program path presented to the guest.
 ///
 /// `source_root` is the absolute project root the host uses to resolve
 /// source-mapped trap snippets; pass `""` to render location-only traces.
 ///
 /// Traps if `runs_wasm()` is false.
-pub fn run_wasm(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int {
-  twinkle_runtime.run_wasm(bytes, argv, source_root)
+pub fn run_wasm(bytes: Vector<Byte>, args: Vector<String>, source_root: String) Int {
+  twinkle_runtime.run_wasm(bytes, args, source_root)
 }
 
 /// Return the environment variable value when present.

@@ -497,6 +497,11 @@ test "a function of another module reads better as a method" {
       "use point\np := point.new(3)\nproc.exit(point.newest(p).x)\n",
       "use point\np := point.new(3)\nproc.exit(p.newest().x)\n",
     ),
+    // The names of the other arguments stay.
+    (
+      "s := \"abc\"\nproc.exit(String.slice(s, end: 2, start: 0).len())\n",
+      "s := \"abc\"\nproc.exit(s.slice(end: 2, start: 0).len())\n",
+    ),
   ] {
     try assert_fixed([("main", main), ("point", points)], "inherent-calls", fixed, store)
   }
@@ -512,6 +517,13 @@ test "so does one of an extern block of another module" {
     report.apply_edits(source, findings[0].edits),
     "use e\nuse e.{Ctx}\npub fn f(c: Ctx) Int { c.width() }\n",
   )
+}
+
+test "a call whose first value has a name stays" {
+  for call in ["String.slice(s: s, start: 0, end: 2)", "String.slice(end: 2, s:, start: 0)"] {
+    program := [("main", "s := \"abc\"\nprintln(${call})\n")]
+    try assert_silent(program, "inherent-calls", programs.prelude)
+  }
 }
 
 test "a function of the same file, and one that makes a value, stay" {

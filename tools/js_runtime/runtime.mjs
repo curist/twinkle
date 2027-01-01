@@ -5,12 +5,11 @@
 // construct or inspect Wasm GC arrays/structs).
 //
 // Host-agnostic: all filesystem and stdin host imports are routed through an
-// injected `host` adapter (see tools/js_runtime/node_host.mjs for Node/Deno,
+// injected `host` adapter (see tools/js_runtime/node_host.mjs for Node,
 // or the playground's browser adapter). This module contains no `node:`
 // imports, so it loads unchanged in a browser/worker.
 //
 // Used by:
-//   - tools/js_runtime/deno_main.mjs  (Deno standalone CLI, host: nodeHost)
 //   - tools/js_runtime/node_main.mjs  (Node CLI, host: nodeHost)
 //   - tools/js_runtime/index.mjs      (embeddable library, host: nodeHost)
 
@@ -989,9 +988,10 @@ function makeHostImports(b, runtime) {
     },
     // For a program that runs as a test: which of its tests it should run.
     chosen_test: () => BigInt(runtime.testRun?.test ?? WHOLE_PROGRAM),
-    // For the end of all suites. Whether somebody else tells the user.
-    tests_ran: (passed, failed, leftOut) => {
+    // For the end of all suites. Whether somebody else tells the user. `times` is a text for `twk test`, see boot/stdlib/testing/long_tests.tw.
+    tests_ran: (passed, failed, leftOut, times) => {
       if (runtime.testRun?.test !== WHOLE_PROGRAM) return 0;
+      runtime.testRun.times = decodeString(b, times);
       runtime.testRun.counts = `${passed} ${failed} ${leftOut}`;
       return 1;
     },
@@ -1134,8 +1134,7 @@ function makeHostImports(b, runtime) {
     stdin_eof: () => runtime.stdinEof ? 1 : 0,
     stdout_write_bytes: (bytesRef) => {
       // Streams accept a Uint8Array chunk; each adapter's write() handles the
-      // platform write (fd write on Node, writeSync on Deno, postMessage in a
-      // worker), so no Buffer/fd handling is needed here.
+      // platform write (fd write on Node, postMessage in a worker), so no Buffer/fd handling is needed here.
       runtime.stdout.write(decodeByteArray(b, bytesRef));
     },
     stderr_write_bytes: (bytesRef) => {
@@ -2646,19 +2645,19 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
 
     // One run of a test program, see runTest. Gives the exit code, the report of a failure, how many tests passed,
     // failed and were left out, or "" if the program says nothing about that, and what a single test printed. The output of a whole
-    // program is shown as it comes.
+    // program is shown as it comes. Then what the program says about the times of its tests, and how long the run took and its process worked.
     rt.run_test = suspendHost(async (programRef, testRef, labelRef) => {
       const [test, label] = [Number(testRef), decodeString(b, labelRef)];
       const { TestProgram } = await runtime.host.openTests();
       const entry = runtime.testPrograms[Number(programRef)];
       if (!(entry[0] instanceof TestProgram)) entry[0] = new TestProgram(runtime.ownCommand, ...entry);
       const printed = [];
-      const { code, report, counts } = await entry[0].run(test, label, (isError, bytes) => {
+      const { code, report, counts, times, took } = await entry[0].run(test, label, (isError, bytes) => {
         if (test === WHOLE_PROGRAM) (isError ? runtime.stderr : runtime.stdout).write(bytes);
         else printed.push(bytes);
       });
       if (test === WHOLE_PROGRAM) entry[0].close();
-      return makeStringArray(b, [`${code}`, report, counts, processText(joinBytes(printed))]);
+      return makeStringArray(b, [`${code}`, report, counts, processText(joinBytes(printed)), times, took]);
     });
   }
 
@@ -2694,12 +2693,12 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
 
 /**
  * One run of a test program: that of the test `opts.test`, or of the whole program, which is WHOLE_PROGRAM. It gets an instance of
- * its own, so nothing is left of the runs before it. The result has the exit code, the report of a failure as text, and `counts`, see
- * the import `tests_ran`.
+ * its own, so nothing is left of the runs before it. The result has the exit code, the report of a failure as text, and `counts` and
+ * `times`, see the import `tests_ran`.
  */
 export async function runTest(wasmBytes, { test, sourceRoot, ...opts }) {
   keepWholeStacks();
-  const testRun = { test, counts: "" };
+  const testRun = { test, counts: "", times: "" };
   let report = "";
   const code = await runWasmBytesAsync(wasmBytes, {
     ...opts,
@@ -2709,5 +2708,5 @@ export async function runTest(wasmBytes, { test, sourceRoot, ...opts }) {
       return 1;
     },
   });
-  return { code, report, counts: testRun.counts };
+  return { code, report, counts: testRun.counts, times: testRun.times };
 }

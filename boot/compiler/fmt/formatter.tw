@@ -2,9 +2,11 @@ use compiler.ast.{Module}
 use compiler.fmt.comments
 use compiler.fmt.layout
 use compiler.fmt.printer
+use compiler.lexer
+use compiler.parser
 use compiler.tokens.{Token}
 use lib.source.diagnostics
-use lib.source.diagnostics.{DiagKind}
+use lib.source.diagnostics.{DiagKind, has_errors}
 
 /// Format a module AST into a canonical source string. `source` is the original
 /// text the module was parsed from; the printer reads it to recover string
@@ -38,4 +40,16 @@ pub fn format(module: Module, tokens: Vector<Token>, source: String) Result<Stri
   }
 
   .Ok(layout.render(printer.format_module(module, tokens, source)).text)
+}
+
+/// A whole file as the formatter writes it, unless it has an error in its syntax.
+pub fn format_text(source: String) String? {
+  lexed := lexer.lex(source, 0)
+  parsed := parser.parse_tokens(source, 0, lexed.value, lexed.diagnostics)
+
+  if has_errors(parsed.diagnostics) {
+    return .None
+  }
+
+  format(parsed.value, lexed.value, source).ok()
 }

@@ -161,13 +161,15 @@ fn verify_op(ctx: VerifyCtx, result_info: SlotInfo, op: PreparedOp, depth: Int) 
       scrut_mono := ctx.infer_atom_mono(scrutinee).unwrap_or(.Void)
 
       for arm in arms {
-        case arm.pattern {
-          // Binding the whole scrutinee is a plain copy.
-          .Var(sid) => {
-            info := try facts.slot_info_result(ctx.pf, sid, "pattern binding")
-            try ctx.verify_vec_atom_edge(scrutinee, info.wasm_type, "pattern binding")
-          },
-          _ => {},
+        for pattern in arm.pattern.alternatives() {
+          case pattern {
+            // Binding the whole scrutinee is a plain copy.
+            .Var(sid) => {
+              info := try facts.slot_info_result(ctx.pf, sid, "pattern binding")
+              try ctx.verify_vec_atom_edge(scrutinee, info.wasm_type, "pattern binding")
+            },
+            _ => {},
+          }
         }
 
         try ctx.verify_pattern_bindings(arm.pattern, scrut_mono)
@@ -430,36 +432,10 @@ fn expand_mono_alias(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
           }
         }
 
-        expanded := subst_mono_vars(target, var_map)
+        expanded := target.subst_vars(var_map)
         expand_mono_alias(expanded, env, depth + 1)
       },
       _ => ty,
-    },
-    _ => ty,
-  }
-}
-
-fn subst_mono_vars(ty: MonoType, var_map: Dict<String, MonoType>) MonoType {
-  case ty {
-    .Var(name) => case var_map[name] {
-      .Some(replacement) => replacement,
-      .None => ty,
-    },
-    .Vector(inner) => .Vector(subst_mono_vars(inner, var_map)),
-    .Dict(k, v) => .Dict(subst_mono_vars(k, var_map), subst_mono_vars(v, var_map)),
-    .Function(params, ret) => {
-      inst_params := collect p in params {
-        subst_mono_vars(p, var_map)
-      }
-      .Function(inst_params, subst_mono_vars(ret, var_map))
-    },
-    .Optional(inner) => .Optional(subst_mono_vars(inner, var_map)),
-    .Result(ok, err) => .Result(subst_mono_vars(ok, var_map), subst_mono_vars(err, var_map)),
-    .Named(tid, type_args) => {
-      inst_args := collect a in type_args {
-        subst_mono_vars(a, var_map)
-      }
-      MonoType.Named(tid, inst_args)
     },
     _ => ty,
   }
@@ -1230,8 +1206,28 @@ fn verify_pattern_bindings(ctx: VerifyCtx, pattern: PreparedPattern, scrut_mono:
 
       .Ok
     },
-    _ => .Ok,
+    .AnyOf(alternatives) => {
+      names := slot_ids(alternatives[0])
+
+      for alternative in alternatives {
+        if slot_ids(alternative) != names {
+          return fail_func(ctx.pf, "the alternatives of a pattern bind different slots")
+        }
+
+        try ctx.verify_pattern_bindings(alternative, scrut_mono)
+      }
+
+      .Ok
+    },
+    .Wildcard => .Ok,
+    .LitInt(_) => .Ok,
+    .LitBool(_) => .Ok,
+    .LitStr(_) => .Ok,
   }
+}
+
+fn slot_ids(pattern: PreparedPattern) Vector<Int> {
+  pattern.pattern_slots().map(fn(sid) { sid.id }).sort()
 }
 
 // The vector form a pattern binds out of field `i`. The emitter converts a variant
@@ -1288,7 +1284,12 @@ fn match_uses_variant_patterns(arms: Vector<PreparedMatchArm>, env: ResolvedEnv)
 fn pattern_uses_variant(pattern: PreparedPattern, env: ResolvedEnv) Bool {
   case pattern {
     .Variant(tid, _, _) => !is_record_type_id(tid, env),
-    _ => false,
+    .AnyOf(alternatives) => alternatives.any(fn(p) { pattern_uses_variant(p, env) }),
+    .Wildcard => false,
+    .Var(_) => false,
+    .LitInt(_) => false,
+    .LitBool(_) => false,
+    .LitStr(_) => false,
   }
 }
 

@@ -188,6 +188,8 @@ static void short_searches(void) {
 }
 
 int main(void) {
+  // For the check of objects, which knows a type only from here. There is no `tw_main`, which would do it.
+  tw_program = (struct tw_program){TW_TABLE_OF_NAMES};
   orders();
   short_searches();
   searches();

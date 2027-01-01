@@ -129,7 +129,7 @@ limits := Limits.{
   copied: limit("INLINE_COPIED", chosen.copied),
   moved: limit("INLINE_MOVED", chosen.moved),
   growth: limit("INLINE_GROWTH", chosen.growth),
-  bodies_as_made: args.len() > 3 and args[3] == "known",
+  checks_all: args.len() > 3 and args[3] == "known",
 }
 
 /// With `facts`: the functions as text. The place in it is the number of a function, for its counters.

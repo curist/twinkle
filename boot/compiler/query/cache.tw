@@ -16,6 +16,7 @@
 
 use compiler.ast
 use compiler.check_result.{CheckResult}
+use compiler.field_defaults.{field_defaults}
 use compiler.imports.{DependencyPlan}
 use compiler.lower_core
 use compiler.query.interface.{ModuleInterface, OwnType}
@@ -39,7 +40,11 @@ pub type ParsedModule = .{ source: String, module: ast.Module, diagnostics: Vect
 pub type Checked = .{ parsed: ParsedModule, typed: CheckResult, docs: Dict<String, ModuleDocs> }
 
 /// The comment on a module, and those on its types. Functions have theirs in the signature.
-pub type ModuleDocs = .{ module: String?, types: Dict<String, String> }
+pub type ModuleDocs = .{
+  module: String?,
+  types: Dict<String, String>,
+  defaults: Dict<String, String>,
+}
 
 pub type StageKind = { Parsed, Resolved, Typed, Lowered }
 
@@ -484,24 +489,37 @@ pub fn get_parsed(store: Store, module: String, key: Int) Lookup<ParsedModule> {
 
 pub fn put_parsed(store: Store, module: String, key: Int, value: ParsedModule) Store {
   store.parsed[module] = .{ key, value, verified_at: store.revision, changed_at: store.revision }
-  store.docs[module] = docs_of(value.module)
+  store.docs[module] = docs_of(value)
   store
 }
 
-fn docs_of(module: ast.Module) ModuleDocs {
+fn docs_of(parsed: ParsedModule) ModuleDocs {
+  module := parsed.module
   types: Dict<String, String> = Dict.new()
+  defaults: Dict<String, String> = Dict.new()
 
   for item in module.items {
     case item {
-      .Type(decl) => case decl.doc {
-        .Some(doc) => types[decl.name] = doc,
-        .None => {},
+      .Type(decl) => {
+        case decl.doc {
+          .Some(doc) => types[decl.name] = doc,
+          .None => {},
+        }
+
+        for d in field_defaults(decl) {
+          text := parsed.source.slice(d.body.span.start(), d.body.span.end())
+          defaults[d.function] = if text.contains("\n") {
+            ".."
+          } else {
+            text
+          }
+        }
       },
       _ => {},
     }
   }
 
-  .{ module: module.doc, types }
+  .{ module: module.doc, types, defaults }
 }
 
 pub fn get_resolved(store: Store, module: String, key: Int) Lookup<resolver.ResolveResult> {

@@ -13,6 +13,7 @@ use compiler.imports
 use compiler.imports.{DependencyPlan}
 use compiler.lint
 use compiler.lint_finding.{LintFinding}
+use compiler.lost_changes.{with_lost_changes}
 use compiler.lost_updates.{lost_updates}
 use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType}
@@ -32,7 +33,11 @@ use compiler.query.test_imports
 use compiler.query.uses
 use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
+use compiler.similar_names
+use compiler.stale_captures.{stale_captures}
 use compiler.test_blocks
+use compiler.uncalled_main.{uncalled_main}
+use compiler.unnamed_bool.{unnamed_bools}
 use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
@@ -352,7 +357,7 @@ pub fn missing_imports(unit: Unit, dep_plan: DependencyPlan) MissingImports {
       (name, alias, span) := item.parts()
       reason: diag.MissingImportReason = case module.declared(name) {
         .Exported => continue,
-        .Nowhere => .NotThere,
+        .Nowhere => .NotThere(.{ similar: similar_names.closest(name, module.exported_names()) }),
         .Private => .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") }),
         .InExtern(block) => .InExtern(block),
       }
@@ -568,7 +573,11 @@ fn failures_as_entry(env: ResolvedEnv) Vector<Failure> {
 fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
   uri := identity.from_path(canonical).uri
   .Closed(
-    uses.from_occurrences(occurrence_build.occurrences(canonical, uri, parsed.module, checked)),
+    uses.from_occurrences(
+      canonical,
+      occurrence_build.occurrences(canonical, uri, parsed.module, checked),
+      occurrence_build.catch_alls_of(canonical, parsed.module, checked),
+    ),
   )
 }
 
@@ -742,18 +751,26 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
   // Structural lints (L3/L4) from the AST visitor + type-dependent lints
   // (L2, …) collected by the checker.
   text := input.source.text
-  dropped := unused_values.with_unused_values(
-    checked.lints,
-    checked.unused_values,
-    checked.env,
-    checked.type_map,
+  known := unused_values.known(
+    input.parsed.module,
+    checked,
     text,
+    collect dep in input.dep_plan.dependencies {
+      if dep.kind != .Prelude {
+        continue
+      }
+      dep.canonical_path
+    },
   )
+  dropped := with_lost_changes(known.with_unused_values(), input.parsed.module, known)
   findings := lint
     .lint_module(input.parsed.module, checked.env, checked.type_map, text)
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
     .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(stale_captures(input.parsed.module, checked, text))
+    .concat(uncalled_main(input.parsed.module))
+    .concat(unnamed_bools(input.parsed.module, checked))
     .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
   .{
     rewrites: collect rw in checked.rewrites {

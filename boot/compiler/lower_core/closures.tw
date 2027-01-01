@@ -4,6 +4,8 @@ use compiler.ast.{Block, Param as AstParam}
 use compiler.core_fold.{fold_children}
 use compiler.core_ir.{CoreExpr, CorePattern, FuncId, FunctionDef, LocalId, Param}
 use compiler.lower_core.context.{ExprOut, LowerCtx, trap}
+use compiler.lower_core.helpers.{local_expr}
+use compiler.lower_core.pattern_bindings.{LoweredStmt, lower_pattern_bindings, wrap_lowered}
 use compiler.lower_core.types.{expand_alias_for_iter}
 use compiler.mono_type.{MonoType}
 use lib.source.span.{Span}
@@ -94,7 +96,11 @@ fn collect_pattern_bound(pattern: CorePattern, bound: Dict<Int, Bool>) Dict<Int,
 
       cur
     },
-    _ => bound,
+    .AnyOf(alternatives) => collect_pattern_bound(alternatives[0], bound),
+    .Wildcard => bound,
+    .LitInt(_) => bound,
+    .LitBool(_) => bound,
+    .LitStr(_) => bound,
   }
 }
 
@@ -132,7 +138,10 @@ pub fn lower_closure(
   param_locals: Vector<LocalId> = []
 
   for p in params {
-    lo := ctx.alloc_local(p.name)
+    lo := case p.pattern {
+      .Some(_) => ctx.alloc_anon_local(),
+      .None => ctx.alloc_local(p.name),
+    }
     ctx = lo.ctx
 
     // Get param type from the closure's function type
@@ -160,8 +169,24 @@ pub fn lower_closure(
     _ => {},
   }
 
+  // Take tuples apart, as if the body started with `(a, b) := p`.
+  parts: Vector<LoweredStmt> = []
+
+  for p, i in params {
+    case p.pattern {
+      .Some(pattern) => {
+        value := local_expr(param_locals[i], lambda_params[i].ty, p.span)
+        bound := lower_pattern_bindings(ctx, value, pattern, p.span)
+        ctx = bound.ctx
+        parts = .concat(bound.stmts)
+      },
+      .None => {},
+    }
+  }
+
   // 4. Lower body
   body_r := lower_block_fn(ctx, body)
+  body_r = wrap_lowered(parts, body_r)
   ctx = body_r.ctx
   ctx = .pop_scope()
 

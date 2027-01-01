@@ -6,6 +6,8 @@ seen a particular function should be able to guess how it fails and what its
 forcing/unchecked form is called. These are conventions for library design, not
 compiler-enforced rules.
 
+How parameters are named is in [library-style.md](../library-style.md).
+
 ---
 
 ## Fallible operations: `Option`, `Result`, or trap

@@ -10,6 +10,7 @@ All of this goes for both ways:
   `twk build --native` makes.
 - Ctrl-C in a terminal and a signal end the program itself, and whoever waits for `twk` sees that.
 - What cannot run has a clear error: an `extern` for JavaScript, a mistake in the program.
+- If nothing calls `main`, it says so before the program starts, and the program is the same as ever.
 
 Through the C compiler:
 
@@ -42,6 +43,8 @@ from concurrent.futures import ThreadPoolExecutor
 from check import HERE, ROOT, limited, native_twk, no_machine_code, not_killed
 
 LIMIT = 100
+UNCALLED = ('nothing calls `main`, so it does not run: a program runs the statements at its top level; '
+            'write them there, or call `main()` at the end of the file')
 # Programs that read their input have this.
 INPUT = '''
 fn input() String {
@@ -81,6 +84,7 @@ println([1][input().len() + 1])
 }
 println(host.from_script(1))
 ''',
+    'has_main.tw': 'pub n := 1\nfn main() {}\n',
     'wrong.tw': 'x: Int = "text"\n',
     'project/twinkle.toml': '[project]\nname = "two"\nentries = ["one.tw", "two.tw"]\n',
     'project/one.tw': 'println("this is one")\n',
@@ -97,6 +101,15 @@ WITH_C = {file: text + OF_C if re.fullmatch('(says|fails|waits).tw', file) else 
 WITH_C['twinkle.toml'] = '[c]\n'
 # What comes after the end of a program is left out of it, and with it a call of C.
 WITH_C['says.tw'] = WITH_C['says.tw'].replace('proc.exit(7)', 'if c.cos(0.0) == 1.0 { proc.exit(7) }')
+# The texts of programs with a `main`, and whether nothing calls it. All of them print the same.
+WITH_MAIN = {
+    'never.tw': ('fn main() { println("from main") }\n', True),
+    'called.tw': ('fn main() {}\nmain()\n', False),
+    'public.tw': ('pub fn main() { println("from main") }\n', False),
+    'parameter.tw': ('fn main(n: Int) { println(n) }\n', False),
+    # Only the entry counts.
+    'imports.tw': ('use has_main.{n}\n_ := n\n', False),
+}
 # Between `twk` and the C compiler. What it is asked goes into a file: `compile`, `link`, `headers`, or nothing for a question about the compiler. The
 # headers of C functions are read each time, since they can be other ones. Zig would
 # ask `CC` where the C library is, so it does not see that.
@@ -117,6 +130,9 @@ IN_EACH_WAY = [
     ('the program is a child', '"$TWK" "$@"; exit $?', 'a signal: the program goes on'),
     ('Ctrl-C is held back', "trap '' INT; exec \"$TWK\" \"$@\"", 'Ctrl-C in a terminal'),
     ('the output is no terminal', '"$TWK" "$@" | cat', 'Ctrl-C in a terminal'),
+    ('it does not say that nothing calls `main`', 'if [ "$2" = never.tw ]; then exec "$TWK" "$@" 2> /dev/null; fi; exec "$TWK" "$@"',
+     'never.tw: writes to stderr'),
+    ('what it says of `main` is in the output', 'if [ "$2" = never.tw ]; then exec "$TWK" "$@" 2>&1; fi; exec "$TWK" "$@"', 'never.tw: prints'),
     ('errors have no places', 'exec "$TWK" "$@" 2> /dev/null', 'an error of the program: writes to stderr'),
 ]
 FROM_MEMORY = [
@@ -259,6 +275,11 @@ def main():
             want = fails[p.needs_c]
             yield 'an error of the program', differs(p.run('run', 'fails.tw'), writes_to_stderr=want.stderr, prints=want.stdout, ends_with=want.returncode)
 
+            for file, (text, is_lost) in WITH_MAIN.items():
+                p.write(file, f'use @std.proc\n{text}eprintln("has started")\nprintln("at the top")\n' + (OF_C if p.through_c else '') + 'proc.exit(3)\n')
+                said = f'warning: {UNCALLED}\n --> {file}:2:4\n  |\n2 | {text}  |    ^^^^\n\n' if is_lost else ''
+                yield file, differs(p.run('run', file), prints='at the top\n' + ('1\n' if p.through_c else ''), writes_to_stderr=f'{said}has started\n', ends_with=3)
+
             waits = p.start('run', 'waits.tw')
             waits.stdout.readline()
             waits.send_signal(signal.SIGTERM)
@@ -279,6 +300,12 @@ def main():
                 got, want = (Place(name, twk).run('run', *words, folder='project') for name, twk in (('left', p.twk), ('right', deno)))
                 yield f'a project, {words or "no target"}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'
             yield 'an `extern` for JavaScript', differs(p.run('run', 'script.tw'), prints='', ends_with=1, writes_to_stderr=re.compile('host.from_script'))
+            places = p, Place('right', deno)
+            for place in places:
+                place.write('only_main.tw', 'fn main() { println("from main") }\n')
+            got, want = (place.run('run', 'only_main.tw') for place in places)
+            yield 'only a `main`, as with Deno', '' if got == want and UNCALLED in got['writes to stderr'] and not got['prints'] and not got['ends with'] else \
+                f'{got}, and with Deno {want}'
             for file in 'wrong.tw', 'none.tw':
                 got, want = p.run('run', file), Place('right', deno).run('run', file)
                 yield f'{file}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'

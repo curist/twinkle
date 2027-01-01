@@ -26,7 +26,7 @@ use compiler.core_ir.{
 }
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeDef}
-use compiler.type_util.{subst_type_params}
+use compiler.type_util.{is_method_signature, subst_type_params}
 use lib.source.span.{Span}
 
 /// The operations a generated comparison calls.
@@ -68,31 +68,7 @@ pub fn has_primitive_eq(ty: MonoType) Bool {
 /// Whether `sig`, a method called `eq` of the type `ty`, is the one that the `Eq`
 /// contract asks for. A type may have another method of that name.
 pub fn is_eq_signature(sig: FunctionSig, ty: MonoType) Bool {
-  if sig.params.len() != 2 or sig.ret != .Some(.Bool) {
-    return false
-  }
-
-  args := case ty {
-    .Named(_, type_args) => type_args,
-    _ => return false,
-  }
-  declared := case sig.params[0] {
-    .Named(_, type_args) => type_args,
-    _ => return false,
-  }
-  bound: Dict<String, MonoType> = Dict.new()
-
-  for d, i in declared {
-    case d {
-      .Var(name) => bound[name] = args[i],
-      _ => {},
-    }
-  }
-
-  type_args := collect tp in sig.type_params {
-    bound[tp.name].unwrap_or(.Void)
-  }
-  sig.params.all(fn(p) { subst_type_params(p, sig.type_params, type_args) == ty })
+  is_method_signature(sig, ty, 2, .Bool)
 }
 
 /// The nominal types that the runtime does not compare: enums, types with an `eq` method,
@@ -139,6 +115,22 @@ pub fn types_with_generated_eq(env: ResolvedEnv, method_table: Dict<String, Func
   }
 
   found
+}
+
+/// The types of the parts that `==` compares for a record or an enum.
+pub fn compared_parts(env: ResolvedEnv, ty: MonoType) Vector<MonoType>? {
+  case ty {
+    .Named(tid, args) => {
+      def := try env.lookup_type_def(tid)
+      params := case def {
+        .Record(_, params, _) => params,
+        .Sum(_, params, _) => params,
+        .Alias(_, _, _) => return .None,
+      }
+      .Some(part_types(def).map(fn(part) { subst_type_params(part, params, args) }))
+    },
+    _ => .None,
+  }
 }
 
 fn part_types(def: ResolvedTypeDef) Vector<MonoType> {

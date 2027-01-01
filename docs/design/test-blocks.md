@@ -147,6 +147,18 @@ the source and sees at the line what was missing, and who runs a program does no
 
 **Output.** What a test prints is shown if it fails, below its name. `--verbose` shows it for all.
 
+**Tests that take long** are named in front of the last line, always and without asking: those with at least 5 percent of the run and at least 100 ms
+([how it looks](../projects.md#tests)). It only informs. `boot/stdlib/testing/long_tests.tw` decides which these are, for blocks and suites, and also
+writes the lines of `TWK_TEST_REPORT=costs`.
+
+* **The whole is the sum over all tests,** and not what the clock shows for the run. Natively several run at the same time, and then only the sum has the parts in it. So there
+  are never more than 20.
+* **The time of a test is that on the clock, from the start of its process to its end,** or on Wasm from the start of its instance. That of suites is measured around each test, since they run
+  one after the other. There are never more processes than processors, so a block hardly waits for another one. What else the machine does makes all of them longer.
+* **The processor time stands beside it only if it is less than a quarter,** since waiting is another fault than working. The system knows it for each process: for each block, and for a
+  program with suites as a whole.
+* **A program sends only what stands out in itself, and its sum.** What is a small part of its own program is also one of all together.
+
 **Names.** Two tests in one file cannot have the same name, which is an error of the compiler. In different files they can, since the report names the file.
 
 **Tests that do not end.** There is no time limit. If all tasks of a test wait for each other, it fails with the message that says so. If

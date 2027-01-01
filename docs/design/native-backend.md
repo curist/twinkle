@@ -892,7 +892,11 @@ What was learnt:
   registers.
 - `int_write_in_order` takes twice the time natively (1.9 ns instead of 0.9) although its loop has half the instructions. Each step needs
   what the step before has stored, and the M4 seems to pass that on faster in the longer loop.
-- Slower on V8: adding pieces to a string by 11%, comparing short strings by up to 19%. The cause was not looked for.
+- Slower on V8: adding pieces to a string by 11%. The cause was not looked for.
+- **The same machine code can take a tenth longer at another address.** Comparing short strings seemed to be 19% slower on V8, although the
+  comparison was the same. What could be measured again of that, 7 to 10%, came and went with the address of the loop: V8 puts each function at a
+  multiple of 32 bytes, and this loop was slow where that was one of 64 too. So such a difference in one small loop says little before
+  another program shows it as well.
 
 ### What clang cannot know
 

@@ -38,6 +38,9 @@ fn put(d: Ints, k: Int, v: Int) Ints {
 
 fn unread(d: Ints) Ints {
   d[-9] = 9
+
+  // The linter wants to know that this is on purpose.
+  _ := d
   Dict.new()
 }
 

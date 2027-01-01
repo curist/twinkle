@@ -5,35 +5,45 @@
 
 use @std.time
 
-use lib.source.diagnostics.{DiagKind, ErrorDiag, TextProblem, error_with_help, has_errors}
+use lib.source.bits_of_bools.{BitOperator}
+use lib.source.diagnostics.{
+  DiagKind, ErrorDiag, HalfKind, NameHint, Remedy, TextProblem, error_with_help, has_errors,
+}
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
 use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
-  BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
-  ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, rebinds_of,
+  Argument, BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt,
+  Expr, ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry,
+  ReturnStmt, Stmt, StringPart, TypeExpr, UnOp, argument_values, rebinds_of,
 }
 use .builtin_refs
-use .case_coverage.{CoverageCtx}
+use .case_coverage.{CoverageCtx, max_missing}
 use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, MethodCallInfo}
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
-use .equality.{is_eq_signature}
+use .equality.{compared_parts, is_eq_signature}
+use .field_defaults.{FieldDefault, field_defaults}
 use .function_id.{FunctionId, builtin_function, builtin_module}
 use .graph_scc.{strongly_connected}
 use .lint_finding.{LintFinding}
+use .made_text.{TextPart, is_text_signature, shown_parts}
 use .mono_type.{MonoType, TypeId}
+use .name_hints
 use .needs.{FunctionUse}
+use .placed_arguments
+use .placed_arguments.{Placed}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
   inferred_type_param, is_inferred_type_param, is_tuple_type_name, module_display_name,
   plain_resolved_type_params, resolved_type_param_names,
 }
+use .similar_names
 use .type_growth
 use .type_util.{subst_type_params, type_parts}
+use .void_names
 
 // ── Types ───────────────────────────────────────────────────────────
 type InferCtx = .{
@@ -83,6 +93,7 @@ type InferCtx = .{
   call_expected_ret: MonoType?,
   pub_names: Dict<String, Bool>,
   method_calls: Dict<Int, MethodCallInfo>,
+  argument_orders: Dict<Int, Vector<Int>>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
   // a `try` in a test, it is how to turn its error into one.
@@ -103,12 +114,16 @@ type InferCtx = .{
   dropped_types: Vector<MonoType>,
   // The places of values, by id, that are not used and are a `Result`, or can turn out to be one.
   dropped_results: Dict<Int, Span>,
+  // The values in an `if` or `cond` whose own value is used, though it does not always have one.
+  half_values: Vector<HalfValue>,
   // Review (twk lint): only populated when lint_mode is on (off for build/check).
   lint_mode: Bool,
   rewrites: Vector<Rewrite>,
   lints: Vector<LintFinding>,
   // The expressions whose value is not used, some of them more than once.
   unused_values: Vector<Expr>,
+  // The names that values got, some of them more than once. Only for the linter too.
+  named_values: Vector<void_names.NamedValue>,
 }
 
 // A short form or an integer literal that waits for its type, with what was in scope around it.
@@ -130,7 +145,7 @@ pub type ShortForm = .{
 // assignment cannot rebind them.
 pub type Boundary = .{ first: Int, kind: BoundaryKind, errors: TryErrors }
 
-pub type BoundaryKind = { Function, Defer }
+pub type BoundaryKind = { Function, Defer, FieldDefault }
 
 /// What a `try` does with an error. A function returns it to its caller. A test and the top-level statements
 /// have none, so they end there and the error is shown. A test also fails at `.None`: who reads the report has the
@@ -248,6 +263,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     call_expected_ret: .None,
     pub_names: Dict.new(),
     method_calls: Dict.new(),
+    argument_orders: Dict.new(),
     interpolations: Dict.new(),
     uses: Dict.new(),
     contract_cache: Dict.new(),
@@ -257,10 +273,12 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     dropped: Dict.new(),
     dropped_types: [],
     dropped_results: Dict.new(),
+    half_values: [],
     lint_mode,
     rewrites: [],
     lints: [],
     unused_values: [],
+    named_values: [],
   }
 }
 
@@ -278,17 +296,30 @@ fn pop_scope(ctx: InferCtx) InferCtx {
 fn enter(ctx: InferCtx, kind: BoundaryKind) InferCtx {
   errors := case kind {
     .Function => TryErrors.Returned,
+    .FieldDefault => TryErrors.Returned,
     .Defer => ctx.boundary.errors,
   }
   ctx.boundary = .{ first: ctx.locals.len(), kind, errors }
   ctx
 }
 
-fn bind_optional(ctx: InferCtx, name: String?, ty: MonoType) InferCtx {
+fn bind_optional(ctx: InferCtx, name: String?, span: Span?, ty: MonoType) InferCtx {
   case name {
-    .Some(n) => ctx.bind_local(n, ty),
+    .Some(n) => case span {
+      .Some(at) => ctx.bind_named(n, at, ty),
+      .None => ctx.bind_local(n, ty),
+    },
     .None => ctx,
   }
+}
+
+// Bind a name that somebody chose to give to a value, which the linter looks at. Nobody chooses the type of a parameter.
+fn bind_named(ctx: InferCtx, name: String, span: Span, ty: MonoType) InferCtx {
+  if ctx.lint_mode {
+    ctx.named_values = .append(.{ name, span, ty })
+  }
+
+  ctx.bind_local(name, ty)
 }
 
 fn bind_local(ctx: InferCtx, name: String, ty: MonoType) InferCtx {
@@ -317,6 +348,71 @@ fn lookup_local(ctx: InferCtx, name: String) MonoType? {
   }
 
   .None
+}
+
+fn undefined_variable(ctx: InferCtx, name: String, span: Span) DiagKind {
+  locals := ctx.locals.flat_map(fn(frame) { frame.keys() })
+  .Error(
+    .UndefinedVar(
+      .{ span, name, hint: name_hints.for_value(ctx.env, name, locals), is_called: false },
+    ),
+  )
+}
+
+// The same error for a name that is called. `arg_tys` are the types of the arguments.
+fn undefined_function(
+  ctx: InferCtx,
+  d: DiagKind,
+  callee: Expr,
+  args: Vector<Expr>,
+  arg_tys: Vector<MonoType>,
+) DiagKind {
+  case (callee.kind, d) {
+    (.Ident(name), .Error(.UndefinedVar(u))) => {
+      // One with an uppercase letter is meant to be a variant.
+      u.is_called = !name[0].is_upper()
+
+      if arg_tys.len() > 0 and name_hints.has_method(ctx.env, written(arg_tys[0], ctx.subst), name) {
+        argument: String? = case args[0].kind {
+          .Ident(n) => .Some(n),
+          _ => .None,
+        }
+        u.hint = .MethodOfArgument(.{ argument, has_more: args.len() > 1 })
+      } else if u.hint == .Method {
+        u.hint = .NoHint
+      }
+
+      .Error(.UndefinedVar(u))
+    },
+    _ => d,
+  }
+}
+
+// The same for the left side of an assignment.
+fn undefined_target(ctx: InferCtx, name: String, span: Span) DiagKind {
+  locals := ctx.locals.flat_map(fn(frame) { frame.keys() })
+  hint: NameHint = case similar_names.closest(name, locals) {
+    .Some(similar) => .Similar(similar),
+    .None => .Assigned,
+  }
+  .Error(.UndefinedVar(.{ span, name, hint, is_called: false }))
+}
+
+// Whether a function called `name` takes a value of type `ty` first.
+fn takes_first(ctx: InferCtx, name: String, ty: MonoType) Bool {
+  case ctx
+    .lookup_local(name)
+    .or_else(fn() {
+      sig := try ctx.env.lookup_function(name)
+      .Some(.Function(sig.params, .Void))
+    }) {
+    .Some(.Function(params, _)) => params.len() > 0 and ctx.same_type(params[0], ty),
+    _ => false,
+  }
+}
+
+fn no_field(ctx: InferCtx, ty: MonoType, name: String, span: Span) DiagKind {
+  .Error(.NoField(.{ span, name, ty, similar: name_hints.for_member(ctx.env, ty, name) }))
 }
 
 // The error if an assignment cannot rebind the variable `name`, or a part of it. There is none
@@ -978,6 +1074,11 @@ fn report_short_forms(ctx: InferCtx, outer: Int, awaited: Vector<Int>, diags: Ve
       continue
     }
 
+    // An error says already why the type is not known.
+    if ctx.failed_metas().has(id) {
+      continue
+    }
+
     // Naming one of the forms with the same type is enough.
     if !reported.contains(id) {
       reported = .append(id)
@@ -1016,10 +1117,10 @@ fn unknown_short_form(ctx: InferCtx, expr: Expr) DiagKind {
     .Record(entries) => {
       owner := ctx.only_type(fn(def) {
         case def {
-          .Record(_, _, fields) => fields.len() == entries.len()
-            and fields.all(fn(f) {
-              entries.any(fn(e) { e.name == f.name })
-            }),
+          .Record(_, _, fields) => entries.all(fn(e) {
+            fields.any(fn(f) { f.name == e.name })
+          })
+            and fields.all(fn(f) { f.default.is_some() or entries.any(fn(e) { e.name == f.name }) }),
           _ => false,
         }
       })
@@ -1108,7 +1209,12 @@ fn unify_exact(ctx: InferCtx, a: MonoType, b: MonoType, s: Span, diags: Vector<D
 fn type_mismatch(ctx: InferCtx, found: MonoType, expected: MonoType, span: Span) DiagKind {
   .Error(
     .TypeMismatch(
-      .{ span, expected: ctx.type_as_written(expected), found: ctx.type_as_written(found) },
+      .{
+        span,
+        expected: ctx.type_as_written(expected),
+        found: ctx.type_as_written(found),
+        is_literal: false,
+      },
     ),
   )
 }
@@ -1170,11 +1276,14 @@ fn resolve_annotation(ty_expr: TypeExpr, ctx: InferCtx, diags: Vector<DiagKind>)
       bounds_r := check_type_instantiation_bounds(ty, ty_expr.span, ctx, result_diags)
       .{ ty, ctx: bounds_r.ctx, diags: bounds_r.diags }
     },
-    .None => {
-      m := ctx.fresh_meta()
-      .{ ty: m.ty, ctx: m.ctx, diags: result_diags }
-    },
+    .None => ctx.note_wrong_annotation(ty_expr.span, result_diags),
   }
+}
+
+// A value whose type could not be read is no error of its own.
+fn note_wrong_annotation(ctx: InferCtx, span: Span, diags: Vector<DiagKind>) SynthOut {
+  m := ctx.fresh_meta()
+  .{ ty: m.ty, ctx: m.ctx.note_failed(m.ty, span), diags }
 }
 
 // ── Core engine ─────────────────────────────────────────────────────
@@ -1921,6 +2030,10 @@ fn contract_violation(
   owner: String,
   reason: String,
 ) DiagKind {
+  if contract == .Stringify {
+    reason = ctx.no_text_reason(ty)
+  }
+
   is_known := reason == ctx.does_not_satisfy(ty, contract)
   .Error(
     .ContractViolation(
@@ -1934,64 +2047,165 @@ fn contract_violation(
         } else {
           .Some(reason)
         },
+        remedy: ctx.remedy_for(ty, contract),
       },
     ),
   )
 }
 
-fn try_auto_derive_eq(ty: MonoType, ctx: InferCtx, active: Dict<String, Bool>) Result<
-  InferCtx,
-  String,
->? {
-  case ty {
-    .Named(tid, type_args) => case ctx.env.lookup_type_def(tid) {
-      .Some(def) => case def {
-        .Record(_, type_params, fields) => {
-          cur_ctx := ctx
+fn remedy_for(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Remedy {
+  ty = expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
+  (tid, args) := case ty {
+    .Named(tid, args) => (tid, args),
+    _ => return .NoRemedy,
+  }
 
-          for field in fields {
-            field_ty := subst_type_params(field.ty, type_params, type_args)
+  if !ctx.env.is_library_type(tid) {
+    return .OwnFunction
+  }
 
-            case prove_contract(field_ty, .Eq, cur_ctx, active, .None) {
-              .Ok(next_ctx) => {
-                cur_ctx = next_ctx
-              },
-              .Err(reason) => return .Some(.Err(reason)),
-            }
-          }
+  for arg in args {
+    // `+` works on numbers without the contract.
+    allowed := contract == .Concat and is_numeric(arg)
+      or satisfies_contract(arg, contract, ctx).is_ok()
+    if !allowed {
+      continue
+    }
 
-          .Some(.Ok(cur_ctx))
-        },
-        .Sum(_, type_params, variants) => {
-          cur_ctx := ctx
+    case name_hints.unpacking_method(ctx.env, ty, arg) {
+      .Some(name) => return .ValueInside(name),
+      .None => {},
+    }
+  }
 
-          for variant in variants {
-            for payload_ty in variant.fields {
-              concrete_ty := subst_type_params(payload_ty, type_params, type_args)
+  .NoRemedy
+}
 
-              case prove_contract(concrete_ty, .Eq, cur_ctx, active, .None) {
-                .Ok(next_ctx) => {
-                  cur_ctx = next_ctx
-                },
-                .Err(reason) => return .Some(.Err(reason)),
-              }
-            }
-          }
-
-          .Some(.Ok(cur_ctx))
-        },
-        .Alias(_, _, _) => .None,
-      },
-      .None => .None,
-    },
+// The types of the parts that make a type without a method of its own for `contract` satisfy it, if
+// they all do. Only `Eq` and `Stringify` go by the parts.
+fn parts_to_prove(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vector<MonoType>? {
+  case contract {
+    .Eq => compared_parts(ctx.env, ty),
+    .Stringify => shown_parts(ctx.env, ty).map(fn(parts) {
+      parts.map(fn(part) { part.ty })
+    }),
     _ => .None,
   }
 }
 
-fn has_eq_witness(ctx: InferCtx, ty: MonoType) Bool {
-  case ctx.env.method_signature(ty, "eq") {
-    .Some(sig) => is_eq_signature(sig, ty),
-    .None => false,
+fn prove_parts(
+  ctx: InferCtx,
+  parts: Vector<MonoType>,
+  contract: BuiltinContract,
+  active: Dict<String, Bool>,
+) Result<InferCtx, String> {
+  for part in parts {
+    ctx = try prove_contract(part, contract, ctx, active, .None)
+  }
+
+  .Ok(ctx)
+}
+
+// Whether a type has a method of its own for a contract that also goes by the parts.
+fn has_own_rule(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Bool {
+  contract
+    .methods()
+    .any(fn(req) {
+      case ctx.env.method_signature(ty, req.method_name) {
+        .Some(sig) => case contract {
+          .Eq => is_eq_signature(sig, ty),
+          .Stringify => is_text_signature(sig, ty),
+          _ => false,
+        },
+        .None => false,
+      }
+    })
+}
+
+// Why a type has no text, as far as that can be said about a part of it.
+type TextObstacle = {
+  // This type itself has none: the whole one, or an argument of it.
+  Itself(MonoType),
+  // What a part is, and where.
+  Part(String),
+  // Only a type that is being looked at already, or one that is not known.
+  Again,
+}
+
+fn text_obstacle(ctx: InferCtx, ty: MonoType, seen: Vector<MonoType>) TextObstacle {
+  ty = expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
+
+  if seen.contains(ty) {
+    return .Again
+  }
+
+  seen = .append(ty)
+  parts := case (ctx.has_own_rule(ty, .Stringify), shown_parts(ctx.env, ty), ty) {
+    (false, .Some(parts), _) => parts,
+    // Nobody knows what it will be.
+    (_, _, .MetaVar(_)) => return .Again,
+    (_, _, .Function(_, _)) => return .Itself(ty),
+    _ => if ctx.env.method_of(ty, "to_string").is_none() {
+      return .Itself(ty)
+    } else {
+      // That shows values of its type arguments.
+      type_parts(ty).map(fn(part) { TextPart.{ place: "", ty: part } })
+    },
+  }
+  missing := parts.filter(fn(part) { satisfies_contract(part.ty, .Stringify, ctx).is_err() })
+  obstacle := if missing.is_empty() {
+    TextObstacle.Itself(ty)
+  } else {
+    .Again
+  }
+
+  for part in missing {
+    case ctx.text_obstacle(part.ty, seen) {
+      .Part(text) => return .Part(text),
+      .Itself(inner) => if part.place == "" {
+        obstacle = .Itself(inner)
+      } else {
+        return .Part(
+          "${part.place} of `${ctx.type_name(ty)}` has type `${ctx.type_name(part.ty)}`, which ${ctx.why_no_text(
+            part.ty,
+          )}",
+        )
+      },
+      .Again => {},
+    }
+  }
+
+  obstacle
+}
+
+fn why_no_text(ctx: InferCtx, ty: MonoType) String {
+  case ty {
+    .Var(_) => "needs the bound `Stringify`",
+    _ => if ctx.is_opaque(ty) {
+      "is opaque and has no `to_string`"
+    } else {
+      "has no text"
+    },
+  }
+}
+
+fn is_opaque(ctx: InferCtx, ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => ctx.env.type_entry(tid).opaque_in.is_some(),
+    _ => false,
+  }
+}
+
+fn no_text_reason(ctx: InferCtx, ty: MonoType) String {
+  case ctx.text_obstacle(ty, []) {
+    .Part(text) => text,
+    .Itself(inner) => cond {
+      inner != expand_alias(zonk(ty, ctx.subst), ctx.env, 0) => "the `${ctx.type_name(inner)}` in it ${ctx.why_no_text(
+        inner,
+      )}",
+      _ => "it ${ctx.why_no_text(inner)}",
+    },
+    .Again => ctx.does_not_satisfy(ty, .Stringify),
   }
 }
 
@@ -2160,28 +2374,24 @@ fn prove_contract(
     return .Ok(cur_ctx)
   }
 
-  // Only `Eq` can be derived from the parts of a type.
-  if contract == .Eq {
-    // The type's own `eq` is the only rule for its values, also where the bounds of
-    // that `eq` do not hold.
-    if ctx.has_eq_witness(zonked) {
-      if cache_enabled {
-        ctx.contract_cache[cache_key] = false
+  case ctx.parts_to_prove(zonked, contract) {
+    .Some(parts) => {
+      // The type's own method is the only rule for its values, also where its bounds do not hold.
+      proof := if ctx.has_own_rule(zonked, contract) {
+        Result.Err(method_reason)
+      } else {
+        ctx.prove_parts(parts, contract, active)
       }
 
-      return .Err(method_reason)
-    }
-
-    case try_auto_derive_eq(zonked, ctx, active) {
-      .Some(result) => case result {
-        .Ok(ok_ctx) => {
+      case proof {
+        .Ok(proved) => {
           if cache_enabled {
-            ok_ctx.contract_cache[cache_key] = true
+            proved.contract_cache[cache_key] = true
           }
 
-          return .Ok(ok_ctx)
+          return .Ok(proved)
         },
-        .Err(e) => {
+        .Err(reason) => {
           if cache_enabled {
             ctx.contract_cache[cache_key] = false
           }
@@ -2191,13 +2401,13 @@ fn prove_contract(
             if ctx.env.is_opaque_here(zonked) {
               ctx.does_not_satisfy(zonked, contract)
             } else {
-              e
+              reason
             },
           )
         },
-      },
-      .None => {},
-    }
+      }
+    },
+    .None => {},
   }
 
   // Neither explicit method nor auto-derive succeeded
@@ -2369,6 +2579,46 @@ fn check_value_bounds(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   .{ ctx, diags }
 }
 
+fn is_in_signature(sig: FunctionSig, param: String) Bool {
+  sig.params.any(fn(ty) { ty.mentions_param(param) })
+    or sig.ret.map(fn(ty) { ty.mentions_param(param) }).unwrap_or(false)
+}
+
+// Whether `ty` is open, and stays so as the signature does not have the parameter it stands for.
+fn is_untold(ctx: InferCtx, owner: BoundsOwner, param: String, ty: MonoType) Bool {
+  is_open := case ty {
+    .MetaVar(_) => true,
+    _ => false,
+  }
+  is_open
+    and case owner {
+      .Function(id) => ctx.env
+        .signature_of(id)
+        .map(fn(sig) { !is_in_signature(sig, param) })
+        .unwrap_or(false),
+      .Type(_) => false,
+    }
+}
+
+// Every expression can have a known type, and the function still be open: nothing outside of its body has the type. There
+// would be no types to compile it for.
+fn untold_type_parameters(ctx: InferCtx, used: FunctionUse, span: Span) Vector<DiagKind> {
+  sig := case ctx.env.signature_of(used.function) {
+    .Some(found) => found,
+    .None => return [],
+  }
+  collect param, i in sig.type_params {
+    if !contains_meta(used.type_args[i]) {
+      continue
+    }
+    .Error(
+      .UntoldTypeParameter(
+        .{ span, function: ctx.env.shown_function_name(used.function), param: param.name },
+      ),
+    )
+  }
+}
+
 // Resolve a parameterized bound's declared element type arg against the owner's
 // instantiated type args. `IndexRead<E>` stores `E` as a `Var`; substituting the
 // owner's params -> args turns it into the call-site meta the FD must bind.
@@ -2413,6 +2663,11 @@ fn check_resolved_type_param_bounds(
     case satisfies_contract_with_elem(ty, next.contract, next.elem_hint, ctx) {
       .Ok(next_ctx) => ctx = next_ctx,
       .Err(reason) => {
+        // `untold_type_parameters` says it better.
+        if ctx.is_untold(owner, next.param.name, ty) {
+          continue
+        }
+
         owner_text := "${ctx.owner_name(owner)}<${next.param.name}: ${next.contract.name()}>"
         diags = .append(ctx.contract_violation(error_span, ty, next.contract, owner_text, reason))
       },
@@ -2523,7 +2778,29 @@ fn check_args(
   cur_ctx.check_known_short_forms(outer, cur_diags)
 }
 
-// Shared post-instantiation pipeline: arity check → check args → record callee
+// What a call says with names: nothing if the method comes from a bound, as each type can name its parameters differently.
+type NamesOf = {
+  Function(.{ sig: FunctionSig, called_as: String, has_receiver: Bool }),
+  Bound(String),
+}
+
+fn place_arguments(names_of: NamesOf, args: Vector<Argument>, call: Span) Placed {
+  case names_of {
+    .Function(f) => placed_arguments.place(
+      args,
+      .{
+        function: f.called_as,
+        names: f.sig.param_names,
+        types: f.sig.params,
+        has_receiver: f.has_receiver,
+      },
+      call,
+    ),
+    .Bound(method) => .{ order: [], diags: placed_arguments.refused(args, .OfBound(.{ method })) },
+  }
+}
+
+// Shared post-instantiation pipeline: names and arity check → check args → record callee
 // type and optional method metadata.  Callers are responsible for instantiation
 // and pre_unify_return before calling this.
 fn check_instantiated_call(
@@ -2531,31 +2808,53 @@ fn check_instantiated_call(
   diags: Vector<DiagKind>,
   params: Vector<MonoType>,
   ret: MonoType,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
+  names_of: NamesOf,
   error_span: Span,
   callee_id: Int,
   method_meta: MethodCallInfo?,
 ) SynthOut {
-  if args.len() != params.len() {
-    return .{
-      ty: ret,
-      ctx: ctx.set_type_map(callee_id, MonoType.Function(params, ret)),
-      diags: diags.append(
-        .Error(.WrongArity(.{ span: error_span, expected: params.len(), found: args.len() })),
-      ),
-    }
-  }
-
-  ar := ctx.check_args(args, params, diags)
-  callee_ty := MonoType.Function(params, ret)
-  final_ctx := ar.ctx.set_type_map(callee_id, callee_ty)
-
+  // An editor asks for it before the call has all of its arguments.
   case method_meta {
-    .Some(meta) => final_ctx.method_calls[callee_id] = meta,
+    .Some(meta) => ctx.method_calls[callee_id] = meta,
     .None => {},
   }
 
-  .{ ty: ret, ctx: final_ctx, diags: ar.diags }
+  order: Vector<Int>? = .None
+  errors: Vector<DiagKind> = []
+
+  if placed_arguments.has_names(args) {
+    placed := place_arguments(names_of, args, error_span)
+    order = .Some(placed.order)
+    errors = placed.diags
+  } else if args.len() != params.len() {
+    errors = [.Error(.WrongArity(.{ span: error_span, expected: params.len(), found: args.len() }))]
+  }
+
+  if errors.len() > 0 {
+    // What the arguments would have told of these types is missing, which is no error of its own.
+    return .{
+      ty: ret,
+      ctx: params
+        .append(ret)
+        .fold(
+          ctx.set_type_map(callee_id, MonoType.Function(params, ret)),
+          fn(c, ty) { c.note_failed(ty, error_span) },
+        ),
+      diags: diags.concat(errors),
+    }
+  }
+
+  case order {
+    .Some(places) => if !placed_arguments.is_as_written(places) {
+      ctx.argument_orders[callee_id] = places
+    },
+    .None => {},
+  }
+
+  ar := ctx.check_args(placed_arguments.in_order(args, order), params, diags)
+  callee_ty := MonoType.Function(params, ret)
+  .{ ty: ret, ctx: ar.ctx.set_type_map(callee_id, callee_ty), diags: ar.diags }
 }
 
 type InstOut = .{
@@ -2915,7 +3214,7 @@ fn synth_ident(name: String, id: Int, s: Span, ctx: InferCtx, diags: Vector<Diag
           // Try imported value binding (selective import of pub let)
           case ctx.env.value_bindings[name] {
             .Some(ty) => .{ ty, ctx, diags },
-            .None => ctx.failed(s, .Error(.UndefinedVar(.{ span: s, name })), diags),
+            .None => ctx.failed(s, ctx.undefined_variable(name, s), diags),
           }
         },
       }
@@ -2925,7 +3224,7 @@ fn synth_ident(name: String, id: Int, s: Span, ctx: InferCtx, diags: Vector<Diag
 
 fn synth_call(
   callee: Expr,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
   call_id: Int,
   s: Span,
   call_span: Span,
@@ -3002,7 +3301,7 @@ fn synth_call(
               cur_ctx := pu.ctx
               cur_diags := pu.diags
 
-              ar := cur_ctx.check_args(args, payloads, cur_diags)
+              ar := cur_ctx.check_args(argument_values(args), payloads, cur_diags)
               cur_ctx = ar.ctx
               cur_diags = ar.diags
 
@@ -3020,7 +3319,15 @@ fn synth_call(
 
           // Reserved static `T.from_tag(n)` on a field-less enum.
           if method_name == "from_tag" {
-            case resolved.try_synth_from_tag_call(named_ty, args, s, resolved.ctx, diags) {
+            case resolved.try_synth_from_tag_call(
+              named_ty,
+              argument_values(args),
+              s,
+              resolved.ctx,
+              diags.concat(
+                placed_arguments.refused(args, .OfValue(.{ function: .Some("from_tag") })),
+              ),
+            ) {
               .Some(r) => return r,
               .None => {},
             }
@@ -3059,6 +3366,7 @@ fn synth_call(
             inst.params,
             inst.ret,
             args,
+            .Function(.{ sig, called_as: name, has_receiver: false }),
             s,
             callee.id,
             .None,
@@ -3078,7 +3386,7 @@ fn synth_call(
 
 fn synth_call_general(
   callee: Expr,
-  args: Vector<Expr>,
+  arguments: Vector<Argument>,
   call_id: Int,
   s: Span,
   ctx: InferCtx,
@@ -3089,6 +3397,13 @@ fn synth_call_general(
   callee_r := ctx.synth_exact(callee, diags)
   cur_ctx := callee_r.ctx
   cur_diags := callee_r.diags
+  args := argument_values(arguments)
+
+  // With an unknown function, there is another error.
+  if cur_diags.len() == diags.len() {
+    function := extract_type_name_expr(callee)
+    cur_diags = .concat(placed_arguments.refused(arguments, .OfValue(.{ function })))
+  }
 
   // If callee type is Function(param_tys, ret), check args against param types
   callee_ty := written(callee_r.ty, cur_ctx.subst)
@@ -3112,8 +3427,20 @@ fn synth_call_general(
 
   // Without a function type to check them against, the arguments give the parameter types.
   arg_tys: Vector<MonoType> = []
+  callee_errors := diags.len()..callee_r.diags.len()
+  is_failed := cur_ctx.is_from_failed(callee_ty)
 
   for arg in args {
+    // Nobody knows what a function with an error gives to a closure.
+    if is_failed and is_closure(arg) {
+      f := cur_ctx.failed_closure_type(arg)
+      ar := f.ctx.check_expr(arg, f.ty, cur_diags)
+      cur_ctx = ar.ctx
+      cur_diags = ar.diags
+      arg_tys = .append(f.ty)
+      continue
+    }
+
     ar := cur_ctx.synth(arg, cur_diags)
     cur_ctx = ar.ctx
     cur_diags = ar.diags
@@ -3125,6 +3452,10 @@ fn synth_call_general(
     } else {
       arg_tys = .append(ar.ty)
     }
+  }
+
+  for i in callee_errors {
+    cur_diags[i] = cur_ctx.undefined_function(cur_diags[i], callee, args, arg_tys)
   }
 
   if callee_ty == .Never {
@@ -3144,14 +3475,44 @@ fn synth_call_general(
 
   ret_m := cur_ctx.fresh_meta()
   cur_ctx = ret_m.ctx
-  expected_fn := MonoType.Function(arg_tys, ret_m.ty)
-  u := cur_ctx.unify(callee_r.ty, expected_fn, s, cur_diags)
 
-  if u.diags.len() > cur_diags.len() {
-    u.ctx = .note_failed(ret_m.ty, s)
+  case callee_ty {
+    .MetaVar(_) => {},
+    _ => return .{
+      ty: ret_m.ty,
+      ctx: cur_ctx.note_failed(ret_m.ty, s),
+      diags: cur_diags.append(
+        .Error(.NotCallable(.{ span: callee.span, ty: cur_ctx.type_as_written(callee_ty) })),
+      ),
+    },
   }
 
+  u := cur_ctx.unify(callee_r.ty, .Function(arg_tys, ret_m.ty), s, cur_diags)
   .{ ty: ret_m.ty, ctx: u.ctx, diags: u.diags }
+}
+
+fn is_closure(expr: Expr) Bool {
+  case expr.kind {
+    .Closure(_, _, _) => true,
+    _ => false,
+  }
+}
+
+// A type for a closure that is given to something with an error.
+fn failed_closure_type(ctx: InferCtx, closure: Expr) SynthOut {
+  count := case closure.kind {
+    .Closure(params, _, _) => params.len(),
+    _ => 0,
+  }
+  parts: Vector<MonoType> = []
+
+  for _ in 0..count + 1 {
+    m := ctx.fresh_meta()
+    ctx = m.ctx.note_failed(m.ty, closure.span)
+    parts = .append(m.ty)
+  }
+
+  .{ ty: .Function(parts.slice(1, count + 1), parts[0]), ctx, diags: [] }
 }
 
 // The error if `base` names a module, an extern namespace or a type, which has no `member`. `span`
@@ -3177,7 +3538,16 @@ fn missing_member(ctx: InferCtx, base: Expr, member: String, span: Span) DiagKin
   // `Int` is a module alias too, but a type for the reader.
   if ctx.env.extern_namespaces.has(name) or found.is_none() and !name[0].is_upper() {
     return .Some(
-      .Error(.MissingImport(.{ span, name: member, module_name: name, reason: .NotThere })),
+      .Error(
+        .MissingImport(
+          .{
+            span,
+            name: member,
+            module_name: name,
+            reason: .NotThere(.{ similar: name_hints.for_function(ctx.env, name, member) }),
+          },
+        ),
+      ),
     )
   }
 
@@ -3185,17 +3555,15 @@ fn missing_member(ctx: InferCtx, base: Expr, member: String, span: Span) DiagKin
     .Some(resolved) => lookup_method_sig(resolved.ty, member, ctx.env).is_some(),
     .None => false,
   }
-  help := if is_method {
-    ["`${member}` is a method: call it on a value of the type"]
+  similar := if member[0].is_upper() {
+    name_hints.for_variant(
+      found.and_then(fn(resolved) { ctx.env.visible_type_def(resolved.tid) }),
+      member,
+    )
   } else {
-    []
+    name_hints.for_function(ctx.env, name, member)
   }
-  kind := if member[0].is_upper() {
-    "variant"
-  } else {
-    "function"
-  }
-  .Some(error_with_help(span, "type `${name}` has no ${kind} `${member}`", help))
+  .Some(.Error(.NoMember(.{ span, type_name: name, name: member, is_method, similar })))
 }
 
 // Whether `name` stands for a module or a type here. A variable of the name hides it.
@@ -3243,9 +3611,10 @@ fn maybe_inherent_rewrite(
   sig: FunctionSig,
   called_as: String,
   params: Vector<MonoType>,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
 ) InferCtx {
-  if !ctx.lint_mode or args.len() < 1 or params.len() < 1 {
+  // With a name, the first one is not for the first parameter, or the name would have to go.
+  if !ctx.lint_mode or args.len() < 1 or params.len() < 1 or args[0].name.is_some() {
     return ctx
   }
   method := case name_elsewhere(ctx.env, sig, called_as) {
@@ -3260,7 +3629,7 @@ fn maybe_inherent_rewrite(
     return ctx
   }
 
-  arg0 := args[0]
+  arg0 := args[0].value
 
   if !rewrite.is_postfix_atomic(arg0.kind) {
     return ctx
@@ -3568,7 +3937,7 @@ fn try_synth_module_qualified_value(
 fn try_synth_module_qualified_call(
   alias: String,
   method_name: String,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
   callee_id: Int,
   callee_span: Span,
   call_span: Span,
@@ -3609,6 +3978,7 @@ fn try_synth_module_qualified_call(
     inst.params,
     inst.ret,
     args,
+    .Function(.{ sig, called_as: "${alias}.${method_name}", has_receiver: false }),
     callee_span,
     callee_id,
     .Some(meta),
@@ -3623,7 +3993,7 @@ fn try_synth_module_qualified_call(
 fn try_synth_method_call(
   base: Expr,
   method_name: String,
-  args: Vector<Expr>,
+  args: Vector<Argument>,
   callee_id: Int,
   callee_span: Span,
   ctx: InferCtx,
@@ -3656,6 +4026,7 @@ fn try_synth_method_call(
           types.params,
           types.ret,
           args,
+          .Bound(method_name),
           callee_span,
           callee_id,
           .Some(meta),
@@ -3680,7 +4051,18 @@ fn try_synth_method_call(
             return .None
           }
 
-          err: DiagKind = .Error(.NoMethod(.{ span: callee_span, ty: base_ty, name: method_name }))
+          similar := name_hints.for_member(br.ctx.env, base_ty, method_name)
+          err: DiagKind = .Error(
+            .NoMethod(
+              .{
+                span: callee_span,
+                ty: base_ty,
+                name: method_name,
+                similar,
+                is_function: br.ctx.takes_first(method_name, base_ty),
+              },
+            ),
+          )
           return .Some(br.ctx.failed(callee_span, err, br.diags))
         },
       }
@@ -3716,6 +4098,7 @@ fn try_synth_method_call(
     expected_args,
     inst.ret,
     args,
+    .Function(.{ sig, called_as: method_name, has_receiver: true }),
     callee_span,
     callee_id,
     .Some(meta),
@@ -3787,7 +4170,7 @@ fn try_synth_method_value(
 type FoundVariant = {
   // With the types of its payloads.
   Found(Vector<MonoType>),
-  Unknown(String),
+  Unknown(DiagKind),
   // It is one of an opaque type.
   Hidden(DiagKind),
   NotAnEnum,
@@ -3832,6 +4215,16 @@ fn hidden_member(ctx: InferCtx, tid: TypeId, name: String, span: Span) DiagKind?
 }
 
 // Look for a variant of a zonked type. `span` is where it is used.
+// The error for a variant that the type `type_name` with `variants` does not have.
+fn no_variant(ctx: InferCtx, type_name: String, variants: Vector<String>, name: String, span: Span) DiagKind {
+  similar := similar_names
+    .closest(name, variants)
+    .map(fn(found) {
+      ".${found}"
+    })
+  .Error(.NoMember(.{ span, type_name, name, is_method: false, similar }))
+}
+
 fn find_variant(ctx: InferCtx, name: String, zonked: MonoType, span: Span) FoundVariant {
   case zonked {
     .Optional(inner) => {
@@ -3843,7 +4236,7 @@ fn find_variant(ctx: InferCtx, name: String, zonked: MonoType, span: Span) Found
         return .Found([])
       }
 
-      .Unknown("unknown variant .${name} for Optional")
+      .Unknown(ctx.no_variant("Option", ["Some", "None"], name, span))
     },
     .Result(ok_ty, err_ty) => {
       if name == "Ok" {
@@ -3854,13 +4247,20 @@ fn find_variant(ctx: InferCtx, name: String, zonked: MonoType, span: Span) Found
         return .Found([err_ty])
       }
 
-      .Unknown("unknown variant .${name} for Result")
+      .Unknown(ctx.no_variant("Result", ["Ok", "Err"], name, span))
     },
     .Named(tid, type_args) => case ctx.env.lookup_type_def(tid) {
       .Some(.Sum(_, type_params, variants)) => {
         variant := case variants.find(fn(v) { v.name == name }) {
           .Some(found) => found,
-          .None => return .Unknown("unknown variant .${name}"),
+          .None => return .Unknown(
+            ctx.no_variant(
+              ctx.env.find_type_name(tid).unwrap_or(""),
+              variants.map(fn(v) { v.name }),
+              name,
+              span,
+            ),
+          ),
         }
 
         case ctx.hidden_part(tid, "use variant `${name}`", span) {
@@ -4192,10 +4592,7 @@ fn synth_field(
 
           case method_r {
             .Some(r) => r,
-            .None => {
-              err: DiagKind = .Error(.NoField(.{ span: s, name: field_name, ty: zonked_base }))
-              br.ctx.failed(s, err, br.diags)
-            },
+            .None => br.ctx.failed(s, br.ctx.no_field(zonked_base, field_name, s), br.diags),
           }
         },
         _ => {
@@ -4214,10 +4611,7 @@ fn synth_field(
 
       case method_r {
         .Some(r) => r,
-        .None => {
-          err: DiagKind = .Error(.NoField(.{ span: s, name: field_name, ty: zonked_base }))
-          br.ctx.failed(s, err, br.diags)
-        },
+        .None => br.ctx.failed(s, br.ctx.no_field(zonked_base, field_name, s), br.diags),
       }
     },
   }
@@ -4233,7 +4627,7 @@ fn synth_named_record(
 ) SynthOut {
   named := case ctx.type_by_name(type_name) {
     .Some(named) => named,
-    .None => return ctx.failed(s, .Error(.UndefinedType(.{ span: s, name: type_name })), diags),
+    .None => return ctx.failed(s, .Error(ctx.env.undefined_type(type_name, [], s)), diags),
   }
   expected := named.ty
   cr := check_record_lit(entries, expected, s, named.ctx, diags)
@@ -4308,16 +4702,14 @@ fn check_record_lit(
                 },
               },
               .None => {
-                cur_diags = .append(
-                  .Error(.NoField(.{ span: entry.span, name: entry.name, ty: zonked })),
-                )
+                cur_diags = .append(cur_ctx.no_field(zonked, entry.name, entry.span))
               },
             }
           }
 
           // Check missing fields
           for f in fields {
-            if !entries.any(fn(e) { e.name == f.name }) {
+            if f.default.is_none() and !entries.any(fn(e) { e.name == f.name }) {
               cur_diags = .append(.Error(.MissingField(.{ span: s, name: f.name, ty: zonked })))
             }
           }
@@ -4389,10 +4781,7 @@ fn check_variant_lit(
 
       .{ ctx: cur_ctx, diags: cur_diags }
     },
-    .Unknown(msg) => .{
-      ctx,
-      diags: diags.append(.Error(.ParseError(.{ span: s, message: msg, help_lines: [] }))),
-    },
+    .Unknown(err) => .{ ctx: ctx.note_failed(zonked, s), diags: diags.append(err) },
     .Hidden(err) => .{ ctx: ctx.note_failed(zonked, s), diags: diags.append(err) },
     .NotAnEnum => {
       case zonked {
@@ -4498,9 +4887,8 @@ fn check_part(ctx: InferCtx, expr: Expr, expected: MonoType, diags: Vector<DiagK
       },
       .MetaVar(id) => return .{ ctx: ctx.await_literal(expr, id), diags },
       _ => {
-        ctx = .set_type_map(expr.id, .Int)
-        u := ctx.unify(.Int, expected, expr.span, diags)
-        return .{ ctx: u.ctx, diags: u.diags }
+        found: SynthOut = .{ ty: .Int, ctx: ctx.set_type_map(expr.id, .Int), diags }
+        return found.fit_expected(expr, expected)
       },
     },
     _ => {},
@@ -4616,13 +5004,26 @@ fn fit_expected(r: SynthOut, expr: Expr, expected: MonoType) CheckOut {
 
     case r.ctx.unwanted_result(r.ty, expected, expr.span) {
       .Some(err) => u.diags[at] = err,
-      .None => case (u.diags[at], float_literal(expr)) {
-        (.Error(.TypeMismatch(d)), .Some(value)) => if d.expected == .Int or d.expected == .Byte {
+      .None => case (u.diags[at], float_literal(expr), expr.kind) {
+        (.Error(.TypeMismatch(d)), .Some(value), _) => if d.expected == .Int or d.expected == .Byte {
           u.diags[at] = .Error(.WantedWholeLiteral(.{ span: d.span, expected: d.expected, value }))
+        },
+        (.Error(.TypeMismatch(d)), _, .IntLit(value)) => if d.expected == .Float {
+          u.diags[at] = .Error(.WantedFloatLiteral(.{ span: d.span, value }))
+        } else {
+          d.is_literal = true
+          u.diags[at] = .Error(.TypeMismatch(d))
+        },
+        (.Error(.TypeMismatch(d)), _, .StringLit(_)) => {
+          d.is_literal = true
+          u.diags[at] = .Error(.TypeMismatch(d))
         },
         _ => {},
       },
     }
+
+    // What is not known in the expected type now stays so, and that is no error of its own.
+    u.ctx = .note_failed(expected, expr.span)
   }
 
   .{ ctx: u.ctx, diags: u.diags }
@@ -4691,16 +5092,18 @@ fn synth_closure(
         cur_ctx = ann.ctx
         cur_diags = ann.diags
         param_tys = .append(ann.ty)
-        cur_ctx = .bind_local(p.name, ann.ty)
       },
       .None => {
         m := cur_ctx.fresh_meta()
         cur_ctx = m.ctx
         param_tys = .append(m.ty)
-        cur_ctx = .bind_local(p.name, m.ty)
       },
     }
   }
+
+  bound := cur_ctx.bind_params(params, param_tys, cur_diags)
+  cur_ctx = bound.ctx
+  cur_diags = bound.diags
 
   // Resolve return type or synth body
   case ret_ty_expr {
@@ -4731,6 +5134,34 @@ fn synth_closure(
       .{ ty: .Function(param_tys, ret_ty), ctx: cur_ctx, diags: ret_r.diags }
     },
   }
+}
+
+// Binds the names of a closure's parameters. Those in patterns come last, as if the body started with
+// `(a, b) := p`.
+fn bind_params(
+  ctx: InferCtx,
+  params: Vector<Param>,
+  types: Vector<MonoType>,
+  diags: Vector<DiagKind>,
+) CheckOut {
+  for p, i in params {
+    if p.pattern.is_none() {
+      ctx = .bind_local(p.name, types[i])
+    }
+  }
+
+  for p, i in params {
+    case p.pattern {
+      .Some(pattern) => {
+        r := check_binder(pattern, "a parameter", types[i], ctx, diags)
+        ctx = r.ctx
+        diags = r.diags
+      },
+      .None => {},
+    }
+  }
+
+  .{ ctx, diags }
 }
 
 fn wrong_parameter_count(expected: Int, found: Int, span: Span) DiagKind {
@@ -4771,6 +5202,8 @@ fn check_closure(
         cur_diags = .append(wrong_parameter_count(exp_params.len(), params.len(), s))
       }
 
+      param_tys: Vector<MonoType> = []
+
       for i in 0..params.len() {
         p := params[i]
 
@@ -4787,7 +5220,7 @@ fn check_closure(
               cur_diags = u.diags
             }
 
-            cur_ctx = .bind_local(p.name, ann.ty)
+            param_tys = .append(ann.ty)
           },
           .None => {
             // Use expected param type
@@ -4799,10 +5232,14 @@ fn check_closure(
               cur_ctx = fm.ctx
               fm.ty
             }
-            cur_ctx = .bind_local(p.name, pty)
+            param_tys = .append(pty)
           },
         }
       }
+
+      bound := cur_ctx.bind_params(params, param_tys, cur_diags)
+      cur_ctx = bound.ctx
+      cur_diags = bound.diags
 
       // If the closure has an explicit return annotation, it must agree with
       // the expected return type so generic call-site type variables can be
@@ -4861,13 +5298,45 @@ fn check_closure(
 //
 // `Deferred` is the dropped value of a `defer`. It is the same, except that a `defer` cannot hand an error on to
 // anybody. So it may be a `Result`, and `unused-must-use` does not ask for an `Option`.
-type ValueUse = { Kept, Dropped, Deferred }
+//
+// `Half` is the value of an `if` without `else`, or of a `cond` without a last arm that always runs, if that is used
+// itself. Then it can only be `Void`, as that is what there is when no condition is true.
+type ValueUse = { Kept, Dropped, Deferred, Half(Halved) }
+
+fn is_deferred(value_use: ValueUse) Bool {
+  case value_use {
+    .Deferred => true,
+    _ => false,
+  }
+}
+
+// An `if` or `cond` that does not give a value in all cases.
+type Halved = .{ span: Span, kind: HalfKind }
+
+// A value in it. `is_wrong` if it cannot be `Void`, or else its type decides.
+type HalfValue = .{ id: Int, span: Span, of: Halved, is_wrong: Bool }
+
+// What the parts of an `if` or `cond` do that has no value in some cases.
+fn of_half(value_use: ValueUse, span: Span, kind: HalfKind) ValueUse {
+  case value_use {
+    .Kept => .Half(.{ span, kind }),
+    _ => value_use,
+  }
+}
+
+fn is_kept(value_use: ValueUse) Bool {
+  case value_use {
+    .Kept => true,
+    _ => false,
+  }
+}
 
 fn synth_for(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   case value_use {
     .Kept => ctx.synth_part(expr, diags),
     .Dropped => ctx.synth_dropped(expr, value_use, diags),
     .Deferred => ctx.synth_dropped(expr, value_use, diags),
+    .Half(_) => ctx.synth_dropped(expr, value_use, diags),
   }
 }
 
@@ -4914,6 +5383,11 @@ fn synth_statement(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector
 }
 
 fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
+  case value_use {
+    .Half(of) => return ctx.synth_half(expr, of, diags),
+    _ => {},
+  }
+
   case expr.kind {
     .Array(elems) => if elems.len() == 0 {
       return ctx.failed(expr.span, dropped_form("[]", expr.span), diags)
@@ -4939,11 +5413,11 @@ fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<Di
     _ => {},
   }
 
-  if value_use != .Deferred and can_be_result(ty) {
+  if !value_use.is_deferred() and can_be_result(ty) {
     r.ctx.dropped_results[expr.id] = expr.span
   }
 
-  if value_use != .Deferred and !r.ctx.is_cell_update(expr) {
+  if !value_use.is_deferred() and !r.ctx.is_cell_update(expr) {
     r.ctx = .maybe_unused_value(expr.span, ty)
   }
 
@@ -4952,6 +5426,94 @@ fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<Di
   }
 
   .{ ty: .Void, ctx: r.ctx, diags: r.diags }
+}
+
+// A value in the `if` or `cond` `of`, which must be `Void`. `errors_of_half_values` says so if it is not.
+fn synth_half(ctx: InferCtx, expr: Expr, of: Halved, diags: Vector<DiagKind>) SynthOut {
+  half: HalfValue = .{ id: expr.id, span: expr.span, of, is_wrong: true }
+
+  // These have a value, whatever their type is.
+  is_open_form := case expr.kind {
+    .Variant(_, _) => true,
+    .Record(_) => true,
+    .Array(elems) => elems.len() == 0,
+    _ => false,
+  }
+
+  if is_open_form {
+    ctx.half_values = .append(half)
+    return .{ ty: .Void, ctx, diags }
+  }
+
+  r := ctx.synth(expr, diags)
+  ty := zonk(r.ty, r.ctx.subst)
+
+  if ty == .Never {
+    return .{ ty, ctx: r.ctx, diags: r.diags }
+  }
+
+  half.is_wrong = false
+
+  case ty {
+    .MetaVar(id) => if r.ctx.is_literal_type(id) {
+      half.is_wrong = true
+    } else {
+      r.ctx.dropped_types = .append(ty)
+    },
+    .Void => {},
+    // What is still open in this type is no error of its own.
+    _ => r.ctx = .note_failed(ty, expr.span),
+  }
+
+  r.ctx.half_values = .append(half)
+  .{ ty: .Void, ctx: r.ctx, diags: r.diags }
+}
+
+// The type of the `if` or `cond` `of`, whose parts were checked with `out`: `Void`, or an unknown one if one of them has
+// another value.
+fn half_type(out: SynthOut, of: Halved) SynthOut {
+  ctx := out.ctx
+  is_wrong := fn(half: HalfValue) { half.of == of and (half.is_wrong or ctx.is_no_void(half.id)) }
+
+  case ctx.half_values.find(is_wrong) {
+    .Some(half) => ctx.without_half_values(of).failed(of.span, half_error(half), out.diags),
+    .None => .{ ty: .Void, ctx, diags: out.diags },
+  }
+}
+
+// One error for `of` is enough.
+fn without_half_values(ctx: InferCtx, of: Halved) InferCtx {
+  ctx.half_values = .filter(fn(half) { half.of != of })
+  ctx
+}
+
+fn half_error(half: HalfValue) DiagKind {
+  .Error(.HalfValue(.{ span: half.of.span, value: half.span, kind: half.of.kind }))
+}
+
+fn is_no_void(ctx: InferCtx, id: Int) Bool {
+  case ctx.env.expand_aliases(zonk(ctx.type_map[id].unwrap_or(.Void), ctx.subst)) {
+    .Void => false,
+    .Never => false,
+    .ErrorType => false,
+    .MetaVar(_) => false,
+    _ => true,
+  }
+}
+
+// Those whose type was not known at their place. `types` has the type of each expression.
+fn errors_of_half_values(ctx: InferCtx, types: Dict<Int, MonoType>) Vector<DiagKind> {
+  ctx.type_map = types
+  seen: Dict<Int, Bool> = Dict.new()
+
+  collect half in ctx.half_values {
+    if seen.has(half.of.span.start()) or !ctx.is_no_void(half.id) {
+      continue
+    }
+
+    seen[half.of.span.start()] = true
+    half_error(half)
+  }
 }
 
 fn can_be_result(ty: MonoType) Bool {
@@ -5015,8 +5577,10 @@ fn synth_if(
   u := cr.ctx.unify(cr.ty, MonoType.Bool, cond_e.span, cr.diags)
 
   // Without an `else` there is no value.
-  if else_expr.is_none() and value_use == .Kept {
-    value_use = .Dropped
+  is_half := else_expr.is_none() and value_use.is_kept()
+
+  if is_half {
+    value_use = .of_half(s, .If)
   }
 
   // Synth then branch
@@ -5029,7 +5593,7 @@ fn synth_if(
         return then_r.ctx.synth_for(else_e, value_use, then_r.diags)
       }
 
-      if value_use != .Kept {
+      if !value_use.is_kept() {
         else_r := then_r.ctx.synth_dropped(else_e, value_use, then_r.diags)
         return .{ ty: .Void, ctx: else_r.ctx, diags: else_r.diags }
       }
@@ -5053,8 +5617,11 @@ fn synth_if(
       }
     },
     .None => {
-      // No else — result is Void
-      .{ ty: MonoType.Void, ctx: then_r.ctx, diags: then_r.diags }
+      if !is_half {
+        return .{ ty: .Void, ctx: then_r.ctx, diags: then_r.diags }
+      }
+
+      then_r.half_type(.{ span: s, kind: .If })
     },
   }
 }
@@ -5094,11 +5661,28 @@ fn check_if(
       }
     },
     .None => {
-      then_r := synth_block(then_block, .Dropped, u.ctx, u.diags)
-      u2 := then_r.ctx.unify(.Void, expected, s, then_r.diags)
-      .{ ctx: u2.ctx, diags: u2.diags }
+      of: Halved = .{ span: s, kind: .If }
+      then_r := synth_block(then_block, .Half(of), u.ctx, u.diags)
+      then_r.check_half_type(of, expected)
     },
   }
+}
+
+// An `if` or `cond` with no value in some cases, where `expected` is wanted.
+fn check_half_type(out: SynthOut, of: Halved, expected: MonoType) CheckOut {
+  u := out.ctx.unify(.Void, expected, of.span, out.diags)
+
+  if u.diags.len() > out.diags.len() {
+    ty := u.ctx.type_as_written(zonk(expected, u.ctx.subst))
+    u.diags = out.diags.append(
+      .Error(.SometimesVoid(.{ span: of.span, expected: ty, kind: of.kind })),
+    )
+    return .{ ctx: u.ctx.without_half_values(of), diags: u.diags }
+  }
+
+  r := out.half_type(of)
+  u = r.ctx.unify(.Void, expected, of.span, r.diags)
+  .{ ctx: u.ctx, diags: u.diags }
 }
 
 fn has_cond_default(arms: Vector<CondArm>) Bool {
@@ -5151,8 +5735,10 @@ fn synth_cond(
   has_default := has_cond_default(arms)
 
   // Without a last arm that always runs there is no value.
-  if !has_default and value_use == .Kept {
-    value_use = .Dropped
+  is_half := !has_default and value_use.is_kept()
+
+  if is_half {
+    value_use = .of_half(s, .Cond)
   }
 
   for arm in arms {
@@ -5167,7 +5753,7 @@ fn synth_cond(
       .None => {},
     }
 
-    if value_use == .Kept and is_short_form(arm.body) {
+    if value_use.is_kept() and is_short_form(arm.body) {
       short_arms = .append(arm)
     } else {
       joined = .join_arm(joined.ctx.synth_for(arm.body, value_use, joined.diags), arm.span)
@@ -5187,6 +5773,11 @@ fn synth_cond(
 
   cur_ctx := joined.ctx
   cur_diags := joined.diags
+
+  if is_half {
+    out: SynthOut = .{ ty: .Void, ctx: cur_ctx, diags: cur_diags }
+    return out.half_type(.{ span: s, kind: .Cond })
+  }
 
   case joined.ty {
     .Some(join_ty) => {
@@ -5220,7 +5811,12 @@ fn check_cond(
 ) CheckOut {
   cur_ctx := ctx
   cur_diags := diags
-  has_default := has_cond_default(arms)
+
+  if !has_cond_default(arms) {
+    of: Halved = .{ span: s, kind: .Cond }
+    out := synth_cond(arms, .Half(of), s, ctx, diags)
+    return out.check_half_type(of, expected)
+  }
 
   for arm in arms {
     case arm.condition {
@@ -5236,10 +5832,6 @@ fn check_cond(
     body_r := cur_ctx.check_part(arm.body, expected, cur_diags)
     cur_ctx = body_r.ctx
     cur_diags = body_r.diags
-  }
-
-  if !has_default and zonk(expected, ctx.subst) != .Void {
-    cur_diags = .append(.Error(.MissingCondDefault(.{ span: s })))
   }
 
   .{ ctx: cur_ctx, diags: cur_diags }
@@ -5285,7 +5877,7 @@ fn synth_case_arm(
   diags: Vector<DiagKind>,
 ) SynthOut {
   arm_ctx := ctx.push_scope()
-  pr := check_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
+  pr := check_arm_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
   body_r := pr.ctx.synth_for(arm.expr, value_use, pr.diags)
   .{ ty: body_r.ty, ctx: body_r.ctx.pop_scope(), diags: body_r.diags }
 }
@@ -5298,7 +5890,7 @@ fn check_case_arm(
   diags: Vector<DiagKind>,
 ) CheckOut {
   arm_ctx := ctx.push_scope()
-  pr := check_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
+  pr := check_arm_pattern(arm.pattern, scrut_ty, arm_ctx, diags)
   body_r := pr.ctx.check_part(arm.expr, expected, pr.diags)
   .{ ctx: body_r.ctx.pop_scope(), diags: body_r.diags }
 }
@@ -5324,7 +5916,7 @@ fn synth_case(
   joined: JoinedArms = .{ ty: .None, ctx: cur_ctx, diags: cur_diags }
 
   // In the same order as the arms of `cond`, for the same reason.
-  is_last := fn(arm: CaseArm) { value_use == .Kept and is_short_form(arm.expr) }
+  is_last := fn(arm: CaseArm) { value_use.is_kept() and is_short_form(arm.expr) }
 
   for arm in arms {
     if !is_last(arm) {
@@ -5418,7 +6010,7 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
 
   case pat.kind {
     .Wildcard => .{ ctx, diags },
-    .Ident(name) => .{ ctx: ctx.bind_local(name, expected), diags },
+    .Ident(name) => .{ ctx: ctx.bind_named(name, pat.span, expected), diags },
     .Literal(expr) => if zonk(expected, ctx.subst) == .Byte {
       // Route through check_expr so ByteOutOfRange fires for out-of-range
       // literals. Zonk first: a Byte scrutinee reached through a tuple/record
@@ -5482,8 +6074,97 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
 
       .{ ctx: cur_ctx, diags: cur_diags }
     },
+    .AnyOf(alternatives) => {
+      r := check_alternatives(alternatives, expected, ctx, diags)
+      .{ ctx: r.ctx, diags: cover_all([], alternatives, expected, r.ctx, r.diags).diags }
+    },
     .ErrorPattern => .{ ctx, diags },
   }
+}
+
+// The alternatives of an arm are compared with the other arms, when those are known.
+fn check_arm_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  case pat.kind {
+    .AnyOf(alternatives) => if expected == .Never {
+      check_pattern(pat, expected, ctx, diags)
+    } else {
+      check_alternatives(alternatives, expected, ctx, diags)
+    },
+    _ => check_pattern(pat, expected, ctx, diags),
+  }
+}
+
+// A name that the alternatives of a pattern bind, and where the first of them does.
+type SharedName = .{ name: String, ty: MonoType, at: Span }
+
+// Each alternative binds the same names with the same types. Where one does not, a name still has the type from the
+// first that binds it, so that the arm gets no errors that follow from this one.
+fn check_alternatives(
+  alternatives: Vector<Pattern>,
+  expected: MonoType,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) CheckOut {
+  shared: Vector<SharedName> = []
+
+  for pat in alternatives {
+    r := check_pattern(pat, expected, ctx.push_scope(), diags)
+    own := r.ctx.locals[r.ctx.locals.len() - 1]
+    ctx = r.ctx.pop_scope()
+    diags = r.diags
+
+    for (name, at) in pat.places_in_pattern() {
+      // A pattern that is wrong itself may bind nothing.
+      ty := case own[name] {
+        .Some(found) => found,
+        .None => continue,
+      }
+
+      case shared.find(fn(s) { s.name == name }) {
+        .Some(first) => {
+          u := ctx.unify_exact(ty, first.ty, at, [])
+          ctx = u.ctx
+
+          if u.diags.len() > 0 {
+            diags = .append(
+              .Error(
+                .AlternativeTypes(
+                  .{
+                    span: at,
+                    name,
+                    ty: ctx.type_as_written(zonk(ty, ctx.subst)),
+                    first: first.at,
+                    first_ty: ctx.type_as_written(zonk(first.ty, ctx.subst)),
+                  },
+                ),
+              ),
+            )
+          }
+        },
+        .None => shared = .append(.{ name, ty, at }),
+      }
+    }
+  }
+
+  for pat in alternatives {
+    names := pat.pattern_variables()
+    missing := collect s in shared {
+      if names.contains(s.name) {
+        continue
+      }
+      (s.name, s.at)
+    }
+
+    if missing.len() > 0 and !pat.has_error_pattern() {
+      diags = .append(.Error(.AlternativeWithoutNames(.{ span: pat.span, missing })))
+    }
+  }
+
+  for s in shared {
+    ctx = .bind_local(s.name, s.ty)
+  }
+
+  .{ ctx, diags }
 }
 
 // Returns a display name for a scrutinee type, if it's a named/sum type.
@@ -5541,6 +6222,18 @@ fn validate_qualifier(path: Vector<String>, expected: MonoType, s: Span, ctx: In
   }
 }
 
+// The variables of patterns in one that is wrong have no type, and no error of their own.
+fn bind_failed(ctx: InferCtx, patterns: Vector<Pattern>, span: Span) InferCtx {
+  for sub in patterns {
+    for variable in sub.pattern_variables() {
+      m := ctx.fresh_meta()
+      ctx = m.ctx.note_failed(m.ty, span).bind_local(variable, m.ty)
+    }
+  }
+
+  ctx
+}
+
 fn check_variant_pattern(
   name: String,
   sub_pats: Vector<Pattern>,
@@ -5577,20 +6270,8 @@ fn check_variant_pattern(
 
       .{ ctx: cur_ctx, diags: cur_diags }
     },
-    .Unknown(msg) => .{
-      ctx,
-      diags: diags.append(.Error(.ParseError(.{ span: s, message: msg, help_lines: [] }))),
-    },
-    .Hidden(err) => {
-      for sub in sub_pats {
-        for variable in sub.pattern_variables() {
-          m := ctx.fresh_meta()
-          ctx = m.ctx.note_failed(m.ty, s).bind_local(variable, m.ty)
-        }
-      }
-
-      .{ ctx, diags: diags.append(err) }
-    },
+    .Unknown(err) => .{ ctx: ctx.bind_failed(sub_pats, s), diags: diags.append(err) },
+    .Hidden(err) => .{ ctx: ctx.bind_failed(sub_pats, s), diags: diags.append(err) },
     .NotAnEnum => {
       // The types of the variables are as open as that of the variant.
       case zonked {
@@ -5618,18 +6299,25 @@ fn pattern_is_irrefutable(pat: Pattern) Bool {
     .Wildcard => true,
     .Ident(_) => true,
     .Tuple(subs) => subs.all(pattern_is_irrefutable),
-    _ => false,
+    .AnyOf(alternatives) => alternatives.any(pattern_is_irrefutable),
+    .Literal(_) => false,
+    .Variant(_, _) => false,
+    .QualifiedVariant(_, _, _) => false,
+    .ErrorPattern => false,
   }
 }
 
 fn literal_key(pat: Pattern) String? {
   case pat.kind {
     .Literal(expr) => case expr.kind {
-      .IntLit(v) => .Some("int:${v}"),
       .FloatLit(v) => .Some("float:${v}"),
       .StringLit(v) => .Some("str:${v}"),
       .BoolLit(v) => .Some("bool:${v}"),
-      _ => .None,
+      _ => expr
+        .whole_number()
+        .map(fn(v) {
+          "int:${v}"
+        }),
     },
     _ => .None,
   }
@@ -5676,6 +6364,8 @@ fn coverage_from_pattern(pat: Pattern, scrut_ty: MonoType, ctx: InferCtx) ArmCov
     } else {
       .None
     },
+    // Each alternative is looked at by itself.
+    .AnyOf(_) => .None,
     .ErrorPattern => .None,
   }
 }
@@ -5697,6 +6387,7 @@ fn coverage_covers_pattern(cov: ArmCoverage, pat: Pattern, scrut_ty: MonoType, c
   }
 }
 
+// Each alternative counts as an arm.
 fn check_unreachable_arms(
   scrut_ty: MonoType,
   arms: Vector<CaseArm>,
@@ -5706,47 +6397,76 @@ fn check_unreachable_arms(
   covered: Vector<ArmCoverage> = []
 
   for arm in arms {
-    // Skip error patterns to avoid cascading diagnostics
-    case arm.pattern.kind {
-      .ErrorPattern => continue,
-      _ => {},
-    }
-
-    // Check if this arm is covered by any previous coverage item
-    covered_by: Span? = .None
-
-    for cov in covered {
-      if cov.coverage_covers_pattern(arm.pattern, scrut_ty, ctx) {
-        covered_by = .Some(
-          case cov {
-            .CatchAll(s) => s,
-            .Literal(_, s) => s,
-            .Variant(_, s) => s,
-          },
-        )
-        break
-      }
-    }
-
-    case covered_by {
-      .Some(covered_by_span) => {
-        diags = .append(
-          .Error(.UnreachableCaseArm(.{ span: arm.pattern.span, covered_by: covered_by_span })),
-        )
-      },
-      .None => {
-        // Only add coverage from reachable arms
-        case coverage_from_pattern(arm.pattern, scrut_ty, ctx) {
-          .Some(cov) => {
-            covered = .append(cov)
-          },
-          .None => {},
-        }
-      },
-    }
+    r := cover_all(covered, arm.pattern.alternatives(), scrut_ty, ctx, diags)
+    covered = r.covered
+    diags = r.diags
   }
 
   diags
+}
+
+type Covered = .{ covered: Vector<ArmCoverage>, diags: Vector<DiagKind> }
+
+fn cover_all(
+  covered: Vector<ArmCoverage>,
+  patterns: Vector<Pattern>,
+  scrut_ty: MonoType,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) Covered {
+  out := Covered.{ covered, diags }
+
+  for pat in patterns {
+    out = cover(out.covered, pat, scrut_ty, ctx, out.diags)
+  }
+
+  out
+}
+
+// Reports `pat` if one before it takes all of its values, and adds what it takes itself if not.
+fn cover(
+  covered: Vector<ArmCoverage>,
+  pat: Pattern,
+  scrut_ty: MonoType,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) Covered {
+  // Skip error patterns to avoid cascading diagnostics
+  case pat.kind {
+    .ErrorPattern => return .{ covered, diags },
+    _ => {},
+  }
+
+  covered_by := covered
+    .find(fn(cov) { cov.coverage_covers_pattern(pat, scrut_ty, ctx) })
+    .map(fn(cov) {
+      case cov {
+        .CatchAll(s) => s,
+        .Literal(_, s) => s,
+        .Variant(_, s) => s,
+      }
+    })
+
+  case covered_by {
+    .Some(span) => diags = .append(
+      .Error(.UnreachableCaseArm(.{ span: pat.span, covered_by: span })),
+    ),
+    .None => case coverage_from_pattern(pat, scrut_ty, ctx) {
+      .Some(cov) => covered = .append(cov),
+      .None => {},
+    },
+  }
+
+  .{ covered, diags }
+}
+
+fn has_error_in(diags: Vector<DiagKind>, span: Span) Bool {
+  diags.any(fn(d) {
+    case d {
+      .Error(_) => span.start() <= d.span().start() and d.span().end() <= span.end(),
+      .Warning(_) => false,
+    }
+  })
 }
 
 fn check_exhaustiveness(
@@ -5760,7 +6480,8 @@ fn check_exhaustiveness(
 ) Vector<DiagKind> {
   patterns := arms.map(fn(arm) { arm.pattern })
 
-  if patterns.any(pattern_is_irrefutable) {
+  // A pattern with an error may be meant for what seems to be missing.
+  if patterns.any(pattern_is_irrefutable) or patterns.any(fn(p) { has_error_in(diags, p.span) }) {
     return diags
   }
 
@@ -5768,6 +6489,7 @@ fn check_exhaustiveness(
   coverage_ctx := CoverageCtx.{
     env: ctx.env,
     qualifier_fits: fn(path, of) { qualifier_matches_scrutinee(path, of, ctx) },
+    max_missing,
   }
 
   // The value never exists.
@@ -5776,7 +6498,8 @@ fn check_exhaustiveness(
     _ => {},
   }
 
-  (missing, has_more) := case coverage_ctx.coverage(patterns, ctx.env.expand_aliases(ty)) {
+  expanded := ctx.env.expand_aliases(ty)
+  (missing, has_more) := case coverage_ctx.coverage(patterns, expanded) {
     .Missing(found) => (found, false),
     .MissingMore(found) => (found, true),
     .TooComplex => return diags.append(
@@ -5803,7 +6526,7 @@ fn check_exhaustiveness(
           span: s,
           scrutinee_ty: ty,
           missing: .{
-            patterns: missing,
+            patterns: missing.map(fn(p) { coverage_ctx.with_names(p, expanded) }),
             has_more,
             gives_value: zonk(result, ctx.subst) != .Void,
             has_error: ctx.has_error_function(),
@@ -5841,9 +6564,13 @@ fn check_for(for_stmt: ForStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
     .Some(iter_expr) => {
       ib := cur_ctx.bind_iterable_vars(
         iter_expr,
-        for_stmt.pattern,
-        for_stmt.element_pattern,
-        for_stmt.index,
+        .{
+          pattern: for_stmt.pattern,
+          pattern_span: for_stmt.pattern_span,
+          element_pattern: for_stmt.element_pattern,
+          index: for_stmt.index,
+          index_span: for_stmt.index_span,
+        },
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -5861,16 +6588,17 @@ fn check_for(for_stmt: ForStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
   out_ctx.settle_short_forms(outer, body_stmts.diags)
 }
 
-type IterBindResult = .{ ctx: InferCtx, diags: Vector<DiagKind>, elem_ty: MonoType }
-
-fn bind_iterable_vars(
-  ctx: InferCtx,
-  iter_expr: Expr,
+type LoopNames = .{
   pattern: String?,
+  pattern_span: Span?,
   element_pattern: Pattern?,
   index: String?,
-  diags: Vector<DiagKind>,
-) IterBindResult {
+  index_span: Span?,
+}
+
+type IterBindResult = .{ ctx: InferCtx, diags: Vector<DiagKind>, elem_ty: MonoType }
+
+fn bind_iterable_vars(ctx: InferCtx, iter_expr: Expr, names: LoopNames, diags: Vector<DiagKind>) IterBindResult {
   ir := ctx.synth(iter_expr, diags)
   cur_ctx := ir.ctx
   cur_diags := ir.diags
@@ -5885,31 +6613,49 @@ fn bind_iterable_vars(
     kind: info.kind,
   }
 
-  case element_pattern {
-    .Some(pat) => if pattern_is_irrefutable(pat) {
-      pr := check_pattern(pat, info.elem_ty, cur_ctx, cur_diags)
+  case names.element_pattern {
+    .Some(pat) => {
+      pr := check_binder(pat, "a loop binding", info.elem_ty, cur_ctx, cur_diags)
       cur_ctx = pr.ctx
       cur_diags = pr.diags
-    } else {
-      cur_diags = .append(
-        .Error(
-          .ParseError(
-            .{
-              span: pat.span,
-              message: "refutable pattern not allowed in a loop binding; use `case`",
-              help_lines: [],
-            },
-          ),
-        ),
-      )
     },
     .None => {
-      cur_ctx = .bind_optional(pattern, info.elem_ty)
+      cur_ctx = .bind_optional(names.pattern, names.pattern_span, info.elem_ty)
     },
   }
 
-  cur_ctx = .bind_optional(index, info.index_ty)
+  cur_ctx = .bind_optional(names.index, names.index_span, info.index_ty)
   .{ ctx: cur_ctx, diags: cur_diags, elem_ty: info.elem_ty }
+}
+
+// A pattern in a place where it has to match every value.
+fn check_binder(pat: Pattern, place: String, ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  if pat.has_alternatives() {
+    message := "a pattern in ${place} has no alternatives; use `case`"
+    return .{
+      ctx: ctx.bind_failed([pat], pat.span),
+      diags: diags.append(.Error(.ParseError(.{ span: pat.span, message, help_lines: [] }))),
+    }
+  }
+
+  if pattern_is_irrefutable(pat) {
+    return check_pattern(pat, ty, ctx, diags)
+  }
+
+  .{
+    ctx,
+    diags: diags.append(
+      .Error(
+        .ParseError(
+          .{
+            span: pat.span,
+            message: "refutable pattern not allowed in ${place}; use `case`",
+            help_lines: [],
+          },
+        ),
+      ),
+    ),
+  }
 }
 
 fn check_optional_condition(cond_e: Expr?, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
@@ -5991,9 +6737,13 @@ fn synth_collect(ce: CollectExpr, s: Span, ctx: InferCtx, diags: Vector<DiagKind
     .Some(iter_expr) => {
       ib := cur_ctx.bind_iterable_vars(
         iter_expr,
-        ce.pattern,
-        ce.element_pattern,
-        ce.index,
+        .{
+          pattern: ce.pattern,
+          pattern_span: ce.pattern_span,
+          element_pattern: ce.element_pattern,
+          index: ce.index,
+          index_span: ce.index_span,
+        },
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -6034,9 +6784,13 @@ fn check_collect(
     .Some(iter_expr) => {
       ib := cur_ctx.bind_iterable_vars(
         iter_expr,
-        ce.pattern,
-        ce.element_pattern,
-        ce.index,
+        .{
+          pattern: ce.pattern,
+          pattern_span: ce.pattern_span,
+          element_pattern: ce.element_pattern,
+          index: ce.index,
+          index_span: ce.index_span,
+        },
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -6107,11 +6861,11 @@ fn synth_binary(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
     .Le => synth_cmp_op(op, lhs, rhs, s, ctx, diags),
     .Gt => synth_cmp_op(op, lhs, rhs, s, ctx, diags),
     .Ge => synth_cmp_op(op, lhs, rhs, s, ctx, diags),
-    .BitAnd => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .BitOr => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .BitXor => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .Shl => synth_bitwise_op(lhs, rhs, s, ctx, diags),
-    .Shr => synth_bitwise_op(lhs, rhs, s, ctx, diags),
+    .BitAnd => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .BitOr => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .BitXor => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .Shl => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
+    .Shr => synth_bitwise_op(op, lhs, rhs, s, ctx, diags),
     _ => synth_arith_op(op, lhs, rhs, s, ctx, diags),
   }
 }
@@ -6201,7 +6955,12 @@ fn check_rebind(name: String, name_span: Span, value: Expr, ctx: InferCtx, diags
     .Some(ty) => ctx.check_expr(value, ty, diags),
     .None => {
       r := ctx.synth(value, diags)
-      .{ ctx: r.ctx, diags: r.diags.append(.Error(.UndefinedVar(.{ span: name_span, name }))) }
+
+      // It is known from here on, so that this is the only error about it.
+      .{
+        ctx: r.ctx.bind_local(name, r.ty),
+        diags: r.diags.append(ctx.undefined_target(name, name_span)),
+      }
     },
   }
 }
@@ -6258,9 +7017,7 @@ fn synth_assign_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<D
               .None => .{
                 ty: MonoType.Void,
                 ctx: br.ctx,
-                diags: br.diags.append(
-                  .Error(.NoField(.{ span: lhs.span, name: field_name, ty: zonked_base })),
-                ),
+                diags: br.diags.append(br.ctx.no_field(zonked_base, field_name, lhs.span)),
               },
             },
             _ => .{
@@ -6383,7 +7140,7 @@ fn tuple_target(ctx: InferCtx, target: Expr, names: Vector<String>, diags: Vecto
         // The variable never got its first value, so the assignment is not reached.
         .Some(.Never) => ctx.unreached_rebinds[target.id] = true,
         .Some(ty) => return .{ ty, names, ctx: ctx.set_type_map(target.id, ty), diags },
-        .None => diags = .append(.Error(.UndefinedVar(.{ span: target.span, name }))),
+        .None => diags = .append(ctx.undefined_target(name, target.span)),
       }
     },
     _ => diags = .append(
@@ -6537,12 +7294,10 @@ fn apply_arithmetic(
   s: Span,
   diags: Vector<DiagKind>,
 ) OperatorStep {
-  if op == .Add and (is_string(left) or is_string(right)) {
-    return .{
-      ty: .Some(.String),
-      ctx,
-      diags: diags.append(.Error(.StringConcatOperator(.{ span: s }))),
-      open: false,
+  if op == .Add {
+    case ctx.concatenated_type(left, right, ret) {
+      .Some(ty) => return ctx.apply_concat(left, right, ty, s, diags),
+      .None => {},
     }
   }
 
@@ -6587,16 +7342,104 @@ fn apply_arithmetic(
     return .{ ty: .Some(.Int), ctx, diags, open: true }
   }
 
-  bad_ty := if left_open {
-    right
-  } else {
-    left
+  ctx.operands_do_not_fit(op, left, right, s, diags)
+}
+
+// The type of both operands of a `+` that puts two values together with `concat`, if one of them
+// or the result tells it. `None` if it adds numbers, or if nothing is known yet.
+fn concatenated_type(ctx: InferCtx, left: MonoType, right: MonoType, ret: MonoType?) MonoType? {
+  telling := case ret {
+    .Some(ty) => if is_meta_var(left) and is_meta_var(right) {
+      [ty]
+    } else {
+      [left, right]
+    },
+    .None => [left, right],
+  }
+
+  telling
+    .map(fn(ty) { ctx.literal_as_int(expand_alias(zonk(ty, ctx.subst), ctx.env, 0)) })
+    .find(fn(ty) { !is_numeric(ty) and !is_meta_var(ty) })
+}
+
+// `a + b` is `a.concat(b)` for values of type `ty`, which needs the contract `Concat`. Nothing is
+// converted, so both operands have this type.
+fn apply_concat(
+  ctx: InferCtx,
+  left: MonoType,
+  right: MonoType,
+  ty: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) OperatorStep {
+  before := ctx
+
+  for operand in [left, right] {
+    u := ctx.unify_operands(operand, ty, s, [])
+
+    if u.diags.len() > 0 {
+      return before.operands_do_not_fit(.Add, left, right, s, diags)
+    }
+
+    ctx = u.ctx
+  }
+
+  case satisfies_contract(ty, .Concat, ctx) {
+    .Ok(proved) => .{ ty: .Some(ty), ctx: proved, diags, open: false },
+    .Err(reason) => if has_own_functions(ty) {
+      .{
+        ty: .Some(ty),
+        ctx,
+        diags: diags.append(ctx.contract_violation(s, ty, .Concat, "+", reason)),
+        open: false,
+      }
+    } else {
+      ctx.operands_do_not_fit(.Add, left, right, s, diags)
+    },
+  }
+}
+
+// Whether a program says what the values of the type can do: in the file of the type, or with a
+// bound.
+fn has_own_functions(ty: MonoType) Bool {
+  case ty {
+    .Named(_, _) => true,
+    .Var(_) => true,
+    _ => false,
+  }
+}
+
+fn operands_do_not_fit(
+  ctx: InferCtx,
+  op: BinOp,
+  left: MonoType,
+  right: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) OperatorStep {
+  // Nobody knows the type of the result, and what depends on it is no error of its own.
+  m := ctx.fresh_meta()
+  left_open := is_meta_var(left)
+  right_open := is_meta_var(right)
+  (known_left, known_right) := cond {
+    left_open => (right, right),
+    right_open => (left, left),
+    _ => (left, right),
   }
   .{
-    ty: .Some(bad_ty),
-    ctx,
+    ty: .Some(m.ty),
+    ctx: m.ctx.note_failed(m.ty, s),
     diags: diags.append(
-      .Error(.InvalidOperand(.{ span: s, ty: bad_ty, operation: "arithmetic operator" })),
+      .Error(
+        .OperandTypes(
+          .{
+            span: s,
+            operator: arithmetic_op_name(op),
+            left: ctx.type_as_written(known_left),
+            right: ctx.type_as_written(known_right),
+          },
+        ),
+      ),
     ),
     open: false,
   }
@@ -6930,10 +7773,112 @@ fn operator_metas(ctx: InferCtx, o: OpenOperator) Vector<Int> {
   [o.left, o.right, o.ret].fold([], fn(ids: Vector<Int>, ty) { metas_of(zonk(ty, ctx.subst), ids) })
 }
 
-fn synth_bitwise_op(lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+fn synth_bitwise_op(
+  op: BinOp,
+  lhs: Expr,
+  rhs: Expr,
+  s: Span,
+  ctx: InferCtx,
+  diags: Vector<DiagKind>,
+) SynthOut {
+  if op == .BitOr and is_like_pattern(lhs) and is_like_pattern(rhs) {
+    return ctx.failed(
+      s,
+      error_with_help(
+        s,
+        "only an arm of a `case` can have several patterns with `|`",
+        ["write `case value { .First | .Second => result }`"],
+      ),
+      diags,
+    )
+  }
+
   lr := ctx.synth(lhs, diags)
   rr := lr.ctx.synth(rhs, lr.diags)
-  rr.ctx.synth_operator(.Bitwise, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  ctx = rr.ctx
+  left := zonk(lr.ty, ctx.subst)
+  right := zonk(rr.ty, ctx.subst)
+
+  are_conditions := [left, right].all(fn(ty) { ty == .Bool or is_meta_var(ty) })
+    and (left == .Bool or right == .Bool or ctx.is_from_failed(left) and ctx.is_from_failed(right))
+
+  if is_between_bits(op) and are_conditions {
+    return ctx.bits_of_bools(op, lhs, rhs, s, rr.diags)
+  }
+
+  out := ctx.synth_operator(.Bitwise, left, lhs.span, right, rhs.span, s, rr.diags)
+
+  // The result of a wrong operator is no second error, nor is that of an operator on one.
+  if out.diags.len() > rr.diags.len() or ctx.is_from_failed(left) or ctx.is_from_failed(right) {
+    m := out.ctx.fresh_meta()
+    return .{ ty: m.ty, ctx: m.ctx.note_failed(m.ty, s), diags: out.diags }
+  }
+
+  out
+}
+
+// Whether `&`, `|` or `^`, for each of which conditions have another operator.
+fn is_between_bits(op: BinOp) Bool {
+  case op {
+    .BitAnd => true,
+    .BitOr => true,
+    .BitXor => true,
+    _ => false,
+  }
+}
+
+// A variant, or several of them with `|`.
+fn is_like_pattern(expr: Expr) Bool {
+  case expr.kind {
+    .Variant(_, _) => true,
+    .Field(_, name) => name[0].is_upper(),
+    .Call(callee, _) => case callee.kind {
+      .Field(_, _) => is_like_pattern(callee),
+      _ => false,
+    },
+    .Binary(.BitOr, left, right) => is_like_pattern(left) and is_like_pattern(right),
+    _ => false,
+  }
+}
+
+// One error for all operators of an expression such as `a & b | c`.
+fn bits_of_bools(ctx: InferCtx, op: BinOp, lhs: Expr, rhs: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+  operators := [BitOperator.{ text: op.symbol(), after: lhs.span.end(), before: rhs.span.start() }]
+
+  has_error := [lhs, rhs].any(fn(e) { ctx.type_map[e.id]
+    .map(fn(ty) { ctx.is_from_failed(ty) })
+    .unwrap_or(false) })
+
+  for operand in [rhs, lhs] {
+    case diags.last() {
+      .Some(.Error(.BitsOfBools(inner))) => if inner.span == operand.span {
+        operators = .concat(inner.operators)
+        diags = .drop_last()
+      },
+      _ => {},
+    }
+  }
+
+  // An operand has an error of its own, such as an unknown name.
+  if has_error and operators.len() == 1 {
+    m := ctx.fresh_meta()
+    return .{ ty: m.ty, ctx: m.ctx.note_failed(m.ty, s), diags }
+  }
+
+  // As in the source.
+  operators = .sort_by(fn(a, b) { a.after.compare(b.after) })
+  ctx.failed(s, .Error(.BitsOfBools(.{ span: s, operators, is_in_and: false })), diags)
+}
+
+fn arithmetic_op_name(op: BinOp) String {
+  case op {
+    .Add => "+",
+    .Sub => "-",
+    .Mul => "*",
+    .Div => "/",
+    .Mod => "%",
+    _ => "arithmetic",
+  }
 }
 
 fn cmp_op_name(op: BinOp) String {
@@ -7039,9 +7984,22 @@ fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
 }
 
 fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+  rule := OperatorRule.Arithmetic(op)
+
+  // The operands of a `+` between other values than numbers have the same type, so each can tell
+  // that of a short form in the other one, as in `shapes + [.Dot]`. So can what is around the
+  // `+`, since its result has this type too.
+  if op == .Add {
+    outer := ctx.short_forms.len()
+    lr := ctx.synth_operand(lhs, outer, diags)
+    rr := lr.ctx.synth_operand(rhs, outer, lr.diags)
+
+    return rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  }
+
   lr := ctx.synth(lhs, diags)
   rr := lr.ctx.synth(rhs, lr.diags)
-  rr.ctx.synth_operator(.Arithmetic(op), lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
 }
 
 // A long condition is one chain, and checking it in a loop keeps the stack flat. Browsers have
@@ -7051,6 +8009,14 @@ fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<D
 
   for operand in chain.operands {
     r := ctx.synth(operand, diags)
+    case r.diags.last() {
+      .Some(.Error(.BitsOfBools(d))) => if op == .LogicalAnd and d.span == operand.span {
+        d.is_in_and = has_no_parentheses(operand)
+        r.diags[r.diags.len() - 1] = .Error(.BitsOfBools(d))
+      },
+      _ => {},
+    }
+
     u := r.ctx.unify(r.ty, MonoType.Bool, operand.span, r.diags)
     ctx = u.ctx
     diags = u.diags
@@ -7061,6 +8027,13 @@ fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<D
   }
 
   .{ ty: MonoType.Bool, ctx, diags }
+}
+
+fn has_no_parentheses(expr: Expr) Bool {
+  case expr.kind {
+    .Binary(_, left, _) => left.span.start() == expr.span.start(),
+    _ => false,
+  }
 }
 
 // The types of the side that was checked first and of the other one.
@@ -7308,8 +8281,8 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       r.ctx.synth_operator(.BitNot, r.ty, operand.span, r.ty, operand.span, s, r.diags)
     },
     .Try => {
-      if ctx.boundary.kind == .Defer {
-        return ctx.synth_try_in_defer(operand, s, diags)
+      if ctx.boundary.kind != .Function {
+        return ctx.synth_stuck_try(operand, s, diags)
       }
 
       if ctx.boundary.errors != .Returned {
@@ -7441,10 +8414,11 @@ fn synth_try_outside(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKi
   }
 }
 
-fn synth_try_in_defer(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+// A `try` where nobody is that the error could go to.
+fn synth_stuck_try(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
   r := ctx.synth(operand, diags)
   r.diags = .append(
-    cannot_leave_defer("try", s, "use `case`, or call a function that handles the error"),
+    ctx.cannot_leave("try", s, "use `case`, or call a function that handles the error"),
   )
 
   case zonk(r.ty, r.ctx.subst) {
@@ -7682,8 +8656,13 @@ fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind
   proof := satisfies_contract(zonked, .Stringify, ctx)
 
   case proof {
-    .Err(reason) => {
-      what := TextProblem.{ span: value.span, ty: ctx.type_as_written(zonked), reason }
+    .Err(_) => {
+      what := TextProblem.{
+        span: value.span,
+        ty: ctx.type_as_written(zonked),
+        reason: ctx.no_text_reason(zonked),
+        remedy: ctx.remedy_for(zonked, .Stringify),
+      }
       problem := case value.place {
         .String => ErrorDiag.CannotInterpolate(what),
         .Report => ErrorDiag.ErrorWithoutText(what),
@@ -7691,19 +8670,26 @@ fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind
       .{ ctx, diags: diags.append(.Error(problem)) }
     },
     .Ok(proof_ctx) => {
-      info := case zonked {
-        .Var(_) => MethodCallInfo.{
-          function: .None,
-          has_receiver: true,
-          contract: .Some(.Stringify),
-          method_name: "to_string",
-        },
-        _ => MethodCallInfo.{
+      // A type without a method of its own gets its text from the compiler.
+      has_method := case (zonked, shown_parts(ctx.env, zonked)) {
+        (.Var(_), _) => false,
+        (_, .Some(_)) => ctx.has_own_rule(zonked, .Stringify),
+        _ => true,
+      }
+      info := if has_method {
+        MethodCallInfo.{
           function: proof_ctx.env.method_of(zonked, "to_string"),
           has_receiver: true,
           contract: .None,
           method_name: "to_string",
-        },
+        }
+      } else {
+        MethodCallInfo.{
+          function: .None,
+          has_receiver: true,
+          contract: .Some(.Stringify),
+          method_name: "to_string",
+        }
       }
       proof_ctx.interpolations[id] = info
       .{ ctx: proof_ctx, diags }
@@ -7856,7 +8842,9 @@ fn expr_diverges(e: Expr, ctx: InferCtx) Bool {
         .Some(ty) => zonk(ty, ctx.subst) == .Never,
         .None => callee_never_returns(callee, ctx),
       }
-      never_returns or expr_diverges(callee, ctx) or args.any(fn(arg) { expr_diverges(arg, ctx) })
+      never_returns
+        or expr_diverges(callee, ctx)
+        or args.any(fn(arg) { expr_diverges(arg.value, ctx) })
     },
     .If(cond_e, then_block, else_expr) => {
       if expr_diverges(cond_e, ctx) {
@@ -7960,6 +8948,31 @@ fn cannot_leave_defer(what: String, span: Span, help: String) DiagKind {
     "`${what}` cannot leave a `defer`",
     ["the other `defer`s still have to run", help],
   )
+}
+
+// The same for the default of a field: it is no function, as far as the source shows.
+fn cannot_leave_default(what: String, span: Span, help: String) DiagKind {
+  invalid_control_flow(
+    span,
+    "`${what}` cannot leave the default of a field",
+    ["a default always gives a value", help],
+  )
+}
+
+fn cannot_leave(ctx: InferCtx, what: String, span: Span, help: String) DiagKind {
+  if ctx.boundary.kind == .FieldDefault {
+    cannot_leave_default(what, span, help)
+  } else {
+    cannot_leave_defer(what, span, help)
+  }
+}
+
+fn stuck_return(ctx: InferCtx, span: Span) DiagKind {
+  if ctx.boundary.kind == .FieldDefault {
+    cannot_leave_default("return", span, "use `if` or `case`, or call a function")
+  } else {
+    cannot_jump_out("return", span)
+  }
 }
 
 // The same for a statement.
@@ -8098,12 +9111,12 @@ fn check_let(ls: LetStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
       // Annotated: x: T = value — use check mode to push expected type down
       ann := resolve_annotation(ty_expr, ctx, diags)
       cr := ann.ctx.check_expr(ls.value, ann.ty, ann.diags)
-      .{ ctx: cr.ctx.bind_local(ls.name, ann.ty), diags: cr.diags }
+      .{ ctx: cr.ctx.bind_named(ls.name, ls.name_span, ann.ty), diags: cr.diags }
     },
     .None => {
       // Inferred: x := value
       val_r := ctx.synth_exact(ls.value, diags)
-      ctx = val_r.ctx.bind_local(ls.name, val_r.ty)
+      ctx = val_r.ctx.bind_named(ls.name, ls.name_span, val_r.ty)
 
       case val_r.ty {
         .Function(_, .Never) => ctx = .note_never_returning(ls.value, val_r.ty),
@@ -8154,8 +9167,8 @@ fn check_let_pattern(lp: LetPatternStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  if ctx.boundary.kind == .Defer {
-    diags = .append(cannot_jump_out("return", rs.span))
+  if ctx.boundary.kind != .Function {
+    diags = .append(ctx.stuck_return(rs.span))
 
     return case (rs.value, ctx.current_ret) {
       (.Some(val), .Some(ret_ty)) => ctx.check_part(val, ret_ty, diags),
@@ -8307,6 +9320,18 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
     },
     .None => .{ ctx, diags },
   }
+}
+
+fn check_field_default(ctx: InferCtx, d: FieldDefault, diags: Vector<DiagKind>) CheckOut {
+  sig := case ctx.env.functions[d.function] {
+    .Some(sig) => sig,
+    .None => return .{ ctx, diags },
+  }
+  inside := ctx.enter(.FieldDefault).push_scope()
+  inside.current_ret = sig.ret
+  inside.type_var_scope = sig.type_params
+  r := check_body(d.body, sig.ret.unwrap_or(.ErrorType), inside, diags)
+  .{ ctx: r.ctx.pop_scope(), diags: r.diags }
 }
 
 // The type that the body gives, in the scope of the function. `ret` is linked to it.
@@ -9659,6 +10684,13 @@ fn check_module_functions(module: Module, ctx: InferCtx, diags: Vector<DiagKind>
         ctx = r.ctx
         diags = r.diags
       },
+      .Type(decl) => {
+        for d in field_defaults(decl) {
+          r := ctx.check_field_default(d, diags)
+          ctx = r.ctx
+          diags = r.diags
+        }
+      },
       _ => {},
     }
   }
@@ -10337,6 +11369,11 @@ fn open_type_in(d: DiagKind) (Span, MonoType)? {
     .Error(.AmbiguousType(e)) => return .Some((e.span, MonoType.Void)),
     .Error(.NoField(e)) => (e.span, e.ty, false),
     .Error(.NoMethod(e)) => (e.span, e.ty, false),
+    .Error(.OperandTypes(e)) => if contains_meta(e.left) {
+      (e.span, e.left, true)
+    } else {
+      (e.span, e.right, true)
+    },
     .Error(.NotARecord(e)) => (e.span, e.ty, false),
     .Error(.NotIterable(e)) => (e.span, e.ty, false),
     .Error(.NotIndexable(e)) => (e.span, e.ty, false),
@@ -10547,10 +11584,23 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   uses := ctx.uses
 
+  // Any other error can be the reason that a type stays open.
+  must_be_told := !has_errors(cur_diags)
+
   for id, used in ctx.uses {
     if used.type_args.len() > 0 {
       used.type_args = .map(fn(ty) { zonk(ty, ctx.subst) })
       uses[id] = used
+
+      if must_be_told and used.type_args.any(contains_meta) {
+        starts = .or_else(
+          fn() {
+            .Some(module.expr_starts())
+          },
+        )
+        start := starts.unwrap_or(Dict.new())[id].unwrap_or(0)
+        cur_diags = .concat(ctx.untold_type_parameters(used, span.new(0, start, start)))
+      }
     }
   }
 
@@ -10603,6 +11653,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   }
 
   cur_diags = .concat(ctx.errors_of_dropped_results(final_map))
+  cur_diags = .concat(ctx.errors_of_half_values(final_map))
 
   // Collect pub value types from module-level scope.
   pub_values: Dict<String, MonoType> = Dict.new()
@@ -10631,6 +11682,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     diagnostics: cur_diags,
     follow_ups,
     method_calls: ctx.method_calls,
+    argument_orders: ctx.argument_orders,
     interpolations: ctx.interpolations,
     uses,
     bodies: [],
@@ -10641,7 +11693,9 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     unreached_rebinds: ctx.unreached_rebinds,
     dropped,
     rewrites: ctx.rewrites,
-    lints: ctx.lints,
+    lints: ctx.lints.concat(
+      void_names.findings(ctx.named_values, fn(ty) { ctx.env.expand_aliases(zonk(ty, ctx.subst)) }),
+    ),
     unused_values: ctx.unused_values,
     timing: .{
       setup: t_setup - t0,

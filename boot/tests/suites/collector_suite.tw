@@ -91,10 +91,10 @@ fn test_not_for_programs() Result<Void, String> {
     "`twinkle_text` is only for the library",
   )
   try rejected("println(twinkle_text.order(\"a\", \"b\"))", "twinkle_text")
-  try rejected("use collector.raw", "Cannot resolve module")
-  try rejected("use @std.collector.raw", "Cannot resolve module")
-  try rejected("use @collector.raw", "Cannot resolve module")
-  rejected("use @std.raw", "Cannot resolve module")
+  try rejected("use collector.raw", "there is no module")
+  try rejected("use @std.collector.raw", "the standard library has no module")
+  try rejected("use @collector.raw", "there is no module")
+  rejected("use @std.raw", "the standard library has no module")
 }
 
 fn test_not_for_programs_with_import_cycles() Result<Void, String> {

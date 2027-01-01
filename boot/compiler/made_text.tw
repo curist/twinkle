@@ -1,0 +1,230 @@
+//! The text of a record or an enum without a `to_string` of its own, as `User { name: "Ada", age: 36 }` and `Circle(1.5)`.
+//!
+//! The compiler makes a function for it, for each type of which something asks for the text. Each part
+//! is shown as its own type says. Only a string is written as in source code, in quotes: otherwise nobody
+//! could tell where it ends. The containers of the library show their parts by the same rule.
+//!
+//! The function is what somebody would write by hand, one `case` with a string in each arm, so a value
+//! can be as deep as with that.
+
+use compiler.builtin_refs
+use compiler.core_ir.{
+  CoreExpr, CoreExprKind, CorePattern, FieldId, FuncId, LocalId, MatchArm, Param,
+}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.resolver.{FunctionSig, ResolvedEnv}
+use compiler.type_util.{is_method_signature, subst_type_params}
+use lib.source.span.{Span}
+
+/// The function of the prelude that writes a string as in source code, a method of `String`.
+pub quoting: String = "quoted"
+
+/// The function of the prelude that gives the text of a part for any type, a function of `String`. Its body
+/// comes from `part_text_body`.
+pub part_text: String = "from_part"
+
+/// The functions that a made one calls.
+pub type TextOps = .{
+  concat: FuncId,
+  // The linker keeps it only for a program that shows a string inside of another value.
+  quoted: FuncId?,
+}
+
+pub type TextFunction = .{ params: Vector<Param>, body: CoreExpr }
+
+/// A part of a value that its text shows. `place` says which for an error, as "the field `name`".
+pub type TextPart = .{ place: String, ty: MonoType }
+
+/// Whether `sig`, a method called `to_string` of the type `ty`, is the one that `Stringify` asks for.
+/// Any other method of that name has no effect on the text.
+pub fn is_text_signature(sig: FunctionSig, ty: MonoType) Bool {
+  is_method_signature(sig, ty, 1, .String)
+}
+
+/// Whether the compiler makes the text of a type that has none of its own. It does not show what
+/// is in an opaque type, which is the business of its module. Nor does it show a value with an
+/// identity, such as a `Cell`.
+pub fn is_shown_by_parts(env: ResolvedEnv, tid: TypeId) Bool {
+  entry := env.type_entry(tid)
+  has_parts := case entry.def {
+    .Some(.Record(_, _, _)) => true,
+    .Some(.Sum(_, _, _)) => true,
+    _ => false,
+  }
+  has_parts and entry.opaque_in.is_none() and !builtin_refs.identity_type_ids(env).contains(tid)
+}
+
+/// The parts that the made text of a type shows, if the compiler makes one.
+pub fn shown_parts(env: ResolvedEnv, ty: MonoType) Vector<TextPart>? {
+  (tid, args) := case ty {
+    .Named(tid, args) => (tid, args),
+    _ => return .None,
+  }
+
+  if !is_shown_by_parts(env, tid) {
+    return .None
+  }
+
+  case env.lookup_type_def(tid) {
+    .Some(.Record(_, params, fields)) => .Some(
+      fields.map(fn(f) {
+        TextPart.{ place: "the field `${f.name}`", ty: subst_type_params(f.ty, params, args) }
+      }),
+    ),
+    .Some(.Sum(_, params, variants)) => .Some(
+      variants.fold(
+        [],
+        fn(all: Vector<TextPart>, v) {
+          all.concat(
+            v.fields.map(fn(payload) {
+              TextPart.{
+                place: "the value in `${v.name}`",
+                ty: subst_type_params(payload, params, args),
+              }
+            }),
+          )
+        },
+      ),
+    ),
+    _ => .None,
+  }
+}
+
+type TextBuilder = .{ env: ResolvedEnv, ops: TextOps, span: Span }
+
+// What the text is made of, in order.
+type Piece = { Written(String), Value(CoreExpr) }
+
+value_id: LocalId = .{ id: 0 }
+
+/// The function that makes the text of a value of type `ty`. Returns None if the compiler makes none.
+pub fn text_function(env: ResolvedEnv, ops: TextOps, ty: MonoType, span: Span) TextFunction? {
+  (tid, args) := case ty {
+    .Named(tid, args) => (tid, args),
+    _ => return .None,
+  }
+
+  if !is_shown_by_parts(env, tid) {
+    return .None
+  }
+
+  b := TextBuilder.{ env, ops, span }
+  value := b.expr(.Local(value_id), ty)
+  body := case try env.lookup_type_def(tid) {
+    .Record(_, params, fields) => {
+      shown := collect f, i in fields {
+        field_ty := subst_type_params(f.ty, params, args)
+        (f.name, b.expr(.RecordGet(value, FieldId.{ id: i }), field_ty))
+      }
+      b.joined(record_pieces(record_name(env, tid), shown))
+    },
+    .Sum(_, params, variants) => {
+      next_local := 1
+      arms := collect v, i in variants {
+        first := next_local
+        next_local = next_local + v.fields.len()
+        pattern := CorePattern.Variant(
+          tid,
+          .{ id: i },
+          collect k in first..next_local {
+            .Var(.{ id: k })
+          },
+        )
+        payloads := collect payload, k in v.fields {
+          b.expr(.Local(.{ id: first + k }), subst_type_params(payload, params, args))
+        }
+        MatchArm.{ pattern, body: b.joined(variant_pieces(v.name, payloads)) }
+      }
+      b.expr(.Match(value, arms), .String)
+    },
+    .Alias(_, _, _) => return .None,
+  }
+  .Some(.{ params: [.{ local: value_id, ty }], body })
+}
+
+// The record in `Moved(.{ x: Int })` has no name of its own, and its variant is named already.
+fn record_name(env: ResolvedEnv, tid: TypeId) String {
+  name := env.declared_type_name(tid)
+
+  if name.contains(".") {
+    ""
+  } else {
+    "${name} "
+  }
+}
+
+fn record_pieces(name: String, fields: Vector<(String, CoreExpr)>) Vector<Piece> {
+  if fields.is_empty() {
+    return [.Written("${name}{}")]
+  }
+
+  pieces: Vector<Piece> = []
+
+  for (field, value), i in fields {
+    before := if i == 0 {
+      "${name}{ "
+    } else {
+      ", "
+    }
+    pieces = .append(.Written("${before}${field}: ")).append(.Value(value))
+  }
+
+  pieces.append(.Written(" }"))
+}
+
+fn variant_pieces(name: String, payloads: Vector<CoreExpr>) Vector<Piece> {
+  if payloads.is_empty() {
+    return [.Written(name)]
+  }
+
+  pieces: Vector<Piece> = [.Written("${name}(")]
+
+  for payload, i in payloads {
+    if i > 0 {
+      pieces = .append(.Written(", "))
+    }
+
+    pieces = .append(.Value(payload))
+  }
+
+  pieces.append(.Written(")"))
+}
+
+fn expr(b: TextBuilder, kind: CoreExprKind, ty: MonoType) CoreExpr {
+  .{ kind, ty, span: b.span }
+}
+
+fn call(b: TextBuilder, func: FuncId, args: Vector<CoreExpr>) CoreExpr {
+  b.expr(.Call(b.expr(.GlobalFunc(func), .Void), args), .String)
+}
+
+// The same that `"..${value}.."` becomes.
+fn joined(b: TextBuilder, pieces: Vector<Piece>) CoreExpr {
+  texts := pieces.map(fn(piece) {
+    case piece {
+      .Written(text) => b.expr(.LitStr(text), .String),
+      .Value(value) => b.text_of_part(value),
+    }
+  })
+  texts
+    .slice(1, texts.len())
+    .fold(
+      texts[0],
+      fn(before, text) {
+        b.call(b.ops.concat, [before, text])
+      },
+    )
+}
+
+/// The body of `String.from_part` for the type of `value`, its parameter.
+pub fn part_text_body(env: ResolvedEnv, ops: TextOps, value: CoreExpr) CoreExpr {
+  TextBuilder.{ env, ops, span: value.span }.text_of_part(value)
+}
+
+// A string that is a part of another value is shown as in source code. This is the one place that says so.
+fn text_of_part(b: TextBuilder, value: CoreExpr) CoreExpr {
+  case value.ty {
+    .String => b.call(b.ops.quoted.unwrap(), [value]),
+    _ => b.expr(.ContractCall(.Stringify, "to_string", value, []), .String),
+  }
+}

@@ -1,5 +1,5 @@
 /// Return a new dict with key set to value.
-pub fn set<K, V>(d: Dict<K, V>, k: K, v: V) Dict<K, V> {
+pub fn set<K, V>(d: Dict<K, V>, key: K, value: V) Dict<K, V> {
   d
 }
 
@@ -24,17 +24,17 @@ pub fn is_empty<K, V>(d: Dict<K, V>) Bool {
 }
 
 /// Return true when key exists in the dict.
-pub fn has<K, V>(d: Dict<K, V>, k: K) Bool {
+pub fn has<K, V>(d: Dict<K, V>, key: K) Bool {
   false
 }
 
 /// Return the value for key, or None if absent.
-pub fn get<K, V>(d: Dict<K, V>, k: K) Option<V> {
+pub fn get<K, V>(d: Dict<K, V>, key: K) Option<V> {
   .None
 }
 
 /// Return a new dict with key removed.
-pub fn remove<K, V>(d: Dict<K, V>, k: K) Dict<K, V> {
+pub fn remove<K, V>(d: Dict<K, V>, key: K) Dict<K, V> {
   d
 }
 

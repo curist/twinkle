@@ -63,7 +63,7 @@ pub fn code_action_provider(client: ClientCapabilities) json.Json {
   }
 
   json.object([
-    ("codeActionKinds", .Array([.Str("quickfix"), .Str("refactor.move")])),
+    ("codeActionKinds", .Array([.Str("quickfix"), .Str("refactor.move"), .Str("refactor.rewrite")])),
     ("resolveProvider", .Bool(true)),
   ])
 }

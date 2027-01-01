@@ -4,6 +4,9 @@
 
 pub type RuleInfo = .{ brief: String, detailed: String }
 
+/// Rules that are only used where somebody asks for their fix: our own code does not follow them yet.
+pub off := ["unnamed-bool"]
+
 pub fn describe(rule: String) RuleInfo? {
   case rule {
     "direct-rebinding" => .Some(
@@ -212,12 +215,108 @@ pub fn describe(rule: String) RuleInfo? {
           \\records, tuples, vectors, variants and closures made of them. An
           \\arithmetic, comparison or bitwise operator is also reported if a call is
           \\an operand, as in `log(total) - total`: the call can have an effect, but
-          \\its result is lost. A call by itself is not, nor is an index or a division
-          \\that can stop the program, nor a comparison or interpolation of a type
-          \\that can bring its own function for it. The rule is report-only.
+          \\its result is lost. It does not report an index or a division that can stop the program,
+          \\or a comparison or interpolation of a type that can bring its own function for it.
+          \\
+          \\Of calls it knows the methods of built-in types that give a changed value: `xs.append(1)`
+          \\does not change `xs`, so write `xs = xs.append(1)`. And it knows the functions of the same
+          \\module that are made of nothing but such expressions. The rule is report-only.
           \\
           \\An `Option` that is only named or written down is reported by
           \\this rule and not by `unused-must-use`.
+        ,
+      },
+    ),
+    "void-name" => .Some(
+      .{
+        brief: "a name for a value of type `Void`, which has nothing in it",
+        detailed:
+          \\`Void` has a single value, so a variable of that type tells nothing. Write the
+          \\expression as a statement of its own:
+          \\
+          \\    // Avoid
+          \\    x := println("hi")
+          \\    y := if ready { start() }
+          \\
+          \\    // Prefer
+          \\    println("hi")
+          \\    if ready { start() }
+          \\
+          \\In a pattern or a loop, leave the name out, or write `_`:
+          \\
+          \\    // Avoid
+          \\    case save() { .Ok(v) => ..., .Err(e) => ... }
+          \\
+          \\    // Prefer
+          \\    case save() { .Ok => ..., .Err(e) => ... }
+          \\
+          \\A type parameter is not reported, even if it stands for `Void` somewhere.
+        ,
+      },
+    ),
+    "stale-capture" => .Some(
+      .{
+        brief: "a closure or `defer` keeps the value from before a change",
+        detailed:
+          \\A closure takes the values of the variables around it when it is made, and a `defer`
+          \\when it is reached. A new value that a variable gets after that is not in there:
+          \\
+          \\    // Avoid
+          \\    count := 0
+          \\    show := fn() { println(count) }
+          \\    count = 1
+          \\    show()               // 0
+          \\
+          \\    // Prefer, if it can be made after the change
+          \\    count = 1
+          \\    show := fn() { println(count) }
+          \\
+          \\    // Prefer, if it is to see each change
+          \\    count := Cell.new(0)
+          \\    show := fn() { println(count.get()) }
+          \\    count.set(1)
+          \\
+          \\If the old value is what you want, give it a name: `before := count`.
+          \\A closure that is only given to a call, as in `xs.map(fn(x) { x + count })`, is fine.
+        ,
+      },
+    ),
+    "uncalled-main" => .Some(
+      .{
+        brief: "nothing calls `main`, so it does not run",
+        detailed:
+          \\A program runs the statements at its top level, from the first to the last.
+          \\A function `main` is one like all others, and only runs if something calls it:
+          \\
+          \\    // Avoid
+          \\    fn main() { println("hi") }
+          \\
+          \\    // Prefer
+          \\    println("hi")
+          \\
+          \\To keep the function, for instance to leave it with `return` or `try`, call it at
+          \\the end of the file. A `pub fn main` is not reported, as another module or the
+          \\host can call it.
+        ,
+      },
+    ),
+    "unnamed-bool" => .Some(
+      .{
+        brief: "a bare `true` or `false` among other arguments does not say what it is for",
+        detailed:
+          \\Only who knows the function knows what is true here. The name of the
+          \\parameter says it:
+          \\
+          \\    // Avoid
+          \\    references_to(snap, target, true)
+          \\
+          \\    // Prefer
+          \\    references_to(snap, target, include_declaration: true)
+          \\
+          \\What counts is the type in the declaration, so `seen.set(key, true)` is fine for
+          \\a `Dict<String, Bool>`. A single argument is not reported either.
+          \\
+          \\The rule is off for now. `twk lint --fix-unnamed-bool` writes the names.
         ,
       },
     ),
@@ -268,9 +367,9 @@ pub fn describe(rule: String) RuleInfo? {
     ),
     "prefer-multiline-string" => .Some(
       .{
-        brief: "a multi-line string built by chaining `.concat` string literals should use a `\\\\` literal",
+        brief: "a multi-line string built from chained string literals should use a `\\\\` literal",
         detailed:
-          \\Building a multi-line constant by chaining `.concat` over string
+          \\Building a multi-line constant by chaining `+` or `.concat` over string
           \\literals (each ending in `\n`) reads worse than a `\\` multi-line
           \\string literal: the `\\` form is raw (no `\n`/`\"` escaping) with one
           \\source line per logical line. The rule fires only on a fully-constant
@@ -316,6 +415,30 @@ pub fn describe(rule: String) RuleInfo? {
           \\`Void` when no predicate matches, while a no-default `case` traps
           \\on an unmatched value, so no-default conds are intentionally left
           \\alone to preserve source meaning.
+        ,
+      },
+    ),
+    "lost-parameter-change" => .Some(
+      .{
+        brief: "a parameter gets a new value that nothing reads, and the caller does not see it",
+        detailed:
+          \\Values do not change. `user.name = "b"` makes a new record and gives it the name
+          \\`user`, here inside of the function only. The caller keeps the old one. Return the
+          \\new value, and take it at the call:
+          \\
+          \\    // Avoid
+          \\    fn rename(user: User) { user.name = "b" }
+          \\    rename(ann)
+          \\
+          \\    // Prefer
+          \\    fn rename(user: User) User {
+          \\      user.name = "b"
+          \\      user
+          \\    }
+          \\    ann = rename(ann)
+          \\
+          \\The same goes for `xs.append(1)`, whose result nobody uses. A change is only
+          \\reported if it is certain that nothing reads the parameter after it.
         ,
       },
     ),
@@ -424,6 +547,24 @@ pub fn describe(rule: String) RuleInfo? {
           \\`else`, and imperative chains — branches with multiple statements or
           \\an early `break`/`return` — are left alone, since those read fine as
           \\`if`/`else if` and would not be pure `cond` arms.
+        ,
+      },
+    ),
+    "unused-contract-function" => .Some(
+      .{
+        brief: "this function looks like the text or the equality of its type, and is neither",
+        detailed:
+          \\A type says how it is printed with a function `to_string` in its own file,
+          \\and how it is compared with `eq`. Only one that takes and returns what the
+          \\contract asks for counts. Any other one is just a function of that name,
+          \\and the compiler goes by the parts of the value:
+          \\
+          \\    // Avoid: `println(user)` shows all fields
+          \\    fn to_string(u: User, indent: Int) String { ... }
+          \\
+          \\    // Prefer: another name for another function
+          \\    fn indented(u: User, indent: Int) String { ... }
+          \\    fn to_string(u: User) String { u.indented(0) }
         ,
       },
     ),

@@ -224,7 +224,8 @@ test "results without a type" {
   )
 
   if found.len() > 0
-    and found.all(fn(m) { m.contains("/b.tw: ") }) and found[0].contains("cannot interpolate") {} else {
+    and found.all(fn(m) { m.contains("/b.tw: ") })
+    and found.any(fn(m) { m.contains("cannot interpolate") }) {} else {
     try assert.fail("${found}")
   }
 }
@@ -416,7 +417,7 @@ test "names do not arrive" {
   for (a, expected) in [
     ("use b\npub fn g() { x: D = b.mk()\n x.n }", "undefined type"),
     ("use b.{D, mk}\npub fn g() { x: D = mk()\n x.n }", "module `b` has no `D`"),
-    ("use b\npub fn g() { get(b.mk()) }", "undefined variable"),
+    ("use b\npub fn g() { get(b.mk()) }", "there is no function `get`"),
     ("use b\npub fn g() { d.get(b.mk()) }", "undefined variable"),
     ("use b\npub fn g() { D.get(b.mk()) }", "undefined variable"),
     ("use b\npub fn g() { b.D.get(b.mk()) }", ""),

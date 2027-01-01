@@ -22,7 +22,7 @@ use compiler.codegen.wasm_plan_types.{
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.parts
-use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_resolved_type_params}
+use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, plain_field, plain_resolved_type_params}
 use compiler.symbol_names.{constant}
 use compiler.type_util.{subst_type_params}
 
@@ -364,11 +364,7 @@ fn register_named_dependencies(
         view_def: ResolvedTypeDef = .Record(
           "View",
           plain_resolved_type_params(["C"]),
-          [
-            .{ name: "source", ty: source_ty },
-            .{ name: "start", ty: .Int },
-            .{ name: "count", ty: .Int },
-          ],
+          [plain_field("source", source_ty), plain_field("start", .Int), plain_field("count", .Int)],
         )
         view_def
       } else {

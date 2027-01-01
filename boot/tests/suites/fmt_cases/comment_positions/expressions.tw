@@ -35,6 +35,11 @@ called := apply(fn(a, b) { a * b }, 4) + twice(fn(a) {
 folded := xs.fold(0, fn(acc: Int, v) {
   acc + v
 })
+named := apply(n: x, f: fn(a, b) { a - b })
+short := label.pad_start(fill: label, width:
+  size)
+n := 3
+shortest := twice(f: fn(x) { apply(fn(a, b) { a + b }, n:) })
 (one, some) := (x, Option.Some(label))
 nested := "out ${"in ${x + 1}"} ${xs.len()}"
 block := \\first ${x}
@@ -45,5 +50,5 @@ listed := [
   ,
   "three",
 ]
-println("${sum} ${flags} ${bits} ${mixed} ${size} ${deep} ${called} ${folded}")
+println("${sum} ${flags} ${bits} ${mixed} ${size} ${deep} ${called} ${folded} ${named} ${short} ${shortest}")
 println("${one} ${some} ${nested} ${block} ${listed} ${point.y} ${item.tags} ${item.label}")

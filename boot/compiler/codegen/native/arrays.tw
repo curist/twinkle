@@ -9,7 +9,7 @@ use compiler.codegen.native.agreed
 use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects.{Shape, bytes_of, size_of_header}
 use compiler.codegen.native.references
-use compiler.codegen.native.references.{Program, allocate, at, can_write, changes, check_null}
+use compiler.codegen.native.references.{Program, allocate, at, can_write, changes}
 use compiler.codegen.native.shared
 use compiler.codegen.native.ssa.{Value, Width}
 use compiler.codegen.native.symbols.{of_data}
@@ -40,18 +40,18 @@ fn width_of_element(s: Shape) Width {
 }
 
 fn length_of(b: Making, array: Value) Making {
-  b.push_op(.Int32, .Read(at(array, place_of_length), .Bytes4, .Never))
+  b.push_op(.Int32, .Read(at(array, place_of_length), .Bytes4, .Never, .Length))
 }
 
-pub fn length(b: Making) Making {
+pub fn length(p: Program, b: Making) Making {
   array := b.peek(0)
-  b = check_null(b, array).drop_operands(1)
+  b = p.check_null(b, array).drop_operands(1)
   length_of(b, array)
 }
 
 /// Where the element is, without the header. Traps if there is none.
-fn place_of(b: Making, width: Width, array: Value, index: Value) (Making, Value) {
-  b = check_null(b, array).push(index)
+fn place_of(p: Program, b: Making, width: Width, array: Value, index: Value) (Making, Value) {
+  b = p.check_null(b, array).push(index)
   b = length_of(b, array).compare(.GreaterEqualUnsigned).trap_if_top(.IndexOutOfBounds)
   b = .push(index).convert(.Int64, .WithZeros)
   shift := case width {
@@ -70,13 +70,13 @@ fn place_of(b: Making, width: Width, array: Value, index: Value) (Making, Value)
 
 pub fn get(p: Program, b: Making, sym: String) Result<Making, String> {
   element := element_of(p, sym).element.unwrap()
-  (after, place) := place_of(b, element.width, b.peek(1), b.peek(0))
+  (after, place) := place_of(p, b, element.width, b.peek(1), b.peek(0))
   .Ok(
     after
       .drop_operands(2)
       .push_typed(
         unpacked(element.def.ty),
-        .Read(at(place, size_of_header), element.width, changes(element.def)),
+        .Read(at(place, size_of_header), element.width, changes(element.def), .Anything),
       ),
   )
 }
@@ -84,7 +84,7 @@ pub fn get(p: Program, b: Making, sym: String) Result<Making, String> {
 pub fn set(p: Program, b: Making, sym: String) Result<Making, String> {
   element := element_of(p, sym).element.unwrap()
   try can_write(element.def)
-  (after, place) := place_of(b, element.width, b.peek(2), b.peek(1))
+  (after, place) := place_of(p, b, element.width, b.peek(2), b.peek(1))
   v := b.peek(0)
   how := shared.writing_element(element.def, p.switches)
   shared.write(after.drop_operands(3), how, at(place, size_of_header), element.width, v)
@@ -93,7 +93,7 @@ pub fn set(p: Program, b: Making, sym: String) Result<Making, String> {
 pub fn compare_and_swap(p: Program, b: Making, sym: String) Result<Making, String> {
   element := element_of(p, sym).element.unwrap()
   try can_write(element.def)
-  (after, place) := place_of(b, element.width, b.peek(3), b.peek(2))
+  (after, place) := place_of(p, b, element.width, b.peek(3), b.peek(2))
   after = references.swap(after, at(place, size_of_header), element.width)
   done := after.peek(0)
   .Ok(after.drop_operands(3).push(done))
@@ -221,7 +221,7 @@ pub fn copy(p: Program, b: Making, to: String, from: String) Result<Making, Stri
   }
   try can_write(target.def)
   values := b.top(5)
-  b = check_null(b, values[0])
-  b = check_null(b, values[2])
+  b = p.check_null(b, values[0])
+  b = p.check_null(b, values[2])
   .Ok(call(b.drop_operands(5), agreed.copy_array, [bytes_of(target.width)], values, .None))
 }

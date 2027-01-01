@@ -1,0 +1,266 @@
+//! `a + b` is `a.concat(b)` for values that are not numbers.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+header: String =
+  \\use @std.proc
+  \\trace: Cell<String> = Cell.new("")
+  \\fn traced<T>(name: String, value: T) T {
+  \\  trace.update(fn(t) { t.concat(name) })
+  \\  value
+  \\}
+  \\type Path = .{ parts: Vector<String> }
+  \\fn concat(a: Path, b: Path) Path { .{ parts: a.parts.concat(b.parts) } }
+  \\fn path(part: String) Path { .{ parts: [part] } }
+  \\type Shape = { Dot, Circle(Int) }
+  \\type Name = String
+  \\fn twice<T: Concat>(x: T) T { x + x }
+  \\fn sum<T: Concat>(first: T, rest: Vector<T>) T { rest.fold(first, fn(a, b) { a + b }) }
+  \\fn expect(ok: Bool, n: Int) Void { if !ok { proc.exit(n) } }
+  \\
+
+// The same code at top level and in a function.
+fn assert_holds(body: String, checks: Vector<String>) Result<Void, String> {
+  code := collect check, i in checks {
+    "expect(${check}, ${i + 1})"
+  }
+  text := "${body}\n${code.join("\n")}"
+
+  for program in [text, "fn run() Void {\n${text}\n}\nrun()"] {
+    case codegen_harness.run_exit_code("${header}${program}\nproc.exit(0)") {
+      .Ok(0) => {},
+      .Ok(n) => try assert.fail("${checks[n - 1]} is false, after ${body}"),
+      .Err(message) => try assert.fail("${message}: ${program}"),
+    }
+  }
+
+  .Ok
+}
+
+fn assert_rejected(code: String, title: String, help: String) Result<Void, String> {
+  message := case codegen_harness.codegen_src(header.concat(code)) {
+    .Ok(_) => try assert.fail("no error: ${code}"),
+    .Err(message) => message,
+  }
+  try assert.str_contains(message, title)
+  try assert.str_contains(message, help)
+  assert.equal(message.count("error"), 1)
+}
+
+test "strings" {
+  try assert_holds(
+    "a := \"a\"\nname: Name = \"n\"\nlong := \"\"\nfor i in 0..100 { long = long + \"x\" + a }",
+    [
+      "a + \"b\" == \"ab\"",
+      "a + \"\" + \"c\" == \"ac\"",
+      "a + (\"b\" + \"c\") == \"abc\"",
+      "name + a == \"na\"",
+      "(a + \"b\").len() == 2",
+      "\"\${a + a}!\" == \"aa!\"",
+      "long.len() == 200 and long.starts_with(\"xaxa\")",
+    ],
+  )
+}
+
+test "vectors and the type of an open operand" {
+  try assert_holds(
+    "b := \"a\".utf8_bytes()\nshapes: Vector<Shape> = []\ndots := shapes + [.Dot] + [.Circle(2)]\nmade: Vector<Byte> = [1] + [2] + [3]\nstarted: Vector<Shape> = [] + [.Dot]\nfs := [fn(n: Int) { n + 1 }] + [fn(n) { n * 2 }]",
+    [
+      "[1] + [2, 3] == [1, 2, 3]",
+      "[] + [1] == [1]",
+      "[1] + [] == [1]",
+      "(b + [98]).len() == 2",
+      "([98] + b)[1] == 97",
+      "made.len() == 3",
+      "started == [Shape.Dot]",
+      "dots == [Shape.Dot, .Circle(2)]",
+      "[.Dot] + dots == [Shape.Dot, .Dot, .Circle(2)]",
+      "fs[1](4) + fs[0](1) == 10",
+      "[[1]] + [[]] == [[1], []]",
+    ],
+  )
+}
+
+test "a type with its own function" {
+  try assert_holds(
+    "p := path(\"a\") + path(\"b\") + .{ parts: [\"c\"] }",
+    ["p.parts == [\"a\", \"b\", \"c\"]", "twice(p).parts.len() == 6"],
+  )
+}
+
+test "a type parameter with the bound" {
+  try assert_holds(
+    "",
+    [
+      "twice(\"ab\") == \"abab\"",
+      "twice([1]) == [1, 1]",
+      "sum(\"\", [\"a\", \"b\"]) == \"ab\"",
+      "sum(path(\"a\"), [path(\"b\")]).parts == [\"a\", \"b\"]",
+    ],
+  )
+}
+
+test "a generic type with its own function" {
+  // `concat` has a bound of its own.
+  source :=
+    \\use @std.proc
+    \\type Log<T> = .{ entries: Vector<T> }
+    \\fn concat<T: Ord>(a: Log<T>, b: Log<T>) Log<T> { .{ entries: a.entries.concat(b.entries).sort() } }
+    \\fn twice<T: Concat>(x: T) T { x + x }
+    \\fn log<T>(x: T) Log<T> { .{ entries: [x] } }
+    \\both := log(2) + log(1)
+    \\texts := twice(log("x") + log("a"))
+    \\proc.exit(if both.entries == [1, 2] and texts.entries.join("") == "aaxx" { 0 } else { 1 })
+  try assert.equal(try codegen_harness.run_exit_code(source), 0)
+  try assert.err_contains(
+    codegen_harness.codegen_src(source.concat("\nno := log(true) + log(false)")),
+    "`+` does not work on `Log<Bool>`",
+  )
+}
+
+test "what the function needs is asked for where `+` is used" {
+  source :=
+    \\type Few<T> = .{ xs: Vector<T> }
+    \\fn concat<T>(a: Few<T>, b: Few<T>) Few<T> { .{ xs: Set.from_vector(a.xs + b.xs).to_vector() } }
+    \\fn few<T>(x: T) Few<T> { .{ xs: [x] } }
+    \\
+  try assert.is_ok(codegen_harness.codegen_src(source.concat("x := few(1) + few(1)")))
+  try assert.err_contains(
+    codegen_harness.codegen_src(source.concat("x := few(1.5) + few(1.5)")),
+    "`Float` cannot be an element of a `Set`",
+  )
+}
+
+test "operands are evaluated once, from left to right" {
+  try assert_holds(
+    "r := traced(\"1\", \"a\") + traced(\"2\", \"b\") + traced(\"3\", \"c\")",
+    ["r == \"abc\"", "trace.get() == \"123\""],
+  )
+}
+
+test "`+` binds as it does between numbers" {
+  try assert_holds(
+    "a := \"a\"\nn := 3",
+    ["a + \"b\" == \"ab\" and n + 1 == 4", "[n + 1] + [n * 2 - 1] == [4, 5]", "-1 + n * 2 == 5"],
+  )
+}
+
+test "a closure takes its types from a use" {
+  try assert_holds(
+    "join := fn(x, y) { x + y }\ngreet := fn(x) { \"hi \" + x }",
+    ["join(\"a\", \"b\") == \"ab\"", "greet(\"you\") == \"hi you\""],
+  )
+  try assert_holds("join := fn(x, y) { x + y }", ["join(1, 2) == 3"])
+
+  // The result tells it before anything is called.
+  try assert_holds(
+    "measure := fn(x, y) {\n s: String = x + y\n s.len() * 10 + x.len()\n}",
+    ["measure(\"ab\", \"c\") == 32"],
+  )
+}
+
+test "an operand that never completes" {
+  for code in [
+    "error(\"stop\") + \"a\"",
+    "path(\"a\") + error(\"stop\")",
+    "error(\"stop\") + path(\"a\")",
+  ] {
+    try assert.is_ok(codegen_harness.codegen_src("${header}x := ${code}"))
+  }
+}
+
+test "no value is converted" {
+  help := "write `\"\${a}\${b}\"`"
+
+  for (code, types) in [
+    ("x := \"a\" + 1", "`String` and `Int`"),
+    ("x := 1.5 + \"a\"", "`Float` and `String`"),
+    ("x := \"a\" + 1 + \"b\"", "`String` and `Int`"),
+    ("x := [1] + \"a\"", "`Vector<Int>` and `String`"),
+  ] {
+    try assert_rejected(code, "`+` does not work on ${types}", help)
+  }
+
+  try assert_rejected(
+    "x := [1] + 2",
+    "`+` does not work on `Vector<Int>` and `Int`",
+    "`xs.append(x)` adds one element",
+  )
+  try assert_rejected(
+    "x := [1] + [\"a\"]",
+    "`+` does not work on `Vector<Int>` and `Vector<String>`",
+    "both sides need the same type",
+  )
+  try assert_rejected(
+    "x := path(\"a\") + 1",
+    "`+` does not work on `Path` and `Int`",
+    "both sides need the same type",
+  )
+}
+
+test "a type without the contract" {
+  try assert_rejected(
+    "x := Shape.Dot + Shape.Dot",
+    "`+` does not work on `Shape`, which does not satisfy `Concat`",
+    "`pub fn concat(a: Shape, b: Shape) Shape`",
+  )
+  try assert_rejected(
+    "fn f<T>(x: T) T { x + x }",
+    "`+` does not work on `T`, which does not satisfy `Concat`",
+    "Concat",
+  )
+  try assert_rejected(
+    "x := true + false",
+    "`+` does not work on `Bool` and `Bool`",
+    "`+` adds numbers",
+  )
+  try assert_rejected(
+    "x := \"a\" - \"b\"",
+    "`-` does not work on `String` and `String`",
+    "only works on numbers",
+  )
+
+  // A method of this name with another shape does not count.
+  try assert.err_contains(
+    codegen_harness.codegen_src(
+      "type Odd = .{ n: Int }\nfn concat(a: Odd) Odd { a }\nx := Odd.{ n: 1 } + Odd.{ n: 2 }",
+    ),
+    "`+` does not work on `Odd`, which does not satisfy `Concat`",
+  )
+
+  // Numbers have `+` without it.
+  try assert_rejected(
+    "x := twice(1)",
+    "`Int` does not satisfy `Concat` required by `twice<T: Concat>`",
+    "",
+  )
+}
+
+// Whatever makes `text = text.concat(..)` in a loop cheap does the same for `+`.
+test "`+` compiles to what `concat` compiles to" {
+  for (plus, call) in [
+    ("\"a\" + s + \"c\"", "\"a\".concat(s).concat(\"c\")"),
+    ("s + s", "s.concat(s)"),
+  ] {
+    try assert.equal(
+      try codegen_harness.user_func_wat(in_loop("String", "\"\"", plus), "f"),
+      try codegen_harness.user_func_wat(in_loop("String", "\"\"", call), "f"),
+    )
+  }
+
+  try assert.equal(
+    try codegen_harness.user_func_wat(in_loop("Vector<Int>", "[]", "s + [1]"), "f"),
+    try codegen_harness.user_func_wat(in_loop("Vector<Int>", "[]", "s.concat([1])"), "f"),
+  )
+
+  // Numbers need no function for it.
+  try assert.is_false(
+    (try codegen_harness.user_func_wat(in_loop("Int", "0", "s + 2"), "f")).contains("concat"),
+  )
+}
+
+fn in_loop(ty: String, start: String, step: String) String {
+  "use @std.proc\nfn f(n: Int) ${ty} {\n s: ${ty} = ${start}\n i := 0\n for i < n {\n s = ${step}\n i = .inc()\n }\n s\n}\nx := f(3)\nproc.exit(if x == f(4) { 1 } else { 0 })\n"
+}

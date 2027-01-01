@@ -7,6 +7,7 @@ use compiler.ast
 use compiler.lexer
 use compiler.parser
 use compiler.query.diag_render
+use compiler.tokens
 use lib.source.diagnostics as diag
 use lib.source.registry
 use tests.helpers.codegen_harness
@@ -594,7 +595,7 @@ pub fn suite() runner.Suite {
               try assert.equal(variants.len(), 3)
               try assert.is_none(variants[0].tag)
               try case variants[1].tag {
-                .Some(n) => assert.equal(n, 5),
+                .Some(tag) => assert.equal(tag.value, 5),
                 .None => assert.fail("expected B to carry an explicit tag"),
               }
               assert.is_none(variants[2].tag)
@@ -614,11 +615,11 @@ pub fn suite() runner.Suite {
           .Type(t) => case t.def {
             .Sum(variants) => {
               try case variants[0].tag {
-                .Some(n) => assert.equal(n, 0),
+                .Some(tag) => assert.equal(tag.value, 0),
                 .None => assert.fail("expected Ok to carry a tag"),
               }
               case variants[1].tag {
-                .Some(n) => assert.equal(n, 0 - 32601),
+                .Some(tag) => assert.equal(tag.value, 0 - 32601),
                 .None => assert.fail("expected NotFound to carry a tag"),
               }
             },
@@ -654,7 +655,7 @@ pub fn suite() runner.Suite {
         case parsed.value.items[0] {
           .Type(t) => case t.def {
             .Sum(variants) => case variants[0].tag {
-              .Some(n) => assert.equal(n, 5),
+              .Some(tag) => assert.equal(tag.value, 5),
               .None => assert.fail("expected A to keep its tag"),
             },
             _ => assert.fail("expected sum type def"),
@@ -2635,6 +2636,18 @@ pub fn suite() runner.Suite {
       fn() { assert_snapshot("tests/parser_errors/semicolon_between_statements.tw") },
     )
     .test(
+      "snapshot: wrong_first_letter_type",
+      fn() { assert_snapshot("tests/parser_errors/wrong_first_letter_type.tw") },
+    )
+    .test(
+      "snapshot: wrong_first_letter_field",
+      fn() { assert_snapshot("tests/parser_errors/wrong_first_letter_field.tw") },
+    )
+    .test(
+      "snapshot: wrong_first_letter_variable",
+      fn() { assert_snapshot("tests/parser_errors/wrong_first_letter_variable.tw") },
+    )
+    .test(
       "snapshot: semicolon_in_lists",
       fn() { assert_snapshot("tests/parser_errors/semicolon_in_lists.tw") },
     )
@@ -2903,4 +2916,52 @@ pub fn suite() runner.Suite {
         .Ok
       },
     )
+    .test(
+      "the list of keywords has the words that the lexer knows",
+      fn() {
+        source := try fs.read_text("boot/compiler/tokens.tw").map_err(fn(_) { "cannot read it" })
+        after := try source
+          .split("pub fn keyword_or_ident(")
+          .get(1)
+          .ok_or("no function for the words")
+        known := quoted(after.split("_ => .Ident")[0], "\"")
+
+        try assert.equal(tokens.keywords, known)
+        try assert.equal(tokens.keywords.filter(fn(word) { !tokens.is_keyword(word) }), [])
+        .Ok
+      },
+    )
+    .test(
+      "the grammar for editors reserves the keywords of the parser",
+      fn() {
+        grammar := try fs
+          .read_text("tree-sitter-twinkle/grammar.js")
+          .map_err(fn(_) { "cannot read it" })
+        after := try grammar.split("global: $ => [").get(1).ok_or("no list of reserved words")
+        list := after.split("]")[0]
+        reserved := quoted(list, "'")
+
+        no_keywords := reserved.filter(fn(word) { !tokens.is_keyword(word) })
+        try assert.equal(no_keywords, [])
+        missing := quoted(grammar, "'").filter(fn(word) { tokens.is_keyword(word)
+          and !reserved.contains(word) })
+        try assert.equal(missing, [])
+        .Ok
+      },
+    )
+}
+
+/// What stands between two of `quote`, on each line by itself.
+fn quoted(text: String, quote: String) Vector<String> {
+  words: Vector<String> = []
+
+  for line in text.split("\n") {
+    for part, i in line.split(quote) {
+      if i % 2 == 1 {
+        words = .append(part)
+      }
+    }
+  }
+
+  words
 }

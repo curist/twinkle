@@ -1,0 +1,105 @@
+//! Record literals in an editor: which fields can still be written at the cursor, and what they have if they are not.
+
+use compiler.ast.{Block, Expr, RecordEntry, Stmt}
+use compiler.function_id.{FunctionId}
+use compiler.query.declaration_text.{field_text}
+use compiler.query.find_inside
+use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.written_arguments.{argument_at}
+use compiler.type_util.{subst_type_params_lenient}
+
+/// `text` is the field as its type declares it, as `host: String = "::1"`.
+pub type OpenField = .{ name: String, text: String }
+
+/// The fields that the entry at `offset` could be for. Those that have to be written come first. None if the first word of
+/// the entry is complete.
+pub fn open_fields(snap: SemanticSnapshot, offset: Int, source: String) Vector<OpenField> {
+  fields_at(snap, offset, source).unwrap_or([])
+}
+
+fn fields_at(snap: SemanticSnapshot, offset: Int, source: String) Vector<OpenField>? {
+  parsed := try snap.parsed
+  typed := try snap.typed
+  (record, entries) := try find_inside.in_code(
+    parsed.module.items,
+    fn(block) { literal_in_block(block, offset) },
+    fn(stmt) { literal_in_stmt(stmt, offset) },
+    fn(e) { literal_in_expr(e, offset) },
+  )
+
+  if !argument_at(source, record.span.start(), offset).can_begin {
+    return .None
+  }
+
+  (tid, args) := case typed.env.expand_aliases(try typed.type_map[record.id]) {
+    .Named(tid, args) => (tid, args),
+    _ => return .None,
+  }
+  (params, fields) := case try typed.env.visible_type_def(tid) {
+    .Record(_, params, fields) => (params, fields),
+    _ => return .None,
+  }
+  others := entries.filter(fn(e) { offset < e.span.start() or offset > e.span.end() })
+  open := fields.filter(fn(f) { !others.any(fn(e) { e.name == f.name }) })
+  in_order := open
+    .filter(fn(f) { f.default.is_none() })
+    .concat(open.filter(fn(f) { f.default.is_some() }))
+
+  .Some(
+    in_order.map(fn(f) {
+      ty := subst_type_params_lenient(f.ty, params, args)
+      default := f.default.and_then(fn(id) { default_text(snap, id) })
+      .{ name: f.name, text: field_text(typed.env, f, ty, default) }
+    }),
+  )
+}
+
+/// The default of a field as its module has it, at the time of the last check. `function` computes it.
+pub fn default_text(snap: SemanticSnapshot, function: FunctionId) String? {
+  checked := try snap.cache.last_checked(snap.canonical_path)
+  docs := try checked.docs[function.module]
+  docs.defaults[function.name]
+}
+
+// ── The innermost literal around a place ────────────────────────────
+type Literal = (Expr, Vector<RecordEntry>)
+
+fn literal_in_block(block: Block, offset: Int) Literal? {
+  if !block.span.contains(offset) {
+    return .None
+  }
+
+  find_inside.in_block(
+    block,
+    fn(stmt) { literal_in_stmt(stmt, offset) },
+    fn(e) { literal_in_expr(e, offset) },
+  )
+}
+
+fn literal_in_stmt(stmt: Stmt, offset: Int) Literal? {
+  find_inside.in_stmt(
+    stmt,
+    fn(e) { literal_in_expr(e, offset) },
+    fn(block) { literal_in_block(block, offset) },
+  )
+}
+
+fn literal_in_expr(expr: Expr, offset: Int) Literal? {
+  if offset <= expr.span.start() or offset > expr.span.end() {
+    return .None
+  }
+
+  find_inside
+    .in_expr(
+      expr,
+      fn(e) { literal_in_expr(e, offset) },
+      fn(block) { literal_in_block(block, offset) },
+    )
+    .or_else(fn() {
+      case expr.kind {
+        .Record(entries) => .Some((expr, entries)),
+        .NamedRecord(_, entries) => .Some((expr, entries)),
+        _ => .None,
+      }
+    })
+}

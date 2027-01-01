@@ -93,6 +93,39 @@ twk lint file.tw
 twk lint --only=unused-vars file.tw
 ```
 
+### Rules about values that are lost
+
+- `unused-value`: a value is computed and dropped. This includes `xs.append(1)`, which does not
+  change `xs`, and a call of a function of the same module that does nothing but compute.
+- `lost-parameter-change`: a parameter gets a new value that nothing reads, as in
+  `fn rename(u: User) { u.name = "b" }`. Only what is certain is reported: nothing after the
+  change or in a loop around it mentions the parameter, and no closure or `defer` does.
+- `void-name`: `x := println("hi")`. A name that `:=`, a pattern or a loop binds to a value of type
+  `Void` tells nothing. What counts is the type of the name, not the expression. `_` is fine, and so
+  are parameters and type parameters.
+
+### A rule about the start of a program
+
+- `uncalled-main`: a function `main` without parameters that is not `pub` and that nothing calls.
+  It does not run, as a program runs the statements at its top level.
+  `twk run` says the same of the entry, on stderr, before the program starts.
+
+### A rule about closures
+
+- `stale-capture`: a closure or a `defer` took the value of a variable, the
+  variable gets a new one, and the closure can still run after that. It has
+  the old value then. In a loop, the change can be in one round and the call in
+  the next. What a closure is only given to, as `map`, calls it at once, so it
+  counts only if its result can have the closure in it. Not seen: a closure
+  that a function or a `Cell` keeps, one that another variable got from the
+  first, and one in a pattern as `(get, set) := ...`.
+
+### A rule about calls
+
+- `unnamed-bool`: a bare `true` or `false` among several arguments, where the parameter is declared as a `Bool`. It is **off**
+  until our own code follows it: `twk lint` and `--fix` leave it out, and only `--fix-unnamed-bool` uses it. The list `off` in
+  `boot/compiler/lint_rules.tw` says so.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the
@@ -109,8 +142,7 @@ twk lint --only=unused-vars file.tw
 
 **Semantic** (requires typecheck):
 - Unused variable / function argument
-- Rebinding without use — if `x = expr` or `x.field = expr` is the last use
-  with no return or pass, warn that the update has no effect
+- Rebinding of a local variable without use (for parameters there is `lost-parameter-change`)
 - Dead pattern arm
 - Function return type can be simplified to `Void`
 
@@ -170,6 +202,23 @@ on, the check that is due or running is brought to its end, and another one foll
 
 With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
 themselves, with any client, since an edit at an old place would destroy a file.
+
+#### Inside of expressions
+
+What an editor asks for at a place or for a whole file (hints, folding, signature help, definitions, completion) goes over the syntax
+tree. Only `fold_parts` and `fold_stmt` in `boot/compiler/ast.tw` say what is inside of an expression or a statement. A search for the first
+answer goes through `boot/compiler/query/find_inside.tw`, which uses them. A query adds only what is special to it, and a new kind of expression
+works everywhere at once. `boot/tests/programs/inside_expressions.tw` asks each question inside of each kind, so add a new one there.
+
+#### References of a variant
+
+At the declaration of a variant, find references also lists the patterns that take it without its name: `_`, or a variable, where
+no earlier arm takes all values of the variant (`boot/compiler/catch_alls.tw`). That is where a variant that is added next to it would end up
+too, see [enums.md](../design/enums.md). The protocol has no way to say that a place is of another kind: a `Location` is a file
+and a range. So an editor shows the line with the `_` like any other, and for large enums there are more of these than names.
+That is why a search from a use does not list them.
+
+They are no occurrences. Rename, highlights and semantic tokens do not know them.
 
 #### Errors in files that are not open
 

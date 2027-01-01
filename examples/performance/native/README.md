@@ -19,14 +19,14 @@ target/twk run examples/performance/native/records.tw             # one program,
 ```
 
 Names of programs come before `--side`. The script builds each program once for each side and then runs the sides in turns, `--runs` times each, in the
-other order every second time. It needs Python 3, Deno, `target/twk` and macOS, as it takes the memory from
+other order every second time. It needs Python 3, Node, `target/twk` and macOS, as it takes the memory from
 `/usr/bin/time -l`. Nothing else should run meanwhile. The load of the machine is printed before and after.
 
 ### Sides
 
 | Side | What it is |
 |---|---|
-| `v8` | The program as Wasm, on the runtime of `twk run` and the V8 of Deno, but without the compiler in the same process |
+| `v8` | The program as Wasm, on the runtime of `twk run` and the V8 of Node, but without the compiler in the same process |
 | `twk` | `twk run`. Memory and start-up include the compiler |
 | `native` | The program as C, compiled with clang at `-O2` by `tools/native/build.sh`, with the collector |
 | `never_free` | `native` without the collector. It uses 5 GB before it starts, so that the time does not include what the system needs for fresh memory. The difference to `native` is what collections cost, and what is lost or won because objects lie elsewhere |
@@ -58,7 +58,7 @@ records      v8  +-  native  +-  native/v8  lowest..highest
 - **`native/v8`** is the median of the ratios of runs that followed each other. Below 1, native is faster.
   A difference means something if `lowest..highest` does not include 1, and if it is larger than what the
   same table shows for V8 against itself.
-- **Peak memory** is what the system counts for the process ("peak memory footprint"). For V8 this includes Deno.
+- **Peak memory** is what the system counts for the process ("peak memory footprint"). For V8 this includes Node.
 - **Start-up** is the time of `empty.tw` from start to exit.
 
 `PROBLEMS` at the end lists checksums that differ, programs that do not build or run, and cases whose later rounds

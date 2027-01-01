@@ -32,6 +32,7 @@ use compiler.query.semantic
 use compiler.query.semantic_tokens as query_semantic_tokens
 use compiler.query.signature_help as query_signature_help
 use compiler.query.workspace_symbols as query_workspace_symbols
+use compiler.query.write_out
 use lib.lsp.client_capabilities
 use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.code_action as lsp_code_action
@@ -59,6 +60,7 @@ use lib.project.test_files
 use lib.query.keys
 use lib.source.diagnostics as source_diagnostics
 use lib.source.identity
+use lib.source.report.{SuggestedFix}
 use lib.text.line_index
 
 /// What the next run of the diagnostics looks at. After an edit that is the syntax of the file
@@ -653,9 +655,7 @@ fn handle_references(state: State, req: protocol.Request) Step {
     .None => return state.empty_array_response_step(req),
   }
 
-  if state.is_outdated() {
-    state = .with_checked_workspace()
-  }
+  state = .still_current().unwrap_or_else(fn() { state.with_checked_workspace() })
 
   // A search looks into all modules in the cache, so what the open files lead to has to be there.
   for root, docs in by_project(state.documents.documents()) {
@@ -767,9 +767,14 @@ fn with_checked_workspace(state: State) State {
   state
 }
 
-// Whether the places that are known in other files may be wrong. A client need not tell of changes on disk, so this looks itself.
-fn is_outdated(state: State) Bool {
-  state.full_dirty or !state.query_cache.disk.is_current()
+// Nothing if the places that are known in other files may be wrong. A client need not tell of changes on disk, so this looks itself.
+fn still_current(state: State) State? {
+  if state.full_dirty {
+    return .None
+  }
+
+  state.query_cache.disk = try state.query_cache.disk.still_current()
+  .Some(state)
 }
 
 fn handle_prepare_rename(state: State, req: protocol.Request) Step {
@@ -820,20 +825,25 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   // Most renames are locals/type parameters/module aliases. Those are confined
   // to this document, so answer them from the same lightweight snapshot as
   // prepareRename and avoid warming the whole workspace. If the document has the
-  // new name already, it takes the types of the imports to tell what it means.
+  // new name already, it takes the types of the imports to tell what it means. So it
+  // does to tell which calls name a parameter.
   local_warm := state.prepare_rename_snapshot(doc)
   state = local_warm.state
   is_local := query_rename.is_document_local_rename(local_warm.snap, offset)
 
-  if is_local and !doc.text.contains(rename_params.new_name) {
+  if is_local
+    and !doc.text.contains(rename_params.new_name)
+    and !query_rename.needs_types(local_warm.snap, offset) {
     renamed := query_rename.rename(local_warm.snap, input, entries, offset, rename_params.new_name)
     return state.renamed_step(req, renamed.edits)
   }
 
-  known: semantic.SemanticSnapshot? = if state.is_outdated() {
-    .None
-  } else {
-    state.workspace_snapshot_cached(doc)
+  known: semantic.SemanticSnapshot? = case state.still_current() {
+    .Some(current) => {
+      state = current
+      state.workspace_snapshot_cached(doc)
+    },
+    .None => .None,
   }
   snap := case known {
     .Some(found) => found,
@@ -920,7 +930,7 @@ fn handle_completion(state: State, req: protocol.Request) Step {
     .Some(o) => o,
     .None => return state.empty_array_response_step(req),
   }
-  snap := case query_completion.with_member_name(doc.text, offset) {
+  snap := case query_completion.with_missing_name(doc.text, offset) {
     // The check is of a text that nobody wrote, so the cache does not take it over.
     .Some(text) => state.snapshot_of_text(doc, text),
     .None => {
@@ -950,6 +960,13 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     actions = state.fix_actions(doc, diagnostics)
   }
 
+  if action_params.wants_kind(lsp_code_action.rewrite) {
+    case state.written_out(doc, position_offset(doc.index, action_params.range.start).unwrap_or(0)) {
+      .Some(fix) => actions = .append(lsp_code_action.rewrite_action(doc.uri, doc.index, fix)),
+      .None => {},
+    }
+  }
+
   if action_params.wants_kind(lsp_move_type.kind) {
     asked_for := collect d in diagnostics {
       case d.kind {
@@ -971,6 +988,29 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
   }
 
   .{ state, outgoing: [req.id.success_response(.Array(actions))] }
+}
+
+// For the `_` of an arm at `offset`. Nothing is known of a text that is not checked yet.
+fn written_out(state: State, doc: document_store.Document, offset: Int) SuggestedFix? {
+  if state.diagnostics_pending {
+    return .None
+  }
+
+  // Most requests come with the cursor somewhere else, and a file with errors would be checked again for each.
+  roots := imports.make_canonical_roots(project_root_for_document(doc.identity.path))
+  known := try state.query_cache.latest_parsed(
+    imports.canonical_module_path(doc.identity.path, roots),
+  )
+
+  if known.source != doc.text or !write_out.is_at(doc.text, known.module, offset) {
+    return .None
+  }
+
+  snap := state.workspace_snapshot_lite(doc)
+  typed := try snap.typed
+  parsed := try snap.parsed
+
+  write_out.write_out(doc.text, parsed.module, typed.env, typed.type_map, offset)
 }
 
 // An action that was listed without its edit.

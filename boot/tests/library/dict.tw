@@ -363,11 +363,11 @@ test "to_string shows the entries in the order of iteration" {
   empty: Dict<String, Int> = Dict.new()
   try assert.equal(empty.to_string(), "{}")
   d := make_dict()
-  try assert.equal("${d}", "{a: 1, b: 2, c: 3}")
+  try assert.equal("${d}", "{\"a\": 1, \"b\": 2, \"c\": 3}")
   d["a"] = 9
   d = .remove("b")
   d["b"] = 4
-  try assert.equal("${d}", "{a: 9, c: 3, b: 4}")
+  try assert.equal("${d}", "{\"a\": 9, \"c\": 3, \"b\": 4}")
 }
 
 test "to_string takes each kind of key and nested values" {
@@ -381,7 +381,7 @@ test "to_string takes each kind of key and nested values" {
 }
 
 test "a dict satisfies Stringify in generic code" {
-  try assert.equal(shown(make_dict()), "<{a: 1, b: 2, c: 3}>")
+  try assert.equal(shown(make_dict()), "<{\"a\": 1, \"b\": 2, \"c\": 3}>")
   try assert.equal(make_dict(), make_dict())
 }
 

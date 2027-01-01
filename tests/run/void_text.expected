@@ -1,7 +1,7 @@
 {}
 {}
 {}
-Ok({}) Err(the disk is full)
+Ok({}) Err("the disk is full")
 [{}, {}]
 <{}>
 <Ok({})>

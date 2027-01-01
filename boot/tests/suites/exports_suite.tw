@@ -220,21 +220,16 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "the first module of the prelude keeps a name",
+      "the functions of the prelude have no name of their own",
       fn() {
-        program := no_modules
-          .with_module("int", [], "pub fn compare(a: Int) Int { a }")
-          .with_module(
-            "float",
-            [],
-            "pub fn compare(a: Float) Int { 0 }\npub fn floor(a: Float) Int { 0 }",
-          )
-        env := ["int", "float"].fold(
-          resolver.empty_env(),
-          fn(env, path) { env.merge_prelude_exports(path, program.offers[path].unwrap()) },
+        program := no_modules.with_module(
+          "point",
+          [],
+          "pub type Point = .{ x: Int }\npub fn size(p: Point) Int { p.x }",
         )
-        try assert.equal(function_at(env, "compare"), "int::compare")
-        assert.equal(function_at(env, "floor"), "float::floor")
+        env := resolver.empty_env().merge_prelude_exports("point", program.offers["point"].unwrap())
+        try assert.equal(function_at(env, "size"), "nothing")
+        assert.is_true(env.type_bindings.has("Point"))
       },
     )
     .test(
