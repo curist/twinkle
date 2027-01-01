@@ -212,7 +212,7 @@ test "tuple pattern with all-irrefutable elements is exhaustive" {
 test "tuple pattern with refutable elements and no catch-all is non-exhaustive" {
   src := "fn f(pair: (Int, Int)) Int { case pair { (0, y) => y } }"
   msgs := try check_errs_builtins(src)
-  try assert.str_contains(msgs[0], "non-exhaustive")
+  try assert.str_contains(msgs[0], "does not handle every")
 }
 
 test "tuple catch-all arm makes a following wildcard arm unreachable" {

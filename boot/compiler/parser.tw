@@ -859,6 +859,19 @@ fn parse_type_expr(c: Cursor) TypeParse {
   parsed
 }
 
+// Whether the token follows a type, and starts none.
+fn ends_type(kind: TokenKind) Bool {
+  case kind {
+    .RParen => true,
+    .Comma => true,
+    .Eq => true,
+    .Gt => true,
+    .LBrace => true,
+    .RBrace => true,
+    _ => false,
+  }
+}
+
 fn parse_type_expr_base(c: Cursor) TypeParse {
   diagnostics_out: Vector<DiagKind> = []
   k := c.kind()
@@ -883,6 +896,17 @@ fn parse_type_expr_base(c: Cursor) TypeParse {
       diagnostics_out = .append(
         diag.error(c.span(), "expected ')' after function type parameter list"),
       )
+    }
+
+    if ends_type(c.kind()) {
+      diagnostics_out = .append(
+        diag.error_with_help(
+          c.span(),
+          "expected the result type of the function",
+          ["it is always written: `fn(Int) Void` is a function that gives nothing"],
+        ),
+      )
+      return .{ value: error_type(fn_start_span), cursor: c, diagnostics: diagnostics_out }
     }
 
     ret_parsed := parse_type_expr(c)
@@ -1132,7 +1156,15 @@ fn parse_use(c: Cursor) ItemParse {
   }
 
   if c.kind() != .Ident {
-    diagnostics_out = .append(diag.error(start_span, "expected module name after 'use'"))
+    diagnostics_out = .append(
+      diag.error_with_help(
+        start_span,
+        "expected module name after 'use'",
+        [
+          "it has dots and no quotes: `use .util` for the file `util.tw` beside this one, `use folder.util` from the folder of the project, `use @std.fs` from the standard library",
+        ],
+      ),
+    )
     recovered := recover_to_next_item(c)
 
     if recovered.pos <= start_pos {
@@ -2457,6 +2489,32 @@ fn float_literal_errors(c: Cursor) Vector<DiagKind> {
   ]
 }
 
+// Where the text of the string around the expression goes on, or `c` if it never does.
+fn string_goes_on(c: Cursor) Cursor {
+  depth := 0
+  at := c
+
+  for at.pos < at.tokens.len() {
+    case at.kind() {
+      .StringStart => depth = .inc(),
+      .StringContinue => if depth == 0 {
+        return at
+      },
+      .StringEnd => if depth == 0 {
+        return at
+      } else {
+        depth = .dec()
+      },
+      .Eof => return c,
+      _ => {},
+    }
+
+    at = .advance()
+  }
+
+  c
+}
+
 // ── Prefix expression parsing ──────────────────────────────────────
 fn parse_prefix(c: Cursor) ExprParse {
   diagnostics_out: Vector<DiagKind> = []
@@ -2485,10 +2543,23 @@ fn parse_prefix(c: Cursor) ExprParse {
       last_span := start_span
 
       for c.pos < c.tokens.len() {
+        part_start := c
         parsed_part_expr := parse_expr_bp(c, 0)
         diagnostics_out = .concat(parsed_part_expr.diagnostics)
         parts = .append(.Interpolation(parsed_part_expr.value))
         c = parsed_part_expr.cursor
+        is_at_end := c.kind() == .StringContinue or c.kind() == .StringEnd
+
+        // An error in the expression is the only one, and does not reach into the text behind it.
+        if !is_at_end or parsed_part_expr.diagnostics.len() > 0 {
+          if parsed_part_expr.diagnostics.len() == 0 {
+            diagnostics_out = .append(
+              diag.error(c.span(), "expected `}` after the expression in `\${...}`"),
+            )
+          }
+
+          c = string_goes_on(part_start)
+        }
 
         case c.kind() {
           .StringContinue => {
@@ -2508,12 +2579,8 @@ fn parse_prefix(c: Cursor) ExprParse {
 
             return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
           },
-          _ => {
-            diagnostics_out = .append(
-              diag.error(c.span(), "expected string interpolation continuation"),
-            )
-            break
-          },
+          // The string never ends, which is an error already.
+          _ => break,
         }
       }
 
@@ -3198,10 +3265,29 @@ fn parse_binding_stmt_with_pub(c: Cursor, is_pub: Bool) StmtParse {
       c = parsed_ty.cursor
 
       if c.kind() != .Eq {
-        diagnostics_out = .append(diag.error(c.span(), "expected '=' after typed binding"))
+        // What follows on the next line has nothing to do with it.
+        is_last := c.kind() == .Eof or c.preceded_by_newline()
+        place := if is_last {
+          parsed_ty.value.span
+        } else {
+          c.span()
+        }
+        diagnostics_out = .append(
+          diag.error_with_help(
+            place,
+            "expected '=' after typed binding",
+            ["a variable gets its value where it is declared, as in `count: Int = 0`"],
+          ),
+        )
         stmt: Stmt = .ErrorStmt(c.span_through(start_pos))
 
-        return .{ value: stmt, cursor: c.advance(), diagnostics: diagnostics_out }
+        rest := if is_last {
+          c
+        } else {
+          c.advance()
+        }
+
+        return .{ value: stmt, cursor: rest, diagnostics: diagnostics_out }
       }
 
       c = .advance()
@@ -3344,12 +3430,7 @@ fn parse_stmt(c: Cursor) StmtParse {
       k1 := c.at(1).kind()
 
       if k1 == .ColonEq or k1 == .Eq or k1 == .Colon {
-        parsed_bind := parse_binding_stmt(c)
-
-        case parsed_bind.value {
-          .ErrorStmt(_) => {},
-          _ => return parsed_bind,
-        }
+        return parse_binding_stmt(c)
       }
 
       parsed_expr := parse_expr_bp(c, 0)
@@ -3486,7 +3567,13 @@ fn parse_block(c: Cursor) BlockParse {
   start_pos := c.pos
 
   if c.kind() != .LBrace {
-    diagnostics_out = .append(diag.error(c.span(), "expected '{'"))
+    diagnostics_out = .append(
+      diag.error_with_help(
+        c.span(),
+        "expected '{'",
+        ["a body always stands in braces, also if it is a single expression"],
+      ),
+    )
     block := Block.{ stmts, tail, span: c.span() }
     return .{ value: block, cursor: c.advance(), diagnostics: diagnostics_out }
   }

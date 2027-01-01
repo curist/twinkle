@@ -156,7 +156,7 @@ pub fn declared(decl: ExternFunctionDecl, c: CDecl, types: TypeFacts) Declared {
     written := case p.ty {
       .Some(written) => written,
       .None => {
-        diagnostics = .append(.Error(.MissingTypeAnnotation(.{ span: p.span })))
+        diagnostics = .append(.Error(.MissingTypeAnnotation(.{ span: p.span, name: p.name })))
         param_names = .append(p.name)
         params = .append(.ErrorType)
         continue

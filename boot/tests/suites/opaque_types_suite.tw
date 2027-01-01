@@ -162,16 +162,16 @@ fn test_allowed_outside() Void!String {
 
 fn test_missing_arms_do_not_name_variants() Void!String {
   for (source, missing, message) in [
-    ("x := case shapes.end() { }", "_", "non-exhaustive match on `Token`: missing _"),
+    ("x := case shapes.end() { }", "_", "this `case` does not handle every `Token`: missing _"),
     (
       "x := case (shapes.end(), true) { (_, true) => 1 }",
       "(_, false)",
-      "non-exhaustive match on `(Token, Bool)`: missing (_, false)",
+      "this `case` does not handle every `(Token, Bool)`: missing (_, false)",
     ),
     (
       "x := case Option.Some(shapes.end()) { .None => 1 }",
       ".Some(value0)",
-      "non-exhaustive match on `Token?`: missing .Some",
+      "this `case` does not handle every `Token?`: missing .Some",
     ),
   ] {
     try assert.equal(errors(source), [message])
@@ -207,7 +207,7 @@ fn test_message() Void!String {
 // What is wrong with a part of an opaque type is the business of its module.
 fn test_equality_does_not_name_hidden_parts() Void!String {
   no_eq := fn(ty: String) {
-    "type argument `${ty}` does not satisfy `Eq` required by `==`"
+    "`==` does not work on `${ty}`, which does not satisfy `Eq`"
   }
 
   try assert.all(collect (source, message) in [
@@ -232,13 +232,14 @@ fn test_equality_does_not_name_hidden_keys() Void!String {
   messages := fn(main: String) {
     quick_fixes.messages([("main.tw", "use bags\n${main}\n"), ("bags.tw", bag)])
   }
-  no_eq := fn(owner: String) {
-    "type argument `Box` does not satisfy `Eq` required by `${owner}`"
-  }
+  no_eq := "`==` does not work on `Box`, which does not satisfy `Eq`"
 
-  try assert.equal(messages("x := bags.box() == bags.box()"), [no_eq("==")])
-  try assert.equal(messages("x := [bags.box()] == []"), [no_eq("==")])
-  try assert.equal(messages("x := [bags.box()].contains(bags.box())"), [no_eq("contains")])
+  try assert.equal(messages("x := bags.box() == bags.box()"), [no_eq])
+  try assert.equal(messages("x := [bags.box()] == []"), [no_eq])
+  try assert.equal(
+    messages("x := [bags.box()].contains(bags.box())"),
+    ["type argument `Box` does not satisfy `Eq` required by `contains`"],
+  )
 
   // In its own module nothing is hidden.
   assert.equal(
@@ -293,7 +294,7 @@ fn test_around_a_type_of_c() Void!String {
 
   try assert.equal(
     quick_fixes.messages(with_files("_ := a == n.file")),
-    ["type argument `File` does not satisfy `Eq` required by `==`"],
+    ["`==` does not work on `File`, which does not satisfy `Eq`"],
   )
   .Ok
 }

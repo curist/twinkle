@@ -369,7 +369,10 @@ test "lint collection surfaces analysis errors" {
   try assert.equal(result.findings.len(), 0)
   try assert.is_true(result.diagnostics.len() > 0)
   rendered := common.format_analysis_diags(result.diagnostics)
-  try assert.str_contains(rendered, "Cannot read")
+
+  // One line, as there is nothing of the file to show.
+  try assert.str_contains(rendered, "cannot read")
+  try assert.is_false(rendered.contains("\n"))
 }
 
 test "R1 detection: Vector.map(xs, f) yields an inherent-method rewrite in review mode" {

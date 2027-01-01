@@ -266,11 +266,11 @@ test "an arm is missing or never reached as with the long form" {
   try rejected([
     (
       "fn f(x: Void!Int) Int { case x { .Ok => 1 } }",
-      ["non-exhaustive match on `Result<Void, Int>`"],
+      ["this `case` does not handle every `Result<Void, Int>`"],
     ),
     (
       "fn f(x: Result<Void, Int>?) Int { case x { .Some(.Ok) => 1, .None => 2 } }",
-      ["non-exhaustive match on `Result<Void, Int>?`"],
+      ["this `case` does not handle every `Result<Void, Int>?`"],
     ),
     (
       "fn f(x: Void?) Int { case x { .Some => 1, .Some(_) => 2, .None => 3 } }",
