@@ -1,4 +1,4 @@
-//! Which way the native `twk run` takes a program. `twk run` does not ask yet, see docs/design/running-from-memory.md.
+//! Which way the native `twk run` takes a program, see docs/design/running-from-memory.md.
 
 use compiler.codegen.linker.{LinkedModule}
 use lib.native.outside.{Outside}

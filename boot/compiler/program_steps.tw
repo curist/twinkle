@@ -141,7 +141,8 @@ fn with_switches(about: About, anf: AnfModule) AnfModule {
   anf
 }
 
-fn timed<T>(name: String, step: fn() T) T {
+/// Says how long a step has taken, if somebody asked for it.
+pub fn timed<T>(name: String, step: fn() T) T {
   t0 := time.now()
   made := step()
   if proc.env("TWINKLE_TIMINGS").is_some() {

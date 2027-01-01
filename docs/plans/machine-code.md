@@ -6,7 +6,7 @@ all steps for functions that only work on numbers, to try out the [contracts](#c
 ## What it is for
 
 The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` would run programs and tests natively on a
-machine without a C compiler ([`twk run`](../design/native-backend.md#twk-run) and `twk test` need one until then), and build in much less time. Most of the time of a complete native build is spent inside
+machine without a C compiler ([`twk run`](../design/running-from-memory.md) already does on macOS, `twk test` needs one until then), and build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
@@ -100,7 +100,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
     - Writing first and `mprotect` afterwards works only without the hardened runtime, so it is no way for us.
     - 1 MB of code was in place after less than 0.5 ms. Starting a new program file took 220 ms the first time and 8 ms the second, and signing it with `codesign` 38 ms.
     - Linux was not tried.
-  - **To find out in stage 3:** the runtime inside of `twk` is compiled for the types of the compiler. It has to take the tables of another program.
+  - **The runtime inside of `twk` takes the tables of another program,** see [what depends on the program](#what-of-the-runtime-depends-on-the-program).
   - **To find out in stage 5:** how installed C libraries are found and called, which [needs a design of its own](../design/running-from-memory.md#c-libraries). `twk test` goes the same way as `twk run`, and starts `twk` as another process.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
 

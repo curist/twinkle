@@ -1,13 +1,13 @@
 # `twk run` without a C compiler
 
-**Status: designed, reviewed twice independently, not built.** It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). The generator exists and runs whole programs, but only with a loader for tests that clang builds.
+**Status: designed, reviewed twice independently, and built for `twk run` on macOS with arm64** ([steps](#in-which-order) 1 to 5). It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). What is written as a plan below is still to do where a step has no "done".
 What is said here about systems was tried, on macOS 27 with arm64 and in a Linux container with arm64, unless it says "not tried". The programs for that are [listed below](#trials).
 
 ## What it is for
 
 **The goal behind it: one file `twk` that runs, tests and builds programs, with nothing else to install.** A C compiler is then an extra, for the fastest and smallest programs and for projects with C files of their own.
 
-`twk run app.tw` compiles in memory and runs. It needs no C compiler and leaves no file behind. For whoever uses it, nothing else changes: arguments, input, output, signals, exit code and errors are those of `twk run` today.
+`twk run app.tw` compiles in memory and runs. It needs no C compiler and leaves no file behind. For whoever uses it, nothing else changes: arguments, input, output, signals, exit code and errors are those of `twk run` through the C compiler.
 
 **Settled by the author:**
 
@@ -292,15 +292,15 @@ It is more than another start. The generator has to do what C does with `TW_OUTS
 
 ## In which order
 
-Each step works on its own, and `twk run` stays as it is until step 5.
+Each step works on its own.
 
 | | Step | Tested by |
 | --- | --- | --- |
-| 1 | **`struct tw_program`,** for the C backend | The native tests, traces, broken renderer, and the costs, which stay the same |
-| 2 | **One list of what generator and runtime agree on.** The test loader uses it in place of the script | All tests of machine code. A function that is missing is an error of clang |
-| 3 | **The image** in place of the plan | The same tests, and images that are damaged |
-| 4 | **The loader in a program that uses `start_image`,** and the hash. `twk` does not use it yet, and gets no hidden command: a small program in `boot/tests` compiles a file and starts it | `machine_code_programs.py` and the fuzzer with that program |
-| 5 | **`twk run`,** by the rule above | `run_check.py` and the tests below |
+| 1, done | **`struct tw_program`,** for the C backend | The native tests, traces, broken renderer, and the costs, which stay the same |
+| 2, done | **One list of what generator and runtime agree on.** The test loader uses it in place of the script | All tests of machine code. A function that is missing is an error of clang |
+| 3, done | **The image** in place of the plan | The same tests, and images that are damaged |
+| 4, done | **The loader in a program that uses `start_image`,** and the hash. Tests have a small program of that kind, `tools/native/machine_code/start_image.tw`, so that settings of the collector do not count for a compiler as well | `run_from_memory_check.py`, and `machine_code_programs.py` and the fuzzer with that program |
+| 5, done on macOS | **`twk run`,** by the rule above, in `boot/commands/way_to_run.tw` | `run_check.py` and the tests below |
 | 6 | **`twk test`** | `tests_check.py`, both ways of the report |
 | 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
 | 8 | **Linux on arm64,** in memory and as a file | The same tests in the container |

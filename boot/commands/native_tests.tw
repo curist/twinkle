@@ -4,7 +4,7 @@
 
 use @std.proc
 
-use commands.build.{Compiled, start_kept}
+use commands.build.{Compiled, native_program}
 use commands.test_outcome.{Outcome, outcome}
 use compiler.codegen.c.module.{Starts}
 use compiler.pipeline
@@ -56,12 +56,8 @@ type Started = { Started }
 fn start(compiled: Compiled, starts: Starts, argv: Vector<String>, parsed: ParseResult) Started? {
   // Here it is about the report of the tests, and not about the build.
   parsed.flags = .remove("verbose")
-  is_started := start_kept(
-    compiled,
-    starts,
-    parsed,
-    fn(program) { twinkle_runtime.start_tests(program, argv) },
-  )
+  b := try native_program(compiled, starts, parsed)
+  is_started := b.start_kept(parsed, fn(program) { twinkle_runtime.start_tests(program, argv) })
   if is_started {
     .Some(.Started)
   } else {

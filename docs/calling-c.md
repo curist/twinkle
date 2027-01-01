@@ -246,7 +246,7 @@ twk build main.tw --native -o program
 - **`libraries = ["sqlite3"]`** is what `-lsqlite3` is for a C compiler.
 - **`files = ["native/files.c"]`** are compiled with the program. Their paths, and those of your headers, start at the folder with `twinkle.toml`.
 - **Folders** in which the headers and libraries of your machine are do not belong in the project. Give them to the build: `--c-options "-I/opt/thing/include -L/opt/thing/lib"`.
-  An option cannot have a space in it. A native `twk test` and `twk run` have no such option. There the variables `CPATH` and `LIBRARY_PATH` name the folders.
+  An option cannot have a space in it. A native `twk test` and `twk run` have no such option, though both need a C compiler for a program that calls C. There the variables `CPATH` and `LIBRARY_PATH` name the folders.
 - **On Linux, set `CC=clang` for libraries of the system.** With zig, the program gets a C library of its own, so that it runs on every
   distribution, and then those of the system do not fit. A library that is part of your project as C files works with both.
 

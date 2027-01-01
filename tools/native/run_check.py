@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
-"""`twk run` of the native compiler: it builds a native program, and the program takes its place.
+"""`twk run` of the native compiler: it becomes the program. Most run from memory, by our own machine code, and those with functions of C as a program file
+that the C compiler makes. Where nothing runs from memory yet, all of them do.
 
     tools/native/run_check.py [--native TWK]
+
+All of this goes for both ways:
 
 - Arguments, input, output and exit codes are those of the version with Deno, and errors show the same places as in a program that
   `twk build --native` makes.
 - Ctrl-C in a terminal and a signal end the program itself, and whoever waits for `twk` sees that.
+- What cannot run has a clear error: an `extern` for JavaScript, a mistake in the program.
+
+Through the C compiler:
+
 - A program that did not change is neither compiled nor linked again. A script between `twk` and the C compiler writes
   down what is asked for, so this counts and measures no time.
 - A program goes on when somebody empties the store meanwhile, and two that start at once are both right.
-- What cannot run has a clear error: no C compiler, an `extern` for JavaScript, a mistake in the program.
+- Without a C compiler there is an error that says so.
+
+From memory:
+
+- Nobody asks the C compiler, there is no store, and no folder has to be writable.
+- `twk` is deleted, or gets a signal, while it compiles. Its source is a pipe, so the test says when it goes on.
+- The compiler itself runs from memory and runs a program from memory.
 
 Then scripts stand for a `twk` that does something of this wrong, which has to be noticed for the right reason.
 """
@@ -25,7 +38,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, limited, native_twk, not_killed
+from check import HERE, ROOT, limited, native_twk, no_machine_code, not_killed
 
 LIMIT = 100
 # Programs that read their input have this.
@@ -72,17 +85,30 @@ println(host.from_script(1))
     'project/one.tw': 'println("this is one")\n',
     'project/two.tw': 'println("this is two")\n',
 }
-# Between `twk` and the C compiler. What it is asked goes into a file: `compile`, `link`, or nothing for a question about the compiler. Zig would
+# At the end of a program, so that all places in it stay the same.
+OF_C = '''
+extern "c" c from "math.h" {
+  fn cos(x: Float) Float
+}
+println(c.cos(0.0))
+'''
+WITH_C = {file: text + OF_C if re.fullmatch('(says|fails|waits).tw', file) else text for file, text in PROGRAMS.items()}
+WITH_C['twinkle.toml'] = '[c]\n'
+# What comes after the end of a program is left out of it, and with it a call of C.
+WITH_C['says.tw'] = WITH_C['says.tw'].replace('proc.exit(7)', 'if c.cos(0.0) == 1.0 { proc.exit(7) }')
+# Between `twk` and the C compiler. What it is asked goes into a file: `compile`, `link`, `headers`, or nothing for a question about the compiler. The
+# headers of C functions are read each time, since they can be other ones. Zig would
 # ask `CC` where the C library is, so it does not see that.
 COMPILER = '''#!/bin/sh
 case " $* " in
-  *" -c "* | *" -S "* | *" -E "*) echo compile >> "$ASKED" ;;
+  *" -E "*) echo headers >> "$ASKED" ;;
+  *" -c "* | *" -S "*) echo compile >> "$ASKED" ;;
   *" -o "*) echo link >> "$ASKED" ;;
 esac
 exec env -u CC REAL "$@"
 '''
 # `twk` with a mistake: a name, a script around the right one, which is $TWK, and what is noticed. Only what such a script can do is here.
-MISTAKES = [
+IN_EACH_WAY = [
     ('the program is not the first of its arguments', 'if [ "$1" = run ]; then shift; file=$1; shift; exec "$TWK" run "$file" -- extra; fi; exec "$TWK" "$@"',
      'arguments and exit code: prints'),
     ('the exit code is lost', '"$TWK" "$@" || exit 1', 'arguments and exit code: ends with'),
@@ -90,10 +116,16 @@ MISTAKES = [
     ('the program is a child', '"$TWK" "$@"; exit $?', 'a signal: the program goes on'),
     ('Ctrl-C is held back', "trap '' INT; exec \"$TWK\" \"$@\"", 'Ctrl-C in a terminal'),
     ('the output is no terminal', '"$TWK" "$@" | cat', 'Ctrl-C in a terminal'),
+    ('errors have no places', 'exec "$TWK" "$@" 2> /dev/null', 'an error of the program: writes to stderr'),
+]
+FROM_MEMORY = [
+    ('it asks the C compiler', '"$CC" -c /dev/null -o /dev/null 2> /dev/null; exec "$TWK" "$@"', 'nobody asks the C compiler'),
+    ('it needs a store', 'mkdir -p "$TWINKLE_STORE" || exit 1; exec "$TWK" "$@"', 'there is no store'),
+]
+THROUGH_C = [
     ('it builds again each time', 'if [ "$1" = run ]; then rm -rf "$TWINKLE_STORE"; fi; exec "$TWK" "$@"', 'the same again: asks the compiler'),
     ('it links again each time', 'if [ "$1" = run ]; then rm -f "$TWINKLE_STORE"/*.program; fi; exec "$TWK" "$@"', 'the same again: asks the compiler'),
     ('a changed program is the old one', 'if [ "$2" = changes.tw ]; then cp -n changes.tw first.tw; exec "$TWK" run first.tw; fi; exec "$TWK" "$@"', 'a changed file: prints'),
-    ('errors have no places', 'exec "$TWK" "$@" 2> /dev/null', 'an error of the program: writes to stderr'),
 ]
 
 
@@ -123,14 +155,15 @@ def main():
         first = f'{work}/first_store'
 
         class Place:
-            """A folder with the programs, a store, and a `twk`."""
-            def __init__(self, name, twk, **environment):
+            """A folder with the programs, a store, and a `twk`. The programs go through C if they need it."""
+            def __init__(self, name, twk, needs_c=False, **environment):
                 self.folder, self.twk = f'{work}/{name}', twk
+                self.through_c = needs_c or bool(no_machine_code())
                 shutil.rmtree(self.folder, ignore_errors=True)
-                for file, text in PROGRAMS.items():
+                for file, text in (WITH_C if needs_c else PROGRAMS).items():
                     self.write(file, text)
                 self.store, self.asked = f'{self.folder}/store', f'{self.folder}/asked'
-                if os.path.isdir(first):
+                if self.through_c and os.path.isdir(first):
                     shutil.copytree(first, self.store)
                 self.environment = {**os.environ, 'NO_COLOR': '1', 'TWINKLE_STORE': self.store, 'CC': compiler, 'ASKED': self.asked, 'TWK': native,
                                     'TWINKLE_C_RUNTIME': HERE, **environment}
@@ -139,6 +172,9 @@ def main():
                 os.makedirs(os.path.dirname(f'{self.folder}/{file}'), exist_ok=True)
                 with open(f'{self.folder}/{file}', 'w') as f:
                     f.write(text)
+
+            def write_changes(self, word):
+                self.write('changes.tw', f'println("{word}")\n' + (OF_C if self.through_c else ''))
 
             def command(self, *words):
                 return limited([self.twk, *words], LIMIT)
@@ -199,19 +235,24 @@ def main():
             done = p.run('run', 'says.tw', '--', 'a', 'b c', '--d', '')
             yield 'arguments and exit code', differs(done, prints='[says.tw]\n[a]\n[b c]\n[--d]\n[]\ninput <>\n', writes_to_stderr='to stderr\n', ends_with=7)
             asked = p.was_asked()
-            yield 'the first time', '' if 'compile' in asked and asked.count('link') == 1 else f'asks the compiler to {asked}'
+            if p.through_c:
+                yield 'the first time', '' if 'compile' in asked and asked.count('link') == 1 else f'asks the compiler to {asked}'
+            else:
+                yield 'nobody asks the C compiler', f'asks it to {asked}' if asked else ''
+                yield 'there is no store', f'{os.listdir(p.store)}' if os.path.exists(p.store) else ''
             text = 'one\nlast without an end'
             yield 'input', differs(p.run('run', 'says.tw', input=text), prints=f'[says.tw]\ninput <{text}>\n', ends_with=7)
-            asked = p.was_asked()
+            asked = [what for what in p.was_asked() if what != 'headers']
             yield 'the same again', f'asks the compiler to {asked}' if asked else ''
 
-            p.write('changes.tw', 'println("old")\n')
-            yield 'a file', differs(p.run('run', 'changes.tw'), prints='old\n', ends_with=0)
-            p.write('changes.tw', 'println("new")\n')
-            yield 'a changed file', differs(p.run('run', 'changes.tw'), prints='new\n', ends_with=0)
+            old, new = (f'{word}\n' + ('1\n' if p.through_c else '') for word in ('old', 'new'))
+            p.write_changes('old')
+            yield 'a file', differs(p.run('run', 'changes.tw'), prints=old, ends_with=0)
+            p.write_changes('new')
+            yield 'a changed file', differs(p.run('run', 'changes.tw'), prints=new, ends_with=0)
             p.was_asked()
-            p.write('changes.tw', 'println("old")\n')
-            yield 'and back', differs(p.run('run', 'changes.tw'), prints='old\n', ends_with=0) or ('it is built again' if p.was_asked() else '')
+            p.write_changes('old')
+            yield 'and back', differs(p.run('run', 'changes.tw'), prints=old, ends_with=0) or ('it is built again' if {'compile', 'link'} & {*p.was_asked()} else '')
 
             made = subprocess.run([native, 'build', 'fails.tw', '--native', '-o', 'fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
             want = subprocess.run([f'{p.folder}/fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
@@ -231,13 +272,18 @@ def main():
             said, code = in_terminal(p)
             yield 'Ctrl-C in a terminal', '' if code == -signal.SIGINT and 'is there, terminal: true' in said else f'ends with {code}, prints {said!r}'
 
-        def only_right_ones(p):
+        def errors_and_projects(p):
             for words, want in [(['--target', 'one'], 'this is one\n'), (['--target', 'two'], 'this is two\n')]:
                 yield f'a project, {words[1]}', differs(p.run('run', *words, folder='project'), prints=want, ends_with=0)
             for words in [], ['--target', 'three']:
                 got, want = (Place(name, twk).run('run', *words, folder='project') for name, twk in (('left', p.twk), ('right', deno)))
                 yield f'a project, {words or "no target"}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'
+            yield 'an `extern` for JavaScript', differs(p.run('run', 'script.tw'), prints='', ends_with=1, writes_to_stderr=re.compile('host.from_script'))
+            for file in 'wrong.tw', 'none.tw':
+                got, want = p.run('run', file), Place('right', deno).run('run', file)
+                yield f'{file}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'
 
+        def with_the_store(p):
             waits = p.start('run', 'waits.tw')
             waits.stdout.readline()
             shutil.rmtree(p.store)
@@ -246,43 +292,87 @@ def main():
                 f'{out!r}, {err!r}, {waits.returncode}'
 
             # The store has only the runtime and no room, so each build removes what the other one has made.
-            texts = {f'at_once_{i}.tw': f'println("program {i % 2}")\n' for i in range(4)}
+            texts = {f'at_once_{i}.tw': f'println("program {i % 2}")\n{OF_C}' for i in range(4)}
             for file, text in texts.items():
                 p.write(file, text)
             with ThreadPoolExecutor(len(texts)) as pool:
                 ended = [*pool.map(lambda file: p.run('run', file), texts)]
-            wrong = [e for i, e in enumerate(ended) if differs(e, prints=f'program {i % 2}\n', ends_with=0)]
+            wrong = [e for i, e in enumerate(ended) if differs(e, prints=f'program {i % 2}\n1\n', ends_with=0)]
             yield 'several at once', f'{wrong}' if wrong else ''
             left = [f for f in os.listdir(p.store) if f.startswith('building.')]
             yield 'nothing is left of builds', f'{left}' if left else ''
-
             yield 'no C compiler', differs(p.run('run', 'says.tw', PATH='/no/such/folder', CC=''), prints='', ends_with=1,
                                            writes_to_stderr=re.compile('^error: there is no C compiler: install zig'))
-            yield 'an `extern` for JavaScript', differs(p.run('run', 'script.tw'), prints='', ends_with=1, writes_to_stderr=re.compile('host.from_script'))
-            for file in 'wrong.tw', 'none.tw':
-                got, want = p.run('run', file), Place('right', deno).run('run', file)
-                yield f'{file}, as with Deno', '' if got == want and got['ends with'] == 1 else f'{got}, and with Deno {want}'
 
-        right = Place('native', native)
-        for check in cases(right):
-            report(*check)
-        for check in only_right_ones(right):
-            report(*check)
+        def while_it_compiles(p, then):
+            """What a program says if `then` happens while `twk` waits for its source."""
+            source, own = f'{p.folder}/comes_late.tw', f'{p.folder}/twk'
+            os.mkfifo(source)
+            shutil.copy(p.twk, own)
+            # Without a shell around it, since a signal is for `twk`.
+            waits = subprocess.Popen([own, 'run', 'comes_late.tw'], cwd=p.folder, env=p.environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True)
+            # Opens as soon as somebody reads.
+            late = os.open(source, os.O_WRONLY)
+            then(waits, own)
+            try:
+                os.write(late, b'println("here")\n')
+            except BrokenPipeError:
+                pass
+            os.close(late)
+            out, err = waits.communicate()
+            os.remove(source)
+            return {'prints': out, 'writes to stderr': err, 'ends with': waits.returncode}
 
+        def without_files(p):
+            closed = f'{p.folder}/closed'
+            os.makedirs(closed)
+            os.chmod(closed, 0o500)
+            done = subprocess.run(p.command('run', '../says.tw', 'a'), cwd=closed, input='', capture_output=True, text=True,
+                                  env={'PATH': '/no/such/folder', 'TMPDIR': closed})
+            yield 'no C compiler, no HOME and nowhere to write', '' if done.stdout == '[../says.tw]\n[a]\ninput <>\n' and done.returncode == 7 else f'{done}'
+            yield 'the source comes late', differs(while_it_compiles(p, lambda twk, path: None), prints='here\n', writes_to_stderr='', ends_with=0)
+            yield 'twk is deleted while it compiles', differs(
+                while_it_compiles(p, lambda twk, path: os.remove(path)), prints='', ends_with=1,
+                writes_to_stderr='error: this program does not start again: no such file or directory\n')
+
+            def kill(twk, path):
+                twk.send_signal(signal.SIGINT)
+                twk.wait()
+            yield 'a signal while it compiles', differs(while_it_compiles(p, kill), prints='', writes_to_stderr='', ends_with=-signal.SIGINT)
+            done = p.run('run', f'{ROOT}/boot/main.tw', '--', 'run', 'says.tw', 'a', '(image 1)')
+            yield 'a compiler from memory', differs(done, prints='[says.tw]\n[a]\n[(image 1)]\ninput <>\n', writes_to_stderr='to stderr\n', ends_with=7)
+
+        def notice(mistakes, needs_c):
+            for i, (name, script, notices) in enumerate(mistakes):
+                twk = f'{work}/wrong_{i}'
+                with open(twk, 'w') as f:
+                    f.write(f'#!/bin/bash\n{script}\n')
+                os.chmod(twk, 0o755)
+                # The runtime is in the store, so nobody can see whether the first run compiles.
+                wrong = [f'{case}: {problem}' for case, problem in cases(Place(f'place_{i}', twk, needs_c)) if problem and case != 'the first time']
+                report(f'noticed: {name}', '' if any(notices in w for w in wrong) else f'only {wrong}')
+
+        if not no_machine_code():
+            print('── from memory')
+            right = Place('native', native)
+            for checks in cases, errors_and_projects, without_files:
+                for check in checks(right):
+                    report(*check)
+            notice(IN_EACH_WAY + FROM_MEMORY, False)
+
+        print('── through the C compiler')
+        right = Place('native_c', native, needs_c=True)
+        for checks in cases, errors_and_projects, with_the_store:
+            for check in checks(right):
+                report(*check)
         # What the scripts build is there already. Only what they do wrong can make a difference.
-        filled = Place('filled', native)
-        filled.write('changes.tw', 'println("old")\n')
+        filled = Place('filled', native, needs_c=True)
+        filled.write_changes('old')
         for file in 'says.tw', 'fails.tw', 'waits.tw', 'changes.tw':
             filled.run('run', file)
         os.rename(filled.store, first)
-        for i, (name, script, notices) in enumerate(MISTAKES):
-            twk = f'{work}/wrong_{i}'
-            with open(twk, 'w') as f:
-                f.write(f'#!/bin/bash\n{script}\n')
-            os.chmod(twk, 0o755)
-            # The runtime is in the store, so nobody can see whether the first run compiles.
-            wrong = [f'{case}: {problem}' for case, problem in cases(Place(f'place_{i}', twk)) if problem and case != 'the first time']
-            report(f'noticed: {name}', '' if any(notices in w for w in wrong) else f'only {wrong}')
+        notice((IN_EACH_WAY if no_machine_code() else []) + THROUGH_C, True)
     print(f'{failed} failed')
     return 1 if failed else 0
 

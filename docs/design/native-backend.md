@@ -1092,14 +1092,16 @@ declared or defined on both sides. `tools/native/agree_check.py` tests this with
 
 ### `twk run`
 
-**It starts with the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
+**On macOS with arm64 most programs run from memory, by our own machine code and without a C compiler,** see [Running from memory](running-from-memory.md). What follows is for the others: programs with functions, files or libraries of C, and all programs on other systems.
+
+**They go through the C compiler (author, December 31, 2026).** `twk run` builds the program as `twk build --native` does, with the same options and the same store, and then the program takes the place of
 `twk`: it has its input, output, signals and exit code. The program stays in the store, so a program that did not change starts without compiling or linking. [`twk test`](test-blocks.md) builds
 in the same way. Without a C compiler both end with the same message as a build. An `extern` for JavaScript is an error, as in each native build. The version with Deno still runs Wasm.
 
 How it works:
 
 - **What is kept.** A linked program is in the store as `KEY.program`. The key has the keys of all its objects, the compiler, the options, and what the linker gets after them. Twinkle and C of an unchanged program are
-  made each time, since that is how `twk` finds the key, but clang is only asked for its version. Programs count for the limit of the store like objects.
+  made each time, since that is how `twk` finds the key, but clang is only asked for its version, and to read the headers of C functions, which can be other ones. Programs count for the limit of the store like objects.
 - **C libraries.** A program that links one is linked each time: the file of the library can be another one, and only the linker knows which one it takes.
 - **`exec`.** The program becomes the process that was `twk`. So whoever started `twk` has the terminal, signals and exit code of the program without anybody in between, and the memory of the compiler
   is free. `proc.args()` starts with the path of the source as on Wasm.
@@ -1108,8 +1110,7 @@ How it works:
 
 `tools/native/run_check.py` checks this.
 
-The price is the time after a change, which is mostly clang. A native code generator of our own is meant to take its place later, behind the same command, see its
-[roadmap](../plans/machine-code.md), and [Running from memory](running-from-memory.md) for how `twk run` and `twk test` get there. It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
+The price is the time after a change, which is mostly clang. Our own [code generator](../plans/machine-code.md) takes its place step by step, behind the same command. It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
 
 **Not taken** (author, December 31, 2026), with what was known of them then:
 

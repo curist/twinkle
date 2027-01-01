@@ -213,6 +213,6 @@ def check(compiler, has_client=True):
         yield '@std.fs.mkdirp', os.path.isdir(f'{work}/d/e/é')
         p = run('c.tw')
         for name in ('@std.http.client.send', '@std.http.client.open'):
-            yield name, f'{name} true\n' in p.stdout.decode() if has_client else b'the C backend has no `@std.http.client` yet' in p.stderr
+            yield name, f'{name} true\n' in p.stdout.decode() if has_client else b'a native program has no `@std.http.client` yet' in p.stderr
         p = run('e.tw')
         yield 'I/O.error', p.returncode == 1 and b'why: 2' in p.stderr
