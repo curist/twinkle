@@ -17,6 +17,8 @@ A call can name its arguments (`docs/spec.md`, §7.1), so the name of a paramete
    | `sep`, `init`, `err` | What stands between, the start of a fold, the value of `.Err` |
 
    A receiver can be shorter still, as `d` for a `Dict`, since a call with a dot does not name it.
+
+   `xs` and `x` are for code that does not know what is inside, like `map` and `join`. Where that is known, its name is better: `names`, `tokens`, `lines`.
 3. **A word where arguments can be confused at the call, or where it tells a unit:** `old` and `new`, `start` and `end`, `min` and `max`, `key` and `value`, `timeout_ms`, `max_bytes`.
 4. **No short form of your own.** Write `decoder` and not `da`, `replacement` and not `repl`.
 
