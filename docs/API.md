@@ -633,6 +633,8 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
+Its functions are methods: `xs.len()`, not `len(xs)`. Only `print`, `println`, `eprint`, `eprintln`, `error`, `range`, `range_from` and `range_step` are called by their name alone.
+
 Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`, `use @std.cffi`.
 
 ### `@std.crypto`

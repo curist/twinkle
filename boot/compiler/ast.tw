@@ -429,10 +429,22 @@ fn names_in_expr(found: Vector<String>, expr: Expr) Vector<String> {
   case expr.kind {
     .Ident(name) => found = .append(name),
     .Field(_, name) => found = .append(name),
+    .Record(entries) => found = .concat(short_entry_names(entries)),
+    .NamedRecord(_, entries) => found = .concat(short_entry_names(entries)),
     _ => {},
   }
 
   expr.fold_parts(found, names_in_expr, names_in_block)
+}
+
+// `.{ name }` mentions the variable or function `name`.
+fn short_entry_names(entries: Vector<RecordEntry>) Vector<String> {
+  collect entry in entries {
+    if entry.value.is_some() {
+      continue
+    }
+    entry.name
+  }
 }
 
 /// All names that a pattern binds, in source order.
@@ -659,7 +671,8 @@ pub fn bound_variables(stmt: Stmt) Vector<(String, Span)> {
   }
 }
 
-fn places_in_pattern(pat: Pattern) Vector<(String, Span)> {
+/// The names that a tuple pattern binds, each with its place.
+pub fn places_in_pattern(pat: Pattern) Vector<(String, Span)> {
   case pat.kind {
     .Ident(name) => [(name, pat.span)],
     .Tuple(subs) => subs.fold(

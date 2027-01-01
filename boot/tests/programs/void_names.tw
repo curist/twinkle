@@ -1,0 +1,74 @@
+//! The lint rule `void-name`.
+
+use @std.testing.assert
+
+use tests.helpers.lint_findings
+
+declarations :=
+  \\type Nothing = Void
+  \\c := true
+  \\none: Vector<Void> = [{}, {}]
+  \\save := fn(ok: Bool) Void!String { if ok { .Ok } else { .Err("no") } }
+  \\fn same<T>(x: T) T { x }
+  \\
+
+fn finds(cases: Vector<(String, Vector<String>)>) Void!String {
+  lint_findings.finds(declarations, ["void-name"], "void-name", cases)
+}
+
+test "a variable that is always Void" {
+  try finds([
+    ("x := println(\"hi\")", ["x"]),
+    ("x := if c { println(\"hi\") }", ["x"]),
+    ("x := cond { c => println(\"a\") }", ["x"]),
+    ("x: Void = println(\"hi\")", ["x"]),
+    ("x: Nothing = println(\"hi\")", ["x"]),
+    ("x := {}", ["x"]),
+    ("x := same(println(\"hi\"))", ["x"]),
+    ("fn f() { x := println(\"hi\") x }", ["x"]),
+    ("fn f() Void!String { done := try save(true)\n.Ok }", ["done"]),
+    ("fn f() { g := fn() { x := println(\"hi\") 1 } g() }", ["x"]),
+    // Known only from what comes later.
+    ("fn f() { xs := [] for x in xs { same(x) } ys: Vector<Void> = xs }", ["x"]),
+    ("x := Task.spawn(fn() { println(\"hi\") }).await()", ["x"]),
+  ])
+}
+
+test "a name in a pattern or a loop that is always Void" {
+  try finds([
+    ("(a, b) := (println(\"hi\"), 2)", ["a"]),
+    ("case save(c) { .Ok(v) => println(\"saved\"), .Err(e) => println(e) }", ["v"]),
+    ("for x in none { println(\"a\") }", ["x"]),
+    ("for x, i in none { println(i) }", ["x"]),
+    ("for (x, n) in [({}, 1)] { println(n) }", ["x"]),
+    ("println(collect x in none { 1 })", ["x"]),
+  ])
+}
+
+test "no name, another type, or a name that the caller gives a type" {
+  try finds([
+    ("_ := println(\"hi\")", []),
+    ("(_, b) := (println(\"hi\"), 2)", []),
+    ("case save(c) { .Ok => println(\"saved\"), .Err(e) => println(e) }", []),
+    ("case save(c) { .Ok(_) => println(\"saved\"), .Err(e) => println(e) }", []),
+    ("for _ in none { println(\"a\") }", []),
+    ("x := [println(\"hi\")]", []),
+    ("x := save(c)", []),
+    ("x := fn() { println(\"hi\") }", []),
+    // It is `Void` only in one of the calls.
+    ("fn call<T>(f: fn() T) T { x := f() x }\ncall(fn() { println(\"hi\") })", []),
+    ("fn f(x: Void) Int { 1 }\nprintln(f({}))", []),
+    ("println(none.map(fn(x) { 1 }))", []),
+    ("x := if c { error(\"stop\") } else { 1 }", []),
+  ])
+}
+
+test "what to write instead" {
+  found := try lint_findings.findings_of("void-name", "x := println(\"hi\")\n")
+  try assert.equal(
+    found.map(fn(r) { r.message }),
+    [
+      "`x` is a name for `Void`, which has nothing in it; write the expression as a statement of its own, or `_` in a pattern or loop",
+    ],
+  )
+}

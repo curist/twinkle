@@ -86,9 +86,9 @@ test "where a value is dropped" {
       "{ { if true { one() } else { text() } } }",
       "fn f(b: Bool) Void { if b { return } else if !b { one() } else { text() } }",
       "fn f() Int { if true { one() } else { text() }\n 1 }",
-      // Without an `else` or a last arm that always runs there is no value anyway.
-      "fn f(b: Bool) { cond { b => one(), !b => text() } }",
-      "fn f(b: Bool) { if b { if b { one() } else { text() } } }",
+      // Without an `else` or a last arm that always runs the value can be missing, so nobody may want it.
+      "fn f(b: Bool) Void { cond { b => one(), !b => text() } }",
+      "fn f(b: Bool) Void { if b { if b { one() } else { text() } } }",
       // A value of unknown type that nobody asked for.
       "fn make<T>() T { error(\"\") }\nfn f() Void { make() }\nfn g() { make()\n one() }",
     ].map(fn(source) { one.concat(source) }),
@@ -263,7 +263,7 @@ test "a dropped Result is an error, and an Option a finding" {
     ("for true { res() }", 1, 0),
     ("xs := collect i in 0..2 { res() i }", 1, 0),
     ("{ res() }", 1, 0),
-    ("fn f(b: Bool) { if b { res() } }", 1, 0),
+    ("fn f(b: Bool) Void { if b { res() } }", 1, 0),
     ("r := res()\nr", 1, 0),
     // Whatever tells that it is one.
     ("type R = Result<Int, String>\nfn f() R { .Ok(1) }\nf()", 1, 0),

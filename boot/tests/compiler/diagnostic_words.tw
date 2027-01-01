@@ -125,19 +125,25 @@ fn run_in_compiler(source: String) Int!String {
   }
 }
 
-test "every diagnostic has the same words in an editor and on the command line" {
-  file := "${loader.find_project_root("boot")}/lib/source/diagnostics.tw"
+// The types that a file of the compiler declares.
+fn types_of(file: String) Vector<TypeDecl>!String {
   text := try fs
-    .read_text(file)
+    .read_text("${loader.find_project_root("boot")}/${file}")
     .map_err(fn(_) {
       "cannot read ${file}"
     })
-  decls := collect item in parser.parse(text, 0).value.items {
-    case item {
-      .Type(decl) => decl,
-      _ => continue,
-    }
-  }
+  .Ok(
+    collect item in parser.parse(text, 0).value.items {
+      case item {
+        .Type(decl) => decl,
+        _ => continue,
+      }
+    },
+  )
+}
+
+test "every diagnostic has the same words in an editor and on the command line" {
+  decls := (try types_of("lib/source/diagnostics.tw")).concat(try types_of("compiler/spelling.tw"))
   kinds := try decls.find(fn(d) { d.name == "DiagKind" }).ok_or("no type `DiagKind`")
   made := try samples_of_type(decls, kinds)
   exit_code := try run_in_compiler(

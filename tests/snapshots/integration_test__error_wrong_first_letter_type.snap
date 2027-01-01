@@ -1,0 +1,5 @@
+---
+source: tests/integration_test.rs
+expression: err_msg
+---
+"wrong_first_letter_type.tw:2:6: type name 'point' must start with an uppercase letter\n   2 | type point = .{ x: Int }\n\n           ^----"

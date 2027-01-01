@@ -332,7 +332,6 @@ fn hide_set_fields(env: ResolvedEnv, prelude_dir: String, canonical_roots: impor
 
 // What every module can call without a type or a module before it.
 free_functions := [
-  // These are generic and in prelude/io.tw. They call the hidden ones below, which only write strings.
   "print",
   "println",
   "error",
@@ -341,11 +340,6 @@ free_functions := [
   "range",
   "range_from",
   "range_step",
-  "__print_string",
-  "__println_string",
-  "__error_string",
-  "__eprint_string",
-  "__eprintln_string",
 ]
 
 fn bind_free_functions(env: ResolvedEnv, prelude: Vector<SignatureGroup>) ResolvedEnv {
@@ -381,15 +375,9 @@ pub fn builtin_env() ResolvedEnv {
   prelude := loaded_signatures(prelude_dir)
   builtins := signatures.as_builtins(loaded_signatures(sigs_dir), prelude)
 
-  // Functions NOT covered by any signature file: I/O builtins, low-level
-  // vector builders, and host ops.
+  // Functions NOT covered by any signature file: low-level vector builders.
   t := MonoType.Var("T")
   hardcoded := [
-    builtin_sig("__print_string", [], ["s"], [.String], .Some(.Void)),
-    builtin_sig("__println_string", [], ["s"], [.String], .Some(.Void)),
-    builtin_sig("__error_string", [], ["msg"], [.String], .Some(.Never)),
-    builtin_sig("__eprint_string", [], ["s"], [.String], .Some(.Void)),
-    builtin_sig("__eprintln_string", [], ["s"], [.String], .Some(.Void)),
     builtin_sig("vector$builder_new", ["T"], [], [], .Some(.Vector(t))),
     builtin_sig("vector$builder_push", ["T"], ["xs", "value"], [.Vector(t), t], .Some(.Void)),
     builtin_sig("vector$builder_freeze", ["T"], ["xs"], [.Vector(t)], .Some(.Vector(t))),
@@ -416,13 +404,18 @@ pub fn builtin_env() ResolvedEnv {
   register_methods_from_groups(env, known)
 }
 
-/// Register the builtins that only the library may call: those of `@std.buffer` (`__buf_*`),
-/// and those that advance an iterator without making the one that is left (`__iterator_*`).
+/// Register the builtins that only the library may call: those of `@std.buffer` (`__buf_*`), those that advance an
+/// iterator without making the one that is left (`__iterator_*`), and those that only write strings (`__*_string`).
 pub fn add_internal_builtins(env: ResolvedEnv) ResolvedEnv {
   t := MonoType.Var("T")
   iterator := builtin_refs.iterator_type(env, t)
   advanced := builtin_refs.advanced_type(env, t)
   env
+    .add_function(builtin_sig("__print_string", [], ["s"], [.String], .Some(.Void)))
+    .add_function(builtin_sig("__println_string", [], ["s"], [.String], .Some(.Void)))
+    .add_function(builtin_sig("__error_string", [], ["msg"], [.String], .Some(.Never)))
+    .add_function(builtin_sig("__eprint_string", [], ["s"], [.String], .Some(.Void)))
+    .add_function(builtin_sig("__eprintln_string", [], ["s"], [.String], .Some(.Void)))
     .add_function(builtin_sig("__iterator_state", ["T"], ["it"], [iterator], .Some(.Anyref_)))
     .add_function(
       builtin_sig(

@@ -36,8 +36,8 @@ pub fn suite() {
       "inner join keeps only matching keys",
       fn() {
         j := try join.join(left(), right(), "id", How.Inner)
-        ok1 := try assert.equal(j.nrows, 2)
-        ok2 := try assert.equal(column.as_strs(try j.column("name")), ["bob", "cid"])
+        try assert.equal(j.nrows, 2)
+        try assert.equal(column.as_strs(try j.column("name")), ["bob", "cid"])
         assert.equal(column.as_strs(try j.column("tag")), ["x", "y"])
       },
     )
@@ -45,8 +45,8 @@ pub fn suite() {
       "left join keeps unmatched left rows with null fill",
       fn() {
         j := try join.join(left(), right(), "id", How.Left)
-        ok1 := try assert.equal(j.nrows, 3)
-        ok2 := try assert.equal(column.as_strs(try j.column("name")), ["ann", "bob", "cid"])
+        try assert.equal(j.nrows, 3)
+        try assert.equal(column.as_strs(try j.column("name")), ["ann", "bob", "cid"])
         assert.is_true(column.is_null(try j.column("tag"), 0))
       },
     )

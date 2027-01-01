@@ -22,7 +22,7 @@ pub fn suite() {
       fn() {
         t := sample()
         r := RowRef.{ table: t, idx: 1 }
-        ok1 := try assert.equal(r.int("age"), 20)
+        try assert.equal(r.int("age"), 20)
         assert.equal(r.str("name"), "y")
       },
     )

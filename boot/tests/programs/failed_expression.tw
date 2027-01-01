@@ -53,10 +53,10 @@ fn assert_only(error: String, bodies: Vector<String>) Result<Void, String> {
 }
 
 test "an undefined name" {
+  try assert_only("there is no function `undef`", ["println(undef(\"x\"))"])
   try assert_only(
     "undefined variable `undef`",
     [
-      "println(undef(\"x\"))",
       "println(undef)",
       "println(undef.a.b)",
       "println(undef.foo().bar())",

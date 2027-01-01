@@ -46,7 +46,7 @@ help: did you mean `len()`?
 === a function with a letter too few
 fn compute(x: Int) Int { x }
 println(compue(1))
---- undefined variable `compue`
+--- there is no function `compue`
 help: did you mean `compute`?
 
 === a function of a module with a wrong letter
@@ -627,7 +627,7 @@ print("a")
 printf("a")
 --- undefined variable `console`
 help: `println(value)` prints a value and a line break, and `"${...}"` puts values into a text
---- undefined variable `printf`
+--- there is no function `printf`
 help: `println(value)` prints a value and a line break, and `"${...}"` puts values into a text
 
 === len, size and push
@@ -635,7 +635,8 @@ xs := [1]
 println(len(xs))
 println(xs.size())
 println(xs.push(2))
---- type mismatch: expected Set<_>, found Vector<Int>
+--- there is no function `len`
+help: `len` is a method: write `xs.len()`
 --- type `Vector<Int>` has no method `size`
 help: did you mean `len()`?
 --- type `Vector<Int>` has no method `push`
@@ -826,7 +827,7 @@ try {
 } catch (e) {
   println(e)
 }
---- undefined variable `risky`
+--- there is no function `risky`
 --- `catch` has no meaning here
 help: errors are values: `case` tells `.Ok(value)` and `.Err(e)` apart
 --- undefined variable `e`
@@ -834,7 +835,7 @@ help: errors are values: `case` tells `.Ok(value)` and `.Err(e)` apart
 === input
 name := input("name? ")
 println("Hi " + name)
---- undefined variable `input`
+--- there is no function `input`
 help: `stdin.read_chunk(max_bytes)` of `@std.io.stdin` gives the bytes that come in
 --- cannot concatenate strings with `+`: it only adds numbers
 help: write `"${a}${b}"`, or `a.concat(b)`
@@ -974,7 +975,7 @@ println(z + 1)
 help: `x := ...` declares a variable, and `=` only gives a new value to one that is there
 --- undefined variable `y`
 help: `y := ...` declares a variable, and `=` only gives a new value to one that is there
---- undefined variable `undefined_thing`
+--- there is no function `undefined_thing`
 
 === a mapped vector of another type
 fn f() Vector<Int> { [1, 2].map(fn(x) { x.to_string() }) }
@@ -1019,7 +1020,7 @@ ok := xs.zip(["b"]).all(fn(pair) { pair._1.starts_with(pair._0) })
 println(ok)
 n := nope([1]).map(fn(x) { x.name })
 --- type `Vector<String>` has no method `zip`
---- undefined variable `nope`
+--- there is no function `nope`
 
 === calling a number
 x := 3
@@ -1116,6 +1117,9 @@ msg := if n > 3 { "big" }
 println(msg)
 label := if n > 3 { "big" } else if n > 1 { "mid" }
 println(label)
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
 --- type mismatch: expected String, found Void
 help: an `if` without `else` gives no value: when the condition is false, there is none
 
@@ -1178,3 +1182,234 @@ z := x: 4
 help: a variable gets its value where it is declared, as in `count: Int = 0`
 --- expected type
 --- expected expression
+
+=== an if without else as a value
+c := true
+x := if c { 1 }
+println(x + 1)
+println("${if c { "a" }}")
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else behind a colon, in a call, a vector and a tuple
+c := true
+fn same<T>(x: T) T { x }
+x: Void = if c { 1 }
+println(same(if c { 1 }))
+println([if c { 1 }])
+println((if c { same(same(3)) }, 2))
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else as the result of a function
+fn half(n: Int) { if n > 1 { n } }
+f := fn(n: Int) { if n > 1 { n } }
+t := Task.spawn(fn() { if f(1) == f(2) { 1 } })
+println(half(1))
+t.await()
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else around other branches
+c := true
+x := if c { if !c { 1 } else { "a" } }
+y := if c { case x { _ => { println("a") }, } } else { println("b") }
+z := if c { cond { c => 1, _ => println("a") } }
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== an if without else with a short form or a type that is open
+c := true
+fn run<T>(f: fn() T) Void { x := if c { f() } }
+a := if c { .None }
+b := if c { [] }
+d := if c { Dict.new() }
+e := if c { Result.Ok(1) }
+run(fn() { 1 })
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== a cond without a last arm as a value
+c := true
+x := cond { c => 1, !c => "a" }
+println(cond { c => [] })
+y: Int = cond { c => 1 }
+--- this `cond` has a value only when one of its conditions is true: its value is used here
+help: add a last arm with the other value: `_ => ...`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- this `cond` has a value only when one of its conditions is true: its value is used here
+help: add a last arm with the other value: `_ => ...`
+help: if nobody needs the value, drop it where it is: `_ := ...`
+--- type mismatch: expected Int, found Void
+help: a `cond` without a last arm `_ => ...` gives no value: when no condition is true, there is none
+
+=== an if without else whose value is Void or dropped
+c := true
+log := Cell.new([1])
+fn same<T>(x: T) T { x }
+fn put(c: Bool) Void { if c { log.update(fn(l) { l.append(1) }) } }
+fn twice(f: fn(Int) Void) Void { f(1) }
+fn say(c: Bool) { if c { println("a") } }
+put(c)
+say(c)
+if c { same(1) }
+cond { c => same(1), !c => "a" }
+for i in 0..2 { if c { same(i) } }
+twice(fn(n) { if c { log.update(fn(l) { l.append(n) }) } })
+f := fn(n: Int) { if n > 1 { return } }
+f(1)
+same(if c { println("a") })
+same(if c { same(println("a")) })
+same(if c { error("stop") })
+same(cond { c => println("a") })
+
+=== types, fields and variants with the wrong first letter
+type point = .{ X: Int, y: Int }
+type Shape<t> = { red, _Blue(t) }
+type _ = Int
+--- the name of a type starts with an uppercase letter
+help: write `Point`
+--- the name of a field starts with a lowercase letter
+help: write `x`
+--- the name of a type parameter starts with an uppercase letter
+help: write `T`
+--- the name of a variant starts with an uppercase letter
+help: write `Red`
+--- the name of a variant starts with an uppercase letter
+help: write `Blue`
+--- the name of a type starts with an uppercase letter
+
+=== variables with an uppercase first letter
+Count := 3
+MaxSize: Int = 3
+(A, (b, C)) := (1, (2, 3))
+for X in [1] { println(X) }
+for x, I in [1] { println(x) }
+for Y, i in [1] { println(i) }
+xs := collect N in [1] { N }
+for (x, y), HTTPPort in [(1, 2)] { println(x + y) }
+Type := 1
+--- the name of a variable starts with a lowercase letter
+help: write `count`
+--- the name of a variable starts with a lowercase letter
+help: write `max_size`
+--- the name of a variable starts with a lowercase letter
+help: write `a`
+--- the name of a variable starts with a lowercase letter
+help: write `c`
+--- the name of a variable starts with a lowercase letter
+help: write `x`
+--- the name of a variable starts with a lowercase letter
+help: write `i`
+--- the name of a variable starts with a lowercase letter
+help: write `y`
+--- the name of a variable starts with a lowercase letter
+help: write `n`
+--- the name of a variable starts with a lowercase letter
+help: write `http_port`
+--- the name of a variable starts with a lowercase letter
+
+=== functions and parameters with an uppercase first letter
+fn Twice(N: Int) Int { N * 2 }
+f := fn(X) { X + 1 }
+--- the name of a function starts with a lowercase letter
+help: write `twice`
+--- the name of a parameter starts with a lowercase letter
+help: write `n`
+--- the name of a parameter starts with a lowercase letter
+help: write `x`
+
+=== new names of imports with the wrong first letter
+use @std.fs as FS
+use @std.fs.{read_text as Read, FsError as error}
+extern host fn Go()
+extern host type thing
+--- the name of a module starts with a lowercase letter
+help: write `fs`
+--- the name of a function or value starts with a lowercase letter
+help: write `read`
+--- the name of a type starts with an uppercase letter
+help: write `Error`
+--- the name of a function starts with a lowercase letter
+help: write `go`
+--- the name of a type starts with an uppercase letter
+help: write `Thing`
+
+=== a method that is called as a function
+xs := [1, 2]
+println(len(xs))
+println(map(xs, fn(x) { x + 1 }))
+println(trim(" a "))
+println(max(1, 2))
+type P = .{ x: Int }
+println(len(P.{ x: 1 }))
+println(len())
+--- there is no function `len`
+help: `len` is a method: write `xs.len()`
+--- there is no function `map`
+help: `map` is a method: write `xs.map(...)`
+--- there is no function `trim`
+help: `trim` is a method: write `value.trim()`
+--- there is no function `max`
+help: `max` is a method: write `value.max(...)`
+--- there is no function `len`
+--- there is no function `len`
+
+=== a method that is used as a value
+println([" a "].map(trim))
+--- undefined variable `trim`
+help: `trim` is a method: `fn(x) { x.trim() }` is a function that calls it
+
+=== what only the library can call
+__println_string("a")
+--- there is no function `__println_string`
+
+=== an if without else whose type is known later
+fn f(b: Bool) {
+  xs := []
+  x := if b { xs[0] }
+  xs = .append(1)
+  println(xs.len())
+}
+f(true)
+--- this `if` has a value only when its condition is true: its value is used here
+help: add an `else` with the other value: `if condition { a } else { b }`
+help: if nobody needs the value, drop it where it is: `_ := ...`

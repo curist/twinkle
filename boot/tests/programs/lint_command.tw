@@ -460,6 +460,9 @@ test "lint_rules: every emitted rule id has a description" {
     "prefer-case-dispatch",
     "prefer-inc-dec",
     "lost-update",
+    "lost-parameter-change",
+    "void-name",
+    "uncalled-main",
     "changes-own-cell",
     "import-only-for-tests",
   ]

@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "m",
-          "Can't rename `n`: `main.tw` imports it and has an error: undefined variable `missing`",
+          "Can't rename `n`: `main.tw` imports it and has an error: there is no function `missing`",
         )
       },
     )

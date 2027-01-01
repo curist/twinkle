@@ -562,13 +562,18 @@ test "values that are nothing" {
   try assert.equal(found.len(), 10)
   try assert.equal(found[4], .None)
   try assert.equal(found[5], .Some(5))
-  count := 0
-  for k, u in units {
-    if u == {} and k != 4 {
-      count = .inc()
+  try assert.equal(keys_of(units, {}).len(), 9)
+  try assert.equal(keys_of(units, {}).contains(4), false)
+}
+
+// With a type parameter, the value in the loop can have a name also if it is `Void`.
+fn keys_of<V: Eq>(d: Dict<Int, V>, wanted: V) Vector<Int> {
+  collect k, v in d {
+    if v != wanted {
+      continue
     }
+    k
   }
-  try assert.equal(count, 9)
 }
 
 test "a set is updated in its loops" {

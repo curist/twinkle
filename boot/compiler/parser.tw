@@ -17,6 +17,7 @@ use .parser.extern_c.{is_from, is_function_name, is_header, is_out, is_type_name
 use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
 use .parser.semicolons
 use .parser.test_name
+use .spelling.{Named}
 use .symbol_names
 use .tokens.{Token, TokenKind}
 
@@ -57,6 +58,15 @@ type ParamListParse = Parse<Vector<Param>>
 type ParseState = .{ cursor: Cursor, items: Vector<Item>, diagnostics: Vector<DiagKind> }
 
 type InfixInfo = .{ left: Int, right: Int, op: BinOp }
+
+// The error for a name whose first letter does not fit what it stands for.
+fn spelling_errors(named: Named, name: String, span: Span) Vector<DiagKind> {
+  if named.fits(name) {
+    []
+  } else {
+    [.Error(.WrongSpelling(.{ span, name, named }))]
+  }
+}
 
 fn is_upper_ascii_name(name: String) Bool {
   if name.len() == 0 {
@@ -365,6 +375,7 @@ fn parse_type_params(c: Cursor) TypeParamsParse {
       if k == .Ident {
         param_span := c.span()
         param_name := c.text()
+        diagnostics_out = .concat(spelling_errors(.TypeParam, param_name, param_span))
         c = .advance()
 
         // Optional bound: `: ContractName`
@@ -651,7 +662,9 @@ fn parse_type_record_fields(c: Cursor) RecordFieldsParse {
     field_name_span := c.span()
     c = .advance()
 
-    if c.kind() != .Colon {
+    if c.kind() == .Colon {
+      diagnostics_out = .concat(spelling_errors(.Field, field_name, field_name_span))
+    } else {
       if c.preceded_by_newline() and is_item_start(c.kind()) {
         break
       }
@@ -739,6 +752,7 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
     }
 
     name := c.text()
+    diagnostics_out = .concat(spelling_errors(.Variant, name, c.span()))
     c = .advance()
     fields: Vector<TypeExpr> = []
     tag: WrittenTag? = .None
@@ -1087,6 +1101,12 @@ fn parse_import_items(c: Cursor) ImportItemsParse {
       c = .advance()
 
       if c.kind() == .Ident {
+        named: Named = if is_upper_ascii_name(name) {
+          .Type
+        } else {
+          .Import
+        }
+        diagnostics_out = .concat(spelling_errors(named, c.text(), c.span()))
         alias = .Some(c.text())
         c = .advance()
       } else {
@@ -1236,6 +1256,7 @@ fn parse_use(c: Cursor) ItemParse {
     c = .advance()
 
     if c.kind() == .Ident {
+      diagnostics_out = .concat(spelling_errors(.Module, c.text(), c.span()))
       alias = .Some(c.text())
       c = .advance()
     } else {
@@ -1276,6 +1297,7 @@ fn parse_param(c: Cursor) ParamParse {
     c = parsed.cursor
   } else if c.kind() == .Ident {
     name = c.text()
+    diagnostics_out = .concat(spelling_errors(.Parameter, name, name_span))
     c = .advance()
   } else {
     diagnostics_out = .append(diag.error(c.span(), "expected parameter name"))
@@ -1335,13 +1357,7 @@ fn parse_function(c: Cursor) ItemParse {
 
   name := c.text()
   name_span := c.span()
-
-  if is_upper_ascii_name(name) {
-    diagnostics_out = .append(
-      diag.error(name_span, "function name must start with a lowercase letter"),
-    )
-  }
-
+  diagnostics_out = .concat(spelling_errors(.Function, name, name_span))
   c = .advance()
   parsed_type_params := parse_type_params(c)
   type_params := parsed_type_params.value
@@ -1652,9 +1668,9 @@ fn parse_extern_type_decl(
   c = .advance()
 
   // consume 'type'
-  if c.kind() != .Ident or !is_upper_ascii_name(c.text()) {
+  if c.kind() != .Ident {
     diagnostics_out = .append(
-      diag.error(c.span(), "expected type name (PascalCase) after 'type' in extern declaration"),
+      diag.error(c.span(), "expected type name after 'type' in extern declaration"),
     )
     recovered := recover_to_next_item(c)
 
@@ -1667,6 +1683,7 @@ fn parse_extern_type_decl(
 
   name := c.text()
   name_span := c.span()
+  diagnostics_out = .concat(spelling_errors(.Type, name, name_span))
   c = .advance()
   c_decl: CDecl? = .None
 
@@ -1722,13 +1739,7 @@ fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, header: CName?
 
   name := c.text()
   name_span := c.span()
-
-  if is_upper_ascii_name(name) {
-    diagnostics_out = .append(
-      diag.error(name_span, "function name must start with a lowercase letter"),
-    )
-  }
-
+  diagnostics_out = .concat(spelling_errors(.Function, name, name_span))
   c = .advance()
 
   if c.kind() != .LParen {
@@ -1848,6 +1859,7 @@ fn parse_type(c: Cursor) ItemParse {
 
   name := c.text()
   name_span := c.span()
+  diagnostics_out = .concat(spelling_errors(.Type, name, name_span))
   c = .advance()
   parsed_type_params := parse_type_params(c)
   type_params := parsed_type_params.value
@@ -2891,6 +2903,9 @@ fn parse_iter_head(c: Cursor, label: String) IterHeadParse {
       and after_pat.at(1).kind() == .Ident and after_pat.at(2).kind() == .In {
       element_pattern = .Some(pat)
       index = .Some(after_pat.at(1).text())
+      diagnostics_out = .concat(
+        spelling_errors(.Variable, after_pat.at(1).text(), after_pat.at(1).span()),
+      )
       index_span = .Some(after_pat.at(1).span())
       c = after_pat.at(3)
       parsed_iter := parse_expr_bp(c, 0)
@@ -2919,6 +2934,7 @@ fn parse_iter_head(c: Cursor, label: String) IterHeadParse {
     first_span := c.span()
 
     if c.at(1).kind() == .In {
+      diagnostics_out = .concat(spelling_errors(.Variable, first_name, first_span))
       pattern = .Some(first_name)
       pattern_span = .Some(first_span)
       c = .at(2)
@@ -2927,6 +2943,8 @@ fn parse_iter_head(c: Cursor, label: String) IterHeadParse {
       iter = .Some(parsed_iter.value)
       c = parsed_iter.cursor
     } else if c.at(1).kind() == .Comma and c.at(2).kind() == .Ident and c.at(3).kind() == .In {
+      diagnostics_out = .concat(spelling_errors(.Variable, first_name, first_span))
+      diagnostics_out = .concat(spelling_errors(.Variable, c.at(2).text(), c.at(2).span()))
       pattern = .Some(first_name)
       pattern_span = .Some(first_span)
       index = .Some(c.at(2).text())
@@ -3251,6 +3269,7 @@ fn parse_binding_stmt_with_pub(c: Cursor, is_pub: Bool) StmtParse {
 
   case next_kind {
     .ColonEq => {
+      diagnostics_out = .concat(spelling_errors(.Variable, name, name_span))
       c = .advance()
     },
     .Eq => {
@@ -3264,7 +3283,9 @@ fn parse_binding_stmt_with_pub(c: Cursor, is_pub: Bool) StmtParse {
       ty = .Some(parsed_ty.value)
       c = parsed_ty.cursor
 
-      if c.kind() != .Eq {
+      if c.kind() == .Eq {
+        diagnostics_out = .concat(spelling_errors(.Variable, name, name_span))
+      } else {
         // What follows on the next line has nothing to do with it.
         is_last := c.kind() == .Eof or c.preceded_by_newline()
         place := if is_last {
@@ -3512,6 +3533,10 @@ fn try_parse_tuple_let(c: Cursor) StmtParse? {
       )
       new_pattern(.ErrorPattern, expr.span)
     },
+  }
+
+  for (name, at) in pattern.places_in_pattern() {
+    pattern_diags = .concat(spelling_errors(.Variable, name, at))
   }
 
   if nk == .ColonEq {
