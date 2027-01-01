@@ -9,7 +9,7 @@ beside each other. This plan says what each script is for, where it goes, and wh
 
 1. **The Rust compiler goes** (`src/`, `tests/`, `Cargo.*`). A plan of its own. What it has to carry over is [below](#what-the-first-step-has-to-carry-over).
 2. **`boot/` becomes `src/`** in one commit that only moves files and changes paths.
-3. **`tools/` gets its folders** in one commit, with the engine for mistakes and its lists.
+3. **`tools/` gets its folders** in one commit.
 4. What merges, one commit each, as in the tables below. None of them has to happen on the same day.
 
 A script does steps 2 and 3, so that they can be repeated on any later commit. It is not in the repository, since it is used once.
@@ -23,12 +23,13 @@ A script does steps 2 and 3, so that they can be repeated on any later commit. I
 | `src/runtime/js/` | The part of Wasm programs that is written in JavaScript, and `bridge.wasm` | `tools/js_runtime`, without its tests |
 | `tools/build/` | What makes the compiler and the packages: the seed, `self_host.sh`, the generators, Deno, `npm/` | top of `tools/` |
 | `tools/checks/` | What can fail: `native/`, `js/`, `library/`, `fmt_comments/`, `doc_examples.py`, `seed_test.py` | `tools/native`, `js_runtime/*.test.mjs`, `library_check` and others |
-| `tools/mistakes/` | `engine.py`, `run.py`, and one list for each area in `areas/` | `*_mistakes.py`, `compiler_mistakes.py` |
+| `tools/mistakes/` | The engine, its test, and the three lists for the code generator | `*_mistakes.py`, `compiler_mistakes.py` |
 | `tools/fuzz/` | Random input: `programs/`, `edits/`, `vectors/` | `program_fuzz`, `edit_fuzz`, `vector_fuzz` |
 | `tools/bench/` | What only prints numbers, and `native/` with those for native programs | `*_bench.py`, `machine_code_times.py` and others |
 
 **The rules.** What a user gets is in `src/`, and nothing in `src/` needs `tools/` to run. A check can fail, and `make` or CI starts it. A measurement
-prints numbers for a person, and a document says what they decided. A deliberate mistake is an entry in a list. A new script is only right if no
+prints numbers for a person, and a document says what they decided. Tests are written in Twinkle, and Python is for what
+a Twinkle program cannot do from inside. A new script is only right if no
 existing one can get a case for the question. One that answers a question once stays out of the repository, and its answer goes into the document.
 
 **Tests of the JavaScript runtime are not beside it.** `twk test` looks for test blocks in all of `src/`, and the fixtures of these tests have blocks
@@ -54,7 +55,7 @@ the `build.sh` there.
 | Examples | `examples/performance` uses `build.sh`, `run_wasm_file.mjs` and the runtime | Paths |
 | Names in compiled programs | Symbols have the path of their module: `connection_check.py` looks for `tools_native_programs_globals` | The name |
 | `twinkle.toml` | `entries` and `[test]` name `boot` | The name. `boot/twinkle.toml` moves along |
-| Documents, `AGENTS.md` | Paths, and the names of the targets for mistakes | The script changes paths and lists sentences that a person has to read. Archives keep the names of their time |
+| Documents, `AGENTS.md` | Paths | The script changes paths and lists sentences that a person has to read. Archives keep the names of their time |
 
 ## Inventory
 
@@ -76,20 +77,19 @@ the `build.sh` there.
 | --- | --- | --- | --- |
 | `check_doc_examples.py` | Do the examples in the documents compile | `make doc-examples`, CI | Stays, `checks/doc_examples.py` |
 | `check_api_names.py` | Do the tables of `docs/API.md` have the names of parameters that the library has | `make doc-examples`, CI | Stays, `checks/api_names.py` |
-| `seed_test.py` | Do builds start as they should, with small stand-ins for the compilers, and with mistakes in the scripts | `make seed-test`, CI | Stays. Its stand-in for Rust has to change in step 1 |
+| `seed_test.py` | Do builds start as they should, with small stand-ins for the compilers | `make seed-test`, CI | Stays. Its stand-in for Rust has to change in step 1 |
 | `js_runtime/*.test.mjs` | The runtime in JavaScript, the command line and the package | `make npm-test`, CI, and some by native checks | Stays, `checks/js` |
 | `library_check/` | Does each function of `docs/API.md` do what a model in Python does | `make library-check`, nightly, `run_all.py` | Stays, `checks/library` |
-| `fmt_comments/check.py` | Does the formatter keep a comment at every place of a program | By hand | Stays, and the nightly run gets it |
+| `fmt_comments/check.py` | Does the formatter keep a comment at every place of a program | Nightly | Stays |
 
 ### Random input
 
 | Script | Which question it answers | Started by | Proposal |
 | --- | --- | --- | --- |
 | `program_fuzz/run.py` and its generators | Do random programs print what their models say | `make fuzz`, nightly, `run_all.py` and others | Stays, `fuzz/programs` |
-| `program_fuzz/record_mistakes.py` | Would the programs of `records` notice a wrong compiler. It changes the model, not the compiler | `make fuzz` | Stays there. It needs no compiler, so it is no area of the engine |
 | `program_fuzz/object_counts.py`, `count_objects.mjs` | Do two compilers make the same number of objects on Wasm | By hand | Stays. `allocation_check.py` counts only natively and only fixed programs |
-| `edit_fuzz/` | Does the language server say the same after edits as a new one | By hand | Stays, `fuzz/edits`, and the nightly run gets it |
-| `vector_fuzz/` | Do vectors behave like lists, always with a second compiler to compare with | By hand, with two `boot.wasm` | Stays, `fuzz/vectors`. Later the second compiler becomes optional and the nightly run gets it |
+| `edit_fuzz/` | Does the language server say the same after edits as a new one | Nightly | Stays, `fuzz/edits` |
+| `vector_fuzz/` | Do vectors behave like lists, compared with lists in Python, with copies at each update, and with a second compiler | Nightly, with the same compiler twice. By hand with two | Stays, `fuzz/vectors` |
 
 `vector_fuzz` shares much with the generators `vectors`, `vector_flows`, `vector_versions` and `large_vectors`. Only it has vectors that come from
 JavaScript (`host.py`), strings (`strings.py`), conversions, and the comparison with a compiler that always copies. So nothing of it is deleted here.
@@ -164,46 +164,41 @@ without a C compiler, which is the next use of it.
 
 ## Mistakes on purpose
 
-Most scripts `*_mistakes.py` are the same program with other lists. In common they have:
+The author decided that lists of deliberate mistakes are not kept. Whoever writes a test puts a mistake into the code by hand, sees that the test notices
+it, and takes it out again. What the mistake taught becomes one more case in Twinkle. So all scripts `*_mistakes.py` go, except three for our code generator:
 
-- a mistake is a name, and one or more changes: a file, a text that is there once, and what it becomes,
-- the tests that have to notice it, as names of suites or files with test blocks,
-- a run without a mistake first, which has to pass and says how much processor time a mistake gets,
-- a limit that is reached, and a mistake that the compiler refuses, do not count as noticed.
+| List | Why it stays |
+| --- | --- |
+| `native_codegen_mistakes.py` | Most of its mistakes give wrong machine code for a few programs only. The tests look at single functions, and the list says whether they look at the right ones |
+| `native_known_values_mistakes.py` | A check that is left out wrongly shows only in a program that would have failed there |
+| `inlining_mistakes.py` | The same for what goes in place of a call |
 
-What is special in some of them:
+`make mistakes` runs them, and `make mistakes NAME=inlining` one of them. The nightly run has all three. `make mistakes-test` tests the engine, and whether each
+text to change is still there, since a formatter or a merge can take one away without notice.
 
-| Area | What is special | As data |
+**What the other lists checked themselves.** Nearly all were only data: every mistake in them was noticed by a test in Twinkle, and these tests stay.
+
+| List | What it did beyond that | Now |
 | --- | --- | --- |
-| `record_results` | A change that no test may notice, and changes at several places | `HARMLESS`, and a longer entry |
-| `record_parameters`, `record_results` | They use the constants of `records_in_variables` | An import between areas |
-| `dates` | The mistakes are in the library, not in the compiler. Two sides have to notice each of them: the tests, and the models of `library_check`. The models do not know the texts of errors | `LIBRARY`, `observers()`, `UNSEEN` |
-| `file_errors` | The mistakes are found in the source. A function that returns an error and has no place is a failure too | `LIBRARY`, a list that the area makes itself, and `gaps()` |
-| `texts` | The mistakes are in what the tests are compiled with. So the copy of the compiler is built, and runs the tests | `BUILT` |
-| `c_files`, `native_store`, `native_failures` | One target started all three | Three areas: `make mistakes NAME="c_files native_store native_failures"` |
+| `file_errors` | Failed if a function of `@std.fs` that returns an error had no test for the path in it | The test "no operation is left out" in `file_errors.tw` |
+| `dates` | The models in Python had to notice each mistake too, not only the tests | Nothing. `make library-check` still compares these functions with the models |
+| `record_results` | Two parts of the compiler find out whether a returned record is new, and each hides mistakes of the other. The list switched one of them off | Nothing. In the real compiler a wrong walk shows only when the quick look is wrong too |
+| `record_mistakes.py`, `seed_test.py --mistakes` | Put mistakes into a model, and into the scripts of the build. They tested only the tests | Nothing. The random programs and the tests of the seed stay |
 
-So an area is a file with lists in `tools/mistakes/areas`, and the engine has the rest:
+The checks of native programs keep their mistakes in the C of the runtime for now.
 
-```python
-"""Checks that the tests notice mistakes in `+` between values that are not numbers."""
+### After the release: checks that could be written in Twinkle
 
-CHECKER = 'compiler/checker.tw'
+To go through all checks of native programs is a piece of work of its own. These look like good candidates:
 
-TESTS = ['tests/programs/concat_operator.tw', 'tests/programs/open_operators.tw']
-
-MISTAKES = [
-    ('numbers satisfy the contract', CHECKER, '.Int => [.Stringify, .Eq, .Ord],', '.Int => [.Stringify, .Eq, .Ord, .Concat],'),
-]
-```
-
-- `make mistakes` lists the areas, `make mistakes NAME=concat` runs one, and `NAME=all` runs all of them.
-- `make mistakes NAME=concat MISTAKES_FLAGS="--only 'the operands'"` runs those with this text in their name.
-- `make mistakes-test` tests the engine and, for all areas, whether each text to change and each test is still there. This takes no time, and now it
-  has `dates`, `file_errors` and `texts` in it too, which were not looked at until somebody ran them.
-- `make test` and CI run `index_checks`, as before.
-
-`seed_test.py --mistakes`, `record_mistakes.py` and the checks of native programs keep their own lists. What notices a mistake there is not a test of the
-compiler.
+| Check | Why |
+| --- | --- |
+| `trace_check.py` | The programs and their traces can be files that a suite compares, as `native_trace` does |
+| `agree_check.py` | It asks whether something is written in two places. A test can compare the texts of the compiler and of the C |
+| `files_check.py` | Which files are compiled again is the question of the suite `native_store`. Only that clang makes the same program needs the script |
+| `one_field_check.py`, `allocation_check.py` | If a program could ask how many objects it made, each would be a test with a number |
+| `calls_check.py` | What the compiler says about a declaration that does not fit is text. Programs with sanitizers stay |
+| `machine_code_traces.py`, `machine_code_tasks.py` | The programs can become tests that run natively. Their mistakes belong to the lists above, or go |
 
 ## What the first step has to carry over
 
@@ -211,7 +206,7 @@ Tests of the compiler in `boot/` read files that belong to the Rust tests today.
 
 | Folder | Who reads it |
 | --- | --- |
-| `tests/run` | `codegen_harness.tw` and several suites, `native/check.py`, `compiler_mistakes.py` |
+| `tests/run` | `codegen_harness.tw` and several suites, `native/check.py` |
 | `tests/typecheck/pass` | `programs/dce_funcs.tw` |
 | `tests/parser_errors` with its `.boot.expected` files | `parser_suite.tw` |
 
@@ -223,9 +218,7 @@ already there. Comments such as "Mirrors stage0 `src/…rs`" name files that are
 
 | What | What is wrong |
 | --- | --- |
-| `shared_by_tasks_mistakes.py` | No target starts it. Only [parallel-tasks.md](parallel-tasks.md) names it. It becomes an area like the others |
-| All mistakes except `index_checks` | Only started by hand. `make mistakes-test` looks whether their texts are still there, but not at `dates`, `file_errors` and `texts`, which have code of their own. In the commit from which this plan started, two lists no longer fitted the compiler (`one_field`, `test_blocks`), and two expected outputs were old. All of that is repaired by now |
-| `edit_fuzz/`, `vector_fuzz/`, `fmt_comments/check.py` | Not broken: each passes a short run. But nothing starts them, and `vector_fuzz` has no description of its arguments |
+| `vector_fuzz/` | Not broken, but the scripts do not check their arguments, and have no `--help` |
 | `object_counts.py`, `net_bench.py` | Nothing starts them, and for `net_bench.py` no document has its numbers |
 | `machine_code/arrays.c` | Named in a comment of `codegen/native/arrays.tw`, and not there |
 
@@ -239,25 +232,22 @@ The steps were done by the script in a copy of the repository, in which the Rust
   seed and of the engine pass. So do the npm package, short runs of everything in `fuzz/` and of `fmt_comments`, and a measurement. `library_check`
   has the same differences as before the move.
 - **Native checks:** a part for each rule of the move, among them those that copy the runtime, build drivers in C, or run JavaScript with mistakes.
-- **Old and new mistakes:** `concat`, `dates`, `file_errors` and a part of `record_results` were run with the old scripts and the new engine. Both
-  notice the same mistakes. `texts` ran only with the new engine, which notices all of them.
 
 - **One check failed on a newer commit:** `run_from_memory_check.py` had got a new call that takes the folder of the runtime. The script has a rule
   for it now and lists such calls, but the check did not run again after that.
 
-**Not tried:** a complete `make native-test`, Linux and its container, the workflows, the playground, most areas of mistakes (only whether their texts and tests
-are there), and most measurements. A new commit brings new files. The script stops if one of its exact changes does not fit, and it names files and
+**Not tried:** a complete `make native-test`, Linux and its container, the workflows, the playground, and most measurements. A new commit brings new files. The script stops if one of its exact changes does not fit, and it names files and
 sentences that it cannot decide. So the day of the move needs one complete run of everything.
 
-## Decisions for the author
+## Decided
 
-| Question | Proposal |
+| Question | Decision |
 | --- | --- |
 | Where do the test programs of the Rust compiler go? | Into `boot/tests`, as the first commit of step 1, so that the rename finds no `tests/` any more |
-| Where do new seeds come from without Rust? | The published npm package, by its checksum. This has to be decided before step 1, not here |
+| Where do new seeds come from without Rust? | A part of step 1, not of this plan |
 | Do tests of the JavaScript runtime stay beside it? | No, `tools/checks/js`, because of `twk test` in `src/` |
 | Is `build.sh` a part of the runtime? | It lies beside it, and no package has it |
 | Do trials with an answer go away? | Yes, except `program_file/`. The documents keep what they found |
-| Do the areas of mistakes run by themselves? | The nightly run takes a few areas each night, in turn. Today only one area ever runs without somebody asking |
+| Are lists of deliberate mistakes kept? | Only the three for the code generator, and the nightly run has them |
 | Do `edit_fuzz`, `vector_fuzz` and `fmt_comments` run by themselves? | Yes, nightly and short |
-| Do `boot/bench` and `boot/repros` stay in `src/`? | `repros` become tests or go, `bench` goes to `tools/bench` or away. Many of the names say "spike". Not a part of this plan |
+| Do `boot/bench` and `boot/repros` stay in `src/`? | A clean-up of their own, later |
