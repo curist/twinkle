@@ -30,7 +30,7 @@ class MachineCode(Check):
         if p.returncode:
             raise DoesNotCompile(f'{source} has no machine code\n{p.stderr[:3000]}')
         with open(base, 'w') as f:
-            f.write(f'#!/bin/sh\nexec {shlex.join([f"{self.folder}/loader", "run", f"{base}.image"])} "$@"\n')
+            f.write(f'#!/bin/sh\nexec {shlex.join([f"{self.folder}/start", f"{base}.image", source])} "$@"\n')
         os.chmod(base, 0o755)
         return base
 

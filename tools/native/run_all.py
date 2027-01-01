@@ -80,6 +80,7 @@ TOGETHER = {
     # Without C, only on macOS with arm64 so far.
     'machine_code': ([f'{HERE}/machine_code_check.py'], {}),
     'machine_code_image': ([f'{HERE}/machine_code_image.py'], {}),
+    'run_from_memory': ([f'{HERE}/run_from_memory_check.py'], {}),
     'machine_code_mistakes': ([f'{HERE}/machine_code_check.py', '--mistakes'], {}),
     'machine_code_programs': ([f'{HERE}/machine_code_programs.py'], {}),
     'machine_code_tasks': ([f'{HERE}/machine_code_tasks.py'], {}),

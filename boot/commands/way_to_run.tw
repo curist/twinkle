@@ -1,0 +1,22 @@
+//! Which way the native `twk run` takes a program. `twk run` does not ask yet, see docs/design/running-from-memory.md.
+
+use compiler.codegen.linker.{LinkedModule}
+use lib.native.outside.{Outside}
+
+pub type Way = {
+  /// Our own machine code, in the runtime of `twk`.
+  FromMemory,
+  /// The C compiler makes a program file.
+  ThroughC,
+}
+
+/// A rule, and nothing that is tried first. C files and libraries of the project are a part of the program even if it calls nothing of them, since they can do
+/// something as soon as they are loaded. `runs_images` is what the runtime says about this system.
+pub fn way_to_run(linked: LinkedModule, outside: Outside, runs_images: Bool) Way {
+  needs_c := linked.c_functions.len() > 0 or outside.files.len() > 0 or outside.libraries.len() > 0
+  if needs_c or !runs_images {
+    .ThroughC
+  } else {
+    .FromMemory
+  }
+}

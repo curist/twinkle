@@ -961,6 +961,10 @@ function makeHostImports(b, runtime) {
     become_program: () => {
       throw new Error("only a native program can hand over to another one");
     },
+    start_image: () => {
+      throw new Error("only a native program can start one from memory");
+    },
+    runs_images: () => 0,
     run_wasm: (...refs) => {
       const [bytes, opts] = childProgram(b, runtime, refs);
       return BigInt(runWasmBytes(bytes, opts));

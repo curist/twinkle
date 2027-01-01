@@ -44,6 +44,7 @@ use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.emit.closures.{is_trampoline}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.native.agreed
 use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
@@ -135,6 +136,11 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
       .concat(of_functions)
       .concat(collect (name, lines) in call_files(ctx, linked) {
         c_file(name, lines)
+      })
+      .concat(if runs_images(linked) {
+        [c_file("run_image", agreed.lines().append("#include \"twinkle_run_image.h\""))]
+      } else {
+        []
       }),
   )
 }
@@ -662,7 +668,11 @@ pub fn main_lines(ctx: Context, linked: LinkedModule, starts: Starts) Vector<Str
     .concat(call)
     .concat([
       "",
-      "int main(int argc, char **argv) {",
+      if runs_images(linked) {
+        "void tw_run_image(int, char **);\nint main(int argc, char **argv) {\n  tw_run_image(argc, argv);"
+      } else {
+        "int main(int argc, char **argv) {"
+      },
       "  tw_main(argc, argv, &(struct tw_program){.run = program, .run_task = ${call_name},",
       "    .first_pages = ${first_pages}, .most_pages = ${most_pages}, .start = ${start}, TW_TABLES});",
       "}",
@@ -682,6 +692,11 @@ fn program_starts(linked: LinkedModule) Vector<String> {
 
 fn calls_of(names: Vector<String>) Vector<Instr> {
   names.map(fn(name) { Instr.Call(name) })
+}
+
+// Such a program has all that an image can use, and a start that looks for one.
+fn runs_images(linked: LinkedModule) Bool {
+  linked.imports.any(fn(imp) { imp.module == "twinkle_runtime" and imp.name == "start_image" })
 }
 
 fn starts_tasks(linked: LinkedModule) Bool {

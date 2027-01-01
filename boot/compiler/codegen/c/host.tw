@@ -60,9 +60,11 @@ fn known(module: String) Vector<HostFunction> {
       ("run_process", [.Anyref, .Anyref, .Anyref], [.Anyref]),
       ("run_test", [.I64, .I64, .Anyref], [.Anyref]),
       ("run_wasm", [.Anyref, .Anyref, .Anyref], [.I64]),
+      ("runs_images", [], [.I32]),
       ("runs_wasm", [], [.I32]),
       ("sleep", [.I64], []),
       ("start_tests", [.Anyref, .Anyref], [.Anyref]),
+      ("start_image", [.Anyref, .Anyref], [.Anyref]),
       ("stderr_write_bytes", [.Anyref], []),
       ("stdin_eof", [], [.I32]),
       ("stdin_read_chunk", [.I64], [.Anyref]),
@@ -194,7 +196,7 @@ type Harmless = .{ module: String, names: Vector<String>, why: String }
 pub harmless := [
   Harmless.{
     module: "twinkle_runtime",
-    names: ["args", "cwd", "env", "runs_wasm"],
+    names: ["args", "cwd", "env", "runs_images", "runs_wasm"],
     why: "the same as long as a program runs",
   },
   .{

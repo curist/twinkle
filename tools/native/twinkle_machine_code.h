@@ -288,8 +288,7 @@ static void tw_tables_of_image(const struct tw_image *p, struct tw_loaded *to) {
   };
 }
 
-#if defined(__APPLE__) && defined(__aarch64__)
-#define TW_RUNS_IMAGES 1
+#if TW_RUNS_IMAGES
 #include <libkern/OSCacheControl.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -316,8 +315,6 @@ static void tw_seal_code(const struct tw_loaded *loaded) {
   pthread_jit_write_protect_np(1);
   sys_icache_invalidate(loaded->code, loaded->code_size);
 }
-#else
-#define TW_RUNS_IMAGES 0
 #endif
 
 TW_KEEP_CALLS_APART_END

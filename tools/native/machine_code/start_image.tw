@@ -1,0 +1,25 @@
+// Starts an image that boot/tests/make_whole_program.tw has made, with the whole runtime, as the native `twk run` does:
+//
+//   start_image IMAGE SOURCE [ARG ...]
+//
+// SOURCE and what follows are the arguments of the program.
+use @std.fs
+use @std.proc
+
+extern twinkle_runtime {
+  fn start_image(image: Vector<Byte>, argv: Vector<String>) String
+  fn runs_images() Bool
+}
+
+fn why_not(args: Vector<String>) String {
+  if !twinkle_runtime.runs_images() {
+    return "this system cannot run a program from memory yet"
+  }
+  case fs.read_bytes(args[1]) {
+    .Ok(image) => twinkle_runtime.start_image(image, args.slice(2, args.len())),
+    .Err(e) => "${args[1]}: ${e}",
+  }
+}
+
+eprintln("error: ${why_not(proc.args())}")
+proc.exit(5)

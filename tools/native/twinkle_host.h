@@ -16,6 +16,7 @@
 
 #include "twinkle_files.h"
 #include "twinkle_process.h"
+#include "twinkle_start_image.h"
 #include "twinkle_on_thread.h"
 #include "twinkle_tests.h"
 
@@ -925,6 +926,26 @@ static tw_ref host_twinkle_runtime_become_program(tw_ref path, tw_ref arguments)
   free(name);
   return failure;
 }
+
+// This program starts once more, with an image that it runs in place of its own program, and has these as `proc.args()`. Only comes back if that does not
+// work, with what has failed.
+static tw_ref host_twinkle_runtime_start_image(tw_ref image, tw_ref arguments) {
+  if (TW_LENGTH(arguments) < 1) return tw_new_text("a program needs a name");
+  size_t size = image ? (size_t)TW_LENGTH(image) : 0;
+  char **words = tw_c_strings(arguments);
+  struct tw_image_memory memory = tw_new_image_memory(size);
+  if (memory.at) {
+    memcpy(memory.at, ((tw_byte_array *)image)->at, size);
+    tw_start_with_image(&memory, words);
+  }
+  tw_free_strings(words);
+  const struct tw_known_error *known = tw_known(memory.error);
+  char text[200];
+  if (known) snprintf(text, sizeof text, "%s: %s", memory.failed, known->text);
+  else snprintf(text, sizeof text, "%s: system error %d", memory.failed, memory.error);
+  return tw_new_text(text);
+}
+static int32_t host_twinkle_runtime_runs_images(void) { return TW_RUNS_IMAGES; }
 
 #include "twinkle_host_tests.h"
 

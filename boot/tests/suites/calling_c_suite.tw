@@ -5,9 +5,14 @@ use @std.json
 use @std.testing.assert
 use @std.testing as runner
 
+use commands.way_to_run.{way_to_run}
+use compiler.codegen.linker.{LinkedModule}
 use compiler.parser
+use lib.native.outside
+use lib.native.outside.{Outside}
 use tests.helpers.codegen_harness
 use tests.helpers.disk_project
+use tests.helpers.programs
 use tests.helpers.quick_fixes
 
 fn in_block(line: String) String {
@@ -213,6 +218,32 @@ fn test_definition() Void!String {
   .Ok
 }
 
+fn test_what_goes_through_c() Void!String {
+  block := "extern \"c\" c from \"math.h\" { fn cos(x: Float) Float }\n"
+  declared := programs.link(try programs.compile_source("${block}println(1)\n"))
+  called := programs.link(try programs.compile_source("${block}println(c.cos(1.0))\n"))
+  nothing := outside.none
+  way := fn(linked: LinkedModule, needs: Outside, runs_images: Bool) {
+    case way_to_run(linked, needs, runs_images) {
+      .FromMemory => "memory",
+      .ThroughC => "C",
+    }
+  }
+  in_project := Outside.{ project: "/p", files: [], libraries: [] }
+  for (what, linked, needs, wanted) in [
+    ("nothing of C", declared, nothing, "memory"),
+    ("only declared", declared, in_project, "memory"),
+    ("called", called, in_project, "C"),
+    ("a file that nobody calls", declared, .{ project: "/p", files: ["a.c"], libraries: [] }, "C"),
+    ("a library that nobody calls", declared, .{ project: "/p", files: [], libraries: ["z"] }, "C"),
+  ] {
+    try assert.equal((what, way(linked, needs, true)), (what, wanted))
+  }
+
+  // On a system that cannot run images.
+  assert.equal(way(declared, nothing, false), "C")
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("calling C")
@@ -222,6 +253,7 @@ pub fn suite() runner.Suite {
     .test("`from` and `out` stay names", test_words_stay_names)
     .test("syntax errors", test_syntax)
     .test("a C function is an import of its own module", test_run_refuses)
+    .test("what goes through the C compiler", test_what_goes_through_c)
     .test("hover shows what a call gives", test_hover)
     .test("definitions are in the block", test_definition)
 }

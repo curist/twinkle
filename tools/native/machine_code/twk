@@ -11,7 +11,7 @@ folder=$(mktemp -d)
 env -u TW_GC_CHECK -u TW_GC_EVERY -u TW_GC_MOVE -u TW_GC_STATS "$MACHINE_CODE/make" "$entry" "$folder/program"
 code=$?
 if [ $code -eq 0 ]; then
-  "$MACHINE_CODE/loader" run "$folder/program.image" "$@"
+  "$MACHINE_CODE/start" "$folder/program.image" "$entry" "$@"
   code=$?
 elif [ $code -eq 3 ]; then
   "${TWK:-$(dirname "$0")/../../../target/twk}" run "$entry" "$@"
