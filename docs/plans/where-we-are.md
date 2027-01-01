@@ -1,36 +1,39 @@
 # Where we are, and what comes next
 
-To go on with the work at any time. January 1, 2027. Whoever finishes or begins something changes this page, and a row that is done goes away: the history is in git.
+To go on with the work at any time. January 2, 2027. Whoever finishes or begins something changes this page, and a row that is done goes away: the history is in git.
 
-Work happens on branches, which are only on the computer of the author until they are merged and pushed. `round-7` collects what goes into `main` next. Nothing is pushed, published or released without the author's yes.
+Work happens on branches, which are only on the computer of the author until they are merged and pushed. Nothing is pushed, published or released without the author's yes.
 
-## This round: into `main`
+## Where it stopped
 
-| Branch | What | What is missing |
-| --- | --- | --- |
-| `round-7` | Names of arguments, defaults of fields, `\|` in patterns, quotes around strings in containers, code actions and `twk fix`, a list of slow tests, names of the library's parameters, faster `join` and comparison of strings | The checks as a whole: linter, tests of the boot compiler, npm package, then the native tests, Linux, and the costs |
-| `pattern-choices` | `type X = { }` is an error: a type without variants can never have a value. And the language server finds the `_` arms for a variant only when somebody asks for its references: at each first check, that cost it nearly a third more | Both being finished, then merge |
-| `test-limits` | A `test` is stopped after 10 s of work or 60 s by the clock. The report at the end shows the stacks of its tasks, and what they wait for | Its tests, then merge, in this round or the next |
+`no-deno` is the next state of `main`, which it contains. It has all of this round: names of arguments, defaults of fields, `\|` in patterns, quotes around strings in containers, code actions and `twk fix`, a list of slow tests, names of the library's parameters, faster strings, types without variants as an error, time limits for tests, and the native program as `twk`, without Deno.
 
-After each merge, the Rust compiler has to build `boot/main.tw` directly, until it is retired. The linter and `make mistakes-test` find most of what two branches break together.
+Its complete run was stopped before the end. The linter, the examples in the documentation, the boot tests, the npm package and most native parts passed. What is open:
 
-## Next round, in this order
+| What | State |
+| --- | --- |
+| Random programs, and the mistake "an error of the library has no text" | The tests were wrong. Fixed on `no-deno`, and these two were tried again |
+| `tests`, `test_limits` | What was running in C is named without its place, when a test reaches its limit or somebody presses Ctrl-C. `test-limits` has a fix |
+| The fix on `test-limits` | **Not to be merged yet.** The test "an error in a call" in `test_limits_check.py` was wrong and is corrected, but has not run since. And in `long_call_check.py`, the program `3_places_seen_twice` with `taken_in_a_stop` once did not end in 10 minutes, on a busy machine. Nobody knows why. Run it several times there and on `main`, to see if the branch is the cause |
+| `machine_code_mistakes` | No test notices the mistake "a number without a mistake is an error". Not looked at |
+| `costs` | 11 rows are above their limits. The compiler checks itself with 5.7% more instructions. On the same source it is 1% to 2% slower than `round-6`, and the source has grown. The language server needs 4% to 9% more instructions and 6% to 8% more memory, and nobody knows why yet. Do not raise the limits before that |
+| Not run | `suite`, `make check-stage0`, `make seed-test`, Linux |
 
-1. **Integer overflow stops the program** (`int-overflow`, with `left-out-results` for our machine code). `+`, `-`, `*` and the unary `-` always check, and `wrapping_*` and `checked_*` say otherwise.
-   - **The author decides on the costs first.** With all checks, the compiler needs 8% to 10% more instructions, natively. Leaving out checks that cannot fail makes it less.
-   - To find out: why the compiler pays more than sorting, dicts and the parser do; and why `tail_calls` pays twice as much through clang as in our machine code.
-   - Then one more table with everything merged, with cycles on a quiet machine. After the yes: raise the limits in `tools/native/costs.txt`, pin a new seed, merge.
-2. **Plain things that are missing in our machine code** (a new branch, on top of `left-out-results`). `fib` needs 17.5 instructions for a call and clang 9.5. Each step is measured alone, and dropped if it gives nothing:
-   - save registers in pairs, and move the stack pointer once
-   - constants on the right of a comparison, `cbz` for zero
-   - a shift for a product with a power of two, and divisors that are constants
-   - save no registers before a way out that needs none
-   - a call of the function itself at its end jumps behind the entry
-   - needless moves, and constants made again in each round of a loop
-3. **The native program becomes `twk`, and Deno goes** (`no-deno`). Built. Missing: all tests together, Linux, and a seed whose build needs no Deno.
-4. **The release.** Notes with everything that users see. The author publishes the npm package and version 0.3.0 of the tree-sitter grammar, and only then `main` is pushed.
-5. **The Rust compiler is retired.** It builds and checks that release one last time. From then on a build starts from a released npm package, named with its version and checksum. Programs in `tests/` that only Rust runs move to our own tests first.
-6. **The clean-up,** when no other branches are open (`tidy-tools` has the list and the plan): `boot/` becomes `src/`, in a commit of its own. The runtimes in C and JavaScript leave `tools/`. All lists of mistakes share one engine and one `make mistakes NAME=...`. Scripts that answered a question once go away.
+## Next, in this order
+
+1. **The rows above**, each with only the parts that it touches.
+2. **The Rust compiler goes** (`retire-rust`). A build then starts from one released npm package, named with version and checksum. Until 0.24.0 is published, that is a package made here. Before the removal, a build that starts with Rust and one that starts with the package have to give the same bytes, and both checksums are written down. The tests have moved. The new way to start is written, but has not built anything yet, and `tools/seed.pin` there is still in the old form.
+3. **The clean-up of `tools/`** (`tidy-tools`). The lists of deliberate mistakes go, except those for our machine code, for the checks it leaves out, and for inlining. Nothing starts the old lists any more, but they are not deleted yet, and the changes have hardly been tested. `tools/compiler_mistakes.py` and `tools/seed_test.py` conflict with `retire-rust`. Then the script that moves everything runs: `boot/` becomes `src/`, and after that `tools/` gets its folders, each in commits of its own.
+4. **One complete run** over all of it, with Linux. Then `main` moves there.
+5. **Integer overflow stops the program** (`int-overflow`, with `left-out-results`). `+`, `-`, `*` and the unary `-` always check, and `wrapping_*` and `checked_*` say otherwise. Ready, but the author decides on the costs first, and the table with everything merged is missing. Without what our machine code leaves out, the compiler needs 1% more instructions on V8, 4% to 5% more through clang, and 4% to 5% more with our own code. It can be part of 0.24.0. Not run on the merged state: `suite`, `random`, `stop_in_collector`, `turns`, `benchmarks`, both lists of mistakes for machine code, and Linux.
+6. **The release 0.24.0.** Notes with everything that users see. The author publishes the npm package and version 0.3.0 of the tree-sitter grammar. Then `tools/seed.pin` gets the published version and checksum, and only then `main` is pushed: a fresh clone needs the published package.
+
+New tests are written in Twinkle, as `test` blocks. Python is only for what a Twinkle program cannot do from inside.
+
+## The release after
+
+- **Plain things that are missing in our machine code**, on top of `left-out-results`. `fib` needs 17.5 instructions for a call and clang 9.5. Each step is measured alone, and dropped if it gives nothing: registers saved in pairs, constants on the right of a comparison, `cbz` for zero, shifts for products with a power of two, no saving before a way out that needs none, a call of the function itself at its end, needless moves, and constants made again in each round of a loop.
+- **The Python checks in `tools/native`**: which of them can be `test` blocks in Twinkle, now that `twk test` runs natively.
 
 ## After that
 
@@ -48,10 +51,12 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 ## For the author to decide
 
 - **Overflow:** are the costs all right? The table comes with the next round.
+- **Strings with an escape that does not exist,** such as `"\x"`: our compiler keeps them as they are, and the specification refuses them. Should they be errors?
+- **`AGENTS.md`** still describes the Rust compiler. A new text is proposed.
 - **Threads:** should small programs use fewer, and the language server only as many as there are fast cores?
 - **A `case` with a missing variant:** should the error stop proposing `_ => ...` for the program's own types?
 - **SIMD** only inside of library functions, after the data layout?
-- **Old worktrees** (`typecheck-speed`, `runtime-uniqueness`, `inherent-cleanup`) and branches that are merged: remove them? The three branches would stay.
+- **Branches that are merged:** remove them? Their worktrees are gone already.
 
 ## Known and small
 
