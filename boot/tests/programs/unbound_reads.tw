@@ -282,8 +282,8 @@ fn stops(read: String) Void!String {
   code := try codegen_harness.run_exit_code(source)
   try assert.ok(code != 0 and code != 77, "${read}: ${code}")
 
-  // The same is fine once all is bound.
-  later := source.split("show(1)\n").join("")
+  // The same read, with its check, is fine once all is bound.
+  later := source.replace("show(1)", "show(0)")
   assert.equal(try codegen_harness.run_exit_code(later), 77)
 }
 
