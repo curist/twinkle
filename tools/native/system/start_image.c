@@ -19,8 +19,9 @@ static void hand_over(void) {
     for (size_t i = 0; i < SIZE; i++) ((unsigned char *)m.at)[i] = byte(i);
     tw_start_with_image(&m, (char *[]){"name", "", "(image 1)", "a b", 0});
   }
-  // Nothing is left of it.
-  printf("%s: %s%s\n", m.failed, strerror(m.error), m.at || m.file >= 0 ? ", and it is still there" : "");
+  // Each system has its own texts. Nothing is left of it.
+  const char *error = m.error == ENOMEM ? "ENOMEM" : m.error == ENOENT ? "ENOENT" : m.error == EPERM ? "EPERM" : m.error == EEXIST ? "EEXIST" : "another error";
+  printf("%s: %s%s\n", m.failed, error, m.at || m.file >= 0 ? ", and it is still there" : "");
 }
 
 static int look(int count, char **words) {

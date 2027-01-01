@@ -7,6 +7,7 @@
 - machine_code/start_image.tw starts images, and what they do is compared with programs that clang has made: arguments, input, output, exit codes, signals,
   errors with their places, open files, other programs that they start.
 - What is no image, or one for another runtime, is refused before anything runs.
+- With the hardened runtime of macOS it needs the right to run code from memory, and says so without it.
 - Only a program that uses `start_image` has the loader in it.
 
 Then the same with mistakes in the runtime. Nothing here waits for a clock. About a minute of processor time.
@@ -14,13 +15,14 @@ Then the same with mistakes in the runtime. Nothing here waits for a clock. Abou
 import argparse
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, change_file, copy_of_runtime, jobs, limited, no_machine_code
+from check import HERE, ROOT, change_file, copy_of_runtime, jobs, limited, natively, no_machine_code
 
 MACHINE_CODE = f'{HERE}/machine_code'
 RUN, START, CODE, HOST = 'twinkle_run_image.h', 'twinkle_start_image.c', 'twinkle_machine_code.h', 'twinkle_host.h'
@@ -55,6 +57,7 @@ _ := stdin.read_chunk(10)
 println("end")
 '''
 PROGRAMS = {'says': SAYS, 'fails': FAILS, 'waits': WAITS}
+SYSTEM = 'linux' if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform) else 'darwin'
 ARGUMENTS = ['a b', '', '(image 1)', '--made', '日本']
 
 
@@ -67,9 +70,9 @@ def outcome(command, **options):
 HANDED = '[name][word][][(image 1)][a b]\n'
 CASES = {
     'as usual': ('', None, HANDED),
-    'no memory': ('', ('ftruncate(m->file, (off_t)m->size)', '(errno = ENOMEM, -1)'), 'there is no memory for the program: Cannot allocate memory\n'),
-    'no start': ('', ('execv(path, (char *const *)words)', 'errno = ENOENT'), 'this program does not start again: No such file or directory\n'),
-    'the name stays': ('darwin', ('shm_unlink(name)', '(shm_unlink(name), errno = EPERM, -1)'), 'the memory for the program keeps its name: Operation not permitted\n'),
+    'no memory': ('', ('ftruncate(m->file, (off_t)m->size)', '(errno = ENOMEM, -1)'), 'there is no memory for the program: ENOMEM\n'),
+    'no start': ('', ('execv(path, (char *const *)words)', 'errno = ENOENT'), 'this program does not start again: ENOENT\n'),
+    'the name stays': ('darwin', ('shm_unlink(name)', '(shm_unlink(name), errno = EPERM, -1)'), 'the memory for the program keeps its name: EPERM\n'),
     'the name is there already': ('darwin', ('file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0);',
                                              'static bool again; file = again ? shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0) : (errno = EEXIST, -1); again = true;'), HANDED),
 }
@@ -85,7 +88,7 @@ def hands_over(twk, folder, name, mistake=None):
     p = subprocess.run([f'{here}/build.sh', f'{HERE}/system/start_image.c', '-o', f'{here}/over', '-DTW_NEVER_FREE'], capture_output=True, text=True, env={**os.environ, 'TWK': twk})
     if p.returncode:
         sys.exit(f'{name}: does not build\n{p.stderr[:3000]}')
-    got = outcome([f'{here}/over'])
+    got = outcome(natively([f'{here}/over']))
     return [] if got == (want, '', 0) else [f'{got}']
 
 
@@ -163,6 +166,29 @@ def wrong_with(starter, programs):
     return problems + wrong_images(starter, programs)
 
 
+# What a release has to ask the system for.
+ENTITLEMENTS = '''<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>
+'''
+
+
+def signed(starter, programs, folder):
+    """A copy that is signed on this machine like a release, with the right to run code from memory and without it."""
+    with open(f'{folder}/entitlements', 'w') as f:
+        f.write(ENTITLEMENTS)
+    problems = []
+    want = outcome([f'{programs}/fails', 'a'])
+    refused = ('', 'error: internal: the program cannot run from memory: the system gives no memory for code\n', 1)
+    for name, options, expected in ('with_right', ['--entitlements', f'{folder}/entitlements'], want), ('without', [], refused):
+        copy = f'{folder}/{name}'
+        shutil.copy(starter, copy)
+        subprocess.run(['codesign', '--force', '--sign', '-', '--options', 'runtime', *options, copy], check=True, capture_output=True)
+        got = outcome([copy, f'{programs}/fails.image', f'{programs}/fails.tw', 'a'])
+        if got != expected:
+            problems.append(f'{name}: {got}\n  wanted {expected}')
+    return problems
+
+
 def loader_is_in(exe):
     with open(exe, 'rb') as f:
         return b'the word for it is not complete' in f.read()
@@ -211,10 +237,10 @@ def main():
             _, _, name, old, new = case
             return [] if hands_over(args.twk, folder, name, (old, new)) else ['not noticed']
 
-        cases = [name for name, (system, *_) in CASES.items() if system in sys.platform]
+        cases = [name for name, (system, *_) in CASES.items() if system in ('', SYSTEM)]
         for name, problems in zip(cases, pool.map(over, cases)):
             say(f'handing over, {name}', problems)
-        mistakes = [] if args.no_mistakes else [m for m in OVER if m[1] in sys.platform]
+        mistakes = [] if args.no_mistakes else [m for m in OVER if m[1] in ('', SYSTEM)]
         for case, problems in zip(mistakes, pool.map(over_with, mistakes)):
             say(case[0], problems)
         if no_machine_code():
@@ -229,6 +255,8 @@ def main():
         wrong = build_starter(args.twk, HERE, starter)
         say('images', [wrong] if wrong else wrong_with(starter, programs))
         say('who has the loader', [] if loader_is_in(starter) and not loader_is_in(f'{programs}/says') else ['not only those that use `start_image`'])
+
+        say('signed like a release', signed(starter, programs, folder))
 
         def mistake(case):
             number, (name, file, old, new, word) = case
