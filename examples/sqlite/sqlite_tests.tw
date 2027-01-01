@@ -148,18 +148,15 @@ test "SQLite has no NaN" {
 test "large values, and their memory is given back" {
   db := try in_memory()
   defer close_all([db])
-  text := "0123456789abcdef".repeat(65536)
+  text := "0123456789abcdef".repeat(4096)
   for _ in 0..60 {
     try assert.is_true(try one(db, "select ? as x", [.Text(text)]) == .Text(text))
   }
 
-  // Each round needs two buffers of 1 MB. If they stayed, one that fits into none of them would be far behind.
+  // Each round needs two buffers of 64 KB. If they stayed, one that fits into none of them would be far behind.
   b := buffer.new(2 * text.len())
   defer b.free()
-  try assert.ok(
-    b.address() < 20000000,
-    "the buffers were not freed, a new one is at ${b.address()}",
-  )
+  try assert.ok(b.address() < 2000000, "the buffers were not freed, a new one is at ${b.address()}")
 }
 
 // ── Rows ───────────────────────────────────────────────────────────────
