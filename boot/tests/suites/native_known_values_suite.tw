@@ -36,6 +36,7 @@ fn check_programs(source: String, cases: Vector<Case>) Result<Void, String> {
   for f in again.functions {
     try check_ssa(f, again.signatures)
   }
+
   // First the one that stops at a wrong answer. The other one could go on for long.
   expected := collect c in cases {
     native_programs.run(again, program_again, c)
