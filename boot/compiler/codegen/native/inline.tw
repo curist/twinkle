@@ -371,7 +371,8 @@ fn call(w: Writing, body: Body, args: Vector<Value>, s: Step) Writing {
           results = .append(.{ id: w.kinds.len() })
           w.kinds = .append(kind)
         }
-        w.steps = .append(.{ results, op: .Call(callee, args), span: b.span })
+        // The body would be left here, and its caller goes on behind the call. So that is who a trace names.
+        w.steps = .append(.{ results, op: .Call(callee, args), span: s.span })
         given = .Some(results)
       },
       end => w = .finish(end.renumbered(places), b),

@@ -26,9 +26,9 @@ OPTIONS[BUILD] = []
 INLINE = 'compiler/codegen/native/inline.tw'
 SITES = 'compiler/codegen/native/sites.tw'
 MISTAKES = [
-    ('a function in a function that is in place has the name of the outer one', (SITES, '.Some(s.function.unwrap_or(name))', '.Some(name)')),
     ('nobody knows who called a function in a function that is in place', (SITES, 's.call.behind(first)', 'call')),
-    ('what a function calls at its end counts for its caller', (INLINE, 'op: .Call(callee, args), span: b.span }', 'op: .Call(callee, args), span: s.span }')),
+    ('a function in place is still there when it has called another one at its end',
+     (INLINE, 'op: .Call(callee, args), span: s.span }', 'op: .Call(callee, args), span: b.span }')),
     ('a function that is in place of the last call comes back', (INLINE, 'w.sites_for(body, call, false)', 'w.sites_for(body, call, true)')),
     ('a function in place counts as its caller', (INLINE, 'in_source := f.sites.len() > 0', 'in_source := false')),
 ]

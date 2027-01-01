@@ -57,6 +57,21 @@ fn inner(n: Int) Int {
   twice(n) + 3
 }
 
+// They call each other at their end, so that none of them is left on the stack. One of them goes in place of the first call.
+fn down_even(n: Int) Int {
+  if n == 0 {
+    return 100 / n
+  }
+  return down_odd(n - 1)
+}
+
+fn down_odd(n: Int) Int {
+  if n == 0 {
+    return 1
+  }
+  return down_even(n - 1)
+}
+
 fn sum(xs: Vector<Int>) Int {
   sum := 0
   for x in xs {
@@ -81,6 +96,7 @@ result := case kind {
   ),
   "the last call" => handed_over(1) + 1,
   "one in the other" => Task.spawn(fn() { outer(-1) + 1 }).await(),
+  "the last call of a function in place" => 1 + down_odd(5),
   "in a function value" => [3, 2, 1].map(fn(x) { twice(x) }).len(),
   "in a task" => Task
     .spawn(fn() {
