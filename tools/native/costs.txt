@@ -7,7 +7,7 @@
 22,371,407,067	instructions	clang for the code of the benchmark parser
 16,627,788	instructions	hello
 115,852,908	instructions	a million short calls of C
-6,481,921,930	instructions	the compiler checks itself
+6,685,784,014	instructions	the compiler checks itself
 44,737,622,532	instructions	the compiler builds itself for Wasm
 13,308,285,517	instructions	the server, first check
 165,951,168	bytes	the server, in use after the first check
