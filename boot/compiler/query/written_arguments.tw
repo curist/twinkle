@@ -1,4 +1,4 @@
-//! What is written between the parentheses of a call, also of one that is not finished.
+//! What is written between the parentheses of a call or the braces of a record literal, also of one that is not finished.
 
 use compiler.lexer
 
@@ -15,7 +15,7 @@ pub type ArgumentAt = .{
   can_begin: Bool,
 }
 
-/// The parenthesis of the call is the first one from `start` on.
+/// The parenthesis of the call is the first one from `start` on. For a record literal, it is the brace.
 pub fn argument_at(source: String, start: Int, offset: Int) ArgumentAt {
   args := written_from(source.slice(start, source.len()))
   place := args.position(fn(arg) { offset - start <= arg.end }).unwrap_or(args.len() - 1)
@@ -63,6 +63,10 @@ fn written_from(text: String) Vector<Written> {
     if depth == 1 and first == 0 {
       first = i + 1
       start = tok.span.end()
+      continue
+    }
+
+    if first == 0 and tok.kind != .Eof {
       continue
     }
 

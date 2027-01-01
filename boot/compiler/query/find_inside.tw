@@ -3,14 +3,19 @@
 
 use compiler.ast.{Block, Expr, Item, Stmt}
 
-/// Ask the bodies of functions, and the statements outside of them.
-pub fn in_code<A>(items: Vector<Item>, in_block: fn(Block) A?, in_stmt: fn(Stmt) A?) A? {
+/// Ask the bodies of functions, the defaults of fields, and the statements outside of them.
+pub fn in_code<A>(
+  items: Vector<Item>,
+  in_block: fn(Block) A?,
+  in_stmt: fn(Stmt) A?,
+  in_expr: fn(Expr) A?,
+) A? {
   for item in items {
     found := case item {
       .Function(decl) => in_block(decl.body),
       .Stmt(stmt) => in_stmt(stmt),
       .Use(_) => .None,
-      .Type(_) => .None,
+      .Type(decl) => decl.default_values().fold(.None, unless_found(in_expr)),
       .ExternFunction(_) => .None,
       .ExternType(_) => .None,
       .ErrorItem(_) => .None,

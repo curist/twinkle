@@ -31,6 +31,7 @@ fn add_item(ctx: HintCtx, acc: Vector<InlayHint>, item: Item) Vector<InlayHint> 
   case item {
     .Function(decl) => ctx.add_block(acc, decl.body),
     .Stmt(stmt) => ctx.add_stmt(acc, stmt),
+    .Type(decl) => decl.default_values().fold(acc, fn(cur, e) { ctx.add_expr(cur, e) }),
     _ => acc,
   }
 }

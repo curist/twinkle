@@ -31,6 +31,7 @@ fn call_at(snap: SemanticSnapshot, byte_offset: Int, source: String) CallAt? {
           parsed.module.items,
           fn(block) { find_call_in_block(block, byte_offset) },
           fn(stmt) { find_call_in_stmt(stmt, byte_offset) },
+          fn(e) { find_call_in_expr(e, byte_offset) },
         )
         shown := call.and_then(fn(callee) { resolve_call(callee, typed, source, byte_offset) })
 

@@ -928,7 +928,7 @@ fn handle_completion(state: State, req: protocol.Request) Step {
     .Some(o) => o,
     .None => return state.empty_array_response_step(req),
   }
-  snap := case query_completion.with_member_name(doc.text, offset) {
+  snap := case query_completion.with_missing_name(doc.text, offset) {
     // The check is of a text that nobody wrote, so the cache does not take it over.
     .Some(text) => state.snapshot_of_text(doc, text),
     .None => {

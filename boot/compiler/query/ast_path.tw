@@ -41,7 +41,11 @@ pub fn find_path(module: Module, offset: Int) AstPath {
         .Function(decl) => .Some(
           [NodeRef.FnDecl(decl)].concat(path_in_block(decl.body, offset).unwrap_or([])),
         ),
-        .Type(decl) => .Some([.TypeDecl(decl)]),
+        .Type(decl) => .Some(
+          [NodeRef.TypeDecl(decl)].concat(
+            find_map(decl.default_values(), fn(e) { path_in_expr(e, offset) }).unwrap_or([]),
+          ),
+        ),
         .Use(decl) => .Some([.UseDecl(decl)]),
         .Stmt(stmt) => path_in_stmt(stmt, offset),
         .ExternFunction(_) => .None,
