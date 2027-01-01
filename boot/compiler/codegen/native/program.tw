@@ -58,6 +58,9 @@ pub fn whole_program<F>(
   linked = prepared.linked
   signatures := calls.signatures(linked)
   known := program_of(linked)
+  if limits.checks_all {
+    known = .with_checked_types()
+  }
   functions: Vector<F> = []
   for made in all_with_inlining(prepared.ours, prepared.kept, known, limits, make) {
     case made {

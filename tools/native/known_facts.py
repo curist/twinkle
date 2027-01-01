@@ -34,7 +34,7 @@ SOURCES = {**{name: f'{ROOT}/examples/performance/native/{name}.tw' for name in 
 # Functions in C that only write to what they get for that.
 QUIET = ('tw_allocate_slowly', 'new_array_filled', 'copy_array', 'new_array_from_data', 'rt_str__eq', 'rt_str__cmp', 'twinkle_text__find',
          'twinkle_text__same_at', 'host_twinkle_runtime_parse_float', 'host_twinkle_runtime_f64_to_string')
-REASONS = {'NullReference': 'null', 'IllegalCast': 'type', 'IndexOutOfBounds': 'index', 'MemoryOutOfBounds': 'index', 'DivisionByZero': 'division',
+REASONS = {'NullReference': 'null', 'IllegalCast': 'type', 'CastOfNull': 'null', 'IndexOutOfBounds': 'index', 'MemoryOutOfBounds': 'index', 'DivisionByZero': 'division',
            'RemainderByZero': 'division', 'QuotientTooLarge': 'division', 'FloatNotAnInt': 'division'}
 # What several kinds give together, where one check is only counted once. By how they start.
 ROWS = {

@@ -51,6 +51,7 @@ pub fn program_of(linked: LinkedModule) Program {
     constants,
     objects: objects_of(linked.types),
     switches: linked.switches,
+    checks_types: false,
   }
 }
 

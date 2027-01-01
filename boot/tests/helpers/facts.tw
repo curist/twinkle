@@ -147,6 +147,7 @@ fn reason_name(x: TrapReason) String {
     .FloatNotAnInt => "FloatNotAnInt",
     .NullReference => "NullReference",
     .IllegalCast => "IllegalCast",
+    .CastOfNull => "CastOfNull",
     .IndexOutOfBounds => "IndexOutOfBounds",
     .MemoryOutOfBounds => "MemoryOutOfBounds",
     .Unreachable => "Unreachable",

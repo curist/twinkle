@@ -146,7 +146,9 @@ pub type TrapReason = {
   QuotientTooLarge,
   FloatNotAnInt,
   NullReference,
+  // Of a reference with another type. Only a mistake of the compiler leads there, so only tests ask, see `Program.checks_types`.
   IllegalCast,
+  CastOfNull,
   IndexOutOfBounds,
   MemoryOutOfBounds,
   Unreachable,

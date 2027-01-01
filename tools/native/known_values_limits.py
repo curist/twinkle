@@ -15,7 +15,7 @@ import sys
 
 from check import HERE, NOT_RUN, ROOT, no_machine_code
 import inlining_limits
-from inlining_limits import MAIN, benchmarks, build_loader, counted, results, table
+from inlining_limits import MAIN, benchmarks, build_loader, counted, results, size_of_code, table
 
 FOLDER = f'{ROOT}/target/known_values_limits'
 inlining_limits.FOLDER = FOLDER
@@ -65,8 +65,8 @@ def main():
             f'{ROOT}/examples/performance/native/{name}.tw', [])
         bases = [f'{FOLDER}/{i}_{name}' for i in range(len(names))]
         cost.append((name, [min(counted([make, source, base], {})[0] for _ in range(args.runs)) for make, base in zip(makers, bases)]))
-        size.append((name, [os.path.getsize(f'{base}.code') for base in bases]))
-        ran = [[counted([loader, 'run', f'{base}.code', f'{base}.plan', *arguments], {}) for _ in range(args.runs)] for base in bases]
+        size.append((name, [size_of_code(base) for base in bases]))
+        ran = [[counted([loader, 'run', f'{base}.image', *arguments], {}) for _ in range(args.runs)] for base in bases]
         if name != 'compiler' and any(results(name, out) != results(name, ran[0][0][1]) for runs in ran for _, out in runs):
             sys.exit(f'{name} gives something else')
         work.append((name, [min(count for count, _ in runs) for runs in ran]))

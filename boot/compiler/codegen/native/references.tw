@@ -28,6 +28,14 @@ pub type Program = .{
   constants: Dict<String, Int>,
   objects: Objects,
   switches: Switches,
+  // For tests. The type checker has settled the type of each reference, so a cast only says what is known here and nowhere else. If that is wrong,
+  // the compiler has made a mistake, and with this the program stops there. Else it would read memory that is something else.
+  checks_types: Bool,
+}
+
+pub fn with_checked_types(p: Program) Program {
+  p.checks_types = true
+  p
 }
 
 pub fn at(base: Value, offset: Int) Address {
@@ -106,6 +114,11 @@ pub fn cast(p: Program, b: Making, nullable: Bool, ht: HeapType) Result<Making, 
   check := fn(right: fn(Making) Making) Result<Making, String> {
     checked := fn(b: Making) Making { opposite(right(b)).trap_if_top(.IllegalCast) }
     done := cond {
+      !p.checks_types => if nullable or !is_nullable(ty) {
+        b
+      } else {
+        is_null(b, v).trap_if_top(.CastOfNull)
+      },
       !is_nullable(ty) => checked(b),
       nullable => try is_null(b, v).fork(
         .None,
@@ -116,7 +129,7 @@ pub fn cast(p: Program, b: Making, nullable: Bool, ht: HeapType) Result<Making, 
           .Ok(checked(b))
         },
       ),
-      _ => checked(is_null(b, v).trap_if_top(.IllegalCast)),
+      _ => checked(is_null(b, v).trap_if_top(.CastOfNull)),
     }
     .Ok(done.learn(v, .Ref(nullable and is_nullable(ty), ht)))
   }

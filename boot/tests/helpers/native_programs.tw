@@ -105,7 +105,7 @@ pub fn in_place(
   program: references.Program,
   limits: Limits,
 ) Result<Vector<Function>, String> {
-  last := if limits.bodies_as_made {
+  last := if limits.checks_all {
     finished_with_left_out
   } else {
     finished
@@ -137,7 +137,16 @@ fn compiled_by(make: Make, switches: Switches, source: String, cases: Vector<Cas
     fn(functions, program) {
       .Ok(
         collect f in functions {
-          try make(f, program)
+          // Those have wrong casts on purpose.
+          by_itself := by_hand.functions.any(fn(own) { own.name == f.name })
+          try make(
+            f,
+            if by_itself {
+              program.with_checked_types()
+            } else {
+              program
+            },
+          )
         },
       )
     },
