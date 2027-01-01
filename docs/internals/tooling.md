@@ -187,6 +187,16 @@ on, the check that is due or running is brought to its end, and another one foll
 With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
 themselves, with any client, since an edit at an old place would destroy a file.
 
+#### References of a variant
+
+At the declaration of a variant, find references also lists the patterns that take it without its name: `_`, or a variable, where
+no earlier arm takes all values of the variant (`boot/compiler/catch_alls.tw`). That is where a variant that is added next to it would end up
+too, see [enums.md](../design/enums.md). The protocol has no way to say that a place is of another kind: a `Location` is a file
+and a range. So an editor shows the line with the `_` like any other, and for large enums there are more of these than names.
+That is why a search from a use does not list them.
+
+They are no occurrences. Rename, highlights and semantic tokens do not know them.
+
 #### Errors in files that are not open
 
 A module is not checked while one that it needs has an error. So the editor shows two things, like the command line, which shows
