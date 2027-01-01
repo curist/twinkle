@@ -332,6 +332,7 @@ int64_t tw_net_listen(const char *host, const char *port, const char **failure) 
     turn_on(fd, SOL_SOCKET, SO_REUSEADDR);
     // "::" means all addresses, also the older ones.
     if (address->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &(int){0}, sizeof(int));
+    // So many may wait until somebody accepts them, if the system allows it. tools/js_runtime/node_net.mjs has the same number.
     if (bind(fd, address->ai_addr, address->ai_addrlen) || listen(fd, 511)) error = tw_errno();
   }
   if (error) {

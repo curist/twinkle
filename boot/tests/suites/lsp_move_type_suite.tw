@@ -660,7 +660,9 @@ fn test_imports() Void!String {
     files,
     "lib/geo.tw",
     "Name",
-    ["${try uri_in(files, "lib/geo.tw")}: unused import: time"],
+    [
+      "${try uri_in(files, "lib/geo.tw")}: unused import `time`\nhelp: run `twk lint --fix-unused-imports` to remove automatically",
+    ],
   )
   try assert.equal(
     (try text_of(done, "lib/geo.tw")).split("pub fn")[0],
@@ -831,7 +833,7 @@ fn test_duplicate_method() Void!String {
       ),
     ],
   )
-  message := "duplicate function definition: to_string\nhelp: `Position` and `TextRange` cannot both have a `to_string` in one file: move one of them to its own file"
+  message := "duplicate function definition `to_string`\nhelp: `Position` and `TextRange` cannot both have a `to_string` in one file: move one of them to its own file"
   state := server_with(at_once, files)
   shown := state.last_published[try uri_in(files, "geo.tw")]
     .map(fn(p) { p.diagnostics })
@@ -1022,7 +1024,7 @@ fn test_new_error_elsewhere() Void!String {
   )
   assert.str_contains(
     try refused(hidden, "geo.tw", "Name"),
-    "`geo/name.tw` would have an error: function 'shown' of module 'geo' is not `pub`",
+    "`geo/name.tw` would have an error: function `shown` of module `geo` is not `pub`",
   )
 }
 
@@ -1148,7 +1150,10 @@ fn test_with_other_errors() Void!String {
   ]
   state := server_with(at_once, files)
   action := try possible(try move_actions(state, files, "geo.tw", "Name", []))
-  assert.equal(problems(try applied(files, action)), ["main.tw: type mismatch"])
+  assert.equal(
+    problems(try applied(files, action)),
+    ["main.tw: type mismatch: expected String, found Int"],
+  )
 }
 
 pub fn suite() runner.Suite {

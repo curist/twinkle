@@ -5,6 +5,7 @@
 
 use compiler.check_result.{CheckResult}
 use compiler.imports
+use compiler.query.analysis_diag.{type_name_snapshot}
 use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.check_again
@@ -334,7 +335,7 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
   cur_cache := parsed_out.store
   parsed := parsed_out.value
 
-  parse_diags := input.convert_diagnostics("parse", parsed.diagnostics)
+  parse_diags := input.convert_parse_diagnostics(parsed.diagnostics)
 
   if has_errors(parsed.diagnostics) {
     occ_res := build_occurrences_cached(
@@ -387,7 +388,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .Some(resolved),
       typed: .None,
       occurrences: occ_res.occurrences,
-      diagnostics: parse_diags.concat(input.convert_diagnostics("resolve", resolved.diagnostics)),
+      diagnostics: parse_diags.concat(
+        input.convert_diagnostics("resolve", resolved.diagnostics, type_name_snapshot(resolved.env)),
+      ),
       ok: false,
     }
   }
@@ -418,7 +421,9 @@ pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSn
       resolved: .Some(resolved),
       typed: .Some(checked),
       occurrences: occ_res.occurrences,
-      diagnostics: parse_diags.concat(input.convert_diagnostics("check", checked.diagnostics)),
+      diagnostics: parse_diags.concat(
+        input.convert_diagnostics("check", checked.diagnostics, type_name_snapshot(checked.env)),
+      ),
       ok: false,
     }
   }

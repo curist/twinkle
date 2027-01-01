@@ -72,7 +72,7 @@ _Noreturn void tw_exit(int code) {
   tw_check_ends();
   tw_flush_output();
 #ifdef TW_COUNT
-  fprintf(stderr, "allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
+  tw_say("allocations: %" PRIu64 ", bytes: %" PRIu64 "\n", tw_allocations, tw_allocated);
 #endif
   tw_end_heap();
   tw_end_tasks();
@@ -102,9 +102,9 @@ void tw_check_object(tw_ref r, uint32_t first, uint32_t last) {
       && !(r->header >> 24 & 255)) return;
   tw_flush_output();
   if (!r || (uintptr_t)r & 7) {
-    fprintf(stderr, "bad reference %p in place of a %s\n", (void *)r, tw_program.type_names[first]);
+    tw_say("bad reference %p in place of a %s\n", (void *)r, tw_program.type_names[first]);
   } else {
-    fprintf(stderr, "object with header %" PRIx64 " in place of a %s\n", r->header, tw_program.type_names[first]);
+    tw_say("object with header %" PRIx64 " in place of a %s\n", r->header, tw_program.type_names[first]);
   }
   abort();
 }
@@ -186,7 +186,7 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   if (reason == 2) tw_die("internal: the collector found something that is no object");
   if (reason == 3) tw_die("no place for a large object between the others, although there is memory (TW_HEAP_MB sets another limit)");
   tw_flush_output();
-  fprintf(stderr, "error: the collector stopped, reason %" PRId64 "\n", reason);
+  tw_say("error: the collector stopped, reason %" PRId64 "\n", reason);
   tw_exit(1);
 }
 

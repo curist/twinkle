@@ -31,7 +31,7 @@ fn errors(main: String) Vector<String> {
 }
 
 fn test_declarations() Void!String {
-  for (line, wanted) in [
+  assert.all(collect (line, wanted) in [
     ("fn f(a: Int, b: Float, c: Bool, d: String, e: Buffer, g: Db)", []),
     ("fn f(a: String?, b: Db?) String?", []),
     ("fn f() Db?", []),
@@ -41,7 +41,7 @@ fn test_declarations() Void!String {
     ("fn f(out a: Int, out b: Float, out c: Bool, out d: CInt)", []),
     ("fn f(out a: Db?, out b: String, out c: String?) Int", []),
     ("fn f() CInt", ["`CInt` is only for parameters"]),
-    ("fn f(a: CInt?)", ["undefined type: CInt"]),
+    ("fn f(a: CInt?)", ["undefined type `CInt`"]),
     ("fn f(a: Vector<Int>)", ["a `Vector<Int>` has no form in C"]),
     ("fn f() Vector<Int>", ["a `Vector<Int>` has no form in C"]),
     ("fn f(a: Color)", ["a `Color` has no form in C"]),
@@ -56,19 +56,23 @@ fn test_declarations() Void!String {
       "fn f(out a: Int, out b: Int, out c: Int, out d: Int) Int",
       ["`f` has 5 results, and a tuple has at most 4 parts"],
     ),
-    ("fn f(a: Int, out a: Int)", ["duplicate parameter: a"]),
+    ("fn f(a: Int, out a: Int)", ["duplicate parameter `a`"]),
     ("fn f(a: Int) Int from \"a b\"", ["\"a b\" is not the name of a function in C"]),
     ("type T from \"a;b\"", ["\"a;b\" is not the name of a type in C"]),
   ] {
-    try assert.equal((line, errors(in_block(line))), (line, wanted))
-  }
-  .Ok
+    assert.equal(errors(in_block(line)), wanted)
+  })
 }
 
 fn test_only_in_a_block_of_c() Void!String {
-  for (source, wanted) in [
-    ("extern js fn f(a: CInt)\n", ["undefined type: CInt"]),
-    ("x: CInt = 1\n", ["undefined type: CInt"]),
+  assert.all(collect (source, wanted) in [
+    // Those of the library, as they are used.
+    (
+      "use @std.cffi.{Address}\nextern \"c\" c from \"lib.h\" { fn f() Address? }\n_ := c.f().map(fn(a) { (a.bytes(1), a.bytes_until_zero()) })\n",
+      [],
+    ),
+    ("extern js fn f(a: CInt)\n", ["undefined type `CInt`"]),
+    ("x: CInt = 1\n", ["undefined type `CInt`"]),
     (
       "extern \"c\" c from \"lib.h\" { type Db }\nextern js fn f(a: Db)\n",
       ["this is a pointer of C, and JavaScript has no value of it"],
@@ -78,7 +82,20 @@ fn test_only_in_a_block_of_c() Void!String {
       ["this is a pointer of C, and JavaScript has no value of it"],
     ),
   ] {
-    try assert.equal((source, errors(source)), (source, wanted))
+    assert.equal(errors(source), wanted)
+  })
+}
+
+// Only the one of the library is memory of C, and not a type of the project with its name.
+fn test_another_buffer() Void!String {
+  declared := "pub type Buffer = .{ size: Int }\n"
+  block := "extern \"c\" c from \"lib.h\" { fn f(a: Buffer) }\n"
+  for files in [
+    [("main.tw", "use buffer.{Buffer}\n${block}_used := c.f\n"), ("buffer.tw", declared)],
+    [("buffer.tw", "${declared}${block}")],
+  ] {
+    found := quick_fixes.messages(files).map(fn(message) { message.split("\n")[0] })
+    try assert.equal(found, ["a `Buffer` has no form in C"])
   }
   .Ok
 }
@@ -249,6 +266,7 @@ pub fn suite() runner.Suite {
     .suite("calling C")
     .test("what may be declared", test_declarations)
     .test("sizes and pointers stay in blocks of C", test_only_in_a_block_of_c)
+    .test("a type of the project is no `Buffer`", test_another_buffer)
     .test("calls see an ordinary signature", test_what_calls_see)
     .test("`from` and `out` stay names", test_words_stay_names)
     .test("syntax errors", test_syntax)

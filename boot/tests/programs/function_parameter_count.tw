@@ -3,6 +3,7 @@
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use tests.helpers.programs
 
 fn messages(source: String) Vector<String> {
@@ -12,7 +13,7 @@ fn messages(source: String) Vector<String> {
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,
   ) {
-    d.message()
+    diag_render.summary(d)
   }
 }
 

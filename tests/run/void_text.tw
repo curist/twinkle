@@ -1,0 +1,27 @@
+// The text of `Void`, by itself, as a part of other values, and for a type parameter.
+// What it prints is in void_text.expected. Both compilers run it.
+fn save(ok: Bool) Void!String {
+  if ok {
+    .Ok
+  } else {
+    .Err("the disk is full")
+  }
+}
+
+fn shown<T: Stringify>(value: T) String {
+  "<${value}>"
+}
+
+fn same<T: Eq>(a: T, b: T) Bool {
+  a == b
+}
+
+nothing := {}
+println("${nothing}")
+println(nothing.to_string())
+println(Void.to_string(nothing))
+println("${save(true)} ${save(false)}")
+println("${[{}, nothing]}")
+println(shown(nothing))
+println(shown(save(true)))
+println("${same(nothing, {})} ${same(save(true), .Ok)} ${same(save(true), save(false))}")

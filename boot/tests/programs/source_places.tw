@@ -5,6 +5,7 @@ use @std.testing.assert
 use compiler.lexer
 use compiler.parser
 use compiler.query.cache.{Store}
+use compiler.query.diag_render
 use lib.source.span
 use lib.source.span.{Span}
 use tests.helpers.modules.{analyzed_after, messages}
@@ -58,7 +59,7 @@ test "a file that is too long is an error" {
   try assert.equal(parser.parse(longest, 0).diagnostics.len(), 0)
   longer := parser.parse(longest.concat("\n"), 0)
   try assert.equal(
-    longer.diagnostics.map(fn(d) { d.message() }),
+    longer.diagnostics.map(fn(d) { diag_render.summary(d) }),
     ["this file has 16777216 bytes, and a file can have at most 16777215"],
   )
   try assert.equal(longer.value.items.len(), 0)
@@ -78,6 +79,6 @@ test "one file too many is an error" {
   almost_full.next_file_id = span.max_files - 1
   try assert.equal(
     messages(analyzed_after(almost_full, files, fn(_) {})),
-    ["this is one file too many, there can be 32768: "],
+    ["this is one file too many, there can be 32768"],
   )
 }

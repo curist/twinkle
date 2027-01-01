@@ -151,6 +151,11 @@ Quick fixes (`textDocument/codeAction`) add the missing arms of a `case`, import
 remove an unused import. They are only offered for the text that was last checked, see
 [lsp-code-actions.md](../plans/lsp-code-actions.md).
 
+The words of an error are written once, in `to_report` of `boot/compiler/query/diag_render.tw`: a title,
+a label at each place, and help lines. The command line draws this report at the source. An editor gets it
+as text: the title, the label at the main place and the help lines. Labels at other places are
+`relatedInformation`, for an editor that can show it.
+
 ### Architecture requirements
 
 1. **Query-friendly pipeline** — re-run only affected stages on change

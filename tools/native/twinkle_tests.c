@@ -92,7 +92,7 @@ static void kill_all(void) {
 
 // Whoever sees no more results says that the tests which are left did not run.
 static _Noreturn void give_up(const char *message, int error) {
-  fprintf(stderr, "error: %s: %s\n", message, strerror(error));
+  tw_say("error: %s: %s\n", message, strerror(error));
   kill_all();
   _exit(1);
 }
@@ -287,7 +287,7 @@ void tw_split_for_tests(const char *reaches) {
   tw_prepares_tests = false;
   check_may_split(reaches);
   char *stats = getenv("TW_TEST_STATS");
-  if (stats && strcmp(stats, "0")) fprintf(stderr, "tests at a time: %u, each goes on from: %s\n", tw_tests_at_once, reaches);
+  if (stats && strcmp(stats, "0")) tw_say("tests at a time: %u, each goes on from: %s\n", tw_tests_at_once, reaches);
   prepare_to_wait();
   int64_t count = blocks ? blocks : 1;
   for (int64_t next = 0; next < count || running_count;) {

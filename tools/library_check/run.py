@@ -28,6 +28,8 @@ NOT_FUNCTIONS = {'RegexError', 'CompileOptions', 'Match'}
 STRING_PARTS = {'Core (builtin)', 'Prelude (auto-imported, no import needed)', 'Unicode helpers (prelude)'}
 OUTSIDE = ('I/O.', '@std.fs.', '@std.io', '@std.net.', '@std.proc.', '@std.time.', '@std.timestamp.timestamp.now',
            *(f'@std.http.{name}' for name in ('http.on_port', 'http.serve', 'http.start', 'port', 'stop', 'wait', 'to_string', 'client.send', 'client.open')))     # sections of outside.py, and functions
+# Only a native program can call them. tools/native/calls_check.py does.
+OF_C = '@std.cffi.'
 # Few, since each has to compile the parts of the library that it uses. As many as `--jobs`, so that they run side by side.
 PROGRAMS = 4
 TYPES = {'queue': 'Queue', 'heap': 'Heap', 'buffer': 'Buffer'}
@@ -50,7 +52,7 @@ def documented():
             names = [re.sub(r'\(.*|^(\.|buf\.|v\.)', '', re.sub(r'\(.*', '', n)) for n in re.findall('`([^`]+)`', m[1])]
             for n in names:
                 n = n if '.' in n or '.' not in names[0] else names[0].rsplit('.', 1)[0] + '.' + n
-                if n not in NOT_FUNCTIONS and key_of(section, n) not in out:
+                if n not in NOT_FUNCTIONS and not key_of(section, n).startswith(OF_C) and key_of(section, n) not in out:
                     out.append(key_of(section, n))
     return out
 

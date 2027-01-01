@@ -26,7 +26,7 @@ fn reported(line: String) Vector<String>!String {
 }
 
 test "reported" {
-  for (line, places) in [
+  try assert.all(collect (line, places) in [
     ("c.update(fn(old) { c.set(1)\n old })", ["c.set(1)"]),
     ("x := c.update(fn(old) { c.update(fn(n) { n + 1 }) + old })", ["c.update(fn(n) { n + 1 })"]),
     ("p.count.update(fn(old) { p.count.set(1)\n old })", ["p.count.set(1)"]),
@@ -42,12 +42,12 @@ test "reported" {
       ["c.set(old)", "d.set(1)"],
     ),
   ] {
-    try assert.equal((line, try reported(line)), (line, places))
-  }
+    assert.equal(try reported(line), places)
+  })
 }
 
 test "not reported" {
-  for line in [
+  try assert.all(collect line in [
     "c.update(fn(old) { d.set(1)\n old })",
     "p.count.update(fn(old) { q.count.set(1)\n old })",
     "c.update(fn(old) { old + c.get() })",
@@ -63,6 +63,6 @@ test "not reported" {
     "c.update(fn(old) { later := fn() { c.set(1) }\n if old > 100 { later() }\n old })",
     "c.update(make(fn(old) { old }))",
   ] {
-    try assert.equal((line, try reported(line)), (line, []))
-  }
+    assert.equal(try reported(line), [])
+  })
 }

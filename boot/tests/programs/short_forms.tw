@@ -6,6 +6,7 @@ use @std.testing.assert
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use lib.source.diagnostics.{DiagKind}
 use tests.helpers.codegen_harness
 use tests.helpers.programs
@@ -62,7 +63,7 @@ fn assert_errors(code: String, expected: Vector<(String, String)>) Result<Void, 
   )
   found := collect d in diagnostics(source) {
     span := d.span()
-    (source.slice(span.start(), span.end()), d.message())
+    (source.slice(span.start(), span.end()), diag_render.summary(d))
   }
 
   matches := found.len() == expected.len()
@@ -299,7 +300,7 @@ test "a type that nothing gives is reported once" {
       "type Shape = { Circle(Float), Dot }\ntype Point = .{ x: Int, y: Int }\n${code}",
     )
 
-    if found.len() != 1 or found[0].help_lines() != [help] {
+    if found.len() != 1 or diag_render.to_report(found[0], Dict.new()).help_lines != [help] {
       try assert.fail("unexpected help for ${code}")
     }
   }
@@ -320,15 +321,15 @@ test "errors point at the wrong part" {
   )
   try assert_errors(
     "s := if yes { .Dot } else { 5 }",
-    [(".Dot", "variant .Dot used where Int expected")],
+    [(".Dot", "variant `.Dot` does not belong to `Int`")],
   )
   try assert_errors(
     "fn text<A: Stringify>(x: A) A { x }\ns := [text(.Dot), Shape.Dot]",
-    [(".Dot", "does not satisfy Stringify")],
+    [(".Dot", "does not satisfy `Stringify`")],
   )
   try assert_errors(
     "s := [.Circle(missing), Shape.Dot]",
-    [("missing", "undefined variable: missing")],
+    [("missing", "undefined variable `missing`")],
   )
   try assert_errors("xs := [.Oval, Shape.Dot]", [(".Oval", "unknown variant .Oval")])
 }
@@ -477,7 +478,7 @@ test "suggested arms type check" {
     left := diagnostics(fixed)
 
     if left.len() > 0 {
-      try assert.fail("${left[0].message()}: ${fixed}")
+      try assert.fail("${diag_render.summary(left[0])}: ${fixed}")
     }
   }
 
@@ -511,7 +512,7 @@ test "a value on the line after return" {
     for d in diagnostics(
       "type Shape = { Circle(Float), Dot }\ntype Point = .{ x: Int, y: Int }\n${code}",
     ) {
-      help := d.help_lines().join("")
+      help := diag_render.to_report(d, Dict.new()).help_lines.join("")
 
       if !help.contains("line break ends") {
         try assert.fail("no help for ${code}: ${help}")

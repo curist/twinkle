@@ -8,13 +8,11 @@ use compiler.query.analyze
 use compiler.query.cache
 use compiler.query.completion
 use compiler.query.definition
-use compiler.query.diag_render
 use compiler.query.diagnostics
 use compiler.query.hover
 use compiler.query.semantic
 use lib.source.identity
 use lib.source.overlay
-use lib.source.registry
 use tests.helpers.codegen_harness
 use tests.helpers.editor
 use tests.helpers.own_folder
@@ -60,7 +58,7 @@ fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleR
 fn error_messages(modules: Program, entry: String, store: cache.Store) Vector<String> {
   collect d in analyzed(modules, entry, store).diagnostics {
     case d.kind {
-      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      .Error(_) => "${d.identity.path}: ${d.to_report().summary()}",
       _ => continue,
     }
   }
@@ -96,7 +94,7 @@ fn assert_clashes(
     found := error_messages(modules, entry, programs.prelude)
     are_there := wrong.all(fn(w) {
       found.any(fn(message) { message.contains("/${w._0}.tw: ")
-        and message.contains("duplicate method: ${method}: module `${w._1}` defines it too") })
+        and message.contains("duplicate method `${method}`: module `${w._1}` defines it too") })
     })
     try assert.ok(
       found.len() == wrong.len() and are_there,
@@ -124,16 +122,7 @@ fn assert_import_error(
 ) Result<Void, String> {
   source := try modules.find(fn(m) { m._0 == at }).ok_or("no ${at}")
   found := collect d in analyzed(modules, "main", store).diagnostics {
-    shown := diag_render.to_report(
-      d.kind,
-      .{
-        registry: registry.empty(),
-        env: .None,
-        module: .None,
-        config: .{ color: false },
-        type_names: .None,
-      },
-    )
+    shown := d.to_report()
     span := d.kind.span()
     (
       d.identity.path,
@@ -210,16 +199,7 @@ fn snapshot(modules: Program, entry: String) semantic.SemanticSnapshot {
 // Title, label and help of each error in the entry module.
 fn error_texts(modules: Program, entry: String) Vector<String> {
   collect d in analyzed(modules, entry, programs.prelude).diagnostics {
-    shown := diag_render.to_report(
-      d.kind,
-      .{
-        registry: registry.empty(),
-        env: .None,
-        module: .None,
-        config: .{ color: false },
-        type_names: .Some(d.type_names),
-      },
-    )
+    shown := d.to_report()
     [shown.title]
       .concat(shown.labels.map(fn(l) { l.label.unwrap_or("") }))
       .concat(shown.help_lines)
@@ -370,7 +350,7 @@ test "two names of one module as one" {
         [e, ("a", "${uses}\npub fn z() Int { 1 }\n")],
         ["a"],
         "a",
-        "duplicate import: ${name}: also imported from `e`",
+        "duplicate import `${name}`: also imported from `e`",
         store,
       )
     }
@@ -409,7 +389,7 @@ test "a method on an extern type and its alias" {
         [("a", a.concat(own)), ("b", b), ("m", "${uses}pub fn m() Int { 1 }\n")],
         ["b", "m"],
         "b",
-        "duplicate method: wipe on Ctx: module `a` defines it too",
+        "duplicate method `wipe on Ctx`: module `a` defines it too",
         store,
       )
     }
@@ -419,7 +399,7 @@ test "a method on an extern type and its alias" {
     [("a", a), ("b", b), ("c", c)],
     ["c"],
     "c",
-    "duplicate method: wipe on Ctx: module `b` defines it too",
+    "duplicate method `wipe on Ctx`: module `b` defines it too",
     store,
   )
 }
@@ -556,7 +536,7 @@ test "every missing import is reported" {
     "a",
     programs.prelude,
   ).map(fn(text) { text.slice(try_index(text, ": ") + 2, text.len()) })
-  expected := ["module `e` has no `no`", "module `e` has no `No`", "undefined type: Other"]
+  expected := ["module `e` has no `no`", "module `e` has no `No`", "undefined type `Other`"]
 
   if found == expected {} else {
     try assert.fail("${found}")
@@ -604,7 +584,7 @@ test "an imported value with the name of a module" {
       [a, config, ("b", "${uses}pub fn g() Int { ${name}.size }\n")],
       ["b"],
       "b",
-      "duplicate import: ${name}: a module is imported as `${name}` too",
+      "duplicate import `${name}`: a module is imported as `${name}` too",
       store,
     )
   }
@@ -634,16 +614,7 @@ test "the help for a private method" {
   ] {
     a := ("a", "${uses}\npub fn g() Int { ${body} }\n")
     found := collect d in analyzed([own, a], "a", store).diagnostics {
-      shown := diag_render.to_report(
-        d.kind,
-        .{
-          registry: registry.empty(),
-          env: .None,
-          module: .None,
-          config: .{ color: false },
-          type_names: .None,
-        },
-      )
+      shown := d.to_report()
 
       if shown.title.contains("is not `pub`") {
         shown.help_lines
@@ -665,7 +636,7 @@ test "two imports of a name" {
 
   for (e, h) in [(function, function), (function, value), (value, function), (value, value)] {
     modules := [("e", e), ("h", h), ("a", "use e.{x}\nuse h.{x}\npub fn g() Int { 1 }\n")]
-    try assert_error(modules, ["a"], "a", "duplicate import: x: also imported from `e`", store)
+    try assert_error(modules, ["a"], "a", "duplicate import `x`: also imported from `e`", store)
   }
 
   types := [
@@ -673,7 +644,7 @@ test "two imports of a name" {
     ("h", "pub type T = .{ b: Int }\n"),
     ("a", "use h.{T}\nuse e.{T}\npub fn g() Int { 1 }\n"),
   ]
-  try assert_error(types, ["a"], "a", "duplicate import: T: also imported from `h`", store)
+  try assert_error(types, ["a"], "a", "duplicate import `T`: also imported from `h`", store)
 
   // One name for one thing.
   try assert_exits(
@@ -726,7 +697,7 @@ test "two modules of a name" {
       [p, q, ("a", "${uses}pub fn g() Int { foo.x() }\n")],
       ["a"],
       "a",
-      "duplicate module name: foo: `p.foo` has it too",
+      "duplicate module name `foo`: `p.foo` has it too",
       store,
     )
   }
@@ -751,7 +722,7 @@ test "own type with an imported name" {
       [a, ("b", b), ("c", "use a\npub fn y() String { a.g() }\n")],
       ["a", "c"],
       "a",
-      "duplicate type definition: T: also imported from `b`",
+      "duplicate type definition `T`: also imported from `b`",
       store,
     )
   }
@@ -863,7 +834,7 @@ test "a private method" {
     ] {
       program := private_program(cycle, body)
       found := error_messages(program, "a", store)
-      expected := "/a.tw: function '${name}' of module 'd' is not `pub`"
+      expected := "/a.tw: function `${name}` of module `d` is not `pub`"
 
       if found.len() != 1 or !found[0].contains(expected) {
         try assert.fail("${found}, not ${expected}: ${body}")
@@ -880,7 +851,7 @@ test "a private method" {
     ],
     ["a", "b"],
     "a",
-    "function 'secret' of module 'd' is not `pub`",
+    "function `secret` of module `d` is not `pub`",
     store,
   )
 }
@@ -895,7 +866,7 @@ test "a private method on an alias" {
     ],
     ["a"],
     "a",
-    "function 'secret' of module 'b' is not `pub`",
+    "function `secret` of module `b` is not `pub`",
     programs.prelude,
   )
 }
@@ -917,7 +888,7 @@ test "a method that becomes private" {
     others.append(("d", d.replace("pub fn get", "fn get"))),
     ["a"],
     "a",
-    "function 'get' of module 'd' is not `pub`",
+    "function `get` of module `d` is not `pub`",
     first.state.cache,
   )
 }
@@ -1055,7 +1026,7 @@ test "names of functions in messages" {
 test "types that are not imported in messages" {
   for (code, expected) in [
     ("x: Int = near.both().p", "type mismatch / expected Int, found Point"),
-    ("x := near.both().p.nope()", "type `Point` has no method `nope` / unknown method"),
+    ("x := near.both().p.nope()", "type `Point` has no method `nope` / "),
     (
       "x := near.both().p.hidden()",
       "function `hidden` of module `far` is not `pub` / only `far` can use it / declare it with `pub fn hidden` to use it in other modules",
@@ -1063,7 +1034,7 @@ test "types that are not imported in messages" {
     ("x := near.both().p.moved(\"\")", "type mismatch / expected Int, found String"),
     (
       "x := near.both().l.n",
-      "`Lock` is opaque: only module `far` can use field `n` / hidden by `far` / use a function of `far` instead, such as `lock`",
+      "`Lock` is opaque: only module `far` can use field `n` /  / use a function of `far` instead, such as `lock`",
     ),
     ("x := Point.{ x: 1 }", "undefined type `Point` / "),
     ("x := far.point()", "undefined variable `far` / "),

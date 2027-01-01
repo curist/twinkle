@@ -3,6 +3,7 @@ use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind, StageResult}
 use lib.source.span
 
+use .lexer.numbers
 use .tokens
 use .tokens.{Token, TokenKind, Trivia, TriviaKind}
 
@@ -413,46 +414,22 @@ fn op_scan(
   }
 }
 
-// Numeric literal: decimal int, `0x` hex int, or float with a fractional part.
+// Numeric literal: decimal int, `0x` hex int, or float with a fractional part, an exponent or both.
 fn scan_number(
   ctx: LexCtx,
   token_start: Int,
   preceded_by_newline: Bool,
   leading_trivia: Vector<Trivia>,
 ) TokenScan {
-  source := ctx.source
-  n := ctx.n
-  c := source[token_start]
-
-  // Hex literal: 0x...
-  if c == '0' and token_start + 1 < n and source[token_start + 1] == 'x' {
-    i := token_start + 2
-
-    for i < n and source[i].is_hex_digit() {
-      i = .inc()
-    }
-
-    return ctx.op_scan(.IntLit, token_start, i, preceded_by_newline, leading_trivia)
+  number := numbers.scan(ctx.source, token_start, ctx.file_id)
+  kind := if number.is_float {
+    TokenKind.FloatLit
+  } else {
+    TokenKind.IntLit
   }
-
-  i := token_start + 1
-
-  for i < n and source[i].is_digit() {
-    i = .inc()
-  }
-
-  kind := TokenKind.IntLit
-
-  if i + 1 < n and source[i] == '.' and source[i + 1].is_digit() {
-    kind = .FloatLit
-    i = .inc()
-
-    for i < n and source[i].is_digit() {
-      i = .inc()
-    }
-  }
-
-  ctx.op_scan(kind, token_start, i, preceded_by_newline, leading_trivia)
+  scan := ctx.op_scan(kind, token_start, number.end, preceded_by_newline, leading_trivia)
+  scan.diagnostic = number.diagnostic
+  scan
 }
 
 // Character literal: lexes as an Int token carrying the code point. The raw
@@ -930,6 +907,12 @@ pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
     if c.is_digit() {
       num := ctx.scan_number(token_start, preceded_by_newline, leading_trivia)
       i = num.next_index
+
+      case num.diagnostic {
+        .Some(d) => diagnostics_out = .append(d),
+        .None => {},
+      }
+
       out = .append(num.token)
       continue
     }
@@ -1071,8 +1054,9 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
 
 use @std.testing.assert
 
-// ── Tests ───────────────────────────────────────────────────────────
 use compiler.parser
+// ── Tests ───────────────────────────────────────────────────────────
+use compiler.query.diag_render
 
 fn assert_char_diag(src: String, expected: String) Result<Void, String> {
   result := lex(src, 0)
@@ -1081,7 +1065,7 @@ fn assert_char_diag(src: String, expected: String) Result<Void, String> {
     return .Err("expected diagnostic for ${src}")
   }
 
-  message := result.diagnostics[0].message()
+  message := diag_render.summary(result.diagnostics[0])
   assert.str_contains(message, expected)
 }
 
@@ -1175,7 +1159,7 @@ fn parse_diag_count(src: String) Int {
 // Concatenated messages of all lex diagnostics for `src`.
 fn lex_diag_messages(src: String) String {
   msgs := collect d in lex(src, 0).diagnostics {
-    d.message()
+    diag_render.to_report(d, Dict.new()).text()
   }
   msgs.join(" | ")
 }
@@ -1251,7 +1235,7 @@ test "CRLF line endings normalize to LF" {
 
 test "a backslash does not carry a cooked string into the next line" {
   for line_end in ["\n", "\r\n"] {
-    found := lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag.message)
+    found := lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag_render.summary)
     try assert.is_true(found.contains("unterminated string literal"))
   }
 }

@@ -1,0 +1,59 @@
+// Prints to a place that is full, for slow_reader.c. The first argument says what, and the last two are for "another task".
+use @std.fs
+use @std.proc
+
+fn much() {
+  for i in 0..20000 {
+    println("line ${i}")
+  }
+  println("a long one ".repeat(20000))
+  print("no end of line")
+}
+
+args := proc.args()
+case args[1] {
+  "little" => println("a line"),
+  "much" => much(),
+  // Both streams lead to the same place.
+  "both" => {
+    for i in 0..3000 {
+      println("line ${i}")
+      eprintln("an error ${i}")
+    }
+  },
+  "much as an error" => eprintln("a long one ".repeat(20000)),
+  "fails" => {
+    much()
+    error("on purpose")
+  },
+  "only fails" => error("on purpose"),
+  "exits" => {
+    much()
+    proc.exit(3)
+  },
+  "another task" => {
+    t := Task.spawn(fn() { much() })
+    other := Task.spawn(fn() {
+      _ := fs.read_text(args[2])
+      case fs.write_text(args[3], "!") {
+        .Ok(_) => "the other one went on",
+        .Err(_) => "the other one cannot tell",
+      }
+    })
+    t.await()
+    println("")
+    println(other.await())
+  },
+  // On macOS these are the files that are open already, and not others that lead to the same place.
+  "by their names" => {
+    case fs.read_text("/dev/stdin") {
+      .Ok(text) => println(text),
+      .Err(_) => println("nothing to read"),
+    }
+    case fs.write_text("/dev/stdout", "a long one ".repeat(20000)) {
+      .Ok(_) => println(""),
+      .Err(_) => println("nothing to write"),
+    }
+  },
+  _ => error("no such case"),
+}

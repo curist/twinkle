@@ -21,4 +21,10 @@ void print_at_once(const char *text, int count) {
   free(all);
 }
 
+void choose_buffer(int size) {
+  static char buffer[4096];
+  if (size > (int)sizeof buffer) abort();
+  setvbuf(stdout, buffer, size ? _IOFBF : _IONBF, (size_t)size);
+}
+
 void leave(void) { _Exit(0); }

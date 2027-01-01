@@ -37,6 +37,8 @@ files = ["native/helper.c"]
 - **`String` from C** is copied. If C expects somebody to free it, it is declared as a pointer type, copied with a function of the library, and freed with `defer`.
 - **Methods work:** `db.close()`, as for extern functions today. A library around C best has a type of its own, `pub opaque type Database = .{ db: Db }`, so that its users never
   hold the pointer.
+- **C has one home.** It appears in two places only: in a block `extern "c"`, and in the module `@std.cffi`, which has what a program needs around the declarations. No other module of the library knows
+  about C. `Address` in there is a pointer to anything, and its methods copy the bytes behind it.
 - **C never gets the address of an object.** Larger data goes through `Buffer`.
 - **Everything else** (macros with odd arguments, structs by value) goes through a small C file of the project, until a later step.
 - **C must not call back into Twinkle for now, nor call a function of the runtime** (`tw_...`), such as one that makes an object. In a program with tasks a call runs on the stack of the thread, and
@@ -68,8 +70,6 @@ It also does not know the types that a function like `printf` wants behind its n
 Agreed with the author, to be built after the C backend is in `main`:
 
 - **Constants of a header.** Now a program copies the number, and nobody compares it. The form is open, see [Constants](#constants-a-first-draft).
-- **A function in `@std.buffer` that copies bytes from an address of C,** also up to the zero at the end. Now each library declares `memcpy` for itself.
-- **`Void` has a text,** so that `assert.equal` takes a `Result<Void, E>`. This one has nothing to do with C.
 
 ### Constants: a first draft
 

@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runWasmBytesAsync } from "./runtime.mjs";
 import { TEST_PROCESS_VARIABLE, nodeHost } from "./node_host.mjs";
+import { writeToDeno } from "./deno_output.mjs";
 
 const textEncoder = new TextEncoder();
 const rootDir = resolve(import.meta.dirname, "../..");
@@ -20,24 +21,23 @@ function isBrokenPipe(e) {
 }
 
 function writeAllSync(stream, bytes) {
-  let offset = 0;
-  while (offset < bytes.byteLength) {
-    let written;
-    try {
-      written = stream.writeSync(bytes.subarray(offset));
-    } catch (e) {
-      // Downstream closed the pipe (e.g. `twk wat … | head`). Terminate quietly
-      // like a SIGPIPE'd Unix tool instead of dumping a stack trace.
-      if (isBrokenPipe(e)) {
-        Deno.exit(0);
-      }
-      throw e;
+  try {
+    writeToDeno(stream, bytes);
+  } catch (e) {
+    // Downstream closed the pipe (e.g. `twk wat … | head`). Terminate quietly
+    // like a SIGPIPE'd Unix tool instead of dumping a stack trace.
+    if (isBrokenPipe(e)) {
+      Deno.exit(0);
     }
-    if (written <= 0) {
-      throw new Error("stdout write made no progress");
-    }
-    offset += written;
+    throw e;
   }
+}
+
+// `console.error` gives up when nobody reads for a moment. This is the last word, so nobody can hear that it failed.
+function complain(text) {
+  try {
+    writeToDeno(Deno.stderr, textEncoder.encode(`${text}\n`));
+  } catch {}
 }
 
 function denoStream(stream) {
@@ -77,9 +77,9 @@ function loadBootWasm() {
       `${rootDir}/target/boot.wasm`,
     ]);
   } catch (e) {
-    console.error(`Error: boot compiler wasm not found: ${e.message}`);
-    console.error("Build the verified self-hosted payload with:");
-    console.error("  make stage2");
+    complain(`Error: boot compiler wasm not found: ${e.message}`);
+    complain("Build the verified self-hosted payload with:");
+    complain("  make stage2");
     Deno.exit(1);
   }
 }
@@ -160,13 +160,13 @@ main().catch((e) => {
     Deno.exit(1);
   }
   if (isWasmStackOverflow(e)) {
-    console.error(
+    complain(
       "error: compiler stack exhausted while walking deeply nested IR. "
         + "Split up deeply nested expressions, very long cond/if chains "
         + "or very long functions.",
     );
     Deno.exit(1);
   }
-  console.error(e.stack || e.message || e);
+  complain(e.stack || e.message || e);
   Deno.exit(1);
 });

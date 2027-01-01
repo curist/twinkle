@@ -116,10 +116,9 @@ _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_t
 _Noreturn void tw_report_plainly(void) {
   char *no = getenv("NO_COLOR");
   bool color = !no || !*no;
-  fputs(color ? "\033[31;1merror\033[0m: \033[1m" : "error: ", stderr);
-  fwrite(tw_report.message, 1, tw_report.length, stderr);
-  fputs(color ? "\033[0m\n" : "\n", stderr);
-  if (tw_program_runs) fputs("  (no Twinkle stack trace available)\n", stderr);
+  tw_say("%s", color ? "\033[31;1merror\033[0m: \033[1m" : "error: ");
+  tw_write_all(2, tw_report.message, tw_report.length);
+  tw_say("%s%s", color ? "\033[0m\n" : "\n", tw_program_runs ? "  (no Twinkle stack trace available)\n" : "");
 #ifdef TW_DEBUG_ABORT
   abort();
 #endif

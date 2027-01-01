@@ -133,7 +133,7 @@ pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
           .{
             path: d.identity.path,
             start: d.kind.span().start(),
-            message: d.kind.message(),
+            message: d.to_report().title,
             rule: "unused-imports",
             edits: parse_fix_edits(d.data),
           },

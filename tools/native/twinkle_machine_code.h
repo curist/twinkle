@@ -233,7 +233,7 @@ struct tw_loaded {
 };
 
 _Noreturn static void tw_refuse_image(const char *what) {
-  fprintf(stderr, "error: internal: the program cannot run from memory: %s\n", what);
+  tw_say("error: internal: the program cannot run from memory: %s\n", what);
   exit(1);
 }
 

@@ -3,8 +3,8 @@
 //! This module *emits* the `rt.arr` runtime: each `*_fn()` builds a `FuncDef`
 //! of raw Wasm `Instr`s, and `module()` assembles them into the vector runtime
 //! linked into every compiled program. It is a peer of the stage0 emitter
-//! `src/runtime/arr.rs` — the two are independent but must stay behaviorally
-//! equivalent, which byte-identical emitted WAT guarantees.
+//! `src/runtime/arr.rs` — the two are independent, but programs must get the same
+//! results from both. Trees of stage0 follow the same rules, but are not kept even.
 //!
 //! ## Data model
 //! A persistent vector is a 32-way (branching factor `rt_BF`) bit-partitioned
@@ -47,6 +47,16 @@
 //! Each repair copies nodes on one path from the root, so it is O(log N) and needs
 //! no rebuild, however often a vector is joined and cut.
 //!
+//! **Even trees.** A tree is even when each leaf is full and no node has a size table. Reads
+//! then find each child by 5 bits of the index, where a table has to be searched. The tree also has the
+//! least height, since each node but those on the right edge has all its children.
+//!   - Whatever only appends elements makes an even tree: `append`, `collect`, `make`, `map`, `filter`,
+//!     a literal, the builder, and `concat` with a second vector without a tree. All of them add
+//!     leaves with `append_leaf`, which keeps an even tree even.
+//!   - So do `set`, `drop_last` and a slice from 0, of an even tree.
+//!   - A slice from elsewhere and `concat` with a longer vector mostly give an uneven one, and appending to
+//!     that does not make it even again.
+//!
 //! A boxed node at shift 30 or above always has a size table: no 32-bit length fills
 //! a child there, and `idx >> shift` and `1 << (shift + 5)` stop working. Typed tries
 //! are packed, so they never pass shift 30, where a plain `idx >> shift` still works.
@@ -65,7 +75,7 @@
 //! ## Map of the file
 //!   - Constants, qualified type names, and ref-type helpers.
 //!   - Core trie ops: new_path / push_tail / do_set / get_leaf / wrap_leaf /
-//!     concat_trees / make_relaxed — the shared trie machinery.
+//!     append_leaf / concat_trees / make_relaxed — the shared trie machinery.
 //!   - Public boxed API: make / push / set / slice / concat /
 //!     drop_last / pop_tail, plus from_array / to_array and friends.
 //!   - `PVecFamily` and the `pvec_*_fn` family builders shared across boxed,
@@ -314,13 +324,16 @@ pub fn module() WasmModule {
     family_boxed().pvec_get_leaf_fn(),
     new_path_fn(),
     push_tail_fn(),
+    is_even_tree_fn(),
+    append_to_even_fn(),
+    append_leaf_fn(),
     family_boxed().pvec_do_set_fn(),
     push_fn(),
     push_new_leaf_fn(),
     longer_leaf_fn(),
     more_tail_room_fn(),
     exact_tail_fn(),
-    promote_full_tail_fn(),
+    family_boxed().pvec_promote_full_tail_fn(),
     make_fn(),
     family_boxed().pvec_get_fn(),
     family_boxed().pvec_set_fn(),
@@ -1248,6 +1261,182 @@ fn push_tail_fn() FuncDef {
   }
 }
 
+// is_even_tree(root: VecInternal, shift: i32, count: i32) -> bool
+//
+// Whether each leaf of a tree with `count` elements is full and at the place that the digits of
+// its index tell. Trees that were cut or joined mostly are not.
+fn is_even_tree_fn() FuncDef {
+  // p0=node, p1=level, p2=count
+  node := t_VEC_INTERNAL
+  answer_no: Instr = .If(.None, [.I32Const(0), .Return], [])
+  .{
+    name: "is_even_tree",
+    params: [.Ref(false, .Named(node)), .I32, .I32],
+    results: [.I32],
+    locals: [],
+    body: [
+      .LocalGet(2),
+      .I32Const(rt_MASK),
+      .I32And,
+      answer_no,
+      .Loop(
+        "down",
+        .None,
+        [
+          // Without a table of sizes, all children of a node but the last are full.
+          .LocalGet(0),
+          .StructGet(node, vi_SIZES),
+          .RefIsNull,
+          .I32Eqz,
+          answer_no,
+          .LocalGet(1),
+          .I32Const(rt_BITS),
+          .I32LeS,
+          .If(.None, [.I32Const(1), .Return], []),
+          .LocalGet(0),
+          .StructGet(node, vi_CHILDREN),
+          .LocalGet(2),
+          .I32Const(1),
+          .I32Sub,
+          .LocalGet(1),
+          .I32ShrU,
+          .I32Const(rt_MASK),
+          .I32And,
+          .ArrayGet(t_VEC_CHILDREN),
+          .RefCast(false, .Named(node)),
+          .LocalSet(0),
+          .LocalGet(1),
+          .I32Const(rt_BITS),
+          .I32Sub,
+          .LocalSet(1),
+          .Br("down"),
+        ],
+      ),
+      .Unreachable,
+    ],
+  }
+}
+
+// Whether each child has all the elements that a tree with this height and length can have.
+fn is_full_tree(shift: Int, count: Int) Vector<Instr> {
+  [.LocalGet(count), .I32Const(rt_BITS), .I32ShrU, .I32Const(1), .LocalGet(shift), .I32Shl, .I32GeU]
+}
+
+// append_to_even(root: VecInternal?, shift: i32, count: i32, leaf: eqref) -> (root, shift)
+//
+// Puts a leaf behind the `count` elements of an even tree, or of none. The nodes on the way are
+// copied. With a full leaf the tree stays even. It only gets a level if it has no room left, so
+// it is never higher than it has to be.
+fn append_to_even_fn() FuncDef {
+  // L4=children of a new root
+  higher: Vector<Instr> = [
+    .RefNull(.Eq),
+    .I32Const(rt_BF),
+    .ArrayNew(t_VEC_CHILDREN),
+    .LocalSet(4),
+    .LocalGet(4),
+    .RefAsNonNull,
+    .I32Const(0),
+    .LocalGet(0),
+    .ArraySet(t_VEC_CHILDREN),
+    .LocalGet(4),
+    .RefAsNonNull,
+    .I32Const(1),
+    .LocalGet(1),
+    .LocalGet(3),
+    .Call("new_path"),
+    .ArraySet(t_VEC_CHILDREN),
+    .LocalGet(4),
+    .RefAsNonNull,
+    .RefNull(.Named(t_I32_ARRAY)),
+    .StructNew(t_VEC_INTERNAL),
+    .LocalGet(1),
+    .I32Const(rt_BITS),
+    .I32Add,
+    .Return,
+  ]
+  first: Vector<Instr> = [
+    .I32Const(rt_BITS),
+    .LocalGet(3),
+    .Call("new_path"),
+    .RefCast(true, .Named(t_VEC_INTERNAL)),
+    .I32Const(rt_BITS),
+    .Return,
+  ]
+  .{
+    name: "append_to_even",
+    params: [vec_internal_null(), .I32, .I32, ref_eq_()],
+    results: [vec_internal_null(), .I32],
+    locals: [vec_children_null()],
+    body: ins([.LocalGet(0), .RefIsNull, .If(.None, first, [])])
+      .concat(is_full_tree(1, 2))
+      .concat([
+        .If(.None, higher, []),
+        .LocalGet(2),
+        .I32Const(rt_BF),
+        .I32Add,
+        .LocalGet(1),
+        .LocalGet(0),
+        .LocalGet(3),
+        .Call("push_tail"),
+        .RefCast(true, .Named(t_VEC_INTERNAL)),
+        .LocalGet(1),
+      ]),
+  }
+}
+
+// append_leaf(root: VecInternal?, shift: i32, count: i32, leaf: eqref) -> (root, shift)
+//
+// Puts a leaf behind the `count` elements of any tree, or of none. Each operation that adds a leaf
+// does it here, so a tree stays even until something is cut off or joined that does not fit.
+// Joining divides a full node into two of half the size, and both need tables of sizes, which
+// every read has to search. So an even tree does without. Nodes at rt_WIDE_SHIFT have tables anyway.
+fn append_leaf_fn() FuncDef {
+  join: Vector<Instr> = [
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(1),
+    .LocalGet(3),
+    .Call("wrap_leaf"),
+    .I32Const(rt_BITS),
+    .Call("concat_trees"),
+    .LocalSet(1),
+    .RefCast(true, .Named(t_VEC_INTERNAL)),
+    .LocalGet(1),
+    .Call("collapse_root"),
+    .Return,
+  ]
+  too_wide: Vector<Instr> = ins([.LocalGet(1), .I32Const(rt_WIDE_SHIFT - rt_BITS), .I32GeS])
+    .concat(is_full_tree(1, 2))
+    .append(.I32And)
+  uneven := ins([
+    .LocalGet(0),
+    .RefAsNonNull,
+    .LocalGet(1),
+    .LocalGet(2),
+    .Call("is_even_tree"),
+    .I32Eqz,
+  ])
+    .concat(too_wide)
+    .append(.I32Or)
+  .{
+    name: "append_leaf",
+    params: [vec_internal_null(), .I32, .I32, ref_eq_()],
+    results: [vec_internal_null(), .I32],
+    locals: [],
+    body: [
+      .LocalGet(0),
+      .RefIsNull,
+      .If(.None, [], uneven.append(.If(.None, join, []))),
+      .LocalGet(0),
+      .LocalGet(1),
+      .LocalGet(2),
+      .LocalGet(3),
+      .Call("append_to_even"),
+    ],
+  }
+}
+
 // do_set(level: i32, node: eqref, idx: i32, val: anyref) -> eqref
 // push(vec: PVec, val: anyref) -> PVec
 //
@@ -1429,64 +1618,32 @@ fn exact_tail_fn() FuncDef {
 //
 // `push` for a vector with a full last leaf. That goes into the tree.
 fn push_new_leaf_fn() FuncDef {
-  p_vec := 0
-  p_val := 1
-  l_new_root := 2
-  l_new_shift := 3
+  // L2=root, L3=shift
+  field := fn(i: Int) Vector<Instr> {
+    [Instr.LocalGet(0), .StructGet(t_PVEC, i)]
+  }
   .{
     name: "push_new_leaf",
     params: [pvec_ref(), .Anyref],
     results: [pvec_ref()],
-    locals: [ref_eq_null(), .I32],
-    body: [
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC, pv_SHIFT),
-      .LocalSet(l_new_shift),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC, pv_ROOT),
-      .RefIsNull,
-      .If(
-        .None,
-        [
-          .I32Const(rt_BITS),
-          .LocalSet(l_new_shift),
-          .I32Const(rt_BITS),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC, pv_TAIL),
-          .RefCast(false, .Eq),
-          .Call("new_path"),
-          .LocalSet(l_new_root),
-        ],
-        [
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC, pv_ROOT),
-          .RefAsNonNull,
-          .LocalGet(l_new_shift),
-          .LocalGet(p_vec),
-          .StructGet(t_PVEC, pv_TAIL),
-          .Call("wrap_leaf"),
-          .I32Const(rt_BITS),
-          .Call("concat_trees"),
-          .LocalSet(l_new_shift),
-          .RefCast(true, .Named(t_VEC_INTERNAL)),
-          .LocalGet(l_new_shift),
-          .Call("collapse_root"),
-          .LocalSet(l_new_shift),
-          .LocalSet(l_new_root),
-        ],
-      ),
-      .LocalGet(p_vec),
-      .StructGet(t_PVEC, pv_LEN),
-      .I32Const(1),
-      .I32Add,
-      .LocalGet(l_new_shift),
-      .LocalGet(l_new_root),
-      .RefCast(true, .Named(t_VEC_INTERNAL)),
-      .LocalGet(p_val),
-      .ArrayNewFixed(t_ARRAY, 1),
-      .I32Const(1),
-      .StructNew(t_PVEC),
-    ],
+    locals: [vec_internal_null(), .I32],
+    body: field(pv_ROOT)
+      .concat(field(pv_SHIFT))
+      .concat(field(pv_LEN))
+      .concat([.I32Const(rt_BF), .I32Sub])
+      .concat(field(pv_TAIL))
+      .concat([.Call("append_leaf"), .LocalSet(3), .LocalSet(2)])
+      .concat(field(pv_LEN))
+      .concat([
+        .I32Const(1),
+        .I32Add,
+        .LocalGet(3),
+        .LocalGet(2),
+        .LocalGet(1),
+        .ArrayNewFixed(t_ARRAY, 1),
+        .I32Const(1),
+        .StructNew(t_PVEC),
+      ]),
   }
 }
 
@@ -1551,12 +1708,9 @@ fn make_fn() FuncDef {
 //     append_centre/wrap_leaf/concat_trees): typed vectors are radix-only and
 //     rebuild instead of carrying relaxed nodes.
 //   - VecElem / sort_typed: a comparison-type axis, not a storage-family axis.
-//   - push / push_i64: same relaxed-vs-radix split — boxed push overflows via
-//     wrap_leaf+concat_trees (relaxed-capable) and stores the anyref directly;
-//     push_i64 pre-unboxes and overflows via promote_full_tail_i64 (radix).
-//   - promote_full_tail (boxed): wrap_leaf+concat_trees vs the family builder's
-//     radix push_tail; gather (boxed): pushes boxed values via builder_push
-//     with no raw pusher.
+//   - push / push_i64: boxed push shares arrays with room and stores the anyref
+//     directly; push_i64 pre-unboxes and overflows via promote_full_tail_i64.
+//   - gather (boxed): pushes boxed values via builder_push with no raw pusher.
 //   - builder_push (boxed): uses promote_full_tail but stores the anyref param
 //     directly with no unbox scratch local (3 locals vs the typed 4), so it has
 //     a different local model than pvec_builder_push_fn.
@@ -1613,10 +1767,6 @@ fn family_boxed() PVecFamily {
     // stay boxed-standalone; these sentinels mark "not applicable to boxed".
     builder_push_raw_name: "",
     builder_freeze_name: "builder_freeze",
-    // Call-target reference (not a fold switch): boxed's promote_full_tail is
-    // kept standalone because it uses wrap_leaf/concat_trees for relaxed-RRB
-    // trees where the typed families use radix-only push_tail. The name still
-    // lets pvec_builder_append_leaf_range_fn call it for the boxed family.
     promote_name: "promote_full_tail",
     gather_name: "",
     builder_append_leaf_range_name: "builder_append_leaf_range",
@@ -2841,113 +2991,37 @@ fn pvec_mutvec_freeze_fn(f: PVecFamily) FuncDef {
   }
 }
 
-// promote_full_tail_i64/bool(prefix, full_tail) -> PVec
-// Radix append of one full leaf. new_path/push_tail treat leaves as opaque
-// `ref eq`, so the trie manipulation is identical across families — only the
-// PVec struct type, leaf array ref type, and the empty-leaf global differ.
+// promote_full_tail(prefix, full_tail) -> PVec
+//
+// `prefix` has no tail. Its tree gets the full one as its last leaf. Only boxed trees can be uneven here.
 fn pvec_promote_full_tail_fn(f: PVecFamily) FuncDef {
-  p_prefix := 0
-  p_full_tail := 1
-  l_cnt := 2
-  l_shift := 3
-  l_new_shift := 4
-  l_new_root := 5
-  l_nc := 6
-
+  // L2=root, L3=shift
+  field := fn(i: Int) Vector<Instr> {
+    [Instr.LocalGet(0), .StructGet(f.pvec_ty, i)]
+  }
+  append := if f.suffix == "" {
+    "append_leaf"
+  } else {
+    "append_to_even"
+  }
+  no_tail: Vector<Instr> = if f.suffix == "" {
+    [.GlobalGet(f.empty_leaf_global), .I32Const(0)]
+  } else {
+    [.GlobalGet(f.empty_leaf_global)]
+  }
   .{
     name: f.promote_name,
     params: [f.pvec_ref, f.arr_ref],
     results: [f.pvec_ref],
-    locals: [.I32, .I32, .I32, ref_eq_null(), vec_children_null()],
-    body: [
-      .LocalGet(p_prefix),
-      .StructGet(f.pvec_ty, pv_LEN),
-      .LocalSet(l_cnt),
-      .LocalGet(p_prefix),
-      .StructGet(f.pvec_ty, pv_SHIFT),
-      .LocalSet(l_shift),
-      .LocalGet(p_prefix),
-      .StructGet(f.pvec_ty, pv_ROOT),
-      .RefIsNull,
-      .If(
-        .None,
-        [
-          .I32Const(rt_BITS),
-          .LocalSet(l_new_shift),
-          .I32Const(rt_BITS),
-          .LocalGet(p_full_tail),
-          .RefCast(false, .Eq),
-          .Call("new_path"),
-          .LocalSet(l_new_root),
-        ],
-        [
-          .LocalGet(l_cnt),
-          .I32Const(rt_BITS),
-          .I32ShrU,
-          .I32Const(1),
-          .LocalGet(l_shift),
-          .I32Shl,
-          .I32GeU,
-          .If(
-            .None,
-            [
-              .LocalGet(l_shift),
-              .I32Const(rt_BITS),
-              .I32Add,
-              .LocalSet(l_new_shift),
-              .RefNull(.Eq),
-              .I32Const(rt_BF),
-              .ArrayNew(t_VEC_CHILDREN),
-              .LocalSet(l_nc),
-              .LocalGet(l_nc),
-              .RefAsNonNull,
-              .I32Const(0),
-              .LocalGet(p_prefix),
-              .StructGet(f.pvec_ty, pv_ROOT),
-              .RefAsNonNull,
-              .RefCast(false, .Eq),
-              .ArraySet(t_VEC_CHILDREN),
-              .LocalGet(l_nc),
-              .RefAsNonNull,
-              .I32Const(1),
-              .LocalGet(l_shift),
-              .LocalGet(p_full_tail),
-              .RefCast(false, .Eq),
-              .Call("new_path"),
-              .ArraySet(t_VEC_CHILDREN),
-              .LocalGet(l_nc),
-              .RefAsNonNull,
-              .RefNull(.Named(t_I32_ARRAY)),
-              .StructNew(t_VEC_INTERNAL),
-              .RefCast(false, .Eq),
-              .LocalSet(l_new_root),
-            ],
-            [
-              .LocalGet(l_shift),
-              .LocalSet(l_new_shift),
-              .LocalGet(l_cnt),
-              .I32Const(rt_BF),
-              .I32Add,
-              .LocalGet(l_shift),
-              .LocalGet(p_prefix),
-              .StructGet(f.pvec_ty, pv_ROOT),
-              .LocalGet(p_full_tail),
-              .RefCast(false, .Eq),
-              .Call("push_tail"),
-              .LocalSet(l_new_root),
-            ],
-          ),
-        ],
-      ),
-      .LocalGet(l_cnt),
-      .I32Const(rt_BF),
-      .I32Add,
-      .LocalGet(l_new_shift),
-      .LocalGet(l_new_root),
-      .RefCast(true, .Named(t_VEC_INTERNAL)),
-      .GlobalGet(f.empty_leaf_global),
-      .StructNew(f.pvec_ty),
-    ],
+    locals: [vec_internal_null(), .I32],
+    body: field(pv_ROOT)
+      .concat(field(pv_SHIFT))
+      .concat(field(pv_LEN))
+      .concat([.LocalGet(1), .Call(append), .LocalSet(3), .LocalSet(2)])
+      .concat(field(pv_LEN))
+      .concat([.I32Const(rt_BF), .I32Add, .LocalGet(3), .LocalGet(2)])
+      .concat(no_tail)
+      .append(.StructNew(f.pvec_ty)),
   }
 }
 
@@ -3830,39 +3904,26 @@ pub fn concat_with(short_b: Vector<Instr>) FuncDef {
                 .Some(pvec_ref()),
                 short_b,
                 [
+                  // The tail of a becomes a leaf, also if it is not full.
                   .LocalGet(p_a),
                   .RefAsNonNull,
                   .StructGet(t_PVEC, pv_ROOT),
-                  .RefIsNull,
-                  .If(
-                    .None,
-                    [
-                      .LocalGet(p_a),
-                      .RefAsNonNull,
-                      .Call("exact_tail"),
-                      .Call("wrap_leaf"),
-                      .LocalSet(l_a_node),
-                      .I32Const(rt_BITS),
-                      .LocalSet(l_a_shift),
-                    ],
-                    [
-                      .LocalGet(p_a),
-                      .RefAsNonNull,
-                      .StructGet(t_PVEC, pv_ROOT),
-                      .RefAsNonNull,
-                      .LocalGet(p_a),
-                      .RefAsNonNull,
-                      .StructGet(t_PVEC, pv_SHIFT),
-                      .LocalGet(p_a),
-                      .RefAsNonNull,
-                      .Call("exact_tail"),
-                      .Call("wrap_leaf"),
-                      .I32Const(rt_BITS),
-                      .Call("concat_trees"),
-                      .LocalSet(l_a_shift),
-                      .LocalSet(l_a_node),
-                    ],
-                  ),
+                  .LocalGet(p_a),
+                  .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_SHIFT),
+                  .LocalGet(p_a),
+                  .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_LEN),
+                  .LocalGet(p_a),
+                  .RefAsNonNull,
+                  .StructGet(t_PVEC, pv_TAIL_LEN),
+                  .I32Sub,
+                  .LocalGet(p_a),
+                  .RefAsNonNull,
+                  .Call("exact_tail"),
+                  .Call("append_leaf"),
+                  .LocalSet(l_a_shift),
+                  .LocalSet(l_a_node),
                   .LocalGet(l_a_node),
                   .RefAsNonNull,
                   .RefCast(false, .Named(vi)),
@@ -4931,16 +4992,20 @@ fn slice_fn() FuncDef {
                                   .LocalGet(0),
                                   .RefAsNonNull,
                                   .StructGet(t_PVEC, pv_ROOT),
-                                  .RefAsNonNull,
                                   .LocalGet(0),
                                   .RefAsNonNull,
                                   .StructGet(t_PVEC, pv_SHIFT),
                                   .LocalGet(0),
                                   .RefAsNonNull,
+                                  .StructGet(t_PVEC, pv_LEN),
+                                  .LocalGet(0),
+                                  .RefAsNonNull,
+                                  .StructGet(t_PVEC, pv_TAIL_LEN),
+                                  .I32Sub,
+                                  .LocalGet(0),
+                                  .RefAsNonNull,
                                   .Call("exact_tail"),
-                                  .Call("wrap_leaf"),
-                                  .I32Const(rt_BITS),
-                                  .Call("concat_trees"),
+                                  .Call("append_leaf"),
                                   .LocalSet(5),
                                   .LocalSet(4),
                                 ],
@@ -5801,73 +5866,6 @@ fn drop_last_fn() FuncDef {
 //   [1] = tail_len    : i31ref
 //   [2] = tail_buf    : Array (mutable 32-slot buffer)
 // ═══════════════════════════════════════════════════════════════════════
-// promote_full_tail(prefix: PVec, full_tail: Array) -> PVec
-// Integrates a full 32-element tail into the trie, returning a PVec with empty tail.
-fn promote_full_tail_fn() FuncDef {
-  p_prefix := 0
-  p_full_tail := 1
-  l_len := 2
-  l_shift := 3
-  l_new_root := 4
-
-  // p0=prefix, p1=full_tail
-  // L2=len (prefix.len + 32), L3=shift, L4=new_root
-  .{
-    name: "promote_full_tail",
-    params: [pvec_ref(), arr_ref()],
-    results: [pvec_ref()],
-    locals: [.I32, .I32, ref_eq_null()],
-    body: [
-      .LocalGet(p_prefix),
-      .StructGet(t_PVEC, pv_LEN),
-      .I32Const(rt_BF),
-      .I32Add,
-      .LocalSet(l_len),
-      .LocalGet(p_prefix),
-      .StructGet(t_PVEC, pv_SHIFT),
-      .LocalSet(l_shift),
-      .LocalGet(p_prefix),
-      .StructGet(t_PVEC, pv_ROOT),
-      .RefIsNull,
-      .If(
-        .None,
-        [
-          .I32Const(rt_BITS),
-          .LocalSet(l_shift),
-          .I32Const(rt_BITS),
-          .LocalGet(p_full_tail),
-          .RefCast(false, .Eq),
-          .Call("new_path"),
-          .LocalSet(l_new_root),
-        ],
-        [
-          .LocalGet(p_prefix),
-          .StructGet(t_PVEC, pv_ROOT),
-          .RefAsNonNull,
-          .LocalGet(l_shift),
-          .LocalGet(p_full_tail),
-          .Call("wrap_leaf"),
-          .I32Const(rt_BITS),
-          .Call("concat_trees"),
-          .LocalSet(l_shift),
-          .RefCast(true, .Named(t_VEC_INTERNAL)),
-          .LocalGet(l_shift),
-          .Call("collapse_root"),
-          .LocalSet(l_shift),
-          .LocalSet(l_new_root),
-        ],
-      ),
-      .LocalGet(l_len),
-      .LocalGet(l_shift),
-      .LocalGet(l_new_root),
-      .RefCast(true, .Named(t_VEC_INTERNAL)),
-      .GlobalGet("empty_leaf"),
-      .I32Const(0),
-      .StructNew(t_PVEC),
-    ],
-  }
-}
-
 // builder_from(vec: PVec?) -> Array
 fn builder_from_fn() FuncDef {
   ta := t_ARRAY

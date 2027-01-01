@@ -447,9 +447,14 @@ static int tw_read_file(struct tw_on_bytes *f) {
   for (;;) {
     if (have == room) out = tw_resized(out, room *= 2);
     ssize_t n = read(fd, out + have, room - have);
-    if (n < 0 && tw_errno() == EINTR) continue;
     if (n < 0) {
       int error = tw_errno();
+      if (error == EINTR) continue;
+      // Such as /dev/stdin, which on macOS is the one that others have open as well.
+      if (error == EAGAIN) {
+        tw_wait_for_file(fd, false);
+        continue;
+      }
       close(fd);
       free(out);
       return error;
@@ -471,19 +476,8 @@ static int tw_write_file(const char *path, const char *bytes, size_t length) {
   tw_check_outside();
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
   if (fd < 0) return tw_errno();
-  while (length) {
-    // The system takes no more than 2 GB at once.
-    ssize_t n = write(fd, bytes, length < 1 << 30 ? length : 1 << 30);
-    if (n < 0 && tw_errno() == EINTR) continue;
-    if (n < 0) {
-      int error = tw_errno();
-      close(fd);
-      return error;
-    }
-    bytes += n;
-    length -= (size_t)n;
-  }
-  return close(fd) ? tw_errno() : 0;
+  int error = tw_write_all(fd, bytes, length);
+  return close(fd) && !error ? tw_errno() : error;
 }
 static void tw_write_outside(void *c) {
   struct tw_on_bytes *f = c;

@@ -38,7 +38,7 @@ fn reported(source: String) Vector<Report>!String {
   state := analyze.new_state(programs.base_env, programs.prelude, documents, "/tmp/unused_values")
   state.lint_mode = true
   result := analyze.analyze_module(id, programs.base_env, state)
-  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
+  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.to_report().summary() })
 
   if errors.len() > 0 {
     return .Err("${source}: ${errors}")
@@ -64,7 +64,7 @@ fn finds(source: String, expected: Vector<String>) Void!String {
   wanted := expected.map(fn(text) {
     "unused-value: ${text}"
   })
-  assert.equal((source, found), (source, wanted))
+  assert.equal(found, wanted)
 }
 
 // Values without an effect.
@@ -104,8 +104,8 @@ kinds := [
 ]
 
 test "reports values without an effect wherever they are dropped" {
-  for kind in kinds {
-    for (place, times) in [
+  try assert.all(collect kind in kinds {
+    assert.all(collect (place, times) in [
       ("@", 1),
       ("fn h() Void { @ }", 1),
       ("fn h() Int {\n  @\n  1\n}", 1),
@@ -128,14 +128,14 @@ test "reports values without an effect wherever they are dropped" {
       expected := collect _ in 0..times {
         kind
       }
-      try finds(place.replace("@", kind), expected)
-    }
-  }
+      finds(place.replace("@", kind), expected)
+    })
+  })
 }
 
 test "does not report them where they are used" {
-  for kind in kinds {
-    for place in [
+  try assert.all(collect kind in kinds {
+    assert.all(collect place in [
       "h := @",
       "_ := @",
       "fn h() { @ }",
@@ -144,13 +144,13 @@ test "does not report them where they are used" {
       "h := collect _ in 0..2 { @ }",
       "h := { @ }",
     ] {
-      try finds(place.replace("@", kind), [])
-    }
-  }
+      finds(place.replace("@", kind), [])
+    })
+  })
 }
 
 test "reports an operator whose result is dropped, also of a call" {
-  for (source, expected) in [
+  try assert.all(collect (source, expected) in [
     ("g(1) - a", ["g(1) - a"]),
     ("a + g(1) * 2", ["a + g(1) * 2"]),
     ("g(1) == 2", ["g(1) == 2"]),
@@ -166,13 +166,13 @@ test "reports an operator whose result is dropped, also of a call" {
     ("a + g(1)\n* 3", ["* 3"]),
     ("g(1) // -\n  == a", ["== a"]),
   ] {
-    try finds(source, expected)
-  }
+    finds(source, expected)
+  })
 }
 
 // The checker looks at each of these more than once.
 test "reports a value once" {
-  for source in [
+  try assert.all(collect source in [
     "fn outer() { inner() }\nfn inner() {\n  a\n  g(1)\n}",
     "fn h(n: Int) {\n  a\n  if n == 0 { 0 } else { h(n - 1) }\n}",
     "k := h()\nfn h() {\n  a\n  l()\n}\nfn l() { [1] }",
@@ -182,13 +182,13 @@ test "reports a value once" {
     "h := { a 1 } == { 2 }",
     "h := .None == { a maybe }",
   ] {
-    try finds(source, ["a"])
-  }
+    finds(source, ["a"])
+  })
 }
 
 // Something can happen, or the program can stop, or there is no value.
 test "does not report what can have an effect or stop the program" {
-  for source in [
+  try assert.all(collect source in [
     "g(1)",
     "a\n  .to_string()",
     "xs[0]",
@@ -224,13 +224,13 @@ test "does not report what can have an effect or stop the program" {
     "n := Cell.new(1)\nn.update(fn(k) { k + 1 })",
     "fn h() Int!String {\n  try Result.Ok(1)\n  .Ok(1)\n}",
   ] {
-    try finds(source, [])
-  }
+    finds(source, [])
+  })
 }
 
 // A dropped `Option` or `Result` is one finding.
 test "reports a dropped option or result once" {
-  for (source, expected) in [
+  try assert.all(collect (source, expected) in [
     ("opt()", "unused-must-use: opt()"),
     ("maybe", "unused-value: maybe"),
     ("Option.Some(g(1))", "unused-must-use: Option.Some(g(1))"),
@@ -241,15 +241,15 @@ test "reports a dropped option or result once" {
     found := (try reported(source)).map(fn(r) {
       "${r.rule}: ${r.text}"
     })
-    try assert.equal((source, found), (source, [expected]))
-  }
+    assert.equal(found, [expected])
+  })
 }
 
 test "says what the line above has to do with it" {
   alone := "this value is not used, and computing it has no effect"
   lost := "nothing uses the result of this operator"
 
-  for (source, expected) in [
+  try assert.all(collect (source, expected) in [
     // A missing `+`, on one line and on two.
     ("total := a b", alone),
     ("total := a\nb", alone),
@@ -269,9 +269,6 @@ test "says what the line above has to do with it" {
     ),
     ("(a\n  + b)", alone),
   ] {
-    try assert.equal(
-      (source, (try reported(source)).map(fn(r) { r.message })),
-      (source, [expected]),
-    )
-  }
+    assert.equal((try reported(source)).map(fn(r) { r.message }), [expected])
+  })
 }

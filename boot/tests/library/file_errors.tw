@@ -19,25 +19,29 @@ fn text_of(result: Void!fs.FsError) String {
   }
 }
 
+fn is_missing(result: Void!fs.FsError, path: String) Void!String {
+  try assert.equal(paths_of(result), .Some((path, .None)))
+  assert.equal(text_of(result), "${path}: no such file or directory")
+}
+
 test "each operation" {
   missing := "./boot//no such/file"
   nothing := buffer.new(0)
-  for (name, result) in [
-    ("read_bytes", fs.read_bytes(missing).map(fn(_) {})),
-    ("read_buffer", fs.read_buffer(missing).map(fn(_) {})),
-    ("read_text", fs.read_text(missing).map(fn(_) {})),
-    ("write_text", fs.write_text(missing, "")),
-    ("write_bytes", fs.write_bytes(missing, [])),
-    ("write_buffer", fs.write_buffer(missing, nothing)),
-    ("list_dir", fs.list_dir(missing).map(fn(_) {})),
-    ("info", fs.info(missing).map(fn(_) {})),
-    ("remove", fs.remove(missing)),
-    ("remove_all", fs.remove_all(missing)),
-    ("touch", fs.touch(missing)),
+  try assert.all(collect result in [
+    fs.read_bytes(missing).map(fn(_) {}),
+    fs.read_buffer(missing).map(fn(_) {}),
+    fs.read_text(missing).map(fn(_) {}),
+    fs.write_text(missing, ""),
+    fs.write_bytes(missing, []),
+    fs.write_buffer(missing, nothing),
+    fs.list_dir(missing).map(fn(_) {}),
+    fs.info(missing).map(fn(_) {}),
+    fs.remove(missing),
+    fs.remove_all(missing),
+    fs.touch(missing),
   ] {
-    try assert.equal((name, paths_of(result)), (name, .Some((missing, .None))))
-    try assert.equal((name, text_of(result)), (name, "${missing}: no such file or directory"))
-  }
+    is_missing(result, missing)
+  })
 
   nothing.free()
   renamed := fs.rename(missing, "boot/other")

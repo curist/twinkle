@@ -80,9 +80,11 @@ their other children, since the old version has these as well. A leaf that comes
 used as it is if every link to it is owned, and is copied if not.
 
 This is only for even trees, where the digits of an index tell the way. The others go the way without an
-owner here, about once in 32 steps, and only the new tail is owned. `concat` and `slice` make uneven trees,
-and so do `collect` and appends without an owner from the 33rd leaf on, since they join trees in a way that
-splits a full node into two halves. An owner that grows by `append` keeps its tree even.
+owner here, about once in 32 steps, and only the new tail is owned. `slice` from anywhere but the start makes
+uneven trees, and `concat` with more than 32 elements mostly does. Whatever only adds elements at the end keeps an
+even tree even: `append` with or without an owner, `collect`, `map`, `filter`, `make` and `concat` with a short
+vector. Joining would split a full node into two halves, and each read would have to search their tables of sizes.
+The comment at the start of `runtime/arr.tw` has the rules.
 
 **Which vectors take part.** Asking for the owner costs a little, so the compiler does it only for types
 of vectors that the program also writes to or shortens. A vector that only ever grows appends as

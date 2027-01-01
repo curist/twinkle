@@ -6,6 +6,7 @@ use @std.testing.assert
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use lib.module.loader
 use tests.helpers.codegen_harness
 use tests.helpers.programs
@@ -41,12 +42,12 @@ fn assert_rejected(code: String, message: String) Result<Void, String> {
   parsed := parser.parse(source, 0)
 
   if parsed.diagnostics.len() > 0 {
-    return .Err("${parsed.diagnostics[0].message()}: ${code}")
+    return .Err("${diag_render.summary(parsed.diagnostics[0])}: ${code}")
   }
 
   resolved := programs.base_env.resolve(parsed.value)
   found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
-    d.message()
+    diag_render.summary(d)
   }
 
   if found == [message] {
@@ -483,11 +484,11 @@ test "a variable used at two types" {
 test "error texts" {
   try assert_rejected(
     "fn end() Never { end() }\nx := \"\${end}\"",
-    "cannot interpolate fn() Never: to_string type fn() Never does not satisfy Stringify",
+    "cannot interpolate `fn() Never`: type fn() Never does not satisfy Stringify",
   )
   try assert_rejected("x: String = stop", mismatch("String", "fn(Int) Never"))
   try assert_rejected("x: Vector<Int> = [stop]", mismatch("Int", "fn(Int) Never"))
   try assert_rejected("x := 1 == \"a\"", mismatch("Int", "String"))
   try assert_rejected("fn g() String { f() }\nfn f() { 5 }", mismatch("String", "Int"))
-  try assert_rejected("x := [inc][0](1, 2)", "expected 1 arguments, got 2")
+  try assert_rejected("x := [inc][0](1, 2)", "wrong number of arguments: expected 1, found 2")
 }

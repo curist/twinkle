@@ -7,6 +7,7 @@ use compiler.lint_finding.{LintFinding}
 use compiler.lint_rules
 use compiler.mono_type.{MonoType}
 use compiler.parser
+use compiler.query.diag_render
 use lib.source.report
 use lib.source.report.{FixEdit}
 use tests.helpers.programs
@@ -105,7 +106,7 @@ fn rr_findings_typed(src: String) Result<Vector<LintFinding>, String> {
   parsed := parser.parse(src, 0)
   for d in parsed.diagnostics {
     case d {
-      .Error(_) => return .Err("parse error: ${d.message()}"),
+      .Error(_) => return .Err("parse error: ${diag_render.summary(d)}"),
       .Warning(_) => {},
     }
   }
@@ -113,7 +114,7 @@ fn rr_findings_typed(src: String) Result<Vector<LintFinding>, String> {
   resolved := programs.base_env.resolve(parsed.value)
   for d in resolved.diagnostics {
     case d {
-      .Error(_) => return .Err("resolve error: ${d.message()}"),
+      .Error(_) => return .Err("resolve error: ${diag_render.summary(d)}"),
       .Warning(_) => {},
     }
   }
@@ -121,7 +122,7 @@ fn rr_findings_typed(src: String) Result<Vector<LintFinding>, String> {
   checked := checker.check(parsed.value, resolved.env, false)
   for d in checked.diagnostics {
     case d {
-      .Error(_) => return .Err("check error: ${d.message()}"),
+      .Error(_) => return .Err("check error: ${diag_render.summary(d)}"),
       .Warning(_) => {},
     }
   }

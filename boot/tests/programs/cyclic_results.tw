@@ -53,7 +53,7 @@ fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleR
 fn error_messages(result: analyze.ModuleResult) Vector<String> {
   collect d in result.diagnostics {
     case d.kind {
-      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      .Error(_) => "${d.identity.path}: ${d.to_report().summary()}",
       _ => continue,
     }
   }
@@ -447,7 +447,7 @@ test "names in errors and signatures" {
   wrong := "use b\npub fn z() Int { 1 }\npub fn less() { b.mk().cmp(fn() { 1 }) }\n"
   found := error_messages(analyzed(others.append(("a", wrong)), "a", programs.prelude))
 
-  if found.len() != 1 or !found[0].contains("required by cmp<T: Ord>") {
+  if found.len() != 1 or !found[0].contains("required by `cmp<T: Ord>`") {
     try assert.fail("${found}")
   }
 

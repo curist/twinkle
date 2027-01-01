@@ -1,0 +1,252 @@
+//! The command line and an editor say the same of every mistake, and say it well.
+//!
+//! The first test reads the declarations of the diagnostics and writes a program that makes one of each, so a new kind is
+//! in it without being added here.
+
+use @std.fs
+use @std.json
+use @std.proc
+use @std.testing.assert
+
+use compiler.ast.{RecordField, TypeDecl, TypeExpr, VariantDecl}
+use compiler.module_compiler
+use compiler.parser
+use compiler.program_steps
+use compiler.query.analyze
+use compiler.query.cache
+use compiler.query.diagnostics
+use lib.lsp.client_capabilities
+use lib.lsp.diagnostics as lsp_diagnostics
+use lib.module.loader
+use lib.source.identity
+use lib.source.overlay
+use lib.text.line_index
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+// ── Every kind ──────────────────────────────────────────────────────
+// Expressions for some values of a type of the file with `decls`. `name` is the field that has it.
+fn samples(decls: Vector<TypeDecl>, name: String, ty: TypeExpr) Vector<String>!String {
+  case ty.kind {
+    .Record(fields) => samples_of_record(decls, fields),
+    .Optional(inner) => .Ok(
+      [".None"].concat(
+        (try samples(decls, name, inner)).map(fn(sample) {
+          ".Some(${sample})"
+        }),
+      ),
+    ),
+    .Applied(path, _) => if path.segments == ["Vector"] {
+      .Ok(["[]", "[\"some ${name}\"]"])
+    } else {
+      .Err("no sample for the generic type of `${name}`")
+    },
+    .Path(path) => case path.segments.join(".") {
+      "Span" => .Ok(["next_place()"]),
+      "Int" => .Ok(["0", "3"]),
+      // Whole numbers have a help of their own.
+      "Float" => .Ok(["0.0", "2.5", "1000.0"]),
+      "Bool" => .Ok(["false", "true"]),
+      "String" => .Ok(["\"some ${name}\""]),
+      "MonoType" => .Ok(
+        ["shape", ".Vector(shape)", ".Void", ".Bool", ".MetaVar(5)", ".ExternRef(.{ id: 7 })"],
+      ),
+      "MissingArms" => .Ok(["missing"]),
+      other => case decls.find(fn(d) { d.name == other }) {
+        .Some(decl) => samples_of_type(decls, decl),
+        .None => .Err("no sample for the type `${other}` of `${name}`"),
+      },
+    },
+    _ => .Err("no sample for the type of `${name}`"),
+  }
+}
+
+fn samples_of_type(decls: Vector<TypeDecl>, decl: TypeDecl) Vector<String>!String {
+  case decl.def {
+    .Record(fields) => samples_of_record(decls, fields),
+    .Sum(variants) => samples_of_variants(decls, variants),
+    _ => .Err("no sample for the type `${decl.name}`"),
+  }
+}
+
+// As many as the field with the most has.
+fn samples_of_record(decls: Vector<TypeDecl>, fields: Vector<RecordField>) Vector<String>!String {
+  values := collect f in fields {
+    (f.name, try samples(decls, f.name, f.ty))
+  }
+  count := values.fold(1, fn(n, field) { n.max(field._1.len()) })
+  .Ok(
+    collect i in 0..count {
+      written := collect (name, all) in values {
+        "${name}: ${all[i % all.len()]}"
+      }
+      ".{ ${written.join(", ")} }"
+    },
+  )
+}
+
+fn samples_of_variants(decls: Vector<TypeDecl>, variants: Vector<VariantDecl>) Vector<String>!String {
+  found: Vector<String> = []
+
+  for v in variants {
+    if v.fields.len() == 0 {
+      found = .append(".${v.name}")
+    } else {
+      found = .concat(
+        (try samples(decls, v.name, v.fields[0])).map(fn(payload) {
+          ".${v.name}(${payload})"
+        }),
+      )
+    }
+  }
+
+  .Ok(found)
+}
+
+// Runs `source` as a module of the compiler, which can use the others.
+fn run_in_compiler(source: String) Int!String {
+  root := loader.find_project_root("boot")
+  id := identity.from_path("${root}/made_by_a_test.tw")
+  state := analyze
+    .new_state(
+      programs.base_env,
+      programs.prelude,
+      overlay.empty().put(.{ identity: id, text: source, version: .None }),
+      root,
+    )
+    .with_tests(.LeftOut)
+  made := program_steps.compile(fn() { module_compiler.lower(id, state, .Wasm) })
+
+  case made {
+    .Ok(artifacts) => .Ok(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], "")),
+    .Err(result) => .Err(
+      "${result.diagnostics.concat(result.program_errors).map(fn(d) { d.to_report().text() })}",
+    ),
+  }
+}
+
+test "every diagnostic has the same words in an editor and on the command line" {
+  file := "${loader.find_project_root("boot")}/lib/source/diagnostics.tw"
+  text := try fs
+    .read_text(file)
+    .map_err(fn(_) {
+      "cannot read ${file}"
+    })
+  decls := collect item in parser.parse(text, 0).value.items {
+    case item {
+      .Type(decl) => decl,
+      _ => continue,
+    }
+  }
+  kinds := try decls.find(fn(d) { d.name == "DiagKind" }).ok_or("no type `DiagKind`")
+  made := try samples_of_type(decls, kinds)
+  exit_code := try run_in_compiler(
+    \\use @std.proc
+    \\use compiler.mono_type.{MonoType}
+    \\use lib.source.diagnostics.{DiagKind}
+    \\use lib.source.missing_arms.{MissingArms}
+    \\use tests.helpers.wording
+    \\places := Cell.new(0)
+    \\fn next_place() { wording.place(places.update(fn(n) { (n + 1) % 20 })) }
+    \\shape := MonoType.Named(.{ id: 7 }, [])
+    \\missing := MissingArms.{
+    \\  patterns: [.Bool(true), .Any], has_more: false, gives_value: false, has_error: true,
+    \\  start: 0, open: 1, close: 2, arm_starts: [], comma_at: .None,
+    \\}
+    \\kinds: Vector<DiagKind> = [
+    \\  ${made.join(",\n  ")},
+    \\]
+    \\found := kinds.flat_map(wording.problems)
+    \\for problem in found { println(problem) }
+    \\proc.exit(found.len().min(1))
+    ,
+  )
+  try assert.equal(exit_code, 0)
+}
+
+// ── Programs ────────────────────────────────────────────────────────
+// What an editor shows for the first file, apart from unused imports.
+fn shown(files: Vector<(String, String)>) Vector<String> {
+  quick_fixes.messages(files).filter(fn(m) { !m.starts_with("unused import") })
+}
+
+shapes := (
+  "shapes.tw",
+  "pub type Shape = .{ n: Int }\npub type Box<T> = .{ v: T, f: fn(T) T }\npub fn make() Shape { .{ n: 1 } }\npub fn box<T>(v: T) Box<T> { .{ v, f: fn(x) { x } } }\n",
+)
+
+test "an editor gets the types, the reason and the help" {
+  try assert.all(collect (source, message) in [
+    ("x: Int = \"a\"", "type mismatch: expected Int, found String"),
+    ("x: shapes.Shape = [shapes.make()]", "type mismatch: expected Shape, found Vector<Shape>"),
+    ("x := shapes.make().area()", "type `Shape` has no method `area`"),
+    ("x := shapes.box([1]).size", "no field `size` on type `Box<Vector<Int>>`"),
+    (
+      "x := [shapes.make()].sort()",
+      "type argument `Shape` does not satisfy `Ord` required by `sort<T: Ord>`",
+    ),
+    (
+      "x := shapes.box(1) == shapes.box(2)",
+      "type argument `Box<Int>` does not satisfy `Eq` required by `==`: type fn(Int) Int does not satisfy Eq",
+    ),
+    (
+      "x := \"${"$"}{shapes.make()}\"",
+      "cannot interpolate `Shape`: type Shape does not satisfy Stringify\nhelp: implement an inherent to_string() -> String method",
+    ),
+    (
+      "x := Dict.new().set(1.5, 1)",
+      "`Float` cannot be a key of a `Dict`: the type of this is `Dict<Float, Int>`\nhelp: only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`\nhelp: use an `Int` or a `String` that identifies the value",
+    ),
+    ("x := missing", "undefined variable `missing`"),
+    ("x := case true { true => 1, true => 2, false => 3 }", "unreachable case arm"),
+  ] {
+    assert.equal(shown([("main.tw", "use shapes\n${source}\n"), shapes]), [message])
+  })
+}
+
+// ── Other places ────────────────────────────────────────────────────
+// The line and the text of each other place that a client gets with the only diagnostic of `source`.
+fn other_places(source: String, client: client_capabilities.ClientCapabilities) Vector<
+  (Int, String),
+>!String {
+  uri := "file:///main.tw"
+  found := diagnostics.analyze_document(cache.empty(), .{ uri, text: source, version: .None }).diagnostics
+  try assert.equal(found.len(), 1)
+  shown := lsp_diagnostics.diagnostic_to_json(uri, line_index.new(source), found[0], client)
+  places := try json.optional_field("relatedInformation", json.raw().list()).decode(shown)
+  .Ok(
+    collect place in places.unwrap_or([]) {
+      at := try json.field("location", json.raw()).decode(place)
+      try assert.equal(try json.field("uri", json.string()).decode(at), uri)
+      start := try json
+        .field("start", json.raw())
+        .decode(try json.field("range", json.raw()).decode(at))
+      (
+        try json.field("line", json.int()).decode(start),
+        try json.field("message", json.string()).decode(place),
+      )
+    },
+  )
+}
+
+test "an editor gets the other places of an error if it can show them" {
+  plain := client_capabilities.none()
+  client := client_capabilities.from_initialize(
+    .Some(
+      try json
+        .parse(
+          "{\"capabilities\": {\"textDocument\": {\"publishDiagnostics\": {\"relatedInformation\": true}}}}",
+        )
+        .map_err(fn(_) { "no JSON" }),
+    ),
+  )
+
+  try assert.all(collect (source, line, text) in [
+    ("type P = .{ x: Int }\np := P.{\n  x: 1,\n  x: 2,\n}\n", 2, "first defined here"),
+    ("n := case true {\n  _ => 1,\n  true => 2,\n}\n", 1, "already covered here"),
+    ("type P = .{\n  x: Int,\n}\nfn x(p: P) Int { p.x }\n", 1, "field with the same name"),
+  ] {
+    try assert.equal(try other_places(source, plain), [])
+    assert.equal(try other_places(source, client), [(line, text)])
+  })
+}

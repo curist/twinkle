@@ -1,0 +1,7 @@
+//! Methods for `Void`, the type with the one value `{}`.
+
+/// The text `{}`, which is how the value is written in Twinkle. So everything that holds a `Void` has a text
+/// too: `.Ok` of a `Result<Void, E>` is `.Ok({})`, and its text is `Ok({})`.
+pub fn to_string(_v: Void) String {
+  "{}"
+}

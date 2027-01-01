@@ -20,7 +20,7 @@ pub fn findings_in(rule: String, root: String, source: String) Vector<LintFindin
   state := analyze.new_state(programs.base_env, cache.empty(), documents, root)
   state.lint_mode = true
   result := analyze.analyze_module(id, programs.base_env, state)
-  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
+  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.to_report().summary() })
 
   if errors.len() > 0 {
     return .Err("${source}: ${errors}")

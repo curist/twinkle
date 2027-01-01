@@ -46,6 +46,9 @@ ERRORS = {
     'null text': 'c.never_nothing: the result is null in C. If that can be, declare it as `String?`',
     'null out': 'c.open_counter_always: c is null in C. If that can be, declare it as `Counter?`',
     'not utf8': 'c.not_utf8: the result is not UTF-8',
+    'negative length': 'Buffer.new: negative size',
+    'large length': 'Buffer.new: size too large',
+    'null address': 'c.never_nothing_at: the result is null in C. If that can be, declare it as `Address?`',
 }
 # A name, a line in a block for things.h, the call, and what clang has to say about the line. Without a message, the
 # declaration fits, and the same way of testing has to accept it.
@@ -112,6 +115,9 @@ MISTAKES = [
     ('copies that go too early', 'calls', r'((?:const char \*problem\d = 0;\s*|#line.*\s*)*tw_ref r\d = tw_text_from_c.*\n)((?:#line.*\n|_Pragma.*\n)*)#line.*\nfree\(\(void \*\)c0\);',
      r'memset((void *)c0, 63, strlen(c0));\n\1\2', None,
      '[grüße, unsigned, abc, ???]'.encode(), None),
+    # In the library.
+    ('the zero at the end comes along', 'calls', r'= strlen\(', '= 1 + strlen(', None,
+     '[97, 255, 0]'.encode(), None),
     ('a bare address', 'twinkle_calls.h', r'struct tw_pointer \*p = [^;]*;\n  p->at = at;\n  return \(tw_ref\)p;', 'return (tw_ref)at;', None,
      None, 'the program touched memory that it does not have'),
     ('Bool from the low bits', 'twinkle_calls.h', r'tw_signed_truth\(int64_t n\) \{ return n != 0; \}',
@@ -208,6 +214,8 @@ def main():
                 call = next(n for n, line in enumerate(lines[case:], case + 1) if ' c.' in line or '(c.' in line)
                 ended = run(natively([f'{folder}/errors_{name}', which]))
                 calls = re.findall(r'^  at (.*):\d+\)$', ended.stderr, re.M)
+                # Before them stand those of the library.
+                calls = [c for c in calls if 'cffi.tw:' not in c and 'buffer.tw:' not in c]
                 stripped = '--strip-debug' in BUILDS[name]
                 want = [] if stripped else [f'fail (errors.tw:{call}', f'<script> (errors.tw:{last}']
                 report(f'{name} trace of {which}', None if calls == want else f'{calls}, wanted {want}\n{ended.stderr}')
@@ -250,7 +258,7 @@ def main():
                               'build as text': ['build', 'main.tw', '-o', 'x.wat'], 'build as a library': ['build', 'main.tw', '--lib', '-o', 'x.wasm'],
                               'wat': ['wat', 'main.tw'], 'test': ['test']}.items():
             done = run([args.twk, *command], cwd=values)
-            good = done.returncode and first in done.stderr and '--native' in done.stderr and '--> ' in done.stderr and 'things.tw:' in done.stderr
+            good = done.returncode and first in done.stderr and '--native' in done.stderr and '--> ' in done.stderr and 'things.tw:' in done.stderr and 'cffi' not in done.stderr
             report(f'no Wasm: {name}', None if good and not os.path.exists(f'{values}/x.wasm') else f'{done.returncode} {done.stderr}')
 
         # What nobody calls does not count.
@@ -261,6 +269,20 @@ def main():
         done = run([f'{HERE}/build.sh', f'{values}/idle.tw', '-o', f'{values}/idle', '-O0'], environment={'TWK': args.twk})
         report('a native program without the calls',
                done.stderr if done.returncode else compare(outcome(natively([f'{values}/idle'])), (b'fine\n', None, 0)))
+
+        # Declarations of the library alone. They are no reason for a section [c].
+        alone = f'{folder}/alone'
+        os.makedirs(alone)
+        with open(f'{alone}/main.tw', 'w') as f:
+            f.write('use @std.cffi\ncopies := [cffi.bytes_until_zero]\nprintln(copies.len())\n')
+        with open(f'{alone}/twinkle.toml', 'w') as f:
+            f.write('[project]\nname = "alone"\n')
+        done = run([args.twk, 'run', 'main.tw'], cwd=alone)
+        good = done.returncode and '`strlen`' in done.stderr and 'of C through `@std.cffi`' in done.stderr and '--native' in done.stderr
+        report('no Wasm: a function of the library', None if good else f'{done.returncode} {done.stdout}{done.stderr}')
+        done = run([f'{HERE}/build.sh', f'{alone}/main.tw', '-o', f'{alone}/exe', '-O0'], environment={'TWK': args.twk})
+        report('a function of the library without [c]',
+               done.stderr if done.returncode else compare(outcome(natively([f'{alone}/exe'])), (b'1\n', None, 0)))
 
         def with_config(text):
             with open(f'{values}/twinkle.toml', 'w') as f:
@@ -301,7 +323,7 @@ def main():
             f.write(source.replace('"grüße"', '"hello"'))
         problem = with_config(f'[c]\n{files}').stderr
         got = outcome(natively([f'{values}/exe']))
-        report('a change in a C file', problem or compare(got, (expected.replace('grüße'.encode(), b'hello', 1), None, 7)))
+        report('a change in a C file', problem or compare(got, (expected.replace('grüße'.encode(), b'hello'), None, 7)))
         with open(f'{values}/native/things.h', 'a') as f:
             f.write('#undef TWICE\n#define TWICE(x) ((x) * 3)\n')
         problem = with_config(f'[c]\n{files}').stderr

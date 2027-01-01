@@ -121,8 +121,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
-        # `twk test` needs a C compiler, and there is none in the containers for another system.
-        # Its program stays in the store, so the second time only runs the tests.
+        # Another system needs a C compiler for `twk test`, and there is none in its containers. Here the blocks run from memory.
         blocks = {}
         if not os.environ.get('NATIVE_TARGET'):
             native = native_twk(os.environ.get('TWK_BUILDS'), folder)

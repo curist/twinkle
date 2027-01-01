@@ -614,6 +614,7 @@ fn collect_used_names_pattern(pat: Pattern, used: Cell<Dict<String, Bool>>) {
 use @std.testing.assert
 
 use compiler.ast.{ExprKind, ExprStmt, ImportTypeItem, ImportValueItem, Item}
+use compiler.query.diag_render
 use lib.source.span
 
 fn dummy_span() span.Span {
@@ -745,7 +746,7 @@ test "check_unused_imports: field access through module alias does not suppress 
 
   // "remove" from `use foo.{remove}` should be flagged as unused
   try assert.equal(result.items.len(), 1)
-  try assert.str_contains(result.items[0].kind.message(), "remove")
+  try assert.str_contains(diag_render.summary(result.items[0].kind), "remove")
 }
 
 test "check_unused_imports: inherent method call does not suppress unused selective import" {
@@ -779,7 +780,7 @@ test "check_unused_imports: inherent method call does not suppress unused select
 
   // "translate" from `use foo.{translate}` should be flagged as unused
   try assert.equal(result.items.len(), 1)
-  try assert.str_contains(result.items[0].kind.message(), "translate")
+  try assert.str_contains(diag_render.summary(result.items[0].kind), "translate")
 }
 
 test "check_unused_imports: inherent method on complex expr does not suppress unused import" {
@@ -811,7 +812,7 @@ test "check_unused_imports: inherent method on complex expr does not suppress un
   }
   result := check_unused_imports(module, Dict.new(), fn(_) { false })
   try assert.equal(result.items.len(), 1)
-  try assert.str_contains(result.items[0].kind.message(), "transform")
+  try assert.str_contains(diag_render.summary(result.items[0].kind), "transform")
 }
 
 test "check_unused_imports: bare call to imported function is not flagged" {
@@ -875,7 +876,7 @@ test "check_unused_imports: unused selective item returns edit info" {
   try assert.equal(result.items.len(), 1)
   diag := result.items[0]
   edit := try diag.edit.ok_or("expected an edit")
-  try assert.str_contains(diag.kind.message(), "unused_fn")
+  try assert.str_contains(diag_render.summary(diag.kind), "unused_fn")
 
   // Edit should span the whole use statement
   try assert.equal(edit.use_span.start(), 0)

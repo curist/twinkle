@@ -681,7 +681,7 @@ pub fn populate_func_table(
 pub fn builtin_module_aliases() -> &'static [&'static str] {
     &[
         "Cell", "Channel", "Dict", "Iterator", "Option", "Result", "Set", "Task", "Vector",
-        "String", "Int", "Float", "Bool", "Byte",
+        "String", "Int", "Float", "Bool", "Byte", "Void",
     ]
 }
 

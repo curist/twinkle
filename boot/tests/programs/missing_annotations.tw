@@ -5,6 +5,7 @@ use @std.testing.assert
 
 use compiler.imports
 use compiler.query.analyze
+use compiler.query.diag_render
 use lib.source.diagnostics.{DiagKind}
 use lib.source.identity
 use lib.source.overlay
@@ -47,8 +48,9 @@ fn help_lines(found: Vector<DiagKind>) Vector<String> {
 fn assert_shown(source: String, names: String, shown: Vector<(String, String)>) Result<Void, String> {
   found := errors(source)
 
-  if found.len() != 1 or !found[0].message().contains("the type of ${names} is not known here") {
-    return .Err("${found.map(fn(d) { d.message() })}: ${source}")
+  if found.len() != 1
+    or !diag_render.summary(found[0]).contains("the type of ${names} is not known here") {
+    return .Err("${found.map(fn(d) { diag_render.summary(d) })}: ${source}")
   }
 
   help := help_lines(found).join("\n")
@@ -73,7 +75,7 @@ fn assert_shown(source: String, names: String, shown: Vector<(String, String)>) 
   left := errors(right)
 
   if left.len() > 0 {
-    .Err("${left.map(fn(d) { d.message() })}: ${right}")
+    .Err("${left.map(fn(d) { diag_render.summary(d) })}: ${right}")
   } else {
     .Ok
   }

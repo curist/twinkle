@@ -18,6 +18,7 @@ use compiler.mono_type as mono_type
 use compiler.monomorphize
 use compiler.one_field.{one_field_records}
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver
 use compiler.resolver.{plain_resolved_type_params}
 use lib.source.span
@@ -28,7 +29,9 @@ fn parse_ok(src: String) Result<ast.Module, String> {
 
   if parsed.diagnostics.len() > 0 {
     return .Err(
-      "expected no diagnostics, got ${parsed.diagnostics.len()}: ${parsed.diagnostics[0].message()}",
+      "expected no diagnostics, got ${parsed.diagnostics.len()}: ${diag_render.summary(
+        parsed.diagnostics[0],
+      )}",
     )
   }
 
@@ -45,19 +48,19 @@ fn lower_src(src: String) Result<lower_core.LowerResult, String> {
   parsed := parser.parse(src, 0)
 
   if parsed.diagnostics.len() > 0 {
-    return .Err("parse error: ${parsed.diagnostics[0].message()}")
+    return .Err("parse error: ${diag_render.summary(parsed.diagnostics[0])}")
   }
 
   resolved := resolver.empty_env().resolve(parsed.value)
 
   if resolved.diagnostics.len() > 0 {
-    return .Err("resolve error: ${resolved.diagnostics[0].message()}")
+    return .Err("resolve error: ${diag_render.summary(resolved.diagnostics[0])}")
   }
 
   check_result := checker.check(parsed.value, resolved.env, false)
 
   if check_result.diagnostics.len() > 0 {
-    return .Err("check error: ${check_result.diagnostics[0].message()}")
+    return .Err("check error: ${diag_render.summary(check_result.diagnostics[0])}")
   }
 
   .Ok(lower_core.lower_module(parsed.value, check_result, make_builtin_registry()))
@@ -67,19 +70,19 @@ fn lower_src_with_env(src: String, env: resolver.ResolvedEnv) Result<lower_core.
   parsed := parser.parse(src, 0)
 
   if parsed.diagnostics.len() > 0 {
-    return .Err("parse error: ${parsed.diagnostics[0].message()}")
+    return .Err("parse error: ${diag_render.summary(parsed.diagnostics[0])}")
   }
 
   resolved := env.resolve(parsed.value)
 
   if resolved.diagnostics.len() > 0 {
-    return .Err("resolve error: ${resolved.diagnostics[0].message()}")
+    return .Err("resolve error: ${diag_render.summary(resolved.diagnostics[0])}")
   }
 
   check_result := checker.check(parsed.value, resolved.env, false)
 
   if check_result.diagnostics.len() > 0 {
-    return .Err("check error: ${check_result.diagnostics[0].message()}")
+    return .Err("check error: ${diag_render.summary(check_result.diagnostics[0])}")
   }
 
   .Ok(lower_core.lower_module(parsed.value, check_result, make_builtin_registry()))
@@ -112,19 +115,19 @@ fn lower_src_with_builtin_env(src: String) Result<lower_core.LowerResult, String
   parsed := parser.parse(src, 0)
 
   if parsed.diagnostics.len() > 0 {
-    return .Err("parse error: ${parsed.diagnostics[0].message()}")
+    return .Err("parse error: ${diag_render.summary(parsed.diagnostics[0])}")
   }
 
   resolved := builtin_env().resolve(parsed.value)
 
   if resolved.diagnostics.len() > 0 {
-    return .Err("resolve error: ${resolved.diagnostics[0].message()}")
+    return .Err("resolve error: ${diag_render.summary(resolved.diagnostics[0])}")
   }
 
   check_result := checker.check(parsed.value, resolved.env, false)
 
   if check_result.diagnostics.len() > 0 {
-    return .Err("check error: ${check_result.diagnostics[0].message()}")
+    return .Err("check error: ${diag_render.summary(check_result.diagnostics[0])}")
   }
 
   .Ok(lower_core.lower_module(parsed.value, check_result, make_builtin_registry()))
@@ -875,7 +878,7 @@ pub fn suite() runner.Suite {
         result := checker.check(parsed.value, resolved.env, false)
 
         if result.diagnostics.len() > 0 {
-          return .Err("unexpected diagnostic: ${result.diagnostics[0].message()}")
+          return .Err("unexpected diagnostic: ${diag_render.summary(result.diagnostics[0])}")
         }
 
         case parsed.value.items[1] {

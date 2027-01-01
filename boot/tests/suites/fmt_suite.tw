@@ -5,7 +5,7 @@ use @std.testing as runner
 use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
-use lib.source.diagnostics
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 
 fn format_ok(src: String) Result<String, String> {
@@ -21,7 +21,7 @@ fn format_ok(src: String) Result<String, String> {
     return .Err("expected no parser diagnostics")
   }
 
-  formatter.format(parsed.value, lexed.value, src).map_err(diagnostics.message)
+  formatter.format(parsed.value, lexed.value, src).map_err(diag_render.summary)
 }
 
 fn read_case(name: String, suffix: String) Result<String, String> {

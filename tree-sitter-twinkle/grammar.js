@@ -837,7 +837,8 @@ module.exports = grammar({
     // Single ASCII character or an escape sequence; lexed as one token.
     char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e$])|[^'\\\n])'/),
 
-    float_literal: $ => /\d+\.\d+/,
+    // A literal with an exponent is a Float, also without a point.
+    float_literal: $ => /\d+\.\d+([eE][+-]?\d+)?|\d+[eE][+-]?\d+/,
 
     bool_literal: $ => choice('true', 'false'),
 

@@ -6,6 +6,7 @@ use @std.testing.assert
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -37,7 +38,7 @@ fn messages(source: String) Vector<String> {
   collect d in parsed.diagnostics
     .concat(resolved.diagnostics)
     .concat(checker.check(parsed.value, resolved.env, false).diagnostics) {
-    d.message()
+    diag_render.summary(d)
   }
 }
 
@@ -286,10 +287,10 @@ test "a literal that does not fit, and an Int that is no literal" {
   }
 
   for (body, message) in [
-    ("x := both(1, fn(a) { a[0] }, 2)", "cannot index into Int"),
-    ("x := both(1, fn(a) { a[0..1] }, 2)", "cannot index into Int"),
-    ("x := both(1, fn(a) { for i in a { }\na }, 2)", "cannot iterate over Int"),
-    ("x := both(1, fn(a) { a.v }, 2)", "no field `v` on type Int"),
+    ("x := both(1, fn(a) { a[0] }, 2)", "cannot index into `Int`"),
+    ("x := both(1, fn(a) { a[0..1] }, 2)", "cannot index into `Int`"),
+    ("x := both(1, fn(a) { for i in a { }\na }, 2)", "cannot iterate over `Int`"),
+    ("x := both(1, fn(a) { a.v }, 2)", "no field `v` on type `Int`"),
     ("x := both(1, fn(a) { a + 1.5 }, 2)", "arithmetic operator"),
   ] {
     try assert_error(body, message)

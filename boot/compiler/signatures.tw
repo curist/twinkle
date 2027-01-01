@@ -14,6 +14,7 @@ use compiler.contracts.{resolve_builtin_contract_name}
 use compiler.function_id.{builtin_function}
 use compiler.mono_type.{MonoType}
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver.{
   FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeParam, resolve_bound_type_args,
 }
@@ -52,6 +53,7 @@ fn receiver_for_stem(stem: String) String? {
     "tuple3" => .Some("Tuple3"),
     "tuple4" => .Some("Tuple4"),
     "vector" => .Some("Vector"),
+    "void" => .Some("Void"),
     _ => .None,
   }
 }
@@ -86,6 +88,7 @@ pub fn to_internal_name(receiver: String?, canonical_name: String) String {
         "Float" => "float",
         "Bool" => "bool",
         "Byte" => "byte",
+        "Void" => "void",
         _ => recv,
       }
       "${prefix}$${canonical_name}"
@@ -145,7 +148,7 @@ fn resolve_param_type(env: ResolvedEnv, param: Param, type_vars: Vector<String>)
       case r.ty {
         .Some(mono) => .Ok(mono),
         .None => case r.diagnostics.get(0) {
-          .Some(d) => .Err("type error in param '${param.name}': ${d.message()}"),
+          .Some(d) => .Err("type error in param '${param.name}': ${diag_render.summary(d)}"),
           .None => .Err("unknown type error in param '${param.name}'"),
         },
       }
@@ -165,7 +168,7 @@ fn resolve_return_type(env: ResolvedEnv, ret_expr: TypeExpr?, type_vars: Vector<
       case r.ty {
         .Some(mono) => .Ok(.Some(mono)),
         .None => case r.diagnostics.get(0) {
-          .Some(d) => .Err("type error in return type: ${d.message()}"),
+          .Some(d) => .Err("type error in return type: ${diag_render.summary(d)}"),
           .None => .Err("unknown type error in return type"),
         },
       }
@@ -182,7 +185,7 @@ fn load_group_from_source(src: String, module_path: String, receiver: String?, e
 
   for d in parsed.diagnostics {
     case d {
-      .Error(_) => return .Err("parse error: ${d.message()}"),
+      .Error(_) => return .Err("parse error: ${diag_render.summary(d)}"),
       .Warning(_) => {},
     }
   }

@@ -5,6 +5,7 @@ use @std.proc
 
 use commands.common.{exit_usage_error, get_positional}
 use compiler.parser
+use compiler.query.diag_render
 use lib.argparse.app.{ParseResult}
 use lib.source.diagnostics as diag
 use lib.source.registry
@@ -34,7 +35,7 @@ pub fn run_parse_command(parsed: ParseResult) {
       .Error(_) => "error",
       .Warning(_) => "warning",
     }
-    msg := d.message()
+    msg := diag_render.summary(d)
 
     case reg.line_col(sp) {
       .Some(pos) => eprintln("${file}:${pos.line}:${pos.column}: ${label}: ${msg}"),

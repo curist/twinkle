@@ -50,7 +50,7 @@ fn error_messages(modules: Program, entry: String) Vector<String> {
 
   collect d in analyze.analyze_module(identity.from_path(path), env, state).diagnostics {
     case d.kind {
-      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      .Error(_) => "${d.identity.path}: ${d.to_report().summary()}",
       _ => continue,
     }
   }

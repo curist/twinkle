@@ -185,14 +185,14 @@ static void no_place(tw_ref *at) {}
 _Noreturn static void mistake(const char *what, int64_t at) {
   tw_only_one_ends();
   tw_flush_output();
-  fprintf(stderr, "error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
+  tw_say("error: collection %" PRIu64 " found a mistake: %s\n", stats.collections + 1, what);
   if (at) {
     uint64_t *words = (uint64_t *)at;
     uint32_t type = words[0] & 0xFFFFFF;
-    fprintf(stderr, "  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
+    tw_say("  the object at %p, header %" PRIx64 ", %s\n", (void *)at, words[0],
             type < tw_program.type_count && tw_program.type_names[type] ? tw_program.type_names[type] : "no type of the program");
     for (int i = 1; i <= 8; i++) {
-      fprintf(stderr, "  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
+      tw_say("  %3d  %016" PRIx64 "%s\n", 8 * i, words[i],
               tw_collector_is_sound_reference(heap, (int64_t)words[i]) ? "" : "  no reference");
     }
   }
@@ -454,10 +454,10 @@ void tw_start_heap(void) {
 void tw_end_heap(void) {
   say_what_was_searched();
   if (!options.stats) return;
-  fprintf(stderr, "collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times, objects moved: %" PRIu64 " times and left %" PRIu64 " blocks\n",
+  tw_say("collections: %" PRIu64 ", all: %.1f ms, longest: %.2f ms, most in use after one: %.1f MB of %zu, work was shared: %" PRIu64 " times, objects moved: %" PRIu64 " times and left %" PRIu64 " blocks\n",
           stats.collections, (double)stats.ns / 1e6, (double)stats.longest_ns / 1e6,
           (double)stats.most_used / 0x1p20, heap_size >> 20, tw_times_shared, stats.moves, stats.blocks_left);
-  fprintf(stderr, "while it waited: tidied %" PRIu64 " times, ended early %" PRIu64 " times, given back: %.1f MB, longest step to mark: %.2f ms, to choose: %.2f ms, to find places: %.2f ms, to move: %.2f ms, to give back: %.2f ms\n",
+  tw_say("while it waited: tidied %" PRIu64 " times, ended early %" PRIu64 " times, given back: %.1f MB, longest step to mark: %.2f ms, to choose: %.2f ms, to find places: %.2f ms, to move: %.2f ms, to give back: %.2f ms\n",
           stats.tidied, stats.ended_early, (double)stats.given_back / 0x1p20, (double)stats.longest_step[TW_MARKS] / 1e6, (double)stats.longest_step[TW_CHOOSES] / 1e6,
           (double)stats.longest_step[TW_FINDS_PLACES] / 1e6, (double)stats.longest_step[TW_MOVES] / 1e6, (double)stats.longest_step[TW_GIVES_BACK] / 1e6);
 }

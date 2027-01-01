@@ -52,6 +52,7 @@ fn is_builtin_method_type(type_name: String) Bool {
     or type_name == "Float"
     or type_name == "Bool"
     or type_name == "Byte"
+    or type_name == "Void"
     or type_name == "String"
     or type_name == "Vector"
     or type_name == "Dict"

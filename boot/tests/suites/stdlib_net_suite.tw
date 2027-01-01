@@ -400,21 +400,28 @@ pub fn with_little_data() runner.Suite {
       "many connections at once",
       fn() {
         l := listener()
+        accepted: Channel<Bool> = Channel.new()
         server := Task.spawn(fn() {
           for true {
             case l.accept() {
-              .Some(conn) => Task.spawn(fn() {
-                conn.write(read_exactly(conn, 4), far).unwrap()
-                conn.close()
-              }),
+              .Some(conn) => {
+                _ := accepted.send(true)
+                _ := Task.spawn(fn() {
+                  conn.write(read_exactly(conn, 4), far).unwrap()
+                  conn.close()
+                })
+              },
               .None => break,
             }
           }
         })
 
-        // All are open before the first one says anything.
+        // All are open before the first one says anything. Each is accepted before the next one comes: macOS lets 128 wait for that,
+        // and can break one more at its first write, after it seemed to be connected.
         conns := collect _ in 0..200 {
-          net.connect("127.0.0.1", l.port(), far).unwrap()
+          conn := net.connect("127.0.0.1", l.port(), far).unwrap()
+          accepted.recv().unwrap()
+          conn
         }
         clients := collect conn, n in conns {
           Task.spawn(fn() {

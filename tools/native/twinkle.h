@@ -666,6 +666,12 @@ void tw_keep_output(void);
 // The other way round, for one that wanted to end the program and came too late.
 void tw_give_output(void);
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line);
+// For files, and for messages when the program cannot go on. They wait for a reader or writer that is slower, also if the file is open in a way where the
+// system does not do that. The first gives the error, or 0, and the second keeps it to itself.
+int tw_write_all(int fd, const char *bytes, size_t length);
+__attribute__((format(printf, 1, 2))) void tw_say(const char *format, ...);
+// After the error EAGAIN: until the next try makes sense.
+void tw_wait_for_file(int fd, bool writes);
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────────────────
 

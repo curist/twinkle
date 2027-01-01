@@ -188,7 +188,7 @@ test "the form for HTTP" {
 }
 
 test "parse_http takes only that form" {
-  for text in [
+  try assert.all(collect text in [
     "",
     "2026-12-31T07:52:10Z",
     "Thu, 31 Dec 2026 07:52:10 UTC",
@@ -210,11 +210,8 @@ test "parse_http takes only that form" {
     // As long as the right form, with a letter where the text is cut.
     "Thu, 31 \u{1f44d}2026 07:52:10 GMT",
   ] {
-    case timestamp.parse_http(text) {
-      .Ok(t) => try assert.fail("${text} is ${t}"),
-      .Err(e) => try assert.equal((text, e), (text, not_of_http)),
-    }
-  }
+    assert.equal(timestamp.parse_http(text), .Err(not_of_http))
+  })
   for (text, reason) in [
     ("Wed, 31 Dec 2026 07:52:10 GMT", "2026-12-31 is a Thursday"),
     ("Mon, 30 Feb 2026 07:52:10 GMT", "2026-02 has 28 days, so there is no day 30"),

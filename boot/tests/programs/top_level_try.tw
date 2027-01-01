@@ -22,7 +22,7 @@ types :=
 
 fn checks(statements: String, expected: Vector<String>) Void!String {
   found := quick_fixes.messages([("main.tw", "${types}${statements}\n")])
-  try assert.equal((statements, found.len()), (statements, expected.len()))
+  try assert.equal(found.len(), expected.len())
 
   for message, i in expected {
     try assert.str_contains(found[i], message)
@@ -32,7 +32,7 @@ fn checks(statements: String, expected: Vector<String>) Void!String {
 }
 
 test "what is allowed" {
-  for statements in [
+  try assert.all(collect statements in [
     // Each `try` has its own type of error.
     "x := try number()\ny := try text()\nprintln(\"\${x}\${y}\")",
     "x: Int = try number()",
@@ -49,23 +49,23 @@ test "what is allowed" {
     "f := fn(n: Int) { x := try mute() r: Int!Mute = .Ok(x + n) r }",
     "f := fn(n: Int) { if n > 1 { return } println(\"\${n}\") }",
   ] {
-    try checks(statements, [])
-  }
+    checks(statements, [])
+  })
 }
 
 test "mistakes" {
-  no_text := "the error of this `try` has no text: to_string type Mute does not satisfy Stringify"
-  no_error := "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong"
+  no_text := "the error of this `try` has no text, its type is `Mute`: type Mute does not satisfy Stringify"
+  no_error := "`try` on Option has no error to show here: `.None` does not say what is wrong"
   no_return := "`return` outside of a function"
   no_way := "`try` cannot leave a `defer`"
 
-  for (statements, expected) in [
+  try assert.all(collect (statements, expected) in [
     ("x := try mute()", [no_text]),
     ("if true { println(\"\${try mute()}\") }", [no_text]),
     ("try 5", ["try requires Option or Result"]),
     ("x := try some()", [no_error]),
     ("for i in [1] { println(\"\${i + try some()}\") }", [no_error]),
-    ("f := fn() Int { try some() }", ["function must return Option"]),
+    ("f := fn() Int { try some() }", ["requires the enclosing function to return Option"]),
     ("f := fn() Int!String { .Ok(try number()) }", ["type mismatch"]),
     ("return", [no_return]),
     ("return 5", [no_return]),
@@ -77,8 +77,8 @@ test "mistakes" {
     ("defer println(try text())", [no_way]),
     ("if true { defer { println(\"\${try number()}\") } }", [no_way]),
   ] {
-    try checks(statements, expected)
-  }
+    checks(statements, expected)
+  })
 }
 
 /// A test says what it was by the line, a program has to say it itself.
@@ -89,18 +89,14 @@ test "`try` on an Option differs from a test" {
 
 /// What only a program with such a `try` needs is in no other.
 test "other programs do without it" {
-  for (statements, is_there) in [
+  try assert.all(collect (statements, is_there) in [
     ("println(try text())", true),
     ("f := fn() String!String { .Ok(try text()) }\nprintln(\"\${f()}\")", false),
     ("println(\"a\")", false),
   ] {
-    artifacts := try programs.compile_source("${types}${statements}\n")
-    wat := programs.emit_wat(artifacts)
-
-    for host in ["try_failed", "end_after_try"] {
-      try assert.equal((statements, host, wat.contains(host)), (statements, host, is_there))
-    }
-  }
+    wat := programs.emit_wat(try programs.compile_source("${types}${statements}\n"))
+    assert.equal([wat.contains("try_failed"), wat.contains("end_after_try")], [is_there, is_there])
+  })
 }
 
 /// The type of the error is of another module, whose text a program needs only for this.
