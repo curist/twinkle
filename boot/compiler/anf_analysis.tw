@@ -426,7 +426,13 @@ fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
 }
 
 fn push_bodies(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
-  stack.concat(bodies(op).reverse())
+  inner := bodies(op)
+
+  for i in 0..inner.len() {
+    stack = .append(inner[inner.len() - 1 - i])
+  }
+
+  stack
 }
 
 // ── collect_assigned_locals ─────────────────────────────────────────

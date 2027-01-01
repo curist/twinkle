@@ -63,5 +63,11 @@ fn op_types_in(funcs: Vector<PreparedFunc>, type_of: fn(PreparedFunc, SlotId, Pr
 }
 
 fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<PreparedExpr> {
-  stack.concat(op.sub_bodies().reverse())
+  inner := op.sub_bodies()
+
+  for i in 0..inner.len() {
+    stack = .append(inner[inner.len() - 1 - i])
+  }
+
+  stack
 }

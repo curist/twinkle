@@ -25,6 +25,10 @@ fn dead_let_inner(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>
 }
 
 fn dead_let_spine(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>) ElimResult {
+  in_body := fn(changed: Bool, body: AnfExpr) {
+    r := dead_let_inner(body, uses, assigned)
+    (r.expr, changed or r.changed)
+  }
   frames: Vector<DeadLetFrame> = []
   cur_expr := expr
   changed := false
@@ -38,9 +42,9 @@ fn dead_let_spine(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>
         if use_count == 0 and !set_has(assigned, local.id) and is_pure(op) and expr_is_pure(body) {
           changed = true
         } else {
-          op_result := dead_let_op(op, uses, assigned)
-          frames = .append(.{ local, op: op_result.op, span: sp })
-          changed = changed or op_result.changed
+          (new_op, now_changed) := change_bodies(op, changed, in_body)
+          frames = .append(.{ local, op: new_op, span: sp })
+          changed = now_changed
         }
 
         cur_expr = body
@@ -59,20 +63,6 @@ fn dead_let_spine(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>
   }
 
   .{ expr: result, changed }
-}
-
-type OpElimResult = .{ op: AnfOp, changed: Bool }
-
-fn dead_let_op(op: AnfOp, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>) OpElimResult {
-  (changed_op, changed) := change_bodies(
-    op,
-    false,
-    fn(changed, body) {
-      r := dead_let_inner(body, uses, assigned)
-      (r.expr, changed or r.changed)
-    },
-  )
-  .{ op: changed_op, changed }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────

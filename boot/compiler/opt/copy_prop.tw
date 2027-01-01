@@ -188,6 +188,10 @@ fn copy_prop_inner(
   free_var_uses: Dict<Int, Bool>,
   written: Written,
 ) PropResult {
+  in_body := fn(changed: Bool, body: AnfExpr) {
+    r := copy_prop_inner(body, uses, free_var_uses, written)
+    (r.expr, changed or r.changed)
+  }
   bindings: Vector<Binding> = []
   changed := false
   rest := expr
@@ -211,9 +215,9 @@ fn copy_prop_inner(
           _ => {},
         }
 
-        op_result := copy_prop_op(op, uses, free_var_uses, written)
-        bindings = .append(.{ local, op: op_result.op, sp })
-        changed = changed or op_result.changed
+        (new_op, now_changed) := change_bodies(op, changed, in_body)
+        bindings = .append(.{ local, op: new_op, sp })
+        changed = now_changed
         rest = body
       },
       _ => break,
@@ -221,20 +225,6 @@ fn copy_prop_inner(
   }
 
   .{ expr: bind_all(bindings, rest), changed }
-}
-
-type OpPropResult = .{ op: AnfOp, changed: Bool }
-
-fn copy_prop_op(op: AnfOp, uses: Dict<Int, Int>, free_var_uses: Dict<Int, Bool>, written: Written) OpPropResult {
-  (changed_op, changed) := change_bodies(
-    op,
-    false,
-    fn(changed, body) {
-      r := copy_prop_inner(body, uses, free_var_uses, written)
-      (r.expr, changed or r.changed)
-    },
-  )
-  .{ op: changed_op, changed }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────

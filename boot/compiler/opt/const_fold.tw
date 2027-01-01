@@ -16,12 +16,18 @@ pub fn constant_fold(expr: AnfExpr) FoldResult {
   for true {
     case rest {
       .Let(local, op, sp, body) => {
-        r := case try_fold_op(op) {
-          .Some(folded) => OpFoldResult.{ op: .AInit(folded), changed: true },
-          .None => constant_fold_op(op),
+        case try_fold_op(op) {
+          .Some(folded) => {
+            bindings = .append(.{ local, op: .AInit(folded), sp })
+            changed = true
+          },
+          .None => {
+            (new_op, now_changed) := change_bodies(op, changed, fold_body)
+            bindings = .append(.{ local, op: new_op, sp })
+            changed = now_changed
+          },
         }
-        bindings = .append(.{ local, op: r.op, sp })
-        changed = changed or r.changed
+
         rest = body
       },
       _ => break,
@@ -29,6 +35,11 @@ pub fn constant_fold(expr: AnfExpr) FoldResult {
   }
 
   .{ expr: bind_all(bindings, rest), changed }
+}
+
+fn fold_body(changed: Bool, body: AnfExpr) (AnfExpr, Bool) {
+  r := constant_fold(body)
+  (r.expr, changed or r.changed)
 }
 
 fn try_fold_op(op: AnfOp) Atom? {
@@ -140,21 +151,6 @@ fn fold_unop(op: UnOp, inner: Atom) Atom? {
       _ => .None,
     },
   }
-}
-
-// ── Recurse into sub-expressions ────────────────────────────────────
-type OpFoldResult = .{ op: AnfOp, changed: Bool }
-
-fn constant_fold_op(op: AnfOp) OpFoldResult {
-  (changed_op, changed) := change_bodies(
-    op,
-    false,
-    fn(changed, body) {
-      r := constant_fold(body)
-      (r.expr, changed or r.changed)
-    },
-  )
-  .{ op: changed_op, changed }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
