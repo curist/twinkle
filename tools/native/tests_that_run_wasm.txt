@@ -1,5 +1,6 @@
 # Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.
 parser::a record literal does not replace what stands before it on the line
+machine code::random functions give the same as Wasm
 fixture output::access_runs/values.tw
 fixture output::cfg/mutvec_call/arraylit_seed.tw
 fixture output::cfg/mutvec_call/caller_alias.tw
@@ -403,6 +404,8 @@ tests/programs/number_rules.tw: overflow, division and remainders
 tests/programs/number_rules.tw: divisions that trap
 tests/programs/number_rules.tw: gather traps on an index out of range
 tests/programs/number_rules.tw: slice traps on bounds out of range
+tests/programs/number_rules.tw: the index of a string is not cut to one that is there
+tests/programs/number_rules.tw: a number for the runtime fits 32 bits with a sign
 tests/programs/open_operators.tw: the values are right
 tests/programs/open_operators.tw: the result of a function
 tests/programs/open_operators.tw: bitwise operators in a statement
