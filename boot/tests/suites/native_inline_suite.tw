@@ -367,6 +367,34 @@ fn test_samples() Result<Void, String> {
   assert.equal(problems, [])
 }
 
+// A large function goes in place of its only call, which is no copy. If somebody else needs it as well, it stays a function.
+fn test_large_functions_are_only_moved() Result<Void, String> {
+  body: Vector<Instr> = [.LocalGet(0)]
+  for i in 0..30 {
+    body = .concat([.LocalGet(0), n(i), .I64Xor, .I64Mul])
+  }
+  large := func("large", 1, body)
+  call: Vector<Instr> = [.LocalGet(0), .Call("large")]
+  for sample in [
+    (call, 1),
+    (call.concat([.LocalGet(1), .Call("large"), .I64Add]), 2),
+    (call.concat([.RefFunc("large"), .Drop]), 2),
+  ] {
+    (body, count) := sample
+    found := try in_place([func("f", 2, body), large], ["f"], chosen)
+    try assert.equal(found.len(), count)
+    try assert.equal(
+      calls_in(found),
+      if count == 1 {
+        0
+      } else {
+        calls_in(try machine_code.in_ssa([func("f", 2, body), large]))
+      },
+    )
+  }
+  .Ok
+}
+
 // A `Check` is where a task can be stopped. Those of a body are there as often as the body is.
 fn test_checks_stay() Result<Void, String> {
   checks := fn(functions: Vector<Function>) {
@@ -547,6 +575,7 @@ pub fn suite() runner.Suite {
     .test("samples", test_samples)
     .test("programs", test_programs)
     .test("random functions", test_random_functions)
+    .test("large functions are only moved", test_large_functions_are_only_moved)
     .test("checks whether a task has to stop stay", test_checks_stay)
     .test("recursion takes no more stack", test_recursion_takes_no_more_stack)
     .test("callees come first", test_callees_come_first)

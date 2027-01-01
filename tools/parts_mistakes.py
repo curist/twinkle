@@ -108,6 +108,7 @@ MISTAKES = [
      '      keep: fn(_, _) {\n        {}\n      },\n      changes: fn(_) {\n        []\n      },',
      '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
     ('one task makes machine code', MACHINE_CODE, '  parts.map(\n    left,\n', '  left.map(\n'),
+    ('one task looks which functions call others', 'compiler/codegen/native/inline_order.tw', 'parts.map(\n    functions,\n', 'functions.map(\n'),
     ('functions of machine code are in the order in which they are finished', MACHINE_CODE,
      '  parts.map(\n    left,\n    fn(i) {\n      d := done[place[i]]._1\n      case d.later {',
      '  finished := Cell.new([])\n  _ := parts.map(\n    left,\n    fn(i) {\n      finished.update(fn(all) { all.append(i) })\n    },\n'

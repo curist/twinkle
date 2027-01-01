@@ -133,9 +133,9 @@ fn test_c() Result<Void, String> {
 processor := Target.{ cpu: .Arm64, system: .MacOs }
 
 fn pieces(linked: LinkedModule) Result<WholeProgram<Piece>, String> {
-  whole_program(linked, .Once, fn(f) { compile(finished(f), processor) }, chosen).map_err(fn(problems) { problems.join(
-    "\n",
-  ) })
+  whole_program(linked, .Once, fn(f) { compile(finished(f), processor) }, chosen).map_err(fn(
+    problems,
+  ) { problems.join("\n") })
 }
 
 fn machine_code(src: String) Result<String, String> {
@@ -421,7 +421,9 @@ fn test_writing() Result<Void, String> {
   try assert.ok(with_names >= stripped + 2 * positions, "one task writes the names")
   native := programs.link(try programs.compile_native(try with_tasks()))
 
-  // Machine code comes after what the whole program is asked for.
+  // Machine code comes after what the whole program is asked for. Then somebody looks who calls whom, each function gets its turn behind those that it
+  // calls, and at last come those that are still called.
+  ours := prepare(native).ours.len()
   asked := runs_of(
     4,
     fn() {
@@ -436,7 +438,7 @@ fn test_writing() Result<Void, String> {
       _ := pieces(native)
     },
   )
-  try assert.ok(with_code >= asked + positions, "one task makes machine code")
+  try assert.ok(with_code >= asked + ours + 2 * positions, "one task makes machine code")
   types := types_of(native.types)
   calls := call_graph(types.ids, native)
   spans := collect f in linked.funcs {
