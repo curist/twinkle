@@ -9,6 +9,7 @@ use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arrays
 use compiler.codegen.native.calls
 use compiler.codegen.native.choices.{with_choices}
+use compiler.codegen.native.failures.{with_failures_behind}
 use compiler.codegen.native.known_branches.{without_known_branches}
 use compiler.codegen.native.known_values.{WithoutKnown, without_known_values}
 use compiler.codegen.native.making
@@ -61,7 +62,7 @@ pub fn make_ssa(f: FuncDef, program: Program) Result<Function, String> {
 
 /// The last steps, which are also right for a function that got back what was left out.
 pub fn finished(f: Function) Function {
-  with_choices(without_unused(f))
+  with_failures_behind(with_choices(without_unused(f)))
 }
 
 pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {

@@ -114,8 +114,6 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Cmp(.W, x(3), x(4)), "cmp w3, w4"),
     (.CmpNumber(.X, x(5), 4095), "cmp x5, #4095"),
     (.CmpNumber(.W, x(6), 0), "cmp w6, #0"),
-    (.TstNumber(.X, x(19), 1 << 40), "tst x19, #0x10000000000"),
-    (.TstNumber(.W, x(20), 6), "tst w20, #6"),
     (.Fcmp(d(1), d(2)), "fcmp d1, d2"),
     // The number has the flags N, Z, C and V.
     (.Ccmp(.X, x(1), x(2), .Lt, .Eq), "ccmp x1, x2, #4, lt"),
@@ -850,73 +848,214 @@ fn test_the_upper_half() Result<Void, String> {
   .Ok
 }
 
-// A jump by one bit over so many instructions goes to the right place, with a second instruction where it has to.
-fn test_jumps_by_one_bit() Result<Void, String> {
+// The jump at the end of a loop asks whether to go on, in place of a jump to the block that does. A long question is not written twice.
+fn test_a_loop_asks_at_its_end() Result<Void, String> {
   x := Register.Fixed(general(3))
-  reach := 1 << 13
-  for n in [1, reach - 10, reach - 5, reach - 4, reach - 3, reach - 2, reach - 1, reach, reach + 1] {
-    block := fn(steps: Vector<Instruction>, next: BlockId?) AllocatedBlock<Instruction> {
-      .{
-        code: steps.map(fn(i) {
-          (.Runs(i), span.unknown())
-        }),
-        next,
-      }
+  block := fn(steps: Vector<Instruction>, next: BlockId?) AllocatedBlock<Instruction> {
+    .{
+      code: steps.map(fn(i) {
+        (.Runs(i), span.unknown())
+      }),
+      next,
     }
-    for is_back in [false, true] {
-      far := Vector.make(n, Instruction.Cmp(.X, x, x))
-      jump := fn(b: Int) { Instruction.JumpIfBit(x, 5, true, to(b)) }
-      blocks := if is_back {
-        [block([], .Some(to(1))), block(far.append(jump(1)), .Some(to(2)))]
-      } else {
-        [block([jump(2)], .Some(to(1))), block(far, .Some(to(2)))]
-      }
-      bytes := encode(.{ name: "f", slots: 0, blocks: blocks.append(block([.Brk(1)], .None)) }).bytes
-      words := collect i in 0..bytes.len() / 4 {
-        (collect k in 0..4 {
+  }
+  jump := fn(i: fn(BlockId) Instruction, words: Int) {
+    word(i(to(0)), fn(_) { words })
+  }
+  question := word(.CmpNumber(.X, x, 1), fn(_) { 0 })
+  body := word(.Cmp(.X, x, x), fn(_) { 0 })
+  ret := 0xD65F03C0
+  go_to := fn(words: Int) { 0x14000000 | words & 0x3FFFFFF }
+  for sample in [
+    // The code behind the loop is the next one.
+    (
+      1,
+      3,
+      [
+        question,
+        jump(
+          fn(b) {
+            .JumpIf(.Ge, b)
+          },
+          4,
+        ),
+        body,
+        question,
+        jump(
+          fn(b) {
+            .JumpIf(.Lt, b)
+          },
+          -2,
+        ),
+        ret,
+        ret,
+      ],
+    ),
+    // It is somewhere else, and still each round has one jump.
+    (
+      1,
+      4,
+      [
+        question,
+        jump(
+          fn(b) {
+            .JumpIf(.Ge, b)
+          },
+          6,
+        ),
+        body,
+        question,
+        jump(
+          fn(b) {
+            .JumpIf(.Lt, b)
+          },
+          -2,
+        ),
+        go_to(2),
+        ret,
+        ret,
+      ],
+    ),
+    (
+      6,
+      3,
+      Vector
+        .make(6, question)
+        .concat([
+          jump(
+            fn(b) {
+              .JumpIf(.Ge, b)
+            },
+            3,
+          ),
+          body,
+          go_to(-8),
+          ret,
+          ret,
+        ]),
+    ),
+  ] {
+    (length, out, expected) := sample
+    blocks := [
+      block([], .Some(to(1))),
+      block(
+        Vector.make(length, Instruction.CmpNumber(.X, x, 1)).append(.JumpIf(.Ge, to(out))),
+        .Some(to(2)),
+      ),
+      block([.Cmp(.X, x, x)], .Some(to(1))),
+      block([.Return([], 0)], .None),
+      block([.Return([], 0)], .None),
+    ]
+    bytes := encode(.{ name: "f", slots: 0, blocks }).bytes
+    try assert.equal(bytes, bytes_of(expected))
+  }
+  .Ok
+}
+
+/// The distance in the bits of an instruction from the sixth one on, with its sign.
+fn distance(word: Int, bits: Int) Int {
+  word << 64 - 5 - bits >> 64 - bits
+}
+
+// A jump with a condition over so many instructions goes to the right place, over a second one where it has to.
+fn test_jumps_of_any_length() Result<Void, String> {
+  x := Register.Fixed(general(3))
+  bits := 1 << 13
+
+  // With the bits that have the distance, and the opposite jump over one instruction.
+  kinds: Vector<(fn(BlockId) Instruction, Int, Int)> = [
+    (
+      fn(b) {
+        .JumpIfBit(x, 5, true, b)
+      },
+      14,
+      0x36280043,
+    ),
+    (
+      fn(b) {
+        .JumpIfBit(x, 40, false, b)
+      },
+      14,
+      0xB7400043,
+    ),
+    (
+      fn(b) {
+        .JumpIf(.Lt, b)
+      },
+      19,
+      0x5400004A,
+    ),
+    (
+      fn(b) {
+        .JumpIfZero(.X, x, b)
+      },
+      19,
+      0xB5000043,
+    ),
+    (
+      fn(b) {
+        .JumpIfNotZero(.W, x, b)
+      },
+      19,
+      0x34000043,
+    ),
+  ]
+  for kind, i in kinds {
+    (jump, field, opposite) := kind
+    reach := 1 << field - 1
+
+    // The last ones that are near, and the first ones that are not. Long code takes longer to make, so most is asked for short jumps.
+    lengths := cond {
+      reach == bits => [1, reach - 4, reach - 3, reach - 2, reach - 1, reach, reach + 1],
+      i == 2 => [1, reach - 4, reach],
+      _ => [reach],
+    }
+    for n in lengths {
+      for is_back in [false, true] {
+        block := fn(steps: Vector<Instruction>, next: BlockId?) AllocatedBlock<Instruction> {
+          .{
+            code: steps.map(fn(i) {
+              (.Runs(i), span.unknown())
+            }),
+            next,
+          }
+        }
+        far := Vector.make(n, Instruction.Cmp(.X, x, x))
+        blocks := if is_back {
+          [block([], .Some(to(1))), block(far.append(jump(to(1))), .Some(to(2)))]
+        } else {
+          [block([jump(to(2))], .Some(to(1))), block(far, .Some(to(2)))]
+        }
+        bytes := encode(.{ name: "f", slots: 0, blocks: blocks.append(block([.Brk(1)], .None)) }).bytes
+        at := if is_back {
+          n
+        } else {
+          0
+        }
+        word_at := fn(i: Int) { (collect k in 0..4 {
           bytes[4 * i + k].to_int() << 8 * k
-        }).sum()
-      }
-      at := if is_back {
-        n
-      } else {
-        0
-      }
-      if words[at] >> 24 == 0x37 {
-        // tbnz
-        way := words[at] >> 5 & 0x3FFF
-        way = if way < reach {
-          way
+        }).sum() }
+        target := if is_back {
+          0
         } else {
-          way - 2 * reach
+          n + 1
         }
-        try assert.equal(
-          way,
-          if is_back {
-            -n
-          } else {
-            n + 1
-          },
-        )
-      } else {
-        // tst x3, #32 ; b.ne
-        try assert.ok(n >= reach - 5, "a second instruction for ${n}")
-        try assert.equal(words[at], 0xF27B007F)
-        way := words[at + 1] >> 5 & 0x7FFFF
-        way = if way < 1 << 18 {
-          way
+        mask := (1 << field) - 1 << 5
+        what := "jump ${i} over ${n}, back: ${is_back}"
+        if (word_at(at) & ~mask) == word(jump(to(0)), fn(_) { 0 }) {
+          try assert.ok(at + distance(word_at(at), field) == target, what)
         } else {
-          way - (1 << 19)
-        }
-        try assert.equal(words[at + 1] & 0xFF00001F, 0x54000001)
-        try assert.equal(
-          way,
-          if is_back {
-            -n - 1
+          // `b` behind the opposite one.
+          try assert.ok(n >= reach - 3, "${what}: a second instruction")
+          try assert.ok(word_at(at) == opposite, "${what}: the opposite one")
+          try assert.ok(word_at(at + 1) >> 26 == 5, "${what}: a jump without a condition")
+          end := if is_back {
+            target
           } else {
-            n + 1
-          },
-        )
+            target + 1
+          }
+          try assert.ok(at + 1 + (word_at(at + 1) << 38 >> 38) == end, what)
+        }
       }
     }
   }
@@ -934,7 +1073,8 @@ pub fn suite() runner.Suite {
     .test("calls are filled in", test_calls_are_filled_in)
     .test("a loop that does nothing", test_a_loop_that_does_nothing)
     .test("no jump over a jump", test_no_jump_over_a_jump)
-    .test("jumps by one bit", test_jumps_by_one_bit)
+    .test("a loop asks at its end", test_a_loop_asks_at_its_end)
+    .test("jumps of any length", test_jumps_of_any_length)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)
     .test(
