@@ -33,6 +33,12 @@ fn overflow_wraps() Void {
   expect("-min", -min, min)
 }
 
+// Only with its sign it is an `Int`.
+fn smallest_literal() Void {
+  expect("the smallest literal", -9223372036854775808, smallest())
+  expect("the smallest literal, used", int(-9223372036854775808) + 1, int(-9223372036854775807))
+}
+
 fn constant_overflow_wraps() Void {
   max := 9223372036854775807
   min := -9223372036854775807 - 1
@@ -223,6 +229,7 @@ fn bits_of_nan() Void {
 }
 
 overflow_wraps()
+smallest_literal()
 constant_overflow_wraps()
 integers_from_text()
 greatest_common_divisors()

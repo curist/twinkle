@@ -7,6 +7,8 @@ fn without_separators(raw: String) String {
   raw.replace("_", "")
 }
 
+smallest := 1 << 63
+
 fn parse_hex(s: String) Int {
   result := 0
   i := 2 // skip "0x" or "0X"
@@ -19,7 +21,7 @@ fn parse_hex(s: String) Int {
       b >= 0x61 and b <= 0x66 => b.to_int() - 0x61 + 10,
       _ => 0,
     }
-    result = result * 16 + digit
+    result = result << 4 | digit
     i = .inc()
   }
 
@@ -57,7 +59,7 @@ fn significant_digits(raw: String, start: Int) String {
 }
 
 /// Whether the literal is an `Int`. After a minus sign it may be one larger. A hexadecimal
-/// literal stands for the bits of the number, so all 64 may be used.
+/// literal stands for the bits of the number, so all 64 may be used, except that the smallest `Int` cannot have a minus sign.
 pub fn int_literal_fits(raw: String, negated: Bool) Bool {
   if raw.starts_with("'") {
     return true
@@ -66,7 +68,7 @@ pub fn int_literal_fits(raw: String, negated: Bool) Bool {
   raw = without_separators(raw)
 
   if raw.starts_with("0x") or raw.starts_with("0X") {
-    return significant_digits(raw, 2).len() <= 16
+    return significant_digits(raw, 2).len() <= 16 and !(negated and parse_hex(raw) == smallest)
   }
 
   largest := if negated {
@@ -78,7 +80,8 @@ pub fn int_literal_fits(raw: String, negated: Bool) Bool {
   digits.len() < largest.len() or digits.len() == largest.len() and digits <= largest
 }
 
-/// The value of a literal. One that does not fit wraps around, see `int_literal_fits`.
+/// The value of a literal. `9223372036854775808` is only an `Int` behind a minus sign, and so this gives the number with the sign for
+/// it: see `ast.negated_literal`. One that does not even fit then gives 0, see `int_literal_fits`.
 pub fn parse_int_literal(raw: String) Int {
   if raw.starts_with("'") {
     return parse_char_literal(raw)
@@ -90,13 +93,20 @@ pub fn parse_int_literal(raw: String) Int {
     return parse_hex(raw)
   }
 
-  result := 0
-
-  for digit in raw {
-    result = result * 10 + (digit.to_int() - 0x30)
+  if !int_literal_fits(raw, true) {
+    return 0
   }
 
-  result
+  // Counted down, since there is one more number below zero than above.
+  result := 0
+  for digit in raw {
+    result = result * 10 - (digit.to_int() - 0x30)
+  }
+  if result == smallest {
+    result
+  } else {
+    -result
+  }
 }
 
 /// The `Float` nearest to the literal. The host rounds the digits once; adding them up one by

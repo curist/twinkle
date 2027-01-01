@@ -1,6 +1,6 @@
 //! Operator mapping and unit-variant equality helpers for Core lowering.
 
-use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp}
+use compiler.ast.{BinOp as AstBinOp, Expr, UnOp as AstUnOp, negated_literal}
 use compiler.builtin_refs
 use compiler.core_ir.{BinOp, CoreExpr, CoreExprKind, MatchArm, UnOp}
 use compiler.equality.{has_primitive_eq}
@@ -469,6 +469,13 @@ pub fn lower_unary(
   case ast_op {
     .Try => lower_try(ctx, operand, ty, s, lower_expr_fn),
     _ => {
+      case (ast_op, operand.kind) {
+        (.Neg, .IntLit(n)) => return .{
+          expr: .{ kind: .LitInt(negated_literal(n)), ty, span: s },
+          ctx,
+        },
+        _ => {},
+      }
       r := lower_expr_fn(ctx, operand)
       .{ expr: .{ kind: .UnOp(map_unop(ast_op), r.expr), ty, span: s }, ctx: r.ctx }
     },

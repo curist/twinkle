@@ -82,6 +82,9 @@ impl ParseError {
     }
 }
 
+// The smallest Int, whose digits without the sign do not fit.
+const SMALLEST_WITHOUT_SIGN: &str = "9223372036854775808";
+
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -562,8 +565,11 @@ impl Parser {
                         self.expect(TokenKind::Minus)?;
                     }
                     let lit = self.expect(TokenKind::IntLit)?;
-                    let magnitude = Self::parse_int_value(&lit)?;
-                    Some(if negative { -magnitude } else { magnitude })
+                    Some(if negative {
+                        Self::parse_negated_int_value(&lit)?
+                    } else {
+                        Self::parse_int_value(&lit)?
+                    })
                 } else {
                     None
                 };
@@ -1332,6 +1338,15 @@ impl Parser {
         ))
     }
 
+    /// The literal with a minus sign in front of it. The smallest Int has no literal without one.
+    fn parse_negated_int_value(token: &Token) -> ParseResult<i64> {
+        if token.text == SMALLEST_WITHOUT_SIGN {
+            Ok(i64::MIN)
+        } else {
+            Self::parse_int_value(token).map(i64::wrapping_neg)
+        }
+    }
+
     fn parse_int_value(token: &Token) -> ParseResult<i64> {
         if let Some(hex) = token.text.strip_prefix("0x") {
             // It names bits, so sixteen digits may also set the sign.
@@ -1504,6 +1519,18 @@ impl Parser {
             TokenKind::Tilde => UnOp::BitNot,
             _ => unreachable!(),
         };
+
+        let smallest = self
+            .peek()
+            .is_some_and(|t| t.kind == TokenKind::IntLit && t.text == SMALLEST_WITHOUT_SIGN);
+        if op == UnOp::Neg && smallest {
+            let literal = self.expect(TokenKind::IntLit)?;
+            return Ok(Expr::new(
+                self.alloc_expr_id(),
+                ExprKind::Literal(Literal::Int(i64::MIN)),
+                op_token.span.merge(&literal.span),
+            ));
+        }
 
         let expr = self.parse_expr_bp(prefix_binding_power())?;
         let span = op_token.span.merge(&expr.span);
@@ -2944,6 +2971,16 @@ mod tests {
         let expr = parse_expr("0x0").unwrap();
         assert!(matches!(expr.kind, ExprKind::Literal(Literal::Int(0))));
 
+        for src in ["-9223372036854775808", "- 9223372036854775808"] {
+            let expr = parse_expr(src).unwrap();
+            assert!(matches!(
+                expr.kind,
+                ExprKind::Literal(Literal::Int(i64::MIN))
+            ));
+        }
+        assert!(parse_expr("9223372036854775808").is_err());
+        assert!(parse_expr("-9223372036854775809").is_err());
+
         let expr = parse_expr("0x7FFFFFFFFFFFFFFF").unwrap();
         assert!(matches!(
             expr.kind,
@@ -2953,8 +2990,13 @@ mod tests {
 
     #[test]
     fn test_parse_hex_overflow() {
-        let result = parse_expr("0x8000000000000000");
-        assert!(result.is_err());
+        // All 64 bits are one thing, and 65 another.
+        let expr = parse_expr("0x8000000000000000").unwrap();
+        assert!(matches!(
+            expr.kind,
+            ExprKind::Literal(Literal::Int(i64::MIN))
+        ));
+        assert!(parse_expr("0x10000000000000000").is_err());
     }
 
     #[test]
