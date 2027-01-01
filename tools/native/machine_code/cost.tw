@@ -50,7 +50,7 @@ asking := {
 /// counts as SSA: functions go in place of calls there, and some are needed no more behind that.
 fn count(name: String, linked: LinkedModule) Void {
   before := counter.retired()
-  prepared := prepare(linked)
+  prepared := prepare(linked, .Once)
   known := program_of(prepared.linked)
   later := Cell.new([0, 0, 0])
   add := fn(step: Int, count: Int) {
@@ -78,7 +78,12 @@ fn count(name: String, linked: LinkedModule) Void {
   )
   pieces := made.map(unwrap)
   rest := later.get()
-  steps := [counter.retired() - before - rest.fold(0, fn(sum, n) { sum + n }), rest[0], rest[1], rest[2]]
+  steps := [
+    counter.retired() - before - rest.fold(0, fn(sum, n) { sum + n }),
+    rest[0],
+    rest[1],
+    rest[2],
+  ]
   start := counter.retired()
   placed := unwrap(place(arm64, pieces, data_of(linked.data, prepared.globals)))
   steps[3] = steps[3] + counter.retired() - start
