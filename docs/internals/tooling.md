@@ -165,8 +165,23 @@ open files once. Each check looks at the files again (`boot/lib/source/disk.tw`)
 is time for one, and the server does not remember which files changed. A file that is open counts as it is in the
 editor. Edits and requests come first, as with any other check.
 
+A program may write files without a pause. Each message puts the check off, but only for two seconds after the first one. From then
+on, the check that is due or running is brought to its end, and another one follows for what changed meanwhile.
+
 With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
 themselves, with any client, since an edit at an old place would destroy a file.
+
+#### Errors in files that are not open
+
+A module is not checked while one that it needs has an error. So the editor shows two things, like the command line, which shows
+the error wherever it is:
+
+* **The error at its own address**, also if that file is not open. The protocol allows it, and the editor lists it
+  with the other problems. This goes for all programs of the project, and for errors only: a warning stops nothing. The server takes
+  it back once a check does not find it any more, and when the last open file is closed, since nothing is checked then.
+* **A warning at the import** of an open file that could not be checked because of it: "this file is not checked: `mid` needs
+  `lib.tw`, which has an error". A file with an error of its own does not get it. Which files these are comes from
+  the analysis itself (`not_checked` in `boot/compiler/query/analyze.tw`).
 
 ### Architecture requirements
 

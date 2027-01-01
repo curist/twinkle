@@ -79,6 +79,8 @@ def with_files_that_change(command, folder):
         ('pub fn twice(n: Int) String { "" }\n', 'type mismatch'),
         ('pub fn double(n: Int) Int { n * 2 }\n', 'twice'),
         (None, 'lib'),
+        # The error is in that file, and `main.tw` says so.
+        ('pub fn twice(n: Int) Int { "" }\n', '`lib` has an error'),
         ('pub fn twice(n: Int) Int { n * 2 }\n', None),
     ]
     with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
@@ -102,8 +104,15 @@ def with_files_that_change(command, folder):
                     return message
             raise EOFError(f'the server ends without {method}')
 
-        def diagnostics():
-            return [d['message'] for d in next_of('textDocument/publishDiagnostics')['params']['diagnostics']]
+        def diagnostics(name='main.tw'):
+            while True:
+                found = next_of('textDocument/publishDiagnostics')['params']
+                if found['uri'] == f'file://{folder}/{name}':
+                    return [d['message'] for d in found['diagnostics']]
+
+        def write_without_a_pause(is_enough):
+            while not is_enough.wait(0.01):
+                send(**changed_on_disk(folder, 'a.tw'))
 
         try:
             send(id=1, method='initialize', params={'capabilities': {'workspace': {'didChangeWatchedFiles': {'dynamicRegistration': True}}}})
@@ -126,6 +135,20 @@ def with_files_that_change(command, folder):
                 found = diagnostics()
                 if len(found) != (expected is not None) or expected and expected not in found[0]:
                     return f'with lib.tw as {content!r}: {found}'
+                if expected and 'has an error' in expected:
+                    if 'type mismatch' not in str(found := diagnostics('lib.tw')):
+                        return f'for lib.tw, which has an error: {found}'
+            # The check has to come all the same.
+            write('lib.tw', steps[0][0])
+            is_enough = threading.Event()
+            writer = threading.Thread(target=write_without_a_pause, args=(is_enough,))
+            writer.start()
+            try:
+                if steps[0][1] not in str(found := diagnostics()):
+                    return f'while files change without a pause: {found}'
+            finally:
+                is_enough.set()
+                writer.join()
             send(id=2, method='shutdown')
             send(method='exit')
             if more := [message for message in messages if 'method' in message]:

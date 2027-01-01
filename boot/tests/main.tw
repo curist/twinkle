@@ -38,6 +38,7 @@ use .suites.lsp_diagnostics_suite
 use .suites.lsp_document_highlight_suite
 use .suites.lsp_document_store_suite
 use .suites.lsp_document_symbol_suite
+use .suites.lsp_errors_elsewhere_suite
 use .suites.lsp_folding_range_suite
 use .suites.lsp_framing_suite
 use .suites.lsp_hover_suite
@@ -169,6 +170,7 @@ suites := [
   lsp_hover_suite.suite(),
   lsp_changed_files_suite.suite(),
   lsp_closed_files_suite.suite(),
+  lsp_errors_elsewhere_suite.suite(),
   lsp_completion_suite.suite(),
   lsp_definition_suite.suite(),
   lsp_test_blocks_suite.suite(),

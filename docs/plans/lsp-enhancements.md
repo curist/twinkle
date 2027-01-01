@@ -25,6 +25,7 @@ Implemented today:
 
 * incremental document sync (`textDocumentSync: 2`)
 * files that change outside of the editor (`workspace/didChangeWatchedFiles`), if the client watches them
+* errors in files that are not open, and a message at the import of an open file that was not checked because of them
 
 Range formatting and on-type formatting are intentionally out of scope for this
 plan; whole-document format-on-save is good enough for now.

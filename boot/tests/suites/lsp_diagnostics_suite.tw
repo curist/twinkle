@@ -160,11 +160,7 @@ pub fn suite() runner.Suite {
         params := try json.field("params", json.raw()).decode(out)
         items := try json.field("diagnostics", json.raw().list()).decode(params)
         try assert.equal(items.len(), 0)
-
-        case try json.field("version", json.raw()).decode(params) {
-          .Null => .Ok,
-          _ => assert.fail("expected null version"),
-        }
+        assert.is_true(params.get("version").is_none())
       },
     )
 }

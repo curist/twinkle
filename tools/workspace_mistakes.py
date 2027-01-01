@@ -65,7 +65,7 @@ MISTAKES = [
     ('only the first of the others counts', CLASHES,
      'if others.len() == 0 {', 'others = .slice(0, others.len().min(1))\n      if others.len() == 0 {'),
     ('a module with another error does not count', ANALYZE,
-     'if names.methods.len() > 0 {', 'if names.methods.len() > 0 and case found.outcome { .Wrong(_) => false, _ => true } {'),
+     'if names.methods.len() > 0 {', 'if names.methods.len() > 0 and case found.outcome { .Rejected(_) => false, .IllTyped(_) => false, _ => true } {'),
     ('the method next to a type does not count', CLASHES,
      'if !known.contains(module) {', 'if false {'),
     # Errors that depend on the program

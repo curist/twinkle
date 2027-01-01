@@ -9,14 +9,19 @@ use lib.lsp.server_core.{State}
 use lib.text.line_index
 use tests.helpers.programs
 
-/// A server for the files of `folder`, and the texts that it was told.
-pub type Client = .{ server: State, folder: String, texts: Dict<String, String> }
+/// A server for the files of `folder`, the texts that it was told, and the messages that it has published, by URI.
+pub type Client = .{
+  server: State,
+  folder: String,
+  texts: Dict<String, String>,
+  shown: Dict<String, Vector<String>>,
+}
 
 /// `folder` need not be on the disk.
 pub fn in_folder(folder: String) Client {
   server := server_core.initial_state()
   server.query_cache = programs.prelude
-  .{ server, folder, texts: Dict.new() }
+  .{ server, folder, texts: Dict.new(), shown: Dict.new() }
 }
 
 fn uri(c: Client, name: String) Json {
@@ -30,8 +35,43 @@ fn tell(
   more: Vector<(String, json.Json)>,
 ) Client {
   params := json.object([("textDocument", json.object(file))].concat(more))
-  c.server = .handle_message(.Notification(.{ method, params: .Some(params) })).state
+  c.take(c.server.handle_message(.Notification(.{ method, params: .Some(params) })))
+}
+
+// A file without messages is not in `shown`, as an editor does not tell it from one that nobody spoke of.
+fn take(c: Client, step: server_core.Step) Client {
+  c.server = step.state
+
+  for out in step.outgoing {
+    if out.get("method") != .Some(.Str("textDocument/publishDiagnostics")) {
+      continue
+    }
+
+    params := out.get("params").unwrap()
+    uri := json.field("uri", json.string()).decode(params).unwrap()
+    messages := json
+      .field("diagnostics", json.field("message", json.string()).list())
+      .decode(params)
+      .unwrap()
+    c.shown = if messages.is_empty() {
+      c.shown.remove(uri)
+    } else {
+      c.shown.set(uri, messages)
+    }
+  }
+
   c
+}
+
+/// What the client shows, by the name of the file.
+pub fn all_shown(c: Client) Dict<String, Vector<String>> {
+  found: Dict<String, Vector<String>> = Dict.new()
+
+  for uri, messages in c.shown {
+    found[uri.replace("file://${c.folder}/", "")] = messages
+  }
+
+  found
 }
 
 pub fn open(c: Client, name: String, text: String) Client {
@@ -91,7 +131,7 @@ pub fn errors_of(c: Client, name: String) Vector<String> {
 pub fn pause(c: Client) Client {
   for c.server.diagnostics_pending {
     c.server.diagnostics_deadline_ms = 0.0
-    c.server = .publish_due_diagnostics().state
+    c = .take(c.server.publish_due_diagnostics())
   }
 
   c
