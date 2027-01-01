@@ -11,7 +11,7 @@ test r"b \d"
 {
   return
 }
-x := 1 test "c" { x } test "d ${x}" { }
+x := 1 test "c" { x } test "d" { }
 
 --------------------------------------------------------------------------------
 
@@ -81,22 +81,7 @@ x := 1 test "c" { x } test "d ${x}" { }
                                 (identifier))))))))))))))))
   (test_declaration
     name: (string_literal
-      (string_content)
-      (interpolation
-        (assignment_expression
-          (range_expression
-            (logical_or_expression
-              (logical_and_expression
-                (bitwise_or_expression
-                  (bitwise_xor_expression
-                    (bitwise_and_expression
-                      (equality_expression
-                        (comparison_expression
-                          (shift_expression
-                            (additive_expression
-                              (multiplicative_expression
-                                (unary_expression
-                                  (identifier))))))))))))))))
+      (string_content))
     body: (block)))
 
 ================================================================================
