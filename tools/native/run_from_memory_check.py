@@ -71,7 +71,7 @@ HANDED = '[name][word][][(image 1)][a b]\n'
 CASES = {
     'as usual': ('', None, HANDED),
     'no memory': ('', ('ftruncate(m->file, (off_t)m->size)', '(errno = ENOMEM, -1)'), 'there is no memory for the program: ENOMEM\n'),
-    'no start': ('', ('execv(path, (char *const *)words)', 'errno = ENOENT'), 'this program does not start again: ENOENT\n'),
+    'no start': ('', ('execv(next.path, next.words)', 'errno = ENOENT'), 'this program does not start again: ENOENT\n'),
     'the name stays': ('darwin', ('shm_unlink(name)', '(shm_unlink(name), errno = EPERM, -1)'), 'the memory for the program keeps its name: EPERM\n'),
     'the name is there already': ('darwin', ('file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0);',
                                              'static bool again; file = again ? shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0) : (errno = EEXIST, -1); again = true;'), HANDED),
@@ -202,14 +202,14 @@ MISTAKES = [
     ('what comes behind the number does not matter', RUN, 'strcmp(end, ")")', 'false', 'more behind the number'),
     ('one address is missing', CODE, 'i < p->runtime_size / 8; i++) addresses', 'i + 1 < p->runtime_size / 8; i++) addresses', 'says'),
     ('errors have no places', CODE, '.call_tables = p->positions_size ? call_tables : 0', '.call_tables = 0', 'fails'),
-    ('one argument is missing', START, 'for (size_t i = 1; i <= count; i++) words[i + 1]', 'for (size_t i = 2; i <= count; i++) words[i]', 'says'),
+    ('one argument is missing', START, 'for (size_t i = 1; i <= count; i++) to->words[i + 1]', 'for (size_t i = 2; i <= count; i++) to->words[i]', 'says'),
     ('no name does not matter', HOST, 'if (TW_LENGTH(arguments) < 1) return', 'if (false) return', 'no name'),
-    ('the image is not for the next program', START, 'if (!fcntl(m->file, F_SETFD, 0)) execv', 'execv', 'says'),
+    ('the image is not for the next program', START, 'if (!fcntl(s->memory.file, F_SETFD, 0)) execv', 'execv', 'says'),
 ]
 # The same for system/start_image.c, on each system: with the case that notices it.
 OVER = [
     ('others keep their rights', 'linux', 'as usual', 'fchmod(file, 0)', '0'),
-    ('a name that stays does not matter', 'darwin', 'the name stays', '    m->file = file;\n    failed(m, "the memory for the program keeps its name");\n    return -1;\n', ''),
+    ('a name that stays does not matter', 'darwin', 'the name stays', '    m->file = file;\n    tw_image_failed(m, "the memory for the program keeps its name");\n    return -1;\n', ''),
     ('a name that is there ends it', 'darwin', 'the name is there already', 'file < 0 && tw_errno() == EEXIST', 'false'),
     ('others have rights', 'darwin', 'as usual', 'O_EXCL, 0)', 'O_EXCL, 0666)'),
     ('it can still be changed', 'linux', 'as usual', 'F_SEAL_WRITE | ', ''),
