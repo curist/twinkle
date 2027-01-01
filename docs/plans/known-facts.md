@@ -220,7 +220,7 @@ What is left in `number_loops` are mostly sums of numbers from a vector, `sum * 
 
 **A loop lost more than the check was worth.** `bubble` in `awfy` took 27% more time, with 4% more instructions. Where the check of a sum was left out, the start of the loop was in two blocks, and only a start of one block is copied to the end of a round. `joined_blocks.tw` makes it one again, and `bubble` needs as many cycles as without checks. To join all such blocks was tried too: 0.4% to 1.9% more instructions in the programs and 2.3% more to make the code, so only the start of a loop is joined.
 
-Making the code of the compiler costs 1.1% more instructions with both parts, and a program that only prints 0.8% less, since the code generator uses dicts itself. The code is 0.3% smaller.
+Making the code of the compiler costs 2.4% more instructions with all of this, and a program that only prints 0.2%. Half of the 2.4% is `joined_blocks.tw`, which writes each function again even if nothing is joined. That can be left out, and is not done yet. The code is 0.3% smaller.
 
 ## Rules
 
