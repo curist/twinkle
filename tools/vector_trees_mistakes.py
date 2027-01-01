@@ -13,7 +13,7 @@ import compiler_mistakes
 
 ARR = 'compiler/codegen/runtime/arr.tw'
 
-TESTS = ['tests/programs/vector_trees.tw', 'tests/programs/vector_versions.tw']
+SUITES = ['tests/programs/vector_trees.tw', 'tests/programs/vector_versions.tw']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [
@@ -36,4 +36,4 @@ MISTAKES = [
 ]
 
 if __name__ == '__main__':
-    sys.exit(compiler_mistakes.main(__doc__, TESTS, MISTAKES))
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES))
