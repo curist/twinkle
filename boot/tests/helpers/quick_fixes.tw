@@ -109,7 +109,11 @@ pub fn request(
 
 /// What is offered with the cursor at the start of `at` in the file, whose text is `text`.
 pub fn offered(state: server_core.State, file: String, text: String, at: String) Vector<Offered>!String {
-  offset := try text.index_of(at).ok_or("`${at}` is not in the text")
+  offered_at(state, file, text, try text.index_of(at).ok_or("`${at}` is not in the text"))
+}
+
+/// The same with the cursor at an offset.
+pub fn offered_at(state: server_core.State, file: String, text: String, offset: Int) Vector<Offered>!String {
   p := line_index.new(text).byte_offset_to_position(offset, .Utf16)
   cursor := position(p.line, p.character)
   actions := try request(state, file, cursor, cursor, [])

@@ -662,7 +662,7 @@ fn max_local_id_in_expr(expr: &CoreExpr, max: &mut u32) {
 fn max_local_id_in_pattern(pattern: &CorePattern, max: &mut u32) {
     match pattern {
         CorePattern::Var(id) => note_max(*id, max),
-        CorePattern::Variant { fields, .. } => {
+        CorePattern::Variant { fields, .. } | CorePattern::AnyOf(fields) => {
             for f in fields {
                 max_local_id_in_pattern(f, max);
             }

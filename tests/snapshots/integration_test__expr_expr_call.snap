@@ -21,38 +21,47 @@ SourceFile {
                             span: 0:0..3,
                         },
                         args: [
-                            Expr {
-                                id: ExprId(
-                                    1,
-                                ),
-                                kind: Literal(
-                                    Int(
+                            Argument {
+                                name: None,
+                                value: Expr {
+                                    id: ExprId(
                                         1,
                                     ),
-                                ),
-                                span: 0:4..5,
+                                    kind: Literal(
+                                        Int(
+                                            1,
+                                        ),
+                                    ),
+                                    span: 0:4..5,
+                                },
                             },
-                            Expr {
-                                id: ExprId(
-                                    2,
-                                ),
-                                kind: Literal(
-                                    Int(
+                            Argument {
+                                name: None,
+                                value: Expr {
+                                    id: ExprId(
                                         2,
                                     ),
-                                ),
-                                span: 0:7..8,
+                                    kind: Literal(
+                                        Int(
+                                            2,
+                                        ),
+                                    ),
+                                    span: 0:7..8,
+                                },
                             },
-                            Expr {
-                                id: ExprId(
-                                    3,
-                                ),
-                                kind: Literal(
-                                    Int(
+                            Argument {
+                                name: None,
+                                value: Expr {
+                                    id: ExprId(
                                         3,
                                     ),
-                                ),
-                                span: 0:10..11,
+                                    kind: Literal(
+                                        Int(
+                                            3,
+                                        ),
+                                    ),
+                                    span: 0:10..11,
+                                },
                             },
                         ],
                     },

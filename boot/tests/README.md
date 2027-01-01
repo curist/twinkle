@@ -16,8 +16,8 @@ target/twk test boot/lib/text           # the test blocks of a folder or file
 ```
 
 The default reporter is compact: passing tests print `.`, failing tests print `x`,
-and failures are listed at the end. Set `TWK_TEST_REPORT=verbose` to restore the
-per-suite, per-test output, or `TWK_TEST_REPORT=costs` to see at the end which tests took longest. The times are
+and failures are listed at the end, with the tests that took much of the time. Set `TWK_TEST_REPORT=verbose` to restore the
+per-suite, per-test output, or `TWK_TEST_REPORT=costs` to see 30 suites and tests that took longest. The times are
 those of the clock, so compare them only within one run, and with nothing else going on.
 
 ## Filtering

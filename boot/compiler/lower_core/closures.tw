@@ -96,7 +96,11 @@ fn collect_pattern_bound(pattern: CorePattern, bound: Dict<Int, Bool>) Dict<Int,
 
       cur
     },
-    _ => bound,
+    .AnyOf(alternatives) => collect_pattern_bound(alternatives[0], bound),
+    .Wildcard => bound,
+    .LitInt(_) => bound,
+    .LitBool(_) => bound,
+    .LitStr(_) => bound,
   }
 }
 

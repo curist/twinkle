@@ -73,7 +73,7 @@ test "records and enums" {
       ),
       (
         "Mixed.{ f: 1.0, b: true, y: 'a', v: {}, t: (1, \"x\"), r: .Err(\"no\"), o: .Lt }",
-        "Mixed { f: 1, b: true, y: 97, v: {}, t: (1, x), r: Err(no), o: Lt }",
+        "Mixed { f: 1, b: true, y: 97, v: {}, t: (1, \"x\"), r: Err(\"no\"), o: Lt }",
       ),
     ],
   )
@@ -91,7 +91,7 @@ test "inside containers and containers inside" {
       ("(Shape.Dot, user)", "(Dot, User { name: \"Ada\", age: 36 })"),
       (
         "team",
-        "Team { lead: User { name: \"Ada\", age: 36 }, shape: Named(\"s\"), tags: [a, b c], note: Some(hi), ages: {a: 1} }",
+        "Team { lead: User { name: \"Ada\", age: 36 }, shape: Named(\"s\"), tags: [\"a\", \"b c\"], note: Some(\"hi\"), ages: {\"a\": 1} }",
       ),
     ],
   )
@@ -111,6 +111,76 @@ test "a string is written as in source code" {
   )
 }
 
+// A string by itself is bare. Inside of any other value of the library it is written as in source code.
+test "strings in containers" {
+  try assert_texts(
+    \\ages: Dict<String, String> = Dict.new()
+    \\ages["k, l"] = "v"
+    \\names := Set.from_vector(["a", "b, c"])
+    \\ok: String!Int = .Ok("yes")
+    \\failed: Int!String = .Err("no")
+    \\none: String? = .None
+    \\nested: Vector<Option<(String, Vector<String>)>> = [.Some(("x", ["y"])), .None]
+    ,
+    [
+      ("\"a b\"", "a b"),
+      ("[\"a\", \"b, c\"]", "[\"a\", \"b, c\"]"),
+      ("[\"a\", \"b\", \"c\"][0..2]", "[\"a\", \"b\"]"),
+      ("[\"\"]", "[\"\"]"),
+      ("[\"a\\\"\\n\"]", "[\"a\\\"\\n\"]"),
+      ("ages", "{\"k, l\": \"v\"}"),
+      ("names", "{\"a\", \"b, c\"}"),
+      ("(\"x\", 1)", "(\"x\", 1)"),
+      ("(\"x\", 1, \"y\")", "(\"x\", 1, \"y\")"),
+      ("(1, \"x\", 2, \"y\")", "(1, \"x\", 2, \"y\")"),
+      ("Option.Some(\"hi\")", "Some(\"hi\")"),
+      ("Option.Some(\"None\")", "Some(\"None\")"),
+      ("none", "None"),
+      ("ok", "Ok(\"yes\")"),
+      ("failed", "Err(\"no\")"),
+      ("nested", "[Some((\"x\", [\"y\"])), None]"),
+      ("[1, 2]", "[1, 2]"),
+      ("\"ab\".utf8_bytes()", "[97, 98]"),
+    ],
+  )
+}
+
+// What somebody writes by hand decides about its own text, also with a string for a type parameter.
+// `String.from_part` is there for those who want the rule of the library.
+test "a text written by hand in a container" {
+  try assert_texts(
+    \\type Tag = .{ name: String }
+    \\fn to_string(t: Tag) String { "#${"$"}{t.name}" }
+    ,
+    [
+      ("[Tag.{ name: \"a b\" }]", "[#a b]"),
+      ("Option.Some(Tag.{ name: \"a\" })", "Some(#a)"),
+      ("(Tag.{ name: \"a\" }, \"b\")", "(#a, \"b\")"),
+    ],
+  )
+  try assert_texts(
+    \\type Bare<T> = .{ value: T }
+    \\fn to_string<T: Stringify>(b: Bare<T>) String { "Bare(${"$"}{b.value})" }
+    ,
+    [
+      ("Bare.{ value: \"a\" }", "Bare(a)"),
+      ("[Bare.{ value: \"a\" }]", "[Bare(a)]"),
+      ("Bare.{ value: [\"a\"] }", "Bare([\"a\"])"),
+    ],
+  )
+  try assert_texts(
+    \\type Like<T> = .{ value: T }
+    \\fn to_string<T: Stringify>(l: Like<T>) String { "Like(${"$"}{String.from_part(l.value)})" }
+    \\shown := ["a"].map(String.from_part)
+    ,
+    [
+      ("Like.{ value: \"a\" }", "Like(\"a\")"),
+      ("Like.{ value: 1 }", "Like(1)"),
+      ("shown[0]", "\"a\""),
+    ],
+  )
+}
+
 test "generic types" {
   try assert_texts(
     "",
@@ -118,7 +188,7 @@ test "generic types" {
       ("Box.{ value: 1 }", "Box { value: 1 }"),
       ("Box.{ value: \"a\" }", "Box { value: \"a\" }"),
       ("Box.{ value: Box.{ value: user.name } }", "Box { value: Box { value: \"Ada\" } }"),
-      ("Box.{ value: [\"a\"] }", "Box { value: [a] }"),
+      ("Box.{ value: [\"a\"] }", "Box { value: [\"a\"] }"),
       ("Tree.Node(1, [Tree.Leaf, .Node(2, [])])", "Node(1, [Leaf, Node(2, [])])"),
       ("show_box(Box.{ value: \"a\" })", "Box { value: \"a\" }"),
     ],
@@ -171,7 +241,7 @@ test "other names of types, also from before their declaration" {
     [
       (
         "early",
-        "Early { word: \"a\", words: [b], who: User { name: \"Ada\", age: 36 }, same: \"c\", call: Say { said: \"d\" } }",
+        "Early { word: \"a\", words: [\"b\"], who: User { name: \"Ada\", age: 36 }, same: \"c\", call: Say { said: \"d\" } }",
       ),
       ("Box.{ value: early.word }", "Box { value: \"a\" }"),
     ],
@@ -360,7 +430,7 @@ test "types of other modules" {
       \\use .a
       \\use .b
       \\line := a.Line.{ name: "x", words: ["y"], lock: b.lock(), mark: .{ n: 1 }, shape: .Line(2) }
-      \\want := "Line { name: \"x\", words: [y], lock: Lock, mark: Mark { n: 1 }, shape: Line(2) }"
+      \\want := "Line { name: \"x\", words: [\"y\"], lock: Lock, mark: Mark { n: 1 }, shape: Line(2) }"
       \\proc.exit(if "${"$"}{line}" == want { 0 } else { 1 })
       ,
     ),

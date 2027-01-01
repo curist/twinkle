@@ -267,7 +267,10 @@ fn print_expr(expr: &Expr, out: &mut String, indent: usize) {
             writeln!(out, "{}Call", prefix).unwrap();
             print_expr(callee, out, indent + 2);
             for arg in args {
-                print_expr(arg, out, indent + 2);
+                if let Some(name) = &arg.name {
+                    writeln!(out, "{}  {}:", prefix, name).unwrap();
+                }
+                print_expr(&arg.value, out, indent + 2);
             }
         }
         ExprKind::FieldAccess { base, field } => {
@@ -489,6 +492,14 @@ fn print_pattern(pattern: &Pattern, out: &mut String) {
                 print_pattern(elem, out);
             }
             write!(out, ")").unwrap();
+        }
+        Pattern::AnyOf(alternatives, _) => {
+            for (i, alternative) in alternatives.iter().enumerate() {
+                if i > 0 {
+                    write!(out, " | ").unwrap();
+                }
+                print_pattern(alternative, out);
+            }
         }
     }
 }

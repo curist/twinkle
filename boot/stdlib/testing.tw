@@ -13,24 +13,29 @@
 //!
 //! A test entry program aggregates suites and calls `testing.run_all([...])`,
 //! which exits non-zero when any test fails. Reporting honors `TWK_TEST_FILTER`,
-//! `TWK_TEST_REPORT=verbose` or `costs`, and `NO_COLOR`.
+//! `TWK_TEST_REPORT=verbose` or `costs`, and `NO_COLOR`. At the end it names the tests that took much of the time, if
+//! there are any.
 
 use @std.proc
+use @std.testing.long_tests
+use @std.testing.long_tests.{Times, Took}
 use @std.time
 
-// Whether the host tells the user how many tests passed, failed and were left out. `twk test` does, for all programs together.
-extern twinkle_runtime fn tests_ran(passed: Int, failed: Int, left_out: Int) Bool
+// Whether the host tells the user how many tests passed, failed and were left out, and which took long. `twk test` does, for all programs
+// together. `times` is the text of `long_tests`.
+extern twinkle_runtime fn tests_ran(passed: Int, failed: Int, left_out: Int, times: String) Bool
 
 /// A single named test. `run` returns `.Ok` on success or `.Err(message)` on
 /// failure.
 pub type Test = .{ name: String, run: fn() Result<Void, String> }
 
-/// A named group of tests, built fluently with `suite(name).test(...)`.
-pub type Suite = .{ name: String, tests: Vector<Test> }
+/// A named group of tests, built fluently with `suite(name).test(...)`. `has_times` is false after `without_times`.
+pub type Suite = .{ name: String, tests: Vector<Test>, has_times: Bool }
 
 /// How much a run says: a dot for each test (`Compact`), a line for each test
-/// (`Verbose`), or dots and then the tests that took longest (`Costs`). Only the
-/// last one looks at the clock, and no test passes or fails by it.
+/// (`Verbose`), or dots and then the suites and tests that took longest (`Costs`).
+/// Each of them names the tests that took much of the time, see `long_tests`. No test
+/// passes or fails by the clock.
 pub type Report = { Compact, Verbose, Costs }
 
 /// Reporting options: an optional substring `filter`, ANSI `color`, and how much
@@ -42,10 +47,7 @@ pub type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
 
 type FailedTest = .{ suite_name: String, test_name: String, message: String }
 
-type Cost = .{ suite_name: String, test_name: String, ms: Float }
-
-// `costs` stays empty unless the report is about them.
-type SuiteRun = .{ stats: RunStats, failures: Vector<FailedTest>, costs: Vector<Cost> }
+type SuiteRun = .{ stats: RunStats, failures: Vector<FailedTest>, took: Vector<Took> }
 
 // ANSI helpers (inlined to avoid cross-lib dependency)
 fn paint(enabled: Bool, code: String, s: String) String {
@@ -154,12 +156,20 @@ fn matches_filter(filter: String?, suite_name: String, test_name: String) Bool {
 
 /// Start an empty suite named `name`. Chain `.test(...)` to add tests.
 pub fn suite(name: String) Suite {
-  Suite.{ name, tests: [] }
+  Suite.{ name, tests: [], has_times: true }
 }
 
 /// Append a test named `name` running `f` to `s`, returning the extended suite.
 pub fn test(s: Suite, name: String, f: fn() Result<Void, String>) Suite {
-  Suite.{ name: s.name, tests: s.tests.append(Test.{ name, run: f }) }
+  s.tests = .append(Test.{ name, run: f })
+  s
+}
+
+/// The same suite, whose tests are in no list of times. For tests that only wait for work that goes on elsewhere, such as in tasks that
+/// run beside each other: how long the runner waited for one says nothing about it.
+pub fn without_times(s: Suite) Suite {
+  s.has_times = false
+  s
 }
 
 /// Run `s` with the default (environment-derived) options. Returns true when
@@ -170,8 +180,8 @@ pub fn run(s: Suite) Bool {
 
 /// Run `s` with explicit `opts`. Returns true when no test failed.
 pub fn run_with(s: Suite, opts: RunOptions) Bool {
-  st := run_suites([s], opts)
-  println(totals(st, opts.color))
+  (st, times) := run_suites([s], opts)
+  opts.print_end(st, times)
   st.failed == 0
 }
 
@@ -242,60 +252,22 @@ fn finish_compact_run(opts: RunOptions, failures: Vector<FailedTest>, executed: 
   opts.print_failures(failures)
 }
 
-// 0 where nobody asked for times.
-fn clock(opts: RunOptions) Float {
-  case opts.report {
-    .Costs => time.now(),
-    .Compact => 0.0,
-    .Verbose => 0.0,
-  }
-}
-
 // How many lines each of the two lists has.
 most_costs := 30
 
 // Many tests of a suite can have a cause in common, and then none of them stands out.
-fn print_costs(opts: RunOptions, costs: Vector<Cost>) Void {
-  if costs.is_empty() {
+fn print_costs(opts: RunOptions, suites: Vector<Took>, tests: Vector<Took>) Void {
+  if tests.is_empty() {
     return
   }
 
-  suites: Dict<String, Float> = Dict.new()
-  for c in costs {
-    suites[c.suite_name] = suites.get(c.suite_name).unwrap_or(0.0) + c.ms
+  whole := tests.fold(0, fn(sum, t) { sum + t.us })
+  for (what, all) in [("Suites", suites), ("Tests", tests)] {
+    println(bold(opts.color, "${what} that took longest:"))
+    lines := long_tests.listed(all, whole)
+    println(lines.slice(0, lines.len().min(most_costs)).join("\n"))
+    println("")
   }
-
-  sum := costs.fold(0.0, fn(sum, c) { sum + c.ms })
-  opts.print_longest(
-    "Suites",
-    collect name, ms in suites {
-      (name, ms)
-    },
-    sum,
-  )
-  opts.print_longest(
-    "Tests",
-    collect c in costs {
-      ("${c.suite_name}::${c.test_name}", c.ms)
-    },
-    sum,
-  )
-}
-
-// With the part that each has of the whole time.
-fn print_longest(opts: RunOptions, what: String, costs: Vector<(String, Float)>, sum: Float) Void {
-  sorted := costs.sort_by(fn(a, b) { b._1.compare(a._1) })
-  println(bold(opts.color, "${what} that took longest, of ${sum.to_fixed(0)} ms:"))
-  for (name, ms), i in sorted {
-    if i == most_costs {
-      break
-    }
-
-    part := 100.0 * ms / Float.max(sum, 0.001)
-    println("  ${ms.to_fixed(0)} ms  ${dim(opts.color, "${part.to_fixed(1)} %")}  ${name}")
-  }
-
-  println("")
 }
 
 fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
@@ -308,14 +280,15 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
   failed := 0
   filtered := 0
   failures: Vector<FailedTest> = []
-  costs: Vector<Cost> = []
+  took: Vector<Took> = []
 
   for t in s.tests {
     if matches_filter(opts.filter, s.name, t.name) {
-      before := opts.clock()
+      before := time.now()
       outcome := t.run()
-      if opts.report == .Costs {
-        costs = .append(.{ suite_name: s.name, test_name: t.name, ms: opts.clock() - before })
+      if s.has_times {
+        us := ((time.now() - before) * 1000.0).to_int()
+        took = .append(.{ name: "${s.name}::${t.name}", us, worked: .None })
       }
 
       case outcome {
@@ -348,7 +321,7 @@ fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
     opts.print_suite_summary(passed, failed, filtered)
   }
 
-  SuiteRun.{ stats: RunStats.{ total, passed, failed, filtered }, failures, costs }
+  SuiteRun.{ stats: RunStats.{ total, passed, failed, filtered }, failures, took }
 }
 
 /// Run every suite with default options, printing a combined report, and exit
@@ -384,13 +357,14 @@ pub fn totals(stats: RunStats, color: Bool) String {
 }
 
 // Runs every suite and prints the combined report.
-fn run_suites(suites: Vector<Suite>, opts: RunOptions) RunStats {
+fn run_suites(suites: Vector<Suite>, opts: RunOptions) (RunStats, Times) {
   total := 0
   passed := 0
   failed := 0
   filtered := 0
   failures: Vector<FailedTest> = []
-  costs: Vector<Cost> = []
+  suites_took: Vector<Took> = []
+  took: Vector<Took> = []
 
   if opts.report != .Verbose {
     opts.print_compact_filter()
@@ -403,17 +377,23 @@ fn run_suites(suites: Vector<Suite>, opts: RunOptions) RunStats {
     failed = failed + result.stats.failed
     filtered = filtered + result.stats.filtered
     failures = .concat(result.failures)
-    costs = .concat(result.costs)
+    if !result.took.is_empty() {
+      us := result.took.fold(0, fn(sum, t) { sum + t.us })
+      suites_took = .append(.{ name: s.name, us, worked: .None })
+    }
+    took = .concat(result.took)
   }
 
   if opts.report != .Verbose {
     opts.finish_compact_run(failures, passed + failed)
-    opts.print_costs(costs)
   } else {
     opts.print_failures(failures)
   }
+  if opts.report == .Costs {
+    opts.print_costs(suites_took, took)
+  }
 
-  RunStats.{ total, passed, failed, filtered }
+  (RunStats.{ total, passed, failed, filtered }, long_tests.of(took))
 }
 
 /// Run every suite with explicit `opts` and exit the process non-zero if any
@@ -426,11 +406,20 @@ pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
 
 // Runs all the suites of a program, and tells the host or the user how many tests there were.
 fn run_and_tell(suites: Vector<Suite>, opts: RunOptions) RunStats {
-  st := run_suites(suites, opts)
+  (st, times) := run_suites(suites, opts)
 
-  if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered) {
-    println(totals(st, opts.color))
+  if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered, times.to_text()) {
+    opts.print_end(st, times)
   }
 
   st
+}
+
+// The failures are just above. The last line says whether there are any, also if many tests took long.
+fn print_end(opts: RunOptions, stats: RunStats, times: Times) Void {
+  long := times.shown(fn(heading) { bold(opts.color, heading) })
+  if long != "" {
+    println(long)
+  }
+  println(totals(stats, opts.color))
 }

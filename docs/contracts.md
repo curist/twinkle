@@ -74,10 +74,29 @@ Other satisfaction:
   `to_string<T: Stringify, E: Stringify>` witness: `Ok(v)` → `Ok(<v>)`,
   `Err(e)` → `Err(<e>)`. So `.Ok` of a `Result<Void, E>`, which means `.Ok({})`, is `Ok({})`.
 - `Dict<K, V>` satisfies `Stringify` through its prelude
-  `to_string<K: Stringify, V: Stringify>` witness: `{a: 1, b: 2}`, in the order of
-  iteration. `Set<K>` does the same as `{a, b}`. `==` ignores that order, so equal
+  `to_string<K: Stringify, V: Stringify>` witness: `{"a": 1, "b": 2}`, in the order of
+  iteration. `Set<K>` does the same as `{"a", "b"}`. `==` ignores that order, so equal
   dicts or sets can have different strings.
 - A `to_string` whose bounds lead back to the same type satisfies `Stringify`: it calls itself.
+
+### Strings inside of other values
+
+A string by itself is shown as it is. A string that is a part of another value is shown as in source code, in quotes
+and with escapes, as by `.quoted()`. Without them, `["a, b"]` and `["a", "b"]` would look the same.
+
+```tw
+println("a b")                     // a b
+println(["a b", "c"])              // ["a b", "c"]
+note: String? = .Some("None")
+println(note)                      // Some("None")
+println(("x", 1))                  // ("x", 1)
+```
+
+- It is the same for the elements of a `Vector`, `Set` or tuple, the keys and values of a `Dict`, what is in an `Option` or
+  `Result`, and the fields and payloads of a text made by the compiler.
+- A type with its own `to_string` has that text there too, without quotes around it.
+- In a `to_string` written by hand, `"${b.value}"` shows the value by itself, so a string there has no quotes, also if its type is a
+  type parameter. `String.from_part(b.value)` shows it as the library does.
 
 ### Text made by the compiler
 
@@ -92,9 +111,7 @@ println(User.{ name: "Ada", age: 36, role: .Guest("day pass") })
 - A record is its name and its fields, in the order of the declaration. An enum value is its variant with its
   payloads, as `Admin` or `Rect(2, 3)`. The record in a variant like `Moved(.{ x: Int })` has no name of its own:
   `Moved({ x: 1 })`.
-- A string that is itself a field or a payload is written as in source code, in quotes, as `.quoted()` does. Every other part
-  has the text that its type has anywhere else. So strings in a `Vector`, `Option`, `Result`, `Dict`, `Set` or tuple have
-  no quotes there either: `User { tags: [a, b c] }`.
+- A string among the parts is in quotes (see above). Every other part has the text that its type has anywhere else.
 - It works for generic types whose type arguments satisfy `Stringify`, and for recursive ones.
 - All parts need a text. Functions, and values with an identity such as a `Cell`, have none. The error names the field:
   ``the field `on_click` of `Button` has type `fn() Void`, which has no text``.
@@ -117,7 +134,7 @@ println(Line.{ from: .{ x: 0, y: 0 }, to: .{ x: 1, y: 2 } })
 ```
 
 - If the bounds of an own `to_string` do not hold for some type arguments, the type does not satisfy `Stringify` with them.
-- A method called `to_string` with other parameters or another result has no effect on `Stringify`.
+- A method called `to_string` with other parameters or another result has no effect on `Stringify`. `twk lint` reports it.
 - The call `x.to_string()` needs a function with that name. For a type without one, write `"${x}"`.
 
 ## `Eq`
@@ -164,7 +181,7 @@ Explicit satisfaction:
   `Result` or `Dict` value. (The keys of a `Dict` are looked up as usual.)
 - If the bounds of such an `eq` do not hold for some type arguments, the type does not
   satisfy `Eq` with them.
-- A method called `eq` with other parameters or another result has no effect on `Eq`.
+- A method called `eq` with other parameters or another result has no effect on `Eq`. `twk lint` reports it.
 - Inside such an `eq`, comparing a larger value that contains the type calls the `eq`
   again. This is right for a part, as in `a.next == b.next` with `next: Self?`, but
   `[a] == [b]` never ends and overflows the stack.
@@ -280,7 +297,7 @@ fn twice<T: Concat>(x: T) T { x + x }
 
 there := Route.{ stops: ["home", "park"] }
 back := Route.{ stops: ["home"] }
-println((there + back).stops)      // [home, park, home]
+println((there + back).stops)      // ["home", "park", "home"]
 println(twice("ab"))               // abab
 ```
 

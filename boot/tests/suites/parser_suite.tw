@@ -7,6 +7,7 @@ use compiler.ast
 use compiler.lexer
 use compiler.parser
 use compiler.query.diag_render
+use compiler.tokens
 use lib.source.diagnostics as diag
 use lib.source.registry
 use tests.helpers.codegen_harness
@@ -2915,4 +2916,52 @@ pub fn suite() runner.Suite {
         .Ok
       },
     )
+    .test(
+      "the list of keywords has the words that the lexer knows",
+      fn() {
+        source := try fs.read_text("boot/compiler/tokens.tw").map_err(fn(_) { "cannot read it" })
+        after := try source
+          .split("pub fn keyword_or_ident(")
+          .get(1)
+          .ok_or("no function for the words")
+        known := quoted(after.split("_ => .Ident")[0], "\"")
+
+        try assert.equal(tokens.keywords, known)
+        try assert.equal(tokens.keywords.filter(fn(word) { !tokens.is_keyword(word) }), [])
+        .Ok
+      },
+    )
+    .test(
+      "the grammar for editors reserves the keywords of the parser",
+      fn() {
+        grammar := try fs
+          .read_text("tree-sitter-twinkle/grammar.js")
+          .map_err(fn(_) { "cannot read it" })
+        after := try grammar.split("global: $ => [").get(1).ok_or("no list of reserved words")
+        list := after.split("]")[0]
+        reserved := quoted(list, "'")
+
+        no_keywords := reserved.filter(fn(word) { !tokens.is_keyword(word) })
+        try assert.equal(no_keywords, [])
+        missing := quoted(grammar, "'").filter(fn(word) { tokens.is_keyword(word)
+          and !reserved.contains(word) })
+        try assert.equal(missing, [])
+        .Ok
+      },
+    )
+}
+
+/// What stands between two of `quote`, on each line by itself.
+fn quoted(text: String, quote: String) Vector<String> {
+  words: Vector<String> = []
+
+  for line in text.split("\n") {
+    for part, i in line.split(quote) {
+      if i % 2 == 1 {
+        words = .append(part)
+      }
+    }
+  }
+
+  words
 }

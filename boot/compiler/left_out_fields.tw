@@ -1,0 +1,48 @@
+//! The fields that a record literal leaves out, and what computes them instead.
+
+use .ast.{RecordEntry}
+use .mono_type.{MonoType}
+use .needs.{FunctionUse}
+use .resolver.{ResolvedEnv}
+use .type_util.{subst_type_params}
+
+/// `at` is the place of the field in the record, and `ty` its type there.
+pub type LeftOut = .{ at: Int, ty: MonoType, default: FunctionUse }
+
+/// The fields with a default that a literal of type `ty` has no entry for, in the order of the declaration.
+pub fn left_out_fields(env: ResolvedEnv, ty: MonoType, entries: Vector<RecordEntry>) Vector<LeftOut> {
+  (tid, args) := case env.expand_aliases(ty) {
+    .Named(tid, args) => (tid, args),
+    _ => return [],
+  }
+  (params, fields) := case env.lookup_type_def(tid) {
+    .Some(.Record(_, params, fields)) => (params, fields),
+    _ => return [],
+  }
+
+  collect field, at in fields {
+    function := case field.default {
+      .Some(function) => function,
+      .None => continue,
+    }
+
+    if entries.any(fn(e) { e.name == field.name }) {
+      continue
+    }
+
+    sig := case env.signature_of(function) {
+      .Some(sig) => sig,
+      .None => error("no signature for `${function.key()}`"),
+    }
+
+    // The function has only those type parameters of the record that the type of the field has.
+    type_args := collect param, i in params {
+      if !sig.type_params.any(fn(p) { p.name == param.name }) {
+        continue
+      }
+
+      args[i]
+    }
+    .{ at, ty: subst_type_params(field.ty, params, args), default: .{ function, type_args } }
+  }
+}

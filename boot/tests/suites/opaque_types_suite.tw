@@ -170,7 +170,7 @@ fn test_missing_arms_do_not_name_variants() Void!String {
     ),
     (
       "x := case Option.Some(shapes.end()) { .None => 1 }",
-      ".Some(value0)",
+      ".Some(_)",
       "this `case` does not handle every `Token?`: missing .Some",
     ),
   ] {

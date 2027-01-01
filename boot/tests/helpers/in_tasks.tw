@@ -26,7 +26,7 @@ pub fn in_tasks(suites: Vector<runner.Suite>, alone: Vector<runner.Suite>) Vecto
     s.tests = beside.concat(after)[i].map(fn(e) {
       runner.Test.{ name: e.test.name, run: fn() { e.outcome.recv().unwrap() } }
     })
-    s
+    s.without_times()
   }
 }
 

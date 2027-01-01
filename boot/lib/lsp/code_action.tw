@@ -45,6 +45,20 @@ pub fn code_action(
   json.object(fields)
 }
 
+/// The kind of those that write something in another way, without a diagnostic that asks for it.
+pub rewrite := "refactor.rewrite"
+
+/// Build a CodeAction of this kind.
+pub fn rewrite_action(uri: String, index: line_index.LineIndex, fix: SuggestedFix) json.Json {
+  code_action(fix.title, rewrite, workspace_edit(uri, text_edits(index, fix)), [], false)
+}
+
+fn text_edits(index: line_index.LineIndex, fix: SuggestedFix) Vector<json.Json> {
+  collect e in fix.edits {
+    text_edit(byte_range_to_lsp_range(index, e.start, e.end), e.replacement)
+  }
+}
+
 /// A diagnostic as the client has it, and its fixes in the shape of analysis_diag.fixes_to_json.
 pub type Fixable = .{ shown: json.Json, data: json.Json }
 
@@ -57,16 +71,13 @@ pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector
   seen: Dict<String, Bool> = Dict.new()
 
   for d in diagnostics {
-    fixes := json.field("fixes", fix_decoder().list()).decode(d.data).unwrap_or([])
+    fixes := fixes_of(d.data)
 
     for fix in fixes {
-      text_edits := collect e in fix.edits {
-        text_edit(byte_range_to_lsp_range(index, e.start, e.end), e.replacement)
-      }
-      edit := workspace_edit(uri, text_edits)
+      edit := workspace_edit(uri, text_edits(index, fix))
       key := "${fix.title}\n${edit.to_string()}"
 
-      if text_edits.len() == 0 or seen.has(key) {
+      if fix.edits.len() == 0 or seen.has(key) {
         continue
       }
 
@@ -76,6 +87,11 @@ pub fn fix_actions(uri: String, index: line_index.LineIndex, diagnostics: Vector
   }
 
   actions
+}
+
+/// The fixes that the data of a diagnostic has.
+pub fn fixes_of(data: json.Json) Vector<SuggestedFix> {
+  json.field("fixes", fix_decoder().list()).decode(data).unwrap_or([])
 }
 
 fn fix_decoder() json.Decoder<SuggestedFix> {

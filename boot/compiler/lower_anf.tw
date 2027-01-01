@@ -274,6 +274,7 @@ fn max_local_id_in_pattern(pattern: CorePattern, max: Int) Int {
 
       m
     },
+    .AnyOf(alternatives) => max_local_id_in_pattern(alternatives[0], max),
     .Wildcard => max,
     .LitInt(_) => max,
     .LitBool(_) => max,

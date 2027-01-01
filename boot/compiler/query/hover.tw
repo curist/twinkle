@@ -8,24 +8,27 @@
 //! for the text that has not changed since.
 
 use compiler.ast.{
-  Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
-  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
+  Argument, Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern,
+  RecordEntry, RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
 }
 use compiler.check_result.{CheckResult}
-use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
 use compiler.function_id.{FunctionId}
+use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
 use compiler.imports
 use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
+use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
 use compiler.query.cache.{ModuleDocs}
 use compiler.query.call_resolve
 use compiler.query.declaration_text.{
-  function_text, last_segment, type_param_text, type_text, variant_text,
+  field_text, function_text, last_segment, type_param_text, type_text, variant_text,
 }
+use compiler.query.open_fields
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map, find_map_indexed}
-use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeParam, ResolvedVariant, TypeEntry}
+use compiler.resolver.{
+  FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant, TypeEntry,
+}
 use compiler.tokens.{Token}
 use compiler.type_util
 use lib.source.span.{Span}
@@ -340,13 +343,19 @@ fn hover_record_fields(ctx: HoverContext, fields: Vector<RecordField>, record: M
     fields,
     fn(f) {
       if ctx.on(f.name_span) {
-        ty := try ctx.field_type(record, f.name)
-        ctx.shown_type(ty)
+        ctx.hover_field_name(record, f.name)
       } else {
-        ctx.hover_type_expr(f.ty)
+        ctx.hover_declared_field(f)
       }
     },
   )
+}
+
+// The type and the default in the declaration of a field.
+fn hover_declared_field(ctx: HoverContext, f: RecordField) HoverResult? {
+  ctx
+    .hover_type_expr(f.ty)
+    .or_else(fn() { ctx.hover_node(try find_node_in_expr(try f.default, ctx.offset)) })
 }
 
 fn hover_variants(ctx: HoverContext, variants: Vector<VariantDecl>, sum: MonoType) HoverResult? {
@@ -565,6 +574,7 @@ fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
       ty := try ctx.typed.type_map[expr.id]
       ctx.hover_variant_name(ty, name)
     },
+    .Call(_, args) => ctx.hover_argument_name(args),
     .Record(entries) => ctx.hover_entry_name(expr, entries),
     .NamedRecord(name, entries) => ctx
       .hover_entry_name(expr, entries)
@@ -690,6 +700,11 @@ fn hover_member_of_type(ctx: HoverContext, base: Expr, name: String) HoverResult
 }
 
 fn field_type(ctx: HoverContext, record: MonoType, name: String) MonoType? {
+  ctx.field_of(record, name).map(fn(found) { found._1 })
+}
+
+// The field, and its type in this record.
+fn field_of(ctx: HoverContext, record: MonoType, name: String) (ResolvedField, MonoType)? {
   case ctx.typed.env.expand_aliases(record) {
     .Named(tid, args) => {
       def := try ctx.typed.env.visible_type_def(tid)
@@ -697,7 +712,7 @@ fn field_type(ctx: HoverContext, record: MonoType, name: String) MonoType? {
       case def {
         .Record(_, params, fields) => {
           field := try fields.find(fn(f) { f.name == name })
-          .Some(type_util.subst_type_params_lenient(field.ty, params, args))
+          .Some((field, type_util.subst_type_params_lenient(field.ty, params, args)))
         },
         _ => .None,
       }
@@ -715,8 +730,23 @@ fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>)
   }
 
   record := try ctx.typed.type_map[expr.id]
-  ty := try ctx.field_type(record, entry.name)
-  ctx.shown_type(ty)
+  ctx.hover_field_name(record, entry.name)
+}
+
+// The type of a field, and its default if it has one.
+fn hover_field_name(ctx: HoverContext, record: MonoType, name: String) HoverResult? {
+  (field, ty) := try ctx.field_of(record, name)
+
+  case field.default.and_then(fn(id) { open_fields.default_text(ctx.snap, id) }) {
+    .Some(value) => ctx.shown(field_text(ctx.typed.env, field, ty, .Some(value)), .None),
+    .None => ctx.shown_type(ty),
+  }
+}
+
+// Hover on the name of an argument. A short one is an expression.
+fn hover_argument_name(ctx: HoverContext, args: Vector<Argument>) HoverResult? {
+  arg := try args.find(fn(a) { a.name.map(fn(name) { ctx.on(name.span) }).unwrap_or(false) })
+  ctx.shown_expr_type(arg.value)
 }
 
 // ── Methods ────────────────────────────────────────────────────────
@@ -781,7 +811,8 @@ fn hover_type_expr(ctx: HoverContext, t: TypeExpr) HoverResult? {
     .Optional(inner) => ctx.hover_type_expr(inner),
     .Result(ok, err) => ctx.hover_type_exprs([ok, err]),
     .Tuple(elems) => ctx.hover_type_exprs(elems),
-    .Record(fields) => ctx.hover_type_exprs(fields.map(fn(f) { f.ty })),
+    // Of a variant, without its own type at hand.
+    .Record(fields) => find_map(fields, fn(f) { ctx.hover_declared_field(f) }),
     .Sum(variants) => ctx.hover_type_exprs(variants.flat_map(fn(v) { v.fields })),
     _ => .None,
   }
@@ -822,7 +853,7 @@ fn hover_type_name(ctx: HoverContext, name: String) HoverResult? {
 
   entry := try env.lookup_type(name)
   code := case entry.def {
-    .Some(def) => type_text(env, entry, def),
+    .Some(def) => type_text(env, entry, def, fn(id) { open_fields.default_text(ctx.snap, id) }),
     .None => if entry.is_extern {
       "extern type ${last_segment(name)}"
     } else {
@@ -890,7 +921,11 @@ fn hover_pattern(ctx: HoverContext, pat: Pattern, expected: MonoType) HoverResul
       .Named(_, elem_types) => ctx.hover_subpatterns(subs, elem_types),
       _ => .None,
     },
-    _ => .None,
+    .AnyOf(alternatives) => alternatives
+      .find(fn(p) { ctx.on(p.span) })
+      .and_then(fn(p) { ctx.hover_pattern(p, expected) }),
+    .Wildcard => .None,
+    .ErrorPattern => .None,
   }
 }
 

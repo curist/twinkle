@@ -146,6 +146,16 @@ pub type PreparedPattern = {
   LitBool(Bool),
   LitStr(String),
   Variant(TypeId, VariantId, Vector<PreparedPattern>),
+  // See `CorePattern.AnyOf`.
+  AnyOf(Vector<PreparedPattern>),
+}
+
+/// The patterns of which one has to match.
+pub fn alternatives(p: PreparedPattern) Vector<PreparedPattern> {
+  case p {
+    .AnyOf(found) => found,
+    _ => [p],
+  }
 }
 
 pub type PreparedMatchArm = .{ pattern: PreparedPattern, body: PreparedExpr }
@@ -212,7 +222,21 @@ pub fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
     },
     .ALoop(body) => [body],
     .ADefer(body) => [body],
-    _ => [],
+    .ACall(_, _) => [],
+    .ABinOp(_, _, _, _) => [],
+    .AUnOp(_, _, _) => [],
+    .AMakeClosure(_, _) => [],
+    .ARecord(_, _) => [],
+    .ARecordGet(_, _, _) => [],
+    .ARecordUpdate(_, _, _, _) => [],
+    .AVariant(_, _, _) => [],
+    .AArrayLit(_) => [],
+    .AIndex(_, _, _, _) => [],
+    .AInit(_) => [],
+    .AAssign(_, _) => [],
+    .AGlobalSet(_, _) => [],
+    .AWrapAnyref(_, _) => [],
+    .AUnwrapAnyref(_, _) => [],
   }
 }
 
@@ -265,6 +289,10 @@ pub fn pattern_slots(p: PreparedPattern) Vector<SlotId> {
       }
       out
     },
-    _ => [],
+    .AnyOf(alternatives) => alternatives[0].pattern_slots(),
+    .Wildcard => [],
+    .LitInt(_) => [],
+    .LitBool(_) => [],
+    .LitStr(_) => [],
   }
 }

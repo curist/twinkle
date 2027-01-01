@@ -72,7 +72,7 @@ fn known(module: String) Vector<HostFunction> {
       ("stdin_read_timeout", [.I64, .I64], [.Anyref]),
       ("stdout_write_bytes", [.Anyref], []),
       ("test_program", [.Anyref, .Anyref, .Anyref], [.I64]),
-      ("tests_ran", [.I64, .I64, .I64], [.I32]),
+      ("tests_ran", [.I64, .I64, .I64, .Anyref], [.I32]),
       ("touch", [.Anyref], [.Anyref]),
       // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
       ("trace_part", [.I64], [.Anyref]),

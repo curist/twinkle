@@ -63,7 +63,26 @@ values of modules that see what a test has written to a file: the native `twk` m
 shown if it fails, and with `--verbose` always. It is an error if no test is chosen.
 
 `--filter` and `--verbose` are the same as the environment variables `TWK_TEST_FILTER` and
-`TWK_TEST_REPORT=verbose`. In suites, `TWK_TEST_REPORT=costs` lists the tests that took longest. Tests have no input.
+`TWK_TEST_REPORT=verbose`. Tests have no input.
+
+After the failures and before the last line stand the tests that took much of the time, if there are any:
+
+```text
+Took long:
+  6.2 s  15%  parser::random programs
+  4.0 s  10%  src/net.tw: test "reconnects" (worked 30 ms)
+```
+
+These are the tests that took at least 5 percent of the run and at least 100 ms, so there are mostly none and never more than 20 of them. Nobody passes or
+fails by the clock. The whole is the sum over all tests of all blocks and programs, which is more than the clock shows when several run at the same
+time. Starting a program and compiling are not in it. `worked` is there for a test block that took more than four times as long as its process used a processor: it waited, for
+something outside, for a time to pass, or for other programs on a busy machine. The native `twk` counts the programs that a test starts and waits for as its
+own work, and the one from npm does not. In a program with suites nobody knows this for each test. Such a program has a line for itself if
+all of it waited, such as `tests/main.tw, all of it (worked 1.2 s)`. A suite runs one test after the other, so a test's time is its own, also if it starts tasks. Only what an
+earlier test has left running can make it longer. `.without_times()` takes a suite out, for tests that only wait for work that goes on beside them.
+
+In suites, `TWK_TEST_REPORT=costs` tells more: the suites and the tests that took longest, up to 30 of each, also if none stands out.
+
 A test program that ends with `proc.exit(0)` counts as failed, also if all went well, and `twk test` shows where the
 call is: such a call skips the tests that are left. When all tests are done, let the program run to its end instead, as
 `testing.run_all` does. Other codes end it as a failure. This is only about the test program itself, not about programs that it starts.

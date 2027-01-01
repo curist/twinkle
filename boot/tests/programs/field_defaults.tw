@@ -1,0 +1,189 @@
+//! Default values of fields: what is accepted, what is an error, and what the formatter and the linter do with them.
+//! What such programs do is in tests/run/field_defaults.tw.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.lint_findings
+use tests.helpers.quick_fixes
+
+// With what an editor says to help.
+fn errors_of(source: String) Vector<String> {
+  quick_fixes
+    .messages([("main.tw", "${source}\n")])
+    .filter(fn(text) { !text.starts_with("unused ") })
+}
+
+test "shared program on the boot backend" {
+  try codegen_harness.check_shared_program("field_defaults")
+}
+
+test "a default is computed in the module of its type" {
+  try assert.equal(
+    try codegen_harness.run_path_exit_code("boot/tests/fixtures/field_defaults/main.tw"),
+    0,
+  )
+}
+
+test "defaults that fit" {
+  for source in [
+    "type A = .{ x: Int = 1, y: String? = .None }\n_: A = .{}",
+    "type A = .{\n  x: Int\n    = 1,\n}\n_ := A.{}",
+    "pub opaque type A = .{ x: Int = 1 }\npub fn new() A { .{} }",
+    // Names that are declared further down.
+    "type A = .{ x: Int = start(), b: B = .{} }\n_ := A.{}\nfn start() Int { first }\ntype B = .{ y: Int = 2 }\nfirst := 1",
+    "type A<K: Eq, V> = .{ seen: Dict<K, V> = Dict.new(), least: Int = 0 }\n_: A<Int, Bool> = .{}",
+    // A loop and a function within it have their own ends.
+    "type A = .{ x: Int = { for true { break }\n 1 }, f: fn(Int?) Int? = fn(n) { .Some(try n) } }\n_ := A.{}",
+    "type A = .{ make: fn() A = fn() { .{} } }\n_ := A.{}.make()",
+    "type A = .{ next: A? = .None }\n_ := A.{ next: .Some(.{}) }",
+    "type B = .{ x: Int = 1 }\ntype A = B\n_: A = .{}",
+  ] {
+    try assert.equal(errors_of(source), [])
+  }
+}
+
+test "mistakes" {
+  declared := "type A = .{ x: Int, y: Int = 1, z: Bool }\n"
+  endless := "this default never ends: the record here leaves out a field whose default makes it again\nhelp: write the field in this record, or make the record in a function"
+
+  for (source, expected) in [
+    // One error for each field that has to be there.
+    (
+      "${declared}_ := A.{}",
+      ["missing field `x` in record literal for `A`", "missing field `z` in record literal for `A`"],
+    ),
+    ("${declared}_ := A.{ x: 1, z: true, w: 2 }", ["no field `w` on type `A`"]),
+    (
+      "${declared}_ := .{ x: 1, z: true }",
+      [
+        "nothing here tells the type of `.{ ... }`\nhelp: name the type, as in `A.{ ... }`, or add a type annotation",
+      ],
+    ),
+    ("type A = .{ x: Int = \"1\" }", ["type mismatch: expected Int, found String"]),
+    ("type A = .{ x: Int = y }", ["undefined variable `y`"]),
+    ("type A = .{ x: Int, y: Int = x }", ["undefined variable `x`"]),
+    ("type A<T> = .{ x: T = 0 }", ["type mismatch: expected T, found Int"]),
+    (
+      "type A<T> = .{ x: Vector<T> = [] }\n_ := A.{}",
+      [
+        "cannot infer type for this expression\nhelp: add a type annotation to resolve the ambiguity",
+      ],
+    ),
+    (
+      "type A = .{ x: Int = return 1 }",
+      [
+        "'return' is a statement and cannot be used where an expression is expected in default of a field\nhelp: wrap it in a block expression, e.g. `=> { return ... }`",
+      ],
+    ),
+    (
+      "type A = .{ x: Int = { return 1 } }",
+      [
+        "`return` cannot leave the default of a field\nhelp: a default always gives a value\nhelp: use `if` or `case`, or call a function",
+      ],
+    ),
+    (
+      "type A = .{ x: Int = try Option.Some(1) }",
+      [
+        "`try` cannot leave the default of a field\nhelp: a default always gives a value\nhelp: use `case`, or call a function that handles the error",
+      ],
+    ),
+    (
+      "type A = .{ x: Int = { break\n 1 } }",
+      ["break is only valid inside a loop\nhelp: remove this break or wrap it in a loop"],
+    ),
+    ("type A = .{ x: Int = }", ["expected expression"]),
+    ("type A = .{ next: A? = .Some(.{}) }", [endless]),
+    ("type A = .{ b: B = .{} }\ntype B = .{ a: Vector<A> = [.{}] }", [endless, endless]),
+    ("type A<T> = .{ next: A<T>? = .Some(.{}) }", [endless]),
+    // What a default does with a type argument, the literal has to answer for.
+    (
+      "type F = .{ f: fn() Int }\ntype A<T> = .{ count: fn(Vector<T>) Int = fn(xs) { { seen: Dict<T, Int> = Dict.new()\n for x in xs { seen[x] = 1 }\n seen.len() } } }\n_: A<F> = .{}",
+      [
+        "`F` cannot be a key of a `Dict`: `count` makes it one\nhelp: only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`\nhelp: use an `Int` or a `String` that identifies the value",
+      ],
+    ),
+  ] {
+    found := errors_of(source)
+    try assert.ok(found == expected, "${source}\n  ${found}\ninstead of\n  ${expected}")
+  }
+}
+
+test "the formatter" {
+  for source in [
+    "type A = .{ x: Int = 1, y: String? = .None }\n",
+    "type A<T> = .{ xs: Vector<T> = [], f: fn(T) T = fn(t) { t } }\n",
+    "type A = .{\n  // Why.\n  x: Int = 1, // And this.\n  /// Shown.\n  y: Int,\n}\n",
+    "type A = { One(.{ x: Int = 1 }), Two }\n",
+    "type A = .{\n  text: String =\n    \\\\one\n    \\\\two\n  ,\n  n: Int = 1,\n}\n",
+    "type A = .{\n  f: fn(Int) Int = fn(n) {\n    m := n\n    m * 2\n  },\n}\n",
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), source)
+  }
+
+  for (source, expected) in [
+    ("type A = .{x:Int=1,y : Int  =  (2)}\n", "type A = .{ x: Int = 1, y: Int = 2 }\n"),
+    (
+      "type A = .{ name: String = \"a name that is long enough\", other: String = \"to go over the end of the line\" }\n",
+      "type A = .{\n  name: String = \"a name that is long enough\",\n  other: String = \"to go over the end of the line\",\n}\n",
+    ),
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), expected)
+  }
+}
+
+test "the linter looks into defaults" {
+  declared := "type P = .{ n: Int, m: Int = 0 }\n"
+  try lint_findings.finds(
+    declared,
+    ["redundant-record-prefix"],
+    "redundant-record-prefix",
+    [
+      ("type A = .{ p: P = P.{ n: 1 } }", ["P.{ n: 1 }"]),
+      ("type A = .{ p: P = .{ n: 1 } }", []),
+      ("type A = { One(.{ p: P = P.{ n: 1 } }), Two }", ["P.{ n: 1 }"]),
+    ],
+  )
+
+  // A copy leaves no field to its default: that would be another value.
+  try lint_findings.finds(
+    "type Q = .{ n: Int, m: Int = 0, k: Int = 0 }\n",
+    ["record-copy-helper"],
+    "record-copy-helper",
+    [
+      ("fn f(q: Q, n: Int) Q { .{ n, m: q.m, k: q.k } }", ["f"]),
+      ("fn f(q: Q, n: Int) Q { .{ n, m: q.m } }", []),
+    ],
+  )
+}
+
+test "a default uses an import and a function" {
+  source := "use @std.math\ntype A = .{ x: Float = math.pi, y: Int = one() }\nfn one() Int { 1 }\n_ := A.{}\n"
+  try assert.equal(quick_fixes.messages([("main.tw", source)]), [])
+}
+
+test "other rules see defaults" {
+  for (rule, body) in [
+    ("lost-update", "{ c := Cell.new(1)\n c.set(c.get() + 1)\n c.get() }"),
+    ("changes-own-cell", "{ c := Cell.new(1)\n c.update(fn(old) { c.set(1)\n old })\n c.get() }"),
+    ("lost-parameter-change", "{ f := fn(n: Int) { n = n + 1 }\n f(1)\n 1 }"),
+  ] {
+    for declared in ["type A = .{ x: Int = # }", "type A = { One(.{ x: Int = # }), Two }"] {
+      found := try lint_findings.findings_of(rule, "${declared.replace("#", body)}\n")
+      try assert.ok(found.len() == 1, "${rule}: ${found.len()} in ${declared}")
+    }
+  }
+
+  found := try lint_findings.findings_of(
+    "uncalled-main",
+    "type A = .{ x: Int = main() }\nfn main() Int { 1 }\n",
+  )
+  try assert.equal(found.len(), 0)
+
+  // The annotation in a default is checked as any other.
+  key := "type K = { One }\ntype A = .{ x: Int = { d: Dict<K, Int> = Dict.new()\n d.len() } }"
+  try assert.ok(
+    errors_of(key)[0].starts_with("`K` cannot be a key of a `Dict`"),
+    "${errors_of(key)}",
+  )
+}

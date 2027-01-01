@@ -1,8 +1,10 @@
 //! Functions and types as text for editor queries, written the way a program declares them.
 
+use compiler.function_id.{FunctionId}
+use compiler.mono_type.{MonoType}
 use compiler.resolver.{
-  FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
-  TypeEntry,
+  FunctionSig, ResolvedContractRef, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam,
+  ResolvedVariant, TypeEntry,
 }
 
 /// The longest declaration of a type that stays on one line.
@@ -28,14 +30,19 @@ pub fn function_text(env: ResolvedEnv, sig: FunctionSig) String {
 }
 
 /// `type Point = .{ x: Int, y: Int }`, over several lines if it is long. An opaque type has only its
-/// name outside of its module, as `pub opaque type Server`.
-pub fn type_text(env: ResolvedEnv, entry: TypeEntry, def: ResolvedTypeDef) String {
+/// name outside of its module, as `pub opaque type Server`. `default_text` gives the source of a field's default, by its function.
+pub fn type_text(
+  env: ResolvedEnv,
+  entry: TypeEntry,
+  def: ResolvedTypeDef,
+  default_text: fn(FunctionId) String?,
+) String {
   if entry.opaque_in.is_none() {
-    return definition_text(env, def)
+    return definition_text(env, def, default_text)
   }
 
   text := if env.hidden_in(entry.id).is_none() {
-    definition_text(env, def)
+    definition_text(env, def, default_text)
   } else {
     case def {
       .Record(name, params, _) => type_head(env, name, params),
@@ -46,11 +53,11 @@ pub fn type_text(env: ResolvedEnv, entry: TypeEntry, def: ResolvedTypeDef) Strin
   "pub opaque ${text}"
 }
 
-fn definition_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
+fn definition_text(env: ResolvedEnv, def: ResolvedTypeDef, default_text: fn(FunctionId) String?) String {
   case def {
     .Record(name, params, fields) => {
       members := collect f in fields {
-        "${f.name}: ${env.ty_to_string_env(f.ty)}"
+        field_text(env, f, f.ty, f.default.and_then(default_text))
       }
       "${type_head(env, name, params)} = .${braced(members)}"
     },
@@ -76,6 +83,16 @@ fn definition_text(env: ResolvedEnv, def: ResolvedTypeDef) String {
       target,
     )}",
   }
+}
+
+/// `port: Int = 8080`. `ty` is the type of the field where it is shown.
+pub fn field_text(env: ResolvedEnv, field: ResolvedField, ty: MonoType, default: String?) String {
+  text := "${field.name}: ${env.ty_to_string_env(ty)}"
+  default
+    .map(fn(value) {
+      "${text} = ${value}"
+    })
+    .unwrap_or(text)
 }
 
 fn type_head(env: ResolvedEnv, name: String, params: Vector<ResolvedTypeParam>) String {

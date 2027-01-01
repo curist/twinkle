@@ -21,7 +21,7 @@ pub fn collect_pattern_bindings(pattern: &CorePattern, out: &mut HashSet<LocalId
         CorePattern::Var(id) => {
             out.insert(*id);
         }
-        CorePattern::Variant { fields, .. } => {
+        CorePattern::Variant { fields, .. } | CorePattern::AnyOf(fields) => {
             for field in fields {
                 collect_pattern_bindings(field, out);
             }

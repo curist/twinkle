@@ -233,6 +233,11 @@ fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
       for f in fields {
         h = mix_word(h, keys.hash_text(f.name))
         h = mix_mono_type(h, f.ty)
+
+        // Which value it is matters to nobody else.
+        if f.default.is_some() {
+          h = mix_word(h, 1)
+        }
       }
 
       h
@@ -275,14 +280,18 @@ use compiler.base_env
 use compiler.checker
 use compiler.parser
 
-fn fingerprint_of(source: String) Int {
+fn exports_of(source: String) ModuleExports {
   parsed := parser.parse(source, 0)
   env := base_env.builtin_env()
   resolved := env.resolve(parsed.value)
   checked := checker.check(parsed.value, resolved.env, false)
   exports := checked.env.extract_exports(parsed.value, checked.pub_values)
   exports.types_fingerprint = of_types(exports)
-  of_interface("test", exports, Dict.new(), false)
+  exports
+}
+
+fn fingerprint_of(source: String) Int {
+  of_interface("test", exports_of(source), Dict.new(), false)
 }
 
 test "same source produces same fingerprint" {
@@ -338,4 +347,21 @@ test "type definition change produces different fingerprint" {
   fp1 := fingerprint_of(src1)
   fp2 := fingerprint_of(src2)
   try assert.is_true(fp1 != fp2)
+}
+
+test "only whether a field has a default counts" {
+  without := fingerprint_of("pub type Point = .{ x: Int }")
+  one := fingerprint_of("pub type Point = .{ x: Int = 1 }")
+  other := fingerprint_of("pub type Point = .{ x: Int = 2 * 3 }")
+  try assert.is_true(without != one)
+  try assert.equal(one, other)
+}
+
+test "who only gets values of a type sees as well whether a field has a default" {
+  // Here the function that computes the default does not tell it.
+  without := exports_of("pub type Point = .{ x: Int }").types_fingerprint
+  one := exports_of("pub type Point = .{ x: Int = 1 }").types_fingerprint
+  other := exports_of("pub type Point = .{ x: Int = 2 * 3 }").types_fingerprint
+  try assert.is_true(without != one)
+  try assert.equal(one, other)
 }

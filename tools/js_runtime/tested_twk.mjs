@@ -8,6 +8,11 @@ import { fileURLToPath } from "node:url";
 export const isNative = Boolean(process.env.TESTED_TWK);
 export const TWK = isNative ? [process.env.TESTED_TWK] : [process.execPath, join(dirname(fileURLToPath(import.meta.url)), "node_main.mjs")];
 
+// The list of the tests that took long, with its heading and the line of the summary behind it. On a busy machine any test can be in it, so tests that
+// compare the whole output take it out. What is in it is for long_tests.test.mjs.
+export const LONG_TESTS = /^Took long:\n(?: +[\d.]+ m?s +(?:\d+%)? +.*\n)+(?=Ran \d)/m;
+export const withoutLongTests = (stdout) => stdout.replace(LONG_TESTS, "");
+
 const DECLARED = '\nextern "c" unused from "math.h" {\n  fn cos(x: Float) Float\n}\nof_c := if 1 > 2 { unused.cos(0.0) } else { 0.0 }\n';
 const LISTED = '\n[c]\nfiles = ["nothing.c"]\n';
 

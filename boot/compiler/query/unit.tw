@@ -37,6 +37,7 @@ use compiler.similar_names
 use compiler.stale_captures.{stale_captures}
 use compiler.test_blocks
 use compiler.uncalled_main.{uncalled_main}
+use compiler.unnamed_bool.{unnamed_bools}
 use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
@@ -572,7 +573,11 @@ fn failures_as_entry(env: ResolvedEnv) Vector<Failure> {
 fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
   uri := identity.from_path(canonical).uri
   .Closed(
-    uses.from_occurrences(occurrence_build.occurrences(canonical, uri, parsed.module, checked)),
+    uses.from_occurrences(
+      canonical,
+      occurrence_build.occurrences(canonical, uri, parsed.module, checked),
+      occurrence_build.catch_alls_of(canonical, parsed.module, checked),
+    ),
   )
 }
 
@@ -765,6 +770,7 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
     .concat(own_cell_changes(input.parsed.module, checked))
     .concat(stale_captures(input.parsed.module, checked, text))
     .concat(uncalled_main(input.parsed.module))
+    .concat(unnamed_bools(input.parsed.module, checked))
     .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
   .{
     rewrites: collect rw in checked.rewrites {

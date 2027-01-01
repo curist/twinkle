@@ -111,7 +111,7 @@ fn test_what_calls_see() Void!String {
       \\  fn close(db: Db)
       \\}
       \\pair: (Int, Db?) = c.open("a", 1)
-      \\two: (Int, Int) = c.divide(7, 2)
+      \\two: (Int, Int) = c.divide(b: 2, a: 7)
       \\one: Int = c.size()
       \\(_, db) := pair
       \\db.unwrap().close()
@@ -120,6 +120,17 @@ fn test_what_calls_see() Void!String {
       ,
     ),
     [],
+  )
+  .Ok
+}
+
+// What a function only gives back is no argument.
+fn test_names_of_arguments() Void!String {
+  try assert.equal(
+    errors(
+      "extern \"c\" c from \"lib.h\" { fn divide(a: CInt, b: CInt, out rest: CInt) Int }\n_used := c.divide(a: 7, rest: 2)\n",
+    ),
+    ["`c.divide` has no parameter `rest`"],
   )
   .Ok
 }
@@ -137,7 +148,7 @@ fn test_words_stay_names() Void!String {
       \\fn move(from: Int, out: Int) Place { .{ from, out } }
       \\from2 := move(1, 2).from
       \\out2 := move(1, 2).out
-      \\_used := (from2, out2, out.from(1, 2), (from.out(1, 2), from.from()))
+      \\_used := (from2, out2, out.from(out: 2, from: 1), (from.out(1, from: 2), from.from()))
       \\
       ,
     ),
@@ -268,6 +279,7 @@ pub fn suite() runner.Suite {
     .test("sizes and pointers stay in blocks of C", test_only_in_a_block_of_c)
     .test("a type of the project is no `Buffer`", test_another_buffer)
     .test("calls see an ordinary signature", test_what_calls_see)
+    .test("names of arguments", test_names_of_arguments)
     .test("`from` and `out` stay names", test_words_stay_names)
     .test("syntax errors", test_syntax)
     .test("a C function is an import of its own module", test_run_refuses)

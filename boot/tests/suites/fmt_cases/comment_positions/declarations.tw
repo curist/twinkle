@@ -12,6 +12,17 @@ pub type Shape<A> = {
   Empty,
 }
 
+type Options = .{
+  port: Int,
+  host: String = "127.0.0.1",
+  tries: Int = limit + 1,
+  make: fn(Int) Int = fn(n) {
+    n * 2
+  },
+}
+
+type Command = { Listen(.{ port: Int, tries: Int = 2 }), Stop }
+
 type Code = { Low = 1, High = 5 }
 
 type Names = Dict<String, Vector<Int?>>
@@ -58,3 +69,7 @@ base_point: Point = .{ x: 1, y: 2 }
 println("${add("a", true, 2)} ${check(2)} ${head(make([4, 5]))} ${base_point.x}")
 nothing()
 println("${table().is_none()} ${fs.exists("/nowhere")} ${view.from([1]).len()}")
+options := Options.{ port: 1 }
+println("${options.make(options.tries)} ${options.host}")
+command: Command = .Listen(.{ port: 1 })
+_ := command

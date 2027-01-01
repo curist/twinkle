@@ -375,6 +375,8 @@ pub enum CorePattern {
         variant: VariantId,
         fields: Vec<CorePattern>,
     },
+    /// Two or more patterns of which one has to fit. All of them give the same locals a value.
+    AnyOf(Vec<CorePattern>),
 }
 
 /// Function definition in Core IR

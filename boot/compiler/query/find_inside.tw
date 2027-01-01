@@ -1,0 +1,51 @@
+//! Searches in syntax trees: the first answer that one of the parts gives, in the order of the source. Which parts
+//! there are is only said by `fold_parts` and `fold_stmt`, so a new kind of expression is searched as well.
+
+use compiler.ast.{Block, Expr, Item, Stmt}
+
+/// Ask the bodies of functions, the defaults of fields, and the statements outside of them.
+pub fn in_code<A>(
+  items: Vector<Item>,
+  in_block: fn(Block) A?,
+  in_stmt: fn(Stmt) A?,
+  in_expr: fn(Expr) A?,
+) A? {
+  for item in items {
+    found: A? = case item {
+      .Function(decl) => in_block(decl.body),
+      .Stmt(stmt) => in_stmt(stmt),
+      .Use(_) => .None,
+      .Type(decl) => decl.default_values().fold(.None, unless_found(in_expr)),
+      .ExternFunction(_) => .None,
+      .ExternType(_) => .None,
+      .ErrorItem(_) => .None,
+    }
+
+    if found.is_some() {
+      return found
+    }
+  }
+
+  .None
+}
+
+/// Ask the expressions and blocks directly inside of `expr`.
+pub fn in_expr<A>(expr: Expr, ask_expr: fn(Expr) A?, ask_block: fn(Block) A?) A? {
+  expr.fold_parts(.None, unless_found(ask_expr), unless_found(ask_block))
+}
+
+/// Ask the expressions and blocks directly inside of `stmt`.
+pub fn in_stmt<A>(stmt: Stmt, ask_expr: fn(Expr) A?, ask_block: fn(Block) A?) A? {
+  stmt.fold_stmt(.None, unless_found(ask_expr), unless_found(ask_block))
+}
+
+/// Ask the statements of `block`, and the expression at its end.
+pub fn in_block<A>(block: Block, ask_stmt: fn(Stmt) A?, ask_expr: fn(Expr) A?) A? {
+  block.fold_block(.None, unless_found(ask_stmt), unless_found(ask_expr))
+}
+
+fn unless_found<A, B>(ask: fn(B) A?) fn(A?, B) A? {
+  fn(found, part) {
+    found.or_else(fn() { ask(part) })
+  }
+}

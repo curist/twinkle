@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Checks that the tests notice mistakes in which patterns take a variant without its name.
+
+    python3 tools/variants_without_name_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
+
+Each mistake is one change in a copy of the compiler: in what such a pattern is (`catch_alls.tw`), in what is kept of it for
+a module, or in who asks for it. NAME chooses the mistakes whose name contains it. See `compiler_mistakes.py`.
+"""
+import sys
+
+sys.dont_write_bytecode = True
+import compiler_mistakes
+
+FIND = 'compiler/catch_alls.tw'
+USES = 'compiler/query/uses.tw'
+UNIT = 'compiler/query/unit.tw'
+BUILD = 'compiler/query/occurrence_build.tw'
+SEARCH = 'compiler/query/references.tw'
+
+SUITES = ['tests/programs/variants_without_name.tw']
+
+# Name, file, the text to change, and what it becomes.
+MISTAKES = [
+    # Which patterns these are
+    ('a variable does not count', FIND, '.Ident(_) => true', '.Ident(_) => false'),
+    ('no `_` counts', FIND, '.Wildcard => true', '.Wildcard => false'),
+    ('only whole patterns count', FIND,
+     'is_catch_all(pattern) or pattern.sub_patterns().any(has_catch_all)', 'is_catch_all(pattern)'),
+    ('a `_` in a tuple does not count', 'compiler/ast.tw', '.Tuple(subs) => subs,\n    .Variant', '.Tuple(_) => [],\n    .Variant'),
+    ('only the first of several patterns counts', FIND, 'for alternative, i in alternatives {', 'for alternative, i in alternatives.slice(0, 1) {'),
+    ('the patterns before it with `|` do not matter', FIND, 'alternative, alternatives.slice(0, i)', 'alternative, []'),
+    ('the arms before it do not matter', FIND, 'patterns.slice(0, i)', '[]'),
+    ('its own arm counts as one before it', FIND, 'patterns.slice(0, i)', 'patterns.slice(0, i + 1)'),
+    ('what another pattern takes counts too', FIND, 'ctx.in_pattern(pattern, left.filter(fn(p) { fits(pattern, p) }), ty)', 'ctx.in_pattern(pattern, left, ty)'),
+    ('variants without an arm of their own are left out', FIND, 'if names.contains(name) {', 'if !names.contains(name) {'),
+    ('only as many combinations as an error lists', FIND, 'max_missing := 10000', 'max_missing := 200'),
+    ('the statements at the top of a module are left out', FIND,
+     '.Stmt(stmt) => stmt.fold_stmt(\n          found,\n          fn(acc, e) { ctx.in_expr(acc, e) }',
+     '.Stmt(stmt) => stmt.fold_stmt(\n          found,\n          fn(acc, _) { acc }'),
+    # What is kept of a module
+    ('the name does not matter', USES, '!c.without.contains(variant) and ', ''),
+    ('the enum does not matter', USES, 'c.of_type == of_type and ', ''),
+    ('one pattern can be listed twice', USES, ' and found.last() != .Some(c.span)', ''),
+    ('a closed file keeps none', UNIT, 'occurrence_build.catch_alls_of(canonical, parsed.module, checked)', '[]'),
+    ('an open file has none', BUILD, 'index.catch_alls = catch_alls_of(mod, module, typed)', '{}'),
+    # Who asks
+    ('a search never lists them', SEARCH, 'if target.role == .Declaration {', 'if false {'),
+    ('a search always lists them', SEARCH, 'if target.role == .Declaration {', 'if true {'),
+    ('a rename asks for them too', SEARCH,
+     'for loc in sorted(places_of(snap, target.symbol_key)) {',
+     'for loc in sorted(places_of(snap, target.symbol_key).concat(places_without_name(snap, target.symbol_key)).map(fn(l) { ReferenceLocation.{ uri: l.uri, span: l.span, name: target.name, role: l.role } })) {'),
+]
+
+if __name__ == '__main__':
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES))

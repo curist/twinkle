@@ -10,6 +10,8 @@ use lib.source.missing_arms.{MissingPattern}
 use .ast.{Pattern}
 use .mono_type.{MonoType}
 use .resolver.{ResolvedEnv, is_tuple_type_name}
+use .spelling.{snake_case}
+use .tokens.{is_keyword}
 use .type_util.{subst_type_params_lenient}
 
 pub type Coverage = {
@@ -25,9 +27,11 @@ pub type CoverageCtx = .{
   env: ResolvedEnv,
   // Whether what stands before a variant names this type.
   qualifier_fits: fn(Vector<String>, MonoType) Bool,
+  // The search ends when it has found this many missing patterns.
+  max_missing: Int,
 }
 
-/// The search ends when it has found this many missing patterns.
+/// As many as an error can list.
 pub max_missing := 200
 
 /// Patterns of which each looks at another part of the value can make the number of combinations
@@ -43,10 +47,10 @@ type MissingRow = Vector<MissingPattern>
 
 type Search = .{ rows_left: Int, found: Vector<MissingRow>, is_cut: Bool }
 
-type Kind = { Variant(String), Bool(Bool), Tuple }
+pub type Kind = { Variant(String), Bool(Bool), Tuple }
 
 // One way to make a value of a type.
-type Constructor = .{ kind: Kind, payloads: Vector<MonoType> }
+pub type Constructor = .{ kind: Kind, payloads: Vector<MonoType> }
 
 /// `ty` has neither solved variables nor aliases in it.
 pub fn coverage(ctx: CoverageCtx, patterns: Vector<Pattern>, ty: MonoType) Coverage {
@@ -94,6 +98,17 @@ fn missing_rows(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: S
 // Looks at the first column.
 fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) Search {
   last := columns.len() - 1
+
+  // Each alternative is a row of its own.
+  if rows.any(fn(row) { row[last].alternatives().len() > 1 }) {
+    rows = .flat_map(
+      fn(row) {
+        others := row.drop_last()
+        row[last].alternatives().map(fn(pat) { others.append(pat) })
+      },
+    )
+  }
+
   ty := columns[last]
   others := columns.drop_last()
   any_rows := rows.filter(fn(row) { is_catch_all(row[last]) })
@@ -148,7 +163,7 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
       named := c.pattern(c.payloads.map(fn(_) { MissingPattern.Any }), qualifier)
       found = .concat(unnamed.unwrap_or([]).map(fn(row) { row.append(named) }))
 
-      if found.len() > max_missing {
+      if found.len() > ctx.max_missing {
         search.is_cut = true
       }
 
@@ -182,7 +197,7 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
       found = .append(row.slice(0, others.len()).append(c.pattern(payloads, qualifier)))
     }
 
-    if found.len() > max_missing {
+    if found.len() > ctx.max_missing {
       search.is_cut = true
     }
 
@@ -191,7 +206,7 @@ fn split(ctx: CoverageCtx, rows: Vector<Row>, columns: Columns, search: Search) 
     }
   }
 
-  search.found = found.slice(0, found.len().min(max_missing))
+  search.found = found.slice(0, found.len().min(ctx.max_missing))
   search
 }
 
@@ -200,7 +215,12 @@ fn is_catch_all(pat: Pattern) Bool {
     .Wildcard => true,
     .Ident(_) => true,
     .Tuple(subs) => subs.all(is_catch_all),
-    _ => false,
+    // Each of them gets a row of its own, where this is asked again.
+    .AnyOf(_) => false,
+    .Literal(_) => false,
+    .Variant(_, _) => false,
+    .QualifiedVariant(_, _, _) => false,
+    .ErrorPattern => false,
   }
 }
 
@@ -251,7 +271,7 @@ fn pattern(c: Constructor, payloads: Vector<MissingPattern>, qualifier: String) 
   }
 
   case c.kind {
-    .Variant(name) => .Variant(.{ qualifier, name, payloads }),
+    .Variant(name) => .Variant(.{ qualifier, name, payloads, names: [] }),
     .Bool(value) => .Bool(value),
     .Tuple => .Tuple(payloads),
   }
@@ -259,7 +279,7 @@ fn pattern(c: Constructor, payloads: Vector<MissingPattern>, qualifier: String) 
 
 // There are none for a type that has too many values to name them, or whose values cannot be
 // taken apart, as those of an opaque type of another module.
-fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
+pub fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
   case ty {
     .Bool => .Some([.{ kind: .Bool(true), payloads: [] }, .{ kind: .Bool(false), payloads: [] }]),
     .Optional(inner) => .Some(
@@ -289,6 +309,56 @@ fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
       }
     },
     _ => .None,
+  }
+}
+
+/// The same with names for the payloads that are records: `position` for a `Position`, and `circle` for what is in
+/// `Circle(.{ radius: Float })`. Other types say what a value is, but not what it is for.
+pub fn with_names(ctx: CoverageCtx, missing: MissingPattern, ty: MonoType) MissingPattern {
+  payloads_of_kind := fn(kind: Kind) {
+    ctx
+      .constructors(ty)
+      .unwrap_or([])
+      .find(fn(c) { c.kind == kind })
+      .map(fn(c) { c.payloads })
+      .unwrap_or([])
+  }
+  in_each := fn(parts: Vector<MissingPattern>, types: Vector<MonoType>) {
+    collect part, i in parts {
+      types.get(i).map(fn(of) { ctx.with_names(part, of) }).unwrap_or(part)
+    }
+  }
+
+  case missing {
+    .Any => missing,
+    .Bool(_) => missing,
+    .Tuple(parts) => .Tuple(in_each(parts, payloads_of_kind(.Tuple))),
+    .Variant(v) => {
+      types := payloads_of_kind(.Variant(v.name))
+      v.payloads = in_each(v.payloads, types)
+      v.names = types.map(fn(of) { ctx.name_for(of) })
+      .Variant(v)
+    },
+  }
+}
+
+fn name_for(ctx: CoverageCtx, ty: MonoType) String {
+  def := case ty {
+    .Named(tid, _) => ctx.env.visible_type_def(tid),
+    _ => .None,
+  }
+
+  case def {
+    .Some(.Record(name, _, _)) => {
+      found := snake_case(name.split(".").last().unwrap_or(name))
+
+      if is_tuple_type_name(name) or is_keyword(found) {
+        ""
+      } else {
+        found
+      }
+    },
+    _ => "",
   }
 }
 

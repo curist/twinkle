@@ -39,6 +39,17 @@ module.exports = grammar({
 
   word: $ => $.identifier,
 
+  // The words that are never a name, those of `keyword_or_ident` in boot/compiler/tokens.tw. Without
+  // the list, a keyword would be an identifier wherever the grammar expects no keyword. `test`,
+  // `opaque`, `from` and `out` are not in it: they are names in most places. `let` is missing because
+  // only a token of the grammar can be here, and the language has no use for it.
+  reserved: {
+    global: $ => [
+      'use', 'as', 'fn', 'pub', 'type', 'extern', 'if', 'else', 'case', 'cond', 'for', 'in',
+      'collect', 'return', 'break', 'continue', 'true', 'false', 'try', 'and', 'or', 'defer',
+    ],
+  },
+
   rules: {
     // ===== Program Structure =====
 
@@ -131,11 +142,12 @@ module.exports = grammar({
       field('name', $.identifier),
       ':',
       field('type', $.type),
+      optional(seq('=', field('default', $._expression))),
     ),
 
     sum_type_def: $ => seq(
       '{',
-      $.variant_definition_list,
+      optional($.variant_definition_list),
       '}',
     ),
 
@@ -473,9 +485,18 @@ module.exports = grammar({
       ')',
     ),
 
+    _argument: $ => choice($._expression, $.named_argument),
+
+    // `name:` alone stands for `name: name`.
+    named_argument: $ => seq(
+      field('name', $.identifier),
+      ':',
+      optional(field('value', $._expression)),
+    ),
+
     arguments: $ => seq(
-      $._expression,
-      repeat(seq(',', $._expression)),
+      $._argument,
+      repeat(seq(',', $._argument)),
       optional(','),
     ),
 
@@ -558,7 +579,8 @@ module.exports = grammar({
       'case',
       field('value', $._expression),
       '{',
-      $.case_arms,
+      // None for a type without variants.
+      optional($.case_arms),
       '}',
     ),
 
@@ -582,6 +604,18 @@ module.exports = grammar({
     ),
 
     _pattern: $ => choice(
+      $._single_pattern,
+      $.alternative_pattern,
+    ),
+
+    // `.A | .B`. The parser allows it wherever a pattern can stand, and the
+    // compiler only in the arms of a `case`.
+    alternative_pattern: $ => seq(
+      $._single_pattern,
+      repeat1(seq('|', $._single_pattern)),
+    ),
+
+    _single_pattern: $ => choice(
       $.enum_pattern,
       $.wildcard_pattern,
       $.literal_pattern,
@@ -834,7 +868,7 @@ module.exports = grammar({
 
     // A character literal denotes an integer code point (e.g. `'A'` = 65).
     // Single ASCII character or an escape sequence; lexed as one token.
-    char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e$])|[^'\\\n])'/),
+    char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e$])|[ -&(-\[\]-~])'/),
 
     // A literal with an exponent is a Float, also without a point.
     float_literal: $ => /\d(_?\d)*(\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?|[eE][+-]?\d(_?\d)*)/,
