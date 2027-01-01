@@ -467,3 +467,10 @@ test "the signature has the open parts as type parameters" {
     try assert.fail("type parameters ${names}")
   }
 }
+
+test "a field without a value names a variable too" {
+  for entry in ["v", "v: v"] {
+    source := "type H<T> = .{ v: T }\nfn a() { H.{ ${entry} } }\nn := a().v.len()\nv := [1]\n"
+    try assert.equal(messages(source), [])
+  }
+}

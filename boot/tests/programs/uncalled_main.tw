@@ -1,0 +1,46 @@
+//! The lint rule `uncalled-main`.
+
+use @std.testing.assert
+
+use tests.helpers.lint_findings
+
+fn finds(cases: Vector<(String, Vector<String>)>) Void!String {
+  lint_findings.finds("", ["uncalled-main"], "uncalled-main", cases)
+}
+
+test "a main that does not run" {
+  try finds([
+    ("fn main() { println(\"hi\") }", ["main"]),
+    ("fn main() Int { 0 }", ["main"]),
+    // Its own call does not start it.
+    ("fn main() Void { main() }", ["main"]),
+    ("println(\"a\")\nfn main() { println(\"hi\") }", ["main"]),
+  ])
+}
+
+test "a main that something calls, or that others can call" {
+  try finds([
+    ("fn main() { println(\"hi\") }\nmain()", []),
+    ("main()\nfn main() { println(\"hi\") }", []),
+    ("fn main() { println(\"hi\") }\nfn start() { main() }\nstart()", []),
+    ("fn main() { println(\"hi\") }\nstart := main\nstart()", []),
+    (
+      "type Hook = .{ main: fn() Void }\nfn main() { println(\"hi\") }\nfn start(h: Hook) { println(1) }\nstart(.{ main })",
+      [],
+    ),
+    ("fn main() { println(\"hi\") }\ndefer main()", []),
+    ("pub fn main() { println(\"hi\") }", []),
+    ("fn main(n: Int) Int { n }", []),
+    ("fn start() { println(\"hi\") }", []),
+  ])
+}
+
+test "what to do" {
+  found := try lint_findings.findings_of("uncalled-main", "fn main() { println(1) }\n")
+  try assert.equal(
+    found.map(fn(f) { f.message }),
+    [
+      "nothing calls `main`, so it does not run: a program runs the statements at its top level; write them there, or call `main()` at the end of the file",
+    ],
+  )
+}

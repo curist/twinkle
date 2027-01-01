@@ -35,6 +35,7 @@ use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
 use compiler.similar_names
 use compiler.test_blocks
+use compiler.uncalled_main.{uncalled_main}
 use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
@@ -761,6 +762,7 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
     .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(uncalled_main(input.parsed.module))
     .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
   .{
     rewrites: collect rw in checked.rewrites {

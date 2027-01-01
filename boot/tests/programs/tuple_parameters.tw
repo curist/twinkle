@@ -80,7 +80,7 @@ test "mistakes" {
     ("[(1, 2)].map(fn((a, b): Int) { 1 })", "type mismatch"),
     ("[(1, 2)].map(fn(a, b) { a })", "expected a function with 1 parameter, found one with 2"),
     ("[1].fold(0, fn((a, b)) { a })", "expected a function with 2 parameters, found one with 1"),
-    ("[(1, 2)].map(fn((a, b) { a })", "expected"),
+    ("[(1, 2)].map(fn((a, b) { a })", "this `(` has no `)`"),
     ("fn f((a, b): (Int, Int)) Int { 1 }", named),
     ("pub fn f(n: Int, (a, b): (Int, Int)) Int { 1 }", named),
     ("extern m fn f((a, b): (Int, Int)) Int", named),

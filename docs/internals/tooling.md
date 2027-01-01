@@ -104,6 +104,11 @@ twk lint --only=unused-vars file.tw
   `Void` tells nothing. What counts is the type of the name, not the expression. `_` is fine, and so
   are parameters and type parameters.
 
+### A rule about the start of a program
+
+- `uncalled-main`: a function `main` without parameters that is not `pub` and that nothing calls.
+  It does not run, as a program runs the statements at its top level.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the

@@ -251,6 +251,25 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "uncalled-main" => .Some(
+      .{
+        brief: "nothing calls `main`, so it does not run",
+        detailed:
+          \\A program runs the statements at its top level, from the first to the last.
+          \\A function `main` is one like all others, and only runs if something calls it:
+          \\
+          \\    // Avoid
+          \\    fn main() { println("hi") }
+          \\
+          \\    // Prefer
+          \\    println("hi")
+          \\
+          \\To keep the function, for instance to leave it with `return` or `try`, call it at
+          \\the end of the file. A `pub fn main` is not reported, as another module or the
+          \\host can call it.
+        ,
+      },
+    ),
     "unused-imports" => .Some(
       .{
         brief: "an imported name is never used",
