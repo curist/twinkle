@@ -8,7 +8,7 @@ use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
 use compiler.spelling.{Named}
 use compiler.tokens
 use lib.source.diagnostics.{
-  DiagKind, ErrorDiag, HalfKind, MissingImportReason, NameHint, WarningDiag,
+  DiagKind, ErrorDiag, GenericDiag, HalfKind, MissingImportReason, NameHint, WarningDiag,
 }
 use lib.source.report.{Report, SpanLabel}
 use lib.source.span.{Span}
@@ -64,6 +64,15 @@ fn whole_literal_help(value: Float) Vector<String> {
     return [rule]
   }
   ["${rule}; without them, this number is `${whole}`"]
+}
+
+fn generic_warning(d: GenericDiag) Report {
+  .{
+    severity: .Warning,
+    title: d.message,
+    labels: [primary(d.span, .None)],
+    help_lines: d.help_lines,
+  }
 }
 
 fn spelling_report(span: Span, name: String, named: Named) Report {
@@ -645,12 +654,8 @@ fn warning_to_report(w: WarningDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: ["a one-line `\\\\` block reads better as ${d.suggestion}"],
     },
-    .LibExportSkipped(d) => .{
-      severity: .Warning,
-      title: d.message,
-      labels: [primary(d.span, .None)],
-      help_lines: d.help_lines,
-    },
+    .LibExportSkipped(d) => generic_warning(d),
+    .UncalledMain(d) => generic_warning(d),
     .NotChecked(d) => .{
       severity: .Warning,
       title: "this file is not checked",

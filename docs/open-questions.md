@@ -27,8 +27,14 @@ for values that are computed without any effect and dropped.
 **Remaining tooling question:** whether to add value-flow lints that go beyond the
 current syntactic rules. Candidates that are *not* implemented yet:
 
-- updating a value and then never reading or returning the updated binding
-  (dead-store detection),
+- updating a local variable and then never reading it (dead-store detection).
+  `lost-parameter-change` reports this for parameters only, where the mistake is most
+  likely: the change was meant for the caller. A local needs more care, since a value
+  can be reset on purpose, for example in the last round of a loop,
+- a library call that changes nothing and whose result is dropped, such as `xs.len()`
+  on a line of its own. `unused-value` reports `xs.append(3)`, because the method gives a
+  value of the type of `xs`. Other methods of the library have no effect either, but
+  some of them stop the program for a wrong index, and somebody may call them for that,
 - field/index update in a statement position whose result is effectively ignored,
 - suspicious aliasing patterns where code appears to expect another name to observe
   the update.
@@ -135,3 +141,24 @@ Possible directions:
 - require host resources to be used through callback-scoped APIs.
 
 This overlaps with both FFI design and the broader ownership question.
+
+---
+
+## 6. Small proposals
+
+**The error for a top-level value that is read too early.** A function can read a
+top-level value, and run before the statement that sets it:
+
+```tw fragment
+fn first() { names[0] }
+println(first())
+names := ["a"]
+```
+
+The program stops and shows the place where it is read, but says "dereferencing a null
+pointer". It should say that `names` has no value yet, and where it is set. The native generator leaves out
+checks for null where it can prove them, so the name has to reach those that stay.
+
+**`Vector.flatten`.** `Option` has `flatten`, and `Vector` has not. Today it is written
+`xss.flat_map(fn(xs) { xs })`. It would be a method of `Vector<Vector<T>>` only, which
+the library can already say, as `Option.flatten` shows.

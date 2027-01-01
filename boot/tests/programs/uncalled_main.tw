@@ -2,6 +2,7 @@
 
 use @std.testing.assert
 
+use compiler.pipeline
 use tests.helpers.lint_findings
 
 fn finds(cases: Vector<(String, Vector<String>)>) Void!String {
@@ -43,4 +44,19 @@ test "what to do" {
       "nothing calls `main`, so it does not run: a program runs the statements at its top level; write them there, or call `main()` at the end of the file",
     ],
   )
+}
+
+test "whoever runs the program hears the same" {
+  for source in [
+    "fn main() { println(1) }\n",
+    "fn main() { println(1) }\nmain()\n",
+    "pub fn main() { println(1) }\n",
+    "fn main(n: Int) Int { n }\n",
+    "println(1)\n",
+  ] {
+    linted := (try lint_findings.findings_of("uncalled-main", source)).map(fn(f) { f.message })
+    program := try pipeline.compile_source(source)
+    try assert.equal(program.uncalled_main.map(fn(d) { d.to_report().title }), linted)
+    try assert.equal(program.warnings.len(), 0)
+  }
 }
