@@ -157,6 +157,7 @@ index-checks-mistakes:
 # Mistakes in the generator of machine code, each of which the tests have to notice, for the target/twk that exists.
 machine-code-mistakes:
 	python3 tools/native_codegen_mistakes.py
+	python3 tools/native_known_values_mistakes.py
 
 # Mistakes in how a record with one field becomes its field, each of which the tests have to
 # notice, for the target/twk that exists.

@@ -32,6 +32,7 @@ pub source: String =
   \\fn pairs_before(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s + xs[i - 1] * xs[i] } s }
   \\fn by_three(n: Int) Int { xs := up_to(n) s := 0 i := 0 for i < xs.len() { s = s + xs[i] i = i + 3 } s }
   \\fn by_very_much(n: Int) Int { xs := up_to(n) s := 0 i := 0 for i < xs.len() { s = s + xs[i] i = i + 4611686018427387904 } s }
+  \\fn by_much(n: Int) Int { xs := up_to(n) s := 0 i := 0 for i < xs.len() { s = s + xs[i] i = i + 1073741824 } s }
   \\fn from_the_largest(n: Int) Int {
   \\  xs := up_to(n) s := 0 i := 9223372036854775805
   \\  for k in 0..5 { if i < xs.len() { s = s + xs[i] } i = i + 1 }
@@ -116,6 +117,7 @@ pub samples: Vector<Sample> = [
   .{ function: "by_three", args: [7], checks: 0, gives: .Some(12) },
   .{ function: "by_very_much", args: [5], checks: 1, gives: .Some(1) },
   .{ function: "by_very_much", args: [0], checks: 1, gives: .Some(0) },
+  .{ function: "by_much", args: [5], checks: 1, gives: .Some(1) },
   .{ function: "from_the_largest", args: [5], checks: 1, gives: .None },
   .{ function: "from_the_end", args: [5], checks: 0, gives: .Some(129) },
   .{ function: "from_the_end", args: [0], checks: 0, gives: .Some(0) },

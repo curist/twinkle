@@ -285,6 +285,7 @@ pub fn can_be_left_out(op: Op) Bool {
     .Swap(_, _, _, _) => false,
     .Check => false,
     .Call(_, _) => false,
+    .Read(_, _, .AnyTime, _) => false,
     _ => true,
   }
 }

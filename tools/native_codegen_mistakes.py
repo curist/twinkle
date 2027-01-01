@@ -20,7 +20,6 @@ CHOICES = f'{NATIVE}/choices.tw'
 FAILURES = f'{NATIVE}/failures.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
-VALUES = f'{NATIVE}/known_values.tw'
 PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
@@ -86,25 +85,7 @@ MISTAKES = [
     ('a piece of a loop is as long as the whole', CALLS, '.Either(is_long, next, end)', '.Either(is_long, end, end)'),
     ('the counter is above the end behind a loop', CALLS, 'compare(.Less).taken()', 'compare(.Greater).taken()'),
     ('elements further away are written to the first places', ARRAYS, 'size_of_header + i * bytes_of(width)', 'size_of_header'),
-    # What is known already
-    ('what one way has made is there behind both', VALUES, 'common(before, a, b)', 'a.max(b)'),
-    ('a call on one of two ways is not seen behind them', VALUES, 'at_end[p].since != at_end[ways[0]].since', 'p < 0'),
-    ('a call in a loop is not seen at its start', VALUES, 'if calls[at] or ways', 'if ways'),
-    ('nothing is forgotten at a call', VALUES, '    .Call(_, _) => true,', '    .Call(_, _) => false,'),
-    ('addresses inside of objects stay at a call', VALUES, 'earlier.since == known.since', 'true'),
-    ('a difference can be exchanged', VALUES, '    .Sub => false,', '    .Sub => true,'),
-    ('a question has the answer of the other way', VALUES, 'yes.id == at', 'yes.id != at'),
-    ('a question goes the wrong way', VALUES, 'to: if is_zero {', 'to: if !is_zero {'),
-    ('floats that are not less are larger', VALUES, '  is_float := w.kinds[a.id] == .Float64', '  is_float := false'),
-    ('a number without a sign is less if it is with one', VALUES, '.IsLessUnsigned(x, y) => pack(3, x, y)', '.IsLessUnsigned(x, y) => pack(2, x, y)'),
-    ('an answer is not the opposite of another one', VALUES, 'yes != asked.opposite', 'yes'),
-    ('a value that is no number is one', VALUES, '        if is_so {\n          case known.number(w, y)', '        if true {\n          case known.number(w, y)'),
-    ('constants of 32 and of 64 bits are the same', VALUES, '.None => w.first32[n] = v.id,', '.None => {\n            w.first32[n] = v.id\n            w.first64[n] = v.id\n          },'),
-    ('the other one of two values is known', VALUES, '          if is_zero {\n            b', '          if !is_zero {\n            b'),
-    ('what can change is remembered', VALUES, '.Read(at, width, .Never) =>', '.Read(at, width, _) =>'),
     ('something that never changes can be written', REFERENCES, '.Err("internal: something that never changes is written")', '.Ok'),
-    ('the same place in two objects is the same', VALUES, 'pack(kind_of_read(width), w.names[at.base.id], at.offset)', 'pack(kind_of_read(width), 0, at.offset)'),
-    ('all fields of an object are the same', VALUES, 'pack(kind_of_read(width), w.names[at.base.id], at.offset)', 'pack(kind_of_read(width), w.names[at.base.id], 0)'),
     # Whole programs
     ('tests begin like programs', PROGRAM, 'starts != .Once', 'false'),
     ('a program with tasks that others cannot stop is taken', PROGRAM, 'linked.switches == .AtWaits and has_tasks', 'false'),
@@ -186,7 +167,6 @@ MISTAKES = [
     ('a condition that something else needs is skipped', KNOWN, 'uses[f.blocks[at].params[0].id] != 1', 'false'),
     ('a number of 64 bits becomes a condition', KNOWN, 'f.kind_of(b.params[0]) != .Int32', 'false'),
     ('a condition that is turned around stays as it was', KNOWN, '.Some(.{ yes: no, no: yes })', '.Some(.{ yes, no })'),
-    ('a block that nothing leads to stays', VALUES, 'is_gone[at] = true', 'is_gone[at] = false'),
     ('a question behind another one stays', KNOWN, 'questions = questions_in(f)\n', 'questions = Dict.new()\n'),
     ('the start of a loop is skipped', KNOWN, 'if jump.to.id <= at {', 'if jump.to.id < 0 {'),
     # arm64

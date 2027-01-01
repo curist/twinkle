@@ -1,15 +1,21 @@
 // Which checks of an index are left out, and that each wrong index still ends the program at its place.
 //
-// tools/native_limits_mistakes.py has the mistakes.
+// tools/native_known_values_mistakes.py has the mistakes.
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.make_ssa.{make_ssa, make_without_known, program_of}
 use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef}
 use tests.helpers.indexes
 use tests.helpers.indexes.{case_of}
+use tests.helpers.left_out.{make_with_left_out}
+use tests.helpers.machine_code
 use tests.helpers.native_programs
-use tests.helpers.run_ssa.{Outcome}
+use tests.helpers.random_limits
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Number, Outcome, agree}
 
 // A wrong index in the source is an error with a text, and one in the runtime is a trap.
 fn checks_in(f: Function) Int {
@@ -63,6 +69,123 @@ fn test_indexes() Result<Void, String> {
   assert.equal(problems.unique(), [])
 }
 
+types: Vector<TypeDef> = [
+  .Array("rt_types__ArrayI64", .{ name: .None, writes: .BeforeShared, ty: .I64 }),
+  .Struct(
+    "rt_types__MutVecI64",
+    [
+      .{ name: .None, writes: .BeforeShared, ty: .Ref(true, .Named("rt_types__ArrayI64")) },
+      .{ name: .None, writes: .BeforeShared, ty: .I32 },
+    ],
+    .None,
+    true,
+  ),
+]
+
+/// Of an object whose array gets shorter, and of two objects.
+fn test_room_in_arrays() Result<Void, String> {
+  object := "rt_types__MutVecI64"
+  array := "rt_types__ArrayI64"
+  (x, v, w) := (Instr.LocalGet(0), Instr.LocalGet(1), Instr.LocalGet(2))
+  element := fn(object_is: Instr) Vector<Instr> {
+    [object_is, .StructGet(object, 0), x, .I32WrapI64, .ArrayGet(array)]
+  }
+  start: Vector<Instr> = [
+    .I64Const(7),
+    .I64Const(8),
+    .ArrayNewFixed(array, 2),
+    .I32Const(2),
+    .StructNew(object),
+    .LocalSet(1),
+    .I64Const(9),
+    .ArrayNewFixed(array, 1),
+    .I32Const(1),
+    .StructNew(object),
+    .LocalSet(2),
+    x,
+    v,
+    .StructGet(object, 1),
+    .I64ExtendI32U,
+    .I64LtU,
+  ]
+  samples: Vector<(Vector<Instr>, Int, Int?)> = [
+    (element(v), 0, .Some(7)),
+    (element(v), 1, .Some(8)),
+    (element(v), 2, .Some(-1)),
+    (
+      [
+        v,
+        .I64Const(9),
+        .ArrayNewFixed(array, 1),
+        .StructSet(object, 0),
+        v,
+        .I32Const(1),
+        .StructSet(object, 1),
+      ].concat(element(v)),
+      1,
+      .None,
+    ),
+    (element(v).concat(element(w)).append(.I64Add), 0, .Some(16)),
+    (element(v).concat(element(w)).append(.I64Add), 1, .None),
+  ]
+  for sample in samples {
+    (inside, given, expected) := sample
+    f := FuncDef.{
+      name: "f",
+      params: [.I64],
+      results: [.I64],
+      locals: [.Ref(true, .Named(object)), .Ref(true, .Named(object))],
+      body: start.append(.If(.Some(.I64), inside, [.I64Const(-1)])),
+    }
+    linked := machine_code.linked([f])
+    linked.types = types
+    known := program_of(linked)
+    for make in [make_ssa, make_with_left_out] {
+      got := run_ssa.run(native_programs.program([try make(f, known)]), "f", [.I(given)])
+      try assert.ok(as_expected(got, expected), "${given} gives ${got.text()}, and not ${expected}")
+    }
+  }
+  .Ok
+}
+
+/// The evaluator stops if an answer that was left out is not the one that the question gives.
+fn test_random_questions() Result<Void, String> {
+  funcs := random_limits.random_functions(1, 300)
+  linked := machine_code.linked(funcs)
+  linked.types = types
+  known := program_of(linked)
+  followed := 0
+  for f in funcs {
+    w := try make_without_known(f, known)
+    followed = w.left_out.fold(
+      followed,
+      fn(sum, some) { sum
+        + some
+          .filter(fn(one) {
+            case one.op {
+              .Compare(_, _, _) => true,
+              _ => false,
+            }
+          })
+          .len() },
+    )
+    program := native_programs.program([try make_ssa(f, known)])
+    again := native_programs.program([try make_with_left_out(f, known)])
+    for i in 0..random_limits.arguments.len() / 3 {
+      args := random_limits.arguments.slice(i * 3, i * 3 + 3).map(fn(n) { Number.I(n) })
+      try assert.ok(
+        agree(run_ssa.run(program, f.name, args), run_ssa.run(again, f.name, args)),
+        "${f.name} with ${i}",
+      )
+    }
+  }
+  assert.ok(followed > funcs.len(), "only ${followed} answers followed from others")
+}
+
 pub fn suite() runner.Suite {
-  runner.suite("native limits").test("checks of an index", test_indexes)
+  runner
+    .suite("native limits")
+    .test("checks of an index", test_indexes)
+    .test("room in arrays", test_room_in_arrays)
+    .test("random questions", test_random_questions)
 }

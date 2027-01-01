@@ -2,6 +2,7 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+use compiler.codegen.c.versions
 use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.make_ssa.{make_ssa, make_without_known, program_of}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef, ValType}
@@ -131,9 +132,15 @@ types: Vector<TypeDef> = [
     true,
   ),
   .Array("numbers", .{ name: .None, writes: .BeforeShared, ty: .I64 }),
+  .Struct("cell", [.{ name: .None, writes: .AsCell, ty: .I64 }], .None, true),
 ]
 
-locals: Vector<ValType> = [.I64, .Ref(true, .Named("pair")), .Ref(true, .Named("numbers"))]
+locals: Vector<ValType> = [
+  .I64,
+  .Ref(true, .Named("pair")),
+  .Ref(true, .Named("numbers")),
+  .Ref(true, .Named("cell")),
+]
 
 new_pair: Vector<Instr> = [a, b, .StructNew("pair"), .LocalSet(3)]
 
@@ -144,6 +151,8 @@ changing: Vector<Instr> = [.LocalGet(3), .StructGet("pair", 1)]
 new_numbers: Vector<Instr> = [a, b, .ArrayNewFixed("numbers", 2), .LocalSet(4)]
 
 length: Vector<Instr> = [.LocalGet(4), .ArrayLen, .I64ExtendI32U]
+
+loaded: Vector<Instr> = [.I32Const(64), .I64Load(3, 0)]
 
 fn element(i: Int) Vector<Instr> {
   [.LocalGet(4), .I32Const(i), .ArrayGet("numbers")]
@@ -496,16 +505,176 @@ samples: Vector<Sample> = [
     blocks: 0,
     gives: [(0, 0, 1011), (0, 1, 1100), (1, 0, 0), (1, 1, 0)],
   },
+  .{
+    // C can write there at any time, so what leads to the address is left out, and the read is not.
+    name: "a number in the linear memory twice",
+    body: sum([loaded, loaded]),
+    left_out: 8,
+    blocks: 0,
+    gives: [(2, 3, 0)],
+  },
+  .{
+    name: "a number in the linear memory, around a call",
+    body: sum([loaded, call.concat(loaded)]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 0)],
+  },
+  .{
+    name: "a field around a read of a cell",
+    body: sum([
+      new_pair.concat([a, .StructNew("cell"), .LocalSet(5)]).concat(changing),
+      [Instr.LocalGet(5), .StructGet("cell", 0)],
+      changing,
+    ]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 8)],
+  },
+  .{
+    name: "a question about a field around a call that writes to it",
+    body: new_pair
+      .concat(
+        ask(
+          changing.concat([n(3), .I64Eq]),
+          [Instr.LocalGet(3), .Call("change")].concat(digit(changing.concat([n(3), .I64Eq]), 1)),
+          [],
+        ),
+      )
+      .append(.LocalGet(2)),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 3, 0)],
+  },
+  .{
+    name: "a question about a field behind a write on one of two ways",
+    body: new_pair
+      .concat(
+        ask(
+          changing.concat([n(3), .I64Eq]),
+          ask([a, .I64Eqz], [.LocalGet(3), n(70), .StructSet("pair", 1)], []).concat(
+            digit(changing.concat([n(3), .I64Eq]), 1),
+          ),
+          [],
+        ),
+      )
+      .append(.LocalGet(2)),
+    left_out: 1,
+    blocks: 0,
+    gives: [(0, 3, 0), (2, 3, 1)],
+  },
+  .{
+    name: "the same with the write on the second way",
+    body: new_pair
+      .concat(
+        ask(
+          changing.concat([n(3), .I64Eq]),
+          ask([a, .I64Eqz, .I32Eqz], [], [.LocalGet(3), n(70), .StructSet("pair", 1)]).concat(
+            digit(changing.concat([n(3), .I64Eq]), 1),
+          ),
+          [],
+        ),
+      )
+      .append(.LocalGet(2)),
+    left_out: 1,
+    blocks: 0,
+    gives: [(0, 3, 0), (2, 3, 1)],
+  },
+  .{
+    name: "a number below another one, and below one less",
+    body: ask(
+      [a, b, .I64LtS],
+      ask(
+        [b, n(0), .I64GeS],
+        digit([a, b, n(1), .I64Sub, .I64LtS], 1).concat(digit([a, b, n(1), .I64Sub, .I64LeS], 10)),
+        [],
+      ),
+      [],
+    ).append(.LocalGet(2)),
+    left_out: 3,
+    blocks: 0,
+    gives: [(2, 3, 10), (1, 3, 11), (3, 3, 0)],
+  },
+  .{
+    name: "one more than a number that is as large as another one",
+    body: ask(
+      [a, n(0), .I64GeS],
+      ask([a, b, .I64LeS], digit([n(0), a, n(1), .I64Add, .I64LtS], 1), []),
+      [],
+    ).append(.LocalGet(2)),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 2, 1), (9223372036854775807, 9223372036854775807, 0)],
+  },
+  .{
+    name: "what follows from a difference",
+    body: ask(
+      [a, n(0), .I64GeS, b, n(0), .I64GeS, .I32And],
+      ask(
+        [a, b, .I64Sub, n(2), .I64GeS],
+        digit([b, a, n(1), .I64Sub, .I64LtS], 1).concat(digit([b, a, n(2), .I64Sub, .I64LtS], 10)),
+        [],
+      ),
+      [],
+    ).append(.LocalGet(2)),
+    left_out: 2,
+    blocks: 0,
+    gives: [(5, 3, 1), (6, 3, 11), (4, 3, 0)],
+  },
+  .{
+    name: "floats have no limits",
+    body: ask(
+      [a, .F64ConvertI64S, .F64Const(100.0), .F64Lt],
+      ask(
+        [a, .F64ConvertI64S, b, .F64ReinterpretI64, .F64Lt],
+        [],
+        digit([b, .F64ReinterpretI64, .F64Const(100.0), .F64Lt], 1),
+      ),
+      [],
+    ).append(.LocalGet(2)),
+    left_out: 3,
+    blocks: 0,
+    // The bits of 1, and of something that is no number.
+    gives: [(4, 4607182418800017408, 1), (4, 9221120237041090560, 0)],
+  },
+  .{
+    // Another task can have written it, so the answer is not known any more.
+    name: "a question about an element around a check",
+    body: new_numbers
+      .concat(
+        ask(
+          element(1).concat([n(3), .I64Eq]),
+          [Instr.Call(versions.check.name)].concat(digit(element(1).concat([n(3), .I64Eq]), 1)),
+          [],
+        ),
+      )
+      .append(.LocalGet(2)),
+    left_out: 2,
+    blocks: 0,
+    gives: [(2, 3, 1)],
+  },
 ]
+
+other: FuncDef = .{ name: "other", params: [.I64], results: [.I64], locals: [], body: [n(1)] }
+
+change: FuncDef = .{
+  name: "change",
+  params: [.Ref(true, .Named("pair"))],
+  results: [],
+  locals: [],
+  body: [.LocalGet(0), n(70), .StructSet("pair", 1)],
+}
 
 fn test_samples() Result<Void, String> {
   params: Vector<ValType> = [.I64, .I64]
-  other := FuncDef.{ name: "other", params: [.I64], results: [.I64], locals: [], body: [n(1)] }
   problems: Vector<String> = []
   for s in samples {
     f := FuncDef.{ name: "f", params, results: [.I64], locals, body: s.body }
-    linked := machine_code.linked([f, other])
+    linked := machine_code.linked([f, other, change])
     linked.types = types
+
+    // So that cells are read as cells.
+    linked.switches = .Anywhere
     known := program_of(linked)
     w := try make_without_known(f, known)
     left_out := w.left_out.fold(0, fn(sum, some) { sum + some.len() })
@@ -516,7 +685,11 @@ fn test_samples() Result<Void, String> {
       problems = .append("${s.name}: ${w.f.blocks.len()} blocks")
     }
     for make in [make_ssa, make_with_left_out] {
-      program := native_programs.program([try make(f, known), try make(other, known)])
+      program := native_programs.program([
+        try make(f, known),
+        try make(other, known),
+        try make(change, known),
+      ])
       for expected in s.gives {
         (x, y, result) := expected
         case run_ssa.run(program, "f", [.I(x), .I(y)]) {
@@ -529,6 +702,34 @@ fn test_samples() Result<Void, String> {
     }
   }
   assert.equal(problems, [])
+}
+
+/// C can have written in between, also without a call.
+fn test_memory_of_c_is_read_each_time() Result<Void, String> {
+  store: Vector<Instr> = [.I32Const(64), n(1), .I64Store(3, 0)]
+  for sample in [
+    (sum([loaded, loaded]), 2),
+    (sum([loaded, call.concat(loaded)]), 2),
+    (sum([loaded, store.concat(loaded)]), 2),
+    (loaded.append(.Drop).concat(loaded), 2),
+    (loaded.concat([.Drop, a]), 1),
+  ] {
+    (body, expected) := sample
+    f := FuncDef.{ name: "f", params: [.I64, .I64], results: [.I64], locals, body }
+    linked := machine_code.linked([f, other])
+    linked.types = types
+    made := try make_ssa(f, program_of(linked))
+    reads := made.blocks.flat_map(fn(b) {
+      b.steps.filter(fn(s) {
+        case s.op {
+          .Read(_, _, .AnyTime, _) => true,
+          _ => false,
+        }
+      })
+    })
+    try assert.equal(reads.len(), expected)
+  }
+  .Ok
 }
 
 fn test_what_never_changes_is_not_written() Result<Void, String> {
@@ -574,6 +775,7 @@ pub fn suite() runner.Suite {
   runner
     .suite("native known values")
     .test("samples", test_samples)
+    .test("memory of C is read each time", test_memory_of_c_is_read_each_time)
     .test("what never changes is not written", test_what_never_changes_is_not_written)
     .test("programs", test_programs)
     .test("instructions by hand", test_instructions_by_hand)

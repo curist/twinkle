@@ -14,7 +14,7 @@ use compiler.codegen.native.known.{Form, Known, Walk}
 use compiler.codegen.native.small_numbers.{largest_start}
 use compiler.codegen.native.ssa.{Value}
 
-// How many steps back are looked at. The longest that the benchmarks and the compiler need is less.
+// How many steps back are looked at. The benchmarks win nothing with more than 4, and more cost nothing, see tools/native/known_values_limits.py.
 deepest := 8
 
 // ── What follows from an answer ────────────────────────────────────────
@@ -148,6 +148,11 @@ pub fn answer(known: Known, w: Walk, form: Form) Bool? {
         .Some(true)
       } else {
         .None
+      },
+      .IsLess(x, y) => cond {
+        is_at_most(known, w, x, y, -1, deepest) => .Some(true),
+        is_at_most(known, w, y, x, 0, deepest) => .Some(false),
+        _ => .None,
       },
       _ => .None,
     },

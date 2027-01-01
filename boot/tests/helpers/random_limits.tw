@@ -1,0 +1,234 @@
+//! Random functions that compare sums and differences with each other, for what follows from the answers of earlier questions.
+//!
+//! Each asks some questions, and where they have a certain answer, whether a number that has to do with them is below another one, mostly without a
+//! sign, like the check of an index. The numbers are often close to each other or to the ends of 64 bits, where a rule that forgets something is wrong.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use tests.helpers.random_numbers.{Dice}
+
+/// What the functions take. They give a number of 64 bits.
+pub params: Vector<ValType> = [.I64, .I64, .I64]
+
+largest := 9223372036854775807
+
+/// What is given to them, each time three in a row.
+pub arguments: Vector<Int> = [
+  0,
+  1,
+  2,
+  3,
+  5,
+  0,
+  -1,
+  4,
+  4,
+  -2,
+  7,
+  largest,
+  1,
+  3,
+  largest - 1,
+  2,
+  -largest - 1,
+  6,
+  5,
+  4,
+  3,
+  -largest,
+  0,
+  largest,
+  2,
+  2,
+  2,
+  1,
+  -5,
+  8,
+  1,
+  1 << 40,
+  0,
+  3,
+  -3,
+  largest,
+  largest,
+  1,
+  -1,
+  -1,
+  0,
+  9,
+  6,
+  1,
+  4294967295,
+  2,
+  2147483648,
+]
+
+constants: Vector<Int> = [
+  0,
+  1,
+  1,
+  2,
+  3,
+  5,
+  16,
+  17,
+  -1,
+  -1,
+  -2,
+  -3,
+  1 << 40,
+  1 << 62,
+  largest,
+  -largest - 1,
+]
+
+// Variables behind the parameters
+result := 3
+
+counter := 4
+
+rounds := 5
+
+vector := 6
+
+pub locals: Vector<ValType> = [.I64, .I64, .I64, .Ref(true, .Named("rt_types__MutVecI64"))]
+
+type Code = Vector<Instr>
+
+fn constant(d: Dice) Code {
+  [.I64Const(d.pick(50, constants))]
+}
+
+/// A variable, a length, or something with 32 bits that got 64.
+fn atom(d: Dice) Code {
+  p := Instr.LocalGet(d.roll(1, 3))
+  case d.roll(0, 12) {
+    0 => [p, .I32WrapI64, .I64ExtendI32S],
+    1 => [p, .I32WrapI64, .I64ExtendI32U],
+    2 => [.LocalGet(vector), .StructGet("rt_types__MutVecI64", 1), .I64ExtendI32S],
+    3 => [.LocalGet(vector), .StructGet("rt_types__MutVecI64", 1), .I64ExtendI32S],
+    4 => [.I32Const(2147483647), .I32Const(d.roll(2, 3)), .I32Add, .I64ExtendI32S],
+    5 => constant(d),
+    6 => [.LocalGet(counter)],
+    7 => [.LocalGet(counter)],
+    _ => [p],
+  }
+}
+
+/// Something made of the numbers in `from`.
+fn made_of(d: Dice, from: Vector<Code>) Code {
+  (x, y) := (d.pick(1, from), d.pick(2, from))
+  case d.roll(0, 8) {
+    0 => x.concat(constant(d)).append(.I64Add),
+    1 => x.concat(constant(d)).append(.I64Add),
+    2 => x.concat(constant(d)).append(.I64Sub),
+    3 => x.concat(y).append(.I64Sub),
+    4 => x.concat(y).append(.I64Sub),
+    5 => x.concat(y).concat(d.pick(3, from)).concat(d.pick(4, from)).concat([.I64LtS, .Select]),
+    6 => x.concat(y).concat(x).concat(y).concat([.I64LtS, .Select]),
+    _ => x,
+  }
+}
+
+questions: Vector<Instr> = [
+  .I64LtS,
+  .I64LtS,
+  .I64LtS,
+  .I64LeS,
+  .I64GeS,
+  .I64LtU,
+  .I64LtU,
+  .I64Eq,
+  .I64Ne,
+]
+
+fn question(d: Dice, from: Vector<Code>) Code {
+  zero := d.roll(5, 4) == 0
+  d
+    .pick(1, from)
+    .concat(if zero {
+      [.I64Const(0)]
+    } else {
+      d.pick(2, from)
+    })
+    .append(d.pick(3, questions))
+}
+
+/// Adds a binary digit to the result for each of some checks.
+fn checks(d: Dice, from: Vector<Code>) Code {
+  out: Code = []
+  for i in 0..3 {
+    one := d.part(i)
+    out = .concat([.LocalGet(result), .I64Const(1), .I64Shl]).concat(one.pick(1, from)).concat(
+      one.pick(2, from),
+    ).concat(
+      [one.pick(3, [Instr.I64LtU, .I64LtU, .I64LtS]), .I64ExtendI32U, .I64Add, .LocalSet(result)],
+    )
+  }
+  out
+}
+
+fn nested(d: Dice, from: Vector<Code>, deep: Int) Code {
+  inside := if deep == 0 {
+    []
+  } else {
+    [Instr.If(.None, nested(d.part(3), from, deep - 1), nested(d.part(4), from, deep - 1))]
+  }
+  if deep == 0 {
+    checks(d.part(1), from)
+  } else {
+    question(d.part(2), from).concat(inside)
+  }
+}
+
+fn function(d: Dice, name: String) FuncDef {
+  atoms := collect i in 0..3 {
+    atom(d.part(10 + i))
+  }
+  from := atoms
+  for i in 0..4 {
+    from = .append(made_of(d.part(20 + i), from))
+  }
+  body: Code = [
+    .I64Const(d.pick(5, constants)),
+    .LocalSet(counter),
+    .I64Const(7),
+    .I64Const(8),
+    .ArrayNewFixed("rt_types__ArrayI64", 2),
+    .I32Const(2),
+    .StructNew("rt_types__MutVecI64"),
+    .LocalSet(vector),
+  ]
+  rest := nested(d.part(30), from, 3)
+  body = if d.roll(6, 2) == 0 {
+    body.concat(rest)
+  } else {
+    // The counter goes up or down a few times.
+    body.append(
+      .Loop(
+        "again",
+        .None,
+        rest
+          .concat([.LocalGet(counter)])
+          .concat(constant(d.part(31)))
+          .concat([
+            .I64Add,
+            .LocalSet(counter),
+            .LocalGet(rounds),
+            .I64Const(1),
+            .I64Add,
+            .LocalTee(rounds),
+            .I64Const(4),
+            .I64LtS,
+            .BrIf("again"),
+          ]),
+      ),
+    )
+  }
+  .{ name, params, results: [.I64], locals, body: body.append(.LocalGet(result)) }
+}
+
+pub fn random_functions(seed: Int, count: Int) Vector<FuncDef> {
+  collect i in 0..count {
+    function(Dice.{ seed }.part(i), "f${i}")
+  }
+}
