@@ -55,33 +55,36 @@ pub fn program_of(linked: LinkedModule) Program {
 
 type Context = .{ program: Program, results: Int }
 
+/// A function on its own, with nothing in place of its calls.
 pub fn make_ssa(f: FuncDef, program: Program) Result<Function, String> {
-  .Ok(finished((try make_without_known(f, program)).f))
+  .Ok(finished(try make_without_known(f, program)))
 }
 
-/// The last steps, which are also right for a function that got back what was left out.
-pub fn finished(f: Function) Function {
-  with_choices(without_unused(f))
-}
-
-/// Without the steps that look at values, which are for what comes of `f` when others are in place in it.
+/// What the instructions say, and nothing else. `known_of` goes on, when other functions are in place of the calls in it.
 pub fn make_first(f: FuncDef, program: Program) Result<Function, String> {
   ctx := Context.{ program, results: f.results.len() }
-  made := ctx
+  ctx
     .function(f)
     .map_err(fn(problem) {
       "${f.name}: ${problem}"
     })
-  .Ok(without_known_branches(without_unused(try made)))
 }
 
-/// The steps behind `make_first`.
-pub fn finish(f: Function) Function {
-  finished(without_known_values(f).f)
+pub fn known_of(f: Function) WithoutKnown {
+  without_known_values(without_known_branches(without_unused(f)))
 }
 
 pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
-  .Ok(without_known_values(try make_first(f, program)))
+  .Ok(known_of(try make_first(f, program)))
+}
+
+pub fn finished(w: WithoutKnown) Function {
+  last_steps(w.f)
+}
+
+/// Also right for a function that got back what was left out.
+pub fn last_steps(f: Function) Function {
+  with_choices(without_unused(f))
 }
 
 fn function(ctx: Context, f: FuncDef) Result<Function, String> {

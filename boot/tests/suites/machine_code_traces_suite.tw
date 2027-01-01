@@ -6,7 +6,7 @@ use @std.testing as runner
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.inline_choice.{chosen}
-use compiler.codegen.native.make_ssa.{finish}
+use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
@@ -60,7 +60,7 @@ fn made() Result<Made, String> {
   program := try whole_program(
     linked.code,
     linked.starts,
-    fn(f) { compile(finish(f), target) },
+    fn(f) { compile(finished(f), target) },
     chosen,
   ).map_err(fn(problems) { problems.join("\n") })
   data := program.data()
@@ -176,7 +176,7 @@ fn test_no_traces() Result<Void, String> {
   program := try whole_program(
     linked.code,
     linked.starts,
-    fn(f) { compile(finish(f), target) },
+    fn(f) { compile(finished(f), target) },
     chosen,
   ).map_err(fn(problems) { problems.join("\n") })
   placed := try place_for(program.functions, program.data(), target)

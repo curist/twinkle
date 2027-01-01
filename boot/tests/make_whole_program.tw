@@ -10,15 +10,15 @@ use @std.time
 
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.inline_choice.{Limits, chosen}
-use compiler.codegen.native.known_values.{without_known_values}
-use compiler.codegen.native.make_ssa.{finish, finished}
+use compiler.codegen.native.known_values.{WithoutKnown}
+use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
 use compiler.pipeline
-use tests.helpers.left_out.{with_left_out}
+use tests.helpers.left_out.{finished_with_left_out}
 use tests.helpers.native_programs
 
 fn unwrap<T>(result: Result<T, String>) T {
@@ -55,14 +55,14 @@ fn with_checks(f: Function, how: String) Function {
 }
 
 /// `known`: does all that is left out because it is known, and compares.
-fn ssa_of(f: Function) Function {
+fn ssa_of(w: WithoutKnown) Function {
   if args.len() <= 3 {
-    return finish(f)
+    return finished(w)
   }
   if args[3] == "known" {
-    finished(with_left_out(without_known_values(f)))
+    finished_with_left_out(w)
   } else {
-    with_checks(finish(f), args[3])
+    with_checks(finished(w), args[3])
   }
 }
 
@@ -92,8 +92,8 @@ at = took("front", at)
 
 target := Target.{ cpu: .Arm64, system: .MacOs }
 
-fn make(f: Function) Result<Piece, String> {
-  compile(ssa_of(f), target)
+fn make(w: WithoutKnown) Result<Piece, String> {
+  compile(ssa_of(w), target)
 }
 
 limit := fn(name: String, default: Int) {
@@ -103,11 +103,11 @@ limit := fn(name: String, default: Int) {
   }
 }
 limits := Limits.{
-  only_runtime: limit("INLINE_RUNTIME", 0) == 1,
   in_loop: limit("INLINE_LOOP", chosen.in_loop),
   outside: limit("INLINE_OUTSIDE", chosen.outside),
   single: limit("INLINE_SINGLE", chosen.single),
   growth: limit("INLINE_GROWTH", chosen.growth),
+  bodies_as_made: args.len() > 3 and args[3] == "known",
 }
 
 program := case whole_program(linked.code, linked.starts, make, limits) {

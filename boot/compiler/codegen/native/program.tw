@@ -7,10 +7,10 @@ use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.calls
 use compiler.codegen.native.inline_choice.{Limits, all_with_inlining}
+use compiler.codegen.native.known_values.{WithoutKnown}
 use compiler.codegen.native.make_ssa.{Signatures, program_of}
 use compiler.codegen.native.objects.{Objects}
 use compiler.codegen.native.place.{Data}
-use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
 use compiler.codegen.wasm_ir.{DataSegment, FuncDef, GlobalDef, Instr}
@@ -44,7 +44,7 @@ globals_in_function := 50
 pub fn whole_program<F>(
   linked: LinkedModule,
   starts: Starts,
-  make: fn(Function) Result<F, String>,
+  make: fn(WithoutKnown) Result<F, String>,
   limits: Limits,
 ) Result<WholeProgram<F>, Vector<String>> {
   problems := unsupported(linked, starts)
@@ -56,8 +56,7 @@ pub fn whole_program<F>(
   signatures := calls.signatures(linked)
   known := program_of(linked)
   functions: Vector<F> = []
-  kept := exported_as(linked, "__task_run").append(start_of_program)
-  for made in all_with_inlining(prepared.ours, kept, known, limits, make) {
+  for made in all_with_inlining(prepared.ours, prepared.kept, known, limits, make) {
     case made {
       .Ok(f) => functions = .append(f),
       .Err(problem) => problems = .append(problem),
@@ -87,6 +86,8 @@ pub type Prepared = .{
   linked: LinkedModule,
   // What becomes machine code. All other functions are in the runtime.
   ours: Vector<FuncDef>,
+  // The names of those of them that the runtime calls.
+  kept: Vector<String>,
   // Those with a place of their own.
   globals: Vector<GlobalDef>,
 }
@@ -96,7 +97,12 @@ pub fn prepare(linked: LinkedModule) Prepared {
   linked = checked(linked)
   globals := linked.globals.filter(fn(g) { place_in_state(g).is_none() })
   linked.funcs = .concat(start_functions(linked, globals))
-  .{ linked, ours: linked.funcs.filter(fn(f) { !is_in_c(f.name) }), globals }
+  .{
+    linked,
+    ours: linked.funcs.filter(fn(f) { !is_in_c(f.name) }),
+    kept: exported_as(linked, "__task_run").append(start_of_program),
+    globals,
+  }
 }
 
 fn unsupported(linked: LinkedModule, starts: Starts) Vector<String> {

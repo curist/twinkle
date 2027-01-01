@@ -34,7 +34,7 @@ use compiler.codegen.mutvec_region
 use compiler.codegen.native.calls
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.inline_choice.{chosen}
-use compiler.codegen.native.make_ssa.{finish, make_ssa, program_of}
+use compiler.codegen.native.make_ssa.{finished, program_of}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{WholeProgram, prepare, whole_program}
 use compiler.codegen.native.target.{Target}
@@ -133,7 +133,7 @@ fn test_c() Result<Void, String> {
 processor := Target.{ cpu: .Arm64, system: .MacOs }
 
 fn pieces(linked: LinkedModule) Result<WholeProgram<Piece>, String> {
-  whole_program(linked, .Once, fn(f) { compile(finish(f), processor) }, chosen).map_err(fn(problems) { problems.join(
+  whole_program(linked, .Once, fn(f) { compile(finished(f), processor) }, chosen).map_err(fn(problems) { problems.join(
     "\n",
   ) })
 }

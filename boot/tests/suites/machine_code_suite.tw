@@ -10,7 +10,7 @@ use compiler.codegen.native.arm64.instructions.{Handed, bytes_on_stack}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile_all}
 use compiler.codegen.native.inline_choice.{chosen}
-use compiler.codegen.native.make_ssa.{Signatures, finish}
+use compiler.codegen.native.make_ssa.{Signatures, finished}
 use compiler.codegen.native.place.{Data, no_data, place}
 use compiler.codegen.native.processor.{Fixup, Piece}
 use compiler.codegen.native.program.{whole_program}
@@ -123,7 +123,7 @@ fn problems_of(change: fn(LinkedModule) LinkedModule, starts: Starts) Vector<Str
     program,
     starts,
     fn(f) {
-      .Ok(finish(f))
+      .Ok(finished(f))
     },
     chosen,
   ) {

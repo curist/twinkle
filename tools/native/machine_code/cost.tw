@@ -10,7 +10,8 @@ use @std.proc
 use compiler.codegen.c.module as c_backend
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.arm64.processor.{arm64}
-use compiler.codegen.native.make_ssa.{make_ssa, program_of}
+use compiler.codegen.native.inline_choice.{all_with_inlining, chosen}
+use compiler.codegen.native.make_ssa.{finished, program_of}
 use compiler.codegen.native.place.{place}
 use compiler.codegen.native.program.{data_of, prepare}
 use compiler.codegen.native.registers.{allocate}
@@ -45,27 +46,39 @@ asking := {
   (counter.retired() - first) / 1000
 }
 
-/// One function after the other goes through all steps, as in a build. So nothing between two steps lives long.
+/// One function after the other goes through all steps, as in a build. So nothing between two steps lives long. What is in none of the other steps
+/// counts as SSA: functions go in place of calls there, and some are needed no more behind that.
 fn count(name: String, linked: LinkedModule) Void {
   before := counter.retired()
   prepared := prepare(linked)
   known := program_of(prepared.linked)
-  steps := [counter.retired() - before, 0, 0, 0]
-  pieces := collect f in prepared.ours {
-    start := counter.retired()
-    ssa := unwrap(make_ssa(f, known))
-    made := counter.retired()
-    selected := unwrap(arm64.select(ssa))
-    chosen := counter.retired()
-    allocated := allocate(arm64, selected)
-    given := counter.retired()
-    piece := arm64.encode(allocated)
-    steps[0] = steps[0] + made - start - asking
-    steps[1] = steps[1] + chosen - made - asking
-    steps[2] = steps[2] + given - chosen - asking
-    steps[3] = steps[3] + counter.retired() - given - asking
-    piece
+  later := Cell.new([0, 0, 0])
+  add := fn(step: Int, count: Int) {
+    later.update(fn(all) { all.set(step, all[step] + count - asking).unwrap() })
   }
+  made := all_with_inlining(
+    prepared.ours,
+    prepared.kept,
+    known,
+    chosen,
+    fn(w) {
+      ssa := finished(w)
+      start := counter.retired()
+      selected := unwrap(arm64.select(ssa))
+      selecting := counter.retired()
+      allocated := allocate(arm64, selected)
+      allocating := counter.retired()
+      piece := arm64.encode(allocated)
+      end := counter.retired()
+      add(0, selecting - start)
+      add(1, allocating - selecting)
+      add(2, end - allocating)
+      .Ok(piece)
+    },
+  )
+  pieces := made.map(unwrap)
+  rest := later.get()
+  steps := [counter.retired() - before - rest.fold(0, fn(sum, n) { sum + n }), rest[0], rest[1], rest[2]]
   start := counter.retired()
   placed := unwrap(place(arm64, pieces, data_of(linked.data, prepared.globals)))
   steps[3] = steps[3] + counter.retired() - start

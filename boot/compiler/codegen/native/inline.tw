@@ -38,8 +38,8 @@ fn is_exit(end: End) Bool {
   }
 }
 
-/// `f` as it can be put in place. None if it never returns.
-pub fn body_of(f: Function) Body? {
+/// `f` as it can be put in place, with its size. `is_copied` if that can be for more than one call. None if it never returns.
+pub fn body_of(f: Function, size: Int, is_copied: Bool) Body? {
   exits := collect b, at in f.blocks {
     if !is_exit(b.end) {
       continue
@@ -53,11 +53,10 @@ pub fn body_of(f: Function) Body? {
     f = with_last(f, exits[0])
   }
   in_source := f.sites.len() > 0
-  f = compact(f)
-  if in_source {
-    f = with_all_sites(f)
+  if is_copied {
+    f = compact(f)
   }
-  .Some(.{ f, exits: exits.len(), size: size_of(f), in_source })
+  .Some(.{ f, exits: exits.len(), size, in_source })
 }
 
 /// With the block `last` behind all others. It leads to none, so the order stays right.
@@ -79,32 +78,6 @@ fn with_last(f: Function, last: Int) Function {
     b.end = .renumbered(new)
     f.blocks[at] = b
   }
-  f
-}
-
-/// What has no place in the source still is in this function, and a trace has to name it.
-fn with_all_sites(f: Function) Function {
-  somewhere := At.{ number: f.sites.len() }
-  f.sites = .append(.{ span: span.unknown(), function: .None, call: nowhere })
-  known := fn(at: At) {
-    if at.is_nowhere() {
-      somewhere
-    } else {
-      at
-    }
-  }
-  f.blocks = .map(
-    fn(b) {
-      b.span = known(b.span)
-      b.steps = .map(
-        fn(s) {
-          s.span = known(s.span)
-          s
-        },
-      )
-      b
-    },
-  )
   f
 }
 
@@ -142,13 +115,16 @@ fn with_new(s: Step, new: Vector<Value>) Step {
   s
 }
 
-/// About how many instructions it becomes, without those on ways that end in an error.
-pub fn size_of(f: Function) Int {
-  is_cold := ends_in_error(f)
+/// About how many instructions it becomes, without those on ways that end in an error, for which there is `ends_in_error`. What is larger than
+/// `most` is not counted to its end.
+pub fn size_of(f: Function, is_cold: Vector<Bool>, most: Int) Int {
   size := 0
   for b, at in f.blocks {
     if is_cold[at] {
       continue
+    }
+    if size > most {
+      break
     }
     for s in b.steps {
       size = size
@@ -183,13 +159,16 @@ pub fn ends_in_error(f: Function) Vector<Bool> {
   out := Vector.make(f.blocks.len(), false)
   for k in 1..f.blocks.len() + 1 {
     at := f.blocks.len() - k
+
+    // A loop that goes round does not end.
     out[at] = case f.blocks[at].end {
       .Trap(_) => true,
       .Never => true,
       .Return(_) => false,
       .TailCall(_, _) => false,
-      // A loop that goes round does not end.
-      end => end.targets().all(fn(to) { to.id > at and out[to.id] }),
+      .Go(jump) => jump.to.id > at and out[jump.to.id],
+      .Branch(_, yes, no) => out[yes.id] and out[no.id],
+      .Choose(_, blocks, other) => out[other.id] and blocks.all(fn(b) { out[b.id] }),
     }
   }
   out
@@ -309,29 +288,32 @@ fn values_for(w: Writing, body: Body, args: Vector<Value>) (Writing, Vector<Valu
 }
 
 /// Where its parts come from, in the caller. `first` is how many sites that had before.
-type From = .{ first: Int, call: At, in_source: Bool }
+type From = .{ first: Int, call: At, in_source: Bool, somewhere: At }
 
 /// A body goes in place of a call at `call`, and its caller goes on behind it if `comes_back`.
 fn sites_for(w: Writing, body: Body, call: At, comes_back: Bool) (Writing, From) {
-  from := From.{ first: w.sites.len(), call, in_source: body.in_source }
-  w.sites = together(
-    w.sites,
-    body.f.name,
-    body.f.sites,
-    if comes_back {
+  first := w.sites.len()
+  from := From.{ first, call, in_source: body.in_source, somewhere: .{ number: first } }
+  if body.in_source {
+    last := if comes_back {
       call
     } else {
       nowhere
-    },
-  )
+    }
+
+    // What has no place in the source is in this function as well, and a trace has to name it.
+    w.sites = .append(.{ span: span.unknown(), function: .Some(body.f.name), call: last })
+    w.sites = together(w.sites, body.f.name, body.f.sites, last)
+    from.first = first + 1
+  }
   (w, from)
 }
 
 fn at(from: From, in_body: At) At {
-  if from.in_source {
-    in_body.behind(from.first)
-  } else {
-    from.call
+  cond {
+    !from.in_source => from.call,
+    in_body.is_nowhere() => from.somewhere,
+    _ => in_body.behind(from.first),
   }
 }
 
