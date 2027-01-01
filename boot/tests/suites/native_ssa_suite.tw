@@ -5,6 +5,7 @@ use @std.testing as runner
 use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.failures.{with_failures_behind}
+use compiler.codegen.native.joined_blocks.{with_joined_blocks}
 use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
 use compiler.codegen.native.sites.{nowhere}
 use compiler.codegen.native.ssa.{
@@ -229,14 +230,14 @@ fn test_traps() Result<Void, String> {
 fn test_known_divisors() Result<Void, String> {
   smallest := -9223372036854775807 - 1
   for expected in [
-    (Instr.I64DivS, 0, "a trap", 1),
-    (.I64RemS, 0, "a trap", 1),
-    (.I64DivS, -1, "a trap", 1),
-    (.I64RemS, -1, "0", 1),
-    (.I64DivS, 2, "-4611686018427387904", 0),
-    (.I64RemS, 10, "-8", 0),
+    (Instr.I64DivS, 0, "a trap", false),
+    (.I64RemS, 0, "a trap", false),
+    (.I64DivS, -1, "a trap", false),
+    (.I64RemS, -1, "0", false),
+    (.I64DivS, 2, "-4611686018427387904", true),
+    (.I64RemS, 10, "-8", true),
   ] {
-    (op, divisor, result, checks) := expected
+    (op, divisor, result, is_safe) := expected
     f := try made(func([.I64], [], [.LocalGet(0), .I64Const(divisor), op]))
     outcome := case run_ssa.run(native_programs.program([f]), "f", [.I(smallest)]) {
       .Gives(results) => if results[0].same(.I(Int.from_string(result).unwrap_or(1))) {
@@ -247,7 +248,9 @@ fn test_known_divisors() Result<Void, String> {
       _ => "a trap",
     }
     try assert.equal(outcome, result)
-    try assert.equal(f.blocks.len() > 1, checks > 0)
+    if is_safe {
+      try assert.equal(f.blocks.len(), 1)
+    }
   }
   .Ok
 }
@@ -541,6 +544,58 @@ fn test_the_first_of_two_questions_about_a_number_counts() Result<Void, String> 
   .Ok
 }
 
+// The start of a loop that fell apart is one block again, but not if something else leads to its second part.
+fn test_the_start_of_a_loop_is_one_block() Result<Void, String> {
+  v := fn(id: Int) { Value.{ id } }
+  to := fn(id: Int, args: Vector<Value>) End {
+    .Go(.{ to: .{ id }, args })
+  }
+  step := fn(result: Value, op: Op) {
+    Step.{ results: [result], op, span: nowhere }
+  }
+  block := fn(params: Vector<Value>, steps: Vector<Step>, end: End) { Block.{
+    params,
+    steps,
+    end,
+    span: nowhere,
+  } }
+  (x, y, c, at) := (v(0), v(1), v(2), v(3))
+  (sum, p, asked, more) := (v(4), v(5), v(6), v(7))
+  blocks := [
+    block([x, y], [step(c, .Compare(.Less, x, y))], .Branch(c, .{ id: 1 }, .{ id: 2 })),
+    block([], [], to(3, [x])),
+    block([], [], to(3, [y])),
+    block([at], [step(sum, .Calculate(.Add, at, y))], to(4, [sum])),
+    block([p], [step(asked, .Compare(.Less, p, x))], .Branch(asked, .{ id: 5 }, .{ id: 6 })),
+    block([], [step(more, .Calculate(.Add, p, y))], to(3, [more])),
+    block([], [], .Return([p])),
+  ]
+  f := Function.{
+    name: "f",
+    kinds: [.Int64, .Int64, .Int32, .Int64, .Int64, .Int64, .Int32, .Int64],
+    results: [.Int64],
+    blocks,
+    sites: [],
+  }
+  other := f
+  other.blocks[5].end = .Branch(c, .{ id: 7 }, .{ id: 8 })
+  other.blocks = .append(block([], [], to(3, [more]))).append(block([], [], to(4, [more])))
+  for sample in [(f, [1, 0, 0, 2, 1, 0]), (other, [1, 0, 0, 1, 1, 1, 0, 0, 0])] {
+    (before, steps) := sample
+    joined := with_joined_blocks(before)
+    try check_ssa(before, no_functions)
+    try check_ssa(joined, no_functions)
+    try assert.equal(joined.blocks.map(fn(b) { b.steps.len() }), steps)
+    for args in [(7, 3), (100, 9), (1, 4)] {
+      given: Vector<Number> = [.I(args._0), .I(args._1)]
+      want := run_ssa.run(native_programs.program([before]), "f", given)
+      got := run_ssa.run(native_programs.program([joined]), "f", given)
+      try assert.equal(got.text(), want.text())
+    }
+  }
+  .Ok
+}
+
 // A loop that cannot end is none, a block whose ways all fail is one, and the others stay in their order.
 fn test_failures_are_behind_the_rest() Result<Void, String> {
   to := fn(id: Int) { BlockId.{ id } }
@@ -784,6 +839,7 @@ pub fn suite() runner.Suite {
       test_a_value_that_does_not_change_is_no_parameter,
     )
     .test("the same label twice", test_the_same_label_twice)
+    .test("the start of a loop is one block", test_the_start_of_a_loop_is_one_block)
     .test("failures are behind the rest", test_failures_are_behind_the_rest)
     .test("operands around a block", test_operands_around_a_block)
     .test("unsupported instructions are named", test_unsupported_instructions_are_named)

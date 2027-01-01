@@ -10,6 +10,7 @@ use compiler.codegen.native.arrays
 use compiler.codegen.native.calls
 use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.failures.{with_failures_behind}
+use compiler.codegen.native.joined_blocks.{with_joined_blocks}
 use compiler.codegen.native.known_branches.{without_known_branches}
 use compiler.codegen.native.known_values.{WithoutKnown, without_known_values}
 use compiler.codegen.native.making
@@ -88,7 +89,7 @@ pub fn finished(w: WithoutKnown) Function {
 
 /// Also right for a function that got back what was left out.
 pub fn last_steps(f: Function) Function {
-  with_failures_behind(with_choices(without_unused(f)))
+  with_failures_behind(with_choices(with_joined_blocks(without_unused(f))))
 }
 
 fn function(ctx: Context, f: FuncDef) Result<Function, String> {
