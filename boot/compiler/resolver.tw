@@ -1231,19 +1231,13 @@ pub fn merge_selective_imports(
   env
 }
 
-/// The names of a module of the prelude, which need no `use`.
+/// The types of a module of the prelude, which need no `use`. Its functions are methods of them: `xs.len()`. What can be
+/// called without a value before it is a list of its own, `base_env.free_functions`.
 pub fn merge_prelude_exports(env: ResolvedEnv, path: String, exports: ModuleExports) ResolvedEnv {
   env = .with_module(path, exports).with_extern_blocks(exports)
 
   for t in exports.visible_types {
     env = .bind_type(t.name, t.entry.id)
-  }
-
-  for name, sig in exports.functions {
-    // Several modules have a `compare`. The first one keeps the name.
-    if sig.is_pub and !env.function_bindings.has(name) {
-      env = .bind_function(name, sig.id)
-    }
   }
 
   env

@@ -2635,6 +2635,18 @@ pub fn suite() runner.Suite {
       fn() { assert_snapshot("tests/parser_errors/semicolon_between_statements.tw") },
     )
     .test(
+      "snapshot: wrong_first_letter_type",
+      fn() { assert_snapshot("tests/parser_errors/wrong_first_letter_type.tw") },
+    )
+    .test(
+      "snapshot: wrong_first_letter_field",
+      fn() { assert_snapshot("tests/parser_errors/wrong_first_letter_field.tw") },
+    )
+    .test(
+      "snapshot: wrong_first_letter_variable",
+      fn() { assert_snapshot("tests/parser_errors/wrong_first_letter_variable.tw") },
+    )
+    .test(
       "snapshot: semicolon_in_lists",
       fn() { assert_snapshot("tests/parser_errors/semicolon_in_lists.tw") },
     )

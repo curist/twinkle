@@ -1,0 +1,127 @@
+//! The lint rule `lost-parameter-change`, and what `unused-value` says of calls that give a changed value.
+
+use @std.testing.assert
+
+use tests.helpers.lint_findings
+
+declarations :=
+  \\type User = .{ name: String, tags: Vector<String> }
+  \\ann := User.{ name: "ann", tags: [] }
+  \\ys := [1, 2]
+  \\fn add(xs: Vector<Int>) { xs.append(3) }
+  \\fn loud(xs: Vector<Int>) { println("x") xs.append(3) }
+  \\fn forever(xs: Vector<Int>) Vector<Int> { forever(xs) }
+  \\
+
+rules := ["unused-value", "lost-parameter-change"]
+
+fn finds(rule: String, cases: Vector<(String, Vector<String>)>) Void!String {
+  lint_findings.finds(declarations, rules, rule, cases)
+}
+
+test "a parameter that is changed and not read after it" {
+  try finds(
+    "lost-parameter-change",
+    [
+      ("fn f(u: User) { u.name = \"b\" }", ["u.name = \"b\""]),
+      ("fn f(u: User) { u.tags[0] = \"b\" }", ["u.tags[0] = \"b\""]),
+      ("fn f(xs: Vector<Int>) Void { xs.append(3) }", ["xs.append(3)"]),
+      ("fn f(u: User) Void { u.tags.append(\"b\") }", ["u.tags.append(\"b\")"]),
+      ("fn f(xs: Vector<Int>) { xs = xs.append(3) }", ["xs = xs.append(3)"]),
+      ("fn f(xs: Vector<Int>) { println(xs) xs[0] = 2 }", ["xs[0] = 2"]),
+      ("fn f(n: Int) { n = .inc() }", ["n = .inc()"]),
+      // The value is used for something else, but the new one of `n` is not.
+      ("fn f(n: Int) { n = { println(n) 3 } }", ["n = { println(n) 3 }"]),
+      // Once for each parameter.
+      ("fn f(a: Int, b: Int) { a = 1 b = 2 a = 3 }", ["a = 3", "b = 2"]),
+      (
+        "fn f(u: User, c: Bool) { if c { u.name = \"a\" } else { u.name = \"b\" } }",
+        ["u.name = \"b\""],
+      ),
+      // The next round of the loop only goes on with it.
+      ("fn f(xs: Vector<Int>) { for i in 0..3 { xs = .append(i) } }", ["xs = .append(i)"]),
+      ("f: fn(User) Void = fn(u) { u.name = \"c\" }", ["u.name = \"c\""]),
+      ("println(ys.map(fn(y) { y = y * 2 7 }))", ["y = y * 2"]),
+    ],
+  )
+}
+
+test "a parameter that something can read after the change" {
+  try finds(
+    "lost-parameter-change",
+    [
+      ("fn f(u: User) User { u.name = \"b\" u }", []),
+      ("fn f(u: User) { u.name = \"b\" println(u.name) }", []),
+      ("fn f(u: User, c: Bool) { if c { u.name = \"b\" } println(u.name) }", []),
+      ("fn f(name: String) User { name = name.trim() .{ name, tags: [] } }", []),
+      ("fn f(name: String) User { name = name.trim() User.{ name, tags: [] } }", []),
+      ("fn f(name: String) { name = name.trim() println(\"<\${name}>\") }", []),
+      // An earlier line that runs again.
+      ("fn f(n: Int) { for n > 0 { n = n - 1 } }", []),
+      ("fn f(n: Int) { for i in 0..3 { println(n) n = i } }", []),
+      ("fn f(n: Int) Vector<Int> { collect i in 0..3 { m := n n = i m } }", []),
+      ("fn f(xs: Vector<Int>) { for i in 0..3 { xs = xs.append({ println(xs) i }) } }", []),
+      ("fn f(xs: Vector<Int>) { for i in 0..3 { xs = loud(xs) } }", []),
+      // A `defer` runs at the end, wherever it stands.
+      ("fn f(u: User) { defer println(u.name) u.name = \"b\" }", []),
+      // Another variable with the name.
+      ("fn f(u: User) { u := u u.name = \"b\" println(u.name) }", []),
+      // Nothing is certain for a name that a closure has too.
+      ("fn f(u: User) { g := fn() { println(u.name) } u.name = \"b\" g() }", []),
+    ],
+  )
+}
+
+test "a call that gives a changed value, which nobody uses" {
+  try finds(
+    "unused-value",
+    [
+      ("ys.append(3)", ["ys.append(3)"]),
+      ("ys.append(3).append(4)", ["ys.append(3).append(4)"]),
+      ("ann.tags.append(\"x\")", ["ann.tags.append(\"x\")"]),
+      // What the argument does, happens.
+      ("ys.concat(loud(ys))", ["ys.concat(loud(ys))"]),
+      // The parameter is read after it, so this is not its last change.
+      ("fn f(xs: Vector<Int>) { xs.append(3) println(xs) }", ["xs.append(3)"]),
+      ("add(ys)", ["add(ys)"]),
+      ("loud(ys)", []),
+      ("forever(ys)", []),
+      ("ys.map(fn(y) { println(y) y })", []),
+      ("_ := ys.append(3)", []),
+      ("println(ys.append(3))", []),
+      ("c := Cell.new(ys)\nc.update(fn(old) { old.append(1) })", []),
+    ],
+  )
+}
+
+test "how to keep the change" {
+  for (source, message) in [
+    (
+      "fn rename(u: User) { u.name = \"b\" }",
+      "this change of `u` is lost: it stays inside of the function, and nothing reads it there; return the new value, and take it at the call: `u = rename(u)`",
+    ),
+    (
+      "fn push(xs: Vector<Int>, n: Int) Void { xs.append(n) }",
+      "`append` gives a new value and does not change `xs`, and nothing uses it; return the new value, and take it at the call: `xs = push(...)`",
+    ),
+    (
+      "f: fn(User) Void = fn(u) { u.name = \"c\" }",
+      "this change of `u` is lost: it stays inside of the function, and nothing reads it there; give the new value back as the result",
+    ),
+    (
+      "ys.append(3)",
+      "`append` gives a new value and does not change `ys`, and nothing uses it; to keep it, write `ys = ys.append(3)`",
+    ),
+    ("[1].append(3)", "nothing uses the result of `append`, and it does nothing else"),
+    (
+      "add(ys)",
+      "nothing uses the result of `add`, and it does nothing else; to keep it, write `ys = add(ys)`",
+    ),
+  ] {
+    text := "${declarations}${source}\n"
+    found := collect rule in rules {
+      (try lint_findings.findings_of(rule, text)).map(fn(f) { f.message })
+    }
+    try assert.equal(found.flat_map(fn(messages) { messages }), [message])
+  }
+}

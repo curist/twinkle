@@ -371,7 +371,7 @@ test "a statement only knows those before it" {
 
   try assert_rejected(
     .{ values: "", functions: [], uses: "g := fn(n: Int) { if n == 0 { 0 } else { g(n - 1) } }" },
-    "undefined variable `g`",
+    "there is no function `g`",
   )
 }
 

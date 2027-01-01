@@ -5,7 +5,11 @@
 
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
-use lib.source.diagnostics.{DiagKind, ErrorDiag, MissingImportReason, NameHint, WarningDiag}
+use compiler.spelling.{Named}
+use compiler.tokens
+use lib.source.diagnostics.{
+  DiagKind, ErrorDiag, HalfKind, MissingImportReason, NameHint, WarningDiag,
+}
 use lib.source.report.{Report, SpanLabel}
 use lib.source.span.{Span}
 
@@ -62,6 +66,57 @@ fn whole_literal_help(value: Float) Vector<String> {
   ["${rule}; without them, this number is `${whole}`"]
 }
 
+fn spelling_report(span: Span, name: String, named: Named) Report {
+  what := case named {
+    .Type => "a type",
+    .TypeParam => "a type parameter",
+    .Variant => "a variant",
+    .Function => "a function",
+    .Variable => "a variable",
+    .Parameter => "a parameter",
+    .Field => "a field",
+    .Module => "a module",
+    .Import => "a function or value",
+  }
+  letter := if named.starts_uppercase() {
+    "an uppercase"
+  } else {
+    "a lowercase"
+  }
+  .{
+    severity: .Error,
+    title: "the name of ${what} starts with ${letter} letter",
+    labels: [primary(span, .None)],
+    help_lines: case named.respelled(name) {
+      .Some(other) => if tokens.is_keyword(other) {
+        []
+      } else {
+        ["write `${other}`"]
+      },
+      .None => [],
+    },
+  }
+}
+
+fn half_value_report(span: Span, value: Span, kind: HalfKind) Report {
+  (title, help) := case kind {
+    .If => (
+      "this `if` has a value only when its condition is true",
+      "add an `else` with the other value: `if condition { a } else { b }`",
+    ),
+    .Cond => (
+      "this `cond` has a value only when one of its conditions is true",
+      "add a last arm with the other value: `_ => ...`",
+    ),
+  }
+  .{
+    severity: .Error,
+    title,
+    labels: [primary(span, .Some("its value is used here")), secondary(value, .Some("this value"))],
+    help_lines: [help, "if nobody needs the value, drop it where it is: `_ := ...`"],
+  }
+}
+
 fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
   case e {
     .TypeMismatch(d) => .{
@@ -75,12 +130,17 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       ],
       help_lines: mismatch_help(d.expected, d.found, d.is_literal),
     },
-    .NoElse(d) => .{
+    .WrongSpelling(d) => spelling_report(d.span, d.name, d.named),
+    .HalfValue(d) => half_value_report(d.span, d.value, d.kind),
+    .SometimesVoid(d) => .{
       severity: .Error,
       title: "type mismatch",
       labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, names)}, found Void"))],
       help_lines: [
-        "an `if` without `else` gives no value: when the condition is false, there is none",
+        case d.kind {
+          .If => "an `if` without `else` gives no value: when the condition is false, there is none",
+          .Cond => "a `cond` without a last arm `_ => ...` gives no value: when no condition is true, there is none",
+        },
       ],
     },
     .NotCallable(d) => simple_error(
@@ -108,7 +168,11 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
     },
     .UndefinedVar(d) => .{
       severity: .Error,
-      title: "undefined variable `${d.name}`",
+      title: if d.is_called {
+        "there is no function `${d.name}`"
+      } else {
+        "undefined variable `${d.name}`"
+      },
       labels: [primary(d.span, .None)],
       help_lines: name_help(d.name, d.hint),
     },
@@ -509,12 +573,6 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
     ),
     .CircularAlias(d) => simple_error("circular type alias: `${d.name}`", d.span, .None),
     .EmptyTypePath(d) => simple_error("empty type path", d.span, .None),
-    .MissingCondDefault(d) => .{
-      severity: .Error,
-      title: "cond expression used as a value must have a default arm",
-      labels: [primary(d.span, .None)],
-      help_lines: ["add a `_ => ...` arm as the last arm"],
-    },
     .CondDefaultNotLast(d) => .{
       severity: .Error,
       title: "`_ =>` arm must be the last arm in a cond expression",
@@ -721,9 +779,22 @@ fn name_help(name: String, hint: NameHint) Vector<String> {
     .Assigned => [
       "`${name} := ...` declares a variable, and `=` only gives a new value to one that is there",
     ],
+    .MethodOfArgument(m) => {
+      receiver := m.argument.unwrap_or("value")
+      more := if m.has_more {
+        "..."
+      } else {
+        ""
+      }
+      ["`${name}` is a method: write `${receiver}.${name}(${more})`"]
+    },
     .Similar(other) => case other_languages.word_help(name) {
       .Some(text) => [text],
       .None => ["did you mean `${other}`?"],
+    },
+    .Method => case other_languages.word_help(name) {
+      .Some(text) => [text],
+      .None => ["`${name}` is a method: `fn(x) { x.${name}() }` is a function that calls it"],
     },
     .NoHint => case other_languages.word_help(name) {
       .Some(text) => [text],
@@ -929,7 +1000,9 @@ test "TypeMismatch: primary label contains expected and found types" {
 }
 
 test "UndefinedVar: title contains the variable name" {
-  kind := DiagKind.Error(.UndefinedVar(.{ span: s(4, 7), name: "foo", hint: .NoHint }))
+  kind := DiagKind.Error(
+    .UndefinedVar(.{ span: s(4, 7), name: "foo", hint: .NoHint, is_called: false }),
+  )
   r := to_report(kind, no_names)
 
   case r.severity {
@@ -1161,7 +1234,9 @@ test "type names within other types come from the snapshot" {
 }
 
 test "primary label span matches the diagnostic span" {
-  kind := DiagKind.Error(.UndefinedVar(.{ span: s(7, 14), name: "bar", hint: .NoHint }))
+  kind := DiagKind.Error(
+    .UndefinedVar(.{ span: s(7, 14), name: "bar", hint: .NoHint, is_called: false }),
+  )
   r := to_report(kind, no_names)
   try assert.equal(r.labels[0].span.start(), 7)
   try assert.equal(r.labels[0].span.end(), 14)

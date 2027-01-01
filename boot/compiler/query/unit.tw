@@ -13,6 +13,7 @@ use compiler.imports
 use compiler.imports.{DependencyPlan}
 use compiler.lint
 use compiler.lint_finding.{LintFinding}
+use compiler.lost_changes.{with_lost_changes}
 use compiler.lost_updates.{lost_updates}
 use compiler.lower_core.{LowerResult}
 use compiler.mono_type.{MonoType}
@@ -34,6 +35,7 @@ use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
 use compiler.signature_needs
 use compiler.similar_names
 use compiler.test_blocks
+use compiler.uncalled_main.{uncalled_main}
 use compiler.unused_imports
 use compiler.unused_values
 use lib.query.keys
@@ -743,18 +745,24 @@ fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResul
   // Structural lints (L3/L4) from the AST visitor + type-dependent lints
   // (L2, …) collected by the checker.
   text := input.source.text
-  dropped := unused_values.with_unused_values(
-    checked.lints,
-    checked.unused_values,
-    checked.env,
-    checked.type_map,
+  known := unused_values.known(
+    input.parsed.module,
+    checked,
     text,
+    collect dep in input.dep_plan.dependencies {
+      if dep.kind != .Prelude {
+        continue
+      }
+      dep.canonical_path
+    },
   )
+  dropped := with_lost_changes(known.with_unused_values(), input.parsed.module, known)
   findings := lint
     .lint_module(input.parsed.module, checked.env, checked.type_map, text)
     .concat(dropped)
     .concat(lost_updates(input.parsed.module, checked, text))
     .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(uncalled_main(input.parsed.module))
     .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
   .{
     rewrites: collect rw in checked.rewrites {

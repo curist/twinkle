@@ -931,8 +931,7 @@ each([1, 2], fn(x) { x * 2 })         // the closure is a `fn(Int) Void`
   an annotated binding or a declared result;
 * at the end of the body of a `for`;
 * in the branches of an `if` and the arms of a `case` or `cond` that stand in one of these
-  places, and in those of an `if` without `else` or a `cond` without a last arm that takes
-  everything, which have no value anywhere.
+  places, with or without an `else` or a last arm that takes everything.
 
 A block in one of these places passes this on to its last expression. The branches and arms need
 not have the same type there:
@@ -1142,6 +1141,11 @@ found; otherwise the entry file's directory is the root (single-file scripts).
 `println`, `Vector`, `Dict`, `Set`, `String`, `Range`, etc.) is always implicitly
 in scope — no `use` needed. Richer stdlib modules require an explicit `use @...`.
 
+The functions of the prelude are methods of its types: `xs.len()`, or `Vector.len` as a value. `len(xs)`
+is an error. These functions are called by their name alone: `print`, `println`, `eprint`, `eprintln`
+and `error`, which take any value that has a text, and `range`, `range_from` and `range_step`, which
+make a `Range` from numbers.
+
 **Aliasing** is required when two imports share the same last-segment name;
 importing two same-identifier modules without `as` is a compile-time error:
 
@@ -1245,7 +1249,7 @@ Wildcard imports (`use foo.*`) will never be supported.
 
 * A function or top-level binding of the module hides an imported function or value of the
   same name. It is still available through its module: `use e` and `e.x`.
-* An imported function or value hides a prelude function of the same name.
+* An imported function or value hides a prelude function of the same name, such as `error`.
 * Declaring a type with the name of an imported type is a compile-time error.
 * So is giving one name to two imported things, of two modules or of one, as in
   `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one
@@ -1662,7 +1666,22 @@ if x > 0 { a } else { b }     // expression
 ```
 
 The branches have the same type, unless the value is not used: as a statement, or at the end of a
-function that returns `Void`, they may have any types (§7.10). An `if` without `else` has no value.
+function that returns `Void`, they may have any types (§7.10).
+
+An `if` without `else` has nothing to give when its condition is false. So where its value is used, its
+branch has to be `Void` too, or not complete. Anything else would be a value in one case and none in the
+other, and is an error:
+
+```tw fragment
+x := if c { 1 }                      // error: add an `else`
+println("${if c { 1 }}")             // error
+fn f(c: Bool) { if c { 1 } }         // error: this is the result of `f`
+fn g(c: Bool) Void { if c { 1 } }    // fine: the value is dropped
+if c { 1 }                           // fine
+y := if c { println("a") }           // fine: `Void` in both cases
+```
+
+A `cond` without a last arm `_ => ...` follows the same rule.
 
 ### `case`
 
@@ -1722,11 +1741,10 @@ As with `if`, the arms have the same type, unless the value is not used (§7.10)
 ### `cond`
 
 Multi-way conditional; the first arm whose boolean condition is `true` wins, with
-`_` as default. As an **expression** a `_` arm is required for exhaustiveness; in
-statement position it may be omitted (the `cond` evaluates to `Void` if nothing
-matches). `return`/`break`/`continue` are allowed as terminal arm bodies; use a
-block for multi-statement bodies. `cond` nests. The arms have the same type, unless the
-value is not used (§7.10).
+`_` as default. Without a `_` arm there is no value when nothing matches, as with an `if`
+without `else`. So where the value is used, a `_` arm is required, unless all arms are `Void`.
+`return`/`break`/`continue` are allowed as terminal arm bodies; use a block for multi-statement
+bodies. `cond` nests. The arms have the same type, unless the value is not used (§7.10).
 
 ```tw fragment
 result := cond {
@@ -2402,9 +2420,13 @@ exception — they may use either case (e.g. `Math` or `console`).
 
 There is **no** `SCREAMING_SNAKE_CASE` for constants: a module global is an ordinary
 value binding, so `max_retries := 5` is legal but `MAX_RETRIES := 5` is a parse
-error — the parser reads `MAX_RETRIES` as a type name. (A host object bound with
+error, which proposes `max_retries`. (A host object bound with
 `extern Math { ... }` may be `PascalCase`, but the Twinkle *values* it exports are
 still bound to lowercase names, e.g. `pub pi := 3.14159`.)
+
+The rule holds where a name is made: in a declaration, for a type parameter, a parameter, the
+variables of a loop, and for the name after `as` in an import. The name of anything but a type or a
+variant can also start with an underscore.
 
 ### Parser disambiguation
 

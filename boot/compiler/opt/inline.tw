@@ -379,7 +379,7 @@ fn saves(inl: Inliner, h: Helper, b: Binding) Bool {
 }
 
 // Adds the records of `expr` to the traffic, if that is asked for: if a helper with records is called.
-fn follow(inl: Inliner, expr: AnfExpr, in_loop: Bool) {
+fn follow(inl: Inliner, expr: AnfExpr, in_loop: Bool) Void {
   helpers := inl.helpers.with_records
   if calls_helper(expr, helpers, in_loop) {
     inl.traffic.update(fn(t) { traffic_in(expr, helpers, t).through_copies() })

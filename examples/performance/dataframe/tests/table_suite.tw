@@ -21,7 +21,7 @@ pub fn suite() {
       "from_columns sets nrows and rejects ragged columns",
       fn() {
         t := sample()
-        ok1 := try assert.equal(t.nrows, 3)
+        try assert.equal(t.nrows, 3)
         bad := table.from_columns(["a", "b"], [column.int_col([1]), column.int_col([1, 2])])
         assert.is_err(bad)
       },
@@ -38,7 +38,7 @@ pub fn suite() {
       "select keeps and orders the requested columns",
       fn() {
         t := try sample().select(["name"])
-        ok1 := try assert.equal(t.names, ["name"])
+        try assert.equal(t.names, ["name"])
         assert.equal(column.as_strs(try t.column("name")), ["a", "b", "c"])
       },
     )
@@ -60,8 +60,8 @@ pub fn suite() {
       "take gathers rows across all columns",
       fn() {
         t := sample().take([2, 0])
-        ok1 := try assert.equal(column.as_ints(try t.column("id")), [3, 1])
-        ok2 := try assert.equal(column.as_strs(try t.column("name")), ["c", "a"])
+        try assert.equal(column.as_ints(try t.column("id")), [3, 1])
+        try assert.equal(column.as_strs(try t.column("name")), ["c", "a"])
         assert.equal(t.nrows, 2)
       },
     )
@@ -69,7 +69,7 @@ pub fn suite() {
       "head returns the first n rows",
       fn() {
         t := sample().head(2)
-        ok1 := try assert.equal(t.nrows, 2)
+        try assert.equal(t.nrows, 2)
         assert.equal(column.as_ints(try t.column("id")), [1, 2])
       },
     )
@@ -78,9 +78,9 @@ pub fn suite() {
       fn() {
         none := sample().head(-1)
         all := sample().head(99)
-        ok1 := try assert.equal(none.nrows, 0)
-        ok2 := try assert.equal(column.as_ints(try none.column("id")), [])
-        ok3 := try assert.equal(all.nrows, 3)
+        try assert.equal(none.nrows, 0)
+        try assert.equal(column.as_ints(try none.column("id")), [])
+        try assert.equal(all.nrows, 3)
         assert.equal(column.as_ints(try all.column("id")), [1, 2, 3])
       },
     )
@@ -88,7 +88,7 @@ pub fn suite() {
       "display renders a header and rows",
       fn() {
         s := sample().display()
-        ok1 := try assert.str_contains(s, "id")
+        try assert.str_contains(s, "id")
         assert.str_contains(s, "name")
       },
     )

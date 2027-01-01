@@ -5,6 +5,7 @@
 //! formatting at emit time. Rendering happens at the CLI or LSP boundary.
 
 use compiler.mono_type.{MonoType}
+use compiler.spelling.{Named}
 
 use .missing_arms.{MissingArms}
 use .report.{SuggestedFix}
@@ -38,6 +39,10 @@ pub type NameHint = {
   Assigned,
   // There is a module `@std.name`, and the name is used as one.
   LibraryModule,
+  // It is called, and is a method of its first argument.
+  MethodOfArgument(.{ argument: String?, has_more: Bool }),
+  // It is used as a value, and is a method.
+  Method,
 }
 
 /// Something that is written as in another language, and not valid here.
@@ -129,9 +134,16 @@ pub type Habit = {
 /// A value that has to become text, and why its type does not allow that.
 pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
 
+/// What has a value only in some cases: an `if` without `else`, or a `cond` without a last arm that always runs.
+pub type HalfKind = { If, Cond }
+
 pub type ErrorDiag = {
-  // An `if` without `else`, where a value is expected.
-  NoElse(.{ span: Span, expected: MonoType }),
+  // The name of a type or variant starts in lowercase, or another one in uppercase.
+  WrongSpelling(.{ span: Span, name: String, named: Named }),
+  // An `if` or `cond` at `span` whose value is used, though there is only one in some cases, as `value`.
+  HalfValue(.{ span: Span, value: Span, kind: HalfKind }),
+  // An `if` or `cond` at `span` that gives nothing in some cases, where a value is expected.
+  SometimesVoid(.{ span: Span, expected: MonoType, kind: HalfKind }),
   NotCallable(.{ span: Span, ty: MonoType }),
   // `is_literal` is set for a literal, which somebody writes differently instead of converting it.
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType, is_literal: Bool }),
@@ -141,7 +153,7 @@ pub type ErrorDiag = {
   WantedWholeLiteral(.{ span: Span, expected: MonoType, value: Float }),
   // An `Int` literal where a `Float` is expected.
   WantedFloatLiteral(.{ span: Span, value: Int }),
-  UndefinedVar(.{ span: Span, name: String, hint: NameHint }),
+  UndefinedVar(.{ span: Span, name: String, hint: NameHint, is_called: Bool }),
   UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
@@ -223,7 +235,6 @@ pub type ErrorDiag = {
   AnonymousTypeNotAllowed(.{ span: Span }),
   CircularAlias(.{ span: Span, name: String }),
   EmptyTypePath(.{ span: Span }),
-  MissingCondDefault(.{ span: Span }),
   CondDefaultNotLast(.{ span: Span }),
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
@@ -285,7 +296,9 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
-      .NoElse(d) => d.span,
+      .WrongSpelling(d) => d.span,
+      .HalfValue(d) => d.span,
+      .SometimesVoid(d) => d.span,
       .NotCallable(d) => d.span,
       .BareReturn(d) => d.span,
       .WantedWholeLiteral(d) => d.span,
@@ -344,7 +357,6 @@ pub fn span(kind: DiagKind) Span {
       .AnonymousTypeNotAllowed(d) => d.span,
       .CircularAlias(d) => d.span,
       .EmptyTypePath(d) => d.span,
-      .MissingCondDefault(d) => d.span,
       .CondDefaultNotLast(d) => d.span,
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
@@ -400,7 +412,7 @@ test "has_errors is true when any error present" {
 }
 
 test "has_errors is true when errors mixed with warnings" {
-  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x", hint: .NoHint }))
+  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x", hint: .NoHint, is_called: false }))
   w := DiagKind.Warning(.UnusedImport(.{ span: s(4, 9), binding: "unused", acts_on_load: false }))
   try assert.is_true(has_errors([w, e]))
 }
@@ -412,7 +424,9 @@ test "span from Error.ParseError" {
 }
 
 test "span from Error.UndefinedVar" {
-  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo", hint: .NoHint }))
+  k := DiagKind.Error(
+    .UndefinedVar(.{ span: s(5, 8), name: "foo", hint: .NoHint, is_called: false }),
+  )
   try assert.equal(k.span().start(), 5)
   try assert.equal(k.span().end(), 8)
 }

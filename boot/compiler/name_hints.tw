@@ -26,7 +26,11 @@ pub fn for_value(env: ResolvedEnv, name: String, locals: Vector<String>) NameHin
 
   case similar_names.closest(name, locals.concat(known)) {
     .Some(similar) => .Similar(similar),
-    .None => .NoHint,
+    .None => if is_builtin_method(env, name) {
+      .Method
+    } else {
+      .NoHint
+    },
   }
 }
 
@@ -95,6 +99,29 @@ pub fn for_member(env: ResolvedEnv, ty: MonoType, name: String) String? {
       "${found}()"
     },
   )
+}
+
+/// Whether a value of type `ty` has the method, and it can be called here.
+pub fn has_method(env: ResolvedEnv, ty: MonoType, name: String) Bool {
+  method_names(env, ty).contains(name)
+}
+
+// Whether a builtin type has a method of this name.
+fn is_builtin_method(env: ResolvedEnv, name: String) Bool {
+  builtin_types := [
+    "Int",
+    "Float",
+    "Bool",
+    "Byte",
+    "String",
+    "Vector",
+    "Dict",
+    "Option",
+    "Result",
+    "Iterator",
+    "Set",
+  ]
+  builtin_types.any(fn(owner) { usable_methods(env, env.methods_of(owner)).contains(name) })
 }
 
 fn method_names(env: ResolvedEnv, ty: MonoType) Vector<String> {
