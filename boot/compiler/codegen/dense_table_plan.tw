@@ -110,10 +110,14 @@ pub fn dense_table_plan(arms: Vector<PreparedMatchArm>) DenseTablePlan? {
     return .None
   }
 
+  // Two numbers can be so far apart that the span is no `Int`. Half of it always is one.
+  if max_val / 2 - min_val / 2 > max_span {
+    return .None
+  }
+
   span := max_val - min_val + 1
 
-  // Two numbers can be so far apart that the span is no `Int`. It is less than 1 then.
-  if span < 1 or span > explicit_count * 4 or span > max_span {
+  if span > explicit_count * 4 or span > max_span {
     return .None
   }
 

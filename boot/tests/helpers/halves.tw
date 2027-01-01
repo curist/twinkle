@@ -298,7 +298,7 @@ fn with_changed(name: String, make: Vector<Instr>, op: Instr, gives: fn(Int) Int
 }
 
 fn without_sign(n: Int, by: Int) Int {
-  n >> by & (1 << 64 - by) - 1
+  n >> by & ~(-1 << 64 - by)
 }
 
 cut: Vector<Instr> = [.I32WrapI64, .I64ExtendI32U]

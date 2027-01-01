@@ -811,7 +811,7 @@ fn lines_used_from(p: Places, alive: Vector<Bool>, place: Int, block: Address) U
         ones := if count == 64 {
           -1
         } else {
-          (1 << count) - 1
+          ~(-1 << count)
         }
         words[line / 64] = words[line / 64] | ones << line % 64
         line = line + count
