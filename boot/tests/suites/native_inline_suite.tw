@@ -6,6 +6,7 @@ use @std.testing as runner
 
 use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.compile.{compile}
+use compiler.codegen.native.failures.{failures}
 use compiler.codegen.native.inline_choice.{Limits, chosen}
 use compiler.codegen.native.inline_order.{callees_first}
 use compiler.codegen.native.make_ssa.{Signatures, program_of}
@@ -425,6 +426,104 @@ fn test_checks_stay() Result<Void, String> {
   assert.equal((found.len(), checks(found)), (1, 2))
 }
 
+// ── The order of the code ──────────────────────────────────────────────
+
+failing :=
+  \\fn inverses(n: Int) Int {
+  \\  sum := 0
+  \\  for n > 0 {
+  \\    n = n - 1
+  \\    sum = sum + 100 / n
+  \\  }
+  \\  sum
+  \\}
+  \\
+  \\pub fn sums(n: Int) Int {
+  \\  for i in 1..n {
+  \\    n = n + inverses(i) + 1 / (i - 3)
+  \\  }
+  \\  n
+  \\}
+
+// What fails in a body is behind the whole caller, and still knows whose it is.
+fn test_failures_of_bodies_are_behind_the_caller() Result<Void, String> {
+  all := try native_programs.compiled_in_place(
+    failing,
+    [.{ function: "sums", args: [.I(5)] }],
+    chosen,
+  )
+  f := all.functions.find(fn(f) { f.name == native_programs.symbol("sums") }).unwrap()
+  fails := failures(f)
+  first := fails.position(fn(b) { b }).unwrap()
+  try assert.ok(fails.drop(first).all(fn(b) { b }), "a failure is not behind the rest")
+  places := (collect b in f.blocks.drop(first) {
+    f.sites[b.span.number].function.unwrap_or("")
+  })
+    .sort()
+    .dedup()
+  assert.equal(places, ["", native_programs.symbol("inverses")])
+}
+
+/// Goes round as long as `question` gives something else than 0.
+fn while_loop(question: Vector<Instr>, body: Vector<Instr>) Instr {
+  .Block(
+    "done",
+    .None,
+    [
+      .Loop(
+        "again",
+        .None,
+        question.concat([.I32Eqz, .BrIf("done")]).concat(body).append(.Br("again")),
+      ),
+    ],
+  )
+}
+
+// Each of the loops asks at its end, also the one that came in with a body, and where the question is a body. So none has a jump back without a
+// condition.
+fn test_loops_of_bodies_ask_at_their_end() Result<Void, String> {
+  less := fn(i: Int) {
+    [.LocalGet(i), n(1), .I64Sub, .LocalSet(i)]
+  }
+  is_more := func("is_more", 1, [.LocalGet(0), n(0), .I64GtS])
+  is_more.results = [.I32]
+  bits := func(
+    "bits",
+    1,
+    [
+      while_loop(
+        [.LocalGet(0), .Call("is_more")],
+        [Instr.LocalGet(0), .LocalGet(1), .I64Xor, .LocalSet(1)].concat(less(0)),
+      ),
+      .LocalGet(1),
+    ],
+  )
+  f := func(
+    "f",
+    2,
+    [
+      while_loop(
+        [.LocalGet(0), .Call("is_more")],
+        [Instr.LocalGet(0), .Call("bits"), .LocalGet(2), .I64Add, .LocalSet(2)].concat(less(0)),
+      ),
+      .LocalGet(2),
+    ],
+  )
+  found := try in_place([f, bits, is_more], ["f"], chosen)
+  try assert.equal(found.len(), 1)
+  piece := try compile(found[0], .{ cpu: .Arm64, system: .MacOs })
+  jumps := 0
+  for at in 0..piece.bytes.len() / 4 {
+    word := read_number(piece.bytes, 4 * at, 4)
+    try assert.ok(word >> 25 != 0xB, "a jump back without a condition at ${at}")
+    is_back := (word >> 23 & 1) == 1
+    if word >> 24 == 0x54 and is_back {
+      jumps = .inc()
+    }
+  }
+  assert.equal(jumps, 2)
+}
+
 // ── The stack ──────────────────────────────────────────────────────────
 
 // Functions that call themselves, and others with many values.
@@ -571,6 +670,8 @@ pub fn suite() runner.Suite {
     .test("random functions", test_random_functions)
     .test("large functions are only moved", test_large_functions_are_only_moved)
     .test("checks whether a task has to stop stay", test_checks_stay)
+    .test("failures of bodies are behind the caller", test_failures_of_bodies_are_behind_the_caller)
+    .test("loops of bodies ask at their end", test_loops_of_bodies_ask_at_their_end)
     .test("recursion takes no more stack", test_recursion_takes_no_more_stack)
     .test("callees come first", test_callees_come_first)
     .test("the only call of a function", test_only_call)

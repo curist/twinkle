@@ -25,11 +25,14 @@ BUILD = 'machine code'
 OPTIONS[BUILD] = []
 INLINE = 'compiler/codegen/native/inline.tw'
 SITES = 'compiler/codegen/native/sites.tw'
+ENCODE = 'compiler/codegen/native/arm64/encode.tw'
 MISTAKES = [
     ('nobody knows who called a function in a function that is in place', (SITES, 's.call.behind(first)', 'call')),
     ('a function in place is still there when it has called another one at its end',
      (INLINE, 'op: .Call(callee, args), span: s.span }', 'op: .Call(callee, args), span: b.span }')),
     ('a function that is in place of the last call comes back', (INLINE, 'w.sites_for(body, call, false)', 'w.sites_for(body, call, true)')),
+    ('a question that is written again at the end of a loop has no place',
+     (ENCODE, 'b.code.concat(start.code)', 'b.code.concat(start.code.map(fn(i) { (i._0, nowhere) }))')),
     ('a function in place counts as its caller', (INLINE, 'in_source := f.sites.len() > 0', 'in_source := false')),
 ]
 

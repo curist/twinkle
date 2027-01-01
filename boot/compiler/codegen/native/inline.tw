@@ -115,7 +115,7 @@ fn with_new(s: Step, new: Vector<Value>) Step {
   s
 }
 
-/// About how many instructions it becomes, without those on ways that end in an error, for which there is `ends_in_error`. What is larger than
+/// About how many instructions it becomes, without those on ways that end in an error, for which there is `failures`. What is larger than
 /// `most` is not counted to its end.
 pub fn size_of(f: Function, is_cold: Vector<Bool>, most: Int) Int {
   size := 0
@@ -152,26 +152,6 @@ pub fn size_of(f: Function, is_cold: Vector<Bool>, most: Int) Int {
 /// What a call costs besides the function: an instruction for each argument, and the call.
 pub fn size_of_call(_: Callee, args: Int) Int {
   args + 1
-}
-
-/// For each block whether all ways from there end in an error.
-pub fn ends_in_error(f: Function) Vector<Bool> {
-  out := Vector.make(f.blocks.len(), false)
-  for k in 1..f.blocks.len() + 1 {
-    at := f.blocks.len() - k
-
-    // A loop that goes round does not end.
-    out[at] = case f.blocks[at].end {
-      .Trap(_) => true,
-      .Never => true,
-      .Return(_) => false,
-      .TailCall(_, _) => false,
-      .Go(jump) => jump.to.id > at and out[jump.to.id],
-      .Branch(_, yes, no) => out[yes.id] and out[no.id],
-      .Choose(_, blocks, other) => out[other.id] and blocks.all(fn(b) { out[b.id] }),
-    }
-  }
-  out
 }
 
 // ── Putting in place ───────────────────────────────────────────────────
@@ -371,6 +351,7 @@ fn call(w: Writing, body: Body, args: Vector<Value>, s: Step) Writing {
           results = .append(.{ id: w.kinds.len() })
           w.kinds = .append(kind)
         }
+
         // The body would be left here, and its caller goes on behind the call. So that is who a trace names.
         w.steps = .append(.{ results, op: .Call(callee, args), span: s.span })
         given = .Some(results)

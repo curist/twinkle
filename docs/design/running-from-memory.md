@@ -5,13 +5,16 @@ What is said here about systems was tried, on macOS 27 with arm64 and in a Linux
 
 ## What it is for
 
+**The goal behind it: one file `twk` that runs, tests and builds programs, with nothing else to install.** A C compiler is then an extra, for the fastest and smallest programs and for projects with C files of their own.
+
 `twk run app.tw` compiles in memory and runs. It needs no C compiler and leaves no file behind. For whoever uses it, nothing else changes: arguments, input, output, signals, exit code and errors are those of `twk run` today.
 
 **Settled by the author:**
 
 - It runs from memory and compiles each time. The image never goes through a file on a disk.
 - Linux on arm64 comes before C libraries.
-- `twk build --native` keeps clang or zig with `-O2`, for the fastest program. A program file of our own machine code is postponed.
+- `twk build --native` keeps clang or zig with `-O2`, for the fastest program.
+- A program file of our own machine code comes [right after](#a-program-file-without-a-c-compiler) `twk run` and `twk test` on macOS.
 - Until our code can do all that is needed, some programs go through the C compiler as today, see [What still goes through C](#what-still-goes-through-c).
 - The `twk` from npm stays on V8.
 
@@ -260,7 +263,7 @@ There is one compiler with one path. The same source also makes the `twk` with D
 
 ## A program file without a C compiler
 
-**Postponed by the author, and tried in small: it works, without compiler, linker or `codesign`.** `twk build --native` stays on clang or zig, which make faster programs.
+**Tried in small: it works, without compiler, linker or `codesign`.** `twk build --native` stays on clang or zig, which make faster and smaller programs. In the end our own code is the default, see [the commands](#the-commands-in-the-end).
 
 **How:** `twk` brings along the runtime as a finished program that only misses its code, the **base**. To build is to copy it and add the image.
 
@@ -299,8 +302,9 @@ Each step works on its own, and `twk run` stays as it is until step 5.
 | 4 | **The loader in a program that uses `start_image`,** and the hash. `twk` does not use it yet, and gets no hidden command: a small program in `boot/tests` compiles a file and starts it | `machine_code_programs.py` and the fuzzer with that program |
 | 5 | **`twk run`,** by the rule above | `run_check.py` and the tests below |
 | 6 | **`twk test`** | `tests_check.py`, both ways of the report |
-| 7 | **Linux on arm64** | The same tests in the container |
-| 8 | **C libraries,** after their own design. **x86-64** independently of it | |
+| 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
+| 8 | **Linux on arm64,** in memory and as a file | The same tests in the container |
+| 9 | **C libraries and callbacks,** after their own design. **x86-64** independently of it | |
 
 Linux comes before C libraries, since it is smaller. One thing has to be decided there: our code for tasks uses an instruction (`casal`) that every Apple processor has, but not every older one for Linux, such as the one in a Raspberry Pi 4. Either we demand it and say so when `twk` starts, or we write the longer form for all.
 Otherwise nothing is unclear: memory is written first and then made executable with `mprotect`, which worked in the container. A system with stricter rules, such as SELinux, was not tried.
@@ -346,3 +350,17 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 - `tools/native/trials/code_in_memory.c`: `MAP_JIT`, with and without the entitlement.
 
 By hand, and to become tests with the steps above: `ps` and the arguments, `twk` replaced and deleted, a sandbox, a file without permission to be read, a debugger.
+
+## The commands in the end
+
+**Decided by the author: `twk build app.tw` makes a program for this machine, with our own code. Wasm is then behind a flag.** So the three commands `run`, `test` and `build` use the same code generator, and none needs a C compiler.
+
+| | Makes |
+| --- | --- |
+| `twk build app.tw` | A program, by our own generator |
+| with a flag for Wasm | What `twk build` makes today |
+| with a flag for the C compiler | The fastest and smallest program, by clang or zig. Today `--native` |
+
+**When:** the default changes when our generator can do all that a program may need on macOS and Linux. Before that, `twk build` would refuse some programs or give another kind of result for them. Until then the new way has a flag of its own.
+
+**Open:** the names of the flags, whether `-o app.wasm` alone is enough to ask for Wasm, and what the `twk` from npm does, which runs on V8 and has no base program with it.

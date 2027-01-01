@@ -151,6 +151,25 @@ fn seen(n: Int) Int {
   sum
 }
 
+fn weight(n: Int) Int {
+  if n < 0 {
+    return weight(-n)
+  }
+  sum := invert(n)
+  for i in 0..n {
+    sum = sum + i
+  }
+  sum
+}
+
+// Fails in the second round, whose question can be at the end of the loop.
+fn rounds(n: Int) Int {
+  for weight(n) > 0 {
+    n = n - 1
+  }
+  n
+}
+
 kind := proc.args()[1]
 result := cond {
   kind == "map" => [2, 1, 0].map(fn(x) { invert(x) }).len(),
@@ -180,6 +199,7 @@ result := cond {
   kind == "loop of calls" => count_down(5),
   kind == "each other" => ping(6),
   kind == "recursion" => sum_down(5),
+  kind == "question of a loop" => rounds(1) + 1,
   kind == "deep" => sum_down(200),
   kind == "deep in turns" => [1].map(fn(x) { 1 + ping(40 * x) }).len(),
   kind == "put in place" => around(9),

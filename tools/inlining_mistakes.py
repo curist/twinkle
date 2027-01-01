@@ -16,6 +16,7 @@ import compiler_mistakes
 
 INLINE = 'compiler/codegen/native/inline.tw'
 CHOICE = 'compiler/codegen/native/inline_choice.tw'
+MAKE = 'compiler/codegen/native/make_ssa.tw'
 ORDER = 'compiler/codegen/native/inline_order.tw'
 
 SUITES = ['native_inline']
@@ -41,6 +42,10 @@ MISTAKES = [
      'w = .finish(b.end.renumbered(place), b)', 'w = .finish(b.end, b)'),
     ('checks are left out', INLINE,
      'for s in b.steps {\n    s.span =', 'for s in b.steps.filter(fn(s) { s.op != .Check }) {\n    s.span ='),
+    ('failures of bodies stay in the middle of the caller', MAKE,
+     'with_failures_behind(with_choices(without_unused(f)))', 'with_choices(without_unused(f))'),
+    ('loops of bodies jump back to their question', 'compiler/codegen/native/arm64/encode.tw',
+     'if asks and words <= most_copied {', 'if false {'),
     # Which ones
     ('calls on ways that end in an error too', CHOICE,
      'if is_cold[at] {\n        return .None', 'if false {\n        return .None'),

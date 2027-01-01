@@ -1,6 +1,7 @@
 //! Which calls get the function in their place, and which functions are left behind that.
 
-use compiler.codegen.native.inline.{Body, body_of, ends_in_error, size_of, with_bodies}
+use compiler.codegen.native.failures.{failures}
+use compiler.codegen.native.inline.{Body, body_of, size_of, with_bodies}
 use compiler.codegen.native.inline_order.{CalleesFirst, callees_first}
 use compiler.codegen.native.known_values.{WithoutKnown}
 use compiler.codegen.native.make_ssa.{known_of, make_first}
@@ -78,7 +79,7 @@ fn with_callees(c: Choosing, i: Int, f: Function, found: Vector<Body?>) Function
   if bodies.len() == 0 {
     return f
   }
-  is_cold := ends_in_error(f)
+  is_cold := failures(f)
 
   size := size_of(f, is_cold, largest)
   room := Cell.new(c.limits.growth.max(size * c.limits.growth / 100))
@@ -113,7 +114,7 @@ fn body(c: Choosing, i: Int, f: Function, as_made: Function) Body? {
     c.limits.copied
   }
   most := limit + f.blocks[0].params.len() + 1
-  size := size_of(f, ends_in_error(f), most)
+  size := size_of(f, failures(f), most)
   if size > most {
     return .None
   }

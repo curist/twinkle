@@ -321,7 +321,7 @@ The functions of the compiler need 38.9 G instructions now where clang's need 30
 - **What remembering cures:** the third and more checks of one index in `bubble`, `int_read_by_index` and `float_write_in_order` are gone. Its third step also takes the second reads in `bubble`, and a second read of the same byte in `sum_numbers`. It does nothing for `count_words` and `scanner_states`.
 - **What needs merging of functions:** `count_words`, `sum_numbers` and the largest part of `scanner_states`.
 - **What neither of them cures:** checks that follow from the limits of a loop, what is the same in each round, and a call of the function itself at its end, which could be a jump to its start behind the place where registers are saved.
-- **In all of these loops a check jumps over its trap,** each time and for each check, and the loop ends with a jump back to its question. In `bubble` ours has only 12% more instructions than clang apart, but needs 80% more cycles. Clang has all traps behind the function, so that a right index does not jump. This was not measured, but it is the first thing to try.
+- **In all of these loops a check jumps over its trap,** each time and for each check, and the loop ends with a jump back to its question. In `bubble` ours has only 12% more instructions than clang apart, but needs 80% more cycles. Clang has all traps behind the function, so that a right index does not jump. That was the reason, see [What mostly happens goes straight on](#what-mostly-happens-goes-straight-on).
 
 **How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
@@ -386,6 +386,7 @@ The types are in `boot/compiler/codegen/native/`. A slice of the generator goes 
 | Step | File | Checked by |
 | --- | --- | --- |
 | SSA from the variables and nested blocks | `make_ssa.tw`, `unused.tw` | `check_ssa.tw`, an evaluator in the tests, Wasm |
+| Failures behind the rest | `failures.tw` | `check_ssa.tw`, and a test of the order |
 | Instructions, from the end to the start | `arm64/select.tw` | running them |
 | How long values live, registers, moves | `lifetimes.tw`, `registers.tw`, `moves.tw` | `check_registers.tw`, which follows each value to each read |
 | Bytes | `arm64/encode.tw` | words that clang's assembler gave |
@@ -451,7 +452,6 @@ Seen in the code, for stage 2:
 
 - Constants are made again in each round of a loop, and `x * 1 + 0` of `for i in 0..n` is calculated. The second one belongs into the optimizer, for all backends.
 - A jump back can load a value into a register that is given up before anybody reads it.
-- The blocks of traps are in the middle of the code.
 
 ### What of the runtime depends on the program
 
@@ -716,6 +716,62 @@ The first two need no knowledge of writes at all, so they are the safest, and th
 | 2. What nobody can change | -2.0% | -7.2% | -0.7% | in the noise |
 
 The code of the compiler is 4% smaller. A comparison without a known answer is made again, since comparing and jumping is as cheap as jumping by a remembered answer. To remember it changed nothing.
+
+## What mostly happens goes straight on
+
+January 1, 2027. Two rules for the order of the code, in place of one for each kind of check.
+
+**1. Failures are behind the rest** (`failures.tw`). A failure is a block from which every way ends with an error: a trap, or a call that never comes back. These blocks go to the end of the function, and `encode` turns the conditions around, which it could do already.
+The rule does not ask what was checked, so `error(..)` in the source is the same as a wrong index. It is the last step on SSA, so the evaluator and the register allocator see the new order.
+
+**2. A loop asks at its end** (`arm64/encode.tw`). Where a round ends with a jump to a question whether to go on, and that is short, the question is written there a second time. So each round has one jump, and not one back and one that is not taken. This happens when registers are given out already, so nothing else changes.
+
+**To count again:** `tools/native/machine_code_cycles.py --each NAME NAME` compares each program and each case of `awfy`, for versions that `--keep NAME` has made.
+
+**The guess about `bubble` was right.** With the first rule alone it has the same instructions as before and needs 41% to 54% less cycles, from one series of runs to the next. That is about what clang needed without merging functions, in the table further above, which was counted on another day.
+
+Cycles of the whole process against the version before, the least of 5 to 15 runs on a busy machine. Each rule on top of the one before:
+
+| | Failures behind | and loops | Instructions, both |
+| --- | --- | --- | --- |
+| `vector_updates` | -20% | -19% | -0.7% |
+| `dict_updates_int` | -9% | -14% | -0.8% |
+| `dict_updates_string` | -10% | -12% | -0.9% |
+| `records` | -1% | 0% | -1.4% |
+| `number_loops` | -21% | -25% | -3.3% |
+| `sorting` | -14% | -16% | -1.5% |
+| `dicts` | -14% | -16% | -1.1% |
+| `parser` | -28% | -25% | -2.3% |
+| `tail_calls` | -15% | -17% | -1.0% |
+| `calls` | -29% | -26% | -0.9% |
+| `strings` | -15% | -20% | -1.9% |
+| `string_search` | -16% | -16% | -0.8% |
+| `awfy`: `bubble` | -41% | -48% | -2.2% |
+| `awfy`: `mandelbrot` | +1% | -5% | -5.1% |
+| `awfy`: `sieve` | -21% | -22% | -3.3% |
+| `awfy`: `list` | 0% | +1% | -3.1% |
+| `awfy`: `queens` | -7% | -8% | -0.9% |
+| `awfy`: `permute` | -21% | -27% | -1.0% |
+| `awfy`: `towers` | -5% | -8% | +0.0% |
+| `awfy`: `bounce` | -24% | -25% | -0.4% |
+| `awfy`: `storage` | -10% | -5% | -0.8% |
+| `awfy`: `nbody` | -1% | -2% | -0.6% |
+| `awfy`: `json` | -19% | -21% | -1.5% |
+| the compiler checks its source | -7% | -7% | -0.2% |
+
+- **Instructions say nothing about the first rule:** they stay the same within 0.5% nearly everywhere, and within 1% in all programs. A jump that is taken costs a processor more than several that are not.
+- **The second rule is smaller.** A question of up to six instructions is written twice. With three it saves less, and with twelve the code gets 1.4% longer and nothing faster. The rule shows clearly in `bubble` and `number_loops`, and in most others it is within the noise of 4%. In `bubble` it was compared at two places in memory, with the same result. It also saves instructions in every program.
+- **The compiler gains 7% when it checks its source,** all of it from the first rule. When it writes itself as Wasm the noise was up to 10% on that day. Four series gave 0.4%, 4%, 5% and 7% less for the first rule, and nothing certain for the second one. That has to be counted again on a quiet machine.
+- **The register allocator is not disturbed.** The code of the compiler has as many saves to the stack as before, and 0.3% more loads. Lifetimes have holes, so a value that only a failure needs does not keep its register on the way there.
+- **The code is as long as before** (0.1% more). The tables for stack traces are about 7% larger, 70 KB for the compiler: probably because the places in the source no longer come in their order.
+- **Making the code costs the same.** Our generator needs 82,576 M instructions for the whole compiler before and 81,896 M after, which is the same within what collections add by chance. Of these, writing the bytes needs 4% more than before.
+
+**Jumps reach any distance.** A jump by one bit reaches 32 KB and one with another condition 1 MB, and a trap behind a long function can be further away. Such a jump becomes the opposite one over a jump without a condition, which reaches 128 MB. It is one mechanism for all kinds, in place of another instruction that was only for single bits.
+To find out which ones are too far, distances are measured as if all of them were. Code only gets shorter from there, so one look is enough.
+
+**Built, counted and dropped:** one trap for all checks that have the same reason and the same place in the source, which stack traces allow. That saves 200 instructions in all of the compiler. Traps of different places cannot be one, since the trace has to tell them apart.
+
+**Not done:** blocks that are only unlikely. Nothing says which those are, except for failures.
 
 ## Merging small functions into their callers
 

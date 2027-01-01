@@ -17,6 +17,7 @@ SHARED = f'{NATIVE}/shared.tw'
 ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
 CHOICES = f'{NATIVE}/choices.tw'
+FAILURES = f'{NATIVE}/failures.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
 VALUES = f'{NATIVE}/known_values.tw'
@@ -151,10 +152,19 @@ MISTAKES = [
     ('a number is turned the wrong way', MASKS, 'is_64 << 22 | turns << 16', 'is_64 << 22 | (length - turns) % length << 16'),
     ('a part that comes back is taken for one of 64 bits', MASKS, 'length > 2 and', 'length > 4 and'),
     # Jumps by one bit
-    ('a long function has short jumps', ENCODE, 'words >= reach_of_bits\n}', 'words > 2 * reach_of_bits\n}'),
-    ('a jump by one bit keeps its condition when its ways are exchanged', ENCODE, '(.JumpIfBit(a, bit, !is_one, next), to)', '(.JumpIfBit(a, bit, is_one, next), to)'),
-    ('the opposite bit in a long function', ENCODE, 'condition := if is_one {', 'condition := if !is_one {'),
+    ('a long function has short jumps', ENCODE, 'if words >= -reach and words < reach {', 'if words >= -2 * reach and words < 2 * reach {'),
+    ('a jump back is measured up to the last one that is too far', ENCODE, 'if words >= -reach and', 'if words >= -reach - 1 and'),
+    ('no function is long', ENCODE, '  words >= shortest\n', '  words >= 4 * shortest\n'),
+    ('distances are measured with short jumps', ENCODE, '(.Runs(.FarJump(i)), at)', '(.Runs(i), at)'),
+    ('the opposite of a jump by one bit is the same', ENCODE, '.JumpIfBit(a, bit, !is_one, to)', '.JumpIfBit(a, bit, is_one, to)'),
+    ('a far jump keeps its condition', ENCODE, 'word(j.or_else(j.to), fn(_) { 2 })', 'word(jump, fn(_) { 2 })'),
+    ('a far jump goes one word too far', ENCODE, 'jump_word(starts[j.to.id] - here - 1)', 'jump_word(starts[j.to.id] - here)'),
     # Rows of questions
+    # The order of blocks
+    ('failures stay where they are', FAILURES, '.Trap(_) => true,', '.Trap(_) => false,'),
+    ('a block is a failure if one of its ways is', FAILURES, 'fails[yes.id] and fails[no.id]', 'fails[yes.id] or fails[no.id]'),
+    ('only the last way of a choice counts', FAILURES, 'fails[other.id] and blocks.all(fn(to) { fails[to.id] })', 'fails[other.id]'),
+    ('jumps lead to where the blocks were', FAILURES, 'b.end = .renumbered(new)', 'b.end = b.end'),
     ('the places between the numbers lead to the first block', CHOICES, 'Vector.make(most - first + 1, r.other)', 'Vector.make(most - first + 1, r.blocks[0])'),
     ('a choice does not start at its first number', CHOICES, '    x = from_first\n', ''),
     ('questions about another value are in the same row', CHOICES, 'if next.x != r.x or', 'if'),
@@ -184,8 +194,12 @@ MISTAKES = [
     ('`or` is taken for `and`', SELECT, '.Or => (false, x, y)', '.Or => (true, x, y)'),
     ('a comparison that is turned around stays as it was', SELECT, '.Some((c, d, condition.opposite()))', '.Some((c, d, condition))'),
     ('a number that is too large goes into a comparison', SELECT, 'n < 32', 'n < 64'),
-    ('a jump keeps its condition when its ways are exchanged', ENCODE, '(Instruction.JumpIf(c.opposite(), next), to)', '(Instruction.JumpIf(c, next), to)'),
-    ('a jump over a jump stays', ENCODE, 'if o.leads_to[turned.next.unwrap().id] == o.behind[i] {', 'if false {'),
+    ('the opposite of a jump is the same', ENCODE, '.JumpIf(c.opposite(), to)', '.JumpIf(c, to)'),
+    ('a jump over a jump stays', ENCODE, 'if o.leads_to[turned.next.unwrap().id] == o.behind[i]', 'if false'),
+    ('a loop ends with a jump to its question', ENCODE, 'if asks and words <= most_copied {', 'if false {'),
+    ('a long question is written twice', ENCODE, 'if asks and words <= most_copied {', 'if asks {'),
+    ('a loop jumps over its last jump', ENCODE, '        or o.leads_to[b.next.unwrap().id] <= i {', '{'),
+    ('a loop goes on behind another question', ENCODE, '.{ code: b.code.concat(start.code), next: start.next }', '.{ code: b.code.concat(start.code), next: b.next }'),
     ('the flags are those of the opposite', ENCODE, '.Le => 4,', '.Le => 0,'),
     ('a call leaves a register alone that it destroys', INSTRUCTIONS, 'destroys: destroyed_by_calls', 'destroys: destroyed_by_calls.drop(8)'),
     ('`movk` only writes', INSTRUCTIONS, '.{ reads: [], changes: [d], writes: [], destroys: [] }', 'made(d, [])'),

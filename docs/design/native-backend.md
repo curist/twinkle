@@ -1,10 +1,9 @@
 # A native backend through C
 
-**Status: exploration, 2026-12-29. Nothing here is built.** One thing is decided: native code is
-reached by generating C, not by generating machine code ourselves. Everything else is a
-recommendation or an open choice, and [Decisions](#decisions) lists which.
+**Status: built and in use, January 2027.** `twk build --native`, and `run` and `test` of a native `twk`, work on macOS and Linux, on arm64 and x86-64. The compiler builds itself this way. Native code is
+reached by generating C. Machine code of our own is a separate [plan](../plans/machine-code.md), which takes over `twk run` and the work on C libraries. The C backend only gets fixes from here on.
 
-This is a map of the whole area: what the first version needs, what could follow, and how the
+This document began as an exploration. Some parts still read like one, and say at their place what was decided. This is a map of the whole area: what the first version needs, what could follow, and how the
 pieces depend on each other. Each stage gets its own plan in `docs/plans/` when it starts.
 
 - [Why](#why)

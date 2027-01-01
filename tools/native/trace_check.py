@@ -31,7 +31,7 @@ CASES = {
     'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
                  'first of two', 'second of two', 'capacity', 'letters'],
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
-                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep in turns',
+                   'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'question of a loop', 'deep', 'deep in turns',
                    'put in place', 'put in place by turns',
                    'library', 'library with its own error', 'without a pattern', 'too deep', 'deep before'],
     'in_place.tw': ['first call', 'second call', 'second call, in the second', 'in a loop', 'behind a loop', 'an argument that nobody reads',
