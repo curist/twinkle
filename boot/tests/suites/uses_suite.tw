@@ -28,7 +28,7 @@ fn store() cache.Store {
 
 fn test_same_as_index() Void!String {
   index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
-  found := uses.from_occurrences("/p/main.tw", index.occurrences)
+  found := uses.from_occurrences("/p/main.tw", index.occurrences, index.catch_alls)
   seen: Dict<String, Bool> = Dict.new()
 
   for site in index.occurrences {
@@ -64,7 +64,7 @@ fn test_same_as_index() Void!String {
 
 fn test_unknown_symbol() Void!String {
   index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
-  found := uses.from_occurrences("/p/main.tw", index.occurrences)
+  found := uses.from_occurrences("/p/main.tw", index.occurrences, index.catch_alls)
   assert.equal(found.of_symbol(SymbolKey.Function("/p/main.tw", "missing")).len(), 0)
 }
 

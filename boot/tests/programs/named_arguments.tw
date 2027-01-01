@@ -147,24 +147,17 @@ test "the formatter" {
 }
 
 test "the linter reads a short name as a use of the variable" {
-  for (source, rule, expected) in [
-    (
-      "use @std.fs\nuse @std.math\nfn f(math: Int) Int { math }\nx := f(math: 1)",
-      "unused-import",
-      0,
-    ),
-    // A variable that only has another name for `a` could go, but not in `f(b:)`.
-    ("fn f(b: Int) Int { b }\nfn g(a: Int) Int {\n  b := a\n  f(b:)\n}", "redundant-rebinding", 0),
-  ] {
-    try assert.equal((try lint_findings.findings_of(rule, source)).len(), expected)
+  // `n2` can become `n`, but not where it is also the name of the parameter.
+  for (call, has_edits) in [("f(n2)", true), ("f(n2: n2)", true), ("f(n2:)", false)] {
+    source := "fn f(n2: Int) Int { n2 }\nfn g(a: Int) Int {\n  n := f(a)\n  n2 := f(n)\n  ${call}\n}"
+    found := try lint_findings.findings_of("redundant-rebinding", source)
+    try assert.equal(
+      found.map(fn(finding) { finding.edits.len() > 0 }),
+      if has_edits {
+        [true]
+      } else {
+        []
+      },
+    )
   }
-
-  // A call with names stays one: the first value is not for the first parameter.
-  try assert.equal(
-    (try lint_findings.findings_of(
-      "inherent-method-call",
-      "x := String.replace(old: \"a\", s: \"b\", new_s: \"c\")",
-    )).len(),
-    0,
-  )
 }

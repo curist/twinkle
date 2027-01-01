@@ -8,8 +8,8 @@
 use @std.fs
 
 use compiler.ast.{
-  Block, Expr, FunctionDecl, Item, Pattern, RecordEntry, Stmt, TypeDecl, TypeDef, TypeExpr, TypePath,
-  argument_values,
+  Block, Expr, FunctionDecl, Item, Param, Pattern, RecordEntry, RecordField, Stmt, TypeDecl, TypeDef,
+  TypeExpr, TypePath, VariantDecl,
 }
 use compiler.function_id.{FunctionId}
 use compiler.imports
@@ -17,9 +17,11 @@ use compiler.imports.{PlannedDep}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
 use compiler.query.cache
+use compiler.query.find_inside
 use compiler.query.occurrences as occ
 use compiler.query.references
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.util.{find_map}
 use compiler.resolver.{ResolvedEnv}
 use lib.module.core_lib
 use lib.source.identity
@@ -555,81 +557,56 @@ fn find_import_ref(items: Vector<Item>, offset: Int) Ref? {
 }
 
 fn find_type_ref_in_items(items: Vector<Item>, offset: Int) Ref? {
-  for item in items {
-    case item {
-      .Type(decl) => {
-        for tp in decl.type_params {
-          if tp.span.contains(offset) {
-            return .None
-          }
-        }
+  find_map(
+    items,
+    fn(item) {
+      case item {
+        .Type(decl) => if decl.type_params.any(fn(tp) { tp.span.contains(offset) }) {
+          .None
+        } else {
+          find_type_ref_in_def(decl.def, offset)
+        },
+        .Function(decl) => find_type_ref_in_signature(decl.params, decl.return_type, offset).or_else(fn() { find_type_ref_in_block(
+          decl.body,
+          offset,
+        ) }),
+        .ExternFunction(decl) => find_type_ref_in_signature(decl.params, decl.return_type, offset),
+        .Stmt(stmt) => find_type_ref_in_stmt(stmt, offset),
+        .Use(_) => .None,
+        .ExternType(_) => .None,
+        .ErrorItem(_) => .None,
+      }
+    },
+  )
+}
 
-        case find_type_ref_in_def(decl.def, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      },
-      .Function(decl) => {
-        for p in decl.params {
-          case p.ty {
-            .Some(t) => case find_type_ref(t, offset) {
-              .Some(r) => return .Some(r),
-              .None => {},
-            },
-            .None => {},
-          }
-        }
+fn find_type_ref_in_signature(params: Vector<Param>, return_type: TypeExpr?, offset: Int) Ref? {
+  in_result := fn() { find_annotation(return_type, offset) }
+  find_map(params, fn(p) { find_annotation(p.ty, offset) }).or_else(in_result)
+}
 
-        case decl.return_type {
-          .Some(t) => case find_type_ref(t, offset) {
-            .Some(r) => return .Some(r),
-            .None => {},
-          },
-          .None => {},
-        }
+fn find_annotation(ty: TypeExpr?, offset: Int) Ref? {
+  find_type_ref(try ty, offset)
+}
 
-        case find_type_ref_in_block(decl.body, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      },
-      .Stmt(stmt) => case find_type_ref_in_stmt(stmt, offset) {
-        .Some(r) => return .Some(r),
-        .None => {},
-      },
-      _ => {},
-    }
-  }
+fn find_type_ref_in_types(types: Vector<TypeExpr>, offset: Int) Ref? {
+  find_map(types, fn(t) { find_type_ref(t, offset) })
+}
 
-  .None
+fn find_type_ref_in_fields(fields: Vector<RecordField>, offset: Int) Ref? {
+  find_map(fields, fn(f) { find_type_ref(f.ty, offset) })
+}
+
+fn find_type_ref_in_variants(variants: Vector<VariantDecl>, offset: Int) Ref? {
+  find_map(variants, fn(v) { find_type_ref_in_types(v.fields, offset) })
 }
 
 fn find_type_ref_in_def(def: TypeDef, offset: Int) Ref? {
   case def {
-    .Record(fields) => {
-      for f in fields {
-        case find_type_ref(f.ty, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Sum(vars) => {
-      for v in vars {
-        for t in v.fields {
-          case find_type_ref(t, offset) {
-            .Some(r) => return .Some(r),
-            .None => {},
-          }
-        }
-      }
-
-      .None
-    },
+    .Record(fields) => find_type_ref_in_fields(fields, offset),
+    .Sum(variants) => find_type_ref_in_variants(variants, offset),
     .Alias(t) => find_type_ref(t, offset),
-    _ => .None,
+    .ErrorDef(_) => .None,
   }
 }
 
@@ -640,69 +617,17 @@ fn find_type_ref(t: TypeExpr, offset: Int) Ref? {
 
   case t.kind {
     .Path(path) => find_type_path_ref(path, offset),
-    .Applied(path, args) => {
-      case find_type_path_ref(path, offset) {
-        .Some(r) => return .Some(r),
-        .None => {},
-      }
-
-      for a in args {
-        case find_type_ref(a, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Function(params, ret) => {
-      for p in params {
-        case find_type_ref(p, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      find_type_ref(ret, offset)
-    },
+    .Applied(path, args) => find_type_path_ref(path, offset).or_else(fn() { find_type_ref_in_types(
+      args,
+      offset,
+    ) }),
+    .Function(params, ret) => find_type_ref_in_types(params.append(ret), offset),
     .Optional(inner) => find_type_ref(inner, offset),
-    .Result(ok, err) => case find_type_ref(ok, offset) {
-      .Some(r) => .Some(r),
-      .None => find_type_ref(err, offset),
-    },
-    .Tuple(elems) => {
-      for el in elems {
-        case find_type_ref(el, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Record(fields) => {
-      for f in fields {
-        case find_type_ref(f.ty, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Sum(vars) => {
-      for v in vars {
-        for f in v.fields {
-          case find_type_ref(f, offset) {
-            .Some(r) => return .Some(r),
-            .None => {},
-          }
-        }
-      }
-
-      .None
-    },
-    _ => .None,
+    .Result(ok, err) => find_type_ref_in_types([ok, err], offset),
+    .Tuple(elems) => find_type_ref_in_types(elems, offset),
+    .Record(fields) => find_type_ref_in_fields(fields, offset),
+    .Sum(variants) => find_type_ref_in_variants(variants, offset),
+    .ErrorType => .None,
   }
 }
 
@@ -715,38 +640,26 @@ fn find_type_path_ref(path: TypePath, offset: Int) Ref? {
 }
 
 fn find_type_ref_in_block(block: Block, offset: Int) Ref? {
-  for stmt in block.stmts {
-    case find_type_ref_in_stmt(stmt, offset) {
-      .Some(r) => return .Some(r),
-      .None => {},
-    }
-  }
-
-  case block.tail {
-    .Some(e) => find_type_ref_in_expr(e, offset),
-    .None => .None,
-  }
+  find_inside.in_block(
+    block,
+    fn(stmt) { find_type_ref_in_stmt(stmt, offset) },
+    fn(e) { find_type_ref_in_expr(e, offset) },
+  )
 }
 
 fn find_type_ref_in_stmt(stmt: Stmt, offset: Int) Ref? {
-  case stmt {
-    .Let(ls) => case ls.ty {
-      .Some(t) => find_type_ref(t, offset),
-      .None => find_type_ref_in_expr(ls.value, offset),
-    },
-    .For(fs) => find_type_ref_in_block(fs.body, offset),
-    .Return(rs) => case rs.value {
-      .Some(e) => find_type_ref_in_expr(e, offset),
-      .None => .None,
-    },
-    .Break(bs) => case bs.value {
-      .Some(e) => find_type_ref_in_expr(e, offset),
-      .None => .None,
-    },
-    .Defer(ds) => find_type_ref_in_expr(ds.expr, offset),
-    .Expr(es) => find_type_ref_in_expr(es.expr, offset),
+  annotation := case stmt {
+    .Let(ls) => find_annotation(ls.ty, offset),
+    .LetPattern(lp) => find_annotation(lp.ty, offset),
     _ => .None,
   }
+  annotation.or_else(fn() {
+    find_inside.in_stmt(
+      stmt,
+      fn(e) { find_type_ref_in_expr(e, offset) },
+      fn(block) { find_type_ref_in_block(block, offset) },
+    )
+  })
 }
 
 fn find_type_ref_in_expr(expr: Expr, offset: Int) Ref? {
@@ -754,81 +667,41 @@ fn find_type_ref_in_expr(expr: Expr, offset: Int) Ref? {
     return .None
   }
 
-  case expr.kind {
-    .Closure(params, ret, body) => {
-      for p in params {
-        case p.ty {
-          .Some(t) => case find_type_ref(t, offset) {
-            .Some(r) => return .Some(r),
-            .None => {},
-          },
-          .None => {},
-        }
-      }
-
-      case ret {
-        .Some(t) => case find_type_ref(t, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        },
-        .None => {},
-      }
-
-      find_type_ref_in_block(body, offset)
-    },
-    .BlockExpr(b) => find_type_ref_in_block(b, offset),
+  annotation := case expr.kind {
+    .Closure(params, ret, _) => find_type_ref_in_signature(params, ret, offset),
     _ => .None,
   }
+  annotation.or_else(fn() {
+    find_inside.in_expr(
+      expr,
+      fn(e) { find_type_ref_in_expr(e, offset) },
+      fn(block) { find_type_ref_in_block(block, offset) },
+    )
+  })
 }
 
 fn find_pattern_variant_ref(items: Vector<Item>, offset: Int) Ref? {
-  for item in items {
-    case item {
-      .Function(decl) => case find_pattern_variant_in_block(decl.body, offset, .None) {
-        .Some(r) => return .Some(r),
-        .None => {},
-      },
-      .Stmt(stmt) => case find_pattern_variant_in_stmt(stmt, offset, .None) {
-        .Some(r) => return .Some(r),
-        .None => {},
-      },
-      _ => {},
-    }
-  }
-
-  .None
+  find_inside.in_code(
+    items,
+    fn(block) { find_pattern_variant_in_block(block, offset) },
+    fn(stmt) { find_pattern_variant_in_stmt(stmt, offset) },
+  )
 }
 
-fn find_pattern_variant_in_block(block: Block, offset: Int, scrutinee: Expr?) Ref? {
-  for stmt in block.stmts {
-    case find_pattern_variant_in_stmt(stmt, offset, scrutinee) {
-      .Some(r) => return .Some(r),
-      .None => {},
-    }
-  }
-
-  case block.tail {
-    .Some(e) => find_pattern_variant_in_expr(e, offset),
-    .None => .None,
-  }
+fn find_pattern_variant_in_block(block: Block, offset: Int) Ref? {
+  find_inside.in_block(
+    block,
+    fn(stmt) { find_pattern_variant_in_stmt(stmt, offset) },
+    fn(e) { find_pattern_variant_in_expr(e, offset) },
+  )
 }
 
-fn find_pattern_variant_in_stmt(stmt: Stmt, offset: Int, scrutinee: Expr?) Ref? {
-  case stmt {
-    .Let(ls) => find_pattern_variant_in_expr(ls.value, offset),
-    .For(fs) => find_pattern_variant_in_block(fs.body, offset, scrutinee),
-    .Return(rs) => case rs.value {
-      .Some(e) => find_pattern_variant_in_expr(e, offset),
-      .None => .None,
-    },
-    .Break(bs) => case bs.value {
-      .Some(e) => find_pattern_variant_in_expr(e, offset),
-      .None => .None,
-    },
-    .Defer(ds) => find_pattern_variant_in_expr(ds.expr, offset),
-    .Expr(es) => find_pattern_variant_in_expr(es.expr, offset),
-    _ => .None,
-  }
+fn find_pattern_variant_in_stmt(stmt: Stmt, offset: Int) Ref? {
+  find_inside.in_stmt(
+    stmt,
+    fn(e) { find_pattern_variant_in_expr(e, offset) },
+    fn(block) { find_pattern_variant_in_block(block, offset) },
+  )
 }
 
 fn find_pattern_variant_in_expr(expr: Expr, offset: Int) Ref? {
@@ -836,164 +709,43 @@ fn find_pattern_variant_in_expr(expr: Expr, offset: Int) Ref? {
     return .None
   }
 
-  case expr.kind {
-    .Case(scrutinee, arms, _) => {
-      case find_pattern_variant_in_expr(scrutinee, offset) {
-        .Some(r) => return .Some(r),
-        .None => {},
-      }
-
-      for arm in arms {
-        case find_pattern_variant_in_pattern(arm.pattern, offset, .Some(scrutinee)) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-
-        case find_pattern_variant_in_expr(arm.expr, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .BlockExpr(b) => find_pattern_variant_in_block(b, offset, .None),
-    .If(cond_e, then_block, else_expr) => case find_pattern_variant_in_expr(cond_e, offset) {
-      .Some(r) => .Some(r),
-      .None => case find_pattern_variant_in_block(then_block, offset, .None) {
-        .Some(r) => .Some(r),
-        .None => case else_expr {
-          .Some(e) => find_pattern_variant_in_expr(e, offset),
-          .None => .None,
-        },
-      },
-    },
-    .Cond(arms) => {
-      for arm in arms {
-        case arm.condition {
-          .Some(cond_expr) => case find_pattern_variant_in_expr(cond_expr, offset) {
-            .Some(r) => return .Some(r),
-            .None => {},
-          },
-          .None => {},
-        }
-
-        case find_pattern_variant_in_expr(arm.body, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Call(callee, args) => case find_pattern_variant_in_expr(callee, offset) {
-      .Some(r) => .Some(r),
-      .None => find_pattern_variant_in_exprs(argument_values(args), offset),
-    },
-    .Field(base, _) => find_pattern_variant_in_expr(base, offset),
-    .Index(base, idx) => case find_pattern_variant_in_expr(base, offset) {
-      .Some(r) => .Some(r),
-      .None => find_pattern_variant_in_expr(idx, offset),
-    },
-    .Array(elems) => find_pattern_variant_in_exprs(elems, offset),
-    .Tuple(elems) => find_pattern_variant_in_exprs(elems, offset),
-    .Record(entries) => find_pattern_variant_in_entries(entries, offset),
-    .NamedRecord(_, entries) => find_pattern_variant_in_entries(entries, offset),
-    .Variant(_, fields) => find_pattern_variant_in_exprs(fields, offset),
-    .Closure(_, _, body) => find_pattern_variant_in_block(body, offset, .None),
-    .Collect(col) => {
-      case col.iter {
-        .Some(e) => case find_pattern_variant_in_expr(e, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        },
-        .None => {},
-      }
-
-      case col.condition {
-        .Some(e) => case find_pattern_variant_in_expr(e, offset) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        },
-        .None => {},
-      }
-
-      find_pattern_variant_in_block(col.body, offset, .None)
-    },
+  in_pattern := case expr.kind {
+    .Case(scrutinee, arms, _) => find_map(
+      arms,
+      fn(arm) { find_pattern_variant_in_pattern(arm.pattern, offset, scrutinee) },
+    ),
     _ => .None,
   }
+  in_pattern.or_else(fn() {
+    find_inside.in_expr(
+      expr,
+      fn(e) { find_pattern_variant_in_expr(e, offset) },
+      fn(block) { find_pattern_variant_in_block(block, offset) },
+    )
+  })
 }
 
-fn find_pattern_variant_in_exprs(exprs: Vector<Expr>, offset: Int) Ref? {
-  for e in exprs {
-    case find_pattern_variant_in_expr(e, offset) {
-      .Some(r) => return .Some(r),
-      .None => {},
-    }
-  }
-
-  .None
-}
-
-fn find_pattern_variant_in_entries(entries: Vector<RecordEntry>, offset: Int) Ref? {
-  for entry in entries {
-    case entry.value {
-      .Some(e) => case find_pattern_variant_in_expr(e, offset) {
-        .Some(r) => return .Some(r),
-        .None => {},
-      },
-      .None => {},
-    }
-  }
-
-  .None
-}
-
-fn find_pattern_variant_in_pattern(pat: Pattern, offset: Int, scrutinee: Expr?) Ref? {
+fn find_pattern_variant_in_pattern(pat: Pattern, offset: Int, scrutinee: Expr) Ref? {
   if !pat.span.contains(offset) {
     return .None
   }
 
+  on_name := fn(name: String, subs: Vector<Pattern>) {
+    if pat.name_span.contains(offset) {
+      .Some(.Variant(name, .Some(scrutinee)))
+    } else {
+      find_map(subs, fn(p) { find_pattern_variant_in_pattern(p, offset, scrutinee) })
+    }
+  }
+
   case pat.kind {
-    .Variant(name, subs) => {
-      if pat.name_span.contains(offset) {
-        return .Some(.Variant(name, scrutinee))
-      }
-
-      for p in subs {
-        case find_pattern_variant_in_pattern(p, offset, scrutinee) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .QualifiedVariant(_, name, subs) => {
-      if pat.name_span.contains(offset) {
-        return .Some(.Variant(name, scrutinee))
-      }
-
-      for p in subs {
-        case find_pattern_variant_in_pattern(p, offset, scrutinee) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    .Tuple(subs) => {
-      for p in subs {
-        case find_pattern_variant_in_pattern(p, offset, scrutinee) {
-          .Some(r) => return .Some(r),
-          .None => {},
-        }
-      }
-
-      .None
-    },
-    _ => .None,
+    .Variant(name, subs) => on_name(name, subs),
+    .QualifiedVariant(_, name, subs) => on_name(name, subs),
+    .Tuple(subs) => find_map(subs, fn(p) { find_pattern_variant_in_pattern(p, offset, scrutinee) }),
+    .Wildcard => .None,
+    .Ident(_) => .None,
+    .Literal(_) => .None,
+    .ErrorPattern => .None,
   }
 }
 

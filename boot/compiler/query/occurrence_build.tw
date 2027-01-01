@@ -17,6 +17,7 @@ use compiler.ast.{
   Argument, Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module,
   Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
+use compiler.catch_alls.{catch_alls}
 use compiler.check_result.{CheckResult, MethodCallInfo}
 use compiler.function_id.{FunctionId, builtin_module}
 use compiler.lower_core.helpers.{extract_type_name_expr}
@@ -68,7 +69,9 @@ pub fn build_lexical(mod: String, uri: String, module: Module) occ.OccurrenceInd
 /// Build a fully enriched occurrence index using resolver/checker metadata.
 pub fn build(mod: String, uri: String, module: Module, env: ResolvedEnv, typed: CheckResult) occ.OccurrenceIndex {
   ctx := with_types(mod, uri, env, typed)
-  ctx.walk_module(module).indexed(ctx)
+  index := ctx.walk_module(module).indexed(ctx)
+  index.catch_alls = catch_alls_of(mod, module, typed)
+  index
 }
 
 /// The occurrences that the index of `build` has, in no order.
@@ -76,6 +79,18 @@ pub fn occurrences(mod: String, uri: String, module: Module, typed: CheckResult)
   occ.Occurrence,
 > {
   with_types(mod, uri, typed.env, typed).walk_module(module).occurrences
+}
+
+/// The patterns that take variants without their names.
+pub fn catch_alls_of(mod: String, module: Module, typed: CheckResult) Vector<occ.CatchAll> {
+  ctx := with_types(mod, "", typed.env, typed)
+  collect c in catch_alls(module, typed.env, typed.type_map) {
+    name := case typed.env.lookup_type_def(c.of_type) {
+      .Some(.Sum(name, _, _)) => name,
+      _ => continue,
+    }
+    .{ span: c.place, of_type: ctx.type_key_for_id(typed.env, c.of_type, name), without: c.without }
+  }
 }
 
 fn with_types(mod: String, uri: String, env: ResolvedEnv, typed: CheckResult) Ctx {

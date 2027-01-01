@@ -1,9 +1,7 @@
 //! Inlay hints query: emit type hints for inferred `:=` bindings
 //! and parameter name hints at call sites.
 
-use compiler.ast.{
-  Argument, Block, CollectExpr, Expr, ForStmt, FunctionDecl, Item, LetStmt, Param, Stmt,
-}
+use compiler.ast.{Argument, Block, CollectExpr, Expr, ForStmt, Item, LetStmt, Param, Stmt}
 use compiler.check_result.{CheckResult}
 use compiler.mono_type.{MonoType}
 use compiler.query.call_resolve
@@ -25,66 +23,42 @@ pub fn inlay_hints(snap: SemanticSnapshot, range_start: Int, range_end: Int) Vec
     .None => return [],
   }
   ctx := HintCtx.{ typed, range_start, range_end }
-  out: Vector<InlayHint> = []
-
-  for item in parsed.module.items {
-    out = .concat(ctx.hints_from_item(item))
-  }
-
-  out
+  no_hints: Vector<InlayHint> = []
+  parsed.module.items.fold(no_hints, fn(acc, item) { ctx.add_item(acc, item) })
 }
 
-fn hints_from_item(ctx: HintCtx, item: Item) Vector<InlayHint> {
+fn add_item(ctx: HintCtx, acc: Vector<InlayHint>, item: Item) Vector<InlayHint> {
   case item {
-    .Function(decl) => if decl.span.end() >= ctx.range_start and decl.span.start() <= ctx.range_end {
-      ctx.hints_from_function(decl)
-    } else {
-      []
-    },
-    .Stmt(stmt) => ctx.hints_from_stmt(stmt),
-    _ => [],
+    .Function(decl) => ctx.add_block(acc, decl.body),
+    .Stmt(stmt) => ctx.add_stmt(acc, stmt),
+    _ => acc,
   }
 }
 
-fn hints_from_function(ctx: HintCtx, decl: FunctionDecl) Vector<InlayHint> {
-  ctx.hints_from_block(decl.body)
-}
-
-fn hints_from_block(ctx: HintCtx, block: Block) Vector<InlayHint> {
-  out: Vector<InlayHint> = []
-
-  for stmt in block.stmts {
-    out = .concat(ctx.hints_from_stmt(stmt))
+fn add_block(ctx: HintCtx, acc: Vector<InlayHint>, block: Block) Vector<InlayHint> {
+  if block.span.end() < ctx.range_start or block.span.start() > ctx.range_end {
+    return acc
   }
 
-  case block.tail {
-    .Some(expr) => out.concat(ctx.hints_from_expr(expr)),
-    .None => out,
-  }
+  block.fold_block(
+    acc,
+    fn(cur, stmt) { ctx.add_stmt(cur, stmt) },
+    fn(cur, e) { ctx.add_expr(cur, e) },
+  )
 }
 
-fn hints_from_stmt(ctx: HintCtx, stmt: Stmt) Vector<InlayHint> {
+fn add_stmt(ctx: HintCtx, acc: Vector<InlayHint>, stmt: Stmt) Vector<InlayHint> {
   case stmt {
-    .Let(ls) => {
-      out := ctx.hints_from_let(ls)
-      out.concat(ctx.hints_from_expr(ls.value))
-    },
-    .For(fs) => {
-      out := ctx.hints_from_for_pattern(fs)
-      iter_hints := case fs.iter {
-        .Some(e) => ctx.hints_from_expr(e),
-        .None => [],
-      }
-      out.concat(iter_hints).concat(ctx.hints_from_block(fs.body))
-    },
-    .Expr(es) => ctx.hints_from_expr(es.expr),
-    .Return(rs) => case rs.value {
-      .Some(e) => ctx.hints_from_expr(e),
-      .None => [],
-    },
-    .Defer(ds) => ctx.hints_from_expr(ds.expr),
-    _ => [],
+    .Let(ls) => acc = .concat(ctx.hints_from_let(ls)),
+    .For(fs) => acc = .concat(ctx.hints_from_for_pattern(fs)),
+    _ => {},
   }
+
+  stmt.fold_stmt(
+    acc,
+    fn(cur, e) { ctx.add_expr(cur, e) },
+    fn(cur, block) { ctx.add_block(cur, block) },
+  )
 }
 
 fn hints_from_let(ctx: HintCtx, ls: LetStmt) Vector<InlayHint> {
@@ -123,109 +97,23 @@ fn is_obvious_initializer(expr: Expr) Bool {
   }
 }
 
-fn hints_from_expr(ctx: HintCtx, expr: Expr) Vector<InlayHint> {
+fn add_expr(ctx: HintCtx, acc: Vector<InlayHint>, expr: Expr) Vector<InlayHint> {
   if expr.span.end() < ctx.range_start or expr.span.start() > ctx.range_end {
-    return []
+    return acc
   }
 
   case expr.kind {
-    .Call(callee, args) => {
-      call_hints := ctx.param_hints_for_call(callee, args)
-
-      // Recurse into callee and args
-      inner := ctx.hints_from_expr(callee)
-
-      for arg in args {
-        inner = .concat(ctx.hints_from_expr(arg.value))
-      }
-
-      call_hints.concat(inner)
-    },
-    .BlockExpr(block) => ctx.hints_from_block(block),
-    .If(condition, then_block, else_expr) => {
-      out := ctx.hints_from_expr(condition)
-      out = .concat(ctx.hints_from_block(then_block))
-
-      case else_expr {
-        .Some(e) => out.concat(ctx.hints_from_expr(e)),
-        .None => out,
-      }
-    },
-    .Case(scrutinee, arms, _) => {
-      out := ctx.hints_from_expr(scrutinee)
-
-      for arm in arms {
-        out = .concat(ctx.hints_from_expr(arm.expr))
-      }
-
-      out
-    },
-    .Cond(arms) => {
-      out: Vector<InlayHint> = []
-
-      for arm in arms {
-        case arm.condition {
-          .Some(c) => out = .concat(ctx.hints_from_expr(c)),
-          .None => {},
-        }
-
-        out = .concat(ctx.hints_from_expr(arm.body))
-      }
-
-      out
-    },
-    .Closure(params, _, body) => {
-      param_hints := ctx.hints_from_closure_params(expr, params)
-      param_hints.concat(ctx.hints_from_block(body))
-    },
-    .Collect(ce) => {
-      out := ctx.hints_from_collect_pattern(ce)
-
-      case ce.iter {
-        .Some(e) => out = .concat(ctx.hints_from_expr(e)),
-        .None => {},
-      }
-
-      case ce.condition {
-        .Some(e) => out = .concat(ctx.hints_from_expr(e)),
-        .None => {},
-      }
-
-      out.concat(ctx.hints_from_block(ce.body))
-    },
-    .Binary(_, lhs, rhs) => ctx.hints_from_expr(lhs).concat(ctx.hints_from_expr(rhs)),
-    .Unary(_, operand) => ctx.hints_from_expr(operand),
-    .Array(elems) => {
-      out: Vector<InlayHint> = []
-
-      for e in elems {
-        out = .concat(ctx.hints_from_expr(e))
-      }
-
-      out
-    },
-    .Tuple(elems) => {
-      out: Vector<InlayHint> = []
-
-      for e in elems {
-        out = .concat(ctx.hints_from_expr(e))
-      }
-
-      out
-    },
-    .Index(base, idx) => ctx.hints_from_expr(base).concat(ctx.hints_from_expr(idx)),
-    .Field(base, _) => ctx.hints_from_expr(base),
-    .Variant(_, args) => {
-      out: Vector<InlayHint> = []
-
-      for e in args {
-        out = .concat(ctx.hints_from_expr(e))
-      }
-
-      out
-    },
-    _ => [],
+    .Call(callee, args) => acc = .concat(ctx.param_hints_for_call(callee, args)),
+    .Closure(params, _, _) => acc = .concat(ctx.hints_from_closure_params(expr, params)),
+    .Collect(ce) => acc = .concat(ctx.hints_from_collect_pattern(ce)),
+    _ => {},
   }
+
+  expr.fold_parts(
+    acc,
+    fn(cur, e) { ctx.add_expr(cur, e) },
+    fn(cur, block) { ctx.add_block(cur, block) },
+  )
 }
 
 fn hints_from_for_pattern(ctx: HintCtx, fs: ForStmt) Vector<InlayHint> {

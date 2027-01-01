@@ -75,6 +75,10 @@ pub type Occurrence = .{
   declared: Span?,
 }
 
+/// A pattern that takes variants of the enum `of_type`, a `TypeDef`, without their names: all but those in `without`, which
+/// earlier arms take. It is no occurrence, as no name is there: nothing but a search may find it, and above all no rename.
+pub type CatchAll = .{ span: Span, of_type: SymbolKey, without: Vector<String> }
+
 /// Per-file occurrence index. Built after parse/resolve/check and cached as a
 /// query artifact. Cross-file queries load the per-file indexes of candidate
 /// modules and match `SymbolKey` values via their encoded form.
@@ -86,6 +90,7 @@ pub type OccurrenceIndex = .{
   by_expr: Dict<Int, Int>,
   by_symbol: Dict<String, Vector<Int>>,
   sorted_spans: Vector<Int>,
+  catch_alls: Vector<CatchAll>,
 }
 
 /// Total, injective encoding of a symbol key into a `Dict`-safe string.
@@ -121,6 +126,7 @@ pub fn empty(module_path: String, uri: String) OccurrenceIndex {
     by_expr: Dict.new(),
     by_symbol: Dict.new(),
     sorted_spans: [],
+    catch_alls: [],
   }
 }
 

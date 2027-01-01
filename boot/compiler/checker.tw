@@ -19,7 +19,7 @@ use .ast.{
   ReturnStmt, Stmt, StringPart, TypeExpr, UnOp, argument_values, rebinds_of,
 }
 use .builtin_refs
-use .case_coverage.{CoverageCtx}
+use .case_coverage.{CoverageCtx, max_missing}
 use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, MethodCallInfo}
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
@@ -6223,6 +6223,7 @@ fn check_exhaustiveness(
   coverage_ctx := CoverageCtx.{
     env: ctx.env,
     qualifier_fits: fn(path, of) { qualifier_matches_scrutinee(path, of, ctx) },
+    max_missing,
   }
 
   // The value never exists.

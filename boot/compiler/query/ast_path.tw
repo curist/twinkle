@@ -8,10 +8,9 @@
 //! Contrast with ast_walk.find_node_in_block, which starts from a block and
 //! returns only the deepest NodeContext — no parent chain, no module-level items.
 
-use compiler.ast.{
-  Block, CaseArm, CollectExpr, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, TypeDecl,
-  UseDecl, argument_values,
-}
+use compiler.ast.{Block, CaseArm, Expr, FunctionDecl, Module, Pattern, Stmt, TypeDecl, UseDecl}
+use compiler.query.find_inside
+use compiler.query.util.{find_map}
 
 // ── Node types ───────────────────────────────────────────────────────
 pub type NodeRef = {
@@ -31,33 +30,27 @@ pub type AstPath = .{ nodes: Vector<NodeRef> }
 /// Walk the module from root to the deepest node containing `offset`.
 /// Returns a path with root-most nodes first and the matching leaf last.
 pub fn find_path(module: Module, offset: Int) AstPath {
-  nodes: Vector<NodeRef> = []
+  nodes := find_map(
+    module.items,
+    fn(item) {
+      if !item.item_span().contains(offset) {
+        return .None
+      }
 
-  for item in module.items {
-    case item {
-      .Function(decl) => if decl.span.contains(offset) {
-        nodes = [NodeRef.FnDecl(decl)]
-        nodes = .concat(path_in_block(decl.body, offset))
-        return .{ nodes }
-      },
-      .Type(decl) => if decl.span.contains(offset) {
-        return .{ nodes: [NodeRef.TypeDecl(decl)] }
-      },
-      .Use(decl) => if decl.span.contains(offset) {
-        return .{ nodes: [NodeRef.UseDecl(decl)] }
-      },
-      .Stmt(stmt) => {
-        child := path_in_stmt(stmt, offset)
-
-        if child.len() > 0 {
-          return .{ nodes: child }
-        }
-      },
-      _ => {},
-    }
-  }
-
-  .{ nodes: [] }
+      case item {
+        .Function(decl) => .Some(
+          [NodeRef.FnDecl(decl)].concat(path_in_block(decl.body, offset).unwrap_or([])),
+        ),
+        .Type(decl) => .Some([.TypeDecl(decl)]),
+        .Use(decl) => .Some([.UseDecl(decl)]),
+        .Stmt(stmt) => path_in_stmt(stmt, offset),
+        .ExternFunction(_) => .None,
+        .ExternType(_) => .None,
+        .ErrorItem(_) => .None,
+      }
+    },
+  )
+  .{ nodes: nodes.unwrap_or([]) }
 }
 
 /// Return the parent of the deepest node, or .None if the path has fewer than two nodes.
@@ -72,319 +65,61 @@ pub fn parent(path: AstPath) NodeRef? {
 }
 
 // ── Block / statement / expression traversal ─────────────────────────
-fn path_in_block(block: Block, offset: Int) Vector<NodeRef> {
+fn path_in_block(block: Block, offset: Int) Vector<NodeRef>? {
   if !block.span.contains(offset) {
-    return []
+    return .None
   }
 
-  prefix := [NodeRef.Block(block)]
-
-  for stmt in block.stmts {
-    child := path_in_stmt(stmt, offset)
-
-    if child.len() > 0 {
-      return prefix.concat(child)
-    }
-  }
-
-  case block.tail {
-    .Some(expr) => {
-      child := path_in_expr(expr, offset)
-
-      if child.len() > 0 {
-        return prefix.concat(child)
-      }
-    },
-    .None => {},
-  }
-
-  prefix
+  inner := find_inside.in_block(
+    block,
+    fn(stmt) { path_in_stmt(stmt, offset) },
+    fn(e) { path_in_expr(e, offset) },
+  )
+  .Some([NodeRef.Block(block)].concat(inner.unwrap_or([])))
 }
 
-fn path_in_stmt(stmt: Stmt, offset: Int) Vector<NodeRef> {
-  s := stmt.stmt_span()
-
-  if !s.contains(offset) {
-    return []
+fn path_in_stmt(stmt: Stmt, offset: Int) Vector<NodeRef>? {
+  if !stmt.stmt_span().contains(offset) {
+    return .None
   }
 
-  prefix := [NodeRef.Stmt(stmt)]
-
-  case stmt {
-    .Let(ls) => {
-      child := path_in_expr(ls.value, offset)
-
-      if child.len() > 0 {
-        return prefix.concat(child)
-      }
-    },
-    .For(fs) => {
-      case fs.iter {
-        .Some(e) => {
-          child := path_in_expr(e, offset)
-
-          if child.len() > 0 {
-            return prefix.concat(child)
-          }
-        },
-        .None => {},
-      }
-
-      case fs.condition {
-        .Some(e) => {
-          child := path_in_expr(e, offset)
-
-          if child.len() > 0 {
-            return prefix.concat(child)
-          }
-        },
-        .None => {},
-      }
-
-      child := path_in_block(fs.body, offset)
-
-      if child.len() > 0 {
-        return prefix.concat(child)
-      }
-    },
-    .Return(rs) => case rs.value {
-      .Some(e) => {
-        child := path_in_expr(e, offset)
-
-        if child.len() > 0 {
-          return prefix.concat(child)
-        }
-      },
-      .None => {},
-    },
-    .Break(bs) => case bs.value {
-      .Some(e) => {
-        child := path_in_expr(e, offset)
-
-        if child.len() > 0 {
-          return prefix.concat(child)
-        }
-      },
-      .None => {},
-    },
-    .Defer(ds) => {
-      child := path_in_expr(ds.expr, offset)
-
-      if child.len() > 0 {
-        return prefix.concat(child)
-      }
-    },
-    .Expr(es) => {
-      child := path_in_expr(es.expr, offset)
-
-      if child.len() > 0 {
-        return prefix.concat(child)
-      }
-    },
-    _ => {},
-  }
-
-  prefix
+  inner := find_inside.in_stmt(
+    stmt,
+    fn(e) { path_in_expr(e, offset) },
+    fn(block) { path_in_block(block, offset) },
+  )
+  .Some([NodeRef.Stmt(stmt)].concat(inner.unwrap_or([])))
 }
 
-fn path_in_expr(expr: Expr, offset: Int) Vector<NodeRef> {
+fn path_in_expr(expr: Expr, offset: Int) Vector<NodeRef>? {
   if !expr.span.contains(offset) {
-    return []
+    return .None
   }
 
-  prefix := [NodeRef.Expr(expr)]
-  child := path_in_expr_children(expr, offset)
-
-  if child.len() > 0 {
-    return prefix.concat(child)
+  inner := case expr.kind {
+    .Case(scrutinee, arms, _) => path_in_expr(scrutinee, offset).or_else(fn() {
+      find_map(arms, fn(arm) { path_in_arm(arm, offset) })
+    }),
+    _ => find_inside.in_expr(
+      expr,
+      fn(e) { path_in_expr(e, offset) },
+      fn(block) { path_in_block(block, offset) },
+    ),
   }
-
-  prefix
+  .Some([NodeRef.Expr(expr)].concat(inner.unwrap_or([])))
 }
 
-fn path_in_expr_children(expr: Expr, offset: Int) Vector<NodeRef> {
-  case expr.kind {
-    .Unary(_, inner) => path_in_expr(inner, offset),
-    .Binary(_, lhs, rhs) => {
-      c := path_in_expr(lhs, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-
-      path_in_expr(rhs, offset)
-    },
-    .Call(callee, args) => {
-      c := path_in_expr(callee, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-
-      path_in_exprs(argument_values(args), offset)
-    },
-    .Field(base, _) => path_in_expr(base, offset),
-    .Index(base, idx) => {
-      c := path_in_expr(base, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-
-      path_in_expr(idx, offset)
-    },
-    .BlockExpr(block) => path_in_block(block, offset),
-    .If(cond_e, then_block, else_expr) => {
-      c := path_in_expr(cond_e, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-
-      c = path_in_block(then_block, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-
-      case else_expr {
-        .Some(e) => path_in_expr(e, offset),
-        .None => [],
-      }
-    },
-    .Case(scrutinee, arms, _) => {
-      c := path_in_expr(scrutinee, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-
-      for arm in arms {
-        if arm.span.contains(offset) {
-          arm_prefix := [NodeRef.Arm(arm)]
-
-          if arm.pattern.span.contains(offset) {
-            return arm_prefix.append(NodeRef.Pattern(arm.pattern))
-          }
-
-          c = path_in_expr(arm.expr, offset)
-
-          if c.len() > 0 {
-            return arm_prefix.concat(c)
-          }
-
-          return arm_prefix
-        }
-      }
-
-      []
-    },
-    .Cond(arms) => {
-      for arm in arms {
-        if arm.span.contains(offset) {
-          case arm.condition {
-            .Some(cond_expr) => {
-              c := path_in_expr(cond_expr, offset)
-
-              if c.len() > 0 {
-                return c
-              }
-            },
-            .None => {},
-          }
-
-          c := path_in_expr(arm.body, offset)
-
-          if c.len() > 0 {
-            return c
-          }
-
-          return []
-        }
-      }
-
-      []
-    },
-    .Array(elems) => path_in_exprs(elems, offset),
-    .Tuple(elems) => path_in_exprs(elems, offset),
-    .Record(entries) => path_in_entries(entries, offset),
-    .NamedRecord(_, entries) => path_in_entries(entries, offset),
-    .Variant(_, fields) => path_in_exprs(fields, offset),
-    .Closure(_, _, body) => path_in_block(body, offset),
-    .Collect(col) => path_in_collect(col, offset),
-    .StringInterp(parts) => {
-      for part in parts {
-        case part {
-          .Interpolation(e) => {
-            c := path_in_expr(e, offset)
-
-            if c.len() > 0 {
-              return c
-            }
-          },
-          _ => {},
-        }
-      }
-
-      []
-    },
-    _ => [],
-  }
-}
-
-fn path_in_exprs(exprs: Vector<Expr>, offset: Int) Vector<NodeRef> {
-  for e in exprs {
-    c := path_in_expr(e, offset)
-
-    if c.len() > 0 {
-      return c
-    }
+fn path_in_arm(arm: CaseArm, offset: Int) Vector<NodeRef>? {
+  if !arm.span.contains(offset) {
+    return .None
   }
 
-  []
-}
-
-fn path_in_entries(entries: Vector<RecordEntry>, offset: Int) Vector<NodeRef> {
-  for entry in entries {
-    case entry.value {
-      .Some(e) => {
-        c := path_in_expr(e, offset)
-
-        if c.len() > 0 {
-          return c
-        }
-      },
-      .None => {},
-    }
+  inner := if arm.pattern.span.contains(offset) {
+    [NodeRef.Pattern(arm.pattern)]
+  } else {
+    path_in_expr(arm.expr, offset).unwrap_or([])
   }
-
-  []
-}
-
-fn path_in_collect(col: CollectExpr, offset: Int) Vector<NodeRef> {
-  case col.iter {
-    .Some(e) => {
-      c := path_in_expr(e, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-    },
-    .None => {},
-  }
-
-  case col.condition {
-    .Some(e) => {
-      c := path_in_expr(e, offset)
-
-      if c.len() > 0 {
-        return c
-      }
-    },
-    .None => {},
-  }
-
-  path_in_block(col.body, offset)
+  .Some([NodeRef.Arm(arm)].concat(inner))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────

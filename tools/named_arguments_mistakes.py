@@ -8,7 +8,8 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['tests/programs/named_arguments.tw', 'tests/programs/named_arguments_in_editor.tw']
+SUITES = ['tests/programs/named_arguments.tw', 'tests/programs/named_arguments_in_editor.tw',
+          'tests/programs/lint_fix.tw']
 PARSER = 'compiler/parser.tw'
 PLACED = 'compiler/placed_arguments.tw'
 CHECKER = 'compiler/checker.tw'
