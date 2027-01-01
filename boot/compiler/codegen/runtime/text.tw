@@ -1,19 +1,24 @@
-//! twinkle_text: looking for text in text, for the methods of `String`.
+//! twinkle_text: looking for text in text and joining texts, for the methods of `String` and `Vector`.
 //!
-//! `boot/prelude/string.tw` reaches these functions as externs of the module `twinkle_text`, which
+//! `string.tw` and `vector.tw` in `boot/prelude` reach these functions as externs of the module `twinkle_text`, which
 //! only the library may declare. The versions here go byte by byte. A native program has its own
 //! `find` and `same_at` (`tools/native/twinkle_text.h`), which compare many bytes at a time, and
 //! must give the same results.
 
+use compiler.codegen.runtime.expr.{Expr, assign, at, calc, choose, int, local, next, seq, when}
 use compiler.codegen.runtime.string_layout.{
-  LoadedBytes, byte_of, bytes_NULL, get_LENGTH, string_NULL,
+  LoadedBytes, byte_of, bytes_NULL, copy_from, get_LENGTH, string_NULL, string_REF, string_from,
+  t_BYTES, t_STRING,
 }
-use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, WasmModule}
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, ValType, WasmModule}
 
 pub namespace := "twinkle_text"
 
+// An extern gets the elements of a vector in an array.
+array_NULL := ValType.Ref(true, .Named("rt_types__Array"))
+
 pub fn module() WasmModule {
-  funcs := [find_fn(), same_at_fn(), order_fn()]
+  funcs := [find_fn(), same_at_fn(), order_fn(), join_fn()]
   .{
     namespace,
     types: [],
@@ -183,5 +188,60 @@ fn order_fn() FuncDef {
     results: [.I64],
     locals: [],
     body: [.LocalGet(0), .LocalGet(1), .Call("rt_str__cmp"), .I64ExtendI32S],
+  }
+}
+
+// join(xs, sep) -> the strings of the array `xs`, which has at least one, with `sep` between them
+//
+// The length is known before anything is copied, so there is one array, without room at its end. Like `concat`, this
+// does not look at the bytes: text in UTF-8 that is put together is text in UTF-8.
+fn join_fn() FuncDef {
+  // Locals: p2=number of strings, p3=i, p4=length of all, p5=length of sep, p6=bytes, p7=at, p8=length of one, p9=one
+  target: Expr = [.LocalGet(6), .RefAsNonNull]
+  one := at(local(0), local(3)).append(.RefCast(true, .Named(t_STRING)))
+  each := fn(body: Expr) Expr {
+    again := calc(next(local(3)).append(.LocalTee(3)), local(2), .I32LtU).append(
+      .BrIf("next_string"),
+    )
+    assign(3, int(0)).append(.Loop("next_string", .None, body.concat(again)))
+  }
+  add := fn(length: Expr) Expr { assign(4, calc(local(4), length.append(.I64ExtendI32U), .I64Add)) }
+
+  // No array is as long as the largest number, so `array.new` fails where the length is too much for 32 bits.
+  array_length := choose(
+    calc(local(4), [.I64Const(0xFFFFFFFF)], .I64GtS),
+    .I32,
+    int(-1),
+    local(4).append(.I32WrapI64),
+  )
+  copy := fn(string: Int, length: Int) Expr { copy_from(
+    local(string),
+    int(0),
+    local(length),
+    target,
+    local(7),
+  ).concat(assign(7, calc(local(7), local(length), .I32Add))) }
+  .{
+    name: "join",
+    params: [array_NULL, string_NULL],
+    results: [string_REF],
+    locals: [.I32, .I32, .I64, .I32, bytes_NULL, .I32, .I32, string_NULL],
+    body: seq([
+      assign(2, [.LocalGet(0), .ArrayLen]),
+      assign(5, [.LocalGet(1), get_LENGTH]),
+      each(seq([when(local(3), add(local(5))), add(one.append(get_LENGTH))])),
+      int(0),
+      array_length,
+      [.ArrayNew(t_BYTES), .LocalSet(6)],
+      each(
+        seq([
+          when(local(3), copy(1, 5)),
+          assign(9, one),
+          assign(8, [.LocalGet(9), get_LENGTH]),
+          copy(9, 8),
+        ]),
+      ),
+      string_from(target, local(7)),
+    ]),
   }
 }

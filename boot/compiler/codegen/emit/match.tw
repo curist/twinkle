@@ -6,6 +6,9 @@ use compiler.codegen.emit.context.{EmitCtx, Expected, expected}
 use compiler.codegen.emit.control_flow.{append_result_store, arm_expected}
 use compiler.codegen.emit.helpers.{all_arms_diverge, expr_always_diverges, pattern_is_trivial}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of, get_sum_layout_ctx, is_record_scrutinee}
+use compiler.codegen.emit.patterns.{
+  binds_in_alternatives, emit_pattern_bindings, emit_pattern_condition, emit_pattern_match,
+}
 use compiler.codegen.emit.scrutinee.{Scrutinee}
 use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH}
 use compiler.codegen.wasm_ir.{Instr, ValType}
@@ -16,10 +19,6 @@ pub type MatchEmitFns = .{
   emit_expr: fn(PreparedExpr, Expected, EmitCtx, Vector<Instr>) Vector<Instr>,
   match_scrutinee_mono: fn(PreparedAtom, EmitCtx) MonoType,
   emit_scrutinee: fn(PreparedAtom, EmitCtx) Scrutinee,
-  emit_pattern_condition: fn(PreparedPattern, Scrutinee, MonoType, EmitCtx, Vector<Instr>) Vector<
-    Instr,
-  >,
-  emit_pattern_bindings: fn(PreparedPattern, Scrutinee, MonoType, EmitCtx) Vector<Instr>,
 }
 
 /// Invariants for emitting one match: where the scrutinee is and its mono, the result slot/mono being stored into, the enclosing emit context
@@ -45,6 +44,9 @@ type TailMatchCtx = .{
   ctx: EmitCtx,
   fns: MatchEmitFns,
 }
+
+// Where the jump by the variant `tag` leads, and what it does there before the code of its arm.
+type Way = .{ tag: Int, bindings: Vector<Instr> }
 
 type StringCandidate = .{ literal: String, arm_index: Int }
 
@@ -191,30 +193,21 @@ fn emit_arm_chain(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Inst
   seq: Vector<Instr> = []
 
   for arm in arms {
-    // cond / bindings / body are sub-bodies — build in fresh []
-    cond_instrs := mc.fns.emit_pattern_condition(
-      arm.pattern,
-      mc.scrutinee,
-      mc.scrutinee_mono,
-      mc.ctx,
-      [],
-    )
-    bindings := mc.fns.emit_pattern_bindings(arm.pattern, mc.scrutinee, mc.scrutinee_mono, mc.ctx)
-    body_instrs := mc.fns.emit_expr(
+    // bindings / body are sub-bodies — build in fresh []
+    body := mc.fns.emit_expr(
       arm.body,
       arm_expected(mc.ctx, mc.result_idx, mc.result_vt, mc.result_mono),
       mc.ctx,
       [],
     )
-    then_body := bindings.concat(body_instrs)
 
     if !expr_always_diverges(arm.body) {
-      then_body = append_result_store(mc.ctx, then_body, mc.result_idx, mc.result_mono).append(
-        .Br(end_label),
-      )
+      body = append_result_store(mc.ctx, body, mc.result_idx, mc.result_mono).append(.Br(end_label))
     }
 
-    seq = .concat(cond_instrs).append(.If(.None, then_body, []))
+    seq = .concat(
+      emit_guarded(arm.pattern, mc.scrutinee, mc.scrutinee_mono, body, "${end_label}_next", mc.ctx),
+    )
   }
 
   // No arm matched: an exhaustive match traps here (unreachable), matching the
@@ -227,6 +220,26 @@ fn emit_arm_chain(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Inst
   }
 
   out
+}
+
+// Runs `body` with the variables of the pattern if the value fits, and goes on behind it if not.
+fn emit_guarded(
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  body: Vector<Instr>,
+  next_label: String,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  if binds_in_alternatives(pattern) {
+    found := emit_pattern_match(pattern, scrutinee, scrutinee_mono, ctx, next_label)
+    return [.Block(next_label, .None, found.concat(body))]
+  }
+
+  bindings := emit_pattern_bindings(pattern, scrutinee, scrutinee_mono, ctx)
+  emit_pattern_condition(pattern, scrutinee, scrutinee_mono, ctx, []).append(
+    .If(.None, bindings.concat(body), []),
+  )
 }
 
 fn is_br_table_eligible(arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoType, ctx: EmitCtx) Bool {
@@ -254,54 +267,28 @@ fn is_br_table_eligible(arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoType
   last_idx := arms.len() - 1
 
   for arm, i in arms {
-    case arm.pattern {
-      .Variant(_, vid, fields) => {
-        if catch_all_seen {
-          return false
-        }
-
-        if vid.id < 0 or vid.id >= variant_count {
-          return false
-        }
-
-        if seen[vid.id] {
-          return false
-        }
-
-        for field_pattern in fields {
-          if !pattern_is_trivial(field_pattern) {
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .Variant(_, vid, fields) => {
+          if catch_all_seen or vid.id < 0 or vid.id >= variant_count or seen[vid.id] {
             return false
           }
-        }
 
-        seen[vid.id] = true
-        explicit_count = .inc()
-      },
-      .Wildcard => {
-        if i != last_idx {
-          return false
-        }
+          if !fields.all(pattern_is_trivial) {
+            return false
+          }
 
-        if catch_all_seen {
-          return false
-        }
+          seen[vid.id] = true
+          explicit_count = .inc()
+        },
+        _ => {
+          if !pattern_is_trivial(arm.pattern) or i != last_idx or catch_all_seen {
+            return false
+          }
 
-        catch_all_seen = true
-      },
-      .Var(_) => {
-        if i != last_idx {
-          return false
-        }
-
-        if catch_all_seen {
-          return false
-        }
-
-        catch_all_seen = true
-      },
-      .LitInt(_) => return false,
-      .LitBool(_) => return false,
-      .LitStr(_) => return false,
+          catch_all_seen = true
+        },
+      }
     }
   }
 
@@ -327,67 +314,18 @@ fn case_end_label(result_idx: Int) String {
 fn emit_br_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
   Instr,
 > {
-  result_idx := mc.result_idx
-  sum_layout := get_sum_layout_ctx(mc.scrutinee_mono, mc.ctx)
-  variant_count := sum_layout.variants.len()
-  tag_to_arm: Vector<Int> = collect _ in 0..variant_count {
-    -1
-  }
-  default_arm_idx := -1
+  end_label := case_end_label(mc.result_idx)
+  bodies := collect arm, i in arms {
+    body := mc.emit_body(arm)
 
-  for arm, i in arms {
-    case arm.pattern {
-      .Variant(_, vid, _) => tag_to_arm[vid.id] = i,
-      .Wildcard => default_arm_idx = i,
-      .Var(_) => default_arm_idx = i,
-      _ => {},
-    }
-  }
-
-  default_label := case_default_label(result_idx)
-  end_label := case_end_label(result_idx)
-  table_labels: Vector<String> = []
-  explicit_tags: Vector<Int> = []
-
-  for tag in 0..variant_count {
-    arm_idx := tag_to_arm[tag]
-
-    if arm_idx >= 0 {
-      lbl := case_arm_label(result_idx, tag)
-      table_labels = .append(lbl)
-      explicit_tags = .append(tag)
+    // The last arm is the last one in the code too if it takes all other values.
+    if expr_always_diverges(arm.body) or i == arms.len() - 1 and pattern_is_trivial(arm.pattern) {
+      body
     } else {
-      table_labels = .append(default_label)
+      body.append(.Br(end_label))
     }
   }
-
-  dispatch := mc.scrutinee.load_tag(sum_layout).append(.BrTable(table_labels, default_label))
-  nested_body := dispatch
-
-  for tag in explicit_tags {
-    arm_idx := tag_to_arm[tag]
-    arm := arms[arm_idx]
-    arm_body := mc.emit_match_arm_body(arm)
-
-    if !expr_always_diverges(arm.body) {
-      arm_body = .append(.Br(end_label))
-    }
-
-    nested_body = [Instr.Block(case_arm_label(result_idx, tag), .None, nested_body)].concat(
-      arm_body,
-    )
-  }
-
-  default_body: Vector<Instr> = []
-
-  if default_arm_idx >= 0 {
-    default_arm := arms[default_arm_idx]
-    default_body = mc.emit_match_arm_body(default_arm)
-  } else {
-    default_body = .append(.Unreachable)
-  }
-
-  match_body := [Instr.Block(default_label, .None, nested_body)].concat(default_body)
+  match_body := emit_dispatch(mc.scrutinee, mc.scrutinee_mono, arms, bodies, mc.result_idx, mc.ctx)
   out := buf.append(.Block(end_label, .None, match_body))
 
   if all_arms_diverge(arms) {
@@ -397,21 +335,105 @@ fn emit_br_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector
   out
 }
 
+// Jumps by the variant to the arm for it. `bodies` has the code of each arm, which ends with a jump.
+fn emit_dispatch(
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  arms: Vector<PreparedMatchArm>,
+  bodies: Vector<Vector<Instr>>,
+  label_id: Int,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  sum_layout := get_sum_layout_ctx(scrutinee_mono, ctx)
+  variant_count := sum_layout.variants.len()
+  default_label := case_default_label(label_id)
+  table_labels := Vector.make(variant_count, default_label)
+  tag_to_arm := Vector.make(variant_count, -1)
+  default_body: Vector<Instr> = [.Unreachable]
+
+  // The patterns of an arm that bind variables need a way each, the others can share one.
+  ways: Vector<Vector<Way>> = collect arm, i in arms {
+    own: Vector<Way> = []
+
+    for pattern in arm.pattern.alternatives() {
+      bindings := emit_pattern_bindings(pattern, scrutinee, scrutinee_mono, ctx)
+
+      case pattern {
+        .Variant(_, vid, _) => {
+          if bindings.len() > 0 or own.len() == 0 or own[own.len() - 1].bindings.len() > 0 {
+            own = .append(.{ tag: vid.id, bindings })
+          }
+
+          table_labels[vid.id] = case_arm_label(label_id, own[own.len() - 1].tag)
+          tag_to_arm[vid.id] = i
+        },
+        _ => default_body = bindings.concat(bodies[i]),
+      }
+    }
+
+    own
+  }
+
+  nested_body := scrutinee.load_tag(sum_layout).append(.BrTable(table_labels, default_label))
+  is_done := Vector.make(arms.len(), false)
+
+  for tag in 0..variant_count {
+    i := tag_to_arm[tag]
+
+    // All ways of an arm stand where the first one of them is.
+    if i < 0 or is_done[i] {
+      continue
+    }
+
+    is_done[i] = true
+
+    last := ways[i].len() - 1
+
+    if last > 0 {
+      meeting := "${case_arm_label(label_id, tag)}_body"
+
+      for way, w in ways[i] {
+        nested_body = [Instr.Block(case_arm_label(label_id, way.tag), .None, nested_body)].concat(
+          way.bindings,
+        )
+
+        if w < last {
+          nested_body = .append(.Br(meeting))
+        }
+      }
+
+      nested_body = [Instr.Block(meeting, .None, nested_body)].concat(bodies[i])
+    } else {
+      way := ways[i][0]
+      nested_body = [Instr.Block(case_arm_label(label_id, way.tag), .None, nested_body)]
+        .concat(way.bindings)
+        .concat(bodies[i])
+    }
+  }
+
+  [Instr.Block(default_label, .None, nested_body)].concat(default_body)
+}
+
 fn emit_match_arm_body(mc: MatchCtx, arm: PreparedMatchArm) Vector<Instr> {
-  bindings := mc.fns.emit_pattern_bindings(arm.pattern, mc.scrutinee, mc.scrutinee_mono, mc.ctx)
-  body_instrs := mc.fns.emit_expr(
+  emit_pattern_bindings(arm.pattern, mc.scrutinee, mc.scrutinee_mono, mc.ctx).concat(
+    mc.emit_body(arm),
+  )
+}
+
+// The code of the arm without that of its pattern.
+fn emit_body(mc: MatchCtx, arm: PreparedMatchArm) Vector<Instr> {
+  body := mc.fns.emit_expr(
     arm.body,
     arm_expected(mc.ctx, mc.result_idx, mc.result_vt, mc.result_mono),
     mc.ctx,
     [],
   )
-  out := bindings.concat(body_instrs)
 
-  if !expr_always_diverges(arm.body) {
-    out = append_result_store(mc.ctx, out, mc.result_idx, mc.result_mono)
+  if expr_always_diverges(arm.body) {
+    body
+  } else {
+    append_result_store(mc.ctx, body, mc.result_idx, mc.result_mono)
   }
-
-  out
 }
 
 /// Emit a match in tail position — branches use emit_tail_expr via fns.emit_expr
@@ -475,17 +497,17 @@ fn emit_tail_arm_chain(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, buf: Ve
   out := buf
 
   for arm in arms {
-    cond_instrs := tc.fns.emit_pattern_condition(
-      arm.pattern,
-      tc.scrutinee,
-      tc.scrutinee_mono,
-      tc.ctx,
-      [],
+    body := tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
+    out = .concat(
+      emit_guarded(
+        arm.pattern,
+        tc.scrutinee,
+        tc.scrutinee_mono,
+        body,
+        "$casechain_tail_next",
+        tc.ctx,
+      ),
     )
-    bindings := tc.fns.emit_pattern_bindings(arm.pattern, tc.scrutinee, tc.scrutinee_mono, tc.ctx)
-    body_instrs := tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
-    then_body := bindings.concat(body_instrs)
-    out = .concat(cond_instrs).append(.If(.None, then_body, []))
   }
 
   out.append(.Unreachable)
@@ -494,68 +516,13 @@ fn emit_tail_arm_chain(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, buf: Ve
 fn emit_tail_br_table_match(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
   Instr,
 > {
-  sum_layout := get_sum_layout_ctx(tc.scrutinee_mono, tc.ctx)
-  variant_count := sum_layout.variants.len()
-  tag_to_arm: Vector<Int> = collect _ in 0..variant_count {
-    -1
-  }
-  default_arm_idx := -1
-
-  for arm, i in arms {
-    case arm.pattern {
-      .Variant(_, vid, _) => tag_to_arm[vid.id] = i,
-      .Wildcard => default_arm_idx = i,
-      .Var(_) => default_arm_idx = i,
-      _ => {},
-    }
-  }
-
   // Use 0 as label_id — tail matches don't have a result_idx
   label_id := 0
-  default_label := case_default_label(label_id)
-  end_label := case_end_label(label_id)
-  table_labels: Vector<String> = []
-  explicit_tags: Vector<Int> = []
-
-  for tag in 0..variant_count {
-    arm_idx := tag_to_arm[tag]
-
-    if arm_idx >= 0 {
-      lbl := case_arm_label(label_id, tag)
-      table_labels = .append(lbl)
-      explicit_tags = .append(tag)
-    } else {
-      table_labels = .append(default_label)
-    }
+  bodies := collect arm in arms {
+    tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
   }
-
-  dispatch := tc.scrutinee.load_tag(sum_layout).append(.BrTable(table_labels, default_label))
-  nested_body := dispatch
-
-  for tag in explicit_tags {
-    arm_idx := tag_to_arm[tag]
-    arm := arms[arm_idx]
-    arm_body := tc.emit_tail_match_arm_body(arm)
-    nested_body = [Instr.Block(case_arm_label(label_id, tag), .None, nested_body)].concat(arm_body)
-  }
-
-  default_body: Vector<Instr> = []
-
-  if default_arm_idx >= 0 {
-    default_arm := arms[default_arm_idx]
-    default_body = tc.emit_tail_match_arm_body(default_arm)
-  } else {
-    default_body = .append(.Unreachable)
-  }
-
-  match_body := [Instr.Block(default_label, .None, nested_body)].concat(default_body)
-  buf.append(.Block(end_label, .None, match_body)).append(.Unreachable)
-}
-
-fn emit_tail_match_arm_body(tc: TailMatchCtx, arm: PreparedMatchArm) Vector<Instr> {
-  bindings := tc.fns.emit_pattern_bindings(arm.pattern, tc.scrutinee, tc.scrutinee_mono, tc.ctx)
-  body_instrs := tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
-  bindings.concat(body_instrs)
+  match_body := emit_dispatch(tc.scrutinee, tc.scrutinee_mono, arms, bodies, label_id, tc.ctx)
+  buf.append(.Block(case_end_label(label_id), .None, match_body)).append(.Unreachable)
 }
 
 fn is_string_trie_eligible(arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoType) Bool {
@@ -570,42 +537,24 @@ fn is_string_trie_eligible(arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoT
   last_idx := arms.len() - 1
 
   for arm, i in arms {
-    case arm.pattern {
-      .LitStr(s) => {
-        if catch_all_seen {
-          return false
-        }
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .LitStr(s) => {
+          if catch_all_seen or seen.has(s) {
+            return false
+          }
 
-        if seen.has(s) {
-          return false
-        }
+          seen[s] = true
+          string_count = .inc()
+        },
+        _ => {
+          if !pattern_is_trivial(arm.pattern) or i != last_idx or catch_all_seen {
+            return false
+          }
 
-        seen[s] = true
-        string_count = .inc()
-      },
-      .Wildcard => {
-        if i != last_idx {
-          return false
-        }
-
-        if catch_all_seen {
-          return false
-        }
-
-        catch_all_seen = true
-      },
-      .Var(_) => {
-        if i != last_idx {
-          return false
-        }
-
-        if catch_all_seen {
-          return false
-        }
-
-        catch_all_seen = true
-      },
-      _ => return false,
+          catch_all_seen = true
+        },
+      }
     }
   }
 
@@ -640,17 +589,17 @@ fn emit_string_trie_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vec
   default_arm_idx := -1
 
   for arm, i in arms {
-    case arm.pattern {
-      .LitStr(s) => {
-        buckets = add_string_candidate_to_buckets(
-          buckets,
-          string_utf8_len(s),
-          StringCandidate.{ literal: s, arm_index: i },
-        )
-      },
-      .Wildcard => default_arm_idx = i,
-      .Var(_) => default_arm_idx = i,
-      _ => {},
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .LitStr(s) => {
+          buckets = add_string_candidate_to_buckets(
+            buckets,
+            string_utf8_len(s),
+            StringCandidate.{ literal: s, arm_index: i },
+          )
+        },
+        _ => default_arm_idx = i,
+      }
     }
   }
 
@@ -676,6 +625,15 @@ fn emit_string_trie_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vec
   }
 
   match_body := [Instr.Block(default_label, .None, nested_body)].concat(default_body)
+
+  for arm, i in arms {
+    if has_several_texts(arm) {
+      match_body = [
+        Instr.Block(string_case_arm_label(result_idx, i), .None, match_body.append(.Br(end_label))),
+      ].concat(mc.emit_body(arm))
+    }
+  }
+
   out := buf.append(.Block(end_label, .None, match_body))
 
   if all_arms_diverge(arms) {
@@ -683,6 +641,15 @@ fn emit_string_trie_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vec
   }
 
   out
+}
+
+// The code of such an arm stands behind all tests, which jump there.
+fn has_several_texts(arm: PreparedMatchArm) Bool {
+  arm.pattern.alternatives().len() > 1
+}
+
+fn string_case_arm_label(result_idx: Int, arm_index: Int) String {
+  "$string_case_${result_idx}_arm_${arm_index}"
 }
 
 fn add_string_candidate_to_buckets(buckets: Vector<LengthBucket>, len: Int, cand: StringCandidate) Vector<
@@ -950,10 +917,10 @@ fn emit_string_candidate_chain(
   tail := candidates.slice(1, candidates.len())
   cond_e := emit_string_eq_condition(mc.scrutinee.value(), head.literal, mc.ctx)
   arm := arms[head.arm_index]
-  then_body := mc.emit_match_arm_body(arm)
-
-  if !expr_always_diverges(arm.body) {
-    then_body = .append(.Br(end_label))
+  then_body := cond {
+    has_several_texts(arm) => [Instr.Br(string_case_arm_label(mc.result_idx, head.arm_index))],
+    expr_always_diverges(arm.body) => mc.emit_match_arm_body(arm),
+    _ => mc.emit_match_arm_body(arm).append(.Br(end_label)),
   }
 
   else_body := mc.emit_string_candidate_chain(tail, arms, default_label, end_label)

@@ -693,39 +693,35 @@ pub fn to_string(json: Json) String {
 }
 
 fn quote_string(s: String) String {
-  buf: Vector<Byte> = []
+  out := "\""
 
-  for b in s.utf8_bytes() {
-    n := b.to_int()
-    escape := case n {
-      '"' => "\\\"",
-      '\\' => "\\\\",
-      0x08 => "\\b",
-      0x0C => "\\f",
-      '\n' => "\\n",
-      '\r' => "\\r",
-      '\t' => "\\t",
-      _ => if n < 0x20 {
-        "\\u00${hex_digit(n / 0x10)}${hex_digit(n % 0x10)}"
-      } else {
-        ""
-      },
-    }
+  // Where the part begins that is not in `out` yet. It is copied whole, up to the next byte that needs an escape.
+  start := 0
 
-    if escape == "" {
-      buf = .append(b)
-    } else {
-      for eb in escape.utf8_bytes() {
-        buf = .append(eb)
+  for b, i in s {
+    if b < 0x20 or b == '"' or b == '\\' {
+      if start < i {
+        out = .concat(s.slice(start, i))
       }
+      out = .concat(escape_of(b.to_int()))
+      start = i + 1
     }
   }
 
-  inner := case String.from_utf8(buf) {
-    .Some(s) => s,
-    .None => "",
+  out.concat(s.slice(start, s.len())).concat("\"")
+}
+
+fn escape_of(code: Int) String {
+  case code {
+    '"' => "\\\"",
+    '\\' => "\\\\",
+    0x08 => "\\b",
+    0x0C => "\\f",
+    '\n' => "\\n",
+    '\r' => "\\r",
+    '\t' => "\\t",
+    _ => "\\u00${hex_digit(code / 0x10)}${hex_digit(code % 0x10)}",
   }
-  "\"".concat(inner).concat("\"")
 }
 
 fn hex_digit(n: Int) String {

@@ -88,11 +88,7 @@ fn check_search(s: String, part: String) Result<Void, String> {
     pieces := split(s, part)
     try assert.equal(s.split(part), pieces)
     try assert.equal(s.count(part), pieces.len() - 1)
-
-    // `join` accepts only text in UTF-8.
-    if s.concat(part).utf8_bytes().all(fn(b) { b.to_int() < 128 }) {
-      try assert.equal(s.replace(part, "<>"), pieces.join("<>"))
-    }
+    try assert.equal(s.replace(part, "<>"), pieces.join("<>"))
   }
   .Ok
 }
@@ -158,6 +154,29 @@ test "a difference at each place" {
       }
       try check_order(s, text_of(bytes.slice(0, at)))
       try check_order(text_of(bytes.slice(0, at)), s)
+    }
+  }
+}
+
+// The same start, of no to many bytes, and then whatever comes.
+test "the order of random texts" {
+  sizes := [0, 1, 3, 4, 5, 8, 15, 16, 17, 40, 1000]
+  seed := 1
+  all := collect byte in 0..256 {
+    byte
+  }
+  for letters in [[97, 98], [0, 127, 128, 255], all] {
+    for same in sizes {
+      start := random_bytes(seed, same, letters)
+      for n in sizes {
+        for m in sizes {
+          seed = .inc()
+          a := text_of(start.concat(random_bytes(seed, n, letters)))
+          b := text_of(start.concat(random_bytes(-seed, m, letters)))
+          try check_order(a, b)
+          try check_order(b, a)
+        }
+      }
     }
   }
 }

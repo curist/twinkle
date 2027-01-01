@@ -6,6 +6,7 @@ use crate::syntax::ast::{
     Item, Literal, Pattern, SourceFile, Stmt, StringPart,
 };
 use crate::syntax::span::Span;
+use crate::types::check::collect_pattern_names;
 use crate::types::env::{TypeEnv, ValueEnv};
 use crate::types::ty::{
     ITER_ITEM_TYPE_ID, ITERATOR_TYPE_ID, MonoType, OPTION_TYPE_ID, ORDER_TYPE_ID, RANGE_TYPE_ID,
@@ -3765,12 +3766,44 @@ impl Lowerer {
         pattern: &Pattern,
         scrutinee_ty: Option<&MonoType>,
     ) -> Option<CorePattern> {
+        self.lower_shared_pattern(pattern, scrutinee_ty, &HashMap::new())
+    }
+
+    /// `shared` has the locals of the names that an alternative before this pattern has bound. It gives the same ones
+    /// a value.
+    fn lower_shared_pattern(
+        &mut self,
+        pattern: &Pattern,
+        scrutinee_ty: Option<&MonoType>,
+        shared: &HashMap<String, LocalId>,
+    ) -> Option<CorePattern> {
         match pattern {
             Pattern::Wildcard(_) => Some(CorePattern::Wildcard),
 
             Pattern::Ident(name, _) => {
-                let local = self.local_allocator.alloc_and_bind(name.clone());
+                let local = match shared.get(name) {
+                    Some(local) => *local,
+                    None => self.local_allocator.alloc_and_bind(name.clone()),
+                };
                 Some(CorePattern::Var(local))
+            }
+
+            Pattern::AnyOf(alternatives, _) => {
+                let first = self.lower_shared_pattern(&alternatives[0], scrutinee_ty, shared)?;
+                let mut names = HashSet::new();
+                collect_pattern_names(&alternatives[0], &mut names);
+                let shared: HashMap<String, LocalId> = names
+                    .into_iter()
+                    .filter_map(|name| {
+                        let local = self.local_allocator.lookup(&name)?;
+                        Some((name, local))
+                    })
+                    .collect();
+                let mut lowered = vec![first];
+                for alternative in &alternatives[1..] {
+                    lowered.push(self.lower_shared_pattern(alternative, scrutinee_ty, &shared)?);
+                }
+                Some(CorePattern::AnyOf(lowered))
             }
 
             Pattern::Literal(lit, span) => Some(match lit {
@@ -3896,11 +3929,11 @@ impl Lowerer {
 
                 let mut lowered_fields = Vec::new();
                 for (f, field_ty) in fields.iter().zip(&field_types) {
-                    lowered_fields.push(self.lower_pattern(f, Some(field_ty))?);
+                    lowered_fields.push(self.lower_shared_pattern(f, Some(field_ty), shared)?);
                 }
                 // Safety net for fields beyond declared count (caught by type-checker)
                 for f in fields.iter().skip(field_types.len()) {
-                    lowered_fields.push(self.lower_pattern(f, None)?);
+                    lowered_fields.push(self.lower_shared_pattern(f, None, shared)?);
                 }
                 // `.Ok` stands for `.Ok(_)` where the payload is `Void`
                 if fields.is_empty() && self.payload_count(type_id, variant_idx) == 1 {
@@ -3949,7 +3982,11 @@ impl Lowerer {
 
                 let mut lowered_fields = Vec::new();
                 for (i, sub) in sub_pats.iter().enumerate() {
-                    lowered_fields.push(self.lower_pattern(sub, field_tys.get(i))?);
+                    lowered_fields.push(self.lower_shared_pattern(
+                        sub,
+                        field_tys.get(i),
+                        shared,
+                    )?);
                 }
 
                 Some(CorePattern::Variant {
@@ -6401,7 +6438,7 @@ fn collect_pattern_bound_locals(pattern: &CorePattern, bound: &mut HashSet<Local
         Var(local_id) => {
             bound.insert(*local_id);
         }
-        Variant { fields, .. } => {
+        Variant { fields, .. } | AnyOf(fields) => {
             for field in fields {
                 collect_pattern_bound_locals(field, bound);
             }

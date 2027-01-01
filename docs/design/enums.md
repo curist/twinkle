@@ -36,13 +36,14 @@ type Stmt = { Let(String, Int), Return(Int), Break, Comment(String) }
 
 fn leaves(stmt: Stmt) Bool {
   case stmt {
-    .Return(_) => true,
-    .Break => true,
-    .Let(_, _) => false,
-    .Comment(_) => false,
+    .Return(_) | .Break => true,
+    .Let(_, _) | .Comment(_) => false,
   }
 }
 ```
+
+Nobody has to type the list. In an editor, "write out the variants" on the `_` of an arm puts the variants there that it
+stands for, and the program does the same as before. Without an editor, `twk fix FILE:LINE` does it.
 
 A sign that `_` is wrong here: you can say what it stands for ("the ones without anything inside") and the type cannot. A
 `_ => error("..")` is no way out. It only tells when a program runs into it.
@@ -59,9 +60,7 @@ type Instr = { Push(Int), Add, Call(String), Loop(Vector<Instr>), Branch(Vector<
 /// The instructions inside of `instr`.
 fn inside(instr: Instr) Vector<Instr> {
   case instr {
-    .Push(_) => [],
-    .Add => [],
-    .Call(_) => [],
+    .Push(_) | .Add | .Call(_) => [],
     .Loop(body) => body,
     .Branch(yes, no) => yes.concat(no),
   }
@@ -146,6 +145,9 @@ So it is worth it if there is only one division, it will stay, and nearly everyb
 flat: a sorting function can be added at any time without changing a user.
 
 ## Finding the places
+
+After you have added a variant, the compiler lists each `case` that lacks it. "Add missing arms" in an editor, or
+`twk fix FILE:LINE`, writes an arm for it.
 
 "Find references" in an editor, at the **declaration** of a variant, also lists the patterns that take the variant without its
 name: `_`, or a variable. Before you add a variant, ask at the one that is most like it. At a use of a variant, the search lists only

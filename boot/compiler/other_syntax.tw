@@ -468,6 +468,8 @@ fn found_at(scan: Scan, i: Int) Found? {
       scan.assignment_in_condition_at(i).or_else(fn() { scan.colon_block_at(i) })
     },
     .Else => scan.colon_block_at(i),
+    .Or => scan.pattern_separator_at(i),
+    .PipePipe => scan.pattern_separator_at(i),
     .For => if scan.goes_on(i) and scan.ends_value(i - 1) and scan.kind(scan.around[i]) == .LBracket {
       .Some(scan.found(i, i, .Comprehension))
     } else {
@@ -1051,10 +1053,13 @@ fn pattern_before(scan: Scan, arrow: Int, open: Int) Found? {
   for j > open {
     if scan.around[j] == open {
       case scan.kind(j) {
-        .Comma => return .None,
+        .Comma => return if scan.is_between_patterns(j, open) {
+          .Some(scan.found(j, j, .PatternAlternatives))
+        } else {
+          .None
+        },
         .FatArrow => return .None,
         .If => return .Some(scan.found(j, arrow - 1, .PatternCondition)),
-        .Pipe => return .Some(scan.found(j, j, .PatternAlternatives)),
         _ => {},
       }
     }
@@ -1068,6 +1073,42 @@ fn pattern_before(scan: Scan, arrow: Int, open: Int) Found? {
   }
 
   .None
+}
+
+fn pattern_separator_at(scan: Scan, i: Int) Found? {
+  if scan.is_in_pattern(i) {
+    .Some(scan.found(i, i, .PatternAlternatives))
+  } else {
+    .None
+  }
+}
+
+// Whether the comma has a pattern before it, and not the arm that ends there.
+fn is_between_patterns(scan: Scan, comma: Int, open: Int) Bool {
+  i := comma - 1
+
+  for i > open {
+    if scan.around[i] == open {
+      case scan.kind(i) {
+        .Comma => return true,
+        .Ident => {},
+        .Dot => {},
+        .Minus => {},
+        .IntLit => {},
+        .StringLit => {},
+        .True => {},
+        .False => {},
+        .LParen => {},
+        .RParen => {},
+        .Pipe => {},
+        _ => return false,
+      }
+    }
+
+    i = .dec()
+  }
+
+  comma - 1 > open
 }
 
 // ── Values ──────────────────────────────────────────────────────────

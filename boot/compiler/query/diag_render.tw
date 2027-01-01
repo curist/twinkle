@@ -495,11 +495,16 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: operand_help(d.operator, d.left, d.right),
     },
-    .InvalidOperand(d) => simple_error(
-      "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
-      d.span,
-      .None,
-    ),
+    .InvalidOperand(d) => .{
+      severity: .Error,
+      title: "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
+      labels: [primary(d.span, .None)],
+      help_lines: if d.ty == .Bool and d.operation == "bitwise operator" {
+        ["between conditions write `or`, `and` or `!=`"]
+      } else {
+        []
+      },
+    },
     .TryOperandError(d) => simple_error(
       "try requires Option or Result, got `${fmt_ty(d.ty, names)}`",
       d.span,
@@ -656,11 +661,48 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       d.span,
       .Some("`${d.operator}` is not valid syntax"),
     ),
+    .BitsOfBools(d) => .{
+      severity: .Error,
+      title: d.title(),
+      labels: [primary(d.span, .None)],
+      help_lines: [d.help()],
+    },
     .UnreachableCaseArm(d) => .{
       severity: .Error,
       title: "unreachable case arm",
       labels: [primary(d.span, .None), secondary(d.covered_by, .Some("already covered here"))],
       help_lines: [],
+    },
+    .AlternativeWithoutNames(d) => {
+      names := collect (name, _) in d.missing {
+        "`${name}`"
+      }
+      labels := [primary(d.span, .None)]
+
+      for (name, at) in d.missing {
+        labels = .append(secondary(at, .Some("`${name}` is bound here")))
+      }
+
+      .{
+        severity: .Error,
+        title: "this pattern does not bind ${names.join(", ")}, but another one of the arm does",
+        labels,
+        help_lines: [
+          "all patterns of an arm bind the same names: write `_` for a value that the arm does not need, or an arm of its own for this one",
+        ],
+      }
+    },
+    .AlternativeTypes(d) => {
+      ty := fmt_ty(d.ty, names)
+      first := fmt_ty(d.first_ty, names)
+      .{
+        severity: .Error,
+        title: "`${d.name}` has another type than in the first pattern of the arm: expected ${first}, found ${ty}",
+        labels: [primary(d.span, .None), secondary(d.first, .Some("${first} here"))],
+        help_lines: [
+          "a name has the same type in all patterns of an arm; write an arm of its own for this one",
+        ],
+      }
     },
     .MissingModule(d) => missing_module(
       d.span,
@@ -1166,8 +1208,8 @@ test "MissingVariants: help lines include the fix preview arms" {
         scrutinee_ty: MonoType.Int,
         missing: .{
           patterns: [
-            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any] }),
-            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [] }),
+            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),
+            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [], names: [] }),
           ],
           has_more: false,
           gives_value: false,
@@ -1185,7 +1227,7 @@ test "MissingVariants: help lines include the fix preview arms" {
   try assert.equal(
     r.help_lines,
     [
-      "add what is missing, or `_ => ...` for all other values:\n    .Circle(value0) => {},\n    .UnitSquare => {},",
+      "add what is missing, or `_ => ...` for all other values:\n    .Circle(_) => {},\n    .UnitSquare => {},",
     ],
   )
 }

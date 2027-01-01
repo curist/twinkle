@@ -50,6 +50,37 @@
     }
   },
   {
+    "type": "alternative_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "enum_pattern",
+          "named": true
+        },
+        {
+          "type": "identifier_pattern",
+          "named": true
+        },
+        {
+          "type": "literal_pattern",
+          "named": true
+        },
+        {
+          "type": "tuple_pattern",
+          "named": true
+        },
+        {
+          "type": "wildcard_pattern",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "anonymous_record_literal",
     "named": true,
     "fields": {},
@@ -526,6 +557,10 @@
         "required": true,
         "types": [
           {
+            "type": "alternative_pattern",
+            "named": true
+          },
+          {
             "type": "enum_pattern",
             "named": true
           },
@@ -603,7 +638,7 @@
     },
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "case_arms",
@@ -2262,6 +2297,10 @@
       "required": true,
       "types": [
         {
+          "type": "alternative_pattern",
+          "named": true
+        },
+        {
           "type": "enum_pattern",
           "named": true
         },
@@ -2727,7 +2766,7 @@
     "fields": {},
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "variant_definition_list",
@@ -2808,6 +2847,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "alternative_pattern",
+          "named": true
+        },
         {
           "type": "enum_pattern",
           "named": true

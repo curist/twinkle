@@ -13,7 +13,7 @@ pub fn in_code<A>(
   nothing: A? = .None
 
   for item in items {
-    found := case item {
+    found: A? = case item {
       .Function(decl) => in_block(decl.body),
       .Stmt(stmt) => in_stmt(stmt),
       .Use(_) => .None,

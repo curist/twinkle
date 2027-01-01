@@ -1,5 +1,8 @@
 use @std.view
 
+// See `string.tw`. This is for a vector that is not empty, and copies whole strings.
+extern twinkle_text fn join(xs: Vector<String>, sep: String) String
+
 /// Return true when the vector has no elements.
 pub fn is_empty<A>(xs: Vector<A>) Bool {
   xs.len() == 0
@@ -248,39 +251,10 @@ pub fn to_string<T: Stringify>(xs: Vector<T>) String {
 
 /// Join strings with sep.
 pub fn join(xs: Vector<String>, sep: String) String {
-  n := xs.len()
-
-  if n == 0 {
-    return ""
-  }
-
-  if n == 1 {
-    return xs[0]
-  }
-
-  sep_bytes := sep.utf8_bytes()
-  buf: Vector<Byte> = []
-  i := 0
-
-  for i < n {
-    if i > 0 {
-      for b in sep_bytes {
-        buf = .append(b)
-      }
-    }
-
-    s_bytes := xs[i].utf8_bytes()
-
-    for b in s_bytes {
-      buf = .append(b)
-    }
-
-    i = i + 1
-  }
-
-  case String.from_utf8(buf) {
-    .Some(s) => s,
-    .None => error("join: invalid utf8"),
+  cond {
+    xs.len() == 0 => "",
+    xs.len() == 1 => xs[0],
+    _ => twinkle_text.join(xs, sep),
   }
 }
 

@@ -7,6 +7,7 @@
 use compiler.mono_type.{MonoType}
 use compiler.spelling.{Named}
 
+use .bits_of_bools.{BitsOfBools}
 use .missing_arms.{MissingArms}
 use .report.{SuggestedFix}
 use .span.{Span}
@@ -89,7 +90,7 @@ pub type Habit = {
   TypeParameterBrackets,
   // `1 -> ...` in a `case`.
   ThinArmArrow,
-  // `1 | 2 => ...` in a `case`.
+  // `1, 2 => ...` or `1 or 2 => ...` in a `case`.
   PatternAlternatives,
   // `n if n > 1 => ...` in a `case`.
   PatternCondition,
@@ -272,7 +273,14 @@ pub type ErrorDiag = {
   CondDefaultNotLast(.{ span: Span }),
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
+  // `|` and the like between conditions.
+  BitsOfBools(BitsOfBools),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
+  // One of several patterns of an arm binds fewer names than the others. Each of `missing` has the place where the first
+  // of them binds it.
+  AlternativeWithoutNames(.{ span: Span, missing: Vector<(String, Span)> }),
+  // `name` has the type `ty` here, and another one where the first pattern of the arm binds it.
+  AlternativeTypes(.{ span: Span, name: String, ty: MonoType, first: Span, first_ty: MonoType }),
   // `use` of a module that does not exist. `file` is where it would be, if that is a place in the project.
   // `member_of` is set if the name without its last part is a module.
   MissingModule(.{ span: Span, name: String, file: String?, similar: String?, member_of: String? }),
@@ -397,7 +405,10 @@ pub fn span(kind: DiagKind) Span {
       .CondDefaultNotLast(d) => d.span,
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
+      .BitsOfBools(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
+      .AlternativeWithoutNames(d) => d.span,
+      .AlternativeTypes(d) => d.span,
       .MissingModule(d) => d.span,
       .Unpaired(d) => d.span,
       .OtherLanguage(d) => d.span,
@@ -417,6 +428,12 @@ pub fn span(kind: DiagKind) Span {
 pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
   case kind {
     .Error(.MissingVariants(d)) => d.missing
+      .fix(source)
+      .map(fn(fix) {
+        [fix]
+      })
+      .unwrap_or([]),
+    .Error(.BitsOfBools(d)) => d
       .fix(source)
       .map(fn(fix) {
         [fix]

@@ -2945,7 +2945,7 @@ impl TypeChecker {
                 }
             }
 
-            Pattern::Variant { span, .. } | Pattern::Literal(_, span) => {
+            Pattern::Variant { span, .. } | Pattern::Literal(_, span) | Pattern::AnyOf(_, span) => {
                 self.errors.push(TypeError::UnsupportedFeature {
                     feature: "refutable pattern in binding",
                     span: *span,
@@ -2977,7 +2977,10 @@ impl TypeChecker {
                     self.bind_tuple_pattern_idents_recovery(sub, module_scope);
                 }
             }
-            Pattern::Wildcard(_) | Pattern::Variant { .. } | Pattern::Literal(..) => {}
+            Pattern::Wildcard(_)
+            | Pattern::Variant { .. }
+            | Pattern::Literal(..)
+            | Pattern::AnyOf(..) => {}
         }
     }
 
@@ -3060,7 +3063,7 @@ impl TypeChecker {
                 };
                 let _ = self.bind_tuple_pattern(pattern, &rhs_ty, *tuple_span, false);
             }
-            Pattern::Variant { .. } | Pattern::Literal(..) => {
+            Pattern::Variant { .. } | Pattern::Literal(..) | Pattern::AnyOf(..) => {
                 self.errors.push(TypeError::UnsupportedFeature {
                     feature: "pattern matching in let bindings",
                     span: value.span,
@@ -3950,8 +3953,12 @@ impl TypeChecker {
         let mut checker =
             PatternChecker::new(&self.type_env, &mut self.local_env, &mut self.errors);
         checker.check_pattern(pattern, scrut_ty)?;
+        let shared_names = checker.shared_names;
         for (variant, payload, span) in checker.open_payloads {
             self.leave_out_payload(&variant, &payload, span)?;
+        }
+        for (first, other, span) in shared_names {
+            self.unify(&first, &other, span)?;
         }
         Ok(())
     }
@@ -5202,7 +5209,7 @@ fn collect_stmt_refs(stmt: &Stmt, locals: &HashSet<String>, out: &mut HashSet<St
     }
 }
 
-fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
+pub(crate) fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
     match pattern {
         Pattern::Ident(name, _) => {
             names.insert(name.clone());
@@ -5212,7 +5219,7 @@ fn collect_pattern_names(pattern: &Pattern, names: &mut HashSet<String>) {
                 collect_pattern_names(f, names);
             }
         }
-        Pattern::Tuple(elems, _) => {
+        Pattern::Tuple(elems, _) | Pattern::AnyOf(elems, _) => {
             for e in elems {
                 collect_pattern_names(e, names);
             }

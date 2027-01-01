@@ -1,0 +1,489 @@
+//! Matching a value with a pattern: whether it fits, and the variables that it gives a value.
+//!
+//! Most patterns first ask for everything (`emit_pattern_condition`) and then bind (`emit_pattern_bindings`). Where
+//! alternatives bind variables, it has to be known which one fits. So each binds its variables as soon as it is known to fit, and
+//! jumps to where they meet (`emit_pattern_match`). What comes after that is there once for all of them.
+
+use compiler.backend.prepared_ir.{PreparedPattern}
+use compiler.codegen.emit.coercions.{emit_coerce_stack}
+use compiler.codegen.emit.context.{EmitCtx}
+use compiler.codegen.emit.helpers.{
+  can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial,
+  variant_field_mono,
+}
+use compiler.codegen.emit.layout_helpers.{
+  get_sum_layout_ctx, is_record_scrutinee, record_layout_of_ctx, tuple_field_mono,
+}
+use compiler.codegen.emit.scrutinee.{Scrutinee}
+use compiler.codegen.emit.split_values.{load_parts, load_whole, store_parts, store_whole}
+use compiler.codegen.emit.variant_locals.{binding_reads, condition_reads, payload_source, reads_of}
+use compiler.codegen.emit.variants as variant_emit
+use compiler.codegen.wasm_ir.{Instr}
+use compiler.codegen.wasm_layout.{mono_to_key}
+use compiler.core_ir.{VariantId}
+use compiler.mono_type.{MonoType, TypeId}
+
+// ── Conditions ──────────────────────────────────────────────────────
+/// Whether the value fits the pattern, as a number. The alternatives in it bind no variables.
+pub fn emit_pattern_condition(
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  emit_pattern_condition_at(0, pattern, scrutinee, scrutinee_mono, ctx, buf)
+}
+
+// `depth` counts the variants around the pattern.
+fn emit_pattern_condition_at(
+  depth: Int,
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  case pattern {
+    .Wildcard => buf.append(.I32Const(1)),
+    .Var(_) => buf.append(.I32Const(1)),
+    .LitInt(n) => if scrutinee_mono == .Byte {
+      buf.concat(scrutinee.value()).append(.I32Const(n)).append(.I32Eq)
+    } else {
+      buf.concat(scrutinee.value()).append(.I64Const(n)).append(.I64Eq)
+    },
+    .LitBool(b) => buf
+      .concat(scrutinee.value())
+      .append(
+        .I32Const(
+          if b {
+            1
+          } else {
+            0
+          },
+        ),
+      )
+      .append(.I32Eq),
+    .LitStr(s) => {
+      // String comparison via rt_str__eq
+      out := buf.concat(scrutinee.value())
+
+      case ctx.registry.string_pool[s] {
+        .Some(entry) => out.append(.Call(entry.getter_sym)).append(.Call("rt_str__eq")),
+        .None => error("emit_pattern_condition: string not in pool"),
+      }
+    },
+    .Variant(tid, vid, fields) => if is_record_scrutinee(scrutinee_mono, ctx.env) {
+      rec := record_layout_of_ctx(scrutinee_mono, ctx)
+      inner_checks: Vector<Vector<Instr>> = []
+
+      for fp, i in fields {
+        if !pattern_is_trivial(fp) {
+          field_instrs := Scrutinee.Value(scrutinee.value().append(.StructGet(rec.sym, i)))
+          field_mono := tuple_field_mono(scrutinee_mono, i, ctx.env)
+          inner_checks = .append(
+            emit_pattern_condition_at(depth, fp, field_instrs, field_mono, ctx, []),
+          )
+        }
+      }
+
+      if inner_checks.len() == 0 {
+        buf.append(.I32Const(1))
+      } else {
+        buf.concat(combine_and_checks(inner_checks))
+      }
+    } else if !can_match_variant_pattern(scrutinee_mono, ctx.env) {
+      buf.append(.I32Const(0))
+    } else {
+      emit_variant_pattern_condition(depth, tid, vid, fields, scrutinee, scrutinee_mono, ctx, buf)
+    },
+    .AnyOf(alternatives) => buf.concat(
+      any_condition(
+        alternatives,
+        alternatives.map(fn(p) {
+          emit_pattern_condition_at(depth, p, scrutinee, scrutinee_mono, ctx, [])
+        }),
+      ),
+    ),
+  }
+}
+
+// Whether one of the conditions holds. Short ones are all computed, which needs no jumps. Of others the next one is only
+// computed if none before it holds, in two halves each time so that many of them do not nest deeply.
+fn any_condition(patterns: Vector<PreparedPattern>, conditions: Vector<Vector<Instr>>) Vector<Instr> {
+  if patterns.all(is_short_test) {
+    out := conditions[0]
+
+    for c in conditions.slice(1, conditions.len()) {
+      out = .concat(c).append(.I32Or)
+    }
+
+    return out
+  }
+
+  if conditions.len() == 1 {
+    return conditions[0]
+  }
+
+  n := conditions.len()
+  half := n / 2
+  any_condition(patterns.slice(0, half), conditions.slice(0, half)).append(
+    .If(
+      .Some(.I32),
+      [.I32Const(1)],
+      any_condition(patterns.slice(half, n), conditions.slice(half, n)),
+    ),
+  )
+}
+
+fn is_short_test(p: PreparedPattern) Bool {
+  case p {
+    .LitInt(_) => true,
+    .LitBool(_) => true,
+    .Variant(_, _, fields) => fields.all(pattern_is_trivial),
+    .Wildcard => true,
+    .Var(_) => true,
+    .LitStr(_) => false,
+    .AnyOf(_) => false,
+  }
+}
+
+fn emit_variant_pattern_condition(
+  depth: Int,
+  tid: TypeId,
+  vid: VariantId,
+  fields: Vector<PreparedPattern>,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  // Option<ExternRef> → null check instead of tag check
+  if variant_emit.is_nullable_extern_option(scrutinee_mono) {
+    if vid.id == 0 {
+      // None: ref.is_null
+      return buf.concat(scrutinee.value()).append(.RefIsNull)
+    } else {
+      // Some: not null
+      tag_check := scrutinee.value().append(.RefIsNull).append(.I32Eqz)
+
+      // Check for non-trivial sub-patterns on the Some payload
+      has_inner := false
+
+      for fp in fields {
+        if !pattern_is_trivial(fp) {
+          has_inner = true
+        }
+      }
+
+      if !has_inner {
+        return buf.concat(tag_check)
+      }
+
+      // Sub-pattern on the payload (the scrutinee itself, cast to non-null)
+      inner_checks: Vector<Vector<Instr>> = []
+
+      for fp, i in fields {
+        if !pattern_is_trivial(fp) {
+          field_instrs := Scrutinee.Value(scrutinee.value().append(.RefAsNonNull))
+          field_mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
+          inner_checks = .append(
+            emit_pattern_condition_at(depth + 1, fp, field_instrs, field_mono, ctx, []),
+          )
+        }
+      }
+
+      inner_cond := combine_and_checks(inner_checks)
+
+      return buf.concat(tag_check).append(.If(.Some(.I32), inner_cond, [.I32Const(0)]))
+    }
+  }
+
+  sum_layout := get_sum_layout_ctx(scrutinee_mono, ctx)
+
+  // Tag check — build as a separate small vector, then prepend to buf
+  tag_check := scrutinee.check_tag(sum_layout, vid.id)
+
+  // Check for non-trivial sub-patterns
+  has_inner := false
+
+  for fp in fields {
+    if !pattern_is_trivial(fp) {
+      has_inner = true
+    }
+  }
+
+  if !has_inner {
+    return buf.concat(tag_check)
+  }
+
+  // Short-circuit inner checks
+  variant_layout := find_variant_layout(sum_layout, vid)
+  payload := payload_source(
+    ctx,
+    scrutinee,
+    sum_layout,
+    variant_layout,
+    reads_of(fields, condition_reads),
+    depth,
+  )
+  inner_checks: Vector<Vector<Instr>> = []
+
+  for fp, i in fields {
+    if !pattern_is_trivial(fp) {
+      field_instrs := Scrutinee.Value(payload.value.load_payload(variant_layout, i))
+      field_mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
+
+      case field_mono {
+        .Void => case fp {
+          .Variant(_, nested_vid, _) => {
+            fid_text := case ctx.current_func_id {
+              .Some(fid) => fid.id.to_string(),
+              .None => "?",
+            }
+            error(
+              "emit_variant_pattern_condition: nested variant pattern on void field in FuncId(${fid_text}), scrutinee=${mono_to_key(
+                scrutinee_mono,
+              )}, variant=${vid.id}, field=${i}, nested_variant=${nested_vid.id}",
+            )
+          },
+          _ => {},
+        },
+        _ => {},
+      }
+
+      inner_checks = .append(
+        emit_pattern_condition_at(depth + 1, fp, field_instrs, field_mono, ctx, []),
+      )
+    }
+  }
+
+  inner_cond := payload.setup.concat(combine_and_checks(inner_checks))
+  buf.concat(tag_check).append(.If(.Some(.I32), inner_cond, [.I32Const(0)]))
+}
+
+// ── Variables ───────────────────────────────────────────────────────
+/// Gives the variables of a pattern that fits their values. The alternatives in it bind none.
+pub fn emit_pattern_bindings(
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  emit_pattern_bindings_at(0, pattern, scrutinee, scrutinee_mono, ctx)
+}
+
+fn emit_pattern_bindings_at(
+  depth: Int,
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  case pattern {
+    .Wildcard => [],
+    .LitInt(_) => [],
+    .LitBool(_) => [],
+    .LitStr(_) => [],
+    .AnyOf(_) => [],
+    .Var(sid) => {
+      entry := ctx.lookup_slot(sid)
+      case scrutinee {
+        .Value(instrs) => store_whole(ctx, entry.index, instrs),
+        .Split(from) => case entry.split {
+          .Some(to) => store_parts(to, load_parts(from, [])),
+          .None => load_whole(from, ctx.registry, []).append(.LocalSet(entry.index)),
+        },
+      }
+    },
+    .Variant(_, vid, fields) => {
+      payload := payload_of(
+        ctx,
+        depth,
+        vid,
+        fields,
+        scrutinee,
+        scrutinee_mono,
+        reads_of(fields, binding_reads),
+      )
+      out := payload.setup
+
+      for f in payload.fields {
+        out = .concat(emit_pattern_bindings_at(payload.depth, f.pattern, f.value, f.mono, ctx))
+      }
+
+      out
+    },
+  }
+}
+
+// A field of a variant or a tuple, with the pattern for it.
+type Field = .{ pattern: PreparedPattern, value: Scrutinee, mono: MonoType }
+
+// `setup` runs once before the fields are read. `depth` is that of the patterns for them.
+type Payload = .{ setup: Vector<Instr>, fields: Vector<Field>, depth: Int }
+
+fn payload_of(
+  ctx: EmitCtx,
+  depth: Int,
+  vid: VariantId,
+  patterns: Vector<PreparedPattern>,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  reads: Int,
+) Payload {
+  if is_record_scrutinee(scrutinee_mono, ctx.env) {
+    rec := record_layout_of_ctx(scrutinee_mono, ctx)
+    fields := collect pattern, i in patterns {
+      Field.{
+        pattern,
+        value: .Value(scrutinee.value().append(.StructGet(rec.sym, i))),
+        mono: tuple_field_mono(scrutinee_mono, i, ctx.env),
+      }
+    }
+    return .{ setup: [], fields, depth }
+  }
+
+  if !can_match_variant_pattern(scrutinee_mono, ctx.env) {
+    return .{ setup: [], fields: [], depth }
+  }
+
+  // The payload of a value of the host is the value itself, which is not null for `.Some`.
+  if variant_emit.is_nullable_extern_option(scrutinee_mono) {
+    fields := collect pattern, i in patterns {
+      Field.{
+        pattern,
+        value: .Value(scrutinee.value().append(.RefAsNonNull)),
+        mono: variant_field_mono(scrutinee_mono, vid, i, ctx.env),
+      }
+    }
+    return .{ setup: [], fields, depth: depth + 1 }
+  }
+
+  sum_layout := get_sum_layout_ctx(scrutinee_mono, ctx)
+  variant_layout := find_variant_layout(sum_layout, vid)
+  payload := payload_source(ctx, scrutinee, sum_layout, variant_layout, reads, depth)
+  fields := collect pattern, i in patterns {
+    instrs := payload.value.load_payload(variant_layout, i)
+    mono := variant_field_mono(scrutinee_mono, vid, i, ctx.env)
+
+    // When the field binds the whole payload into a slot, coerce from the
+    // struct field's physical type to the bound slot's type. Today this is
+    // a no-op everywhere (payload and slot are both boxed PVec); it becomes
+    // load-bearing once a payload is stored as a typed PVecI64 but the slot
+    // that binds it is boxed (box-once-on-escape). Other pattern shapes
+    // (wildcard, literal, nested variant) do not bind the whole payload
+    // into a single slot, so they extract unchanged. An alternative that binds
+    // it stands beside one that binds a part, so the payload is no vector.
+    case pattern {
+      .Var(sid) => {
+        from_ty := variant_layout.payload_types.at(i)
+        instrs = emit_coerce_stack(from_ty, ctx.lookup_slot(sid).val_type, mono, ctx, instrs)
+      },
+      _ => {},
+    }
+    Field.{ pattern, value: .Value(instrs), mono }
+  }
+  .{ setup: payload.setup, fields, depth: depth + 1 }
+}
+
+// ── Alternatives with variables ─────────────────────────────────────
+/// Whether alternatives in the pattern bind variables. Then only `emit_pattern_match` can match it.
+pub fn binds_in_alternatives(pattern: PreparedPattern) Bool {
+  case pattern {
+    .AnyOf(alternatives) => alternatives[0].pattern_slots().len() > 0
+      or alternatives.any(binds_in_alternatives),
+    .Variant(_, _, fields) => fields.any(binds_in_alternatives),
+    .Wildcard => false,
+    .Var(_) => false,
+    .LitInt(_) => false,
+    .LitBool(_) => false,
+    .LitStr(_) => false,
+  }
+}
+
+/// Jumps to the label `fail` if the value does not fit, and else gives the variables their values.
+pub fn emit_pattern_match(
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+  fail: String,
+) Vector<Instr> {
+  emit_pattern_match_at(0, pattern, scrutinee, scrutinee_mono, ctx, fail)
+}
+
+fn emit_pattern_match_at(
+  depth: Int,
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  ctx: EmitCtx,
+  fail: String,
+) Vector<Instr> {
+  if !binds_in_alternatives(pattern) {
+    bindings := emit_pattern_bindings_at(depth, pattern, scrutinee, scrutinee_mono, ctx)
+
+    return if pattern_is_trivial(pattern) {
+      bindings
+    } else {
+      emit_pattern_condition_at(depth, pattern, scrutinee, scrutinee_mono, ctx, [])
+        .append(.I32Eqz)
+        .append(.BrIf(fail))
+        .concat(bindings)
+    }
+  }
+
+  case pattern {
+    .AnyOf(alternatives) => {
+      fits := "${fail}_fits"
+      last := alternatives.len() - 1
+      ways: Vector<Instr> = []
+
+      for alternative, i in alternatives {
+        next := if i == last {
+          fail
+        } else {
+          "${fail}_${i}"
+        }
+        way := emit_pattern_match_at(depth, alternative, scrutinee, scrutinee_mono, ctx, next)
+        ways = if i == last {
+          ways.concat(way)
+        } else {
+          ways.append(.Block(next, .None, way.append(.Br(fits))))
+        }
+      }
+
+      [.Block(fits, .None, ways)]
+    },
+    .Variant(tid, vid, fields) => {
+      out: Vector<Instr> = []
+
+      // A tuple fits if its fields do.
+      if !is_record_scrutinee(scrutinee_mono, ctx.env) {
+        itself := PreparedPattern.Variant(tid, vid, fields.map(fn(_) { PreparedPattern.Wildcard }))
+        out = emit_pattern_condition_at(depth, itself, scrutinee, scrutinee_mono, ctx, [])
+          .append(.I32Eqz)
+          .append(.BrIf(fail))
+      }
+
+      payload := payload_of(
+        ctx,
+        depth,
+        vid,
+        fields,
+        scrutinee,
+        scrutinee_mono,
+        reads_of(fields, condition_reads),
+      )
+      out = .concat(payload.setup)
+
+      for f in payload.fields {
+        out = .concat(emit_pattern_match_at(payload.depth, f.pattern, f.value, f.mono, ctx, fail))
+      }
+
+      out
+    },
+    _ => error("emit_pattern_match: there are no alternatives with variables"),
+  }
+}

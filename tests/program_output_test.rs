@@ -1322,6 +1322,70 @@ fn void_has_a_text() {
     assert_eq!(output_of("void-text", source), expected.trim_end());
 }
 
+/// The library joins with a function of the runtime, which stage0 has in a form of its own.
+#[test]
+fn strings_are_joined() {
+    let source = r#"
+none: Vector<String> = []
+many := collect i in 0..100 { "${i}" }
+println("[${none.join(", ")}] [${["one"].join(", ")}] [${["", "é", ""].join(", ")}] [${["a", "b"].join("")}]")
+println("${many.join("").len()}")
+println(many.join("--").slice(0, 14))
+"#;
+    assert_eq!(
+        output_of("joined-strings", source),
+        "[] [one] [, é, ] [ab]\n190\n0--1--2--3--4-"
+    );
+}
+
+/// The program of the boot compiler's tests for arms with several patterns, with what it prints there.
+#[test]
+fn several_patterns_in_an_arm() {
+    let program = include_str!("../boot/tests/fixtures/syntax/pattern_alternatives.tw");
+    let outputs = include_str!("../boot/tests/fixtures/expected_output.txt");
+    let expected = outputs
+        .split("== syntax/pattern_alternatives.tw\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n== ").next())
+        .unwrap();
+    assert_eq!(output_of("alternatives", program), expected);
+}
+
+/// What is wrong with an arm with several patterns, or with such a pattern in another place.
+#[test]
+fn mistakes_in_several_patterns_of_an_arm() {
+    let wrong = |name: &str, body: &str| {
+        let source = format!(
+            "type S = {{ A(Int), B(Float), C, D(Int) }}\nfn f(s: S) Int {{\n  {body}\n}}\nprintln(\"${{f(.C)}}\")\n"
+        );
+        let dir = std::env::temp_dir();
+        let file = dir.join(format!("twinkle-wrong-{name}-{}.tw", std::process::id()));
+        std::fs::write(&file, source).unwrap();
+        let built = twinkle::cli::build::build_file(
+            file.to_str().unwrap(),
+            Some(file.with_extension("wasm").to_str().unwrap()),
+            false,
+        );
+        let _ = std::fs::remove_file(file.with_extension("wasm"));
+        std::fs::remove_file(&file).unwrap();
+        built.map(|_| ()).is_err()
+    };
+    assert!(!wrong(
+        "none",
+        "case s { .A(n) | .D(n) => n, .B(_) | .C => 0 }"
+    ));
+    assert!(wrong("names", "case s { .A(n) | .C => 1, _ => 0 }"));
+    assert!(wrong("types", "case s { .A(n) | .B(n) => 1, _ => 0 }"));
+    assert!(wrong(
+        "incomplete",
+        "case s { .A(_) | .B(_) => 1, .C => 0 }"
+    ));
+    assert!(wrong(
+        "binder",
+        "for (a | a, b) in [(1, 2)] { println(\"${a}\") }\n  1"
+    ));
+}
+
 /// A string inside of another value is in quotes, as with the boot compiler. Anything else keeps its text.
 #[test]
 fn strings_in_containers_are_quoted() {

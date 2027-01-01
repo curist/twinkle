@@ -146,6 +146,16 @@ pub type PreparedPattern = {
   LitBool(Bool),
   LitStr(String),
   Variant(TypeId, VariantId, Vector<PreparedPattern>),
+  // See `CorePattern.AnyOf`.
+  AnyOf(Vector<PreparedPattern>),
+}
+
+/// The patterns of which one has to match.
+pub fn alternatives(p: PreparedPattern) Vector<PreparedPattern> {
+  case p {
+    .AnyOf(found) => found,
+    _ => [p],
+  }
 }
 
 pub type PreparedMatchArm = .{ pattern: PreparedPattern, body: PreparedExpr }
@@ -279,6 +289,10 @@ pub fn pattern_slots(p: PreparedPattern) Vector<SlotId> {
       }
       out
     },
-    _ => [],
+    .AnyOf(alternatives) => alternatives[0].pattern_slots(),
+    .Wildcard => [],
+    .LitInt(_) => [],
+    .LitBool(_) => [],
+    .LitStr(_) => [],
   }
 }

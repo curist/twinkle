@@ -2074,7 +2074,38 @@ fn infix_binding(kind: TokenKind) InfixInfo? {
   }
 }
 
+// One pattern, or several with `|` between them. `|` is an infix operator, so it can also start a line.
 fn parse_pattern(c: Cursor) PatternParse {
+  if c.kind() == .Pipe {
+    parsed := parse_pattern(c.advance())
+    wrong := diag.error(c.span(), "`|` stands between two patterns, not before the first one")
+    parsed.diagnostics = [wrong].concat(parsed.diagnostics)
+    return parsed
+  }
+
+  first := parse_single_pattern(c)
+
+  if first.cursor.kind() != .Pipe {
+    return first
+  }
+
+  start_pos := c.pos
+  diagnostics_out := first.diagnostics
+  alternatives := [first.value]
+  c = first.cursor
+
+  for c.kind() == .Pipe {
+    parsed := parse_single_pattern(c.advance())
+    alternatives = .append(parsed.value)
+    diagnostics_out = .concat(parsed.diagnostics)
+    c = parsed.cursor
+  }
+
+  patt := new_pattern(.AnyOf(alternatives), c.span_from(start_pos))
+  .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_single_pattern(c: Cursor) PatternParse {
   diagnostics_out: Vector<DiagKind> = []
   start_pos := c.pos
   k := c.kind()
@@ -2095,12 +2126,12 @@ fn parse_pattern(c: Cursor) PatternParse {
     n := parsed.value.len()
 
     if n < 2 or n > 4 {
-      diagnostics_out = .append(
-        diag.error(
-          c.span_from(start_pos),
-          "tuple patterns support 2–4 elements; use a record for more",
-        ),
-      )
+      message := if n == 1 and parsed.value[0].alternatives().len() > 1 {
+        "parentheses do not group patterns; leave them out, `|` binds less than everything else in a pattern"
+      } else {
+        "tuple patterns support 2–4 elements; use a record for more"
+      }
+      diagnostics_out = .append(diag.error(c.span_from(start_pos), message))
       patt := new_pattern(.ErrorPattern, c.span_from(start_pos))
       return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
     }

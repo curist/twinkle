@@ -241,7 +241,11 @@ fn scan_pattern(pattern: PreparedPattern, out: ScanResult) ScanResult {
 
       cur
     },
-    _ => out,
+    .AnyOf(alternatives) => alternatives.fold(out, fn(acc, p) { scan_pattern(p, acc) }),
+    .Wildcard => out,
+    .Var(_) => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
   }
 }
 

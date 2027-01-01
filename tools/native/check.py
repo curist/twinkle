@@ -191,6 +191,14 @@ def outcome(command, environment={}, limit=300):
     return p.stdout, error[1] if error else None, p.returncode
 
 
+def without_long_tests(printed):
+    """What a program with `testing.run_all` prints, without the tests that took long. Which these are depends on the machine."""
+    pattern = r'^Took long:\n(?: +[\d.]+ m?s +(?:\d+%)? +.*\n)+(?=Ran \d)'
+    if isinstance(printed, bytes):
+        return re.sub(pattern.encode(), b'', printed, flags=re.M)
+    return re.sub(pattern, '', printed, flags=re.M)
+
+
 def difference(name, got, want):
     if name != 'prints':
         return f'{name}\n    native {got}\n    wanted {want}'

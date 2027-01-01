@@ -493,6 +493,14 @@ fn print_pattern(pattern: &Pattern, out: &mut String) {
             }
             write!(out, ")").unwrap();
         }
+        Pattern::AnyOf(alternatives, _) => {
+            for (i, alternative) in alternatives.iter().enumerate() {
+                if i > 0 {
+                    write!(out, " | ").unwrap();
+                }
+                print_pattern(alternative, out);
+            }
+        }
     }
 }
 

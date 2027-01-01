@@ -12,8 +12,8 @@ import { runTest } from "./runtime.mjs";
 
 // To the process: PROGRAM (JSON) and MODULE (Wasm) once, and then START (JSON) for each run.
 const PROGRAM = 1, MODULE = 2, START = 3;
-// From it: what the program prints, as it comes, and at last how the run went (JSON).
-const STDOUT = 1, STDERR = 2, ENDED = 3;
+// From it: that a run begins, what the program prints, as it comes, and at last how the run went (JSON).
+const STDOUT = 1, STDERR = 2, ENDED = 3, STARTED = 4;
 
 const HEADER = 5;
 
@@ -76,16 +76,19 @@ export class TestProgram {
   }
 
   /**
-   * One run. `print(isError, bytes)` gets what the program prints. The result is that of `runTest`. If somebody
-   * interrupts `twk`, it says that `label` was running, and ends.
+   * One run. `print(isError, bytes)` gets what the program prints. The result is that of `runTest`, and `took`: the microseconds
+   * of the run, without the start of the process, and those in which the process worked, if it lived to say so. What other
+   * processes did for the test is not in the second number. If somebody interrupts `twk`, it says that `label` was running, and ends.
    */
   run(test, label, print) {
     const child = this.#process ??= this.#newProcess();
     return new Promise((resolve, reject) => {
       const said = [];
+      let started = null;
       const onStderr = (chunk) => said.push(chunk);
       const onFrame = frameReader((kind, content) => {
-        if (kind === ENDED) finish(resolve, JSON.parse(content.toString()));
+        if (kind === STARTED) started = performance.now();
+        else if (kind === ENDED) finish(resolve, JSON.parse(content.toString()));
         else print(kind === STDERR, content);
       });
       const interrupted = (signal) => {
@@ -97,7 +100,7 @@ export class TestProgram {
         // From a terminal, both processes get the signal.
         if (signal === "SIGINT" || signal === "SIGTERM") interrupted(signal);
         this.#process = null;
-        finish(resolve, { code: 1, report: `error: ${reasonOfEnd(Buffer.concat(said).toString(), code, signal)}`, counts: "" });
+        finish(resolve, { code: 1, report: `error: ${reasonOfEnd(Buffer.concat(said).toString(), code, signal)}`, counts: "", times: "" });
       };
       const onError = (e) => finish(reject, e);
       const finish = (settle, result) => {
@@ -107,6 +110,10 @@ export class TestProgram {
         child.off("error", onError);
         process.off("SIGINT", interrupted);
         process.off("SIGTERM", interrupted);
+        if (settle === resolve) {
+          const us = started === null ? 0 : Math.round((performance.now() - started) * 1000);
+          result.took = `${us} ${result.worked ?? ""}`;
+        }
         settle(result);
       };
       child.stdout.on("data", onFrame);
@@ -168,7 +175,11 @@ export async function serveTests(write, rendererWasm) {
     } else {
       const { test } = JSON.parse(content.toString());
       last = last.then(async () => {
-        write(frame(ENDED, JSON.stringify(await runTest(wasmBytes, { ...opts, module, test }))));
+        write(frame(STARTED, ""));
+        const before = process.cpuUsage();
+        const result = await runTest(wasmBytes, { ...opts, module, test });
+        const { user, system } = process.cpuUsage(before);
+        write(frame(ENDED, JSON.stringify({ ...result, worked: Math.round(user + system) })));
       });
     }
   });

@@ -921,7 +921,11 @@ fn hover_pattern(ctx: HoverContext, pat: Pattern, expected: MonoType) HoverResul
       .Named(_, elem_types) => ctx.hover_subpatterns(subs, elem_types),
       _ => .None,
     },
-    _ => .None,
+    .AnyOf(alternatives) => alternatives
+      .find(fn(p) { ctx.on(p.span) })
+      .and_then(fn(p) { ctx.hover_pattern(p, expected) }),
+    .Wildcard => .None,
+    .ErrorPattern => .None,
   }
 }
 

@@ -113,6 +113,21 @@ test "a pattern inside of another one" {
   )
 }
 
+test "one of several patterns" {
+  try assert_found("fn f(c: Code) Int { case c { .Call(_) | .Br => 1, §_§ => 0 } }\n")
+  try assert_found("fn f(c: Code) Int { case c { .Call(_) | §_§ => 1 } }\n")
+  try assert_found("fn f(c: Code) Int { case c { .Call(_) | .§Loop§(_) | _ => 1 } }\n")
+  try assert_found(
+    "fn f(c: Code?) Int { case c { .Some(.Br) => 1, .Some(.Call(_) | §_§) | .None => 2 } }\n",
+  )
+  try assert_found(
+    "fn f(c: Code?) Int { case c { .Some(.§Loop§(_)) => 1, .Some(.Call(_) | _) | .None => 2 } }\n",
+  )
+  try assert_found(
+    "fn f(a: Code, b: Int) Int { case (a, b) { (.Br | .Call(_), 1) => 1, (.Br, n) | (§_§, n) => n } }\n",
+  )
+}
+
 test "a pattern for two values of the enum is listed once" {
   try assert_found("fn f(a: Code, b: Code) Int { case (a, b) { (.Br, .Br) => 1, §_§ => 2 } }\n")
 }

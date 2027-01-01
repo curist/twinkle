@@ -28,6 +28,7 @@ use compiler.query.util.{find_map}
 use compiler.resolver.{
   FunctionSig, MethodEntry, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant,
 }
+use compiler.tokens
 use compiler.type_util
 use lib.lsp.completion as lsp_completion
 use lib.module.core_lib
@@ -469,31 +470,10 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
 > {
   items: Vector<lsp_completion.CompletionItem> = []
 
-  // Keywords
-  keywords := [
-    "if",
-    "else",
-    "case",
-    "for",
-    "in",
-    "fn",
-    "type",
-    "let",
-    "use",
-    "pub",
-    "return",
-    "break",
-    "continue",
-    "true",
-    "false",
-    "try",
-    "collect",
-    "defer",
-    "extern",
-    "test",
-  ]
+  // `let` is a keyword that has no use, and `test` a word that is only sometimes special.
+  words := tokens.keywords.filter(fn(word) { word != "let" }).append("test")
 
-  for kw in keywords {
+  for kw in words {
     if prefix == "" or kw.starts_with(prefix) {
       items = .append(
         lsp_completion.CompletionItem.{
@@ -1290,11 +1270,12 @@ fn covered_variant_names(arms: Vector<CaseArm>) Dict<String, Bool> {
   covered: Dict<String, Bool> = Dict.new()
 
   for arm in arms {
-    case arm.pattern.kind {
-      .Variant(name, _) => covered[name] = true,
-      .QualifiedVariant(_, name, _) => covered[name] = true,
-      .Tuple(_) => {},
-      _ => {},
+    for pat in arm.pattern.alternatives() {
+      case pat.kind {
+        .Variant(name, _) => covered[name] = true,
+        .QualifiedVariant(_, name, _) => covered[name] = true,
+        _ => {},
+      }
     }
   }
 

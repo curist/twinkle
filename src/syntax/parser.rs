@@ -2074,6 +2074,20 @@ impl Parser {
 
     // Pattern parsing with full variant destructuring support
     fn parse_pattern(&mut self) -> ParseResult<Pattern> {
+        let first = self.parse_single_pattern()?;
+        if !self.peek_is(TokenKind::Pipe) {
+            return Ok(first);
+        }
+        let mut alternatives = vec![first];
+        while self.consume_if(TokenKind::Pipe) {
+            alternatives.push(self.parse_single_pattern()?);
+        }
+        let last = alternatives[alternatives.len() - 1].span();
+        let span = alternatives[0].span().merge(&last);
+        Ok(Pattern::AnyOf(alternatives, span))
+    }
+
+    fn parse_single_pattern(&mut self) -> ParseResult<Pattern> {
         match self.peek_kind() {
             Some(TokenKind::Dot) => {
                 // Anonymous variant pattern: .Some(x), .Node(val, left, right), .Unit
@@ -2760,19 +2774,6 @@ impl Parser {
         };
 
         Ok(Param { name, ty, span })
-    }
-}
-
-// Helper for pattern spans
-impl Pattern {
-    fn span(&self) -> Span {
-        match self {
-            Pattern::Wildcard(s) => *s,
-            Pattern::Ident(_, s) => *s,
-            Pattern::Literal(_, s) => *s,
-            Pattern::Variant { span, .. } => *span,
-            Pattern::Tuple(_, span) => *span,
-        }
     }
 }
 

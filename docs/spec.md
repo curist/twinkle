@@ -41,7 +41,7 @@ f := fn(x: Int) { println(x) x + 1 }
 with an operator, or a bracket is still open. The other is that the next line starts with something
 that only goes on with an expression:
 
-* an infix operator, and also `=` and `:=`;
+* an infix operator, and also `=` and `:=`, and the `|` between patterns;
 * `.lowercase`, a field or a method;
 * `else`.
 
@@ -295,7 +295,8 @@ case s {
 Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)` (§14).
 
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
-in its nested patterns (§12), unless it uses a `_ => ...` catch-all.
+in its nested patterns (§12), unless it uses a `_ => ...` catch-all. One arm can take several variants, as in
+`.Circle(_) | .UnitSquare => ...`, see "Several patterns in one arm" (§12).
 
 ### Leaving out a `Void` payload
 
@@ -1798,6 +1799,49 @@ fn direction(step: Int?) String {
 `-` stands only before a number there. The smallest `Int`, `-9223372036854775808`, is a pattern like the others,
 and `-0x10` is the same pattern as `-16`.
 
+**Several patterns in one arm** have `|` between them. The arm is taken if one of them fits:
+
+```tw
+type Shape = { Circle(Float), Ball(Float), Rect(Float, Float), Dot }
+
+fn describe(shape: Shape) String {
+  case shape {
+    .Circle(r) | .Ball(r) => "radius ${r}",
+    .Rect(_, _) | .Dot => "no radius",
+  }
+}
+
+fn days(month: Int) Int {
+  case month {
+    4 | 6 | 9 | 11 => 30,
+    2 => 28,
+    _ => 31,
+  }
+}
+```
+
+* All of them bind the same names, each with the same type. A name can come from another place in each, as in
+  `.Rect(_, x) | .Circle(x)`. If only some of them could bind a name, write `_` there, or an arm of its own.
+* This works in every place inside of a pattern: `.Some(.Red | .Blue)`, `(.Red | .Blue, n)`, `.Ok(1 | 2)`. `|` binds less than
+  everything else in a pattern, and there are no parentheses only for grouping.
+* For completeness each alternative counts as an arm. One that can match nothing, because of the patterns before it, is an
+  error like such an arm. So `.Dot | _` is allowed, and `_ | .Dot` is not.
+* They are tried from left to right, and the first one that fits binds the names. Matching runs no code, so this can only be seen where two
+  alternatives fit the same value and take a name from different places: for `(1, 2)`, the pattern `(x, 2) | (1, x)` gives `x`
+  the value 1.
+* `|` is an infix operator at a line break too, so the next line can start with it. It does not stand before the first
+  pattern. `twk fmt` fills the lines:
+
+```tw fragment
+case token {
+  .Plus | .Minus | .Star | .Slash | .Percent | .Ampersand | .Caret | .ShiftLeft | .ShiftRight
+    | .Less | .Greater => .Operator,
+  _ => .Other,
+}
+```
+
+* Only the arms of a `case` have alternatives. A variable, a loop and the parameters of a closure take every value with one pattern.
+
 Arm bodies are normally expressions; terminal control flow may be written without an
 extra block:
 
@@ -2102,7 +2146,7 @@ meaningful names (coordinates, colors, parser state) want a record.
 * **Destructuring:** `case` arms can match tuple patterns — `(x, y)`,
   `(x, y, z)`, `(w, x, y, z)` — with the same arity of 2–4 and full nesting
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
-  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
+  binding patterns, and several of them with `|` between them). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
   and the parameters of closures also destructure tuples, restricted to irrefutable patterns — see
   "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
   values — see "Tuple rebinding".
@@ -2174,7 +2218,7 @@ Two rules apply to every binding-position tuple pattern:
   arity or nesting.
 * **Irrefutable only.** A binder may use only identifiers, `_`, and nested
   tuples. A refutable sub-pattern — a variant (`.Some(x)`), qualified variant,
-  or literal — anywhere in the binder is a **compile-time error**; use `case`
+  or literal — and alternatives (`a | b`) anywhere in the binder are a **compile-time error**; use `case`
   instead.
 
 These forms don't (yet) support `pub` (a module-level tuple-pattern `let` is

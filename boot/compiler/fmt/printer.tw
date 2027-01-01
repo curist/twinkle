@@ -2562,8 +2562,25 @@ fn format_pattern(pat: Pattern, tm: TriviaMap) Doc {
       }
       doc.tight_bracketed("(", ")", sub_docs)
     },
+    .AnyOf(alternatives) => format_alternatives(alternatives, tm),
     .ErrorPattern => doc.unprintable(pat.span),
   }
+}
+
+// As many on a line as fit. The others begin with `|`, like the operands of an infix operator.
+fn format_alternatives(alternatives: Vector<Pattern>, tm: TriviaMap) Doc {
+  parts: Vector<Doc> = []
+
+  for pat, i in alternatives {
+    if i == 0 {
+      parts = .append(format_pattern(pat, tm))
+    } else {
+      parts = .append(tm.binary_chain_sep(alternatives[i - 1].span.end(), pat.span))
+      parts = .append(doc.concat([doc.text("| "), format_pattern(pat, tm)]))
+    }
+  }
+
+  Doc.Fill(parts).indent().group()
 }
 
 // Format a literal expression (used in patterns).
