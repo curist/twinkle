@@ -27,6 +27,8 @@ To keep this directory actionable:
 
 ---
 
+**To go on with the present work, begin with [where-we-are.md](where-we-are.md).**
+
 ## Active Plan Index
 
 Historical/completed indexes are in [archive/README.md](archive/README.md).
