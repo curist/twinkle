@@ -25,13 +25,7 @@ use tests.helpers.run_ssa
 use tests.helpers.run_ssa.{Number, Outcome, agree}
 
 /// All that there is an order for goes in place.
-everything: Limits = .{
-  in_loop: 100000,
-  outside: 100000,
-  single: 100000,
-  growth: 100000,
-  bodies_as_made: false,
-}
+everything: Limits = .{ copied: 100000, moved: 100000, growth: 100000, bodies_as_made: false }
 
 /// The usual ones, as many as can be, and with everything that is left out because it is known.
 ways: Vector<Limits> = {

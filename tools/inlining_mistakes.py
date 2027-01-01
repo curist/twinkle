@@ -51,7 +51,7 @@ MISTAKES = [
     ('no function goes away', CHOICE,
      'left := c.needed(is_made,', 'left := c.needed(is_made.map(fn(_) { true }),'),
     ('there is no limit', CHOICE,
-     'size > limit or size > room.get()', 'size < 0'),
+     'size > c.limits.copied or size > room.get()', 'size < 0'),
     # The order
     ('the order has nothing to do with the calls', ORDER,
      'order = .concat(group)', 'order = group.concat(order)'),

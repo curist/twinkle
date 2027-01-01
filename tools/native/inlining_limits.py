@@ -4,8 +4,8 @@ make their code.
 
     tools/native/inlining_limits.py [--runs N] [--programs NAME,...] [LIMITS ...]
 
-LIMITS is a list like `LOOP=40,OUTSIDE=10`, with names of the fields of `Limits` in boot/compiler/codegen/native/inline_choice.tw: LOOP, OUTSIDE,
-SINGLE and GROWTH. What is not in it is as usual. The first column is what the compiler has now, and all others are compared with it. Without LIMITS
+LIMITS is a list like `COPIED=40,MOVED=100`, with names of the fields of `Limits` in boot/compiler/codegen/native/inline_choice.tw: COPIED, MOVED
+and GROWTH. What is not in it is as usual. The first column is what the compiler has now, and all others are compared with it. Without LIMITS
 it goes through those below.
 
 Instructions, and the least of several runs. Cycles are for tools/native/machine_code_cycles.py, since they need a quiet machine. A tool for us, not a
@@ -26,8 +26,8 @@ from loader import build_loader  # noqa: E402
 
 FOLDER = f'{ROOT}/target/inlining_limits'
 MAIN = f'{ROOT}/boot/main.tw'
-WAYS = ['LOOP=0,OUTSIDE=0,SINGLE=0', 'LOOP=0,OUTSIDE=0', 'LOOP=10', 'LOOP=40', 'LOOP=80', 'OUTSIDE=5', 'OUTSIDE=20', 'OUTSIDE=40', 'SINGLE=50',
-        'SINGLE=1000', 'GROWTH=50', 'GROWTH=1000']
+WAYS = ['COPIED=0,MOVED=0', 'COPIED=0', 'COPIED=10', 'COPIED=30', 'COPIED=40', 'COPIED=80', 'MOVED=0', 'MOVED=50', 'MOVED=100', 'MOVED=400', 'MOVED=1000',
+        'GROWTH=50', 'GROWTH=1000']
 
 
 def counted(command, env):

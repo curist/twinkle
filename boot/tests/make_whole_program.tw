@@ -103,9 +103,8 @@ limit := fn(name: String, default: Int) {
   }
 }
 limits := Limits.{
-  in_loop: limit("INLINE_LOOP", chosen.in_loop),
-  outside: limit("INLINE_OUTSIDE", chosen.outside),
-  single: limit("INLINE_SINGLE", chosen.single),
+  copied: limit("INLINE_COPIED", chosen.copied),
+  moved: limit("INLINE_MOVED", chosen.moved),
   growth: limit("INLINE_GROWTH", chosen.growth),
   bodies_as_made: args.len() > 3 and args[3] == "known",
 }
