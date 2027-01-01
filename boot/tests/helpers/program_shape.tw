@@ -127,6 +127,7 @@ fn pattern_shape(pat: Pattern) String {
       subs.map(pattern_shape),
     ),
     .Tuple(subs) => list("tuple", subs.map(pattern_shape)),
+    .AnyOf(alternatives) => list("|", alternatives.map(pattern_shape)),
     .ErrorPattern => "error",
   }
 }

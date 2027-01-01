@@ -92,6 +92,7 @@ test "mistakes" {
     ("Int", "1 | \"a\" => 1, _ => 2", ["type mismatch: expected Int, found String"]),
     ("Color", "| .Red => 1, _ => 2", ["`|` stands between two patterns, not before the first one"]),
     ("Color", ".Red | => 1, _ => 2", ["expected pattern"]),
+    ("Color", "(.Red | .Green) => 1, _ => 2", ["parentheses do not group patterns"]),
   ]
 
   for (ty, arms, expected) in cases {

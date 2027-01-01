@@ -468,14 +468,52 @@ help: write `pattern => result`
 --- an arm is written with `=>`
 help: write `pattern => result`
 
-=== several patterns in one arm
+=== a comma between the patterns of an arm
 n := 1
 case n {
-  1 | 2 => println("a"),
+  0 => println("z"),
+  1, 2 => println("a"),
   _ => println("b"),
 }
---- an arm has only one pattern
-help: write an arm for each of them
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== `or` between the patterns of an arm
+n := 1
+case n {
+  0 => println("z"),
+  1 or 2 => println("a"),
+  _ => println("b"),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== `||` between the patterns of an arm
+n := 1
+case n {
+  0 => println("z"),
+  1 || 2 => println("a"),
+  _ => println("b"),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== a comma between variants with payloads
+s: Int!Int = .Ok(1)
+case s {
+  .Ok(n), .Err(n) => println(n),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== `or` inside of a pattern
+s: Int? = .Some(1)
+case s {
+  .Some(1 or 2) => println("a"),
+  _ => println("b"),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
 
 === a pattern with a condition
 n := 1

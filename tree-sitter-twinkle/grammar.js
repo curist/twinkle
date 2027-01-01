@@ -582,6 +582,18 @@ module.exports = grammar({
     ),
 
     _pattern: $ => choice(
+      $._single_pattern,
+      $.alternative_pattern,
+    ),
+
+    // `.A | .B`. The parser allows it wherever a pattern can stand, and the
+    // compiler only in the arms of a `case`.
+    alternative_pattern: $ => seq(
+      $._single_pattern,
+      repeat1(seq('|', $._single_pattern)),
+    ),
+
+    _single_pattern: $ => choice(
       $.enum_pattern,
       $.wildcard_pattern,
       $.literal_pattern,
