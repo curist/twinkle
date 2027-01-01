@@ -5,6 +5,8 @@
 
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
+use compiler.spelling.{Named}
+use compiler.tokens
 use lib.source.diagnostics.{
   DiagKind, ErrorDiag, HalfKind, MissingImportReason, NameHint, WarningDiag,
 }
@@ -64,6 +66,38 @@ fn whole_literal_help(value: Float) Vector<String> {
   ["${rule}; without them, this number is `${whole}`"]
 }
 
+fn spelling_report(span: Span, name: String, named: Named) Report {
+  what := case named {
+    .Type => "a type",
+    .TypeParam => "a type parameter",
+    .Variant => "a variant",
+    .Function => "a function",
+    .Variable => "a variable",
+    .Parameter => "a parameter",
+    .Field => "a field",
+    .Module => "a module",
+    .Import => "a function or value",
+  }
+  letter := if named.starts_uppercase() {
+    "an uppercase"
+  } else {
+    "a lowercase"
+  }
+  .{
+    severity: .Error,
+    title: "the name of ${what} starts with ${letter} letter",
+    labels: [primary(span, .None)],
+    help_lines: case named.respelled(name) {
+      .Some(other) => if tokens.is_keyword(other) {
+        []
+      } else {
+        ["write `${other}`"]
+      },
+      .None => [],
+    },
+  }
+}
+
 fn half_value_report(span: Span, value: Span, kind: HalfKind) Report {
   (title, help) := case kind {
     .If => (
@@ -96,6 +130,7 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       ],
       help_lines: mismatch_help(d.expected, d.found, d.is_literal),
     },
+    .WrongSpelling(d) => spelling_report(d.span, d.name, d.named),
     .HalfValue(d) => half_value_report(d.span, d.value, d.kind),
     .SometimesVoid(d) => .{
       severity: .Error,

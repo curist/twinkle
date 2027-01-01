@@ -18,6 +18,7 @@ use compiler.query.references
 use compiler.query.references.{ReferenceLocation}
 use compiler.query.rename_check.{Rename}
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.tokens
 use lib.source.diagnostics.{has_errors}
 use lib.source.span.{Span}
 
@@ -223,7 +224,7 @@ fn validate_new_name(kind: occ.SymbolKind, new_name: String) Result<Void, String
     return .Err(msg)
   }
 
-  if is_keyword(new_name) {
+  if tokens.is_keyword(new_name) {
     return .Err("'${new_name}' is a reserved keyword")
   }
 
@@ -279,33 +280,4 @@ fn is_digit_cp(c: Int) Bool {
 
 fn is_alnum_cp(c: Int) Bool {
   is_upper_cp(c) or is_lower_cp(c) or is_digit_cp(c)
-}
-
-fn is_keyword(name: String) Bool {
-  case name {
-    "use" => true,
-    "as" => true,
-    "fn" => true,
-    "pub" => true,
-    "type" => true,
-    "extern" => true,
-    "if" => true,
-    "else" => true,
-    "case" => true,
-    "cond" => true,
-    "for" => true,
-    "in" => true,
-    "collect" => true,
-    "return" => true,
-    "break" => true,
-    "continue" => true,
-    "true" => true,
-    "false" => true,
-    "try" => true,
-    "and" => true,
-    "or" => true,
-    "let" => true,
-    "defer" => true,
-    _ => false,
-  }
 }

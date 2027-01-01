@@ -2415,9 +2415,13 @@ exception — they may use either case (e.g. `Math` or `console`).
 
 There is **no** `SCREAMING_SNAKE_CASE` for constants: a module global is an ordinary
 value binding, so `max_retries := 5` is legal but `MAX_RETRIES := 5` is a parse
-error — the parser reads `MAX_RETRIES` as a type name. (A host object bound with
+error, which proposes `max_retries`. (A host object bound with
 `extern Math { ... }` may be `PascalCase`, but the Twinkle *values* it exports are
 still bound to lowercase names, e.g. `pub pi := 3.14159`.)
+
+The rule holds where a name is made: in a declaration, for a type parameter, a parameter, the
+variables of a loop, and for the name after `as` in an import. The name of anything but a type or a
+variant can also start with an underscore.
 
 ### Parser disambiguation
 

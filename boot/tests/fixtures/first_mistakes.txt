@@ -1299,3 +1299,66 @@ same(if c { println("a") })
 same(if c { same(println("a")) })
 same(if c { error("stop") })
 same(cond { c => println("a") })
+
+=== types, fields and variants with the wrong first letter
+type point = .{ X: Int, y: Int }
+type Shape<t> = { red, _Blue(t) }
+type _ = Int
+--- the name of a type starts with an uppercase letter
+help: write `Point`
+--- the name of a field starts with a lowercase letter
+help: write `x`
+--- the name of a type parameter starts with an uppercase letter
+help: write `T`
+--- the name of a variant starts with an uppercase letter
+help: write `Red`
+--- the name of a variant starts with an uppercase letter
+help: write `Blue`
+--- the name of a type starts with an uppercase letter
+
+=== variables with an uppercase first letter
+Count := 3
+MaxSize: Int = 3
+(A, (b, C)) := (1, (2, 3))
+for X in [1] { println(X) }
+for x, I in [1] { println(x) }
+xs := collect N in [1] { N }
+for (x, y), HTTPPort in [(1, 2)] { println(x + y) }
+Type := 1
+--- the name of a variable starts with a lowercase letter
+help: write `count`
+--- the name of a variable starts with a lowercase letter
+help: write `max_size`
+--- the name of a variable starts with a lowercase letter
+help: write `a`
+--- the name of a variable starts with a lowercase letter
+help: write `c`
+--- the name of a variable starts with a lowercase letter
+help: write `x`
+--- the name of a variable starts with a lowercase letter
+help: write `i`
+--- the name of a variable starts with a lowercase letter
+help: write `n`
+--- the name of a variable starts with a lowercase letter
+help: write `http_port`
+--- the name of a variable starts with a lowercase letter
+
+=== functions and parameters with an uppercase first letter
+fn Twice(N: Int) Int { N * 2 }
+f := fn(X) { X + 1 }
+--- the name of a function starts with a lowercase letter
+help: write `twice`
+--- the name of a parameter starts with a lowercase letter
+help: write `n`
+--- the name of a parameter starts with a lowercase letter
+help: write `x`
+
+=== new names of imports with the wrong first letter
+use @std.fs as FS
+use @std.fs.{read_text as Read, FsError as error}
+--- the name of a module starts with a lowercase letter
+help: write `fs`
+--- the name of a function or value starts with a lowercase letter
+help: write `read`
+--- the name of a type starts with an uppercase letter
+help: write `Error`

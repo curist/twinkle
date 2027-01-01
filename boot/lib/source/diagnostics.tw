@@ -5,6 +5,7 @@
 //! formatting at emit time. Rendering happens at the CLI or LSP boundary.
 
 use compiler.mono_type.{MonoType}
+use compiler.spelling.{Named}
 
 use .missing_arms.{MissingArms}
 use .report.{SuggestedFix}
@@ -133,6 +134,8 @@ pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
 pub type HalfKind = { If, Cond }
 
 pub type ErrorDiag = {
+  // The name of a type or variant starts in lowercase, or another one in uppercase.
+  WrongSpelling(.{ span: Span, name: String, named: Named }),
   // An `if` or `cond` at `span` whose value is used, though there is only one in some cases, as `value`.
   HalfValue(.{ span: Span, value: Span, kind: HalfKind }),
   // An `if` or `cond` at `span` that gives nothing in some cases, where a value is expected.
@@ -289,6 +292,7 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
+      .WrongSpelling(d) => d.span,
       .HalfValue(d) => d.span,
       .SometimesVoid(d) => d.span,
       .NotCallable(d) => d.span,

@@ -7,6 +7,7 @@
 
 use compiler.lexer
 use compiler.query.other_languages
+use compiler.tokens
 use compiler.tokens.{Token, TokenKind}
 use lib.module.core_lib
 use lib.module.loader
@@ -1350,32 +1351,7 @@ fn comment_at(scan: Scan, i: Int, opening: String, closing: String) Found? {
 
 // `type := 1`, `fn f(in: Int)` and `.{ case: Int }`.
 fn keyword_as_name_at(scan: Scan, i: Int) Found? {
-  is_keyword := case scan.kind(i) {
-    .Use => true,
-    .As => true,
-    .Fn => true,
-    .Pub => true,
-    .Type => true,
-    .Extern => true,
-    .If => true,
-    .Else => true,
-    .Case => true,
-    .Cond => true,
-    .For => true,
-    .In => true,
-    .Collect => true,
-    .Return => true,
-    .Break => true,
-    .Continue => true,
-    .True => true,
-    .False => true,
-    .Try => true,
-    .And => true,
-    .Or => true,
-    .Let => true,
-    .Defer => true,
-    _ => false,
-  }
+  is_keyword := tokens.is_keyword(scan.text(i))
 
   if !is_keyword {
     return .None
