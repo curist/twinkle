@@ -10,12 +10,14 @@ pub fn in_code<A>(
   in_stmt: fn(Stmt) A?,
   in_expr: fn(Expr) A?,
 ) A? {
+  nothing: A? = .None
+
   for item in items {
     found := case item {
       .Function(decl) => in_block(decl.body),
       .Stmt(stmt) => in_stmt(stmt),
       .Use(_) => .None,
-      .Type(decl) => decl.default_values().fold(.None, unless_found(in_expr)),
+      .Type(decl) => decl.default_values().fold(nothing, unless_found(in_expr)),
       .ExternFunction(_) => .None,
       .ExternType(_) => .None,
       .ErrorItem(_) => .None,
