@@ -251,6 +251,33 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "stale-capture" => .Some(
+      .{
+        brief: "a closure or `defer` keeps the value from before a change",
+        detailed:
+          \\A closure takes the values of the variables around it when it is made, and a `defer`
+          \\when it is reached. A new value that a variable gets after that is not in there:
+          \\
+          \\    // Avoid
+          \\    count := 0
+          \\    show := fn() { println(count) }
+          \\    count = 1
+          \\    show()               // 0
+          \\
+          \\    // Prefer, if it can be made after the change
+          \\    count = 1
+          \\    show := fn() { println(count) }
+          \\
+          \\    // Prefer, if it is to see each change
+          \\    count := Cell.new(0)
+          \\    show := fn() { println(count.get()) }
+          \\    count.set(1)
+          \\
+          \\If the old value is what you want, give it a name: `before := count`.
+          \\A closure that is only given to a call, as in `xs.map(fn(x) { x + count })`, is fine.
+        ,
+      },
+    ),
     "uncalled-main" => .Some(
       .{
         brief: "nothing calls `main`, so it does not run",
@@ -317,9 +344,9 @@ pub fn describe(rule: String) RuleInfo? {
     ),
     "prefer-multiline-string" => .Some(
       .{
-        brief: "a multi-line string built by chaining `.concat` string literals should use a `\\\\` literal",
+        brief: "a multi-line string built from chained string literals should use a `\\\\` literal",
         detailed:
-          \\Building a multi-line constant by chaining `.concat` over string
+          \\Building a multi-line constant by chaining `+` or `.concat` over string
           \\literals (each ending in `\n`) reads worse than a `\\` multi-line
           \\string literal: the `\\` form is raw (no `\n`/`\"` escaping) with one
           \\source line per logical line. The rule fires only on a fully-constant

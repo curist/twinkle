@@ -34,8 +34,10 @@ MISTAKES = [
     ('the prelude hides a selected function', RESOLVER,
      '.Some(sig) => env = .bind_function(binding, sig.id),',
      '.Some(sig) => env = if env.function_bindings.has(binding) { env } else { env.bind_function(binding, sig.id) },'),
-    ('the last module of the prelude gets a name', RESOLVER,
-     'if sig.is_pub and !env.function_bindings.has(name) {', 'if sig.is_pub {'),
+    ('the functions of the prelude have names of their own', RESOLVER,
+     '    env = .bind_type(t.name, t.entry.id)\n  }\n\n  env\n',
+     '    env = .bind_type(t.name, t.entry.id)\n  }\n\n  for name, sig in exports.functions {\n    if sig.is_pub and !env.function_bindings.has(name) {\n'
+     '      env = .bind_function(name, sig.id)\n    }\n  }\n\n  env\n'),
     ('a private function gets a name', RESOLVER,
      '!sig.is_pub => {},', '!sig.is_pub and sig.type_params.len() > 9 => {},'),
     ('a private function can be selected', RESOLVER,

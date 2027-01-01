@@ -90,9 +90,6 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
       names[same] = name
     }
   }
-  sorted := fn(syms: Vector<String>) Vector<String> {
-    syms.map(fn(sym) { names.get(sym).unwrap() }).sort().map(fn(name) { ids.same_of(name) })
-  }
 
   for name, i in types_of_headers {
     if ids.same.has(name) {
@@ -113,6 +110,9 @@ pub fn type_ids(types: Vector<TypeDef>) TypeIds {
     name
   }
 
+  sorted := fn(syms: Vector<String>) Vector<String> {
+    syms.map(fn(sym) { names.get(sym).unwrap() }).sort().map(fn(name) { ids.same_of(name) })
+  }
   below: Dict<String, Vector<String>> = Dict.new()
   for name, subtypes in children {
     below[name] = sorted(subtypes)

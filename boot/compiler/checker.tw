@@ -6,7 +6,7 @@
 use @std.time
 
 use lib.source.diagnostics.{
-  DiagKind, ErrorDiag, HalfKind, NameHint, TextProblem, error_with_help, has_errors,
+  DiagKind, ErrorDiag, HalfKind, NameHint, Remedy, TextProblem, error_with_help, has_errors,
 }
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
@@ -23,10 +23,11 @@ use .case_coverage.{CoverageCtx}
 use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, MethodCallInfo}
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
-use .equality.{is_eq_signature}
+use .equality.{compared_parts, is_eq_signature}
 use .function_id.{FunctionId, builtin_function, builtin_module}
 use .graph_scc.{strongly_connected}
 use .lint_finding.{LintFinding}
+use .made_text.{TextPart, is_text_signature, shown_parts}
 use .mono_type.{MonoType, TypeId}
 use .name_hints
 use .needs.{FunctionUse}
@@ -2022,6 +2023,10 @@ fn contract_violation(
   owner: String,
   reason: String,
 ) DiagKind {
+  if contract == .Stringify {
+    reason = ctx.no_text_reason(ty)
+  }
+
   is_known := reason == ctx.does_not_satisfy(ty, contract)
   .Error(
     .ContractViolation(
@@ -2035,64 +2040,165 @@ fn contract_violation(
         } else {
           .Some(reason)
         },
+        remedy: ctx.remedy_for(ty, contract),
       },
     ),
   )
 }
 
-fn try_auto_derive_eq(ty: MonoType, ctx: InferCtx, active: Dict<String, Bool>) Result<
-  InferCtx,
-  String,
->? {
-  case ty {
-    .Named(tid, type_args) => case ctx.env.lookup_type_def(tid) {
-      .Some(def) => case def {
-        .Record(_, type_params, fields) => {
-          cur_ctx := ctx
+fn remedy_for(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Remedy {
+  ty = expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
+  (tid, args) := case ty {
+    .Named(tid, args) => (tid, args),
+    _ => return .NoRemedy,
+  }
 
-          for field in fields {
-            field_ty := subst_type_params(field.ty, type_params, type_args)
+  if !ctx.env.is_library_type(tid) {
+    return .OwnFunction
+  }
 
-            case prove_contract(field_ty, .Eq, cur_ctx, active, .None) {
-              .Ok(next_ctx) => {
-                cur_ctx = next_ctx
-              },
-              .Err(reason) => return .Some(.Err(reason)),
-            }
-          }
+  for arg in args {
+    // `+` works on numbers without the contract.
+    allowed := contract == .Concat and is_numeric(arg)
+      or satisfies_contract(arg, contract, ctx).is_ok()
+    if !allowed {
+      continue
+    }
 
-          .Some(.Ok(cur_ctx))
-        },
-        .Sum(_, type_params, variants) => {
-          cur_ctx := ctx
+    case name_hints.unpacking_method(ctx.env, ty, arg) {
+      .Some(name) => return .ValueInside(name),
+      .None => {},
+    }
+  }
 
-          for variant in variants {
-            for payload_ty in variant.fields {
-              concrete_ty := subst_type_params(payload_ty, type_params, type_args)
+  .NoRemedy
+}
 
-              case prove_contract(concrete_ty, .Eq, cur_ctx, active, .None) {
-                .Ok(next_ctx) => {
-                  cur_ctx = next_ctx
-                },
-                .Err(reason) => return .Some(.Err(reason)),
-              }
-            }
-          }
-
-          .Some(.Ok(cur_ctx))
-        },
-        .Alias(_, _, _) => .None,
-      },
-      .None => .None,
-    },
+// The types of the parts that make a type without a method of its own for `contract` satisfy it, if
+// they all do. Only `Eq` and `Stringify` go by the parts.
+fn parts_to_prove(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vector<MonoType>? {
+  case contract {
+    .Eq => compared_parts(ctx.env, ty),
+    .Stringify => shown_parts(ctx.env, ty).map(fn(parts) {
+      parts.map(fn(part) { part.ty })
+    }),
     _ => .None,
   }
 }
 
-fn has_eq_witness(ctx: InferCtx, ty: MonoType) Bool {
-  case ctx.env.method_signature(ty, "eq") {
-    .Some(sig) => is_eq_signature(sig, ty),
-    .None => false,
+fn prove_parts(
+  ctx: InferCtx,
+  parts: Vector<MonoType>,
+  contract: BuiltinContract,
+  active: Dict<String, Bool>,
+) Result<InferCtx, String> {
+  for part in parts {
+    ctx = try prove_contract(part, contract, ctx, active, .None)
+  }
+
+  .Ok(ctx)
+}
+
+// Whether a type has a method of its own for a contract that also goes by the parts.
+fn has_own_rule(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Bool {
+  contract
+    .methods()
+    .any(fn(req) {
+      case ctx.env.method_signature(ty, req.method_name) {
+        .Some(sig) => case contract {
+          .Eq => is_eq_signature(sig, ty),
+          .Stringify => is_text_signature(sig, ty),
+          _ => false,
+        },
+        .None => false,
+      }
+    })
+}
+
+// Why a type has no text, as far as that can be said about a part of it.
+type TextObstacle = {
+  // This type itself has none: the whole one, or an argument of it.
+  Itself(MonoType),
+  // What a part is, and where.
+  Part(String),
+  // Only a type that is being looked at already, or one that is not known.
+  Again,
+}
+
+fn text_obstacle(ctx: InferCtx, ty: MonoType, seen: Vector<MonoType>) TextObstacle {
+  ty = expand_alias(zonk(ty, ctx.subst), ctx.env, 0)
+
+  if seen.contains(ty) {
+    return .Again
+  }
+
+  seen = .append(ty)
+  parts := case (ctx.has_own_rule(ty, .Stringify), shown_parts(ctx.env, ty), ty) {
+    (false, .Some(parts), _) => parts,
+    // Nobody knows what it will be.
+    (_, _, .MetaVar(_)) => return .Again,
+    (_, _, .Function(_, _)) => return .Itself(ty),
+    _ => if ctx.env.method_of(ty, "to_string").is_none() {
+      return .Itself(ty)
+    } else {
+      // That shows values of its type arguments.
+      type_parts(ty).map(fn(part) { TextPart.{ place: "", ty: part } })
+    },
+  }
+  missing := parts.filter(fn(part) { satisfies_contract(part.ty, .Stringify, ctx).is_err() })
+  obstacle := if missing.is_empty() {
+    TextObstacle.Itself(ty)
+  } else {
+    .Again
+  }
+
+  for part in missing {
+    case ctx.text_obstacle(part.ty, seen) {
+      .Part(text) => return .Part(text),
+      .Itself(inner) => if part.place == "" {
+        obstacle = .Itself(inner)
+      } else {
+        return .Part(
+          "${part.place} of `${ctx.type_name(ty)}` has type `${ctx.type_name(part.ty)}`, which ${ctx.why_no_text(
+            part.ty,
+          )}",
+        )
+      },
+      .Again => {},
+    }
+  }
+
+  obstacle
+}
+
+fn why_no_text(ctx: InferCtx, ty: MonoType) String {
+  case ty {
+    .Var(_) => "needs the bound `Stringify`",
+    _ => if ctx.is_opaque(ty) {
+      "is opaque and has no `to_string`"
+    } else {
+      "has no text"
+    },
+  }
+}
+
+fn is_opaque(ctx: InferCtx, ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => ctx.env.type_entry(tid).opaque_in.is_some(),
+    _ => false,
+  }
+}
+
+fn no_text_reason(ctx: InferCtx, ty: MonoType) String {
+  case ctx.text_obstacle(ty, []) {
+    .Part(text) => text,
+    .Itself(inner) => cond {
+      inner != expand_alias(zonk(ty, ctx.subst), ctx.env, 0) => "the `${ctx.type_name(inner)}` in it ${ctx.why_no_text(
+        inner,
+      )}",
+      _ => "it ${ctx.why_no_text(inner)}",
+    },
+    .Again => ctx.does_not_satisfy(ty, .Stringify),
   }
 }
 
@@ -2261,28 +2367,24 @@ fn prove_contract(
     return .Ok(cur_ctx)
   }
 
-  // Only `Eq` can be derived from the parts of a type.
-  if contract == .Eq {
-    // The type's own `eq` is the only rule for its values, also where the bounds of
-    // that `eq` do not hold.
-    if ctx.has_eq_witness(zonked) {
-      if cache_enabled {
-        ctx.contract_cache[cache_key] = false
+  case ctx.parts_to_prove(zonked, contract) {
+    .Some(parts) => {
+      // The type's own method is the only rule for its values, also where its bounds do not hold.
+      proof := if ctx.has_own_rule(zonked, contract) {
+        Result.Err(method_reason)
+      } else {
+        ctx.prove_parts(parts, contract, active)
       }
 
-      return .Err(method_reason)
-    }
-
-    case try_auto_derive_eq(zonked, ctx, active) {
-      .Some(result) => case result {
-        .Ok(ok_ctx) => {
+      case proof {
+        .Ok(proved) => {
           if cache_enabled {
-            ok_ctx.contract_cache[cache_key] = true
+            proved.contract_cache[cache_key] = true
           }
 
-          return .Ok(ok_ctx)
+          return .Ok(proved)
         },
-        .Err(e) => {
+        .Err(reason) => {
           if cache_enabled {
             ctx.contract_cache[cache_key] = false
           }
@@ -2292,13 +2394,13 @@ fn prove_contract(
             if ctx.env.is_opaque_here(zonked) {
               ctx.does_not_satisfy(zonked, contract)
             } else {
-              e
+              reason
             },
           )
         },
-      },
-      .None => {},
-    }
+      }
+    },
+    .None => {},
   }
 
   // Neither explicit method nor auto-derive succeeded
@@ -6956,12 +7058,10 @@ fn apply_arithmetic(
   s: Span,
   diags: Vector<DiagKind>,
 ) OperatorStep {
-  if op == .Add and (is_string(left) or is_string(right)) {
-    return .{
-      ty: .Some(.String),
-      ctx,
-      diags: diags.append(.Error(.StringConcatOperator(.{ span: s }))),
-      open: false,
+  if op == .Add {
+    case ctx.concatenated_type(left, right, ret) {
+      .Some(ty) => return ctx.apply_concat(left, right, ty, s, diags),
+      .None => {},
     }
   }
 
@@ -7006,13 +7106,85 @@ fn apply_arithmetic(
     return .{ ty: .Some(.Int), ctx, diags, open: true }
   }
 
+  ctx.operands_do_not_fit(op, left, right, s, diags)
+}
+
+// The type of both operands of a `+` that puts two values together with `concat`, if one of them
+// or the result tells it. `None` if it adds numbers, or if nothing is known yet.
+fn concatenated_type(ctx: InferCtx, left: MonoType, right: MonoType, ret: MonoType?) MonoType? {
+  telling := case ret {
+    .Some(ty) => if is_meta_var(left) and is_meta_var(right) {
+      [ty]
+    } else {
+      [left, right]
+    },
+    .None => [left, right],
+  }
+
+  telling
+    .map(fn(ty) { ctx.literal_as_int(expand_alias(zonk(ty, ctx.subst), ctx.env, 0)) })
+    .find(fn(ty) { !is_numeric(ty) and !is_meta_var(ty) })
+}
+
+// `a + b` is `a.concat(b)` for values of type `ty`, which needs the contract `Concat`. Nothing is
+// converted, so both operands have this type.
+fn apply_concat(
+  ctx: InferCtx,
+  left: MonoType,
+  right: MonoType,
+  ty: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) OperatorStep {
+  before := ctx
+
+  for operand in [left, right] {
+    u := ctx.unify_operands(operand, ty, s, [])
+
+    if u.diags.len() > 0 {
+      return before.operands_do_not_fit(.Add, left, right, s, diags)
+    }
+
+    ctx = u.ctx
+  }
+
+  case satisfies_contract(ty, .Concat, ctx) {
+    .Ok(proved) => .{ ty: .Some(ty), ctx: proved, diags, open: false },
+    .Err(reason) => if has_own_functions(ty) {
+      .{
+        ty: .Some(ty),
+        ctx,
+        diags: diags.append(ctx.contract_violation(s, ty, .Concat, "+", reason)),
+        open: false,
+      }
+    } else {
+      ctx.operands_do_not_fit(.Add, left, right, s, diags)
+    },
+  }
+}
+
+// Whether a program says what the values of the type can do: in the file of the type, or with a
+// bound.
+fn has_own_functions(ty: MonoType) Bool {
+  case ty {
+    .Named(_, _) => true,
+    .Var(_) => true,
+    _ => false,
+  }
+}
+
+fn operands_do_not_fit(
+  ctx: InferCtx,
+  op: BinOp,
+  left: MonoType,
+  right: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) OperatorStep {
   // Nobody knows the type of the result, and what depends on it is no error of its own.
   m := ctx.fresh_meta()
-  method: String? = if op == .Add and lookup_method_sig(left, "concat", ctx.env).is_some() {
-    .Some("concat")
-  } else {
-    .None
-  }
+  left_open := is_meta_var(left)
+  right_open := is_meta_var(right)
   (known_left, known_right) := cond {
     left_open => (right, right),
     right_open => (left, left),
@@ -7027,9 +7199,8 @@ fn apply_arithmetic(
           .{
             span: s,
             operator: arithmetic_op_name(op),
-            left: known_left,
-            right: known_right,
-            method,
+            left: ctx.type_as_written(known_left),
+            right: ctx.type_as_written(known_right),
           },
         ),
       ),
@@ -7486,9 +7657,22 @@ fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
 }
 
 fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+  rule := OperatorRule.Arithmetic(op)
+
+  // The operands of a `+` between other values than numbers have the same type, so each can tell
+  // that of a short form in the other one, as in `shapes + [.Dot]`. So can what is around the
+  // `+`, since its result has this type too.
+  if op == .Add {
+    outer := ctx.short_forms.len()
+    lr := ctx.synth_operand(lhs, outer, diags)
+    rr := lr.ctx.synth_operand(rhs, outer, lr.diags)
+
+    return rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  }
+
   lr := ctx.synth(lhs, diags)
   rr := lr.ctx.synth(rhs, lr.diags)
-  rr.ctx.synth_operator(.Arithmetic(op), lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
 }
 
 // A long condition is one chain, and checking it in a loop keeps the stack flat. Browsers have
@@ -8129,8 +8313,13 @@ fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind
   proof := satisfies_contract(zonked, .Stringify, ctx)
 
   case proof {
-    .Err(reason) => {
-      what := TextProblem.{ span: value.span, ty: ctx.type_as_written(zonked), reason }
+    .Err(_) => {
+      what := TextProblem.{
+        span: value.span,
+        ty: ctx.type_as_written(zonked),
+        reason: ctx.no_text_reason(zonked),
+        remedy: ctx.remedy_for(zonked, .Stringify),
+      }
       problem := case value.place {
         .String => ErrorDiag.CannotInterpolate(what),
         .Report => ErrorDiag.ErrorWithoutText(what),
@@ -8138,19 +8327,26 @@ fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind
       .{ ctx, diags: diags.append(.Error(problem)) }
     },
     .Ok(proof_ctx) => {
-      info := case zonked {
-        .Var(_) => MethodCallInfo.{
-          function: .None,
-          has_receiver: true,
-          contract: .Some(.Stringify),
-          method_name: "to_string",
-        },
-        _ => MethodCallInfo.{
+      // A type without a method of its own gets its text from the compiler.
+      has_method := case (zonked, shown_parts(ctx.env, zonked)) {
+        (.Var(_), _) => false,
+        (_, .Some(_)) => ctx.has_own_rule(zonked, .Stringify),
+        _ => true,
+      }
+      info := if has_method {
+        MethodCallInfo.{
           function: proof_ctx.env.method_of(zonked, "to_string"),
           has_receiver: true,
           contract: .None,
           method_name: "to_string",
-        },
+        }
+      } else {
+        MethodCallInfo.{
+          function: .None,
+          has_receiver: true,
+          contract: .Some(.Stringify),
+          method_name: "to_string",
+        }
       }
       proof_ctx.interpolations[id] = info
       .{ ctx: proof_ctx, diags }

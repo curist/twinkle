@@ -483,6 +483,15 @@ Utf8 = variant(Bytes, lambda r, e: (lambda b: b if r.random() < .5 or not b else
     list(some_text(r).encode())))
 Fill = variant(Text, lambda r, e: r.choice(['', ' ', '0', 'é', '👍']))
 SP = ' \t\n\r'
+ESCAPES = {'"': '\\"', '\\': '\\\\', '\n': '\\n', '\r': '\\r', '\t': '\\t'}
+Quotable = variant(Text, lambda r, e: ''.join(r.choice(['"', '\\', '\n', '\r', '\t', '$', '{', '${', '\0', '\x1b', '\x7f', 'a', 'é']) for _ in range(r.randint(0, 9))))
+
+
+def quoted(s):
+    shown = ''.join(ESCAPES.get(c) or (f'\\x{ord(c):02x}' if ord(c) < 32 or ord(c) == 127 else c) for c in s)
+    return '"' + shown.replace('${', '\\${') + '"'
+
+
 for name, code, args, result, model in [
     ('len', 'a.len()', [Text], Int, lambda s: len(s.encode())),
     ('is_empty', 'a.is_empty()', [Text], Bool, lambda s: s == ''),
@@ -498,6 +507,8 @@ for name, code, args, result, model in [
     ('contains', 'a.contains(b)', [Text, Part], Bool, lambda s, p: p in s),
     ('starts_with', 'a.starts_with(b)', [Text, Part], Bool, str.startswith),
     ('ends_with', 'a.ends_with(b)', [Text, Part], Bool, str.endswith),
+    ('quoted', 'a.quoted()', [Text], Text, quoted),
+    ('quoted', 'a.quoted()', [Quotable], Text, quoted),
     ('split', 'a.split(b)', [Text, Part], Texts, lambda s, p: s.split(p) if p else [s]),
     ('lines', 'a.lines()', [Text], Texts, lines),
     ('trim', 'a.trim()', [Text], Text, lambda s: s.strip(SP)),

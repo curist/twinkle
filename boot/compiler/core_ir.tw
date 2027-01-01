@@ -9,7 +9,7 @@ use .c_functions.{CFunction}
 use .contracts.{BuiltinContract}
 use .function_id.{FunctionId}
 use .mono_type.{MonoType, TypeId}
-use .resolver.{ResolvedEnv, ResolvedTypeParam}
+use .resolver.{FunctionSig, ResolvedEnv, ResolvedTypeParam}
 
 // ── Identity types ──────────────────────────────────────────────────
 pub type LocalId = .{ id: Int }
@@ -124,6 +124,24 @@ pub type FunctionDef = .{
   params: Vector<Param>,
   body: CoreExpr,
   return_ty: MonoType,
+}
+
+/// The signature of a function, as far as its types go.
+pub fn function_def_sig(func: FunctionDef) FunctionSig {
+  .{
+    // Which module it is from is not known here, and nothing asks.
+    id: .{ module: "", name: func.name },
+    type_params: func.type_params,
+    param_names: [],
+    params: collect p in func.params {
+      p.ty
+    },
+    ret: .Some(func.return_ty),
+    doc: .None,
+    extern_module: .None,
+    is_pub: true,
+    needs: [],
+  }
 }
 
 pub type ExternImport = .{

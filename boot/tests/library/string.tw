@@ -25,6 +25,19 @@ test "is_empty detects empty and non-empty strings" {
   try assert.is_false("hello".is_empty())
 }
 
+test "quoted writes a string as in source code" {
+  for (text, want) in [
+    ("", "\"\""),
+    ("a b", "\"a b\""),
+    ("\"\\", "\"\\\"\\\\\""),
+    ("\n\r\t\0\e\x7f", "\"\\n\\r\\t\\x00\\x1b\\x7f\""),
+    ("\${a} $ \$", "\"\\\${a} $ $\""),
+    ("é日", "\"é日\""),
+  ] {
+    try assert.equal(text.quoted(), want)
+  }
+}
+
 test "indexing returns byte" {
   s := "abc"
   try assert.equal(s[0].to_int(), 97)

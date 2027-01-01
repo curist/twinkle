@@ -5,7 +5,37 @@
 
 use compiler.contracts.{BuiltinContract}
 use compiler.mono_type.{MonoType}
-use compiler.resolver.{ResolvedEnv, ResolvedTypeParam}
+use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeParam}
+
+/// Whether `sig`, a method of the type `ty`, takes `count` values of that type and returns `ret`, as the
+/// method of a contract does. A type may have another method of the same name.
+pub fn is_method_signature(sig: FunctionSig, ty: MonoType, count: Int, ret: MonoType) Bool {
+  if sig.params.len() != count or sig.ret != .Some(ret) {
+    return false
+  }
+
+  args := case ty {
+    .Named(_, type_args) => type_args,
+    _ => return false,
+  }
+  declared := case sig.params[0] {
+    .Named(_, type_args) => type_args,
+    _ => return false,
+  }
+  bound: Dict<String, MonoType> = Dict.new()
+
+  for d, i in declared {
+    case d {
+      .Var(name) => bound[name] = args[i],
+      _ => {},
+    }
+  }
+
+  type_args := collect tp in sig.type_params {
+    bound[tp.name].unwrap_or(.Void)
+  }
+  sig.params.all(fn(p) { subst_type_params(p, sig.type_params, type_args) == ty })
+}
 
 /// The types that `ty` is directly made of.
 pub fn type_parts(ty: MonoType) Vector<MonoType> {

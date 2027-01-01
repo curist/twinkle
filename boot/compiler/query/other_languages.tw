@@ -314,7 +314,7 @@ pub fn help(habit: Habit) Vector<String> {
     .Comment(_) => ["it starts with `//` and goes to the end of the line"],
     .Operator(op) => case op {
       "**" => ["`Int` and `Float` have a method for it, as in `2.pow(10)`"],
-      "++" => ["write `a.concat(b)`, or `\"\${a}\${b}\"` for strings"],
+      "++" => ["write `a + b`, which puts two strings or two vectors together"],
       "===" => ["write `==`, which compares by content"],
       "!==" => ["write `!=`, which compares by content"],
       "in" => [
@@ -323,7 +323,7 @@ pub fn help(habit: Habit) Vector<String> {
       "as" => [
         "methods convert values, as in `n.to_float()` and `f.to_int()`; to say what type something has, write `x: Int = ...`",
       ],
-      "..." => ["`a.concat(b)` puts two vectors together, and `xs.append(x)` adds an element"],
+      "..." => ["`a + b` puts two vectors together, and `xs.append(x)` adds an element"],
       _ => [],
     },
     .TextQuotes(_) => ["write `\"...\"`, where `\${...}` puts in a value"],

@@ -438,6 +438,8 @@ fn compared(r: Reader, found: Found, op: BinOp, lhs: Expr, rhs: Expr, span: Span
     }
   } else if op == .Lt or op == .Le or op == .Gt or op == .Ge {
     return found.uses_method(ty, "compare", span)
+  } else if op == .Add {
+    return found.uses_method(ty, "concat", span)
   }
 
   found

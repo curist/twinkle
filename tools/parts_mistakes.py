@@ -74,7 +74,7 @@ MISTAKES = [
     ('modules that cannot be read are errors where they are read first', ANALYSIS,
      'for dep in dependencies {', 'for dep in dependencies.reverse() {'),
     ('a later run replaces what an earlier one compares', GENERIC,
-     'if !queue.parts_eqs.has(key) {', 'if queue.parts_eqs.has(key) {'),
+     'if !queue.generated.has(key) {', 'if queue.generated.has(key) {'),
     ('a later run says where a function is used first', GENERIC,
      'for key, value in more.bodiless_values {\n    if !queue.bodiless_values.has(key) {',
      'for key, value in more.bodiless_values {\n    if true {'),

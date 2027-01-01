@@ -1,18 +1,151 @@
-//! Contract target resolution for DCE.
+//! Which functions a call of a contract method can end in, as far as the linker has to keep them.
 //!
-//! Maps a (receiver_type, method_name) pair to the concrete function that
-//! implements the contract method for that type.
+//! Two contracts have rules for types without a function of their own: `==` and the text of a
+//! value then go by its parts, in functions that exist only later. So the functions of the parts
+//! are needed too.
 
-use compiler.core_ir.{FuncId}
+use compiler.contracts.{BuiltinContract}
+use compiler.core_ir.{FuncId, FunctionDef}
+use compiler.equality.{compared_parts, has_primitive_eq, is_eq_signature}
+use compiler.made_text.{is_text_signature, quoting, shown_parts}
 use compiler.mono_type.{MonoType}
+use compiler.resolver.{FunctionSig, ResolvedEnv}
+use compiler.type_util.{type_parts}
 
-pub fn exact_contract_ref(
-  receiver_ty: MonoType,
-  method_name: String,
-  method_table: Dict<String, FuncId>,
-) FuncId? {
-  case receiver_ty.method_table_key(method_name) {
-    .Some(key) => method_table[key],
-    .None => .None,
+/// The methods of a program, before its types are made concrete.
+pub type Methods = .{
+  env: ResolvedEnv,
+  table: Dict<String, FuncId>,
+  by_name: Dict<String, Vector<Int>>,
+}
+
+// How a value without a function of its own gets its text, or is compared.
+type ByParts = .{
+  fits: fn(FunctionSig, MonoType) Bool,
+  parts: fn(MonoType) Vector<MonoType>,
+  // What a string needs that is a part.
+  string_part: Vector<Int>,
+}
+
+pub fn new_methods(env: ResolvedEnv, table: Dict<String, FuncId>) Methods {
+  by_name: Dict<String, Vector<Int>> = Dict.new()
+
+  for key, fid in table {
+    words := key.split("::")
+    name := words[words.len() - 1]
+    by_name[name] = .unwrap_or([]).append(fid.id)
   }
+
+  .{ env, table, by_name }
+}
+
+pub fn all_named(methods: Methods, name: String) Vector<Int> {
+  methods.by_name[name].unwrap_or([])
+}
+
+/// The functions that a call of `name` on a value of type `ty` may need. If the type is not known
+/// yet, these are all of that name.
+pub fn contract_refs(
+  methods: Methods,
+  funcs: Dict<Int, FunctionDef>,
+  contract: BuiltinContract,
+  name: String,
+  ty: MonoType,
+) Vector<Int> {
+  case contract {
+    .Eq => if has_primitive_eq(ty) {
+      []
+    } else {
+      methods.refs_by_parts(
+        funcs,
+        name,
+        ty,
+        .{
+          fits: is_eq_signature,
+          parts: fn(part) { compared_parts(methods.env, part).unwrap_or(type_parts(part)) },
+          string_part: [],
+        },
+      )
+    },
+    .Stringify => methods.refs_by_parts(
+      funcs,
+      name,
+      ty,
+      .{
+        fits: is_text_signature,
+        parts: fn(part) {
+          shown_parts(methods.env, part).unwrap_or([]).map(fn(p) { p.ty })
+        },
+        string_part: methods.all_named(quoting),
+      },
+    ),
+    _ => case methods.exact(name, ty) {
+      .Some(fid) => [fid.id],
+      .None => if is_open(ty) {
+        methods.all_named(name)
+      } else {
+        []
+      },
+    },
+  }
+}
+
+fn exact(methods: Methods, name: String, ty: MonoType) FuncId? {
+  methods.table[try ty.method_table_key(name)]
+}
+
+// Whether the type still depends on a type parameter.
+fn is_open(ty: MonoType) Bool {
+  case ty {
+    .Var(_) => true,
+    .MetaVar(_) => true,
+    _ => type_parts(ty).any(is_open),
+  }
+}
+
+// Goes through the types of the parts, each once. A type cannot contain itself with ever larger arguments, so that ends.
+fn refs_by_parts(
+  methods: Methods,
+  funcs: Dict<Int, FunctionDef>,
+  name: String,
+  ty: MonoType,
+  rule: ByParts,
+) Vector<Int> {
+  if is_open(ty) {
+    return methods.all_named(name).concat(rule.string_part)
+  }
+
+  refs: Vector<Int> = []
+  seen: Dict<String, Bool> = Dict.new()
+  todo := [ty]
+
+  for todo.len() > 0 {
+    cur := todo[todo.len() - 1]
+    todo = .drop_last()
+    key := cur.type_key()
+
+    if seen.has(key) {
+      continue
+    }
+
+    seen[key] = true
+    decided := case methods.exact(name, cur) {
+      .Some(fid) => {
+        refs = .append(fid.id)
+        funcs[fid.id].map(fn(f) { rule.fits(f.function_def_sig(), cur) }).unwrap_or(false)
+      },
+      .None => false,
+    }
+
+    if !decided {
+      found := rule.parts(cur)
+      todo = .concat(found)
+
+      if found.contains(.String) {
+        refs = .concat(rule.string_part)
+      }
+    }
+  }
+
+  refs
 }

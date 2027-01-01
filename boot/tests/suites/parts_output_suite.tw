@@ -207,7 +207,8 @@ fn test_making_core() Result<Void, String> {
     .{
       name: "references",
       run: fn() {
-        _ := dce.compute_reachable(forms.core.functions, forms.core.init_func_id, [], Dict.new())
+        core := forms.core
+        _ := dce.compute_reachable(core.functions, core.init_func_id, [], Dict.new(), core.type_env)
       },
     },
   ])

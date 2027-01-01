@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Twinkle is a statically typed language for value-oriented programs that compile to **WebAssembly GC**. It favors a concise, low-ceremony surface over breadth, and deliberately leaves out several big-ticket features — no traits or typeclasses, no higher-kinded types, and no exceptions.
+Twinkle is a statically typed language for value-oriented programs that compile to **WebAssembly GC** or to **native programs**. It favors a concise, low-ceremony surface over breadth, and deliberately leaves out several big-ticket features — no traits or typeclasses, no higher-kinded types, and no exceptions.
 
 Source files end with `.tw`. A source file is a module, and its top-level statements execute directly — there is no `main` function (see §8).
 
@@ -791,6 +791,9 @@ Consequences:
   fns[2]()  // 2
   ```
 
+* **A closure in a variable keeps the old value.** The linter points at one that can run after
+  the variable got a new value (rule `stale-capture`), as most languages would have the new one there.
+
 * **A closure cannot rebind a captured variable** — `x = ...` targets local
   bindings in the current function, so assigning to an outer variable is a
   compile-time error. For shared mutable state, capture a `Cell<T>`: the closure
@@ -1478,6 +1481,7 @@ builtin witness rules, or compiler-supported derivation where noted in
 | `Stringify` | `to_string(self) String` | string interpolation, generic stringification, print/error sinks |
 | `Eq` | `eq(self, Self) Bool` | `==`, `!=` |
 | `Ord` | `compare(self, Self) Order` | `<`, `<=`, `>`, `>=`, canonical sorting APIs |
+| `Concat` | `concat(self, Self) Self` | `+` between values that are not numbers |
 
 **Access contracts** gate collection syntax; each has a functional dependency
 `Self -> Elem`, so the element type is recovered from the satisfier:
@@ -1509,7 +1513,8 @@ neither `IndexRead` nor `IndexWrite`.
 A type's own `eq` decides `==` wherever a value of the type occurs, also inside records,
 enums and collections. A `Cell`, `Channel`, `Task` or `Iterator` is equal only to itself.
 All other parts are compared structurally. [docs/contracts.md](contracts.md) has the
-details, including how NaN behaves.
+details, including how NaN behaves. In the same way, a type's own `to_string` decides its text, and
+that of a record or enum without one shows the parts (§11).
 
 ### 10.2 Capability Records
 
@@ -1632,8 +1637,9 @@ Interpolation `"hello ${x}"` is driven by the `Stringify` contract (§10.1): for
 each `${expr}`, the compiler proves the expression type satisfies `Stringify` and
 emits the corresponding `to_string` witness call. Builtin witnesses exist for
 `String` (identity), `Int`, `Float`, `Bool`, `Byte`, and `Vector<T>` when
-`T: Stringify`. User-defined types are interpolable when they define an inherent
-`fn to_string(x: MyType) String`. If no witness is available, interpolation is a
+`T: Stringify`. A record or an enum has a text made by the compiler if all its parts have
+one, and a type that defines an inherent `fn to_string(x: MyType) String` has that text
+instead, wherever a value of it occurs. If there is no text, interpolation is a
 compile-time error.
 
 ```tw
@@ -1641,7 +1647,17 @@ type User = .{ name: String, age: Int }
 fn to_string(u: User) String { "${u.name} (${u.age})" }
 user: User = .{ name: "Ada", age: 30 }
 "user=${user}"                    // uses User.to_string()
+
+type Shape = { Dot, Circle(Float) }
+type Sign = .{ label: String, shape: Shape }
+sign := Sign.{ label: "stop", shape: .Circle(1.5) }
+"${sign}"                         // Sign { label: "stop", shape: Circle(1.5) }
 ```
+
+In a made text, a string that is itself a field or a payload is in quotes, with escapes as in
+source code. Functions, values with an identity such as a `Cell`, and opaque types without
+a `to_string` have no text, and neither has a type with such a part.
+[docs/contracts.md](contracts.md#text-made-by-the-compiler) has the details.
 
 The print/error sink family (`print`, `println`, `eprint`, `eprintln`, and
 `error`) uses the same `Stringify` proof as interpolation. At runtime these
@@ -2261,6 +2277,11 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Byte × Byte -> Int`, `Int × Byte -> Int`, `Byte × Int -> Int`
 * `Float × Float -> Float`
 * unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
+
+For two values of another type, `a + b` means `a.concat(b)`. It puts strings and vectors together, and
+works on every type that satisfies the contract `Concat` (§10), also on a type parameter with that bound.
+Both operands have the same type, and no value is converted: `"a" + 1` is an error, and `"a${1}"` is the
+way to write it. `a` is evaluated before `b`. The other operators of this list are only for numbers.
 
 An `Int` has 64 bits. A result of `+`, `-`, `*` or unary `-` that does not fit **traps**, and the
 message has both operands: ``9223372036854775807 + 1 does not fit an `Int` ``. Negating the smallest

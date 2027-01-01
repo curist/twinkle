@@ -189,7 +189,7 @@ fn test_many_files(c: Client) Void!String {
     }),
   ] {
     for name in names {
-      write(c.folder, name, "pub n := \"1\"\n")
+      write(c.folder, name, "pub n := true\n")
     }
 
     before := time.now()

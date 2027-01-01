@@ -205,7 +205,7 @@ help: a body always stands in braces, also if it is a single expression
 fn a() Int { 1 }
 println(a == a)
 --- `==` does not work on `fn() Int`, which does not satisfy `Eq`
-help: no two functions can be compared or shown as text; compare what they return
+help: functions cannot be compared; compare what they give
 
 === a module without `use`
 println(fs.read_text("a"))
@@ -391,7 +391,7 @@ help: write `Vector<Int>`
 println("a" + 1)
 println("a" ++ "b")
 --- there is no operator `++`
-help: write `a.concat(b)`, or `"${a}${b}"` for strings
+help: write `a + b`, which puts two strings or two vectors together
 
 === two types for one value
 x := if true { 1 } else { "a" }
@@ -710,10 +710,10 @@ if 1 in xs { println("a") }
 --- there is no operator `in`
 help: `xs.contains(x)` tells whether a vector has an element, and `d.has(key)` whether a dict has a key
 
-=== + for vectors
-xs := [1] + [2]
---- `+` does not work on `Vector<Int>` and `Vector<Int>`
-help: `+` only works on numbers; write `a.concat(b)`
+=== + for a vector and an element
+xs := [1] + 2
+--- `+` does not work on `Vector<Int>` and `Int`
+help: `xs.append(x)` adds one element, and `xs + ys` puts two vectors together
 
 === numbers without the zero
 x := 0xFF
@@ -837,8 +837,6 @@ name := input("name? ")
 println("Hi " + name)
 --- there is no function `input`
 help: `stdin.read_chunk(max_bytes)` of `@std.io.stdin` gives the bytes that come in
---- cannot concatenate strings with `+`: it only adds numbers
-help: write `"${a}${b}"`, or `a.concat(b)`
 
 === a slice with a colon
 println(nmae)
@@ -875,8 +873,8 @@ x := 5
 println("x is " + x)
 if x { println("yes") }
 if x == "5" { println("no") }
---- cannot concatenate strings with `+`: it only adds numbers
-help: write `"${a}${b}"`, or `a.concat(b)`
+--- `+` does not work on `String` and `Int`
+help: both sides need the same type, and no value becomes a string by itself: write `"${a}${b}"`
 --- type mismatch: expected Bool, found Int
 help: only a `Bool` is a condition: compare, as in `n != 0`
 --- type mismatch: expected Int, found String
@@ -950,8 +948,8 @@ help: a variant is written with a dot: `.Ok` where the type is known, or else `R
 === wrong types in `${...}`
 println("${"a" + 1}")
 println("${nme} and ${1 * 2.0}")
---- cannot concatenate strings with `+`: it only adds numbers
-help: write `"${a}${b}"`, or `a.concat(b)`
+--- `+` does not work on `String` and `Int`
+help: both sides need the same type, and no value becomes a string by itself: write `"${a}${b}"`
 --- undefined variable `nme`
 --- `*` does not work on `Int` and `Float`
 help: both sides need the same type, and numbers are not converted by themselves
@@ -1027,19 +1025,93 @@ x := 3
 x(2)
 --- a value of type `Int` cannot be called, only a function can
 
-=== values that cannot be shown or sorted
+=== values that cannot be shown
+type Button = .{ label: String, on_click: fn() Void }
+b := Button.{ label: "a", on_click: fn() {} }
+println(b)
+println("${b}")
+println([b])
+--- type argument `Button` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: Button) String`
+--- cannot interpolate `Button`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: Button) String`
+--- type argument `Vector<Button>` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+
+=== a cell in place of its value
+type Counter = .{ name: String, count: Cell<Int> }
+c := Cell.new(3)
+k := Counter.{ name: "a", count: c }
+println(c)
+println("${c}")
+println(c < c)
+println([c].sort().len())
+n := c + c
+println([c])
+println(k)
+--- type argument `Cell<Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+help: use the value in it: `cell.get()`
+--- cannot interpolate `Cell<Int>`: it has no text
+help: use the value in it: `cell.get()`
+--- `<` does not work on `Cell<Int>`, which does not satisfy `Ord`
+help: use the value in it: `cell.get()`
+--- type argument `Cell<Int>` does not satisfy `Ord` required by `sort<T: Ord>`
+help: use the value in it: `cell.get()`
+--- `+` does not work on `Cell<Int>`, which does not satisfy `Concat`
+help: use the value in it: `cell.get()`
+--- type argument `Vector<Cell<Int>>` does not satisfy `Stringify` required by `println<T: Stringify>`: the `Cell<Int>` in it has no text
+--- type argument `Counter` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `count` of `Counter` has type `Cell<Int>`, which has no text
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: Counter) String`
+
+=== values of the library that cannot be shown
+use @std.buffer
+use @std.http
+use @std.json
+fn show(ch: Channel<Int>, t: Task<Int>, tt: Task<fn() Int>, r: http.Response, b: buffer.U8View, j: json.Json) {
+  println(ch)
+  println(t)
+  println(tt)
+  println("${r}")
+  println(b)
+  x := j + j
+  println(j < j)
+}
+--- type argument `Channel<Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+--- type argument `Task<Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+help: use the value in it: `task.await()`
+--- type argument `Task<fn() Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+--- cannot interpolate `Response`: the value in `Stream` of `Body` has type `fn(Channel<Vector<Byte>>) Void`, which has no text
+--- type argument `U8View` does not satisfy `Stringify` required by `println<T: Stringify>`: it is opaque and has no `to_string`
+--- `+` does not work on `Json`, which does not satisfy `Concat`
+--- `<` does not work on `Json`, which does not satisfy `Ord`
+
+=== functions as values to show and compare
+fn a() Int { 1 }
+println(a)
+println("${a}")
+println([a])
+println(a < a)
+--- type argument `fn() Int` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+help: call the function, and show what it gives
+--- cannot interpolate `fn() Int`: it has no text
+help: call the function, and show what it gives
+--- type argument `Vector<fn() Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: the `fn() Int` in it has no text
+--- `<` does not work on `fn() Int`, which does not satisfy `Ord`
+help: functions cannot be compared; compare what they give
+
+=== a cell as a key
+c := Cell.new(3)
+d := Dict.new().set(c, 1)
+println(d.len())
+--- `Cell<Int>` cannot be a key of a `Dict`: the type of this is `Dict<Cell<Int>, Int>`
+help: only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`
+help: use an `Int` or a `String` that identifies the value
+
+=== values that cannot be sorted
 type User = .{ name: String, age: Int }
 u := User.{ name: "a", age: 3 }
-println(u)
-println("${u}")
 println([u].sort())
 us := [u].filter(fn(x) { x.agee > 1 }).map(fn(x) { x.name.len() })
 println(us.sum())
---- type argument `User` does not satisfy `Stringify` required by `println<T: Stringify>`
-help: a type says how it is shown with a function in its file: `pub fn to_string(value: User) String`
---- cannot interpolate `User`: type User does not satisfy Stringify
-help: a type says how it is shown with a function in its file: `pub fn to_string(value: User) String`
---- type argument `Vector<User>` does not satisfy `Stringify` required by `println<T: Stringify>`
 --- type argument `User` does not satisfy `Ord` required by `sort<T: Ord>`
 help: a type says what comes first with a function in its file: `pub fn compare(a: User, b: User) Order`
 --- no field `agee` on type `User`

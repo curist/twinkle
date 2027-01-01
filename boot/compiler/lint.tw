@@ -734,36 +734,36 @@ fn redundant_print_stringify_finding(call: Expr, sink: String, arg: RedundantStr
 }
 
 // ── prefer-multiline-string ──────────────────────────────────────────
-// A constant string built by chaining `.concat` over string literals reads
+// A constant string built by chaining `+` or `.concat` over string literals reads
 // worse than a `\\` multi-line string literal (raw, one source line per logical
 // line, no `\n`/`\"` escaping). Fold such a chain to its value; fire when it has
 // >=2 concat links and the value spans lines.
 type ConcatChain = .{ value: String, links: Int }
 
 // `.Some(value, links)` when `e` is a string literal or a chain of
-// `<literal-chain>.concat(<literal>)`; `.None` for any non-constant piece (a
+// `<literal-chain>.concat(<literal>)` or `<literal-chain> + <literal>`; `.None` for any non-constant piece (a
 // computed receiver/argument), so runtime string building never matches.
 fn constant_concat_chain(e: Expr) ConcatChain? {
   case e.kind {
     .StringLit(s) => .Some(.{ value: s, links: 0 }),
-    .Call(callee, args) => if args.len() == 1 {
-      case callee.kind {
-        .Field(base, name) => if name == "concat" {
-          case constant_concat_chain(base) {
-            .Some(bc) => case args[0].kind {
-              .StringLit(s) => .Some(.{ value: bc.value.concat(s), links: bc.links + 1 }),
-              _ => .None,
-            },
-            .None => .None,
-          }
-        } else {
-          .None
-        },
-        _ => .None,
-      }
-    } else {
-      .None
+    .Binary(.Add, left, right) => constant_concat_chain(left).and_then(fn(chain) { chain.and_literal(
+      right,
+    ) }),
+    .Call(callee, args) => case callee.kind {
+      .Field(base, "concat") => if args.len() == 1 {
+        constant_concat_chain(base).and_then(fn(chain) { chain.and_literal(args[0]) })
+      } else {
+        .None
+      },
+      _ => .None,
     },
+    _ => .None,
+  }
+}
+
+fn and_literal(chain: ConcatChain, next: Expr) ConcatChain? {
+  case next.kind {
+    .StringLit(s) => .Some(.{ value: chain.value.concat(s), links: chain.links + 1 }),
     _ => .None,
   }
 }
@@ -840,9 +840,22 @@ fn multiline_string_finding(expr: Expr, value: String, source: String) LintFindi
 
   .{
     span: expr.span,
-    message: "chained string-literal `.concat` builds a multi-line string; use a `\\\\` multi-line string literal instead",
+    message: "chained string literals build a multi-line string; use a `\\\\` multi-line string literal instead",
     rule: "prefer-multiline-string",
     edits: [FixEdit.{ start: expr.span.start(), end: expr.span.end(), replacement }],
+  }
+}
+
+// A constant chain of string literals: fire iff it is a >=2-link, multi-line, `\\`-safe
+// value; otherwise leave it ENTIRELY alone. Never descend into the chain to convert a
+// sub-portion — that would emit a mangled `(\\...).concat(...)` hybrid (e.g. when the whole
+// value is rejected for an interpolation but a prefix sub-chain is safe). Either way its
+// children are all literals, so nothing else to lint inside.
+fn multiline_string_findings(c: ConcatChain, expr: Expr, ctx: LintCtx) Vector<LintFinding> {
+  if c.links >= 2 and c.value.contains("\n") and multiline_safe(c.value) {
+    [multiline_string_finding(expr, c.value, ctx.source)]
+  } else {
+    []
   }
 }
 
@@ -1160,18 +1173,12 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
       )
       out
     },
+    .Binary(.Add, l, r) => case constant_concat_chain(expr) {
+      .Some(chain) => chain.multiline_string_findings(expr, ctx),
+      .None => lint_expr(l, ctx).concat(lint_expr(r, ctx)),
+    },
     .Call(callee, args) => case constant_concat_chain(expr) {
-      // A constant string-literal `.concat` chain: fire iff it is a >=2-link,
-      // multi-line, `\\`-safe value; otherwise leave it ENTIRELY alone. Never
-      // descend into the chain to convert a sub-portion — that would emit a
-      // mangled `(\\...).concat(...)` hybrid (e.g. when the whole value is
-      // rejected for an interpolation but a prefix sub-chain is safe). Either
-      // way its children are all literals, so nothing else to lint inside.
-      .Some(c) => if c.links >= 2 and c.value.contains("\n") and multiline_safe(c.value) {
-        [multiline_string_finding(expr, c.value, ctx.source)]
-      } else {
-        []
-      },
+      .Some(chain) => chain.multiline_string_findings(expr, ctx),
       .None => {
         out: Vector<LintFinding> = []
 

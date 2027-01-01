@@ -15,6 +15,7 @@ use .dict_keys.{HashedType, is_key_type, unsupported_key_error}
 use .equality.{has_primitive_eq, is_eq_signature}
 use .function_id.{FunctionId}
 use .growing_types.{Flow, flows_into, growing_call_error}
+use .made_text.{is_text_signature, shown_parts}
 use .mono_type.{MonoType}
 use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
 use .resolver.{FunctionSig, ResolvedEnv}
@@ -387,6 +388,7 @@ fn key(at: UseSite, hashed: HashedType) UseSite {
               contract: BuiltinContract.Eq.name(),
               owner: whole.used_by.map(short_name).unwrap_or("=="),
               reason: .None,
+              remedy: .NoRemedy,
             },
           ),
         ),
@@ -426,8 +428,15 @@ fn method(at: UseSite, ty: MonoType, name: String) UseSite {
   at.seen[seen_as] = (ty, name)
   sig := env.method_signature(ty, name)
 
-  if name == "eq" and !sig.map(fn(s) { is_eq_signature(s, ty) }).unwrap_or(false) {
-    // Without a rule of its own, a type is compared part by part.
+  has_own := case name {
+    "eq" => sig.map(fn(s) { is_eq_signature(s, ty) }).unwrap_or(false),
+    "to_string" => sig.map(fn(s) { is_text_signature(s, ty) }).unwrap_or(false)
+      or shown_parts(env, ty).is_none(),
+    _ => true,
+  }
+
+  if !has_own {
+    // Without a rule of its own, a type is compared or shown part by part.
     hidden := at.hidden
 
     if at.hidden.is_none() and env.is_opaque_here(ty) {
@@ -448,7 +457,7 @@ fn method(at: UseSite, ty: MonoType, name: String) UseSite {
   }
 }
 
-// The types that `==` compares for a type without a rule of its own. Values with an identity
+// The types that `==` compares and a text shows for a type without a rule of its own. Values with an identity
 // have no parts.
 fn parts(at: UseSite, ty: MonoType) Vector<MonoType> {
   case ty {
