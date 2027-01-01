@@ -69,7 +69,6 @@ Agreed with the author, to be built after the C backend is in `main`:
 
 - **Constants of a header.** Now a program copies the number, and nobody compares it. The form is open, see [Constants](#constants-a-first-draft).
 - **A function in `@std.buffer` that copies bytes from an address of C,** also up to the zero at the end. Now each library declares `memcpy` for itself.
-- **`Void` has a text,** so that `assert.equal` takes a `Result<Void, E>`. This one has nothing to do with C.
 
 ### Constants: a first draft
 

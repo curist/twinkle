@@ -14,7 +14,7 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 | `Float` | f64 | 64-bit floating-point |
 | `Bool` | i32 | Boolean (`true` / `false`) |
 | `Byte` | i32 | Single byte (0–255) |
-| `Void` | — | Effect-only result type; no literal, cannot be stored or bound (spec §2). A function declared to return it may end in any value, which is dropped (spec §7.10) |
+| `Void` | — | The type of what gives no result. Its only value is `{}` (spec §2). A function declared to return it may end in any value, which is dropped (spec §7.10) |
 | `Never` | — | The type of expressions that never return normally (`error(...)`, `proc.exit(...)`). Has no values; used mostly as a return type |
 
 ## Built-in Types
@@ -264,6 +264,7 @@ else gives the same result everywhere: arithmetic, `sqrt`, rounding, and how a `
 | `Float.to_string` | `fn(f: Float) String` | Shortest digits that read back as the same value, as in JavaScript: `1e21`, `NaN`, `Infinity`. Negative zero gives `0` |
 | `Float.to_fixed` | `fn(f: Float, digits: Int) String` | Format with exactly `digits` decimal places, rounded to nearest, with halves toward +∞. What is rounded is the number that `to_string` prints, so `1.45.to_fixed(1)` is `1.5`. Negative `digits` clamp to 0; NaN and the infinities give `NaN`, `Infinity` and `-Infinity` |
 | `Bool.to_string` | `fn(b: Bool) String` | Convert `Bool` to `String` |
+| `Void.to_string` | `fn(v: Void) String` | `{}`, so the text of `.Ok` for a `Result<Void, E>` is `Ok({})` |
 | `String.to_string` | `fn(s: String) String` | Identity (returns input) |
 | `Int.from_string` | `fn(s: String) Option<Int>` | Parse decimal digits with an optional `+` or `-`; `None` for anything else, also for spaces and for a number that does not fit in `Int` |
 | `Float.from_string` | `fn(s: String) Option<Float>` | Parse a whole string as a decimal number. Spaces around it and `Infinity` are accepted. `.None` if it is empty or not a number, `NaN` included |

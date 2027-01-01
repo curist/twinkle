@@ -1,0 +1,80 @@
+//! `Void` is a type like others where it is a part of something: it has a text, and its one value is equal to itself.
+
+use @std.testing.assert
+
+type Labeled<T> = .{ label: String, value: T }
+
+fn to_string<T: Stringify>(x: Labeled<T>) String {
+  "${x.label}: ${x.value}"
+}
+
+fn save(ok: Bool) Void!String {
+  if ok {
+    .Ok
+  } else {
+    .Err("the disk is full")
+  }
+}
+
+fn shown<T: Stringify>(value: T) String {
+  "<${value}>"
+}
+
+fn same<T: Eq>(a: T, b: T) Bool {
+  a == b
+}
+
+fn later<T: Stringify>(value: T) fn() String {
+  fn() { value.to_string() }
+}
+
+test "the text of Void is how its value is written" {
+  nothing := {}
+  try assert.equal("${nothing}", "{}")
+  try assert.equal(nothing.to_string(), "{}")
+  try assert.equal(Void.to_string(nothing), "{}")
+  as_function := Void.to_string
+  try assert.equal([nothing, nothing].map(as_function).join(" "), "{} {}")
+}
+
+test "what holds a Void has a text" {
+  some: Void? = .Some
+  none: Void? = .None
+  entries: Dict<String, Void> = Dict.new()
+  entries["a"] = {}
+  try assert.equal(save(true).to_string(), "Ok({})")
+  try assert.equal(save(false).to_string(), "Err(the disk is full)")
+  try assert.equal("${some} ${none}", "Some({}) None")
+  try assert.equal([{}, {}].to_string(), "[{}, {}]")
+  try assert.equal(({}, 1).to_string(), "({}, 1)")
+  try assert.equal(entries.to_string(), "{a: {}}")
+  try assert.equal(Labeled.{ label: "value", value: {} }.to_string(), "value: {}")
+}
+
+test "generic code gives Void a text" {
+  try assert.equal(shown({}), "<{}>")
+  try assert.equal(shown(save(true)), "<Ok({})>")
+  try assert.equal(later({})(), "{}")
+}
+
+// The call of `noted` is the value, and it runs once.
+test "a call without a result is evaluated before its text" {
+  calls := Cell.new(0)
+  noted := fn() Void {
+    calls.update(fn(n) { n + 1 })
+  }
+  try assert.equal("${noted()} ${calls.get()}", "{} 1")
+}
+
+test "values without content are equal" {
+  try assert.equal({}, {})
+  try assert.is_true(same(save(true), .Ok))
+  try assert.is_false(same(save(true), save(false)))
+}
+
+test "assertions take results without a value" {
+  try assert.equal(save(true), .Ok)
+  message := assert.equal(save(true), save(false)).err().unwrap()
+  try assert.str_contains(message, "Ok({})")
+  try assert.str_contains(message, "Err(the disk is full)")
+}

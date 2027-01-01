@@ -2482,7 +2482,7 @@ impl TypeChecker {
                 span,
                 note: format!("Byte has no method '{}'", method),
             }),
-            Some("Int" | "Float" | "Bool") => self.errors.push(TypeError::UnsupportedFeature {
+            Some("Int" | "Float" | "Bool" | "Void") => self.errors.push(TypeError::UnsupportedFeature {
                 feature: "method on primitive type",
                 span,
                 note: format!("Type {:?} has no method '{}'", base_ty, method),
