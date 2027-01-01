@@ -257,6 +257,11 @@ Measured by the main session in the worst loop that we could think of, two check
 A real loop also reads memory, where one addition more or less is lost in the noise. What this does not say: how multiplication does on Wasm, and how much larger programs get. Each of the two needs a measurement before the change is merged, the first with a program that
 multiplies large numbers (above 32 bits), where way 3 above divides.
 
+**clang loses its vectors** where a loop counts or sums something. It turned `count_words` of `examples/performance/native/strings.tw` into code that looks at 16 bytes at once: the loop only adds 1 to a count, and not in
+each round. Now the program has to stop at the right one, so clang looks at one byte after the other, with 3.5 times the instructions. That is the one loop of the benchmarks where it is so, and there is no function of the library in it that could say `wrapping_add`.
+Our own machine code never had vectors, and V8 makes none of its own. What would bring them back helps all three: a count that grows by at most a constant in each round of a loop over an index cannot get larger than its start
+plus 2^31 times that constant. So one question in front of the loop is enough, as for index checks.
+
 ## What could be left out later
 
 A check can go where the compiler knows that the result fits. **Nothing of this is needed for the change.** In the order of what it is worth:
@@ -264,8 +269,9 @@ A check can go where the compiler knows that the result fits. **Nothing of this 
 1. **The variable of a loop.** In `for i in a..b`, `i + 1` is at most `b`. The compiler makes this addition itself and knows it from the start. Most additions in tight loops are of this kind.
 2. **Lengths.** `xs.len()` is between 0 and 2^31. So `xs.len() - 1` and `xs.len() + n` for a small `n` always fit.
 3. **Bytes and masks.** A `Byte` is at most 255, `x & 0xFF` too, `x % 10` between -9 and 9, `x >> 32` fits 32 bits. This is most of the arithmetic in lexers and codecs, and nearly all of SHA-256.
-4. **After a comparison.** Behind `if i < n`, `i + 1` fits.
-5. **A check that was made already.** After `xs[i]`, `i` is an index, so `i + 1` and `i - 1` fit.
+4. **Counts.** Variables that grow by at most a constant in each round of a loop over an index, see above.
+5. **After a comparison.** Behind `if i < n`, `i + 1` fits.
+6. **A check that was made already.** After `xs[i]`, `i` is an index, so `i + 1` and `i - 1` fit.
 
 The same facts are wanted for index checks. So they should be one analysis, over the SSA form of the generator, where each value is set once: "this value is between these two numbers". Hashes do not profit, and say `wrapping_mul` anyway.
 
