@@ -64,14 +64,19 @@ pub fn finished(f: Function) Function {
   with_choices(without_unused(f))
 }
 
-pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
+/// Without the steps that look at values, which are for what comes of `f` when others are in place in it.
+pub fn make_first(f: FuncDef, program: Program) Result<Function, String> {
   ctx := Context.{ program, results: f.results.len() }
   made := ctx
     .function(f)
     .map_err(fn(problem) {
       "${f.name}: ${problem}"
     })
-  .Ok(without_known_values(without_known_branches(without_unused(try made))))
+  .Ok(without_known_branches(without_unused(try made)))
+}
+
+pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
+  .Ok(without_known_values(try make_first(f, program)))
 }
 
 fn function(ctx: Context, f: FuncDef) Result<Function, String> {

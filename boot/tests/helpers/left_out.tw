@@ -31,7 +31,7 @@ pub fn make_with_left_out(f: FuncDef, program: Program) Result<Function, String>
   .Ok(finished(with_left_out(try make_without_known(f, program))))
 }
 
-fn with_left_out(w: WithoutKnown) Function {
+pub fn with_left_out(w: WithoutKnown) Function {
   f := w.f
   for b, at in f.blocks {
     out := w.left_out[at]

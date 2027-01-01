@@ -9,16 +9,16 @@ use @std.proc
 use @std.time
 
 use compiler.codegen.native.compile.{compile, place_for}
-use compiler.codegen.native.make_ssa.{make_ssa}
+use compiler.codegen.native.inline_choice.{Limits}
+use compiler.codegen.native.known_values.{without_known_values}
+use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
-use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
-use compiler.codegen.wasm_ir.{FuncDef}
 use compiler.pipeline
-use tests.helpers.left_out.{make_with_left_out}
+use tests.helpers.left_out.{with_left_out}
 use tests.helpers.native_programs
 
 fn unwrap<T>(result: Result<T, String>) T {
@@ -55,14 +55,14 @@ fn with_checks(f: Function, how: String) Function {
 }
 
 /// `known`: does all that is left out because it is known, and compares.
-fn ssa_of(f: FuncDef, p: Program) Result<Function, String> {
+fn ssa_of(f: Function) Function {
   if args.len() <= 3 {
-    return make_ssa(f, p)
+    return finished(without_known_values(f).f)
   }
   if args[3] == "known" {
-    make_with_left_out(f, p)
+    finished(with_left_out(without_known_values(f)))
   } else {
-    .Ok(with_checks(try make_ssa(f, p), args[3]))
+    with_checks(finished(without_known_values(f).f), args[3])
   }
 }
 
@@ -92,11 +92,25 @@ at = took("front", at)
 
 target := Target.{ cpu: .Arm64, system: .MacOs }
 
-fn make(f: FuncDef, p: Program) Result<Piece, String> {
-  compile(try ssa_of(f, p), target)
+fn make(f: Function) Result<Piece, String> {
+  compile(ssa_of(f), target)
 }
 
-program := case whole_program(linked.code, linked.starts, make) {
+limit := fn(name: String, default: Int) {
+  case proc.env(name) {
+    .Some(text) => text.utf8_bytes().fold(0, fn(n, b) { 10 * n + b.to_int() - 48 }),
+    .None => default,
+  }
+}
+limits := Limits.{
+  only_runtime: limit("INLINE_RUNTIME", 1) == 1,
+  in_loop: limit("INLINE_LOOP", 20),
+  outside: limit("INLINE_OUTSIDE", 10),
+  single: limit("INLINE_SINGLE", 200),
+  growth: limit("INLINE_GROWTH", 200),
+}
+
+program := case whole_program(linked.code, linked.starts, make, limits) {
   .Ok(program) => program,
   .Err(problems) => {
     eprintln(problems.join("\n"))

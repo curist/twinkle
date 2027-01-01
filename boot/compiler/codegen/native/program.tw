@@ -6,14 +6,14 @@ use compiler.codegen.c.module.{Starts}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.calls
+use compiler.codegen.native.inline_choice.{Limits, all_with_inlining}
 use compiler.codegen.native.make_ssa.{Signatures, program_of}
 use compiler.codegen.native.objects.{Objects}
 use compiler.codegen.native.place.{Data}
-use compiler.codegen.native.references.{Program}
+use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
 use compiler.codegen.wasm_ir.{DataSegment, FuncDef, GlobalDef, Instr}
-use compiler.parts
 
 /// How many pages the linear memory has at the start, and at most. 0 for a program without one.
 pub type Pages = .{ first: Int, most: Int }
@@ -44,7 +44,8 @@ globals_in_function := 50
 pub fn whole_program<F>(
   linked: LinkedModule,
   starts: Starts,
-  make: fn(FuncDef, Program) Result<F, String>,
+  make: fn(Function) Result<F, String>,
+  limits: Limits,
 ) Result<WholeProgram<F>, Vector<String>> {
   problems := unsupported(linked, starts)
   if problems.len() > 0 {
@@ -55,7 +56,8 @@ pub fn whole_program<F>(
   signatures := calls.signatures(linked)
   known := program_of(linked)
   functions: Vector<F> = []
-  for made in parts.map(prepared.ours, fn(f) { make(f, known) }) {
+  kept := exported_as(linked, "__task_run").append(start_of_program)
+  for made in all_with_inlining(prepared.ours, kept, known, limits, make) {
     case made {
       .Ok(f) => functions = .append(f),
       .Err(problem) => problems = .append(problem),

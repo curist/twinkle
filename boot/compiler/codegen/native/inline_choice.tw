@@ -1,0 +1,199 @@
+//! Which calls get the function in their place.
+
+use compiler.codegen.native.inline.{Body, body_of, ends_in_error, size_of, with_bodies}
+use compiler.codegen.native.inline_order.{callees_first}
+use compiler.codegen.native.known_branches.{without_known_branches}
+use compiler.codegen.native.known_values.{without_known_values}
+use compiler.codegen.native.make_ssa.{make_first}
+use compiler.codegen.native.references.{Program}
+use compiler.codegen.native.ssa.{Callee, Function}
+use compiler.codegen.native.unused.{without_unused}
+use compiler.codegen.wasm_ir.{FuncDef}
+use compiler.parts
+
+pub type Limits = .{ only_runtime: Bool, in_loop: Int, outside: Int, single: Int, growth: Int }
+
+type Made<F> = .{ made: Result<F, String>, refers_to: Vector<String>, later: Function? }
+
+fn loops_of(f: Function) Vector<Bool> {
+  out := Vector.make(f.blocks.len(), false)
+  for b, at in f.blocks {
+    for to in b.end.targets() {
+      for k in to.id..at + 1 {
+        out[k] = true
+      }
+    }
+  }
+  out
+}
+
+fn refers_to(f: Function) Vector<String> {
+  out: Vector<String> = []
+  of_callee := fn(c: Callee) Vector<String> {
+    case c {
+      .Known(sym) => [sym],
+      _ => [],
+    }
+  }
+  for b in f.blocks {
+    for s in b.steps {
+      case s.op {
+        .Call(c, _) => out = .concat(of_callee(c)),
+        .AddressOf(sym) => out = .append(sym),
+        _ => {},
+      }
+    }
+    case b.end {
+      .TailCall(c, _) => out = .concat(of_callee(c)),
+      _ => {},
+    }
+  }
+  out
+}
+
+pub fn all_with_inlining<F>(
+  functions: Vector<FuncDef>,
+  kept: Vector<String>,
+  program: Program,
+  limits: Limits,
+  make: fn(Function) Result<F, String>,
+) Vector<Result<F, String>> {
+  order := callees_first(functions)
+  place := Vector.make(functions.len(), 0)
+  for i, k in order.functions {
+    place[i] = k
+  }
+  allowed := functions.map(fn(f) { !limits.only_runtime or !f.name.starts_with("user") })
+  is_single := collect sites, i in order.sites {
+    sites == 1 and !order.is_value[i] and !kept.contains(functions[i].name)
+  }
+  needs := order.functions.map(fn(i) {
+    order.calls[i].map(fn(c) { place[c] })
+  })
+  done := parts.after_with_rest(
+    needs,
+    fn(k: Int, found: Vector<Body?>) {
+      i := order.functions[k]
+      first := case make_first(functions[i], program) {
+        .Ok(f) => f,
+        .Err(problem) => return (
+          .None,
+          fn() Made<F> {
+            .{ made: .Err(problem), refers_to: [], later: .None }
+          },
+        ),
+      }
+      bodies: Dict<String, (Body, Bool)> = Dict.new()
+      for body, n in found {
+        case body {
+          .Some(b) => bodies[functions[order.calls[i][n]].name] = (b, is_single[order.calls[i][n]]),
+          .None => {},
+        }
+      }
+      f := if bodies.len() > 0 {
+        is_cold := ends_in_error(first)
+        in_loop := loops_of(first)
+        room := Cell.new(limits.growth.max(size_of(first) * limits.growth / 100))
+        merged := with_bodies(
+          first,
+          fn(sym, at) {
+            if is_cold[at] {
+              return .None
+            }
+            (b, single) := try bodies.get(sym)
+            size := b.size - b.f.blocks[0].params.len() - 1
+            limit := cond {
+              single => limits.single,
+              in_loop[at] => limits.in_loop,
+              _ => limits.outside,
+            }
+            if size <= 0 or size <= limit and (single or size <= room.get()) {
+              if !single {
+                room.set(room.get() - size.max(0))
+              }
+              .Some(b)
+            } else {
+              .None
+            }
+          },
+        )
+        without_known_branches(without_unused(merged))
+      } else {
+        first
+      }
+      body: Body? = if order.breaks_circle[i] or !allowed[i] {
+        .None
+      } else {
+        case body_of(without_unused(without_known_values(f).f)) {
+          .Some(b) => {
+            limit := if is_single[i] {
+              limits.single
+            } else {
+              limits.in_loop.max(limits.outside)
+            }
+            if b.size - b.f.blocks[0].params.len() - 1 <= limit.max(0) {
+              .Some(b)
+            } else {
+              .None
+            }
+          },
+          .None => .None,
+        }
+      }
+      later := body.is_some() and !kept.contains(functions[i].name)
+      (
+        body,
+        fn() {
+          if later {
+            Made.{ made: .Err(""), refers_to: refers_to(f), later: .Some(f) }
+          } else {
+            .{ made: make(f), refers_to: refers_to(f), later: .None }
+          }
+        },
+      )
+    },
+  )
+
+  // Those that went in place of all their calls are not needed any more.
+  number: Dict<String, Int> = Dict.new()
+  for f, i in functions {
+    number[f.name] = i
+  }
+  needed := Vector.make(functions.len(), false)
+  waiting: Vector<Int> = []
+  for both, k in done {
+    if both._1.later.is_none() {
+      waiting = .append(order.functions[k])
+    }
+  }
+  for waiting.len() > 0 {
+    i := waiting[waiting.len() - 1]
+    waiting = .drop_last()
+    if needed[i] {
+      continue
+    }
+    needed[i] = true
+    for sym in done[place[i]]._1.refers_to {
+      case number.get(sym) {
+        .Some(n) => waiting = .append(n),
+        .None => {},
+      }
+    }
+  }
+  left := collect is_needed, i in needed {
+    if !is_needed {
+      continue
+    }
+    i
+  }
+  parts.map(
+    left,
+    fn(i) {
+      m := done[place[i]]._1
+      case m.later {
+        .Some(f) => make(f),
+        .None => m.made,
+      }
+    },
+  )
+}
