@@ -420,8 +420,8 @@ All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_a
 | `Reference` and `Int64` are different kinds, and only `AsAddress` and `AsReference` go from one to the other | Room for an object is a number until the object is in it. The checker notices code that calculates with a reference |
 | `LastOfStack` is an operation | What the runtime keeps for each thread lies at the end of its stack, which is found from the stack pointer. It depends on the processor how |
 | Reasons for `Trap` have a function of the runtime each | A trap is a call that never comes back, with the message of the runtime. The function gets a frame first, so that a trace can have it |
-| `place` gets the list of variables, and `Placed` says where the addresses of C functions go | Globals are 8 bytes each on pages behind the code. Each function of C that is called gets a jump there, since a call reaches only 128 MB |
-| `far_jump` of the processor | What such a jump looks like |
+| `place` gets the list of variables. Behind them is a table with the address of each function of C that the code uses | Globals are 8 bytes each on pages behind the code. Only who loads the code can fill in the table, and the code itself never changes. So the same bytes can go into a program file |
+| `jump_through` of the processor | A call reaches only 128 MB, so each function of C gets a jump behind the code, which takes the address from the table |
 | `Closure` holds a value, and `Call` of arm64 goes to a name or to a register | The address of the function must not be where an argument goes. On arm64 it is always `x8`, which has no other meaning in a call |
 | `CountOnes` | Dicts count bits. arm64 only does that with the registers for floats |
 | Constants have places behind the code, next to the variables | Strings and arrays are made from them |
@@ -455,14 +455,16 @@ Seen in the code, for stage 2:
 
 ### What of the runtime depends on the program
 
-**One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/machine_code/program.c` does it for the tests: types, globals and addresses of C functions come from a list, the collector is compiled once.
+**One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/twinkle_machine_code.h` takes them from an image: one block of bytes with the code, types, names, and all else that the runtime has to know (`boot/compiler/codegen/native/image.tw`). `tools/native/machine_code/program.c` does that for the tests, and the collector is compiled once.
 
 - **The `.c` files of the runtime know nothing of a program** but what `struct tw_program` in `tools/native/twinkle.h` says: the table of types with its length and their names, the list of globals, the tables for traces, the linear memory, and the functions to run. `tw_main` takes it as an
   argument, so the C of a program and a loader give the same. It is an argument and no variable of the program, because the program that shows errors has a `main` too, which starts when the first one has failed and would replace the tables that it is about to read.
 - **The ids of the runtime's own types come first** and are the same in each program.
-- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. `runtime.c` in `tools/native/machine_code` compiles the
-  headers once, with the types as the compiler writes them for C, and gives each function a name in a table.
-- **Where things are is compared before anything runs:** clang compiles a file with the types of a program and what the code generator believes about each field (`boot/tests/make_runtime_types.tw`). The runtime compares the places in the state of a task when it gets the code.
+- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. So the headers are compiled
+  once, and the code finds each function by its number in a list.
+- **All that the code generator believes about the runtime is in one place,** `boot/compiler/codegen/native/agreed.tw`: functions with the types of their arguments, variables, places of fields, and the form of an image. It writes the same for C, and clang refuses a runtime that has something else. The hash of it is in each
+  image, so an image for another runtime is refused before anything runs.
+- **An image is not trusted:** the loader checks every distance and size in it before it asks for memory. `tools/native/machine_code_image.py` damages images at random to see that. Whether the instructions are right is not checked, and cannot be.
 - **What `twinkle.h` puts in place of a call** (allocation, checks, casts, access to fields) is no part of a compiled runtime at all. Our own code has to do the same.
 
 ### What our code has to guarantee to the collector
@@ -484,7 +486,7 @@ Rule 1 forbids something for later: a loop over an array may not keep only an ad
 All of these are functions of the program, except for a handful of instructions for arrays. So with arrays and calls of values, nearly the whole of the runtime that is in Twinkle goes through.
 
 - **In place:** the length, reading and writing an element with its check, and new arrays with a known length. An element is read from the reference plus the index, which is an address inside of the object, so the collector finds the array by that alone.
-- **As calls of C:** filling, copying, and arrays from constants, in `runtime.c`. They get the size of an element and not its type. An element goes there as 64 bits, and that of a reference is its address, so it still keeps its object alive.
+- **As calls of C:** filling, copying, and arrays from constants, in `twinkle_machine_code.h`. They get the size of an element and not its type. An element goes there as 64 bits, and that of a reference is its address, so it still keeps its object alive.
 - **Functions that have a version in C** (`boot/compiler/codegen/c/versions.tw`) are called there, by the same list as in the C backend. So are those of the host. Calls of C libraries are an error so far.
 - **What each task has for itself** is in its state at the end of the stack.
 - **A call of C at the end of a function gives the frame back later than the C backend does.** Functions of C are in no cycle, so no stack grows from that.
@@ -658,7 +660,7 @@ run in ordinary builds, or is too slow for long functions.
 
 | What | Who writes it, and where that was looked up |
 | --- | --- |
-| **The length of an array,** in the upper half of the header | Only whoever makes the array: `tw_allocate` in `twinkle.h`, and `new_array` in `machine_code/runtime.c`, which goes through it. No C and no instruction makes an array longer or shorter. **A vector with spare room is not an exception:** its array has the length of the room, and how much of that is in use is `len` of the vector, which is `BeforeShared` (`owned_tail.tw`, `flat_vec.tw`) and always read. The same goes for strings with spare room, and `tail` of `PVec` may be longer than `tail_len` says. |
+| **The length of an array,** in the upper half of the header | Only whoever makes the array: `tw_allocate` in `twinkle.h`, and `new_array` in `twinkle_machine_code.h`, which goes through it. No C and no instruction makes an array longer or shorter. **A vector with spare room is not an exception:** its array has the length of the room, and how much of that is in use is `len` of the vector, which is `BeforeShared` (`owned_tail.tw`, `flat_vec.tw`) and always read. The same goes for strings with spare room, and `tail` of `PVec` may be longer than `tail_len` says. |
 | **The type,** in the lower half of the header | The same. The 8 bits between type and length are for the collector, but it does not use them: its marks are in tables of their own (`bits.tw`, `lines.tw`), and `tw_check_object` wants zeros there. |
 | **The header while objects move** | `move_block` in `boot/collector/move.tw` writes the new address over the header of the old place, and `put_headers_back` undoes that. Both only for blocks without a pin, and nobody else runs then. Whoever still has the reference has it in a register or on the stack, and that is a pin. |
 | **Fields and elements** | Nobody but `struct.new` and `array.new`. In Wasm such a field cannot be written, so V8 refuses a program that does. That says nothing of programs that are only compiled natively, so `can_write` in `references.tw` refuses it for us too, also for swaps and as the target of a copy. |

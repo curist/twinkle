@@ -51,7 +51,7 @@ def differences(mode, got, want):
 def known(tools, source, base):
     """The code that also does what was left out because it is known, and stops if it was not."""
     subprocess.run([f'{tools}/make', source, base, 'known'], check=True)
-    return ['run', f'{base}.code', f'{base}.plan']
+    return ['run', f'{base}.image']
 
 
 def judge(path, twk, tools, folder):
@@ -65,7 +65,7 @@ def judge(path, twk, tools, folder):
     want = outcome([*WITH_FOLDER, twk, 'run', path, '--'])
     problems = []
     for mode, environment in {'as usual': {}, 'with collections': often(every(path)), 'with objects that move': moving(every(path))}.items():
-        got = outcome([*WITH_FOLDER, f'{tools}/loader', 'run', f'{base}.code', f'{base}.plan'], environment)
+        got = outcome([*WITH_FOLDER, f'{tools}/loader', 'run', f'{base}.image'], environment)
         problems += differences(mode, got, want)
     got = outcome([*WITH_FOLDER, f'{tools}/loader', *known(tools, path, f'{base}_known')])
     problems += differences('with what is known', got, want)
@@ -79,7 +79,7 @@ def benchmark_problems(twk, tools, folder):
     for program in benchmarks.PROGRAMS:
         want = checksums(outcome([twk, 'run', source_of(program)]))
         subprocess.run([f'{tools}/make', source_of(program), f'{folder}/{program}'], check=True)
-        run = [f'{tools}/loader', 'run', f'{folder}/{program}.code', f'{folder}/{program}.plan']
+        run = [f'{tools}/loader', 'run', f'{folder}/{program}.image']
         wrong = [got for got in (checksums(outcome(run, environment, 600)) for environment in ({}, moving(20011))) if got != want or not isinstance(want, dict)]
         failed += bool(wrong)
         print(f'{"FAILED" if wrong else "ok":7}{program}' + ''.join(f'\n  {got}, wanted {want}' for got in wrong), flush=True)
@@ -90,7 +90,7 @@ def compiler_problems(twk, tools, folder):
     """The compiler on several threads, which has to write the same bytes as the usual one."""
     main = f'{ROOT}/boot/main.tw'
     subprocess.run([f'{tools}/make', main, f'{folder}/twk'], check=True)
-    ours = [f'{tools}/parallel', 'run', f'{folder}/twk.code', f'{folder}/twk.plan']
+    ours = [f'{tools}/parallel', 'run', f'{folder}/twk.image']
     failed = 0
     for name, environment in {'as usual': {}, 'with collections': moving(1000003)}.items():
         if outcome([*ours, 'check', main], environment, 600) != outcome([twk, 'check', main]):

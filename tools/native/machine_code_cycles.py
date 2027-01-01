@@ -26,17 +26,15 @@ FOLDER = f'{ROOT}/target/machine_code_cycles'
 MAIN = f'{FOLDER}/source/boot/main.tw'
 AWFY = f'{FOLDER}/source/examples/performance/native/awfy.tw'
 PROGRAMS = {'compiler': (MAIN, ['build', MAIN, '-o', f'{FOLDER}/out.wasm']), 'awfy': (AWFY, [])}
-LOADER = f'{FOLDER}/loader'
 
 
 def keep(twk, name):
-    if not os.path.exists(LOADER):
+    if not os.path.exists(f'{FOLDER}/source'):
         for part in ('boot', 'examples'):
             shutil.copytree(f'{ROOT}/{part}', f'{FOLDER}/source/{part}', dirs_exist_ok=True)
         shutil.copy(f'{ROOT}/twinkle.toml', f'{FOLDER}/source')
-        os.makedirs(f'{FOLDER}/files', exist_ok=True)
-        os.replace(build_loader(twk, f'{FOLDER}/files', '-DTW_THREADS=1'), LOADER)
-    os.makedirs(f'{FOLDER}/{name}', exist_ok=True)
+    os.makedirs(f'{FOLDER}/{name}/files', exist_ok=True)
+    os.replace(build_loader(twk, f'{FOLDER}/{name}/files', '-DTW_THREADS=1'), f'{FOLDER}/{name}/loader')
     make = f'{FOLDER}/{name}/make'
     subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/make_whole_program.tw', '-o', make, '--strip-debug'], check=True, env={**os.environ, 'TWK': twk})
     for program, (source, _) in PROGRAMS.items():
@@ -46,7 +44,7 @@ def keep(twk, name):
 def run(name, program):
     """Cycles and instructions of the whole process, in millions."""
     base = f'{FOLDER}/{name}/{program}'
-    p = subprocess.run(['/usr/bin/time', '-l', LOADER, 'run', f'{base}.code', f'{base}.plan', *PROGRAMS[program][1]], capture_output=True, text=True)
+    p = subprocess.run(['/usr/bin/time', '-l', f'{FOLDER}/{name}/loader', 'run', f'{base}.image', *PROGRAMS[program][1]], capture_output=True, text=True)
     if p.returncode:
         sys.exit(f'{base}: {p.returncode}\n{p.stderr[-2000:]}')
     return [int(re.search(rf'(\d+)\s+{what}', p.stderr)[1]) / 1e6 for what in ('cycles elapsed', 'instructions retired')]

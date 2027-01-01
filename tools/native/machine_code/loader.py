@@ -1,6 +1,7 @@
 """Builds what runs machine code from memory: program.c next to this file, with the runtime of every program and the collector."""
 import os
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -10,18 +11,25 @@ BOOT = os.path.normpath(f'{HERE}/../../../boot')
 CLANG = ['clang', '-std=gnu2x', f'-I{HERE}/..']
 
 
+def code_in(image):
+    """Where the code is in an image: the fourth and the fifth number behind the fingerprint, see boot/compiler/codegen/native/image.tw."""
+    at, size = struct.unpack_from('<2Q', image, 64 + 3 * 8)
+    return slice(at, at + size)
+
+
 def runtime_types(twk, c, boot=BOOT):
     """Writes what the compiler believes about the runtime for C, and says what clang has against it, or nothing."""
     subprocess.run([twk, 'run', f'{boot}/tests/make_runtime_types.tw', c], check=True)
-    for file in f'{c}/layouts.c', f'{HERE}/runtime.c':
+    for file in f'{c}/layouts.c', f'{HERE}/program.c':
         p = subprocess.run([*CLANG, f'-I{c}', '-fsyntax-only', file], capture_output=True, text=True)
         if p.returncode:
             return f'the compiler and the runtime do not agree:\n{p.stderr[:4000]}'
     return ''
 
 
-def build_loader(twk, folder, *options):
-    """The path of the program. The C of an empty program in Twinkle has the collector, and all else of it is left out. Options are for clang."""
+def build_loader(twk, folder, *options, source='program.c', build=BUILD):
+    """The path of the program. The C of an empty program in Twinkle has the collector, and all else of it is left out. Options are for clang, `source` is another main
+    file, and `build` the one of a runtime with a change."""
     c = f'{folder}/loader_c'
     with open(f'{folder}/empty.tw', 'w') as f:
         f.write('x := 1\n')
@@ -30,15 +38,15 @@ def build_loader(twk, folder, *options):
     for name in os.listdir(c):
         if name.endswith('.c') and name != 'collector.c':
             os.remove(f'{c}/{name}')
-    for name in ('program.c', 'runtime.c', 'count_blocks.c'):
+    for name in (source, 'count_blocks.c'):
         shutil.copy(f'{HERE}/{name}', c)
     wrong = runtime_types(twk, c)
     if wrong:
         sys.exit(wrong)
     with open(f'{c}/files.txt', 'w') as f:
-        f.write('program.c\nruntime.c\ncollector.c\n')
+        f.write(f'{source}\ncollector.c\n')
     out = f'{folder}/loader'
-    p = subprocess.run([BUILD, c, '-o', out, f'-I{c}', *options], env={**os.environ, 'TWK': twk}, capture_output=True, text=True)
+    p = subprocess.run([build, c, '-o', out, f'-I{c}', *options], env={**os.environ, 'TWK': twk}, capture_output=True, text=True)
     if p.returncode:
         sys.exit(f'the loader does not build:\n{p.stdout}{p.stderr}')
     return out

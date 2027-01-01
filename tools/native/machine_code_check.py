@@ -5,7 +5,7 @@
 
 boot/tests/make_machine_code.tw writes the files. For each choice of registers that may be given away:
 
-- `NAME.code` and `NAME.plan`, which tools/native/machine_code/program.c puts into memory and calls, with the runtime and the collector of every
+- `NAME.image` and `NAME.calls`: tools/native/machine_code/program.c puts the first into memory and makes the calls, with the runtime and the collector of every
   program. The choices with few registers are there so that much goes to the stack.
 - `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw, records.tw,
   collections.tw and many_arguments.tw, and random functions.
@@ -41,7 +41,7 @@ COLLECTIONS = {
 }
 
 sys.path.insert(0, f'{HERE}/machine_code')
-from loader import build_loader, runtime_types  # noqa: E402
+from loader import build_loader, code_in, runtime_types  # noqa: E402
 
 
 def output(command, codes=(0,), env=None):
@@ -107,8 +107,10 @@ def answers(twk, folder):
 
 def mistakes(run, folder, expected):
     """A word that does something else, in functions that the calls reach. Each has to be noticed."""
-    with open(f'{folder}/all.code', 'rb') as f:
-        code = f.read()
+    with open(f'{folder}/all.image', 'rb') as f:
+        image = f.read()
+    where = code_in(image)
+    code = image[where]
     # Constants come last, and can end anywhere.
     code += bytes(-len(code) % 4)
     words = list(struct.unpack(f'<{len(code) // 4}I', code))
@@ -120,7 +122,7 @@ def mistakes(run, folder, expected):
             lambda w: 0xd503201f if w & 0xffc003e0 == 0xf94003e0 and w & 31 >= 19 else None,
     }
     # In the programs, where nearly all code is run. The random functions come behind them.
-    starts = [int(line.split()[1]) // 4 for line in lines(f'{folder}/all.plan') if re.match('call |trap ', line)]
+    starts = [int(line.split()[1]) // 4 for line in lines(f'{folder}/all.calls')]
     end = max(starts[:program_calls(folder)])
     right = [e for e in expected if not e.startswith('trap ')]
     missed = 0
@@ -131,10 +133,10 @@ def mistakes(run, folder, expected):
         for i in at:
             wrong = words.copy()
             wrong[i] = change(words[i])
-            with open(f'{folder}/wrong.code', 'wb') as f:
-                f.write(struct.pack(f'<{len(wrong)}I', *wrong))
+            with open(f'{folder}/wrong.image', 'wb') as f:
+                f.write(image[:where.start] + struct.pack(f'<{len(wrong)}I', *wrong)[:where.stop - where.start])
             # A loop that does not end is stopped by its processor time, which does not count as noticed. Nor does an error of the loader itself.
-            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 5; exec "$0" "$@"', run, f'{folder}/wrong.code', f'{folder}/all.plan', 'all'],
+            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 5; exec "$0" "$@"', run, f'{folder}/wrong.image', f'{folder}/all.calls', 'all'],
                                capture_output=True, text=True, env={**os.environ, 'TW_HEAP_MB': '200'})
             noticed += p.returncode in (0, 1) and p.stdout.splitlines() != right
         # Some change nothing: 0 can be added or subtracted. And some end the program with a signal.
@@ -165,9 +167,11 @@ HIDDEN = [
     ('the elements of arrays are not followed', 'all', [(OBJECTS, '.Some(element) => [element],', '.Some(_) => [],')]),
     ('the last reference of each type is missing', 'all', [
         (OBJECTS, '      references,\n    }', '      references: references.take(references.len() - 1),\n    }')]),
-    ('types are smaller than their objects', 'all', [(OBJECTS, '      size: shape.size,', '      size: shape.size - 8,')]),
+    # Not those with a reference at the end: there the loader sees it already.
+    ('types are smaller than their objects', 'all', [
+        (OBJECTS, '      size: shape.size,', '      size: if references.len() == 0 and shape.element.is_none() and shape.size > 8 { shape.size - 8 } else { shape.size },')]),
     ('the collector does not know the globals', 'all', [
-        ('tests/helpers/native_programs.tw', 'c.objects.is_followed(g.ty)', 'g.name.len() < 0')]),
+        (f'{NATIVE}/image.tw', 'p.objects.is_followed(g.ty)', 'g.name.len() < 0')]),
 ]
 
 
@@ -264,7 +268,7 @@ def wrong_results(twk, run, mistakes):
             generate(twk, f'{folder}/boot', folder, 1, 1)
             # The evaluator knows nothing of the instructions of the processor, so it is still right.
             right = [e for e in lines(f'{folder}/expected.txt') if not e.startswith('trap ')]
-            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/all.code', f'{folder}/all.plan', 'all'],
+            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/all.image', f'{folder}/all.calls', 'all'],
                                capture_output=True, text=True, errors='replace')
         noticed = p.returncode not in (-signal.SIGXCPU, -signal.SIGKILL) and any(
             e not in ('?', got) for e, got in itertools.zip_longest(right, p.stdout.splitlines()))
@@ -279,7 +283,7 @@ def hidden_from_the_collector(twk, run, right, mistakes):
         with tempfile.TemporaryDirectory() as folder:
             changed_compiler(folder, changes)
             generate(twk, f'{folder}/boot', folder, 1, 1)
-            command = ['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/{registers}.code', f'{folder}/{registers}.plan', 'all']
+            command = ['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/{registers}.image', f'{folder}/{registers}.calls', 'all']
             answers = {how: subprocess.run(command, capture_output=True, text=True, errors='replace', env={**os.environ, **env}) for how, env in COLLECTIONS.items()}
         usual = answers.pop('as usual')
         if usual.returncode or usual.stdout.splitlines()[:len(right)] != right:
@@ -325,7 +329,7 @@ def main():
         failed = 0
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]
         for name in REGISTERS:
-            command = [loader, f'{folder}/{name}.code', f'{folder}/{name}.plan']
+            command = [loader, f'{folder}/{name}.image', f'{folder}/{name}.calls']
             for how, env in COLLECTIONS.items():
                 failed += in_tasks(f'registers: {name}, {how}', command, expected, env)
             if name == 'all':

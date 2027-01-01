@@ -14,6 +14,7 @@ use compiler.codegen.c.values.{field_name}
 use compiler.codegen.c.versions.{versions_in_c}
 use compiler.codegen.codegen.{runtime_for}
 use compiler.codegen.linker.{link, linked_symbol}
+use compiler.codegen.native.image_form.{head_names, type_names}
 use compiler.codegen.native.making.{kind_of}
 use compiler.codegen.native.objects
 use compiler.codegen.native.objects.{Objects, bytes_of}
@@ -29,8 +30,8 @@ pub type Agreed = {
   Variable(String),
 }
 
-/// What `lines` does not say about the code and the memory that it finds, such as where the header of an object has its type, or how a program is
-/// handed over. Another number for each change of that.
+/// What `lines` does not say about the code and the memory that it finds, such as where the header of an object has its type, or what a field of an image
+/// means. Another number for each change of that.
 form := 1
 
 pub allocate_slowly := "allocate_slowly"
@@ -54,7 +55,7 @@ fn function(name: String, params: Vector<Kind>, results: Vector<Kind>) Agreed {
   .Function(name, .{ params, results })
 }
 
-/// A number in an image is the place in this list.
+/// An image has the place in this list for each that its code uses.
 pub fn all() Vector<Agreed> {
   of_generator := [
     function(allocate_slowly, [.Int64], [.Reference]),
@@ -171,6 +172,14 @@ fn same(what: String, n: Int) String {
   "_Static_assert(${what} == ${n}, \"the compiler believes something else of ${what}\");"
 }
 
+fn fields_line(name: String, fields: Vector<String>) String {
+  "#define ${name}(FIELD) ${fields
+    .map(fn(f) {
+      "FIELD(${f})"
+    })
+    .join(" ")}"
+}
+
 /// That clang puts each field of a type where the code looks for it.
 pub fn layout_checks(all: Objects, sym: String) Vector<String> {
   s := all.shape(sym)
@@ -219,6 +228,8 @@ fn lines_without_fingerprint() Vector<String> {
       }),
     )
     .concat(list_lines("TW_AGREED", all()))
+    .append(fields_line("TW_HEAD_OF_IMAGE", head_names))
+    .append(fields_line("TW_TYPE_OF_IMAGE", type_names))
 }
 
 fn fingerprint_of(lines: Vector<String>) String {

@@ -4,7 +4,9 @@
 
 use compiler.codegen.c.versions.{place_in_state}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.native.agreed
 use compiler.codegen.native.calls
+use compiler.codegen.native.image
 use compiler.codegen.native.make_ssa.{make_ssa, program_of}
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.program.{WholeProgram, checked, values_of}
@@ -14,7 +16,7 @@ use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use tests.helpers.by_hand
-use tests.helpers.left_out.{make_with_left_out, with_signatures}
+use tests.helpers.left_out.{functions_for_tests, make_with_left_out, with_signatures}
 use tests.helpers.programs
 use tests.helpers.run_ssa
 use tests.helpers.run_ssa.{Memory, Number, Outcome, Program}
@@ -224,59 +226,22 @@ fn kind_text(kind: Kind) String {
   }
 }
 
-/// What the runtime has to know of the code, and which calls it makes.
-pub fn plan<F>(c: WholeProgram<F>, placed: Placed, calls: Vector<Call>) Vector<String> {
-  start_of := fn(symbol: String) { placed.starts[symbol].unwrap() }
-  [
-    "data ${placed.data} ${placed.data_size}",
-    "types ${c.objects.count()}",
-    "memory ${c.memory.first} ${c.memory.most}",
-  ]
-    .concat(
-      c.objects
-        .descriptions()
-        .map(fn(t) {
-          "type ${t.id} ${t.size} ${t.element} ${t.references.len()} ${t.name} ${t.references
-            .map(fn(n) {
-              "${n}"
-            })
-            .join(" ")}"
-        }),
-    )
-    .concat(
-      c.globals
-        .filter(fn(g) { c.objects.is_followed(g.ty) })
-        .map(fn(g) {
-          "root ${start_of(of_global(g.name))}"
-        }),
-    )
-    .concat(
-      placed.from_c.map(fn(f) {
-        (name, at) := f
-        "c ${at} ${name}"
-      }),
-    )
-    .concat(
-      placed.tables.map(fn(at) {
-        "calls ${at}"
-      }),
-    )
-    .append("positions ${placed.positions} ${placed.positions_size}")
-    .append("start ${start_of(c.start)}")
-    .concat(case c.runs_task {
-      .Some(sym) => ["runs_task ${start_of(sym)}"],
-      .None => [],
-    })
-    .concat(
-      calls.map(fn(call) {
-        what := if call.traps {
-          "trap"
-        } else {
-          "call"
-        }
-        "${what} ${start_of(call.symbol)} ${kind_text(call.gives)} ${call.args
-          .map(argument)
-          .join(" ")}"
-      }),
-    )
+/// The program for `tools/native/machine_code/program.c`, which also has functions for tests.
+pub fn image_for_tests<F>(c: WholeProgram<F>, placed: Placed) Result<Vector<Byte>, String> {
+  names := agreed.all().concat(functions_for_tests()).map(fn(a) { a.name() })
+  image.image(c, placed, .{ cpu: .Arm64, system: .MacOs }, names, agreed.fingerprint())
+}
+
+/// The calls that it makes, one on each line.
+pub fn call_lines(placed: Placed, calls: Vector<Call>) Vector<String> {
+  calls.map(fn(call) {
+    what := if call.traps {
+      "trap"
+    } else {
+      "call"
+    }
+    "${what} ${placed.starts[call.symbol].unwrap()} ${kind_text(call.gives)} ${call.args
+      .map(argument)
+      .join(" ")}"
+  })
 }

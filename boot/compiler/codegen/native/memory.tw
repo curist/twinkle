@@ -6,11 +6,11 @@ use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects.{bytes_of}
 use compiler.codegen.native.references.{at}
 use compiler.codegen.native.ssa.{Kind, Value, Width}
-use compiler.codegen.native.symbols.{variable_of_c}
+use compiler.codegen.native.symbols.{address_of_c}
 
 /// A variable of the runtime with 8 bytes. The code only knows where its address is.
 fn variable(b: Making, name: String) (Making, Value) {
-  (after_place, place) := b.made(.Int64, .AddressOf(variable_of_c(name)))
+  (after_place, place) := b.made(.Int64, .AddressOf(address_of_c(name)))
   (after_address, address) := after_place.made(.Int64, .Read(at(place, 0), .Bytes8, .Never))
   after_address.made(.Int64, .Read(at(address, 0), .Bytes8, .Sometimes))
 }

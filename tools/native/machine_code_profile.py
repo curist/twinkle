@@ -19,7 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(f'{HERE}/../..')
 sys.path.insert(0, f'{HERE}/machine_code')
-from loader import build_loader  # noqa: E402
+from loader import build_loader, code_in  # noqa: E402
 
 
 def disassembled(folder, code, first, last):
@@ -71,11 +71,12 @@ def main():
         build_loader(args.twk, f'{folder}/profile', '-DTW_PROFILE', '-DTW_THREADS=1')
     out = f'{folder}/profile/program'
     subprocess.run([f'{folder}/make_many', args.source, out], check=True)
-    subprocess.run([f'{folder}/profile/loader', 'run', f'{out}.code', f'{out}.plan', *sys.argv[split + 1:]], check=True, stdout=subprocess.DEVNULL,
+    subprocess.run([f'{folder}/profile/loader', 'run', f'{out}.image', *sys.argv[split + 1:]], check=True, stdout=subprocess.DEVNULL,
                    env={**os.environ, 'TW_PROFILE': f'{out}.ticks'})
     symbols = sorted((int(at), name) for at, name in (line.rstrip('\n').split(' ', 1) for line in open(f'{out}.symbols')))
     starts = [at for at, _ in symbols]
-    code = open(f'{out}.code', 'rb').read()
+    image = open(f'{out}.image', 'rb').read()
+    code = image[code_in(image)]
     stacks = [line.split() for line in open(f'{out}.ticks')]
     ticks = [stack[0] for stack in stacks]
     places = collections.Counter(int(t) for t in ticks if t.isdigit())

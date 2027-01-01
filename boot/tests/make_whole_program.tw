@@ -1,8 +1,8 @@
-// Writes machine code for a program, and the plan with which tools/native/machine_code/program.c runs it:
+// Writes the image of a program, which tools/native/machine_code/program.c runs:
 //
 //   make_whole_program ENTRY OUT [counted | none | known]
 //
-// writes OUT.code and OUT.plan, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
+// writes OUT.image, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
 use @std.fs
 use @std.proc
@@ -111,15 +111,7 @@ at = took("code", at)
 
 unwrap(
   fs
-    .write_bytes("${out}.code", placed.bytes)
-    .map_err(fn(e) {
-      "${e}"
-    }),
-)
-
-unwrap(
-  fs
-    .write_text("${out}.plan", native_programs.plan(program, placed, []).join("\n").concat("\n"))
+    .write_bytes("${out}.image", unwrap(native_programs.image_for_tests(program, placed)))
     .map_err(fn(e) {
       "${e}"
     }),

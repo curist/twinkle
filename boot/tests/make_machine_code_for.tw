@@ -2,7 +2,7 @@
 //
 //   make_machine_code_for FOLDER SOURCE FUNCTION NUMBER
 //
-// It writes FUNCTION.code and FUNCTION.plan, which tools/native/machine_code/program.c runs, and FUNCTION.tw, which prints the same.
+// It writes FUNCTION.image and FUNCTION.calls, which tools/native/machine_code/program.c runs, and FUNCTION.tw, which prints the same.
 use @std.fs
 use @std.proc
 
@@ -34,8 +34,10 @@ compiled := unwrap(native_programs.compiled(source, [c]))
 placed := unwrap(compile_all(arm64, compiled.functions, compiled.data()))
 symbol := native_programs.symbol(c.function)
 gives := native_programs.program(compiled.functions)[symbol].unwrap().results[0]
-plan := native_programs.plan(compiled, placed, [.{ symbol, gives, args: c.args, traps: false }])
+calls := native_programs.call_lines(placed, [.{ symbol, gives, args: c.args, traps: false }])
 path := "${folder}/${c.function}"
-unwrap_file(fs.write_bytes("${path}.code", placed.bytes))
-unwrap_file(fs.write_text("${path}.plan", "${plan.join("\n")}\n"))
+unwrap_file(
+  fs.write_bytes("${path}.image", unwrap(native_programs.image_for_tests(compiled, placed))),
+)
+unwrap_file(fs.write_text("${path}.calls", "${calls.join("\n")}\n"))
 unwrap_file(fs.write_text("${path}.tw", "${source}\nprintln(\"\${${c.call_source()}}\")\n"))

@@ -1,81 +1,45 @@
 // Runs machine code from memory, with the runtime that all programs share:
 //
-//   program CODE PLAN WHICH          makes calls that the plan has
-//   program run CODE PLAN ARG ...    runs a whole program, which gets the path of its plan and what is behind it as arguments
+//   program IMAGE CALLS WHICH        makes calls of functions
+//   program run IMAGE ARG ...        runs a whole program, which gets the path of its image and what is behind it as arguments
 //
-// CODE has the bytes of all functions, PLAN says what the runtime has to know of them, and which calls to make. WHICH is the number of one
+// IMAGE has the code and all that the runtime has to know of it, see boot/compiler/codegen/native/image.tw. WHICH is the number of one
 // call, `all` for those that do not trap, or `tasks` for all of them, each in a task of its own. Each call prints its result on a line, or in a task
-// the message of its trap. boot/tests/helpers/native_programs.tw writes the plan.
-// Nothing here belongs to a certain program, so it is compiled once.
+// the message of its trap. boot/tests/helpers/native_programs.tw writes both files.
+// Nothing here belongs to a certain program, so it is compiled once. loader.py does that, and writes agreed.h.
 #include "twinkle.h"
 
-#include <libkern/OSCacheControl.h>
-#include <pthread.h>
-#include <sys/mman.h>
+#include "agreed.h"
 
 #if !defined(__APPLE__) || !defined(__aarch64__)
 #error "only for macOS on arm64"
 #endif
-
-// ── The tables ────────────────────────────────────────────────────────────────────────────
-
-static struct tw_program all;
 
 _Noreturn static void refuse(const char *text, const char *what) {
   fprintf(stderr, "program: %s%s\n", text, what);
   exit(2);
 }
 
-// The list with one more address. There is always a 0 behind the last one.
-static void *with(void *list, size_t count, const void *at) {
-  const void **longer = realloc(list, (count + 2) * sizeof *longer);
-  if (!longer) refuse("no memory", "");
-  longer[count] = at, longer[count + 1] = 0;
-  return longer;
+// ── Functions for tests ───────────────────────────────────────────────────────────────────
+
+// Each check of a program for tests, see boot/tests/make_whole_program.tw.
+static void check_counted(void) { tw_check(); }
+
+// What was left out of a function because it is known has to give the value that is used in its place, see boot/tests/helpers/left_out.tw.
+static void wrong_value(uint64_t now, uint64_t known) {
+  fprintf(stderr, "a value is %" PRIx64 ", and %" PRIx64 " was remembered\n", now, known);
+  abort();
+}
+static void check_known_int64(int64_t now, int64_t known) { if (now != known) wrong_value((uint64_t)now, (uint64_t)known); }
+static void check_known_int32(int32_t now, int32_t known) { if (now != known) wrong_value((uint32_t)now, (uint32_t)known); }
+static void check_known_reference(tw_ref now, tw_ref known) { if (now != known) wrong_value((uintptr_t)now, (uintptr_t)known); }
+static void check_known_float64(double now, double known) {
+  uint64_t a, b;
+  memcpy(&a, &now, 8), memcpy(&b, &known, 8);
+  if (a != b) wrong_value(a, b);
 }
 
-static struct tw_type *types;
-static const char **type_names;
-static uint32_t *offsets, offset_count, most_offsets, type_count;
-
-static void add_type(uint32_t id, struct tw_type type, const uint32_t *references, const char *name) {
-  if (id >= type_count || types[id].size) refuse("a type has the id of another one, or one that is too large: ", name);
-  if (!type.element && type.references) {
-    if (offset_count + type.references > most_offsets) refuse("too many references in types", "");
-    type.offsets = (uint32_t)((char *)(offsets + offset_count) - (char *)types);
-    for (uint32_t i = 0; i < type.references; i++) offsets[offset_count++] = references[i];
-  }
-  types[id] = type;
-  type_names[id] = strdup(name);
-}
-
-static void start_types(uint32_t count) {
-  type_count = count;
-  most_offsets = 64 * count + 1000;
-  types = calloc(1, count * sizeof *types + most_offsets * sizeof *offsets);
-  offsets = (uint32_t *)(types + count);
-  type_names = calloc(count, sizeof *type_names);
-  type_names[TW_NO_TYPE] = "nothing";
-#define ADD_RECORD(id, T, ...)                                                                   \
-  {                                                                                              \
-    const uint32_t references[] = {__VA_ARGS__};                                                 \
-    add_type(id, (struct tw_type){.size = sizeof(struct T), .references = sizeof references / sizeof *references}, references, #T); \
-  }
-#define ADD_ARRAY(id, T)                                                                         \
-  add_type(id, (struct tw_type){.size = sizeof(struct T), .element = sizeof(((struct T *)0)->at[0]), \
-                                .references = _Generic(((struct T *)0)->at[0], tw_ref: 1, default: 0)}, 0, #T);
-  TW_TYPES_OF_RUNTIME(ADD_RECORD, ADD_ARRAY)
-  all.types = types, all.type_names = type_names, all.type_count = type_count;
-}
-
-// ── What the code calls ───────────────────────────────────────────────────────────────────
-
-extern void *function_of_runtime(const char *name); // in runtime.c
-static void *function(const char *name) {
-  void *at = function_of_runtime(name);
-  if (!at) refuse("the code calls something that is not here: ", name);
-  return at;
-}
+#include "twinkle_machine_code.h"
 
 // ── Calls ─────────────────────────────────────────────────────────────────────────────────
 
@@ -122,7 +86,7 @@ struct planned {
 };
 static struct planned *calls;
 static size_t call_count, most_calls;
-static void *start; // what makes the globals, if there are any
+static void (*start)(void); // what makes the globals
 static const char *which;
 
 static void add_call(char *code, bool traps, const char *kind) {
@@ -179,8 +143,7 @@ static void run_in_tasks(void) {
 }
 
 static void run(void) {
-  if (start) ((void (*)(void))start)();
-  if (!which) return;
+  start();
   if (!strcmp(which, "tasks")) return run_in_tasks();
   if (strcmp(which, "all")) {
     size_t n = strtoull(which, 0, 10);
@@ -214,30 +177,6 @@ static char *read_file(const char *path, size_t *size) {
 #define ROOM_TO_COUNT 0
 static void count_blocks(char *code, char *room) { (void)code, (void)room; }
 #endif
-
-// Code and variables, at the distance that the code knows. Behind them is room to count, on pages of its own.
-static char *place(const char *path, size_t data_at, size_t data_size, size_t *size, char **room) {
-  char *bytes = read_file(path, size);
-  if (*size > data_at) refuse("the variables are inside of the code", "");
-  size_t end = (data_at + data_size + 16383) & ~(size_t)16383;
-  char *p = mmap(0, end + ROOM_TO_COUNT, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
-  if (p == MAP_FAILED) refuse("no memory for code", "");
-  // Memory for code can only be written by a thread that does not run it, so the variables get ordinary memory.
-  if (data_size && mmap(p + data_at, data_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
-    refuse("no memory for variables behind the code", "");
-  }
-  pthread_jit_write_protect_np(0);
-  memcpy(p, bytes, *size);
-  free(bytes);
-  *room = p + end;
-  return p;
-}
-
-static size_t number(void) {
-  char *text = strtok(0, " ");
-  if (!text) refuse("a number is missing in the plan", "");
-  return strtoull(text, 0, 10);
-}
 
 #ifdef TW_PROFILE
 // Notes where the program is at each tick of its processor time, and writes that to the file TW_PROFILE at the end: a line for each tick with
@@ -294,65 +233,40 @@ static void start_profile(char *code, size_t size) {
 static void start_profile(char *code, size_t size) { (void)code, (void)size; }
 #endif
 
-int main(int count, char **args) {
-  bool whole = count > 3 && !strcmp(args[1], "run");
-  if (whole) count--, args++;
-  else if (count != 4) refuse("program CODE PLAN WHICH, or program run CODE PLAN ARG ...", "");
-  which = whole ? 0 : args[3];
-  size_t plan_size, size = 0;
-  uint32_t call_tables = 0;
-  all.run = run;
-  all.run_task = whole ? 0 : run_task;
-  char *plan = read_file(args[2], &plan_size), *code = 0, *room = 0;
-  for (char *line = plan, *next; line && *line; line = next) {
+static void read_calls(const char *path, char *code) {
+  size_t size;
+  char *text = read_file(path, &size);
+  for (char *line = text, *next; line && *line; line = next) {
     next = strchr(line, '\n');
     if (next) *next++ = 0;
-    char *what = strtok(line, " ");
-    if (!what) continue;
-    if (!strcmp(what, "data")) {
-      size_t at = number();
-      code = place(args[1], at, number(), &size, &room);
-    } else if (!strcmp(what, "types")) {
-      start_types((uint32_t)number());
-    } else if (!strcmp(what, "type")) {
-      // ID SIZE ELEMENT REFERENCES NAME OFFSET...
-      uint32_t id = (uint32_t)number(), bytes = (uint32_t)number(), element = (uint32_t)number(), references = (uint32_t)number(), at[1000];
-      const char *name = strtok(0, " ");
-      if (references > 1000) refuse("too many references in ", name);
-      for (uint32_t i = 0; !element && i < references; i++) at[i] = (uint32_t)number();
-      add_type(id, (struct tw_type){.size = bytes, .element = element, .references = references}, at, name);
-    } else if (!strcmp(what, "root")) {
-      size_t at = number();
-      all.globals = with((void *)all.globals, all.global_count++, code + at);
-    } else if (!strcmp(what, "c")) {
-      void *at = code + number();
-      void *f = function(strtok(0, " "));
-      memcpy(at, &f, sizeof f);
-    } else if (!strcmp(what, "memory")) {
-      all.first_pages = (uint32_t)number();
-      all.most_pages = (uint32_t)number();
-    } else if (!strcmp(what, "runs_task")) {
-      all.run_task = (tw_ref (*)(tw_ref))(void *)(code + number());
-    } else if (!strcmp(what, "calls")) {
-      size_t at = number();
-      all.call_tables = with((void *)all.call_tables, call_tables++, code + at);
-    } else if (!strcmp(what, "positions")) {
-      all.positions = code + number();
-      all.positions_size = number();
-    } else if (!strcmp(what, "start")) {
-      start = code + number();
-    } else if (!strcmp(what, "call") || !strcmp(what, "trap")) {
-      char *at = code + number();
-      add_call(at, !strcmp(what, "trap"), strtok(0, " "));
-    } else {
-      refuse("a line of the plan means nothing: ", what);
-    }
+    char *what = strtok(line, " "), *at = strtok(0, " "), *kind = strtok(0, " ");
+    if (!kind) refuse("a call is not complete", "");
+    add_call(code + strtoull(at, 0, 10), !strcmp(what, "trap"), kind);
   }
-  if (!code || !types) refuse("the plan has no code or no types", "");
-  count_blocks(code, room);
-  pthread_jit_write_protect_np(1);
-  sys_icache_invalidate(code, size);
-  start_profile(code, size);
-  if (whole) count -= 2, args += 2;
-  tw_main(count, args, &all);
+}
+
+int main(int count, char **args) {
+  bool whole = count > 2 && !strcmp(args[1], "run");
+  if (whole) count--, args++;
+  else if (count != 4) refuse("program IMAGE CALLS WHICH, or program run IMAGE ARG ...", "");
+  size_t size;
+  struct tw_image *image = (struct tw_image *)read_file(args[1], &size);
+  const char *problem = tw_problem_of_image(image, size);
+  if (problem) tw_refuse_image(problem);
+  struct tw_loaded loaded;
+  tw_load_image(image, ROOM_TO_COUNT, &loaded);
+  free(image);
+  count_blocks(loaded.code, loaded.room);
+  tw_seal_code(&loaded);
+  start_profile(loaded.code, loaded.code_size);
+  if (!whole) {
+    read_calls(args[2], loaded.code);
+    which = args[3];
+    start = loaded.program.run;
+    loaded.program.run = run;
+    loaded.program.run_task = run_task;
+  } else {
+    count--, args++;
+  }
+  tw_main(count, args, &loaded.program);
 }
