@@ -60,18 +60,19 @@ pub fn make_ssa(f: FuncDef, program: Program) Result<Function, String> {
   .Ok(finished(try make_without_known(f, program)))
 }
 
-/// What the instructions say, and nothing else. `known_of` goes on, when other functions are in place of the calls in it.
+/// What the instructions say, without what nobody uses. `known_of` goes on, when other functions are in place of the calls in it.
 pub fn make_first(f: FuncDef, program: Program) Result<Function, String> {
   ctx := Context.{ program, results: f.results.len() }
   ctx
     .function(f)
+    .map(without_unused)
     .map_err(fn(problem) {
       "${f.name}: ${problem}"
     })
 }
 
 pub fn known_of(f: Function) WithoutKnown {
-  without_known_values(without_known_branches(without_unused(f)))
+  without_known_values(without_known_branches(f))
 }
 
 pub fn make_without_known(f: FuncDef, program: Program) Result<WithoutKnown, String> {
