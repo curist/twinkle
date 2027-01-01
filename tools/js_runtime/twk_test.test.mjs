@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "./index.mjs";
-import { TWK, isNative } from "./tested_twk.mjs";
+import { TWK, isNative, throughC } from "./tested_twk.mjs";
 
 // `twk test` is about a test program as a whole. One that ends with `proc.exit(0)` has not run all of its tests, so this is no
 // success. The program itself knows nothing of it, and `twk run` lets it end.
@@ -23,6 +23,7 @@ writeFileSync(join(project, "twinkle.toml"), `[project]\nname = "ending"\n\n[tes
 cpSync(join(here, "fixtures/ending_tests.tw"), join(project, "tests.tw"));
 
 function twk(args, name, env = {}) {
+  throughC(project);
   const { status, stdout, stderr, error } = spawnSync(TWK[0], [...TWK.slice(1), ...args], {
     cwd: project,
     encoding: "utf8",

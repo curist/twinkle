@@ -7,6 +7,7 @@
 #include "twinkle_on_thread.h"
 #include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
+#include "twinkle_start_image.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -336,7 +337,8 @@ static int new_connection(int ends[2]) {
 }
 
 struct starting {
-  const char *program;
+  const char *program; // 0 for this one, with the image
+  struct tw_image_memory image;
   char *const *words;
   int error;
 };
@@ -345,7 +347,16 @@ static void start_tests(void *c) {
   extern char **environ;
   struct starting *s = c;
   int ends[2];
-  if ((s->error = new_connection(ends))) return;
+  struct tw_image_start next = {.words = 0};
+  if (!s->program && !tw_prepare_start(&s->image, s->words, &next)) {
+    s->error = s->image.error;
+    return;
+  }
+  if ((s->error = new_connection(ends))) {
+    tw_set_errno(s->error);
+    if (!s->program) tw_image_failed(&s->image, "there is no connection to the tests");
+    return free(next.words);
+  }
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attributes;
   posix_spawn_file_actions_init(&actions);
@@ -358,8 +369,17 @@ static void start_tests(void *c) {
   posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
   pid_t process;
   tw_lock_new_files();
-  s->error = posix_spawn(&process, s->program, &actions, &attributes, s->words, environ);
+  if (s->program) {
+    s->error = posix_spawn(&process, s->program, &actions, &attributes, s->words, environ);
+  } else {
+    // Only the tests get it, and only here.
+    s->error = fcntl(s->image.file, F_SETFD, 0) ? tw_errno() : posix_spawn(&process, next.path, &actions, &attributes, next.words, environ);
+    tw_set_errno(s->error);
+    if (s->error) tw_image_failed(&s->image, TW_NO_NEW_START);
+    else close(s->image.file);
+  }
   tw_unlock_new_files();
+  free(next.words);
   if (!s->error) {
     tests.process = process;
     tests.connection = ends[0];
@@ -375,13 +395,20 @@ static void start_tests(void *c) {
   close(ends[1]);
 }
 
-int tw_start_tests(const char *program, char *const words[]) {
+static struct starting start_them(struct starting s) {
   if (tests.process) tw_die("internal: tests run already");
   tw_need_room();
   // Both write to the same place.
   tw_flush_output();
-  struct starting s = {.program = program, .words = words};
   tw_call(start_tests, &s);
+  return s;
+}
+int tw_start_tests(const char *program, char *const words[]) {
+  return start_them((struct starting){.program = program, .words = words}).error;
+}
+int tw_start_tests_from_memory(struct tw_image_memory *image, char *const words[]) {
+  struct starting s = start_them((struct starting){.image = *image, .words = words});
+  *image = s.image;
   return s.error;
 }
 

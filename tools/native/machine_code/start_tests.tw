@@ -1,0 +1,31 @@
+// Runs the tests in an image that boot/tests/make_whole_program.tw has made, as the native `twk test` does:
+//
+//   start_tests IMAGE
+//
+// It prints what each test has printed, in the order in which they end, with its number and its exit code in front.
+use @std.fs
+use @std.proc
+
+extern twinkle_runtime {
+  fn start_tests_from_memory(image: Vector<Byte>, argv: Vector<String>) String
+  fn next_result() Vector<String>
+}
+
+problem := case fs.read_bytes(proc.args()[1]) {
+  .Ok(image) => twinkle_runtime.start_tests_from_memory(image, ["test"]),
+  .Err(e) => "${e}",
+}
+if problem != "" {
+  eprintln("error: ${problem}")
+  proc.exit(5)
+}
+open := fs.list_dir("/dev/fd").unwrap().map(fn(e) { e.name })
+println("open: ${open}")
+for true {
+  parts := twinkle_runtime.next_result()
+  if parts.len() != 5 {
+    println("end: ${parts}")
+    break
+  }
+  println("── ${parts[0]} ${parts[1]}\n${parts[4]}${parts[2]}")
+}

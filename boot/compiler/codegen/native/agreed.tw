@@ -8,13 +8,13 @@
 use @std.crypto
 
 use compiler.codegen.c.declarations.{host_symbol, type_lines}
-use compiler.codegen.c.host.{host_functions}
+use compiler.codegen.c.host.{host_functions, is_harmless}
 use compiler.codegen.c.type_ids.{types_of_headers}
 use compiler.codegen.c.values.{field_name}
 use compiler.codegen.c.versions.{versions_in_c}
 use compiler.codegen.codegen.{runtime_for}
 use compiler.codegen.linker.{link, linked_symbol}
-use compiler.codegen.native.image_form.{head_names, type_names}
+use compiler.codegen.native.image_form.{head_names, kind_number, type_names}
 use compiler.codegen.native.making.{kind_of}
 use compiler.codegen.native.objects
 use compiler.codegen.native.objects.{Objects, bytes_of}
@@ -26,6 +26,8 @@ use compiler.codegen.wasm_ir.{TypeDef}
 
 pub type Agreed = {
   Function(String, Signature),
+  /// A function of the host that somebody outside can notice. Programs with tests get another address for it, where the program splits first.
+  Outside(String, Signature),
   // 8 bytes. The code only gets to know where they are.
   Variable(String),
 }
@@ -47,6 +49,9 @@ pub copy_array := "copy_array"
 /// Keeps all registers, other than any function of C. The instructions for a check rely on it.
 pub stop_here := "stop_here"
 
+/// Between the runtime of a program with tests and the program itself.
+pub tests_begin := "tw_tests_begin"
+
 pub memory := "tw_memory"
 
 pub memory_size := "tw_memory_size"
@@ -64,6 +69,7 @@ pub fn all() Vector<Agreed> {
     function(copy_array, [.Int64, .Reference, .Int32, .Reference, .Int32, .Int32], []),
     function(grow_memory, [.Int32], [.Int32]),
     function(stop_here, [], []),
+    function(tests_begin, [], []),
     .Variable(memory),
     .Variable(memory_size),
   ]
@@ -98,7 +104,13 @@ pub fn all() Vector<Agreed> {
       if name == "trace_part" {
         continue
       }
-      function(host_symbol(m.module, name), params.map(kind_of), results.map(kind_of))
+      symbol := host_symbol(m.module, name)
+      signature := Signature.{ params: params.map(kind_of), results: results.map(kind_of) }
+      if is_harmless(m.module, name) {
+        Agreed.Function(symbol, signature)
+      } else {
+        .Outside(symbol, signature)
+      }
     }
   })
   of_generator.concat(traps).concat(of_runtime).concat(of_host)
@@ -107,6 +119,7 @@ pub fn all() Vector<Agreed> {
 pub fn name(a: Agreed) String {
   case a {
     .Function(name, _) => name,
+    .Outside(name, _) => name,
     .Variable(name) => name,
   }
 }
@@ -117,6 +130,7 @@ pub fn signatures(list: Vector<Agreed>) Dict<String, Signature> {
   for a in list {
     case a {
       .Function(name, signature) => out[of_c(name)] = signature,
+      .Outside(name, signature) => out[of_c(name)] = signature,
       .Variable(_) => {},
     }
   }
@@ -148,16 +162,33 @@ fn result(results: Vector<Kind>) (String, String) {
   }
 }
 
+fn takes(params: Vector<String>) String {
+  if params.len() == 0 {
+    "void"
+  } else {
+    params.join(", ")
+  }
+}
+
+/// What a macro of C gets for a function: its name, how it is called, its result and its parameters.
+fn about(name: String, s: Signature) String {
+  (convention, gives) := result(s.results)
+  "${name}, ${convention}, ${gives}, (${takes(s.params.map(c_type))})"
+}
+
 fn row(a: Agreed) String {
   case a {
-    .Function(name, signature) => {
-      (convention, gives) := result(signature.results)
-      takes := if signature.params.len() == 0 {
-        "void"
-      } else {
-        signature.params.map(c_type).join(", ")
+    .Function(name, s) => "  FUNCTION(${about(name, s)})",
+    .Outside(name, s) => {
+      names := collect i in 0..s.params.len() {
+        "p${i}"
       }
-      "  FUNCTION(${name}, ${convention}, ${gives}, (${takes}))"
+      params := collect kind, i in s.params {
+        "${c_type(kind)} ${names[i]}"
+      }
+
+      // Then as a function of the same kind that calls it has to write both.
+      "  OUTSIDE(${about(name, s)}, (${takes(params)}), (${names.join(", ")}))"
     },
     .Variable(name) => "  VARIABLE(${name})",
   }
@@ -165,7 +196,7 @@ fn row(a: Agreed) String {
 
 /// A list of functions and variables as a macro for C.
 pub fn list_lines(name: String, list: Vector<Agreed>) Vector<String> {
-  ["#define ${name}(FUNCTION, VARIABLE) \\"].concat([list.map(row).join(" \\\n")])
+  ["#define ${name}(FUNCTION, OUTSIDE, VARIABLE) \\"].concat([list.map(row).join(" \\\n")])
 }
 
 fn same(what: String, n: Int) String {
@@ -218,6 +249,9 @@ fn lines_without_fingerprint() Vector<String> {
   ["// The form of the code: ${form}"]
     .concat(type_lines(known.types, types()))
     .append(same("TW_FIRST_OF_PROGRAM", objects.first_type_of_program))
+    .append(same("TW_IS_NO_TEST", kind_number(.Once)))
+    .append(same("TW_IS_A_TEST", kind_number(.AsTest)))
+    .append(same("TW_HAS_TEST_BLOCKS", kind_number(.ForBlocks(1))))
     .concat(types().flat_map(fn(td) { layout_checks(known, type_def_name(td)) }))
     .concat(
       objects.all_in_state.map(fn(what) {

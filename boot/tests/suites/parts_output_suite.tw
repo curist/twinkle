@@ -424,7 +424,7 @@ fn test_writing() Result<Void, String> {
   asked := runs_of(
     4,
     fn() {
-      known := prepare(native).linked
+      known := prepare(native, .Once).linked
       _ := calls.signatures(known)
       _ := program_of(known)
     },

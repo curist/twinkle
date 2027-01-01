@@ -1,0 +1,11 @@
+//! Whether a program has tests. Both native backends have to know it.
+
+/// What a program does when it starts.
+pub type Starts = {
+  /// It runs.
+  Once,
+  /// It runs for each of so many test blocks. The host tells it which, see `tools/native/twinkle_tests.h`.
+  ForBlocks(Int),
+  /// It is a test as a whole.
+  AsTest,
+}

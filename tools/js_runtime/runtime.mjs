@@ -954,6 +954,9 @@ function makeHostImports(b, runtime) {
     start_tests: () => {
       throw new Error("only a native program can start native tests");
     },
+    start_tests_from_memory: () => {
+      throw new Error("only a native program can start native tests");
+    },
     next_result: () => {
       throw new Error("only a native program can start native tests");
     },

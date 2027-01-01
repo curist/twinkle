@@ -81,13 +81,14 @@ __asm__(".p2align 2\ntw_stop_here_for_code:\n"
 // Clang refuses it here if a function has other types than the code believes, or is called in another way.
 #define TW_SAME_FUNCTION(name, convention, result, parameters) \
   _Static_assert(__builtin_types_compatible_p(__typeof__(&name), result (convention *)parameters), "the compiler calls " #name " in another way");
+#define TW_SAME_OUTSIDE(name, convention, result, parameters, ...) TW_SAME_FUNCTION(name, convention, result, parameters)
 #define TW_SAME_VARIABLE(name) _Static_assert(sizeof name == 8, "the compiler reads 8 bytes of " #name);
 // A program that tests the code can have functions of its own behind these.
 #ifndef TW_FOR_TESTS
-#define TW_FOR_TESTS(FUNCTION, VARIABLE)
+#define TW_FOR_TESTS(FUNCTION, OUTSIDE, VARIABLE)
 #endif
-TW_AGREED(TW_SAME_FUNCTION, TW_SAME_VARIABLE)
-TW_FOR_TESTS(TW_SAME_FUNCTION, TW_SAME_VARIABLE)
+TW_AGREED(TW_SAME_FUNCTION, TW_SAME_OUTSIDE, TW_SAME_VARIABLE)
+TW_FOR_TESTS(TW_SAME_FUNCTION, TW_SAME_OUTSIDE, TW_SAME_VARIABLE)
 
 // ── Programs from memory ──────────────────────────────────────────────────────────────────
 
@@ -127,8 +128,21 @@ static bool tw_is_within(uint64_t at, uint64_t size, uint64_t from, uint64_t end
 // The address of everything that the code can use, by its number in an image.
 #define TW_ADDRESS_OF_FUNCTION(name, ...) (void *)name,
 #define TW_ADDRESS_OF_VARIABLE(name) (void *)&name,
-static void *const tw_addresses_of_runtime[] = {TW_AGREED(TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_VARIABLE)
-                                                    TW_FOR_TESTS(TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_VARIABLE)};
+static void *const tw_addresses_of_runtime[] = {TW_AGREED(TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_VARIABLE)
+                                                    TW_FOR_TESTS(TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_VARIABLE)};
+
+// The same for a program with tests, which splits before it reaches outside for the first time. Code from the C backend does it with TW_OUTSIDE_CALL. Here the
+// code is the same for all programs, and only calls something else.
+#define TW_NOTHING(...)
+#define TW_SPLITS_FIRST(name, convention, result, types, parameters, arguments) \
+  static result tw_first_split_##name parameters { \
+    tw_reaches_outside(#name); \
+    return name arguments; \
+  }
+TW_AGREED(TW_NOTHING, TW_SPLITS_FIRST, TW_NOTHING)
+#define TW_ADDRESS_FOR_TESTS(name, ...) (void *)tw_first_split_##name,
+static void *const tw_addresses_for_tests[] = {TW_AGREED(TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_FOR_TESTS, TW_ADDRESS_OF_VARIABLE)
+                                                   TW_FOR_TESTS(TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_FUNCTION, TW_ADDRESS_OF_VARIABLE)};
 
 static const char *tw_problem_of_types(const struct tw_image *p) {
   const struct tw_type_of_image *types = TW_PART_OF_IMAGE(p, struct tw_type_of_image, types);
@@ -203,6 +217,7 @@ static const char *tw_problem_of_image(const struct tw_image *p, uint64_t size) 
   if (p->start % 4 || !tw_is_within(p->start, 4, 0, p->code_size)) return "where it starts";
   if (p->runs_task != TW_NOWHERE && (p->runs_task % 4 || !tw_is_within(p->runs_task, 4, 0, p->code_size))) return "how its tasks run";
   if (p->first_pages > p->most_pages || p->most_pages > 1 << 16) return "its linear memory";
+  if (p->kind > TW_HAS_TEST_BLOCKS || p->test_blocks > INT32_MAX || (p->kind == TW_HAS_TEST_BLOCKS) != (p->test_blocks > 0)) return "its tests";
   return 0;
 }
 
@@ -276,6 +291,8 @@ static void tw_tables_of_image(const struct tw_image *p, struct tw_loaded *to) {
       .run_task = p->runs_task == TW_NOWHERE ? 0 : (tw_ref (*)(tw_ref))(void *)(to->code + p->runs_task),
       .first_pages = (uint32_t)p->first_pages,
       .most_pages = (uint32_t)p->most_pages,
+      .start = (enum tw_start)p->kind,
+      .test_blocks = (int64_t)p->test_blocks,
       .type_names = type_names,
       .types = types,
       .type_count = (uint32_t)count,
@@ -306,7 +323,8 @@ static void tw_load_image(const struct tw_image *p, size_t room, struct tw_loade
   memcpy(code, TW_PART_OF_IMAGE(p, char, code), p->code_size);
   void **addresses = (void **)(code + p->addresses);
   const uint64_t *numbers = TW_PART_OF_IMAGE(p, uint64_t, runtime);
-  for (uint64_t i = 0; i < p->runtime_size / 8; i++) addresses[i] = tw_addresses_of_runtime[numbers[i]];
+  void *const *of_runtime = p->kind == TW_IS_NO_TEST ? tw_addresses_of_runtime : tw_addresses_for_tests;
+  for (uint64_t i = 0; i < p->runtime_size / 8; i++) addresses[i] = of_runtime[numbers[i]];
   to->code = code, to->code_size = p->code_size, to->room = code + end;
   tw_tables_of_image(p, to);
 }

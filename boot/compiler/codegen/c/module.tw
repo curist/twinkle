@@ -47,6 +47,7 @@ use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.native.agreed
 use compiler.codegen.runtime.core.{eq_record_NAME}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
+use compiler.codegen.starts.{Starts}
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use compiler.parts
 use lib.debug.native_positions
@@ -63,16 +64,6 @@ pub type Options = .{
   // In front of the names that other files see, for a program that becomes a part of another one.
   prefix: String,
   starts: Starts,
-}
-
-/// What a program does when it starts.
-pub type Starts = {
-  /// It runs.
-  Once,
-  /// It runs for each of so many test blocks. The host tells it which, see `tools/native/twinkle_tests.h`.
-  ForBlocks(Int),
-  /// It is a test as a whole.
-  AsTest,
 }
 
 pub fn default_options() Options {
@@ -696,7 +687,8 @@ fn calls_of(names: Vector<String>) Vector<Instr> {
 
 // Such a program has all that an image can use, and a start that looks for one.
 fn runs_images(linked: LinkedModule) Bool {
-  linked.imports.any(fn(imp) { imp.module == "twinkle_runtime" and imp.name == "start_image" })
+  linked.imports.any(fn(imp) { imp.module == "twinkle_runtime"
+    and ["start_image", "start_tests_from_memory"].contains(imp.name) })
 }
 
 fn starts_tasks(linked: LinkedModule) Bool {

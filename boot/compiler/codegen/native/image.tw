@@ -4,7 +4,7 @@
 //! `tools/native/twinkle_machine_code.h` reads and checks it. `image_form.tw` has the fields. Every number has 8 bytes. The code is the last part, and is never changed: addresses of the runtime go into a table among the variables.
 
 use compiler.codegen.native.image_form.{
-  Part, TypeEntry, cpu_number, head_names, no_head, nowhere, system_number,
+  Part, TypeEntry, cpu_number, head_names, kind_number, no_head, nowhere, system_number,
 }
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.program.{WholeProgram}
@@ -67,6 +67,11 @@ pub fn image<F>(
   h.runs_task = p.runs_task.map(start_of).unwrap_or(nowhere)
   h.first_pages = p.memory.first
   h.most_pages = p.memory.most
+  h.kind = kind_number(p.starts)
+  h.test_blocks = case p.starts {
+    .ForBlocks(count) => count,
+    _ => 0,
+  }
 
   parts: Vector<Byte> = []
   behind_head := fingerprint.len() + 8 * head_names.len()

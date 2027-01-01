@@ -17,7 +17,7 @@
 #include <mach-o/dyld.h>
 #endif
 
-static void failed(struct tw_image_memory *m, const char *what) {
+void tw_image_failed(struct tw_image_memory *m, const char *what) {
   m->error = tw_errno(), m->failed = what;
   if (m->at) munmap(m->at, m->size);
   if (m->file >= 0) close(m->file);
@@ -29,11 +29,11 @@ static void failed(struct tw_image_memory *m, const char *what) {
 static int new_file(struct tw_image_memory *m) {
   int file = memfd_create("twinkle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (file < 0) {
-    failed(m, "there is no memory for the program");
+    tw_image_failed(m, "there is no memory for the program");
   } else if (fchmod(file, 0)) {
     // The system gives rights to all, for whoever may look into /proc.
     m->file = file;
-    failed(m, "the memory for the program keeps its rights");
+    tw_image_failed(m, "the memory for the program keeps its rights");
     return -1;
   }
   return file;
@@ -51,10 +51,10 @@ static int new_file(struct tw_image_memory *m) {
     file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0);
   } while (file < 0 && tw_errno() == EEXIST);
   if (file < 0) {
-    failed(m, "there is no memory for the program");
+    tw_image_failed(m, "there is no memory for the program");
   } else if (shm_unlink(name)) {
     m->file = file;
-    failed(m, "the memory for the program keeps its name");
+    tw_image_failed(m, "the memory for the program keeps its name");
     return -1;
   }
   return file;
@@ -70,9 +70,9 @@ static void make_outside(void *c) {
   struct tw_image_memory *m = c;
   m->file = new_file(m);
   if (m->file < 0) return;
-  if (ftruncate(m->file, (off_t)m->size)) return failed(m, "there is no memory for the program");
+  if (ftruncate(m->file, (off_t)m->size)) return tw_image_failed(m, "there is no memory for the program");
   void *at = mmap(0, m->size, PROT_READ | PROT_WRITE, MAP_SHARED, m->file, 0);
-  if (at == MAP_FAILED) return failed(m, "there is no memory for the program");
+  if (at == MAP_FAILED) return tw_image_failed(m, "there is no memory for the program");
   m->at = at;
 }
 
@@ -82,36 +82,42 @@ struct tw_image_memory tw_new_image_memory(size_t size) {
   return m;
 }
 
+bool tw_prepare_start(struct tw_image_memory *m, char *const words[], struct tw_image_start *to) {
+  size_t count = 0;
+  while (words[count]) count++;
+  to->words = malloc((count + 2) * sizeof *to->words);
+  if (!to->words) return tw_image_failed(m, "there is no memory for the arguments"), false;
+  snprintf(to->word, sizeof to->word, TW_IMAGE_WORD "%d)", m->file);
+  to->words[0] = words[0], to->words[1] = to->word;
+  for (size_t i = 1; i <= count; i++) to->words[i + 1] = words[i];
+
+  munmap(m->at, m->size);
+  m->at = 0;
+  if (!close_for_changes(m->file)) {
+    tw_image_failed(m, "the memory for the program cannot be closed for changes");
+  } else if (!own_path(to->path)) {
+    tw_image_failed(m, "this program does not know where it is");
+  } else {
+    return true;
+  }
+  free(to->words);
+  return false;
+}
+
 struct start {
   struct tw_image_memory memory;
   char *const *words;
 };
 static void start_outside(void *c) {
   struct start *s = c;
-  struct tw_image_memory *m = &s->memory;
-  size_t count = 0;
-  while (s->words[count]) count++;
-  char path[PATH_MAX], word[sizeof TW_IMAGE_WORD + 12];
-  const char **words = malloc((count + 2) * sizeof *words);
-  if (!words) return failed(m, "there is no memory for the arguments");
-  snprintf(word, sizeof word, TW_IMAGE_WORD "%d)", m->file);
-  words[0] = s->words[0], words[1] = word;
-  for (size_t i = 1; i <= count; i++) words[i + 1] = s->words[i];
-
-  munmap(m->at, m->size);
-  m->at = 0;
-  if (!close_for_changes(m->file)) {
-    failed(m, "the memory for the program cannot be closed for changes");
-  } else if (!own_path(path)) {
-    failed(m, "this program does not know where it is");
-  } else {
-    // No other thread starts a program while this one can be inherited.
-    tw_lock_new_files();
-    if (!fcntl(m->file, F_SETFD, 0)) execv(path, (char *const *)words);
-    failed(m, "this program does not start again");
-    tw_unlock_new_files();
-  }
-  free(words);
+  struct tw_image_start next;
+  if (!tw_prepare_start(&s->memory, s->words, &next)) return;
+  // No other thread starts a program while this one can be inherited.
+  tw_lock_new_files();
+  if (!fcntl(s->memory.file, F_SETFD, 0)) execv(next.path, next.words);
+  tw_image_failed(&s->memory, TW_NO_NEW_START);
+  tw_unlock_new_files();
+  free(next.words);
 }
 
 void tw_start_with_image(struct tw_image_memory *memory, char *const words[]) {

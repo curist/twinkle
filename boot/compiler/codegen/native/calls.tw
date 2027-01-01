@@ -58,9 +58,10 @@ pub fn by_name(p: Program, b: Making, sym: String) Result<Making, String> {
   .Ok(call(b.drop_operands(args.len()), f.callee, args, f.results))
 }
 
-/// What `with_checks` puts into a program. In tools/native/twinkle.h these are functions that clang writes into their callers.
+/// Calls that no import declares: what `with_checks` puts into a program, and where tests begin. In tools/native/twinkle.h these are functions that clang writes into their callers.
 fn in_place(b: Making, sym: String) Making? {
   cond {
+    sym == agreed.tests_begin => .Some(b.add_step([], .Call(.OfC(sym), []))),
     sym == versions.check.name => .Some(b.add_step([], .Check)),
     // Only for clang, to see where the counter stays.
     sym == versions.counted.name => .Some(b.drop_operands(1)),

@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TWK, isNative } from "./tested_twk.mjs";
+import { TWK, isNative, throughC } from "./tested_twk.mjs";
 
 // `twk test` with test blocks: each runs as if it were alone, however the others end, and the report says how it went.
 
@@ -26,6 +26,7 @@ function write(name, files) {
 const environment = (env) => ({ ...process.env, NO_COLOR: "1", TWK_TEST_FILTER: "", TWK_TEST_REPORT: "", ...env });
 
 function twkTest(cwd, args, env = {}) {
+  throughC(cwd);
   const { status, stdout, stderr, error } = spawnSync(TWK[0], [...TWK.slice(1), "test", ...args], { cwd, encoding: "utf8", env: environment(env) });
   if (error) throw error;
   return { code: status, stdout, stderr };

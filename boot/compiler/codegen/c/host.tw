@@ -65,6 +65,7 @@ fn known(module: String) Vector<HostFunction> {
       ("sleep", [.I64], []),
       ("start_tests", [.Anyref, .Anyref], [.Anyref]),
       ("start_image", [.Anyref, .Anyref], [.Anyref]),
+      ("start_tests_from_memory", [.Anyref, .Anyref], [.Anyref]),
       ("stderr_write_bytes", [.Anyref], []),
       ("stdin_eof", [], [.I32]),
       ("stdin_read_chunk", [.I64], [.Anyref]),
@@ -259,5 +260,9 @@ pub harmless := [
 /// Whether a call can have an effect that somebody else sees, or a result that is another one next time. A program for tests splits before
 /// the first such call, so that each test has the effect or result for itself. Every function that is not named above can, also each function of C.
 pub fn reaches_outside(imp: ImportDef) Bool {
-  !harmless.any(fn(h) { h.module == imp.module and h.names.contains(imp.name) })
+  !is_harmless(imp.module, imp.name)
+}
+
+pub fn is_harmless(module: String, name: String) Bool {
+  harmless.any(fn(h) { h.module == module and h.names.contains(name) })
 }

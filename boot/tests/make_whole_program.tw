@@ -1,13 +1,16 @@
 // Writes the image of a program, which tools/native/machine_code/program.c runs:
 //
-//   make_whole_program ENTRY OUT [counted | none | known]
+//   make_whole_program ENTRY OUT [counted | none | known | tests]
 //
+// with the test blocks of the file instead of the program for `tests`,
 // writes OUT.image, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
 use @std.fs
 use @std.proc
 use @std.time
 
+use commands.test_choice
+use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.make_ssa.{make_ssa}
 use compiler.codegen.native.processor.{Piece}
@@ -16,6 +19,7 @@ use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
+use compiler.codegen.starts.{Starts}
 use compiler.codegen.wasm_ir.{FuncDef}
 use compiler.pipeline
 use tests.helpers.left_out.{counted, make_with_left_out}
@@ -56,7 +60,7 @@ fn with_checks(f: Function, how: String) Function {
 
 /// `known`: does all that is left out because it is known, and compares.
 fn ssa_of(f: FuncDef, p: Program) Result<Function, String> {
-  if args.len() <= 3 {
+  if args.len() <= 3 or args[3] == "tests" {
     return make_ssa(f, p)
   }
   if args[3] == "known" {
@@ -80,7 +84,21 @@ at := time.now()
 args := proc.args()
 (entry, out) := (args[1], args[2])
 
-linked := case pipeline.compile_entry_path_native(entry) {
+/// What is compiled, and what it does when it starts.
+fn compiled() (Result<PipelineArtifacts, CompileError>, Starts) {
+  if args.get(3) != .Some("tests") {
+    return (pipeline.compile_entry_path_native(entry), .Once)
+  }
+  choice := unwrap(
+    test_choice.choose(.{ paths: [entry], file: .None, name: .None }, proc.cwd(), proc.cwd()),
+  )
+  root := choice.blocks.keys()[0]
+  chosen := choice.blocks[root].unwrap()
+  (pipeline.compile_tests_native(root, chosen), .ForBlocks(chosen.in_order().len()))
+}
+
+(artifacts, starts) := compiled()
+linked := case artifacts {
   .Ok(artifacts) => pipeline.link(artifacts),
   .Err(_) => {
     eprintln("${entry} does not compile")
@@ -96,7 +114,7 @@ fn make(f: FuncDef, p: Program) Result<Piece, String> {
   compile(try ssa_of(f, p), target)
 }
 
-program := case whole_program(linked.code, linked.starts, make) {
+program := case whole_program(linked.code, starts, make) {
   .Ok(program) => program,
   .Err(problems) => {
     eprintln(problems.join("\n"))

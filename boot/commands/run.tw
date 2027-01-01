@@ -6,13 +6,11 @@
 
 use @std.proc
 
-use commands.build.{Buildable, native_program, print_missing}
+use commands.build.{native_program}
+use commands.from_memory.{image_of}
 use commands.linked.{linked_for_wasm}
-use commands.way_to_run.{way_to_run}
-use compiler.codegen.native.make_image.{make_image}
-use compiler.codegen.native.target.{Target}
+use commands.way_to_run.{way_of}
 use compiler.pipeline
-use compiler.program_steps.{timed}
 use lib.argparse.app.{ParseResult}
 use lib.project.context
 
@@ -58,8 +56,6 @@ extern twinkle_runtime {
   fn become_program(path: String, argv: Vector<String>) String
   // This one once more, with an image in memory that it runs in place of its own program. No file on a disk has it.
   fn start_image(image: Vector<Byte>, argv: Vector<String>) String
-  // Whether this system can do that.
-  fn runs_images() Bool
 }
 
 fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
@@ -72,8 +68,11 @@ fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
 
 fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
   case native_program(fn() { pipeline.compile_entry_path_native(file) }, .Once, parsed) {
-    .Some(b) => case way_to_run(b.program.code, b.outside, twinkle_runtime.runs_images()) {
-      .FromMemory => run_from_memory(b, argv),
+    .Some(b) => case way_of(b) {
+      .FromMemory => case image_of(b) {
+        .Some(image) => eprintln("error: ${twinkle_runtime.start_image(image, argv)}"),
+        .None => {},
+      },
       .ThroughC => {
         _ := b.start_kept(parsed, fn(program) { twinkle_runtime.become_program(program, argv) })
       },
@@ -81,21 +80,6 @@ fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
     .None => {},
   }
   proc.exit(1)
-}
-
-// The only system that runs images so far.
-this_machine := Target.{ cpu: .Arm64, system: .MacOs }
-
-fn run_from_memory(b: Buildable, argv: Vector<String>) {
-  program := b.program
-  made := timed(
-    "machine code",
-    fn() { make_image(program.code, program.starts, program.project_root, this_machine) },
-  )
-  case made {
-    .Ok(image) => eprintln("error: ${twinkle_runtime.start_image(image, argv)}"),
-    .Err(problems) => print_missing(problems),
-  }
 }
 
 fn run_wasm(file: String, argv: Vector<String>) {

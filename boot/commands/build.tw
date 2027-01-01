@@ -17,7 +17,8 @@ use commands.common.{
 }
 use compiler.artifacts.{CompileError}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.codegen.c.module.{CFile, Starts}
+use compiler.codegen.c.module.{CFile}
+use compiler.codegen.starts.{Starts}
 use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
 use compiler.pipeline.{LinkedProgram}

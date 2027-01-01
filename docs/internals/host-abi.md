@@ -320,6 +320,7 @@ starts a new process. Programs that run as tests have no input and no terminal.
 | Only in native programs | Signature | Description |
 |---|---|---|
 | `twinkle_runtime.start_tests` | `(ref null $String, ref null $Array) → (ref $String)` | For `twk test`: start the native program at this path, which has test blocks or is a test program, with these arguments. Returns `""`, or why it does not start |
+| `twinkle_runtime.start_tests_from_memory` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | The same for a program in an [image](../design/running-from-memory.md#the-image), which a new start of the running one takes over in another process |
 | `twinkle_runtime.next_result` | `() → (ref $Array)` | Wait for the next test that ends: its number, and what `run_test` returns. Only the number if somebody interrupted it. After the last one, `""` and the exit code of the program |
 
 A native `twk` has no `test_program` and `run_test`. Its test program splits into a process for each test, see [the design](../design/test-blocks.md#native-tests).

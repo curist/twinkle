@@ -8,6 +8,7 @@
 #pragma once
 
 #include "twinkle.h"
+#include "twinkle_start_image.h"
 
 // ── For the program ───────────────────────────────────────────────────────────────────────
 
@@ -46,5 +47,7 @@ struct tw_result {
 
 // Starts such a program, and gives the error of the system, or 0. Only one can run at a time. Whoever interrupts `twk` meanwhile interrupts the tests.
 int tw_start_tests(const char *program, char *const words[]);
+// The same with this program in another process, which gets the image. Either way the memory is gone here. What did not work is in it.
+int tw_start_tests_from_memory(struct tw_image_memory *image, char *const words[]);
 // The next result with its texts one behind the other, freed by the caller. False if there is no more, and then `code` is how the program has ended.
 bool tw_next_result(struct tw_result *result, char **texts, int *code);

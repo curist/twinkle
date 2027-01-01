@@ -1,6 +1,7 @@
 //! The fields of an image, see `image.tw`. Both the compiler and the runtime have them from the lists here, in this order.
 
 use compiler.codegen.native.target.{Target}
+use compiler.codegen.starts.{Starts}
 
 /// A part is where it starts and how many bytes it has.
 pub type Part = .{ at: Int, size: Int }
@@ -35,6 +36,9 @@ pub type Head = .{
   runs_task: Int,
   first_pages: Int,
   most_pages: Int,
+  // Whether it is a program or has tests: `kind_number`, and how many test blocks.
+  kind: Int,
+  test_blocks: Int,
 }
 
 /// In place of a distance, for a program without tasks.
@@ -63,6 +67,8 @@ pub no_head := Head.{
   runs_task: 0,
   first_pages: 0,
   most_pages: 0,
+  kind: 0,
+  test_blocks: 0,
 }
 
 pub fn fields_of_head(h: Head) Vector<(String, Int)> {
@@ -88,6 +94,8 @@ pub fn fields_of_head(h: Head) Vector<(String, Int)> {
       ("runs_task", h.runs_task),
       ("first_pages", h.first_pages),
       ("most_pages", h.most_pages),
+      ("kind", h.kind),
+      ("test_blocks", h.test_blocks),
     ])
 }
 
@@ -115,6 +123,15 @@ pub head_names := names_of(fields_of_head(no_head))
 pub type_names := names_of(
   fields_of_type(.{ id: 0, size: 0, element: 0, references: 0, first: 0, name: 0 }),
 )
+
+/// `enum tw_start` in tools/native/twinkle.h.
+pub fn kind_number(starts: Starts) Int {
+  case starts {
+    .Once => 0,
+    .AsTest => 1,
+    .ForBlocks(_) => 2,
+  }
+}
 
 pub fn cpu_number(target: Target) Int {
   case target.cpu {

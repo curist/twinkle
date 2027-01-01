@@ -3,9 +3,9 @@
 use compiler.codegen.c.call_graph.{call_graph}
 use compiler.codegen.c.checks.{with_checks}
 use compiler.codegen.c.host.{missing}
-use compiler.codegen.c.module.{Starts}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.agreed.{tests_begin}
 use compiler.codegen.native.calls
 use compiler.codegen.native.make_ssa.{Signatures, program_of}
 use compiler.codegen.native.objects.{Objects}
@@ -13,6 +13,7 @@ use compiler.codegen.native.place.{Data}
 use compiler.codegen.native.references.{Program}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.runtime.task_abi.{sym_task_create}
+use compiler.codegen.starts.{Starts}
 use compiler.codegen.wasm_ir.{DataSegment, FuncDef, GlobalDef, Instr}
 use compiler.parts
 
@@ -33,6 +34,7 @@ pub type WholeProgram<F> = .{
   // Takes the function of a task as an argument, and gives its result.
   runs_task: String?,
   memory: Pages,
+  starts: Starts,
 }
 
 start_of_program := "start of the program"
@@ -47,11 +49,11 @@ pub fn whole_program<F>(
   starts: Starts,
   make: fn(FuncDef, Program) Result<F, String>,
 ) Result<WholeProgram<F>, Vector<String>> {
-  problems := unsupported(linked, starts)
+  problems := unsupported(linked)
   if problems.len() > 0 {
     return .Err(problems)
   }
-  prepared := prepare(linked)
+  prepared := prepare(linked, starts)
   linked = prepared.linked
   signatures := calls.signatures(linked)
   known := program_of(linked)
@@ -78,6 +80,7 @@ pub fn whole_program<F>(
         .Some(m) => .{ first: m.min_pages, most: m.max_pages.unwrap_or(65536) },
         .None => .{ first: 0, most: 0 },
       },
+      starts,
     },
   )
 }
@@ -91,17 +94,16 @@ pub type Prepared = .{
 }
 
 /// With checks, and with the functions that start the program.
-pub fn prepare(linked: LinkedModule) Prepared {
+pub fn prepare(linked: LinkedModule, starts: Starts) Prepared {
   linked = checked(linked)
   globals := linked.globals.filter(fn(g) { place_in_state(g).is_none() })
-  linked.funcs = .concat(start_functions(linked, globals))
+  linked.funcs = .concat(start_functions(linked, globals, starts))
   .{ linked, ours: linked.funcs.filter(fn(f) { !is_in_c(f.name) }), globals }
 }
 
-fn unsupported(linked: LinkedModule, starts: Starts) Vector<String> {
+fn unsupported(linked: LinkedModule) Vector<String> {
   has_tasks := linked.imports.any(fn(imp) { imp.as_sym == sym_task_create })
   others := collect (is_there, problem) in [
-    (starts != .Once, "no support for tests yet, only for programs"),
     (
       linked.switches == .AtWaits and has_tasks,
       "this program with tasks was not compiled for a native build",
@@ -131,8 +133,8 @@ fn exported_as(linked: LinkedModule, name: String) Vector<String> {
   linked.exports.filter(fn(e) { e.wasm_name == name }).map(fn(e) { e.func_sym })
 }
 
-/// The values of globals in their order, then the runtime, then the program itself.
-fn start_functions(linked: LinkedModule, globals: Vector<GlobalDef>) Vector<FuncDef> {
+/// The values of globals in their order, then the runtime, then the program itself. That is where tests begin to be different from each other.
+fn start_functions(linked: LinkedModule, globals: Vector<GlobalDef>, starts: Starts) Vector<FuncDef> {
   function := fn(name: String, body: Vector<Instr>) {
     FuncDef.{ name, params: [], results: [], locals: [], body }
   }
@@ -143,6 +145,9 @@ fn start_functions(linked: LinkedModule, globals: Vector<GlobalDef>) Vector<Func
   after := case linked.start {
     .Some(sym) => [sym],
     .None => [],
+  }
+  if starts != .Once {
+    after = .append(tests_begin)
   }
   names := made.map(fn(f) { f.name }).concat(after).concat(exported_as(linked, "__twinkle_start"))
   made.append(

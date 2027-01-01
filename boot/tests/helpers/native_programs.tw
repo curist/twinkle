@@ -178,6 +178,7 @@ fn from(make: Make, linked: LinkedModule, names: Vector<String>) Result<
       start,
       runs_task: .None,
       memory: .{ first: 1, most: 1000 },
+      starts: .Once,
     },
   )
 }

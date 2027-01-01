@@ -7,6 +7,7 @@ use compiler.codegen.codegen.{
   Instructions, Linkable, Prepared, Runtime, codegen_wasm, codegen_wasm_buffer, runtime_for,
 }
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.starts.{Starts}
 use compiler.codegen.wat
 use compiler.module_compiler
 use compiler.program_steps
@@ -195,7 +196,7 @@ pub type LinkedProgram = .{
   code: LinkedModule,
   project_root: String,
   strip_debug: Bool,
-  starts: c_backend.Starts,
+  starts: Starts,
 }
 
 /// The program that `compiled` gives, with whatever else it gives. No form of the program outlives the step that reads it, because

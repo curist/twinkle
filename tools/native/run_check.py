@@ -36,6 +36,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from check import HERE, ROOT, limited, native_twk, no_machine_code, not_killed
@@ -308,11 +309,18 @@ def main():
             """What a program says if `then` happens while `twk` waits for its source."""
             source, own = f'{p.folder}/comes_late.tw', f'{p.folder}/twk'
             os.mkfifo(source)
+            # A new file each time: macOS ends a program whose file was written over.
             shutil.copy(p.twk, own)
             # Without a shell around it, since a signal is for `twk`.
             waits = subprocess.Popen([own, 'run', 'comes_late.tw'], cwd=p.folder, env=p.environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True)
-            # Opens as soon as somebody reads.
+
+            def open_if_ended():
+                waits.wait()
+                os.close(os.open(source, os.O_RDONLY | os.O_NONBLOCK))
+            # Opens as soon as somebody reads, or if `twk` has ended and never will.
+            watches = threading.Thread(target=open_if_ended)
+            watches.start()
             late = os.open(source, os.O_WRONLY)
             then(waits, own)
             try:
@@ -321,7 +329,10 @@ def main():
                 pass
             os.close(late)
             out, err = waits.communicate()
+            watches.join()
             os.remove(source)
+            if os.path.exists(own):
+                os.remove(own)
             return {'prints': out, 'writes to stderr': err, 'ends with': waits.returncode}
 
         def without_files(p):

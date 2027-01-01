@@ -1,5 +1,6 @@
-//! Which way the native `twk run` takes a program, see docs/design/running-from-memory.md.
+//! Which way the native `twk run` and `twk test` take a program, see docs/design/running-from-memory.md.
 
+use commands.build.{Buildable}
 use compiler.codegen.linker.{LinkedModule}
 use lib.native.outside.{Outside}
 
@@ -8,6 +9,14 @@ pub type Way = {
   FromMemory,
   /// The C compiler makes a program file.
   ThroughC,
+}
+
+// Whether this system can start a program from memory.
+extern twinkle_runtime fn runs_images() Bool
+
+/// Which way this `twk` takes.
+pub fn way_of(b: Buildable) Way {
+  way_to_run(b.program.code, b.outside, twinkle_runtime.runs_images())
 }
 
 /// A rule, and nothing that is tried first. C files and libraries of the project are a part of the program even if it calls nothing of them, since they can do
