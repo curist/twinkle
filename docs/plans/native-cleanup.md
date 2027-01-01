@@ -56,6 +56,9 @@ After `std-net` and `calling-c`: host functions are in a header that each C file
 not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,
 one for each area.
 
+With `TW_GC_CHECK`, `fill_dead` in `boot/collector/check.tw` writes over all dead memory at every collection, also what it has written over before. In a program with a few MB of dead memory that is most of the time of a
+run that collects often. It should only write over what has died since, which the collector has to know for that. Until then, tests in this mode keep their values small.
+
 ## Not worth it
 
 - Records instead of numbered words in `heap.tw`: the collector may not make objects.
