@@ -11,6 +11,11 @@ import { connect, createServer } from "node:net";
 // setTimeout takes no more than this. It is 24 days, and whoever waits longer waits without a limit.
 const LONGEST_TIMEOUT = 2 ** 31 - 1;
 
+// How many connections may wait until the program accepts them: as many as it asks the system for natively (`listen` in
+// tools/native/twinkle_net.c). There they stay with the system, which says what happens to more. Node cannot leave them there: it takes each one as soon
+// as it comes, and can only stop that by giving up the port. So here the next one is closed at once.
+const MOST_WAITING = 511;
+
 const nothing = new Uint8Array(0);
 
 // Of a socket that is open or was. ECANCELED is no answer of the system: it is what a write gets that still waited when the
@@ -145,6 +150,12 @@ class Listener {
     this.server = server;
     this.port = server.address().port;
     server.on("connection", (socket) => {
+      if (this.arrived.length >= MOST_WAITING) {
+        // With a reset, so that the client gets an error and not the end of an empty answer.
+        socket.on("error", () => {});
+        socket.resetAndDestroy();
+        return;
+      }
       this.arrived.push(new Connection(socket));
       this.serve();
     });
