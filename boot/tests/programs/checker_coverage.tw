@@ -3,6 +3,7 @@ use @std.testing.assert
 use compiler.check_result.{CheckResult}
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver
 use tests.helpers.programs
 use tests.suites.resolver_suite as rsuite
@@ -26,7 +27,7 @@ fn check_ok_builtins(src: String) Result<CheckResult, String> {
   r := check_src_builtins(src)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r)
@@ -42,7 +43,7 @@ fn check_errs_builtins(src: String) Result<Vector<String>, String> {
   msgs: Vector<String> = []
 
   for d in r.diagnostics {
-    msgs = .append(d.message())
+    msgs = .append(diag_render.summary(d))
   }
 
   .Ok(msgs)
@@ -52,7 +53,7 @@ fn check_ok(src: String) Result<CheckResult, String> {
   r := check_src(src)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r)
@@ -68,7 +69,7 @@ fn check_errs(src: String) Result<Vector<String>, String> {
   msgs: Vector<String> = []
 
   for d in r.diagnostics {
-    msgs = .append(d.message())
+    msgs = .append(diag_render.summary(d))
   }
 
   .Ok(msgs)

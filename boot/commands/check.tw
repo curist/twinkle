@@ -6,7 +6,7 @@
 use @std.proc
 
 use commands.common.{
-  format_analysis_diags_with_env, format_compile_error, print_new_warnings, unique_analysis_diags,
+  format_analysis_diags, format_compile_error, print_new_warnings, unique_analysis_diags,
 }
 use compiler.artifacts.{CompileError}
 use compiler.pipeline
@@ -86,7 +86,7 @@ fn print_compile_error(err: CompileError, seen_diags: Dict<String, Bool>) Dict<S
       unique := unique_analysis_diags(de.diagnostics, seen_diags)
 
       if unique.diagnostics.len() > 0 {
-        eprintln(format_analysis_diags_with_env(.Some(de.env), unique.diagnostics))
+        eprintln(format_analysis_diags(unique.diagnostics))
       }
 
       unique.seen

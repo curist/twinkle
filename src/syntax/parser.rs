@@ -199,9 +199,7 @@ impl Parser {
 
         while !self.is_eof() || !self.pending_items.is_empty() {
             let start = self.pos;
-            if self.pending_items.is_empty()
-                && test_blocks::starts_test(&self.tokens[self.pos..])
-            {
+            if self.pending_items.is_empty() && test_blocks::starts_test(&self.tokens[self.pos..]) {
                 self.read_over_test()?;
                 tests.push(start..self.pos);
                 continue;
@@ -1369,6 +1367,17 @@ impl Parser {
                 token.span,
             )
         })?;
+
+        // Infinity cannot be written as a literal, so it is never meant.
+        if !value.is_finite() {
+            return Err(ParseError::new(
+                ParseErrorKind::UnexpectedToken {
+                    expected: vec!["a number that fits in `Float`".to_string()],
+                    found: format!("too large: {}", token.text),
+                },
+                token.span,
+            ));
+        }
 
         Ok(Expr::new(
             self.alloc_expr_id(),
@@ -2865,6 +2874,29 @@ mod tests {
             error.to_string().lines().next(),
             Some("test.tw:1:1: stage0 has no `extern \"c\"`, only the compiler in boot/ does")
         );
+    }
+
+    #[test]
+    fn test_parse_exponents() {
+        for (source, expected) in [
+            ("1e5", 100000.0),
+            ("2.5E-3", 0.0025),
+            ("1e+23", 1e23),
+            ("5e-324", f64::from_bits(1)),
+            ("1e-999", 0.0),
+            ("1.7976931348623157e308", f64::MAX),
+        ] {
+            let expr = parse_expr(source).unwrap();
+            let ExprKind::Literal(Literal::Float(value)) = expr.kind else {
+                panic!("{source} is no Float");
+            };
+            assert_eq!(value.to_bits(), expected.to_bits(), "{source}");
+        }
+
+        for source in ["1e999", "1.7976931348623159e308"] {
+            let error = format!("{:?}", parse_expr(source).unwrap_err());
+            assert!(error.contains("too large"), "{error}");
+        }
     }
 
     #[test]

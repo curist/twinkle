@@ -8,6 +8,12 @@
 // Wasm does the same. But output is collected here, so an error can come later than the line that it is about: when there is
 // enough, when the program waits or prints an error, or at its end. So nobody knows whose it is, and a task cannot catch it.
 //
+// **A reader that is slower.** Then the program waits. Usually the system does that. But a pipe or a terminal can be open in a way that gives the
+// error EAGAIN instead (O_NONBLOCK). That belongs to the open file and not to this process, so whoever shares it can have done it, and at any
+// time: Node, ssh, a service that runs tests. Nobody here may change it back, since the others count on it. So each place that writes waits by itself and goes
+// on where it stopped. The C library cannot do that: after this error, those of Linux throw away what they have not written yet. So it only
+// keeps what is printed, in a buffer of ours, and `empty` writes it from there.
+//
 // A person who looks at a terminal sees all of it at once, also a line that is not complete yet.
 //
 // **Several threads.** What one call prints stays in one piece, with the end of its line, and in order with what others write to
@@ -18,6 +24,12 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
+#ifndef __APPLE__
+#include <stdio_ext.h>
+#endif
+#include <sys/select.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #define ROOM ((size_t)1 << 16)
@@ -28,6 +40,103 @@ static bool is_over;
 static bool in_terminal;
 // How much was printed since `stdout` was empty. At least what is in there, unless a C library prints too.
 static size_t printed;
+
+// ── Writing ───────────────────────────────────────────────────────────────────────────────
+
+void tw_wait_for_file(int fd, bool writes) {
+  struct pollfd question = {.fd = fd, .events = writes ? POLLOUT : POLLIN};
+  // Whatever the answer is, and also if a signal comes: the next try tells.
+  if (poll(&question, 1, -1) <= 0 || !(question.revents & POLLNVAL) || fd >= FD_SETSIZE) return;
+  // macOS cannot do that for /dev/tty, but this.
+  fd_set files;
+  FD_ZERO(&files);
+  FD_SET(fd, &files);
+  select(fd + 1, writes ? 0 : &files, writes ? &files : 0, 0, 0);
+}
+
+// No system takes more at once.
+#define MOST_AT_ONCE ((size_t)1 << 30)
+static int write_parts(int fd, struct iovec *part, int count) {
+  while (count) {
+    if (!part->iov_len) {
+      part++, count--;
+      continue;
+    }
+    ssize_t n = part->iov_len > MOST_AT_ONCE ? write(fd, part->iov_base, MOST_AT_ONCE) : writev(fd, part, count);
+    if (n < 0) {
+      int error = tw_errno();
+      if (error == EAGAIN) tw_wait_for_file(fd, true);
+      else if (error != EINTR) return error;
+      continue;
+    }
+    for (size_t rest = (size_t)n; rest;) {
+      size_t done = rest < part->iov_len ? rest : part->iov_len;
+      part->iov_base = (char *)part->iov_base + done;
+      part->iov_len -= done;
+      rest -= done;
+      if (rest) part++, count--;
+    }
+  }
+  return 0;
+}
+int tw_write_all(int fd, const char *bytes, size_t length) {
+  return write_parts(fd, &(struct iovec){.iov_base = (char *)bytes, .iov_len = length}, 1);
+}
+static int write_line(int fd, const char *bytes, size_t length, bool line) {
+  struct iovec parts[] = {{.iov_base = (char *)bytes, .iov_len = length}, {.iov_base = "\n", .iov_len = 1}};
+  return write_parts(fd, parts, line ? 2 : 1);
+}
+
+void tw_say(const char *format, ...) {
+  char text[1500];
+  va_list values;
+  va_start(values, format);
+  int length = vsnprintf(text, sizeof text, format, values);
+  va_end(values);
+  if (length > 0) tw_write_all(2, text, (size_t)length < sizeof text ? (size_t)length : sizeof text - 1);
+}
+
+// ── What the C library keeps ──────────────────────────────────────────────────────────────
+
+// A size that nobody else would choose. So it shows whether a library has given `stdout` another buffer, which only the C library can write.
+static char room[ROOM + 24];
+// Where its first byte goes. Some libraries use those before it for themselves.
+static char *kept;
+
+#ifdef __APPLE__
+static size_t count_kept(void) { return stdout->_bf._base == (unsigned char *)room ? (size_t)(stdout->_p - stdout->_bf._base) : 0; }
+static void forget_kept(void) { fpurge(stdout); }
+// More than fits into the buffer, which the C library writes in the middle of a call. Here it can be told how.
+static int write_for_library(void *stream, const char *bytes, int length) {
+  int error = tw_write_all(fileno(stream), bytes, (size_t)length);
+  if (!error) return length;
+  tw_set_errno(error);
+  return -1;
+}
+static void prepare_stream(FILE *stream) { stream->_write = write_for_library; }
+#else
+static size_t buffer_size;
+static size_t count_kept(void) { return __fbufsize(stdout) == buffer_size ? __fpending(stdout) : 0; }
+static void forget_kept(void) { __fpurge(stdout); }
+// There is no way to tell it. See `tw_others_print`.
+static void prepare_stream(FILE *stream) {}
+#endif
+
+static void start_keeping(void) {
+  setvbuf(stdout, room, in_terminal ? _IOLBF : _IOFBF, sizeof room);
+  prepare_stream(stdout);
+  prepare_stream(stderr);
+#ifndef __APPLE__
+  buffer_size = __fbufsize(stdout);
+#endif
+  // No function says where the first byte is, but it can be seen.
+  putc(1, stdout);
+  kept = memchr(room, 1, sizeof room);
+  if (!kept || count_kept() != 1) tw_die("internal: the C library does not keep the output where it should");
+  forget_kept();
+}
+
+// ── Errors ────────────────────────────────────────────────────────────────────────────────
 
 _Noreturn static void failed(int error) {
   tw_only_one_ends();
@@ -58,17 +167,22 @@ void tw_start_output(void) {
     if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd) tw_die("there is no /dev/null in place of a closed input or output");
   }
 
-  // Not every system makes a buffer of the size that it is asked for.
-  static char output[ROOM];
   in_terminal = isatty(1);
-  // What a library prints does not go through here. It shows its lines at once, as in a program in C.
-  setvbuf(stdout, output, in_terminal ? _IOLBF : _IOFBF, sizeof output);
+  // What a library prints does not go through here. In a terminal it shows its lines at once, as in a program in C.
+  start_keeping();
 }
+
+// ── What a program prints ─────────────────────────────────────────────────────────────────
 
 // Whether a C library ran since then, which may have printed to `stdout` as well. Nobody can ask how much.
 static bool others_printed;
 void tw_others_print(void) {
   if (!__atomic_load_n(&others_printed, __ATOMIC_RELAXED)) __atomic_store_n(&others_printed, true, __ATOMIC_RELAXED);
+#ifndef __APPLE__
+  // So that many calls that print a little do not fill the buffer. Only one that prints more than what is free here makes the C library
+  // write, which then does not wait for the reader, and says so with an error.
+  if (TW_UNLIKELY(__fpending(stdout) > ROOM / 2)) tw_flush_output();
+#endif
 }
 
 bool tw_output_is_left(void) { return __atomic_load_n(&printed, __ATOMIC_RELAXED) || __atomic_load_n(&others_printed, __ATOMIC_RELAXED); }
@@ -77,28 +191,34 @@ bool tw_output_is_left(void) { return __atomic_load_n(&printed, __ATOMIC_RELAXED
 static int empty(void) {
   __atomic_store_n(&printed, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&others_printed, false, __ATOMIC_RELAXED);
+  int fd = fileno(stdout);
+  size_t count = count_kept();
+  if (count) {
+    int error = tw_write_all(fd, kept, count);
+    if (error) return error;
+    forget_kept();
+  }
+  // Does nothing, unless a library has chosen another buffer.
   if (fflush(stdout)) return tw_errno();
   // A library can have had the error and said nothing, and what it printed may be gone. Then nobody knows the reason any more, but
-  // whether there is still a reader can be asked.
+  // whether there is still a reader can be asked, and whether the C library had to write without waiting.
   if (!ferror(stdout)) return 0;
-  struct pollfd reader = {.fd = fileno(stdout), .events = POLLOUT};
-  return poll(&reader, 1, 0) > 0 && reader.revents & (POLLERR | POLLHUP) ? EPIPE : EIO;
-}
-static int put(FILE *stream, const char *bytes, size_t length, bool line) {
-  if (length && fwrite(bytes, 1, length, stream) != length) return tw_errno();
-  if (line && putc('\n', stream) == EOF) return tw_errno();
-  return 0;
+  struct pollfd reader = {.fd = fd, .events = POLLOUT};
+  if (poll(&reader, 1, 0) > 0 && reader.revents & (POLLERR | POLLHUP)) return EPIPE;
+  return fcntl(fd, F_GETFL) & O_NONBLOCK ? EAGAIN : EIO;
 }
 static bool fits(size_t size) { return printed + size <= USED_ROOM; }
 static int put_in_room(const char *bytes, size_t length, bool line) {
   __atomic_store_n(&printed, printed + length + line, __ATOMIC_RELAXED);
-  return put(stdout, bytes, length, line);
+  if (length && fwrite(bytes, 1, length, stdout) != length) return tw_errno();
+  if (line && putc('\n', stdout) == EOF) return tw_errno();
+  return 0;
 }
 
 #ifdef TW_CHECK_STOPS
-static bool is_kept;
+static bool is_over_for_others;
 static void check_may_print(void) {
-  if (is_kept && !tw_ends_program(TW_STATE->room.thread)) tw_wrong("a thread prints while another one ends the program");
+  if (is_over_for_others && !tw_ends_program(TW_STATE->room.thread)) tw_wrong("a thread prints while another one ends the program");
 }
 #else
 #define check_may_print() ((void)0)
@@ -107,7 +227,7 @@ static void check_may_print(void) {
 void tw_keep_output(void) {
   flockfile(stdout);
 #ifdef TW_CHECK_STOPS
-  is_kept = true;
+  is_over_for_others = true;
 #endif
 }
 // For one that wanted to end it as well, in the middle of what it prints.
@@ -137,20 +257,10 @@ static void write_outside(void *c) {
   flockfile(stdout);
   TW_STATE->room.thread->has_output = true;
   check_may_print();
-  if (stream == stdout) {
-    if (!fits(length + line) || others_printed) error = empty();
-    if (!error && fits(length + line)) {
-      error = put_in_room(bytes, length, line);
-      if (!error && in_terminal) error = empty();
-    } else if (!error) {
-      error = put(stdout, bytes, length, line);
-      if (!error) error = empty();
-    }
-  } else {
-    // The two streams can lead to the same place, where the order has to be right.
-    error = empty();
-    if (!error) error = put(stream, bytes, length, line);
-  }
+  bool is_kept = stream == stdout && !in_terminal;
+  // The two streams can lead to the same place, where the order has to be right.
+  if (!is_kept || !fits(length + line) || others_printed) error = empty();
+  if (!error) error = is_kept && fits(length + line) ? put_in_room(bytes, length, line) : write_line(fileno(stream), bytes, length, line);
   TW_STATE->room.thread->has_output = false;
   funlockfile(stdout);
   w->error = error;

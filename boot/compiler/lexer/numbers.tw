@@ -1,0 +1,205 @@
+//! Finds where a number ends, and what is wrong with it. Its value is in `parser.literals`.
+
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span
+
+/// The number in a file: where it ends, whether it is a `Float`, and the one error that it can have.
+pub type Number = .{ end: Int, is_float: Bool, diagnostic: DiagKind? }
+
+type Text = .{ source: String }
+
+fn is_word_byte(c: Byte) Bool {
+  c.is_alpha() or c.is_digit() or c == '_'
+}
+
+fn has(text: Text, at: Int, wanted: fn(Byte) Bool) Bool {
+  at < text.source.len() and wanted(text.source[at])
+}
+
+// The first byte from `at` on that is not one of the wanted ones.
+fn skip(text: Text, at: Int, wanted: fn(Byte) Bool) Int {
+  for text.has(at, wanted) {
+    at = .inc()
+  }
+
+  at
+}
+
+// Where the digits of an exponent start if there is an `e` at `at`, and digits after it or not.
+fn exponent_digits(text: Text, at: Int) Int? {
+  if !text.has(at, fn(c) { c == 'e' or c == 'E' }) {
+    return .None
+  }
+
+  after := at + 1
+
+  .Some(
+    if text.has(after, fn(c) { c == '+' or c == '-' }) {
+      after + 1
+    } else {
+      after
+    },
+  )
+}
+
+// Whether the word at `at` is a complete exponent and nothing more, as `e5` in `1.e5`. A call is not.
+fn is_exponent(text: Text, at: Int) Bool {
+  case text.exponent_digits(at) {
+    .Some(digits) => {
+      end := text.skip(digits, fn(c) { c.is_digit() })
+      end > digits and !text.has(end, fn(c) { is_word_byte(c) or c == '(' })
+    },
+    .None => false,
+  }
+}
+
+/// Scans the number that starts with the digit at `start`.
+pub fn scan(source: String, start: Int, file_id: Int) Number {
+  text := Text.{ source }
+
+  if source[start] == '0' and text.has(start + 1, fn(c) { c == 'x' }) {
+    end := text.skip(start + 2, fn(c) { c.is_hex_digit() })
+    return .{ end, is_float: false, diagnostic: .None }
+  }
+
+  wrong := fn(from: Int, end: Int, message: String, help: String) Number {
+    .{
+      end,
+      is_float: true,
+      diagnostic: .Some(diag.error_with_help(span.new(file_id, from, end), message, [help])),
+    }
+  }
+
+  at := text.skip(start, fn(c) { c.is_digit() })
+  is_float := false
+
+  if text.has(at, fn(c) { c == '.' }) {
+    if text.has(at + 1, fn(c) { c.is_digit() }) {
+      is_float = true
+      at = text.skip(at + 1, fn(c) { c.is_digit() })
+    } else if text.is_exponent(at + 1) {
+      end := text.skip(text.exponent_digits(at + 1).unwrap_or(at), fn(c) { c.is_digit() })
+      whole := source.slice(start, at)
+      exponent := source.slice(at + 1, end)
+      return wrong(
+        start,
+        end,
+        "a number needs a digit after its point",
+        "write `${whole}${exponent}` or `${whole}.0${exponent}`",
+      )
+    }
+  }
+
+  digits := case text.exponent_digits(at) {
+    .Some(digits) => digits,
+    .None => return .{ end: at, is_float, diagnostic: .None },
+  }
+  end := text.skip(digits, fn(c) { c.is_digit() })
+
+  if end == digits {
+    // A longer word is not meant as an exponent, for example `else`.
+    if digits == at + 1 and text.has(end, is_word_byte) {
+      return .{ end: at, is_float, diagnostic: .None }
+    }
+
+    return wrong(
+      start,
+      end,
+      "the exponent of this number has no digits",
+      "`e` stands for a power of ten, as in `1e5` or `2.5e-3`",
+    )
+  }
+
+  if text.has(end, is_word_byte) {
+    after := text.skip(end, is_word_byte)
+    return wrong(
+      end,
+      after,
+      "unexpected `${source.slice(end, after)}` after the number `${source.slice(start, end)}`",
+      "an exponent is only digits, with `+` or `-` before them",
+    )
+  }
+
+  if text.has(end, fn(c) { c == '.' }) and text.has(end + 1, fn(c) { c.is_digit() }) {
+    return wrong(
+      start,
+      text.skip(end + 1, is_word_byte),
+      "the exponent of a number has to be a whole number",
+      "write a point only before the `e`, as in `2.5e3`",
+    )
+  }
+
+  .{ end, is_float: true, diagnostic: .None }
+}
+
+use @std.testing.assert
+
+use compiler.query.diag_render
+
+// The number that `source` starts with, and the part of it that has an error, with the error.
+fn scanned(source: String) (String, Bool, String) {
+  number := scan(source, 0, 0)
+  wrong := case number.diagnostic {
+    .Some(d) => "${source.slice(d.span().start(), d.span().end())}: ${diag_render.summary(d)}",
+    .None => "",
+  }
+  (source.slice(0, number.end), number.is_float, wrong)
+}
+
+test "a number with an exponent is a Float" {
+  for source in ["1e5", "1E5", "1.5e3", "2.5e-3", "1e+6", "0e0", "007e07", "1e-999", "1e999"] {
+    try assert.equal(scanned(source), (source, true, ""))
+
+    for after in [")", " x", "..2", ".to_int()", "+1", "-1", ".e5", ".", "\n", "\u{e9}"] {
+      try assert.equal(scanned(source.concat(after)), (source, true, ""))
+    }
+  }
+}
+
+test "what is not an exponent" {
+  for (source, number, is_float) in [
+    ("1", "1", false),
+    ("1.5", "1.5", true),
+    ("1.to_string()", "1", false),
+    ("1.e5()", "1", false),
+    ("1.e5x", "1", false),
+    ("1.e", "1", false),
+    ("1..5", "1", false),
+    ("1..e5", "1", false),
+    ("1.5.e5", "1.5", true),
+    ("1else", "1", false),
+    ("1.5else", "1.5", true),
+    ("1e_", "1", false),
+    ("1 e5", "1", false),
+    ("1x", "1", false),
+    ("0x1e5", "0x1e5", false),
+    ("0x1e+5", "0x1e", false),
+    ("0x1E.to_int()", "0x1E", false),
+  ] {
+    try assert.equal(scanned(source), (number, is_float, ""))
+  }
+}
+
+test "mistakes in an exponent" {
+  no_digits := "the exponent of this number has no digits"
+  no_fraction := "a number needs a digit after its point"
+  not_whole := "the exponent of a number has to be a whole number"
+
+  for (source, number, wrong) in [
+    ("1e", "1e", "1e: ${no_digits}"),
+    ("1e+", "1e+", "1e+: ${no_digits}"),
+    ("1.5E-)", "1.5E-", "1.5E-: ${no_digits}"),
+    ("1e + 2", "1e", "1e: ${no_digits}"),
+    ("1e+x", "1e+", "1e+: ${no_digits}"),
+    ("1.e5", "1.e5", "1.e5: ${no_fraction}"),
+    ("1.E-5+2", "1.E-5", "1.E-5: ${no_fraction}"),
+    ("1e5.2", "1e5.2", "1e5.2: ${not_whole}"),
+    ("1e5.2e3+4", "1e5.2e3", "1e5.2e3: ${not_whole}"),
+    ("1e5x", "1e5x", "x: unexpected `x` after the number `1e5`"),
+    ("1e5e3", "1e5e3", "e3: unexpected `e3` after the number `1e5`"),
+    ("1.5e+5_000", "1.5e+5_000", "_000: unexpected `_000` after the number `1.5e+5`"),
+  ] {
+    try assert.equal(scanned(source), (number, wrong != "", wrong))
+  }
+}

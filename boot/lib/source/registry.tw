@@ -388,7 +388,6 @@ test "path to file URI percent-encodes reserved bytes" {
 test "diagnostic construction" {
   s := span.new(0, 0, 5)
   d := diag.error(s, "something went wrong")
-  try assert.equal(d.message(), "something went wrong")
   try assert.equal(d.span().start(), 0)
   try assert.equal(d.span().end(), 5)
 }

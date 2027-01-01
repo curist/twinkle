@@ -4,6 +4,7 @@ use @std.testing as runner
 use compiler.function_id.{FunctionId, builtin_function}
 use compiler.mono_type as mono_type
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver
 use compiler.resolver.{method_entry, plain_resolved_type_params}
 use lib.source.span
@@ -33,7 +34,7 @@ fn resolve_ok_with_env(src: String, env: resolver.ResolvedEnv) Result<resolver.R
   r := resolve_src_with_env(src, env)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r.env)
@@ -43,7 +44,7 @@ fn resolve_ok(src: String) Result<resolver.ResolvedEnv, String> {
   r := resolve_src(src)
 
   if r.diagnostics.len() > 0 {
-    return .Err("expected no diagnostics, got: ${r.diagnostics[0].message()}")
+    return .Err("expected no diagnostics, got: ${diag_render.summary(r.diagnostics[0])}")
   }
 
   .Ok(r.env)
@@ -59,7 +60,7 @@ fn resolve_errs(src: String) Result<Vector<String>, String> {
   msgs: Vector<String> = []
 
   for d in r.diagnostics {
-    msgs = .append(d.message())
+    msgs = .append(diag_render.summary(d))
   }
 
   .Ok(msgs)
@@ -272,12 +273,12 @@ pub fn suite() runner.Suite {
         try assert.equal(r.diagnostics.len(), 1)
         d := r.diagnostics[0]
         try assert.str_contains(
-          d.message(),
+          diag_render.summary(d),
           "tag value 2 is assigned to more than one variant of `X`",
         )
 
         // The derivation note must name why the bare variant `C` resolved to 2.
-        help := d.help_lines().join(" || ")
+        help := diag_render.to_report(d, Dict.new()).help_lines.join(" || ")
         assert.str_contains(help, "`C` has no explicit tag, so it auto-increments to 2")
       },
     )
@@ -287,8 +288,11 @@ pub fn suite() runner.Suite {
         r := resolve_src("type Y = { A = 0, B = 0 }")
         try assert.equal(r.diagnostics.len(), 1)
         d := r.diagnostics[0]
-        try assert.str_contains(d.message(), "tag value 0 is assigned to more than one variant")
-        help := d.help_lines().join(" || ")
+        try assert.str_contains(
+          diag_render.summary(d),
+          "tag value 0 is assigned to more than one variant",
+        )
+        help := diag_render.to_report(d, Dict.new()).help_lines.join(" || ")
         assert.str_contains(help, "`A` is also set to 0")
       },
     )
@@ -435,8 +439,8 @@ pub fn suite() runner.Suite {
         help := fn(second: String) {
           diags := resolve_src("${types}fn show(a: A) {}\nfn show(${second}) {}").diagnostics
           diags
-            .find(fn(d) { d.message() == "duplicate function definition: show" })
-            .map(fn(d) { d.help_lines() })
+            .find(fn(d) { diag_render.summary(d) == "duplicate function definition `show`" })
+            .map(fn(d) { diag_render.to_report(d, Dict.new()).help_lines })
             .unwrap_or(["no error"])
         }
         try assert.equal(
@@ -590,7 +594,7 @@ pub fn suite() runner.Suite {
         found_circular := false
 
         for d in r.diagnostics {
-          if d.message().contains("circular") {
+          if diag_render.summary(d).contains("circular") {
             has_span := d.span().start() > 0
 
             if !has_span {
@@ -1009,7 +1013,7 @@ pub fn suite() runner.Suite {
       "T1 Vector wrong arity",
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Vector<Int, String> }")
-        try assert.str_contains(msgs[0], "Vector expects 1 type argument")
+        try assert.str_contains(msgs[0], "`Vector` expects 1 type argument")
         .Ok
       },
     )
@@ -1017,7 +1021,7 @@ pub fn suite() runner.Suite {
       "T1 Dict wrong arity",
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Dict<Int> }")
-        try assert.str_contains(msgs[0], "Dict expects 2 type argument")
+        try assert.str_contains(msgs[0], "`Dict` expects 2 type argument")
         .Ok
       },
     )
@@ -1025,7 +1029,7 @@ pub fn suite() runner.Suite {
       "T1 Result wrong arity",
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Result<Int> }")
-        try assert.str_contains(msgs[0], "Result expects 2 type argument")
+        try assert.str_contains(msgs[0], "`Result` expects 2 type argument")
         .Ok
       },
     )
@@ -1033,7 +1037,7 @@ pub fn suite() runner.Suite {
       "T1 Option wrong arity",
       fn() {
         msgs := try resolve_errs("type Foo = .{ x: Option<Int, String> }")
-        try assert.str_contains(msgs[0], "Option expects 1 type argument")
+        try assert.str_contains(msgs[0], "`Option` expects 1 type argument")
         .Ok
       },
     )
@@ -1434,7 +1438,7 @@ pub fn suite() runner.Suite {
         found_dup := false
 
         for d in r.diagnostics {
-          if d.message().contains("duplicate function") {
+          if diag_render.summary(d).contains("duplicate function") {
             found_dup = true
           }
         }
@@ -1451,7 +1455,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for msg in msgs {
-          if msg.contains("inherent method 'step' conflicts with field 'step' on Counter") {
+          if msg.contains("inherent method `step` conflicts with field `step` on `Counter`") {
             found = true
           }
         }

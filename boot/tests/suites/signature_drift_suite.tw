@@ -23,6 +23,7 @@ use compiler.builtins.{make_builtin_registry}
 use compiler.checker
 use compiler.function_id.{builtin_function}
 use compiler.parser
+use compiler.query.diag_render
 use compiler.signatures.{load_signatures, to_internal_name}
 use lib.module.loader
 
@@ -43,7 +44,7 @@ fn resolve_ok_with_builtins(src: String) Result<Bool, String> {
   result := builtin_env().resolve(parsed.value)
 
   if result.diagnostics.len() > 0 {
-    return .Err("resolve error: ${result.diagnostics[0].message()}")
+    return .Err("resolve error: ${diag_render.summary(result.diagnostics[0])}")
   }
 
   .Ok(true)
@@ -54,13 +55,13 @@ fn check_ok_with_builtins(src: String) Result<Bool, String> {
   resolved := builtin_env().resolve(parsed.value)
 
   if resolved.diagnostics.len() > 0 {
-    return .Err("resolve error: ${resolved.diagnostics[0].message()}")
+    return .Err("resolve error: ${diag_render.summary(resolved.diagnostics[0])}")
   }
 
   result := checker.check(parsed.value, resolved.env, false)
 
   if result.diagnostics.len() > 0 {
-    return .Err("type error: ${result.diagnostics[0].message()}")
+    return .Err("type error: ${diag_render.summary(result.diagnostics[0])}")
   }
 
   .Ok(true)

@@ -525,16 +525,12 @@ fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
         if !reported.has(key) {
           reported[key] = true
           diags = .append(
-            .Error(
-              .ContractViolation(
-                .{
-                  span: need.span,
-                  ty: ctx.type_as_written(zonk(need.ty, ctx.subst)),
-                  contract: need.contract.name(),
-                  owner: "this expression",
-                  reason,
-                },
-              ),
+            ctx.contract_violation(
+              need.span,
+              zonk(need.ty, ctx.subst),
+              need.contract,
+              "this expression",
+              reason,
             ),
           )
         }
@@ -1912,6 +1908,37 @@ fn try_builtin_container_contract(
   }
 }
 
+fn does_not_satisfy(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) String {
+  "type ${ctx.type_name(ty)} does not satisfy ${contract.name()}"
+}
+
+// A `reason` that says no more than that `ty` does not satisfy `contract` is left out.
+fn contract_violation(
+  ctx: InferCtx,
+  span: Span,
+  ty: MonoType,
+  contract: BuiltinContract,
+  owner: String,
+  reason: String,
+) DiagKind {
+  is_known := reason == ctx.does_not_satisfy(ty, contract)
+  .Error(
+    .ContractViolation(
+      .{
+        span,
+        ty: ctx.type_as_written(ty),
+        contract: contract.name(),
+        owner,
+        reason: if is_known {
+          .None
+        } else {
+          .Some(reason)
+        },
+      },
+    ),
+  )
+}
+
 fn try_auto_derive_eq(ty: MonoType, ctx: InferCtx, active: Dict<String, Bool>) Result<
   InferCtx,
   String,
@@ -2050,7 +2077,7 @@ fn prove_contract(
       .Some(satisfied) => if satisfied {
         return .Ok(ctx)
       } else {
-        return .Err("type ${ctx.type_name(zonked)} does not satisfy ${contract.name()}")
+        return .Err(ctx.does_not_satisfy(zonked, contract))
       },
       .None => {},
     }
@@ -2159,7 +2186,14 @@ fn prove_contract(
             ctx.contract_cache[cache_key] = false
           }
 
-          return .Err(e)
+          // What is wrong with a part of an opaque type is the business of its module.
+          return .Err(
+            if ctx.env.is_opaque_here(zonked) {
+              ctx.does_not_satisfy(zonked, contract)
+            } else {
+              e
+            },
+          )
         },
       },
       .None => {},
@@ -2171,7 +2205,7 @@ fn prove_contract(
     ctx.contract_cache[cache_key] = false
   }
 
-  .Err("type ${ctx.type_name(zonked)} does not satisfy ${contract.name()}")
+  .Err(ctx.does_not_satisfy(zonked, contract))
 }
 
 fn satisfies_contract(ty: MonoType, contract: BuiltinContract, ctx: InferCtx) Result<
@@ -2379,20 +2413,8 @@ fn check_resolved_type_param_bounds(
     case satisfies_contract_with_elem(ty, next.contract, next.elem_hint, ctx) {
       .Ok(next_ctx) => ctx = next_ctx,
       .Err(reason) => {
-        contract := next.contract.name()
-        diags = .append(
-          .Error(
-            .ContractViolation(
-              .{
-                span: error_span,
-                ty: ctx.type_as_written(ty),
-                contract,
-                owner: "${ctx.owner_name(owner)}<${next.param.name}: ${contract}>",
-                reason,
-              },
-            ),
-          ),
-        )
+        owner_text := "${ctx.owner_name(owner)}<${next.param.name}: ${next.contract.name()}>"
+        diags = .append(ctx.contract_violation(error_span, ty, next.contract, owner_text, reason))
       },
     }
   }
@@ -4590,13 +4612,29 @@ fn fit_expected(r: SynthOut, expr: Expr, expected: MonoType) CheckOut {
   u := r.ctx.unify(r.ty, expected, expr.span, r.diags)
 
   if u.diags.len() == r.diags.len() + 1 {
+    at := r.diags.len()
+
     case r.ctx.unwanted_result(r.ty, expected, expr.span) {
-      .Some(err) => u.diags[r.diags.len()] = err,
-      .None => {},
+      .Some(err) => u.diags[at] = err,
+      .None => case (u.diags[at], float_literal(expr)) {
+        (.Error(.TypeMismatch(d)), .Some(value)) => if d.expected == .Int or d.expected == .Byte {
+          u.diags[at] = .Error(.WantedWholeLiteral(.{ span: d.span, expected: d.expected, value }))
+        },
+        _ => {},
+      },
     }
   }
 
   .{ ctx: u.ctx, diags: u.diags }
+}
+
+// The value of `1e3` or `-1.5`.
+fn float_literal(expr: Expr) Float? {
+  case expr.kind {
+    .FloatLit(value) => .Some(value),
+    .Unary(.Neg, inner) => float_literal(inner).map(fn(value) { -value }),
+    _ => .None,
+  }
 }
 
 // The error if a function with a result is used where one is declared to have none. It is not
@@ -5388,7 +5426,7 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
       ctx.check_expr(expr, .Byte, diags)
     } else {
       r := ctx.synth(expr, diags)
-      u := r.ctx.unify(r.ty, expected, pat.span, r.diags)
+      u := r.fit_expected(expr, expected)
 
       // As for a `case` on a Float itself. Lowering has no test for one.
       if r.ty == .Float and u.diags.len() == r.diags.len() {
@@ -6642,13 +6680,7 @@ fn apply_contract(
       .{
         ty: .Some(.Bool),
         ctx,
-        diags: diags.append(
-          .Error(
-            .ContractViolation(
-              .{ span: s, ty: ctx.type_as_written(ty), contract: contract.name(), owner, reason },
-            ),
-          ),
-        ),
+        diags: diags.append(ctx.contract_violation(s, ty, contract, owner, reason)),
         open: false,
       }
     },
@@ -7651,11 +7683,7 @@ fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind
 
   case proof {
     .Err(reason) => {
-      what := TextProblem.{
-        span: value.span,
-        ty: ctx.type_as_written(zonked),
-        reason: "to_string ${reason}",
-      }
+      what := TextProblem.{ span: value.span, ty: ctx.type_as_written(zonked), reason }
       problem := case value.place {
         .String => ErrorDiag.CannotInterpolate(what),
         .Report => ErrorDiag.ErrorWithoutText(what),

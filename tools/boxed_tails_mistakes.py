@@ -16,7 +16,7 @@ import compiler_mistakes
 TAILS = 'compiler/codegen/runtime/owned_tail.tw'
 OWNERSHIP = 'compiler/backend/runtime_ownership.tw'
 
-SUITES = ['tests/programs/vector_versions.tw', 'tests/programs/value_alias.tw']
+SUITES = ['tests/programs/vector_versions.tw', 'tests/programs/vector_trees.tw', 'tests/programs/value_alias.tw']
 
 # Name, file, the text to change, and what it becomes.
 MISTAKES = [

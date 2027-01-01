@@ -4306,7 +4306,7 @@
     },
     "float_literal": {
       "type": "PATTERN",
-      "value": "\\d+\\.\\d+"
+      "value": "\\d+\\.\\d+([eE][+-]?\\d+)?|\\d+[eE][+-]?\\d+"
     },
     "bool_literal": {
       "type": "CHOICE",

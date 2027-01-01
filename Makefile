@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes exports-mistakes workspace-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes vector-trees-mistakes small-helpers-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes exports-mistakes workspace-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -28,6 +28,7 @@ help:
 	@printf '  make parts-mistakes  Check that the tests of work in several tasks notice mistakes\n'
 	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
+	@printf '  make vector-trees-mistakes Check that the tests of the trees of vectors notice mistakes in them\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
@@ -132,6 +133,11 @@ c-files-mistakes:
 boxed-tails-mistakes:
 	python3 tools/boxed_tails_mistakes.py
 
+# Mistakes in how the trees of vectors get more leaves, each of which the tests have to notice, for
+# the target/twk that exists.
+vector-trees-mistakes:
+	python3 tools/vector_trees_mistakes.py
+
 # Mistakes in how small helpers are put in place of their calls, each of which the tests have to
 # notice, for the target/twk that exists.
 small-helpers-mistakes:
@@ -203,7 +209,7 @@ target/release/twk: $(RUST_SRCS)
 # reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
 	DENO_BIN="$(DENO_BIN)" TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
 # The same compiler from the current sources through stage0, without a seed. Seeds are made by this
@@ -246,7 +252,7 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	$(BUILD_RENDERER)
 
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # target/boot.wasm and the standalone CLI.

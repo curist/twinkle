@@ -890,6 +890,10 @@ In a folder of `make_temp_dir` nobody else can.
 
 The input and the two outputs of a program. A task that reads stdin lets others go on. These functions remain I/O APIs rather than `Task` APIs.
 
+**A slow reader.** If whoever reads the output is slower than the program, the program waits for it, and nothing is lost. That is so for everything here, for `println` and the functions
+beside it, and for the message of an error. In a native program only the tasks that print wait. On Wasm all tasks stand still until the output is written, also those that serve
+connections. A server on Wasm should not print much to somebody who may not read it.
+
 `@std.io.stdin`:
 
 | Function | Signature | Description |
@@ -1115,6 +1119,9 @@ pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, 
 - **Time limits** are in milliseconds, and 0 or less takes only what is there already. After a `read` that ends with `.Timeout` the connection is as before. After such a
   `write` nobody knows how much was sent, so it closes the connection.
 - **Several tasks at one connection** get their turn in the order in which they called. The bytes of one `write` stay together.
+- **Clients that nobody has accepted yet** wait, but not without an end: up to 511 for each listener, or fewer if the system allows only fewer. So a server that accepts nobody for a while
+  does not fill its memory. What one more client sees depends on the system: a native program leaves the clients with the system, which lets the next one wait longer, or refuses it. On Wasm it is
+  connected, and at once cut off with an error such as `ECONNRESET`. In both cases it can try again later.
 - **A connection stays open until `close`**, also if nobody holds the `Conn` any more. The end of the program closes all.
 - **Closing before everything was read** that the other side sent can take away what it has not received yet. That is so on every system.
 - In browsers and on engines without JSPI, `listen` and `connect` give `.Err(.Other(...))` with the reason.

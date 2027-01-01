@@ -5,8 +5,6 @@ use @std.proc
 
 use compiler.artifacts.{CompileError}
 use compiler.query.analysis_diag.{AnalysisDiag}
-use compiler.query.diag_render
-use compiler.resolver.{ResolvedEnv}
 use lib.argparse.app.{ParseResult}
 use lib.source.diagnostics
 use lib.source.registry
@@ -50,7 +48,7 @@ pub fn exit_usage_error(msg: String) {
 /// Format a CompileError into a human-readable string.
 pub fn format_compile_error(err: CompileError) String {
   case err {
-    .Diagnostics(de) => format_analysis_diags_with_env(.Some(de.env), de.diagnostics),
+    .Diagnostics(de) => format_analysis_diags(de.diagnostics),
     .Internal(msg) => msg,
   }
 }
@@ -58,7 +56,7 @@ pub fn format_compile_error(err: CompileError) String {
 /// A stable key for deduping diagnostics reached through multiple entries.
 pub fn analysis_diag_key(d: AnalysisDiag) String {
   sp := d.kind.span()
-  "${d.identity.path}|${d.stage}|${sp.start()}|${sp.end()}|${d.kind.message()}"
+  "${d.identity.path}|${d.stage}|${sp.start()}|${sp.end()}|${d.to_report().summary()}"
 }
 
 pub type UniqueAnalysisDiags = .{ diagnostics: Vector<AnalysisDiag>, seen: Dict<String, Bool> }
@@ -80,13 +78,8 @@ pub fn unique_analysis_diags(diags: Vector<AnalysisDiag>, seen: Dict<String, Boo
   .{ diagnostics: out, seen: cur }
 }
 
-/// Format analysis diagnostics with source locations when no resolved env is available.
-pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
-  format_analysis_diags_with_env(.None, diags)
-}
-
 /// Format analysis diagnostics with source locations, grouped by file.
-pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisDiag>) String {
+pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
   if diags.len() == 0 {
     return "compilation failed"
   }
@@ -106,14 +99,7 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisD
       .Err(_) => "",
     }
     reg := registry.empty()
-    ctx := diag_render.RenderCtx.{
-      registry: reg,
-      env,
-      module: .None,
-      config,
-      type_names: .Some(d.type_names),
-    }
-    rep := diag_render.to_report(d.kind, ctx)
+    rep := d.to_report()
     fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
@@ -147,14 +133,7 @@ pub fn print_warnings(warnings: Vector<AnalysisDiag>) {
       .Err(_) => "",
     }
     reg := registry.empty()
-    ctx := diag_render.RenderCtx.{
-      registry: reg,
-      env: .None,
-      module: .None,
-      config,
-      type_names: .Some(d.type_names),
-    }
-    rep := diag_render.to_report(d.kind, ctx)
+    rep := d.to_report()
     fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,

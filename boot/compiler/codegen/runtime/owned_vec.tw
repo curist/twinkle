@@ -288,65 +288,6 @@ fn node_ref() ValType {
   .Ref(false, .Named(t_NODE))
 }
 
-// is_even(vec) -> bool: whether every leaf of a tree is full and at the place that the
-// digits of its index tell. Trees that were cut or joined mostly are not.
-pub fn is_even_fn(f: Family) FuncDef {
-  // L1=elements in the tree, L2=node, L3=level
-  field := fn(i: Int) Vector<Instr> {
-    [.LocalGet(0), .RefAsNonNull, .StructGet(f.vec, i)]
-  }
-  last_child: Vector<Instr> = [
-    .LocalGet(2),
-    .RefAsNonNull,
-    .StructGet(t_NODE, vi_CHILDREN),
-    .LocalGet(1),
-    .I32Const(1),
-    .I32Sub,
-    .LocalGet(3),
-    .I32ShrU,
-    .I32Const(31),
-    .I32And,
-    .ArrayGet(t_CHILDREN),
-    .RefCast(true, .Named(t_NODE)),
-    .LocalSet(2),
-  ]
-  answer_no: Instr = .If(.None, [.I32Const(0), .Return], [])
-
-  // Without a table of sizes, all children of a node but the last are full.
-  down := ins([
-    .LocalGet(2),
-    .RefAsNonNull,
-    .StructGet(t_NODE, vi_SIZES),
-    .RefIsNull,
-    .I32Eqz,
-    answer_no,
-    .LocalGet(3),
-    .I32Const(5),
-    .I32LeS,
-    .If(.None, [.I32Const(1), .Return], []),
-  ])
-    .concat(last_child)
-    .concat([.LocalGet(3), .I32Const(5), .I32Sub, .LocalSet(3), .Br("down")])
-  tail_len := if f.is_boxed() {
-    field(pv_TAIL_LEN)
-  } else {
-    field(pv_TAIL).append(.ArrayLen)
-  }
-  .{
-    name: "is_even${f.suffix}",
-    params: [f.vec_null()],
-    results: [.I32],
-    locals: [.I32, node_null(), .I32],
-    body: field(pv_LEN)
-      .concat(tail_len)
-      .concat([.I32Sub, .LocalSet(1), .LocalGet(1), .I32Const(31), .I32And, answer_no])
-      .concat(field(pv_ROOT))
-      .append(.LocalSet(2))
-      .concat(field(pv_SHIFT))
-      .concat([.LocalSet(3), .Loop("down", .None, down), .Unreachable]),
-  }
-}
-
 // retire(vec) — the vector is about to be reachable through a second reference.
 fn retire_fn(f: Family) FuncDef {
   .{

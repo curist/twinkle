@@ -3,12 +3,9 @@
 use compiler.query.analyze
 use compiler.query.analyze.{AnalysisState, Keeping, ModuleResult}
 use compiler.query.cache.{Store}
-use compiler.query.diag_render
 use compiler.query.progress.{AnalysisProgress}
 use lib.source.identity
 use lib.source.overlay
-use lib.source.registry
-use lib.source.report
 use tests.helpers.programs
 
 /// Where the modules are said to be.
@@ -84,19 +81,7 @@ fn state_of(store: Store, files: Vector<(String, String)>) AnalysisState {
   analyze.new_state(programs.base_env, store, overlay.from_documents(documents), folder)
 }
 
-/// Title and labels of each diagnostic, those that depend on the whole program too.
+/// What is wrong in each diagnostic, in those that depend on the whole program too.
 pub fn messages(r: ModuleResult) Vector<String> {
-  collect d in r.diagnostics.concat(r.program_errors) {
-    found := diag_render.to_report(
-      d.kind,
-      .{
-        registry: registry.empty(),
-        env: .None,
-        module: .None,
-        config: report.default_config(),
-        type_names: .Some(d.type_names),
-      },
-    )
-    "${found.title}: ${found.labels.map(fn(l) { l.label.unwrap_or("") }).join(" ")}"
-  }
+  r.diagnostics.concat(r.program_errors).map(fn(d) { d.to_report().summary() })
 }

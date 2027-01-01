@@ -6,6 +6,7 @@ use @std.testing.assert
 use compiler.fmt.formatter
 use compiler.lexer
 use compiler.parser
+use compiler.query.diag_render
 use lib.source.diagnostics
 use tests.helpers.codegen_harness
 use tests.helpers.program_shape
@@ -24,7 +25,7 @@ fn format_source(src: String) Result<Formatted, String> {
   text := try formatter
     .format(parsed.value, lexed.value, src)
     .map_err(fn(d) {
-      "${d.message()} in:\n${src}"
+      "${diag_render.summary(d)} in:\n${src}"
     })
   .Ok(.{ text, before: program_shape.module_shape(parsed.value) })
 }

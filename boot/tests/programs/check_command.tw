@@ -8,7 +8,7 @@ use compiler.query.analysis_diag.{AnalysisDiag}
 use tests.helpers.codegen_harness
 
 fn shown(found: Vector<AnalysisDiag>) String {
-  "ok: ${found.map(fn(d) { d.kind.message() })}"
+  "ok: ${found.map(fn(d) { d.to_report().summary() })}"
 }
 
 fn both(name: String) (String, String) {
@@ -48,7 +48,7 @@ test "branches that are nested too deeply" {
 }
 
 test "warnings" {
-  try assert_same("unused_import", "unused import: Point")
+  try assert_same("unused_import", "unused import `Point`")
 }
 
 test "a warning of the parser" {

@@ -37,7 +37,7 @@ fn same_area(body: String) String {
   "use shape\npub type Shape = shape.Shape\npub fn area(s: Shape) Int { ${body} }\n"
 }
 
-circle := "Top-level initialization cycle: modules ${folder}/one.tw, ${folder}/two.tw form an import cycle and have top-level statements: "
+circle := "Top-level initialization cycle: modules ${folder}/one.tw, ${folder}/two.tw form an import cycle and have top-level statements"
 
 // Here it matters that there are several programs. All modules are entries but those whose names start with `lib`.
 several: Vector<Program> = [
@@ -52,7 +52,7 @@ several: Vector<Program> = [
       ("lib_only_here", "pub fn g() Int { \"nobody looks\" }\n"),
     ],
     found: [
-      "expected function name after 'fn': ",
+      "expected function name after 'fn'",
       "type mismatch: expected Int, found String",
       "type mismatch: expected Int, found String",
     ],
@@ -61,7 +61,7 @@ several: Vector<Program> = [
     name: "a module that is not there",
     files: [("one", "use nowhere\nuse two\n"), ("two", "n: Int = \"two\"\n")],
     found: [
-      "Cannot resolve module 'nowhere': expected file '${folder}/nowhere.tw': ",
+      "Cannot resolve module 'nowhere': expected file '${folder}/nowhere.tw'",
       "type mismatch: expected Int, found String",
     ],
   },
@@ -114,8 +114,8 @@ several: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `lib_y` defines it too",
-      "duplicate method: `area on Shape`: module `lib_x` defines it too",
+      "duplicate method `area on Shape`: module `lib_y` defines it too",
+      "duplicate method `area on Shape`: module `lib_x` defines it too",
     ],
   },
   .{
@@ -140,8 +140,8 @@ several: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `lib_two` defines it too",
-      "duplicate method: `area on Shape`: module `lib_one` defines it too",
+      "duplicate method `area on Shape`: module `lib_two` defines it too",
+      "duplicate method `area on Shape`: module `lib_one` defines it too",
       "type mismatch: expected String, found Int",
     ],
   },
@@ -156,8 +156,8 @@ several: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `lib_two` defines it too",
-      "duplicate method: `area on Shape`: module `lib_one` defines it too",
+      "duplicate method `area on Shape`: module `lib_two` defines it too",
+      "duplicate method `area on Shape`: module `lib_one` defines it too",
     ],
   },
   .{
@@ -169,7 +169,7 @@ several: Vector<Program> = [
       area("lib_first"),
       shape,
     ],
-    found: ["duplicate method: `area on Shape`: module `lib_first` defines it too"],
+    found: ["duplicate method `area on Shape`: module `lib_first` defines it too"],
   },
   .{
     name: "a method that the module of the type has",
@@ -178,7 +178,7 @@ several: Vector<Program> = [
       ("lib_one", "use lib_owner\npub type T = lib_owner.T\npub fn size(t: T) Int { t.n }\n"),
       ("lib_owner", "pub type T = .{ n: Int }\npub fn size(t: T) Int { t.n }\n"),
     ],
-    found: ["duplicate method: `size on T`: module `lib_owner` defines it too"],
+    found: ["duplicate method `size on T`: module `lib_owner` defines it too"],
   },
   .{
     name: "a method that the module of the type has, in a circle",
@@ -191,8 +191,8 @@ several: Vector<Program> = [
       ),
     ],
     found: [
-      "duplicate method: `size on T`: module `lib_owner` defines it too",
-      "duplicate method: `size on T`: module `lib_one` defines it too",
+      "duplicate method `size on T`: module `lib_owner` defines it too",
+      "duplicate method `size on T`: module `lib_one` defines it too",
     ],
   },
   .{
@@ -213,10 +213,10 @@ several: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `kind on Sort`: module `lib_e` defines it too",
-      "duplicate method: `area on Shape`: module `lib_b` defines it too",
-      "duplicate method: `area on Shape`: module `lib_c` defines it too",
-      "duplicate method: `kind on Sort`: module `lib_d` defines it too",
+      "duplicate method `kind on Sort`: module `lib_e` defines it too",
+      "duplicate method `area on Shape`: module `lib_b` defines it too",
+      "duplicate method `area on Shape`: module `lib_c` defines it too",
+      "duplicate method `kind on Sort`: module `lib_d` defines it too",
     ],
   },
   .{
@@ -228,8 +228,8 @@ several: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `lib_wrong` defines it too",
-      "duplicate method: `area on Shape`: module `lib_one` defines it too",
+      "duplicate method `area on Shape`: module `lib_wrong` defines it too",
+      "duplicate method `area on Shape`: module `lib_one` defines it too",
     ],
   },
 ]
@@ -361,7 +361,7 @@ fn test_clashes_of_two_programs() Result<Void, String> {
     [("p", uses(first)), ("q", uses(second)), area("a"), area("b"), area("c"), shape]
   }
   error_in := fn(module: String, others: String) {
-    "${module} resolve 46: duplicate method: `area on Shape`: ${others} too"
+    "${module} resolve 46: duplicate method `area on Shape`: ${others} too"
   }
   want := [
     error_in("a", "module `b` defines it"),
@@ -422,8 +422,8 @@ fn test_clash_after_edits() Result<Void, String> {
     store = r.state.cache
     want: Vector<String> = if a and b {
       [
-        "duplicate method: `area on Shape`: module `b` defines it too",
-        "duplicate method: `area on Shape`: module `a` defines it too",
+        "duplicate method `area on Shape`: module `b` defines it too",
+        "duplicate method `area on Shape`: module `a` defines it too",
       ]
     } else {
       []
@@ -580,7 +580,7 @@ fn test_server_walks_once() Result<Void, String> {
         .map(fn(p) {
           p.diagnostics.map(fn(d) { d.message })
         }),
-      [[], ["type mismatch"]],
+      [[], ["type mismatch: expected Int, found String"]],
     )
   }
 
@@ -609,7 +609,7 @@ fn test_server_clash() Result<Void, String> {
     })
   }
   clash_with := fn(other: String) {
-    Option.Some(["duplicate method: area on Shape: module `${other}` defines it too"])
+    Option.Some(["duplicate method `area on Shape`: module `${other}` defines it too"])
   }
 
   // `a` is not open.
@@ -681,7 +681,7 @@ fn test_server_outdated() Result<Void, String> {
   }
   c.server = whole.state
   try assert.equal(shown(c), shown(want))
-  try assert.equal(shown(c), [["type mismatch"]])
+  try assert.equal(shown(c), [["type mismatch: expected Int, found String"]])
   try assert.equal(checked.get().len() + started.get(), 7)
   .Ok
 }

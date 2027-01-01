@@ -16,7 +16,8 @@ pub enum LexErrorKind {
     InvalidEscape(char),
     InvalidHexEscape,
     InvalidUnicodeEscape,
-    InvalidNumber,
+    /// What is wrong with the number.
+    InvalidNumber(&'static str),
     InvalidHexLiteral,
     UnterminatedChar,
     InvalidCharLiteral(&'static str),
@@ -39,6 +40,10 @@ enum StringKind {
     Cooked,
     Raw,
     Multiline,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
 }
 
 pub struct Lexer {
@@ -292,6 +297,42 @@ impl Lexer {
             while !self.is_eof() && self.peek().is_ascii_digit() {
                 self.advance();
             }
+        } else if let (true, Some(end)) = (self.peek() == '.', self.end_of_only_an_exponent(1)) {
+            // `1.e5`
+            for _ in 0..end {
+                self.advance();
+            }
+            return Err(self.number_error(start, "a number needs a digit after its point"));
+        }
+
+        if let Some(digits) = self.exponent_digits_at(0) {
+            if self.peek_ahead(digits).is_ascii_digit() {
+                is_float = true;
+                for _ in 0..digits {
+                    self.advance();
+                }
+                while self.peek().is_ascii_digit() {
+                    self.advance();
+                }
+
+                if is_word_char(self.peek()) {
+                    let after = self.byte_pos;
+                    self.advance_word();
+                    return Err(self.number_error(after, "unexpected letter after an exponent"));
+                }
+                if self.peek() == '.' && self.peek_ahead(1).is_ascii_digit() {
+                    self.advance();
+                    self.advance_word();
+                    return Err(self
+                        .number_error(start, "the exponent of a number has to be a whole number"));
+                }
+            } else if digits == 2 || !is_word_char(self.peek_ahead(1)) {
+                for _ in 0..digits {
+                    self.advance();
+                }
+                return Err(self.number_error(start, "the exponent of this number has no digits"));
+            }
+            // A longer word is not meant as an exponent, for example `else`.
         }
 
         let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
@@ -304,6 +345,39 @@ impl Lexer {
         };
 
         Ok(Token::new(kind, span, text))
+    }
+
+    /// If there is an `e` so many characters ahead, how far ahead the digits of an exponent start,
+    /// whether there are any or not.
+    fn exponent_digits_at(&self, ahead: usize) -> Option<usize> {
+        if !matches!(self.peek_ahead(ahead), 'e' | 'E') {
+            return None;
+        }
+        let signed = matches!(self.peek_ahead(ahead + 1), '+' | '-');
+        Some(ahead + if signed { 2 } else { 1 })
+    }
+
+    /// If a complete exponent and nothing more is so many characters ahead, as `e5` in `1.e5`, how
+    /// far ahead it ends. A call is not one.
+    fn end_of_only_an_exponent(&self, ahead: usize) -> Option<usize> {
+        let digits = self.exponent_digits_at(ahead)?;
+        let mut end = digits;
+        while self.peek_ahead(end).is_ascii_digit() {
+            end += 1;
+        }
+        let next = self.peek_ahead(end);
+        (end > digits && !is_word_char(next) && next != '(').then_some(end)
+    }
+
+    fn advance_word(&mut self) {
+        while is_word_char(self.peek()) {
+            self.advance();
+        }
+    }
+
+    fn number_error(&self, start: usize, message: &'static str) -> LexError {
+        let span = Span::new(self.file_id, start as u32, self.byte_pos as u32);
+        LexError::new(LexErrorKind::InvalidNumber(message), span)
     }
 
     /// Lex a character literal (`'A'`, `'\n'`, `'\x41'`, `'\u{1F600}'`).
@@ -873,6 +947,72 @@ mod tests {
         assert_eq!(tokens[1].text, "3.14");
         assert_eq!(tokens[2].kind, TokenKind::IntLit);
         assert_eq!(tokens[2].text, "0");
+    }
+
+    #[test]
+    fn test_lex_exponents() {
+        for text in [
+            "1e5", "1E5", "1.5e3", "2.5e-3", "1e+6", "0e0", "007e07", "1e-999",
+        ] {
+            let tokens = lex_simple(text);
+            assert_eq!(
+                (tokens[0].kind, tokens[0].text.as_str(), tokens.len()),
+                (TokenKind::FloatLit, text, 2)
+            );
+        }
+    }
+
+    #[test]
+    fn test_lex_exponent_errors() {
+        // Each mistake, and the part of the source that it is about.
+        for (source, place, message) in [
+            ("1e", "1e", "no digits"),
+            ("1e+", "1e+", "no digits"),
+            ("1.5E-", "1.5E-", "no digits"),
+            ("1e + 2", "1e", "no digits"),
+            ("1e+x", "1e+", "no digits"),
+            ("1.e5", "1.e5", "after its point"),
+            ("1.e+5", "1.e+5", "after its point"),
+            ("1e5.2", "1e5.2", "whole number"),
+            ("1e5x", "x", "unexpected"),
+            ("1e5e3", "e3", "unexpected"),
+            ("1e5_000", "_000", "unexpected"),
+        ] {
+            let error = Lexer::lex(source, FileId(0)).expect_err(source);
+            let found = &source[error.span.start as usize..error.span.end as usize];
+            assert_eq!(found, place, "{source}");
+            let LexErrorKind::InvalidNumber(text) = error.kind else {
+                panic!("{source}: {:?}", error.kind);
+            };
+            assert!(text.contains(message), "{source}: {text}");
+        }
+    }
+
+    /// What was not a number with an exponent before there were any is still none.
+    #[test]
+    fn test_lex_no_exponent() {
+        for (source, expected) in [
+            ("1.to_string()", "1|.|to_string|(|)"),
+            ("1.e5()", "1|.|e5|(|)"),
+            ("1.e5x", "1|.|e5x"),
+            ("1..5", "1|..|5"),
+            ("1..e5", "1|..|e5"),
+            ("x.e1", "x|.|e1"),
+            ("t._0.e5", "t|.|_0|.|e5"),
+            ("0x1e5", "0x1e5"),
+            ("0x1e+5", "0x1e|+|5"),
+            ("1else", "1|else"),
+            ("1 e5", "1|e5"),
+            ("1e5..2", "1e5|..|2"),
+            ("1e5.to_int()", "1e5|.|to_int|(|)"),
+        ] {
+            let tokens = lex_simple(source);
+            let texts: Vec<_> = tokens[..tokens.len() - 1]
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect();
+            assert_eq!(texts.join("|"), expected);
+        }
     }
 
     #[test]

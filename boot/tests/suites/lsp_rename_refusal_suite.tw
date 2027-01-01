@@ -219,7 +219,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "m",
-          "Can't rename `n`: `main.tw` imports it and has an error: undefined variable: missing",
+          "Can't rename `n`: `main.tw` imports it and has an error: undefined variable `missing`",
         )
       },
     )
@@ -944,7 +944,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "Q",
-          "Can't rename `P` to `Q`: `a.tw`, line 2 would have an error: duplicate type definition: Q",
+          "Can't rename `P` to `Q`: `a.tw`, line 2 would have an error: duplicate type definition `Q`",
         )
       },
     )
@@ -954,7 +954,7 @@ pub fn suite() runner.Suite {
         assert_refused(
           [("a", "type P = .{ «v»: Int, w: Int }")],
           "w",
-          "Can't rename `v` to `w`: `a.tw`, line 1 would have an error: duplicate field: w",
+          "Can't rename `v` to `w`: `a.tw`, line 1 would have an error: duplicate field `w`",
         )
       },
     )
@@ -964,7 +964,7 @@ pub fn suite() runner.Suite {
         assert_refused(
           [("a", "type S = { «Red», Blue }")],
           "Blue",
-          "Can't rename `Red` to `Blue`: `a.tw`, line 1 would have an error: duplicate variant: Blue",
+          "Can't rename `Red` to `Blue`: `a.tw`, line 1 would have an error: duplicate variant `Blue`",
         )
       },
     )
@@ -981,7 +981,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "w",
-          "Can't rename `v` to `w`: `a.tw`, line 2 would have an error: inherent method `w` conflicts with field `w` on P",
+          "Can't rename `v` to `w`: `a.tw`, line 2 would have an error: inherent method `w` conflicts with field `w` on `P`",
         )
       },
     )
@@ -998,7 +998,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "w",
-          "Can't rename `v` to `w`: `a.tw`, line 2 would have an error: inherent method `w` conflicts with field `w` on P",
+          "Can't rename `v` to `w`: `a.tw`, line 2 would have an error: inherent method `w` conflicts with field `w` on `P`",
         )
       },
     )
@@ -1057,7 +1057,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "show",
-          "Can't rename `to_string` to `show`: `main.tw` would have an error: cannot interpolate: to_string type P does not satisfy Stringify",
+          "Can't rename `to_string` to `show`: `main.tw` would have an error: cannot interpolate `P`: type P does not satisfy Stringify",
         )
       },
     )
@@ -1082,17 +1082,17 @@ pub fn suite() runner.Suite {
         try assert_refused(
           use_in_main("at", "x := a.Bag.{ n: 1 }[0]"),
           "nth",
-          "Can't rename `at` to `nth`: `main.tw` would have an error: not indexable",
+          "Can't rename `at` to `nth`: `main.tw` would have an error: cannot index into `Bag`",
         )
         try assert_refused(
           use_in_main("len", "for x in a.Bag.{ n: 1 } {}"),
           "size",
-          "Can't rename `len` to `size`: `main.tw` would have an error: not iterable",
+          "Can't rename `len` to `size`: `main.tw` would have an error: cannot iterate over `Bag`",
         )
         try assert_refused(
           use_in_main("set_at", "b := a.Bag.{ n: 1 }\nb[0] = 2"),
           "put",
-          "Can't rename `set_at` to `put`: `main.tw` would have an error: not indexable",
+          "Can't rename `set_at` to `put`: `main.tw` would have an error: cannot index into `Bag`",
         )
 
         // The bound needs it, although `c[i] = v` does not.
@@ -1102,12 +1102,12 @@ pub fn suite() runner.Suite {
             "fn put<C: IndexWrite<Int>>(c: C) C { c.set_at(0, 1) }\nb := put(a.Bag.{ n: 1 })",
           ),
           "push",
-          "Can't rename `append` to `push`: `main.tw` would have an error: type does not satisfy IndexWrite",
+          "Can't rename `append` to `push`: `main.tw` would have an error: type argument `Bag` does not satisfy `IndexWrite` required by `put<C: IndexWrite>`",
         )
         assert_refused(
           use_in_main("iter", "x := collect n in a.Once.{ n: 1 } { n }"),
           "all",
-          "Can't rename `iter` to `all`: `main.tw` would have an error: not iterable",
+          "Can't rename `iter` to `all`: `main.tw` would have an error: cannot iterate over `Once`",
         )
       },
     )
@@ -1171,7 +1171,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "w",
-          "Can't rename `v` to `w`: `main.tw`, line 2 would have an error: duplicate import: w: also imported from `.a`",
+          "Can't rename `v` to `w`: `main.tw`, line 2 would have an error: duplicate import `w`: also imported from `.a`",
         )
       },
     )
@@ -1213,7 +1213,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "w",
-          "Can't rename `v` to `w`: `main.tw`, line 1 would have an error: duplicate import: w: also imported from `.a`",
+          "Can't rename `v` to `w`: `main.tw`, line 1 would have an error: duplicate import `w`: also imported from `.a`",
         )
       },
     )

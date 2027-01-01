@@ -1,0 +1,188 @@
+//! Numbers with an exponent, as `1e18`, from the source to what a program prints. Where such a
+//! number ends, and its mistakes, is tested in compiler/lexer/numbers.tw.
+
+use @std.testing.assert
+
+use compiler.ast.{Expr}
+use compiler.codegen.c.literals
+use compiler.parser
+use compiler.query.diag_render
+use tests.helpers.codegen_harness
+use tests.helpers.modules
+use tests.helpers.quick_fixes
+
+test "the program that stage0 runs too prints what is expected" {
+  try codegen_harness.check_shared_program("exponents")
+}
+
+test "it prints the same after formatting" {
+  program := try codegen_harness.shared_program("exponents")
+  formatted := try quick_fixes.formatted(program.source)
+  try assert.equal(formatted, program.source)
+}
+
+test "the formatter keeps what was written" {
+  for source in [
+    "a := 1e5\n",
+    "a := 1E+05\n",
+    "a := -1.50e-3\n",
+    "a := 1e3.to_int()\n",
+    "a := (-1e3).to_int()\n",
+    "a := [1e3, 1.0e3, 1000.0]\n",
+    "a := f(1e-999)\n",
+    "a := \"\${1e5}\"\n",
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), source)
+  }
+
+  try assert.equal(
+    try quick_fixes.formatted("a:=(1e3).to_int()-1e+2"),
+    "a := 1e3.to_int() - 1e+2\n",
+  )
+}
+
+fn value_of(e: Expr) Float!String {
+  case e.kind {
+    .FloatLit(value) => .Ok(value),
+    .Unary(.Neg, inner) => value_of(inner).map(fn(value) { -value }),
+    _ => .Err("not a Float literal"),
+  }
+}
+
+// The number in the program `literal`.
+fn literal_value(literal: String) Float!String {
+  parsed := parser.parse(literal, 0)
+
+  if parsed.diagnostics.len() > 0 {
+    return .Err("${literal}: ${diag_render.summary(parsed.diagnostics[0])}")
+  }
+
+  case parsed.value.items.get(0) {
+    .Some(.Stmt(.Expr(stmt))) => value_of(stmt.expr),
+    _ => .Err("${literal}: not one number"),
+  }
+}
+
+// What `println` shows for the number, with a point if it looks like an `Int`.
+fn as_literal(value: Float) String {
+  text := "${value}"
+
+  if text.contains(".") or text.contains("e") {
+    text
+  } else {
+    "${text}.0"
+  }
+}
+
+fn reads_as_itself(value: Float) Void!String {
+  for text in [as_literal(value), literals.float64(value)] {
+    found := try literal_value(text)
+    try assert.ok(found.bits() == value.bits(), "`${text}` is read as ${found}")
+  }
+
+  .Ok
+}
+
+test "a number that is printed is a literal for the same number" {
+  for text in [
+    "1e21",
+    "1.5e21",
+    "-1e21",
+    "1e-7",
+    "-2.5e-7",
+    "5e-324",
+    "1.7976931348623157e308",
+    "1e20",
+  ] {
+    value := Float.from_string(text).unwrap()
+    try assert.equal(
+      "${value}",
+      if text == "1e20" {
+        "100000000000000000000"
+      } else {
+        text.replace("e2", "e+2").replace("e3", "e+3")
+      },
+    )
+    try reads_as_itself(value)
+  }
+
+  // Any bits that stand for a number, always the same ones.
+  bits := 1
+
+  for _ in 0..3000 {
+    bits = bits * 6364136223846793005 + 1442695040888963407
+    value := Float.from_bits(bits)
+
+    if value.is_finite() {
+      try reads_as_itself(value)
+    }
+  }
+}
+
+test "a number too large for a Float" {
+  message := "number literal does not fit in `Float`"
+  nines := "9".repeat(400)
+
+  try assert.all(collect (source, wrong) in [
+    ("x := 1.7976931348623158e308", ""),
+    ("x := 1e-999", ""),
+    ("x := 0e999", ""),
+    ("x := 0.${nines}", ""),
+    ("x := 1.7976931348623159e308", "1.7976931348623159e308"),
+    ("x := -1e999", "1e999"),
+    ("x := f(1, 1e309)", "1e309"),
+    ("x := ${nines}.0", "${nines}.0"),
+    ("x := case y { 1e999 => 1, _ => 2 }", "1e999"),
+  ] {
+    found := collect d in parser.parse(source, 0).diagnostics {
+      "${source.slice(d.span().start(), d.span().end())}: ${diag_render.summary(d)}"
+    }
+    expected := if wrong == "" {
+      []
+    } else {
+      ["${wrong}: ${message}"]
+    }
+    assert.equal(found, expected)
+  })
+}
+
+test "an exponent makes a Float" {
+  rule := "a literal with a point or an exponent is a `Float`"
+  whole := fn(digits: String) String {
+    "${rule}; without them, this number is `${digits}`"
+  }
+  int := "type mismatch: expected Int, found Float"
+  byte := "type mismatch: expected Byte, found Float"
+
+  try assert.all(collect (source, expected) in [
+    ("x: Float = 1e3", []),
+    ("x: Int = 1e3", [int, whole("1000")]),
+    ("x: Int = 1E18", [int, whole("1000000000000000000")]),
+    ("x: Int = -1e3", [int, whole("-1000")]),
+    ("x: Int = 2.5e1", [int, whole("25")]),
+    ("x: Int = 2.0", [int, whole("2")]),
+    ("x: Int = 2.5", [int, rule]),
+    ("x: Int = 1e-3", [int, rule]),
+    ("x: Int = 1e-999", [int, rule]),
+    ("x: Int = 1e19", [int, rule]),
+    ("x: Byte = 1e1", [byte, whole("10")]),
+    ("fn f(n: Int) Int { n }\nx := f(1e3)", [int, whole("1000")]),
+    ("x := [1, 2]\nx[0] = 1e3", [int, whole("1000")]),
+    ("x: Vector<Int> = [1, 1e3]", [int, whole("1000")]),
+    ("x: Dict<Int, Int> = Dict.new()\nx[1e3] = 1", [int, whole("1000")]),
+    ("x: String = 1e3", ["type mismatch: expected String, found Float"]),
+    (
+      "x := case 1 { 1e3 => 1, _ => 2 }",
+      ["type mismatch: expected Int, found Float", whole("1000")],
+    ),
+  ] {
+    found := modules.analyzed([("main", source)])
+    lines := modules.messages(found)
+
+    for d in found.diagnostics {
+      lines = .concat(diag_render.to_report(d.kind, Dict.new()).help_lines)
+    }
+
+    assert.equal(lines, expected)
+  })
+}

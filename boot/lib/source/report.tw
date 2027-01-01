@@ -38,9 +38,11 @@ pub type SuggestedFix = .{ title: String, edits: Vector<FixEdit> }
 
 /// A rich diagnostic report ready for terminal rendering.
 ///
-/// Labels are rendered in the order they appear in the vector.
+/// The title says what is wrong, and a label only what the title does not. Without the source, they are shown as
+/// "title: label". Labels are rendered in the order they appear in the vector.
 /// The primary label (first with is_primary=true) determines the
 /// location shown in the `-->` line.
+/// A help with lines of code has them after its first line, indented.
 pub type Report = .{
   severity: ReportSeverity,
   title: String,
@@ -63,6 +65,22 @@ pub fn primary_file_id(rep: Report) Int? {
   }
 
   .None
+}
+
+/// What is wrong, in one line: the title, and what the label at the main place adds to it.
+pub fn summary(rep: Report) String {
+  case rep.labels.find(fn(l) { l.is_primary }).and_then(fn(l) { l.label }) {
+    .Some(label) => "${rep.title}: ${label}",
+    .None => rep.title,
+  }
+}
+
+/// All that a report says apart from other places, for somebody who sees the code already.
+pub fn text(rep: Report) String {
+  help := collect line in rep.help_lines {
+    "\nhelp: ${line}"
+  }
+  "${rep.summary()}${help.join("")}"
 }
 
 /// Apply a set of non-overlapping edits to source text. Edits are sorted by

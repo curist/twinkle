@@ -6,6 +6,7 @@ use @std.testing.assert
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use tests.helpers.codegen_harness
 use tests.helpers.programs
@@ -28,7 +29,7 @@ fn messages_in(env: ResolvedEnv, source: String) Vector<String> {
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,
   ) {
-    d.message()
+    diag_render.summary(d)
   }
 }
 
@@ -209,15 +210,19 @@ test "the parameters of a closure" {
     ("fn(x, y) { x + y }", "r: Int = f(1, 2)", []),
     ("fn(x, y) { x + y }", "r: Float = f(1.0, 2.0) * 2.0", []),
     ("fn(x, y) { x + y }", "r := f(1, 2).to_string()", []),
-    ("fn(x, y) { x + y }", "r := f(\"a\", \"b\")", ["cannot concatenate strings with `+`"]),
+    (
+      "fn(x, y) { x + y }",
+      "r := f(\"a\", \"b\")",
+      ["cannot concatenate strings with `+`: it only adds numbers"],
+    ),
     (
       "fn(x, y) { x < y }",
       "r := f(true, false)",
-      ["type argument Bool does not satisfy Ord required by <: type Bool does not satisfy Ord"],
+      ["type argument `Bool` does not satisfy `Ord` required by `<`"],
     ),
     ("fn(x) { x + 1 }", "r := f(b)", []),
-    ("fn(x) { x + 1 }", "r := f(true)", ["arithmetic operator not supported for Bool"]),
-    ("fn(x) { -x }", "r := f(true)", ["negation not supported for Bool"]),
+    ("fn(x) { x + 1 }", "r := f(true)", ["arithmetic operator not supported for `Bool`"]),
+    ("fn(x) { -x }", "r := f(true)", ["negation not supported for `Bool`"]),
     ("fn(x) { x + 1 }", "", []),
     ("fn(x) {\n y: Float = -x\n x.to_string() }", "r := f(1.0)", []),
     ("fn(x) { x == error(\"no\") or error(\"no\") < x }", "r := f(1)", []),

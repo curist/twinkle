@@ -7,12 +7,10 @@ use @std.testing.assert
 use compiler.imports
 use compiler.query.analyze
 use compiler.query.cache
-use compiler.query.diag_render
 use compiler.query.diagnostics
 use lib.source.diagnostics.{has_errors}
 use lib.source.identity
 use lib.source.overlay
-use lib.source.registry
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -54,7 +52,7 @@ fn assert_refused(marked: String, at: String, message: String, store: cache.Stor
   source := marked.slice(0, start).concat(marked.slice(start + 1, marked.len()))
   found := collect d in analyzed(source, store).diagnostics {
     span := d.kind.span()
-    "${d.kind.message()} at ${source.slice(span.start(), span.end())} ${span.start()}"
+    "${d.to_report().summary()} at ${source.slice(span.start(), span.end())} ${span.start()}"
   }
   expected := ["${message} at ${at} ${start}"]
 
@@ -198,7 +196,7 @@ test "an imported value is rebound" {
       ("use library.{ys}\nfn f() Void { ^ys[0] = 2 }\nf()\n", "ys"),
       ("use library.{n as ys}\n^ys = 2\n", "ys"),
     ],
-    "cannot rebind `ys`: it is imported from another module",
+    "cannot rebind `ys` of another module: only its own module can bind it",
   )
   try assert_all_refused(
     [
@@ -207,11 +205,11 @@ test "an imported value is rebound" {
       ("use library\n^library.p.items[0] = 2\n", "library.p"),
       ("use library\nfn f() Void { ^library.p.x = 2 }\nf()\n", "library.p"),
     ],
-    "cannot rebind `library.p`: it is imported from another module",
+    "cannot rebind `library.p` of another module: only its own module can bind it",
   )
   try assert_all_refused(
     [("use library\n^library.n = 2\n", "library.n")],
-    "cannot rebind `library.n`: it is imported from another module",
+    "cannot rebind `library.n` of another module: only its own module can bind it",
   )
 }
 
@@ -230,7 +228,7 @@ test "an exported name is bound once" {
       ("pub y := [1]\n^y = .append(2)\n", "y"),
       ("type P = .{ x: Int }\npub y := P.{ x: 1 }\n^y.x = 2\n", "y"),
     ],
-    "cannot rebind public binding 'y'",
+    "cannot rebind public binding `y`: an exported name is bound only once",
   )
 }
 
@@ -242,20 +240,11 @@ test "the help" {
     ("y := 1\nfn f() Void { y = 2 }\nf()\n", outside, "Cell<T>"),
     ("fn f(y: Int) Void { g := fn() { y = 2 }\n g() }\nf(1)\n", outside, "Cell<T>"),
     ("y := 1\ndefer y = 2\n", "bound outside of this `defer`", "Cell<T>"),
-    ("use library.{ys}\nys[0] = 2\n", "imported from another module", "Cell<T>"),
+    ("use library.{ys}\nys[0] = 2\n", "cannot rebind `ys` of another module", "Cell<T>"),
     ("pub y := 1\ny := 2\n", "cannot rebind public binding `y`", "Cell<T>"),
   ] {
     shown := collect d in analyzed(source, store).diagnostics {
-      report := diag_render.to_report(
-        d.kind,
-        .{
-          registry: registry.empty(),
-          env: .None,
-          module: .None,
-          config: .{ color: false },
-          type_names: .None,
-        },
-      )
+      report := d.to_report()
       "${report.title}: ${report.help_lines.join(" ")}"
     }
 
@@ -270,7 +259,7 @@ test "the help in the editor" {
   for (source, title) in [
     ("y := 1\nfn f() Void { y = 2 }\nf()\n", outside),
     ("pub y := 1\ny := 2\n", "cannot rebind public binding `y`"),
-    ("use library.{ys}\nys[0] = 2\n", "imported from another module"),
+    ("use library.{ys}\nys[0] = 2\n", "cannot rebind `ys` of another module"),
   ] {
     input := fn(name: String, text: String) diagnostics.DocumentInput {
       .{ uri: "file://${root}/${name}.tw", text, version: .Some(1) }
@@ -379,7 +368,7 @@ test "hidden names" {
     found := analyzed(source, store).diagnostics
 
     if found.len() > 0 {
-      try assert.fail("${found.map(fn(d) { d.kind.message() })}: ${source}")
+      try assert.fail("${found.map(fn(d) { d.to_report().summary() })}: ${source}")
     }
   }
 }
@@ -389,7 +378,7 @@ test "tuple targets" {
   store := warm_cache()
 
   for (rest, at, message) in [
-    ("(a, ^missing) = (3, \"y\")", "missing", "undefined variable: missing"),
+    ("(a, ^missing) = (3, \"y\")", "missing", "undefined variable `missing`"),
     ("(a, ^a) = (3, 4)", "a", "`a` is assigned twice"),
     ("(a, (b, ^a)) = (3, (\"y\", 4))", "a", "`a` is assigned twice"),
     ("(a, ^0) = (3, 4)", "0", "only variables can be assigned from a tuple"),
@@ -400,7 +389,11 @@ test "tuple targets" {
       "a",
       "cannot rebind `a`: it is bound outside of this function",
     ),
-    ("pub c := 1\n(^c, _) = (3, 4)", "c", "cannot rebind public binding 'c'"),
+    (
+      "pub c := 1\n(^c, _) = (3, 4)",
+      "c",
+      "cannot rebind public binding `c`: an exported name is bound only once",
+    ),
   ] {
     try assert_refused(
       "use library\nprintln(library.n)\n${start}${rest}\nprintln(a)\nprintln(b)",

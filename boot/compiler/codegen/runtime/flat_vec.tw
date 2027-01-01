@@ -191,8 +191,6 @@ fn reshaping_fns(funcs: Vector<FuncDef>, f: Family, always_copy: Bool) Vector<Fu
   }
   copies.concat([
     push_fn(f),
-    f.is_even_fn(),
-    push_leaf_fn(f),
     push_owned_fn(f, always_copy),
     concat_fn(f),
     slice_fn(f),
@@ -668,10 +666,6 @@ fn push_fn(f: Family) FuncDef {
     .concat([.I32Const(leaf_LEN), .I32LeS])
     .append(.If(.None, copy, []))
     .concat(to_tree(f, 0))
-  full_tail := field(f, pv_TAIL).concat([.ArrayLen, .I32Const(leaf_LEN), .I32Eq])
-  push := fn(name: String) Vector<Instr> {
-    [.LocalGet(0), .RefAsNonNull, .LocalGet(1), .Call("${name}${f.suffix}"), .Return]
-  }
   .{
     name: "push${f.suffix}",
     params: [f.vec_null(), f.elem],
@@ -679,42 +673,7 @@ fn push_fn(f: Family) FuncDef {
     locals: [leaf_null(f)],
     body: is_flat(f)
       .append(.If(.None, if_flat, []))
-      .concat(full_tail)
-      .append(
-        .If(
-          .None,
-          ins([.LocalGet(0), .Call("is_even${f.suffix}"), .If(.None, push("push_leaf"), [])]),
-          [],
-        ),
-      )
       .concat([.LocalGet(0), .RefAsNonNull, .LocalGet(1), .Call("push${f.suffix}_tree")]),
-  }
-}
-
-// push_leaf(vec, elem) -> vec for an even tree with a full tail, which becomes a leaf of it.
-fn push_leaf_fn(f: Family) FuncDef {
-  // L2=the tree with that leaf
-  part := fn(i: Int) Vector<Instr> {
-    [.LocalGet(2), .RefAsNonNull, .StructGet(f.vec, i)]
-  }
-  .{
-    name: "push_leaf${f.suffix}",
-    params: [f.vec_null(), f.elem],
-    results: [vec_ref(f)],
-    locals: [f.vec_null()],
-    body: field(f, pv_LEN)
-      .concat([.I32Const(leaf_LEN), .I32Sub])
-      .concat(field(f, pv_SHIFT))
-      .concat(field(f, pv_ROOT))
-      .concat(field(f, pv_TAIL))
-      .concat([.I32Const(0), .StructNew(f.vec)])
-      .concat(field(f, pv_TAIL))
-      .concat([.Call("promote_full_tail${f.suffix}"), .LocalSet(2)])
-      .concat(part(pv_LEN))
-      .concat([.I32Const(1), .I32Add])
-      .concat(part(pv_SHIFT))
-      .concat(part(pv_ROOT))
-      .concat([.LocalGet(1), .ArrayNewFixed(f.leaf, 1), .I32Const(0), .StructNew(f.vec)]),
   }
 }
 
@@ -1004,42 +963,18 @@ fn joined(f: Family, a: Vector<Instr>, b: Vector<Instr>, len_a: Int, len_b: Int,
 // The new tail holds what the tail of `a` leaves over once it is filled up to a leaf.
 fn concat_short_fn(f: Family) FuncDef {
   // L2=length of the tail of a, L3=length of b, L4=both, L5=shift, L6=root, L7=a part of both,
-  // L8=the vector up to the full leaf, L9=where the new tail starts in L4
+  // L8=where the new tail starts in L4
   in_tail := field(f, pv_LEN)
     .concat([.LocalGet(3), .I32Add])
     .concat(field(f, pv_SHIFT))
     .concat(field(f, pv_ROOT))
     .concat([.LocalGet(4), .RefAsNonNull, .I32Const(1), .StructNew(f.vec), .Return])
   both: Vector<Instr> = [.LocalGet(4), .RefAsNonNull]
-  without_tail := field(f, pv_LEN)
-    .concat([.LocalGet(2), .I32Sub])
+  one_leaf_more := field(f, pv_ROOT)
     .concat(field(f, pv_SHIFT))
-    .concat(field(f, pv_ROOT))
-    .concat([.GlobalGet("empty_leaf${f.suffix}"), .I32Const(0), .StructNew(f.vec)])
-  full_leaf: Vector<Instr> = [.LocalGet(7), .RefAsNonNull]
-  to_even := without_tail
-    .concat(full_leaf)
-    .concat([.Call("promote_full_tail${f.suffix}"), .LocalSet(8)])
-    .concat(part_of(f, 8, pv_SHIFT))
-    .append(.LocalSet(5))
-    .concat(part_of(f, 8, pv_ROOT))
-    .append(.LocalSet(6))
-  to_uneven := field(f, pv_ROOT)
-    .append(.RefAsNonNull)
-    .concat(field(f, pv_SHIFT))
-    .concat(full_leaf)
-    .concat([
-      .Call("wrap_leaf${f.suffix}"),
-      .I32Const(5),
-      .Call("concat_trees${f.suffix}"),
-      .LocalSet(5),
-      .RefCast(true, .Named(t_NODE)),
-      .LocalGet(5),
-      .Call("collapse_root${f.suffix}"),
-      .LocalSet(5),
-      .RefCast(true, .Named(t_NODE)),
-      .LocalSet(6),
-    ])
+    .concat(field(f, pv_LEN))
+    .concat([.LocalGet(2), .I32Sub, .LocalGet(7), .RefAsNonNull])
+    .concat([.Call("append_leaf${f.suffix}"), .LocalSet(5), .LocalSet(6)])
   rest: Vector<Instr> = [.LocalGet(2), .LocalGet(3), .I32Add, .I32Const(leaf_LEN), .I32Sub]
   tail_is_full := field(f, pv_TAIL)
     .append(.LocalSet(7))
@@ -1055,21 +990,12 @@ fn concat_short_fn(f: Family) FuncDef {
       .If(.None, in_tail, []),
     ])
     .concat(copy_range(f, both, [.I32Const(0)], [.I32Const(leaf_LEN)], 7))
-    .concat([.I32Const(leaf_LEN), .LocalSet(9)])
+    .concat([.I32Const(leaf_LEN), .LocalSet(8)])
   .{
     name: "concat_short${f.suffix}",
     params: [f.vec_null(), f.vec_null()],
     results: [vec_ref(f)],
-    locals: [
-      .I32,
-      .I32,
-      leaf_null(f),
-      .I32,
-      .Ref(true, .Named(t_NODE)),
-      leaf_null(f),
-      f.vec_null(),
-      .I32,
-    ],
+    locals: [.I32, .I32, leaf_null(f), .I32, .Ref(true, .Named(t_NODE)), leaf_null(f), .I32],
     body: field(f, pv_TAIL)
       .concat([
         .ArrayLen,
@@ -1080,8 +1006,8 @@ fn concat_short_fn(f: Family) FuncDef {
         .LocalSet(3),
       ])
       .concat([.LocalGet(2), .I32Const(leaf_LEN), .I32Eq, .If(.None, tail_is_full, filled_up)])
-      .concat([.LocalGet(0), .Call("is_even${f.suffix}"), .If(.None, to_even, to_uneven)])
-      .concat(copy_range(f, both, [.LocalGet(9)], rest, 7))
+      .concat(one_leaf_more)
+      .concat(copy_range(f, both, [.LocalGet(8)], rest, 7))
       .concat(field(f, pv_LEN))
       .concat([
         .LocalGet(3),

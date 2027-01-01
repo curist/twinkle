@@ -47,18 +47,9 @@ fn check(docs: Overlay, store: Store, lint_mode: Bool) ModuleResult {
 }
 
 fn shown(d: AnalysisDiag) String {
-  found := diag_render.to_report(
-    d.kind,
-    .{
-      registry: registry.empty(),
-      env: .None,
-      module: .None,
-      config: report.default_config(),
-      type_names: .Some(d.type_names),
-    },
-  )
+  found := d.to_report()
   labels := collect l in found.labels {
-    "${l.span.start}-${l.span.end} ${l.label.unwrap_or("")}"
+    "${l.span.start()}-${l.span.end()} ${l.label.unwrap_or("")}"
   }
   "  ${d.identity.path} ${d.stage} ${found.title}: ${labels.join("; ")} ${found.help_lines.join(
     " / ",
@@ -67,7 +58,7 @@ fn shown(d: AnalysisDiag) String {
 
 fn messages(r: ModuleResult) String {
   lints := collect l in r.lints {
-    "  ${l.path} ${l.finding.span.start} ${l.finding.message}"
+    "  ${l.path} ${l.finding.span.start()} ${l.finding.message}"
   }
   rewrites := collect w in r.rewrites {
     "  ${w.path} ${w.rewrite.span().start} ${w.rewrite.message()}"
@@ -93,9 +84,9 @@ fn broken(text: String) (String, String) {
     .StringLit => "1",
     _ => names[below(names.len())].text,
   }
-  start := at.span.start
+  start := at.span.start()
   (
-    text.slice(0, start).concat(other).concat(text.slice(at.span.end, text.len())),
+    text.slice(0, start).concat(other).concat(text.slice(at.span.end(), text.len())),
     "${start}: ${at.text} -> ${other}",
   )
 }

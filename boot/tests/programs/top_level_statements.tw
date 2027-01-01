@@ -7,6 +7,7 @@ use @std.testing.assert
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -51,7 +52,7 @@ fn messages(source: String) Vector<String> {
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,
   ) {
-    d.message()
+    diag_render.summary(d)
   }
 }
 
@@ -307,7 +308,7 @@ test "the annotation that is missing" {
       _ => false,
     }
   }) {} else {
-    try assert.fail("${found.map(fn(d) { d.message() })}")
+    try assert.fail("${found.map(fn(d) { diag_render.summary(d) })}")
   }
 }
 
@@ -365,12 +366,12 @@ test "a statement only knows those before it" {
     "x: Int = later\nlater := 3",
     "g := fn() { later }\nlater := 3",
   ] {
-    try assert_rejected(.{ values: "", functions: [], uses }, "undefined variable: later")
+    try assert_rejected(.{ values: "", functions: [], uses }, "undefined variable `later`")
   }
 
   try assert_rejected(
     .{ values: "", functions: [], uses: "g := fn(n: Int) { if n == 0 { 0 } else { g(n - 1) } }" },
-    "undefined variable: g",
+    "undefined variable `g`",
   )
 }
 

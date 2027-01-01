@@ -6,6 +6,7 @@ use @std.testing.assert
 
 use compiler.checker
 use compiler.parser
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -26,7 +27,7 @@ fn messages(source: String) Vector<String> {
   collect d in resolved.diagnostics.concat(
     checker.check(parsed.value, resolved.env, false).diagnostics,
   ) {
-    d.message()
+    diag_render.summary(d)
   }
 }
 
@@ -229,7 +230,7 @@ test "errors" {
       "fn all<B>(x: B) B { make(1)(x) }\nfn make<A>(x: A) { fn(y) { if yes { y } else { x } } }\nyes := true",
       "type mismatch",
     ),
-    ("ok := 1.foo().all(fn(x) { x > 0 })", "no method 'foo'"),
+    ("ok := 1.foo().all(fn(x) { x > 0 })", "no method `foo`"),
   ] {
     try assert_message(source, message)
   }
