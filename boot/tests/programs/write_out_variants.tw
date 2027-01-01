@@ -266,6 +266,17 @@ test "`twk fix` changes the file" {
   }
 }
 
+test "`twk fix` in a file that imports the enum" {
+  text := "use kinds.{Kind}\n\nfn f(k: Kind) Int {\n  case k {\n    .A => 1,\n    _ => 0,\n  }\n}\n"
+  folder := try disk_project.write_files(
+    "fix_command_imports",
+    [("main.tw", text), ("kinds.tw", "pub type Kind = { A, B, C }\n"), ("twinkle.toml", "")],
+  )
+  file := "${folder}/main.tw"
+  _ := try fix.fix_at(.{ file, line: 6, column: .None })
+  try assert.equal(fs.read_text(file).unwrap_or(""), text.replace("_ =>", ".B | .C =>"))
+}
+
 test "`twk fix` asks for a column if there are several" {
   text := "type T = { A, B, C }\nfn f(t: T) Int { case t { .A => 1, _ => 0 } }\nfn g(t: T, u: T) Int { case t { .A => 1, _ => case u { .A => 1, _ => 0 } } }\n"
   place := fn(line: Int, column: Int?) { fix.Place.{ file: "/fix/main.tw", line, column } }
@@ -273,6 +284,14 @@ test "`twk fix` asks for a column if there are several" {
   try assert.equal((try place(3, .None).offers(text)).len(), 2)
   column := text.lines()[2].index_of("_ =>").unwrap() + 1
   try assert.equal((try place(3, .Some(column)).offers(text)).len(), 1)
+}
+
+test "`twk fix` for a file that is in no project" {
+  for file in ["/fix/main.tw", "main.tw", "fix/main.tw"] {
+    text := "type T = { A, B, C }\nfn f(t: T) Int { case t { } }\n"
+    found := try fix.Place.{ file, line: 2, column: .None }.offers(text)
+    try assert.equal((file, found.map(fn(o) { o.title })), (file, ["add missing arms: .A, .B, .C"]))
+  }
 }
 
 test "the place for `twk fix`" {

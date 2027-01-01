@@ -2,10 +2,12 @@
 //! `_` stands for. It is for those who work without an editor.
 
 use @std.fs
+use @std.path
 use @std.proc
 
 use commands.common.{display_path, exit_usage_error, get_positional}
 use commands.lint.{apply_to_files}
+use compiler.module_compiler.{abspath}
 use compiler.query.cache
 use compiler.query.semantic
 use compiler.query.write_out.{write_out}
@@ -40,12 +42,12 @@ pub fn parse_place(text: String) Place!String {
 
 /// What can be changed at a place of a file that has this text. Without a column, all that is on the line counts.
 pub fn offers(place: Place, text: String) Vector<SuggestedFix>!String {
-  id := identity.from_path(place.file)
+  id := identity.from_path(abspath(place.file))
   snap := semantic.snapshot_workspace_for_editor(
     cache.empty(),
     .{
       entry_uri: id.uri,
-      project_root: loader.find_project_root(id.path),
+      project_root: loader.find_project_root(path.dirname(id.path)),
       open_documents: [.{ uri: id.uri, text, version: .None }],
     },
   )
