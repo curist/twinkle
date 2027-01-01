@@ -6,7 +6,9 @@
 //! pass such a use is a plain `AGlobalFunc` operand, which lets the optimizer call it
 //! directly. After it, `AGlobalFunc` is only ever the callee of a call.
 
-use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, FieldAtom, IndexKind}
+use compiler.anf.{
+  AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom, IndexKind,
+}
 use compiler.backend.callable_targets as callable_targets
 use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry}
@@ -16,7 +18,7 @@ use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bodies, change_bodies}
+use compiler.opt.analysis.{bodies}
 use compiler.parts
 use compiler.raw_key.{raw_key_of}
 use compiler.resolver.{ResolvedEnv}
@@ -524,21 +526,32 @@ fn rewrite_op(local: LocalId, op: AnfOp, sp: Span, out: Rewritten) Rewritten {
       sp,
       out,
     ),
+    .AIf(cond_e, then_e, else_e) => {
+      then_r := rewrite_expr(then_e, out.ctx)
+      else_r := rewrite_expr(else_e, then_r.ctx)
+      out.ctx = else_r.ctx
+      out.bind(local, .AIf(cond_e, then_r.expr, else_r.expr), sp)
+    },
+    .AMatch(scrutinee, arms) => {
+      cur_ctx := out.ctx
+      new_arms := collect arm in arms {
+        arm_r := rewrite_expr(arm.body, cur_ctx)
+        cur_ctx = arm_r.ctx
+        AnfMatchArm.{ pattern: arm.pattern, body: arm_r.expr }
+      }
+      out.ctx = cur_ctx
+      out.bind(local, .AMatch(scrutinee, new_arms), sp)
+    },
+    .ALoop(inner) => {
+      inner_r := rewrite_expr(inner, out.ctx)
+      out.ctx = inner_r.ctx
+      out.bind(local, .ALoop(inner_r.expr), sp)
+    },
     .ADefer(_) => error(
       "ADefer must be eliminated before boundary insertion (Phase D precondition)",
     ),
-    _ => {
-      (changed, ctx) := change_bodies(
-        op,
-        out.ctx,
-        fn(ctx, body) {
-          r := rewrite_expr(body, ctx)
-          (r.expr, r.ctx)
-        },
-      )
-      out.ctx = ctx
-      out.bind(local, changed, sp)
-    },
+    // All other ops pass through unchanged
+    _ => out.bind(local, op, sp),
   }
 }
 

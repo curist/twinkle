@@ -4,7 +4,7 @@ use @std.testing.assert
 
 use compiler.anf.{AnfExpr, AnfOp}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.opt.analysis.{bodies, change_bodies, map_bodies}
+use compiler.opt.analysis.{bodies, map_bodies}
 use compiler.type_util.{contains_var, subst_type_params, type_parts}
 
 // These have no text of their own.
@@ -116,22 +116,5 @@ test "the bodies of an operation are the same for all that ask" {
     try same(bodies(op), inside)
     try same(bodies(map_bodies(op, fn(_) { other })), inside.map(fn(_) { other }))
     try same(map_bodies(op, fn(body) { body }), op)
-
-    // Each body sees what the one before it gave on.
-    (changed, seen) := change_bodies(
-      op,
-      [],
-      fn(seen: Vector<AnfExpr>, body) {
-        (number(seen.len()), seen.append(body))
-      },
-    )
-    try same(seen, inside)
-    try same(
-      bodies(changed),
-      collect i in 0..inside.len() {
-        number(i)
-      },
-    )
-    try same(map_bodies(changed, fn(_) { other }), map_bodies(op, fn(_) { other }))
   }
 }

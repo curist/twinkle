@@ -2,9 +2,8 @@
 //!
 //! A division that traps is left as it is: it traps when it runs, not in the compiler.
 
-use compiler.anf.{AnfExpr, AnfOp, Atom, Binding, bind_all}
+use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp, Atom, Binding, bind_all}
 use compiler.core_ir.{BinOp, UnOp}
-use compiler.opt.analysis.{change_bodies}
 
 pub type FoldResult = .{ expr: AnfExpr, changed: Bool }
 
@@ -16,18 +15,12 @@ pub fn constant_fold(expr: AnfExpr) FoldResult {
   for true {
     case rest {
       .Let(local, op, sp, body) => {
-        case try_fold_op(op) {
-          .Some(folded) => {
-            bindings = .append(.{ local, op: .AInit(folded), sp })
-            changed = true
-          },
-          .None => {
-            (new_op, now_changed) := change_bodies(op, changed, fold_body)
-            bindings = .append(.{ local, op: new_op, sp })
-            changed = now_changed
-          },
+        r := case try_fold_op(op) {
+          .Some(folded) => OpFoldResult.{ op: .AInit(folded), changed: true },
+          .None => constant_fold_op(op),
         }
-
+        bindings = .append(.{ local, op: r.op, sp })
+        changed = changed or r.changed
         rest = body
       },
       _ => break,
@@ -35,11 +28,6 @@ pub fn constant_fold(expr: AnfExpr) FoldResult {
   }
 
   .{ expr: bind_all(bindings, rest), changed }
-}
-
-fn fold_body(changed: Bool, body: AnfExpr) (AnfExpr, Bool) {
-  r := constant_fold(body)
-  (r.expr, changed or r.changed)
 }
 
 fn try_fold_op(op: AnfOp) Atom? {
@@ -150,6 +138,41 @@ fn fold_unop(op: UnOp, inner: Atom) Atom? {
       .ALitBool(b) => .Some(.ALitBool(!b)),
       _ => .None,
     },
+  }
+}
+
+// ── Recurse into sub-expressions ────────────────────────────────────
+type OpFoldResult = .{ op: AnfOp, changed: Bool }
+
+fn constant_fold_op(op: AnfOp) OpFoldResult {
+  case op {
+    .AIf(cond_e, then_e, else_e) => {
+      then_r := constant_fold(then_e)
+      else_r := constant_fold(else_e)
+      .{ op: .AIf(cond_e, then_r.expr, else_r.expr), changed: then_r.changed or else_r.changed }
+    },
+    .AMatch(scrutinee, arms) => {
+      changed := false
+      new_arms: Vector<AnfMatchArm> = collect arm in arms {
+        r := constant_fold(arm.body)
+
+        if r.changed {
+          changed = true
+        }
+
+        AnfMatchArm.{ pattern: arm.pattern, body: r.expr }
+      }
+      .{ op: .AMatch(scrutinee, new_arms), changed }
+    },
+    .ALoop(body) => {
+      r := constant_fold(body)
+      .{ op: .ALoop(r.expr), changed: r.changed }
+    },
+    .ADefer(inner) => {
+      r := constant_fold(inner)
+      .{ op: .ADefer(r.expr), changed: r.changed }
+    },
+    _ => .{ op, changed: false },
   }
 }
 

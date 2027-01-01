@@ -272,49 +272,6 @@ pub fn map_bodies(op: AnfOp, f: fn(AnfExpr) AnfExpr) AnfOp {
   }
 }
 
-/// Like `map_bodies`, with something that goes from each body to the next one and comes back at the end.
-pub fn change_bodies<A>(op: AnfOp, acc: A, f: fn(A, AnfExpr) (AnfExpr, A)) (AnfOp, A) {
-  case op {
-    .AIf(c, a, b) => {
-      (new_a, after_a) := f(acc, a)
-      (new_b, after_b) := f(after_a, b)
-      (.AIf(c, new_a, new_b), after_b)
-    },
-    .AMatch(s, arms) => {
-      new_arms := collect arm in arms {
-        (body, next) := f(acc, arm.body)
-        acc = next
-        arm.body = body
-        arm
-      }
-      (.AMatch(s, new_arms), acc)
-    },
-    .ALoop(body) => {
-      (new_body, next) := f(acc, body)
-      (.ALoop(new_body), next)
-    },
-    .ADefer(body) => {
-      (new_body, next) := f(acc, body)
-      (.ADefer(new_body), next)
-    },
-    .ACall(_, _) => (op, acc),
-    .ABinOp(_, _, _, _) => (op, acc),
-    .AUnOp(_, _, _) => (op, acc),
-    .AMakeClosure(_, _) => (op, acc),
-    .ARecord(_, _) => (op, acc),
-    .ARecordGet(_, _, _) => (op, acc),
-    .ARecordUpdate(_, _, _, _) => (op, acc),
-    .AVariant(_, _, _) => (op, acc),
-    .AArrayLit(_) => (op, acc),
-    .AIndex(_, _, _, _) => (op, acc),
-    .AInit(_) => (op, acc),
-    .AAssign(_, _) => (op, acc),
-    .AGlobalSet(_, _) => (op, acc),
-    .AWrapAnyref(_, _) => (op, acc),
-    .AUnwrapAnyref(_, _) => (op, acc),
-  }
-}
-
 /// `op` with each of its operands replaced, but for those in its bodies and what it captures.
 pub fn map_operands(op: AnfOp, f: fn(Atom) Atom) AnfOp {
   case op {
