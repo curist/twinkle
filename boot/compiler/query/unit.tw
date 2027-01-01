@@ -576,7 +576,6 @@ fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) c
     uses.from_occurrences(
       canonical,
       occurrence_build.occurrences(canonical, uri, parsed.module, checked),
-      occurrence_build.catch_alls_of(canonical, parsed.module, checked),
     ),
   )
 }

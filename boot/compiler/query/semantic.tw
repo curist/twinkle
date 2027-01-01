@@ -89,7 +89,7 @@ pub fn occurrences_of(store: cache.Store, module: String) OccurrenceIndex? {
 }
 
 /// A module and where it uses what other modules can use too. `text` has the names.
-pub type ModuleUses = .{ uri: String, text: String, uses: Uses }
+pub type ModuleUses = .{ path: String, uri: String, text: String, uses: Uses }
 
 /// All modules that the store has a syntax tree of.
 pub fn uses_of_modules(store: cache.Store) Vector<ModuleUses> {
@@ -99,11 +99,11 @@ pub fn uses_of_modules(store: cache.Store) Vector<ModuleUses> {
 
       // It is open, or its check found errors.
       .None => case occurrences_of(store, module) {
-        .Some(index) => uses.from_occurrences(module, index.occurrences, index.catch_alls),
+        .Some(index) => uses.from_occurrences(module, index.occurrences),
         .None => continue,
       },
     }
-    .{ uri: identity.from_path(module).uri, text: parsed.value.source, uses: found }
+    .{ path: module, uri: identity.from_path(module).uri, text: parsed.value.source, uses: found }
   }
 }
 

@@ -11,12 +11,12 @@ use lib.source.span.{Span}
 /// `without` has the variants that earlier arms take whatever is in them. All others can come here.
 pub type CatchAll = .{ place: Span, of_type: TypeId, without: Vector<String> }
 
-type Ctx = .{ coverage: CoverageCtx, type_map: Dict<Int, MonoType> }
+type Ctx = .{ coverage: CoverageCtx }
 
 /// The search ends after this many combinations of variants in one `case`. It is far more than an error would list.
 max_missing := 10000
 
-fn new_ctx(env: ResolvedEnv, type_map: Dict<Int, MonoType>) Ctx {
+fn new_ctx(env: ResolvedEnv) Ctx {
   .{
     coverage: .{
       env,
@@ -24,23 +24,47 @@ fn new_ctx(env: ResolvedEnv, type_map: Dict<Int, MonoType>) Ctx {
       qualifier_fits: fn(_, _) { true },
       max_missing,
     },
-    type_map,
   }
 }
 
 pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType>) Vector<CatchAll> {
-  ctx := new_ctx(env, type_map)
+  ctx := new_ctx(env)
+  cases_of(module).flat_map(fn(c) {
+    case type_map[c.scrutinee.id] {
+      .Some(ty) => ctx.in_arms(c.arms, env.expand_aliases(ty)),
+      .None => [],
+    }
+  })
+}
+
+/// Whether `catch_alls` can have a pattern for an enum whose variants the module names at the places `named`. This needs no
+/// types, so most modules need not be checked for a search. What is left for a `_` is told apart by its variant only if one
+/// is named in the same `case`, or if nothing stands before the `_`.
+pub fn may_have(module: Module, named: Vector<Span>) Bool {
+  cases_of(module).any(fn(c) {
+    patterns := c.arms.map(fn(arm) { arm.pattern })
+
+    case patterns.first() {
+      .Some(first) => is_catch_all(first.alternatives()[0])
+        or named.any(fn(place) {
+          patterns.any(fn(p) { p.span.contains(place.start()) })
+        })
+        and patterns.any(has_catch_all),
+      .None => false,
+    }
+  })
+}
+
+type Case = .{ scrutinee: Expr, arms: Vector<CaseArm> }
+
+fn cases_of(module: Module) Vector<Case> {
   module.items.fold(
     [],
-    fn(found: Vector<CatchAll>, item) {
+    fn(found: Vector<Case>, item) {
       case item {
-        .Function(decl) => ctx.in_block(found, decl.body),
-        .Type(decl) => decl.default_values().fold(found, fn(acc, e) { ctx.in_expr(acc, e) }),
-        .Stmt(stmt) => stmt.fold_stmt(
-          found,
-          fn(acc, e) { ctx.in_expr(acc, e) },
-          fn(acc, b) { ctx.in_block(acc, b) },
-        ),
+        .Function(decl) => in_block(found, decl.body),
+        .Type(decl) => decl.default_values().fold(found, in_expr),
+        .Stmt(stmt) => stmt.fold_stmt(found, in_expr, in_block),
         .Use(_) => found,
         .ExternFunction(_) => found,
         .ExternType(_) => found,
@@ -50,27 +74,17 @@ pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType
   )
 }
 
-fn in_block(ctx: Ctx, found: Vector<CatchAll>, block: Block) Vector<CatchAll> {
-  on_expr := fn(acc: Vector<CatchAll>, e: Expr) { ctx.in_expr(acc, e) }
-  block.fold_block(
-    found,
-    fn(acc, stmt) {
-      stmt.fold_stmt(acc, on_expr, fn(inner, b) { ctx.in_block(inner, b) })
-    },
-    on_expr,
-  )
+fn in_block(found: Vector<Case>, block: Block) Vector<Case> {
+  block.fold_block(found, fn(acc, stmt) { stmt.fold_stmt(acc, in_expr, in_block) }, in_expr)
 }
 
-fn in_expr(ctx: Ctx, found: Vector<CatchAll>, expr: Expr) Vector<CatchAll> {
+fn in_expr(found: Vector<Case>, expr: Expr) Vector<Case> {
   case expr.kind {
-    .Case(scrutinee, arms, _) => case ctx.type_map[scrutinee.id] {
-      .Some(ty) => found = .concat(ctx.in_arms(arms, ctx.coverage.env.expand_aliases(ty))),
-      .None => {},
-    },
+    .Case(scrutinee, arms, _) => found = .append(.{ scrutinee, arms }),
     _ => {},
   }
 
-  expr.fold_parts(found, fn(acc, e) { ctx.in_expr(acc, e) }, fn(acc, b) { ctx.in_block(acc, b) })
+  expr.fold_parts(found, in_expr, in_block)
 }
 
 fn in_arms(ctx: Ctx, arms: Vector<CaseArm>, ty: MonoType) Vector<CatchAll> {
@@ -289,7 +303,7 @@ fn in_pattern(ctx: Ctx, pattern: Pattern, left: Vector<MissingPattern>, ty: Mono
 pub fn taken_at(patterns: Vector<Pattern>, ty: MonoType, env: ResolvedEnv, at: Int) Vector<
   MissingPattern,
 >? {
-  ctx := new_ctx(env, Dict.new())
+  ctx := new_ctx(env)
   of_type := env.expand_aliases(ty)
   pattern := try patterns.last()
 

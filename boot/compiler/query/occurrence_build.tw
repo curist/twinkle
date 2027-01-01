@@ -69,9 +69,7 @@ pub fn build_lexical(mod: String, uri: String, module: Module) occ.OccurrenceInd
 /// Build a fully enriched occurrence index using resolver/checker metadata.
 pub fn build(mod: String, uri: String, module: Module, env: ResolvedEnv, typed: CheckResult) occ.OccurrenceIndex {
   ctx := with_types(mod, uri, env, typed)
-  index := ctx.walk_module(module).indexed(ctx)
-  index.catch_alls = catch_alls_of(mod, module, typed)
-  index
+  ctx.walk_module(module).indexed(ctx)
 }
 
 /// The occurrences that the index of `build` has, in no order.

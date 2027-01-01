@@ -28,7 +28,7 @@ fn store() cache.Store {
 
 fn test_same_as_index() Void!String {
   index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
-  found := uses.from_occurrences("/p/main.tw", index.occurrences, index.catch_alls)
+  found := uses.from_occurrences("/p/main.tw", index.occurrences)
   seen: Dict<String, Bool> = Dict.new()
 
   for site in index.occurrences {
@@ -73,8 +73,29 @@ fn test_same_as_index() Void!String {
 
 fn test_unknown_symbol() Void!String {
   index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
-  found := uses.from_occurrences("/p/main.tw", index.occurrences, index.catch_alls)
+  found := uses.from_occurrences("/p/main.tw", index.occurrences)
   assert.equal(found.of_symbol(SymbolKey.Function("/p/main.tw", "missing")).len(), 0)
+}
+
+// `Turn` has a `Left` too.
+fn test_of_variants() Void!String {
+  index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
+  found := uses.from_occurrences("/p/main.tw", index.occurrences)
+  starts := fn(type_name: String) {
+    found.of_variants("/p/main.tw", type_name).map(fn(place) { place.start() })
+  }
+  at := fn(text: String, name: String) { source.index_of(text).unwrap()
+    + text.index_of(name).unwrap() }
+
+  try assert.equal(
+    starts("Side"),
+    [at("Side = { Left", "Left"), at("Right(Int)", "Right"), at(".Right(3)", "Right")],
+  )
+  try assert.equal(
+    starts("Turn"),
+    [at("Turn = { Left", "Left"), at("Back }", "Back"), at("held: .Left", "Left")],
+  )
+  assert.equal(starts("Door"), [])
 }
 
 pub fn suite() runner.Suite {
@@ -82,4 +103,5 @@ pub fn suite() runner.Suite {
     .suite("uses")
     .test("say the same as the index", test_same_as_index)
     .test("a symbol that the module does not use", test_unknown_symbol)
+    .test("the variants of one enum", test_of_variants)
 }
