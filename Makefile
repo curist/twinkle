@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes long-tests-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes made-text-mistakes pattern-alternatives-mistakes variants-without-name-mistakes inside-expressions-mistakes write-out-variants-mistakes no-variants-mistakes bits-of-bools-mistakes shared-walks-mistakes named-arguments-mistakes field-defaults-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes texts-mistakes made-text-mistakes long-tests-mistakes pattern-alternatives-mistakes variants-without-name-mistakes inside-expressions-mistakes write-out-variants-mistakes no-variants-mistakes bits-of-bools-mistakes shared-walks-mistakes named-arguments-mistakes field-defaults-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -22,6 +22,7 @@ help:
 	@printf '  make records-in-variables-mistakes  Check that the tests of that pass notice mistakes in it\n'
 	@printf '  make record-parameters-mistakes  Check that the tests of second versions that take fields notice mistakes\n'
 	@printf '  make record-results-mistakes  Check that the tests of functions that return fields notice mistakes\n'
+	@printf '  make texts-mistakes     Check that the tests of comparing, joining and quoting strings notice mistakes\n'
 	@printf '  make concat-mistakes    Check that the tests of `+` between strings, vectors and own types notice mistakes\n'
 	@printf '  make made-text-mistakes  Check that the tests of the text made for records and enums notice mistakes\n'
 	@printf '  make symbol-names-mistakes  Check that the tests of the names in the output notice mistakes\n'
@@ -89,9 +90,10 @@ seed-test:
 mistakes-test: target/twk
 	python3 tools/compiler_mistakes_test.py
 
-# The examples of the documentation compile, with the target/twk that exists.
+# The examples of the documentation compile, with the target/twk that exists, and its tables have the names of the library.
 doc-examples:
 	python3 tools/check_doc_examples.py
+	python3 tools/check_api_names.py
 
 # Random programs with a known outcome (tools/program_fuzz/README.md), for the target/twk that
 # exists. Example: make fuzz FUZZ_FLAGS="--seconds 600"
@@ -120,6 +122,10 @@ record-results-mistakes:
 # target/twk that exists.
 concat-mistakes:
 	python3 tools/concat_mistakes.py
+
+# Mistakes in how strings are compared, joined and quoted, each of which the tests of the library have to notice.
+texts-mistakes:
+	python3 tools/texts_mistakes.py
 
 # Mistakes in the text that the compiler makes for records and enums, each of which the tests have to
 # notice, for the target/twk that exists.

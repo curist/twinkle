@@ -123,14 +123,14 @@ pub fn find_all(re: Regexp, s: String) Iterator<Match> {
   )
 }
 
-/// Replace the first match of `re` in `s` with `repl` (`$0..$9`, `$$`).
-pub fn replace(re: Regexp, s: String, repl: String) String {
-  replace_n(re, s, repl, 1)
+/// Replace the first match of `re` in `s` with `replacement` (`$0..$9`, `$$`).
+pub fn replace(re: Regexp, s: String, replacement: String) String {
+  replace_n(re, s, replacement, 1)
 }
 
-/// Replace every match of `re` in `s` with `repl` (`$0..$9`, `$$`).
-pub fn replace_all(re: Regexp, s: String, repl: String) String {
-  replace_n(re, s, repl, -1)
+/// Replace every match of `re` in `s` with `replacement` (`$0..$9`, `$$`).
+pub fn replace_all(re: Regexp, s: String, replacement: String) String {
+  replace_n(re, s, replacement, -1)
 }
 
 // limit < 0 means unlimited. Copies the gap before each match, emits the
@@ -243,13 +243,13 @@ fn materialize(
   Match.{ start: slots[0], end: slots[1], groups, group_names }
 }
 
-/// The i-th group: `group(0)` is the whole match. `.None` if `i` is out of
+/// A group: `group(0)` is the whole match. `.None` if `index` is out of
 /// range or that group did not participate.
-pub fn group(m: Match, i: Int) String? {
-  if i < 0 or i >= m.groups.len() {
+pub fn group(m: Match, index: Int) String? {
+  if index < 0 or index >= m.groups.len() {
     .None
   } else {
-    m.groups[i]
+    m.groups[index]
   }
 }
 

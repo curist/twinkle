@@ -25,19 +25,19 @@ pub type I64View = i64view_mod.I64View
 
 pub type F64View = f64view_mod.F64View
 
-/// Allocate an uninitialized `nbytes`-byte region. Must be freed with `free`.
+/// Allocate an uninitialized `size`-byte region. Must be freed with `free`.
 /// Traps on a negative request or one too large to address (linear-memory
 /// pointers are 32-bit), since the raw allocator's ABI narrows `Int` to i32.
-pub fn new(nbytes: Int) Buffer {
-  if nbytes < 0 {
+pub fn new(size: Int) Buffer {
+  if size < 0 {
     error("Buffer.new: negative size")
   }
 
-  if nbytes > 0x70000000 {
+  if size > 0x70000000 {
     error("Buffer.new: size too large")
   }
 
-  .{ ptr: __buf_alloc(nbytes), size: nbytes, frees: Cell.new(0) }
+  .{ ptr: __buf_alloc(size), size, frees: Cell.new(0) }
 }
 
 /// Allocate and copy a byte vector into linear memory.
@@ -84,73 +84,73 @@ pub fn to_bytes(b: Buffer) Vector<Byte> {
   __buf_load_bytes(b.ptr, b.size)
 }
 
-/// Decode `len` bytes starting at byte offset `off` directly into a `String`,
+/// Decode `len` bytes starting at byte offset `offset` directly into a `String`,
 /// skipping the UTF-8 validation that `String.from_utf8` pays. The bytes must be valid UTF-8 and in-bounds.
-pub fn to_string(b: Buffer, off: Int, len: Int) String {
-  String.from_mem(b.ptr + off, len)
+pub fn to_string(b: Buffer, offset: Int, len: Int) String {
+  String.from_mem(b.ptr + offset, len)
 }
 
-/// Byte read at `off` (byte offset). Unchecked against `len`.
-pub fn get_u8(b: Buffer, off: Int) Byte {
-  case Byte.from_int(__buf_load_u8(b.ptr, off)) {
+/// Byte read at `offset` (byte offset). Unchecked against `len`.
+pub fn get_u8(b: Buffer, offset: Int) Byte {
+  case Byte.from_int(__buf_load_u8(b.ptr, offset)) {
     .Some(byte) => byte,
     .None => error("buffer get_u8: byte out of range"),
   }
 }
 
-/// Byte write at `off` (byte offset).
-pub fn set_u8(b: Buffer, off: Int, v: Byte) {
-  __buf_store_u8(b.ptr, off, v.to_int())
+/// Byte write at `offset` (byte offset).
+pub fn set_u8(b: Buffer, offset: Int, value: Byte) {
+  __buf_store_u8(b.ptr, offset, value.to_int())
 }
 
-/// Store the low 8 bits of `v` at byte offset `off`. The raw-`Int` counterpart
+/// Store the low 8 bits of `value` at byte offset `offset`. The raw-`Int` counterpart
 /// to `set_u8`, paralleling `set_u32`/`set_i64`/`set_f64` (which also take a bare
 /// scalar). For hot codec loops that already hold the value as an `Int`: `set_u8`
 /// would force an `Int -> Byte -> Int` round-trip plus an `Option<Byte>` alloc per
 /// store (from `Byte.from_int(..).unwrap()`); this skips both.
-pub fn set_byte(b: Buffer, off: Int, v: Int) {
-  __buf_store_u8(b.ptr, off, v)
+pub fn set_byte(b: Buffer, offset: Int, value: Int) {
+  __buf_store_u8(b.ptr, offset, value)
 }
 
-/// 32-bit unsigned little-endian read at byte offset `off` (unaligned ok).
-pub fn get_u32(b: Buffer, off: Int) Int {
-  __buf_load_u32(b.ptr, off)
+/// 32-bit unsigned little-endian read at byte offset `offset` (unaligned ok).
+pub fn get_u32(b: Buffer, offset: Int) Int {
+  __buf_load_u32(b.ptr, offset)
 }
 
-/// 32-bit little-endian write (low 32 bits of `v`) at byte offset `off`.
-pub fn set_u32(b: Buffer, off: Int, v: Int) {
-  __buf_store_u32(b.ptr, off, v)
+/// 32-bit little-endian write (low 32 bits of `value`) at byte offset `offset`.
+pub fn set_u32(b: Buffer, offset: Int, value: Int) {
+  __buf_store_u32(b.ptr, offset, value)
 }
 
-/// i64 read at byte offset `off` (little-endian, unaligned ok).
-pub fn get_i64(b: Buffer, off: Int) Int {
-  __buf_load_i64(b.ptr, off)
+/// i64 read at byte offset `offset` (little-endian, unaligned ok).
+pub fn get_i64(b: Buffer, offset: Int) Int {
+  __buf_load_i64(b.ptr, offset)
 }
 
-pub fn set_i64(b: Buffer, off: Int, v: Int) {
-  __buf_store_i64(b.ptr, off, v)
+pub fn set_i64(b: Buffer, offset: Int, value: Int) {
+  __buf_store_i64(b.ptr, offset, value)
 }
 
-/// f64 read at byte offset `off`.
-pub fn get_f64(b: Buffer, off: Int) Float {
-  __buf_load_f64(b.ptr, off)
+/// f64 read at byte offset `offset`.
+pub fn get_f64(b: Buffer, offset: Int) Float {
+  __buf_load_f64(b.ptr, offset)
 }
 
-pub fn set_f64(b: Buffer, off: Int, v: Float) {
-  __buf_store_f64(b.ptr, off, v)
+pub fn set_f64(b: Buffer, offset: Int, value: Float) {
+  __buf_store_f64(b.ptr, offset, value)
 }
 
-/// Element-indexed byte view over `[byte_off, byte_off + count)`.
-pub fn view_u8(b: Buffer, byte_off: Int, count: Int) U8View {
-  u8view_mod.new(b.ptr, byte_off, count)
+/// Element-indexed byte view over `[byte_offset, byte_offset + count)`.
+pub fn view_u8(b: Buffer, byte_offset: Int, count: Int) U8View {
+  u8view_mod.new(b.ptr, byte_offset, count)
 }
 
-/// Element-indexed i64 view; `count` is in elements, `byte_off` in bytes.
-pub fn view_i64(b: Buffer, byte_off: Int, count: Int) I64View {
-  i64view_mod.new(b.ptr, byte_off, count)
+/// Element-indexed i64 view; `count` is in elements, `byte_offset` in bytes.
+pub fn view_i64(b: Buffer, byte_offset: Int, count: Int) I64View {
+  i64view_mod.new(b.ptr, byte_offset, count)
 }
 
-/// Element-indexed f64 view; `count` is in elements, `byte_off` in bytes.
-pub fn view_f64(b: Buffer, byte_off: Int, count: Int) F64View {
-  f64view_mod.new(b.ptr, byte_off, count)
+/// Element-indexed f64 view; `count` is in elements, `byte_offset` in bytes.
+pub fn view_f64(b: Buffer, byte_offset: Int, count: Int) F64View {
+  f64view_mod.new(b.ptr, byte_offset, count)
 }

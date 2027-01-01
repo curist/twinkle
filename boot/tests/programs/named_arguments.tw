@@ -54,10 +54,15 @@ test "where arguments can have names" {
 
 test "mistakes" {
   for (call, expected) in [
-    ("show(1, d: \"b\", c: true)", ["`show` has no parameter `d`"]),
+    ("show(1, d: \"b\", c: true)", ["`show` has no parameter `d`\nhelp: did you mean `b`?"]),
     ("moved(p, 1, timess: 2)", ["`moved` has no parameter `timess`\nhelp: did you mean `times`?"]),
     // All that is wrong, and nothing that only follows from it.
-    ("show(x: 1, y: 2)", ["`show` has no parameter `x`", "`show` has no parameter `y`"]),
+    (
+      "show(x: 1, y: 2)",
+      collect name in ["x", "y"] {
+        "`show` has no parameter `${name}`\nhelp: these parameters have no value yet: `a`, `b`, `c`"
+      },
+    ),
     (
       "show(b: \"b\", 1, true)",
       collect _ in 0..2 {
@@ -89,6 +94,33 @@ test "mistakes" {
   ] {
     try assert.equal(errors_of("${declared}\n_ := ${call}"), expected)
   }
+}
+
+test "a name that is not at all like the right one" {
+  for (call, function, name, help) in [
+    // Only one parameter is left.
+    ("[1].sort_by(cmp: Int.compare)", "sort_by", "cmp", "did you mean `compare`?"),
+    ("[1].contains(elem: 1)", "contains", "elem", "did you mean `value`?"),
+    ("show(1, \"b\", on: true)", "show", "on", "did you mean `c`?"),
+    // Of several it is the similar one.
+    ("\"x\".replace(new_s: \"b\", old: \"a\")", "replace", "new_s", "did you mean `new`?"),
+    ("moved(p, tims: 1, dx: 2)", "moved", "tims", "did you mean `times`?"),
+    // One that has its value is not meant, although it is similar.
+    ("show(1, a2: 1, c: true)", "show", "a2", "did you mean `b`?"),
+    ("Dict.new().set(k: 1, value: 1)", "set", "k", "did you mean `key`?"),
+    ("moved(p, x: 1, 2)", "moved", "x", "these parameters have no value yet: `dx`, `times`"),
+  ] {
+    try assert.equal(
+      errors_of("${declared}\n_ := ${call}")[0],
+      "`${function}` has no parameter `${name}`\nhelp: ${help}",
+    )
+  }
+
+  // With a value for each parameter there is nothing to propose.
+  try assert.equal(
+    errors_of("${declared}\n_ := show(1, \"b\", true, d: 1)"),
+    ["`show` has no parameter `d`"],
+  )
 }
 
 test "a function value has no names" {

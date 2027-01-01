@@ -110,12 +110,12 @@ pub fn ok_or<T, E>(opt: T?, err: E) Result<T, E> {
   }
 }
 
-/// Convert Option to Result lazily: Some(v) → Ok(v), None → Err(mk_err()).
-/// mk_err is only called when opt is None.
-pub fn ok_or_else<T, E>(opt: T?, mk_err: fn() E) Result<T, E> {
+/// Convert Option to Result lazily: Some(v) → Ok(v), None → Err(err()).
+/// err is only called when opt is None.
+pub fn ok_or_else<T, E>(opt: T?, err: fn() E) Result<T, E> {
   case opt {
     .Some(v) => .Ok(v),
-    .None => .Err(mk_err()),
+    .None => .Err(err()),
   }
 }
 

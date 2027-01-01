@@ -5,20 +5,20 @@ pub fn new<K>() Set<K> {
 }
 
 /// Return a new set with the element inserted.
-pub fn insert<K>(s: Set<K>, k: K) Set<K> {
-  s.entries = .set(k, {})
+pub fn insert<K>(s: Set<K>, value: K) Set<K> {
+  s.entries = .set(value, {})
   s
 }
 
 /// Return a new set with the element removed.
-pub fn remove<K>(s: Set<K>, k: K) Set<K> {
-  s.entries = .remove(k)
+pub fn remove<K>(s: Set<K>, value: K) Set<K> {
+  s.entries = .remove(value)
   s
 }
 
 /// Return true if the set contains the element.
-pub fn contains<K>(s: Set<K>, k: K) Bool {
-  s.entries.has(k)
+pub fn contains<K>(s: Set<K>, value: K) Bool {
+  s.entries.has(value)
 }
 
 /// Return the number of elements in the set.

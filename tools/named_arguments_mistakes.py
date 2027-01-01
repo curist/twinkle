@@ -67,6 +67,10 @@ MISTAKES = [
      '      .Some(n) => n.is_short and n.text == name,', '      .Some(_) => false,'),
     ('the linter wants a method call although the first value has a name', CHECKER,
      ' or args[0].name.is_some() {', ' {'),
+    # What is meant by a name that does not exist
+    ('a name that is not similar gets no proposal although only one parameter is left', PLACED, 'if open.len() == 1 {', 'if false {'),
+    ('a parameter is proposed that has its value', PLACED, '.filter(fn(name) { !written.contains(name) })', ''),
+    ('one is proposed that has a value without a name', PLACED, 'names.drop(without_name)', 'names'),
     # The lint rule for `true` and `false`
     ('a type parameter that is a `Bool` is reported', UNNAMED,
      'if is_literal and called.sig.params[first + i] == .Bool {', 'if is_literal {'),

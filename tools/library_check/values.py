@@ -269,3 +269,12 @@ fn queue_of(steps: Vector<(Int, Int)>) Queue<Int> {
   q
 }
 '''
+
+
+ESCAPES = {'"': '\\"', '\\': '\\\\', '\n': '\\n', '\r': '\\r', '\t': '\\t'}
+
+
+def quoted(s):
+    """A string inside of the text of another value."""
+    shown = ''.join(ESCAPES.get(c) or (f'\\x{ord(c):02x}' if ord(c) < 32 or ord(c) == 127 else c) for c in s)
+    return '"' + shown.replace('${', '\\${') + '"'

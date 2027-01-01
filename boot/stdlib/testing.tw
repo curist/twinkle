@@ -178,10 +178,10 @@ pub fn run(s: Suite) Bool {
   s.run_with(default_options())
 }
 
-/// Run `s` with explicit `opts`. Returns true when no test failed.
-pub fn run_with(s: Suite, opts: RunOptions) Bool {
-  (st, times) := run_suites([s], opts)
-  opts.print_end(st, times)
+/// Run `s` with explicit `options`. Returns true when no test failed.
+pub fn run_with(s: Suite, options: RunOptions) Bool {
+  (st, times) := run_suites([s], options)
+  options.print_end(st, times)
   st.failed == 0
 }
 
@@ -396,10 +396,10 @@ fn run_suites(suites: Vector<Suite>, opts: RunOptions) (RunStats, Times) {
   (RunStats.{ total, passed, failed, filtered }, long_tests.of(took))
 }
 
-/// Run every suite with explicit `opts` and exit the process non-zero if any
+/// Run every suite with explicit `options` and exit the process non-zero if any
 /// test failed.
-pub fn run_all_with(suites: Vector<Suite>, opts: RunOptions) Void {
-  if run_and_tell(suites, opts).failed > 0 {
+pub fn run_all_with(suites: Vector<Suite>, options: RunOptions) Void {
+  if run_and_tell(suites, options).failed > 0 {
     proc.exit(1)
   }
 }

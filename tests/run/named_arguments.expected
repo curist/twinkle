@@ -17,9 +17,9 @@ new s old
 007
 42!
 16
-Ok(2 3 true) c a
-Err(odd 5) c
-Err(odd 3) c
+Ok("2 3 true") c a
+Err("odd 5") c
+Err("odd 3") c
 1 stays true c a
 left c
 600001

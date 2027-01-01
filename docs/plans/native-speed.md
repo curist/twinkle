@@ -127,7 +127,9 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
   copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`boot/tests/collector/model.tw`) spends much
   of its time there. Find out what a payload that is taken out at once would need to stay owned, and measure on the compiler, which has the same shape in many places
 - [ ] Adding pieces to a string: 11% slower on V8 since records are kept in variables. **Before the next release**
-- [ ] Comparing short strings: up to 19% slower on V8, since the same change. **Before the next release**
+- [x] Comparing short strings: up to 19% slower on V8, since the same change. The code that compares was the same before and after. The compilers of that day still show 7 to 10% of it, and that comes from the
+  address of the machine code: the same instructions are slower if V8 puts the function at a multiple of 64 bytes and not only of 32. Of today's compiler nothing of it is left. Comparing now also takes a fifth less time
+  from 8 bytes on, and a third less for long strings
 - [ ] `int_write_in_order`: 2.3 times the time of V8, although the loop has half the instructions
 - [ ] `int_nearly_sorted`: 1.75 times
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
