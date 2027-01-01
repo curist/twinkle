@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <time.h>
 #include <unistd.h>
 #undef errno
 #pragma GCC poison errno // tw_errno is the way to it
@@ -20,6 +21,15 @@ static int64_t worked_by(int who) {
   struct rusage used;
   getrusage(who, &used);
   return ((int64_t)used.ru_utime.tv_sec + used.ru_stime.tv_sec) * 1000000 + used.ru_utime.tv_usec + used.ru_stime.tv_usec;
+}
+
+// On macOS CLOCK_MONOTONIC also counts while the machine sleeps. No test fails since somebody closed a laptop.
+uint64_t tw_nanoseconds_awake(void) {
+#ifdef __APPLE__
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+  return tw_nanoseconds();
+#endif
 }
 
 // ── The end ───────────────────────────────────────────────────────────────────────────────
@@ -74,7 +84,7 @@ static int until_next_look(int64_t took, int64_t worked) {
 
 static void *watch(void *unused) {
   for (;;) {
-    int64_t took = (int64_t)(tw_nanoseconds() - began) / 1000, worked = worked_by(RUSAGE_SELF) + worked_by(RUSAGE_CHILDREN);
+    int64_t took = (int64_t)(tw_nanoseconds_awake() - began) / 1000, worked = worked_by(RUSAGE_SELF) + worked_by(RUSAGE_CHILDREN);
     struct pollfd end = {.fd = asked, .events = POLLIN};
     enum tw_why why = TW_NOT_STOPPED;
     if (has_limits && worked >= (int64_t)TW_TEST_WORK_MS * 1000) why = TW_WORKED_LONG;
@@ -90,7 +100,7 @@ void tw_watch_test(struct tw_stopped *says, int asks, bool is_limited) {
   stopped = says;
   asked = asks;
   has_limits = is_limited;
-  began = tw_nanoseconds();
+  began = tw_nanoseconds_awake();
   if (!tw_start_thread(watch, 0, false)) tw_die("the system gives no thread to look after the test");
 }
 

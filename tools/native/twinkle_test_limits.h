@@ -30,5 +30,7 @@ struct tw_stopped {
 
 // Starts that thread. `has_limits` is only for blocks. When nobody has the other end of `asks` open any more, the test is asked.
 void tw_watch_test(struct tw_stopped *stopped, int asks, bool has_limits);
+// The clock for the limits. It stands still while the machine sleeps.
+uint64_t tw_nanoseconds_awake(void);
 // The first line of the report of such a test.
 void tw_say_why_stopped(const struct tw_stopped *stopped, char *text, size_t size);

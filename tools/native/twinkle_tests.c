@@ -83,7 +83,7 @@ static struct running {
   pid_t process; // 0 for none
   int64_t test;
   int output; // for what it prints, or for the notes of a test program
-  uint64_t started;
+  uint64_t started, started_awake; // the second by the clock of the limits
 } *running;
 static struct told *told; // of each of these
 static uint32_t running_count;
@@ -209,7 +209,7 @@ static bool start(int64_t test, bool *has_started) {
   struct running *r = running;
   while (r->process) r++;
   told[r - running] = (struct told){0};
-  *r = (struct running){.test = test, .output = new_output(), .started = tw_nanoseconds()};
+  *r = (struct running){.test = test, .output = new_output(), .started = tw_nanoseconds(), .started_awake = tw_nanoseconds_awake()};
   sigset_t held = news_signals(), before;
   sigprocmask(SIG_BLOCK, &held, &before);
   pid_t process = fork();
@@ -284,18 +284,18 @@ static _Noreturn void stop_tests(void) {
 static void ask_tests(int signal) {
   if (interrupted_by) return;
   interrupted_by = signal;
-  last_answers = tw_nanoseconds() + 2 * (uint64_t)TW_TEST_SAYS_S * 1000000000;
+  last_answers = tw_nanoseconds_awake() + 2 * (uint64_t)TW_TEST_SAYS_S * 1000000000;
   close(asks[1]);
 }
 
 // A test ends by itself at a limit. This is for one that cannot, because it is another program by now, or stands still.
 static uint64_t last_moment(const struct running *r) {
-  uint64_t limit = blocks ? r->started + (uint64_t)TW_TEST_CLOCK_MS * 1000000 + 2 * (uint64_t)TW_TEST_SAYS_S * 1000000000 : UINT64_MAX;
+  uint64_t limit = blocks ? r->started_awake + (uint64_t)TW_TEST_CLOCK_MS * 1000000 + 2 * (uint64_t)TW_TEST_SAYS_S * 1000000000 : UINT64_MAX;
   return interrupted_by && last_answers < limit ? last_answers : limit;
 }
 // How long nobody has to be ended, in ms, or -1 if that never happens.
 static int end_late_ones(void) {
-  uint64_t next = UINT64_MAX, now = tw_nanoseconds();
+  uint64_t next = UINT64_MAX, now = tw_nanoseconds_awake();
   for (uint32_t i = 0; i < tw_tests_at_once; i++) {
     struct running *r = &running[i];
     if (!r->process) continue;
@@ -305,7 +305,7 @@ static int end_late_ones(void) {
       continue;
     }
     struct tw_stopped *s = &told[i].stopped;
-    if (!s->why) *s = (struct tw_stopped){interrupted_by ? TW_WAS_ASKED : TW_TOOK_LONG, (int64_t)(now - r->started) / 1000, 0};
+    if (!s->why) *s = (struct tw_stopped){interrupted_by ? TW_WAS_ASKED : TW_TOOK_LONG, (int64_t)(now - r->started_awake) / 1000, 0};
     kill(-r->process, SIGKILL);
   }
   if (next == UINT64_MAX) return -1;
