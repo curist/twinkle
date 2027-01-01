@@ -188,10 +188,12 @@ pub fn last_of_month(d: Date) Date {
 /// So many days later, or earlier if `n` is negative. Traps outside of the years from 1 to 9999. For a number from outside there is
 /// `date.from_unix_days(d.to_unix_days() + n)`, which gives a `Result`.
 pub fn add_days(d: Date, n: Int) Date {
-  // Even a sum that wraps is far outside of the range.
-  case from_unix_days(d.days + n) {
-    .Ok(day) => day,
-    .Err(_) => d.left_range(n, "days"),
+  case d.days.checked_add(n) {
+    .Some(days) => case from_unix_days(days) {
+      .Ok(day) => day,
+      .Err(_) => d.left_range(n, "days"),
+    },
+    .None => d.left_range(n, "days"),
   }
 }
 
@@ -200,8 +202,9 @@ pub fn add_days(d: Date, n: Int) Date {
 pub fn add_months(d: Date, n: Int) Date {
   (year, month, day) := d.civil()
 
-  // Months since the first one of the range. Here too, a sum that wraps is far outside.
-  months := (year - 1) * 12 + month - 1 + n
+  // Months since the first one of the range.
+  before := (year - 1) * 12 + month - 1
+  months := before.checked_add(n).unwrap_or(-1)
   if months < 0 or months >= 9999 * 12 {
     return d.left_range(n, "months")
   }
@@ -214,7 +217,7 @@ pub fn add_months(d: Date, n: Int) Date {
 /// from 1 to 9999.
 pub fn add_years(d: Date, n: Int) Date {
   if n < -9999 or n > 9999 {
-    // Twelve times as much could wrap, and be in the range again.
+    // Twelve times as much might not fit an `Int`.
     return d.left_range(n, "years")
   }
   d.add_months(n * 12)

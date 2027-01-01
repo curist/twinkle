@@ -87,6 +87,14 @@ test "pow by squaring" {
   try assert.equal(3.pow(0), 1)
   try assert.equal(0.pow(0), 1)
   try assert.equal(5.pow(3), 125)
+
+  // The next square of each of these bases is too large, and nobody needs it.
+  try assert.equal(2.pow(62), 1 << 62)
+  try assert.equal(2.pow(32), 1 << 32)
+  try assert.equal(3.pow(39), 4052555153018976267)
+  try assert.equal((-2).pow(63), -9223372036854775808)
+  try assert.equal(3037000499.pow(2), 9223372030926249001)
+  try assert.equal(9223372036854775807.pow(1), 9223372036854775807)
 }
 
 test "isqrt floors the integer root" {

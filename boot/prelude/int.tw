@@ -165,7 +165,7 @@ pub fn pow(base: Int, exp: Int) Int {
   b := base
   e := exp
 
-  for e > 0 {
+  for e > 1 {
     if e % 2 == 1 {
       result = result * b
     }
@@ -174,7 +174,12 @@ pub fn pow(base: Int, exp: Int) Int {
     e = e / 2
   }
 
-  result
+  // The last square would not be used, and can be too large although the result is not.
+  if e == 1 {
+    result * b
+  } else {
+    result
+  }
 }
 
 /// Floor of the square root of a non-negative integer (integer square root).
