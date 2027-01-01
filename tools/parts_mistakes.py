@@ -109,8 +109,8 @@ MISTAKES = [
      '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
     ('one task makes machine code', MACHINE_CODE, 'parts.map(prepared.ours,', 'prepared.ours.map('),
     ('functions of machine code are in the order in which they are finished', MACHINE_CODE,
-     'for made in parts.map(prepared.ours, fn(f) { finish(try make_ssa(f, known)) }) {',
-     'finished := Cell.new([])\n  _ := parts.map(prepared.ours, fn(f) {\n    made := finish(try make_ssa(f, known))\n'
+     'for made in parts.map(prepared.ours, fn(f) { make(f, known) }) {',
+     'finished := Cell.new([])\n  _ := parts.map(prepared.ours, fn(f) {\n    made := make(f, known)\n'
      '    finished.update(fn(all) { all.append(made) })\n    made\n  })\n  for made in finished.get() {'),
 ]
 
