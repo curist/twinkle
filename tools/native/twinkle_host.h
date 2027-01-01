@@ -885,18 +885,8 @@ static void tw_free_strings(char **strings) {
 
 // The failure, or "", the exit code and what the program wrote. Its output goes to files without a name, so
 // nobody has to read it in time.
-static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref variables) {
-  char **words = tw_c_strings(command), **env = tw_c_strings(variables), *folder = tw_path(in);
-  int error;
-  int out = tw_new_file_without_name(&error), err = error ? -1 : tw_new_file_without_name(&error);
-  bool have_place = !error;
-  pid_t process;
-  if (have_place) error = tw_start_process(words, folder, env, out, err, &process);
-  tw_ref status = !have_place ? tw_new_text("there is no place for a temporary file with the output")
-      : error ? tw_spawn_failure(error, words[0]) : tw_new_text("");
-  tw_free_strings(words);
-  tw_free_strings(env);
-  free(folder);
+// Waits for the end of a program that has started, if there is no error. The result of `run_process`.
+static tw_ref tw_finished(int error, tw_ref status, pid_t process, int out, int err) {
   tw_ref r = tw_new_array(error ? 1 : 4);
   tw_put(r, 0, status);
   if (!error) {
@@ -910,6 +900,20 @@ static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref
   if (error && out >= 0) close(out);
   if (error && err >= 0) close(err);
   return r;
+}
+static tw_ref host_twinkle_runtime_run_process(tw_ref command, tw_ref in, tw_ref variables) {
+  char **words = tw_c_strings(command), **env = tw_c_strings(variables), *folder = tw_path(in);
+  int error;
+  int out = tw_new_file_without_name(&error), err = error ? -1 : tw_new_file_without_name(&error);
+  bool have_place = !error;
+  pid_t process;
+  if (have_place) error = tw_start_process(words, folder, env, out, err, &process);
+  tw_ref status = !have_place ? tw_new_text("there is no place for a temporary file with the output")
+      : error ? tw_spawn_failure(error, words[0]) : tw_new_text("");
+  tw_free_strings(words);
+  tw_free_strings(env);
+  free(folder);
+  return tw_finished(error, status, process, out, err);
 }
 
 static tw_ref host_twinkle_runtime_become_program(tw_ref path, tw_ref arguments) {
@@ -943,6 +947,19 @@ static tw_ref host_twinkle_runtime_start_image(tw_ref image, tw_ref arguments) {
   if (memory.at) tw_start_with_image(&memory, words);
   tw_free_strings(words);
   return tw_problem_of_memory(&memory);
+}
+// The same in another process, with an empty input. Gives what `run_process` gives.
+static tw_ref host_twinkle_runtime_run_image(tw_ref image, tw_ref arguments) {
+  if (TW_LENGTH(arguments) < 1) return tw_finished(EINVAL, tw_new_text("a program needs a name"), 0, -1, -1);
+  int error;
+  int out = tw_new_file_without_name(&error), err = error ? -1 : tw_new_file_without_name(&error);
+  if (error) return tw_finished(error, tw_new_text("there is no place for a temporary file with the output"), 0, out, err);
+  char **words = tw_c_strings(arguments);
+  struct tw_image_memory memory = tw_memory_with(image);
+  pid_t process = 0;
+  error = memory.at ? tw_start_process_with_image(&memory, words, out, err, &process) : memory.error;
+  tw_free_strings(words);
+  return tw_finished(error, error ? tw_problem_of_memory(&memory) : tw_new_text(""), process, out, err);
 }
 static int32_t host_twinkle_runtime_runs_images(void) { return TW_RUNS_IMAGES; }
 

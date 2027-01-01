@@ -283,7 +283,8 @@ have to call back into it.
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 | `twinkle_runtime.become_program` | `(ref null $String, ref null $Array) → (ref $String)` | Only in native programs: the program at this path takes the place of the running one, with these arguments. Only returns if that does not work, with the reason as `run_process` has it. The native `twk run` ends with it |
 | `twinkle_runtime.start_image` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | Only in native programs: the running one starts once more in the same process and becomes the program in this [image](../design/running-from-memory.md#the-image), with these arguments. Only returns if that does not work, with the reason. A program that uses it has the loader for images in it |
-| `twinkle_runtime.runs_images` | `() → (i32)` | True (1) if `start_image` works on this system |
+| `twinkle_runtime.run_image` | `(ref null $ArrayByte, ref null $Array) → (ref $Array)` | Only in native programs: the same in another process, with an empty input, and waits for its end. Returns what `run_process` returns. The compiler's own tests use it |
+| `twinkle_runtime.runs_images` | `() → (i32)` | True (1) if `start_image` and `run_image` work on this system |
 
 The third arg of `run_wasm`, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
