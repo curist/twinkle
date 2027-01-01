@@ -205,7 +205,7 @@ help: a body always stands in braces, also if it is a single expression
 fn a() Int { 1 }
 println(a == a)
 --- `==` does not work on `fn() Int`, which does not satisfy `Eq`
-help: no two functions can be compared or shown as text; compare what they return
+help: functions cannot be compared; compare what they give
 
 === a module without `use`
 println(fs.read_text("a"))
@@ -1036,6 +1036,75 @@ help: a type says how it is shown with a function in its file: `pub fn to_string
 --- cannot interpolate `Button`: the field `on_click` of `Button` has type `fn() Void`, which has no text
 help: a type says how it is shown with a function in its file: `pub fn to_string(value: Button) String`
 --- type argument `Vector<Button>` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `on_click` of `Button` has type `fn() Void`, which has no text
+
+=== a cell in place of its value
+type Counter = .{ name: String, count: Cell<Int> }
+c := Cell.new(3)
+k := Counter.{ name: "a", count: c }
+println(c)
+println("${c}")
+println(c < c)
+println([c].sort().len())
+n := c + c
+println([c])
+println(k)
+--- type argument `Cell<Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+help: use the value in it: `cell.get()`
+--- cannot interpolate `Cell<Int>`: it has no text
+help: use the value in it: `cell.get()`
+--- `<` does not work on `Cell<Int>`, which does not satisfy `Ord`
+help: use the value in it: `cell.get()`
+--- type argument `Cell<Int>` does not satisfy `Ord` required by `sort<T: Ord>`
+help: use the value in it: `cell.get()`
+--- `+` does not work on `Cell<Int>`, which does not satisfy `Concat`
+help: use the value in it: `cell.get()`
+--- type argument `Vector<Cell<Int>>` does not satisfy `Stringify` required by `println<T: Stringify>`: the `Cell<Int>` in it has no text
+--- type argument `Counter` does not satisfy `Stringify` required by `println<T: Stringify>`: the field `count` of `Counter` has type `Cell<Int>`, which has no text
+help: a type says how it is shown with a function in its file: `pub fn to_string(value: Counter) String`
+
+=== values of the library that cannot be shown
+use @std.buffer
+use @std.http
+use @std.json
+fn show(ch: Channel<Int>, t: Task<Int>, tt: Task<fn() Int>, r: http.Response, b: buffer.U8View, j: json.Json) {
+  println(ch)
+  println(t)
+  println(tt)
+  println("${r}")
+  println(b)
+  x := j + j
+  println(j < j)
+}
+--- type argument `Channel<Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+--- type argument `Task<Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+help: use the value in it: `task.await()`
+--- type argument `Task<fn() Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+--- cannot interpolate `Response`: the value in `Stream` of `Body` has type `fn(Channel<Vector<Byte>>) Void`, which has no text
+--- type argument `U8View` does not satisfy `Stringify` required by `println<T: Stringify>`: it is opaque and has no `to_string`
+--- `+` does not work on `Json`, which does not satisfy `Concat`
+--- `<` does not work on `Json`, which does not satisfy `Ord`
+
+=== functions as values to show and compare
+fn a() Int { 1 }
+println(a)
+println("${a}")
+println([a])
+println(a < a)
+--- type argument `fn() Int` does not satisfy `Stringify` required by `println<T: Stringify>`: it has no text
+help: call the function, and show what it gives
+--- cannot interpolate `fn() Int`: it has no text
+help: call the function, and show what it gives
+--- type argument `Vector<fn() Int>` does not satisfy `Stringify` required by `println<T: Stringify>`: the `fn() Int` in it has no text
+--- `<` does not work on `fn() Int`, which does not satisfy `Ord`
+help: functions cannot be compared; compare what they give
+
+=== a cell as a key
+c := Cell.new(3)
+d := Dict.new().set(c, 1)
+println(d.len())
+--- `Cell<Int>` cannot be a key of a `Dict`: the type of this is `Dict<Cell<Int>, Int>`
+help: only `Int`, `String` and `Byte` can be a key of a `Dict` or an element of a `Set`
+help: use an `Int` or a `String` that identifies the value
 
 === values that cannot be sorted
 type User = .{ name: String, age: Int }
