@@ -242,8 +242,8 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "use a line behind an object",
     "lines.tw",
-    "object + size - 1 >> heap.line_bits()",
-    "object + size >> heap.line_bits()",
+    "raw.offset(object, size - 1) >> heap.line_bits()",
+    "raw.offset(object, size) >> heap.line_bits()",
     wrong_line,
   ),
   in_sequences(
@@ -284,7 +284,7 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "let a hole go on in the next block",
     "lines.tw",
-    "if at + reach_of_word() < end {",
+    "if raw.offset(at, reach_of_word()) < end {",
     "if true {",
     no_place,
   ),
@@ -923,7 +923,7 @@ fn rejected(name: String, file: String, from: String, to: String, parts: Vector<
 
 // In a loop of `trace`.
 fn in_trace(name: String, to: String, parts: Vector<String>) Mistake {
-  rejected(name, "mark.tw", "slot = slot + 8", to, parts)
+  rejected(name, "mark.tw", "slot = raw.offset(slot, 8)", to, parts)
 }
 
 // A vector in the function `name` of a file, before `from`.

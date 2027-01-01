@@ -24,7 +24,7 @@ pub fn origin(h: Heap, table: Address) Address {
 }
 
 fn word_of(origin: Address, at: Address) Address {
-  origin + (at >> heap.line_bits() + 6) * 8
+  raw.offset(origin, (at >> heap.line_bits() + 6) * 8)
 }
 
 // Which of the 64 lines of its word `at` is in.
@@ -47,13 +47,13 @@ fn next(origin: Address, at: Address, end: Address) Address {
   bits := raw.load64(word_of(origin, at)) >> place << place
   at = at & -reach_of_word()
   for bits == 0 {
-    at = at + reach_of_word()
+    at = raw.offset(at, reach_of_word())
     if at >= end {
       return end
     }
     bits = raw.load64(word_of(origin, at))
   }
-  at + raw.zeros_below(bits) * heap.line_size()
+  raw.offset(at, raw.zeros_below(bits) * heap.line_size())
 }
 
 /// Takes all bits away from one of the tables.
@@ -78,7 +78,7 @@ pub fn fetch(origin: Address, at: Address) {
 /// the same time, as they mark.
 pub fn use_for(origin: Address, object: Address, size: Int) Void {
   first := object >> heap.line_bits()
-  more := (object + size - 1 >> heap.line_bits()) - first
+  more := (raw.offset(object, size - 1) >> heap.line_bits()) - first
   place := first & 63
   if place + more > 63 {
     if size <= heap.block_size() {
@@ -119,7 +119,7 @@ pub fn used_in_block(h: Heap, block: Address) Int {
   at := block
   for at < block + heap.block_size() {
     count = count + raw.count_ones(raw.load64(word_of(origin, at)))
-    at = at + reach_of_word()
+    at = raw.offset(at, reach_of_word())
   }
   count
 }
@@ -137,16 +137,16 @@ pub fn next_hole(h: Heap, at: Address, end: Address) Address {
     free := ~raw.load64(word) >> place << place
 
     // A hole can begin in the last lines of this word and go on in the next one, unless the block ends here.
-    behind := if at + reach_of_word() < end {
-      ~raw.load64(word + 8)
+    behind := if raw.offset(at, reach_of_word()) < end {
+      ~raw.load64(raw.offset(word, 8))
     } else {
       0
     }
     starts := starts_of_runs(free, behind)
     if starts != 0 {
-      return at + raw.zeros_below(starts) * heap.line_size()
+      return raw.offset(at, raw.zeros_below(starts) * heap.line_size())
     }
-    at = at + reach_of_word()
+    at = raw.offset(at, reach_of_word())
     place = 0
   }
   end

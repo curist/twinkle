@@ -105,18 +105,18 @@ pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
   last := left + count
   for top > first or left < entered {
     if top > first and entered - left <= places {
-      top = top - 8
+      top = raw.offset(top, -8)
       next := raw.load64(top)
       raw.fetch(next)
       lines.fetch(lines_origin, next)
-      raw.store64(queue + 8 * (entered & places), next)
+      raw.store64(raw.offset(queue, 8 * (entered & places)), next)
       entered = entered + 1
       continue
     }
     if left == last {
       break
     }
-    at := raw.load64(queue + 8 * (left & places))
+    at := raw.load64(raw.offset(queue, 8 * (left & places)))
     left = left + 1
 
     header := raw.load64(at)
@@ -124,19 +124,19 @@ pub fn trace_some(h: Heap, m: Marker, count: Int) Int {
     lines.use_for(lines_origin, at, object.size(entry, header))
     if object.is_array(entry) {
       if object.references(entry) != 0 {
-        slot := at + object.header_size()
-        end := slot + 8 * object.length(header)
+        slot := raw.offset(at, object.header_size())
+        end := raw.offset(slot, 8 * object.length(header))
         for slot < end {
           top = reach(raw.load64(slot), marks, top)
-          slot = slot + 8
+          slot = raw.offset(slot, 8)
         }
       }
     } else {
       offset := object.offsets(types, entry)
-      end := offset + 4 * object.references(entry)
+      end := raw.offset(offset, 4 * object.references(entry))
       for offset < end {
-        top = reach(raw.load64(at + raw.load32(offset)), marks, top)
-        offset = offset + 4
+        top = reach(raw.load64(raw.offset(at, raw.load32(offset))), marks, top)
+        offset = raw.offset(offset, 4)
       }
     }
   }
@@ -155,5 +155,5 @@ fn reach(reference: Int, marks: Address, top: Address) Address {
     return top
   }
   raw.store64(top, reference)
-  top + 8
+  raw.offset(top, 8)
 }

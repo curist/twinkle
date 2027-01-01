@@ -48,7 +48,7 @@ pub fn entry_size() Int {
 }
 
 pub fn entry_of(types: Address, header: Int) Address {
-  types + type_id(header) * entry_size()
+  raw.offset(types, type_id(header) * entry_size())
 }
 
 /// Whether there is a type with this entry.
@@ -66,7 +66,7 @@ pub fn set_entry(entry: Address, size: Int, element: Int, references: Int, offse
 
 /// The bytes of the object with this entry and header.
 pub fn size(entry: Address, header: Int) Int {
-  raw.load32(entry) + length(header) * raw.load32(entry + 4)
+  raw.load32(entry) + length(header) * raw.load32(raw.offset(entry, 4))
 }
 
 /// The bytes from an object with this header to the next one.
@@ -75,14 +75,14 @@ pub fn room(types: Address, header: Int) Int {
 }
 
 pub fn is_array(entry: Address) Bool {
-  raw.load32(entry + 4) != 0
+  raw.load32(raw.offset(entry, 4)) != 0
 }
 
 pub fn references(entry: Address) Int {
-  raw.load32(entry + 8)
+  raw.load32(raw.offset(entry, 8))
 }
 
 /// Where the offsets of a record's references are.
 pub fn offsets(types: Address, entry: Address) Address {
-  types + raw.load32(entry + 12)
+  raw.offset(types, raw.load32(raw.offset(entry, 12)))
 }

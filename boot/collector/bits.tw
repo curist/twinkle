@@ -15,7 +15,7 @@ pub fn origin(h: Heap, table: Address) Address {
 
 // 64 bits in a word are 512 bytes of the heap.
 fn word_of(origin: Address, at: Address) Address {
-  origin + (at >> 9) * 8
+  raw.offset(origin, (at >> 9) * 8)
 }
 
 fn bit_of(at: Address) Int {
