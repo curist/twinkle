@@ -404,7 +404,7 @@ The types are in `boot/compiler/codegen/native/`. `twk run` and `twk test` go th
 
 `tools/native/machine_code_check.py` runs the code from memory and compares with Wasm and C. `tools/native_codegen_mistakes.py` puts mistakes into the generator, which the tests have to notice.
 
-All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_all.py`), which says `NOT RUN` where there is no macOS on arm64. `make machine-code-mistakes` takes long and is run by hand. `make mistakes-test` looks whether all scripts with mistakes still find the texts that they change, since a formatter or a merge can take one away without notice.
+All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_all.py`), which says `NOT RUN` where there is no macOS on arm64. `tools/native_known_values_mistakes.py` does the same for what is left out since it is known. `make machine-code-mistakes` runs both, takes long and is run by hand. `make mistakes-test` looks whether all scripts with mistakes still find the texts that they change, since a formatter or a merge can take one away without notice.
 
 ### What the slice changed
 
@@ -626,7 +626,7 @@ run in ordinary builds, or is too slow for long functions.
 
 ## Remembering what is known
 
-**The first two steps of the order below are built, the other two are a design.** This is about the fourth cause above: something is computed, loaded or checked again although it is known already. That was 14% of the gap for the compiler and 33% for `awfy`, about 2.4 G instructions in each.
+**The first three steps of the order below are built, the last one is a design.** The third came with [index checks that cannot fail](known-facts.md#index-checks-that-cannot-fail), which also describes what follows from an answer. This is about the fourth cause above: something is computed, loaded or checked again although it is known already. That was 14% of the gap for the compiler and 33% for `awfy`, about 2.4 G instructions in each.
 
 **One pass over SSA,** in a file of its own (`known_values.tw`), behind `known_branches.tw` and in front of `choices.tw`. It goes through the blocks in their order and has a table: from an operation with its operands to the value that has its result. An operation that is in the table is not done again, and whoever reads its result reads the known value. Operands are replaced first, so what is computed from equal values is equal as well. A block begins with what was known at the end of the block that every way to it comes through, less what is forgotten on the way. Nothing is ever done earlier than before, only left out. So nothing can trap that did not, and no address is used before its check.
 

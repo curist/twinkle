@@ -340,10 +340,10 @@ fn uncalled_main_of(store: query_cache.Store, entry: String) Vector<AnalysisDiag
   }
 }
 
-// Resolve `p` to an absolute, normalized path. Relative paths are joined
-// against the process cwd — needed because `project_root` can be `"."` when
-// the entry file's nearest `twinkle.toml` is the repo/project root itself.
-fn abspath(p: String) String {
+/// Resolve `p` to an absolute, normalized path. Relative paths are joined
+/// against the process cwd — needed because `project_root` can be `"."` when
+/// the entry file's nearest `twinkle.toml` is the repo/project root itself.
+pub fn abspath(p: String) String {
   if path.is_absolute(p) {
     path.normalize(p)
   } else {

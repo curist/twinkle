@@ -3,6 +3,7 @@
 
 - system/exit.tw is the same on both backends. What each case of it prints is in system/exit.json. tools/js_runtime/exit.test.mjs is
   about Wasm, and twk_test.test.mjs and twk_blocks.test.mjs there about `twk test`, for which `proc.exit(0)` is a failure.
+  long_tests.test.mjs there is about the times of tests, which come the same way as how they ended.
 - A `try` at the top level ends a program in the same way: top_level_try.test.mjs there, and trace_check.py for the native programs.
 - parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
@@ -37,7 +38,7 @@ OTHERS = ['others compute', 'others make objects', 'others print']
 
 # A name, the program and its case, the file, what is changed in it, and what the program then prints.
 MISTAKES = [
-    ('an exit is an error of the task', CASES, 'try_await', 'twinkle_host.h', r'  tw_exit\(\(int\)\(code & 255\)\);', '  tw_trap("an error");', r'^never: Err\(an error\)$'),
+    ('an exit is an error of the task', CASES, 'try_await', 'twinkle_host.h', r'  tw_exit\(\(int\)\(code & 255\)\);', '  tw_trap("an error");', r'^never: Err\("an error"\)$'),
     ('the exit code is that of any other end', CASES, 'try_await', 'twinkle_host.h', r'tw_exit\(\(int\)\(code & 255\)\)', 'tw_exit(0)', None),
     ('what was printed is lost', CASES, 'all output', 'twinkle.c', r'(tw_check_ends\(\);\n)  tw_flush_output\(\);\n', r'\1', None),
     ('every thread ends the program', LEAVE, 'at the same time', 'twinkle.c', r'if \(__atomic_compare_exchange_n\(&tw_ends, &nobody, me, [^;{]*\) \{', 'if ((tw_ends = me)) {',
@@ -45,7 +46,7 @@ MISTAKES = [
 ]
 # The same for Wasm: a name, the test, the file, what is changed in it, and what the test then says.
 MISTAKES_IN_JS = [
-    ('an exit is an error of the task', 'exit: try_await', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', r'never: Err\(host\.exit\(3\)\)'),
+    ('an exit is an error of the task', 'exit: try_await', 'runtime.mjs', r'\n      runtime\.end\.reach\(exit\);', '', r'never: Err\("host\.exit\(3\)"\)'),
     ('a task still gets a turn', 'exit: a library that ended', 'runtime.mjs', r'\n    if \(end\.reached\) return;\n    const entry', '\n    const entry', r"never: it started\\nnever: it waited"),
     ('timers go on', 'exit: others wait outside', 'runtime.mjs', r'end\.onEnd\(\(\) => clearTimeout\(timer\)\)', '() => {}', 'still open: Timeout'),
     ('input goes on', 'exit: others wait outside', 'node_host.mjs', r'process\.stdin\.pause\(\);', '{}', 'still open: input'),
@@ -76,6 +77,9 @@ MISTAKES_IN_JS = [
     ('a library is loaded after a failed `try`', 'top-level try: a library', 'runtime.mjs', r'if \(!failure\) return;', 'return;', 'Missing expected rejection'),
     ('what a test printed is lost', 'twk test: each way to fail', 'runtime.mjs', r'else printed\.push\(bytes\);', '', 'cleaned up'),
     ('a full memory is no reason', 'twk test: each way to fail', 'test_process.mjs', r'/out of memory/i\.test\(said\)', 'false', 'the process of the test ended with'),
+    ('nobody knows how long a test took', 'twk test: a test block that waits', 'test_process.mjs', r'\(performance\.now\(\) - started\)', '0', r'passed\\n.,\n.*undefined'),
+    ('a test that waits seems to work', 'twk test: a test block that waits', 'test_process.mjs', r'user \+ system', '1e9', 'worked'),
+    ('what a program says about times is lost', 'twk test: the failures come first', 'runtime.mjs', r'(testRun\.times = ).*;', r'\1"";', 'the test is not in the list'),
     ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'process\.stderr\.write\(`.*\);', '', 'interrupted while this was running'),
 ]
 
@@ -167,7 +171,7 @@ def main():
             if problem := change_file(f'{here}/js_runtime', file, pattern, replacement):
                 return problem
             done = subprocess.run(limited(['node', '--test', '--test-name-pattern', test, f'{here}/js_runtime/exit.test.mjs', f'{here}/js_runtime/twk_test.test.mjs',
-                                          f'{here}/js_runtime/twk_blocks.test.mjs', f'{here}/js_runtime/top_level_try.test.mjs'], LIMIT), capture_output=True,
+                                          f'{here}/js_runtime/twk_blocks.test.mjs', f'{here}/js_runtime/top_level_try.test.mjs', f'{here}/js_runtime/long_tests.test.mjs'], LIMIT), capture_output=True,
                                   text=True, env={**os.environ, **{name: os.path.realpath(f'{ROOT}/target/{file}') for name, file in (('BOOT_WASM', 'boot.wasm'), ('RENDERER_WASM', 'renderer.wasm'))}},
                                   timeout=10 * LIMIT)
             not_killed(done.returncode, ['node', test])

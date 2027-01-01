@@ -6,10 +6,11 @@ our own machine code, or is a program file that the C compiler makes, if the pro
 
 All of this goes for both ways:
 
-- Its output and exit codes are those of the Wasm version. For that the cases of tools/js_runtime/twk_blocks.test.mjs and twk_test.test.mjs run
-  with the native `twk`, if there is node. How each way to end looks in the report is there.
+- Its output and exit codes are those of the Wasm version. For that the cases of tools/js_runtime/twk_blocks.test.mjs, twk_test.test.mjs and
+  long_tests.test.mjs run with the native `twk`, if there is node. How each way to end looks in the report is there.
 - What a test changes, prints or ends is its own (tests/own.tw). They run at the same time: two of them wait for each other.
 - The program splits before the first thing that reaches outside, and the values that come after that are made in each test.
+- How long a test took and how little it worked is in the list of those that took long, and what a test program says about its own tests too.
 - Who interrupts `twk` or ends it leaves no test behind. All processes have the same pipe open, and its end is that of the last one.
 - A test without an end does not keep the others from theirs, and a limit of the shell for processor time ends it alone.
 
@@ -69,6 +70,8 @@ test "waits too" {
   wait()
 }
 '''
+SLEEPS = {'times.tw': 'use @std.time\n\ntest "waits" {\n  time.sleep(400)\n}\n',
+          'suite.tw': 'use @std.testing\nuse @std.time\n\ntesting.run_all([testing.suite("s").test("waits", fn() {\n  time.sleep(400)\n  .Ok\n})])\n'}
 SPINS = '''fn spin(n: Int) Int {
   if n < 0 {
     n
@@ -111,8 +114,8 @@ def harmless(name):
 # A name, the file, what is changed in it, and what is noticed.
 MISTAKES = [
     ('tests share their memory', 'twinkle.c', r'(void \*p = mmap\(0, size, PROT_READ \| PROT_WRITE, )MAP_PRIVATE', r'\1MAP_SHARED', 'sees the value from before: |meets another: |is met: |prints'),
-    ('a crash ends the others too', T, r'(static void tell_result\(struct running \*r, int status\) \{\n)', r'\1  if (WIFSIGNALED(status)) kill_all(), _exit(128);\n', 'ended with code 128 before this test did'),
-    ('tests print into the same file', T, r'\.output = blocks \? new_output\(\) : -1', '.output = blocks ? r == running ? new_output() : dup(running->output) : -1',
+    ('a crash ends the others too', T, r'(static void tell_result\(struct running \*r, int status, .*\) \{\n)', r'\1  if (WIFSIGNALED(status)) kill_all(), _exit(128);\n', 'ended with code 128 before this test did'),
+    ('tests print into the same file', T, r'\.output = new_output\(\)', '.output = r == running ? new_output() : dup(running->output)',
      'prints much: |prints as well: |the last one: '),
     ('a result has the number of another test', T, r'\.test = r->test,\n', '.test = blocks - 1 - r->test,\n', 'the last one: '),
     ('nobody waits for the last tests', T, r'next < count \|\| running_count;', 'next < count;', 'the last one: '),
@@ -131,6 +134,9 @@ MISTAKES = [
     *((f'{name} counts as a usual file', 'twinkle_host.h', r'!S_ISREG\(info\.st_mode\) \|\| !info\.st_size', wrong, f'{name}: ')
       for name, wrong in {'a device': '!S_ISREG(info.st_mode) && !S_ISCHR(info.st_mode)', 'a pipe': '!S_ISREG(info.st_mode) && !S_ISFIFO(info.st_mode)',
                           'a file below /proc': '!S_ISREG(info.st_mode)'}.items() if name in FIRST),
+    ('nobody knows how long a test took', T, r'\.took = .*,\n', '.took = 0,\n', 'the times: '),
+    ('a test that waits seems to work', T, r'\.worked = .*,\n', '.worked = (int64_t)1 << 40,\n', 'the times: '),
+    ('what a program says about times is lost', T, r' \|\| tw_write_all\(notes, times, size\)', '', 'the times: '),
     ('who runs the tests is interrupted alone', T, r'      if \(bytes\[i\]\) stop_tests\(bytes\[i\]\);\n', '      if (bytes[i]) kill_all(), _exit(128 + bytes[i]);\n',
      'nobody says which tests were running'),
 ]
@@ -250,6 +256,15 @@ def main():
             gate, _ = (os.open(f'{project.folder}/{pipe}', os.O_RDWR) for pipe in ('gate', 'said'))
             os.write(gate, b'end\n')
 
+        def times(project):
+            """Both sleep, so each is the longest of its run, and has hardly worked."""
+            for file, name in ('times.tw', r'times\.tw: test "waits" \(worked \d+ ms\)'), ('suite.tw', r's::waits'):
+                project.write(file, SLEEPS[file])
+                out, err = project.start(file).communicate()
+                if not re.search(rf'^ +[\d.]+ m?s +100%  {name}$', out, re.M):
+                    return f'the times: {file}: {out}{err}'
+            return ''
+
         def first(project, name):
             source, reaches, same = FIRST[name]
             wanted = ['one'] if name == 'a pipe' else ['one', 'two']
@@ -296,12 +311,13 @@ def main():
             if not args.without_node and shutil.which('node'):
                 # Which tests are chosen is clear before there is a program, so that is the same for both ways. Clang takes most of the time here.
                 left_out = ['--test-skip-pattern', 'twk test: (chooses|a folder in)'] if right.with_c and not no_machine_code() else []
-                done = subprocess.run(['node', '--test', *left_out, *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test'))], capture_output=True, text=True,
+                done = subprocess.run(['node', '--test', *left_out, *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test', 'long_tests'))], capture_output=True, text=True,
                                       env={**os.environ, 'TESTED_TWK': native, 'TESTED_WITH_C': '1' if right.with_c else '', 'TWINKLE_STORE': right.environment['TWINKLE_STORE'],
                                            'TWINKLE_C_RUNTIME': HERE})
                 report('the same as on Wasm', done.stdout + done.stderr if done.returncode else '')
             wrong = '\n    '.join(own(right))
             report('each test has its own', wrong)
+            report('how long the tests took', times(right))
             if right.with_c and not wrong:
                 report('a process that a test leaves behind', left_behind(right))
             for name in FIRST:
@@ -396,6 +412,8 @@ def main():
                 if case in FIRST:
                     found = first(project, case)
                     wrong = found and f'{case}: {found}'
+                elif notices == 'the times: ':
+                    wrong = times(project)
                 elif 'which tests were running' in notices:
                     wrong = interrupted(project, lambda p: p.send_signal(signal.SIGINT), 130)
                 else:

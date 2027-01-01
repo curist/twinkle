@@ -5,7 +5,8 @@ Twinkle is a statically typed programming language targeting WebAssembly GC. It 
 **Primary documentation:**
 - `docs/spec.md` — canonical language specification
 - `docs/API.md` — built-in and standard-library API reference
-- `docs/contracts.md` — builtin contract reference (value contracts `Stringify`/`Eq`/`Ord` and access contracts `IndexRead`/`IndexWrite`/`IntoIterator`/`Sliceable`)
+- `docs/library-style.md` — names of parameters in a library
+- `docs/contracts.md` — builtin contract reference (value contracts `Stringify`/`Eq`/`Ord`/`Concat` and access contracts `IndexRead`/`IndexWrite`/`IntoIterator`/`Sliceable`)
 - `docs/design/contracts.md` — contract-system design rationale and non-goals
 
 **Key Design Principles:**
@@ -243,6 +244,8 @@ The parser uses the **first character** of an identifier to determine its syntac
 |---|---|---|
 | Types, variants | `PascalCase` (uppercase first) | `Point`, `Ok`, `SomeName` |
 | Functions, variables, fields, modules | `snake_case` (lowercase first) | `parse_int`, `my_var`, `pt` |
+
+Names of public parameters are part of a library's interface, since calls can use them; they follow `docs/library-style.md`.
 
 **Postfix rule:** `expr.name` after an expression on the **same line**:
 - `.lowercase` → field access or method call ✓

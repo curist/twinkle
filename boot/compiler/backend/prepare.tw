@@ -224,21 +224,11 @@ fn count_wraps_expr(expr: PreparedExpr) Int {
 }
 
 fn count_wraps_op(op: PreparedOp) Int {
-  case op {
+  own := case op {
     .AWrapAnyref(_, _) => 1,
-    .AIf(_, then_e, else_e) => count_wraps_expr(then_e) + count_wraps_expr(else_e),
-    .AMatch(_, arms) => {
-      s := 0
-
-      for arm in arms {
-        s = s + count_wraps_expr(arm.body)
-      }
-
-      s
-    },
-    .ALoop(inner) => count_wraps_expr(inner),
     _ => 0,
   }
+  op.sub_bodies().fold(own, fn(sum, body) { sum + count_wraps_expr(body) })
 }
 
 fn count_unwraps_expr(expr: PreparedExpr) Int {
@@ -249,21 +239,11 @@ fn count_unwraps_expr(expr: PreparedExpr) Int {
 }
 
 fn count_unwraps_op(op: PreparedOp) Int {
-  case op {
+  own := case op {
     .AUnwrapAnyref(_, _) => 1,
-    .AIf(_, then_e, else_e) => count_unwraps_expr(then_e) + count_unwraps_expr(else_e),
-    .AMatch(_, arms) => {
-      s := 0
-
-      for arm in arms {
-        s = s + count_unwraps_expr(arm.body)
-      }
-
-      s
-    },
-    .ALoop(inner) => count_unwraps_expr(inner),
     _ => 0,
   }
+  op.sub_bodies().fold(own, fn(sum, body) { sum + count_unwraps_expr(body) })
 }
 
 /// Whether each variable that `expr` binds has a slot, also one for a wrapped value.

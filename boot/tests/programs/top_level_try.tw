@@ -12,7 +12,7 @@ use tests.helpers.quick_fixes
 types :=
   \\type Bad = { Low, High }
   \\fn to_string(b: Bad) String { "bad" }
-  \\type Mute = { Quiet }
+  \\type Mute = { Quiet(fn() Int) }
   \\fn number() Int!Bad { .Ok(1) }
   \\fn text() String!String { .Ok("a") }
   \\fn mute() Int!Mute { .Ok(1) }
@@ -54,7 +54,7 @@ test "what is allowed" {
 }
 
 test "mistakes" {
-  no_text := "the error of this `try` has no text, its type is `Mute`: type Mute does not satisfy Stringify"
+  no_text := "the error of this `try` has no text, its type is `Mute`: the value in `Quiet` of `Mute` has type `fn() Int`, which has no text"
   no_error := "`try` on Option has no error to show here: `.None` does not say what is wrong"
   no_return := "`return` outside of a function"
   no_way := "`try` cannot leave a `defer`"

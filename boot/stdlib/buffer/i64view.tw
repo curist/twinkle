@@ -25,20 +25,20 @@ pub fn len(v: I64View) Int {
   v.count
 }
 
-/// Element `i` (unchecked against `count`; only the whole-memory bound traps).
-pub fn at(v: I64View, i: Int) Int {
-  __buf_load_i64(v.ptr, v.byte_off + i * 8)
+/// Element `index` (unchecked against `count`; only the whole-memory bound traps).
+pub fn at(v: I64View, index: Int) Int {
+  __buf_load_i64(v.ptr, v.byte_off + index * 8)
 }
 
 /// In-place element write.
-pub fn set(v: I64View, i: Int, x: Int) {
-  __buf_store_i64(v.ptr, v.byte_off + i * 8, x)
+pub fn set(v: I64View, index: Int, value: Int) {
+  __buf_store_i64(v.ptr, v.byte_off + index * 8, value)
 }
 
-/// Sub-window `[lo, hi)` (O(1), shares the backing). Clamped like `@std.view`.
-pub fn slice(v: I64View, lo: Int, hi: Int) I64View {
-  start := lo.clamp(0, v.count)
-  end := hi.clamp(start, v.count)
+/// Sub-window `[start, end)` (O(1), shares the backing). Clamped like `@std.view`.
+pub fn slice(v: I64View, start: Int, end: Int) I64View {
+  start = .clamp(0, v.count)
+  end = .clamp(start, v.count)
   .{ ptr: v.ptr, byte_off: v.byte_off + start * 8, count: end - start }
 }
 

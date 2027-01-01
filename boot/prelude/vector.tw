@@ -1,5 +1,8 @@
 use @std.view
 
+// See `string.tw`. This is for a vector that is not empty, and copies whole strings.
+extern twinkle_text fn join(xs: Vector<String>, sep: String) String
+
 /// Return true when the vector has no elements.
 pub fn is_empty<A>(xs: Vector<A>) Bool {
   xs.len() == 0
@@ -41,9 +44,9 @@ pub fn map<A, B>(xs: Vector<A>, f: fn(A) B) Vector<B> {
 }
 
 /// Keep elements where f returns true.
-pub fn filter<A>(xs: Vector<A>, f: fn(A) Bool) Vector<A> {
+pub fn filter<A>(xs: Vector<A>, pred: fn(A) Bool) Vector<A> {
   collect x in xs {
-    if f(x) {
+    if pred(x) {
       x
     } else {
       continue
@@ -176,9 +179,9 @@ pub fn zip_with<A, B, C>(a: Vector<A>, b: Vector<B>, f: fn(A, B) C) Vector<C> {
 }
 
 /// Return the first element matching f.
-pub fn find<A>(xs: Vector<A>, f: fn(A) Bool) A? {
+pub fn find<A>(xs: Vector<A>, pred: fn(A) Bool) A? {
   for x in xs {
-    if f(x) {
+    if pred(x) {
       return .Some(x)
     }
   }
@@ -187,9 +190,9 @@ pub fn find<A>(xs: Vector<A>, f: fn(A) Bool) A? {
 }
 
 /// Return true if any element matches f.
-pub fn any<A>(xs: Vector<A>, f: fn(A) Bool) Bool {
+pub fn any<A>(xs: Vector<A>, pred: fn(A) Bool) Bool {
   for x in xs {
-    if f(x) {
+    if pred(x) {
       return true
     }
   }
@@ -198,9 +201,9 @@ pub fn any<A>(xs: Vector<A>, f: fn(A) Bool) Bool {
 }
 
 /// Return true if all elements match f.
-pub fn all<A>(xs: Vector<A>, f: fn(A) Bool) Bool {
+pub fn all<A>(xs: Vector<A>, pred: fn(A) Bool) Bool {
   for x in xs {
-    if !f(x) {
+    if !pred(x) {
       return false
     }
   }
@@ -208,10 +211,10 @@ pub fn all<A>(xs: Vector<A>, f: fn(A) Bool) Bool {
   true
 }
 
-/// Return true if elem is in xs.
-pub fn contains<A>(xs: Vector<A>, elem: A) Bool {
+/// Return true if value is in xs.
+pub fn contains<A>(xs: Vector<A>, value: A) Bool {
   for x in xs {
-    if x == elem {
+    if x == value {
       return true
     }
   }
@@ -238,49 +241,20 @@ pub fn reverse<A>(xs: Vector<A>) Vector<A> {
   out
 }
 
-/// Convert a vector to its string representation, e.g. "[1, 2, 3]".
+/// Convert a vector to its string representation, e.g. `[1, 2, 3]` or `["a", "b"]`.
 pub fn to_string<T: Stringify>(xs: Vector<T>) String {
   parts: Vector<String> = collect x in xs {
-    x.to_string()
+    String.from_part(x)
   }
   "[${parts.join(", ")}]"
 }
 
 /// Join strings with sep.
 pub fn join(xs: Vector<String>, sep: String) String {
-  n := xs.len()
-
-  if n == 0 {
-    return ""
-  }
-
-  if n == 1 {
-    return xs[0]
-  }
-
-  sep_bytes := sep.utf8_bytes()
-  buf: Vector<Byte> = []
-  i := 0
-
-  for i < n {
-    if i > 0 {
-      for b in sep_bytes {
-        buf = .append(b)
-      }
-    }
-
-    s_bytes := xs[i].utf8_bytes()
-
-    for b in s_bytes {
-      buf = .append(b)
-    }
-
-    i = i + 1
-  }
-
-  case String.from_utf8(buf) {
-    .Some(s) => s,
-    .None => error("join: invalid utf8"),
+  cond {
+    xs.len() == 0 => "",
+    xs.len() == 1 => xs[0],
+    _ => twinkle_text.join(xs, sep),
   }
 }
 
@@ -349,8 +323,8 @@ fn sort_by_range<T>(xs: Vector<T>, lo: Int, hi: Int, cmp: fn(T, T) Order) Vector
   merge_sorted(left, right, cmp)
 }
 
-/// Return a new vector sorted by comparator cmp.
-pub fn sort_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Vector<T> {
+/// Return a new vector sorted by comparator compare.
+pub fn sort_by<T>(xs: Vector<T>, compare: fn(T, T) Order) Vector<T> {
   n := xs.len()
 
   if n <= 1 {
@@ -362,7 +336,7 @@ pub fn sort_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Vector<T> {
   i := 1
 
   for i < n and (ascending or strictly_descending) {
-    case cmp(xs[i - 1], xs[i]) {
+    case compare(xs[i - 1], xs[i]) {
       .Gt => {
         ascending = false
       },
@@ -385,7 +359,7 @@ pub fn sort_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Vector<T> {
     return xs.reverse()
   }
 
-  sort_by_range(xs, 0, n, cmp)
+  sort_by_range(xs, 0, n, compare)
 }
 
 /// Return a new vector sorted using the Ord contract.
@@ -394,9 +368,9 @@ pub fn sort<T: Ord>(xs: Vector<T>) Vector<T> {
 }
 
 /// Return the index of the first element matching a predicate, or .None.
-pub fn position<A>(xs: Vector<A>, f: fn(A) Bool) Int? {
+pub fn position<A>(xs: Vector<A>, pred: fn(A) Bool) Int? {
   for x, i in xs {
-    if f(x) {
+    if pred(x) {
       return .Some(i)
     }
   }
@@ -577,7 +551,7 @@ pub fn max<T: Ord>(xs: Vector<T>) Option<T> {
 }
 
 /// Least element by a comparator, or .None when empty.
-pub fn min_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Option<T> {
+pub fn min_by<T>(xs: Vector<T>, compare: fn(T, T) Order) Option<T> {
   if xs.is_empty() {
     return .None
   }
@@ -585,7 +559,7 @@ pub fn min_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Option<T> {
   best := xs[0]
 
   for i in 1..xs.len() {
-    if cmp(xs[i], best) == .Lt {
+    if compare(xs[i], best) == .Lt {
       best = xs[i]
     }
   }
@@ -594,7 +568,7 @@ pub fn min_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Option<T> {
 }
 
 /// Greatest element by a comparator, or .None when empty.
-pub fn max_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Option<T> {
+pub fn max_by<T>(xs: Vector<T>, compare: fn(T, T) Order) Option<T> {
   if xs.is_empty() {
     return .None
   }
@@ -602,7 +576,7 @@ pub fn max_by<T>(xs: Vector<T>, cmp: fn(T, T) Order) Option<T> {
   best := xs[0]
 
   for i in 1..xs.len() {
-    if cmp(xs[i], best) == .Gt {
+    if compare(xs[i], best) == .Gt {
       best = xs[i]
     }
   }

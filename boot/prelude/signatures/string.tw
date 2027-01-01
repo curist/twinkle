@@ -24,7 +24,7 @@ pub fn concat(a: String, b: String) String {
 }
 
 /// Return the byte at i, or None if out of bounds.
-pub fn get(s: String, i: Int) Option<Byte> {
+pub fn get(s: String, index: Int) Option<Byte> {
   .None
 }
 

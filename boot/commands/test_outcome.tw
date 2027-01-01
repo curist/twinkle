@@ -1,25 +1,54 @@
 //! How a test went.
 
 use lib.argparse.style
+use stdlib.testing.long_tests.{Took}
 
 /// How one run went. `report` tells a failure, with the message and the trace. A test program says how many of its tests passed,
 /// failed and were left out, unless it does not use `@std.testing` or did not reach its end. `printed` is what a test block printed;
-/// that of a test program is shown while it runs.
-pub type Outcome = .{ code: Int, report: String, counts: Vector<Int>, printed: String }
+/// that of a test program is shown while it runs. `times` is what a test program says about the times of its tests, in the text of
+/// `long_tests`. `us` and `worked` are as in `Took` there.
+pub type Outcome = .{
+  code: Int,
+  report: String,
+  counts: Vector<Int>,
+  printed: String,
+  times: String,
+  us: Int,
+  worked: Int?,
+}
 
-/// From how a host tells it.
-pub fn outcome(code: String, report: String, counts: String, printed: String) Outcome {
+/// From the parts by which a host tells it: the code, the report, the counts, what was printed, what it says about times, and what it
+/// took itself.
+pub fn outcome(parts: Vector<String>) Outcome {
+  took := numbers(parts[5])
   .{
-    code: Int.from_string(code).unwrap_or(1),
-    report,
-    counts: collect n in counts.split(" ") {
-      case Int.from_string(n) {
-        .Some(count) => count,
-        .None => continue,
-      }
-    },
-    printed,
+    code: Int.from_string(parts[0]).unwrap_or(1),
+    report: parts[1],
+    counts: numbers(parts[2]),
+    printed: parts[3],
+    times: parts[4],
+    us: took.first().unwrap_or(0),
+    worked: took.get(1),
   }
+}
+
+/// Of a test that did not run to any end.
+pub fn lost(report: String) Outcome {
+  outcome(["1", report, "", "", "", ""])
+}
+
+fn numbers(text: String) Vector<Int> {
+  collect n in text.split(" ") {
+    case Int.from_string(n) {
+      .Some(count) => count,
+      .None => continue,
+    }
+  }
+}
+
+/// What it took, for the list of those that took long.
+pub fn took(outcome: Outcome, name: String) Took {
+  .{ name, us: outcome.us, worked: outcome.worked }
 }
 
 /// What a run says, below the name of the test.

@@ -478,9 +478,9 @@ pub fn fail<A>(message: String) Decoder<A> {
 }
 
 /// Decodes, and changes the result.
-pub fn map<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B> {
+pub fn map<A, B>(decoder: Decoder<A>, f: fn(A) B) Decoder<B> {
   make(fn(json: Json) {
-    case da.decode(json) {
+    case decoder.decode(json) {
       .Ok(a) => .Ok(f(a)),
       .Err(e) => .Err(e),
     }
@@ -488,9 +488,9 @@ pub fn map<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B> {
 }
 
 /// Decodes, and chooses with the result what decodes the same value again.
-pub fn and_then<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B> {
+pub fn and_then<A, B>(decoder: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B> {
   make(fn(json: Json) {
-    case da.decode(json) {
+    case decoder.decode(json) {
       .Err(e) => .Err(e),
       .Ok(a) => f(a).decode(json),
     }
@@ -498,11 +498,11 @@ pub fn and_then<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B> {
 }
 
 /// Takes an object, and decodes the value of this key. It has to be there.
-pub fn field<A>(key: String, da: Decoder<A>) Decoder<A> {
+pub fn field<A>(key: String, decoder: Decoder<A>) Decoder<A> {
   make(fn(json: Json) {
     case json {
       .Object(obj) => case obj[key] {
-        .Some(value) => case da.decode(value) {
+        .Some(value) => case decoder.decode(value) {
           .Ok(a) => .Ok(a),
           .Err(e) => .Err("field '${key}': ${e}"),
         },
@@ -514,13 +514,13 @@ pub fn field<A>(key: String, da: Decoder<A>) Decoder<A> {
 }
 
 /// The same for a key that may be missing. That and `null` give `.None`.
-pub fn optional_field<A>(key: String, da: Decoder<A>) Decoder<A?> {
+pub fn optional_field<A>(key: String, decoder: Decoder<A>) Decoder<A?> {
   make(fn(json: Json) {
     case json {
       .Object(obj) => case obj[key] {
         .None => .Ok(.None),
         .Some(.Null) => .Ok(.None),
-        .Some(value) => case da.decode(value) {
+        .Some(value) => case decoder.decode(value) {
           .Ok(a) => .Ok(.Some(a)),
           .Err(e) => .Err("field '${key}': ${e}"),
         },
@@ -531,17 +531,17 @@ pub fn optional_field<A>(key: String, da: Decoder<A>) Decoder<A?> {
 }
 
 /// Takes an array, and decodes the item at this position.
-pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
+pub fn index<A>(index: Int, decoder: Decoder<A>) Decoder<A> {
   make(fn(json: Json) {
     case json {
       .Array(arr) => {
-        if i < 0 or i >= arr.len() {
-          return .Err("index ${i} out of bounds (length ${arr.len()})")
+        if index < 0 or index >= arr.len() {
+          return .Err("index ${index} out of bounds (length ${arr.len()})")
         }
 
-        case da.decode(arr[i]) {
+        case decoder.decode(arr[index]) {
           .Ok(a) => .Ok(a),
-          .Err(e) => .Err("index ${i}: ${e}"),
+          .Err(e) => .Err("index ${index}: ${e}"),
         }
       },
       _ => .Err("expected array"),
@@ -550,11 +550,11 @@ pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
 }
 
 /// Gives `.None` for `null`, and decodes anything else.
-pub fn nullable<A>(da: Decoder<A>) Decoder<A?> {
+pub fn nullable<A>(decoder: Decoder<A>) Decoder<A?> {
   make(fn(json: Json) {
     case json {
       .Null => .Ok(.None),
-      _ => case da.decode(json) {
+      _ => case decoder.decode(json) {
         .Ok(a) => .Ok(.Some(a)),
         .Err(e) => .Err(e),
       },
@@ -563,14 +563,14 @@ pub fn nullable<A>(da: Decoder<A>) Decoder<A?> {
 }
 
 /// Takes an array, and decodes each item.
-pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
+pub fn list<A>(decoder: Decoder<A>) Decoder<Vector<A>> {
   make(fn(json: Json) {
     case json {
       .Array(arr) => {
         out: Vector<A> = []
 
         for item, i in arr {
-          case da.decode(item) {
+          case decoder.decode(item) {
             .Ok(a) => out = .append(a),
             .Err(e) => return .Err("index ${i}: ${e}"),
           }
@@ -584,8 +584,8 @@ pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
 }
 
 /// Takes an object with any keys, and decodes each value.
-pub fn dict<A>(da: Decoder<A>) Decoder<Dict<String, A>> {
-  make(fn(json: Json) { json.decode_dict_values(da) })
+pub fn dict<A>(decoder: Decoder<A>) Decoder<Dict<String, A>> {
+  make(fn(json: Json) { json.decode_dict_values(decoder) })
 }
 
 fn decode_dict_values<A>(json: Json, da: Decoder<A>) Result<Dict<String, A>, String> {
@@ -693,39 +693,35 @@ pub fn to_string(json: Json) String {
 }
 
 fn quote_string(s: String) String {
-  buf: Vector<Byte> = []
+  out := "\""
 
-  for b in s.utf8_bytes() {
-    n := b.to_int()
-    escape := case n {
-      '"' => "\\\"",
-      '\\' => "\\\\",
-      0x08 => "\\b",
-      0x0C => "\\f",
-      '\n' => "\\n",
-      '\r' => "\\r",
-      '\t' => "\\t",
-      _ => if n < 0x20 {
-        "\\u00${hex_digit(n / 0x10)}${hex_digit(n % 0x10)}"
-      } else {
-        ""
-      },
-    }
+  // Where the part begins that is not in `out` yet. It is copied whole, up to the next byte that needs an escape.
+  start := 0
 
-    if escape == "" {
-      buf = .append(b)
-    } else {
-      for eb in escape.utf8_bytes() {
-        buf = .append(eb)
+  for b, i in s {
+    if b < 0x20 or b == '"' or b == '\\' {
+      if start < i {
+        out = .concat(s.slice(start, i))
       }
+      out = .concat(escape_of(b.to_int()))
+      start = i + 1
     }
   }
 
-  inner := case String.from_utf8(buf) {
-    .Some(s) => s,
-    .None => "",
+  out.concat(s.slice(start, s.len())).concat("\"")
+}
+
+fn escape_of(code: Int) String {
+  case code {
+    '"' => "\\\"",
+    '\\' => "\\\\",
+    0x08 => "\\b",
+    0x0C => "\\f",
+    '\n' => "\\n",
+    '\r' => "\\r",
+    '\t' => "\\t",
+    _ => "\\u00${hex_digit(code / 0x10)}${hex_digit(code % 0x10)}",
   }
-  "\"".concat(inner).concat("\"")
 }
 
 fn hex_digit(n: Int) String {

@@ -126,8 +126,17 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 - [ ] **Ownership ends at `.Ok(x)`.** What is stored in an enum counts as shared. So after `w = try w.make()`, with a record that holds dicts or vectors, the next change of one of them
   copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`boot/tests/collector/model.tw`) spends much
   of its time there. Find out what a payload that is taken out at once would need to stay owned, and measure on the compiler, which has the same shape in many places
-- [ ] Adding pieces to a string: 11% slower on V8 since records are kept in variables. **Before the next release**
-- [ ] Comparing short strings: up to 19% slower on V8, since the same change. **Before the next release**
+- [ ] Adding pieces to a string: 5 to 8% slower on V8 than with 0.23.0 (measured on 2027-01-01, 0.7 ns for each piece), since records are kept in variables. The 11% of before were measured with more noise.
+  The cause is how much V8 inlines: it allows a function to grow by a factor of its own size. The loop got smaller, as its range is no object any more, so `rt_str__concat_long` does not fit into it now.
+  With `--wasm-inlining-min-budget=5000` the new loop is as fast as the old one. Tried without success: the part of `concat_long` that makes a new array as a function of its own (a fifth slower), and the
+  walk through the tree of a vector as one (2% faster here, 4% slower in `interpolate_lines`, so noise). Proposal: leave it
+- [x] Comparing short strings: up to 19% slower on V8, since the same change. The code that compares was the same before and after. The compilers of that day still show 7 to 10% of it, and that comes from the
+  address of the machine code: the same instructions are slower if V8 puts the function at a multiple of 64 bytes and not only of 32. Of today's compiler nothing of it is left. Comparing now also takes a fifth less time
+  from 8 bytes on, and a third less for long strings
+- [ ] `==` on strings compares one byte in a round on V8, and `<` four. Tried on 2027-01-01 with the loop of `<` for both, and not taken over yet. Better: equal strings from 8 bytes on (5% less time at 8 bytes, 10% at
+  16, 24% at 1000), and finding a key in a dict that is equal but another object (4 to 7% for keys like `customer_123` in most sizes, 14% for 200 bytes). Worse: strings of different lengths, or with an early difference, by 0.4 to 0.7 ns (9 to
+  17%), although nothing was changed in the code that answers them. No difference: keys that are not there, as hashes are compared first, keys that are the same object, and the compiler itself. A first trial, with the
+  new function put into the same program by hand, did not show the loss, but ran on a busy machine. Find out first where it comes from: how V8 inlines the larger function, or its address
 - [ ] `int_write_in_order`: 2.3 times the time of V8, although the loop has half the instructions
 - [ ] `int_nearly_sorted`: 1.75 times
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
@@ -373,8 +382,8 @@ it gains from both. One step at a time, each measured:
   signatures, such as the types of its global values, and what the checker counts or collects on the way
 - [ ] 3. **Optimize and write** functions side by side. The largest part: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time. At best 1.7 times as fast with four
   cores for a whole build
-- [ ] 4. **Run the test suites** each in a task. The runner can do that already on one core (`TWK_TEST_IN_TASKS`). Each suite collects what it prints, and the runner prints it in the usual order. Suites
-  that share a file, a variable of the environment or a `Cell` run alone
+- [x] 4. **Run the tests of the suites** each in a task, in every native build (`boot/tests/helpers/in_tasks.tw`). What a test prints appears in the usual order. Suites
+  that share something run alone at the end. On V8 all run one after the other
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
 

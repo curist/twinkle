@@ -239,6 +239,7 @@ There is one compiler with one path. The same source also makes the `twk` of npm
 ## macOS
 
 - Memory for code needs `MAP_JIT`, and `pthread_jit_write_protect_np` while it is written. The variables are ordinary memory on pages behind it. A child after `fork` can run the code, which `twk test` needs. All of this was tried with and without the hardened runtime.
+- **A child of `fork` has to close the code again.** Whether a thread may write such memory or run it is in a register of the processor. The child does not get what is in there now, but what macOS kept when it last took the processor from the thread. If that was while the image was being copied, and the fork came soon after, the child could write the code but not run it, and ended with a bus error (signal 10). That needs a busy machine, so it was rare. `tw_open_code` makes every child close the code before `fork` returns there, and `tools/native/code_after_fork.py` forces that state. Apple's documents say nothing about it; PyPy [found the same](https://github.com/pypy/pypy/pull/5875). `twk run` alone never forks, and neither a new thread nor a new program (`posix_spawn`) takes over that state.
 - **A release needs entitlements,** and a `twk` that was built on the machine needs none. Tried with copies that were signed on this machine, not with a notarized release:
 
 | | Without | With |
@@ -324,7 +325,8 @@ such an address the program splits if it has not yet, and then does what was ask
 
 **With C libraries it splits before it opens them.** A library can start threads or write something as soon as it is opened, and then a split is no longer safe. Such programs make the values of their modules for each test. Until there is a way for C libraries, such projects go through the C compiler, which does the same.
 
-**Tests that run Wasm** cannot pass in a native program, on either way. That is what keeps all tests of this repository from running natively, see [there](test-blocks.md#native-tests).
+**Tests that compile a program and run it** start it from memory too, as another process (`twinkle_runtime.run_image`, which is only for them). So nearly all tests of this repository run natively, and test our own generator. The few about Wasm itself
+need V8, see [there](test-blocks.md#native-tests).
 
 ## In which order
 
@@ -339,7 +341,7 @@ Each step works on its own.
 | 5, done on macOS | **`twk run`,** by the rule above, in `boot/commands/way_to_run.tw` | `run_check.py` and the tests below |
 | 6, done on macOS | **`twk test`,** by the same rule | `tests_check.py`, from memory and through C |
 | 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
-| 8 | **Linux on arm64,** in memory and as a file | The same tests in the container |
+| 8 | **Linux on arm64,** in memory and as a file | The same tests in the container. Until then the workflow `Native` runs all test blocks on Linux through the C compiler. After that none does by itself, so one file with C has to be among them |
 | 9 | **C libraries and callbacks,** after their own design. **x86-64** independently of it | |
 
 Linux comes before C libraries, since it is smaller. One thing has to be decided there: our code for tasks uses an instruction (`casal`) that every Apple processor has, but not every older one for Linux, such as the one in a Raspberry Pi 4. Either we demand it and say so when `twk` starts, or we write the longer form for all.

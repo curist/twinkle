@@ -150,18 +150,9 @@ impl TypeEnv {
                 name: "Range".to_string(),
                 type_params: vec![],
                 fields: vec![
-                    RecordField {
-                        name: "start".to_string(),
-                        ty: MonoType::Int
-                    },
-                    RecordField {
-                        name: "end".to_string(),
-                        ty: MonoType::Int
-                    },
-                    RecordField {
-                        name: "step".to_string(),
-                        ty: MonoType::Int
-                    },
+                    RecordField::plain("start", MonoType::Int),
+                    RecordField::plain("end", MonoType::Int),
+                    RecordField::plain("step", MonoType::Int),
                 ],
                 doc: Some("Range record { start, end, step } used by for loops.".to_string()),
             }),
@@ -183,17 +174,14 @@ impl TypeEnv {
                 name: "IterItem".to_string(),
                 type_params: vec!["T".to_string()],
                 fields: vec![
-                    RecordField {
-                        name: "value".to_string(),
-                        ty: MonoType::Var("T".to_string()),
-                    },
-                    RecordField {
-                        name: "rest".to_string(),
-                        ty: MonoType::Named {
+                    RecordField::plain("value", MonoType::Var("T".to_string())),
+                    RecordField::plain(
+                        "rest",
+                        MonoType::Named {
                             type_id: ITERATOR_TYPE_ID,
                             args: vec![MonoType::Var("T".to_string())],
-                        },
-                    },
+                        }
+                    ),
                 ],
                 doc: Some("Item returned by Iterator.next: value and rest iterator.".to_string()),
             }),
@@ -270,13 +258,13 @@ impl TypeEnv {
             env.add_type(TypeDef::Record {
                 name: "Set".to_string(),
                 type_params: vec!["K".to_string()],
-                fields: vec![RecordField {
-                    name: "entries".to_string(),
-                    ty: MonoType::Dict(
+                fields: vec![RecordField::plain(
+                    "entries",
+                    MonoType::Dict(
                         Box::new(MonoType::Var("K".to_string())),
                         Box::new(MonoType::Void),
-                    ),
-                }],
+                    )
+                )],
                 doc: Some("Persistent set of unique values.".to_string()),
             }),
             SET_TYPE_ID,
@@ -326,14 +314,8 @@ impl TypeEnv {
                 name: "Tuple2".to_string(),
                 type_params: vec!["A".to_string(), "B".to_string()],
                 fields: vec![
-                    RecordField {
-                        name: "_0".to_string(),
-                        ty: MonoType::Var("A".to_string()),
-                    },
-                    RecordField {
-                        name: "_1".to_string(),
-                        ty: MonoType::Var("B".to_string()),
-                    },
+                    RecordField::plain("_0", MonoType::Var("A".to_string())),
+                    RecordField::plain("_1", MonoType::Var("B".to_string())),
                 ],
                 doc: Some("Arity-2 tuple: positional pair.".to_string()),
             }),
@@ -346,18 +328,9 @@ impl TypeEnv {
                 name: "Tuple3".to_string(),
                 type_params: vec!["A".to_string(), "B".to_string(), "C".to_string()],
                 fields: vec![
-                    RecordField {
-                        name: "_0".to_string(),
-                        ty: MonoType::Var("A".to_string()),
-                    },
-                    RecordField {
-                        name: "_1".to_string(),
-                        ty: MonoType::Var("B".to_string()),
-                    },
-                    RecordField {
-                        name: "_2".to_string(),
-                        ty: MonoType::Var("C".to_string()),
-                    },
+                    RecordField::plain("_0", MonoType::Var("A".to_string())),
+                    RecordField::plain("_1", MonoType::Var("B".to_string())),
+                    RecordField::plain("_2", MonoType::Var("C".to_string())),
                 ],
                 doc: Some("Arity-3 tuple: positional triple.".to_string()),
             }),
@@ -375,22 +348,10 @@ impl TypeEnv {
                     "D".to_string(),
                 ],
                 fields: vec![
-                    RecordField {
-                        name: "_0".to_string(),
-                        ty: MonoType::Var("A".to_string()),
-                    },
-                    RecordField {
-                        name: "_1".to_string(),
-                        ty: MonoType::Var("B".to_string()),
-                    },
-                    RecordField {
-                        name: "_2".to_string(),
-                        ty: MonoType::Var("C".to_string()),
-                    },
-                    RecordField {
-                        name: "_3".to_string(),
-                        ty: MonoType::Var("D".to_string()),
-                    },
+                    RecordField::plain("_0", MonoType::Var("A".to_string())),
+                    RecordField::plain("_1", MonoType::Var("B".to_string())),
+                    RecordField::plain("_2", MonoType::Var("C".to_string())),
+                    RecordField::plain("_3", MonoType::Var("D".to_string())),
                 ],
                 doc: Some("Arity-4 tuple: positional quad.".to_string()),
             }),

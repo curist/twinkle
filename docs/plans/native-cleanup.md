@@ -52,6 +52,27 @@ value stands out in them. The rule rewrote them at the time.
 - [ ] Look at the others with two or more parameters of one type, and judge each by how it reads: `both_parts`, `location_after`, `shares_diagnostic`,
   `add_pass_timing`, `emit_wasm_buf`, `if_break`, `take_checks`, `take_over_checks`, `both`, `chooses`, `plus`, `common`, `union`. Calls from another module stay methods, as the rule says
 
+**When `named-arguments`, `inlining` and `int-overflow` are merged**: walks that still say themselves what is inside, and end in `_`. See
+[enums.md](../design/enums.md). They were left alone because these branches change the files.
+
+- [ ] `checker.tw`: `subst_vars` and `contains_meta` are copies of those in `mono_type.tw`. `contains_type_var` is `contains_var` in `type_util.tw`. `occurs` is `any_part`
+  with a case for a variable. `type_as_written` is `map_parts` with a case for a function that never returns. `zonk_with_meta` also gives back whether something is open; it runs for every type,
+  so count its instructions.
+- [ ] `resolver.tw`: `reach_type` can use `type_parts` once that is in `mono_type.tw`, next to the type. Today it would make `resolver.tw` and `type_util.tw` need each other. The
+  move changes an import in `checker.tw`.
+- [ ] `codegen/emit.tw`: `op_ends_in_self_call` and `match_else_if_frame` list the operations with bodies.
+- [ ] `codegen/linker.tw` and `codegen/share_locals.tw` go over instructions without `refs.tw`.
+
+These stay as they are:
+
+- **They run for every operation in every round of the optimizer**: `const_fold.tw`, `copy_prop.tw`, `dead_let.tw`, `has_defer` in `defer_elim.tw`, the walks in `anf_analysis.tw`, and `push_op_children`
+  in `emit/helper_collectors.tw`. With `bodies`, or a function that gets a closure for each body, the phase `optimize` needed 5 to 8 % more instructions: a vector for each branch, and a call
+  through a closure where a direct one returned two values without an allocation. They name every operation instead, so the compiler reports a new one.
+- **They need more than the bodies**: `local_monos.tw`, `slot_assign.tw` and `bound_locals` also bind the variables of each arm, `branch_simp.tw` and `elim_op` in `defer_elim.tw` treat
+  a loop in another way than a branch, and `runtime_ownership.tw` goes through the program backwards.
+
+Some of the second kind end in `_`, so nothing reports a new operation with bodies there. Find the references of `ALoop` to see where.
+
 After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does
 not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,
 one for each area.

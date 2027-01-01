@@ -407,6 +407,11 @@ fn lower_pattern(pattern: CorePattern, local_to_slot: Dict<Int, SlotId>, func_na
         lower_pattern(field, local_to_slot, func_name)
       },
     ),
+    .AnyOf(alternatives) => .AnyOf(
+      collect pat in alternatives {
+        lower_pattern(pat, local_to_slot, func_name)
+      },
+    ),
   }
 }
 
@@ -471,7 +476,11 @@ fn collect_pattern_lids(pattern: CorePattern, out: Vector<Int>) Vector<Int> {
 
       out
     },
-    _ => out,
+    .AnyOf(alternatives) => collect_pattern_lids(alternatives[0], out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
   }
 }
 
@@ -519,7 +528,11 @@ fn mark_pattern_lids(pattern: CorePattern, out: Dict<Int, Bool>) Dict<Int, Bool>
 
       out
     },
-    _ => out,
+    .AnyOf(alternatives) => mark_pattern_lids(alternatives[0], out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
   }
 }
 

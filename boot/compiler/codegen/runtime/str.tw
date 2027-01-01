@@ -2,6 +2,7 @@
 //!
 //! Mirrors stage0 src/runtime/str.rs.
 
+use compiler.codegen.runtime.expr.{Expr, assign, calc, give, int, local, seq}
 use compiler.codegen.runtime.owned_vec.{most_BYTES}
 use compiler.codegen.runtime.string_layout.{
   LoadedBytes, byte_of, bytes_NULL, copy_from, get_BYTES, get_LENGTH, string_NULL, string_REF,
@@ -391,75 +392,73 @@ fn eq_fn() FuncDef {
   }
 }
 
+// How many bytes one round of `cmp` compares.
+compared_at_ONCE := 4
+
 // cmp(a: String?, b: String?) -> i32 — returns -1, 0, or 1 (lexicographic)
+//
+// A byte is only asked whether it differs from the other one. Which is less is decided once, behind the loops. The
+// first loop compares several bytes in a round, as V8 pays about as much for going round as for a byte.
 fn cmp_fn() FuncDef {
   // Locals: p2=min_len, p3=i, p4=byte_a, p5=byte_b, p6=len_a, p7=len_b, p8=bytes_a, p9=bytes_b
   a := LoadedBytes.{ local: 8 }
   b := LoadedBytes.{ local: 9 }
+
+  place := fn(k: Int) Expr {
+    if k == 0 {
+      local(3)
+    } else {
+      calc(local(3), int(k), .I32Add)
+    }
+  }
+  leave_if_different := fn(k: Int) Expr {
+    seq([
+      a.byte(place(k)),
+      [.LocalTee(4)],
+      b.byte(place(k)),
+      [.LocalTee(5), .I32Ne, .BrIf("differ")],
+    ])
+  }
+  several := seq(collect k in 0..compared_at_ONCE {
+    leave_if_different(k)
+  })
+
+  // Goes round while `count` more bytes are in both.
+  rounds := fn(count: Int, label: String, body: Expr) Instr {
+    there := calc(place(count), local(2), .I32LeS)
+    again := assign(3, place(count)).append(.Br(label))
+    .Loop(label, .None, there.append(.If(.None, body.concat(again), [])))
+  }
+  sign := fn(x: Int, y: Int) Expr { calc(
+    calc(local(x), local(y), .I32GtS),
+    calc(local(x), local(y), .I32LtS),
+    .I32Sub,
+  ) }
   .{
     name: "cmp",
     params: [string_NULL, string_NULL],
     results: [.I32],
     locals: [.I32, .I32, .I32, .I32, .I32, .I32, bytes_NULL, bytes_NULL],
-    body: a
-      .load([.LocalGet(0)])
-      .concat(b.load([.LocalGet(1)]))
-      .concat([
-        .LocalGet(0),
-        get_LENGTH,
-        .LocalSet(6),
-        .LocalGet(1),
-        get_LENGTH,
-        .LocalSet(7),
-        .LocalGet(6),
-        .LocalGet(7),
-        .LocalGet(6),
-        .LocalGet(7),
-        .I32LeS,
-        .Select,
-        .LocalSet(2),
-        .I32Const(0),
-        .LocalSet(3),
+    body: seq([
+      a.load(local(0)),
+      b.load(local(1)),
+      assign(6, [.LocalGet(0), get_LENGTH]),
+      assign(7, [.LocalGet(1), get_LENGTH]),
+      local(6),
+      local(7),
+      calc(local(6), local(7), .I32LeS),
+      [.Select, .LocalSet(2)],
+      [
         .Block(
-          "done",
+          "differ",
           .None,
-          [
-            .Loop(
-              "cmp_loop",
-              .None,
-              [Instr.LocalGet(3), .LocalGet(2), .I32GeS, .BrIf("done")]
-                .concat(a.byte([.LocalGet(3)]))
-                .append(.LocalSet(4))
-                .concat(b.byte([.LocalGet(3)]))
-                .concat([
-                  .LocalSet(5),
-                  .LocalGet(4),
-                  .LocalGet(5),
-                  .I32LtU,
-                  .If(.None, [.I32Const(-1), .Return], []),
-                  .LocalGet(4),
-                  .LocalGet(5),
-                  .I32GtU,
-                  .If(.None, [.I32Const(1), .Return], []),
-                  .LocalGet(3),
-                  .I32Const(1),
-                  .I32Add,
-                  .LocalSet(3),
-                  .Br("cmp_loop"),
-                ]),
-            ),
-          ],
+          [rounds(compared_at_ONCE, "several", several), rounds(1, "one", leave_if_different(0))].concat(
+            give(sign(6, 7)),
+          ),
         ),
-        .LocalGet(6),
-        .LocalGet(7),
-        .I32LtS,
-        .If(.None, [.I32Const(-1), .Return], []),
-        .LocalGet(6),
-        .LocalGet(7),
-        .I32GtS,
-        .If(.None, [.I32Const(1), .Return], []),
-        .I32Const(0),
-      ]),
+      ],
+      sign(4, 5),
+    ]),
   }
 }
 

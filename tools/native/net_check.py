@@ -19,7 +19,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, EMULATED, HERE, IN_ORDER, ON_NODE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, EMULATED, HERE, IN_ORDER, ON_NODE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, without_long_tests, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -84,7 +84,8 @@ def main():
 
     def run(name, *how, **options):
         with timed(name):
-            return outcome(*how, **options)
+            printed, *rest = outcome(*how, **options)
+            return without_long_tests(printed), *rest
 
     def expect(name, got, want):
         nonlocal failed

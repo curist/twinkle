@@ -1,7 +1,7 @@
 //! Writes the C of the tests in `boot/tests/collector` to a folder, for
-//! `tools/native/collector_check.py`: into `run` in it, or with `mistakes` into one for each
-//! mistake in `helpers/collector_mistakes.tw` that a test has to notice. Prints what each of these is as soon as it is there,
-//! separated by tabs: its folder, the arguments, a part of the message that it has to end with, and the name of the mistake.
+//! `tools/native/collector_check.py`: into `run` in it, or with `mistakes` into `with_mistakes` the program with all
+//! mistakes in `helpers/collector_mistakes.tw` that a test has to notice. Prints a line for each of them, separated by tabs: the
+//! arguments for the test, the one that turns it on, a part of the message that it has to end with, and its name.
 //! Those that the compiler has to notice are for `suites/collector_suite.tw`.
 //!
 //! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
@@ -14,51 +14,49 @@ use @std.proc
 use commands.c_files.{write_c_files}
 use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
+use compiler.pipeline.{LinkedProgram}
 use lib.native.outside
 use tests.helpers.collector_mistakes
 use tests.helpers.collector_programs
-use tests.helpers.collector_programs.{Edit}
+use tests.helpers.collector_with_mistakes
 
 folder := proc.args()[1]
 
-// Writing takes longer than trying them: each mistake is in another place, so the whole program is compiled for each. What
-// does not depend on the mistake is made once or left out.
+fn write(name: String, program: LinkedProgram) Result<Void, String> {
+  files := try program.emit_c(false).map_err(fn(problems) { problems.join("\n") })
 
-// The same for all of them. The mistakes are in the program, which has a collector as well.
-collector := collector_in_c()
-
-fn write(name: String, edits: Vector<Edit>, has_traces: Bool) Result<Void, String> {
-  artifacts := try collector_programs.compile("run", edits)
-  artifacts.strip_debug = !has_traces
-  files := try pipeline.link(artifacts).emit_c(false).map_err(fn(problems) { problems.join("\n") })
+  // The program is about a collector that is a part of it, and has the usual one as well.
   write_c_files(
-    files.append(collector),
+    files.append(collector_in_c()),
     outside.none,
     path.join(folder, name),
-    !artifacts.strip_debug,
+    !program.strip_debug,
   )
 }
 
 fn write_mistakes() Result<Void, String> {
-  for m, i in collector_mistakes.wrong_results {
+  mistakes := collector_mistakes.wrong_results
+  code := try collector_with_mistakes.compile(.Native, "run", mistakes)
+  try write("with_mistakes", .{ code, project_root: "", strip_debug: true, starts: .Once })
+  for m, i in mistakes {
     case m.noticed {
-      .ByTest(args, message) => {
-        name := "mistake_${i}"
-        try write(name, m.edits, false).map_err(fn(message) {
-          "${m.name}: ${message}"
-        })
-        println("${name}\t${args.join(" ")}\t${message}\t${m.name}")
-      },
+      .ByTest(args, message) => println(
+        "${args.join(" ")}\t${collector_with_mistakes.argument(i + 1)}\t${message}\t${m.name}",
+      ),
       .ByCompiler(_) => return .Err("${m.name} is not for a test"),
     }
   }
   .Ok
 }
 
+fn write_tests() Result<Void, String> {
+  write("run", pipeline.link(try collector_programs.compile_for(.Native, "run", [])))
+}
+
 result := if proc.args().contains("mistakes") {
   write_mistakes()
 } else {
-  write("run", [], true)
+  write_tests()
 }
 case result {
   .Ok(_) => {},

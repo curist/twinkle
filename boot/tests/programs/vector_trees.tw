@@ -1,13 +1,11 @@
 // The form of the trees of vectors. A read finds the right element in any tree that follows the rules of
 // `rt.arr`, so a tree that is higher than it has to be, or has to be searched, only shows here.
-use @std.proc
 use @std.testing.assert
 
 use commands.common.{format_compile_error}
 use compiler.codegen.runtime.owned_vec.{
   pv_ROOT, pv_SHIFT, t_CHILDREN, t_NODE, vi_CHILDREN, vi_SIZES,
 }
-use compiler.codegen.wasm.{emit_linked_wasm}
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use tests.helpers.programs
 
@@ -75,7 +73,7 @@ fn tables_below() FuncDef {
 }
 
 fn run_shapes() Result<Int, String> {
-  linked := case programs.compile_entry_path("boot/tests/fixtures/vectors/tree_shapes.tw") {
+  linked := case programs.compile_entry_to_run("boot/tests/fixtures/vectors/tree_shapes.tw") {
     .Ok(artifacts) => programs.link(artifacts),
     .Err(err) => return .Err(format_compile_error(err)),
   }
@@ -105,7 +103,7 @@ fn run_shapes() Result<Int, String> {
   }
   try assert.equal(found, 2)
   linked.funcs = .append(tables_below())
-  .Ok(proc.run_wasm(emit_linked_wasm(linked, true), ["test"], ""))
+  .Ok(programs.run(programs.runnable_linked(linked), ["test"]))
 }
 
 test "vectors that only get more elements have even trees" {

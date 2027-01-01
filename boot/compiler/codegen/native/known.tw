@@ -1,0 +1,342 @@
+//! What the code generator knows at one point of a function: which calculations were made, which questions were answered, and what numbers are.
+//!
+//! Values have names here. Values with the same name are equal, also if somebody has calculated twice. `known_values` walks through the function and
+//! decides what is left out, and `limits` finds answers that follow from others.
+
+use compiler.codegen.native.ssa.{
+  Arithmetic, Comparison, FloatArithmetic, Kind, OneOperand, Op, Value, Width,
+}
+
+/// What a comparison asks, or the opposite of it, as one of few forms. The operands are names, see `Walk`.
+pub type Form = {
+  // Of numbers and references
+  IsZero(Int),
+  AreEqual(Int, Int),
+  IsLess(Int, Int),
+  IsLessUnsigned(Int, Int),
+  // Only of floats. Of others it is the opposite of `IsLess`.
+  IsLessOrEqual(Int, Int),
+}
+
+pub type Asked = .{ form: Form, opposite: Bool }
+
+/// What is known at one point. Later points get a copy, so that it stays right for the other ways from here.
+pub type Known = .{
+  // By what is calculated, see `key`.
+  values: Dict<Int, Earlier>,
+  // By a comparison whether it is so.
+  answers: Dict<Int, Bool>,
+  // By the name of a value the number that it is.
+  numbers: Dict<Int, Int>,
+  // By the name of a value one that it is not above, and how much more it can be at most: (3, -1) if it is less than value 3.
+  most: Dict<Int, Vector<(Int, Int)>>,
+  // By the name of a value a number that it is not below.
+  least: Dict<Int, Int>,
+  // By the name of an array where the number of elements is that it has room for.
+  rooms: Dict<Int, Room>,
+  now: Now,
+}
+
+/// Each of them is another number when something has happened since. `since` counts what objects can move at. `fields` are of objects, with
+/// those of them that hold `lengths` apart, and `places` is all other memory, like elements and globals. What is written to one is never in the other.
+pub type Now = .{ since: Int, lengths: Int, fields: Int, places: Int }
+
+/// The array has at least as many elements as the value with the key `length` says, if that was read when `lengths` was the same.
+pub type Room = .{ length: Int, lengths: Int }
+
+/// A value, and when it was made. `read` is the state of the memory that it is from, or 0 for what nothing changes.
+pub type Earlier = .{ value: Value, since: Int, read: Int }
+
+pub type Walk = .{
+  kinds: Vector<Kind>,
+  // For each value the one that is used in its place.
+  new: Vector<Value>,
+  // For each value the first one that is the same constant, or itself. Whoever calculates with equal constants gets equal results,
+  // but the constants themselves are made again, since that is as cheap as keeping them.
+  names: Vector<Int>,
+  constants: Vector<Int?>,
+  // The first value with each constant. A sum of 1 and 2 can have 32 or 64 bits, so equal numbers of different kinds have different names.
+  // Floats are here by their bits.
+  first32: Dict<Int, Int>,
+  first64: Dict<Int, Int>,
+  first_float: Dict<Int, Int>,
+  // By their symbols
+  first_address: Dict<String, Int>,
+  // What each value is the answer to.
+  asked: Vector<Asked?>,
+  // What the value is made of, by its name.
+  ops: Vector<Op?>,
+  // By name, see `small_numbers`.
+  small: Vector<Bool>,
+  // The largest number in `Now` so far.
+  last: Int,
+}
+
+// ── What a value is ────────────────────────────────────────────────────
+
+/// Notes what a value is, as far as that follows from its step alone.
+pub fn with_step(w: Walk, kind: Kind, v: Value, op: Op) Walk {
+  case op {
+    .ConstInt(n) => {
+      w.constants[v.id] = .Some(n)
+      case kind {
+        .Int32 => case w.first32[n] {
+          .Some(first) => w.names[v.id] = first,
+          .None => w.first32[n] = v.id,
+        },
+        _ => case w.first64[n] {
+          .Some(first) => w.names[v.id] = first,
+          .None => w.first64[n] = v.id,
+        },
+      }
+    },
+    .ConstFloat(x) => case w.first_float[x.bits()] {
+      .Some(first) => w.names[v.id] = first,
+      .None => w.first_float[x.bits()] = v.id,
+    },
+    .AddressOf(sym) => case w.first_address[sym] {
+      .Some(first) => w.names[v.id] = first,
+      .None => w.first_address[sym] = v.id,
+    },
+    .Compare(how, a, b) => w.asked[v.id] = .Some(w.question(how, a, b)),
+    _ => {},
+  }
+  w.ops[v.id] = .Some(op)
+  w
+}
+
+pub fn number(known: Known, w: Walk, name: Int) Int? {
+  case w.constants[name] {
+    .Some(n) => .Some(n),
+    .None => known.numbers[name],
+  }
+}
+
+pub fn question(w: Walk, how: Comparison, a: Value, b: Value) Asked {
+  (x, y) := (w.names[a.id], w.names[b.id])
+  is_float := w.kinds[a.id] == .Float64
+  equal := cond {
+    is_float => Form.AreEqual(x.min(y), x.max(y)),
+    w.constants[y] == .Some(0) => .IsZero(x),
+    w.constants[x] == .Some(0) => .IsZero(y),
+    _ => .AreEqual(x.min(y), x.max(y)),
+  }
+  case how {
+    .Equal => .{ form: equal, opposite: false },
+    .NotEqual => .{ form: equal, opposite: true },
+    .Less => .{ form: .IsLess(x, y), opposite: false },
+    .Greater => .{ form: .IsLess(y, x), opposite: false },
+    .LessEqual => if is_float {
+      .{ form: .IsLessOrEqual(x, y), opposite: false }
+    } else {
+      .{ form: .IsLess(y, x), opposite: true }
+    },
+    .GreaterEqual => if is_float {
+      .{ form: .IsLessOrEqual(y, x), opposite: false }
+    } else {
+      .{ form: .IsLess(x, y), opposite: true }
+    },
+    .LessUnsigned => .{ form: .IsLessUnsigned(x, y), opposite: false },
+    .GreaterUnsigned => .{ form: .IsLessUnsigned(y, x), opposite: false },
+    .LessEqualUnsigned => .{ form: .IsLessUnsigned(y, x), opposite: true },
+    .GreaterEqualUnsigned => .{ form: .IsLessUnsigned(x, y), opposite: true },
+  }
+}
+
+// ── What is known ──────────────────────────────────────────────────────
+
+pub fn note(known: Known, form: Form, is_so: Bool) Known {
+  case key_of(form) {
+    .Some(key) => known.answers[key] = is_so,
+    .None => {},
+  }
+  known
+}
+
+pub fn holds(known: Known, w: Walk, form: Form) Bool? {
+  same_number := fn(a: Int, b: Int) Bool? {
+    x := try known.number(w, a)
+    y := try known.number(w, b)
+    .Some(x == y)
+  }
+  case key_of(form) {
+    .Some(key) => case known.answers[key] {
+      .Some(is_so) => return .Some(is_so),
+      .None => {},
+    },
+    .None => {},
+  }
+  case form {
+    .IsZero(x) => .Some(try known.number(w, x) == 0),
+    .AreEqual(x, y) => same_number(x, y),
+    _ => .None,
+  }
+}
+
+// ── Keys of what is known ──────────────────────────────────────────────
+
+// Two names of values, and above them what is done with them.
+names_in_key := 1 << 27
+
+/// None for a function with so many values that a name does not fit.
+fn pack(about: Int, a: Int, b: Int) Int? {
+  if a >= names_in_key or b >= names_in_key {
+    .None
+  } else {
+    .Some((about * names_in_key + a) * names_in_key + b)
+  }
+}
+
+/// The same for all steps that give the same. None for those that are always done.
+pub fn key(w: Walk, op: Op) Int? {
+  case op {
+    .Calculate(how, a, b) => {
+      (x, y) := (w.names[a.id], w.names[b.id])
+      if can_be_exchanged(how) {
+        pack(kind_of_arithmetic(how), x.min(y), x.max(y))
+      } else {
+        pack(kind_of_arithmetic(how), x, y)
+      }
+    },
+    .CalculateFloat(how, a, b) => pack(kind_of_floats(how), w.names[a.id], w.names[b.id]),
+    .Convert(.WithSign, a) => if w.is_length(w.names[a.id]) {
+      w.key_with_zeros(a)
+    } else {
+      pack(kind_of_conversion(.WithSign), w.names[a.id], 0)
+    },
+    .Convert(how, a) => pack(kind_of_conversion(how), w.names[a.id], 0),
+    .Read(at, width, changes, _) => if changes != .AnyTime and at.index.is_none() and at.offset >= 0 {
+      w.key_of_read(at.base, at.offset, width)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+/// Whoever finds a value with it has to ask `is_same_state` too.
+pub fn key_of_read(w: Walk, base: Value, offset: Int, width: Width) Int? {
+  pack(kind_of_read(width), w.names[base.id], offset)
+}
+
+/// What was read there last, if it is still the same.
+pub fn read_before(known: Known, w: Walk, base: Value, offset: Int) Value? {
+  earlier := try known.values[try w.key_of_read(base, offset, .Bytes4)]
+  if earlier.read == 0 or earlier.read == known.now.fields {
+    .Some(earlier.value)
+  } else {
+    .None
+  }
+}
+
+/// Whether the value is a number of elements. It is never negative, so with 64 bits it is the same with its sign and with zeros.
+pub fn is_length(w: Walk, name: Int) Bool {
+  case w.ops[name] {
+    .Some(.Read(_, _, _, .Length)) => true,
+    _ => false,
+  }
+}
+
+/// Of a value of 32 bits, when it gets 64.
+pub fn key_with_zeros(w: Walk, a: Value) Int? {
+  pack(kind_of_conversion(.WithZeros), w.names[a.id], 0)
+}
+
+/// The state of the memory that a step reads, as `Earlier` has it.
+pub fn state_of(known: Known, w: Walk, op: Op) Int {
+  case op {
+    .Read(_, _, .Sometimes, .Length) => known.now.lengths,
+    .Read(at, _, .Sometimes, _) => if w.kinds[at.base.id] == .Reference {
+      known.now.fields
+    } else {
+      known.now.places
+    },
+    _ => 0,
+  }
+}
+
+/// `answers` has its own keys.
+fn key_of(form: Form) Int? {
+  case form {
+    .IsZero(x) => pack(0, x, 0),
+    .AreEqual(x, y) => pack(1, x, y),
+    .IsLess(x, y) => pack(2, x, y),
+    .IsLessUnsigned(x, y) => pack(3, x, y),
+    .IsLessOrEqual(x, y) => pack(4, x, y),
+  }
+}
+
+fn can_be_exchanged(op: Arithmetic) Bool {
+  case op {
+    .Add => true,
+    .Mul => true,
+    .And => true,
+    .Or => true,
+    .Xor => true,
+    .Sub => false,
+    .DivSigned => false,
+    .RemSigned => false,
+    .ShiftLeft => false,
+    .ShiftRight => false,
+    .ShiftRightUnsigned => false,
+  }
+}
+
+// Each of them another number.
+fn kind_of_read(width: Width) Int {
+  case width {
+    .Byte1 => 34,
+    .Bytes4 => 35,
+    .Bytes8 => 36,
+    .Float8 => 37,
+  }
+}
+
+fn kind_of_arithmetic(op: Arithmetic) Int {
+  case op {
+    .Add => 0,
+    .Sub => 1,
+    .Mul => 2,
+    .DivSigned => 3,
+    .RemSigned => 4,
+    .And => 5,
+    .Or => 6,
+    .Xor => 7,
+    .ShiftLeft => 8,
+    .ShiftRight => 9,
+    .ShiftRightUnsigned => 10,
+  }
+}
+
+fn kind_of_floats(op: FloatArithmetic) Int {
+  case op {
+    .AddFloat => 11,
+    .SubFloat => 12,
+    .MulFloat => 13,
+    .DivFloat => 14,
+    .MinFloat => 15,
+    .MaxFloat => 16,
+  }
+}
+
+fn kind_of_conversion(op: OneOperand) Int {
+  case op {
+    .Negate => 17,
+    .Absolute => 18,
+    .RoundUp => 19,
+    .RoundDown => 20,
+    .RoundToZero => 21,
+    .SquareRoot => 22,
+    .CountOnes => 23,
+    .LowerHalf => 24,
+    .WithSign => 25,
+    .WithZeros => 26,
+    .InReference => 27,
+    .AsAddress => 28,
+    .AsReference => 29,
+    .ToFloat => 30,
+    .ToInt => 31,
+    .Bits => 32,
+    .FromBits => 33,
+  }
+}

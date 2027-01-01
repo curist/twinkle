@@ -16,12 +16,12 @@ pub type Limits = .{
   copied: Int,
   moved: Int,
   growth: Int,
-  // For tests: bodies still do what is left out because it is known. So the caller finds it, and it can be done again.
-  bodies_as_made: Bool,
+  // For tests: types are checked, and bodies still do what is left out because it is known. So the caller finds it, and it can be done again.
+  checks_all: Bool,
 }
 
 /// From tools/native/inlining_limits.py, which shows what others give. docs/plans/inlining.md has the numbers.
-pub chosen: Limits = .{ copied: 20, moved: 200, growth: 200, bodies_as_made: false }
+pub chosen: Limits = .{ copied: 20, moved: 200, growth: 200, checks_all: false }
 
 /// Larger than any function that is counted to its end.
 largest := 1 << 40
@@ -119,7 +119,7 @@ fn body(c: Choosing, i: Int, f: Function, as_made: Function) Body? {
     return .None
   }
   body_of(
-    if c.limits.bodies_as_made {
+    if c.limits.checks_all {
       as_made
     } else {
       f

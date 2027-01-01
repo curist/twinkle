@@ -49,6 +49,9 @@ pub type CheckResult = .{
   // or for a type that a `Dict` cannot hash.
   follow_ups: Vector<DiagKind>,
   method_calls: Dict<Int, MethodCallInfo>,
+  // For a call whose names change the order, by the id of its callee: of each parameter without a receiver, the place of its
+  // argument in the call.
+  argument_orders: Dict<Int, Vector<Int>>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
   // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
   // a `try` in a test, it is how to turn its error into one.

@@ -7,6 +7,7 @@
 use compiler.mono_type.{MonoType}
 use compiler.spelling.{Named}
 
+use .bits_of_bools.{BitsOfBools}
 use .missing_arms.{MissingArms}
 use .report.{SuggestedFix}
 use .span.{Span}
@@ -89,7 +90,7 @@ pub type Habit = {
   TypeParameterBrackets,
   // `1 -> ...` in a `case`.
   ThinArmArrow,
-  // `1 | 2 => ...` in a `case`.
+  // `1, 2 => ...` or `1 or 2 => ...` in a `case`.
   PatternAlternatives,
   // `n if n > 1 => ...` in a `case`.
   PatternCondition,
@@ -104,8 +105,8 @@ pub type Habit = {
   Operator(String),
   // `` `text` `` or `f"text"`
   TextQuotes(String),
-  // `f(name: value)`
-  NamedArgument,
+  // `f(name = value)`
+  ArgumentWithEquals,
   // `fn f(x: Int = 1)`
   DefaultArgument,
   // `if x:`
@@ -130,9 +131,39 @@ pub type Habit = {
   KeywordAsName(String),
 }
 
+/// What is wrong with the names in a call.
+pub type ArgumentProblem = {
+  // `function` has no parameter `name`, maybe a `similar` one.
+  // `open` are the parameters that no other argument is for. `similar` is the one that is probably meant.
+  Unknown(.{ function: String, name: String, open: Vector<String>, similar: String? }),
+  // It has no name, and stands behind one that has.
+  Unnamed,
+  // The parameter has a value already, at `first`.
+  Twice(.{ name: String, first: Span }),
+  // The parameter has none.
+  Missing(.{ function: String, name: String, ty: MonoType }),
+  // The value of this parameter stands before the dot.
+  OfReceiver(.{ name: String }),
+  // The call is one of a function value, which is called this in the source.
+  OfValue(.{ function: String? }),
+  // The call is one of a method that a bound gives.
+  OfBound(.{ method: String }),
+  OfVariant,
+}
+
 // ── Diagnostic enums ─────────────────────────────────────────────────
 /// A value that has to become text, and why its type does not allow that.
-pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
+pub type TextProblem = .{ span: Span, ty: MonoType, reason: String, remedy: Remedy }
+
+/// What a program can do about a type that does not allow something.
+pub type Remedy = {
+  // The type is one of the program, which can give it a function.
+  OwnFunction,
+  // A method of this name gives a value that is in there, and that one allows it.
+  ValueInside(String),
+  // Nobody can change the type.
+  NoRemedy,
+}
 
 /// What has a value only in some cases: an `if` without `else`, or a `cond` without a last arm that always runs.
 pub type HalfKind = { If, Cond }
@@ -156,6 +187,7 @@ pub type ErrorDiag = {
   UndefinedVar(.{ span: Span, name: String, hint: NameHint, is_called: Bool }),
   UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
+  ArgumentNames(.{ span: Span, problem: ArgumentProblem }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
   MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
@@ -171,13 +203,17 @@ pub type ErrorDiag = {
   NoMember(.{ span: Span, type_name: String, name: String, is_method: Bool, similar: String? }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   // `reason` is there if it says more than that the type does not satisfy the contract.
-  ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String? }),
+  ContractViolation(
+    .{ span: Span, ty: MonoType, contract: String, owner: String, reason: String?, remedy: Remedy },
+  ),
   // A type that a `Dict` or `Set` cannot hash. `used_as` says as what, `reason` how the code
   // there needs it, if the type is not written there.
   UnsupportedKey(.{ span: Span, ty: MonoType, used_as: String, reason: String? }),
   // `form` is a short form, as `.Dot`, and `named` the same with the name of its type.
   CannotSynthesize(.{ span: Span, form: String, named: String }),
   AmbiguousType(.{ span: Span }),
+  // The use of a function with a type parameter that only its body has.
+  UntoldTypeParameter(.{ span: Span, function: String, param: String }),
   InvalidMethodSig(.{ span: Span, name: String }),
   NotARecord(.{ span: Span, ty: MonoType }),
   // A variant without its payload, which is not `Void`.
@@ -191,10 +227,9 @@ pub type ErrorDiag = {
   CapturedRebind(.{ span: Span, name: String, in_defer: Bool }),
   ImportedRebind(.{ span: Span, name: String }),
   InvalidAssignTarget(.{ span: Span }),
-  // Arithmetic that there is not for these two types. `method` does it, if the type on the left has one for that.
-  OperandTypes(.{ span: Span, operator: String, left: MonoType, right: MonoType, method: String? }),
+  // Arithmetic that there is not for these two types.
+  OperandTypes(.{ span: Span, operator: String, left: MonoType, right: MonoType }),
   InvalidOperand(.{ span: Span, ty: MonoType, operation: String }),
-  StringConcatOperator(.{ span: Span }),
   TryOperandError(.{ span: Span, ty: MonoType }),
   TryReturnMismatch(.{ span: Span, expected_kind: String }),
   // On an `Option` in a top-level statement, where nobody receives `.None`.
@@ -238,7 +273,14 @@ pub type ErrorDiag = {
   CondDefaultNotLast(.{ span: Span }),
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
+  // `|` and the like between conditions.
+  BitsOfBools(BitsOfBools),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
+  // One of several patterns of an arm binds fewer names than the others. Each of `missing` has the place where the first
+  // of them binds it.
+  AlternativeWithoutNames(.{ span: Span, missing: Vector<(String, Span)> }),
+  // `name` has the type `ty` here, and another one where the first pattern of the arm binds it.
+  AlternativeTypes(.{ span: Span, name: String, ty: MonoType, first: Span, first_ty: MonoType }),
   // `use` of a module that does not exist. `file` is where it would be, if that is a place in the project.
   // `member_of` is set if the name without its last part is a module.
   MissingModule(.{ span: Span, name: String, file: String?, similar: String?, member_of: String? }),
@@ -308,6 +350,7 @@ pub fn span(kind: DiagKind) Span {
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
+      .ArgumentNames(d) => d.span,
       .TypeArityMismatch(d) => d.span,
       .MissingVariants(d) => d.span,
       .DuplicateField(d) => d.span,
@@ -322,6 +365,7 @@ pub fn span(kind: DiagKind) Span {
       .UnsupportedKey(d) => d.span,
       .CannotSynthesize(d) => d.span,
       .AmbiguousType(d) => d.span,
+      .UntoldTypeParameter(d) => d.span,
       .InvalidMethodSig(d) => d.span,
       .NotARecord(d) => d.span,
       .MissingPayload(d) => d.span,
@@ -335,7 +379,6 @@ pub fn span(kind: DiagKind) Span {
       .InvalidAssignTarget(d) => d.span,
       .OperandTypes(d) => d.span,
       .InvalidOperand(d) => d.span,
-      .StringConcatOperator(d) => d.span,
       .TryOperandError(d) => d.span,
       .TryReturnMismatch(d) => d.span,
       .TryWithoutError(d) => d.span,
@@ -362,7 +405,10 @@ pub fn span(kind: DiagKind) Span {
       .CondDefaultNotLast(d) => d.span,
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
+      .BitsOfBools(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
+      .AlternativeWithoutNames(d) => d.span,
+      .AlternativeTypes(d) => d.span,
       .MissingModule(d) => d.span,
       .Unpaired(d) => d.span,
       .OtherLanguage(d) => d.span,
@@ -382,6 +428,12 @@ pub fn span(kind: DiagKind) Span {
 pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
   case kind {
     .Error(.MissingVariants(d)) => d.missing
+      .fix(source)
+      .map(fn(fix) {
+        [fix]
+      })
+      .unwrap_or([]),
+    .Error(.BitsOfBools(d)) => d
       .fix(source)
       .map(fn(fix) {
         [fix]

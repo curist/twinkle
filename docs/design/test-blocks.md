@@ -147,6 +147,18 @@ the source and sees at the line what was missing, and who runs a program does no
 
 **Output.** What a test prints is shown if it fails, below its name. `--verbose` shows it for all.
 
+**Tests that take long** are named in front of the last line, always and without asking: those with at least 5 percent of the run and at least 100 ms
+([how it looks](../projects.md#tests)). It only informs. `boot/stdlib/testing/long_tests.tw` decides which these are, for blocks and suites, and also
+writes the lines of `TWK_TEST_REPORT=costs`.
+
+* **The whole is the sum over all tests,** and not what the clock shows for the run. Natively several run at the same time, and then only the sum has the parts in it. So there
+  are never more than 20.
+* **The time of a test is that on the clock, from the start of its process to its end,** or on Wasm from the start of its instance. That of suites is measured around each test, since they run
+  one after the other. There are never more processes than processors, so a block hardly waits for another one. What else the machine does makes all of them longer.
+* **The processor time stands beside it only if it is less than a quarter,** since waiting is another fault than working. The system knows it for each process: for each block, and for a
+  program with suites as a whole.
+* **A program sends only what stands out in itself, and its sum.** What is a small part of its own program is also one of all together.
+
 **Names.** Two tests in one file cannot have the same name, which is an error of the compiler. In different files they can, since the report names the file.
 
 **Tests that do not end.** There is no time limit. If all tasks of a test wait for each other, it fails with the message that says so. If
@@ -283,8 +295,11 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 
 **Test programs,** such as those in `[test].entries`, are one test each, and work in the same way. They print directly to the output of `twk`.
 
-**Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests `tools/native/tests_that_run_wasm.txt` names them, and
-`suite_check.py` fails if one of these does not need Wasm, or another one does.
+**Tests that run a program** which they compiled do it in the way of the `twk` that runs them: as Wasm on V8, and natively as our own machine code from memory, in another process. `programs.run` in
+`boot/tests/helpers/programs.tw` chooses, so a native run tests our generator and a run on V8 the one for Wasm. What a test checks is the same on both.
+
+**Tests about Wasm itself,** or about a host in JavaScript, use `proc.run_wasm` or compile for Wasm, and fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests
+`tools/native/tests_that_run_wasm.txt` names them, and `suite_check.py` fails if one of these does not need Wasm, or another one does.
 
 `tools/native/tests_check.py` checks all this, from memory and through C, with mistakes that have to be noticed.
 

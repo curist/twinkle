@@ -27,16 +27,19 @@ SourceFile {
                                     span: 0:0..3,
                                 },
                                 args: [
-                                    Expr {
-                                        id: ExprId(
-                                            1,
-                                        ),
-                                        kind: Literal(
-                                            Int(
+                                    Argument {
+                                        name: None,
+                                        value: Expr {
+                                            id: ExprId(
                                                 1,
                                             ),
-                                        ),
-                                        span: 0:4..5,
+                                            kind: Literal(
+                                                Int(
+                                                    1,
+                                                ),
+                                            ),
+                                            span: 0:4..5,
+                                        },
                                     },
                                 ],
                             },
@@ -57,16 +60,19 @@ SourceFile {
                                     span: 0:9..12,
                                 },
                                 args: [
-                                    Expr {
-                                        id: ExprId(
-                                            4,
-                                        ),
-                                        kind: Literal(
-                                            Int(
-                                                2,
+                                    Argument {
+                                        name: None,
+                                        value: Expr {
+                                            id: ExprId(
+                                                4,
                                             ),
-                                        ),
-                                        span: 0:13..14,
+                                            kind: Literal(
+                                                Int(
+                                                    2,
+                                                ),
+                                            ),
+                                            span: 0:13..14,
+                                        },
                                     },
                                 ],
                             },

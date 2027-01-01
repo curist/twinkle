@@ -17,8 +17,8 @@ extern uint32_t tw_tests_at_once;
 bool tw_is_test(void);
 // The number of the test block, or -1 for a whole program.
 int64_t tw_chosen_test(void);
-// The numbers of a test program. False if nobody wants them.
-bool tw_test_tells(int64_t passed, int64_t failed, int64_t left_out);
+// The numbers of a test program, and a text about the times of its tests. False if nobody wants them.
+bool tw_test_tells(int64_t passed, int64_t failed, int64_t left_out, const char *times, size_t size);
 
 // What a test has to say about its end. All of these do nothing in other programs.
 //
@@ -41,7 +41,9 @@ struct tw_result {
   int32_t code;
   int32_t has_counts;
   int64_t counts[3];
-  // The bytes of the texts behind this: what it printed, and the report of a failure.
+  // Microseconds from its start to its end, and those in which it worked, with the processes that it has waited for.
+  int64_t took, worked;
+  // The bytes of the texts behind this: what a test block printed, or what a test program says about times, and the report of a failure.
   uint64_t printed, report;
 };
 

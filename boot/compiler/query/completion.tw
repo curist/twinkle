@@ -15,14 +15,20 @@ use compiler.check_result.{CheckResult}
 use compiler.lexer
 use compiler.mono_type.{MonoType}
 use compiler.parser
-use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
+use compiler.query.ast_walk.{
+  NodeContext, find_node_in_block, find_node_in_defaults, find_node_in_stmt,
+}
 use compiler.query.cursor_context
 use compiler.query.cursor_context.{ImportPrefix, RebindInfo, RebindTarget}
+use compiler.query.find_inside
+use compiler.query.open_fields
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.signature_help
 use compiler.query.util.{find_map}
 use compiler.resolver.{
   FunctionSig, MethodEntry, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant,
 }
+use compiler.tokens
 use compiler.type_util
 use lib.lsp.completion as lsp_completion
 use lib.module.core_lib
@@ -35,32 +41,43 @@ pub fn complete(snap: SemanticSnapshot, offset: Int, source: String) Vector<
 
   case ctx {
     .Member(member) => member_completions(snap, member.dot_offset, source),
-    .General(prefix) => general_completions(snap, prefix, offset),
+    .General(prefix) => argument_name_completions(snap, prefix, offset, source)
+      .concat(field_name_completions(snap, prefix, offset, source))
+      .concat(general_completions(snap, prefix, offset)),
     .Import(ip) => import_completions(snap, ip),
     .Variant => variant_completions(snap, offset),
     .RebindContinuation(info) => rebind_continuation_completions(snap, info, source),
   }
 }
 
-/// The text with a name put in at `offset`, if a member name can begin there. Otherwise nothing
-/// can be checked while there is only the dot.
-pub fn with_member_name(source: String, offset: Int) String? {
-  if offset < 2 or source[offset - 1] != '.' {
-    return .None
+/// The text with a name put in at `offset`, if only a name is missing there: after the dot of a member, or for an entry of
+/// a record literal before another one. Otherwise nothing can be checked until it is written.
+pub fn with_missing_name(source: String, offset: Int) String? {
+  if offset >= 2 and (ends_with_member_dot(source, offset) or is_empty_entry(source, offset)) {
+    .Some("${source.slice(0, offset)}member${source.slice(offset, source.len())}")
+  } else {
+    .None
+  }
+}
+
+fn ends_with_member_dot(source: String, offset: Int) Bool {
+  if source[offset - 1] != '.' {
+    return false
   }
 
   before := source[offset - 2]
-  ends_value := before == ')'
+  before == ')'
     or before == ']'
     or before == '}'
     or before == '"'
     or cursor_context.extract_ident_before(source, offset - 1) != ""
+}
 
-  if !ends_value {
-    return .None
-  }
-
-  .Some("${source.slice(0, offset)}member${source.slice(offset, source.len())}")
+// Between `{` or `,` and `,`.
+fn is_empty_entry(source: String, offset: Int) Bool {
+  before := source.slice(0, offset).trim_end()
+  after := source.slice(offset, source.len()).trim_start()
+  after.starts_with(",") and (before.ends_with("{") or before.ends_with(","))
 }
 
 // ── Member completions ──────────────────────────────────────────────
@@ -189,6 +206,10 @@ fn find_receiver_type(items: Vector<Item>, type_map: Dict<Int, MonoType>, offset
           }
 
           ctx := try find_node_in_block(decl.body, offset)
+          receiver_type_from_ctx(type_map, ctx)
+        },
+        .Type(decl) => {
+          ctx := try find_node_in_defaults(decl, offset)
           receiver_type_from_ctx(type_map, ctx)
         },
         .Stmt(stmt) => {
@@ -416,37 +437,43 @@ fn sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
   "fn(${parts.join(", ")}) ${ret}"
 }
 
+// ── Names of arguments ──────────────────────────────────────────────
+// `name:` for each parameter that the argument at the cursor can be for.
+fn argument_name_completions(snap: SemanticSnapshot, prefix: String, offset: Int, source: String) Vector<
+  lsp_completion.CompletionItem,
+> {
+  collect (name, ty) in signature_help.open_names(snap, offset, source) {
+    if !name.starts_with(prefix) {
+      continue
+    }
+
+    .{ label: "${name}:", kind: .Field, detail: .Some(ty), documentation: .None }
+  }
+}
+
+// `name:` for each field that the entry at the cursor of a record literal can be for.
+fn field_name_completions(snap: SemanticSnapshot, prefix: String, offset: Int, source: String) Vector<
+  lsp_completion.CompletionItem,
+> {
+  collect field in open_fields.open_fields(snap, offset, source) {
+    if !field.name.starts_with(prefix) {
+      continue
+    }
+
+    .{ label: "${field.name}:", kind: .Field, detail: .Some(field.text), documentation: .None }
+  }
+}
+
 // ── General completions ─────────────────────────────────────────────
 fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vector<
   lsp_completion.CompletionItem,
 > {
   items: Vector<lsp_completion.CompletionItem> = []
 
-  // Keywords
-  keywords := [
-    "if",
-    "else",
-    "case",
-    "for",
-    "in",
-    "fn",
-    "type",
-    "let",
-    "use",
-    "pub",
-    "return",
-    "break",
-    "continue",
-    "true",
-    "false",
-    "try",
-    "collect",
-    "defer",
-    "extern",
-    "test",
-  ]
+  // `let` is a keyword that has no use, and `test` a word that is only sometimes special.
+  words := tokens.keywords.filter(fn(word) { word != "let" }).append("test")
 
-  for kw in keywords {
+  for kw in words {
     if prefix == "" or kw.starts_with(prefix) {
       items = .append(
         lsp_completion.CompletionItem.{
@@ -807,19 +834,11 @@ fn variant_completions(snap: SemanticSnapshot, offset: Int) Vector<lsp_completio
   }
 
   // Try to find the enclosing case expression's scrutinee type and existing arms
-  info := find_map(
+  info := find_inside.in_code(
     parsed.module.items,
-    fn(item) {
-      case item {
-        .Function(decl) => if decl.span.contains(offset) {
-          find_case_info_in_block(decl.body, offset)
-        } else {
-          .None
-        },
-        .Stmt(stmt) => find_case_info_in_stmt(stmt, offset),
-        _ => .None,
-      }
-    },
+    fn(block) { find_case_info_in_block(block, offset) },
+    fn(stmt) { find_case_info_in_stmt(stmt, offset) },
+    fn(e) { find_case_info_in_expr(e, offset) },
   )
   ci := case info {
     .Some(ci) => ci,
@@ -1067,32 +1086,6 @@ fn bind_vars(pat: MonoType, ground: MonoType, subst: Dict<String, MonoType>) Dic
   }
 }
 
-fn apply_subst(ty: MonoType, subst: Dict<String, MonoType>) MonoType {
-  case ty {
-    .Var(name) => case subst[name] {
-      .Some(t) => t,
-      .None => ty,
-    },
-    .Vector(e) => .Vector(apply_subst(e, subst)),
-    .Optional(e) => .Optional(apply_subst(e, subst)),
-    .Result(o, e) => .Result(apply_subst(o, subst), apply_subst(e, subst)),
-    .Dict(k, v) => .Dict(apply_subst(k, subst), apply_subst(v, subst)),
-    .Named(tid, args) => .Named(
-      tid,
-      collect a in args {
-        apply_subst(a, subst)
-      },
-    ),
-    .Function(ps, r) => .Function(
-      collect p in ps {
-        apply_subst(p, subst)
-      },
-      apply_subst(r, subst),
-    ),
-    _ => ty,
-  }
-}
-
 fn method_return_unifies(sig: FunctionSig, ty: MonoType) Bool {
   ret := case sig.ret {
     .Some(r) => r,
@@ -1105,7 +1098,7 @@ fn method_return_unifies(sig: FunctionSig, ty: MonoType) Bool {
 
   recv := sig.params[0]
   subst := bind_vars(recv, ty, Dict.new())
-  ret = apply_subst(ret, subst)
+  ret = .subst_vars(subst)
   types_match_wildcard(ret, ty)
 }
 
@@ -1277,11 +1270,12 @@ fn covered_variant_names(arms: Vector<CaseArm>) Dict<String, Bool> {
   covered: Dict<String, Bool> = Dict.new()
 
   for arm in arms {
-    case arm.pattern.kind {
-      .Variant(name, _) => covered[name] = true,
-      .QualifiedVariant(_, name, _) => covered[name] = true,
-      .Tuple(_) => {},
-      _ => {},
+    for pat in arm.pattern.alternatives() {
+      case pat.kind {
+        .Variant(name, _) => covered[name] = true,
+        .QualifiedVariant(_, name, _) => covered[name] = true,
+        _ => {},
+      }
     }
   }
 
@@ -1289,110 +1283,45 @@ fn covered_variant_names(arms: Vector<CaseArm>) Dict<String, Bool> {
 }
 
 fn find_case_info_in_block(block: Block, offset: Int) CaseInfo? {
-  find_map(block.stmts, fn(stmt) { find_case_info_in_stmt(stmt, offset) }).or_else(fn() {
-    case block.tail {
-      .Some(expr) => find_case_info_in_expr(expr, offset),
-      .None => .None,
-    }
-  })
+  if !block.span.contains(offset) {
+    return .None
+  }
+
+  find_inside.in_block(
+    block,
+    fn(stmt) { find_case_info_in_stmt(stmt, offset) },
+    fn(e) { find_case_info_in_expr(e, offset) },
+  )
 }
 
 fn find_case_info_in_stmt(stmt: Stmt, offset: Int) CaseInfo? {
-  case stmt {
-    .Let(ls) => if ls.span.contains(offset) {
-      find_case_info_in_expr(ls.value, offset)
-    } else {
-      .None
-    },
-    .For(fs) => if fs.span.contains(offset) {
-      find_case_info_in_block(fs.body, offset)
-    } else {
-      .None
-    },
-    .Return(rs) => if rs.span.contains(offset) {
-      case rs.value {
-        .Some(e) => find_case_info_in_expr(e, offset),
-        .None => .None,
-      }
-    } else {
-      .None
-    },
-    .Expr(es) => if es.span.contains(offset) {
-      find_case_info_in_expr(es.expr, offset)
-    } else {
-      .None
-    },
-    .Defer(ds) => if ds.span.contains(offset) {
-      find_case_info_in_expr(ds.expr, offset)
-    } else {
-      .None
-    },
-    _ => .None,
+  if !stmt.stmt_span().contains(offset) {
+    return .None
   }
+
+  find_inside.in_stmt(
+    stmt,
+    fn(e) { find_case_info_in_expr(e, offset) },
+    fn(block) { find_case_info_in_block(block, offset) },
+  )
 }
 
+// The innermost one.
 fn find_case_info_in_expr(expr: Expr, offset: Int) CaseInfo? {
   if !expr.span.contains(offset) {
     return .None
   }
 
-  case expr.kind {
-    .Case(scrutinee, arms, _) => {
-      // Check nested case expressions in arms first (innermost wins)
-      for arm in arms {
-        if arm.span.contains(offset) {
-          case find_case_info_in_expr(arm.expr, offset) {
-            .Some(s) => return .Some(s),
-            .None => {},
-          }
-
-          // Offset is in this arm but not in a nested case — this is our case
-          return .Some(.{ scrutinee, arms })
-        }
+  find_inside
+    .in_expr(
+      expr,
+      fn(e) { find_case_info_in_expr(e, offset) },
+      fn(block) { find_case_info_in_block(block, offset) },
+    )
+    .or_else(fn() {
+      case expr.kind {
+        .Case(scrutinee, arms, _) => .Some(.{ scrutinee, arms }),
+        _ => .None,
       }
-
-      // Offset is in the case expression but not in any arm
-      .Some(.{ scrutinee, arms })
-    },
-    .BlockExpr(block) => find_case_info_in_block(block, offset),
-    .If(cond_e, then_block, else_expr) => find_case_info_in_expr(cond_e, offset)
-      .or_else(fn() { find_case_info_in_block(then_block, offset) })
-      .or_else(fn() {
-        case else_expr {
-          .Some(e) => find_case_info_in_expr(e, offset),
-          .None => .None,
-        }
-      }),
-    .Cond(arms) => {
-      for arm in arms {
-        if arm.span.contains(offset) {
-          case arm.condition {
-            .Some(cond_expr) => case find_case_info_in_expr(cond_expr, offset) {
-              .Some(s) => return .Some(s),
-              .None => {},
-            },
-            .None => {},
-          }
-
-          return find_case_info_in_expr(arm.body, offset)
-        }
-      }
-
-      .None
-    },
-    .Closure(_, _, body) => find_case_info_in_block(body, offset),
-    .Call(callee, args) => find_case_info_in_expr(callee, offset).or_else(fn() { find_case_info_in_exprs(
-      args,
-      offset,
-    ) }),
-    .Binary(_, lhs, rhs) => find_case_info_in_expr(lhs, offset).or_else(fn() { find_case_info_in_expr(
-      rhs,
-      offset,
-    ) }),
-    _ => .None,
-  }
-}
-
-fn find_case_info_in_exprs(exprs: Vector<Expr>, offset: Int) CaseInfo? {
-  find_map(exprs, fn(e) { find_case_info_in_expr(e, offset) })
+    })
 }

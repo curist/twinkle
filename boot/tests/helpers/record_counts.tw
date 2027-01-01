@@ -1,6 +1,5 @@
 //! Counts the records that small programs make when they run.
 
-use @std.proc
 use @std.testing.assert as assert
 
 use compiler.anf.{AnfExpr, AnfModule, AnfOp}
@@ -81,9 +80,9 @@ fn with_notes(module: AnfModule) AnfModule {
 // How many records are made by `f(n)`, which is defined in `src`.
 fn made(src: String, n: Int) Result<Int, String> {
   program := "${types}${src}\nnote(1)\nmade.set(0)\nf(${n})\nproc.exit(made.get())\n"
-  artifacts := try programs.compile_source(program)
+  artifacts := try programs.compile_to_run(program)
   artifacts.opt = with_notes(artifacts.opt)
-  .Ok(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""))
+  .Ok(programs.run(programs.runnable(artifacts), ["test"]))
 }
 
 /// `src` defines `f`, and `f(n)` makes `want` records.

@@ -688,7 +688,7 @@ fn calls_of(names: Vector<String>) Vector<Instr> {
 // Such a program has all that an image can use, and a start that looks for one.
 fn runs_images(linked: LinkedModule) Bool {
   linked.imports.any(fn(imp) { imp.module == "twinkle_runtime"
-    and ["start_image", "start_tests_from_memory"].contains(imp.name) })
+    and ["run_image", "start_image", "start_tests_from_memory"].contains(imp.name) })
 }
 
 fn starts_tasks(linked: LinkedModule) Bool {

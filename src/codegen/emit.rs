@@ -15,7 +15,8 @@ use crate::codegen::prelude::build_prelude_map;
 use crate::intrinsics::registry::{self, LoweringKind};
 use crate::ir::FuncId;
 use crate::ir::anf::analysis::{
-    collect_free_locals, collect_init_binding_locals, expr_always_diverges, op_always_diverges,
+    collect_free_locals, collect_init_binding_locals, collect_pattern_bindings,
+    expr_always_diverges, op_always_diverges,
 };
 use crate::ir::anf::{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom};
 use crate::ir::core::CorePattern;
@@ -1690,6 +1691,27 @@ fn emit_pattern_condition(
     ctx: &mut EmitCtx<'_>,
 ) -> Vec<Instr> {
     match pattern {
+        CorePattern::AnyOf(alternatives) => {
+            let mut instrs = vec![Instr::I32Const(0)];
+            for alternative in alternatives.iter().rev() {
+                let mut test = emit_pattern_condition(
+                    alternative,
+                    value_anyref_instrs,
+                    expected_mono,
+                    option_iter_item_state,
+                    typed_unfold_step_state,
+                    typed_general_option,
+                    ctx,
+                );
+                test.push(Instr::If {
+                    result: Some(ValType::I32),
+                    then_body: vec![Instr::I32Const(1)],
+                    else_body: instrs,
+                });
+                instrs = test;
+            }
+            instrs
+        }
         CorePattern::Wildcard | CorePattern::Var(_) => vec![Instr::I32Const(1)],
         CorePattern::LitInt(n) => {
             let mut instrs = value_anyref_instrs.to_vec();
@@ -2058,6 +2080,46 @@ fn emit_pattern_bindings(
     ctx: &mut EmitCtx<'_>,
 ) -> Vec<Instr> {
     match pattern {
+        // One of them fits, and the first one that does gives the locals their values.
+        CorePattern::AnyOf(alternatives) => {
+            let mut bound = HashSet::new();
+            collect_pattern_bindings(pattern, &mut bound);
+            let mut instrs = Vec::new();
+            if bound.is_empty() {
+                return instrs;
+            }
+            for (i, alternative) in alternatives.iter().enumerate().rev() {
+                let bindings = emit_pattern_bindings(
+                    alternative,
+                    value_anyref_instrs,
+                    expected_mono,
+                    option_iter_item_state,
+                    typed_unfold_step_state,
+                    typed_general_option,
+                    ctx,
+                );
+                if i == alternatives.len() - 1 {
+                    instrs = bindings;
+                    continue;
+                }
+                let mut test = emit_pattern_condition(
+                    alternative,
+                    value_anyref_instrs,
+                    expected_mono,
+                    option_iter_item_state,
+                    typed_unfold_step_state,
+                    typed_general_option,
+                    ctx,
+                );
+                test.push(Instr::If {
+                    result: None,
+                    then_body: bindings,
+                    else_body: instrs,
+                });
+                instrs = test;
+            }
+            instrs
+        }
         CorePattern::Wildcard
         | CorePattern::LitInt(_)
         | CorePattern::LitBool(_)
@@ -10538,25 +10600,22 @@ mod tests {
         let inner_id = type_env.add_type(TypeDef::Record {
             name: "Inner".to_string(),
             type_params: vec![],
-            fields: vec![RecordField {
-                name: "value".to_string(),
-                ty: MonoType::Int,
-            }],
+            fields: vec![RecordField::plain("value", MonoType::Int)],
             doc: None,
         });
         let wrapper_id = type_env.add_type(TypeDef::Record {
             name: "Wrapper".to_string(),
             type_params: vec![],
-            fields: vec![RecordField {
-                name: "slot".to_string(),
-                ty: MonoType::Named {
+            fields: vec![RecordField::plain(
+                "slot",
+                MonoType::Named {
                     type_id: CELL_TYPE_ID,
                     args: vec![MonoType::Named {
                         type_id: inner_id,
                         args: vec![],
                     }],
                 },
-            }],
+            )],
             doc: None,
         });
         let anf = AnfModule {

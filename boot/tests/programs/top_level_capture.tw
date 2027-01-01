@@ -2,7 +2,6 @@
 // that every function can read, but a closure or a `defer` still captures the
 // value a variable has when it is created, exactly as it would inside a function.
 // Each program is compiled and run.
-use @std.proc
 use @std.testing.assert
 
 use commands.common.{format_compile_error}
@@ -393,13 +392,13 @@ test "captured types" {
 }
 
 test "imported variables" {
-  artifacts := case programs.compile_entry_path(
+  artifacts := case programs.compile_entry_to_run(
     "boot/tests/fixtures/multi/top_level_capture_main.tw",
   ) {
     .Ok(a) => a,
     .Err(err) => try assert.fail(format_compile_error(err)),
   }
-  try assert.equal(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], ""), 0)
+  try assert.equal(programs.run(programs.runnable(artifacts), ["test"]), 0)
 }
 
 test "defer keeps values from its statement" {

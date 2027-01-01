@@ -51,15 +51,14 @@ pub fn of_program(file: String, argv: Vector<String>, label: String, parsed: Par
 extern twinkle_runtime {
   // Makes a program ready to run, and gives its number: the module, the arguments of the program, and the folder of its sources.
   fn test_program(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int
-  // Runs the program for one of its tests, or as `whole_program`. The name is for who interrupts it. The result has the parts of `Outcome`.
+  // Runs the program for one of its tests, or as `whole_program`. The name is for who interrupts it. The result has the parts for `outcome`.
   fn run_test(program: Int, test: Int, name: String) Vector<String>
 }
 
 whole_program := -1
 
 fn run(program: Int, test: Int, name: String) Outcome {
-  parts := twinkle_runtime.run_test(program, test, name)
-  outcome(parts[0], parts[1], parts[2], parts[3])
+  outcome(twinkle_runtime.run_test(program, test, name))
 }
 
 // Compiles a program and makes it ready to run. Gives its number, or none after telling why there is none. While the tests run, the

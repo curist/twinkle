@@ -115,6 +115,7 @@ fn core_pattern_string(env: ResolvedEnv, pattern: CorePattern) String {
         "${tname}.${vname}(${inner.join(", ")})"
       }
     },
+    .AnyOf(alternatives) => alternatives.map(fn(p) { core_pattern_string(env, p) }).join(" | "),
   }
 }
 

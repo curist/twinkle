@@ -1,7 +1,6 @@
 // A named function reads a top-level variable when it runs, so it must see the value
 // the variable has at that moment, however the top-level code around the call has
 // rebound it. Each program is compiled and run.
-use @std.proc
 use @std.testing.assert
 
 use commands.common.{format_compile_error}
@@ -27,8 +26,8 @@ fn assert_traps(body: String) Result<Void, String> {
 }
 
 fn run_fixture(name: String) Result<Int, String> {
-  case programs.compile_entry_path("boot/tests/fixtures/multi/${name}.tw") {
-    .Ok(a) => .Ok(proc.run_wasm(programs.emit_wasm(a), ["test"], "")),
+  case programs.compile_entry_to_run("boot/tests/fixtures/multi/${name}.tw") {
+    .Ok(a) => .Ok(programs.run(programs.runnable(a), ["test"])),
     .Err(err) => .Err(format_compile_error(err)),
   }
 }

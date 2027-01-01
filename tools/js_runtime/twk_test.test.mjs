@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "./index.mjs";
-import { TWK, isNative, throughC } from "./tested_twk.mjs";
+import { TWK, isNative, throughC, withoutLongTests } from "./tested_twk.mjs";
 
 // `twk test` is about a test program as a whole. One that ends with `proc.exit(0)` has not run all of its tests, so this is no
 // success. The program itself knows nothing of it, and `twk run` lets it end.
@@ -31,7 +31,7 @@ function twk(args, name, env = {}) {
     env: { ...process.env, NO_COLOR: "1", TWK_TEST_FILTER: "", TWK_TEST_REPORT: "", CASE: name, ...env },
   });
   if (error) throw new Error(`the process did not end: ${error.message}`);
-  return { code: status, stdout, stderr };
+  return { code: status, stdout: withoutLongTests(stdout), stderr };
 }
 const run = (name, env) => twk(["run", "tests.tw"], name, env);
 const runTests = (name, env) => twk(["test"], name, env);

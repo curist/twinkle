@@ -65,6 +65,7 @@ fn outcome_text(outcome: Outcome) String {
       .Unreachable => "unreachable",
       .NullReference => "dereferencing a null pointer",
       .IllegalCast => "illegal cast",
+      .CastOfNull => "illegal cast",
       .IndexOutOfBounds => "array element access out of bounds",
       .MemoryOutOfBounds => "memory access out of bounds",
     }}",

@@ -1,6 +1,8 @@
 use @std.json
+use @std.testing.assert
 use @std.testing as runner
 
+use compiler.tokens
 use lib.lsp.protocol
 use lib.lsp.server_core
 
@@ -281,6 +283,18 @@ pub fn suite() runner.Suite {
           return .Err("expected keywords in completions, got: ${labels}")
         }
 
+        .Ok
+      },
+    )
+    .test(
+      "every keyword is offered except `let`",
+      fn() {
+        valid := "fn foo() Void {\n  1\n}\n"
+        incomplete := "fn foo() Void {\n  \n}\n"
+        labels := try completion_labels(open_then_complete(valid, incomplete, 1, 2))
+
+        left_out := tokens.keywords.append("test").filter(fn(word) { !has_label(labels, word) })
+        try assert.equal(left_out, ["let"])
         .Ok
       },
     )

@@ -1,4 +1,4 @@
-use super::check::{apply_subst, build_type_subst};
+use super::check::{apply_subst, build_type_subst, collect_pattern_names};
 use super::env::{LocalEnv, TypeEnv};
 use super::error::TypeError;
 use super::ty::{
@@ -7,6 +7,7 @@ use super::ty::{
 };
 use crate::syntax::ast::{CaseArm, Literal, Pattern};
 use crate::syntax::span::{FileId, Span};
+use std::collections::{BTreeMap, HashSet};
 
 /// Resolve the compiler-known TupleN TypeId for a given arity (2..=4).
 ///
@@ -46,6 +47,7 @@ pub fn pattern_is_irrefutable(pattern: &Pattern) -> bool {
     match pattern {
         Pattern::Wildcard(_) | Pattern::Ident(_, _) => true,
         Pattern::Tuple(subs, _) => subs.iter().all(pattern_is_irrefutable),
+        Pattern::AnyOf(alternatives, _) => alternatives.iter().any(pattern_is_irrefutable),
         Pattern::Literal(_, _) | Pattern::Variant { .. } => false,
     }
 }
@@ -58,6 +60,8 @@ pub struct PatternChecker<'a> {
     /// The payloads that patterns such as `.Ok` leave out where their type is not known yet, with
     /// the variant and the place. The caller has to unify them with `Void`.
     pub open_payloads: Vec<(String, MonoType, Span)>,
+    /// The two types of a name in alternatives, and the place of the second one. The caller has to unify them.
+    pub shared_names: Vec<(MonoType, MonoType, Span)>,
 }
 
 impl<'a> PatternChecker<'a> {
@@ -71,6 +75,7 @@ impl<'a> PatternChecker<'a> {
             local_env,
             errors,
             open_payloads: vec![],
+            shared_names: vec![],
         }
     }
 
@@ -229,6 +234,8 @@ impl<'a> PatternChecker<'a> {
                 }
             }
 
+            Pattern::AnyOf(alternatives, _) => self.check_alternatives(alternatives, expected),
+
             Pattern::Tuple(subs, span) => {
                 // Resolve the TupleN TypeId by arity. The parser only ever
                 // produces arity 2..=4 (same limit as tuple literals), but
@@ -281,6 +288,43 @@ impl<'a> PatternChecker<'a> {
     /// Check exhaustiveness of case patterns
     /// Returns Ok if patterns are exhaustive, Err with an example of what is missing otherwise
     #[allow(clippy::result_unit_err)]
+    fn check_alternatives(
+        &mut self,
+        alternatives: &[Pattern],
+        expected: &MonoType,
+    ) -> Result<(), ()> {
+        let mut first: Option<BTreeMap<String, MonoType>> = None;
+        for alternative in alternatives {
+            self.check_pattern(alternative, expected)?;
+            let mut names = HashSet::new();
+            collect_pattern_names(alternative, &mut names);
+            let bound: BTreeMap<String, MonoType> = names
+                .into_iter()
+                .filter_map(|name| {
+                    let ty = self.local_env.lookup(&name)?.clone();
+                    Some((name, ty))
+                })
+                .collect();
+            let Some(names) = &first else {
+                first = Some(bound);
+                continue;
+            };
+            if !names.keys().eq(bound.keys()) {
+                self.errors.push(TypeError::UnsupportedFeature {
+                    feature: "alternatives that bind different names",
+                    span: alternative.span(),
+                    note: "all patterns of an arm have to bind the same names".to_string(),
+                });
+                return Err(());
+            }
+            for (a, b) in names.values().zip(bound.values()) {
+                self.shared_names
+                    .push((a.clone(), b.clone(), alternative.span()));
+            }
+        }
+        Ok(())
+    }
+
     pub fn check_exhaustiveness(
         type_env: &TypeEnv,
         errors: &mut Vec<TypeError>,
@@ -377,6 +421,20 @@ fn pattern_parts(pattern: &Pattern) -> Option<(&str, &[Pattern])> {
     }
 }
 
+/// Each alternative in the first column gets a row of its own.
+fn split_alternatives<'a>(rows: &[Vec<&'a Pattern>]) -> Vec<Vec<&'a Pattern>> {
+    let mut split = vec![];
+    for row in rows {
+        match row.split_first() {
+            Some((Pattern::AnyOf(alternatives, _), rest)) => {
+                split.extend(alternatives.iter().map(|p| [&[p], rest].concat()));
+            }
+            _ => split.push(row.clone()),
+        }
+    }
+    split
+}
+
 /// An example of values, one for each column, that no row matches. The first column is split by
 /// the constructors of its type, see L. Maranget, "Warnings for pattern matching" (2007).
 fn missing_row(
@@ -385,6 +443,7 @@ fn missing_row(
     columns: &[MonoType],
     rows_left: &mut usize,
 ) -> Result<Option<Vec<String>>, TooManyRows> {
+    let rows = &split_alternatives(rows);
     *rows_left = rows_left.checked_sub(rows.len() + 1).ok_or(TooManyRows)?;
     let covers_all = |row: &Vec<&Pattern>| row.iter().all(|p| pattern_is_irrefutable(p));
     if rows.iter().any(covers_all) {

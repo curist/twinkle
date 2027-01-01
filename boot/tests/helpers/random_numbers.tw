@@ -6,19 +6,19 @@
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 
 /// Where a random choice comes from. Each choice at a place has a number of its own, so nothing has to be handed back.
-type Dice = .{ seed: Int }
+pub type Dice = .{ seed: Int }
 
 /// Another one, for a part of what is made here.
-fn part(d: Dice, n: Int) Dice {
+pub fn part(d: Dice, n: Int) Dice {
   x := (d.seed ^ (d.seed >> 29 & 0x7FFFFFFFF) + n + 1) * 6364136223846793005 + 1442695040888963407
   .{ seed: x ^ x >> 32 & 0xFFFFFFFF }
 }
 
-fn roll(d: Dice, n: Int, sides: Int) Int {
+pub fn roll(d: Dice, n: Int, sides: Int) Int {
   (d.part(1000 + n).seed >> 20 & 0x3FFFFFFF) % sides
 }
 
-fn pick<T>(d: Dice, n: Int, xs: Vector<T>) T {
+pub fn pick<T>(d: Dice, n: Int, xs: Vector<T>) T {
   xs[d.roll(n, xs.len())]
 }
 

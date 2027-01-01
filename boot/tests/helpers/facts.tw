@@ -27,7 +27,7 @@ pub fn with_counters(f: Function, number: Int) Function {
         op: .ConstInt(first_counter + 8 * (number * blocks_of_one + i)),
         span: nowhere,
       },
-      .{ results: [value(1)], op: .Read(address, .Bytes8, .Sometimes), span: nowhere },
+      .{ results: [value(1)], op: .Read(address, .Bytes8, .Sometimes, .Anything), span: nowhere },
       .{ results: [value(2)], op: .ConstInt(1), span: nowhere },
       .{ results: [value(3)], op: .Calculate(.Add, value(1), value(2)), span: nowhere },
       .{ results: [], op: .Write(address, .Bytes8, value(3)), span: nowhere },
@@ -135,6 +135,7 @@ fn changes_name(x: Changes) String {
   case x {
     .Never => "Never",
     .Sometimes => "Sometimes",
+    .AnyTime => "AnyTime",
   }
 }
 
@@ -146,6 +147,7 @@ fn reason_name(x: TrapReason) String {
     .FloatNotAnInt => "FloatNotAnInt",
     .NullReference => "NullReference",
     .IllegalCast => "IllegalCast",
+    .CastOfNull => "CastOfNull",
     .IndexOutOfBounds => "IndexOutOfBounds",
     .MemoryOutOfBounds => "MemoryOutOfBounds",
     .Unreachable => "Unreachable",
@@ -163,7 +165,7 @@ fn op(o: Op) String {
     .Convert(how, a) => "convert ${one_operand_name(how)} ${v(a)}",
     .Compare(how, a, b) => "compare ${comparison_name(how)} ${v(a)} ${v(b)}",
     .Either(c, a, b) => "either ${v(c)} ${v(a)} ${v(b)}",
-    .Read(at, w, changes) => "read ${address(at)} ${width(w)} ${changes_name(changes)}",
+    .Read(at, w, changes, _) => "read ${address(at)} ${width(w)} ${changes_name(changes)}",
     .Write(at, w, x) => "write ${address(at)} ${width(w)} ${v(x)}",
     .Publish(at, w, x) => "publish ${address(at)} ${width(w)} ${v(x)}",
     .ReadCell(at, w) => "readcell ${address(at)} ${width(w)}",

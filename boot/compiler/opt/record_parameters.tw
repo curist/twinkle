@@ -487,6 +487,7 @@ fn is_function(m: Module, id: FuncId) Bool {
 fn is_name(pattern: CorePattern) Bool {
   case pattern {
     .Var(_) => true,
+    .AnyOf(alternatives) => alternatives.any(is_name),
     _ => false,
   }
 }

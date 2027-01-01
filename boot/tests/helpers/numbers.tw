@@ -4,6 +4,12 @@ use tests.helpers.native_programs.{Case}
 
 /// Each of them takes and gives numbers, and calls only others of these.
 pub source: String =
+  \\fn with_itself(x: Float) Int {
+  \\  first := if x == x { 1 } else { 0 }
+  \\  second := if x <= x { 2 } else { 0 }
+  \\  third := if x < x { 4 } else { 0 }
+  \\  first + second + third
+  \\}
   \\fn sum_of_squares(n: Int) Int {
   \\  s := 0
   \\  for i in 0..n { s = s + i * i }
@@ -221,5 +227,8 @@ pub cases: Vector<Case> = [
   ints("quotient", [smallest, -1]),
   ints("rest", [7, 0]),
   .{ function: "to_int", args: [.F(9300000000000000000.0), .I(1)] },
+  // What is no number is not equal to itself.
+  .{ function: "with_itself", args: [.F(0.0 / 0.0)] },
+  .{ function: "with_itself", args: [.F(1.5)] },
   .{ function: "to_int", args: [.F(0.0 / 0.0), .I(1)] },
 ]

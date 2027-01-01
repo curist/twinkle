@@ -241,13 +241,13 @@ pub fn title(habit: Habit) String {
     .TypeArguments => "a value has no type arguments",
     .TypeParameterBrackets => "type parameters are written in `< >`",
     .ThinArmArrow => "an arm is written with `=>`",
-    .PatternAlternatives => "an arm has only one pattern",
+    .PatternAlternatives => "the patterns of an arm are separated by `|`",
     .PatternCondition => "a pattern has no condition",
     .PatternInCondition => "a condition cannot have a pattern",
     .Comment(mark) => "a comment does not start with `${mark}`",
     .Operator(op) => "there is no operator `${op}`",
     .TextQuotes(quote) => "a string is not written with ${quote}",
-    .NamedArgument => "an argument has no name",
+    .ArgumentWithEquals => "an argument gets its name with `:`",
     .DefaultArgument => "a parameter has no default value",
     .ColonBlock => "a block does not start with `:`",
     .RecordPattern => "a pattern cannot look into a record",
@@ -306,7 +306,7 @@ pub fn help(habit: Habit) Vector<String> {
     .TypeArguments => ["write the type at the name instead, as in `xs: Vector<Int> = []`"],
     .TypeParameterBrackets => ["write `fn name<T>(x: T) T { ... }`"],
     .ThinArmArrow => ["write `pattern => result`"],
-    .PatternAlternatives => ["write an arm for each of them"],
+    .PatternAlternatives => ["write `.First | .Second => result`"],
     .PatternCondition => [
       "test it in the arm, as in `n => if n > 1 { ... } else { ... }`, or use `cond { n > 1 => ..., _ => ... }`",
     ],
@@ -314,7 +314,7 @@ pub fn help(habit: Habit) Vector<String> {
     .Comment(_) => ["it starts with `//` and goes to the end of the line"],
     .Operator(op) => case op {
       "**" => ["`Int` and `Float` have a method for it, as in `2.pow(10)`"],
-      "++" => ["write `a.concat(b)`, or `\"\${a}\${b}\"` for strings"],
+      "++" => ["write `a + b`, which puts two strings or two vectors together"],
       "===" => ["write `==`, which compares by content"],
       "!==" => ["write `!=`, which compares by content"],
       "in" => [
@@ -323,12 +323,14 @@ pub fn help(habit: Habit) Vector<String> {
       "as" => [
         "methods convert values, as in `n.to_float()` and `f.to_int()`; to say what type something has, write `x: Int = ...`",
       ],
-      "..." => ["`a.concat(b)` puts two vectors together, and `xs.append(x)` adds an element"],
+      "..." => ["`a + b` puts two vectors together, and `xs.append(x)` adds an element"],
       _ => [],
     },
     .TextQuotes(_) => ["write `\"...\"`, where `\${...}` puts in a value"],
-    .NamedArgument => ["write only the values, in the order of the parameters"],
-    .DefaultArgument => ["pass the value at each call, or write a second function that does"],
+    .ArgumentWithEquals => ["write `name: value`"],
+    .DefaultArgument => [
+      "a field of a record can have one: `type Options = .{ width: Int = 80 }`, and the function takes an `Options`",
+    ],
     .ColonBlock => ["the block is written in braces: `if condition { ... }`"],
     .RecordPattern => ["name the record and use its fields in the arm, as in `.Some(p) => p.x`"],
     .VectorPattern => [

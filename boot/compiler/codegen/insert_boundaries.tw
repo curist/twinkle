@@ -18,6 +18,7 @@ use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{LocalId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{bodies}
 use compiler.parts
 use compiler.raw_key.{raw_key_of}
 use compiler.resolver.{ResolvedEnv}
@@ -303,12 +304,16 @@ fn needs_boundary_rewrite_op(local: LocalId, op: AnfOp, ctx: BCtx) Bool {
       result_mono,
       ctx,
     ),
-    .AIf(_, then_e, else_e) => needs_boundary_rewrite_expr(then_e, ctx)
-      or needs_boundary_rewrite_expr(else_e, ctx),
-    .AMatch(_, arms) => arms.any(fn(arm) { needs_boundary_rewrite_expr(arm.body, ctx) }),
-    .ALoop(inner) => needs_boundary_rewrite_expr(inner, ctx),
     .ADefer(_) => true,
-    _ => false,
+    _ => {
+      for body in bodies(op) {
+        if needs_boundary_rewrite_expr(body, ctx) {
+          return true
+        }
+      }
+
+      false
+    },
   }
 }
 
@@ -801,7 +806,7 @@ use compiler.codegen.wasm_layout.{layout_of, mono_to_key}
 use compiler.core_ir.{FieldId, FuncId, Param, VariantId}
 use compiler.mono_type.{TypeId}
 use compiler.resolver
-use compiler.resolver.{ResolvedField, ResolvedTypeDef, ResolvedVariant, TypeEntry}
+use compiler.resolver.{ResolvedTypeDef, ResolvedVariant, TypeEntry, plain_field}
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn lid(n: Int) LocalId {
@@ -908,11 +913,7 @@ fn env_with_record_and_sum() ResolvedEnv {
     id: .{ id: 10 },
     arity: 0,
     def: .Some(
-      ResolvedTypeDef.Record(
-        "Holder",
-        [],
-        [ResolvedField.{ name: "f", ty: MonoType.Function([.Int], .Int) }],
-      ),
+      ResolvedTypeDef.Record("Holder", [], [plain_field("f", MonoType.Function([.Int], .Int))]),
     ),
     span: span.new(0, 0, 0),
     is_extern: false,
@@ -946,22 +947,11 @@ fn count_wraps_expr(expr: AnfExpr) Int {
 }
 
 fn count_wraps_op(op: AnfOp) Int {
-  case op {
+  own := case op {
     .AWrapAnyref(_, _) => 1,
-    .AIf(_, then_e, else_e) => count_wraps_expr(then_e) + count_wraps_expr(else_e),
-    .AMatch(_, arms) => {
-      s := 0
-
-      for arm in arms {
-        s = s + count_wraps_expr(arm.body)
-      }
-
-      s
-    },
-    .ALoop(inner) => count_wraps_expr(inner),
-    .ADefer(inner) => count_wraps_expr(inner),
     _ => 0,
   }
+  bodies(op).fold(own, fn(sum, body) { sum + count_wraps_expr(body) })
 }
 
 fn count_make_closures_expr(expr: AnfExpr) Int {
@@ -972,22 +962,11 @@ fn count_make_closures_expr(expr: AnfExpr) Int {
 }
 
 fn count_make_closures_op(op: AnfOp) Int {
-  case op {
+  own := case op {
     .AMakeClosure(_, _) => 1,
-    .AIf(_, then_e, else_e) => count_make_closures_expr(then_e) + count_make_closures_expr(else_e),
-    .AMatch(_, arms) => {
-      s := 0
-
-      for arm in arms {
-        s = s + count_make_closures_expr(arm.body)
-      }
-
-      s
-    },
-    .ALoop(inner) => count_make_closures_expr(inner),
-    .ADefer(inner) => count_make_closures_expr(inner),
     _ => 0,
   }
+  bodies(op).fold(own, fn(sum, body) { sum + count_make_closures_expr(body) })
 }
 
 fn count_unwraps_expr(expr: AnfExpr) Int {
@@ -998,22 +977,11 @@ fn count_unwraps_expr(expr: AnfExpr) Int {
 }
 
 fn count_unwraps_op(op: AnfOp) Int {
-  case op {
+  own := case op {
     .AUnwrapAnyref(_, _) => 1,
-    .AIf(_, then_e, else_e) => count_unwraps_expr(then_e) + count_unwraps_expr(else_e),
-    .AMatch(_, arms) => {
-      s := 0
-
-      for arm in arms {
-        s = s + count_unwraps_expr(arm.body)
-      }
-
-      s
-    },
-    .ALoop(inner) => count_unwraps_expr(inner),
-    .ADefer(inner) => count_unwraps_expr(inner),
     _ => 0,
   }
+  bodies(op).fold(own, fn(sum, body) { sum + count_unwraps_expr(body) })
 }
 
 // Collect all let-bound local IDs (to check for duplicates)

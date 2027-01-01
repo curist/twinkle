@@ -102,8 +102,8 @@ fn test_env() resolver.ResolvedEnv {
         "Range",
         [],
         [
-          resolver.ResolvedField.{ name: "start", ty: mono_type.MonoType.Int },
-          resolver.ResolvedField.{ name: "end", ty: mono_type.MonoType.Int },
+          resolver.plain_field("start", mono_type.MonoType.Int),
+          resolver.plain_field("end", mono_type.MonoType.Int),
         ],
       ),
     ),
@@ -467,11 +467,11 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "string plus suggests concat or interpolation",
+      "string plus number suggests interpolation",
       fn() {
-        src := "fn f() String { \"hello\" + \"world\" }"
+        src := "fn f() String { \"hello\" + 1 }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "cannot concatenate strings with `+`")
+        try assert.str_contains(msgs[0], "`+` does not work on `String` and `Int`")
         .Ok
       },
     )
@@ -704,7 +704,7 @@ pub fn suite() runner.Suite {
     .test(
       "generic bound rejects unsatisfied type argument",
       fn() {
-        src := "type Foo = .{}\nfn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(Foo.{}) }"
+        src := "type Foo = .{ run: fn() Void }\nfn show<T: Stringify>(x: T) String { x.to_string() }\nfn main() String { show(Foo.{ run: fn() {} }) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "does not satisfy `Stringify`")
         .Ok
@@ -722,7 +722,7 @@ pub fn suite() runner.Suite {
     .test(
       "bounded type declaration rejects record construction",
       fn() {
-        src := "type Foo = .{}\ntype Box<T: Stringify> = .{ value: T }\nfn main() Box<Foo> { Box.{ value: Foo.{} } }"
+        src := "type Foo = .{ run: fn() Void }\ntype Box<T: Stringify> = .{ value: T }\nfn main() Box<Foo> { Box.{ value: Foo.{ run: fn() {} } } }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "required by `Box<T: Stringify>`")
         .Ok
@@ -731,7 +731,7 @@ pub fn suite() runner.Suite {
     .test(
       "bounded type declaration rejects annotation",
       fn() {
-        src := "type Foo = .{}\ntype Box<T: Stringify> = .{ value: T }\nfn main() Void { x: Box<Foo> = error(\"boom\") }"
+        src := "type Foo = .{ run: fn() Void }\ntype Box<T: Stringify> = .{ value: T }\nfn main() Void { x: Box<Foo> = error(\"boom\") }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "required by `Box<T: Stringify>`")
         .Ok
@@ -740,7 +740,7 @@ pub fn suite() runner.Suite {
     .test(
       "bounded sum declaration rejects named variant construction",
       fn() {
-        src := "type Foo = .{}\ntype Wrap<T: Stringify> = { Wrap(T) }\nfn main() Wrap<Foo> { Wrap.Wrap(Foo.{}) }"
+        src := "type Foo = .{ run: fn() Void }\ntype Wrap<T: Stringify> = { Wrap(T) }\nfn main() Wrap<Foo> { Wrap.Wrap(Foo.{ run: fn() {} }) }"
         msgs := try check_errs(src)
         try assert.str_contains(msgs[0], "required by `Wrap<T: Stringify>`")
         .Ok
@@ -768,7 +768,7 @@ pub fn suite() runner.Suite {
     .test(
       "vector stringify rejects unsatisfied element type",
       fn() {
-        src := "type Foo = .{}\nfn main() String { xs: Vector<Foo> = [Foo.{}]\n xs.to_string() }"
+        src := "type Foo = .{ run: fn() Void }\nfn main() String { xs: Vector<Foo> = [Foo.{ run: fn() {} }]\n xs.to_string() }"
         msgs := try check_errs_with_env(src, programs.base_env)
         try assert.str_contains(msgs[0], "does not satisfy `Stringify`")
         .Ok
@@ -1305,7 +1305,9 @@ pub fn suite() runner.Suite {
     .test(
       "println rejects non Stringify value",
       fn() {
-        msgs := try check_errs_builtins("type Hidden = .{}\nfn demo() Void { println(Hidden.{}) }")
+        msgs := try check_errs_builtins(
+          "type Hidden = .{ run: fn() Void }\nfn demo(h: Hidden) Void { println(h) }",
+        )
         try assert.ok(msgs.len() > 0, "expected diagnostics")
         try assert.ok(msgs[0].contains("Stringify"), "diagnostic should mention Stringify")
         .Ok
@@ -1353,15 +1355,16 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "interpolation of Named without to_string errors",
+      "interpolation names the field that has no text",
       fn() {
         dollar := "$"
-        src := "type Point = .{ x: Int, y: Int }\nfn f(p: Point) String { \"at ${dollar}{p}\" }"
+        src := "type Point = .{ x: Int, at: fn() Int }\nfn f(p: Point) String { \"at ${dollar}{p}\" }"
         msgs := try check_errs_builtins(src)
         found := false
 
         for m in msgs {
-          if m.contains("cannot interpolate `") and m.contains("does not satisfy Stringify") {
+          if m.contains("cannot interpolate `")
+            and m.contains("the field `at` of `Point` has type `fn() Int`") {
             found = true
           }
         }
@@ -2198,7 +2201,7 @@ pub fn suite() runner.Suite {
             resolver.ResolvedTypeDef.Record(
               "dep.Point",
               [],
-              [resolver.ResolvedField.{ name: "x", ty: mono_type.MonoType.Int }],
+              [resolver.plain_field("x", mono_type.MonoType.Int)],
             ),
           ),
           span: span.new(0, 0, 0),
@@ -2330,7 +2333,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("bitwise") {
+          if m.contains("work on the bits") or m.contains("works on the bits") {
             found = true
           }
         }
@@ -2381,38 +2384,18 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "P6 interpolation requires to_string receiver-only shape",
+      "a `to_string` of another shape does not make the text of its type",
       fn() {
-        dollar := "$"
-        src := "type Point = .{ x: Int }\nfn to_string(p: Point, n: Int) String { \"\" }\nfn f(p: Point) String { \"p=${dollar}{p}\" }"
-        msgs := try check_errs(src)
-        found := false
-
-        for m in msgs {
-          if m.contains("cannot interpolate `") {
-            found = true
-          }
+        for own in [
+          "fn to_string(p: Point, n: Int) String { \"\" }",
+          "fn to_string(p: Point) Int { 0 }",
+        ] {
+          f := "fn f(p: Point) String { \"p=${"$"}{p}\" }"
+          _ := try check_ok("type Point = .{ x: Int }\n${own}\n${f}")
+          msgs := try check_errs("type Point = .{ x: fn() Int }\n${own}\n${f}")
+          try assert.str_contains(msgs[0], "the field `x` of `Point` has type `fn() Int`")
         }
 
-        try assert.is_true(found)
-        .Ok
-      },
-    )
-    .test(
-      "P6 interpolation requires to_string to return String",
-      fn() {
-        dollar := "$"
-        src := "type Point = .{ x: Int }\nfn to_string(p: Point) Int { 0 }\nfn f(p: Point) String { \"p=${dollar}{p}\" }"
-        msgs := try check_errs(src)
-        found := false
-
-        for m in msgs {
-          if m.contains("cannot interpolate `") {
-            found = true
-          }
-        }
-
-        try assert.is_true(found)
         .Ok
       },
     )

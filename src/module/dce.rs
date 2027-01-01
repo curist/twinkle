@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use crate::intrinsics::registry;
 use crate::ir::core::{CoreExpr, CoreExprKind, CoreModule, FuncId, MatchArm};
 use crate::ir::lower::prelude;
+use crate::ir::monomorphize::QUOTING;
 use crate::types::ty::MonoType;
 
 /// Remove unreachable functions from a linked CoreModule and renumber FuncIds.
@@ -48,9 +49,13 @@ pub fn eliminate_dead_code_with_roots(
     }
     // Preserve generic functions until monomorphization runs after linked Core IR.
     // Otherwise they can be stripped before deferred contract-backed calls are resolved.
-    // The same holds for the `eq` of a type, which `==` calls.
+    // The same holds for the `eq` of a type, which `==` calls, and for what makes the texts of the parts of a
+    // value.
     for func in &module.functions {
-        if (is_generic_func(func) || func.eq_method_of.is_some()) && reachable.insert(func.func_id)
+        let method = func.name.rsplit('.').next().unwrap_or_default();
+        let is_for_text = method == "to_string" || method == QUOTING;
+        if (is_generic_func(func) || func.eq_method_of.is_some() || is_for_text)
+            && reachable.insert(func.func_id)
         {
             queue.push_back(func.func_id);
         }

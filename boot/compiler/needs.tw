@@ -30,6 +30,9 @@ pub type Failure = .{ module: String, index: Int }
 /// A function at one of its uses.
 pub type FunctionUse = .{ function: FunctionId, type_args: Vector<MonoType> }
 
+/// The function for the default of a field that the record literal at `span` leaves out.
+pub type DefaultUse = .{ function: FunctionId, span: Span }
+
 pub type BodyUse = {
   Function(FunctionUse, Span),
   // A method of a contract, for this type.
@@ -47,6 +50,8 @@ pub type Body = .{
   // Whether each program with the module runs it, as the top-level statements and tests.
   always_runs: Bool,
   uses: Vector<BodyUse>,
+  // The defaults of fields that it computes each time it runs, so not those in closures.
+  defaults: Vector<DefaultUse>,
   needs: Vector<Need>,
   failure: diag.DiagKind?,
 }

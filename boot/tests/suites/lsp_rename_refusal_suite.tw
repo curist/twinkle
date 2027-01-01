@@ -12,7 +12,7 @@ use .lsp_rename_suite.{
 dollar := "$"
 
 // A rename from any of the marked places fails with `message`.
-fn assert_refused(files: Marked, new_name: String, message: String) Void!String {
+pub fn assert_refused(files: Marked, new_name: String, message: String) Void!String {
   docs := files.fold(
     document_store.empty(),
     fn(docs, file) {
@@ -444,9 +444,9 @@ pub fn suite() runner.Suite {
             (
               "a",
               \\type P = .{ n: Int }
-              \\fn «to_string»(p: P) String { "p" }
-              \\fn f<T: Stringify>(x: T) String { x.to_string() }
-              \\fn g(p: P) String { p.«to_string»() }
+              \\fn «compare»(a: P, b: P) Order { .Eq }
+              \\fn f<T: Ord>(x: T) Order { x.compare(x) }
+              \\fn g(p: P) Order { p.«compare»(p) }
               ,
             ),
           ],
@@ -1039,6 +1039,24 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "refuses a new name that changes the text of a type",
+      fn() {
+        assert_refused(
+          [
+            (
+              "a",
+              \\type P = .{ n: Int }
+              \\fn «show»(p: P) String { "p" }
+              \\s := "${dollar}{P.{ n: 1 }}"
+              ,
+            ),
+          ],
+          "to_string",
+          "Can't rename `show` to `to_string`: the method `to_string` makes the text of a `P`",
+        )
+      },
+    )
+    .test(
       "refuses to take away what interpolation uses in another file",
       fn() {
         assert_refused(
@@ -1057,7 +1075,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "show",
-          "Can't rename `to_string` to `show`: `main.tw` would have an error: cannot interpolate `P`: type P does not satisfy Stringify",
+          "Can't rename `to_string` to `show`: the method `to_string` makes the text of a `P`",
         )
       },
     )
@@ -1426,12 +1444,13 @@ pub fn suite() runner.Suite {
             (
               "a",
               \\type P = .{ n: Int }
-              \\fn «show»(p: P) String { "p" }
-              \\x := P.{ n: 1 }.«show»()
+              \\fn «order»(a: P, b: P) Order { .Eq }
+              \\p := P.{ n: 1 }
+              \\x := p.«order»(p)
               ,
             ),
           ],
-          "to_string",
+          "compare",
         )
       },
     )

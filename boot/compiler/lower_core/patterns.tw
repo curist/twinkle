@@ -1,7 +1,7 @@
 //! Pattern lowering helpers for Core lowering.
 
 use compiler.ast as ast
-use compiler.core_ir.{CorePattern}
+use compiler.core_ir.{CorePattern, LocalId}
 use compiler.lower_core.context.{LowerCtx}
 use compiler.lower_core.types.{
   resolve_type_id, tuple_field_types, type_id_from_mono, variant_field_types, variant_index,
@@ -10,12 +10,22 @@ use compiler.mono_type.{MonoType, TypeId}
 
 pub type PatternOut = .{ pattern: CorePattern, ctx: LowerCtx }
 
+// The locals of names that an alternative before this one has bound. A later one gives the same locals a value.
+type Shared = Vector<(String, LocalId)>
+
 pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) PatternOut {
+  lower_shared(ctx, pat, scrut_ty, [])
+}
+
+fn lower_shared(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType, shared: Shared) PatternOut {
   case pat.kind {
     .Wildcard => .{ pattern: .Wildcard, ctx },
-    .Ident(name) => {
-      lo := ctx.alloc_local(name)
-      .{ pattern: .Var(lo.local), ctx: lo.ctx }
+    .Ident(name) => case shared.find(fn(s) { s._0 == name }) {
+      .Some((_, local)) => .{ pattern: .Var(local), ctx },
+      .None => {
+        lo := ctx.alloc_local(name)
+        .{ pattern: .Var(lo.local), ctx: lo.ctx }
+      },
     },
     .Literal(expr) => case expr.kind {
       .BoolLit(b) => .{ pattern: .LitBool(b), ctx },
@@ -30,7 +40,7 @@ pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) Patter
         .Some(id) => id,
         .None => return .{ pattern: .Wildcard, ctx },
       }
-      lower_variant_pattern(ctx, tid, name, sub_pats, scrut_ty)
+      lower_variant_pattern(ctx, tid, name, sub_pats, scrut_ty, shared)
     },
     .QualifiedVariant(qualifier, name, sub_pats) => {
       // The checker made sure that the qualifier names the type of the scrutinee.
@@ -41,7 +51,7 @@ pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) Patter
           .None => return .{ pattern: .Wildcard, ctx },
         },
       }
-      lower_variant_pattern(ctx, tid, name, sub_pats, scrut_ty)
+      lower_variant_pattern(ctx, tid, name, sub_pats, scrut_ty, shared)
     },
     .Tuple(sub_pats) => {
       tid := case type_id_from_mono(scrut_ty, ctx.env) {
@@ -66,15 +76,49 @@ pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) Patter
         } else {
           .Void
         }
-        pr := lower_pattern(cur_ctx, sub_pats[i], sub_ty)
+        pr := lower_shared(cur_ctx, sub_pats[i], sub_ty, shared)
         lowered_pats = .append(pr.pattern)
         cur_ctx = pr.ctx
       }
 
       .{ pattern: .Variant(tid, .{ id: 0 }, lowered_pats), ctx: cur_ctx }
     },
+    .AnyOf(alternatives) => lower_alternatives(ctx, alternatives, scrut_ty, shared),
     .ErrorPattern => .{ pattern: .Wildcard, ctx },
   }
+}
+
+fn lower_alternatives(
+  ctx: LowerCtx,
+  alternatives: Vector<ast.Pattern>,
+  scrut_ty: MonoType,
+  shared: Shared,
+) PatternOut {
+  lowered: Vector<CorePattern> = []
+
+  for pat, i in alternatives {
+    r := lower_shared(ctx, pat, scrut_ty, shared)
+    ctx = r.ctx
+
+    // Nothing is bound then, so it does not matter which one fits.
+    case r.pattern {
+      .Wildcard => return .{ pattern: .Wildcard, ctx },
+      _ => {},
+    }
+
+    lowered = .append(r.pattern)
+
+    if i == 0 {
+      for name in pat.pattern_variables() {
+        case ctx.lookup_local(name) {
+          .Some(local) => shared = .append((name, local)),
+          .None => {},
+        }
+      }
+    }
+  }
+
+  .{ pattern: .AnyOf(lowered), ctx }
 }
 
 fn lower_variant_pattern(
@@ -83,6 +127,7 @@ fn lower_variant_pattern(
   name: String,
   sub_pats: Vector<ast.Pattern>,
   scrut_ty: MonoType,
+  shared: Shared,
 ) PatternOut {
   vid_idx := variant_index(scrut_ty, name, ctx.env)
   field_tys := variant_field_types(scrut_ty, name, ctx.env)
@@ -95,7 +140,7 @@ fn lower_variant_pattern(
     } else {
       .Void
     }
-    pr := lower_pattern(cur_ctx, sub_pats[i], sub_ty)
+    pr := lower_shared(cur_ctx, sub_pats[i], sub_ty, shared)
     lowered_pats = .append(pr.pattern)
     cur_ctx = pr.ctx
   }

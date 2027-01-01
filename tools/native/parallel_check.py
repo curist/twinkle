@@ -34,7 +34,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ON_NODE, ROOT, RUNTIME, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, moving, not_killed, often, outcome, read_c, write_c
+from check import HERE, ON_NODE, ROOT, RUNTIME, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, moving, not_killed, often, outcome, read_c, without_long_tests, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -251,7 +251,7 @@ def main():
             threads = re.search(r'^threads: (\d+),.*\n', got.stderr, re.M)
             if threads and int(threads[1]) < 2 and 'many' not in command[0]:
                 return got.stdout, ONLY_ONE, 1
-            return got.stdout, COUNTS.sub('', got.stderr)[:3000], got.returncode
+            return without_long_tests(got.stdout), COUNTS.sub('', got.stderr)[:3000], got.returncode
 
         to_c('meet', f'{HERE}/parallel/meet.tw')
         to_c('outside', f'{HERE}/parallel/outside.tw')

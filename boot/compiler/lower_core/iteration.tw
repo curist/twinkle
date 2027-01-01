@@ -473,8 +473,9 @@ fn build_dict_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   let_in := fn(local: LocalId, value: CoreExpr, rest: CoreExpr) CoreExpr {
     .{ kind: .Let(local, value, rest), ty: .Void, span: s }
   }
+  builtins := ctx.builtins
   call := fn(name: String, args: Vector<CoreExpr>, ty: MonoType) CoreExpr { global_func_call(
-    ctx.builtins.id(name),
+    builtins.id(name),
     args,
     ty,
     s,

@@ -1,0 +1,371 @@
+//! Answers that follow from others, mostly for the checks of an index: whether a number is below the length of an array.
+//!
+//! ```text
+//!   b1: i < n                 on this way
+//!   b2: j = i + 1             j <= n
+//!   b3: a = n - j; a - 1 < n  since j is not negative
+//! ```
+//!
+//! A search from the question back to what is known, as in "ABCD: Eliminating Array Bounds Checks on Demand" by Bodik, Gupta and Sarkar. Whoever finds
+//! no answer leaves the question in the program. All numbers have a sign here. A sum could go over the end of its 64 bits, so each rule has to say why
+//! it does not, mostly since a number is small, see `small_numbers`.
+
+use compiler.codegen.native.known.{Form, Known, Walk}
+use compiler.codegen.native.small_numbers.{largest_start}
+use compiler.codegen.native.ssa.{Value}
+
+// How many steps back are looked at. The benchmarks win nothing with more than 4, and more cost nothing, see tools/native/known_values_limits.py.
+deepest := 8
+
+// ── What follows from an answer ────────────────────────────────────────
+
+/// The condition of a jump was not 0, or it was.
+pub fn learn(known: Known, w: Walk, condition: Value, yes: Bool) Known {
+  name := w.names[condition.id]
+  for true {
+    known = with_limits(known.note(.IsZero(name), !yes), w, .IsZero(name), !yes)
+    if !yes {
+      known.numbers[name] = 0
+    }
+    asked := case w.asked[name] {
+      .Some(asked) => asked,
+      .None => return learn_parts(known, w, name, yes),
+    }
+    if yes {
+      known.numbers[name] = 1
+    }
+    is_so := yes != asked.opposite
+    known = with_limits(known.note(asked.form, is_so), w, asked.form, is_so)
+    case asked.form {
+      // The answer to another question, which was turned around.
+      .IsZero(x) => {
+        name = x
+        yes = !is_so
+      },
+      .AreEqual(x, y) => {
+        if is_so {
+          case known.number(w, y) {
+            .Some(n) => known.numbers[x] = n,
+            .None => case known.number(w, x) {
+              .Some(n) => known.numbers[y] = n,
+              .None => {},
+            },
+          }
+        }
+        break
+      },
+      _ => break,
+    }
+  }
+  known
+}
+
+/// Both parts of an `and` are not 0 if it is not, and both parts of an `or` are 0 if it is.
+fn learn_parts(known: Known, w: Walk, name: Int, yes: Bool) Known {
+  case w.ops[name] {
+    .Some(.Calculate(.And, a, b)) => if yes {
+      learn(learn(known, w, a, true), w, b, true)
+    } else {
+      known
+    },
+    .Some(.Calculate(.Or, a, b)) => if yes {
+      known
+    } else {
+      learn(learn(known, w, a, false), w, b, false)
+    },
+    _ => known,
+  }
+}
+
+/// Notes what the answer says of each of the two numbers.
+fn with_limits(known: Known, w: Walk, form: Form, is_so: Bool) Known {
+  case form {
+    .IsLess(x, y) => if is_so {
+      with_most(known, w, x, y, -1)
+    } else {
+      with_most(known, w, y, x, 0)
+    },
+    .IsLessUnsigned(x, y) => if is_so and is_at_least(known, w, y, 0, deepest) {
+      with_most(with_least(known, w, x, 0), w, x, y, -1)
+    } else {
+      known
+    },
+    .IsZero(x) => if !is_so and is_at_least(known, w, x, 0, deepest) {
+      with_least(known, w, x, 1)
+    } else {
+      known
+    },
+    .AreEqual(_, _) => known,
+    .IsLessOrEqual(_, _) => known,
+  }
+}
+
+/// x <= y + more
+fn with_most(known: Known, w: Walk, x: Int, y: Int, more: Int) Known {
+  if w.kinds[x] == .Float64 {
+    return known
+  }
+  known.most[x] = .unwrap_or([]).append((y, more))
+  case near(known.number(w, x)) {
+    .Some(n) => with_least(known, w, y, n - more),
+    .None => if is_at_least(known, w, x, 0, deepest) {
+      with_least(known, w, y, 0 - more)
+    } else {
+      known
+    },
+  }
+}
+
+fn with_least(known: Known, w: Walk, x: Int, n: Int) Known {
+  case known.least[x] {
+    .Some(before) => if before >= n {
+      return known
+    },
+    .None => {},
+  }
+  known.least[x] = n
+
+  // x = a - b
+  case difference(w, x) {
+    .Some(parts) => {
+      (a, b) := parts
+      if is_at_least(known, w, a, 0, deepest) and is_at_least(known, w, b, 0, deepest) {
+        known.most[b] = .unwrap_or([]).append((a, -n))
+      }
+    },
+    .None => {},
+  }
+  known
+}
+
+// ── Answers ────────────────────────────────────────────────────────────
+
+pub fn answer(known: Known, w: Walk, form: Form) Bool? {
+  case known.holds(w, form) {
+    .Some(is_so) => .Some(is_so),
+    .None => case form {
+      .IsLessUnsigned(x, y) => if is_below(known, w, x, y) {
+        .Some(true)
+      } else {
+        .None
+      },
+      .IsLess(x, y) => cond {
+        is_at_most(known, w, x, y, -1, deepest) => .Some(true),
+        is_at_most(known, w, y, x, 0, deepest) => .Some(false),
+        _ => .None,
+      },
+      _ => .None,
+    },
+  }
+}
+
+/// Whether the first number is below the second one, both without a sign.
+fn is_below(known: Known, w: Walk, x: Int, y: Int) Bool {
+  is_in_order(known, w, x, y) or is_in_room(known, w, x, y)
+}
+
+fn is_in_order(known: Known, w: Walk, x: Int, y: Int) Bool {
+  is_at_least(known, w, x, 0, deepest) and is_at_most(known, w, x, y, -1, deepest)
+}
+
+/// Whether `length` is that of an array which has room for more elements than `x`, see `Elements`.
+fn is_in_room(known: Known, w: Walk, x: Int, length: Int) Bool {
+  array := case w.ops[length] {
+    .Some(.Read(at, _, _, .Length)) => w.names[at.base.id],
+    _ => return false,
+  }
+  room := case known.rooms[array] {
+    .Some(room) => room,
+    .None => return false,
+  }
+  elements := case known.values[room.length] {
+    .Some(earlier) => if earlier.read == 0 or earlier.read == room.lengths {
+      earlier.value
+    } else {
+      return false
+    },
+    .None => return false,
+  }
+  count := w.names[elements.id]
+  if is_known_below(known, w, x, count) {
+    return true
+  }
+
+  // Mostly the index has 64 bits, and only its lower half gets here. Below a length, that is the same number.
+  case w.ops[x] {
+    .Some(.Convert(.LowerHalf, index)) => case w.key_with_zeros(elements) {
+      .Some(key) => case known.values[key] {
+        .Some(long) => is_known_below(known, w, w.names[index.id], w.names[long.value.id]),
+        .None => false,
+      },
+      .None => false,
+    },
+    _ => false,
+  }
+}
+
+fn is_known_below(known: Known, w: Walk, x: Int, y: Int) Bool {
+  known.holds(w, .IsLessUnsigned(x, y)) == .Some(true) or is_in_order(known, w, x, y)
+}
+
+/// A constant that can be added to others here without reaching the end of 64 bits.
+fn near(n: Int?) Int? {
+  case n {
+    .Some(n) => if -largest_start <= n and n <= largest_start {
+      .Some(n)
+    } else {
+      .None
+    },
+    .None => .None,
+  }
+}
+
+/// If it is a value and a constant, the name of the value, and the constant.
+fn sum(w: Walk, x: Int) (Int, Int)? {
+  constant := fn(v: Value) Int? { near(w.constants[w.names[v.id]]) }
+  case w.ops[x] {
+    .Some(.Calculate(.Add, a, b)) => case constant(b) {
+      .Some(n) => .Some((w.names[a.id], n)),
+      .None => .Some((w.names[b.id], try constant(a))),
+    },
+    .Some(.Calculate(.Sub, a, b)) => .Some((w.names[a.id], -try constant(b))),
+    _ => .None,
+  }
+}
+
+/// If it is a value less another one, the names of both.
+fn difference(w: Walk, x: Int) (Int, Int)? {
+  case w.ops[x] {
+    .Some(.Calculate(.Sub, a, b)) => .Some((w.names[a.id], w.names[b.id])),
+    _ => .None,
+  }
+}
+
+/// x >= n
+fn is_at_least(known: Known, w: Walk, x: Int, n: Int, deep: Int) Bool {
+  case known.number(w, x) {
+    .Some(number) => return number >= n,
+    .None => {},
+  }
+  case known.least[x] {
+    .Some(least) => if least >= n {
+      return true
+    },
+    .None => {},
+  }
+  if n <= 0 and w.small[x] {
+    return true
+  }
+  if deep == 0 or w.kinds[x] != .Int64 {
+    return false
+  }
+  case sum(w, x) {
+    .Some(parts) => {
+      (a, more) := parts
+      return is_at_least(known, w, a, n - more, deep - 1)
+        and (more <= 0 and n >= 0 or more > 0 and has_room(known, w, a, more))
+    },
+    .None => {},
+  }
+  case difference(w, x) {
+    .Some(parts) => {
+      (a, b) := parts
+      n >= 0
+        and is_at_least(known, w, b, 0, deep - 1) and is_at_least(known, w, a, 0, deep - 1)
+        and is_at_most(known, w, b, a, -n, deep - 1)
+    },
+    .None => false,
+  }
+}
+
+/// Whether the sum of them fits into 64 bits.
+fn has_room(known: Known, w: Walk, x: Int, more: Int) Bool {
+  more <= largest_start and w.small[x]
+    // Less than some other number, so at least one more is there.
+    or more == 1
+    and known.most[x]
+      .unwrap_or([])
+      .any(fn(limit) {
+        (_, n) := limit
+        n < 0
+      })
+}
+
+/// x <= limit + n
+fn is_at_most(known: Known, w: Walk, x: Int, limit: Int, n: Int, deep: Int) Bool {
+  if x == limit {
+    return n >= 0
+  }
+  case near(known.number(w, x)) {
+    .Some(number) => return is_at_least(known, w, limit, number - n, deep),
+    .None => {},
+  }
+  if deep == 0 {
+    return false
+  }
+  for one in known.most[x].unwrap_or([]) {
+    (y, more) := one
+    if is_at_most(known, w, y, limit, n - more, deep - 1) {
+      return true
+    }
+  }
+  if w.kinds[x] != .Int64 {
+    return false
+  }
+
+  case sum(w, x) {
+    .Some(parts) => {
+      (a, more) := parts
+
+      // A sum that is too large for 64 bits is far below 0.
+      if (more >= 0 or is_far_from_least(known, w, a, deep - 1))
+        and is_at_most(known, w, a, limit, n - more, deep - 1) {
+        return true
+      }
+    },
+    .None => case difference(w, x) {
+      .Some(parts) => {
+        (a, b) := parts
+        if is_at_least(known, w, b, 0, deep - 1)
+          and is_at_least(known, w, a, 0, deep - 1) and is_at_most(known, w, a, limit, n, deep - 1) {
+          return true
+        }
+      },
+      .None => {},
+    },
+  }
+  case w.ops[x] {
+    .Some(.Either(c, a, b)) => if is_at_most(
+      learn(known, w, c, true),
+      w,
+      w.names[a.id],
+      limit,
+      n,
+      deep - 1,
+    )
+      and is_at_most(learn(known, w, c, false), w, w.names[b.id], limit, n, deep - 1) {
+      return true
+    },
+    _ => {},
+  }
+  case sum(w, limit) {
+    .Some(parts) => {
+      (a, more) := parts
+      more <= 0
+        and is_at_least(known, w, a, 0, deep - 1) and is_at_most(known, w, x, a, n + more, deep - 1)
+    },
+    .None => false,
+  }
+}
+
+/// Whether some small number less is still one of 64 bits.
+fn is_far_from_least(known: Known, w: Walk, x: Int, deep: Int) Bool {
+  is_at_least(known, w, x, 0, deep)
+    or case difference(w, x) {
+      .Some(parts) => {
+        (a, b) := parts
+        deep > 0 and is_at_least(known, w, a, 0, deep - 1) and w.small[b]
+      },
+      .None => false,
+    }
+}

@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes concat-mistakes texts-mistakes made-text-mistakes long-tests-mistakes pattern-alternatives-mistakes variants-without-name-mistakes inside-expressions-mistakes write-out-variants-mistakes bits-of-bools-mistakes shared-walks-mistakes named-arguments-mistakes field-defaults-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 # Runs the compiler in $$BOOT_WASM.
@@ -21,20 +21,31 @@ help:
 	@printf '  make records-in-variables-mistakes  Check that the tests of that pass notice mistakes in it\n'
 	@printf '  make record-parameters-mistakes  Check that the tests of second versions that take fields notice mistakes\n'
 	@printf '  make record-results-mistakes  Check that the tests of functions that return fields notice mistakes\n'
+	@printf '  make texts-mistakes     Check that the tests of comparing, joining and quoting strings notice mistakes\n'
+	@printf '  make concat-mistakes    Check that the tests of `+` between strings, vectors and own types notice mistakes\n'
+	@printf '  make made-text-mistakes  Check that the tests of the text made for records and enums notice mistakes\n'
 	@printf '  make symbol-names-mistakes  Check that the tests of the names in the output notice mistakes\n'
 	@printf '  make parts-mistakes  Check that the tests of work in several tasks notice mistakes\n'
 	@printf '  make inlining-mistakes  Check that the tests of functions in place of calls notice mistakes\n'
 	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
 	@printf '  make vector-trees-mistakes Check that the tests of the trees of vectors notice mistakes in them\n'
+	@printf '  make variants-without-name-mistakes  Check that the tests of where a variant ends up without its name notice mistakes\n'
+	@printf '  make inside-expressions-mistakes  Check that the tests of what an editor finds inside of expressions notice mistakes\n'
+	@printf '  make write-out-variants-mistakes  Check that the tests of writing out variants and of missing arms notice mistakes\n'
+	@printf '  make bits-of-bools-mistakes  Check that the tests of `|` between conditions notice mistakes\n'
+	@printf '  make shared-walks-mistakes  Check that the tests of what is inside of a type or an operation notice mistakes\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make index-checks-mistakes  Check that the tests of indices out of range notice mistakes in their check\n'
 	@printf '  make machine-code-mistakes  Check that the tests of machine code without C notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
+	@printf '  make unbound-reads-mistakes  Check that the tests of reads of variables that have no value yet notice mistakes\n'
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
+	@printf '  make pattern-alternatives-mistakes  Check that the tests of arms with several patterns notice mistakes\n'
 	@printf '  make semicolon-mistakes task-checks-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
 	@printf '  make test-blocks-mistakes  Check that the tests of test blocks notice mistakes\n'
+	@printf '  make long-tests-mistakes  Check that the tests of which tests take long notice mistakes\n'
 	@printf '  make dates-mistakes    Check that the tests of dates and times notice mistakes in the library\n'
 	@printf '  make file-errors-mistakes  Check that the tests of file errors notice a wrong path\n'
 	@printf '  make stage2            Rebuild target/twk and target/boot.wasm, starting with the seed\n'
@@ -77,9 +88,10 @@ seed-test:
 mistakes-test: target/boot.wasm target/renderer.wasm
 	python3 tools/compiler_mistakes_test.py
 
-# The examples of the documentation compile, with the target/twk that exists.
+# The examples of the documentation compile, with the target/twk that exists, and its tables have the names of the library.
 doc-examples:
 	python3 tools/check_doc_examples.py
+	python3 tools/check_api_names.py
 
 # Random programs with a known outcome (tools/program_fuzz/README.md), for the target/twk that
 # exists. Example: make fuzz FUZZ_FLAGS="--seconds 600"
@@ -103,6 +115,20 @@ record-parameters-mistakes:
 # notice, for the target/twk that exists.
 record-results-mistakes:
 	python3 tools/record_results_mistakes.py
+
+# Mistakes in `+` between values that are not numbers, each of which the tests have to notice, for the
+# target/twk that exists.
+concat-mistakes:
+	python3 tools/concat_mistakes.py
+
+# Mistakes in how strings are compared, joined and quoted, each of which the tests of the library have to notice.
+texts-mistakes:
+	python3 tools/texts_mistakes.py
+
+# Mistakes in the text that the compiler makes for records and enums, each of which the tests have to
+# notice, for the target/twk that exists.
+made-text-mistakes:
+	python3 tools/made_text_mistakes.py
 
 # Mistakes in the names that things get in the output, each of which the tests have to notice, for the
 # target/twk that exists.
@@ -159,6 +185,7 @@ index-checks-mistakes:
 # Mistakes in the generator of machine code, each of which the tests have to notice, for the target/twk that exists.
 machine-code-mistakes:
 	python3 tools/native_codegen_mistakes.py
+	python3 tools/native_known_values_mistakes.py
 
 # Mistakes in how a record with one field becomes its field, each of which the tests have to
 # notice, for the target/twk that exists.
@@ -170,19 +197,55 @@ one-field-mistakes:
 void-payload-mistakes:
 	python3 tools/void_payload_mistakes.py
 
+# Mistakes in which reads of top-level variables are checked, each of which the tests have to notice.
+unbound-reads-mistakes:
+	python3 tools/unbound_reads_mistakes.py
+
 # Mistakes in how values are dropped where `Void` is declared, each of which the tests have to notice,
 # for the target/twk that exists.
 value-discarding-mistakes:
 	python3 tools/value_discarding_mistakes.py
+
+# Mistakes in arms with several patterns, each of which the tests have to notice, for the
+# target/twk that exists.
+pattern-alternatives-mistakes:
+	python3 tools/pattern_alternatives_mistakes.py
+
+# Mistakes in calls with names of arguments, each of which the tests have to notice, for the target/twk that exists.
+named-arguments-mistakes:
+	python3 tools/named_arguments_mistakes.py
+
+# Mistakes in defaults of fields, each of which the tests have to notice, for the target/twk that exists.
+field-defaults-mistakes:
+	python3 tools/field_defaults_mistakes.py
 
 # Mistakes in how `;` is reported and taken out, each of which the tests have to notice, for the
 # target/twk that exists.
 semicolon-mistakes:
 	python3 tools/semicolon_mistakes.py
 
+variants-without-name-mistakes:
+	python3 tools/variants_without_name_mistakes.py
+
+write-out-variants-mistakes:
+	python3 tools/write_out_variants_mistakes.py
+
+bits-of-bools-mistakes:
+	python3 tools/bits_of_bools_mistakes.py
+
+inside-expressions-mistakes:
+	python3 tools/inside_expressions_mistakes.py
+
+shared-walks-mistakes:
+	python3 tools/shared_walks_mistakes.py
+
 # Mistakes in how test blocks are read and left out, for the target/twk that exists.
 test-blocks-mistakes:
 	python3 tools/test_blocks_mistakes.py
+
+# Mistakes in which tests are named for their time, for the target/twk that exists.
+long-tests-mistakes:
+	python3 tools/long_tests_mistakes.py
 
 # Mistakes in where a program with tasks can be stopped, each of which the tests have to notice, for
 # the target/twk that exists.

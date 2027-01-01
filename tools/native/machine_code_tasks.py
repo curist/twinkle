@@ -26,7 +26,7 @@ from turn_check import KINDS, LONG_ENOUGH, SECONDS, SHORT
 
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
-from machine_code_check import changed_compiler  # noqa: E402
+from mistakes import IN_TASKS, of_whole_programs  # noqa: E402
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs  # noqa: E402
 
@@ -39,13 +39,6 @@ LOADERS = {
 }
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
 OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'names', 'closed by others', 'among short turns', 'everything']
-CALLS = 'compiler/codegen/native/calls.tw'
-INLINE = 'compiler/codegen/native/inline.tw'
-MISTAKES = [
-    ('one check is enough for a whole loop', (CALLS, 'rounds_in_piece := 4096', 'rounds_in_piece := (1 << 63) - 1')),
-    ('a function in place of a call has no checks', (INLINE, 'for s in b.steps {\n    s.span =', 'for s in b.steps.filter(fn(s) { s.op != .Check }) {\n    s.span =')),
-    ('a loop ends with its first piece', (CALLS, '.Either(is_less, x, y)', '.Either(is_less, y, x)')),
-]
 
 
 class Programs:
@@ -97,12 +90,16 @@ def main():
             os.replace(build_loader(args.twk, f'{folder}/{name}_files', *options), f'{folder}/{name}')
         works = f'{HERE}/turns/works.tw'
         if args.mistakes:
-            for name, change in MISTAKES:
-                with tempfile.TemporaryDirectory() as copy:
-                    changed_compiler(copy, [change])
-                    programs = Programs(args.twk, folder, [args.twk, 'run', f'{copy}/boot/tests/make_whole_program.tw', '--'])
-                    programs.add('works', works, 'counted')
-                    said = turns(programs)
+            source = 'tests/make_whole_program.tw'
+            compilers, mistakes = of_whole_programs(folder, IN_TASKS)
+            for make in compilers.without(source):
+                programs = Programs(args.twk, folder, make)
+                programs.add('works', works, 'counted')
+                expect('without a mistake each kind gives its turn to others', [said for said in turns(programs).values() if said != {'turn'}], [])
+            for name, number in mistakes:
+                programs = Programs(args.twk, folder, compilers.command(source, number))
+                programs.add('works', works, 'counted')
+                said = turns(programs)
                 expect(f'mistake noticed: {name}', any(s != {'turn'} for s in said.values()), True)
             return 1 if failed else 0
 

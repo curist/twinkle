@@ -48,6 +48,14 @@ fi
 if [ -n "$target" ]; then options+=(--system "$target"); fi
 if [ ${#flags[@]} -gt 0 ]; then options+=(--c-options "${flags[*]}"); fi
 
+# The compiler has the library and this folder inside of it, in a file that is generated. An old one would make a compiler with
+# an old library. Nothing is written if it is right.
+case "$source" in
+  boot/main.tw | */boot/main.tw)
+    generator="$(dirname "$source")/../tools/generate_core_lib.py"
+    if [ -f "$generator" ]; then python3 "$generator" >&2; fi ;;
+esac
+
 # Tests copy this folder to other places.
 if [ -d "$here/../../target" ]; then
   : "${NATIVE_STORE:=$here/../../target/native-store}"

@@ -1,0 +1,82 @@
+// A wrong index behind others that cannot be wrong, whose checks are left out: the error has to be at its own line, and behind what was printed.
+use @std.proc
+
+fn up_to(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i + 1
+  }
+}
+
+fn neighbours(xs: Vector<Int>, end: Int) Int {
+  sum := 0
+  for i in 0..end {
+    if i < xs.len() {
+      sum = sum + xs[i]
+      println("${i}: ${sum}")
+      sum = sum * xs[i + 1]
+    }
+  }
+  sum
+}
+
+fn backwards(xs: Vector<Int>) Int {
+  sum := 0
+  for i in 0..xs.len() {
+    sum = sum + xs[i]
+    println("${i}: ${sum}")
+    sum = sum - xs[i - 1]
+  }
+  sum
+}
+
+fn of_two(xs: Vector<Int>, ys: Vector<Int>) Int {
+  sum := 0
+  for i in 0..xs.len() {
+    sum = sum + xs[i]
+    println("${i}: ${sum}")
+    sum = sum + ys[i]
+  }
+  sum
+}
+
+fn getting_shorter(xs: Vector<Int>) Int {
+  sum := 0
+  for i in 0..xs.len() {
+    sum = sum + xs[i]
+    println("${i}: ${sum}")
+    xs = .drop_last()
+  }
+  sum
+}
+
+fn twice(xs: Vector<Int>, i: Int) Int {
+  first := xs[i]
+  println("first: ${first}")
+  first * xs[i] + xs[i + 1]
+}
+
+fn letters(text: String) Int {
+  sum := 0
+  for i in 0..text.len() + 1 {
+    println("${i}")
+    sum = sum + text[i].to_int()
+  }
+  sum
+}
+
+fn main() Void {
+  xs := up_to(5)
+  result := case proc.args()[1] {
+    "behind the end" => neighbours(xs, 9),
+    "before the start" => backwards(xs),
+    "of a shorter vector" => of_two(xs, up_to(3)),
+    "getting shorter" => getting_shorter(xs),
+    "the next one" => twice(xs, 4),
+    "the same twice" => twice(xs, 5),
+    "letters" => letters("abc"),
+    other => error("no case ${other}"),
+  }
+  println("${result}")
+}
+
+main()

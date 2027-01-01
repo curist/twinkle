@@ -1,4 +1,4 @@
-//! Convert a vector to its string representation, e.g. "[1, 2, 3]".
+//! Convert a vector to its string representation, e.g. `[1, 2, 3]` or `["a", "b"]`.
 
 pub fn to_string<T: Stringify>(xs: Vector<T>) String {
   ""
@@ -15,7 +15,7 @@ pub fn is_empty<T>(xs: Vector<T>) Bool {
 }
 
 /// Return a new vector with x appended.
-pub fn append<T>(xs: Vector<T>, x: T) Vector<T> {
+pub fn append<T>(xs: Vector<T>, value: T) Vector<T> {
   xs
 }
 
@@ -34,8 +34,8 @@ pub fn drop_last<T>(xs: Vector<T>) Vector<T> {
   xs
 }
 
-/// Return a new vector by reading `xs` at each index in `idx`.
-pub fn gather<T>(xs: Vector<T>, idx: Vector<Int>) Vector<T> {
+/// Return a new vector by reading `xs` at each index in `indices`.
+pub fn gather<T>(xs: Vector<T>, indices: Vector<Int>) Vector<T> {
   xs
 }
 

@@ -170,7 +170,7 @@ fn test_wrong_bodies() Void!String {
     (
       "try mute()",
       [
-        "the error of this `try` has no text, its type is `Mute`: type Mute does not satisfy Stringify",
+        "the error of this `try` has no text, its type is `Mute`: the value in `Quiet` of `Mute` has type `fn() Int`, which has no text",
       ],
     ),
     (

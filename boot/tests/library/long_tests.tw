@@ -1,0 +1,115 @@
+//! Which tests `twk test` and `testing.run_all` name for their time, with times that are made up. That the real times arrive there is checked
+//! in tools/js_runtime/long_tests.test.mjs.
+
+use @std.testing.assert
+
+// The file here, so that tools/long_tests_mistakes.py can change it.
+use stdlib.testing.long_tests
+use stdlib.testing.long_tests.{Times, Took}
+
+fn took(name: String, us: Int) Took {
+  .{ name, us, worked: .None }
+}
+
+fn same(name: String, us: Int, count: Int) Vector<Took> {
+  collect i in 0..count {
+    took("${name} ${i}", us)
+  }
+}
+
+fn shown(times: Times) String {
+  times.shown(fn(heading) { heading })
+}
+
+test "a run of many quick tests names none, and has no heading" {
+  try assert.equal(shown(long_tests.of(same("quick", 90_000, 500))), "")
+}
+
+test "one that stands out is named with its time and its part" {
+  tests := same("quick", 10_000, 50).append(took("parser::random programs", 6_240_000))
+  try assert.equal(shown(long_tests.of(tests)), "Took long:\n  6.2 s  93%  parser::random programs")
+}
+
+test "a part of 5 percent is enough, and less is not" {
+  others := same("other", 190_000, 100)
+  exact := long_tests.of(others.append(took("it", 1_000_000)))
+  try assert.equal(shown(exact), "Took long:\n  1.0 s  5%  it")
+  try assert.equal(shown(long_tests.of(others.append(took("it", 999_999)))), "")
+}
+
+test "100 ms are enough, and less is not" {
+  try assert.equal(shown(long_tests.of([took("it", 100_000)])), "Took long:\n  100 ms  100%  it")
+  try assert.equal(shown(long_tests.of([took("it", 99_999)])), "")
+}
+
+test "of equal ones, either all are named or none" {
+  twenty := shown(long_tests.of(same("same", 200_000, 20)))
+  try assert.equal(twenty.split("\n").len(), 21)
+  try assert.equal(shown(long_tests.of(same("same", 200_000, 21))), "")
+}
+
+test "a run of a few tests" {
+  tests := [took("a", 120_000), took("b", 1_500_000), took("c", 3_000)]
+  try assert.equal(shown(long_tests.of(tests)), "Took long:\n   1.5 s  92%  b\n  120 ms   7%  a")
+}
+
+test "an empty run" {
+  try assert.equal(shown(long_tests.none()), "")
+  try assert.equal(shown(long_tests.of([])), "")
+
+  // All tests so quick that the clock shows nothing.
+  try assert.equal(shown(long_tests.of(same("none", 0, 3))), "")
+  try assert.equal(long_tests.listed([took("none", 0)], 0), ["  0 ms  0%  none"])
+}
+
+test "two programs have one list, measured against both" {
+  a := long_tests.of([took("a::long", 500_000), took("a::short", 100_000)])
+  b := long_tests.of([took("b::long", 1_900_000)])
+
+  // 100 ms are a sixth of the first program, but only 4 percent of both.
+  try assert.equal(shown(a.plus(b)), "Took long:\n   1.9 s  76%  b::long\n  500 ms  20%  a::long")
+  try assert.equal(shown(b.plus(a)), shown(a.plus(b)))
+}
+
+test "what a program tells arrives" {
+  times := long_tests.of([took("a b::c  d", 500_000), took("two\nlines", 200_000), took("x", 1)])
+  try assert.equal(times.to_text(), "700001\n500000 a b::c  d\n200000 two lines")
+  try assert.equal(shown(long_tests.from_text(times.to_text())), shown(times))
+  try assert.equal(shown(long_tests.from_text("")), "")
+  try assert.equal(long_tests.from_text(long_tests.none().to_text()), long_tests.none())
+}
+
+test "one that waited says how long it worked" {
+  waited := Took.{ name: "waits", us: 2_000_000, worked: .Some(30_000) }
+
+  // A busy machine makes everything slower, and that is no fault of the test.
+  busy := Took.{ name: "works", us: 2_000_000, worked: .Some(500_000) }
+  try assert.equal(
+    shown(long_tests.of([waited, busy])),
+    "Took long:\n  2.0 s  50%  waits (worked 30 ms)\n  2.0 s  50%  works",
+  )
+}
+
+test "a program is only named if it waited, and adds nothing to the whole" {
+  times := long_tests.of(same("quick", 50_000, 40).append(took("long", 500_000)))
+  worked := Took.{ name: "a.tw", us: 2_500_000, worked: .Some(2_400_000) }
+  waited := Took.{ name: "b.tw", us: 2_500_000, worked: .Some(600_000) }
+  try assert.equal(shown(times.of_program(worked)), "Took long:\n  500 ms  20%  long")
+  try assert.equal(
+    shown(times.of_program(worked).of_program(waited)),
+    "Took long:\n   2.5 s       b.tw, all of it (worked 600 ms)\n  500 ms  20%  long",
+  )
+
+  // The same after other programs, and not if it is a small part of the run.
+  before := long_tests.none().plus(times.of_program(waited))
+  try assert.equal(shown(before), shown(times.of_program(waited)))
+  others := long_tests.of(same("other", 90_000, 1000))
+  try assert.equal(shown(before.plus(others)), "")
+}
+
+test "times are rounded, and seconds begin where 1000 ms would be shown" {
+  try assert.equal(
+    long_tests.listed([took("a", 999_499), took("b", 999_500), took("c", 1_500)], 2_000_499),
+    ["   1.0 s  50%  b", "  999 ms  50%  a", "    2 ms   0%  c"],
+  )
+}

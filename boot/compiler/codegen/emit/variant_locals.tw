@@ -31,7 +31,10 @@ pub fn condition_reads(p: PreparedPattern) Int {
     } else {
       2
     },
-    _ => 1,
+    .AnyOf(alternatives) => reads_of(alternatives, condition_reads),
+    .LitInt(_) => 1,
+    .LitBool(_) => 1,
+    .LitStr(_) => 1,
   }
 }
 
@@ -40,7 +43,11 @@ pub fn binding_reads(p: PreparedPattern) Int {
   case p {
     .Var(_) => 1,
     .Variant(_, _, fields) => reads_of(fields, binding_reads),
-    _ => 0,
+    .AnyOf(alternatives) => reads_of(alternatives, binding_reads),
+    .Wildcard => 0,
+    .LitInt(_) => 0,
+    .LitBool(_) => 0,
+    .LitStr(_) => 0,
   }
 }
 
@@ -120,7 +127,12 @@ pub fn with_variant_locals(
 fn keeps_payload(p: PreparedPattern) Bool {
   case p {
     .Variant(_, _, fields) => reads_several(fields) or fields.any(keeps_payload),
-    _ => false,
+    .AnyOf(alternatives) => alternatives.any(keeps_payload),
+    .Wildcard => false,
+    .Var(_) => false,
+    .LitInt(_) => false,
+    .LitBool(_) => false,
+    .LitStr(_) => false,
   }
 }
 
@@ -131,6 +143,10 @@ fn reads_several(fields: Vector<PreparedPattern>) Bool {
 fn with_pattern_locals(ctx: EmitCtx, p: PreparedPattern, mono: MonoType, depth: Int) EmitCtx {
   (vid, fields) := case p {
     .Variant(_, vid, fields) => (vid, fields),
+    .AnyOf(alternatives) => return alternatives.fold(
+      ctx,
+      fn(acc, alternative) { with_pattern_locals(acc, alternative, mono, depth) },
+    ),
     _ => return ctx,
   }
 

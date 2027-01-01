@@ -1,0 +1,168 @@
+//! Which argument of a call is for which parameter.
+//!
+//! The values are computed in the order in which they are written, and are checked and handed over in that of the
+//! parameters. So the names in a call say nothing about types, and nothing after the lowering of calls knows of them.
+
+use lib.source.diagnostics.{ArgumentProblem, DiagKind}
+use lib.source.span.{Span}
+
+use .ast.{Argument, Expr, argument_values}
+use .mono_type.{MonoType}
+use .similar_names
+
+/// What the names in a call can be. The first parameter of a method is its receiver, if the value is before the dot.
+pub type Parameters = .{
+  // As the function is called in messages.
+  function: String,
+  names: Vector<String>,
+  types: Vector<MonoType>,
+  has_receiver: Bool,
+}
+
+/// For each parameter without a receiver, the place of its argument in the call.
+pub type Placed = .{ order: Vector<Int>, diags: Vector<DiagKind> }
+
+pub fn has_names(args: Vector<Argument>) Bool {
+  args.any(fn(arg) { arg.name.is_some() })
+}
+
+/// The values in the order of the parameters. `order` is that of `place`, or nothing if it is the one of the source.
+pub fn in_order(args: Vector<Argument>, order: Vector<Int>?) Vector<Expr> {
+  case order {
+    .Some(places) => collect at in places {
+      args[at].value
+    },
+    .None => argument_values(args),
+  }
+}
+
+/// Whether the values are written in the order of the parameters.
+pub fn is_as_written(order: Vector<Int>) Bool {
+  for at, i in order {
+    if at != i {
+      return false
+    }
+  }
+  true
+}
+
+fn problem(span: Span, problem: ArgumentProblem) DiagKind {
+  .Error(.ArgumentNames(.{ span, problem }))
+}
+
+/// The errors for a call that can have no names, one for each.
+pub fn refused(args: Vector<Argument>, reason: ArgumentProblem) Vector<DiagKind> {
+  collect arg in args {
+    case arg.name {
+      .Some(name) => problem(name.span, reason),
+      .None => continue,
+    }
+  }
+}
+
+// The parameters that the call says nothing about.
+fn open_names(args: Vector<Argument>, names: Vector<String>) Vector<String> {
+  without_name := args.take_while(fn(arg) { arg.name.is_none() }).len()
+  written: Vector<String> = collect arg in args {
+    case arg.name {
+      .Some(name) => name.text,
+      .None => continue,
+    }
+  }
+  names.drop(without_name).filter(fn(name) { !written.contains(name) })
+}
+
+// A name can be wrong and not look like the right one. If a single parameter is left, it can only be this one.
+fn meant(name: String, open: Vector<String>) String? {
+  if open.len() == 1 {
+    return open.first()
+  }
+  similar_names.closest(name, open)
+}
+
+/// For a call with names. `call` is the place for the error that an argument is missing. If there are errors, the order
+/// says nothing.
+pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
+  first := if params.has_receiver {
+    1
+  } else {
+    0
+  }
+  names := params.names.drop(first)
+
+  open := open_names(args, names)
+
+  // Of each parameter, or -1.
+  places := collect _ in names {
+    -1
+  }
+  diags: Vector<DiagKind> = []
+  is_named := false
+
+  // So that an argument with a wrong name does not count as missing.
+  has_wrong_name := false
+
+  for arg, at in args {
+    name := case arg.name {
+      .Some(name) => {
+        is_named = true
+        name
+      },
+      .None => {
+        cond {
+          is_named => {
+            diags = .append(problem(arg.span, .Unnamed))
+            has_wrong_name = true
+          },
+          at < names.len() => places[at] = at,
+          _ => {
+            error := DiagKind.Error(
+              .WrongArity(.{ span: call, expected: names.len(), found: args.len() }),
+            )
+            return .{ order: [], diags: [error] }
+          },
+        }
+        continue
+      },
+    }
+
+    case names.position(fn(n) { n == name.text }) {
+      .Some(i) => if places[i] < 0 {
+        places[i] = at
+      } else {
+        first_value := args[places[i]].span
+        diags = .append(problem(arg.span, .Twice(.{ name: name.text, first: first_value })))
+      },
+      .None => {
+        has_wrong_name = true
+        diags = .append(
+          problem(
+            name.span,
+            if params.has_receiver and params.names[0] == name.text {
+              .OfReceiver(.{ name: name.text })
+            } else {
+              .Unknown(
+                .{
+                  function: params.function,
+                  name: name.text,
+                  open,
+                  similar: meant(name.text, open),
+                },
+              )
+            },
+          ),
+        )
+      },
+    }
+  }
+
+  if !has_wrong_name {
+    for at, i in places {
+      if at < 0 {
+        ty := params.types[first + i]
+        diags = .append(problem(call, .Missing(.{ function: params.function, name: names[i], ty })))
+      }
+    }
+  }
+  .{ order: places, diags }
+}

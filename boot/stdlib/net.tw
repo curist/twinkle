@@ -68,18 +68,18 @@ pub fn connect(host: String, port: Int, timeout_ms: Int) Conn!NetError {
   }
 }
 
-/// The next bytes, from 1 to `max` of them, as soon as there are any. No bytes mean that the other side sends no more.
+/// The next bytes, from 1 to `max_bytes` of them, as soon as there are any. No bytes mean that the other side sends no more.
 ///
 /// Do not wait long with the last reads if the end matters: macOS forgets a connection a minute after the other side closed it. All bytes that
 /// came can still be read then, but after them comes `.Err(.Closed)` in place of the end.
 ///
 /// After `.Err(.Timeout)` the connection is as before. One call gives 64 KB at most. Tasks that read from the
 /// same connection at the same time get their bytes in turn.
-pub fn read(c: Conn, max: Int, timeout_ms: Int) Vector<Byte>!NetError {
-  if max < 1 {
-    error("net.read: `max` must be at least 1, not ${max}")
+pub fn read(c: Conn, max_bytes: Int, timeout_ms: Int) Vector<Byte>!NetError {
+  if max_bytes < 1 {
+    error("net.read: `max_bytes` must be at least 1, not ${max_bytes}")
   }
-  twinkle_runtime.net_read(c.id, max, timeout_ms).map_err(error_of)
+  twinkle_runtime.net_read(c.id, max_bytes, timeout_ms).map_err(error_of)
 }
 
 /// Send all bytes. This returns when the system has taken them, which says nothing about the other side: it may get them

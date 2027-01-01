@@ -4,8 +4,8 @@ and with the sanitizers of clang. `twk test` runs short versions of them on Wasm
 which needs addresses that Wasm does not have.
 
 Then every mistake in boot/tests/helpers/collector_mistakes.tw that a test can notice is made, and has to be noticed with its
-message. Those that the compiler rejects are tried by `twk test`, in the suite `collector`. These programs are built
-without optimization, since clang takes longer than the tests, and so is one without a mistake, which has to pass.
+message. Those that the compiler rejects are tried by `twk test`, in the suite `collector`. All are in one program, whose last argument says which one is
+on, and with none it has to pass the same tests. It is built without optimization, since clang takes longer than the tests.
 
     tools/native/collector_check.py [--builds O2,check] [--seeds N] [--first SEED] [--steps N]
     tools/native/collector_check.py --keep FOLDER     leaves the C and the programs there
@@ -75,11 +75,12 @@ def main():
         folder = args.keep or temporary
         os.makedirs(folder, exist_ok=True)
         write = [ON_NODE, 'run', 'boot/tests/build_collector_programs.tw', '--', folder]
-        # The mistakes take long to write, so they are written beside the tests, and each is tried as soon as it is there.
-        mistakes = subprocess.Popen([*write, 'mistakes'], cwd=ROOT, stdout=subprocess.PIPE, text=True)
         if subprocess.run(write, cwd=ROOT).returncode:
-            mistakes.kill()
             report('the C of the tests', 'cannot be written')
+            return 1
+        written = subprocess.run([*write, 'mistakes'], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        if written.returncode:
+            report('the C of the mistakes', 'cannot be written')
             return 1
         builds = args.builds.split(',')
         exes = list(pool.map(lambda b: build(f'{folder}/run', f'{folder}/run_{b}', BUILDS[b]), builds))
@@ -106,22 +107,19 @@ def main():
         sequences = {name: [pool.submit(seeds, name, exe, first) for first in range(args.first, end, SEEDS_IN_ONE_RUN)]
                      for name, exe in zip(builds, exes)}
 
-        def mistake(name, c, arguments, message):
-            code, out = run([build(f'{folder}/{c}', f'{folder}/{c}_O0', BUILDS['O0']), *arguments.split()], 60)
+        with_mistakes = pool.submit(build, f'{folder}/with_mistakes', f'{folder}/with_mistakes_O0', BUILDS['O0'])
+
+        def mistake(name, test, number, message):
+            code, out = run([with_mistakes.result(), *test.split(), number], 60)
             said = [line for line in out.strip().split('\n') if line.startswith('error: ')] or ['no error']
             return name, '' if code and any(m in said[0] for m in message.split('|')) else f'it has to say: {message}\n{out}', said[0]
 
-        # Built and called in the same way, but without a mistake.
-        right = pool.submit(build, f'{folder}/run', f'{folder}/right', BUILDS['O0'])
-        tried, called = [], []
-        for line in mistakes.stdout:
-            c, arguments, message, name = line.rstrip('\n').split('\t')
-            tried.append(pool.submit(mistake, name, c, arguments, message))
-            if arguments not in called:
-                called.append(arguments)
-                tests.append(pool.submit(fixed, 'no mistake', right.result(), arguments.split()))
-        if mistakes.wait():
-            report('the C of the mistakes', 'cannot be written')
+        mistakes = [line.split('\t') for line in written.stdout.splitlines()]
+        for test in sorted({test for test, *_ in mistakes}):
+            tests.append(pool.submit(fixed, 'no mistake', with_mistakes.result(), [*test.split(), 'mistake=0']))
+        for number, message in [(f'mistake={len(mistakes) + 1}', 'error: no mistake has the number'), ('0', 'error: the last argument has to be mistake=NUMBER')]:
+            tests.append(pool.submit(fixed, 'no mistake', with_mistakes.result(), ['shapes', number], message))
+        tried = [pool.submit(mistake, name, test, number, message) for test, number, message, name in mistakes]
 
         for test in tests:
             report(*test.result())

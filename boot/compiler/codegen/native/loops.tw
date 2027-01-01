@@ -1,0 +1,82 @@
+//! What the loops of a function change, for whoever gets to their start and has not seen the rest.
+
+use compiler.codegen.native.ssa.{Function, Kind, Op, Value}
+
+/// What one or several steps can change, see `known.Now`. Objects can only move if something else runs.
+pub type Changed = .{ moves: Bool, lengths: Bool, fields: Bool, places: Bool }
+
+pub nothing_changed := Changed.{ moves: false, lengths: false, fields: false, places: false }
+
+pub fn changed_by(kinds: Vector<Kind>, op: Op) Changed {
+  written := fn(base: Value) Changed {
+    is_object := kinds[base.id] == .Reference
+    .{ moves: false, lengths: is_object, fields: is_object, places: !is_object }
+  }
+  case op {
+    // Whoever makes a vector longer or shorter in place was given it, and nobody reads the old one again. But marks of owners change.
+    .Call(_, _) => .{ moves: true, lengths: false, fields: true, places: true },
+    // Other tasks run, and only write to fields of objects that nobody else has yet, or where the value from before is right too, see `FieldWrites`.
+    .Check => .{ moves: true, lengths: false, fields: false, places: true },
+    .Write(at, _, _) => written(at.base),
+    .Publish(at, _, _) => written(at.base),
+    // Whoever reads a cell sees what others wrote before they wrote to it.
+    .ReadCell(_, _) => of_cells,
+    .WriteCell(_, _, _) => of_cells,
+    .Swap(_, _, _, _) => of_cells,
+    _ => nothing_changed,
+  }
+}
+
+of_cells := Changed.{ moves: false, lengths: false, fields: true, places: true }
+
+fn and_also(a: Changed, b: Changed) Changed {
+  .{
+    moves: a.moves or b.moves,
+    lengths: a.lengths or b.lengths,
+    fields: a.fields or b.fields,
+    places: a.places or b.places,
+  }
+}
+
+/// For each block what the loop changes that starts there, or `None`.
+pub fn changed_by_loops(f: Function) Vector<Changed?> {
+  out: Vector<Changed?> = Vector.make(f.blocks.len(), .None)
+
+  // How many blocks before each one do it. A loop can have very many ways back to its start.
+  before := Vector.make(f.blocks.len() + 1, Counts.{ moves: 0, lengths: 0, fields: 0, places: 0 })
+  for b, at in f.blocks {
+    c := b.steps.fold(nothing_changed, fn(c, s) { c.and_also(changed_by(f.kinds, s.op)) })
+    n := before[at]
+    n = .{
+      moves: n.moves + one(c.moves),
+      lengths: n.lengths + one(c.lengths),
+      fields: n.fields + one(c.fields),
+      places: n.places + one(c.places),
+    }
+    before[at + 1] = n
+    for to in b.end.targets() {
+      if to.id <= at {
+        then := before[to.id]
+        out[to.id] = .Some(
+          .{
+            moves: n.moves > then.moves,
+            lengths: n.lengths > then.lengths,
+            fields: n.fields > then.fields,
+            places: n.places > then.places,
+          },
+        )
+      }
+    }
+  }
+  out
+}
+
+type Counts = .{ moves: Int, lengths: Int, fields: Int, places: Int }
+
+fn one(b: Bool) Int {
+  if b {
+    1
+  } else {
+    0
+  }
+}

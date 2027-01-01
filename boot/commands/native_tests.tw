@@ -6,7 +6,7 @@ use @std.proc
 
 use commands.build.{Compiled, native_program}
 use commands.from_memory.{image_of}
-use commands.test_outcome.{Outcome, outcome}
+use commands.test_outcome.{Outcome, lost, outcome}
 use commands.way_to_run.{way_of}
 use compiler.codegen.starts.{Starts}
 use compiler.pipeline
@@ -18,7 +18,7 @@ extern twinkle_runtime {
   fn start_tests(program: String, argv: Vector<String>) String
   // The same in a new start of this `twk`, which runs the image in place of its own program.
   fn start_tests_from_memory(image: Vector<Byte>, argv: Vector<String>) String
-  // Waits for the next one that ends: its number, and the parts of `Outcome`. If it was interrupted, only the number. After the last one, an
+  // Waits for the next one that ends: its number, and the parts for `outcome`. If it was interrupted, only the number. After the last one, an
   // empty text, and the exit code of the program.
   fn next_result() Vector<String>
 }
@@ -36,7 +36,11 @@ fn next() Next {
   cond {
     parts[0] == "" => .NoMore(number(parts[1])),
     parts.len() == 1 => .Interrupted(number(parts[0])),
-    _ => .Ended(number(parts[0]), outcome(parts[1], parts[2].trim_end(), parts[3], parts[4])),
+    _ => {
+      went := outcome(parts.drop_first())
+      went.report = .trim_end()
+      .Ended(number(parts[0]), went)
+    },
   }
 }
 
@@ -138,11 +142,8 @@ fn say_interrupted(running: Vector<Int>, labels: Vector<String>, code: Int) Neve
 fn with_missing(ended: Dict<Int, Outcome>, count: Int, code: Int) Dict<Int, Outcome> {
   for i in 0..count {
     if !ended.has(i) {
-      ended[i] = outcome(
-        "1",
+      ended[i] = lost(
         "error: the program that runs the tests ended with code ${code} before this test did",
-        "",
-        "",
       )
     }
   }

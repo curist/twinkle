@@ -90,12 +90,12 @@ RecordFieldDecls =
     RecordFieldDecl { "," RecordFieldDecl } [ "," ] ;
 
 RecordFieldDecl =
-    Identifier ":" Type ;
+    Identifier ":" Type [ "=" Expr ] ;   (* with a default *)
 
 (* ===== Sum Types (Algebraic Data Types) ===== *)
 
 SumTypeDef =
-    "{" VariantDefList "}" ;
+    "{" [ VariantDefList ] "}" ;   (* without variants there is no value of the type *)
 
 VariantDefList =
     VariantDef { "," VariantDef } [ "," ] ;
@@ -322,7 +322,16 @@ Index =
     "[" Expr "]" ;
 
 ArgList =
-    Expr { "," Expr } [ "," ] ;
+    Argument { "," Argument } [ "," ] ;
+
+Argument =
+      Expr
+    | Identifier ":" [ Expr ] ;   (* `name:` alone means `name: name` *)
+
+(* Arguments with a name:
+   - None without a name can follow them.
+   - Only a call of a function takes them, and no variant.
+*)
 
 PrimaryExpr =
       Literal
@@ -405,7 +414,7 @@ ArmBreakStmt =
 (* ===== Pattern Matching ===== *)
 
 CaseExpr =
-    "case" Expr "{" CaseArms "}" ;
+    "case" Expr "{" [ CaseArms ] "}" ;   (* without arms for a type without variants *)
 
 CaseArms =
     CaseArm { "," CaseArm } [ "," ] ;
@@ -414,6 +423,13 @@ CaseArm =
     Pattern "=>" ArmBody ;
 
 Pattern =
+    SinglePattern { "|" SinglePattern } ;
+(* Implementation note:
+   - The alternatives of a pattern in a `case` arm bind the same names with the
+     same types. The type checker rejects alternatives in the binders of
+     `for`, `collect` and closures. *)
+
+SinglePattern =
       EnumPattern
     | WildcardPattern
     | LiteralPattern
@@ -429,8 +445,7 @@ TuplePattern =
     "(" Pattern "," Pattern { "," Pattern } [ "," ] ")" ;
 (* Implementation note:
    - Arity is 2-4, matching tuple literals/types (see spec.md Tuples).
-   - A single parenthesized pattern `(p)` requires a top-level comma to be a
-     TuplePattern; without one it stays a plain (non-tuple) Pattern. *)
+   - `(p)` without a comma is an error. Parentheses do not group patterns. *)
 
 EnumPattern =
       ShorthandEnumPattern
@@ -922,13 +937,15 @@ Digit =
 (*
 Keywords (reserved):
   fn, if, else, true, false,
-  use, as, pub, type, case, cond, try,
+  use, as, pub, type, extern, case, cond, try,
   and, or, for, in, collect,
-  break, continue, return, defer
+  break, continue, return, defer, let
 
 Implementation note:
   - These must not be recognized as Identifiers by the lexer.
   - `as` is only meaningful in ImportDecl; it is reserved to avoid ambiguity.
+  - `let` has no meaning. It is reserved so that `let x = 1` gets an error that helps.
+  - `test`, `opaque`, `from` and `out` are special in a few places and names elsewhere.
   - Built-in prelude functions (`print`, `println`, `len`, `error`,
     `range`, `range_from`, `range_step`) are NOT keywords.
 *)

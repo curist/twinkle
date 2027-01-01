@@ -16,6 +16,7 @@ pub fn own_cell_changes(module: Module, checked: CheckResult) Vector<LintFinding
     fn(found: Vector<LintFinding>, item) {
       case item {
         .Function(decl) => in_block(checked, found, decl.body),
+        .Type(decl) => decl.default_values().fold(found, fn(acc, e) { in_expr(checked, acc, e) }),
         .Stmt(stmt) => stmt.fold_stmt(
           found,
           fn(acc, e) { in_expr(checked, acc, e) },
@@ -57,7 +58,7 @@ fn findings(checked: CheckResult, expr: Expr) Vector<LintFinding> {
     .None => return [],
   }
   (params, body) := case args.get(0) {
-    .Some(arg) => case arg.kind {
+    .Some(arg) => case arg.value.kind {
       .Closure(params, _, body) => (params, body),
       _ => return [],
     },

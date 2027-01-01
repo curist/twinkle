@@ -21,17 +21,17 @@ pub fn len(v: F64View) Int {
   v.count
 }
 
-pub fn at(v: F64View, i: Int) Float {
-  __buf_load_f64(v.ptr, v.byte_off + i * 8)
+pub fn at(v: F64View, index: Int) Float {
+  __buf_load_f64(v.ptr, v.byte_off + index * 8)
 }
 
-pub fn set(v: F64View, i: Int, x: Float) {
-  __buf_store_f64(v.ptr, v.byte_off + i * 8, x)
+pub fn set(v: F64View, index: Int, value: Float) {
+  __buf_store_f64(v.ptr, v.byte_off + index * 8, value)
 }
 
-pub fn slice(v: F64View, lo: Int, hi: Int) F64View {
-  start := lo.clamp(0, v.count)
-  end := hi.clamp(start, v.count)
+pub fn slice(v: F64View, start: Int, end: Int) F64View {
+  start = .clamp(0, v.count)
+  end = .clamp(start, v.count)
   .{ ptr: v.ptr, byte_off: v.byte_off + start * 8, count: end - start }
 }
 

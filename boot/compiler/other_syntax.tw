@@ -468,6 +468,8 @@ fn found_at(scan: Scan, i: Int) Found? {
       scan.assignment_in_condition_at(i).or_else(fn() { scan.colon_block_at(i) })
     },
     .Else => scan.colon_block_at(i),
+    .Or => scan.pattern_separator_at(i),
+    .PipePipe => scan.pattern_separator_at(i),
     .For => if scan.goes_on(i) and scan.ends_value(i - 1) and scan.kind(scan.around[i]) == .LBracket {
       .Some(scan.found(i, i, .Comprehension))
     } else {
@@ -1051,10 +1053,13 @@ fn pattern_before(scan: Scan, arrow: Int, open: Int) Found? {
   for j > open {
     if scan.around[j] == open {
       case scan.kind(j) {
-        .Comma => return .None,
+        .Comma => return if scan.is_between_patterns(j, open) {
+          .Some(scan.found(j, j, .PatternAlternatives))
+        } else {
+          .None
+        },
         .FatArrow => return .None,
         .If => return .Some(scan.found(j, arrow - 1, .PatternCondition)),
-        .Pipe => return .Some(scan.found(j, j, .PatternAlternatives)),
         _ => {},
       }
     }
@@ -1068,6 +1073,42 @@ fn pattern_before(scan: Scan, arrow: Int, open: Int) Found? {
   }
 
   .None
+}
+
+fn pattern_separator_at(scan: Scan, i: Int) Found? {
+  if scan.is_in_pattern(i) {
+    .Some(scan.found(i, i, .PatternAlternatives))
+  } else {
+    .None
+  }
+}
+
+// Whether the comma has a pattern before it, and not the arm that ends there.
+fn is_between_patterns(scan: Scan, comma: Int, open: Int) Bool {
+  i := comma - 1
+
+  for i > open {
+    if scan.around[i] == open {
+      case scan.kind(i) {
+        .Comma => return true,
+        .Ident => {},
+        .Dot => {},
+        .Minus => {},
+        .IntLit => {},
+        .StringLit => {},
+        .True => {},
+        .False => {},
+        .LParen => {},
+        .RParen => {},
+        .Pipe => {},
+        _ => return false,
+      }
+    }
+
+    i = .dec()
+  }
+
+  comma - 1 > open
 }
 
 // ── Values ──────────────────────────────────────────────────────────
@@ -1210,7 +1251,7 @@ fn brace_at(scan: Scan, i: Int) Found? {
   .Some(found)
 }
 
-// `name: value` and `name = value` in a call, `name: Type = value` in a parameter list, and `name = value` in a record.
+// `name = value` in a call or a record, and `name: Type = value` in a parameter list.
 fn list_item_at(scan: Scan, i: Int) Found? {
   open := if scan.kind(i) == .LParen {
     i
@@ -1235,41 +1276,31 @@ fn list_item_at(scan: Scan, i: Int) Found? {
   if scan.kind(open) == .LParen
     and scan.kind(i + 2) == .Eq and scan.touches(open) and scan.is_name(open - 1)
     and scan.kind(open - 2) != .Fn {
-    found := scan.found(i + 1, i + 2, .NamedArgument)
+    found := scan.found(i + 1, i + 2, .ArgumentWithEquals)
     found.from = scan.start(i + 1)
     found.to = scan.end(i + 2)
     return .Some(found)
   }
 
-  if scan.kind(open) != .LParen or scan.kind(i + 2) != .Colon {
+  if scan.kind(i + 2) != .Colon or !scan.is_parameter_list(open) {
     return .None
   }
 
-  if scan.is_parameter_list(open) {
-    j := i + 3
+  j := i + 3
 
-    for scan.kind(j) != .Eof and j != scan.pair[open] {
-      if scan.around[j] == open {
-        case scan.kind(j) {
-          .Comma => return .None,
-          .Eq => return .Some(scan.found(j, j, .DefaultArgument)),
-          _ => {},
-        }
+  for scan.kind(j) != .Eof and j != scan.pair[open] {
+    if scan.around[j] == open {
+      case scan.kind(j) {
+        .Comma => return .None,
+        .Eq => return .Some(scan.found(j, j, .DefaultArgument)),
+        _ => {},
       }
-
-      j = .inc()
     }
 
-    return .None
+    j = .inc()
   }
 
-  // A call stands right behind what it calls. In `extern`, a parameter list does too.
-  if scan.touches(open)
-    and scan.ends_value(open - 1) and scan.is_name(i + 1) and scan.starts_value(i + 3) {
-    .Some(scan.found(i + 1, i + 2, .NamedArgument))
-  } else {
-    .None
-  }
+  .None
 }
 
 fn dot_at(scan: Scan, i: Int) Found? {

@@ -7,11 +7,13 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{BinOp, Block, Expr, Module, Stmt}
+use .ast.{BinOp, Block, Expr, Module, RecordEntry, Stmt, argument_values}
 use .check_result.{CheckResult}
 use .dict_keys.{hashed_vars}
 use .equality.{has_primitive_eq}
+use .field_defaults.{all_functions}
 use .growing_types.{growing_type_errors}
+use .left_out_fields.{left_out_fields}
 use .lower_core.helpers.{extract_type_name_expr}
 use .lower_core.types.{find_variant_index, resolve_type_id}
 use .mono_type.{MonoType}
@@ -19,7 +21,7 @@ use .needs.{Body, add_need}
 use .nesting
 use .type_util.{contains_var}
 
-type Reader = .{ checked: CheckResult, is_generic: Bool }
+type Reader = .{ checked: CheckResult, is_generic: Bool, in_closure: Bool }
 
 // `errors` are mistakes that count whether the function is used or not.
 type Found = .{
@@ -39,25 +41,30 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
   top := nothing_found("", true)
   errors := growing_type_errors(module, checked.env)
 
+  for decl in all_functions(module) {
+    sig := case checked.env.functions[decl.name] {
+      .Some(found) => found,
+      .None => continue,
+    }
+    r := Reader.{ checked, is_generic: sig.type_params.len() > 0, in_closure: false }
+    found := nothing_found(decl.name, decl.test.is_some())
+
+    for ty in sig.params.append(sig.ret.unwrap_or(.Void)) {
+      found = r.hashed_in(found, ty)
+    }
+
+    found = r.in_block(found, decl.body, 0)
+    errors = .concat(found.errors)
+    checked.bodies = .append(found.body)
+  }
+
   for item in module.items {
     case item {
-      .Function(decl) => {
-        sig := case checked.env.functions[decl.name] {
-          .Some(found) => found,
-          .None => continue,
-        }
-        r := Reader.{ checked, is_generic: sig.type_params.len() > 0 }
-        found := nothing_found(decl.name, decl.test.is_some())
-
-        for ty in sig.params.append(sig.ret.unwrap_or(.Void)) {
-          found = r.hashed_in(found, ty)
-        }
-
-        found = r.in_block(found, decl.body, 0)
-        errors = .concat(found.errors)
-        checked.bodies = .append(found.body)
-      },
-      .Stmt(stmt) => top = Reader.{ checked, is_generic: false }.in_stmt(top, stmt, 0),
+      .Stmt(stmt) => top = Reader.{ checked, is_generic: false, in_closure: false }.in_stmt(
+        top,
+        stmt,
+        0,
+      ),
       _ => {},
     }
   }
@@ -69,7 +76,7 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
 
 fn nothing_found(name: String, always_runs: Bool) Found {
   .{
-    body: .{ name, always_runs, uses: [], needs: [], failure: .None },
+    body: .{ name, always_runs, uses: [], defaults: [], needs: [], failure: .None },
     errors: [],
     too_deep: false,
     is_generic: false,
@@ -238,7 +245,10 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
   block := fn(acc: Found, b: Block) { r.in_block(acc.enter(depth, expr.span), b, depth + 1) }
 
   case expr.kind {
-    .Call(callee, args) => args.fold(r.in_used(found, callee, expr.span, depth), part),
+    .Call(callee, args) => argument_values(args).fold(
+      r.in_used(found, callee, expr.span, depth),
+      part,
+    ),
     .Ident(_) => r.in_used(found, expr, expr.span, depth),
     .Field(_, _) => r.in_used(found, expr, expr.span, depth),
     .Binary(op, lhs, rhs) => case op {
@@ -317,32 +327,52 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
     } else {
       r.in_block(found, b, depth)
     },
-    .Closure(_, _, body) => r.in_closure(found, expr, body),
+    .Closure(_, _, body) => r.in_function(found, expr, body),
     .Collect(ce) => r.in_loop(found, ce.iter, ce.condition, ce.body, expr.span, depth),
-    .Record(entries) => entries.fold(
-      found,
-      fn(acc, e) { part(acc, e.value.unwrap_or(e.punned_value())) },
-    ),
-    .NamedRecord(_, entries) => entries.fold(
-      found,
-      fn(acc, e) { part(acc, e.value.unwrap_or(e.punned_value())) },
-    ),
+    .Record(entries) => r.in_record(found, expr, entries, depth),
+    .NamedRecord(_, entries) => r.in_record(found, expr, entries, depth),
     _ => expr.fold_parts(found, part, block),
   }
 }
 
-fn in_closure(r: Reader, found: Found, closure: Expr, body: Block) Found {
+fn in_record(r: Reader, found: Found, record: Expr, entries: Vector<RecordEntry>, depth: Int) Found {
+  for e in entries {
+    found = r.in_expr(found, e.value.unwrap_or(e.punned_value()), depth)
+  }
+
+  for left_out in left_out_fields(r.checked.env, r.type_of(record), entries) {
+    found.body.uses = .append(.Function(left_out.default, record.span))
+
+    if !r.in_closure {
+      found.body.defaults = .append(.{ function: left_out.default.function, span: record.span })
+    }
+  }
+
+  found
+}
+
+fn in_function(r: Reader, found: Found, closure: Expr, body: Block) Found {
+  r.in_closure = true
+
   if !r.is_generic {
     return r.in_block(found, body, 0)
   }
 
   own := found
-  own.body = .{ name: found.body.name, always_runs: false, uses: [], needs: [], failure: .None }
+  own.body = .{
+    name: found.body.name,
+    always_runs: false,
+    uses: [],
+    defaults: [],
+    needs: [],
+    failure: .None,
+  }
   own.is_generic = false
   own = r.in_block(r.hashed_in_type_of(own, closure), body, 0)
 
   if own.is_generic {
     own.body.uses = found.body.uses.concat(own.body.uses)
+    own.body.defaults = found.body.defaults
     own.body.needs = .fold(found.body.needs, add_need)
 
     if found.body.failure.is_some() {
@@ -438,6 +468,8 @@ fn compared(r: Reader, found: Found, op: BinOp, lhs: Expr, rhs: Expr, span: Span
     }
   } else if op == .Lt or op == .Le or op == .Gt or op == .Ge {
     return found.uses_method(ty, "compare", span)
+  } else if op == .Add {
+    return found.uses_method(ty, "concat", span)
   }
 
   found

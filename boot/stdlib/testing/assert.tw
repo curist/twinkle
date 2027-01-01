@@ -2,20 +2,20 @@
 //! Each returns Result<Void, String> — Ok on pass, Err(message) on fail.
 //! Use with `try` inside a test callback: `try assert.equal(actual, expected)`.
 
-/// Pass when `cond_e` is true, otherwise fail with `msg`. The general-purpose
+/// Pass when `condition` is true, otherwise fail with `message`. The general-purpose
 /// escape hatch for conditions the typed helpers below don't cover.
-pub fn ok(cond_e: Bool, msg: String) Result<Void, String> {
-  if cond_e {
+pub fn ok(condition: Bool, message: String) Result<Void, String> {
+  if condition {
     .Ok
   } else {
-    .Err(msg)
+    .Err(message)
   }
 }
 
-/// Always fail with `msg`. It fits where a value is expected too, for example in one arm of a `case`:
+/// Always fail with `message`. It fits where a value is expected too, for example in one arm of a `case`:
 /// `x := case r { .Ok(v) => v, .Err(e) => try assert.fail(e) }`.
-pub fn fail<T>(msg: String) Result<T, String> {
-  .Err(msg)
+pub fn fail<T>(message: String) Result<T, String> {
+  .Err(message)
 }
 
 /// Pass when all results are `.Ok`. For a table of which every wrong case should be seen, and not only the first:
@@ -139,22 +139,22 @@ pub fn err_contains<A>(res: Result<A, String>, expected_substring: String) Resul
   }
 }
 
-/// Pass when `v` has exactly `expected_len` elements.
-pub fn vec_len<A>(v: Vector<A>, expected_len: Int) Result<Void, String> {
-  if v.len() == expected_len {
+/// Pass when `actual` has exactly `expected_len` elements.
+pub fn vec_len<A>(actual: Vector<A>, expected_len: Int) Result<Void, String> {
+  if actual.len() == expected_len {
     .Ok
   } else {
-    .Err("expected length ${expected_len}, got ${v.len()}")
+    .Err("expected length ${expected_len}, got ${actual.len()}")
   }
 }
 
-/// Pass when `v` contains `item`.
-pub fn vec_contains(v: Vector<String>, item: String) Result<Void, String> {
-  for s in v {
-    if s == item {
+/// Pass when `actual` contains `value`.
+pub fn vec_contains(actual: Vector<String>, value: String) Result<Void, String> {
+  for s in actual {
+    if s == value {
       return .Ok
     }
   }
 
-  .Err("expected vector to contain \"${item}\"")
+  .Err("expected vector to contain \"${value}\"")
 }

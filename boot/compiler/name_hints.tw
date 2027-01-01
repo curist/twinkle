@@ -7,6 +7,7 @@ use lib.source.diagnostics.{NameHint}
 use .mono_type.{MonoType}
 use .resolver.{MethodEntry, ResolvedEnv, ResolvedTypeDef}
 use .similar_names
+use .type_util.{type_parts}
 
 /// The hint for `name`, where a value is expected. `locals` are the variables there.
 pub fn for_value(env: ResolvedEnv, name: String, locals: Vector<String>) NameHint {
@@ -104,6 +105,23 @@ pub fn for_member(env: ResolvedEnv, ty: MonoType, name: String) String? {
 /// Whether a value of type `ty` has the method, and it can be called here.
 pub fn has_method(env: ResolvedEnv, ty: MonoType, name: String) Bool {
   method_names(env, ty).contains(name)
+}
+
+/// The method that gives the value of type `inside` in a value of type `ty`, as `Cell.get` does.
+pub fn unpacking_method(env: ResolvedEnv, ty: MonoType, inside: MonoType) String? {
+  if type_parts(ty) != [inside] {
+    return .None
+  }
+
+  method_names(env, ty).find(fn(name) {
+    case env.method_signature(ty, name) {
+      .Some(sig) => case sig.ret {
+        .Some(given) => sig.params.len() == 1 and type_parts(sig.params[0]) == [given],
+        .None => false,
+      },
+      .None => false,
+    }
+  })
 }
 
 // Whether a builtin type has a method of this name.

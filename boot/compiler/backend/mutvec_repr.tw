@@ -161,16 +161,7 @@ fn propagate_op(acc: PropAcc, rid: Int, op: PreparedOp) PropAcc {
   case op {
     .AInit(a) => acc.prop_copy(rid, a),
     .AAssign(target, a) => acc.prop_copy(target.id, a),
-    .AIf(_, t, e) => acc.propagate_expr(t).propagate_expr(e),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        acc = .propagate_expr(arm.body)
-      }
-      acc
-    },
-    .ALoop(inner) => acc.propagate_expr(inner),
-    .ADefer(inner) => acc.propagate_expr(inner),
-    _ => acc,
+    _ => op.sub_bodies().fold(acc, propagate_expr),
   }
 }
 

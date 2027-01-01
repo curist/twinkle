@@ -36,7 +36,8 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = [f'{HERE}/programs', f'{ROOT}/boot/tests/fixtures/one_field', f'{ROOT}/boot/tests/fixtures/syntax',
-            f'{ROOT}/tests/run/exponents.tw']
+            f'{ROOT}/tests/run/exponents.tw', f'{ROOT}/tests/run/named_arguments.tw',
+            f'{ROOT}/tests/run/field_defaults.tw']
 # Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
 IN_ORDER = '-DTW_TASK_SEED'
 # Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes
@@ -175,6 +176,14 @@ def outcome(command, environment={}, limit=300):
     err = re.sub(r'\x1b\[[0-9;]*m', '', p.stderr.decode(errors='replace'))
     error = re.search(r'^error: (.*)$', err, re.M)
     return p.stdout, error[1] if error else None, p.returncode
+
+
+def without_long_tests(printed):
+    """What a program with `testing.run_all` prints, without the tests that took long. Which these are depends on the machine."""
+    pattern = r'^Took long:\n(?: +[\d.]+ m?s +(?:\d+%)? +.*\n)+(?=Ran \d)'
+    if isinstance(printed, bytes):
+        return re.sub(pattern.encode(), b'', printed, flags=re.M)
+    return re.sub(pattern, '', printed, flags=re.M)
 
 
 def difference(name, got, want):
