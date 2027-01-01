@@ -594,6 +594,17 @@ for k in seen { println(k) }       // iterate directly
 
 ## Operators
 
+### Putting together
+`a + b` is `a.concat(b)` for two strings, two vectors, or two values of a type with a function
+`concat(a: T, b: T) T` in its file (the contract `Concat`, see [contracts.md](contracts.md#concat)).
+Both sides need the same type: write `"n=${n}"` to put a number in a string, and `xs.append(x)` to
+add one element.
+
+```tw
+greeting := "Hello, " + "Ada"
+all := [1, 2] + [3]                // [1, 2, 3]
+```
+
 ### Arithmetic (`Int` and `Float`)
 `+`, `-`, `*`, `/`, `%`, unary `-`
 

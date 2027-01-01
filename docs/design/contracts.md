@@ -231,7 +231,7 @@ The explicit bound keeps generic APIs honest and exportable.
 The current builtin contract reference lives in [../contracts.md](../contracts.md).
 
 The language should add new contracts only when they correspond to canonical,
-widely useful behavior. Next to the value contracts `Stringify`, `Eq` and `Ord`, the access
+widely useful behavior. Next to the value contracts `Stringify`, `Eq`, `Ord` and `Concat`, the access
 contracts give a single general access pattern over `Vector`, `String`, `View` and
 user-defined collections:
 
@@ -246,7 +246,7 @@ The ones with an `<E>` are parameterized, as described below.
 
 ## Parameterized Contracts
 
-`Stringify`, `Eq`, `Ord` and `Sliceable` are **Self-only**: their required methods
+`Stringify`, `Eq`, `Ord`, `Concat` and `Sliceable` are **Self-only**: their required methods
 mention only `Self`, `Int`, `Bool`, etc. That is why they need no notion of an
 associated element type.
 
@@ -275,7 +275,7 @@ Full design and the contract definitions live in
 
 Contracts may also back selected language surface forms.
 
-String interpolation, comparison operators, indexing, slicing and loops are
+String interpolation, comparison operators, `+`, indexing, slicing and loops are
 typechecked through contracts. The current mapping is listed in
 [../contracts.md](../contracts.md).
 

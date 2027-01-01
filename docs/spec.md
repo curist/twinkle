@@ -1475,6 +1475,7 @@ builtin witness rules, or compiler-supported derivation where noted in
 | `Stringify` | `to_string(self) String` | string interpolation, generic stringification, print/error sinks |
 | `Eq` | `eq(self, Self) Bool` | `==`, `!=` |
 | `Ord` | `compare(self, Self) Order` | `<`, `<=`, `>`, `>=`, canonical sorting APIs |
+| `Concat` | `concat(self, Self) Self` | `+` between values that are not numbers |
 
 **Access contracts** gate collection syntax; each has a functional dependency
 `Self -> Elem`, so the element type is recovered from the satisfier:
@@ -2258,6 +2259,11 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Byte × Byte -> Int`, `Int × Byte -> Int`, `Byte × Int -> Int`
 * `Float × Float -> Float`
 * unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
+
+For two values of another type, `a + b` means `a.concat(b)`. It puts strings and vectors together, and
+works on every type that satisfies the contract `Concat` (§10), also on a type parameter with that bound.
+Both operands have the same type, and no value is converted: `"a" + 1` is an error, and `"a${1}"` is the
+way to write it. `a` is evaluated before `b`. The other operators of this list are only for numbers.
 
 An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
 unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`

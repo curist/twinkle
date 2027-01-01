@@ -5,7 +5,7 @@ Twinkle is a statically typed programming language targeting WebAssembly GC. It 
 **Primary documentation:**
 - `docs/spec.md` — canonical language specification
 - `docs/API.md` — built-in and standard-library API reference
-- `docs/contracts.md` — builtin contract reference (value contracts `Stringify`/`Eq`/`Ord` and access contracts `IndexRead`/`IndexWrite`/`IntoIterator`/`Sliceable`)
+- `docs/contracts.md` — builtin contract reference (value contracts `Stringify`/`Eq`/`Ord`/`Concat` and access contracts `IndexRead`/`IndexWrite`/`IntoIterator`/`Sliceable`)
 - `docs/design/contracts.md` — contract-system design rationale and non-goals
 
 **Key Design Principles:**

@@ -210,11 +210,8 @@ test "the parameters of a closure" {
     ("fn(x, y) { x + y }", "r: Int = f(1, 2)", []),
     ("fn(x, y) { x + y }", "r: Float = f(1.0, 2.0) * 2.0", []),
     ("fn(x, y) { x + y }", "r := f(1, 2).to_string()", []),
-    (
-      "fn(x, y) { x + y }",
-      "r := f(\"a\", \"b\")",
-      ["cannot concatenate strings with `+`: it only adds numbers"],
-    ),
+    ("fn(x, y) { x + y }", "r := f(\"a\", 1)", ["`+` does not work on `String` and `Int`"]),
+    ("fn(x, y) { x + y }", "r := f(\"a\", \"b\").len()", []),
     (
       "fn(x, y) { x < y }",
       "r := f(true, false)",

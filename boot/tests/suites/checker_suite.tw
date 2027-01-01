@@ -467,11 +467,11 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "string plus suggests concat or interpolation",
+      "string plus number suggests interpolation",
       fn() {
-        src := "fn f() String { \"hello\" + \"world\" }"
+        src := "fn f() String { \"hello\" + 1 }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "cannot concatenate strings with `+`")
+        try assert.str_contains(msgs[0], "`+` does not work on `String` and `Int`")
         .Ok
       },
     )

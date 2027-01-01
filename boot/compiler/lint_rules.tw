@@ -317,9 +317,9 @@ pub fn describe(rule: String) RuleInfo? {
     ),
     "prefer-multiline-string" => .Some(
       .{
-        brief: "a multi-line string built by chaining `.concat` string literals should use a `\\\\` literal",
+        brief: "a multi-line string built from chained string literals should use a `\\\\` literal",
         detailed:
-          \\Building a multi-line constant by chaining `.concat` over string
+          \\Building a multi-line constant by chaining `+` or `.concat` over string
           \\literals (each ending in `\n`) reads worse than a `\\` multi-line
           \\string literal: the `\\` form is raw (no `\n`/`\"` escaping) with one
           \\source line per logical line. The rule fires only on a fully-constant

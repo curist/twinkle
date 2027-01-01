@@ -6956,12 +6956,10 @@ fn apply_arithmetic(
   s: Span,
   diags: Vector<DiagKind>,
 ) OperatorStep {
-  if op == .Add and (is_string(left) or is_string(right)) {
-    return .{
-      ty: .Some(.String),
-      ctx,
-      diags: diags.append(.Error(.StringConcatOperator(.{ span: s }))),
-      open: false,
+  if op == .Add {
+    case ctx.concatenated_type(left, right, ret) {
+      .Some(ty) => return ctx.apply_concat(left, right, ty, s, diags),
+      .None => {},
     }
   }
 
@@ -7006,13 +7004,85 @@ fn apply_arithmetic(
     return .{ ty: .Some(.Int), ctx, diags, open: true }
   }
 
+  ctx.operands_do_not_fit(op, left, right, s, diags)
+}
+
+// The type of both operands of a `+` that puts two values together with `concat`, if one of them
+// or the result tells it. `None` if it adds numbers, or if nothing is known yet.
+fn concatenated_type(ctx: InferCtx, left: MonoType, right: MonoType, ret: MonoType?) MonoType? {
+  telling := case ret {
+    .Some(ty) => if is_meta_var(left) and is_meta_var(right) {
+      [ty]
+    } else {
+      [left, right]
+    },
+    .None => [left, right],
+  }
+
+  telling
+    .map(fn(ty) { ctx.literal_as_int(expand_alias(zonk(ty, ctx.subst), ctx.env, 0)) })
+    .find(fn(ty) { !is_numeric(ty) and !is_meta_var(ty) })
+}
+
+// `a + b` is `a.concat(b)` for values of type `ty`, which needs the contract `Concat`. Nothing is
+// converted, so both operands have this type.
+fn apply_concat(
+  ctx: InferCtx,
+  left: MonoType,
+  right: MonoType,
+  ty: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) OperatorStep {
+  before := ctx
+
+  for operand in [left, right] {
+    u := ctx.unify_operands(operand, ty, s, [])
+
+    if u.diags.len() > 0 {
+      return before.operands_do_not_fit(.Add, left, right, s, diags)
+    }
+
+    ctx = u.ctx
+  }
+
+  case satisfies_contract(ty, .Concat, ctx) {
+    .Ok(proved) => .{ ty: .Some(ty), ctx: proved, diags, open: false },
+    .Err(reason) => if has_own_functions(ty) {
+      .{
+        ty: .Some(ty),
+        ctx,
+        diags: diags.append(ctx.contract_violation(s, ty, .Concat, "+", reason)),
+        open: false,
+      }
+    } else {
+      ctx.operands_do_not_fit(.Add, left, right, s, diags)
+    },
+  }
+}
+
+// Whether a program says what the values of the type can do: in the file of the type, or with a
+// bound.
+fn has_own_functions(ty: MonoType) Bool {
+  case ty {
+    .Named(_, _) => true,
+    .Var(_) => true,
+    _ => false,
+  }
+}
+
+fn operands_do_not_fit(
+  ctx: InferCtx,
+  op: BinOp,
+  left: MonoType,
+  right: MonoType,
+  s: Span,
+  diags: Vector<DiagKind>,
+) OperatorStep {
   // Nobody knows the type of the result, and what depends on it is no error of its own.
   m := ctx.fresh_meta()
-  method: String? = if op == .Add and lookup_method_sig(left, "concat", ctx.env).is_some() {
-    .Some("concat")
-  } else {
-    .None
-  }
+  left_open := is_meta_var(left)
+  right_open := is_meta_var(right)
   (known_left, known_right) := cond {
     left_open => (right, right),
     right_open => (left, left),
@@ -7027,9 +7097,8 @@ fn apply_arithmetic(
           .{
             span: s,
             operator: arithmetic_op_name(op),
-            left: known_left,
-            right: known_right,
-            method,
+            left: ctx.type_as_written(known_left),
+            right: ctx.type_as_written(known_right),
           },
         ),
       ),
@@ -7486,9 +7555,22 @@ fn synth_cmp_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: 
 }
 
 fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
+  rule := OperatorRule.Arithmetic(op)
+
+  // The operands of a `+` between other values than numbers have the same type, so each can tell
+  // that of a short form in the other one, as in `shapes + [.Dot]`. So can what is around the
+  // `+`, since its result has this type too.
+  if op == .Add {
+    outer := ctx.short_forms.len()
+    lr := ctx.synth_operand(lhs, outer, diags)
+    rr := lr.ctx.synth_operand(rhs, outer, lr.diags)
+
+    return rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  }
+
   lr := ctx.synth(lhs, diags)
   rr := lr.ctx.synth(rhs, lr.diags)
-  rr.ctx.synth_operator(.Arithmetic(op), lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
+  rr.ctx.synth_operator(rule, lr.ty, lhs.span, rr.ty, rhs.span, s, rr.diags)
 }
 
 // A long condition is one chain, and checking it in a loop keeps the stack flat. Browsers have

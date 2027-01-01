@@ -208,6 +208,51 @@ Explicit satisfaction:
 - `Ord` is not auto-derived.
 - `Ord` does not imply `Eq`.
 
+## `Concat`
+
+Required method:
+
+```tw fragment
+concat(self, other: Self) -> Self
+```
+
+Used by:
+
+- `+` between two values that are not numbers: `a + b` is `a.concat(b)`
+
+Builtin satisfaction:
+
+- `String`
+- `Vector<T>`, for every `T`
+
+Explicit satisfaction:
+
+- User-defined types satisfy `Concat` by defining an inherent
+  `concat(self, other: Self) -> Self`. Its own bounds have to hold, as for `compare`.
+- A method called `concat` with other parameters or another result has no effect on `+`.
+- `Concat` is not auto-derived.
+
+Numbers do not satisfy it. They have a `+` of their own, which also takes an `Int` and a `Byte`
+together, so a function with the bound `T: Concat` does not take numbers. To add those up, pass the
+function: `xs.fold(0, fn(a, b) { a + b })`.
+
+Both operands have the same type, and no value is converted. `a + b` costs the same as
+`a.concat(b)`: with strings and vectors, a loop that adds to the end of the same variable does not
+copy what is already there each time.
+
+```tw
+type Route = .{ stops: Vector<String> }
+
+fn concat(a: Route, b: Route) Route { .{ stops: a.stops + b.stops } }
+
+fn twice<T: Concat>(x: T) T { x + x }
+
+there := Route.{ stops: ["home", "park"] }
+back := Route.{ stops: ["home"] }
+println((there + back).stops)      // [home, park, home]
+println(twice("ab"))               // abab
+```
+
 ## Syntax hooks
 
 | Syntax | Contract |
@@ -215,6 +260,7 @@ Explicit satisfaction:
 | string interpolation | `Stringify` |
 | `==`, `!=` | `Eq` |
 | `<`, `<=`, `>`, `>=` | `Ord` |
+| `+`, except between numbers | `Concat` |
 | `c[i]` (positional, `Int`-indexed) | `IndexRead<E>` |
 | `c[a..b]` (range slice) | `Sliceable` |
 | `c[i] = v` (positional write) | `IndexWrite<E>` |

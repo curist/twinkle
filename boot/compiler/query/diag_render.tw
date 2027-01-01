@@ -433,19 +433,13 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
         names,
       )}`",
       labels: [primary(d.span, .None)],
-      help_lines: operand_help(d.operator, d.left, d.right, d.method),
+      help_lines: operand_help(d.operator, d.left, d.right),
     },
     .InvalidOperand(d) => simple_error(
       "${d.operation} not supported for `${fmt_ty(d.ty, names)}`",
       d.span,
       .None,
     ),
-    .StringConcatOperator(d) => .{
-      severity: .Error,
-      title: "cannot concatenate strings with `+`",
-      labels: [primary(d.span, .Some("it only adds numbers"))],
-      help_lines: ["write `\"\${a}\${b}\"`, or `a.concat(b)`"],
-    },
     .TryOperandError(d) => simple_error(
       "try requires Option or Result, got `${fmt_ty(d.ty, names)}`",
       d.span,
@@ -755,6 +749,9 @@ fn contract_function(contract: String, ty: MonoType, names: TypeNames) Vector<St
     "Ord" => [
       "a type says what comes first with a function in its file: `pub fn compare(a: ${shown}, b: ${shown}) Order`",
     ],
+    "Concat" => [
+      "a type says what `+` does with a function in its file: `pub fn concat(a: ${shown}, b: ${shown}) ${shown}`",
+    ],
     _ => [],
   }
 }
@@ -905,7 +902,7 @@ fn is_number(ty: MonoType) Bool {
   ty == .Int or ty == .Byte or ty == .Float
 }
 
-fn operand_help(operator: String, left: MonoType, right: MonoType, method: String?) Vector<String> {
+fn operand_help(operator: String, left: MonoType, right: MonoType) Vector<String> {
   if is_number(left) and is_number(right) {
     return [
       "both sides need the same type, and numbers are not converted by themselves",
@@ -925,14 +922,28 @@ fn operand_help(operator: String, left: MonoType, right: MonoType, method: Strin
     }
   }
 
-  case method {
-    .Some(name) => if left == right {
-      return ["`${operator}` only works on numbers; write `a.${name}(b)`"]
-    },
-    .None => {},
+  if operator != "+" {
+    return ["`${operator}` only works on numbers"]
   }
 
-  ["`${operator}` only works on numbers"]
+  if left == .String or right == .String {
+    return [
+      "both sides need the same type, and no value becomes a string by itself: write `\"\${a}\${b}\"`",
+    ]
+  }
+
+  case left {
+    .Vector(elem) => if elem == right {
+      return ["`xs.append(x)` adds one element, and `xs + ys` puts two vectors together"]
+    },
+    _ => {},
+  }
+
+  if left == right {
+    ["`+` adds numbers, and puts two strings or two vectors together"]
+  } else {
+    ["both sides need the same type"]
+  }
 }
 
 fn opaque_type_help(module_name: String, functions: Vector<String>) String {
@@ -1153,14 +1164,16 @@ test "MethodNameTaken: says how each type gets its own method" {
   )
 }
 
-test "StringConcatOperator: suggests concat or interpolation" {
-  kind := DiagKind.Error(.StringConcatOperator(.{ span: s(1, 10) }))
+test "OperandTypes: a string and another value suggest interpolation" {
+  kind := DiagKind.Error(
+    .OperandTypes(.{ span: s(1, 10), operator: "+", left: .String, right: .Int }),
+  )
   r := to_report(kind, no_names)
-  try assert.equal(r.title, "cannot concatenate strings with `+`")
+  try assert.equal(r.title, "`+` does not work on `String` and `Int`")
   try assert.equal(r.labels.len(), 1)
   try assert.is_true(r.labels[0].is_primary)
   try assert.equal(r.help_lines.len(), 1)
-  try assert.is_true(r.help_lines[0].contains("a.concat(b)"))
+  try assert.str_contains(r.help_lines[0], "\"\${a}\${b}\"")
 }
 
 test "ParseError: title is the message" {
