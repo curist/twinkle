@@ -303,7 +303,15 @@ fn needs_boundary_rewrite_op(local: LocalId, op: AnfOp, ctx: BCtx) Bool {
       ctx,
     ),
     .ADefer(_) => true,
-    _ => bodies(op).any(fn(body) { needs_boundary_rewrite_expr(body, ctx) }),
+    _ => {
+      for body in bodies(op) {
+        if needs_boundary_rewrite_expr(body, ctx) {
+          return true
+        }
+      }
+
+      false
+    },
   }
 }
 

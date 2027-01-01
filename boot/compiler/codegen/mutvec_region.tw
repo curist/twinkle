@@ -360,7 +360,15 @@ fn handle_has_foreign_rebind(e: AnfExpr, h: LocalId, defs: Dict<Int, AnfOp>, ids
 fn op_has_foreign_rebind(op: AnfOp, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) Bool {
   case op {
     .AAssign(target, val) => target.id == h.id and !rebind_threads_handle(val, h, defs, ids),
-    _ => bodies(op).any(fn(body) { handle_has_foreign_rebind(body, h, defs, ids) }),
+    _ => {
+      for body in bodies(op) {
+        if handle_has_foreign_rebind(body, h, defs, ids) {
+          return true
+        }
+      }
+
+      false
+    },
   }
 }
 
