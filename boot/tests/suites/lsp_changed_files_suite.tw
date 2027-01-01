@@ -261,6 +261,65 @@ fn test_while_typing(c: Client) Void!String {
   .Ok
 }
 
+fn lib_giving(ty: String, value: String) String {
+  "pub fn twice(n: Int) ${ty} { ${value} }\n"
+}
+
+// A program that writes files without a pause must not keep the check waiting for ever.
+fn test_no_pause(c: Client) Void!String {
+  write(c.folder, "lib.tw", lib_giving("String", "\"\""))
+  c = .changed_on_disk(["lib.tw"])
+  latest := c.server.diagnostics_latest_ms
+  round := c.server.diagnostics_round
+  try assert.is_true(latest >= c.server.diagnostics_deadline_ms)
+
+  // More messages put the check off, but never the time when it has to come.
+  c = .changed_on_disk(["lib.tw"])
+  try assert.is_true(c.server.diagnostics_round != round)
+  try assert.equal(c.server.diagnostics_latest_ms, latest)
+  c.server.diagnostics_latest_ms = 0.0
+  round = c.server.diagnostics_round
+  deadline := c.server.diagnostics_deadline_ms
+  c = .changed_on_disk(["lib.tw"])
+  try assert.equal(c.server.diagnostics_round, round)
+  try assert.equal(c.server.diagnostics_deadline_ms, deadline)
+
+  // The worker checks, and meanwhile the file changes again.
+  c.server.diagnostics_deadline_ms = 0.0
+  checked := c.server.publish_due_diagnostics().state
+  write(c.folder, "lib.tw", lib)
+  c = .changed_on_disk(["lib.tw"])
+  try assert.equal(c.server.diagnostics_round, round)
+  c.server = .take_checks(checked)
+  try assert.equal(c.errors_of("main.tw"), [mismatch])
+
+  // So there is one more, with a new time.
+  try assert.is_true(c.server.diagnostics_pending)
+  try assert.is_true(c.server.diagnostics_round != round)
+  try assert.is_true(c.server.diagnostics_latest_ms >= latest)
+  c = run_once(c)
+  try assert.equal(c.errors_of("main.tw"), [])
+  try assert.is_false(c.server.diagnostics_pending)
+
+  // Without a message, the result is simply taken.
+  c = .change("main.tw", main)
+  c.server.diagnostics_deadline_ms = 0.0
+  c.server.diagnostics_tier = .Full
+  assert.is_false(
+    c.server.take_checks(c.server.publish_due_diagnostics().state).diagnostics_pending,
+  )
+}
+
+// The same while somebody types for long, with a syntax error at the end.
+fn test_no_pause_while_typing(c: Client) Void!String {
+  c = .open("typed.tw", "x := 1\n").pause().change("typed.tw", "x := (\n")
+  c.server.diagnostics_latest_ms = 0.0
+  write(c.folder, "lib.tw", lib_giving("String", "\"\""))
+  c = .changed_on_disk(["lib.tw"]).pause()
+  try has_error(c, "typed.tw", "expected")
+  assert.equal(c.errors_of("main.tw"), [mismatch])
+}
+
 // The message comes while the worker checks what was there before.
 fn test_during_a_check(c: Client) Void!String {
   c = .change("main.tw", "${main}\n").pause().change("main.tw", main)
@@ -509,6 +568,11 @@ pub fn suite() runner.Suite {
     .test("another form of a URI", fn() { in_project(test_open_file_with_another_uri) })
     .test("many files, in one message and in several", fn() { in_project(test_many_files) })
     .test("a change while somebody types", fn() { in_project(test_while_typing) })
+    .test("changes without a pause", fn() { in_project(test_no_pause) })
+    .test(
+      "changes without a pause while somebody types",
+      fn() { in_project(test_no_pause_while_typing) },
+    )
     .test("a change during a check", fn() { in_project(test_during_a_check) })
     .test("no file is open", fn() { in_project(test_nothing_open) })
     .test("requests after a change", fn() { in_project(test_requests) })

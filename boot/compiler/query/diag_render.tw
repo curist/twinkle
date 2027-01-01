@@ -467,6 +467,22 @@ fn warning_to_report(w: WarningDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: d.help_lines,
     },
+    .NotChecked(d) => .{
+      severity: .Warning,
+      title: "this file is not checked",
+      labels: [
+        primary(
+          d.span,
+          .Some(
+            case d.below {
+              .Some(file) => "`${d.module_name}` needs `${file}`, which has an error",
+              .None => "`${d.module_name}` has an error",
+            },
+          ),
+        ),
+      ],
+      help_lines: [],
+    },
   }
 }
 
