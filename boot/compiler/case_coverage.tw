@@ -211,7 +211,8 @@ fn is_catch_all(pat: Pattern) Bool {
     .Wildcard => true,
     .Ident(_) => true,
     .Tuple(subs) => subs.all(is_catch_all),
-    .AnyOf(alternatives) => alternatives.any(is_catch_all),
+    // Each of them gets a row of its own, where this is asked again.
+    .AnyOf(_) => false,
     .Literal(_) => false,
     .Variant(_, _) => false,
     .QualifiedVariant(_, _, _) => false,

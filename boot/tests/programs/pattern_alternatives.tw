@@ -217,11 +217,16 @@ test "numbers of one arm are looked up in a table too" {
 }
 
 test "the variants of one arm are jumped to like those of several" {
-  code := try code_of(
-    "fn f(c: Color) Int { case c { .Red | .Green => 1, .Blue => 2 } }\nprintln(f(.Red))",
-    "f",
-  )
-  try assert.ok(code.contains("br_table"), code)
+  for (variants, arms) in [
+    ("Red, Green, Blue", ".Red | .Green => 1, .Blue => 2"),
+    ("Red, Green, Blue, Grey, Pink", ".Red => 1, .Green => 2, .Blue => 3, .Grey | _ => 4"),
+  ] {
+    code := try codegen_harness.user_func_wat(
+      "type Color = { ${variants} }\nfn f(c: Color) Int { case c { ${arms} } }\nprintln(f(.Red))",
+      "f",
+    )
+    try assert.ok(code.contains("br_table"), code)
+  }
 }
 
 program :=

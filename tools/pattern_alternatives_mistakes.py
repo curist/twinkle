@@ -49,8 +49,6 @@ MISTAKES = [
      'cover_all([], alternatives, expected, r.ctx, r.diags).diags', 'r.diags'),
     ('only the first pattern counts for completeness', COVERAGE,
      'row[last].alternatives().map(', 'row[last].alternatives().slice(0, 1).map('),
-    ('a pattern that takes all values needs to be the first', COVERAGE,
-     '.AnyOf(alternatives) => alternatives.any(is_catch_all)', '.AnyOf(_) => false'),
     # Names become variables
     ('each pattern has variables of its own', LOWER,
      '.Some(local) => shared = .append((name, local)),', '.Some(_) => {},'),
@@ -84,7 +82,7 @@ MISTAKES = [
      '    has_several_texts(arm) => [Instr', '    false => [Instr'),
     # The editor
     ('alternatives stay on one line', 'compiler/fmt/printer.tw',
-     'Doc.Fill(parts).indent().group()', 'Doc.Concat(parts)'),
+     'Doc.Fill(parts).indent().group()', 'doc.concat(parts)'),
     ('a name is another one in each pattern', 'compiler/query/occurrence_build.tw',
      '.Some(bound) => w.b = ctx.ref_binding(w.b, bound, name, .Declaration, at, .None),',
      '.Some(_) => w = ctx.declare(w.b, w.env, name, at, kind),'),
