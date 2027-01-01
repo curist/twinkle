@@ -86,7 +86,13 @@ passed := time.now() - t0
 // A busy machine may take longer, but it must not be too short.
 check("@std.time.sleep", passed >= 29.0)
 check("@std.time.now", time.now() >= t0)
-println("now ${timestamp.now().to_unix_ms()}")
+// Not a clock of Python: the program may run on another machine, and the clock of a container is some ms off.
+fn seconds_of_date() Int {
+  proc.command(["date", "+%s"]).run().ok().and_then(fn(done) { Int.from_string(done.stdout.trim()) }).unwrap()
+}
+first := seconds_of_date()
+now := timestamp.now().to_unix_ms()
+check("@std.timestamp.timestamp.now", first * 1000 <= now and now < (seconds_of_date() + 1) * 1000)
 check("@std.io.stdin.is_terminal", !stdin.is_terminal())
 check("@std.io.stdout.is_terminal", !stdout.is_terminal())
 check("@std.io.stderr.is_terminal", !stderr.is_terminal())
@@ -186,16 +192,12 @@ def check(compiler, has_client=True):
             not_killed(p.returncode, command)
             return p
 
-        before = time.time_ns() // 10**6
         p = run('p.tw', '--', 'one', '', '--two', 'é 3', input=DATA)
-        after = time.time_ns() // 10**6
         out = p.stdout.decode(errors='replace')
         seen = [line.rsplit(' ', 1) for line in out.split('\n') if line.startswith('@std')]
         yield from ((key, value == 'true') for key, value in seen)
         if '@std.io.stdin.eof' not in [key for key, _ in seen]:
             raise SystemExit('the program for files and streams stopped early:\n' + out + p.stderr.decode(errors='replace'))
-        now = re.search(r'^now (\d+)$', out, re.M)
-        yield '@std.timestamp.timestamp.now', before <= int(now[1]) <= after
         yield 'I/O.print', 'Io.print 1\n' in out
         yield 'I/O.println', 'Io.print 1\n' in out
         rest = out.split('Io.print 1\n')[-1]
