@@ -52,7 +52,9 @@ fn work_range(n: Int) Int {
     if i % 3 == 0 {
       continue
     }
-    sum = sum ^ i * i
+
+    // With the clock there are so many rounds that the squares do not fit. An error would end the turn, too.
+    sum = sum ^ i.wrapping_mul(i)
   }
   sum
 }
