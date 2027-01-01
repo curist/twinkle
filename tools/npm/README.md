@@ -1,6 +1,6 @@
 # @twinkle-lang/twinkle
 
-Twinkle is a small, statically typed language with immutable values and everyday syntax.
+Twinkle is a statically typed language with immutable values and everyday syntax.
 Programs become WebAssembly or native programs. This package ships both the `twk` command-line compiler and an embeddable JS library
 for compiling and running Twinkle programs from Node.js.
 

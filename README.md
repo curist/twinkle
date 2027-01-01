@@ -4,7 +4,7 @@
 [![npm](https://img.shields.io/npm/v/%40twinkle-lang%2Ftwinkle)](https://www.npmjs.com/package/@twinkle-lang/twinkle)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Twinkle is a small, statically typed language with immutable values and everyday syntax. The same program
+Twinkle is a statically typed language with immutable values and everyday syntax. The same program
 can become a native program for macOS or Linux, or WebAssembly for Node.js and the browser.
 
 **Try it:** [Twinkle Playground](https://curist.github.io/twinkle/)
@@ -34,7 +34,7 @@ holds the old value, the program reuses its memory instead of copying it.
 - **Plain code.** Loops, early returns, and functions called as methods: `ada.with_bonus()`.
 - **Types that help and stay out of the way.** They are inferred inside of functions. There is no `null` and there are no
   exceptions: `Option` and `Result` say what can be missing or fail, `try` passes it on, and `case` has to cover everything.
-- **Small on purpose.** No traits, no macros, no inheritance. Shared state that changes exists only where you ask for it, with `Cell`.
+- **Few concepts.** No traits, no macros, no inheritance. Shared state that changes exists only where you ask for it, with `Cell`.
 - **Tasks and channels.** They read like ordinary code, without `async`. In native programs they run on all processors.
 - **Tools included.** `twk` is the compiler, formatter, linter, test runner and language server.
 - **Made with itself.** The compiler and its tools are written in Twinkle, and so is the garbage collector of native programs.
