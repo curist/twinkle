@@ -876,8 +876,8 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       }
     },
     .Choose(v, blocks, other) => {
-      // As many as a comparison can have in the instruction.
-      if blocks.len() > 4095 {
+      // As many as one instruction can put into a register.
+      if blocks.len() > 0xFFFF {
         return .Err("no instructions of arm64 yet for a choice between so many blocks")
       }
       size := size_of(ctx.f.kind_of(v))

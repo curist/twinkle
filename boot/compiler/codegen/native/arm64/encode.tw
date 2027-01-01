@@ -433,15 +433,21 @@ fn jump_word(words: Int) Int {
 
 /// Jumps into a row of so many jumps that comes right behind, or over it. The row has only distances, so the code can be anywhere. `x16` is free here.
 fn jump_to(a: Int, size: Size, count: Int) Vector<Int> {
-  [
-    // cmp a, #count ; b.hs over the row
-    wide(size) | 0x7100001F | count << 10 | a << 5,
+  compared := if count < 4096 {
+    // cmp a, #count
+    [wide(size) | 0x7100001F | count << 10 | a << 5]
+  } else {
+    // movz w16, #count ; cmp a, x16
+    [0x52800010 | count << 5, wide(size) | 0x6B10001F | a << 5]
+  }
+  compared.concat([
+    // b.hs over the row
     0x54000002 | 4 + count << 5,
     // adr x16, #12 ; add x16, x16, a, uxtw #2 ; br x16
     0x10000070,
     0x8B204A10 | a << 16,
     0xD61F0200,
-  ]
+  ])
 }
 
 /// `x16` is free between two instructions.

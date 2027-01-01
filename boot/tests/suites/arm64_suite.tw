@@ -289,8 +289,8 @@ no_frame_text: Vector<String> = [
 ]
 
 // To the first or third block, or on to the second one, which comes behind.
-choice: Allocated<Instruction> = {
-  jump := Instruction.JumpTo(.W, .Fixed(general(3)), [to(2), to(1), to(2), to(3)])
+fn choice(places: Vector<BlockId>) Allocated<Instruction> {
+  jump := Instruction.JumpTo(.W, .Fixed(general(3)), places)
   block := fn(i: Instruction, next: BlockId?) AllocatedBlock<Instruction> {
     .{ code: [(.Runs(i), span.unknown())], next }
   }
@@ -319,6 +319,16 @@ choice_text: Vector<String> = [
   "brk #1",
   "brk #2",
   "brk #3",
+]
+
+// More places than a comparison can have in its instruction.
+long_choice_text: Vector<String> = [
+  "movz w16, #5000",
+  "cmp w3, w16",
+  "b.hs #20016",
+  "adr x16, #12",
+  "add x16, x16, w3, uxtw #2",
+  "br x16",
 ]
 
 // Memory at something with a name. The last part of the address counts in steps of the size.
@@ -542,7 +552,7 @@ fn test_functions() Result<Void, String> {
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
     (by_name, by_name_text, "x 0, x 4, y 8, y 12, x 16, x 20, z 24, z 28"),
     (large_frame, large_frame_text, ""),
-    (choice, choice_text, ""),
+    (choice([to(2), to(1), to(2), to(3)]), choice_text, ""),
     (by_value, by_value_text, ""),
     (checked, checked_text, "c stop_here 28"),
     (on_the_stack, on_the_stack_text, "g 36, g 88"),
@@ -562,6 +572,10 @@ fn test_functions() Result<Void, String> {
     }
   })
   try assert.equal(steps, [0, 8, 0, 1, 0, 8, 0, 4])
+  try check_words(
+    encode(choice(Vector.make(5000, to(1)))).bytes[0..4 * long_choice_text.len()],
+    long_choice_text,
+  )
   check_words(far_jump, far_jump_text)
 }
 

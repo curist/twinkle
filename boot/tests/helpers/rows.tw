@@ -70,9 +70,31 @@ pub fn name_of(r: Row, kind: String) String {
   "rows: ${r.name}${kind}"
 }
 
-pub functions: Vector<FuncDef> = rows.flat_map(fn(r) {
-  kinds.map(fn(k) { function(name_of(r, k.name), questions(r.numbers, k.ask)) })
-})
+/// More places than a comparison can have in its instruction. They lead to three blocks by turns.
+long := 5000
+
+long_choice: FuncDef = {
+  labels := ["a", "b", "c"]
+  body: Vector<Instr> = [
+    .LocalGet(1),
+    .BrTable(
+      collect i in 0..long {
+        labels[i % 3]
+      },
+      "other",
+    ),
+  ]
+  for label, i in labels {
+    body = [.Block(label, .None, body), .LocalGet(0), .I64Const(10000 * i), .I64Add, .Return]
+  }
+  function("a long choice", [.Block("other", .None, body), .I64Const(-1)])
+}
+
+pub functions: Vector<FuncDef> = rows
+  .flat_map(fn(r) {
+    kinds.map(fn(k) { function(name_of(r, k.name), questions(r.numbers, k.ask)) })
+  })
+  .append(long_choice)
 
 fn expected(r: Row, is_half: Bool, n: Int) Int {
   same := fn(m: Int) {
@@ -88,18 +110,33 @@ fn expected(r: Row, is_half: Bool, n: Int) Int {
   }
 }
 
-pub calls: Vector<Expected> = rows.flat_map(fn(r) {
-  // Each number, those next to it, and those that only have the same lower half.
-  values := r.numbers
-    .flat_map(fn(n) {
-      [n, n - 1, n + 1, n ^ 1 << 32]
-    })
-    .concat(interesting)
-  kinds.flat_map(fn(k) {
-    values
-      .unique()
-      .map(fn(n) {
-        Expected.{ function: name_of(r, k.name), value: n, gives: .Some(expected(r, k.is_half, n)) }
+pub calls: Vector<Expected> = rows
+  .flat_map(fn(r) {
+    // Each number, those next to it, and those that only have the same lower half.
+    values := r.numbers
+      .flat_map(fn(n) {
+        [n, n - 1, n + 1, n ^ 1 << 32]
       })
+      .concat(interesting)
+    kinds.flat_map(fn(k) {
+      values
+        .unique()
+        .map(fn(n) {
+          Expected.{
+            function: name_of(r, k.name),
+            value: n,
+            gives: .Some(expected(r, k.is_half, n)),
+          }
+        })
+    })
   })
-})
+  .concat(
+    [0, 1, 2, 4095, 4096, long - 1, long, -1].map(fn(n) {
+      gives := if n < 0 or n >= long {
+        -1
+      } else {
+        n + 10000 * (n % 3)
+      }
+      .{ function: long_choice.name, value: n, gives: .Some(gives) }
+    }),
+  )

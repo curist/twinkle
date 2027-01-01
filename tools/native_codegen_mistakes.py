@@ -163,6 +163,7 @@ MISTAKES = [
     ('a question that is turned around stays as it was', CHOICES, '      yes = other\n      no = same\n', ''),
     ('numbers that are too far apart for a number', CHOICES, 'most - first < 0 or', ''),
     ('a jump over the row ends in the row', ENCODE, '4 + count << 5', '3 + count << 5'),
+    ('a choice of many places has fewer', ENCODE, '0x52800010 | count << 5', '0x52800010 | (count - 1) << 5'),
     ('the row starts one jump too early', ENCODE, '0x10000070', '0x10000050'),
     # Copies
     ('a copy of what changes is left out', COPIES, 'if !changes[from] and', 'if'),
