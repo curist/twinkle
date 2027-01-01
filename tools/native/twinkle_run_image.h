@@ -2,13 +2,15 @@
 // of what the code can use, and calls `tw_run_image` before anything else. See docs/design/running-from-memory.md.
 #pragma once
 
-#include "twinkle_machine_code.h"
 #include "twinkle_start_image.h"
+
+#if TW_RUNS_IMAGES
+// Has instructions of the one processor that there is code for.
+#include "twinkle_machine_code.h"
 
 #include <sys/stat.h>
 #include <unistd.h>
 
-#if TW_RUNS_IMAGES
 // The whole file, only for reading, and its size. 0 if it is none with an image in it.
 static const struct tw_image *tw_open_image(int file, size_t *size) {
   struct stat info;
