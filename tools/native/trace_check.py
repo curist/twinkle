@@ -34,6 +34,8 @@ CASES = {
                    'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'deep', 'deep in turns',
                    'put in place', 'put in place by turns',
                    'library', 'library with its own error', 'without a pattern', 'too deep', 'deep before'],
+    'in_place.tw': ['first call', 'second call', 'second call, in the second', 'in a loop', 'behind a loop', 'an argument that nobody reads',
+                    'the last call', 'one in the other', 'in a function value', 'in a task', 'in a task of a task'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],
     'deadlocks.tw': ['alone', 'a task waits first', 'the program waits first', 'after a yield', 'a task ends last',

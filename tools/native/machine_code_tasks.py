@@ -40,8 +40,10 @@ LOADERS = {
 MEET = ['without room', 'little room', 'much room', 'tree', 'circle', 'cells', 'values', 'ends', 'closing', 'one for all', 'work']
 OUTSIDE = ['files', 'programs', 'sleepers', 'two sleepers', 'names', 'closed by others', 'among short turns', 'everything']
 CALLS = 'compiler/codegen/native/calls.tw'
+INLINE = 'compiler/codegen/native/inline.tw'
 MISTAKES = [
     ('one check is enough for a whole loop', (CALLS, 'rounds_in_piece := 4096', 'rounds_in_piece := (1 << 63) - 1')),
+    ('a function in place of a call has no checks', (INLINE, 'for s in b.steps {\n    s.span =', 'for s in b.steps.filter(fn(s) { s.op != .Check }) {\n    s.span =')),
     ('a loop ends with its first piece', (CALLS, '.Either(is_less, x, y)', '.Either(is_less, y, x)')),
 ]
 

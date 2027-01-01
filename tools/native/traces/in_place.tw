@@ -1,0 +1,93 @@
+// Functions that go in place of calls, several deep: a trace has to name each of them, and where it was called.
+//
+// All are small, or have one call only. What they print comes before the error also where the functions are gone.
+use @std.proc
+
+fn invert(n: Int) Int {
+  100 / n
+}
+
+fn twice(n: Int) Int {
+  invert(n) + invert(n - 1)
+}
+
+fn four(n: Int) Int {
+  twice(n + 2) + twice(n)
+}
+
+// Returns in several places, and fails behind what it has called.
+fn check(n: Int) Int {
+  if n > 90 {
+    return n
+  }
+  for i in 0..2 {
+    if twice(n + i) == 7 {
+      return i
+    }
+  }
+  if n == 50 {
+    error("fifty")
+  }
+  n
+}
+
+fn second(n: Int, _unused: Int) Int {
+  n
+}
+
+// Its call is the last thing that it does.
+fn handed_over(n: Int) Int {
+  println("handed over")
+  twice(n)
+}
+
+// One in the other, each with one call.
+fn outer(n: Int) Int {
+  println("outer")
+  1 + middle(n + 1)
+}
+
+fn middle(n: Int) Int {
+  println("middle")
+  2 + inner(n + 1)
+}
+
+fn inner(n: Int) Int {
+  println("inner")
+  twice(n) + 3
+}
+
+fn sum(xs: Vector<Int>) Int {
+  sum := 0
+  for x in xs {
+    sum = sum + check(x) + four(x + 1)
+  }
+  sum
+}
+
+kind := proc.args()[1]
+result := case kind {
+  "first call" => four(-2),
+  "second call" => four(1),
+  "second call, in the second" => 1 + four(1) * four(0),
+  "in a loop" => sum([99, 98, 97, 1, 3]),
+  "behind a loop" => sum([99, 50, 3]),
+  "an argument that nobody reads" => second(
+    1,
+    {
+      println("before")
+      invert(kind.len() - 29)
+    },
+  ),
+  "the last call" => handed_over(1) + 1,
+  "one in the other" => Task.spawn(fn() { outer(-1) + 1 }).await(),
+  "in a function value" => [3, 2, 1].map(fn(x) { twice(x) }).len(),
+  "in a task" => Task
+    .spawn(fn() {
+      sum([99, 1])
+    })
+    .await(),
+  "in a task of a task" => Task.spawn(fn() { 1 + Task.spawn(fn() { four(1) }).await() }).await(),
+  _ => error("no such kind"),
+}
+println(result)

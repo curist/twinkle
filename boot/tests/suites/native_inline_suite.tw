@@ -5,16 +5,19 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.native.check_ssa.{check_ssa}
+use compiler.codegen.native.compile.{compile}
 use compiler.codegen.native.inline_choice.{Limits, chosen}
 use compiler.codegen.native.inline_order.{callees_first}
 use compiler.codegen.native.make_ssa.{Signatures, program_of}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use lib.debug.bytes.{read_number}
 use tests.helpers.collections
 use tests.helpers.left_out.{with_signatures}
 use tests.helpers.machine_code
 use tests.helpers.many_arguments
 use tests.helpers.native_programs
+use tests.helpers.native_programs.{Case}
 use tests.helpers.numbers
 use tests.helpers.random_numbers.{random_functions}
 use tests.helpers.records
@@ -400,6 +403,81 @@ fn test_checks_stay() Result<Void, String> {
   assert.equal((found.len(), checks(found)), (1, 2))
 }
 
+// ── The stack ──────────────────────────────────────────────────────────
+
+// Functions that call themselves, and others with many values.
+recursive :=
+  \\fn mixed(a: Int, b: Int, c: Int) Int {
+  \\  x := a * 31 + b
+  \\  y := x ^ c << 3
+  \\  z := (x + y) * (a - c)
+  \\  w := z / (1 + (b & 7)) + x % (1 + (c & 15))
+  \\  x ^ y ^ z ^ w
+  \\}
+  \\
+  \\pub fn walk(n: Int, a: Int, names: Vector<String>) Int {
+  \\  if n == 0 {
+  \\    return mixed(a, 1, 2)
+  \\  }
+  \\  m := mixed(a, a + 1, n)
+  \\  r := walk(n - 1, m, names.append("x"))
+  \\  mixed(r, m, names.len()) + names.len()
+  \\}
+  \\
+  \\pub fn updates(n: Int, d: Dict<String, Int>) Dict<String, Int> {
+  \\  if n == 0 {
+  \\    return d
+  \\  }
+  \\  d["k".concat((n % 10).to_string())] = n + d.get("k1").unwrap_or(0)
+  \\  e := updates(n - 1, d)
+  \\  e["last"] = n
+  \\  e
+  \\}
+  \\
+  \\pub fn each(n: Int, xs: Vector<Int>) Int {
+  \\  sum := 0
+  \\  if n > 0 {
+  \\    for x in xs {
+  \\      sum = sum + each(n - 1, xs) * x + mixed(x, n, sum)
+  \\    }
+  \\  }
+  \\  sum
+  \\}
+  \\
+  \\pub fn called(n: Int) Int {
+  \\  walk(n, n, []) + updates(n, Dict.new()).len() + each(3, [n, 2])
+  \\}
+
+/// How many bytes of the stack a call takes. Behind the two registers of each frame is `sub sp, sp, #SIZE`.
+fn frame(f: Function) Result<Int, String> {
+  piece := try compile(f, .{ cpu: .Arm64, system: .MacOs })
+  word := read_number(piece.bytes, 8, 4)
+  if (word & 0xFFC003FF) == 0xD10003FF {
+    .Ok(16 + (word >> 10 & 0xFFF))
+  } else {
+    .Err("${f.name} has no frame, or another one than usual")
+  }
+}
+
+fn test_recursion_takes_no_more_stack() Result<Void, String> {
+  cases: Vector<Case> = [.{ function: "called", args: [.I(5)] }]
+  apart := (try native_programs.compiled(recursive, cases)).functions
+  in_place := (try native_programs.compiled_in_place(recursive, cases, chosen)).functions
+  for name in ["walk", "updates", "each"] {
+    of := fn(functions: Vector<Function>) { frame(
+      functions.find(fn(f) { f.name == native_programs.symbol(name) }).unwrap(),
+    ) }
+    (before, now) := (try of(apart), try of(in_place))
+
+    // Another register or two that a call keeps.
+    try assert.ok(
+      now <= before + 32,
+      "a call of ${name} takes ${now} bytes, and ${before} with all calls",
+    )
+  }
+  .Ok
+}
+
 // ── The order ──────────────────────────────────────────────────────────
 
 // Random graphs, many of them with circles.
@@ -470,6 +548,7 @@ pub fn suite() runner.Suite {
     .test("programs", test_programs)
     .test("random functions", test_random_functions)
     .test("checks whether a task has to stop stay", test_checks_stay)
+    .test("recursion takes no more stack", test_recursion_takes_no_more_stack)
     .test("callees come first", test_callees_come_first)
     .test("the only call of a function", test_only_call)
 }

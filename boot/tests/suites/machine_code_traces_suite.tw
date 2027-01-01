@@ -40,6 +40,15 @@ source :=
   \\  sum + invert(sum - 3)
   \\}
   \\
+  \\fn two_inverted(n: Int) Int {
+  \\  invert(n) + invert(n - 9)
+  \\}
+  \\
+  \\fn more_inverted(n: Int) Int {
+  \\  n + two_inverted(n + 1)
+  \\}
+  \\
+  \\println(more_inverted(3))
   \\println(outer([1, 2, 3], fn(x) { x + 1 }))
   \\println(Task.spawn(fn() { outer([4], invert) }).await())
 
@@ -123,6 +132,7 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
     by_key[known.key] = known.function
   }
   in_the_program := 0
+  deepest := 0
   for piece in m.pieces {
     start := base + m.placed.starts[piece.symbol].unwrap()
     frames := m.tables.map(fn(t) { t.has_frame(start) }).filter(fn(f) { f.is_some() })
@@ -162,11 +172,13 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
         site = piece.sites[site.number].call
       }
       try assert.equal((piece.symbol, at, found), (piece.symbol, at, want))
+      deepest = .max(found.len())
       if found[0] == .Some((2, 3)) {
         in_the_program = .inc()
       }
     }
   }
+  try assert.ok(deepest > 2, "no function is in place of a call in another one that is")
   assert.ok(in_the_program > 0, "no call of the program was looked at")
 }
 
