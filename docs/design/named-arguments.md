@@ -417,6 +417,8 @@ less, since it is seldom named, so receivers are left out here. A name of one le
 | `Vector.take`, `Vector.drop`, also of `View` and `Iterator` | `n` | `count` | Says what is counted |
 | `Vector.filter`, `find`, `any`, `all`, `position` | `f` | `pred` | `View`, `Iterator` and `take_while` say `pred` already, and it tells that a `Bool` is wanted |
 | `Vector.min_by_key`, `max_by_key` | `f` | `key` | What the function gives |
+| `Vector.sort_by`, `min_by`, `max_by`, `heap.new`, `heap.from_vector` | `cmp` | `compare` | A word instead of a short form |
+| `Vector.fold`, `View.fold` | `init` | `initial` | The same |
 | `Vector.gather` | `idx` | `indices` | There are several |
 | `View.slice`, and the views of `@std.buffer` | `a`, `b` and `lo`, `hi` | `start`, `end` | As in `Vector.slice` and `String.slice` |
 | `Dict.get`, `has`, `set`, `remove` | `k`, `v` | `key`, `value` | As in `Dict.update` |
@@ -426,6 +428,7 @@ less, since it is seldom named, so receivers are left out here. A name of one le
 | `Byte.in_range` | `lo`, `hi` | `from`, `to` | Both ends belong to it |
 | `Int.clamp` | `lo`, `hi` | `min`, `max` | The result has these limits |
 | `Int.pow`, `Float.pow` | `exp` | `exponent` | `exp` is a function of `Float` |
+| `Int.from_string`, `Float.from_string` | `s` | `text` | As in `date.parse` |
 | `Option.ok_or` | `err` | `error` | A word instead of a short form |
 | `Option.ok_or_else` | `mk_err` | `make_error` | The same |
 | `buffer.new` | `nbytes` | `size` | The unit belongs in the comment, as for `Buffer.size` |
@@ -443,11 +446,13 @@ less, since it is seldom named, so receivers are left out here. A name of one le
 | `html.text`, `html.raw` | `s` | `text`, `html` | Tells which of them is escaped |
 | `net` `read` | `max` | `max_bytes` | As in `stdin.read_chunk` |
 | `fs.write_buffer` | `buf` | `buffer` | A word instead of a short form |
+| `proc.run` | `cmd` | `command` | A word instead of a short form |
 | `proc.run_wasm` | `argv` | `args` | As in `proc.args` |
 | `testing` `run_with`, `run_all_with` | `opts` | `options` | As in `http.serve` and `regexp.compile_with` |
 | `testing` `Suite.test` | `f` | `body` | What the test does |
 | `assert.ok`, `assert.fail` | `cond_e`, `msg` | `condition`, `message` | Words instead of short forms |
-| `assert.vec_len`, `assert.vec_contains` | `v`, `item` | `actual`, `value` | The other checks say `actual` |
+| `assert.vec_len`, `vec_contains`, `is_some`, `is_none`, `is_ok`, `is_err`, `err_eq`, `err_contains` | `v`, `opt`, `res` | `actual` | The other checks say `actual` |
+| `assert.vec_contains` | `item` | `value` | As in `Vector.contains` |
 
 ## Steps
 
