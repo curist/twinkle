@@ -10,6 +10,9 @@
 //!
 //! `after` is for things of which some need others: a task takes the first one that can start, and waits if there is none.
 
+use @std.heap
+use @std.heap.{Heap}
+
 type Setting = .{
   // How many tasks work, which is as many as can run at the same time.
   tasks: Int,
@@ -160,8 +163,8 @@ pub fn misplaced(needs: Vector<Vector<Int>>) String? {
 
 // How far the work on some things is.
 type Progress = .{
-  // The things that can start, in order.
-  ready: Vector<Int>,
+  // The things that can start. The first of them is the next one.
+  ready: Heap<Int>,
   // How many of those that it needs are not finished yet, for each thing.
   missing: Vector<Int>,
   unfinished: Int,
@@ -174,11 +177,17 @@ type Progress = .{
 
 // A task takes the first thing that is ready. Without one it waits, unless all is done.
 fn take(p: Progress) Progress {
-  p.taken = p.ready.first()
-  if p.taken.is_some() {
-    p.ready = .drop_first()
-  } else if p.unfinished > 0 {
-    p.waiting = .inc()
+  case p.ready.pop() {
+    .Some(next) => {
+      p.taken = .Some(next.value)
+      p.ready = next.rest
+    },
+    .None => {
+      p.taken = .None
+      if p.unfinished > 0 {
+        p.waiting = .inc()
+      }
+    },
   }
   p
 }
@@ -186,15 +195,11 @@ fn take(p: Progress) Progress {
 // `users` need the finished thing.
 fn finish(p: Progress, users: Vector<Int>) Progress {
   p.unfinished = .dec()
-  ready := p.ready.len()
   for user in users {
     p.missing[user] = p.missing[user] - 1
     if p.missing[user] == 0 {
-      p.ready = .append(user)
+      p.ready = .push(user)
     }
-  }
-  if ready > 0 and p.ready.len() > ready {
-    p.ready = .sort_by(fn(a, b) { a.compare(b) })
   }
 
   // The task that has finished it still has the rest to do, so it takes none of them.
@@ -216,13 +221,13 @@ fn do_all(needs: Vector<Vector<Int>>, work: fn(Int) fn() Void) {
   }
   s := setting.get()
   users: Vector<Vector<Int>> = Vector.make(needs.len(), [])
-  ready: Vector<Int> = []
+  ready: Heap<Int> = heap.new_ord()
   for some, thing in needs {
     for other in some {
       users[other] = .append(thing)
     }
     if some.len() == 0 {
-      ready = .append(thing)
+      ready = .push(thing)
     }
   }
   progress := Cell.new(Progress.{
