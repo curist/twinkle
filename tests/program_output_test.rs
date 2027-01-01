@@ -1285,3 +1285,19 @@ fn void_has_a_text() {
     let expected = include_str!("run/void_text.expected");
     assert_eq!(output_of("void-text", source), expected.trim_end());
 }
+
+/// The library joins with a function of the runtime, which stage0 has in a form of its own.
+#[test]
+fn strings_are_joined() {
+    let source = r#"
+none: Vector<String> = []
+many := collect i in 0..100 { "${i}" }
+println("[${none.join(", ")}] [${["one"].join(", ")}] [${["", "é", ""].join(", ")}] [${["a", "b"].join("")}]")
+println("${many.join("").len()}")
+println(many.join("--").slice(0, 14))
+"#;
+    assert_eq!(
+        output_of("joined-strings", source),
+        "[] [one] [, é, ] [ab]\n190\n0--1--2--3--4-"
+    );
+}
