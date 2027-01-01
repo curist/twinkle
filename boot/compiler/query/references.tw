@@ -15,6 +15,9 @@ use lib.source.span.{Span}
 /// `name` is the one written there: with `use m.{f as g}`, `g` refers to `f`.
 pub type ReferenceLocation = .{ uri: String, span: Span, name: String, role: occ.OccurrenceRole }
 
+/// At the declaration of a variant, the question is also what happens to it where nobody names it, and where a new one
+/// would end up. So there the patterns count too that take it without its name, as `_` does. They are not in `references_to`,
+/// which a rename asks.
 pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declaration: Bool) Vector<
   ReferenceLocation,
 > {
@@ -26,7 +29,33 @@ pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declara
     .Some(o) => o,
     .None => return [],
   }
-  references_to(snap, target, include_declaration)
+  found := references_to(snap, target, include_declaration)
+
+  if target.role == .Declaration {
+    sorted(found.concat(places_without_name(snap, target.symbol_key)))
+  } else {
+    found
+  }
+}
+
+fn places_without_name(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocation> {
+  case key {
+    .Variant(_, _, _) => {},
+    _ => return [],
+  }
+
+  semantic
+    .uses_of_modules(snap.cache)
+    .flat_map(fn(module) {
+      collect span in module.uses.without_name(key) {
+        ReferenceLocation.{
+          uri: module.uri,
+          span,
+          name: module.text.slice(span.start(), span.end()),
+          role: .Reference,
+        }
+      }
+    })
 }
 
 /// All places of the symbol that `target`, an occurrence in the file of `snap`, stands for.

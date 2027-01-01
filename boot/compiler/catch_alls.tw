@@ -1,0 +1,269 @@
+//! The patterns that take variants of an enum without their names: `_`, or a variable, after other variants were named. A
+//! new variant of the enum ends up there too, and nothing says so.
+
+use compiler.ast.{Block, CaseArm, Expr, Module, Pattern}
+use compiler.case_coverage.{CoverageCtx}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.resolver.{ResolvedEnv}
+use lib.source.missing_arms.{MissingPattern}
+use lib.source.span.{Span}
+
+/// `without` has the variants that earlier arms take whatever is in them. All others can come here.
+pub type CatchAll = .{ place: Span, of_type: TypeId, without: Vector<String> }
+
+type Ctx = .{ coverage: CoverageCtx, type_map: Dict<Int, MonoType> }
+
+/// The search ends after this many combinations of variants in one `case`. It is far more than an error would list.
+max_missing := 10000
+
+pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType>) Vector<CatchAll> {
+  ctx := Ctx.{
+    coverage: .{
+      env,
+      // The checker has already refused all others.
+      qualifier_fits: fn(_, _) { true },
+      max_missing,
+    },
+    type_map,
+  }
+  module.items.fold(
+    [],
+    fn(found: Vector<CatchAll>, item) {
+      case item {
+        .Function(decl) => ctx.in_block(found, decl.body),
+        .Stmt(stmt) => stmt.fold_stmt(
+          found,
+          fn(acc, e) { ctx.in_expr(acc, e) },
+          fn(acc, b) { ctx.in_block(acc, b) },
+        ),
+        .Use(_) => found,
+        .Type(_) => found,
+        .ExternFunction(_) => found,
+        .ExternType(_) => found,
+        .ErrorItem(_) => found,
+      }
+    },
+  )
+}
+
+fn in_block(ctx: Ctx, found: Vector<CatchAll>, block: Block) Vector<CatchAll> {
+  on_expr := fn(acc: Vector<CatchAll>, e: Expr) { ctx.in_expr(acc, e) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { ctx.in_block(inner, b) })
+    },
+    on_expr,
+  )
+}
+
+fn in_expr(ctx: Ctx, found: Vector<CatchAll>, expr: Expr) Vector<CatchAll> {
+  case expr.kind {
+    .Case(scrutinee, arms, _) => case ctx.type_map[scrutinee.id] {
+      .Some(ty) => found = .concat(ctx.in_arms(arms, ctx.coverage.env.expand_aliases(ty))),
+      .None => {},
+    },
+    _ => {},
+  }
+
+  expr.fold_parts(found, fn(acc, e) { ctx.in_expr(acc, e) }, fn(acc, b) { ctx.in_block(acc, b) })
+}
+
+fn in_arms(ctx: Ctx, arms: Vector<CaseArm>, ty: MonoType) Vector<CatchAll> {
+  patterns := arms.map(fn(arm) { arm.pattern })
+  found: Vector<CatchAll> = []
+
+  for pattern, i in patterns {
+    if !has_catch_all(pattern) {
+      continue
+    }
+
+    left := ctx.left_by(patterns.slice(0, i), ty)
+    found = .concat(ctx.in_pattern(pattern, left.filter(fn(p) { fits(pattern, p) }), ty))
+  }
+
+  found
+}
+
+// What these patterns do not take of a type.
+fn left_by(ctx: Ctx, patterns: Vector<Pattern>, ty: MonoType) Vector<MissingPattern> {
+  case ctx.coverage.coverage(patterns, ty) {
+    .Missing(all) => all,
+    .MissingMore(some) => some,
+    .TooComplex => [],
+  }
+}
+
+fn is_catch_all(pattern: Pattern) Bool {
+  case pattern.kind {
+    .Wildcard => true,
+    .Ident(_) => true,
+    .Literal(_) => false,
+    .Variant(_, _) => false,
+    .QualifiedVariant(_, _, _) => false,
+    .Tuple(_) => false,
+    .AnyOf(_) => false,
+    .ErrorPattern => false,
+  }
+}
+
+fn has_catch_all(pattern: Pattern) Bool {
+  is_catch_all(pattern) or pattern.sub_patterns().any(has_catch_all)
+}
+
+// Whether some of the values of `left` can be values of `pattern`.
+fn fits(pattern: Pattern, left: MissingPattern) Bool {
+  if is_catch_all(pattern) {
+    return true
+  }
+
+  alternatives := pattern.alternatives()
+
+  if alternatives.len() > 1 {
+    return alternatives.any(fn(p) { fits(p, left) })
+  }
+
+  (is_same, parts) := case left {
+    .Any => return true,
+    .Variant(v) => (pattern.variant_name() == .Some(v.name), v.payloads),
+    .Tuple(parts) => (pattern.variant_name() == .None, parts),
+    .Bool(value) => return case pattern.kind {
+      .Literal(expr) => expr.kind == .BoolLit(value),
+      _ => false,
+    },
+  }
+
+  for sub, i in pattern.sub_patterns() {
+    // `.Ok` leaves out a payload of the type `Void`.
+    if !parts.get(i).map(fn(part) { fits(sub, part) }).unwrap_or(true) {
+      return false
+    }
+  }
+
+  is_same
+}
+
+// The values that both stand for.
+fn both(a: MissingPattern, b: MissingPattern) MissingPattern? {
+  case (a, b) {
+    (.Any, _) => .Some(b),
+    (_, .Any) => .Some(a),
+    (.Variant(v), .Variant(w)) => if v.name == w.name {
+      v.payloads = try both_of_each(v.payloads, w.payloads)
+      .Some(.Variant(v))
+    } else {
+      .None
+    },
+    (.Bool(v), .Bool(w)) => if v == w {
+      .Some(a)
+    } else {
+      .None
+    },
+    (.Tuple(xs), .Tuple(ys)) => .Some(.Tuple(try both_of_each(xs, ys))),
+    (.Variant(_), _) => .None,
+    (.Bool(_), _) => .None,
+    (.Tuple(_), _) => .None,
+  }
+}
+
+fn both_of_each(xs: Vector<MissingPattern>, ys: Vector<MissingPattern>) Vector<MissingPattern>? {
+  .Some(
+    collect x, i in xs {
+      try both(x, ys[i])
+    },
+  )
+}
+
+// `left` has the values of the type `ty` that come to `pattern`.
+fn in_pattern(ctx: Ctx, pattern: Pattern, left: Vector<MissingPattern>, ty: MonoType) Vector<
+  CatchAll,
+> {
+  found: Vector<CatchAll> = []
+  alternatives := pattern.alternatives()
+
+  // To each one comes what those before it do not take.
+  if alternatives.len() > 1 {
+    for alternative, i in alternatives {
+      if !has_catch_all(alternative) {
+        continue
+      }
+
+      others := ctx.left_by(alternatives.slice(0, i), ty)
+      rest := left
+        .flat_map(fn(p) {
+          collect other in others {
+            case both(p, other) {
+              .Some(found) => found,
+              .None => continue,
+            }
+          }
+        })
+        .filter(fn(p) { fits(alternative, p) })
+      found = .concat(ctx.in_pattern(alternative, rest, ty))
+    }
+
+    return found
+  }
+
+  constructors := ctx.coverage.constructors(ty).unwrap_or([])
+  names := collect p in left {
+    case p {
+      .Variant(v) => v.name,
+      _ => continue,
+    }
+  }
+
+  case ty {
+    .Named(of_type, _) => if is_catch_all(pattern) and names.len() > 0 {
+      without := collect c in constructors {
+        case c.kind {
+          .Variant(name) => if names.contains(name) {
+            continue
+          } else {
+            name
+          },
+          _ => continue,
+        }
+      }
+      found = .append(.{ place: pattern.span, of_type, without })
+    },
+    _ => {},
+  }
+
+  for c in constructors {
+    rows := collect p in left {
+      case p {
+        .Variant(v) => if c.kind == .Variant(v.name) {
+          v.payloads
+        } else {
+          continue
+        },
+        .Tuple(parts) => parts,
+        _ => continue,
+      }
+    }
+    subs := pattern.sub_patterns()
+
+    for payload, i in c.payloads {
+      column := collect row in rows {
+        case row.get(i) {
+          .Some(p) => p,
+          .None => continue,
+        }
+      }
+
+      if !column.any(fn(p) { p != .Any }) {
+        continue
+      }
+
+      part := if is_catch_all(pattern) {
+        pattern
+      } else {
+        subs.get(i).unwrap_or(pattern)
+      }
+      found = .concat(ctx.in_pattern(part, column, payload))
+    }
+  }
+
+  found
+}

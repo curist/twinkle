@@ -6,6 +6,7 @@
 
 use compiler.anf.{AnfExpr, AnfModule}
 use compiler.internal_error.{unexpected_program_message}
+use compiler.opt.analysis.{bodies}
 use compiler.parts
 use lib.source.diagnostics.{DiagKind}
 use lib.source.span
@@ -73,19 +74,8 @@ fn find_in(body: AnfExpr) Span? {
           }
           depth := item.depth + 1
 
-          case op {
-            .AIf(_, then_e, else_e) => {
-              stack = .append(.{ expr: then_e, depth, at })
-              stack = .append(.{ expr: else_e, depth, at })
-            },
-            .AMatch(_, arms) => {
-              for arm in arms {
-                stack = .append(.{ expr: arm.body, depth, at })
-              }
-            },
-            .ALoop(inner) => stack = .append(.{ expr: inner, depth, at }),
-            .ADefer(inner) => stack = .append(.{ expr: inner, depth, at }),
-            _ => {},
+          for inner in bodies(op) {
+            stack = .append(.{ expr: inner, depth, at })
           }
 
           cur = rest

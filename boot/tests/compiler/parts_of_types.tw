@@ -1,0 +1,137 @@
+//! The functions that say what a type or an operation is directly made of have to agree with each other.
+
+use @std.testing.assert
+
+use compiler.anf.{AnfExpr, AnfOp}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.opt.analysis.{bodies, change_bodies, map_bodies}
+use compiler.type_util.{contains_var, subst_type_params, type_parts}
+
+// These have no text of their own.
+fn same<T: Eq>(found: T, wanted: T) Void!String {
+  assert.ok(found == wanted, "another value")
+}
+
+tid: TypeId = .{ id: 100 }
+
+// Each with its parts in order.
+types: Vector<(MonoType, Vector<MonoType>)> = [
+  (.Vector(.Int), [.Int]),
+  (.Optional(.Bool), [.Bool]),
+  (.Dict(.String, .Float), [.String, .Float]),
+  (.Result(.Int, .Byte), [.Int, .Byte]),
+  (.Function([.Int, .Bool], .Void), [.Int, .Bool, .Void]),
+  (.Named(tid, [.Int, .String]), [.Int, .String]),
+  (.Named(tid, []), []),
+  (.ExternRef(tid), []),
+  (.MetaVar(1), []),
+  (.Never, []),
+]
+
+test "the parts of a type are the same for all that ask" {
+  for (ty, parts) in types {
+    try same(type_parts(ty), parts)
+    try same(
+      type_parts(
+        ty.map_parts(fn(part) {
+          .Vector(part)
+        }),
+      ),
+      parts.map(fn(part) { MonoType.Vector(part) }),
+    )
+    try same(ty.map_parts(fn(part) { part }), ty)
+    try assert.is_false(ty.any_part(fn(_) { false }))
+
+    for wanted in parts {
+      try assert.is_true(ty.any_part(fn(part) { part == wanted }))
+    }
+  }
+}
+
+test "type variables are found and replaced at every depth" {
+  for (outer, parts) in types {
+    for i in 0..parts.len() {
+      // `T` in the place of the part number `i`, in two layers.
+      with := fn(ty: MonoType) {
+        seen := 0
+        filled := collect part, n in parts {
+          if n == i {
+            ty
+          } else {
+            part
+          }
+        }
+        rebuilt: MonoType = case outer {
+          .Vector(_) => .Vector(filled[0]),
+          .Optional(_) => .Optional(filled[0]),
+          .Dict(_, _) => .Dict(filled[0], filled[1]),
+          .Result(_, _) => .Result(filled[0], filled[1]),
+          .Function(_, _) => .Function([filled[0], filled[1]], filled[2]),
+          .Named(t, _) => .Named(t, filled),
+          _ => error("has no parts"),
+        }
+        MonoType.Optional(rebuilt)
+      }
+      open := with(.Var("T"))
+      known: Dict<String, MonoType> = Dict.new()
+      known["T"] = .Vector(.Int)
+      try assert.is_true(contains_var(open))
+      try assert.is_false(contains_var(with(.Int)))
+      try same(open.subst_vars(known), with(.Vector(.Int)))
+      try same(open.subst_vars(Dict.new()), open)
+      try same(
+        subst_type_params(open, [.{ name: "T", bounds: [] }], [.Vector(.Int)]),
+        with(.Vector(.Int)),
+      )
+      try assert.is_true(with(.MetaVar(1)).contains_meta())
+      try assert.is_true(with(.Never).mentions_never())
+      try assert.is_false(with(.Int).contains_meta())
+      try assert.is_false(with(.Int).mentions_never())
+    }
+  }
+}
+
+fn number(n: Int) AnfExpr {
+  .Atom(.ALitInt(n))
+}
+
+ops: Vector<(AnfOp, Vector<AnfExpr>)> = [
+  (.AIf(.ALitBool(true), number(1), number(2)), [number(1), number(2)]),
+  (
+    .AMatch(
+      .ALitInt(0),
+      [.{ pattern: .Var(.{ id: 4 }), body: number(1) }, .{ pattern: .Wildcard, body: number(2) }],
+    ),
+    [number(1), number(2)],
+  ),
+  (.ALoop(number(1)), [number(1)]),
+  (.ADefer(number(1)), [number(1)]),
+  (.AInit(.ALitInt(1)), []),
+]
+
+test "the bodies of an operation are the same for all that ask" {
+  other := number(7)
+
+  for (op, inside) in ops {
+    try same(bodies(op), inside)
+    try same(bodies(map_bodies(op, fn(_) { other })), inside.map(fn(_) { other }))
+    try same(map_bodies(op, fn(body) { body }), op)
+
+    // Each body sees what the one before it gave on.
+    (changed, seen) := change_bodies(
+      op,
+      [],
+      fn(seen: Vector<AnfExpr>, body) {
+        (number(seen.len()), seen.append(body))
+      },
+    )
+    try same(seen, inside)
+    try same(
+      bodies(changed),
+      collect i in 0..inside.len() {
+        number(i)
+      },
+    )
+    try same(map_bodies(changed, fn(_) { other }), map_bodies(op, fn(_) { other }))
+  }
+}

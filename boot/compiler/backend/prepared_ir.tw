@@ -222,7 +222,21 @@ pub fn sub_bodies(op: PreparedOp) Vector<PreparedExpr> {
     },
     .ALoop(body) => [body],
     .ADefer(body) => [body],
-    _ => [],
+    .ACall(_, _) => [],
+    .ABinOp(_, _, _, _) => [],
+    .AUnOp(_, _, _) => [],
+    .AMakeClosure(_, _) => [],
+    .ARecord(_, _) => [],
+    .ARecordGet(_, _, _) => [],
+    .ARecordUpdate(_, _, _, _) => [],
+    .AVariant(_, _, _) => [],
+    .AArrayLit(_) => [],
+    .AIndex(_, _, _, _) => [],
+    .AInit(_) => [],
+    .AAssign(_, _) => [],
+    .AGlobalSet(_, _) => [],
+    .AWrapAnyref(_, _) => [],
+    .AUnwrapAnyref(_, _) => [],
   }
 }
 

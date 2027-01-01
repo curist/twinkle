@@ -1,0 +1,254 @@
+//! What an editor can ask for works the same inside of every expression and statement that has others in it.
+
+use @std.json
+use @std.json.{Json}
+use @std.testing.assert
+
+use compiler.parser
+use compiler.query.ast_path
+use lib.text.line_index
+use tests.helpers.editor
+use tests.helpers.editor.{Client, marks}
+
+head := [
+  "type Msg = .{ n: Int }",
+  "type Kind = { Loop(Int), Br, Stop }",
+  "type Box = .{ n: Int, m: Int }",
+  "fn id(n: Int) Int { n }",
+  "fn apply(f: fn(Msg) Int) Int { f(.{ n: 1 }) }",
+  "fn run(kind: Kind, xs: Vector<Int>, yes: Bool, pick: fn(Int, Int) Int) Int {",
+  "",
+].join("\n")
+
+// An `Int` with all that the tests ask about. `§` stand around the places, in the order of `Places`.
+probe := [
+  "apply(",
+  "    fn(m: §Msg§) {",
+  "      §hinted§ := id(7)",
+  "      case kind {",
+  "        .§Loop§(n) => n,",
+  "        _ => pick(1, §hinted§),",
+  "      }",
+  "    },",
+  "  )",
+].join("\n")
+
+type Places = .{ annotation: Int, binding: Int, variant: Int, argument: Int }
+
+// A place for an `Int`, as `#`.
+statements := [
+  "v := #",
+  "v: Int = #",
+  "v := 1\n  v = #",
+  "(v, w) := (#, 2)",
+  "for x in [#] { id(x) }",
+  "for # > 1 { break }",
+  "for x in xs { id(#) }",
+  "if yes { return # }",
+  "defer id(#)",
+  "id(#)",
+]
+
+expressions := [
+  "-#",
+  "1 + #",
+  "# + 1",
+  "#.abs()",
+  "id(#)",
+  "xs[#]",
+  "Box.{ n: #, m: 1 }.n",
+  "{ # }",
+  "if # > 1 { 1 } else { 2 }",
+  "if yes { # } else { 2 }",
+  "if yes { 1 } else { # }",
+  "case # { 1 => 1, _ => 2 }",
+  "case yes { true => #, false => 2 }",
+  "cond { # > 1 => 1, _ => 2 }",
+  "cond { yes => #, _ => 2 }",
+  "[1, #]",
+  "(1, #)",
+  "Kind.Loop(#)",
+  "fn() { # }",
+  "collect x in [#] { x }",
+  "collect x in xs { if # > 1 { continue } x }",
+  "collect x in xs { # }",
+  "\"$".concat("{#}\""),
+]
+
+// A statement with a place, and the source with the probe there and the marks.
+type Source = .{ form: String, marked: String }
+
+fn sources() Vector<Source> {
+  forms := statements
+    .concat(
+      expressions.map(fn(e) {
+        "v := ${e}"
+      }),
+    )
+    .concat(["v: Box = .{ n: #, m: 1 }", "v: Kind = .Loop(#)"])
+
+  collect form in forms {
+    .{ form, marked: "${head}\n  ${form.replace("#", probe)}\n  0\n}\n" }
+  }
+}
+
+fn places_of(marked: String) Places {
+  at := marks(marked)
+  .{ annotation: at[0]._0, binding: at[1]._0, variant: at[2]._0, argument: at[3]._0 }
+}
+
+// Asks in each source, and says in which one the answer is wrong.
+fn everywhere(asked: fn(Client, String, Places) Void!String) Void!String {
+  in_all(sources(), [], asked)
+}
+
+// The same, in sources for which the server has `errors`.
+fn in_all(
+  sources: Vector<Source>,
+  errors: Vector<String>,
+  asked: fn(Client, String, Places) Void!String,
+) Void!String {
+  wrong: Vector<String> = []
+
+  for source in sources {
+    text := source.marked.replace("§", "")
+    c := editor.in_folder("/p").open("main.tw", text).pause()
+    shown := c.errors_of("main.tw")
+    try assert.ok(shown == errors, "${source.form}: ${shown}")
+
+    case asked(c, text, places_of(source.marked)) {
+      .Ok(_) => {},
+      .Err(e) => wrong = .append("  ${source.form}: ${e}"),
+    }
+  }
+
+  try assert.ok(wrong.is_empty(), "wrong in\n${wrong.join("\n")}")
+  .Ok
+}
+
+fn result_of(c: Client, method: String, offset: Int) Json!String {
+  json.field("result", json.raw()).decode(c.ask("textDocument/${method}", "main.tw", offset).result)
+}
+
+fn line_of(text: String, offset: Int) Int {
+  line_index.new(text).byte_offset_to_position(offset, .Utf16).line
+}
+
+fn assert_declared_at(c: Client, method: String, text: String, offset: Int, declaration: String) Void!String {
+  result := try result_of(c, method, offset)
+  line := json.field("range", json.field("start", json.field("line", json.int()))).decode(result)
+  try assert.equal(line, .Ok(line_of(text, text.index_of(declaration).unwrap())))
+  .Ok
+}
+
+test "the type of a binding is shown" {
+  try everywhere(fn(c, text, at) {
+    hints := try json.raw().list().decode(try result_of(c, "inlayHint", 0))
+    wanted := line_index.new(text).byte_offset_to_position(at.binding + "hinted".len(), .Utf16)
+    found := hints.any(fn(hint) { json.field("label", json.string()).decode(hint) == .Ok(": Int")
+      and json.field("position", json.field("line", json.int())).decode(hint) == .Ok(wanted.line)
+      and json.field("position", json.field("character", json.int())).decode(hint)
+      == .Ok(wanted.character) })
+    try assert.ok(found, "no hint")
+    .Ok
+  })
+}
+
+test "a function of several lines can be folded" {
+  try everywhere(fn(c, text, at) {
+    ranges := try json.raw().list().decode(try result_of(c, "foldingRange", 0))
+    line := line_of(text, at.annotation)
+    found := ranges.any(fn(range) { json.field("startLine", json.int()).decode(range) == .Ok(line) })
+    try assert.ok(found, "nothing to fold")
+    .Ok
+  })
+}
+
+test "the parameters of a call are shown" {
+  try everywhere(fn(c, _, at) {
+    result := try result_of(c, "signatureHelp", at.argument)
+    try assert.equal(json.field("activeParameter", json.int()).decode(result), .Ok(1))
+    .Ok
+  })
+}
+
+test "the name of a called function is an argument of the call around it" {
+  text := "fn outer(a: Int) Int { a }\nfn inner(b: Int) Int { b }\nouter(inner(1))\n"
+  c := editor.in_folder("/p").open("main.tw", text).pause()
+  labels := json.field("signatures", json.field("label", json.string()).list())
+
+  for (place, label) in [("inner(1)", "fn outer(a: Int) Int"), ("1))", "fn inner(b: Int) Int")] {
+    result := try result_of(c, "signatureHelp", text.index_of(place).unwrap() + 1)
+    try assert.equal(labels.decode(result), .Ok([label]))
+  }
+}
+
+test "a type in an annotation is found" {
+  try everywhere(fn(c, text, at) {
+    try assert_declared_at(c, "typeDefinition", text, at.annotation, "type Msg")
+    try assert_declared_at(c, "definition", text, at.annotation, "type Msg")
+    .Ok
+  })
+}
+
+test "a type in the annotation of a binding, a result or a host function is found" {
+  sources := [
+    "fn f(m: Msg) Void { (a, b): (§Msg§, Int) = (m, 1) }",
+    "fn f(m: Msg) Void { a: Vector<§Msg§> = [m] }",
+    "fn f(m: Msg) §Msg§ { m }",
+    "f := fn() (Int, §Msg§) { (1, .{ n: 1 }) }",
+    "extern host {\n  type Token\n  fn g(k: §Token§) Int\n}",
+  ]
+
+  for marked in sources {
+    marked = "type Msg = .{ n: Int }\n${marked}\n"
+    c := editor.in_folder("/p").open("main.tw", marked.replace("§", "")).pause()
+    try assert.equal(c.errors_of("main.tw"), [])
+    result := try result_of(c, "typeDefinition", marks(marked)[0]._0)
+    try assert.ok(result != .Null, "nothing found in ${marked}")
+  }
+}
+
+test "a variant in a pattern is found" {
+  try everywhere(fn(c, text, at) {
+    try assert_declared_at(c, "definition", text, at.variant, "type Kind")
+    .Ok
+  })
+}
+
+test "a variant in a pattern is found without knowing the value" {
+  unknown := sources().map(fn(source) {
+    source.marked = .replace("case kind", "case missing")
+    source
+  })
+  try in_all(
+    unknown,
+    ["undefined variable `missing`"],
+    fn(c, text, at) {
+      try assert_declared_at(c, "definition", text, at.variant, "type Kind")
+      .Ok
+    },
+  )
+}
+
+test "only variants without an arm are offered" {
+  try everywhere(fn(c, _, at) {
+    result := try result_of(c, "completion", at.variant)
+    labels := json.field("label", json.string()).list()
+    found := labels.decode(result).or_else(fn(_) { json.field("items", labels).decode(result) })
+    try assert.equal(found, .Ok(["Br", "Stop"]))
+    .Ok
+  })
+}
+
+test "the path to a place ends at the expression there" {
+  try everywhere(fn(_, text, _) {
+    found := ast_path.find_path(parser.parse(text, 0).value, text.index_of("7)").unwrap()).nodes.last()
+    is_number := case found {
+      .Some(.Expr(e)) => e.kind == .IntLit(7),
+      _ => false,
+    }
+    try assert.ok(is_number, "another end")
+    .Ok
+  })
+}

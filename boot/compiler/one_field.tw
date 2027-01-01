@@ -144,15 +144,11 @@ pub fn of(r: OneFieldRecords, ty: MonoType) MonoType {
 }
 
 fn occurs_in(r: OneFieldRecords, ty: MonoType) Bool {
-  case ty {
-    .Named(tid, args) => r.has(tid) or args.len() > 0 and args.any(fn(a) { r.occurs_in(a) }),
-    .Vector(inner) => r.occurs_in(inner),
-    .Dict(k, v) => r.occurs_in(k) or r.occurs_in(v),
-    .Function(params, ret) => r.occurs_in(ret) or params.any(fn(p) { r.occurs_in(p) }),
-    .Optional(inner) => r.occurs_in(inner),
-    .Result(ok, err) => r.occurs_in(ok) or r.occurs_in(err),
+  is_one := case ty {
+    .Named(tid, _) => r.has(tid),
     _ => false,
   }
+  is_one or ty.any_part(fn(part) { r.occurs_in(part) })
 }
 
 /// The types of a program after `replace`. The records that are their field have no definition any

@@ -18,6 +18,7 @@ use compiler.parser
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
 use compiler.query.cursor_context
 use compiler.query.cursor_context.{ImportPrefix, RebindInfo, RebindTarget}
+use compiler.query.find_inside
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map}
 use compiler.resolver.{
@@ -807,19 +808,10 @@ fn variant_completions(snap: SemanticSnapshot, offset: Int) Vector<lsp_completio
   }
 
   // Try to find the enclosing case expression's scrutinee type and existing arms
-  info := find_map(
+  info := find_inside.in_code(
     parsed.module.items,
-    fn(item) {
-      case item {
-        .Function(decl) => if decl.span.contains(offset) {
-          find_case_info_in_block(decl.body, offset)
-        } else {
-          .None
-        },
-        .Stmt(stmt) => find_case_info_in_stmt(stmt, offset),
-        _ => .None,
-      }
-    },
+    fn(block) { find_case_info_in_block(block, offset) },
+    fn(stmt) { find_case_info_in_stmt(stmt, offset) },
   )
   ci := case info {
     .Some(ci) => ci,
@@ -1067,32 +1059,6 @@ fn bind_vars(pat: MonoType, ground: MonoType, subst: Dict<String, MonoType>) Dic
   }
 }
 
-fn apply_subst(ty: MonoType, subst: Dict<String, MonoType>) MonoType {
-  case ty {
-    .Var(name) => case subst[name] {
-      .Some(t) => t,
-      .None => ty,
-    },
-    .Vector(e) => .Vector(apply_subst(e, subst)),
-    .Optional(e) => .Optional(apply_subst(e, subst)),
-    .Result(o, e) => .Result(apply_subst(o, subst), apply_subst(e, subst)),
-    .Dict(k, v) => .Dict(apply_subst(k, subst), apply_subst(v, subst)),
-    .Named(tid, args) => .Named(
-      tid,
-      collect a in args {
-        apply_subst(a, subst)
-      },
-    ),
-    .Function(ps, r) => .Function(
-      collect p in ps {
-        apply_subst(p, subst)
-      },
-      apply_subst(r, subst),
-    ),
-    _ => ty,
-  }
-}
-
 fn method_return_unifies(sig: FunctionSig, ty: MonoType) Bool {
   ret := case sig.ret {
     .Some(r) => r,
@@ -1105,7 +1071,7 @@ fn method_return_unifies(sig: FunctionSig, ty: MonoType) Bool {
 
   recv := sig.params[0]
   subst := bind_vars(recv, ty, Dict.new())
-  ret = apply_subst(ret, subst)
+  ret = .subst_vars(subst)
   types_match_wildcard(ret, ty)
 }
 
@@ -1290,110 +1256,45 @@ fn covered_variant_names(arms: Vector<CaseArm>) Dict<String, Bool> {
 }
 
 fn find_case_info_in_block(block: Block, offset: Int) CaseInfo? {
-  find_map(block.stmts, fn(stmt) { find_case_info_in_stmt(stmt, offset) }).or_else(fn() {
-    case block.tail {
-      .Some(expr) => find_case_info_in_expr(expr, offset),
-      .None => .None,
-    }
-  })
+  if !block.span.contains(offset) {
+    return .None
+  }
+
+  find_inside.in_block(
+    block,
+    fn(stmt) { find_case_info_in_stmt(stmt, offset) },
+    fn(e) { find_case_info_in_expr(e, offset) },
+  )
 }
 
 fn find_case_info_in_stmt(stmt: Stmt, offset: Int) CaseInfo? {
-  case stmt {
-    .Let(ls) => if ls.span.contains(offset) {
-      find_case_info_in_expr(ls.value, offset)
-    } else {
-      .None
-    },
-    .For(fs) => if fs.span.contains(offset) {
-      find_case_info_in_block(fs.body, offset)
-    } else {
-      .None
-    },
-    .Return(rs) => if rs.span.contains(offset) {
-      case rs.value {
-        .Some(e) => find_case_info_in_expr(e, offset),
-        .None => .None,
-      }
-    } else {
-      .None
-    },
-    .Expr(es) => if es.span.contains(offset) {
-      find_case_info_in_expr(es.expr, offset)
-    } else {
-      .None
-    },
-    .Defer(ds) => if ds.span.contains(offset) {
-      find_case_info_in_expr(ds.expr, offset)
-    } else {
-      .None
-    },
-    _ => .None,
+  if !stmt.stmt_span().contains(offset) {
+    return .None
   }
+
+  find_inside.in_stmt(
+    stmt,
+    fn(e) { find_case_info_in_expr(e, offset) },
+    fn(block) { find_case_info_in_block(block, offset) },
+  )
 }
 
+// The innermost one.
 fn find_case_info_in_expr(expr: Expr, offset: Int) CaseInfo? {
   if !expr.span.contains(offset) {
     return .None
   }
 
-  case expr.kind {
-    .Case(scrutinee, arms, _) => {
-      // Check nested case expressions in arms first (innermost wins)
-      for arm in arms {
-        if arm.span.contains(offset) {
-          case find_case_info_in_expr(arm.expr, offset) {
-            .Some(s) => return .Some(s),
-            .None => {},
-          }
-
-          // Offset is in this arm but not in a nested case — this is our case
-          return .Some(.{ scrutinee, arms })
-        }
+  find_inside
+    .in_expr(
+      expr,
+      fn(e) { find_case_info_in_expr(e, offset) },
+      fn(block) { find_case_info_in_block(block, offset) },
+    )
+    .or_else(fn() {
+      case expr.kind {
+        .Case(scrutinee, arms, _) => .Some(.{ scrutinee, arms }),
+        _ => .None,
       }
-
-      // Offset is in the case expression but not in any arm
-      .Some(.{ scrutinee, arms })
-    },
-    .BlockExpr(block) => find_case_info_in_block(block, offset),
-    .If(cond_e, then_block, else_expr) => find_case_info_in_expr(cond_e, offset)
-      .or_else(fn() { find_case_info_in_block(then_block, offset) })
-      .or_else(fn() {
-        case else_expr {
-          .Some(e) => find_case_info_in_expr(e, offset),
-          .None => .None,
-        }
-      }),
-    .Cond(arms) => {
-      for arm in arms {
-        if arm.span.contains(offset) {
-          case arm.condition {
-            .Some(cond_expr) => case find_case_info_in_expr(cond_expr, offset) {
-              .Some(s) => return .Some(s),
-              .None => {},
-            },
-            .None => {},
-          }
-
-          return find_case_info_in_expr(arm.body, offset)
-        }
-      }
-
-      .None
-    },
-    .Closure(_, _, body) => find_case_info_in_block(body, offset),
-    .Call(callee, args) => find_case_info_in_expr(callee, offset).or_else(fn() { find_case_info_in_exprs(
-      args,
-      offset,
-    ) }),
-    .Binary(_, lhs, rhs) => find_case_info_in_expr(lhs, offset).or_else(fn() { find_case_info_in_expr(
-      rhs,
-      offset,
-    ) }),
-    _ => .None,
-  }
-}
-
-fn find_case_info_in_exprs(exprs: Vector<Expr>, offset: Int) CaseInfo? {
-  find_map(exprs, fn(e) { find_case_info_in_expr(e, offset) })
+    })
 }

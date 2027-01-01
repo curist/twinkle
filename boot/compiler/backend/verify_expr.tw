@@ -432,36 +432,10 @@ fn expand_mono_alias(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
           }
         }
 
-        expanded := subst_mono_vars(target, var_map)
+        expanded := target.subst_vars(var_map)
         expand_mono_alias(expanded, env, depth + 1)
       },
       _ => ty,
-    },
-    _ => ty,
-  }
-}
-
-fn subst_mono_vars(ty: MonoType, var_map: Dict<String, MonoType>) MonoType {
-  case ty {
-    .Var(name) => case var_map[name] {
-      .Some(replacement) => replacement,
-      .None => ty,
-    },
-    .Vector(inner) => .Vector(subst_mono_vars(inner, var_map)),
-    .Dict(k, v) => .Dict(subst_mono_vars(k, var_map), subst_mono_vars(v, var_map)),
-    .Function(params, ret) => {
-      inst_params := collect p in params {
-        subst_mono_vars(p, var_map)
-      }
-      .Function(inst_params, subst_mono_vars(ret, var_map))
-    },
-    .Optional(inner) => .Optional(subst_mono_vars(inner, var_map)),
-    .Result(ok, err) => .Result(subst_mono_vars(ok, var_map), subst_mono_vars(err, var_map)),
-    .Named(tid, type_args) => {
-      inst_args := collect a in type_args {
-        subst_mono_vars(a, var_map)
-      }
-      MonoType.Named(tid, inst_args)
     },
     _ => ty,
   }

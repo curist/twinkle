@@ -479,6 +479,20 @@ pub fn sub_patterns(pat: Pattern) Vector<Pattern> {
   }
 }
 
+/// The variant that `pat` names itself.
+pub fn variant_name(pat: Pattern) String? {
+  case pat.kind {
+    .Variant(name, _) => .Some(name),
+    .QualifiedVariant(_, name, _) => .Some(name),
+    .Wildcard => .None,
+    .Ident(_) => .None,
+    .Literal(_) => .None,
+    .Tuple(_) => .None,
+    .AnyOf(_) => .None,
+    .ErrorPattern => .None,
+  }
+}
+
 /// Whether `pat` has alternatives, also inside of it.
 pub fn has_alternatives(pat: Pattern) Bool {
   pat.alternatives().len() > 1 or pat.sub_patterns().any(has_alternatives)

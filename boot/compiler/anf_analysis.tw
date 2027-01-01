@@ -2,6 +2,8 @@
 //!
 //! Uses Dict<Int, Bool> as a set (Twinkle has no HashSet).
 
+use compiler.opt.analysis.{bodies}
+
 use .anf.{AnfExpr, AnfOp, Atom}
 use .core_ir.{CorePattern, FuncId, LocalId}
 
@@ -341,19 +343,15 @@ fn add_closure_sites(expr: AnfExpr, out: Vector<ClosureSite>) Vector<ClosureSite
 
 fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite> {
   case op {
-    .AMakeClosure(func_id, free_vars) => out.append(.{ func_id, free_vars }),
-    .AIf(_, then_e, else_e) => add_closure_sites(else_e, add_closure_sites(then_e, out)),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        out = add_closure_sites(arm.body, out)
-      }
-
-      out
-    },
-    .ALoop(body) => add_closure_sites(body, out),
-    .ADefer(body) => add_closure_sites(body, out),
-    _ => out,
+    .AMakeClosure(func_id, free_vars) => out = .append(.{ func_id, free_vars }),
+    _ => {},
   }
+
+  for body in bodies(op) {
+    out = add_closure_sites(body, out)
+  }
+
+  out
 }
 
 // ── function references ─────────────────────────────────────────────
@@ -429,27 +427,13 @@ fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
 }
 
 fn push_bodies(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
-  out := stack
+  inner := bodies(op)
 
-  case op {
-    .AIf(_, then_e, else_e) => {
-      out = .append(else_e)
-      out = .append(then_e)
-    },
-    .AMatch(_, arms) => {
-      i := arms.len() - 1
-
-      for i >= 0 {
-        out = .append(arms[i].body)
-        i = .dec()
-      }
-    },
-    .ALoop(body) => out = .append(body),
-    .ADefer(body) => out = .append(body),
-    _ => {},
+  for i in 0..inner.len() {
+    stack = .append(inner[inner.len() - 1 - i])
   }
 
-  out
+  stack
 }
 
 // ── collect_assigned_locals ─────────────────────────────────────────
@@ -520,24 +504,15 @@ fn collect_assigned_expr(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
 
 fn collect_assigned_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
   case op {
-    .AAssign(local, _) => set_add(out, local.id),
-    .AIf(_, then_e, else_e) => {
-      result := collect_assigned_expr(then_e, out)
-      collect_assigned_expr(else_e, result)
-    },
-    .AMatch(_, arms) => {
-      result := out
-
-      for arm in arms {
-        result = collect_assigned_expr(arm.body, result)
-      }
-
-      result
-    },
-    .ALoop(body) => collect_assigned_expr(body, out),
-    .ADefer(body) => collect_assigned_expr(body, out),
-    _ => out,
+    .AAssign(local, _) => out = set_add(out, local.id),
+    _ => {},
   }
+
+  for body in bodies(op) {
+    out = collect_assigned_expr(body, out)
+  }
+
+  out
 }
 
 // ── expr_always_diverges ────────────────────────────────────────────

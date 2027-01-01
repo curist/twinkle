@@ -3,11 +3,16 @@
 //! A search goes through all modules of a program. For each that nobody looks into, this is all that is kept of its occurrence
 //! index. So there is one number for a place and one for what is there, not an object.
 
-use compiler.query.occurrences.{Occurrence, OccurrenceRole, SymbolKey}
+use compiler.query.occurrences.{CatchAll, Occurrence, OccurrenceRole, SymbolKey}
 use lib.source.span.{Span}
 
 /// `kinds` says for each of `places`, in the order of the text, which of `symbols` it is and in which role.
-pub opaque type Uses = .{ symbols: Vector<SymbolKey>, places: Vector<Span>, kinds: Vector<Int> }
+pub opaque type Uses = .{
+  symbols: Vector<SymbolKey>,
+  places: Vector<Span>,
+  kinds: Vector<Int>,
+  catch_alls: Vector<CatchAll>,
+}
 
 pub type Use = .{ place: Span, role: OccurrenceRole }
 
@@ -44,8 +49,8 @@ pub fn is_shared(key: SymbolKey) Bool {
   shared_name(key).is_some()
 }
 
-pub fn from_occurrences(occurrences: Vector<Occurrence>) Uses {
-  uses := Uses.{ symbols: [], places: [], kinds: [] }
+pub fn from_occurrences(occurrences: Vector<Occurrence>, catch_alls: Vector<CatchAll>) Uses {
+  uses := Uses.{ symbols: [], places: [], kinds: [], catch_alls }
 
   // The numbers of the symbols with a name. They are few, and a key for each symbol would be long.
   named: Dict<String, Vector<Int>> = Dict.new()
@@ -86,4 +91,23 @@ pub fn of_symbol(uses: Uses, key: SymbolKey) Vector<Use> {
 
     .{ place: uses.places[i], role: roles[kind - first] }
   }
+}
+
+/// The patterns that take the variant `key` without its name.
+pub fn without_name(uses: Uses, key: SymbolKey) Vector<Span> {
+  (module, type_name, variant) := case key {
+    .Variant(module, type_name, variant) => (module, type_name, variant),
+    _ => return [],
+  }
+  of_type := SymbolKey.TypeDef(module, type_name)
+  found: Vector<Span> = []
+
+  for c in uses.catch_alls {
+    // A `_` for a tuple can take it in several elements.
+    if c.of_type == of_type and !c.without.contains(variant) and found.last() != .Some(c.span) {
+      found = .append(c.span)
+    }
+  }
+
+  found
 }

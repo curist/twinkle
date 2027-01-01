@@ -63,25 +63,11 @@ fn op_types_in(funcs: Vector<PreparedFunc>, type_of: fn(PreparedFunc, SlotId, Pr
 }
 
 fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<PreparedExpr> {
-  cur_stack := stack
+  inner := op.sub_bodies()
 
-  case op {
-    .AIf(_, then_e, else_e) => {
-      cur_stack = .append(else_e)
-      cur_stack = .append(then_e)
-    },
-    .AMatch(_, arms) => {
-      i := arms.len() - 1
-
-      for i >= 0 {
-        cur_stack = .append(arms[i].body)
-        i = .dec()
-      }
-    },
-    .ALoop(body) => cur_stack = .append(body),
-    .ADefer(body) => cur_stack = .append(body),
-    _ => {},
+  for i in 0..inner.len() {
+    stack = .append(inner[inner.len() - 1 - i])
   }
 
-  cur_stack
+  stack
 }
