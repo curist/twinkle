@@ -1,6 +1,6 @@
 # `twk run` without a C compiler
 
-**Status: designed and reviewed, not built.** It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). The generator exists and runs whole programs, but only with a loader for tests that clang builds.
+**Status: designed, reviewed twice independently, not built.** It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). The generator exists and runs whole programs, but only with a loader for tests that clang builds.
 What is said here about systems was tried, on macOS 27 with arm64 and in a Linux container with arm64, unless it says "not tried". The programs for that are [listed below](#trials).
 
 ## What it is for
@@ -71,6 +71,9 @@ Tried with images of 1 MB to 4 GB on macOS and up to 100 MB on Linux. All three 
 **Proposal: the file without a name,** as the one way for all systems. It is there, `twk test` already needs such files for the output of tests, and no size is special. "From memory" still holds for the program: no file is executed, signed or kept.
 It fails with a clear error where nothing can be written, as in a container that is read-only. That is the [question](#for-the-author) for the author.
 
+**Who could change it on the way:** nobody by accident. The file gets its rights taken away (mode 0), so that no other process can open it between making and removing the name, and a name that cannot be removed is an error. `tw_new_file_without_name` has to learn both. Another program of the same user that wants to do harm can do so anyway,
+since it can replace `twk` itself. So there is no secret and no second hash against that.
+
 The image is written before the file loses its mark "not for other programs" (`FD_CLOEXEC`). The mark goes under the lock for new files (`twinkle_files.h`), so that no program that starts at the same time gets the image too.
 
 ### How the new `twk` knows
@@ -114,7 +117,17 @@ One block, with everything at a distance from its start:
 - where to start, how tasks run, the size of the linear memory, and how many tests there are
 
 Today this is a text, the "plan", which the test loader reads line by line. One module in Twinkle writes the block, and one file in C reads it. The loader still has something to do: the runtime wants addresses and not distances for globals, names and tables, and its own types come first in the table of types.
-It checks that each part is inside of the image.
+**What it checks,** before it asks for any memory: the hash, that the image is as long as it says, that each part is inside of it and none lies on another, and that no sum runs over. The length is in the head, since the system may round up that of the file. A wrong image gives one line and exit code 1, and nothing of it runs.
+That the instructions themselves are right is not checked, and could not be.
+
+**The order in which it is put in place,** with one thread only:
+
+1. Check the image.
+2. Ask for memory for the code, with the variables on pages of their own behind it.
+3. Copy the code and fill in all addresses.
+4. Take away the right to write, and clear the instruction cache.
+5. Finish the tables, close the file.
+6. Call `tw_main`. Only now there are other threads, and they never see code that is half done.
 
 ## The runtime inside of `twk`
 
@@ -144,7 +157,10 @@ So one more pointer costs nothing that could be measured. Two things have to be 
 
 Arrays, host functions, strings, tasks, traps. For tests, a script finds their names in the output of clang. **For `twk`, one module of the compiler has all that the generator and the runtime agree on,** and both sides take it from there:
 
-- the functions, in an order. The names come from the lists that exist: `codegen/c/host.tw`, `codegen/c/versions.tw`, the traps in `codegen/native/symbols.tw`, and those for arrays in `codegen/native/calls.tw`. Without `trace_part`, which only the renderer has
+- the functions, in an order, **each with the types of its arguments and results and the way it is called.** A name is not enough: `has_c_version` lets a program declare `Math.pow` with one number, and the code would call it with whatever is in the second register. `parse_float` returns in another way than most, and `stop_here` keeps all registers.
+  A declaration that does not fit is an error before any code is made. The C side gets the same types, so that clang checks them
+- what is an address and no function, such as the linear memory and its size
+- The names come from the lists that exist: `codegen/c/host.tw`, `codegen/c/versions.tw`, the traps in `codegen/native/symbols.tw`, and those for arrays in `codegen/native/calls.tw`. Without `trace_part`, which only the renderer has
 - the fields in the state of a task that the code reads, and where they are
 - the first id for types of a program, and the types that the headers of the runtime use, `types_of_headers`
 - the form of the image
@@ -223,8 +239,7 @@ There is one compiler with one path. The same source also makes the `twk` with D
 
 **A rule, not an attempt.** One function in Twinkle gets the linked program and says which way it takes. Nothing is tried first and repeated in another way after an error. If our generator refuses anything else, that is a mistake in it, and shown as one.
 
-- **The program:** through C if `linked.c_functions` is not empty. The linker only keeps functions that a run can reach, and that is known before any code is generated. So a program that declares a C library and never calls it runs from memory, also where the library is missing. Today it is linked and fails there.
-  `twinkle.toml` still needs the section `[c]` as soon as something is declared.
+- **The program:** through C if it calls a C function, or if the project has C files or libraries for functions that it declares (`outside_of` in `boot/commands/c_libraries.tw`). The second half matters for a C file that does something when it is loaded: it is part of the program today, also if nothing calls it.
 - **The system:** `twk` cannot ask for it in Twinkle today. The C compiler says it. So the runtime gets a function that says whether it can run images, beside `start_image`: the file in C knows for which processor and system it is compiled.
 - An `extern` for JavaScript and other host functions without a version in C are an error as today, with the same words for both ways.
 
@@ -241,11 +256,20 @@ There is one compiler with one path. The same source also makes the `twk` with D
 - **A mistake in the declarations** is noticed by clang today. Without that file it would crash the program.
 - **Permissions** such as microphone or camera may need further entitlements in a release (not tried).
 
+## A program file without a C compiler
+
+**Postponed by the author.** `twk build --native` needs clang or zig. Nothing here stands in the way of a file later, and most of it would be used again: the image, the list of functions and the loader.
+
+- **The short way:** a copy of the program `twk` with the image in it, which `main` finds there and not in an open file. No linker is needed. The file is as large as `twk`, and on macOS it has to be signed again after the change. Not tried.
+- **The long way:** writing a program file ourselves, with only those parts of the runtime that are used. That needs a linker of our own.
+
 ## `twk test`
 
-The same image, with the tests in it. `twk` goes on as it does today and starts itself as another process, with the image and the connection for the results. That process makes the values of the modules once and splits for each test.
+The same image, with the tests in it. `twk` goes on as it does today and starts itself as another process, with the image and the connection for the results. That process makes the values of the modules, and splits for each test [before the first thing that reaches outside](test-blocks.md#native-tests).
 
-It is more than another start. The generator has to do what C does with `TW_OUTSIDE_CALL`: ask before each call of the host that is not in the list `harmless`, and call `tw_tests_begin`. Today it refuses tests.
+It is more than another start. The generator has to do what C does with `TW_OUTSIDE_CALL`: ask before each call of the host that is not in the list `harmless`, and call `tw_tests_begin`. Today it refuses tests. Both must come from the same list, `harmless` in `codegen/c/host.tw`.
+
+**With C libraries it splits before it opens them.** A library can start threads or write something as soon as it is opened, and then a split is no longer safe. Such programs make the values of their modules for each test.
 
 ## In which order
 
@@ -262,7 +286,8 @@ Each step works on its own, and `twk run` stays as it is until step 5.
 | 7 | **Linux on arm64** | The same tests in the container |
 | 8 | **C libraries,** after their own design. **x86-64** independently of it | |
 
-Linux comes before C libraries, since it is smaller and nothing about it is unclear: memory is written first and then made executable with `mprotect`, which worked in the container. A system with stricter rules, such as SELinux, was not tried.
+Linux comes before C libraries, since it is smaller. One thing has to be decided there: our code for tasks uses an instruction (`casal`) that every Apple processor has, but not every older one for Linux, such as the one in a Raspberry Pi 4. Either we demand it and say so when `twk` starts, or we write the longer form for all.
+Otherwise nothing is unclear: memory is written first and then made executable with `mprotect`, which worked in the container. A system with stricter rules, such as SELinux, was not tried.
 When the table under [What still goes through C](#what-still-goes-through-c) is empty, the rule goes away together with the way through C, but for C files of a project.
 
 ## Tests
@@ -287,6 +312,12 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 - `twk` that runs from memory and runs a program.
 - No program but `twk` has the loader in it.
 
+- No way back to C: our generator refuses a program, the image is damaged, memory for code is refused, `exec` fails. Each time the error is shown, and a C compiler that notes each call was never called.
+- It compiles each time: two runs of the same source are counted in the generator. That the store is empty does not say it.
+- A C file that nobody calls but that does something when it is loaded.
+- A host function that is declared with other types.
+- Code runs on several threads, and writing to it ends the program.
+
 **Deliberate mistakes:** the file stays open, the word stays in the arguments, the hash is not compared, a table is one entry short, the renderer replaces the tables, code can still be written while it runs.
 
 ## Trials
@@ -299,5 +330,5 @@ By hand, and to become tests with the steps above: `ps` and the arguments, `twk`
 
 ## For the author
 
-1. **May the image go through a file in `TMPDIR` that is removed before anything is written to it?** Proposal: yes, it is one way for all systems, and the code is there. Otherwise `shm_open` on macOS and `memfd_create` on Linux: two ways, about 2 ms less, and it also works where nothing can be written.
+1. **May the image go through a file in `TMPDIR` that is removed before anything is written to it?** Proposal: yes, it is one way for all systems, and the code is there. The two reviews did not agree here, the second one is for the other way. Otherwise `shm_open` on macOS and `memfd_create` on Linux: two ways, about 2 ms less, and it also works where nothing can be written.
 2. **Linux before C libraries?** Proposal: yes. Otherwise a design for C libraries is needed first, and until it is built only a Mac with an Apple processor runs programs without a C compiler.
