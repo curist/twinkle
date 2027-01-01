@@ -1,0 +1,46 @@
+//! Tests whose threads hang with a lock of the runtime, or cannot do anything at all. Each test says what it can, and ends in any case.
+
+extern "c" stuck from "native/stuck.h" {
+  fn with_heap()
+  fn with_tasks()
+  fn with_output()
+  fn with_memory()
+  fn take_heap()
+  fn stand_still()
+}
+
+fn spin() {
+  n := 0
+  for n >= 0 {
+    n = (n + 1) % 1000
+  }
+}
+
+test "with the lock of the heap" {
+  stuck.with_heap()
+}
+
+test "with the lock of the scheduler" {
+  stuck.with_tasks()
+}
+
+test "with the lock of the output" {
+  println("before")
+  stuck.with_output()
+}
+
+test "with the lock of malloc" {
+  stuck.with_memory()
+}
+
+// As if it were collecting: nobody can ask it, so a signal interrupts it. The tables know only calls, so the report has no line for a loop without any.
+test "in a loop that nobody can ask" {
+  stuck.take_heap()
+  spin()
+}
+
+test "stands still as a whole" {
+  stuck.stand_still()
+}
+
+test "right" {}

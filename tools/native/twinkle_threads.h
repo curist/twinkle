@@ -61,6 +61,8 @@ struct tw_thread {
   bool lost_place;
   char *fault_stack; // for `tw_handle_faults`
   volatile sig_atomic_t handles_fault;
+  pthread_t system; // its name there, since it has that stack
+  struct tw_trace *is_asked; // for a trace of where it is, by a signal (twinkle_where.c). Null when that is there
   void *loop; // where its loop stopped (twinkle_loop.c). Null while that runs, and when the thread ends the program
   void (*last_function)(void); // for `tw_run_on_new_stack`
   // For the address sanitizer, which has to know about each switch.

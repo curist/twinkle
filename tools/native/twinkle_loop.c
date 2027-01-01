@@ -289,8 +289,9 @@ bool tw_somebody_is_ready(void) { return tw_tasks.ready.first; }
 bool tw_has_other_threads(void) { return most_places > 1 || tw_tasks.worker_count > 1; }
 // Nobody knows what a long call does, so it counts too.
 bool tw_others_work(void) { return tw_tasks.busy + tw_tasks.away > 1; }
-void tw_park(void) {
+void tw_park(const struct tw_wait *wait) {
   current->state = OUTSIDE;
+  current->waits = wait;
   end_turn();
 }
 void tw_wake(struct task *t) { wake(t); }
@@ -339,9 +340,9 @@ static _Noreturn void deadlock(const char *message) {
 // Nobody can go on, and nothing from outside will change that. All other threads are idle, and nobody calls them any more.
 static _Noreturn void end(void) {
   give_lock();
-  bool channel = tw_tasks.top.state == IN_CHANNEL, task = tw_tasks.top.state == FOR_TASK;
+  bool channel = is_in_channel(&tw_tasks.top), task = tw_tasks.top.state == FOR_TASK;
   for (const struct task *t = tw_tasks.newest; t; t = t->older) {
-    channel |= t->state == IN_CHANNEL;
+    channel |= is_in_channel(t);
     task |= t->state == FOR_TASK;
   }
   if (channel) deadlock("task deadlock: remaining tasks are all blocked on channels/awaits");

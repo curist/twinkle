@@ -177,22 +177,32 @@ WITHOUT_SANITIZER static void on_fault_in_program(const struct tw_thread *thread
 
 // Each thread of the program has its handler on another stack. So this one shows which thread it is. Others, which a C library has
 // started, do not run on stacks of ours, and nothing leads from them to a state.
-WITHOUT_SANITIZER static void on_fault(int signal, siginfo_t *info, void *context) {
+WITHOUT_SANITIZER static struct tw_thread *thread_of_handler(void) {
   uintptr_t here = (uintptr_t)__builtin_frame_address(0);
   for (struct tw_thread *t = __atomic_load_n(&tw_threads, __ATOMIC_ACQUIRE); t; t = __atomic_load_n(&t->next, __ATOMIC_ACQUIRE)) {
-    if (here - (uintptr_t)t->fault_stack >= FAULT_STACK) continue;
-    if (t->handles_fault) {
-      // Without this, macOS would run into it again and again.
-      static const char message[] = "error: internal: the handler of faults touched memory that it does not have\n";
-      end_by(signal, message, sizeof message - 1);
-      return;
-    }
+    if (here - (uintptr_t)t->fault_stack < FAULT_STACK) return t;
+  }
+  return 0;
+}
+WITHOUT_SANITIZER static void on_fault(int signal, siginfo_t *info, void *context) {
+  struct tw_thread *t = thread_of_handler();
+  if (!t) {
+    on_other_fault(signal);
+  } else if (t->handles_fault) {
+    // Without this, macOS would run into it again and again.
+    static const char message[] = "error: internal: the handler of faults touched memory that it does not have\n";
+    end_by(signal, message, sizeof message - 1);
+  } else {
     t->handles_fault = 1;
     on_fault_in_program(t, signal, info, context);
     t->handles_fault = 0;
-    return;
   }
-  on_other_fault(signal);
+}
+WITHOUT_SANITIZER struct tw_thread *tw_interrupted_thread(const void *signal_context) {
+  struct tw_thread *t = thread_of_handler();
+  // A library of C can use a stack of its own.
+  uintptr_t at = (uintptr_t)STACK_POINTER((const ucontext_t *)signal_context);
+  return t && !(((uintptr_t)t->stack ^ at) & -TW_SPAN) ? t : 0;
 }
 
 void tw_handle_faults(void) {
@@ -200,6 +210,7 @@ void tw_handle_faults(void) {
   struct tw_thread *me = TW_STATE->room.thread;
   if (!me->fault_stack) me->fault_stack = tw_reserve(FAULT_STACK);
   if (!me->fault_stack || sigaltstack(&(stack_t){.ss_sp = me->fault_stack, .ss_size = FAULT_STACK}, 0)) tw_die("no stack for the handler of faults");
+  me->system = pthread_self();
   struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER};
   sigaction(SIGSEGV, &action, 0);
   sigaction(SIGBUS, &action, 0);

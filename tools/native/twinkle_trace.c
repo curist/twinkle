@@ -11,6 +11,7 @@
 #include "twinkle.h"
 #include "twinkle_threads.h"
 #include "twinkle_tests.h"
+#include "twinkle_where.h"
 
 #include <sys/ucontext.h>
 
@@ -111,9 +112,28 @@ _Noreturn void tw_end_with(const char *message, size_t length, const struct tw_t
   tw_run_on_new_stack(tw_report_with_trace);
 }
 
+_Noreturn void tw_show_places(const struct tw_places *places, const char *top) {
+  static const struct tw_places none = {.note = "The system has no memory for the stacks."};
+  static char note[300];
+  if (!places) places = &none;
+  if (places->note) snprintf(note, sizeof note, "%s", places->note);
+  else if (places->left_out) snprintf(note, sizeof note, "And %" PRIu64 " more tasks in other places.", places->left_out);
+  tw_report = (struct tw_report){.message = note, .length = strlen(note), .places = places, .top = top};
+  tw_report_with_trace();
+}
+
 // This is all that a program without positions prints. The one that runs as Wasm prints the same then, in
 // the same colors (`no_debug_fallback` in boot/runtime_trace_renderer.tw).
 _Noreturn void tw_report_plainly(void) {
+  if (tw_report.places) {
+    char title[300];
+    for (uint32_t i = 0; i < tw_report.places->count; i++) {
+      tw_describe_place(&tw_report.places->at[i], tw_report.top, title, sizeof title);
+      tw_say("%s\n", title);
+    }
+    tw_say("%s\n", tw_report.message);
+    tw_exit(1);
+  }
   char *no = getenv("NO_COLOR");
   bool color = !no || !*no;
   tw_say("%s", color ? "\033[31;1merror\033[0m: \033[1m" : "error: ");
@@ -128,27 +148,48 @@ _Noreturn void tw_report_plainly(void) {
 #ifdef TW_TRACES
 int tw_start_renderer(int argc, char **argv);
 
+static size_t tables_of_calls(void) {
+  size_t tables = 0;
+  while (tw_program.call_tables[tables]) tables++;
+  return tables;
+}
+static const struct tw_trace *trace_of_place(size_t i) { return tw_report.places ? &tw_report.places->at[i].trace : tw_report.trace; }
+
 const void *tw_trace_part(int64_t part, size_t *size) {
   if (part == 0) {
     *size = tw_report.length;
     return tw_report.message;
   }
   if (part == 1) {
-    // As numbers of 64 bits: how many tables there are, their addresses, and the trace.
-    size_t tables = 0;
-    while (tw_program.call_tables[tables]) tables++;
-    size_t words = 1 + tables + tw_report.trace->count;
-    uint64_t *all = malloc(words * sizeof *all);
+    // As numbers of 64 bits: how many tables there are, their addresses, how many places or 0 for an error, and each trace with its length in front.
+    const struct tw_places *places = tw_report.places;
+    size_t tables = tables_of_calls(), words = 2 + tables, count = places ? places->count : 1;
+    for (size_t i = 0; i < count; i++) words += 1 + trace_of_place(i)->count;
+    // Not from `malloc`, whose lock can belong to a thread that hangs.
+    uint64_t *all = (uint64_t *)tw_reserve(words * sizeof *all), *at = all;
     if (!all) tw_die("the system has no more memory");
-    all[0] = tables;
-    for (size_t i = 0; i < tables; i++) all[1 + i] = (uint64_t)(uintptr_t)tw_program.call_tables[i];
-    memcpy(all + 1 + tables, tw_report.trace->at, tw_report.trace->count * sizeof *all);
+    *at++ = tables;
+    for (size_t i = 0; i < tables; i++) *at++ = (uint64_t)(uintptr_t)tw_program.call_tables[i];
+    *at++ = places ? count : 0;
+    for (size_t i = 0; i < count; i++) {
+      const struct tw_trace *trace = trace_of_place(i);
+      *at++ = trace->count;
+      memcpy(at, trace->at, trace->count * sizeof *at);
+      at += trace->count;
+    }
     *size = words * sizeof *all;
     return all;
   }
   if (part == 2) {
     *size = tw_program.positions_size;
     return tw_program.positions;
+  }
+  size_t tables = tables_of_calls(), n = (size_t)part - 3;
+  if (n >= tables) {
+    static char text[300];
+    tw_describe_place(&tw_report.places->at[n - tables], tw_report.top, text, sizeof text);
+    *size = strlen(text);
+    return text;
   }
   // A table starts with its size.
   uint32_t bytes;

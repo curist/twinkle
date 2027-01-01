@@ -161,8 +161,34 @@ writes the lines of `TWK_TEST_REPORT=costs`.
 
 **Names.** Two tests in one file cannot have the same name, which is an error of the compiler. In different files they can, since the report names the file.
 
-**Tests that do not end.** There is no time limit. If all tasks of a test wait for each other, it fails with the message that says so. If
-somebody interrupts `twk test`, it names the tests that were running.
+**Tests that do not end.** A test block is stopped, and has failed, when it has worked for 10 s of processor time, or when 60 s by the clock are over. The other tests go on.
+
+* **There are two limits,** since a busy machine must not fail a correct test. What works for ever reaches the first one after the same work on each machine. What only waits needs no
+  processor, and only the clock can end it. The work of programs that the test starts counts when it has waited for their end; on Wasm it does not, since nobody can ask for it there.
+* **Nobody can set them,** neither for a run nor in a test. They are written once for each runtime, and a test compares both.
+* **Only blocks have them.** The suites of a program share one process, so the program cannot be stopped for one of them.
+* **The report says where it was,** below the name of the test and among the other failures:
+
+```text
+Failed tests:
+src/pool.tw
+  x closes all workers
+    error: stopped after 60 s. It worked for 2 ms, and waited the rest of the time
+
+    the test waits for task 1
+      at test "closes all workers" (src/pool.tw:38:8)
+
+    100 tasks wait to receive from a channel
+      at <closure> (src/pool.tw:29:14)
+```
+
+Go does this too: `go test -timeout` shows all goroutines with what they wait for. It counts only the clock, for all tests of a package together, and ends the whole
+run. Its debugging page puts goroutines with the same calls together, as we do here. More than 20 different entries are cut off, with a line that says how many tasks are missing.
+
+On Wasm the report has only the first line: V8 can show the calls of a loop to a debugger, but not those of a task that waits.
+
+If all tasks of a test wait for each other, it fails at once, with the message that says so. If somebody interrupts `twk test`, the report shows what has failed until then, and each
+test that was running with the place where it was. Programs with suites do that as well.
 
 **One report.** Blocks are listed by file and suites by their name, with one last line for both.
 
@@ -280,12 +306,20 @@ shares with the process that waits. A test has only passed with that note: a lib
 **Processes that a test leaves behind** go on, on macOS and on Linux, as they do on Wasm. The report does not wait for them, and does not show what they print later. If somebody interrupts the
 tests, they are ended with them: a test and all that it starts are one group of processes.
 
-**Waiting.** The process that split sleeps until a test has ended, somebody interrupts it, or `twk` is gone. It never looks at the clock. It sends each result to `twk` through a connection, and `twk` puts
-them in the order of the source. In the last two cases it ends the tests that run, and `twk` says which these were.
+**Waiting.** The process that split sleeps until a test has ended, somebody interrupts it, or `twk` is gone. It sends each result to `twk` through a connection, and `twk` puts
+them in the order of the source. If somebody interrupts it, it asks the tests that run where they are, and starts no others. If `twk` is gone, it ends them at once.
 
-**A test without an end** does not keep others from running: they use the other processors. The report shows what comes before it, and then waits, since there is no limit of time. Ctrl-C, or the signal of a server
-for builds that has waited long enough, names it. `ulimit -t 60` before `twk test` is a limit of processor time for each test, which does not depend on what else the machine does. A test that reaches it fails, and the
-others are right.
+**A test without an end** does not keep others from running: they use the other processors. Each test has a thread of the runtime that sleeps until a
+limit can be reached, or until somebody asks (`twinkle_test_limits.c`). It then does this, and the process ends:
+
+- It asks all threads to stand still, as a collection does. Programs with tests have checks for that in every loop, also if they have no tasks. So the place of a loop is exact.
+- What does not stand still in time, such as a thread in a loop of C, gets a signal. Its handler notes the calls and returns.
+- The tasks that wait are in the lists of the scheduler, with their stacks and what they wait for (`twinkle_where.c`).
+
+Nothing of it waits for a lock without an end, and nothing allocates. If a thread hangs with the lock of the heap or of the scheduler, the report says so, and has what can be known without it. An alarm of the system
+ends the process if all this takes more than 10 s. If the whole process stands still, the one that waits ends it, and the report says that the test did not tell where it was.
+
+`tw_find_tasks` is not only for tests. Whatever else wants to know why a program hangs can call it. Today the program cannot go on afterwards, and the comment there says what that would need.
 
 **Memory and processors.** As many tests run at a time as the program may use processors, or one for each test if there are fewer. Together they may have what one program has, half of the memory: each gets its share, and
 the message of a full memory says so. With 10 processors and 24 GB that is 1.2 GB for a test, with 4 and 16 GB it is 2 GB. A test that compiles a file of the compiler needs about 0.1 GB. `TW_HEAP_MB` is for each test. The processors are shared
@@ -302,6 +336,15 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 `tools/native/tests_that_run_wasm.txt` names them, and `suite_check.py` fails if one of these does not need Wasm, or another one does.
 
 `tools/native/tests_check.py` checks all this, from memory and through C, with mistakes that have to be noticed.
+
+## Open: tests that do not end
+
+- **On Wasm** the report does not say where the test was. For a loop, a second thread could ask V8 through its inspector. Tasks that wait are not seen that way.
+- **On Wasm** the work of programs that a test starts does not count, so only the clock ends a test that waits for them. The clock also goes on while the machine sleeps.
+- **Suites** have no limits. Each of their tests would have to be a process, as blocks are, or the program would have to end at the first test that reaches a limit, with a list of those that did not run.
+- **A limit of 60 s by the clock** can still end a correct test that works for several seconds, if the machine has about ten times as much to do as it can.
+- **A program that hangs in a collection** says so, and where each thread is, but not which step of the collection it is in. A thread in a loop without calls has no line then, since
+  the tables of traces know only calls.
 
 ## Steps
 

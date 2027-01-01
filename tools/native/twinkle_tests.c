@@ -8,6 +8,7 @@
 #include "twinkle_processors.h"
 #include "twinkle_scheduler.h"
 #include "twinkle_start_image.h"
+#include "twinkle_test_limits.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -30,6 +31,7 @@ struct told {
   bool at_end, has_report, has_counts;
   int64_t report_from; // the place in its output
   int64_t counts[3];
+  struct tw_stopped stopped;
 };
 
 static int64_t blocks;
@@ -81,12 +83,17 @@ static struct running {
   pid_t process; // 0 for none
   int64_t test;
   int output; // for what it prints, or for the notes of a test program
-  uint64_t started;
+  uint64_t started, started_awake; // the second by the clock of the limits
 } *running;
 static struct told *told; // of each of these
 static uint32_t running_count;
 // A byte of 0 when a test has ended, or the signal that somebody sent.
 static int news[2];
+// Nobody writes here. When the other end closes, all tests that run say where they are, and end (twinkle_test_limits.h). So they do as well if this process is gone.
+static int asks[2];
+// The signal of who wants to know that, and from when on nobody waits for an answer.
+static int interrupted_by;
+static uint64_t last_answers;
 
 // Each test and what it starts are a group of processes. So who interrupts all of it with the keyboard reaches `twk` and the process that waits, which
 // ends the tests, and no test seems to have ended by itself.
@@ -146,8 +153,8 @@ static void prepare_to_wait(void) {
   running = calloc(tw_tests_at_once, sizeof *running);
   told = mmap(0, tw_tests_at_once * sizeof *told, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
   if (!running || told == MAP_FAILED) tw_tests_at_once = 0, give_up("no memory for the tests", tw_errno());
-  if (pipe(news)) give_up("no pipe for the tests", tw_errno());
-  for (int i = 0; i < 2; i++) fcntl(news[i], F_SETFL, O_NONBLOCK);
+  if (pipe(news) || pipe(asks)) give_up("no pipe for the tests", tw_errno());
+  for (int i = 0; i < 2; i++) fcntl(news[i], F_SETFL, O_NONBLOCK), fcntl(asks[i], F_SETFD, FD_CLOEXEC);
   struct sigaction action = {.sa_handler = on_news, .sa_flags = SA_RESTART | SA_ONSTACK | SA_NOCLDSTOP};
   sigaction(SIGCHLD, &action, 0);
   sigaction(SIGINT, &action, 0);
@@ -181,6 +188,7 @@ static void begin_test(struct running *r) {
   if (blocks) setvbuf(stdout, 0, _IOLBF, 0);
   close(news[0]);
   close(news[1]);
+  close(asks[1]);
   for (uint32_t i = 0; i < tw_tests_at_once; i++) {
     if (running[i].process || &running[i] == r) close(running[i].output);
   }
@@ -192,6 +200,7 @@ static void begin_test(struct running *r) {
   TW_STATE->room.thread->random_left = 0;
   // macOS does not hand on the stack for faults.
   tw_handle_faults();
+  tw_watch_test(&mine->stopped, asks[0], what == IS_BLOCK);
 }
 
 // True in the test. In the other process this gives false, also if the system has no room for one more process while others run: when one of
@@ -200,7 +209,7 @@ static bool start(int64_t test, bool *has_started) {
   struct running *r = running;
   while (r->process) r++;
   told[r - running] = (struct told){0};
-  *r = (struct running){.test = test, .output = new_output(), .started = tw_nanoseconds()};
+  *r = (struct running){.test = test, .output = new_output(), .started = tw_nanoseconds(), .started_awake = tw_nanoseconds_awake()};
   sigset_t held = news_signals(), before;
   sigprocmask(SIG_BLOCK, &held, &before);
   pid_t process = fork();
@@ -228,56 +237,95 @@ static void tell_result(struct running *r, int status, const struct rusage *used
   int64_t printed = t->has_report ? t->report_from : output.st_size;
   // A test program says with a code that it has failed, or it has shown an error already.
   bool explains = t->has_report || (code && !WIFSIGNALED(status) && !blocks);
-  char reason[200] = "";
-  if (WIFSIGNALED(status) && !t->has_report) {
+  char reason[300] = "";
+  // One that was done just then has nothing to say.
+  enum tw_why why = t->at_end && !code ? TW_NOT_STOPPED : t->stopped.why;
+  if (why == TW_WORKED_LONG || why == TW_TOOK_LONG) {
+    tw_say_why_stopped(&t->stopped, reason, sizeof reason);
+    // Nobody waits for what it has started.
+    kill(-r->process, SIGKILL);
+    if (t->has_report && output.st_size > printed) snprintf(reason + strlen(reason), sizeof reason - strlen(reason), "\n\n");
+    else snprintf(reason + strlen(reason), sizeof reason - strlen(reason), "\n\nIt did not say where it was.");
+  } else if (why == TW_WAS_ASKED) {
+    kill(-r->process, SIGKILL);
+  } else if (WIFSIGNALED(status) && !t->has_report) {
     snprintf(reason, sizeof reason, "error: the process of the test was ended by signal %d (%s)", WTERMSIG(status), strsignal(WTERMSIG(status)));
   } else if (!explains && !(t->at_end && !code)) {
     snprintf(reason, sizeof reason, "error: the process of the test ended with code %d, before the end of the test", code);
   }
   struct tw_result result = {
     .test = r->test,
+    .was_stopped = why != TW_NOT_STOPPED,
+    .was_interrupted = why == TW_WAS_ASKED,
     .code = t->at_end && !code ? 0 : code ? code : 1,
     .has_counts = t->has_counts,
     .counts = {t->counts[0], t->counts[1], t->counts[2]},
     .took = (int64_t)((tw_nanoseconds() - r->started) / 1000),
     .worked = microseconds(used->ru_utime) + microseconds(used->ru_stime),
     .printed = (uint64_t)printed,
-    .report = t->has_report ? (uint64_t)(output.st_size - printed) : strlen(reason),
+    .report = strlen(reason) + (t->has_report ? (uint64_t)(output.st_size - printed) : 0),
   };
   tell(&result, sizeof result);
-  tell_part(r->output, 0, t->has_report ? output.st_size : printed);
-  if (!t->has_report) tell(reason, strlen(reason));
+  tell_part(r->output, 0, printed);
+  tell(reason, strlen(reason));
+  if (t->has_report) tell_part(r->output, printed, output.st_size);
   close(r->output);
   r->process = 0;
   running_count--;
 }
 
-// Ends all that run. `signal` is why, or 0 if there is nobody who wants to know.
-static _Noreturn void stop_tests(int signal) {
+// Nobody wants to know how they went.
+static _Noreturn void stop_tests(void) {
   kill_all();
-  for (uint32_t i = 0; i < tw_tests_at_once; i++) {
-    if (!running[i].process) continue;
-    while (waitpid(running[i].process, 0, 0) < 0 && tw_errno() == EINTR) {}
-    struct tw_result result = {.test = running[i].test, .was_interrupted = true};
-    if (signal) tell(&result, sizeof result);
-  }
-  _exit(128 + signal);
+  _exit(128);
 }
 
-// Sleeps until something happens: there is no limit of time, and no reason to look from time to time. Nobody waits for the end of an output, only for that of
-// a process.
+// Somebody interrupts the tests. Those that run say where they are, as that is when one asks why it hangs, and no others start.
+static void ask_tests(int signal) {
+  if (interrupted_by) return;
+  interrupted_by = signal;
+  last_answers = tw_nanoseconds_awake() + 2 * (uint64_t)TW_TEST_SAYS_S * 1000000000;
+  close(asks[1]);
+}
+
+// A test ends by itself at a limit. This is for one that cannot, because it is another program by now, or stands still.
+static uint64_t last_moment(const struct running *r) {
+  uint64_t limit = blocks ? r->started_awake + (uint64_t)TW_TEST_CLOCK_MS * 1000000 + 2 * (uint64_t)TW_TEST_SAYS_S * 1000000000 : UINT64_MAX;
+  return interrupted_by && last_answers < limit ? last_answers : limit;
+}
+// How long nobody has to be ended, in ms, or -1 if that never happens.
+static int end_late_ones(void) {
+  uint64_t next = UINT64_MAX, now = tw_nanoseconds_awake();
+  for (uint32_t i = 0; i < tw_tests_at_once; i++) {
+    struct running *r = &running[i];
+    if (!r->process) continue;
+    uint64_t last = last_moment(r);
+    if (last > now) {
+      next = last < next ? last : next;
+      continue;
+    }
+    struct tw_stopped *s = &told[i].stopped;
+    if (!s->why) *s = (struct tw_stopped){interrupted_by ? TW_WAS_ASKED : TW_TOOK_LONG, (int64_t)(now - r->started_awake) / 1000, 0};
+    kill(-r->process, SIGKILL);
+  }
+  if (next == UINT64_MAX) return -1;
+  uint64_t ms = (next - now) / 1000000 + 1;
+  return ms < INT32_MAX ? (int)ms : INT32_MAX;
+}
+
+// Sleeps until something happens. Nobody waits for the end of an output, only for that of a process.
 static void wait_for_news(void) {
   struct pollfd places[2] = {{.fd = news[0], .events = POLLIN}, {.fd = 0, .events = POLLIN}};
-  if (poll(places, 2, -1) < 0) {
+  if (poll(places, 2, end_late_ones()) < 0) {
     if (tw_errno() != EINTR) give_up("cannot wait for the tests", tw_errno());
     return;
   }
   // `twk` sends nothing, so this is the end of it.
-  if (places[1].revents) stop_tests(0);
+  if (places[1].revents) stop_tests();
   char bytes[64];
   for (ssize_t n; (n = read(news[0], bytes, sizeof bytes)) > 0;) {
     for (ssize_t i = 0; i < n; i++) {
-      if (bytes[i]) stop_tests(bytes[i]);
+      if (bytes[i]) ask_tests(bytes[i]);
     }
   }
   for (uint32_t i = 0; i < tw_tests_at_once; i++) {
@@ -302,15 +350,15 @@ void tw_split_for_tests(const char *reaches) {
   if (stats && strcmp(stats, "0")) tw_say("tests at a time: %u, each goes on from: %s\n", tw_tests_at_once, reaches);
   prepare_to_wait();
   int64_t count = blocks ? blocks : 1;
-  for (int64_t next = 0; next < count || running_count;) {
+  for (int64_t next = 0; (next < count && !interrupted_by) || running_count;) {
     bool has_started = false;
-    if (next < count && running_count < tw_tests_at_once) {
+    if (next < count && !interrupted_by && running_count < tw_tests_at_once) {
       if (start(blocks ? next : -1, &has_started)) return;
       next += has_started;
     }
     if (!has_started) wait_for_news();
   }
-  _exit(0);
+  _exit(interrupted_by ? 128 + interrupted_by : 0);
 }
 
 void tw_tests_begin(void) {

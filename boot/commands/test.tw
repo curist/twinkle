@@ -12,6 +12,7 @@ use @std.testing.{RunStats}
 
 use commands.test_choice
 use commands.test_choice.{Program}
+use commands.test_outcome.{Interruption}
 use commands.test_runs.{of_blocks, of_program}
 use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
@@ -121,7 +122,10 @@ fn counted(passed: Int, failed: Int, left_out: Int) RunStats {
 // ── Test programs ───────────────────────────────────────────────────
 fn run_program(program: Program, forwarded: Vector<String>, parsed: ParseResult) Ran? {
   name := test_choice.shown(program.file, program.root)
-  outcome := try of_program(program.file, [program.file].concat(forwarded), name, parsed)
+  outcome := case try of_program(program.file, [program.file].concat(forwarded), name, parsed) {
+    .Ended(_, outcome) => outcome,
+    .Interrupted(i) => i.say_and_end(false),
+  }
 
   if outcome.report != "" {
     eprintln(outcome.report)
@@ -159,7 +163,8 @@ fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResul
   labels := collect (path, name) in tests {
     "${test_choice.shown(path, root)}: test \"${name}\""
   }
-  outcomes := try of_blocks(root, chosen, labels, parsed)
+  events := try of_blocks(root, chosen, labels, parsed)
+  interruption: Interruption? = .None
 
   // What is shown of the failures, by file.
   failures: Dict<String, Vector<String>> = Dict.new()
@@ -167,7 +172,14 @@ fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResul
   file := ""
   took: Vector<Took> = []
 
-  for outcome, i in outcomes {
+  for event in events {
+    (i, outcome) := case event {
+      .Ended(i, outcome) => (i, outcome),
+      .Interrupted(found) => {
+        interruption = .Some(found)
+        break
+      },
+    }
     (path, name) := tests[i]
     place := test_choice.shown(path, root)
     has_failed := outcome.code != 0
@@ -207,5 +219,10 @@ fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResul
     println("${style.bold(place)}\n${shown.join("\n")}")
   }
 
+  // Not before those that have failed by then.
+  case interruption {
+    .Some(i) => i.say_and_end(!failures.is_empty()),
+    .None => {},
+  }
   .Some(.{ stats: counted(tests.len() - failed, failed, 0), times: long_tests.of(took) })
 }

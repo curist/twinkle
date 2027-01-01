@@ -660,6 +660,8 @@ _Noreturn void tw_exit(int code);
 void tw_start_output(void);
 void tw_flush_output(void);
 bool tw_output_is_left(void);
+// For a thread that ends the program while others may hang: writes what was printed. If somebody has the lock for longer than this, the rest is lost.
+void tw_take_output(int ms);
 // After each call of a C library, which can print by itself.
 void tw_others_print(void);
 void tw_keep_output(void);
@@ -816,6 +818,9 @@ extern struct tw_report {
   const char *message;
   size_t length;
   const struct tw_trace *trace;
+  // In place of an error: where the tasks are (twinkle_where.h), and the name of the top level. The message is a note then, or empty.
+  const struct tw_places *places;
+  const char *top;
 } tw_report;
 extern bool tw_program_runs; // or is only about to start
 // Shows the error and ends the program, which is not needed any more. Everything here stays as it is until then.
@@ -828,7 +833,9 @@ void tw_end_after_try(void);
 _Noreturn void tw_report_plainly(void);
 // Prints it with its trace.
 _Noreturn void tw_report_with_trace(void);
-// What the renderer shows: 0 the message, 1 the addresses, 2 the positions, and from 3 on each table of calls.
+// Shows these places and ends the program, for who ends it already.
+_Noreturn void tw_show_places(const struct tw_places *places, const char *top);
+// What the renderer shows: 0 the message, 1 the addresses, 2 the positions, from 3 on each table of calls, and behind these the title of each place.
 const void *tw_trace_part(int64_t part, size_t *size);
 // Runs `f` on a stack of its own instead of the one in use. It must not return.
 _Noreturn void tw_run_on_new_stack(void (*f)(void));

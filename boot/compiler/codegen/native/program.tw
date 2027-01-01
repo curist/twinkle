@@ -101,7 +101,7 @@ pub type Prepared = .{
 
 /// With checks, and with the functions that start the program.
 pub fn prepare(linked: LinkedModule, starts: Starts) Prepared {
-  linked = checked(linked)
+  linked = checked(linked, starts)
   globals := linked.globals.filter(fn(g) { place_in_state(g).is_none() })
   linked.funcs = .concat(start_functions(linked, globals, starts))
   .{
@@ -132,11 +132,12 @@ fn unsupported(linked: LinkedModule) Vector<String> {
   missing(linked).concat(others)
 }
 
-/// With the places where a task can be asked to stop. A program without tasks needs none.
-pub fn checked(linked: LinkedModule) LinkedModule {
-  case linked.switches {
-    .AtWaits => linked,
-    .Anywhere => with_checks(linked, call_graph(program_of(linked).objects.types.ids, linked)),
+/// With the places where a task or a test can be asked to stop. Other programs need none.
+pub fn checked(linked: LinkedModule, starts: Starts) LinkedModule {
+  if linked.switches == .Anywhere or starts.can_be_asked() {
+    with_checks(linked, call_graph(program_of(linked).objects.types.ids, linked))
+  } else {
+    linked
   }
 }
 

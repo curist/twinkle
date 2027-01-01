@@ -65,6 +65,9 @@ shown if it fails, and with `--verbose` always. It is an error if no test is cho
 `--filter` and `--verbose` are the same as the environment variables `TWK_TEST_FILTER` and
 `TWK_TEST_REPORT=verbose`. Tests have no input.
 
+A test block that does not end is stopped and has failed: after 10 s of work of its process, or after 60 s by the clock if it mostly waits. The native `twk` then shows each of its tasks, what it waits
+for and where it is, and does the same for the tests that are running when you press Ctrl-C. These limits cannot be changed, and programs with suites have none.
+
 After the failures and before the last line stand the tests that took much of the time, if there are any:
 
 ```text
@@ -73,8 +76,7 @@ Took long:
   4.0 s  10%  src/net.tw: test "reconnects" (worked 30 ms)
 ```
 
-These are the tests that took at least 5 percent of the run and at least 100 ms, so there are mostly none and never more than 20 of them. Nobody passes or
-fails by the clock. The whole is the sum over all tests of all blocks and programs, which is more than the clock shows when several run at the same
+These are the tests that took at least 5 percent of the run and at least 100 ms, so there are mostly none and never more than 20 of them. It only informs. The whole is the sum over all tests of all blocks and programs, which is more than the clock shows when several run at the same
 time. Starting a program and compiling are not in it. `worked` is there for a test block that took more than four times as long as its process used a processor: it waited, for
 something outside, for a time to pass, or for other programs on a busy machine. The native `twk` counts the programs that a test starts and waits for as its
 own work, and the one from npm does not. In a program with suites nobody knows this for each test. Such a program has a line for itself if

@@ -11,7 +11,7 @@ All of this goes for both ways:
 - What a test changes, prints or ends is its own (tests/own.tw). They run at the same time: two of them wait for each other.
 - The program splits before the first thing that reaches outside, and the values that come after that are made in each test.
 - How long a test took and how little it worked is in the list of those that took long, and what a test program says about its own tests too.
-- Who interrupts `twk` or ends it leaves no test behind. All processes have the same pipe open, and its end is that of the last one.
+- Who interrupts `twk` or ends it leaves no test behind, and is told where the tests were. What a test says at its limit is for test_limits_check.py. All processes have the same pipe open, and its end is that of the last one.
 - A test without an end does not keep the others from theirs, and a limit of the shell for processor time ends it alone.
 
 And for one of them: a test that leaves a process behind does not wait for it, and a full memory says whose share it was. From memory it needs no C compiler
@@ -60,6 +60,8 @@ WAITS = '''use @std.fs
 fn wait() {
   fs.write_text("there", "x").unwrap()
   _ := fs.read_text("never")
+  // So that this is not the last call, for which the C compiler leaves no trace.
+  println("never")
 }
 
 test "waits" {
@@ -118,7 +120,7 @@ MISTAKES = [
     ('tests print into the same file', T, r'\.output = new_output\(\)', '.output = r == running ? new_output() : dup(running->output)',
      'prints much: |prints as well: |the last one: '),
     ('a result has the number of another test', T, r'\.test = r->test,\n', '.test = blocks - 1 - r->test,\n', 'the last one: '),
-    ('nobody waits for the last tests', T, r'next < count \|\| running_count;', 'next < count;', 'the last one: '),
+    ('nobody waits for the last tests', T, r'\(next < count && !interrupted_by\) \|\| running_count;', 'next < count && !interrupted_by;', 'the last one: '),
     ('two tests have the same random numbers', T, r'  TW_STATE->room\.thread->random_left = 0;\n', '', 'the same random numbers'),
     ('what is printed stays in the program', T, r'  if \(blocks\) setvbuf\(stdout, 0, _IOLBF, 0\);\n', '', 'a signal: prints'),
     ('an end in C is right', T, r'!\(t->at_end && !code\)', 'code', 'an end in C: '),
@@ -137,7 +139,7 @@ MISTAKES = [
     ('nobody knows how long a test took', T, r'\.took = .*,\n', '.took = 0,\n', 'the times: '),
     ('a test that waits seems to work', T, r'\.worked = .*,\n', '.worked = (int64_t)1 << 40,\n', 'the times: '),
     ('what a program says about times is lost', T, r' \|\| tw_write_all\(notes, times, size\)', '', 'the times: '),
-    ('who runs the tests is interrupted alone', T, r'      if \(bytes\[i\]\) stop_tests\(bytes\[i\]\);\n', '      if (bytes[i]) kill_all(), _exit(128 + bytes[i]);\n',
+    ('who runs the tests is interrupted alone', T, r'      if \(bytes\[i\]\) ask_tests\(bytes\[i\]\);\n', '      if (bytes[i]) kill_all(), _exit(128 + bytes[i]);\n',
      'nobody says which tests were running'),
 ]
 
@@ -302,8 +304,10 @@ def main():
             return p.returncode, re.sub('^tests at a time.*\n', '', err)
 
         def interrupted(project, end, code):
+            """Each test that was running has its name there, and below it where it was."""
             got = ended(project, end)
-            want = code, ''.join(f'interrupted while this was running: waits.tw: test "{name}"\n' for name in ('waits', 'waits too'))
+            want = code, ''.join(f'interrupted while this was running: waits.tw: test "{name}"\n    the test is in a call of C or of the system\n      at wait (waits.tw:5:8)\n'
+                                 f'      at test "{name}" (waits.tw:{line}:3)\n' for name, line in (('waits', 11), ('waits too', 15)))
             return '' if (got[0], got[1].lstrip('\n')) == want else f'nobody says which tests were running: {got}'
 
         def one_way(right):

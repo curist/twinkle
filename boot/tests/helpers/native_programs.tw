@@ -170,7 +170,7 @@ fn compiled_all(make: MakeAll, switches: Switches, source: String, cases: Vector
 
   // With tasks it has all that programs without them have, and more.
   linked.switches = switches
-  linked = checked(linked)
+  linked = checked(linked, .Once)
   hand := case switches {
     .Anywhere => by_hand.functions.concat(by_hand.with_checks),
     .AtWaits => by_hand.functions,

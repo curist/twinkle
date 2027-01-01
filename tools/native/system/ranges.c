@@ -37,7 +37,7 @@ static uint32_t in_lines(void) {
 static bool waits(int mate) {
   tw_lock_tasks();
   const struct task *t = ((struct tw_task *)tasks[mate])->runs;
-  bool so = t && t->state == IN_CHANNEL;
+  bool so = t && is_in_channel(t);
   tw_unlock_tasks();
   return so;
 }

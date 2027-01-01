@@ -59,7 +59,7 @@ fn known(module: String) Vector<HostFunction> {
       ("rename", [.Anyref, .Anyref], [.Anyref]),
       ("run_image", [.Anyref, .Anyref], [.Anyref]),
       ("run_process", [.Anyref, .Anyref, .Anyref], [.Anyref]),
-      ("run_test", [.I64, .I64, .Anyref], [.Anyref]),
+      ("run_test", [.I64, .I64], [.Anyref]),
       ("run_wasm", [.Anyref, .Anyref, .Anyref], [.I64]),
       ("runs_images", [], [.I32]),
       ("runs_wasm", [], [.I32]),

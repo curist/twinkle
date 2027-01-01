@@ -81,7 +81,7 @@ MISTAKES = [
      r'\n    if \(!t->call\.of\) add_words\(\(char \*\)t->registers,', '\n    if (t == tw_stopper) add_words((char *)t->registers,', 'is lost'),
     ('what a call reads outside is not looked at', 'O2', 'reads', 'twinkle_heap.c', r'\n    add_words\(\(char \*\)&t->reads[^\n]*', '', 'is lost'),
     ('the handler of faults takes every thread for one of ours', 'O2', 'foreign', 'twinkle_stacks.c',
-     r'if \(here - \(uintptr_t\)t->fault_stack >= FAULT_STACK\) continue;', '', 'the handler of faults touched memory'),
+     r'if \(here - \(uintptr_t\)t->fault_stack < FAULT_STACK\) return t;', 'return t;', 'the handler of faults touched memory'),
     ('two threads end the program', 'O2', 'two_errors', 'twinkle.c', r'(?s)  tw_give_output\(\);\n#ifdef.*?pause\(\);\n', '', 'another thread ends the program already'),
     ('one that ends too late keeps the lock of the output', 'O2', 'two_errors', 'twinkle.c', r'\n  tw_give_output\(\);', '', 'never goes on has the lock of the output'),
     ('a thread gets objects to mark, and nobody wakes it', 'O2', 'marks', 'twinkle_marking.c', r'\n    tw_wake_up\(other\);', '', 'has objects to mark, and nobody told it'),
