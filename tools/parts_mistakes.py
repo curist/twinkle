@@ -27,7 +27,7 @@ BYTES = 'compiler/codegen/wasm.tw'
 GENERIC = 'compiler/monomorphize.tw'
 FILES = 'compiler/query/files.tw'
 C_MODULE = 'compiler/codegen/c/module.tw'
-MACHINE_CODE = 'compiler/codegen/native/program.tw'
+MACHINE_CODE = 'compiler/codegen/native/inline_choice.tw'
 ANALYSIS = 'compiler/query/analyze.tw'
 
 MISTAKES = [
@@ -107,11 +107,11 @@ MISTAKES = [
     ('a check keeps what it finds of a module', ANALYSIS,
      '      keep: fn(_, _) {\n        {}\n      },\n      changes: fn(_) {\n        []\n      },',
      '      keep: fn(_, found) { found.changes },\n      changes: fn(changes) { changes },'),
-    ('one task makes machine code', MACHINE_CODE, 'parts.map(prepared.ours,', 'prepared.ours.map('),
+    ('one task makes machine code', MACHINE_CODE, '  parts.map(\n    left,\n', '  left.map(\n'),
     ('functions of machine code are in the order in which they are finished', MACHINE_CODE,
-     'for made in parts.map(prepared.ours, fn(f) { make(f, known) }) {',
-     'finished := Cell.new([])\n  _ := parts.map(prepared.ours, fn(f) {\n    made := make(f, known)\n'
-     '    finished.update(fn(all) { all.append(made) })\n    made\n  })\n  for made in finished.get() {'),
+     '  parts.map(\n    left,\n    fn(i) {\n      d := done[place[i]]._1\n      case d.later {',
+     '  finished := Cell.new([])\n  _ := parts.map(\n    left,\n    fn(i) {\n      finished.update(fn(all) { all.append(i) })\n    },\n'
+     '  )\n  finished.get().map(\n    fn(i) {\n      d := done[place[i]]._1\n      case d.later {'),
 ]
 
 if __name__ == '__main__':

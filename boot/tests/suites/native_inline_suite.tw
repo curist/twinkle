@@ -1,0 +1,475 @@
+// Functions in place of calls of them, on SSA: what they give stays the same, and so does what happens on the way.
+//
+// tools/inlining_mistakes.py has the mistakes.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.check_ssa.{check_ssa}
+use compiler.codegen.native.inline_choice.{Limits, chosen}
+use compiler.codegen.native.inline_order.{callees_first}
+use compiler.codegen.native.make_ssa.{Signatures, program_of}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use tests.helpers.collections
+use tests.helpers.left_out.{with_signatures}
+use tests.helpers.machine_code
+use tests.helpers.many_arguments
+use tests.helpers.native_programs
+use tests.helpers.numbers
+use tests.helpers.random_numbers.{random_functions}
+use tests.helpers.records
+use tests.helpers.run_ssa
+use tests.helpers.run_ssa.{Number, Outcome, agree}
+
+/// All that there is an order for goes in place.
+everything: Limits = .{
+  in_loop: 100000,
+  outside: 100000,
+  single: 100000,
+  growth: 100000,
+  bodies_as_made: false,
+}
+
+/// The usual ones, as many as can be, and with everything that is left out because it is known.
+ways: Vector<Limits> = {
+  again := everything
+  again.bodies_as_made = true
+  [chosen, everything, again]
+}
+
+// ── The same results ───────────────────────────────────────────────────
+
+fn calls_in(functions: Vector<Function>) Int {
+  count := 0
+  for f in functions {
+    for b in f.blocks {
+      for s in b.steps {
+        case s.op {
+          .Call(.Known(_), _) => count = .inc(),
+          _ => {},
+        }
+      }
+    }
+  }
+  count
+}
+
+fn checked(functions: Vector<Function>, signatures: Signatures) Result<Void, String> {
+  for f in functions {
+    signatures[f.name] = f.signature()
+  }
+  for f in functions {
+    try check_ssa(f, signatures)
+  }
+  .Ok
+}
+
+fn test_programs() Result<Void, String> {
+  for sample in [
+    (numbers.source, numbers.cases),
+    (records.source, records.cases),
+    (collections.source, collections.cases.concat(collections.cases_at_indices())),
+    (many_arguments.source, many_arguments.cases),
+  ] {
+    (source, cases) := sample
+    apart := try native_programs.compiled(source, cases)
+    program := native_programs.program(apart.functions)
+    want := cases.map(fn(c) { native_programs.run(apart, program, c) })
+    for limits in ways {
+      in_place := try native_programs.compiled_in_place(source, cases, limits)
+      try checked(in_place.functions, in_place.signatures)
+      try assert.ok(
+        in_place.functions.len() < apart.functions.len(),
+        "every function is still needed",
+      )
+      program = native_programs.program(in_place.functions)
+      for c, i in cases {
+        got := native_programs.run(in_place, program, c)
+        try assert.ok(
+          agree(got, want[i]),
+          "${c.call_source()} gives ${got.text()}, and not ${want[i].text()}",
+        )
+      }
+    }
+  }
+  .Ok
+}
+
+fn in_place(functions: Vector<FuncDef>, kept: Vector<String>, limits: Limits) Result<
+  Vector<Function>,
+  String,
+> {
+  native_programs.in_place(functions, kept, program_of(machine_code.linked(functions)), limits)
+}
+
+fn test_random_functions() Result<Void, String> {
+  funcs := random_functions(11, 60)
+  last := collect f, i in funcs {
+    if i % 3 != 2 {
+      continue
+    }
+    f.name
+  }
+  apart := try machine_code.in_ssa(funcs)
+  program := native_programs.program(apart)
+  for limits in ways {
+    found := try in_place(funcs, last, limits)
+    try checked(found, with_signatures(Dict.new()))
+    try assert.ok(calls_in(found) < calls_in(apart), "all calls are still there")
+    changed := native_programs.program(found)
+    args: Vector<Number> = [.I(5), .I(-3), .F(2.5), .I(1)]
+    for name in last {
+      try assert.ok(agree(run_ssa.run(changed, name, args), run_ssa.run(program, name, args)), name)
+    }
+  }
+  .Ok
+}
+
+// ── Single functions ───────────────────────────────────────────────────
+
+fn n(x: Int) Instr {
+  .I64Const(x)
+}
+
+fn func(name: String, params: Int, body: Vector<Instr>) FuncDef {
+  i64: ValType = .I64
+  .{ name, params: Vector.make(params, i64), results: [.I64], locals: [.I64], body }
+}
+
+/// `f` calls others. `left` are the functions that are still there besides `f`.
+type Sample = .{
+  name: String,
+  functions: Vector<FuncDef>,
+  left: Vector<String>,
+  gives: Vector<(Int, Int, Outcome)>,
+}
+
+fn gives(x: Int, y: Int, result: Int) (Int, Int, Outcome) {
+  (x, y, .Gives([.I(result)]))
+}
+
+samples: Vector<Sample> = [
+  .{
+    name: "one place that returns, which is not the last block",
+    functions: [
+      func("f", 2, [.LocalGet(0), .Call("g"), .LocalGet(1), .I64Add]),
+      func(
+        "g",
+        1,
+        [
+          .LocalGet(0),
+          n(0),
+          .I64GtS,
+          .If(.None, [.LocalGet(0), n(2), .I64Mul, .Return], []),
+          .Unreachable,
+        ],
+      ),
+    ],
+    left: [],
+    gives: [gives(3, 4, 10), (-1, 4, .Trapped(.Unreachable))],
+  },
+  .{
+    name: "several places that return, in a loop",
+    functions: [
+      func(
+        "f",
+        2,
+        [
+          .Loop(
+            "again",
+            .None,
+            [
+              .LocalGet(2),
+              .LocalGet(0),
+              .Call("g"),
+              .I64Add,
+              .LocalSet(2),
+              .LocalGet(0),
+              n(1),
+              .I64Sub,
+              .LocalTee(0),
+              n(0),
+              .I64GtS,
+              .BrIf("again"),
+            ],
+          ),
+          .LocalGet(2),
+          .LocalGet(1),
+          .I64Add,
+        ],
+      ),
+      func(
+        "g",
+        1,
+        [
+          .LocalGet(0),
+          n(3),
+          .I64GtS,
+          .If(.None, [n(100), .Return], []),
+          .LocalGet(0),
+          n(2),
+          .I64Eq,
+          .If(.None, [n(20), .Return], []),
+          n(1),
+        ],
+      ),
+    ],
+    left: [],
+    // 5 and 4, 3, 2, 1.
+    gives: [gives(5, 7, 229), gives(1, 0, 1)],
+  },
+  .{
+    name: "a body with a loop, twice in one block",
+    functions: [
+      func("f", 2, [.LocalGet(0), .Call("g"), .LocalGet(1), .Call("g"), n(1000), .I64Mul, .I64Add]),
+      func(
+        "g",
+        1,
+        [
+          .Loop(
+            "again",
+            .None,
+            [
+              .LocalGet(1),
+              .LocalGet(0),
+              .I64Add,
+              .LocalSet(1),
+              .LocalGet(0),
+              n(1),
+              .I64Sub,
+              .LocalTee(0),
+              n(0),
+              .I64GtS,
+              .BrIf("again"),
+            ],
+          ),
+          .LocalGet(1),
+        ],
+      ),
+    ],
+    left: [],
+    gives: [gives(3, 4, 10006), gives(1, 1, 1001)],
+  },
+  .{
+    name: "arguments that nobody reads are still calculated, and before the body",
+    functions: [
+      func("f", 2, [n(10), .LocalGet(0), .I64DivS, .LocalGet(1), .Call("g")]),
+      func("g", 2, [n(10), .LocalGet(1), .I64RemS]),
+    ],
+    left: [],
+    gives: [gives(2, 4, 2), (0, 0, .Trapped(.DivisionByZero)), (1, 0, .Trapped(.RemainderByZero))],
+  },
+  .{
+    name: "a call at the end of a body comes back to the caller",
+    functions: [
+      func("f", 2, [.LocalGet(0), .Call("g"), .LocalGet(1), .Call("g"), .I64Sub]),
+      func("g", 1, [.LocalGet(0), .ReturnCall("h")]),
+      // In no place, since it calls itself.
+      func(
+        "h",
+        1,
+        [
+          .LocalGet(0),
+          n(0),
+          .I64LeS,
+          .If(.Some(.I64), [n(0)], [.LocalGet(0), .LocalGet(0), n(1), .I64Sub, .Call("h"), .I64Add]),
+        ],
+      ),
+    ],
+    left: ["h"],
+    gives: [gives(4, 2, 7)],
+  },
+  .{
+    name: "a call at the end of the caller, of a function that returns in several places",
+    functions: [
+      func("f", 2, [.LocalGet(0), .LocalGet(1), .ReturnCall("g")]),
+      func(
+        "g",
+        2,
+        [.LocalGet(0), .LocalGet(1), .I64LtS, .If(.None, [.LocalGet(1), .Return], []), .LocalGet(0)],
+      ),
+    ],
+    left: [],
+    gives: [gives(4, 2, 4), gives(4, 5, 5)],
+  },
+  .{
+    name: "calls where all ways end in an error stay",
+    functions: [
+      func(
+        "f",
+        2,
+        [
+          .LocalGet(0),
+          n(0),
+          .I64LtS,
+          .If(.None, [.LocalGet(1), .Call("g"), .Drop, .Unreachable], []),
+          .LocalGet(1),
+        ],
+      ),
+      func("g", 1, [n(10), .LocalGet(0), .I64DivS]),
+    ],
+    left: ["g"],
+    gives: [gives(1, 5, 5), (-1, 5, .Trapped(.Unreachable)), (-1, 0, .Trapped(.DivisionByZero))],
+  },
+  .{
+    name: "of two that call each other one stays",
+    functions: [
+      func("f", 2, [.LocalGet(0), .Call("even"), .LocalGet(1), .I64Add]),
+      func(
+        "even",
+        1,
+        [
+          .LocalGet(0),
+          .I64Eqz,
+          .If(.Some(.I64), [n(1)], [.LocalGet(0), n(1), .I64Sub, .Call("odd")]),
+        ],
+      ),
+      func(
+        "odd",
+        1,
+        [
+          .LocalGet(0),
+          .I64Eqz,
+          .If(.Some(.I64), [n(0)], [.LocalGet(0), n(1), .I64Sub, .Call("even")]),
+        ],
+      ),
+    ],
+    left: ["even"],
+    gives: [gives(6, 10, 11), gives(7, 10, 10)],
+  },
+]
+
+fn test_samples() Result<Void, String> {
+  problems: Vector<String> = []
+  for s in samples {
+    for limits in ways {
+      found := try in_place(s.functions, ["f"], limits)
+      try checked(found, with_signatures(Dict.new())).map_err(fn(text) {
+        "${s.name}: ${text}"
+      })
+      names := found.map(fn(f) { f.name })
+      want := ["f"].concat(s.left)
+      if names != want {
+        problems = .append("${s.name}: ${names} are left, and not ${want}")
+      }
+      for expected in s.gives {
+        (x, y, result) := expected
+        got := run_ssa.run(native_programs.program(found), "f", [.I(x), .I(y)])
+        if !agree(got, result) {
+          problems = .append("${s.name}: ${got.text()} for ${x} and ${y}, and not ${result.text()}")
+        }
+      }
+    }
+  }
+  assert.equal(problems, [])
+}
+
+// A `Check` is where a task can be stopped. Those of a body are there as often as the body is.
+fn test_checks_stay() Result<Void, String> {
+  checks := fn(functions: Vector<Function>) {
+    functions.fold(
+      0,
+      fn(n, f) {
+        f.blocks.fold(n, fn(n, b) { n + b.steps.filter(fn(s) { s.op == .Check }).len() })
+      },
+    )
+  }
+  loop := func(
+    "g",
+    1,
+    [
+      .Loop(
+        "again",
+        .None,
+        [
+          .Call("tw_check"),
+          .LocalGet(0),
+          n(1),
+          .I64Sub,
+          .LocalTee(0),
+          n(0),
+          .I64GtS,
+          .BrIf("again"),
+        ],
+      ),
+      .LocalGet(0),
+    ],
+  )
+  f := func("f", 2, [.LocalGet(0), .Call("g"), .LocalGet(1), .Call("g"), .I64Add])
+  found := try in_place([f, loop], ["f"], everything)
+  assert.equal((found.len(), checks(found)), (1, 2))
+}
+
+// ── The order ──────────────────────────────────────────────────────────
+
+// Random graphs, many of them with circles.
+fn test_callees_come_first() Result<Void, String> {
+  seed := 7
+  for _ in 0..200 {
+    count := 1 + seed % 12
+    functions: Vector<FuncDef> = []
+    for i in 0..count {
+      body: Vector<Instr> = []
+      for k in 0..seed / 7 % 4 {
+        seed = (seed * 48271 + k) % 2147483647
+        body = .concat([.Call("f${seed % count}"), .Drop])
+      }
+      seed = (seed * 48271 + i) % 2147483647
+      functions = .append(func("f${i}", 0, body.append(n(1))))
+    }
+    order := callees_first(functions)
+    all := collect i in 0..count {
+      i
+    }
+    try assert.equal(order.functions.sort(), all)
+    place := Vector.make(count, 0)
+    for i, k in order.functions {
+      place[i] = k
+    }
+    for calls, i in order.calls {
+      for callee in calls {
+        try assert.ok(place[callee] < place[i], "f${callee} is finished too late for f${i}")
+      }
+    }
+    for f, i in functions {
+      for instr in f.body {
+        case instr {
+          .Call(name) => {
+            callee := functions.map(fn(f) { f.name }).position(fn(other) { other == name }).unwrap()
+            try assert.ok(
+              order.calls[i].contains(callee) or order.breaks_circle[callee],
+              "nobody knows that ${f.name} calls ${name}",
+            )
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  .Ok
+}
+
+// What is a value, or has two calls, has to stay somewhere else.
+fn test_only_call() Result<Void, String> {
+  one := func("one", 0, [n(1)])
+  two := func("two", 0, [n(2)])
+  value := func("value", 0, [n(3)])
+  f := func(
+    "f",
+    0,
+    [.Call("one"), .Call("two"), .Call("two"), .Call("value"), .RefFunc("value"), .Drop],
+  )
+  order := callees_first([f, one, two, value])
+  assert.equal((order.sites, order.is_value), ([0, 1, 2, 1], [false, false, false, true]))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("functions in place of calls")
+    .test("samples", test_samples)
+    .test("programs", test_programs)
+    .test("random functions", test_random_functions)
+    .test("checks whether a task has to stop stay", test_checks_stay)
+    .test("callees come first", test_callees_come_first)
+    .test("the only call of a function", test_only_call)
+}
