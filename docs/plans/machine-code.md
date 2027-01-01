@@ -92,8 +92,8 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
 - **`twk run` runs from memory and compiles each time** (the author, 2026-12-31). No file, no signature, no store that has to notice what changed. `twk build` writes the same code into a program file.
   - **Compiling each time is what happens today:** Twinkle and C of an unchanged program are made again, and only clang's part comes from the store. On a busy machine an unchanged small program took 0.14 s that way.
   - **One code generator.** Only the last step differs: put the pieces and addresses into memory, or into a file. The native tests run both ways, so that they cannot drift apart.
-  - **The program needs a process of its own** (proposal), since the collector and the scheduler of the compiler are already at work in theirs. `twk` splits at the start, before it has threads. One half compiles and hands over the code, then it ends and its memory is free. The other
-    half waits, and becomes the program. It is the process that was started, so terminal, signals and exit code are right without anybody in between.
+  - **The program needs memory of its own,** since the collector and the scheduler of the compiler are already at work in theirs. So `twk` starts itself again in the same process, with the finished code as an open file. The first proposal was to split at the
+    start and let one half compile. [Running from memory](../design/running-from-memory.md) compares the two, and has the whole design: what `twk` carries, what goes through C meanwhile, and in which steps.
   - **macOS allows it, and it starts much faster than a file** (trial of 2026-12-31, `tools/native/trials/code_in_memory.c`, macOS 27 on arm64, a busy machine):
     - Memory with `MAP_JIT` works in a plain program, on several threads, and in the process that waited while the other half made the code.
     - A release with Apple's hardened runtime needs the entitlement `com.apple.security.cs.allow-jit`. Without it `mmap` refuses. With it all works, signed on this machine. A notarized release was not tried.
@@ -101,7 +101,7 @@ It begins after the C backend is in `main`, and when the author says so. Sizes a
     - 1 MB of code was in place after less than 0.5 ms. Starting a new program file took 220 ms the first time and 8 ms the second, and signing it with `codesign` 38 ms.
     - Linux was not tried.
   - **To find out in stage 3:** the runtime inside of `twk` is compiled for the types of the compiler. It has to take the tables of another program.
-  - **To find out in stage 5:** installed C libraries through `dlopen`, and stack traces and debuggers without a file. `twk test` can go the same way.
+  - **To find out in stage 5:** how installed C libraries are found and called, which [needs a design of its own](../design/running-from-memory.md#c-libraries). `twk test` goes the same way as `twk run`, and starts `twk` as another process.
 - **The bigger half is not the machine code** but stages 5 and 6: files, signatures, traces and a second processor.
 
 ## First numbers
@@ -559,7 +559,7 @@ Found on the way. After the present round is merged:
 ### Still missing
 
 Calls of C libraries, `twk test` (which also needs something before each call that others can notice, `TW_OUTSIDE_CALL`), `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
-`twk run` does not use any of this yet.
+`twk run` does not use any of this yet. [Running from memory](../design/running-from-memory.md) says what is left for that.
 
 ## Later: code that is added to a running program
 
