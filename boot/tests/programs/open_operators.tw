@@ -218,10 +218,10 @@ test "the parameters of a closure" {
     (
       "fn(x, y) { x < y }",
       "r := f(true, false)",
-      ["type argument `Bool` does not satisfy `Ord` required by `<`"],
+      ["`<` does not work on `Bool`, which does not satisfy `Ord`"],
     ),
     ("fn(x) { x + 1 }", "r := f(b)", []),
-    ("fn(x) { x + 1 }", "r := f(true)", ["arithmetic operator not supported for `Bool`"]),
+    ("fn(x) { x + 1 }", "r := f(true)", ["`+` does not work on `Bool` and `Int`"]),
     ("fn(x) { -x }", "r := f(true)", ["negation not supported for `Bool`"]),
     ("fn(x) { x + 1 }", "", []),
     ("fn(x) {\n y: Float = -x\n x.to_string() }", "r := f(1.0)", []),
@@ -323,7 +323,10 @@ test "a short form as the other operand" {
 
   for (body, expected) in [
     ("f := fn() { .On == .On }", "nothing here tells the type of `.On`"),
-    ("c := Cell.new([])\nf := fn() { c.get()[0] == .Up }\nc.set([E.On])", "unknown variant .Up"),
+    (
+      "c := Cell.new([])\nf := fn() { c.get()[0] == .Up }\nc.set([E.On])",
+      "type `E` has no variant `Up`",
+    ),
   ] {
     found := messages("type E = { On, Off(Int) }\n${body}")
 

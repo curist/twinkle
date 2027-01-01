@@ -614,6 +614,11 @@ pub fn declared_names(item: Item) Vector<String> {
   }
 }
 
+/// The names that other modules can import.
+pub fn exported_names(module: Module) Vector<String> {
+  module.items.flat_map(declared_names).filter(fn(name) { module.declared(name) == .Exported })
+}
+
 /// The names that `bound_names` gives, each with its place.
 pub fn bound_variables(stmt: Stmt) Vector<(String, Span)> {
   case stmt {

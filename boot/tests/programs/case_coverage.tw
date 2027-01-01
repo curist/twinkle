@@ -60,7 +60,7 @@ test "complete" {
 fn assert_missing(text: String) Void!String {
   found := errors_of(text)
   try assert.equal(found.len(), 1)
-  assert.is_true(found[0].starts_with("non-exhaustive match on "))
+  assert.is_true(found[0].starts_with("this `case` does not handle every "))
 }
 
 // The added arms make each of them complete.

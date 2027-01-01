@@ -557,7 +557,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn first<C: IndexRead<Int, String>>(c: C) Int { c.len() }"
         msgs := try resolve_errs(src)
-        try assert.str_contains(msgs[0], "`IndexRead` expects 1 type argument(s), but got 2")
+        try assert.str_contains(msgs[0], "`IndexRead` expects 1 type argument, got 2")
         .Ok
       },
     )

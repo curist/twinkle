@@ -886,7 +886,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(result.diagnostics.len() > 0)
         try assert.equal(result.diagnostics[0].uri, entry)
         try assert.equal(result.diagnostics[0].stage, "import")
-        try assert.str_contains(result.diagnostics[0].message, "Cannot resolve module")
+        try assert.str_contains(result.diagnostics[0].message, "there is no module")
         .Ok
       },
     )

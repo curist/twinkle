@@ -61,10 +61,7 @@ test "a type of a module that is not imported" {
     ("other", "pub fn f() Int {\n  x: Shape = .Circle\n  1\n}\n"),
     shape,
   ])
-  try assert.equal(
-    messages(r),
-    ["undefined type `Shape`", "nothing here tells the type of `.Circle`"],
-  )
+  try assert.equal(messages(r), ["undefined type `Shape`"])
 }
 
 // While an import has errors, nothing is known of a module. Once it is as before, all is there again.

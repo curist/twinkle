@@ -26,6 +26,7 @@ use .mono_type.{
 use .needs.{Need}
 use .query.type_registry
 use .query.type_registry.{TypeRegistry}
+use .similar_names
 
 // ── Resolved Types ──────────────────────────────────────────────────
 pub type ResolvedField = .{ name: String, ty: MonoType }
@@ -2388,7 +2389,7 @@ fn resolve_extern_function_decl(env: ResolvedEnv, decl: ExternFunctionDecl) Reso
         }
       },
       .None => {
-        diags = .append(.Error(.MissingTypeAnnotation(.{ span: param.span })))
+        diags = .append(.Error(.MissingTypeAnnotation(.{ span: param.span, name: param.name })))
         .ErrorType
       },
     }
@@ -2450,7 +2451,7 @@ fn resolve_function_decl(env: ResolvedEnv, decl: FunctionDecl) ResolveResult {
         }
       },
       .None => {
-        diags = .append(.Error(.MissingTypeAnnotation(.{ span: param.span })))
+        diags = .append(.Error(.MissingTypeAnnotation(.{ span: param.span, name: param.name })))
         .ErrorType
       },
     }
@@ -2644,6 +2645,14 @@ fn import_binding_name(name: String, alias: String?) String {
   }
 }
 
+/// The error for a type `name` that does not exist.
+pub fn undefined_type(env: ResolvedEnv, name: String, type_vars: Vector<String>, span: Span) diag.ErrorDiag {
+  known := ["Int", "Float", "Bool", "Byte", "String", "Void", "Never", "Vector", "Dict"]
+    .concat(type_vars)
+    .concat(env.type_bindings.keys())
+  .UndefinedType(.{ span, name, similar: similar_names.closest(name, known) })
+}
+
 fn resolve_single_name(
   env: ResolvedEnv,
   name: String,
@@ -2731,7 +2740,7 @@ fn resolve_single_name(
       // unexpanded alias TypeId would mismatch the underlying nominal type.
       type_ok(env.expand_alias_named(MonoType.Named(entry.id, args), 0))
     },
-    .None => type_err(.Error(.UndefinedType(.{ span: s, name }))),
+    .None => type_err(.Error(env.undefined_type(name, type_vars, s))),
   }
 }
 
@@ -3192,7 +3201,8 @@ pub fn ty_to_string_named(ty: MonoType, name_of: fn(TypeId) String?) String {
     .ExternRef(tid) => name_of(tid).unwrap_or("ExternRef(${tid.id})"),
     .Never => "Never",
     .Var(n) => shown_type_var(n),
-    .MetaVar(id) => "?${id}",
+    // Not known, so there is nothing to tell apart.
+    .MetaVar(_) => "_",
     .Vector(inner) => "Vector<${shown(inner)}>",
     .Dict(k, v) => "Dict<${shown(k)}, ${shown(v)}>",
     .Optional(inner) => case inner {

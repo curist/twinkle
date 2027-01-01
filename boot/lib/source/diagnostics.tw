@@ -19,11 +19,110 @@ pub type Severity = { Error, Warning, Hint, Info }
 pub type GenericDiag = .{ span: Span, message: String, help_lines: Vector<String> }
 
 pub type MissingImportReason = {
-  NotThere,
+  // `similar` is a name that it does export.
+  NotThere(.{ similar: String? }),
   // `in_library` is set if the module comes with the compiler, so that the user cannot edit it.
   Private(.{ in_library: Bool }),
   // The module exports it in this extern block.
   InExtern(String),
+}
+
+/// What can be said of a name that is not known.
+pub type NameHint = {
+  NoHint,
+  // Something else has nearly this name.
+  Similar(String),
+  // It is a variant of this type, written without a dot.
+  VariantOf(String),
+  // It is assigned to, as if it was declared.
+  Assigned,
+  // There is a module `@std.name`, and the name is used as one.
+  LibraryModule,
+}
+
+/// Something that is written as in another language, and not valid here.
+pub type Habit = {
+  // A word that has no meaning here at all, as `while`, where nothing is called that.
+  Word(String),
+  // `let x = 1`, with the word and the name.
+  Declaration(.{ word: String, name: String }),
+  // `fn f() -> Int` or `fn f(): Int`, with what stands before the type.
+  ResultMark(String),
+  // `x => x + 1`, with the parameters.
+  ArrowFunction(String),
+  // `(Int) => Int` as a type.
+  ArrowFunctionType,
+  // `fn f() ()`
+  EmptyTupleResult,
+  // `x += 1`, with the variable and the operator.
+  CompoundAssignment(.{ target: String, operator: String }),
+  // `x++`
+  Step(.{ target: String, operator: String }),
+  // `a ? b : c`
+  Ternary,
+  // `f()?` in place of `try f()`.
+  QuestionMark,
+  // `a?.b`
+  OptionalChain,
+  // `a ?? b`
+  DefaultOperator,
+  // `{ x: 1 }`, maybe behind a type.
+  RecordWithoutDot(.{ type_name: String }),
+  // `type P = { x: Int }`
+  RecordTypeWithoutDot,
+  // `{ "a": 1 }`
+  DictLiteral,
+  // `.{ x = 1 }`
+  FieldWithEquals,
+  // `.{ ...p, x: 1 }`
+  Spread,
+  // `[Int]` or `Int[]` as a type, with the element.
+  VectorType(String),
+  // `x[Int]` or `Vector<Int>.new()`: type arguments where a value is used.
+  TypeArguments,
+  // `fn f[T](x: T)`
+  TypeParameterBrackets,
+  // `1 -> ...` in a `case`.
+  ThinArmArrow,
+  // `1 | 2 => ...` in a `case`.
+  PatternAlternatives,
+  // `n if n > 1 => ...` in a `case`.
+  PatternCondition,
+  RecordPattern,
+  VectorPattern,
+  EqualsBody,
+  // `if let .Some(x) = y`
+  PatternInCondition,
+  // `#` or `/*`
+  Comment(String),
+  // An operator that does not exist, as `**`.
+  Operator(String),
+  // `` `text` `` or `f"text"`
+  TextQuotes(String),
+  // `f(name: value)`
+  NamedArgument,
+  // `fn f(x: Int = 1)`
+  DefaultArgument,
+  // `if x:`
+  ColonBlock,
+  // `for i := 0; i < 3; i++`
+  // `if x = 1 {`
+  Assignment,
+  // `xs[0:2]`
+  SliceWithColon,
+  // `[x * 2 for x in xs]`
+  Comprehension,
+  CountingLoop,
+  // `type Color = Red | Green`
+  TypeAlternatives,
+  // `t.0`
+  NumberAsField,
+  // `.5`
+  NumberWithoutZero,
+  // `0 < x < 3`, with the operand in the middle.
+  ChainedComparison(String),
+  // A word of this language as a name.
+  KeywordAsName(String),
 }
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
@@ -31,23 +130,33 @@ pub type MissingImportReason = {
 pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
 
 pub type ErrorDiag = {
-  TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
+  // An `if` without `else`, where a value is expected.
+  NoElse(.{ span: Span, expected: MonoType }),
+  NotCallable(.{ span: Span, ty: MonoType }),
+  // `is_literal` is set for a literal, which somebody writes differently instead of converting it.
+  TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType, is_literal: Bool }),
   // A `return` without a value, where the function gives an `expected`.
   BareReturn(.{ span: Span, expected: MonoType }),
   // A `Float` literal where an `Int` or a `Byte` is expected.
   WantedWholeLiteral(.{ span: Span, expected: MonoType, value: Float }),
-  UndefinedVar(.{ span: Span, name: String }),
-  UndefinedType(.{ span: Span, name: String }),
+  // An `Int` literal where a `Float` is expected.
+  WantedFloatLiteral(.{ span: Span, value: Int }),
+  UndefinedVar(.{ span: Span, name: String, hint: NameHint }),
+  UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
   MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
   InfiniteType(.{ span: Span }),
-  NoField(.{ span: Span, name: String, ty: MonoType }),
+  // `similar` is a field or a method of the type, as it is used.
+  NoField(.{ span: Span, name: String, ty: MonoType, similar: String? }),
   NotIterable(.{ span: Span, ty: MonoType, help_lines: Vector<String> }),
   // `missing_bound` is the contract that a type parameter would need.
   NotIndexable(.{ span: Span, ty: MonoType, missing_bound: String?, help_lines: Vector<String> }),
-  NoMethod(.{ span: Span, ty: MonoType, name: String }),
+  // `is_function` is set if there is a function of the name that could take the value.
+  NoMethod(.{ span: Span, ty: MonoType, name: String, similar: String?, is_function: Bool }),
+  // `Type.name`, where the type has none. `is_method` is set if it has a method of this name.
+  NoMember(.{ span: Span, type_name: String, name: String, is_method: Bool, similar: String? }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   // `reason` is there if it says more than that the type does not satisfy the contract.
   ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String? }),
@@ -70,6 +179,8 @@ pub type ErrorDiag = {
   CapturedRebind(.{ span: Span, name: String, in_defer: Bool }),
   ImportedRebind(.{ span: Span, name: String }),
   InvalidAssignTarget(.{ span: Span }),
+  // Arithmetic that there is not for these two types. `method` does it, if the type on the left has one for that.
+  OperandTypes(.{ span: Span, operator: String, left: MonoType, right: MonoType, method: String? }),
   InvalidOperand(.{ span: Span, ty: MonoType, operation: String }),
   StringConcatOperator(.{ span: Span }),
   TryOperandError(.{ span: Span, ty: MonoType }),
@@ -108,7 +219,7 @@ pub type ErrorDiag = {
   UnknownContract(.{ span: Span, name: String }),
   ContractArityMismatch(.{ span: Span, contract: String, expected: Int, found: Int }),
   ExternBoundaryType(.{ span: Span }),
-  MissingTypeAnnotation(.{ span: Span }),
+  MissingTypeAnnotation(.{ span: Span, name: String }),
   AnonymousTypeNotAllowed(.{ span: Span }),
   CircularAlias(.{ span: Span, name: String }),
   EmptyTypePath(.{ span: Span }),
@@ -117,6 +228,12 @@ pub type ErrorDiag = {
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
+  // `use` of a module that does not exist. `file` is where it would be, if that is a place in the project.
+  // `member_of` is set if the name without its last part is a module.
+  MissingModule(.{ span: Span, name: String, file: String?, similar: String?, member_of: String? }),
+  // A bracket without the other one of the pair, which is `missing`. `by_indent` is set if the indentation tells that it is this one.
+  Unpaired(.{ span: Span, bracket: String, missing: String, by_indent: Bool }),
+  OtherLanguage(.{ span: Span, habit: Habit }),
   ParseError(GenericDiag),
 }
 
@@ -168,8 +285,11 @@ pub fn span(kind: DiagKind) Span {
   case kind {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
+      .NoElse(d) => d.span,
+      .NotCallable(d) => d.span,
       .BareReturn(d) => d.span,
       .WantedWholeLiteral(d) => d.span,
+      .WantedFloatLiteral(d) => d.span,
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
@@ -181,6 +301,7 @@ pub fn span(kind: DiagKind) Span {
       .NotIterable(d) => d.span,
       .NotIndexable(d) => d.span,
       .NoMethod(d) => d.span,
+      .NoMember(d) => d.span,
       .MissingField(d) => d.span,
       .ContractViolation(d) => d.span,
       .UnsupportedKey(d) => d.span,
@@ -197,6 +318,7 @@ pub fn span(kind: DiagKind) Span {
       .CapturedRebind(d) => d.span,
       .ImportedRebind(d) => d.span,
       .InvalidAssignTarget(d) => d.span,
+      .OperandTypes(d) => d.span,
       .InvalidOperand(d) => d.span,
       .StringConcatOperator(d) => d.span,
       .TryOperandError(d) => d.span,
@@ -227,6 +349,9 @@ pub fn span(kind: DiagKind) Span {
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
+      .MissingModule(d) => d.span,
+      .Unpaired(d) => d.span,
+      .OtherLanguage(d) => d.span,
       .ParseError(d) => d.span,
     },
     .Warning(w) => case w {
@@ -275,7 +400,7 @@ test "has_errors is true when any error present" {
 }
 
 test "has_errors is true when errors mixed with warnings" {
-  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x" }))
+  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x", hint: .NoHint }))
   w := DiagKind.Warning(.UnusedImport(.{ span: s(4, 9), binding: "unused", acts_on_load: false }))
   try assert.is_true(has_errors([w, e]))
 }
@@ -287,7 +412,7 @@ test "span from Error.ParseError" {
 }
 
 test "span from Error.UndefinedVar" {
-  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo" }))
+  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo", hint: .NoHint }))
   try assert.equal(k.span().start(), 5)
   try assert.equal(k.span().end(), 8)
 }
@@ -299,7 +424,9 @@ test "span from Error.WrongArity" {
 
 test "span from Error.TypeMismatch" {
   k := DiagKind.Error(
-    .TypeMismatch(.{ span: s(3, 7), expected: MonoType.Int, found: MonoType.Bool }),
+    .TypeMismatch(
+      .{ span: s(3, 7), expected: MonoType.Int, found: MonoType.Bool, is_literal: false },
+    ),
   )
   try assert.equal(k.span().start(), 3)
   try assert.equal(k.span().end(), 7)

@@ -1,0 +1,123 @@
+//! What somebody reads who comes from another language and writes as there.
+//!
+//! `fixtures/first_mistakes.txt` has the programs, each with all that is said of it: the real mistake, where it is certain
+//! what to write instead, and nothing that only follows from it. A message with another text belongs into that file.
+
+use @std.fs
+use @std.testing.assert
+
+use compiler.module_compiler
+use compiler.program_steps
+use compiler.query.analyze
+use compiler.query.cache
+use compiler.query.diagnostics
+use lib.module.loader
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+type Mistake = .{ name: String, source: String, messages: Vector<String> }
+
+fn mistakes() Vector<Mistake>!String {
+  file := "${loader.find_project_root("boot")}/tests/fixtures/first_mistakes.txt"
+  text := try fs
+    .read_text(file)
+    .map_err(fn(_) {
+      "cannot read ${file}"
+    })
+  .Ok(
+    collect part in "\n${text}".split("\n=== ").drop_first() {
+      parts := part.trim_end().split("\n--- ")
+      lines := parts[0].split("\n")
+      .{ name: lines[0], source: lines.drop_first().join("\n"), messages: parts.drop_first() }
+    },
+  )
+}
+
+test "an editor says what is wrong and how to write it" {
+  try assert.all(collect m in try mistakes() {
+    assert
+      .equal(quick_fixes.messages([("main.tw", "${m.source}\n")]), m.messages)
+      .map_err(fn(problem) {
+        "${m.name}: ${problem}"
+      })
+  })
+}
+
+// What a compilation of `source` ends with.
+fn compile_errors(source: String) Vector<String> {
+  root := loader.find_project_root("boot")
+  id := identity.from_path("${root}/made_by_a_test.tw")
+  state := analyze
+    .new_state(
+      programs.base_env,
+      programs.prelude,
+      overlay.empty().put(.{ identity: id, text: source, version: .None }),
+      root,
+    )
+    .with_tests(.LeftOut)
+
+  case program_steps.compile(fn() { module_compiler.lower(id, state, .Wasm) }) {
+    .Ok(_) => [],
+    .Err(result) => result.diagnostics
+      .concat(result.program_errors)
+      .map(fn(d) {
+        // The project is in another folder than that of the editor.
+        d.to_report().text().replace("the file `${root}/", "the file `/quick_fixes/")
+      }),
+  }
+}
+
+test "the command line says the same" {
+  try assert.all(collect m in try mistakes() {
+    is_error := fn(text: String) { !text.starts_with("unused ") }
+    assert
+      .equal(compile_errors("${m.source}\n").filter(is_error), m.messages.filter(is_error))
+      .map_err(fn(problem) {
+        "${m.name}: ${problem}"
+      })
+  })
+}
+
+// An editor looks only at the syntax while somebody types.
+test "the same without a check of the types" {
+  for (source, message) in [
+    ("let x = 1\n", "a variable is declared without `let`"),
+    ("t := (1, 2)\nx := t.0\n", "a number cannot be the name of a field"),
+    ("println(\"a\"\n", "this `(` has no `)`"),
+  ] {
+    found := diagnostics.analyze_parse(
+      cache.empty(),
+      .{ uri: "file:///main.tw", text: source, version: .None },
+      "/",
+    ).diagnostics
+    try assert.equal(found.len(), 1)
+    try assert.str_contains(found[0].message, message)
+  }
+}
+
+// Only what the program could use is worth a question.
+test "a module keeps its secrets" {
+  shapes := (
+    "shapes.tw",
+    "pub opaque type Box = .{ value: Int }\npub fn make_box() Box { .{ value: secret_size() } }\nfn secret_size() Int { 1 }\nfn measured(b: Box) Int { b.value }\n",
+  )
+
+  for (source, message) in [
+    (
+      "use shapes\nx := shapes.make_bax()\n",
+      "module `shapes` has no `make_bax`\nhelp: did you mean `shapes.make_box`?",
+    ),
+    ("use shapes\nx := shapes.secret_siz()\n", "module `shapes` has no `secret_siz`"),
+    ("use shapes\nx := shapes.make_box().measurd()\n", "type `Box` has no method `measurd`"),
+    (
+      "use shapes.{make_bax}\nx := make_bax()\n",
+      "module `shapes` has no `make_bax`\nhelp: did you mean `make_box`?",
+    ),
+    ("use shapes.{secret_siz}\nx := secret_siz()\n", "module `shapes` has no `secret_siz`"),
+  ] {
+    found := quick_fixes.messages([("main.tw", source), shapes])
+    try assert.equal(found.filter(fn(m) { !m.starts_with("unused ") }), [message])
+  }
+}

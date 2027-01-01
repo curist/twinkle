@@ -462,7 +462,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f() Int { true + 1 }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "operator not supported")
+        try assert.str_contains(msgs[0], "`+` does not work on `Bool` and `Int`")
         .Ok
       },
     )
@@ -1107,7 +1107,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1 } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "non-exhaustive")
+        try assert.str_contains(msgs[0], "does not handle every")
         .Ok
       },
     )
@@ -1402,7 +1402,7 @@ pub fn suite() runner.Suite {
       fn() {
         src := "fn f(b: Bool) Int { case b { true => 1 } }"
         msgs := try check_errs(src)
-        try assert.str_contains(msgs[0], "non-exhaustive")
+        try assert.str_contains(msgs[0], "does not handle every")
         .Ok
       },
     )

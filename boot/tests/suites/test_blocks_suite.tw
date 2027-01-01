@@ -75,7 +75,7 @@ fn test_mistakes() Void!String {
       ],
     ),
     ("test \"a\" { }\ntest \"b\" { }\ntest \"a\" { }", ["duplicate test `a`"]),
-    ("fn f( { }\ntest \"a\" { }", ["expected ')' after function parameters"]),
+    ("fn f( { }\ntest \"a\" { }", ["this `(` has no `)`"]),
   ] {
     assert.equal(quick_fixes.messages([("main.tw", source)]), expected)
   })

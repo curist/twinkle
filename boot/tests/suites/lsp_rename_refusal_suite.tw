@@ -108,7 +108,7 @@ pub fn suite() runner.Suite {
             ),
           ],
           "w",
-          "Can't rename `v`: `main.tw` imports it and has an error: Cannot resolve module '.nowhere': expected file '/tmp/lsp-rename-marks/nowhere.tw'",
+          "Can't rename `v`: `main.tw` imports it and has an error: there is no module `.nowhere`: it would be the file `/tmp/lsp-rename-marks/nowhere.tw`",
         )
       },
     )
