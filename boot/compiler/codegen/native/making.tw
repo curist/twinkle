@@ -2,7 +2,7 @@
 //!
 //! `make_ssa` goes through the instructions, and `references` has those for objects.
 
-use compiler.codegen.native.sites.{At, Sites, nowhere, span_of}
+use compiler.codegen.native.sites.{At, Sites, nowhere}
 use compiler.codegen.native.ssa.{
   Arithmetic, Block, BlockId, Comparison, End, FloatArithmetic, Kind, OneOperand, Op, TrapReason,
   Value,
@@ -86,7 +86,7 @@ pub fn empty(local_types: Vector<ValType>) Making {
 
 /// What follows comes from this place in the source.
 pub fn comes_from(b: Making, at: Span) Making {
-  if at != span_of(b.span, b.sites) {
+  if at != b.span.span_of(b.sites) {
     b.span = At.{ number: b.sites.len() }
     b.sites = .append(.{ span: at, function: .None, call: nowhere })
   }

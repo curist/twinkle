@@ -96,7 +96,7 @@ fn with_callees(c: Choosing, i: Int, f: Function, found: Vector<Body?>) Function
       if size > c.limits.copied or size > room.get() {
         return .None
       }
-      room.set(room.get() - size)
+      room.update(fn(old) { old - size })
       .Some(b)
     },
   )
