@@ -8,6 +8,7 @@ trace_check.py, which does the same for programs through C.
 others. The suite machine_code_traces has the mistakes in the tables. Only on macOS with arm64.
 """
 import argparse
+import filecmp
 import os
 import shlex
 import subprocess
@@ -15,28 +16,19 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import NOT_RUN, jobs, no_machine_code
-from machine_code_check import changed_compiler
+from check import HERE, NOT_RUN, jobs, no_machine_code
 from machine_code_programs import build_tools
-from trace_check import CASES, OPTIONS, TWK, Check, DoesNotCompile, attempt
+from trace_check import CASES, OPTIONS, TRACES, TWK, Check, DoesNotCompile, attempt
+
+sys.path.insert(0, f'{HERE}/machine_code')
+from mistakes import IN_TRACES, of_whole_programs, says_no_to_others  # noqa: E402
 
 # In the order of Wasm, and with a stack for overflows that is as large as in all programs.
 BUILD = 'machine code'
 OPTIONS[BUILD] = []
-INLINE = 'compiler/codegen/native/inline.tw'
-SITES = 'compiler/codegen/native/sites.tw'
-ENCODE = 'compiler/codegen/native/arm64/encode.tw'
-MAKE_SSA = 'compiler/codegen/native/make_ssa.tw'
-MISTAKES = [
-    ('nobody knows who called a function in a function that is in place', (SITES, 's.call.behind(first)', 'call')),
-    ('a function in place is still there when it has called another one at its end',
-     (INLINE, 'op: .Call(callee, args), span: s.span }', 'op: .Call(callee, args), span: b.span }')),
-    ('a function that is in place of the last call comes back', (INLINE, 'w.sites_for(body, call, false)', 'w.sites_for(body, call, true)')),
-    ('a question that is written again at the end of a loop has no place',
-     (ENCODE, 'b.code.concat(start.code)', 'b.code.concat(start.code.map(fn(i) { (i._0, nowhere) }))')),
-    ('a variable that has no value yet is not noticed', (MAKE_SSA, '.Ok(references.trap_if_null(b, b.peek(0)))', '.Ok(b)')),
-    ('a function in place counts as its caller', (INLINE, 'in_source := f.sites.len() > 0', 'in_source := false')),
-]
+MAKE = 'tests/make_whole_program.tw'
+# Those that show the mistakes.
+PROGRAMS = ['in_place.tw', 'callers.tw', 'unbound.tw']
 
 
 class MachineCode(Check):
@@ -56,13 +48,20 @@ class MachineCode(Check):
 
 def missed(folder, pool):
     """The mistakes that no trace shows."""
-    missed = 0
     check = MachineCode(folder, [BUILD], pool)
-    for name, change in MISTAKES:
-        with tempfile.TemporaryDirectory() as copy:
-            changed_compiler(copy, [change])
-            check.make = [TWK, 'run', f'{copy}/boot/tests/make_whole_program.tw', '--']
-            noticed = [p.split('\n')[0] for program in ('in_place.tw', 'callers.tw', 'unbound.tw') for p in attempt(check.compared, program, BUILD)]
+    compilers, mistakes = of_whole_programs(folder, IN_TRACES)
+    missed = 0
+    # The copies have to be right without a mistake.
+    for name in PROGRAMS:
+        source = f'{TRACES}/{name}'
+        for make in [f'{folder}/make'], *compilers.without(MAKE):
+            subprocess.run([*make, source, f'{folder}/{make[-1].replace("/", "_")}'], check=True)
+        right, *others = [f'{folder}/{make[-1].replace("/", "_")}.image' for make in ([f'{folder}/make'], *compilers.without(MAKE))]
+        missed += sum(not filecmp.cmp(right, other, shallow=False) for other in others)
+    print(f'{"MISSED" if missed else "ok    "} without a mistake the code is that of the real compiler', flush=True)
+    for name, number in mistakes:
+        check.make = compilers.command(MAKE, number)
+        noticed = [p.split('\n')[0] for program in PROGRAMS for p in attempt(check.compared, program, BUILD)]
         missed += not noticed
         print(f'{"ok    " if noticed else "MISSED"} {name}: {len(noticed)} traces{", like " + noticed[0] if noticed else ""}', flush=True)
     return missed

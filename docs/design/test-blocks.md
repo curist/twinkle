@@ -329,8 +329,11 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 
 **Test programs,** such as those in `[test].entries`, are one test each, and work in the same way. They print directly to the output of `twk`.
 
-**Tests that run Wasm** themselves, with `proc.run_wasm`, fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests `tools/native/tests_that_run_wasm.txt` names them, and
-`suite_check.py` fails if one of these does not need Wasm, or another one does.
+**Tests that run a program** which they compiled do it in the way of the `twk` that runs them: as Wasm on V8, and natively as our own machine code from memory, in another process. `programs.run` in
+`boot/tests/helpers/programs.tw` chooses, so a native run tests our generator and a run on V8 the one for Wasm. What a test checks is the same on both.
+
+**Tests about Wasm itself,** or about a host in JavaScript, use `proc.run_wasm` or compile for Wasm, and fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests
+`tools/native/tests_that_run_wasm.txt` names them, and `suite_check.py` fails if one of these does not need Wasm, or another one does.
 
 `tools/native/tests_check.py` checks all this, from memory and through C, with mistakes that have to be noticed.
 

@@ -5,8 +5,8 @@ use compiler.codegen.native.make_image.{make_image}
 use compiler.codegen.native.target.{Target}
 use compiler.program_steps.{timed}
 
-// The only system that runs images so far.
-this_machine := Target.{ cpu: .Arm64, system: .MacOs }
+/// The only system that runs images so far.
+pub this_machine := Target.{ cpu: .Arm64, system: .MacOs }
 
 /// None if the program has something that no native program can have, and then this has said what.
 pub fn image_of(b: Buildable) Vector<Byte>? {

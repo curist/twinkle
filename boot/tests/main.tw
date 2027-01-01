@@ -1,4 +1,5 @@
 use @std.proc
+use @std.testing
 
 use .helpers.in_tasks.{in_tasks}
 use .helpers.own_folder
@@ -238,8 +239,9 @@ alone := [
   debug_lines_suite.suite(),
 ]
 
-own_folder.run_all(if proc.env("TWK_TEST_IN_TASKS").is_some() {
-  in_tasks(suites, alone)
-} else {
+// A native program has several cores for them. The time of a single test only means something if it runs alone.
+own_folder.run_all(if proc.runs_wasm() or testing.default_options().report == .Costs {
   suites.concat(alone)
+} else {
+  in_tasks(suites, alone)
 })

@@ -1,0 +1,21 @@
+//! Which mistake is on, in a program that has all of them, see `helpers/collector_with_mistakes.tw`.
+
+use @std.proc
+
+fn given() Int {
+  parts := proc.args().last().unwrap_or("").split("=")
+  if parts.len() != 2 or parts[0] != "mistake" {
+    error("the last argument has to be mistake=NUMBER, with 0 for none")
+  }
+  n := Int.from_string(parts[1]).unwrap()
+  if n < 0 or n > most {
+    error("no mistake has the number ${n}")
+  }
+  n
+}
+
+// How many there are. Who compiles the program puts the number here.
+most := 0
+
+/// The number of the mistake, or 0 for none.
+pub number := given()

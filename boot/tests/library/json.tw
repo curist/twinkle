@@ -157,12 +157,10 @@ fn quoted(codes: Vector<Int>) String {
         10 => "\\n",
         13 => "\\r",
         9 => "\\t",
-        _ => if code < 16 {
-          "\\u000${"0123456789abcdef"[code..code + 1]}"
-        } else if code < 32 {
-          "\\u001${"0123456789abcdef"[code - 16..code - 15]}"
-        } else {
-          String.from_utf8([Byte.from_int(code).unwrap()]).unwrap()
+        _ => cond {
+          code < 16 => "\\u000${"0123456789abcdef"[code..code + 1]}",
+          code < 32 => "\\u001${"0123456789abcdef"[code - 16..code - 15]}",
+          _ => String.from_utf8([Byte.from_int(code).unwrap()]).unwrap(),
         },
       },
     )

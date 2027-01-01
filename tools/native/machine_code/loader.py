@@ -17,9 +17,9 @@ def code_in(image):
     return slice(at, at + size)
 
 
-def runtime_types(twk, c, boot=BOOT):
-    """Writes what the compiler believes about the runtime for C, and says what clang has against it, or nothing."""
-    subprocess.run([twk, 'run', f'{boot}/tests/make_runtime_types.tw', c], check=True)
+def runtime_types(make, c):
+    """`make` is the command for boot/tests/make_runtime_types.tw. Writes what the compiler believes about the runtime for C, and says what clang has against it, or nothing."""
+    subprocess.run([*make, c], check=True)
     for file in f'{c}/layouts.c', f'{HERE}/program.c':
         p = subprocess.run([*CLANG, f'-I{c}', '-fsyntax-only', file], capture_output=True, text=True)
         if p.returncode:
@@ -40,7 +40,7 @@ def build_loader(twk, folder, *options, source='program.c', build=BUILD):
             os.remove(f'{c}/{name}')
     for name in (source, 'count_blocks.c'):
         shutil.copy(f'{HERE}/{name}', c)
-    wrong = runtime_types(twk, c)
+    wrong = runtime_types([twk, 'run', f'{BOOT}/tests/make_runtime_types.tw'], c)
     if wrong:
         sys.exit(wrong)
     with open(f'{c}/files.txt', 'w') as f:

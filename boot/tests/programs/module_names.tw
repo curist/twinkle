@@ -553,11 +553,11 @@ test "exported names can be imported" {
       ),
       (
         "a",
-        "use e\npub type Q = e.P\npub mk := e.mk\npub size: Int = 5\npub extern Math { fn sqrt(x: Float) Float }\npub fn id<A>(x: A) A { x }\n",
+        "use e\npub type Q = e.P\npub mk := e.mk\npub size: Int = 5\npub extern Math { fn cbrt(x: Float) Float }\npub fn id<A>(x: A) A { x }\n",
       ),
       (
         "main",
-        "use @std.proc\nuse a\nuse a.{Q, mk, size as s, id}\nq: Q = mk(3)\nproc.exit(id(q.n) + s + Math.sqrt(4.0).to_int())\n",
+        "use @std.proc\nuse a\nuse a.{Q, mk, size as s, id}\nq: Q = mk(3)\nproc.exit(id(q.n) + s + Math.cbrt(8.0).to_int())\n",
       ),
     ],
     10,

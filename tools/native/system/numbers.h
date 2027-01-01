@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -63,6 +64,13 @@ __attribute__((unused)) static int number_opened(int fd) {
   if (fd >= 0) numbers_opened_at[fd] = numbers_used_at[fd] = number_clock();
   return fd;
 }
+// Those that the program has from the one who started it, like the image that it runs. It may close them.
+__attribute__((weak)) bool numbers_inherited;
+__attribute__((constructor, unused)) static void find_inherited_numbers(void) {
+  if (numbers_inherited) return;
+  numbers_inherited = true;
+  for (int fd = 3; fd < NUMBERS; fd++) if (fcntl(fd, F_GETFD) >= 0) number_opened(fd);
+}
 __attribute__((unused)) static int number_closed(int fd) {
   if (__atomic_load_n(&numbers_used[fd], __ATOMIC_SEQ_CST)) number_is_wrong("is closed while another thread uses it", fd);
   if (!__atomic_exchange_n(&numbers_open[fd], 0, __ATOMIC_SEQ_CST)) number_is_wrong("is closed, but nobody has it", fd);
@@ -98,6 +106,9 @@ __attribute__((unused)) static int numbered_connect(int fd, const struct sockadd
 #define pipe(ends) numbered_pipe(ends)
 #define open(...) number_opened(open(__VA_ARGS__))
 #define openat(...) number_opened(openat(__VA_ARGS__))
+#define mkstemp(path) number_opened(mkstemp(path))
+#define shm_open(...) number_opened(shm_open(__VA_ARGS__))
+#define memfd_create(name, flags) number_opened(memfd_create(name, flags))
 #define mkostemp(...) number_opened(mkostemp(__VA_ARGS__))
 #define socket(...) number_opened(socket(__VA_ARGS__))
 #define accept numbered_accept

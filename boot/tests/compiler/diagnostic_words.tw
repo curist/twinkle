@@ -5,7 +5,6 @@
 
 use @std.fs
 use @std.json
-use @std.proc
 use @std.testing.assert
 
 use compiler.ast.{RecordField, TypeDecl, TypeExpr, VariantDecl}
@@ -122,10 +121,10 @@ fn run_in_compiler(source: String) Int!String {
       root,
     )
     .with_tests(.LeftOut)
-  made := program_steps.compile(fn() { module_compiler.lower(id, state, .Wasm) })
+  made := program_steps.compile(fn() { module_compiler.lower(id, state, programs.target) })
 
   case made {
-    .Ok(artifacts) => .Ok(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], "")),
+    .Ok(artifacts) => .Ok(programs.run(programs.runnable(artifacts), ["test"])),
     .Err(result) => .Err(
       "${result.diagnostics.concat(result.program_errors).map(fn(d) { d.to_report().text() })}",
     ),

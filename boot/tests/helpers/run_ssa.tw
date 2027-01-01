@@ -366,7 +366,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
             check_known(origins, args[0], args[1], values, memory)
             continue
           }
-          arguments := args.map(fn(v) { values[v.id] })
+          arguments := numbers(args, values)
           (after, outcome) := case callee {
             .Known(sym) => run_in(memory, program, sym, arguments),
             .Closure(f) => run_in(memory, program, memory.function_at(values[f.id]), arguments),
@@ -427,7 +427,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
           f,
           step.op,
           f.kinds[step.results[0].id],
-          fn(v) { values[v.id] },
+          values,
         ),
       }
       origins = .with_step(f, step, memory)
@@ -435,7 +435,7 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
     origins.still_right(block.end.used_at_end(), memory)
     case block.end {
       .Go(jump) => {
-        incoming = jump.args.map(fn(v) { values[v.id] })
+        incoming = numbers(jump.args, values)
         at = jump.to
       },
       .Branch(v, yes, no) => {
@@ -458,10 +458,10 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
           other
         }
       },
-      .Return(vs) => return (memory, .Gives(vs.map(fn(v) { values[v.id] }))),
+      .Return(vs) => return (memory, .Gives(numbers(vs, values))),
       .TailCall(callee, args) => {
         // As a loop, so that a long chain of calls needs no stack here either.
-        arguments := args.map(fn(v) { values[v.id] })
+        arguments := numbers(args, values)
         name = case callee {
           .Known(sym) => sym,
           .Closure(f) => memory.function_at(values[f.id]),
@@ -478,6 +478,13 @@ pub fn run_in(memory: Memory, program: Program, name: String, args: Vector<Numbe
     }
   }
   error("${name} does not come to an end")
+}
+
+// Not with closures: while one holds the values, each change of them would copy a part of the vector.
+fn numbers(of: Vector<Value>, values: Vector<Number>) Vector<Number> {
+  collect v in of {
+    values[v.id]
+  }
 }
 
 /// Stops if something that was read is not what the types of the runtime promise, see `lengths.tw`.
@@ -620,12 +627,12 @@ fn function_at(m: Memory, place: Number) String {
   m.symbols[int(place)].unwrap()
 }
 
-fn calculated(f: Function, op: Op, kind: Kind, value: fn(Value) Number) Number {
+fn calculated(f: Function, op: Op, kind: Kind, values: Vector<Number>) Number {
   case op {
     .ConstInt(n) => .I(n),
     .ConstFloat(x) => .F(x),
     .Calculate(op, a, b) => {
-      n := arithmetic(op, kind, int(value(a)), int(value(b)))
+      n := arithmetic(op, kind, int(values[a.id]), int(values[b.id]))
       .I(
         if kind == .Int32 {
           with_sign(n)
@@ -634,13 +641,13 @@ fn calculated(f: Function, op: Op, kind: Kind, value: fn(Value) Number) Number {
         },
       )
     },
-    .CalculateFloat(op, a, b) => .F(float_arithmetic(op, float(value(a)), float(value(b)))),
-    .Convert(op, a) => converted(op, value(a)),
-    .Compare(op, a, b) => from_bool(compared(op, f.kind_of(a), value(a), value(b))),
-    .Either(c, a, b) => if int(value(c)) != 0 {
-      value(a)
+    .CalculateFloat(op, a, b) => .F(float_arithmetic(op, float(values[a.id]), float(values[b.id]))),
+    .Convert(op, a) => converted(op, values[a.id]),
+    .Compare(op, a, b) => from_bool(compared(op, f.kind_of(a), values[a.id], values[b.id])),
+    .Either(c, a, b) => if int(values[c.id]) != 0 {
+      values[a.id]
     } else {
-      value(b)
+      values[b.id]
     },
     .LastOfStack => .I(last_of_stack),
     .AddressOf(_) => error("a name is no calculation"),
