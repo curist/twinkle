@@ -38,7 +38,7 @@ pub fn with_signatures(known: Signatures) Signatures {
 
 /// Like `make_ssa`, and with everything that it leaves out.
 pub fn make_with_left_out(f: FuncDef, program: Program) Result<Function, String> {
-  .Ok(finished_with_left_out(try make_without_known(f, program.with_checked_types())))
+  .Ok(finished_with_left_out(try make_without_known(f, program.with_checked_references())))
 }
 
 pub fn finished_with_left_out(w: WithoutKnown) Function {

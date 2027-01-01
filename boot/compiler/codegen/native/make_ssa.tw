@@ -51,7 +51,7 @@ pub fn program_of(linked: LinkedModule) Program {
     constants,
     objects: objects_of(linked.types),
     switches: linked.switches,
-    checks_types: false,
+    checks_references: false,
   }
 }
 
@@ -323,12 +323,13 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     // References
     .RefNull(ht) => .Ok(b.push_typed(.Ref(true, ht), .ConstInt(0))),
     .RefIsNull => .Ok(b.push_op(.Reference, .ConstInt(0)).compare(.Equal)),
-    .RefAsNonNull => .Ok(references.check_null(b, b.peek(0))),
+    .RefAsNonNull => .Ok(ctx.program.check_null(b, b.peek(0))),
+    .CheckBound => .Ok(references.trap_if_null(b, b.peek(0))),
     .RefEq => .Ok(b.compare(.Equal)),
     .RefCast(nullable, ht) => ctx.program.cast(b, nullable, ht),
     .RefTest(nullable, ht) => ctx.program.test(b, nullable, ht),
-    .I31GetS => .Ok(references.small_number(b, .ShiftRight)),
-    .I31GetU => .Ok(references.small_number(b, .ShiftRightUnsigned)),
+    .I31GetS => .Ok(ctx.program.small_number(b, .ShiftRight)),
+    .I31GetU => .Ok(ctx.program.small_number(b, .ShiftRightUnsigned)),
     // Like `tw_i31`. `Void` is one of these, where it needs a value.
     .RefI31 => .Ok(
       b
@@ -354,7 +355,7 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .ArraySet(sym) => arrays.set(ctx.program, b, sym),
     .ArrayCompareSwap(sym) => arrays.compare_and_swap(ctx.program, b, sym),
     .StructCompareSwap(sym, i) => ctx.program.struct_swap(b, sym, i),
-    .ArrayLen => .Ok(arrays.length(b)),
+    .ArrayLen => .Ok(arrays.length(ctx.program, b)),
     .ArrayCopy(to, from) => arrays.copy(ctx.program, b, to, from),
     .GlobalGet(sym) => ctx.program.global_get(b, sym),
     .GlobalSet(sym) => ctx.program.global_set(b, sym),

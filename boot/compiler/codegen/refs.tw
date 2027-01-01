@@ -112,6 +112,7 @@ pub fn refs(instr: Instr) Refs {
     .RefNull(ht) => .NullOf(ht),
     .RefIsNull => .Nothing,
     .RefAsNonNull => .Nothing,
+    .CheckBound => .Nothing,
     .RefEq => .Nothing,
     .RefI31 => .Nothing,
     .I31GetS => .Nothing,

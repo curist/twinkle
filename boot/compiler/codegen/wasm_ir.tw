@@ -130,6 +130,9 @@ pub type Instr = {
   RefNull(HeapType),
   RefIsNull,
   RefAsNonNull,
+  // Like RefAsNonNull, for a top-level variable that may have no value yet, see `unbound_reads.tw`. Only a mistake of the compiler makes another
+  // check for null fail.
+  CheckBound,
   RefEq,
   RefI31,
   I31GetS,

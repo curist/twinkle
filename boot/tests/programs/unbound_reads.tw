@@ -1,0 +1,231 @@
+//! Which reads of top-level variables are checked, since the function can run before the variable has a value. What a program does there is in
+//! tools/native/traces/unbound.tw, the same for all backends.
+
+use @std.testing.assert
+
+use compiler.codegen.linker.{LinkedModule, name_in_module}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{Instr}
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+
+/// The variables whose reads are checked.
+fn checked_in(body: Vector<Instr>) Vector<String> {
+  found: Vector<String> = []
+  for instr, i in body {
+    case instr {
+      .CheckBound => case body[i - 1] {
+        .GlobalGet(sym) => found = .append(name_in_module(sym).split("::").last().unwrap()),
+        _ => found = .append("something else"),
+      },
+      _ => found = .concat(checked_in(inside(instr))),
+    }
+  }
+  found
+}
+
+fn checked(linked: LinkedModule) Vector<String> {
+  linked.funcs.flat_map(fn(f) { checked_in(f.body) }).unique().sort()
+}
+
+fn check(source: String, expected: Vector<String>) Void!String {
+  try assert.equal(checked(programs.link(try programs.compile_source(source))), expected)
+  assert.equal(checked(programs.link(try programs.compile_native(source))), expected)
+}
+
+// Two functions, so that neither is put in place of its call.
+functions :=
+  \\fn first() Int {
+  \\  for i in 0..xs.len() {
+  \\    println(xs[i])
+  \\  }
+  \\  xs.len()
+  \\}
+  \\fn second() Int {
+  \\  for i in 0..ys.len() {
+  \\    println(ys[i])
+  \\  }
+  \\  ys.len()
+  \\}
+  \\
+
+test "a function that is called before the variable is bound" {
+  try check(
+    \\${functions}println(first())
+    \\xs := [1]
+    \\ys := [2]
+    \\println(first() + second())
+    ,
+    ["xs"],
+  )
+}
+
+test "a function that is called between two bindings" {
+  try check(
+    \\${functions}xs := [1]
+    \\println(first() + second())
+    \\ys := [2]
+    \\println(first() + second())
+    ,
+    ["ys"],
+  )
+}
+
+test "functions that are only called later" {
+  try check(
+    \\${functions}xs := [1]
+    \\ys := [2]
+    \\println(first() + second())
+    ,
+    [],
+  )
+}
+
+test "a function that another one calls" {
+  try check(
+    \\${functions}fn both() Int {
+    \\  first() + second()
+    \\}
+    \\xs := [1]
+    \\println(both())
+    \\ys := [2]
+    \\println(both())
+    ,
+    ["ys"],
+  )
+}
+
+test "a function that is taken as a value" {
+  try check(
+    \\${functions}fn called(f: fn() Int, rounds: Int) Int {
+    \\  sum := 0
+    \\  for _ in 0..rounds {
+    \\    sum = sum + f()
+    \\  }
+    \\  sum
+    \\}
+    \\kept := [first]
+    \\xs := [1]
+    \\ys := [2]
+    \\println(called(kept[0], 2) + called(second, 3))
+    ,
+    ["xs"],
+  )
+}
+
+test "a function in a branch" {
+  try check(
+    \\use @std.proc
+    \\${functions}if proc.args().len() > 5 {
+    \\  println(first())
+    \\}
+    \\xs := [1]
+    \\ys := [2]
+    \\println(first() + second())
+    ,
+    ["xs"],
+  )
+}
+
+test "a task that started before" {
+  try check(
+    \\${functions}t := Task.spawn(first)
+    \\xs := [1]
+    \\ys := [2]
+    \\println(t.await() + second())
+    ,
+    ["xs"],
+  )
+}
+
+test "a deferred call is at the end and wherever the program can end before" {
+  try check(
+    \\${functions}fn answer(n: Int) Int!String {
+    \\  if n > 5 { .Err("no") } else { .Ok(n) }
+    \\}
+    \\defer first()
+    \\n := try answer(second_of([1, 2]))
+    \\fn second_of(ns: Vector<Int>) Int { ns[1] }
+    \\xs := [n]
+    \\ys := [2]
+    \\println(first() + second())
+    ,
+    ["xs"],
+  )
+}
+
+test "a variable whose value is another one" {
+  try check(
+    \\${functions}xs := [1]
+    \\xs = .append(2)
+    \\ys := if xs.len() > 1 { xs } else { [] }
+    \\println(first() + second())
+    ,
+    [],
+  )
+}
+
+test "numbers and values of the host need none" {
+  try check(
+    \\use @std.proc
+    \\extern Object {
+    \\  type Obj
+    \\  fn create(proto: Obj?) Obj
+    \\  fn isFrozen(o: Obj) Bool
+    \\}
+    \\fn show(rounds: Int) Void {
+    \\  for i in 0..rounds {
+    \\    println(n + i)
+    \\    println(x)
+    \\    println(b)
+    \\    println(Object.isFrozen(o))
+    \\  }
+    \\}
+    \\show(2)
+    \\n := proc.args().len()
+    \\x := n.to_float()
+    \\b := n > 1
+    \\o := Object.create(.None)
+    \\show(3)
+    ,
+    [],
+  )
+}
+
+/// Exits with 77 if nothing stops it.
+fn stops(read: String) Void!String {
+  source :=
+    \\use @std.proc
+    \\type Point = .{ x: Int, y: Int }
+    \\fn show(rounds: Int) Void {
+    \\  for i in 0..rounds {
+    \\    ${read}
+    \\  }
+    \\}
+    \\show(1)
+    \\text := "a".concat("b")
+    \\numbers := [1, 2]
+    \\point := Point.{ x: 1, y: 2 }
+    \\maybe: Int? = .Some(numbers.len())
+    \\show(2)
+    \\proc.exit(77)
+  code := try codegen_harness.run_exit_code(source)
+  try assert.ok(code != 0 and code != 77, "${read}: ${code}")
+
+  // The same is fine once all is bound.
+  later := source.split("show(1)\n").join("")
+  assert.equal(try codegen_harness.run_exit_code(later), 77)
+}
+
+test "a program stops at the read, whatever it does with the value" {
+  for read in [
+    "println(text)",
+    "println(numbers.len())",
+    "println(numbers == numbers)",
+    "println(point.x)",
+    "println(maybe.unwrap_or(0))",
+    "println(maybe.is_none())",
+  ] {
+    try stops(read)
+  }
+}

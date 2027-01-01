@@ -1,0 +1,230 @@
+//! Reads of top-level variables that may have no value yet.
+//!
+//! A function can run before the statement that binds a variable that it reads. For a number it then reads 0. A reference is null, and the program has to
+//! stop, since no other code expects that: the type checker has settled that there is a value. So these reads are followed by `CheckBound`, and no others
+//! are. It is the same place for all backends.
+//!
+//! Most functions only run when all that they read is bound. The start of the program says which: its statements run one after the other, and a function
+//! that nothing before a binding leads to cannot run before it. A function leads to those that it calls and to those that it takes as a value, as
+//! someone else may call these at any time from there on. The host gets no function before the start has ended.
+
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{Refs, fold_refs}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
+use compiler.parts
+
+/// What the code of a function leads to, and the variables that it mentions. Only those that hold references are of interest.
+type Mentions = .{ functions: Vector<String>, variables: Vector<String> }
+
+type Walk = .{
+  functions: Dict<String, FuncDef>,
+  mentions: Dict<String, Mentions>,
+  variables: Dict<String, Bool>,
+  // How many others were bound before each one that is.
+  bound: Dict<String, Int>,
+  // How many were bound when the function could run first.
+  reached: Dict<String, Int>,
+  // The functions that are statements of a file, and what they read too early themselves.
+  statements: Dict<String, Vector<String>>,
+}
+
+pub fn with_checked_reads(linked: LinkedModule) LinkedModule {
+  variables: Dict<String, Bool> = Dict.new()
+  for g in linked.globals {
+    if holds_value_of_program(g) {
+      variables[g.name] = true
+    }
+  }
+  if variables.len() == 0 {
+    return linked
+  }
+
+  found := parts.map(linked.funcs, fn(f) { mentions(f.body, variables) })
+  w := Walk.{
+    functions: Dict.new(),
+    mentions: Dict.new(),
+    variables,
+    bound: Dict.new(),
+    reached: Dict.new(),
+    statements: Dict.new(),
+  }
+  for f, i in linked.funcs {
+    w.functions[f.name] = f
+    w.mentions[f.name] = found[i]
+  }
+  for g in linked.globals {
+    w = .reach(mentions(g.init, variables).functions)
+  }
+  for e in linked.elems {
+    w = .reach(e.func_syms)
+  }
+  for exp in linked.exports {
+    if exp.wasm_name == "__twinkle_start" {
+      w = .run(exp.func_sym)
+    }
+  }
+
+  linked.funcs = collect f, i in linked.funcs {
+    early := w.read_early(f.name, found[i])
+    if early.len() == 0 {
+      f
+    } else {
+      f.body = checked(f.body, early)
+      f
+    }
+  }
+  linked
+}
+
+fn holds_value_of_program(g: GlobalDef) Bool {
+  case g.writes {
+    .ByTopLevel => case g.ty {
+      // Null can be a value of the host.
+      .Ref(_, .Extern) => false,
+      .Ref(nullable, _) => nullable,
+      .Anyref => true,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+fn mentions(body: Vector<Instr>, variables: Dict<String, Bool>) Mentions {
+  fold_refs(
+    body,
+    Mentions.{ functions: [], variables: [] },
+    fn(m, r: Refs) {
+      case r {
+        .Calls(sym, _) => m.functions = .append(sym),
+        .TakesFunction(sym) => m.functions = .append(sym),
+        .Global(sym) => if variables.has(sym) {
+          m.variables = .append(sym)
+        },
+        .Nothing => {},
+        .Bodies(_, _) => {},
+        .CallsValue(_, _) => {},
+        .Makes(_) => {},
+        .MakesFromData(_, _) => {},
+        .Uses(_) => {},
+        .Copies(_, _) => {},
+        .Tests(_) => {},
+        .NullOf(_) => {},
+      }
+      m
+    },
+  )
+}
+
+/// From here on all of `names` can run, and what they lead to.
+fn reach(w: Walk, names: Vector<String>) Walk {
+  waiting := names
+  for waiting.len() > 0 {
+    name := waiting[waiting.len() - 1]
+    waiting = .drop_last()
+    if w.reached.has(name) {
+      continue
+    }
+    case w.mentions[name] {
+      .Some(m) => {
+        w.reached[name] = w.bound.len()
+        waiting = .concat(m.functions)
+      },
+      // A function of the host.
+      .None => {},
+    }
+  }
+  w
+}
+
+/// The start of the program calls `name`. If that has statements that bind something, they are followed one by one.
+fn run(w: Walk, name: String) Walk {
+  case w.functions[name] {
+    .Some(f) => if !w.reached.has(name) and !w.statements.has(name) and w.is_part_of_start(f) {
+      w.follow(f)
+    } else {
+      w.reach([name])
+    },
+    .None => w,
+  }
+}
+
+/// Whether it binds variables, or calls functions that do, like the one that runs the statements of all files.
+fn is_part_of_start(w: Walk, f: FuncDef) Bool {
+  w.binds(f)
+    or f.body.any(fn(instr) {
+      case instr {
+        .Call(sym) => w.functions[sym].map(fn(callee) { w.binds(callee) }).unwrap_or(false),
+        _ => false,
+      }
+    })
+}
+
+fn binds(w: Walk, f: FuncDef) Bool {
+  f.body.any(fn(instr) {
+    case instr {
+      .GlobalSet(sym) => w.variables.has(sym),
+      _ => false,
+    }
+  })
+}
+
+/// A binding is never inside of another instruction. What is there may not run, so a write there says nothing. Only the first write is the binding: later
+/// a variable can be empty for a while, when nobody reads it (see `opt/module_vars.tw`).
+fn follow(w: Walk, f: FuncDef) Walk {
+  w.statements[f.name] = []
+  for instr in f.body {
+    case instr {
+      .Call(sym) => w = .run(sym),
+      .GlobalSet(sym) => if w.variables.has(sym) and !w.bound.has(sym) {
+        w.bound[sym] = w.bound.len()
+      },
+      _ => {
+        m := mentions([instr], w.variables)
+        for sym in m.variables {
+          if !w.bound.has(sym) {
+            early := w.statements[f.name].unwrap()
+            w.statements[f.name] = early.append(sym)
+          }
+        }
+        w = .reach(m.functions)
+      },
+    }
+  }
+  w
+}
+
+/// The variables that the function can read before they are bound.
+fn read_early(w: Walk, name: String, m: Mentions) Dict<String, Bool> {
+  syms := case w.statements[name] {
+    .Some(found) => found,
+    .None => {
+      // All are bound at the end of the start.
+      first := w.reached[name].unwrap_or(w.bound.len())
+      m.variables.filter(fn(sym) { w.bound[sym].unwrap_or(first) >= first })
+    },
+  }
+  early: Dict<String, Bool> = Dict.new()
+  for sym in syms {
+    early[sym] = true
+  }
+  early
+}
+
+fn checked(body: Vector<Instr>, early: Dict<String, Bool>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    case instr {
+      .GlobalGet(sym) => {
+        out = .append(instr)
+        if early.has(sym) {
+          out = .append(.CheckBound)
+        }
+      },
+      .If(ty, yes, no) => out = .append(.If(ty, checked(yes, early), checked(no, early))),
+      .Block(label, ty, inner) => out = .append(.Block(label, ty, checked(inner, early))),
+      .Loop(label, ty, inner) => out = .append(.Loop(label, ty, checked(inner, early))),
+      _ => out = .append(instr),
+    }
+  }
+  out
+}

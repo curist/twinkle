@@ -347,6 +347,7 @@ fn step(around: Around, h: Head, instr: Instr) Head? {
     // For a local without a value.
     .RefI31 => h.same(1),
     .RefAsNonNull => h.same(1),
+    .CheckBound => h.same(1),
     .I64ExtendI32S => h.same(1),
     .I64ExtendI32U => h.same(1),
     .I32WrapI64 => h.same(1),

@@ -51,6 +51,7 @@ MISTAKES = [
     ('an object has the header of another type', REFERENCES, 'allocate(b.drop_operands(values.len()), s.size, s.id)',
      'allocate(b.drop_operands(values.len()), s.size, s.id + 1)'),
     ('a subtype is not of its parent type', REFERENCES, 'if s.last == s.id {', 'if s.last >= s.id {'),
+    ('tests trust the type checker too', REFERENCES, 'p.checks_references = true', 'p.checks_references = false'),
     ('a small number is taken for an object', REFERENCES, 'is_small_number(b, v).trap_if_top(.IllegalCast)', 'b'),
     ('a cast to nothing but null takes null when it must not', REFERENCES, 'nullable => try is_null', 'true => try is_null'),
     ('fields overlap', OBJECTS, 'at = offset + bytes_of(width)', 'at = offset + 1'),
