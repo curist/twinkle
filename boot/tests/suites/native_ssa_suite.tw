@@ -3,6 +3,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.native.check_ssa.{check_ssa}
+use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.make_ssa.{Signatures, make_ssa, program_of}
 use compiler.codegen.native.ssa.{Block, End, Function, Kind, Op, Signature, Step, TrapReason, Value}
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
@@ -461,6 +462,54 @@ fn test_rows_of_questions_become_a_choice() Result<Void, String> {
   assert.equal((try machine_code.in_ssa([row(fn(_) { 0 }, something)])).map(choices), [0])
 }
 
+// What is known leaves the second question out, so this only comes without that.
+fn test_the_first_of_two_questions_about_a_number_counts() Result<Void, String> {
+  numbers := [0, 1, 2, 3, 4, 5, 3]
+  count := numbers.len()
+  value := fn(id: Int) { Value.{ id } }
+  block := fn(params: Vector<Value>, steps: Vector<Step>, end: End) Block { .{
+    params,
+    steps,
+    end,
+    span: span.unknown(),
+  } }
+  step := fn(result: Value, op: Op) Step {
+    .{ results: [result], op, span: span.unknown() }
+  }
+
+  // One block for each question. Behind them those that give the place of the number, and one for no number.
+  x := value(0)
+  kinds := [Kind.Int64]
+  questions := collect n, i in numbers {
+    (number, same) := (value(kinds.len()), value(kinds.len() + 1))
+    kinds = .concat([.Int64, .Int32])
+    steps := [step(number, .ConstInt(n)), step(same, .Compare(.Equal, x, number))]
+    next := if i + 1 < count {
+      i + 1
+    } else {
+      2 * count
+    }
+    block([], steps, .Branch(same, .{ id: count + i }, .{ id: next }))
+  }
+  questions[0].params = [x]
+  answers := collect i in 0..count + 1 {
+    place := value(kinds.len())
+    kinds = .append(.Int64)
+    block([], [step(place, .ConstInt(i))], .Return([place]))
+  }
+  f := Function.{ name: "f", kinds, results: [.Int64], blocks: questions.concat(answers) }
+  chosen := with_choices(f)
+  try assert.equal(choices(chosen), 1)
+  for f in [f, chosen] {
+    try check_ssa(f, no_functions)
+    case run_ssa.run(native_programs.program([f]), "f", [.I(3)]) {
+      .Gives(results) => try assert.ok(results[0].same(.I(3)), "the first one counts"),
+      _ => return .Err("it trapped"),
+    }
+  }
+  .Ok
+}
+
 fn test_operands_around_a_block() Result<Void, String> {
   f := try made(
     func(
@@ -629,6 +678,10 @@ pub fn suite() runner.Suite {
     .test("collections give the same as Wasm", test_collections_give_the_same_as_wasm)
     .test("indices give the same as Wasm", test_indices_give_the_same_as_wasm)
     .test("rows of questions become a choice", test_rows_of_questions_become_a_choice)
+    .test(
+      "the first of two questions about a number counts",
+      test_the_first_of_two_questions_about_a_number_counts,
+    )
     .test("instructions by hand", test_instructions_by_hand)
     .test("traps", test_traps)
     .test("known divisors", test_known_divisors)

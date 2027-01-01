@@ -142,8 +142,13 @@ pub globals: Vector<GlobalDef> = all_global_writes.flat_map(fn(w) {
 /// One access each, by names that are the same in C.
 pub single_accesses: Vector<FuncDef> = all_writes
   .flat_map(fn(w) {
-    (when, _) := w
-    elements.flat_map(fn(e) { single(when, e) })
+    (when, writes) := w
+    all := elements.flat_map(fn(e) { single(when, e) })
+    if writes == .Never {
+      all.filter(fn(f) { f.name.starts_with("read") })
+    } else {
+      all
+    }
   })
   .concat(
     globals.flat_map(fn(g) {

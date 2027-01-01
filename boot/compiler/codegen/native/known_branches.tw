@@ -6,8 +6,8 @@
 //!   b3(x): branch x, b4, b5
 //! ```
 //!
-//! That is what `a or b` and `a and b` become in Wasm: a number, and then a question for it. `b3` is gone afterwards. Nothing else may
-//! use `x`, since on the new ways nobody makes it.
+//! That is what `a or b` and `a and b` become in Wasm: a number, and then a question for it. Nothing else may
+//! use `x`, since on the new ways nobody makes it. Nothing may lead to `b3` then, which stays for `known_values` to remove.
 
 use compiler.codegen.native.ssa.{Block, BlockId, End, Function, Value}
 
@@ -35,34 +35,19 @@ fn without(f: Function, questions: Dict<Int, Question>) Function {
   numbers := constants(f)
   ways: Vector<Way> = f.blocks.map(fn(b) { way_of(b.end, questions, numbers) })
 
-  // A question that every jump knows the answer to leaves one of its ways unused. Blocks come after one that leads to them.
-  is_reached := Vector.make(f.blocks.len(), false)
-  is_reached[0] = true
   place := Vector.make(f.blocks.len(), 0)
   next := 0
   for way, at in ways {
-    if !is_reached[at] {
-      continue
-    }
     place[at] = next
     next = .inc()
-    to := case way {
-      .Same(end) => end.targets(),
-      .Asks(_, q) => {
-        next = next + 2
-        [q.yes, q.no]
-      },
-    }
-    for b in to {
-      is_reached[b.id] = true
+    case way {
+      .Same(_) => {},
+      .Asks(_, _) => next = next + 2,
     }
   }
 
   blocks: Vector<Block> = []
   for way, at in ways {
-    if !is_reached[at] {
-      continue
-    }
     b := f.blocks[at]
     case way {
       .Same(end) => {

@@ -1,4 +1,5 @@
-//! Leaves out what is known already: the same calculation of the same values, and a question whose answer an earlier one has given.
+//! Leaves out what is known already: the same calculation of the same values, a second read of something that never changes, and a question whose
+//! answer an earlier one has given.
 //!
 //! ```text
 //!   b1: c = i < n; branch c, b2, b3        b1: c = i < n; branch c, b2, b3
@@ -9,9 +10,13 @@
 //!
 //! A block begins with what was known at the end of the block that every way to it comes through. Nothing is done earlier than before, only left out.
 //! So nothing traps that did not, and no address is used before its check.
+//!
+//! **Behind a call or a `Check`, everything is calculated and read again.** An address inside of an object has to be, since the object can have moved. All
+//! else would be right, but would need a register that calls leave as it is, or a place on the stack, and that costs more than it wins. The answers to
+//! questions stay, as long as they are about the same values.
 
 use compiler.codegen.native.ssa.{
-  Arithmetic, Comparison, End, FloatArithmetic, Function, Kind, OneOperand, Op, Step, Value,
+  Arithmetic, Comparison, End, FloatArithmetic, Function, Kind, OneOperand, Op, Step, Value, Width,
 }
 
 /// What a step gives that is not done.
@@ -68,8 +73,6 @@ type Walk = .{
   first_address: Dict<String, Int>,
   // What each value is the answer to.
   asked: Vector<Asked?>,
-  // Whether it is made from the address of an object, so that it is wrong after the object has moved.
-  is_inside: Vector<Bool>,
   // How many times `since` has changed.
   last: Int,
 }
@@ -91,7 +94,6 @@ pub fn without_known_values(f: Function) WithoutKnown {
     first_float: Dict.new(),
     first_address: Dict.new(),
     asked: Vector.make(f.kinds.len(), .None),
-    is_inside: Vector.make(f.kinds.len(), false),
     last: 0,
   }
 
@@ -252,10 +254,6 @@ fn with_step(w: Walk, kind: Kind, v: Value, op: Op) Walk {
       .Some(first) => w.names[v.id] = first,
       .None => w.first_address[sym] = v.id,
     },
-    .Convert(.AsAddress, _) => w.is_inside[v.id] = true,
-    .Convert(.LowerHalf, a) => w.is_inside[v.id] = w.is_inside[a.id],
-    .Calculate(_, a, b) => w.is_inside[v.id] = kind == .Int64
-    and (w.is_inside[a.id] or w.is_inside[b.id]),
     .Compare(how, a, b) => w.asked[v.id] = .Some(w.question(how, a, b)),
     _ => {},
   }
@@ -401,32 +399,12 @@ fn answer(known: Known, w: Walk, v: Value, op: Op) Is? {
     },
     _ => {
       earlier := try known.values[try w.key(op)]
-      if earlier.since == known.since or is_worth_keeping(op) and !w.is_inside[v.id] {
+      if earlier.since == known.since {
         .Some(.Same(earlier.value))
       } else {
         .None
       }
     },
-  }
-}
-
-/// Whether the result is kept for later behind a call. Something that takes one cheap instruction is made again, since it would need a register that
-/// calls leave as it is, or a place on the stack.
-fn is_worth_keeping(op: Op) Bool {
-  case op {
-    .Calculate(how, _, _) => case how {
-      .Mul => true,
-      .DivSigned => true,
-      .RemSigned => true,
-      _ => false,
-    },
-    .CalculateFloat(_, _, _) => true,
-    .Convert(how, _) => case how {
-      .SquareRoot => true,
-      .CountOnes => true,
-      _ => false,
-    },
-    _ => false,
   }
 }
 
@@ -477,6 +455,12 @@ fn key(w: Walk, op: Op) Int? {
     },
     .CalculateFloat(how, a, b) => pack(kind_of_floats(how), w.names[a.id], w.names[b.id]),
     .Convert(how, a) => pack(kind_of_conversion(how), w.names[a.id], 0),
+    // What can change is always read.
+    .Read(at, width, .Never) => if at.index.is_none() and at.offset >= 0 {
+      pack(kind_of_read(width), w.names[at.base.id], at.offset)
+    } else {
+      .None
+    },
     _ => .None,
   }
 }
@@ -509,6 +493,15 @@ fn can_be_exchanged(op: Arithmetic) Bool {
 }
 
 // Each of them another number.
+fn kind_of_read(width: Width) Int {
+  case width {
+    .Byte1 => 34,
+    .Bytes4 => 35,
+    .Bytes8 => 36,
+    .Float8 => 37,
+  }
+}
+
 fn kind_of_arithmetic(op: Arithmetic) Int {
   case op {
     .Add => 0,

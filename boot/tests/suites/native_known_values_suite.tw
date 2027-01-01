@@ -4,7 +4,7 @@ use @std.testing as runner
 
 use compiler.codegen.native.check_ssa.{check_ssa}
 use compiler.codegen.native.make_ssa.{make_ssa, make_without_known, program_of}
-use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
+use compiler.codegen.wasm_ir.{FuncDef, Instr, TypeDef, ValType}
 use tests.helpers.by_hand
 use tests.helpers.collections
 use tests.helpers.left_out.{make_with_left_out}
@@ -108,7 +108,7 @@ fn test_random_functions() Result<Void, String> {
 
 // ── Single functions ───────────────────────────────────────────────────
 
-/// A function of two numbers with one more variable, how much of it is known, how many blocks are left, and some results.
+/// A function of two numbers with some more variables, how much of it is known, how many blocks are left, and some results.
 type Sample = .{
   name: String,
   body: Vector<Instr>,
@@ -136,7 +136,100 @@ fn ask(condition: Vector<Instr>, yes: Vector<Instr>, no: Vector<Instr>) Vector<I
 
 call: Vector<Instr> = [a, .Call("other"), .Drop]
 
+// One field never changes, and the other one can.
+types: Vector<TypeDef> = [
+  .Struct(
+    "pair",
+    [.{ name: .None, writes: .Never, ty: .I64 }, .{ name: .None, writes: .BeforeShared, ty: .I64 }],
+    .None,
+    true,
+  ),
+  .Array("numbers", .{ name: .None, writes: .BeforeShared, ty: .I64 }),
+]
+
+locals: Vector<ValType> = [.I64, .Ref(true, .Named("pair")), .Ref(true, .Named("numbers"))]
+
+new_pair: Vector<Instr> = [a, b, .StructNew("pair"), .LocalSet(3)]
+
+fixed: Vector<Instr> = [.LocalGet(3), .StructGet("pair", 0)]
+
+changing: Vector<Instr> = [.LocalGet(3), .StructGet("pair", 1)]
+
+new_numbers: Vector<Instr> = [a, b, .ArrayNewFixed("numbers", 2), .LocalSet(4)]
+
+length: Vector<Instr> = [.LocalGet(4), .ArrayLen, .I64ExtendI32U]
+
+fn element(i: Int) Vector<Instr> {
+  [.LocalGet(4), .I32Const(i), .ArrayGet("numbers")]
+}
+
+fn sum(parts: Vector<Vector<Instr>>) Vector<Instr> {
+  parts.drop(1).fold(parts[0], fn(all, part) { all.concat(part).append(.I64Add) })
+}
+
 samples: Vector<Sample> = [
+  .{
+    name: "a field that never changes, behind a call",
+    body: sum([new_pair.concat(fixed), call.concat(fixed)]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 4)],
+  },
+  .{
+    name: "a field that never changes",
+    body: sum([new_pair.concat(fixed), fixed]),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 3, 4)],
+  },
+  .{
+    name: "a field that can change",
+    body: sum([new_pair.concat(changing), changing]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 6)],
+  },
+  .{
+    name: "both fields around a write to one of them",
+    body: sum([
+      new_pair.concat(fixed),
+      changing,
+      [Instr.LocalGet(3), n(70), .StructSet("pair", 1)].concat(fixed),
+      changing,
+    ]),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 3, 77)],
+  },
+  .{
+    name: "the same field of two objects",
+    body: sum([new_pair.concat(fixed), [b, a, .StructNew("pair"), .StructGet("pair", 0)]]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 5)],
+  },
+  .{
+    name: "a length behind a call",
+    body: sum([new_numbers.concat(length), call.concat(length)]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 4)],
+  },
+  .{
+    name: "an element twice",
+    body: sum([new_numbers.concat(element(1)), element(1)]),
+    // Its place: the length, the check, the index with 64 bits, how far that is, the address of the array, and both together.
+    left_out: 6,
+    blocks: 0,
+    gives: [(2, 3, 6)],
+  },
+  .{
+    name: "an element behind a call",
+    body: sum([new_numbers.concat(element(1)), call.concat(element(1))]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 6)],
+  },
   .{
     name: "the same sum twice",
     body: [a, b, .I64Add, a, b, .I64Add, .I64Mul],
@@ -180,16 +273,16 @@ samples: Vector<Sample> = [
     gives: [(0, 0, 9)],
   },
   .{
-    name: "a cheap sum behind a call",
-    body: [a, b, .I64Add, .LocalSet(2)].concat(call).concat([a, b, .I64Add, .LocalGet(2), .I64Mul]),
-    left_out: 0,
-    blocks: 1,
-    gives: [(2, 3, 25)],
+    name: "an answer behind a call",
+    body: ask([a, b, .I64LtS], call.concat(digit([a, b, .I64LtS], 1)), []).append(.LocalGet(2)),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 3, 1), (3, 2, 0)],
   },
   .{
     name: "a product behind a call",
     body: [a, b, .I64Mul, .LocalSet(2)].concat(call).concat([a, b, .I64Mul, .LocalGet(2), .I64Add]),
-    left_out: 1,
+    left_out: 0,
     blocks: 1,
     gives: [(2, 3, 12)],
   },
@@ -290,18 +383,32 @@ samples: Vector<Sample> = [
     gives: [(4, 4607182418800017408, 1), (4, 4621256167635550208, 0), (4, 9221120237041090560, 0)],
   },
   .{
-    name: "a sum at the start of a loop that has a call",
-    body: [a, b, .I64Add, .LocalSet(2)].concat([
-      .Loop(
-        "again",
-        .None,
-        [a, b, .I64Add, .LocalSet(2)].concat(call).concat([a, .I64Eqz, .BrIf("again")]),
-      ),
-      .LocalGet(2),
-    ]),
+    name: "an element behind a call on one of two ways",
+    body: sum([new_numbers.concat(element(1)), ask([a, .I64Eqz], call, []).concat(element(1))]),
     left_out: 0,
     blocks: 0,
-    gives: [(2, 3, 5)],
+    gives: [(2, 3, 6), (0, 3, 6)],
+  },
+  .{
+    name: "an element at the start of a loop that has a call",
+    body: new_numbers
+      .concat(element(1))
+      .append(.LocalSet(2))
+      .concat([
+        .Loop(
+          "again",
+          .None,
+          [Instr.LocalGet(2)]
+            .concat(element(1))
+            .concat([.I64Add, .LocalSet(2)])
+            .concat(call)
+            .concat([.LocalGet(2), n(10), .I64LtS, .BrIf("again")]),
+        ),
+        .LocalGet(2),
+      ]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 12)],
   },
   .{
     name: "a sum at the start of a loop without a call",
@@ -335,8 +442,10 @@ fn test_samples() Result<Void, String> {
   other := FuncDef.{ name: "other", params: [.I64], results: [.I64], locals: [], body: [n(1)] }
   problems: Vector<String> = []
   for s in samples {
-    f := FuncDef.{ name: "f", params, results: [.I64], locals: [.I64], body: s.body }
-    known := program_of(machine_code.linked([f, other]))
+    f := FuncDef.{ name: "f", params, results: [.I64], locals, body: s.body }
+    linked := machine_code.linked([f, other])
+    linked.types = types
+    known := program_of(linked)
     w := try make_without_known(f, known)
     left_out := w.left_out.fold(0, fn(sum, some) { sum + some.len() })
     if left_out != s.left_out {
@@ -361,10 +470,50 @@ fn test_samples() Result<Void, String> {
   assert.equal(problems, [])
 }
 
+fn test_what_never_changes_is_not_written() Result<Void, String> {
+  linked := machine_code.linked([])
+  linked.types = [
+    .Struct("fixed", [.{ name: .None, writes: .Never, ty: .I64 }], .None, true),
+    .Array("fixed_elements", .{ name: .None, writes: .Never, ty: .I64 }),
+    .Array("elements", .{ name: .None, writes: .BeforeShared, ty: .I64 }),
+  ]
+  record: ValType = .Ref(false, .Named("fixed"))
+  array: ValType = .Ref(false, .Named("fixed_elements"))
+  other: ValType = .Ref(false, .Named("elements"))
+  copy := fn(to: Int, from: Int) Vector<Instr> {
+    [.LocalGet(to), .I32Const(0), .LocalGet(from), .I32Const(0), .I32Const(1)]
+  }
+  for sample in [
+    ([Instr.LocalGet(0), n(1), .StructSet("fixed", 0)], false),
+    ([.LocalGet(0), n(1), n(2), .StructCompareSwap("fixed", 0), .Drop], false),
+    ([.LocalGet(1), .I32Const(0), n(1), .ArraySet("fixed_elements")], false),
+    ([.LocalGet(1), .I32Const(0), n(1), n(2), .ArrayCompareSwap("fixed_elements"), .Drop], false),
+    (copy(1, 2).append(.ArrayCopy("fixed_elements", "elements")), false),
+    (copy(2, 1).append(.ArrayCopy("elements", "fixed_elements")), true),
+  ] {
+    (body, right) := sample
+    f := FuncDef.{ name: "f", params: [record, array, other], results: [], locals: [], body }
+    said := case make_ssa(f, program_of(linked)) {
+      .Ok(_) => "",
+      .Err(text) => text,
+    }
+    try assert.equal(
+      said,
+      if right {
+        ""
+      } else {
+        "f: internal: something that never changes is written"
+      },
+    )
+  }
+  .Ok
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("native known values")
     .test("samples", test_samples)
+    .test("what never changes is not written", test_what_never_changes_is_not_written)
     .test("programs", test_programs)
     .test("instructions by hand", test_instructions_by_hand)
     .test("random functions", test_random_functions)

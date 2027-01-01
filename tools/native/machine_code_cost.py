@@ -27,8 +27,9 @@ from check import HERE, NOT_RUN, ROOT, no_machine_code
 from cost_check import instructions
 
 STEPS = ['SSA', 'select', 'registers', 'bytes']
-# As much more for four times the code. Persistent vectors and dicts get a bit deeper.
-MOST_GROWTH = 5.5
+# As much more for four times the code. Persistent vectors and dicts get a bit deeper: where the instructions of a function no longer fit into two
+# levels, that alone is up to 5.6 times, once. With a step that looks at all of them for each of them it would be 16.
+MOST_GROWTH = 6
 # Steps below this are too short to say how they grow.
 LEAST = 2_000_000
 
