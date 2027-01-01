@@ -1,0 +1,58 @@
+//! Puts all blocks from which the function can only end with an error behind the others.
+//!
+//! ```text
+//!   b1: branch c, b2, b3        b1: branch c, b3, b2
+//!   b2: trap                    b2: ..
+//!   b3: ..                      b3: trap
+//! ```
+//!
+//! What mostly happens goes straight on that way, and a jump with a condition only jumps if something is wrong. `encode` turns a condition around
+//! where that lets the code go on. Nothing here asks what is checked, so a call of `error` in the source is the same as a wrong index.
+
+use compiler.codegen.native.ssa.{Block, Function}
+
+/// The order stays one that `ssa` allows: only other failures come from a failure, and none is a part of a loop, since a loop could go on.
+pub fn with_failures_behind(f: Function) Function {
+  fails := failures(f)
+  new := Vector.make(f.blocks.len(), 0)
+  next := 0
+  for these in [false, true] {
+    for is_failure, at in fails {
+      if is_failure == these {
+        new[at] = next
+        next = .inc()
+      }
+    }
+  }
+  usual: Vector<Block> = []
+  behind: Vector<Block> = []
+  for b, at in f.blocks {
+    b.end = .renumbered(new)
+    if fails[at] {
+      behind = .append(b)
+    } else {
+      usual = .append(b)
+    }
+  }
+  f.blocks = usual.concat(behind)
+  f
+}
+
+/// By block, whether each way from there ends with an error. From the last block to the first, so all that a block leads to is known, except for
+/// the start of a loop, which is no failure.
+fn failures(f: Function) Vector<Bool> {
+  fails := Vector.make(f.blocks.len(), false)
+  for back in 1..f.blocks.len() + 1 {
+    at := f.blocks.len() - back
+    fails[at] = case f.blocks[at].end {
+      .Trap(_) => true,
+      .Never => true,
+      .Return(_) => false,
+      .TailCall(_, _) => false,
+      .Go(jump) => fails[jump.to.id],
+      .Branch(_, yes, no) => fails[yes.id] and fails[no.id],
+      .Choose(_, blocks, other) => fails[other.id] and blocks.all(fn(to) { fails[to.id] }),
+    }
+  }
+  fails
+}
