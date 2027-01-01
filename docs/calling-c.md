@@ -3,7 +3,7 @@
 A native program can call the functions of any C library. You declare those that you need, and name the library in `twinkle.toml`. There is nothing to generate, and
 the C compiler compares your declarations with the real header.
 
-This page shows how. The exact rules are in [the specification](spec.md#functions-of-c), and the reasons for them in [the design](design/calling-c.md).
+This page shows how. The exact rules are in [the specification](spec.md#functions-of-c), what the library has for it in [`@std.cffi`](API.md#stdcffi), and the reasons for them in [the design](design/calling-c.md).
 
 ## A first program
 
@@ -69,10 +69,13 @@ If a declaration does not fit the header, the build fails and shows the line in 
 | `thing *` | `Thing`, with `type Thing from "thing"` | `Thing` |
 | `thing *` that may be null | `Thing?` | `Thing?` |
 | `void *` or `char *` to memory that C reads or fills | `Buffer` | |
+| Any pointer, as an address of bytes to copy or free | `Address` of `@std.cffi` | `Address`, `Address?` |
 | `int *`, `thing **` and others that C writes to | `out n: CInt`, `out t: Thing?` | |
 
 You always pass and get an `Int`. The names with `C` only say how large the number is in C, and exist only in declarations. A number that does not fit
 stops the program with an error.
+
+A function whose first parameter is a pointer type is a method of it: `fn close(thing: Thing)` is called as `thing.close()`.
 
 If a pointer can be null, write the `?`. The compiler cannot see that in a header. Without it, a null stops the program at the call.
 
@@ -91,35 +94,38 @@ A macro that looks like a function can be declared like one.
 This is for text that ends with a zero, as most functions want it. A `String` with a zero byte inside stops the program at the call. So does text from C that is
 not UTF-8. If either can come from outside, use bytes and a length.
 
-For bytes there is `Buffer`, memory at a fixed address. C can read it and fill it:
+**Bytes that C has** come to you as an address. Declare it as `Address` of `@std.cffi`, which fits every pointer, and copy them:
 
 ```tw
-use @std.buffer
-use @std.buffer.{Buffer}
+use @std.cffi.{Address}
 
-extern "c" memory from "string.h" {
-  type Address from "void"
-  fn copy(to: Buffer, from: Address, count: CSize) from "memcpy"
+extern "c" c from "thing.h" {
+  type Thing from "thing"
+  fn data(thing: Thing) Address? from "thing_data"
+  fn size(thing: Thing) Int from "thing_size"
 }
 
-/// The `length` bytes at an address that a library gave.
-fn bytes_at(from: Address, length: Int) Vector<Byte> {
-  b := buffer.new(length)
-  defer b.free()
-  memory.copy(b, from, length)
-  b.to_bytes()
+fn bytes_of(thing: Thing) Vector<Byte> {
+  case thing.data() {
+    .Some(address) => address.bytes(thing.size()),
+    .None => [],
+  }
 }
 ```
 
-`String.from_utf8(bytes)` makes a text of it, or `.None` if it is none. In the other direction, `buffer.from_bytes(text.utf8_bytes())` and `b.len()` are what a function
-with a length wants.
+- **`address.bytes(count)`** copies so many bytes. Nothing can check that C has so many: with a wrong number the program can crash, or read something else.
+- **`address.bytes_until_zero()`** copies up to the first zero, for text that may not be UTF-8.
+- **`String.from_utf8(bytes)`** makes a text of them, or `.None` if they are none.
+
+**Bytes that C gets** are in a `Buffer` of `@std.buffer`, memory at a fixed address. C can read it and fill it. `buffer.from_bytes(text.utf8_bytes())` and `b.len()` are what a function with a length
+wants. Free it with `b.free()`.
 
 ## Who frees memory
 
 Twinkle frees its own values. It knows nothing about memory of C, and never frees a pointer that C gave. The documentation of the library says what to do:
 
 - **The library keeps it.** A `String` as result is right: it is copied at once. With a pointer, copy what you need before the library changes it.
-- **You have to free it.** Declare it as a pointer type and not as a `String`, or it is lost. Use `defer` for the function that frees it.
+- **You have to free it.** Declare it as `Address` or a pointer type of your own and not as a `String`, or it is lost. Use `defer` for the function that frees it.
 - **The library wants to keep yours.** Then a `String` or a `Buffer` that you free is wrong: C would read it after its end. Look for a way to make the library copy it, or free
   the `Buffer` only when the library is done with it.
 
@@ -150,9 +156,6 @@ files = ["native/files.c"]
 
 // Null if there is no such file, and then `error` says why. The caller frees the text.
 char *real_path(const char *path, int *error);
-
-// The same text, for a declaration that reads it.
-const char *as_text(const char *text);
 ```
 
 `native/files.c`:
@@ -170,21 +173,19 @@ char *real_path(const char *path, int *error) {
   *error = found ? 0 : errno;
   return found;
 }
-
-const char *as_text(const char *text) { return text; }
 ```
 
 `main.tw`:
 
 ```tw
+use @std.cffi.{Address}
+
 extern "c" c from "native/files.h" {
-  type Text from "char"
-  fn real_path(path: String, out error: CInt) Text?
-  fn as_text(text: Text) String
+  fn real_path(path: String, out error: CInt) Address?
 }
 
 extern "c" libc from "stdlib.h" {
-  fn free(text: Text)
+  fn free(memory: Address)
 }
 
 extern "c" errors from "string.h" {
@@ -193,9 +194,9 @@ extern "c" errors from "string.h" {
 
 fn real_path(path: String) String!String {
   (found, code) := c.real_path(path)
-  text := try found.ok_or_else(fn() { errors.message(code) })
-  defer text.free()
-  .Ok(text.as_text())
+  address := try found.ok_or_else(fn() { errors.message(code) })
+  defer libc.free(address)
+  String.from_utf8(address.bytes_until_zero()).ok_or("the path is not UTF-8")
 }
 
 println(real_path("/./"))
@@ -208,8 +209,6 @@ It prints:
 Ok(/)
 Err(No such file or directory)
 ```
-
-A function whose first parameter is a pointer type is a method of it, so `text.free()` is `libc.free(text)`.
 
 **C must not call back into Twinkle,** nor call a function of the runtime (their names begin with `tw_`). Nothing tells you if it does: the build succeeds, and the program
 can crash or lose a value. If a library wants a callback, write it in C, in your own file. There it can collect what comes, for a second function to hand over when the call has ended.
@@ -250,10 +249,10 @@ twk build main.tw --native -o program
 - **On Linux, set `CC=clang` for libraries of the system.** With zig, the program gets a C library of its own, so that it runs on every
   distribution, and then those of the system do not fit. A library that is part of your project as C files works with both.
 
-`twk check` and the editor need no C compiler and no library.
 If the build fails, the first line of the error says what happened: a library or header that is not there, an option that the C compiler does not know, no room on the disk. Then comes what the C
 compiler or the linker wrote, and the lines with `help` say what you can do.
 
+`twk check` and the editor need no C compiler and no library.
 
 **Wasm cannot call C.** A build without `--native` gives an error at the declaration, if the program uses it. So do `twk run` and `twk test` of the `twk` from npm. A module that has
 declarations nobody calls does no harm.

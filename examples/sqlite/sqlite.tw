@@ -4,16 +4,16 @@
 
 use @std.buffer
 use @std.buffer.{Buffer}
+use @std.cffi.{Address}
 
+// An `Address` leads to memory of SQLite. What is in there has to be copied before the next call for the same statement.
 extern "c" c from "sqlite3.h" {
   type Connection from "sqlite3"
   type Statement from "sqlite3_stmt"
-  // Memory of SQLite. What is in there has to be copied before the next call for the same statement.
-  type Memory from "void"
   fn open(path: String, out db: Connection?) Int from "sqlite3_open"
   fn close(db: Connection) Int from "sqlite3_close"
   fn busy_timeout(db: Connection, ms: CInt) Int from "sqlite3_busy_timeout"
-  fn message(db: Connection) Memory from "sqlite3_errmsg"
+  fn message(db: Connection) Address from "sqlite3_errmsg"
   fn is_outside_transaction(db: Connection) Bool from "sqlite3_get_autocommit"
   fn changes(db: Connection) Int from "sqlite3_changes"
   fn all_changes(db: Connection) Int from "sqlite3_total_changes"
@@ -34,12 +34,12 @@ extern "c" c from "sqlite3.h" {
   fn clear_bindings(s: Statement) Int from "sqlite3_clear_bindings"
   fn finalize(s: Statement) Int from "sqlite3_finalize"
   fn columns(s: Statement) Int from "sqlite3_column_count"
-  fn column_name(s: Statement, i: CInt) Memory from "sqlite3_column_name"
+  fn column_name(s: Statement, i: CInt) Address from "sqlite3_column_name"
   fn column_type(s: Statement, i: CInt) Int from "sqlite3_column_type"
   fn column_int(s: Statement, i: CInt) Int from "sqlite3_column_int64"
   fn column_float(s: Statement, i: CInt) Float from "sqlite3_column_double"
-  fn column_text(s: Statement, i: CInt) Memory? from "sqlite3_column_text"
-  fn column_blob(s: Statement, i: CInt) Memory? from "sqlite3_column_blob"
+  fn column_text(s: Statement, i: CInt) Address? from "sqlite3_column_text"
+  fn column_blob(s: Statement, i: CInt) Address? from "sqlite3_column_blob"
   fn column_length(s: Statement, i: CInt) Int from "sqlite3_column_bytes"
 }
 
@@ -47,11 +47,6 @@ extern "c" own from "native/bind.h" {
   fn bind_text(s: Statement, place: CInt, bytes: Buffer, length: CUInt64) Int
   fn bind_bytes(s: Statement, place: CInt, bytes: Buffer, length: CUInt64) Int
   fn run_script(db: Connection, sql: String) Int
-}
-
-extern "c" memory from "string.h" {
-  fn length(text: Memory) Int from "strlen"
-  fn copy(to: Buffer, from: Memory, length: CSize) from "memcpy"
 }
 
 // ── What a program sees ────────────────────────────────────────────────
@@ -480,21 +475,13 @@ fn value(statement: Statement, i: Int) Value? {
   }
 }
 
-fn bytes_at(from: Memory?, length: Int) Vector<Byte> {
-  case from {
-    .Some(from) => {
-      b := buffer.new(length)
-      defer b.free()
-      memory.copy(b, from, length)
-      b.to_bytes()
-    },
-    // A blob without bytes.
-    .None => [],
-  }
+// A blob without bytes has no address.
+fn bytes_at(from: Address?, length: Int) Vector<Byte> {
+  from.map(fn(address) { address.bytes(length) }).unwrap_or([])
 }
 
-fn text_at(from: Memory) String? {
-  String.from_utf8(bytes_at(.Some(from), from.length()))
+fn text_at(from: Address) String? {
+  String.from_utf8(from.bytes_until_zero())
 }
 
 fn is_no(value: Value, wanted: String, name: String) Never {

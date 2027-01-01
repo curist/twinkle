@@ -1,0 +1,30 @@
+//! What a program needs around functions of C, besides the declarations in a block `extern "c"`. It works only in native
+//! programs.
+
+use @std.buffer
+use @std.buffer.{Buffer}
+
+/// A pointer of C to anything, for declarations such as `fn data(t: Thing) Address? from "thing_data"`.
+pub extern "c" pointers from "string.h" {
+  type Address from "void"
+}
+
+extern "c" memory from "string.h" {
+  fn copy(to: Buffer, from: Address, count: CSize) from "memcpy"
+  fn length(text: Address) Int from "strlen"
+}
+
+/// A copy of the `count` bytes that start there. Traps if `count` is negative or more than a `Buffer` can have. Nothing can
+/// check that C has so many bytes there.
+pub fn bytes(from: Address, count: Int) Vector<Byte> {
+  b := buffer.new(count)
+  defer b.free()
+  memory.copy(b, from, count)
+  b.to_bytes()
+}
+
+/// A copy of the bytes up to the first zero, which is not part of it. `String.from_utf8` makes a text of them, if they are
+/// one. Traps if there are more than a `Buffer` can have.
+pub fn bytes_until_zero(from: Address) Vector<Byte> {
+  from.bytes(memory.length(from))
+}

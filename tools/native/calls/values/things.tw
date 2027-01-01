@@ -1,6 +1,7 @@
 //! All of native/things.h.
 
 use @std.buffer.{Buffer}
+use @std.cffi.{Address}
 
 pub extern "c" c from "native/things.h" {
   type Counter from "counter"
@@ -38,6 +39,13 @@ pub extern "c" c from "native/things.h" {
   fn new_text(text: String) Text
   fn free_text(text: Text)
   fn text_of(text: Text) String from "after_first"
+  fn greeting_at() Address from "greeting"
+  fn nothing_at() Address? from "nothing"
+  fn never_nothing_at() Address from "nothing"
+  fn not_utf8_at() Address from "not_utf8"
+  fn named_at() Address from "named_one"
+  fn new_bytes(text: String) Address from "new_text"
+  fn free_bytes(text: Address) from "free_text"
   fn counter_new(start: CInt) Counter
   fn counter_none() Counter?
   fn counter_must() Counter from "counter_none"

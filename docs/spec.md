@@ -509,6 +509,7 @@ visibility and imports work as for the other extern blocks. There is no form wit
 | `CFloat` | `float` | Parameters. Twinkle passes a `Float` |
 | `String`, `String?` | `const char *`, with a zero at the end | Everywhere. Always a copy: the one that C gets lives until the call returns |
 | A type of a block `extern "c"`, and its option | A pointer to the C type | Everywhere. The program can only hand it around |
+| `Address` of `@std.cffi`, and its option | `void *`, which fits any pointer | Everywhere. Its methods copy the bytes that are there |
 | `Buffer` of `@std.buffer` | The address of its memory | Parameters without `out` |
 | `Void`, `Never` | | Results |
 

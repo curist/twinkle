@@ -5,10 +5,11 @@ use @std.fs
 use @std.path
 
 use commands.common.{format_analysis_diags_with_env}
-use compiler.artifacts.{PipelineArtifacts}
+use compiler.artifacts.{DebugFile, PipelineArtifacts}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.codegen
 use compiler.query.analysis_diag.{AnalysisDiag, empty_type_names}
+use lib.native.failures
 use lib.native.outside
 use lib.native.outside.{Outside}
 use lib.native.toolchain
@@ -27,6 +28,16 @@ fn declared(artifacts: PipelineArtifacts) Vector<CFunction> {
     }
   }
   found
+}
+
+// A project says that it uses C because of its own declarations. Those of `@std.cffi` need an address that only a function
+// of the project can give, and nothing to link.
+fn of_the_project(artifacts: PipelineArtifacts, functions: Vector<CFunction>) Vector<CFunction> {
+  functions.filter(fn(c) { !file_of(artifacts, c).path.starts_with("@std/") })
+}
+
+fn file_of(artifacts: PipelineArtifacts, c: CFunction) DebugFile {
+  artifacts.debug_files.find(fn(f) { f.file_id == c.span.file_id() }).unwrap()
 }
 
 // Those that a run can reach, which only the linker knows.
@@ -56,7 +67,7 @@ fn report(
   problem: fn(CFunction) DiagKind,
 ) {
   diagnostics := collect c in first_of_each(functions) {
-    file := artifacts.debug_files.find(fn(f) { f.file_id == c.span.file_id() }).unwrap()
+    file := file_of(artifacts, c)
     AnalysisDiag.{
       identity: identity.from_path(path.join(artifacts.project_root, file.path)),
       version: .None,
@@ -75,25 +86,37 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
   if functions.len() == 0 {
     return true
   }
-  report(
-    artifacts,
-    functions,
-    fn(c) {
-      diag.error_with_help(
-        c.span,
-        "the program uses `${c.name}`, a function of C, which only a native program can call",
-        [
-          "`twk build FILE --native` makes one. Other builds make Wasm, and so do `run` and `test` with Deno or Node",
-        ],
-      )
-    },
-  )
+
+  help := "`twk build FILE --native` makes one. Other builds make Wasm, and so do `run` and `test` with Deno or Node"
+  own := of_the_project(artifacts, functions)
+  if own.len() > 0 {
+    // These places tell where to look, and those in the library would not.
+    report(
+      artifacts,
+      own,
+      fn(c) {
+        diag.error_with_help(
+          c.span,
+          "the program uses `${c.name}`, a function of C, which only a native program can call",
+          [help],
+        )
+      },
+    )
+  } else {
+    names := functions
+      .map(fn(c) {
+        "`${c.c_name}`"
+      })
+      .join(", ")
+    text := "the program calls ${names} of C through `@std.cffi`, which only a native program can do"
+    eprintln("error: ${failures.with_help(text, [help])}")
+  }
   false
 }
 
 /// What the program needs from outside. None if this has printed an error.
 pub fn outside_of(artifacts: PipelineArtifacts) Outside? {
-  functions := declared(artifacts)
+  functions := of_the_project(artifacts, declared(artifacts))
   if functions.len() == 0 {
     return .Some(outside.none)
   }

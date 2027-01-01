@@ -633,7 +633,7 @@ fn single_number(nums: Vector<Int>) Int {
 
 Everything above (primitives, built-in types, I/O, type conversions, String/Vector/Dict methods, operators) is available as **prelude** — no import needed.
 
-Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`.
+Only non-prelude stdlib modules require explicit imports: `use @std.path`, `use @std.fs`, `use @std.io.stdin`, `use @std.io.stdout`, `use @std.io.stderr`, `use @std.proc`, `use @std.time`, `use @std.timestamp`, `use @std.date`, `use @std.time_of_day`, `use @std.net`, `use @std.json`, `use @std.html`, `use @std.http` with the modules below it, `use @std.view`, `use @std.math`, `use @std.regexp`, `use @std.crypto`, `use @std.buffer`, `use @std.cffi`.
 
 ### `@std.crypto`
 
@@ -1678,3 +1678,28 @@ site (a `defer` runs when its enclosing `{ }` block exits). At top level, the mo
 initialization sequence acts as the enclosing block, so deferred cleanup runs when it
 completes. A freed region may be reused by the next `buffer.new` call (address-ordered
 free-list coalescing), so use-after-free silently reads or corrupts the next allocation.
+
+### `@std.cffi`
+
+What a program needs around [functions of C](calling-c.md), besides the declarations in a block `extern "c"`. **It works only in
+native programs:** a build to Wasm that uses it is an error.
+
+```tw
+use @std.cffi.{Address}
+
+extern "c" libc from "stdlib.h" {
+  fn getenv(name: String) Address?
+}
+
+fn variable(name: String) Vector<Byte>? {
+  libc.getenv(name).map(fn(address) { address.bytes_until_zero() })
+}
+```
+
+**Types:** `Address` is a pointer of C to anything. In a declaration it fits every pointer, as a parameter and as a result. Write
+`Address?` if it can be null.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `address.bytes(count)` | `fn(from: Address, count: Int) Vector<Byte>` | Copy the `count` bytes that start there. Traps if `count` is negative or more than a `Buffer` can have. Nothing can check that C has so many bytes there |
+| `address.bytes_until_zero()` | `fn(from: Address) Vector<Byte>` | Copy the bytes up to the first zero, without it. `String.from_utf8` makes a text of them |
