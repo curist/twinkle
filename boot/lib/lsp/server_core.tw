@@ -430,7 +430,14 @@ fn check_changed_files(state: State) State {
   }
 
   state = .mark_diagnostics_pending(.Full, .None).state
-  state.diagnostics_deadline_ms = (now + files_pause_ms).min(state.diagnostics_latest_ms)
+  quiet := now + files_pause_ms
+
+  // Not `quiet.min(...)`, which stage0 does not know.
+  state.diagnostics_deadline_ms = if quiet < state.diagnostics_latest_ms {
+    quiet
+  } else {
+    state.diagnostics_latest_ms
+  }
   state
 }
 

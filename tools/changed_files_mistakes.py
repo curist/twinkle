@@ -36,7 +36,7 @@ MISTAKES = [
      '  case reader.overlay.documents[id.path] {\n    .Some(doc) => .Ok(',
      '  case reader.overlay.documents[id.path].filter(fn(_) { files.read(id.path).is_err() }) {\n    .Some(doc) => .Ok('),
     ('there is no time for more messages', SERVER,
-     '(now + files_pause_ms).min(state.diagnostics_latest_ms)', 'now'),
+     'quiet := now + files_pause_ms', 'quiet := now'),
     ('there is no end to the wait', SERVER,
      'if state.diagnostics_pending and now >= state.diagnostics_latest_ms {', 'if false {'),
     ('each message moves the end of the wait', SERVER,
@@ -57,11 +57,11 @@ MISTAKES = [
      'state.publish_parse_diagnostics(false)', 'state.publish_parse_diagnostics(true)'),
     ('a check that runs is not outdated', SERVER,
      '''  state = .mark_diagnostics_pending(.Full, .None).state
-  state.diagnostics_deadline_ms = (now''',
+  quiet := now''',
      '''  before := state.diagnostics_round
   state = .mark_diagnostics_pending(.Full, .None).state
   state.diagnostics_round = before
-  state.diagnostics_deadline_ms = (now'''),
+  quiet := now'''),
     ('a search does not look at the disk', SERVER,
      'state.full_dirty or !state.query_cache.disk.is_current()', 'state.full_dirty'),
     ('a rename does not look at the disk', SERVER,
