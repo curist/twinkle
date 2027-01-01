@@ -174,7 +174,7 @@ test "each mistake is an error" {
   try assert_errors("println(undef)\nn: Int = \"a\"", ["variable: undef", "type mismatch"])
   try assert_errors("x := p.zz\nys := []\nprintln(x)", ["`zz`", "cannot infer type"])
   try assert_errors("println(g(undef, \"a\"))", ["expected 1 arguments, got 2"])
-  try assert_errors("println(println(1))", ["Void"])
-  try assert_errors("println(\"\${println(1)}\")", ["cannot interpolate"])
+  try assert_errors("println(g)", ["does not satisfy Stringify"])
+  try assert_errors("println(\"\${g}\")", ["cannot interpolate"])
   try assert_errors("x: Int = println(1)", ["type mismatch"])
 }

@@ -58,6 +58,7 @@ Builtin satisfaction:
 - `Bool`
 - `Byte`
 - `String`
+- `Void`, as `{}`
 
 Other satisfaction:
 
@@ -70,7 +71,7 @@ Other satisfaction:
   witness: `Some(v)` renders as `Some(<v>)`, `None` as `None`.
 - `Result<T, E>` satisfies `Stringify` through its prelude
   `to_string<T: Stringify, E: Stringify>` witness: `Ok(v)` → `Ok(<v>)`,
-  `Err(e)` → `Err(<e>)`.
+  `Err(e)` → `Err(<e>)`. So `.Ok` of a `Result<Void, E>`, which means `.Ok({})`, is `Ok({})`.
 - `Dict<K, V>` satisfies `Stringify` through its prelude
   `to_string<K: Stringify, V: Stringify>` witness: `{a: 1, b: 2}`, in the order of
   iteration. `Set<K>` does the same as `{a, b}`. `==` ignores that order, so equal
@@ -192,6 +193,8 @@ Builtin satisfaction:
 - `Float`
 - `Byte`
 - `String`
+
+`Bool` and `Void` have no order.
 
 Conditional satisfaction:
 

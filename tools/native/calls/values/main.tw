@@ -1,5 +1,6 @@
 // Each kind of value into C and back. The numbers are the largest and smallest that fit.
 use @std.buffer
+use @std.cffi
 
 use things
 
@@ -69,6 +70,28 @@ for i in 0..10 {
 println(c.sum(numbers, 10))
 c.fill(numbers, 255, 8)
 println("${numbers.get_i64(0)} ${numbers.get_i64(8)}")
+
+println("addresses")
+println(String.from_utf8(c.greeting_at().bytes_until_zero()))
+println(c.not_utf8_at().bytes_until_zero())
+println([c.not_utf8_at().bytes(0), c.not_utf8_at().bytes(1)])
+println(c.nothing_at().map(cffi.bytes_until_zero))
+println(c.named_at().bytes(4))
+empty := c.new_bytes("")
+println(empty.bytes_until_zero())
+c.free_bytes(empty)
+long := "0123456789".repeat(300)
+copied := collect i in 0..8 {
+  Task.spawn(fn() Bool {
+    text := "${i}${long}"
+    at := c.new_bytes(text)
+    Task.yield()
+    bytes := at.bytes_until_zero()
+    c.free_bytes(at)
+    bytes == text.utf8_bytes()
+  })
+}
+println(copied.map(fn(t) { t.await() }))
 
 println("as values")
 functions := [c.next_int, c.twice]

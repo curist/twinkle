@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that the tests notice mistakes in how a variant is read without its `Void` payload.
+"""Checks that the tests notice mistakes in how a variant is read without its `Void` payload, and in the text of `Void`.
 
     python3 tools/void_payload_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
 
@@ -44,6 +44,12 @@ MISTAKES = [
      'if args.len() == 0 and variant_field_types(ty, field_name, ctx.env).len() == 1 {', 'if false {'),
     ('a pattern gets no payload', 'compiler/lower_core/patterns.tw',
      'if sub_pats.len() == 0 and field_tys.len() == 1 {', 'if false {'),
+    # The text of `Void`
+    ('Void has no equality', CHECKER, '    .Void => [.Stringify, .Eq],\n', ''),
+    ('the text is not found for a type parameter', 'compiler/mono_type.tw',
+     '    .Byte => .Some("Byte"),\n    .Void => .Some("Void"),\n', '    .Byte => .Some("Byte"),\n'),
+    ('the text is not found for a value', 'compiler/resolver.tw', '    .Void => env.lookup_method("Void", method_name),\n', ''),
+    ('the function has no name', CHECKER, '    "Byte",\n    "Void",\n  ]', '    "Byte",\n  ]'),
     # The arms of a `case`
     ('a pattern does not take the values of the variant', COVERAGE,
      'if given.len() == 0 and c.payloads.len() == 1 {', 'if false {'),

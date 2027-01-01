@@ -12,6 +12,8 @@ use compiler.codegen.c.c_calls.{is_file_of_calls}
 use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
 use compiler.codegen.c.collector.{is_file_of_collector}
 use lib.native.declarations
+use lib.native.failures
+use lib.native.failures.{Setting, Step}
 use lib.native.request.{OwnC, Request, Source, Written}
 use lib.native.runtime
 use lib.native.store
@@ -56,6 +58,8 @@ type Unit = .{
   name: String,
   // None for a file that is in the folder already.
   source: Source?,
+  // The file of the project that it was made from, if there is one.
+  by_hand: String?,
   key: String,
 }
 
@@ -67,6 +71,7 @@ type Build = .{
   jobs: Int,
   // Where headers of the project are, or "".
   project: String,
+  setting: Setting,
   // Whether the program is for a debugger.
   debugger: Bool,
   // The version of the tables for traces, "" without them.
@@ -127,7 +132,13 @@ fn build_in_folder(req: Request, files: Vector<Source>, kept: Store, folder: Str
     ),
   )
 
-  b := Build.{ tools, kept, folder, common, jobs, project: req.project, debugger, tables }
+  setting := Setting.{
+    system: req.system,
+    is_alone: tools.is_alone,
+    has_options: req.c_options.len() > 0,
+    store: kept.folder,
+  }
+  b := Build.{ tools, kept, folder, common, jobs, project: req.project, setting, debugger, tables }
   b.build_with(req, files, headers)
 }
 
@@ -317,17 +328,13 @@ fn object_of(name: String) String {
 fn make_folder(b: Build, name: String) Result<Void, String> {
   fs
     .mkdirp(b.in_folder(name))
-    .map_err(fn(err) {
-      "cannot make ${err}"
-    })
+    .map_err(fn(err) { failures.cannot_write(b.kept.folder, err.to_string()) })
 }
 
 fn write(b: Build, name: String, text: String) Result<Void, String> {
   fs
     .write_text(b.in_folder(name), text)
-    .map_err(fn(err) {
-      "cannot write ${err}"
-    })
+    .map_err(fn(err) { failures.cannot_write(b.kept.folder, err.to_string()) })
 }
 
 fn folder_of(kind: Kind) String {
@@ -421,6 +428,7 @@ fn unit(b: Build, kind: Kind, f: Source) Unit {
     kind,
     name: "${kind.folder_of()}/${f.name}",
     source: .Some(f),
+    by_hand: .None,
     key: store.key([b.common, b.steps(kind), f.name, f.hash]),
   }
 }
@@ -457,9 +465,9 @@ fn preprocessed(b: Build, file: String, number: Int) Result<Unit, String> {
   name := "${folder_of(.Plain)}/by_hand_${number}_${path.basename(file)}"
   done := try b.preprocess(.Plain, toolchain.absolute(file), name)
   if done.exit_code != 0 {
-    return .Err("the C compiler does not accept '${file}':\n${done.stderr}")
+    return .Err(b.failure(.OwnFile(file), done))
   }
-  b.preprocessed_unit(.Plain, name)
+  b.preprocessed_unit(.Plain, name, .Some(file))
 }
 
 // These include headers of libraries and of the project.
@@ -470,9 +478,9 @@ fn preprocessed_calls(b: Build, f: Written) Result<Unit, String> {
   name := "${folder_of(.Calls)}/${f.name}"
   done := try b.preprocess(.Calls, source, name)
   if done.exit_code != 0 {
-    return .Err(b.declaration_errors(f.name, done.stderr))
+    return .Err(b.declaration_errors(f.name, done))
   }
-  b.preprocessed_unit(.Calls, name)
+  b.preprocessed_unit(.Calls, name, .None)
 }
 
 // C that includes what nobody here knows of. So the text that counts is what clang makes of it. Not as
@@ -486,19 +494,28 @@ fn preprocess(b: Build, kind: Kind, file: String, name: String) Result<proc.Fini
   b.run_compiler(b.options_for(kind), folders.concat(["-E", file, "-o", name]))
 }
 
-fn preprocessed_unit(b: Build, kind: Kind, name: String) Result<Unit, String> {
+fn preprocessed_unit(b: Build, kind: Kind, name: String, by_hand: String?) Result<Unit, String> {
   hash := try hash_of_file(b.in_folder(name)).map_err(fn(_) {
     "cannot read what the C compiler made of ${path.basename(name)}"
   })
-  .Ok(.{ kind, name, source: .None, key: store.key([b.common, b.steps(kind), name, hash]) })
+  .Ok(
+    .{ kind, name, source: .None, by_hand, key: store.key([b.common, b.steps(kind), name, hash]) },
+  )
 }
 
-fn declaration_errors(b: Build, name: String, said: String) String {
+fn failure(b: Build, step: Step, done: proc.Finished) String {
+  step.message(b.setting, done.exit_code, done.stderr)
+}
+
+fn declaration_errors(b: Build, name: String, done: proc.Finished) String {
   line_of := fn(file: String, line: Int) {
     text := fs.read_text(path.join(b.project, file)).unwrap_or("")
     text.split("\n").get(line - 1).unwrap_or("")
   }
-  declarations.explain(said, line_of).unwrap_or("the C compiler does not accept ${name}:\n${said}")
+  case declarations.explain(done.stderr, line_of) {
+    .Some(text) => failures.with_help(text, b.setting.help_for_header(done.stderr)),
+    .None => b.failure(.Declarations(name), done),
+  }
 }
 
 fn run_compiler(b: Build, options: Vector<String>, words: Vector<String>) Result<
@@ -585,9 +602,7 @@ fn make_object(b: Build, u: Unit) Result<String, String> {
   messages = .concat(try b.compile(u, options, ["-c", source, "-o", object]))
   try b.kept
     .put(u.key, b.in_folder(object), b.folder)
-    .map_err(fn(_) {
-      "cannot write into '${b.kept.folder}', maybe for lack of space"
-    })
+    .map_err(fn(err) { failures.cannot_write(b.kept.folder, err.to_string()) })
   .Ok(messages)
 }
 
@@ -598,8 +613,11 @@ fn compile(b: Build, u: Unit, options: Vector<String>, words: Vector<String>) Re
   } else {
     .Err(
       case u.kind {
-        .Calls => b.declaration_errors(u.shown_name(), done.stderr),
-        _ => "the C compiler does not accept ${u.shown_name()}:\n${done.stderr}",
+        .Calls => b.declaration_errors(u.shown_name(), done),
+        _ => b.failure(
+          u.by_hand.map(fn(file) { Step.OwnFile(file) }).unwrap_or(.File(u.shown_name())),
+          done,
+        ),
       },
     )
   }
@@ -638,7 +656,11 @@ fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
   words := units.map(fn(u) { object_of(u.name) }).concat(["-o", out]).concat(b.last_words(req))
   done := try b.run_compiler(b.tools.options, words)
   if done.exit_code != 0 {
-    return .Err("the program cannot be linked:\n${done.stderr}")
+    shown := case req.out {
+      .Path(path) => path,
+      .Kept => out,
+    }
+    return .Err(b.failure(.Link(shown), done))
   }
 
   // On macOS the lines are only in the object files, which go now.

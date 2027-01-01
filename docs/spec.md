@@ -125,8 +125,9 @@ allocated and freed; see [docs/design/buffer.md](design/buffer.md)).
 * `Float` → wasm `f64`
 * `Bool` → wasm `i32`, 0/1
 * `Byte` → wasm `i32`, range `0..255`
-* `Void` → effect-only; used as a function return type and as the value of a
-  block with no final expression. It has no literal and cannot be stored or bound.
+* `Void` → the result of what is there for its effect: a function without a result type, or a
+  block with no final expression. Its only value is `{}`, which is a value like others: it can be
+  bound and be a part of others, it is equal to itself, and its text is `{}`.
   A function that is declared to return `Void` may end in a value, which is dropped (§7.10).
 
 ### References (GC)
@@ -508,6 +509,7 @@ visibility and imports work as for the other extern blocks. There is no form wit
 | `CFloat` | `float` | Parameters. Twinkle passes a `Float` |
 | `String`, `String?` | `const char *`, with a zero at the end | Everywhere. Always a copy: the one that C gets lives until the call returns |
 | A type of a block `extern "c"`, and its option | A pointer to the C type | Everywhere. The program can only hand it around |
+| `Address` of `@std.cffi`, and its option | `void *`, which fits any pointer | Everywhere. Its methods copy the bytes that are there |
 | `Buffer` of `@std.buffer` | The address of its memory | Parameters without `out` |
 | `Void`, `Never` | | Results |
 

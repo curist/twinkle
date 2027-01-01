@@ -52,6 +52,7 @@ fn receiver_for_stem(stem: String) String? {
     "tuple3" => .Some("Tuple3"),
     "tuple4" => .Some("Tuple4"),
     "vector" => .Some("Vector"),
+    "void" => .Some("Void"),
     _ => .None,
   }
 }
@@ -86,6 +87,7 @@ pub fn to_internal_name(receiver: String?, canonical_name: String) String {
         "Float" => "float",
         "Bool" => "bool",
         "Byte" => "byte",
+        "Void" => "void",
         _ => recv,
       }
       "${prefix}$${canonical_name}"

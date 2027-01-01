@@ -21,8 +21,8 @@
 
 use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
 use compiler.codegen.runtime.owned_vec.{
-  add_functions, family_boxed, ins, own_ROOT, own_TAIL, pv_LEN, pv_ROOT, pv_SHIFT, pv_TAIL,
-  t_CHILDREN, t_NODE, vi_CHILDREN, vi_OWN,
+  add_functions, ins, own_ROOT, own_TAIL, pv_LEN, pv_ROOT, pv_SHIFT, pv_TAIL, t_CHILDREN, t_NODE,
+  vi_CHILDREN, vi_OWN,
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType, WasmModule}
 
@@ -44,7 +44,7 @@ pub fn with_owned_tails(modules: Vector<WasmModule>, always_copy: Bool) Vector<W
     [never_in_place("push", [.Anyref]), never_in_place("drop_last", [])]
   } else {
     [
-      family_boxed().is_even_fn(),
+      is_even_fn(),
       new_node_fn(),
       push_owned_fn(),
       push_to_full_fn(),
@@ -284,6 +284,22 @@ fn go_down(w: Way) Vector<Instr> {
     .LocalSet(w.level),
     .Br("down"),
   ]
+}
+
+// is_even(vec) -> bool: whether its tree is even, see `is_even_tree` in `rt.arr`.
+fn is_even_fn() FuncDef {
+  .{
+    name: "is_even",
+    params: [vec_null()],
+    results: [.I32],
+    locals: [],
+    body: field(pv_ROOT)
+      .append(.RefAsNonNull)
+      .concat(field(pv_SHIFT))
+      .concat(field(pv_LEN))
+      .concat(field(pv_TAIL_LEN))
+      .concat([.I32Sub, .Call("is_even_tree")]),
+  }
 }
 
 // push_leaf(vec, elem) -> vec: the caller gives up `vec`. Its full tail becomes the last leaf of

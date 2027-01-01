@@ -352,6 +352,7 @@ fn builtin_type_name(ty: MonoType) String? {
     .Float => .Some("Float"),
     .Bool => .Some("Bool"),
     .Byte => .Some("Byte"),
+    .Void => .Some("Void"),
     .Vector(_) => .Some("Vector"),
     .Dict(_, _) => .Some("Dict"),
     .Optional(_) => .Some("Option"),

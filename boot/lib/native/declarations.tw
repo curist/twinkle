@@ -7,10 +7,12 @@ pub options := ["-fno-caret-diagnostics", "-ferror-limit=0"]
 
 type Place = .{ file: String, line: Int }
 
-/// The errors in `said`, or None if clang names none. `line_of` gives a line of a file of the program.
+/// The errors in `said`, or None if none of them is at a place in the program. `line_of` gives a line of a file of the program.
 pub fn explain(said: String, line_of: fn(String, Int) String) String? {
   errors: Vector<String> = []
   seen: Dict<String, Bool> = Dict.new()
+
+  has_place := false
 
   // Notes belong to the error before them. Other messages about the program are about generated code.
   shown := false
@@ -18,10 +20,10 @@ pub fn explain(said: String, line_of: fn(String, Int) String) String? {
     case (error_in(line), line.contains(": note: ")) {
       (.Some((where, message)), _) => {
         text := case place_in_program(where) {
-          .Some(p) => "the declaration does not fit the header: ${message}\n  --> ${p.file}:${p.line}\n   | ${line_of(
-            p.file,
-            p.line,
-          )}",
+          .Some(p) => {
+            has_place = true
+            "${what_is_wrong(message)}\n  --> ${p.file}:${p.line}\n   | ${line_of(p.file, p.line)}"
+          },
           .None => "${where}: ${message}",
         }
         shown = !seen.has(text)
@@ -36,10 +38,18 @@ pub fn explain(said: String, line_of: fn(String, Int) String) String? {
       _ => {},
     }
   }
-  if errors.len() == 0 {
-    .None
-  } else {
+  if has_place {
     .Some(errors.join("\nerror: "))
+  } else {
+    .None
+  }
+}
+
+fn what_is_wrong(message: String) String {
+  if message.ends_with(" file not found") {
+    "there is no such header: ${message}"
+  } else {
+    "the declaration does not fit the header: ${message}"
   }
 }
 

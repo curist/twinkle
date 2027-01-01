@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes vector-trees-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -29,6 +29,7 @@ help:
 	@printf '  make inlining-mistakes  Check that the tests of functions in place of calls notice mistakes\n'
 	@printf '  make c-files-mistakes  Check that the tests of what keeps C files the same notice mistakes\n'
 	@printf '  make boxed-tails-mistakes  Check that the tests of growing and shrinking boxed vectors notice mistakes in it\n'
+	@printf '  make vector-trees-mistakes Check that the tests of the trees of vectors notice mistakes in them\n'
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make index-checks-mistakes  Check that the tests of indices out of range notice mistakes in their check\n'
@@ -127,16 +128,22 @@ exports-mistakes:
 workspace-mistakes:
 	python3 tools/workspace_mistakes.py
 
-# Mistakes in what keeps the C files of a program the same, and in the store for what was compiled from them, each of which the tests have to notice, for the
-# target/twk that exists.
+# Mistakes in what keeps the C files of a program the same, in the store for what was compiled from them, and in what a build says that fails, each of which
+# the tests have to notice, for the target/twk that exists.
 c-files-mistakes:
 	python3 tools/c_files_mistakes.py
 	python3 tools/native_store_mistakes.py
+	python3 tools/native_failures_mistakes.py
 
 # Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
 # the target/twk that exists.
 boxed-tails-mistakes:
 	python3 tools/boxed_tails_mistakes.py
+
+# Mistakes in how the trees of vectors get more leaves, each of which the tests have to notice, for
+# the target/twk that exists.
+vector-trees-mistakes:
+	python3 tools/vector_trees_mistakes.py
 
 # Mistakes in how small helpers are put in place of their calls, each of which the tests have to
 # notice, for the target/twk that exists.

@@ -1,0 +1,113 @@
+// The form of the trees of vectors. A read finds the right element in any tree that follows the rules of
+// `rt.arr`, so a tree that is higher than it has to be, or has to be searched, only shows here.
+use @std.proc
+use @std.testing.assert
+
+use commands.common.{format_compile_error}
+use compiler.codegen.runtime.owned_vec.{
+  pv_ROOT, pv_SHIFT, t_CHILDREN, t_NODE, vi_CHILDREN, vi_SIZES,
+}
+use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.programs
+
+// tables_below(node, shift) -> i64: how many nodes have a table of sizes, from this one on.
+fn tables_below() FuncDef {
+  // L2=child, L3=next child, L4=found
+  .{
+    name: "tables_below",
+    params: [.Ref(true, .Named(t_NODE)), .I32],
+    results: [.I64],
+    locals: [.Ref(true, .Eq), .I32, .I64],
+    body: [
+      .LocalGet(0),
+      .RefAsNonNull,
+      .StructGet(t_NODE, vi_SIZES),
+      .RefIsNull,
+      .I32Eqz,
+      .I64ExtendI32U,
+      .LocalSet(4),
+      .LocalGet(1),
+      .I32Const(5),
+      .I32Eq,
+      .If(.None, [.LocalGet(4), .Return], []),
+      .Block(
+        "done",
+        .None,
+        [
+          .Loop(
+            "next",
+            .None,
+            [
+              .LocalGet(3),
+              .I32Const(32),
+              .I32GeU,
+              .BrIf("done"),
+              .LocalGet(0),
+              .RefAsNonNull,
+              .StructGet(t_NODE, vi_CHILDREN),
+              .LocalGet(3),
+              .ArrayGet(t_CHILDREN),
+              .LocalTee(2),
+              .RefIsNull,
+              .BrIf("done"),
+              .LocalGet(4),
+              .LocalGet(2),
+              .RefCast(true, .Named(t_NODE)),
+              .LocalGet(1),
+              .I32Const(5),
+              .I32Sub,
+              .Call("tables_below"),
+              .I64Add,
+              .LocalSet(4),
+              .LocalGet(3),
+              .I32Const(1),
+              .I32Add,
+              .LocalSet(3),
+              .Br("next"),
+            ],
+          ),
+        ],
+      ),
+      .LocalGet(4),
+    ],
+  }
+}
+
+fn run_shapes() Result<Int, String> {
+  linked := case programs.compile_entry_path("boot/tests/fixtures/vectors/tree_shapes.tw") {
+    .Ok(artifacts) => programs.link(artifacts),
+    .Err(err) => return .Err(format_compile_error(err)),
+  }
+  field := fn(i: Int) Vector<Instr> {
+    [.LocalGet(0), .RefAsNonNull, .StructGet("rt_types__PVec", i)]
+  }
+  height := field(pv_SHIFT).concat([.I32Const(5), .I32DivS, .I64ExtendI32U])
+  tables := field(pv_ROOT).concat([
+    .RefIsNull,
+    .If(
+      .Some(.I64),
+      [.I64Const(0)],
+      field(pv_ROOT).concat(field(pv_SHIFT)).append(.Call("tables_below")),
+    ),
+  ])
+  found := 0
+  linked.funcs = collect f in linked.funcs {
+    if f.name.ends_with("::height") {
+      found = .inc()
+      f.body = height
+    }
+    if f.name.ends_with("::tables") {
+      found = .inc()
+      f.body = tables
+    }
+    f
+  }
+  try assert.equal(found, 2)
+  linked.funcs = .append(tables_below())
+  .Ok(proc.run_wasm(emit_linked_wasm(linked, true), ["test"], ""))
+}
+
+test "vectors that only get more elements have even trees" {
+  try assert.equal(try run_shapes(), 0)
+}

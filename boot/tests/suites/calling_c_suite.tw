@@ -62,6 +62,11 @@ fn test_declarations() Void!String {
 
 fn test_only_in_a_block_of_c() Void!String {
   for (source, wanted) in [
+    // Those of the library, as they are used.
+    (
+      "use @std.cffi.{Address}\nextern \"c\" c from \"lib.h\" { fn f() Address? }\n_ := c.f().map(fn(a) { (a.bytes(1), a.bytes_until_zero()) })\n",
+      [],
+    ),
     ("extern js fn f(a: CInt)\n", ["undefined type: CInt"]),
     ("x: CInt = 1\n", ["undefined type: CInt"]),
     (
@@ -74,6 +79,20 @@ fn test_only_in_a_block_of_c() Void!String {
     ),
   ] {
     try assert.equal((source, errors(source)), (source, wanted))
+  }
+  .Ok
+}
+
+// Only the one of the library is memory of C, and not a type of the project with its name.
+fn test_another_buffer() Void!String {
+  declared := "pub type Buffer = .{ size: Int }\n"
+  block := "extern \"c\" c from \"lib.h\" { fn f(a: Buffer) }\n"
+  for files in [
+    [("main.tw", "use buffer.{Buffer}\n${block}_used := c.f\n"), ("buffer.tw", declared)],
+    [("buffer.tw", "${declared}${block}")],
+  ] {
+    found := quick_fixes.messages(files).map(fn(message) { message.split("\n")[0] })
+    try assert.equal(found, ["a `Buffer` has no form in C"])
   }
   .Ok
 }
@@ -218,6 +237,7 @@ pub fn suite() runner.Suite {
     .suite("calling C")
     .test("what may be declared", test_declarations)
     .test("sizes and pointers stay in blocks of C", test_only_in_a_block_of_c)
+    .test("a type of the project is no `Buffer`", test_another_buffer)
     .test("calls see an ordinary signature", test_what_calls_see)
     .test("`from` and `out` stay names", test_words_stay_names)
     .test("syntax errors", test_syntax)

@@ -45,6 +45,7 @@ pub const BUILTIN_INT_TYPE_ID: TypeId = TypeId(u32::MAX - 2);
 pub const BUILTIN_FLOAT_TYPE_ID: TypeId = TypeId(u32::MAX - 1);
 pub const BUILTIN_BOOL_TYPE_ID: TypeId = TypeId(u32::MAX);
 pub const BUILTIN_BYTE_TYPE_ID: TypeId = TypeId(u32::MAX - 6);
+pub const BUILTIN_VOID_TYPE_ID: TypeId = TypeId(u32::MAX - 7);
 
 #[cfg(test)]
 mod builtin_type_id_tests {
@@ -70,6 +71,7 @@ pub fn method_receiver_type_id(ty: &MonoType) -> Option<TypeId> {
         MonoType::Float => Some(BUILTIN_FLOAT_TYPE_ID),
         MonoType::Bool => Some(BUILTIN_BOOL_TYPE_ID),
         MonoType::Byte => Some(BUILTIN_BYTE_TYPE_ID),
+        MonoType::Void => Some(BUILTIN_VOID_TYPE_ID),
         _ => None,
     }
 }
@@ -85,6 +87,7 @@ pub fn builtin_method_alias(type_id: TypeId) -> Option<&'static str> {
         BUILTIN_FLOAT_TYPE_ID => Some("Float"),
         BUILTIN_BOOL_TYPE_ID => Some("Bool"),
         BUILTIN_BYTE_TYPE_ID => Some("Byte"),
+        BUILTIN_VOID_TYPE_ID => Some("Void"),
         ITERATOR_TYPE_ID => Some("Iterator"),
         OPTION_TYPE_ID => Some("Option"),
         RESULT_TYPE_ID => Some("Result"),

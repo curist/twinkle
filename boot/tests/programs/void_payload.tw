@@ -70,6 +70,10 @@ test "a payload starts on the line of its variant" {
   try codegen_harness.check_shared_program("payload_line")
 }
 
+test "has a text in both compilers" {
+  try codegen_harness.check_shared_program("void_text")
+}
+
 test "goes through tasks and channels" {
   program :=
     \\use @std.proc

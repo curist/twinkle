@@ -41,6 +41,7 @@ compiler :=
   \\  echo "$file" >> "$here/log"
   \\  echo "$words" >> "$here/compiled"
   \\  echo half > "$out"
+  \\  if grep -q KILLED "$file"; then kill -9 $$; fi
   \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
   \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
   \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
@@ -50,11 +51,12 @@ compiler :=
   \\elif [ "$what" = translate ]; then
   \\  { cat "$here/assembly"; cat "$file"; } > "$out"
   \\elif [ "$what" = read ]; then
-  \\  if grep -q MISSING "$file"; then echo "main.tw:2:10: fatal error: no such header" >&2; exit 1; fi
+  \\  if grep -q MISSING "$file"; then echo "main.tw:2:10: fatal error: 'lib.h' file not found" >&2; exit 1; fi
   \\  [ -n "$project" ] || project=$(dirname "$file")
   \\  cat "$file" "$project"/*.h > "$out"
   \\else
   \\  echo "$words" >> "$here/linked"
+  \\  case "$words" in *-lnothing*) echo "ld: library 'nothing' not found" >&2; exit 1 ;; esac
   \\  cat $files > "$out"
   \\fi
   \\
@@ -474,6 +476,57 @@ fn test_explain() Result<Void, String> {
   assert.equal(declarations.explain("clang: it crashed\n", line_of), .None)
 }
 
+// What the words of a compiler mean is tested in lib/native/failures.tw. This is about who gets them.
+fn test_failures() Result<Void, String> {
+  in_new_place(fn(p) {
+    fails := fn(req: Request, parts: Vector<String>) Void!String {
+      said := case build.build(req) {
+        .Ok(_) => try assert.fail("this builds"),
+        .Err(said) => said,
+      }
+      for part in parts {
+        try assert.str_contains(said, part)
+      }
+      .Ok
+    }
+    try fails(
+      p.ask([.{ name: "program.c", text: "KILLED" }]),
+      ["ended by signal 9 (killed) while it compiled program.c", "TWINKLE_JOBS=1"],
+    )
+
+    // A file of the project is named as the project does, and not as this build calls its copy.
+    try p.write("lib/hand.c", "WRONG")
+    try p.write("lib/hand.h", "")
+    with_c := p.ask(own)
+    with_c.more_c = [p.at("lib/hand.c")]
+    try fails(with_c, ["the C compiler does not accept '${p.at("lib/hand.c")}':\n", " is no C"])
+
+    with_library := p.ask(own)
+    with_library.link_options = ["-lnothing"]
+    try fails(with_library, ["the library 'nothing' is not found:\nld: ", "LIBRARY_PATH"])
+    with_library.system = "x86_64-linux-gnu"
+    try fails(with_library, ["the program is for x86_64-linux-gnu"])
+    with_library.system = "x86_64-windows"
+    try fails(with_library, ["'x86_64-windows' is no system"])
+
+    try p.write("bin/version", "cc 14.2\nCopyright (C) 2024 Free Software Foundation, Inc.")
+    try fails(p.ask(own), ["that is GCC"])
+
+    // With zig on Linux, the libraries of the system are not for the program.
+    try p.write(
+      "bin/zig",
+      "#!/bin/sh\n[ \"$*\" = env ] && exec cat ${p.at("bin/env")}\nshift\nexec ${p.at("bin/cc")} \"$@\"\n",
+    )
+    try p.sh("chmod +x bin/zig")
+    try p.say_env("1.0", "aarch64-linux.6.8...6.8-gnu.2.36")
+    p.variables = .remove("CC")
+    p.variables["PATH"] = "${p.at("bin")}:/usr/bin:/bin"
+    alone := p.ask(own)
+    alone.link_options = ["-lnothing"]
+    fails(alone, ["the library 'nothing' is not found", "set CC=clang"])
+  })
+}
+
 pub fn suite() runner.Suite {
   .{
     name: "native build",
@@ -488,7 +541,7 @@ pub fn suite() runner.Suite {
       key_test(
         "another system",
         fn(p, req) {
-          req.system = "arm64-other"
+          req.system = "arm64-other-linux"
           .Ok((p, req))
         },
       ),
@@ -795,18 +848,22 @@ pub fn suite() runner.Suite {
           in_new_place(fn(p) {
             try p.write("lib/main.tw", "first\n  second\nthird\n")
             try p.write("lib/lib.h", "")
-            for (text, message) in [
-              ("MISSING", "no such header"),
-              ("UNFITTING", "too few arguments"),
+            for (text, message, advice) in [
+              ("MISSING", "there is no such header: 'lib.h' file not found", 2),
+              ("UNFITTING", "the declaration does not fit the header: too few arguments", 0),
             ] {
               req := p.ask(own.append(calls(text)))
               req.project = p.at("lib")
               case build.build(req) {
                 .Ok(_) => return .Err("${text} is accepted"),
-                .Err(said) => try assert.equal(
-                  said,
-                  "the declaration does not fit the header: ${message}\n  --> main.tw:2\n   |   second",
-                ),
+                .Err(said) => {
+                  lines := said.lines()
+                  try assert.equal(
+                    lines.slice(0, 3).join("\n"),
+                    "${message}\n  --> main.tw:2\n   |   second",
+                  )
+                  try assert.equal(lines.len(), 3 + advice)
+                },
               }
             }
             .Ok
@@ -814,6 +871,7 @@ pub fn suite() runner.Suite {
         },
       ),
       test("errors of clang about declarations", test_explain),
+      test("what stops a build is told with advice", test_failures),
       test("the collector is always optimized", test_collector_is_optimized),
       test("texts in the store are only used if they are right", test_texts_in_the_store),
       test("a program that stays in the store is linked once", test_kept_programs),
