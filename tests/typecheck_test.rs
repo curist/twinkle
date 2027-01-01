@@ -679,3 +679,52 @@ fn test_try_and_return_outside_functions() {
         assert!(errors.is_empty(), "{source}: {errors:?}");
     }
 }
+
+#[test]
+fn earlier_branches_say_what_a_shorthand_is() {
+    let src = r#"
+type Form = { Zero(Int), Same(Int, Int) }
+
+fn by_cond(a: Int) Form {
+  form := cond {
+    a < 0 => Form.Same(a, a),
+    a == 0 => .Zero(a),
+    _ => .Same(a, 1),
+  }
+  form
+}
+
+fn half_known(a: Int) Int? {
+  found := if a == 0 { Option.None } else { .Some(a) }
+  found
+}
+
+fn by_the_second(a: Int, b: Int?) Int {
+  found := if a == 0 { .None } else { b }
+  case found { .Some(n) => n, .None => 0 }
+}
+
+fn in_a_tuple(a: Int?) (Int, Form) {
+  (n, form) := case a {
+    .None => (0, Form.Zero(0)),
+    .Some(b) => case b {
+      1 => (1, .Zero(b)),
+      _ => (2, .Same(b, b)),
+    },
+  }
+  (n, form)
+}
+"#;
+    assert!(check_errors(src).is_empty(), "{:?}", check_errors(src));
+}
+
+#[test]
+fn a_shorthand_that_does_not_fit_earlier_branches_is_an_error() {
+    for src in [
+        "x := 1\ny := cond { x < 0 => Option.Some(1), _ => .Some(\"a\") }",
+        "x := 1\ny := if x < 0 { Option.Some(1) } else { .Ok(1) }",
+        "x := 1\ny := cond { x < 0 => .Some(1), _ => .None }",
+    ] {
+        assert!(!check_errors(src).is_empty(), "{src}");
+    }
+}
