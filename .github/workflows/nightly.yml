@@ -35,3 +35,48 @@ jobs:
       - name: Run random programs
         if: always()
         run: make fuzz FUZZ_FLAGS="--seconds 600"
+
+      - name: Edit random programs in the language server
+        if: always()
+        run: python3 tools/edit_fuzz/run.py --seconds 300
+
+      # Against models, and against the same programs compiled with TWINKLE_ALWAYS_COPY.
+      - name: Run random programs with vectors
+        if: always()
+        run: |
+          first=$((GITHUB_RUN_NUMBER * 1000))
+          failed=0
+          for name in aliasing collecting containers conversions growing host loops resizing strings; do
+            echo "$name, seeds from $first"
+            python3 tools/vector_fuzz/$name.py target/boot.wasm target/boot.wasm $first $((first + 40)) || failed=1
+          done
+          python3 tools/vector_fuzz/independence.py target/boot.wasm || failed=1
+          exit $failed
+
+      - name: Format programs with a comment at every place
+        if: always()
+        run: python3 tools/fmt_comments/check.py
+
+  mistakes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up the compiler that builds start from
+        uses: ./.github/actions/seed
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          # Any version from 22 runs Twinkle. Tasks, channels and `twk lsp` also need
+          # WebAssembly JSPI, which 26 has.
+          node-version: 26
+
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+
+      - name: Build the compiler
+        run: make bundle-cli
+
+      - name: Put mistakes into the code generator
+        run: make mistakes
