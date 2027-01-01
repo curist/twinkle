@@ -4,7 +4,10 @@ full, or there is no output at all. And a terminal shows it at once. Natively an
 
     tools/native/output_check.py
 
-Nothing here depends on time: who reads a pipe is gone before the program starts. A full disk is /dev/full on Linux and a
+And what happens when somebody reads it slowly: then the program waits, also if the system gives it an error instead (O_NONBLOCK).
+
+Nothing here depends on time: who reads a pipe is gone before the program starts, or begins when the program says that there is no
+more room (system/slow_reader.c). A full disk is /dev/full on Linux and a
 small image of a disk on macOS. Neither needs special rights. About 30 s of processor time.
 """
 import argparse
@@ -12,11 +15,12 @@ import contextlib
 import errno
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, EMULATED, HERE, ROOT, LIMIT, copy_of_runtime, limited, natively, not_killed
+from check import BUILDS, EMULATED, HERE, ROOT, LIMIT, change_file, copy_of_runtime, included, limited, natively, not_killed
 
 LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
 FULL = 'No space left on device'
@@ -69,16 +73,48 @@ LATE = [
     ('a terminal gets its output late', 'twinkle_output.c', r'in_terminal = isatty\(1\)', 'in_terminal = false', ''),
     ('a terminal gets what a library prints late', 'twinkle_output.c', r'in_terminal \? _IOLBF : _IOFBF', '_IOFBF', 'no end of line, '),
 ]
+# What system/slow_reader.tw prints, what the reader does, and the exit code. The places that are full: no other system has trouble with
+# /dev/tty. Nobody may try again without waiting, which would be 71.
+SLOW = [(place, case, 'reads', code) for place in ('pipe', 'terminal', *([] if LINUX else ['/dev/tty']))
+        for case, code in (('little', 0), ('much', 0), ('both', 0), ('much as an error', 0), ('fails', 1), ('only fails', 1), ('exits', 3))]
+# The reader goes away in the middle.
+SLOW += [('pipe', 'much', 'goes', 0), ('pipe', 'fails', 'goes', 0)]
+# Another task goes on while one waits for the reader.
+SLOW += [('pipe', 'another task', 'asks', 0), ('terminal', 'another task', 'asks', 0)]
+SLOW += [] if LINUX else [('pipe', 'by their names', 'answers', 0)]
+# The same for a library of C, in calls/prints. On Linux, more than the buffer holds goes wrong in one call, but not without a word.
+SLOW_LIBRARY = [('pipe', 'little by little', 'reads', 0), ('terminal', 'in order', 'reads', 1 if LINUX else 0), ('pipe', 'in order', 'reads', 1 if LINUX else 0)]
+NO_WAITING = 'error: cannot write the output: Resource temporarily unavailable\n'
+# Mistakes: a name, a file, a pattern, its replacement, the case that has to notice it, and what is wrong then. None is for the exit code alone.
+OUTPUT = 'twinkle_output.c'
+SLOW_MISTAKES = [
+    ('a slow reader is an error', OUTPUT, r'if \(error == EAGAIN\) tw_wait_for_file\(fd, true\);\n      else if', 'if', ('pipe', 'much', 'reads'), 'ended with 1, and never waited instead of 0'),
+    ('a program does not wait, but asks all the time', OUTPUT, r'if \(error == EAGAIN\) tw_wait_for_file\(fd, true\);', 'if (error == EAGAIN) {}', ('pipe', 'much', 'reads'),
+     'ended with 71, and never waited instead of 0'),
+    ('a program makes the place wait', OUTPUT, r'if \(error == EAGAIN\) tw_wait_for_file\(fd, true\);', 'if (error == EAGAIN) tw_wait_for_file(fd, true), fcntl(fd, F_SETFL, 0);', ('pipe', 'little', 'reads'),
+     'ended with 0, and the place is not as it was instead of 0'),
+    ('a program writes again what was written', OUTPUT, r'\n      part->iov_base = [^\n]*', '', ('pipe', 'much as an error', 'reads'), 'printed something else'),
+    ('a program forgets the rest', OUTPUT, r'(part->iov_len) -= done;', r'\1 = 0;', ('pipe', 'much as an error', 'reads'), 'printed something else'),
+    ('the message of an error does not wait', OUTPUT, r'if \(length > 0\) tw_write_all\(2, ([^,]*), ([^;]*)\);', r'if (length > 0 && write(2, \1, \2) < 0) {}',
+     ('pipe', 'only fails plainly', 'reads'), 'printed something else'),
+    *([('the C library writes what it keeps', OUTPUT, r'size_t count = count_kept\(\);', 'size_t count = 0;', ('pipe', 'much', 'reads'), 'ended with 1 instead of 0'),
+       ('what libraries print little by little is not written in between', OUTPUT, r'__fpending\(stdout\) > ROOM / 2', 'false', ('pipe', 'little by little', 'reads'),
+        'ended with 1 instead of 0')] if LINUX else
+      [('the C library writes as it likes', OUTPUT, r'stream->_write = write_for_library;', '', ('pipe', 'in order', 'reads'), 'ended with 1 instead of 0'),
+       ('only what can be asked with poll is waited for', OUTPUT, r'!\(question\.revents & POLLNVAL\)', 'true', ('/dev/tty', 'much', 'reads'), 'ended with 71, and never waited instead of 0'),
+       ('a file that gives nothing yet is an error', 'twinkle_host.h', r'if \(error == EAGAIN\) \{', 'if (false) {', ('pipe', 'by their names', 'answers'),
+        'printed something else')]),
+]
+OWN_BUFFER = 'first\n' + 1000 * 'second\n' + 'third\nfourth\nfourth\nfifth\nsixth'
 # A name, a file, a pattern, its replacement, the case that has to notice it, and how that ends then.
 MISTAKES = [
-    ('what is left at the end is not looked at', 'twinkle_output.c', r'if \(fflush\(stdout\)\) return tw_errno\(\);(?s:.*?)(EPIPE : EIO;)', 'fflush(stdout);\n  return 0;',
+    ('what is left at the end is not looked at', 'twinkle_output.c', r'    if \(error\) return error;\n    forget_kept\(\);(?s:.*?)EAGAIN : EIO;', '    (void)error;\n    forget_kept();\n  }\n  return 0;',
      ('a full disk', 'little'),
      (0, None, False)),
-    ('nobody notices a message that is not written', 'twinkle_output.c', r'if \(length && fwrite\(bytes, 1, length, stream\) != length\) return tw_errno\(\);',
-     'if (length) fwrite(bytes, 1, length, stream);', ('nobody reads errors', 'message'),
+    ('nobody notices a message that is not written', 'twinkle_output.c', r'error = (is_kept && fits[^:]*:) (write_line\([^;]*\));',
+     r'error = \1 (\2, 0);', ('nobody reads errors', 'message'),
      (0, None, True)),
-    ('nobody notices the end of a line that is not written', 'twinkle_output.c', r"if \(line && putc\('\\n', stream\) == EOF\) return tw_errno\(\);",
-     'if (line) putc(10, stream);', ('nobody reads errors', 'empty line'),
+    ('the end of a line is not written', 'twinkle_output.c', r'line \? 2 : 1', '1', ('nobody reads errors', 'empty line'),
      (0, None, True)),
     ('nobody looks at what a library printed', 'twinkle_output.c', r'if \(!ferror\(stdout\)\) return 0;', 'return 0;', ('nobody reads it', 'at once'),
      (0, None, True)),
@@ -182,6 +218,64 @@ def main():
             # At its start the terminal can show how it writes the end of the input.
             return run.stdout.replace('\r', '').replace('^D\b\b', '') + run.stderr
 
+        def with_own_buffer(program):
+            return subprocess.run(natively([*program, 'own buffer']), capture_output=True, text=True).stdout == OWN_BUFFER
+
+        # The reader is a program for the same system, beside the one that it reads.
+        reader = f'{folder}/reader'
+        target = os.environ.get('NATIVE_TARGET')
+        subprocess.run([*(['zig', 'cc'] if shutil.which('zig') else ['clang']), *(['-target', target] if target else []), '-Wall', '-Werror',
+                        f'{HERE}/system/slow_reader.c', *(['-lutil'] if LINUX and not target else []), '-o', reader], check=True)
+
+        def what_is_wrong(program, place, case, then, code):
+            case = case.removesuffix(' plainly')
+            run = subprocess.run(natively(limited([reader, place, then, *program, case], LIMIT)), capture_output=True, stdin=subprocess.DEVNULL,
+                                 env={**os.environ, 'NO_COLOR': '1'})
+            ended = run.stderr.decode(errors='replace')
+            if ended != str(code):
+                return f'ended with {ended} instead of {code}'
+            if then == 'goes':
+                return None
+            if code == 1 and NO_WAITING.encode() in run.stdout:
+                return None if LINUX and case == 'in order' else 'did not wait'
+            # The same with a pipe as others have it.
+            usual = subprocess.run(natively(limited(['sh', '-c', 'echo an answer | "$@" 2>&1 | cat', 'sh', *program, case, '/dev/null', '/dev/null'], LIMIT)),
+                                   capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, 'NO_COLOR': '1'}).stdout
+            wanted = usual.replace(b'an answer\n\n', b'an answer\n')
+            return None if run.stdout == wanted else 'printed something else'
+
+        # Without the order of Wasm, since tasks have only one thread then.
+        slow = ['-O0', *included('slow_reader.h')]
+        slow_program = f'{HERE}/system/slow_reader.tw'
+        of_slow, plain_of_slow = build('slow', slow, source=slow_program), build('slow_plain', [*slow, '--strip-debug'], source=slow_program)
+        # What belongs to a C library goes through the preprocessor first, and would get the header twice. Only the runtime needs it.
+        with open(f'{HERE}/system/slow_reader.h') as f:
+            header = f.read().replace('#pragma once', '')
+
+        def build_library(name, folder_of_runtime):
+            change_file(folder_of_runtime, OUTPUT, r'\A', lambda _: header)
+            return build(name, ['-O0'], folder_of_runtime, PRINTS)
+
+        copy_of_runtime(f'{folder}/slow_library_runtime')
+        library_of_slow = build_library('slow_library', f'{folder}/slow_library_runtime')
+        for place, case, then, code in SLOW:
+            expect(f'a slow reader, {place}, {case}, {then}', what_is_wrong(of_slow, place, case, then, code), None)
+        expect('a slow reader, pipe, only fails, without a trace', what_is_wrong(plain_of_slow, 'pipe', 'only fails', 'reads', 1), None)
+        for place, case, then, code in SLOW_LIBRARY:
+            expect(f'a library and a slow reader, {place}, {case}', what_is_wrong(library_of_slow, place, case, then, code), None)
+        codes = {(place, case, then): code for place, case, then, code in [*SLOW, *SLOW_LIBRARY]}
+        for i, (name, file, pattern, replacement, noticed, shows) in enumerate(SLOW_MISTAKES):
+            problem = copy_of_runtime(f'{folder}/slow_{i}', file, pattern, replacement)
+            if problem:
+                expect(name, problem, None)
+                continue
+            plain = noticed[1].endswith(' plainly')
+            if noticed[1] in [x[1] for x in SLOW_LIBRARY]:
+                program = build_library(f'slow_{i}_program', f'{folder}/slow_{i}')
+            else:
+                program = build(f'slow_{i}_program', [*slow, *(['--strip-debug'] if plain else [])], f'{folder}/slow_{i}', slow_program)
+            expect(f'noticed: {name}', what_is_wrong(program, *noticed, 1 if plain else codes[noticed]), shows)
+
         for name in 'O0', 'O2':
             program = build(name, BUILDS[name])
             for place, case, want, *_ in CASES:
@@ -191,6 +285,7 @@ def main():
             library = build(f'{name}_library', BUILDS[name], source=PRINTS)
             printed = subprocess.run(natively([*library, 'in order']), capture_output=True, text=True).stdout
             expect(f'{name} a library prints between lines of the program', printed, 'first\nsecond\nthird\n' + 20000 * 'fourth\n' + 'fifth\n')
+            expect(f'{name} a library chooses another buffer', with_own_buffer(library), True)
             expect(f'{name} a terminal shows all at once', in_terminal(library), AT_ONCE)
             kept = subprocess.run(natively([*library, 'leaves']), capture_output=True, text=True).stdout
             expect(f'{name} a pipe gets it later', kept, '')
@@ -208,6 +303,9 @@ def main():
         for i, (name, file, pattern, replacement, shows) in enumerate(LATE):
             problem = copy_of_runtime(f'{folder}/late_{i}', file, pattern, replacement)
             expect(f'noticed: {name}', problem or in_terminal(build(f'late_{i}_program', ['-O0'], f'{folder}/late_{i}', PRINTS)), shows)
+
+        problem = copy_of_runtime(f'{folder}/own_buffer', OUTPUT, r'if \(count\) \{', '{')
+        expect('noticed: what is in the buffer of a library is thrown away', problem or with_own_buffer(build('own_buffer_program', ['-O0'], f'{folder}/own_buffer', PRINTS)), False)
 
         wants = {(place, case): want for place, case, want, *_ in [*CASES, *FOR_LIBRARY]}
         for i, (name, file, pattern, replacement, noticed, shows) in enumerate(MISTAKES):

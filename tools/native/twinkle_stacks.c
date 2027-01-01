@@ -131,7 +131,7 @@ WITHOUT_SANITIZER static void end_by(int signal, const char *message, size_t len
   syscall(SYS_write, 2, message, length);
   syscall(SYS_exit, 70);
 #endif
-  if (write(2, message, length) < 0) {}
+  tw_write_all(2, message, length);
   // Runs into the same fault again, now without this handler.
   sigaction(signal, &(struct sigaction){.sa_handler = SIG_DFL}, 0);
 }

@@ -15,6 +15,27 @@ case args[1] {
     c.print_lines("fourth", 20000)
     println("fifth")
   },
+  // More than is collected, but never much of it in one call.
+  "little by little" => {
+    for _ in 0..10 {
+      c.print_lines("a line", 3000)
+    }
+    println("another line")
+  },
+  // A library can have its own idea of how `stdout` keeps what is printed.
+  "own buffer" => {
+    println("first")
+    c.choose_buffer(4096)
+    c.print_lines("second", 1000)
+    println("third")
+
+    // musl throws away what is kept when somebody takes the buffer away, so it has to be empty then.
+    time.sleep(1)
+    c.choose_buffer(0)
+    c.print_lines("fourth", 2)
+    println("fifth")
+    print("sixth")
+  },
   "at once" => {
     c.print_at_once("a line", 20000)
     println("another line")
