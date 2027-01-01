@@ -133,7 +133,8 @@ pub type Habit = {
 /// What is wrong with the names in a call.
 pub type ArgumentProblem = {
   // `function` has no parameter `name`, maybe a `similar` one.
-  Unknown(.{ function: String, name: String, similar: String? }),
+  // `open` are the parameters that no other argument is for. `similar` is the one that is probably meant.
+  Unknown(.{ function: String, name: String, open: Vector<String>, similar: String? }),
   // It has no name, and stands behind one that has.
   Unnamed,
   // The parameter has a value already, at `first`.

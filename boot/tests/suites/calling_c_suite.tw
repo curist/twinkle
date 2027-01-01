@@ -130,7 +130,7 @@ fn test_names_of_arguments() Void!String {
     errors(
       "extern \"c\" c from \"lib.h\" { fn divide(a: CInt, b: CInt, out rest: CInt) Int }\n_used := c.divide(a: 7, rest: 2)\n",
     ),
-    ["`c.divide` has no parameter `rest`"],
+    ["`c.divide` has no parameter `rest`\nhelp: did you mean `b`?"],
   )
   .Ok
 }
