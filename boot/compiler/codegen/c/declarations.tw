@@ -156,7 +156,11 @@ pub fn head(ctx: Context, sym: String) String {
 }
 
 pub fn host_name(imp: ImportDef) String {
-  "host_${identifier(imp.module)}_${identifier(imp.name)}"
+  host_symbol(imp.module, imp.name)
+}
+
+pub fn host_symbol(module: String, name: String) String {
+  "host_${identifier(module)}_${identifier(name)}"
 }
 
 // In place of a host function that C does not have.

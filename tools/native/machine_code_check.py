@@ -146,6 +146,7 @@ def mistakes(run, folder, expected):
 
 NATIVE = 'compiler/codegen/native'
 ENCODE, SELECT, OBJECTS = f'{NATIVE}/arm64/encode.tw', f'{NATIVE}/arm64/select.tw', f'{NATIVE}/objects.tw'
+HOST, AGREED = 'compiler/codegen/c/host.tw', f'{NATIVE}/agreed.tw'
 UPPER_HALF, MASKS = f'{NATIVE}/arm64/upper_half.tw', f'{NATIVE}/arm64/masks.tw'
 # What the code generator could do wrong for the collector: name, the choice of registers that shows it, and the changes: a file, the text to change,
 # and what it becomes. Without a collection the programs have to give the right results even so, which shows that only the collections notice it.
@@ -216,12 +217,18 @@ def generate(twk, boot, folder, seed, groups):
     output([twk, 'run', f'{boot}/tests/make_machine_code.tw', folder, str(seed), str(groups)])
 
 
-# What the compiler could believe about C that is not so: name, the change as above, and what is said.
+# What the compiler could believe about the runtime that is not so: name, the change as above, and what clang says, before anything runs.
 REFUSED = [
-    ('the end of the room is somewhere else', (OBJECTS, '.EndOfRoom => -15,', '.EndOfRoom => -23,'), 'looks for it somewhere else in the state: room.limit'),
-    ('a global of the task is somewhere else', (OBJECTS, '.WasReplace => -111,', '.WasReplace => -103,'), 'looks for it somewhere else in the state: was_replace'),
-    ('fields have no gaps', (OBJECTS, 'offset := round_up(at, bytes_of(width))', 'offset := at'), 'clang puts something in another place'),
-    ('the headers have other ids', (OBJECTS, 'id := first_type_of_program + ts', 'id := 1 + first_type_of_program + ts'), 'clang puts something in another place'),
+    ('the end of the room is somewhere else', (OBJECTS, '.EndOfRoom => -15,', '.EndOfRoom => -23,'), 'tw_state, room.limit)'),
+    ('a global of the task is somewhere else', (OBJECTS, '.WasReplace => -111,', '.WasReplace => -103,'), 'tw_state, was_replace)'),
+    ('fields have no gaps', (OBJECTS, 'offset := round_up(at, bytes_of(width))', 'offset := at'), 'believes something else of offsetof(struct '),
+    ('the headers have other ids', (OBJECTS, 'id := first_type_of_program + ts', 'id := 1 + first_type_of_program + ts'), 'believes something else of ID_rt_types__String'),
+    ('a host function gives another number', (HOST, '("exists", [.Anyref], [.I32]),', '("exists", [.Anyref], [.I64]),'), 'calls host_twinkle_runtime_exists in another way'),
+    ('a host function takes one argument less', (HOST, '("pow", [.F64, .F64], [.F64]),', '("pow", [.F64], [.F64]),'), 'calls host_Math_pow in another way'),
+    ('a host function is not there', (HOST, '("cbrt", [.F64], [.F64]),', '("cube_root", [.F64], [.F64]),'), 'host_Math_cube_root'),
+    ('two results come like one', (AGREED, '("TW_RESULTS", "tw_results_di")', '("", "tw_results_di")'), 'calls host_twinkle_runtime_parse_float in another way'),
+    ('an array is filled with a smaller number', (AGREED, 'function(array_filled, [.Int64, .Int64, .Int64, .Int32]', 'function(array_filled, [.Int64, .Int64, .Int32, .Int32]'),
+     'calls new_array_filled in another way'),
 ]
 
 
@@ -237,16 +244,12 @@ def changed_compiler(folder, changes):
             f.write(text.replace(old, new))
 
 
-def refused(twk, run, mistakes):
+def refused(twk, mistakes):
     missed = 0
     for name, change, message in mistakes:
         with tempfile.TemporaryDirectory() as folder:
             changed_compiler(folder, [change])
             said = runtime_types(twk, folder, f'{folder}/boot')
-            if not said:
-                generate(twk, f'{folder}/boot', folder, 1, 1)
-                p = subprocess.run([run, f'{folder}/all.code', f'{folder}/all.plan', 'all'], capture_output=True, text=True, errors='replace')
-                said = p.stderr
         noticed = message in said
         print(f'{"ok    " if noticed else "MISSED"} {name}{"" if noticed else ": " + said[:500]}')
         missed += not noticed
@@ -317,7 +320,7 @@ def main():
             chosen = [[m for m in kind if not args.mistakes or any(name in m[0] for name in args.mistakes)] for kind in (REFUSED, WRONG, HIDDEN)]
             if not any(chosen):
                 sys.exit('no mistake has such a name')
-            return min(1, missed + refused(args.twk, loader, chosen[0]) + wrong_results(args.twk, loader, chosen[1])
+            return min(1, missed + refused(args.twk, chosen[0]) + wrong_results(args.twk, loader, chosen[1])
                        + hidden_from_the_collector(args.twk, loader, right, chosen[2]))
         failed = 0
         traps = [i for i, e in enumerate(expected) if e.startswith('trap ')]

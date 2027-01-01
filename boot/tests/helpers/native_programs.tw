@@ -6,7 +6,6 @@ use compiler.codegen.c.versions.{place_in_state}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.native.calls
 use compiler.codegen.native.make_ssa.{make_ssa, program_of}
-use compiler.codegen.native.objects
 use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.program.{WholeProgram, checked, values_of}
 use compiler.codegen.native.references
@@ -229,16 +228,10 @@ fn kind_text(kind: Kind) String {
 pub fn plan<F>(c: WholeProgram<F>, placed: Placed, calls: Vector<Call>) Vector<String> {
   start_of := fn(symbol: String) { placed.starts[symbol].unwrap() }
   [
-    "first_type ${objects.first_type_of_program}",
     "data ${placed.data} ${placed.data_size}",
     "types ${c.objects.count()}",
     "memory ${c.memory.first} ${c.memory.most}",
   ]
-    .concat(
-      objects.all_in_state.map(fn(what) {
-        "state ${what.name_in_state()} ${what.place_in_state()}"
-      }),
-    )
     .concat(
       c.objects
         .descriptions()

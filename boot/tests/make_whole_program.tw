@@ -18,7 +18,7 @@ use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
 use compiler.codegen.wasm_ir.{FuncDef}
 use compiler.pipeline
-use tests.helpers.left_out.{make_with_left_out}
+use tests.helpers.left_out.{counted, make_with_left_out}
 use tests.helpers.native_programs
 
 fn unwrap<T>(result: Result<T, String>) T {
@@ -40,7 +40,7 @@ fn with_checks(f: Function, how: String) Function {
           }
           case how {
             "counted" => {
-              s.op = .Call(.OfC("check_counted"), [])
+              s.op = .Call(.OfC(counted), [])
               [s]
             },
             "none" => [],

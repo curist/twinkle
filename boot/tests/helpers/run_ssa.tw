@@ -7,6 +7,7 @@
 //! - A value that `without_known_values` has remembered is not the one that the left out step gives now, or somebody else could have changed it
 //!   meanwhile. `left_out.tw` puts these comparisons into the function. Only one task runs here, so nobody has.
 
+use compiler.codegen.native.agreed
 use compiler.codegen.native.objects.{InState, bytes_of}
 use compiler.codegen.native.ssa.{
   Address, Arithmetic, BlockId, Callee, Comparison, FloatArithmetic, Function, Kind, OneOperand, Op,
@@ -80,8 +81,8 @@ pub fn new_memory() Memory {
     changes: 0,
     fixed: Dict.new(),
   }
-    .with_variable("tw_memory", linear_memory)
-    .with_variable("tw_memory_size", 1 << 16)
+    .with_variable(agreed.memory, linear_memory)
+    .with_variable(agreed.memory_size, 1 << 16)
     .write(in_state(.NextObject), .Bytes8, .I(first_object))
     .write(in_state(.EndOfRoom), .Bytes8, .I(first_object + room))
     .write(in_state(.Asked), .Bytes4, .I(0))
@@ -94,7 +95,7 @@ pub fn new_memory() Memory {
 /// The variables of C are behind the globals.
 fn place_of_variable(name: String) Int {
   (1 << 37)
-    + if name == "tw_memory" {
+    + if name == agreed.memory {
       0
     } else {
       8
@@ -456,7 +457,7 @@ fn address(at: Address, values: Vector<Number>) Int {
 
 fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
   case sym {
-    "tw_allocate_slowly" => {
+    "allocate_slowly" => {
       at := m.next
       size := int(args[0])
       behind := int(m.read(in_state(.NextObject), .Bytes8)) + size
@@ -467,7 +468,7 @@ fn called_in_c(m: Memory, sym: String, args: Vector<Number>) (Memory, Outcome) {
       (m, .Gives([.I(at)]))
     },
     "tw_memory_grow" => {
-      place := place_of_variable("tw_memory_size")
+      place := place_of_variable(agreed.memory_size)
       bytes := int(m.read(place, .Bytes8))
       after := bytes + (unsigned(.Int32, int(args[0])) << 16)
       if after > 1 << 32 {

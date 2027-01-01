@@ -1,5 +1,6 @@
 //! SSA for the linear memory, which buffers are in. Its address and size are variables of the runtime.
 
+use compiler.codegen.native.agreed
 use compiler.codegen.native.calls
 use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects.{bytes_of}
@@ -23,9 +24,9 @@ fn place_of(b: Making, address: Value, offset: Int, width: Width) (Making, Value
     .push_op(.Int64, .ConstInt(offset + bytes_of(width)))
     .calculate(.Int64, .Add)
     .taken()
-  (b3, size) := variable(b2, "tw_memory_size")
+  (b3, size) := variable(b2, agreed.memory_size)
   b = b3.push(end).push(size).compare(.GreaterUnsigned).trap_if_top(.MemoryOutOfBounds)
-  (b4, memory) := variable(b, "tw_memory")
+  (b4, memory) := variable(b, agreed.memory)
   b = b4.push(memory).push(from).calculate(.Int64, .Add)
   if offset > 0 {
     b = .push_op(.Int64, .ConstInt(offset)).calculate(.Int64, .Add)
@@ -47,7 +48,7 @@ pub fn store(b: Making, width: Width, offset: Int) Making {
 
 /// In pages of 64 kilobytes.
 pub fn size(b: Making) Making {
-  (after, bytes) := variable(b, "tw_memory_size")
+  (after, bytes) := variable(b, agreed.memory_size)
   after
     .push(bytes)
     .push_op(.Int64, .ConstInt(16))
@@ -57,5 +58,5 @@ pub fn size(b: Making) Making {
 
 /// The operand is how many pages more, and the result how many there were, or -1.
 pub fn grow(b: Making) Making {
-  calls.call(b.drop_operands(1), .OfC("tw_memory_grow"), [b.peek(0)], [.I32])
+  calls.call(b.drop_operands(1), .OfC(agreed.grow_memory), [b.peek(0)], [.I32])
 }

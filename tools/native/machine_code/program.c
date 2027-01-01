@@ -70,43 +70,11 @@ static void start_types(uint32_t count) {
 
 // ── What the code calls ───────────────────────────────────────────────────────────────────
 
-_Noreturn static void trap_unreachable(void) { tw_trap("unreachable"); }
-_Noreturn static void trap_division(void) { tw_trap("divide by zero"); }
-_Noreturn static void trap_rest(void) { tw_trap("remainder by zero"); }
-_Noreturn static void trap_quotient(void) { tw_trap("divide result unrepresentable"); }
-_Noreturn static void trap_memory(void) { tw_trap("memory access out of bounds"); }
-_Noreturn static void trap_to_int(void) { tw_trap("float unrepresentable in integer range"); }
-
-#define FUNCTION(name) {#name, (void *)name}
-static const struct {
-  const char *name;
-  void *at;
-} functions[] = {
-    FUNCTION(tw_allocate_slowly), FUNCTION(tw_trap_null), FUNCTION(tw_trap_bounds), FUNCTION(tw_trap_cast),
-    FUNCTION(trap_unreachable), FUNCTION(trap_division), FUNCTION(trap_rest), FUNCTION(trap_quotient), FUNCTION(trap_to_int),
-    FUNCTION(trap_memory), FUNCTION(tw_memory_grow), {"tw_memory", &tw_memory}, {"tw_memory_size", &tw_memory_size},
-};
 extern void *function_of_runtime(const char *name); // in runtime.c
 static void *function(const char *name) {
-  for (size_t i = 0; i < sizeof functions / sizeof *functions; i++) {
-    if (!strcmp(functions[i].name, name)) return functions[i].at;
-  }
   void *at = function_of_runtime(name);
-  if (at) return at;
-  refuse("the code calls something that is not here: ", name);
-}
-
-// What the compiler believes about the state at the end of a stack: how far a field is behind the last byte of the stack's memory.
-#define PLACE(field) {#field, (long)offsetof(struct tw_state, field) - (long)sizeof(struct tw_state) + 1}
-static const struct {
-  const char *name;
-  long at;
-} places[] = {PLACE(room.next), PLACE(room.limit), PLACE(asked), PLACE(cells_in_update), PLACE(was_replace), PLACE(dict_order_index), PLACE(dict_removed_index)};
-static void check_place(const char *name, long at) {
-  for (size_t i = 0; i < sizeof places / sizeof *places; i++) {
-    if (!strcmp(places[i].name, name) && places[i].at == at) return;
-  }
-  refuse("the compiler looks for it somewhere else in the state: ", name);
+  if (!at) refuse("the code calls something that is not here: ", name);
+  return at;
 }
 
 // ── Calls ─────────────────────────────────────────────────────────────────────────────────
@@ -341,12 +309,7 @@ int main(int count, char **args) {
     if (next) *next++ = 0;
     char *what = strtok(line, " ");
     if (!what) continue;
-    if (!strcmp(what, "first_type")) {
-      if (number() != TW_FIRST_OF_PROGRAM) refuse("the runtime has another number of types than the compiler believes", "");
-    } else if (!strcmp(what, "state")) {
-      const char *name = strtok(0, " ");
-      check_place(name, strtol(strtok(0, " "), 0, 10));
-    } else if (!strcmp(what, "data")) {
+    if (!strcmp(what, "data")) {
       size_t at = number();
       code = place(args[1], at, number(), &size, &room);
     } else if (!strcmp(what, "types")) {

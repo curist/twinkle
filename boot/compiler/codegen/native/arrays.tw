@@ -5,6 +5,7 @@
 //!
 //! What goes through all elements is a function of the runtime. An array with a known length is made here, like a record.
 
+use compiler.codegen.native.agreed
 use compiler.codegen.native.making.{Making}
 use compiler.codegen.native.objects.{Shape, bytes_of, size_of_header}
 use compiler.codegen.native.references
@@ -136,7 +137,7 @@ fn filled(p: Program, b: Making, sym: String, v: Value, length: Value) Making {
   (after, bits) := as_bits(b, v)
   call(
     after,
-    "new_array_filled",
+    agreed.array_filled,
     [s.id, bytes_of(width_of_element(s))],
     [bits, length],
     new_of(sym),
@@ -203,7 +204,7 @@ pub fn new_from_data(p: Program, b: Making, sym: String, data: String) Result<Ma
   .Ok(
     call(
       after,
-      "new_array_from_data",
+      agreed.array_from_data,
       [s.id, bytes_of(width_of_element(s)), bytes],
       [place, from, length],
       new_of(sym),
@@ -222,5 +223,5 @@ pub fn copy(p: Program, b: Making, to: String, from: String) Result<Making, Stri
   values := b.top(5)
   b = check_null(b, values[0])
   b = check_null(b, values[2])
-  .Ok(call(b.drop_operands(5), "copy_array", [bytes_of(target.width)], values, .None))
+  .Ok(call(b.drop_operands(5), agreed.copy_array, [bytes_of(target.width)], values, .None))
 }

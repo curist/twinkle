@@ -3,6 +3,7 @@
 //! In this order, everything that uses a value is known when the code gets to where it is made. So a constant that is inside
 //! of all instructions that use it, or a comparison that is one with its branch, is never written on its own.
 
+use compiler.codegen.native.agreed
 use compiler.codegen.native.arm64.instructions.{
   Access, Bent, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters,
   TwoRegisters, WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands,
@@ -460,7 +461,7 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
           .write(before),
       )
     },
-    .Check => .Ok(c.write([.Check(of_c("stop_here"))])),
+    .Check => .Ok(c.write([.Check(of_c(agreed.stop_here))])),
     .Write(at, width, v) => {
       access := access_of(width)
       offset := try offset_of(at, access)

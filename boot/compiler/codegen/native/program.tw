@@ -2,6 +2,7 @@
 
 use compiler.codegen.c.call_graph.{call_graph}
 use compiler.codegen.c.checks.{with_checks}
+use compiler.codegen.c.host.{missing}
 use compiler.codegen.c.module.{Starts}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule}
@@ -99,7 +100,7 @@ pub fn prepare(linked: LinkedModule) Prepared {
 
 fn unsupported(linked: LinkedModule, starts: Starts) Vector<String> {
   has_tasks := linked.imports.any(fn(imp) { imp.as_sym == sym_task_create })
-  collect (is_there, problem) in [
+  others := collect (is_there, problem) in [
     (starts != .Once, "no support for tests yet, only for programs"),
     (
       linked.switches == .AtWaits and has_tasks,
@@ -115,6 +116,7 @@ fn unsupported(linked: LinkedModule, starts: Starts) Vector<String> {
     }
     problem
   }
+  missing(linked).concat(others)
 }
 
 /// With the places where a task can be asked to stop. A program without tasks needs none.

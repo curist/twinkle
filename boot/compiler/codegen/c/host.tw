@@ -1,132 +1,166 @@
-//! The host functions that have a version in C, in `tools/native/twinkle_host.h`.
+//! The host functions that have a version in C, in `tools/native/twinkle_host.h`, with the types of their arguments and results there.
+//!
+//! A program can declare each of them itself, with types of its own. C knows one kind of reference, so a declaration with any of them fits.
 
+use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.wasm_ir.{ImportDef, ValType}
 
-fn known(module: String) Vector<String> {
+/// A function of a module, by its name.
+pub type HostFunction = (String, Vector<ValType>, Vector<ValType>)
+
+pub type HostModule = .{ module: String, functions: Vector<HostFunction> }
+
+pub fn host_functions() Vector<HostModule> {
+  ["twinkle_runtime", "Math", "task"].map(fn(module) { .{ module, functions: known(module) } })
+}
+
+fn known(module: String) Vector<HostFunction> {
   case module {
     "twinkle_runtime" => [
-      "abi_2",
-      "args",
-      "become_program",
-      "chosen_test",
-      "cwd",
-      "end_after_try",
-      "env",
-      "eprint",
-      "eprintln",
-      "error",
-      "exists",
-      "exit",
-      "file_info",
-      "f64_to_string",
-      "is_terminal",
-      "make_temp_dir",
-      "make_temp_file",
-      "mkdirp",
-      "net_accept",
-      "net_close",
-      "net_connect",
-      "net_listen",
-      "net_port",
-      "net_read",
-      "net_stop",
-      "net_write",
-      "next_result",
-      "now",
-      "parse_float",
-      "print",
-      "println",
-      "random_i64",
-      "read_buffer_open",
-      "read_buffer_take",
-      "read_dir",
-      "read_file",
-      "read_file_string",
-      "remove",
-      "remove_all",
-      "rename",
-      "run_process",
-      "run_test",
-      "run_wasm",
-      "runs_wasm",
-      "sleep",
-      "start_tests",
-      "stderr_write_bytes",
-      "stdin_eof",
-      "stdin_read_chunk",
-      "stdin_read_timeout",
-      "stdout_write_bytes",
-      "test_program",
-      "tests_ran",
-      "touch",
+      ("abi_2", [], []),
+      ("args", [], [.Anyref]),
+      ("become_program", [.Anyref, .Anyref], [.Anyref]),
+      ("chosen_test", [], [.I64]),
+      ("cwd", [], [.Anyref]),
+      ("end_after_try", [], []),
+      ("env", [.Anyref], [.Anyref]),
+      ("eprint", [.Anyref], []),
+      ("eprintln", [.Anyref], []),
+      ("error", [.Anyref], []),
+      ("exists", [.Anyref], [.I32]),
+      ("exit", [.I64], []),
+      ("file_info", [.Anyref], [.Anyref]),
+      ("f64_to_string", [.F64], [.Anyref]),
+      ("is_terminal", [.I64], [.I32]),
+      ("make_temp_dir", [.Anyref], [.Anyref]),
+      ("make_temp_file", [.Anyref], [.Anyref]),
+      ("mkdirp", [.Anyref], [.Anyref]),
+      ("net_accept", [.I64], [.I64]),
+      ("net_close", [.I64], []),
+      ("net_connect", [.Anyref, .I64, .I64], [.Anyref]),
+      ("net_listen", [.Anyref, .I64], [.Anyref]),
+      ("net_port", [.I64], [.I64]),
+      ("net_read", [.I64, .I64, .I64], [.Anyref]),
+      ("net_stop", [.I64], []),
+      ("net_write", [.I64, .Anyref, .I64], [.Anyref]),
+      ("next_result", [], [.Anyref]),
+      ("now", [], [.F64]),
+      ("parse_float", [.Anyref], [.F64, .I32]),
+      ("print", [.Anyref], []),
+      ("println", [.Anyref], []),
+      ("random_i64", [], [.I64]),
+      ("read_buffer_open", [.Anyref], [.I64]),
+      ("read_buffer_take", [.I64], []),
+      ("read_dir", [.Anyref], [.Anyref]),
+      ("read_file", [.Anyref], [.Anyref]),
+      ("read_file_string", [.Anyref], [.Anyref]),
+      ("remove", [.Anyref], [.Anyref]),
+      ("remove_all", [.Anyref], [.Anyref]),
+      ("rename", [.Anyref, .Anyref], [.Anyref]),
+      ("run_process", [.Anyref, .Anyref, .Anyref], [.Anyref]),
+      ("run_test", [.I64, .I64, .Anyref], [.Anyref]),
+      ("run_wasm", [.Anyref, .Anyref, .Anyref], [.I64]),
+      ("runs_wasm", [], [.I32]),
+      ("sleep", [.I64], []),
+      ("start_tests", [.Anyref, .Anyref], [.Anyref]),
+      ("stderr_write_bytes", [.Anyref], []),
+      ("stdin_eof", [], [.I32]),
+      ("stdin_read_chunk", [.I64], [.Anyref]),
+      ("stdin_read_timeout", [.I64, .I64], [.Anyref]),
+      ("stdout_write_bytes", [.Anyref], []),
+      ("test_program", [.Anyref, .Anyref, .Anyref], [.I64]),
+      ("tests_ran", [.I64, .I64, .I64], [.I32]),
+      ("touch", [.Anyref], [.Anyref]),
       // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
-      "trace_part",
-      "try_failed",
-      "unix_ms",
-      "write_buffer_raw",
-      "write_bytes",
-      "write_file",
+      ("trace_part", [.I64], [.Anyref]),
+      ("try_failed", [.Anyref], []),
+      ("unix_ms", [], [.I64]),
+      ("write_buffer_raw", [.Anyref, .I64, .I64], [.Anyref]),
+      ("write_bytes", [.Anyref, .Anyref], [.Anyref]),
+      ("write_file", [.Anyref, .Anyref], [.Anyref]),
     ],
     "Math" => [
-      "acos",
-      "acosh",
-      "asin",
-      "asinh",
-      "atan",
-      "atan2",
-      "atanh",
-      "cbrt",
-      "cos",
-      "cosh",
-      "exp",
-      "expm1",
-      "fround",
-      "hypot",
-      "imul",
-      "log",
-      "log10",
-      "log1p",
-      "log2",
-      "pow",
-      "random",
-      "sign",
-      "sin",
-      "sinh",
-      "tan",
-      "tanh",
+      ("acos", [.F64], [.F64]),
+      ("acosh", [.F64], [.F64]),
+      ("asin", [.F64], [.F64]),
+      ("asinh", [.F64], [.F64]),
+      ("atan", [.F64], [.F64]),
+      ("atan2", [.F64, .F64], [.F64]),
+      ("atanh", [.F64], [.F64]),
+      ("cbrt", [.F64], [.F64]),
+      ("cos", [.F64], [.F64]),
+      ("cosh", [.F64], [.F64]),
+      ("exp", [.F64], [.F64]),
+      ("expm1", [.F64], [.F64]),
+      ("fround", [.F64], [.F64]),
+      ("hypot", [.F64, .F64], [.F64]),
+      ("imul", [.F64, .F64], [.F64]),
+      ("log", [.F64], [.F64]),
+      ("log10", [.F64], [.F64]),
+      ("log1p", [.F64], [.F64]),
+      ("log2", [.F64], [.F64]),
+      ("pow", [.F64, .F64], [.F64]),
+      ("random", [], [.F64]),
+      ("sign", [.F64], [.F64]),
+      ("sin", [.F64], [.F64]),
+      ("sinh", [.F64], [.F64]),
+      ("tan", [.F64], [.F64]),
+      ("tanh", [.F64], [.F64]),
     ],
     "task" => [
-      "channel_bounded",
-      "channel_close",
-      "channel_new",
-      "channel_recv",
-      "channel_recv_is_value",
-      "channel_recv_value",
-      "channel_send",
-      "is_same_host_object",
-      "suspend_await",
-      "suspend_try_await",
-      "suspend_yield",
-      "task_create",
-      "try_await_err_message",
-      "try_await_is_ok",
-      "try_await_ok_value",
+      ("channel_bounded", [.I32], [.Anyref]),
+      ("channel_close", [.Anyref], []),
+      ("channel_new", [], [.Anyref]),
+      ("channel_recv", [.Anyref], [.Anyref]),
+      ("channel_recv_is_value", [.Anyref], [.I32]),
+      ("channel_recv_value", [.Anyref], [.Anyref]),
+      ("channel_send", [.Anyref, .Anyref], [.I32]),
+      ("is_same_host_object", [.Anyref, .Anyref], [.I32]),
+      ("suspend_await", [.Anyref], [.Anyref]),
+      ("suspend_try_await", [.Anyref], [.Anyref]),
+      ("suspend_yield", [], []),
+      ("task_create", [.Anyref], [.Anyref]),
+      ("try_await_err_message", [.Anyref], [.Anyref]),
+      ("try_await_is_ok", [.Anyref], [.I32]),
+      ("try_await_ok_value", [.Anyref], [.Anyref]),
     ],
     _ => [],
   }
 }
 
-fn is_float(ty: ValType) Bool {
+// What a type is for C, in the words of Twinkle.
+fn in_words(ty: ValType) String {
   case ty {
-    .F64 => true,
-    _ => false,
+    .I8 => "Bool",
+    .I32 => "Bool",
+    .I64 => "Int",
+    .F64 => "Float",
+    .Anyref => "reference",
+    .I31ref => "reference",
+    .Funcref => "function",
+    .Ref(_, _) => "reference",
   }
 }
 
+fn signature_in_words(params: Vector<ValType>, results: Vector<ValType>) String {
+  "(${params.map(in_words).join(", ")}) ${if results.len() == 0 {
+    "Void"
+  } else {
+    results.map(in_words).join(", ")
+  }}"
+}
+
+fn version_of(imp: ImportDef) HostFunction? {
+  known(imp.module).find(fn(f) { f._0 == imp.name })
+}
+
+/// Whether C has the function with the types that the program has declared.
 pub fn has_c_version(imp: ImportDef) Bool {
-  // A program can declare the functions of `Math` itself, and with other types.
-  known(imp.module).contains(imp.name)
-    and (imp.module != "Math" or imp.params.concat(imp.results).all(is_float))
+  case version_of(imp) {
+    .Some((_, params, results)) => params.map(in_words) == imp.params.map(in_words)
+      and results.map(in_words) == imp.results.map(in_words),
+    .None => false,
+  }
 }
 
 /// What a program has to do without, if this function has no version in C.
@@ -134,7 +168,23 @@ pub fn without(imp: ImportDef) String {
   if imp.module == "twinkle_runtime" and ["http_open", "http_read", "http_close"].contains(imp.name) {
     return "no `@std.http.client` yet, because it has no TLS. Programs that run as Wasm have it"
   }
-  "no host function `${imp.module}.${imp.name}`"
+  case version_of(imp) {
+    .Some((_, params, results)) => "the host function `${imp.module}.${imp.name}` is declared as ${signature_in_words(
+      imp.params,
+      imp.results,
+    )}, and it is ${signature_in_words(params, results)}",
+    .None => "no host function `${imp.module}.${imp.name}`",
+  }
+}
+
+/// What a program has to do without, each thing once. Those of C libraries are not looked at.
+pub fn missing(linked: LinkedModule) Vector<String> {
+  (collect imp in linked.imports {
+    if has_c_version(imp) or linked.c_functions.has(imp.as_sym) {
+      continue
+    }
+    without(imp)
+  }).unique()
 }
 
 // Functions that neither change nor ask anything outside of the memory of a program, or ask for what is the same each time.
@@ -182,7 +232,7 @@ pub harmless := [
   },
   .{
     module: "Math",
-    names: known("Math").filter(fn(name) { name != "random" }),
+    names: known("Math").map(fn(f) { f._0 }).filter(fn(name) { name != "random" }),
     why: "no more than a calculation",
   },
   .{
