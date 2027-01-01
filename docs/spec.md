@@ -1651,8 +1651,9 @@ sign := Sign.{ label: "stop", shape: .Circle(1.5) }
 "${sign}"                         // Sign { label: "stop", shape: Circle(1.5) }
 ```
 
-In a made text, a string that is itself a field or a payload is in quotes, with escapes as in
-source code. Functions, values with an identity such as a `Cell`, and opaque types without
+A string by itself is shown as it is. One that is a part of another value, as an element, a key,
+a field or a payload, is in quotes, with escapes as in source code: `["a", "b"]`, `Some("hi")`.
+Functions, values with an identity such as a `Cell`, and opaque types without
 a `to_string` have no text, and neither has a type with such a part.
 [docs/contracts.md](contracts.md#text-made-by-the-compiler) has the details.
 

@@ -9,5 +9,5 @@
   "others wait outside": { "code": 3, "output": "before\n" },
   "in Cell.update": { "code": 3, "output": "before\n" },
   "code zero": { "code": 0, "output": "before\n" },
-  "error": { "code": 4, "output": "Err(a failure)\n" }
+  "error": { "code": 4, "output": "Err(\"a failure\")\n" }
 }

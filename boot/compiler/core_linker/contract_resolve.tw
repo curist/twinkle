@@ -5,7 +5,7 @@
 //! are needed too.
 
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{FuncId, FunctionDef, function_def_sig}
+use compiler.core_ir.{FuncId, FunctionDef}
 use compiler.equality.{compared_parts, has_primitive_eq, is_eq_signature}
 use compiler.made_text.{is_text_signature, quoting, shown_parts}
 use compiler.mono_type.{MonoType}
@@ -132,7 +132,10 @@ fn refs_by_parts(
     decided := case methods.exact(name, cur) {
       .Some(fid) => {
         refs = .append(fid.id)
-        funcs[fid.id].map(fn(f) { rule.fits(function_def_sig(f), cur) }).unwrap_or(false)
+        case funcs[fid.id] {
+          .Some(f) => rule.fits(f.function_def_sig(), cur),
+          .None => false,
+        }
       },
       .None => false,
     }

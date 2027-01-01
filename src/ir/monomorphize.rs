@@ -321,8 +321,7 @@ fn func_matches_stringify_receiver(func: &FunctionDef, receiver_ty: &MonoType) -
     };
     let mut subst = HashMap::new();
     match_type_against(recv_pattern, receiver_ty, &mut subst);
-    let type_params = collect_type_params(&func.param_tys, &func.return_ty);
-    type_params.iter().all(|p| subst.contains_key(p)) || !contains_var(recv_pattern)
+    apply_mono_subst(recv_pattern, &subst) == *receiver_ty
 }
 
 fn resolve_stringify_target(module: &CoreModule, receiver_ty: &MonoType) -> Option<FuncId> {
@@ -1187,6 +1186,47 @@ fn rewrite_calls_in_kind(
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+/// The function of the prelude for the text of a value inside of another one. For a string its body is the
+/// call of `quoted`, which the source cannot say. The boot compiler does the same in `made_text.tw`.
+const PART_TEXT: &str = "from_part";
+pub const QUOTING: &str = "quoted";
+
+/// Whether `name` is that of the function `method` of the prelude for `String`.
+fn is_string_function(name: &str, method: &str) -> bool {
+    name.split_once('.').is_some_and(|(owner, rest)| {
+        (owner == "String" || owner == "__prelude_string") && rest == method
+    })
+}
+
+fn quoted_text(module: &CoreModule, func: &FunctionDef) -> CoreExpr {
+    let quoted = module
+        .functions
+        .iter()
+        .find(|f| is_string_function(&f.name, QUOTING))
+        .expect("the prelude has `quoted`")
+        .func_id;
+    let expr = |kind, ty| CoreExpr {
+        kind,
+        ty,
+        span: func.body.span.clone(),
+    };
+    let callee = expr(
+        CoreExprKind::GlobalFunc(quoted),
+        MonoType::Function {
+            params: func.param_tys.clone(),
+            ret: Box::new(MonoType::String),
+        },
+    );
+    let value = expr(CoreExprKind::Local(func.params[0]), MonoType::String);
+    expr(
+        CoreExprKind::Call {
+            callee: Box::new(callee),
+            args: vec![value],
+        },
+        MonoType::String,
+    )
+}
+
 /// Monomorphize the `CoreModule`.
 ///
 /// Specialises every generic user function for each unique concrete
@@ -1302,6 +1342,10 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
             return_ty: apply_mono_subst(&gf.return_ty, &subst),
             eq_method_of: None,
         };
+
+        if is_string_function(&gf.name, PART_TEXT) && type_args == [MonoType::String] {
+            specialised.body = quoted_text(&module, &specialised);
+        }
 
         choose_closures(&mut specialised.body, &mut |closure| {
             if !params_around.contains_key(&closure) {

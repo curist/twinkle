@@ -260,7 +260,7 @@ class SameNames:
                     show(call(f'{m}.{n}', m, n), m, n)
             # A type of the same name in every module. Its methods come with the value.
             shows.append(f'println("{me} ${{{m}.mk().name()}} ${{{m}.mk()}} ${{{m}.mk() == {m}.mk()}} ${{[{m}.mk()].map(fn(t) {{ t.name() }})}}")')
-            lines.append(f'{me} T{m} text{m} {"false" if m == "b" else "true"} [T{m}]')
+            lines.append(f'{me} T{m} text{m} {"false" if m == "b" else "true"} ["T{m}"]')
             if r.random() < .5:
                 shows.append(r.choice(HIDDEN).replace('@', m).replace('ME', me))
                 lines.append(f'{me} 4 T{m}')

@@ -21,7 +21,7 @@ In particular, Twinkle wants to support code like:
 
 ```tw
 fn to_string<T: Stringify>(xs: Vector<T>) String {
-  body := xs.map(fn(x) { x.to_string() }).join(", ")
+  body := xs.map(String.from_part).join(", ")
   "[${body}]"
 }
 ```

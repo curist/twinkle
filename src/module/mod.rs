@@ -25,9 +25,12 @@ use crate::query::keys as query_keys;
 use crate::syntax::ast::{ImportDecl, Item, Pattern, Stmt};
 use crate::syntax::span::FileRegistry;
 use crate::types::env::{TypeEnv, ValueEnv};
-use crate::types::ty::{FunctionSignature, TypeId, builtin_method_alias, method_receiver_type_id};
+use crate::types::ty::{
+    FunctionSignature, MonoType, TypeId, builtin_method_alias, method_receiver_type_id,
+};
 
 pub use artifacts::{ExternalFuncRef, LoweredModule, ResolvedModule, TypedModule};
+use context::prelude_function_owner;
 pub use context::{CompilationContext, CompileState, ModuleExports};
 use env_integration::{
     DependencyProjection, project_dependency_exports, restore_compile_env, snapshot_compile_env,
@@ -472,10 +475,7 @@ fn pre_register_prelude_exports_with_internal_methods(
     exports: &ModuleExports,
 ) {
     for (func_name, sig) in &exports.public_functions {
-        let Some(receiver_ty) = sig.params.first() else {
-            continue;
-        };
-        let Some(receiver_type_id) = method_receiver_type_id(receiver_ty) else {
+        let Some(receiver_type_id) = prelude_function_owner(exports, sig) else {
             continue;
         };
         let Some(alias_name) = builtin_method_alias(receiver_type_id) else {
@@ -504,7 +504,14 @@ fn pre_register_prelude_exports_with_internal_methods(
             state.func_table.insert(internal_name.clone(), func_id);
             state
                 .qualified_func_targets
-                .insert(internal_name.clone(), target);
+                .insert(internal_name.clone(), target.clone());
+            if matches!(sig.params.first(), Some(MonoType::Var(_))) {
+                // No value has it as a method, so it is called by the name of the type.
+                state.func_table.insert(builtin_name.clone(), func_id);
+                state
+                    .qualified_func_targets
+                    .insert(builtin_name.clone(), target);
+            }
         }
 
         let method_sig = FunctionSignature {

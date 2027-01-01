@@ -15,7 +15,7 @@ for i in 0..3 {
   grid[i] = i + 1
   got = .append(module_loops_lib.look())
 }
-if "${got}" != "[ab[1, 0, 0], abb[1, 2, 0], abbb[1, 2, 3]]" {
+if got != ["ab[1, 0, 0]", "abb[1, 2, 0]", "abbb[1, 2, 3]"] {
   error("${got}")
 }
 
