@@ -81,6 +81,15 @@ test "a misplaced `_` is one error, at the whole number" {
   }
 }
 
+test "a hexadecimal number has digits" {
+  for (source, number) in [("x := 0x", "0x"), ("x := 0x + 1", "0x"), ("x := 0xyz", "0xyz")] {
+    found := collect d in parser.parse(source, 0).diagnostics {
+      "${source.slice(d.span().start(), d.span().end())}: ${diag_render.summary(d)}"
+    }
+    try assert.equal(found, ["${number}: a hexadecimal number needs digits after `0x`"])
+  }
+}
+
 test "the formatter keeps what was written" {
   for source in [
     "a := 1_000_000\n",

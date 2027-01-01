@@ -72,6 +72,17 @@ pub fn scan(source: String, start: Int, file_id: Int) Number {
   if source[start] == '0' and text.has(start + 1, fn(c) { c == 'x' }) {
     end := text.skip(start + 2, fn(c) { c.is_hex_digit() or c == '_' })
     number := Number.{ end, is_float: false, diagnostic: .None }
+    if end == start + 2 {
+      // As for a `_`: what follows without a blank is no name of its own.
+      number.end = text.skip(end, is_word_byte)
+      number.diagnostic = .Some(
+        diag.error(
+          span.new(file_id, start, number.end),
+          "a hexadecimal number needs digits after `0x`",
+        ),
+      )
+      return number
+    }
     return number.separators(text, start, file_id, fn(c) { c.is_hex_digit() })
   }
 
@@ -85,6 +96,9 @@ fn separators(number: Number, text: Text, start: Int, file_id: Int, is_digit: fn
   }
 
   written := text.source.slice(start, number.end)
+  if !written.contains("_") {
+    return number
+  }
   kept := ""
 
   for c, i in written {
