@@ -132,7 +132,10 @@ fn refs_by_parts(
     decided := case methods.exact(name, cur) {
       .Some(fid) => {
         refs = .append(fid.id)
-        funcs[fid.id].map(fn(f) { rule.fits(f.function_def_sig(), cur) }).unwrap_or(false)
+        case funcs[fid.id] {
+          .Some(f) => rule.fits(f.function_def_sig(), cur),
+          .None => false,
+        }
       },
       .None => false,
     }
