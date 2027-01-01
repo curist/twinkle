@@ -12,9 +12,9 @@
 13,308,285,517	instructions	the server, first check
 165,951,168	bytes	the server, in use after the first check
 843,655,602	instructions	the server, check after an edit
-397,891,240	instructions	the server, completion after a key
-163,871,824	bytes	the server, in use after edits
-79,047,020	instructions	the server, references
+421,693,970	instructions	the server, completion after a key
+167,852,992	bytes	the server, in use after edits
+83,687,190	instructions	the server, references
 336,297,250	instructions	the server, rename
 173,824,976	bytes	the server, in use after searches
 43,837,340	instructions	vector_updates set_owned
