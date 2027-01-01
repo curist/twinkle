@@ -3,6 +3,7 @@ use @std.proc
 use commands.build.{resolve_build_output, run_build_command}
 use commands.check.{run_check_command}
 use commands.common.{exit_usage_error, get_positional}
+use commands.fix.{run_fix_command}
 use commands.fmt.{run_fmt_command}
 use commands.ir.{run_ir_command}
 use commands.lint.{run_lint_command}
@@ -52,6 +53,13 @@ lint_cmd := command
   .add_flag("fix-redundant-rebinding", "Apply only the redundant-rebinding accumulator rewrite")
   .add_flag("fix-lost-update", "Apply only the `set` of a changed `get` -> `update` rewrite")
   .add_flag("explain", "Show the full rationale for each reported rule")
+
+fix_cmd := command
+  .make(
+    "fix",
+    "Make the change that an editor offers at a place, such as the missing arms of a `case`",
+  )
+  .add_required_positional("place", "FILE:LINE or FILE:LINE:COLUMN")
 
 ir_cmd := file_command("ir", "Compile and print compiler IR")
   .add_flag("core", "Print lowered Core IR")
@@ -140,6 +148,7 @@ cli := app
     run_cmd,
     check_cmd,
     lint_cmd,
+    fix_cmd,
     build_cmd,
     ir_cmd,
     parse_cmd,
@@ -244,6 +253,7 @@ fn run_command(parsed: ParseResult) {
     .Some("parse") => run_parse_command(parsed),
     .Some("check") => run_check_command(parsed),
     .Some("lint") => run_lint_command(parsed),
+    .Some("fix") => run_fix_command(parsed),
     .Some("ir") => run_ir_command(parsed),
     .Some("build") => run_build_command(parsed),
     .Some("lsp") => run_lsp_command(parsed),

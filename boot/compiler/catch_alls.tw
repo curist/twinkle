@@ -16,8 +16,8 @@ type Ctx = .{ coverage: CoverageCtx, type_map: Dict<Int, MonoType> }
 /// The search ends after this many combinations of variants in one `case`. It is far more than an error would list.
 max_missing := 10000
 
-pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType>) Vector<CatchAll> {
-  ctx := Ctx.{
+fn new_ctx(env: ResolvedEnv, type_map: Dict<Int, MonoType>) Ctx {
+  .{
     coverage: .{
       env,
       // The checker has already refused all others.
@@ -26,6 +26,10 @@ pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType
     },
     type_map,
   }
+}
+
+pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType>) Vector<CatchAll> {
+  ctx := new_ctx(env, type_map)
   module.items.fold(
     [],
     fn(found: Vector<CatchAll>, item) {
@@ -94,7 +98,8 @@ fn left_by(ctx: Ctx, patterns: Vector<Pattern>, ty: MonoType) Vector<MissingPatt
   }
 }
 
-fn is_catch_all(pattern: Pattern) Bool {
+/// Whether `pattern` is `_` or a variable.
+pub fn is_catch_all(pattern: Pattern) Bool {
   case pattern.kind {
     .Wildcard => true,
     .Ident(_) => true,
@@ -143,6 +148,27 @@ fn fits(pattern: Pattern, left: MissingPattern) Bool {
   is_same
 }
 
+// What is left of `left` for an alternative after those `before` it.
+fn left_for(
+  ctx: Ctx,
+  alternative: Pattern,
+  before: Vector<Pattern>,
+  left: Vector<MissingPattern>,
+  ty: MonoType,
+) Vector<MissingPattern> {
+  others := ctx.left_by(before, ty)
+  left
+    .flat_map(fn(p) {
+      collect other in others {
+        case both(p, other) {
+          .Some(found) => found,
+          .None => continue,
+        }
+      }
+    })
+    .filter(fn(p) { fits(alternative, p) })
+}
+
 // The values that both stand for.
 fn both(a: MissingPattern, b: MissingPattern) MissingPattern? {
   case (a, b) {
@@ -188,17 +214,7 @@ fn in_pattern(ctx: Ctx, pattern: Pattern, left: Vector<MissingPattern>, ty: Mono
         continue
       }
 
-      others := ctx.left_by(alternatives.slice(0, i), ty)
-      rest := left
-        .flat_map(fn(p) {
-          collect other in others {
-            case both(p, other) {
-              .Some(found) => found,
-              .None => continue,
-            }
-          }
-        })
-        .filter(fn(p) { fits(alternative, p) })
+      rest := ctx.left_for(alternative, alternatives.slice(0, i), left, ty)
       found = .concat(ctx.in_pattern(alternative, rest, ty))
     }
 
@@ -266,4 +282,64 @@ fn in_pattern(ctx: Ctx, pattern: Pattern, left: Vector<MissingPattern>, ty: Mono
   }
 
   found
+}
+
+/// What a `_` or a variable takes that is at the place `at` in the last of these patterns. There is none if it depends on other
+/// parts of the value too, or if it is too much to say.
+pub fn taken_at(patterns: Vector<Pattern>, ty: MonoType, env: ResolvedEnv, at: Int) Vector<
+  MissingPattern,
+>? {
+  ctx := new_ctx(env, Dict.new())
+  of_type := env.expand_aliases(ty)
+  pattern := try patterns.last()
+
+  case ctx.coverage.coverage(patterns.drop_last(), of_type) {
+    .Missing(left) => ctx.taken_within(
+      pattern,
+      left.filter(fn(p) { fits(pattern, p) }),
+      of_type,
+      at,
+    ),
+    .MissingMore(_) => .None,
+    .TooComplex => .None,
+  }
+}
+
+// The same if only `left` comes to `pattern`.
+fn taken_within(ctx: Ctx, pattern: Pattern, left: Vector<MissingPattern>, ty: MonoType, at: Int) Vector<
+  MissingPattern,
+>? {
+  if is_catch_all(pattern) {
+    return .Some(left)
+  }
+
+  alternatives := pattern.alternatives()
+
+  if alternatives.len() > 1 {
+    i := try alternatives.position(fn(p) { p.span.contains(at) })
+    rest := ctx.left_for(alternatives[i], alternatives.slice(0, i), left, ty)
+    return ctx.taken_within(alternatives[i], rest, ty, at)
+  }
+
+  // Of several payloads, each combination would have to be written.
+  subs := pattern.sub_patterns()
+  name := try pattern.variant_name()
+
+  if subs.len() != 1 {
+    return .None
+  }
+
+  constructors := try ctx.coverage.constructors(ty)
+  constructor := try constructors.find(fn(c) { c.kind == .Variant(name) })
+  within := collect p in left {
+    case p {
+      .Variant(v) => if v.name == name and v.payloads.len() == 1 {
+        v.payloads[0]
+      } else {
+        continue
+      },
+      _ => continue,
+    }
+  }
+  ctx.taken_within(subs[0], within, try constructor.payloads.first(), at)
 }

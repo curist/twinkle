@@ -66,20 +66,12 @@ fn assert_missing(text: String) Void!String {
 // The added arms make each of them complete.
 test "missing" {
   for (ty, arms, added) in [
-    (
-      "Shape?",
-      ".None => 1, .Some(.Unit) => 2",
-      [".Some(.Circle(value0))", ".Some(.Rect(value0, value1))"],
-    ),
-    (
-      "Name",
-      ".Some(.Unit) => 2",
-      [".Some(.Circle(value0))", ".Some(.Rect(value0, value1))", ".None"],
-    ),
+    ("Shape?", ".None => 1, .Some(.Unit) => 2", [".Some(.Circle(_))", ".Some(.Rect(_, _))"]),
+    ("Name", ".Some(.Unit) => 2", [".Some(.Circle(_))", ".Some(.Rect(_, _))", ".None"]),
     (
       "Shape?",
       ".None => 1, .Some(Shape.Unit) => 2, .Some(Shape.Circle(_)) => 3",
-      [".Some(Shape.Rect(value0, value1))"],
+      [".Some(Shape.Rect(_, _))"],
     ),
     ("Bool?", ".Some(true) => 1", [".Some(false)", ".None"]),
     ("(Bool, Bool)", "(true, _) => 1, (_, true) => 2", ["(false, false)"]),
@@ -88,26 +80,22 @@ test "missing" {
     (
       "(Shape?, Bool)",
       "(.None, _) => 1, (.Some(.Unit), true) => 2",
-      ["(.Some(.Circle(value0)), _)", "(.Some(.Rect(value0, value1)), _)", "(.Some(.Unit), false)"],
+      ["(.Some(.Circle(_)), _)", "(.Some(.Rect(_, _)), _)", "(.Some(.Unit), false)"],
     ),
     ("Int", "1 => 1, 2 => 2", ["_"]),
     ("String", "\"a\" => 1", ["_"]),
     ("Byte", "'a' => 1", ["_"]),
     ("Int", "", ["_"]),
-    ("Int?", ".None => 1, .Some(1) => 2", [".Some(value0)"]),
-    ("Result<Bool, String>", ".Ok(true) => 1, .Err(\"a\") => 3", [".Ok(false)", ".Err(value0)"]),
+    ("Int?", ".None => 1, .Some(1) => 2", [".Some(_)"]),
+    ("Result<Bool, String>", ".Ok(true) => 1, .Err(\"a\") => 3", [".Ok(false)", ".Err(_)"]),
     (
       "Tree<Bool>",
       ".Leaf => 1, .Node(.Leaf, true, _) => 2",
-      [".Node(.Leaf, false, value0)", ".Node(.Node(value0, value1, value2), value3, value4)"],
+      [".Node(.Leaf, false, _)", ".Node(.Node(_, _, _), _, _)"],
     ),
-    ("Tree<Int>", ".Leaf => 1, .Node(_, 1, .Leaf) => 2", [".Node(value0, value1, value2)"]),
+    ("Tree<Int>", ".Leaf => 1, .Node(_, 1, .Leaf) => 2", [".Node(_, _, _)"]),
     ("Box<Box<Int>>", ".Empty => 1, .Full(.Full(_)) => 2", [".Full(.Empty)"]),
-    (
-      "Result<Shape, Never>",
-      ".Ok(.Unit) => 1",
-      [".Ok(.Circle(value0))", ".Ok(.Rect(value0, value1))"],
-    ),
+    ("Result<Shape, Never>", ".Ok(.Unit) => 1", [".Ok(.Circle(_))", ".Ok(.Rect(_, _))"]),
   ] {
     text := source(ty, arms)
     try assert_missing(text)

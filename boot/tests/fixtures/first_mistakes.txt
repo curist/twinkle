@@ -88,8 +88,8 @@ fn a(s: Shape) Int {
 }
 --- this `case` does not handle every `Shape`: missing .Square, .Tri
 help: add what is missing, or `_ => ...` for all other values:
-    .Square(value0) => error("TODO: handle .Square"),
-    .Tri(value0, value1) => error("TODO: handle .Tri"),
+    .Square(_) => error("TODO: handle .Square"),
+    .Tri(_, _) => error("TODO: handle .Tri"),
 
 === let
 let x = 3
@@ -1098,7 +1098,7 @@ x := load("b").unwrap_or("").lines().foo().map(fn(l) { l.trim() })
 help: the standard library has a module of this name: `use @std.fs`
 --- this `case` does not handle every `Result<String, String>`: missing .Err
 help: add what is missing, or `_ => ...` for all other values:
-    .Err(value0) => {},
+    .Err(_) => {},
 --- type `Vector<String>` has no method `foo`
 
 === dividing whole numbers for a Float

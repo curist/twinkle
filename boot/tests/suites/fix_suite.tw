@@ -24,8 +24,8 @@ fn missing_variants_kind() DiagKind {
         scrutinee_ty: MonoType.Int,
         missing: .{
           patterns: [
-            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any] }),
-            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [] }),
+            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),
+            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [], names: [] }),
           ],
           has_more: false,
           gives_value: false,
@@ -55,7 +55,7 @@ pub fn suite() runner.Suite {
         edit := fix.edits[0]
         try assert.equal(edit.start, 21)
         try assert.equal(edit.end, 22)
-        try assert.equal(edit.replacement, ",\n  .Circle(value0) => {},\n  .UnitSquare => {},\n")
+        try assert.equal(edit.replacement, ",\n  .Circle(_) => {},\n  .UnitSquare => {},\n")
         .Ok
       },
     )

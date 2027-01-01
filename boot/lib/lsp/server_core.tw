@@ -32,6 +32,7 @@ use compiler.query.semantic
 use compiler.query.semantic_tokens as query_semantic_tokens
 use compiler.query.signature_help as query_signature_help
 use compiler.query.workspace_symbols as query_workspace_symbols
+use compiler.query.write_out
 use lib.lsp.client_capabilities
 use lib.lsp.client_capabilities.{ClientCapabilities}
 use lib.lsp.code_action as lsp_code_action
@@ -59,6 +60,7 @@ use lib.project.test_files
 use lib.query.keys
 use lib.source.diagnostics as source_diagnostics
 use lib.source.identity
+use lib.source.report.{SuggestedFix}
 use lib.text.line_index
 
 /// What the next run of the diagnostics looks at. After an edit that is the syntax of the file
@@ -955,6 +957,13 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
     actions = state.fix_actions(doc, diagnostics)
   }
 
+  if action_params.wants_kind(lsp_code_action.rewrite) {
+    case state.written_out(doc, position_offset(doc.index, action_params.range.start).unwrap_or(0)) {
+      .Some(fix) => actions = .append(lsp_code_action.rewrite_action(doc.uri, doc.index, fix)),
+      .None => {},
+    }
+  }
+
   if action_params.wants_kind(lsp_move_type.kind) {
     asked_for := collect d in diagnostics {
       case d.kind {
@@ -976,6 +985,29 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
   }
 
   .{ state, outgoing: [req.id.success_response(.Array(actions))] }
+}
+
+// For the `_` of an arm at `offset`. Nothing is known of a text that is not checked yet.
+fn written_out(state: State, doc: document_store.Document, offset: Int) SuggestedFix? {
+  if state.diagnostics_pending {
+    return .None
+  }
+
+  // Most requests come with the cursor somewhere else, and a file with errors would be checked again for each.
+  roots := imports.make_canonical_roots(project_root_for_document(doc.identity.path))
+  known := try state.query_cache.latest_parsed(
+    imports.canonical_module_path(doc.identity.path, roots),
+  )
+
+  if known.source != doc.text or !write_out.is_at(doc.text, known.module, offset) {
+    return .None
+  }
+
+  snap := state.workspace_snapshot_lite(doc)
+  typed := try snap.typed
+  parsed := try snap.parsed
+
+  write_out.write_out(doc.text, parsed.module, typed.env, typed.type_map, offset)
 }
 
 // An action that was listed without its edit.

@@ -1,0 +1,287 @@
+//! "Write out the variants" in an editor, and `twk fix` for those without one.
+
+use @std.fs
+use @std.json
+use @std.testing.assert
+
+use commands.fix
+use lib.text.line_index
+use tests.helpers.codegen_harness
+use tests.helpers.disk_project
+use tests.helpers.quick_fixes
+
+title := "write out the variants"
+
+types := "type Code = { Push(Int), Add, Call(String), Pair(Int, Int) }\n\n"
+
+// What the file is after the action at `§`, without that mark, or "" if there is none.
+fn after(marked: String) String!String {
+  text := marked.replace("§", "")
+  state := quick_fixes.server_with([("main.tw", text)])
+  at := try marked.index_of("§").ok_or("no mark")
+  offered := try quick_fixes.offered_at(state, "main.tw", text, at)
+  found := offered.filter(fn(o) { o.title == title })
+
+  case found.first() {
+    .Some(o) => {
+      try assert.is_true(!o.is_preferred)
+      try assert.equal(
+        quick_fixes.messages([("main.tw", o.text)]),
+        quick_fixes.messages([("main.tw", text)]),
+      )
+      try assert.equal(try quick_fixes.formatted(o.text), o.text)
+      .Ok(o.text)
+    },
+    .None => .Ok(""),
+  }
+}
+
+// `arms` are those of a function of `c: Code` with an `Int`.
+fn code(arms: Vector<String>) String {
+  "${types}fn f(c: Code) Int {\n  case c {\n${arms
+    .map(fn(arm) {
+      "    ${arm},\n"
+    })
+    .join("")}  }\n}\n"
+}
+
+fn assert_arms(arms: Vector<String>, expected: Vector<String>) Void!String {
+  assert.equal(try after(code(arms)), code(expected))
+}
+
+test "the variants that no other arm takes, in the order of the declaration" {
+  try assert_arms(
+    [".Add => 1", "§_ => 0"],
+    [".Add => 1", ".Push(_) | .Call(_) | .Pair(_, _) => 0"],
+  )
+  try assert_arms(
+    [".Pair(_, _) => 1", ".Push(n) => n", "§_ => 0"],
+    [".Pair(_, _) => 1", ".Push(n) => n", ".Add | .Call(_) => 0"],
+  )
+  try assert_arms(["§_ => 0"], [".Push(_) | .Add | .Call(_) | .Pair(_, _) => 0"])
+}
+
+test "a cursor right behind it counts, one in the body does not" {
+  try assert_arms(
+    [".Add => 1", "_§ => 0"],
+    [".Add => 1", ".Push(_) | .Call(_) | .Pair(_, _) => 0"],
+  )
+  try assert.equal(try after(code([".Add => 1", "_ => §0"])), "")
+  try assert.equal(try after(code([".§Add => 1", "_ => 0"])), "")
+}
+
+test "a variant that only some values of have an arm" {
+  try assert_arms(
+    [".Push(1) => 1", ".Add => 1", ".Call(\"a\") => 2", "§_ => 0"],
+    [".Push(1) => 1", ".Add => 1", ".Call(\"a\") => 2", ".Push(_) | .Call(_) | .Pair(_, _) => 0"],
+  )
+}
+
+test "a variable, if nothing uses it" {
+  try assert_arms(
+    [".Add => 1", "§rest => 0"],
+    [".Add => 1", ".Push(_) | .Call(_) | .Pair(_, _) => 0"],
+  )
+  try assert_arms(
+    [".Add => 1", "re§st => 0"],
+    [".Add => 1", ".Push(_) | .Call(_) | .Pair(_, _) => 0"],
+  )
+  try assert.equal(try after(code([".Add => 1", "§rest => f(rest)"])), "")
+  try assert.equal(
+    try after(code([".Add => 1", "§rest => [1].map(fn(n) { f(rest) + n })[0]"])),
+    "",
+  )
+}
+
+test "one of several patterns" {
+  try assert_arms(
+    [".Add => 1", ".Push(_) | §_ => 0"],
+    [".Add => 1", ".Push(_) | .Call(_) | .Pair(_, _) => 0"],
+  )
+}
+
+test "inside of the only payload" {
+  text := fn(pattern: String) {
+    "${types}fn f(c: Code?) Int {\n  case c {\n    .Some(.Add) => 1,\n    ${pattern} => 0,\n    .None => 2,\n  }\n}\n"
+  }
+  try assert.equal(try after(text(".Some(§_)")), text(".Some(.Push(_) | .Call(_) | .Pair(_, _))"))
+  try assert.equal(
+    try after(text(".Some(.Push(_)) | .Some(§_)")),
+    text(".Some(.Push(_)) | .Some(.Call(_) | .Pair(_, _))"),
+  )
+}
+
+test "as the other arms write the names, and with the built-in enums" {
+  try assert_arms(
+    ["Code.Add => 1", "§_ => 0"],
+    ["Code.Add => 1", "Code.Push(_) | Code.Call(_) | Code.Pair(_, _) => 0"],
+  )
+  option := fn(pattern: String) {
+    "fn f(o: Int?) Int {\n  case o {\n    .Some(n) => n,\n    ${pattern} => 0,\n  }\n}\n"
+  }
+  try assert.equal(try after(option("§_")), option(".None"))
+  result := fn(pattern: String) {
+    "fn f(r: Int!String) Int {\n  case r {\n    .Ok(1) => 1,\n    ${pattern} => 0,\n  }\n}\n"
+  }
+  try assert.equal(try after(result("§_")), result(".Ok(_) | .Err(_)"))
+  generic := fn(pattern: String) {
+    "type Tree<T> = { Leaf, Node(Tree<T>, T) }\n\nfn f<T>(t: Tree<T>) Int {\n  case t {\n    .Leaf => 1,\n    ${pattern} => 0,\n  }\n}\n"
+  }
+  try assert.equal(try after(generic("§_")), generic(".Node(_, _)"))
+}
+
+test "not where it would not be simply some variants" {
+  for text in [
+    "fn f(n: Int) Int {\n  case n {\n    1 => 1,\n    §_ => 0,\n  }\n}\n",
+    "fn f(s: String) Int {\n  case s {\n    \"a\" => 1,\n    §_ => 0,\n  }\n}\n",
+    "fn f(b: Bool) Int {\n  case b {\n    true => 1,\n    §_ => 0,\n  }\n}\n",
+    "${types}fn f(a: Code, b: Code) Int {\n  case (a, b) {\n    (.Add, .Add) => 1,\n    §_ => 0,\n  }\n}\n",
+    "${types}fn f(a: Code, b: Code) Int {\n  case (a, b) {\n    (.Add, .Add) => 1,\n    (.Add, §_) => 2,\n    (_, _) => 0,\n  }\n}\n",
+    "type Two = { Both(Bool?, Int), Neither }\n\nfn f(t: Two) Int {\n  case t {\n    .Both(.None, 1) => 1,\n    .Both(§_, _) => 2,\n    .Neither => 0,\n  }\n}\n",
+    // No variant was chosen from others, so a list of all would say nothing.
+    "${types}fn f(c: Code?) Int {\n  case c {\n    .Some(§_) => 1,\n    .None => 0,\n  }\n}\n",
+    code([".Push(§_) => 1", "_ => 0"]),
+    "fn f(n: Int) Vector<Int> {\n  collect §_ in 0..n {\n    1\n  }\n}\n",
+  ] {
+    found := try after(text)
+    try assert.ok(found == "", "${text}: ${found}")
+  }
+
+  // Nothing comes to it.
+  try assert.equal(
+    try after(code([".Push(_) => 1", ".Add => 1", ".Call(_) => 1", ".Pair(_, _) => 1", "§_ => 0"])),
+    "",
+  )
+}
+
+test "everywhere in a module" {
+  body := fn(pattern: String) {
+    "{\n    .Some(n) => n,\n    ${pattern} => 0,\n  }\n"
+  }
+  for before in [
+    "o: Int? = .Some(1)\nn := case o ",
+    "fn f(o: Int?) Int {\n  g := fn(n: Int) { n }\n  for 1 > 2 {\n    g(1)\n  }\n  case o ",
+  ] {
+    end := if before.starts_with("o:") {
+      "println(n)\n"
+    } else {
+      "}\n"
+    }
+    formatted := try quick_fixes.formatted("${before}${body(".None")}${end}")
+    try assert.equal(try after("${before}${body("§_")}${end}"), formatted)
+  }
+}
+
+test "many variants fill lines, as the formatter has them" {
+  names := collect i in 0..30 {
+    "Variant${i}"
+  }
+  found := try after(
+    "type Many = { ${names.join(", ")} }\nfn f(m: Many) Int { case m { .Variant3 => 1, §_ => 0 } } // end\n",
+  )
+  try assert.str_contains(found, "\n      | .Variant")
+  try assert.str_contains(found, ".Variant2 | .Variant4")
+  try assert.str_contains(found, ".Variant29 => 0,")
+}
+
+test "only the lines that change are in the edit" {
+  text := code([".Add => 1", "_ => 0"])
+  p := line_index.new(text).byte_offset_to_position(text.index_of("_ =>").unwrap(), .Utf16)
+  cursor := quick_fixes.position(p.line, p.character)
+  state := quick_fixes.server_with([("main.tw", text)])
+  new_texts := json.field(
+    "edit",
+    json.field(
+      "changes",
+      json.field(quick_fixes.uri_of("main.tw"), json.field("newText", json.string()).list()),
+    ),
+  )
+  only := fn(kind: String) {
+    [("only", json.Json.Array([.Str(kind)]))]
+  }
+
+  for context in [[], only("refactor"), only("refactor.rewrite")] {
+    actions := try quick_fixes.request(state, "main.tw", cursor, cursor, context)
+    try assert.equal(actions.len(), 1)
+    try assert.equal(
+      try new_texts.decode(actions[0]),
+      ["    .Push(_) | .Call(_) | .Pair(_, _) => 0,\n"],
+    )
+  }
+
+  for other in ["quickfix", "refactor.move"] {
+    try assert.equal(
+      (try quick_fixes.request(state, "main.tw", cursor, cursor, only(other))).len(),
+      0,
+    )
+  }
+
+  // A check of the new text is not done yet.
+  changed := text.replace("_ => 0", "_ => 2")
+  state = quick_fixes.change(state, "main.tw", changed)
+  try assert.equal((try quick_fixes.request(state, "main.tw", cursor, cursor, [])).len(), 0)
+}
+
+test "a file with an error at another place" {
+  text := "${types}fn f(c: Code) Int {\n  case c {\n    .Add => 1,\n    §_ => 0,\n  }\n}\n\nn: Int = \"a\"\n"
+  try assert.str_contains(try after(text), "    .Push(_) | .Call(_) | .Pair(_, _) => 0,\n")
+}
+
+test "the program does the same as before" {
+  program := fn(text: String) {
+    "use @std.proc\n\n${text}\nsum := 0\n\nfor c in [Code.Push(1), .Push(2), .Add, .Call(\"a\"), .Call(\"b\"), .Pair(1, 2)] {\n  sum = (sum * 11 + f(c)) % 101\n}\n\nproc.exit(sum)\n"
+  }
+  for arms in [
+    [".Push(1) => 1", ".Call(\"a\") => 2", "§_ => 0"],
+    [".Push(n) | .Pair(_, n) => n", "§_ => 9"],
+  ] {
+    text := code(arms)
+    written := try after(text)
+    try assert.is_true(written != "")
+    before := try codegen_harness.run_exit_code(program(text.replace("§", "")))
+    try assert.equal(try codegen_harness.run_exit_code(program(written)), before)
+  }
+}
+
+// ── Without an editor ───────────────────────────────────────────────
+test "`twk fix` changes the file" {
+  text := "${types}fn f(c: Code) Int {\n  case c {\n    .Add => 1,\n    _ => 0,\n  }\n}\n\nfn g(c: Code) {\n  case c {}\n}\n"
+  folder := try disk_project.write_files("fix_command", [("main.tw", text), ("twinkle.toml", "")])
+  file := "${folder}/main.tw"
+  try assert.str_contains(try fix.fix_at(.{ file, line: 6, column: .None }), title)
+  try assert.str_contains(try fix.fix_at(.{ file, line: 11, column: .None }), "add missing arms")
+  try assert.equal(
+    fs.read_text(file).unwrap_or(""),
+    "${types}fn f(c: Code) Int {\n  case c {\n    .Add => 1,\n    .Push(_) | .Call(_) | .Pair(_, _) => 0,\n  }\n}\n\nfn g(c: Code) {\n  case c {\n    .Push(_) => error(\"TODO: handle .Push\"),\n    .Add => error(\"TODO: handle .Add\"),\n    .Call(_) => error(\"TODO: handle .Call\"),\n    .Pair(_, _) => error(\"TODO: handle .Pair\"),\n  }\n}\n",
+  )
+
+  case fix.fix_at(.{ file, line: 1, column: .None }) {
+    .Ok(done) => try assert.fail(done),
+    .Err(message) => try assert.str_contains(message, "nothing to change at"),
+  }
+
+  case fix.fix_at(.{ file, line: 99, column: .None }) {
+    .Ok(done) => try assert.fail(done),
+    .Err(message) => try assert.str_contains(message, "has no line 99"),
+  }
+}
+
+test "`twk fix` asks for a column if there are several" {
+  text := "type T = { A, B, C }\nfn f(t: T) Int { case t { .A => 1, _ => 0 } }\nfn g(t: T, u: T) Int { case t { .A => 1, _ => case u { .A => 1, _ => 0 } } }\n"
+  place := fn(line: Int, column: Int?) { fix.Place.{ file: "/fix/main.tw", line, column } }
+  try assert.equal((try place(2, .None).offers(text)).len(), 1)
+  try assert.equal((try place(3, .None).offers(text)).len(), 2)
+  column := text.lines()[2].index_of("_ =>").unwrap() + 1
+  try assert.equal((try place(3, .Some(column)).offers(text)).len(), 1)
+}
+
+test "the place for `twk fix`" {
+  try assert.equal(fix.parse_place("a/b.tw:3"), .Ok(.{ file: "a/b.tw", line: 3, column: .None }))
+  try assert.equal(
+    fix.parse_place("C:b.tw:3:14"),
+    .Ok(.{ file: "C:b.tw", line: 3, column: .Some(14) }),
+  )
+  for wrong in ["a.tw", "a.tw:", "a.tw:0", "a.tw:x"] {
+    try assert.is_true(fix.parse_place(wrong).is_err())
+  }
+}

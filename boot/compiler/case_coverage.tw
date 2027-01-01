@@ -10,6 +10,8 @@ use lib.source.missing_arms.{MissingPattern}
 use .ast.{Pattern}
 use .mono_type.{MonoType}
 use .resolver.{ResolvedEnv, is_tuple_type_name}
+use .spelling.{snake_case}
+use .tokens.{is_keyword}
 use .type_util.{subst_type_params_lenient}
 
 pub type Coverage = {
@@ -269,7 +271,7 @@ fn pattern(c: Constructor, payloads: Vector<MissingPattern>, qualifier: String) 
   }
 
   case c.kind {
-    .Variant(name) => .Variant(.{ qualifier, name, payloads }),
+    .Variant(name) => .Variant(.{ qualifier, name, payloads, names: [] }),
     .Bool(value) => .Bool(value),
     .Tuple => .Tuple(payloads),
   }
@@ -307,6 +309,56 @@ pub fn constructors(ctx: CoverageCtx, ty: MonoType) Vector<Constructor>? {
       }
     },
     _ => .None,
+  }
+}
+
+/// The same with names for the payloads that are records: `position` for a `Position`, and `circle` for what is in
+/// `Circle(.{ radius: Float })`. Other types say what a value is, but not what it is for.
+pub fn with_names(ctx: CoverageCtx, missing: MissingPattern, ty: MonoType) MissingPattern {
+  payloads_of_kind := fn(kind: Kind) {
+    ctx
+      .constructors(ty)
+      .unwrap_or([])
+      .find(fn(c) { c.kind == kind })
+      .map(fn(c) { c.payloads })
+      .unwrap_or([])
+  }
+  in_each := fn(parts: Vector<MissingPattern>, types: Vector<MonoType>) {
+    collect part, i in parts {
+      types.get(i).map(fn(of) { ctx.with_names(part, of) }).unwrap_or(part)
+    }
+  }
+
+  case missing {
+    .Any => missing,
+    .Bool(_) => missing,
+    .Tuple(parts) => .Tuple(in_each(parts, payloads_of_kind(.Tuple))),
+    .Variant(v) => {
+      types := payloads_of_kind(.Variant(v.name))
+      v.payloads = in_each(v.payloads, types)
+      v.names = types.map(fn(of) { ctx.name_for(of) })
+      .Variant(v)
+    },
+  }
+}
+
+fn name_for(ctx: CoverageCtx, ty: MonoType) String {
+  def := case ty {
+    .Named(tid, _) => ctx.env.visible_type_def(tid),
+    _ => .None,
+  }
+
+  case def {
+    .Some(.Record(name, _, _)) => {
+      found := snake_case(name.split(".").last().unwrap_or(name))
+
+      if is_tuple_type_name(name) or is_keyword(found) {
+        ""
+      } else {
+        found
+      }
+    },
+    _ => "",
   }
 }
 

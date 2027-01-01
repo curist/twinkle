@@ -1128,8 +1128,8 @@ test "MissingVariants: help lines include the fix preview arms" {
         scrutinee_ty: MonoType.Int,
         missing: .{
           patterns: [
-            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any] }),
-            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [] }),
+            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),
+            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [], names: [] }),
           ],
           has_more: false,
           gives_value: false,
@@ -1147,7 +1147,7 @@ test "MissingVariants: help lines include the fix preview arms" {
   try assert.equal(
     r.help_lines,
     [
-      "add what is missing, or `_ => ...` for all other values:\n    .Circle(value0) => {},\n    .UnitSquare => {},",
+      "add what is missing, or `_ => ...` for all other values:\n    .Circle(_) => {},\n    .UnitSquare => {},",
     ],
   )
 }
