@@ -73,7 +73,11 @@ pub fn from_text(text: String) Times {
     whole: Int.from_string(lines[0]).unwrap_or(0),
     tests: collect line in lines.drop_first() {
       at := line.index_of(" ").unwrap()
-      .{ name: line[at + 1..line.len()], us: Int.from_string(line[0..at]).unwrap(), worked: .None }
+      .{
+        name: line.slice(at + 1, line.len()),
+        us: Int.from_string(line.slice(0, at)).unwrap(),
+        worked: .None,
+      }
     },
     programs: [],
   }

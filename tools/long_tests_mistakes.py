@@ -30,7 +30,7 @@ MISTAKES = [
     ('a program counts beside its tests', LONG,
      '  times.programs = .append(program)\n', '  times.programs = .append(program)\n  times.whole = times.whole + program.us\n'),
     ('a name can take two lines', LONG, 'name.replace("\\n", " ")', 'name'),
-    ('a name ends at its first space', LONG, 'line[at + 1..line.len()]', 'line[at + 1..line.len()].split(" ")[0]'),
+    ('a name ends at its first space', LONG, 'line.slice(at + 1, line.len())', 'line.slice(at + 1, line.len()).split(" ")[0]'),
     ('a program does not tell the whole', LONG, '["${times.whole}"]', '["0"]'),
     ('1000 ms are shown', LONG, 'us < 999500', 'us < 1000000'),
     ('times are cut', LONG, '(us + 500) / 1000', 'us / 1000'),

@@ -265,7 +265,7 @@ fn print_costs(opts: RunOptions, suites: Vector<Took>, tests: Vector<Took>) Void
   for (what, all) in [("Suites", suites), ("Tests", tests)] {
     println(bold(opts.color, "${what} that took longest:"))
     lines := long_tests.listed(all, whole)
-    println(lines[0..lines.len().min(most_costs)].join("\n"))
+    println(lines.slice(0, lines.len().min(most_costs)).join("\n"))
     println("")
   }
 }
