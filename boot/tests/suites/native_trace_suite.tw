@@ -189,6 +189,24 @@ fn test_render() Result<Void, String> {
   assert.equal(shown(7000, [1020, 1030]), [first, inner, outer])
 }
 
+fn test_render_places() Result<Void, String> {
+  place := fn(message: String, returns: Vector<Int>) { native_trace.Failure.{
+    message,
+    overflow: 0,
+    returns,
+  } }
+  places := [
+    place("the test works", [1030, 1020]),
+    place("task 1 works", []),
+    place("task 2 waits", [1020]),
+  ]
+  text := native_trace.render_places(positions(), [table()], places, "And 2 more")
+  assert.equal(
+    text,
+    "the test works\n  at inner (main.tw:9:3)\n  at outer (main.tw:4:3)\n  at outer (main.tw:2:3)\n\ntask 1 works\n\ntask 2 waits\n  at outer (main.tw:2:3)\n\nAnd 2 more",
+  )
+}
+
 pub fn suite() runner.Suite {
   runner
     .suite("native_trace")
@@ -198,4 +216,5 @@ pub fn suite() runner.Suite {
     .test("reads the positions of functions", test_positions)
     .test("keeps names that share their start", test_names)
     .test("names the functions, and drops the one without a frame", test_render)
+    .test("shows where several tasks are", test_render_places)
 }

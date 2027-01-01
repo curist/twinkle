@@ -181,17 +181,46 @@ test("twk test: a test program that ends too early has failed, and says so", () 
   assert.match(stderr, /^error: index 1 out of bounds for length 0\n/);
 });
 
-test("twk test: who interrupts it gets to know which test was running", async () => {
-  const started = join(ends, "started");
-  const child = spawn(TWK[0], [...TWK.slice(1), "test", "--filter", "without an end"], { cwd: ends, env: environment({ STARTED: started }) });
-  let stderr = "";
+test("twk test: who interrupts it gets to know which test was running, and what has failed", async () => {
+  const cwd = write("interrupted", {
+    "a.tw": `use @std.fs
+
+test "wrong" {
+  none: Vector<Int> = []
+  println(none[0])
+}
+
+test "without an end" {
+  _ := fs.write_text("started", "")
+  n := 0
+  for n >= 0 {
+    n = (n + 1) % 1000
+  }
+}
+`,
+  });
+  throughC(cwd);
+  const child = spawn(TWK[0], [...TWK.slice(1), "test"], { cwd, env: environment() });
+  let stdout = "", stderr = "", hasStarted = false;
+  const look = () => {
+    if (hasStarted && stdout.startsWith("x")) child.kill("SIGINT");
+  };
+  child.stdout.on("data", (text) => {
+    stdout += text;
+    look();
+  });
   child.stderr.on("data", (text) => stderr += text);
-  const watcher = watch(ends, (_, file) => {
-    if (file === "started") child.kill("SIGINT");
+  const watcher = watch(cwd, (_, file) => {
+    hasStarted ||= file === "started";
+    look();
   });
   const code = await new Promise((resolve) => child.on("close", resolve));
   watcher.close();
-  assert.deepEqual([code, stderr], [130, `\ninterrupted while this was running: ends.tw: test "without an end"\n`]);
+  assert.equal(code, 130);
+  assert.match(stdout, /^x\n\nFailed tests:\na\.tw\n  x wrong\n    error: index 0 out of bounds for length 0\n[^]*\n      at test "wrong" \(a\.tw:5:\d+\)\n$/);
+  // V8 does not say where a test is.
+  const where = isNative ? `    the test works\n      at test "without an end" (a.tw:12:5)\n` : "";
+  assert.equal(stderr.replace(/a\.tw:1\d:\d+/, "a.tw:12:5"), `\ninterrupted while this was running: a.tw: test "without an end"\n${where}`);
 });
 
 test("twk test: a failed `try` in the values that the tests share", () => {

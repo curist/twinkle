@@ -207,8 +207,8 @@ const struct tw_places *tw_find_tasks(void) {
   }
   places->note = "The tasks that wait are not known: the scheduler does something, and does not end that.";
   for (const struct tw_thread *w = first_thread(); w; w = next_thread(w)) {
-    const struct tw_state *stack = __atomic_load_n(&w->stack, __ATOMIC_SEQ_CST);
-    if (stack->task && !tw_is_outside(w)) look_at(stack->task);
+    const struct task *t = w->call.of ? w->call.of : __atomic_load_n(&w->stack, __ATOMIC_SEQ_CST)->task;
+    if (t) look_at(t);
   }
   return places;
 }
