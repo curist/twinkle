@@ -68,7 +68,7 @@ throughput.
 | [native-boundaries.md](native-boundaries.md) | **In use.** What the remaining parts of the native backend promise each other, and which files each may change, so that they can be built in parallel |
 | [twk-without-deno.md](twk-without-deno.md) | **Built, open questions left.** `twk` as a native program of its own, with a command that builds native programs and needs only a C compiler |
 | [machine-code.md](machine-code.md) | **Outline, not started.** A survey of machine code of our own: SSA, a small trial for arm64, and what the rest would take. After the C backend is merged |
-| [inlining.md](inlining.md) | **Proposal, not started.** Functions put into their callers for our own machine code: the rule, the order of the steps, and what papers say |
+| [inlining.md](inlining.md) | **Agreed, not started.** Functions put into their callers for our own machine code: the rule, the order of the steps, and what papers say |
 | [native-tests.md](native-tests.md) | **In progress.** Every finding of two reviews of the native tests, and what happens with it: no extremely long tests, no sleeping or spinning, and no time limit that counts as success |
 | [native-speed.md](native-speed.md) | **A list to pick from.** Ideas for speed and memory that are still open, mostly for the C backend, and how to work on one |
 | [native-cleanup.md](native-cleanup.md) | Shortcuts and unchecked agreements in the native backend, with those to settle before several threads |

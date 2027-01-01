@@ -1,6 +1,6 @@
 # Inlining for our own machine code
 
-**A proposal, not built.** V8 and clang inline for the Wasm and the C that we give them. Nobody does it for the code of our [native code generator](machine-code.md). What it could win, and what larger limits alone win and cost, is measured there under "Merging small functions into their callers".
+**Agreed with the author, not built.** Its turn comes when `twk run` uses our machine code. V8 and clang inline for the Wasm and the C that we give them. Nobody does it for the code of our [native code generator](machine-code.md). What it could win, and what larger limits alone win and cost, is measured there under "Merging small functions into their callers".
 
 ## The rule
 
