@@ -73,7 +73,7 @@ fn test_mistakes() Void!String {
         "a test cannot be `pub`\nhelp: leave out `pub`: nothing can use a test, and `twk test` finds all of them",
       ],
     ),
-    ("test \"a\" { }\ntest \"b\" { }\ntest \"a\" { }", ["duplicate test: a"]),
+    ("test \"a\" { }\ntest \"b\" { }\ntest \"a\" { }", ["duplicate test `a`"]),
     ("fn f( { }\ntest \"a\" { }", ["expected ')' after function parameters"]),
   ] {
     found := quick_fixes.messages([("main.tw", source)])
@@ -167,9 +167,14 @@ fn test_wrong_bodies() Void!String {
     ("try 5", ["try requires Option or Result"]),
     (
       "try mute()",
-      ["the error of this `try` has no text: to_string type Mute does not satisfy Stringify"],
+      [
+        "the error of this `try` has no text, its type is `Mute`: type Mute does not satisfy Stringify",
+      ],
     ),
-    ("f := fn() Int { try some() }\nprintln(\"\${f()}\")", ["function must return Option"]),
+    (
+      "f := fn() Int { try some() }\nprintln(\"\${f()}\")",
+      ["requires the enclosing function to return Option"],
+    ),
     ("f := fn() Int!String { .Ok(try number(\"1\")) }\ntry f()", ["type mismatch"]),
   ] {
     found := quick_fixes.messages([("main.tw", "${types}test \"a\" {\n${body}\n}\n")])
@@ -375,7 +380,7 @@ fn test_helpers_left_out() Void!String {
 
   // They are checked, and nothing says that they are unused.
   warnings := try pipeline.check_entry_path("${tests}/main.tw").map_err(format_compile_error)
-  try assert.equal(warnings.map(fn(w) { w.kind.message() }), [])
+  try assert.equal(warnings.map(fn(w) { w.to_report().summary() }), [])
 
   // What only a test uses can be wrong in a program.
   broken := try disk_project.write_files(
@@ -397,7 +402,7 @@ fn test_helpers_left_out() Void!String {
 fn test_checked_all_the_same() Void!String {
   (root, _) := try both("test_blocks_left_out", project)
   warnings := try pipeline.check_entry_path("${root}/main.tw").map_err(format_compile_error)
-  try assert.equal(warnings.map(fn(w) { w.kind.message() }), [])
+  try assert.equal(warnings.map(fn(w) { w.to_report().summary() }), [])
 
   // A mistake in a test is found, also in a file that another one imports.
   broken := try disk_project.write_files(

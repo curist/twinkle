@@ -302,7 +302,10 @@ test "the language server shows the errors and formats the short form" {
   found := quick_fixes.messages([
     ("main.tw", "x: Int? = .Some\ny: Void? = .Some\ncase x { .Some => {}, .None => {} }\n"),
   ])
-  try assert.equal(found, ["`.Some` needs a value", "`.Some` needs a value"])
+  try assert.equal(
+    found,
+    ["`.Some` needs a value of type `Int`", "`.Some` needs a value of type `Int`"],
+  )
   formatted := try quick_fixes.formatted("fn f() Void!String {\n  .Ok({})\n}\n")
   try assert.equal(formatted, "fn f() Void!String {\n  .Ok\n}\n")
 }

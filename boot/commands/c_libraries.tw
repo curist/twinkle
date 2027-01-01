@@ -4,7 +4,7 @@
 use @std.fs
 use @std.path
 
-use commands.common.{format_analysis_diags_with_env}
+use commands.common.{format_analysis_diags}
 use compiler.artifacts.{DebugFile, PipelineArtifacts}
 use compiler.c_functions.{CFunction}
 use compiler.codegen.codegen
@@ -77,7 +77,7 @@ fn report(
       type_names: empty_type_names(),
     }
   }
-  eprintln(format_analysis_diags_with_env(.Some(artifacts.env), diagnostics))
+  eprintln(format_analysis_diags(diagnostics))
 }
 
 /// Whether the program can run as Wasm. Otherwise this prints why not.

@@ -13,8 +13,6 @@ use compiler.program_steps
 use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache as query_cache
-use compiler.query.diag_render
-use compiler.resolver.{ResolvedEnv}
 use compiler.test_blocks.{Chosen}
 use lib.source.identity
 use lib.source.overlay
@@ -103,11 +101,11 @@ fn messages_of(result: analyze.ModuleResult, src: String) String {
   } else {
     result.diagnostics
   }
-  format_analysis_diags_inline(result.env, src, found)
+  format_analysis_diags_inline(src, found)
 }
 
 /// Format analysis diagnostics using the in-memory source (for virtual paths).
-fn format_analysis_diags_inline(env: ResolvedEnv, src: String, diags: Vector<AnalysisDiag>) String {
+fn format_analysis_diags_inline(src: String, diags: Vector<AnalysisDiag>) String {
   if diags.len() == 0 {
     return "compilation failed"
   }
@@ -115,23 +113,16 @@ fn format_analysis_diags_inline(env: ResolvedEnv, src: String, diags: Vector<Ana
   parts: Vector<String> = []
 
   for d in diags {
-    parts = .append(format_analysis_diag_inline(env, src, d))
+    parts = .append(format_analysis_diag_inline(src, d))
   }
 
   parts.join("\n")
 }
 
-fn format_analysis_diag_inline(env: ResolvedEnv, src: String, d: AnalysisDiag) String {
+fn format_analysis_diag_inline(src: String, d: AnalysisDiag) String {
   reg := registry.empty()
   config := report.default_config()
-  ctx := diag_render.RenderCtx.{
-    registry: reg,
-    env: .Some(env),
-    module: .None,
-    config,
-    type_names: .Some(d.type_names),
-  }
-  rep := diag_render.to_report(d.kind, ctx)
+  rep := d.to_report()
   fid := case rep.primary_file_id() {
     .Some(id) => id,
     .None => 0,

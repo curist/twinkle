@@ -1071,8 +1071,9 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
 
 use @std.testing.assert
 
-// ── Tests ───────────────────────────────────────────────────────────
 use compiler.parser
+// ── Tests ───────────────────────────────────────────────────────────
+use compiler.query.diag_render
 
 fn assert_char_diag(src: String, expected: String) Result<Void, String> {
   result := lex(src, 0)
@@ -1081,7 +1082,7 @@ fn assert_char_diag(src: String, expected: String) Result<Void, String> {
     return .Err("expected diagnostic for ${src}")
   }
 
-  message := result.diagnostics[0].message()
+  message := diag_render.summary(result.diagnostics[0])
   assert.str_contains(message, expected)
 }
 
@@ -1175,7 +1176,7 @@ fn parse_diag_count(src: String) Int {
 // Concatenated messages of all lex diagnostics for `src`.
 fn lex_diag_messages(src: String) String {
   msgs := collect d in lex(src, 0).diagnostics {
-    d.message()
+    diag_render.to_report(d, Dict.new()).text()
   }
   msgs.join(" | ")
 }
@@ -1251,7 +1252,7 @@ test "CRLF line endings normalize to LF" {
 
 test "a backslash does not carry a cooked string into the next line" {
   for line_end in ["\n", "\r\n"] {
-    found := lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag.message)
+    found := lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag_render.summary)
     try assert.is_true(found.contains("unterminated string literal"))
   }
 }

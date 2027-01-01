@@ -5,11 +5,8 @@ use @std.testing.assert
 
 use compiler.query.analyze
 use compiler.query.cache
-use compiler.query.diag_render
 use lib.source.identity
 use lib.source.overlay
-use lib.source.registry
-use lib.source.report
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -47,16 +44,7 @@ fn errors_of(modules: Program, store: cache.Store) Vector<String> {
       .None => "",
     }
     at := d.kind.span()
-    rendered := diag_render.to_report(
-      d.kind,
-      .{
-        registry: registry.empty(),
-        env: .None,
-        module: .None,
-        config: report.default_config(),
-        type_names: .Some(d.type_names),
-      },
-    )
+    rendered := d.to_report()
     "${name}: `${source.slice(at.start(), at.end())}`: ${rendered.title}"
   }
 }

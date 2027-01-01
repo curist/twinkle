@@ -4,6 +4,7 @@
 use @std.testing.assert
 
 use compiler.parser
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 use tests.helpers.program_shape
 use tests.helpers.quick_fixes
@@ -13,7 +14,7 @@ not_used := "`;` is not used in Twinkle"
 /// `;` is there once for each error, and the rest is the same program as `meant`.
 fn reads_as(source: String, meant: String) Void!String {
   found := parser.parse(source, 0)
-  messages := found.diagnostics.map(fn(d) { d.message() })
+  messages := found.diagnostics.map(fn(d) { diag_render.summary(d) })
   expected := collect _ in 1..source.split(";").len() {
     not_used
   }

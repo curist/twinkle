@@ -38,7 +38,7 @@ fn reported(source: String) Vector<Report>!String {
   state := analyze.new_state(programs.base_env, programs.prelude, documents, "/tmp/unused_values")
   state.lint_mode = true
   result := analyze.analyze_module(id, programs.base_env, state)
-  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.kind.message() })
+  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.to_report().summary() })
 
   if errors.len() > 0 {
     return .Err("${source}: ${errors}")

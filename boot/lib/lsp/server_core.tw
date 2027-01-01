@@ -818,7 +818,7 @@ fn handle_code_action(state: State, req: protocol.Request) Step {
       case d.kind {
         .Some(.Error(.MethodNameTaken(taken))) => (
           [taken.type_name, taken.first_type],
-          lsp_diagnostics.diagnostic_to_json(doc.index, d),
+          lsp_diagnostics.diagnostic_to_json(doc.uri, doc.index, d, state.client),
         ),
         _ => continue,
       }
@@ -891,7 +891,10 @@ fn fix_actions(
         .None => continue,
       },
     }
-    lsp_code_action.Fixable.{ shown: lsp_diagnostics.diagnostic_to_json(doc.index, d), data }
+    lsp_code_action.Fixable.{
+      shown: lsp_diagnostics.diagnostic_to_json(doc.uri, doc.index, d, state.client),
+      data,
+    }
   }
   lsp_code_action.fix_actions(doc.uri, doc.index, fixable)
 }
@@ -1261,7 +1264,13 @@ fn publish_parse_diagnostics(state: State) Step {
 
     if state.should_publish_diagnostics(doc, result.diagnostics) {
       outgoing = .append(
-        lsp_diagnostics.publish_diagnostics(doc.uri, doc.version, doc.index, result.diagnostics),
+        lsp_diagnostics.publish_diagnostics(
+          doc.uri,
+          doc.version,
+          doc.index,
+          result.diagnostics,
+          state.client,
+        ),
       )
       state = .mark_published(doc, result.diagnostics)
     }
@@ -1377,7 +1386,13 @@ fn publish_workspace_diagnostics(state: State, progress: ProgressSink?, is_outda
 
       if state.should_publish_diagnostics(doc, diagnostics) {
         outgoing = .append(
-          lsp_diagnostics.publish_diagnostics(doc.uri, doc.version, doc.index, diagnostics),
+          lsp_diagnostics.publish_diagnostics(
+            doc.uri,
+            doc.version,
+            doc.index,
+            diagnostics,
+            state.client,
+          ),
         )
         state = .mark_published(doc, diagnostics)
       }

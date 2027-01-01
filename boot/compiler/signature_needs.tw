@@ -374,7 +374,7 @@ fn key(at: UseSite, hashed: HashedType) UseSite {
         name = .split(separator).last().unwrap_or("")
       }
 
-      at.fail(unsupported_key_error(at.span, hashed, "`${name}` makes it one"))
+      at.fail(unsupported_key_error(at.span, hashed, .Some("`${name}` makes it one")))
     },
   }
 }

@@ -1,0 +1,84 @@
+//! What has to hold for the words of every diagnostic, whatever it is about.
+
+use compiler.query.diag_render
+use lib.source.diagnostics.{DiagKind}
+use lib.source.registry
+use lib.source.render
+use lib.source.report.{Report}
+use lib.source.span
+
+/// A place of one letter. Each `n` is on a line of its own.
+pub fn place(n: Int) span.Span {
+  span.new(0, 2 * n, 2 * n + 1)
+}
+
+source := (collect _ in 0..20 {
+  "x"
+}).join("\n")
+
+/// What is wrong with the words of `kind`. Types with the id 7 are called `Shape`.
+pub fn problems(kind: DiagKind) Vector<String> {
+  rep := diag_render.to_report(kind, Dict.new().set(7, "Shape"))
+  text := rep.text()
+  found: Vector<String> = []
+
+  if shown_on_the_command_line(rep) != text {
+    found = .append("the command line says something else: ${shown_on_the_command_line(rep)}")
+  }
+
+  main := rep.labels.filter(fn(l) { l.is_primary })
+
+  if main.len() != 1 or main[0].span != kind.span() {
+    found = .append("the main place is not that of the diagnostic")
+  }
+
+  for l in rep.labels {
+    case l.label {
+      .Some(label) => if label == "" or rep.title.contains(label) {
+        found = .append("the label `${label}` adds nothing")
+      },
+      .None => if !l.is_primary {
+        found = .append("another place has no text")
+      },
+    }
+  }
+
+  if ["Named(", "ExternRef("].any(fn(id) { text.contains(id) }) {
+    found = .append("a type has no name")
+  }
+
+  found.map(fn(problem) {
+    "${text}\n  ${problem}"
+  })
+}
+
+// The title, the text at the main place and the help, read from what a terminal shows.
+fn shown_on_the_command_line(rep: Report) String {
+  reg := registry.empty()
+  reg.add_file("shown.tw", source)
+  text := ""
+  in_help := false
+  indent := 0
+
+  for line, i in render.render(rep, reg, .{ color: false }).lines() {
+    if i == 0 {
+      text = line.slice(line.index_of(": ").unwrap_or(0) + 2, line.len())
+    } else if line.contains("| ^") {
+      label := line.slice(line.index_of("^").unwrap_or(0) + 1, line.len())
+      text = if label == "" {
+        text
+      } else {
+        "${text}:${label}"
+      }
+    } else if line.contains(" = help: ") {
+      in_help = true
+      indent = line.index_of("help: ").unwrap_or(0)
+      text = .concat("\n").concat(line.slice(indent, line.len()))
+    } else if in_help {
+      // Below the start of the help above it.
+      text = .concat("\n").concat(line.slice(indent, line.len()))
+    }
+  }
+
+  text
+}

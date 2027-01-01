@@ -109,7 +109,7 @@ fn test_errors_of_syntax_on_other_types() Result<Void, String> {
     (loop("true"), bag, []),
     (loop("1.5"), hashing, [(entry, "cannot be an element of a `Set`")]),
     (loop("1"), hashing, []),
-    (loop("1"), renamed, [(entry, "not iterable")]),
+    (loop("1"), renamed, [(entry, "cannot iterate over `Bag<Int>`")]),
   ] {
     result := diagnostics.analyze_workspace(
       store,
@@ -975,7 +975,7 @@ pub fn suite() runner.Suite {
           )
           store = result.cache
           try assert.equal(result.diagnostics.len(), 1)
-          try assert.str_contains(result.diagnostics[0].message, "unused import: dep")
+          try assert.str_contains(result.diagnostics[0].message, "unused import `dep`")
           try assert.equal(result.diagnostics[0].data.is_some(), fixable)
         }
 

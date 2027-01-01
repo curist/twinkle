@@ -163,12 +163,20 @@ fn test_allowed_outside() Void!String {
 }
 
 fn test_missing_arms_do_not_name_variants() Void!String {
-  for (source, missing) in [
-    ("x := case shapes.end() { }", "_"),
-    ("x := case (shapes.end(), true) { (_, true) => 1 }", "(_, false)"),
-    ("x := case Option.Some(shapes.end()) { .None => 1 }", ".Some(value0)"),
+  for (source, missing, message) in [
+    ("x := case shapes.end() { }", "_", "non-exhaustive match on `Token`: missing _"),
+    (
+      "x := case (shapes.end(), true) { (_, true) => 1 }",
+      "(_, false)",
+      "non-exhaustive match on `(Token, Bool)`: missing (_, false)",
+    ),
+    (
+      "x := case Option.Some(shapes.end()) { .None => 1 }",
+      ".Some(value0)",
+      "non-exhaustive match on `Token?`: missing .Some",
+    ),
   ] {
-    try assert.equal(errors(source), ["non-exhaustive match"])
+    try assert.equal(errors(source), [message])
     text := "${imports}${source}\n"
     state := quick_fixes.server_with(with_main("${source}\n"))
     offered := try quick_fixes.offered(state, "main.tw", text, source.slice(5, source.len()))
@@ -180,7 +188,7 @@ fn test_missing_arms_do_not_name_variants() Void!String {
 }
 
 fn test_names_that_do_not_exist() Void!String {
-  try assert.equal(errors("x := shapes.box().sise"), ["no field `sise`"])
+  try assert.equal(errors("x := shapes.box().sise"), ["no field `sise` on type `Box`"])
   try assert.equal(errors("x := Token.Wort(\"\")"), ["type `Token` has no variant `Wort`"])
   .Ok
 }

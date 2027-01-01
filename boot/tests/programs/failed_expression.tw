@@ -6,6 +6,7 @@ use commands.common.{format_compile_error}
 use compiler.checker
 use compiler.parser
 use compiler.pipeline
+use compiler.query.diag_render
 use tests.helpers.programs
 
 header :=
@@ -24,7 +25,7 @@ fn errors(source: String) Vector<String> {
   collect d in parsed.diagnostics
     .concat(resolved.diagnostics)
     .concat(checker.check(parsed.value, resolved.env, false).diagnostics) {
-    d.message()
+    diag_render.summary(d)
   }
 }
 
@@ -53,7 +54,7 @@ fn assert_only(error: String, bodies: Vector<String>) Result<Void, String> {
 
 test "an undefined name" {
   try assert_only(
-    "undefined variable: undef",
+    "undefined variable `undef`",
     [
       "println(undef(\"x\"))",
       "println(undef)",
@@ -93,7 +94,7 @@ test "an unknown field" {
 
 test "an unknown method" {
   try assert_only(
-    "type String has no method 'length'",
+    "type `String` has no method `length`",
     [
       "println(s.length())",
       "println(\"\${s.length()}\")",
@@ -118,7 +119,7 @@ test "an unknown member of a module" {
   )
   try assert_errors(
     "use @std.fs\nfs.raed_file(undef)",
-    ["module `fs` has no `raed_file`", "variable: undef"],
+    ["module `fs` has no `raed_file`", "undefined variable `undef`"],
   )
   try assert_only(
     "module `Math` has no `sqr`",
@@ -140,7 +141,7 @@ test "an unknown member of a type" {
   try assert_errors("println(P.foo)", ["type `P` has no function `foo`"])
   try assert_errors("println(E.C)", ["type `E` has no variant `C`"])
   try assert_errors("println(E.C(1))", ["type `E` has no variant `C`"])
-  try assert_errors("println(Nope.foo())", ["undefined variable: Nope"])
+  try assert_errors("println(Nope.foo())", ["undefined variable `Nope`"])
 }
 
 test "the error of an unknown member is at the member" {
@@ -169,12 +170,15 @@ test "a private member and a type of another module" {
 }
 
 test "each mistake is an error" {
-  try assert_errors("println(undef)\nprintln(p.zz)", ["variable: undef", "`zz`"])
-  try assert_errors("println(undef + p.zz)", ["variable: undef", "`zz`"])
-  try assert_errors("println(undef)\nn: Int = \"a\"", ["variable: undef", "type mismatch"])
+  try assert_errors("println(undef)\nprintln(p.zz)", ["undefined variable `undef`", "`zz`"])
+  try assert_errors("println(undef + p.zz)", ["undefined variable `undef`", "`zz`"])
+  try assert_errors(
+    "println(undef)\nn: Int = \"a\"",
+    ["undefined variable `undef`", "type mismatch"],
+  )
   try assert_errors("x := p.zz\nys := []\nprintln(x)", ["`zz`", "cannot infer type"])
-  try assert_errors("println(g(undef, \"a\"))", ["expected 1 arguments, got 2"])
-  try assert_errors("println(g)", ["does not satisfy Stringify"])
+  try assert_errors("println(g(undef, \"a\"))", ["arguments: expected 1, found 2"])
+  try assert_errors("println(g)", ["does not satisfy `Stringify`"])
   try assert_errors("println(\"\${g}\")", ["cannot interpolate"])
   try assert_errors("x: Int = println(1)", ["type mismatch"])
 }

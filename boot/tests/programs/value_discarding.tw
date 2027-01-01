@@ -9,7 +9,7 @@ use compiler.fmt.formatter
 use compiler.lexer
 use compiler.lint_finding.{LintFinding}
 use compiler.parser
-use lib.source.diagnostics
+use compiler.query.diag_render
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
@@ -18,7 +18,7 @@ fn checked(source: String) (Vector<String>, Vector<LintFinding>) {
   resolved := programs.base_env.resolve(parsed.value)
   result := checker.check(parsed.value, resolved.env, true)
   messages := collect d in resolved.diagnostics.concat(result.diagnostics) {
-    d.message()
+    diag_render.summary(d)
   }
   (messages, result.lints)
 }
@@ -193,7 +193,7 @@ test "an error says what to write" {
     parsed := parser.parse(source, 0)
     resolved := programs.base_env.resolve(parsed.value)
     found := collect d in checker.check(parsed.value, resolved.env, false).diagnostics {
-      d.help_lines()
+      diag_render.to_report(d, Dict.new()).help_lines
     }
     try assert.equal(found, [[expected]])
   }
@@ -328,7 +328,7 @@ test "the formatter changes nothing" {
   source := try fs.read_text("tests/run/value_discarding.tw").map_err(fn(_) { "no fixture" })
   lexed := lexer.lex(source, 0)
   parsed := parser.parse(source, 0)
-  formatted := try formatter.format(parsed.value, lexed.value, source).map_err(diagnostics.message)
+  formatted := try formatter.format(parsed.value, lexed.value, source).map_err(diag_render.summary)
   try assert.equal(formatted, source)
 }
 

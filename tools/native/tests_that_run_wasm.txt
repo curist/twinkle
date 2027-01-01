@@ -166,6 +166,7 @@ tests/compiler/access_runs.tw: reads of Int after code that reads another field
 tests/compiler/access_runs.tw: reads of Float after code that reads another field
 tests/compiler/access_runs.tw: deferred reads of Int
 tests/compiler/access_runs.tw: deferred reads of Float
+tests/compiler/diagnostic_words.tw: every diagnostic has the same words in an editor and on the command line
 tests/library/buffer.tw: truncate does not make a region longer
 tests/library/byte_literal.tw: an element of a vector literal
 tests/library/byte_literal.tw: a branch of if, case and cond

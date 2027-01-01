@@ -231,7 +231,10 @@ fn test_range_and_kinds() Void!String {
     ("start", quick_fixes.position(1, 17)),
     ("end", quick_fixes.position(1, 35)),
   ])
-  named := json.object([("range", range), ("message", .Str("non-exhaustive match"))])
+  named := json.object([
+    ("range", range),
+    ("message", .Str(quick_fixes.messages([("main.tw", text)])[0])),
+  ])
   try assert.equal(try count(1, 2, [("diagnostics", .Array([]))]), 0)
   assert.equal(try count(1, 2, [("diagnostics", .Array([named]))]), 1)
 }
@@ -311,7 +314,10 @@ fn test_one_of_several_unused_imports() Void!String {
 fn test_no_fix() Void!String {
   text := "x: Int = \"a\"\n"
   state := quick_fixes.server_with([("main.tw", text)])
-  try assert.equal(quick_fixes.messages([("main.tw", text)]), ["type mismatch"])
+  try assert.equal(
+    quick_fixes.messages([("main.tw", text)]),
+    ["type mismatch: expected Int, found String"],
+  )
   assert.equal((try quick_fixes.offered(state, "main.tw", text, "\"a")).len(), 0)
 }
 

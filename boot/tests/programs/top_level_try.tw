@@ -54,8 +54,8 @@ test "what is allowed" {
 }
 
 test "mistakes" {
-  no_text := "the error of this `try` has no text: to_string type Mute does not satisfy Stringify"
-  no_error := "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong"
+  no_text := "the error of this `try` has no text, its type is `Mute`: type Mute does not satisfy Stringify"
+  no_error := "`try` on Option has no error to show here: `.None` does not say what is wrong"
   no_return := "`return` outside of a function"
   no_way := "`try` cannot leave a `defer`"
 
@@ -65,7 +65,7 @@ test "mistakes" {
     ("try 5", ["try requires Option or Result"]),
     ("x := try some()", [no_error]),
     ("for i in [1] { println(\"\${i + try some()}\") }", [no_error]),
-    ("f := fn() Int { try some() }", ["function must return Option"]),
+    ("f := fn() Int { try some() }", ["requires the enclosing function to return Option"]),
     ("f := fn() Int!String { .Ok(try number()) }", ["type mismatch"]),
     ("return", [no_return]),
     ("return 5", [no_return]),

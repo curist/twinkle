@@ -61,8 +61,8 @@ pub examples: Vector<Program> = [
     ],
     found: [
       "type mismatch: expected Int, found String",
-      "module `good` has no `nothing`: not exported by `good`",
-      "undefined type `Nothing`: ",
+      "module `good` has no `nothing`",
+      "undefined type `Nothing`",
       "type mismatch: expected Bool, found Int",
     ],
   },
@@ -91,9 +91,9 @@ pub examples: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: modules `second` and `third` define it too",
-      "duplicate method: `area on Shape`: modules `first` and `third` define it too",
-      "duplicate method: `area on Shape`: modules `first` and `second` define it too",
+      "duplicate method `area on Shape`: modules `second` and `third` define it too",
+      "duplicate method `area on Shape`: modules `first` and `third` define it too",
+      "duplicate method `area on Shape`: modules `first` and `second` define it too",
     ],
   },
   .{
@@ -109,8 +109,8 @@ pub examples: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `x` defines it too",
-      "duplicate method: `area on Shape`: module `one` defines it too",
+      "duplicate method `area on Shape`: module `x` defines it too",
+      "duplicate method `area on Shape`: module `one` defines it too",
     ],
   },
   .{
@@ -128,8 +128,8 @@ pub examples: Vector<Program> = [
       shape,
     ],
     found: [
-      "duplicate method: `area on Shape`: module `y` defines it too",
-      "duplicate method: `area on Shape`: module `x` defines it too",
+      "duplicate method `area on Shape`: module `y` defines it too",
+      "duplicate method `area on Shape`: module `x` defines it too",
     ],
   },
 ]

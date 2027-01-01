@@ -155,16 +155,9 @@ fn format_files(files: Vector<String>, check: Bool) FmtOutcome {
 
 fn print_parse_errors(reg: registry.FileRegistry, diagnostics: Vector<diagnostics.DiagKind>) {
   config := report.default_config()
-  ctx := diag_render.RenderCtx.{
-    registry: reg,
-    env: .None,
-    module: .None,
-    config,
-    type_names: .None,
-  }
 
   for d in diagnostics {
-    rep := diag_render.to_report(d, ctx)
+    rep := diag_render.to_report(d, Dict.new())
     eprintln(render.render(rep, reg, config))
     eprintln("")
   }

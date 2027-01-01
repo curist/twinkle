@@ -37,7 +37,9 @@ fn own_names(paths: Vector<String>) Vector<String> {
 fn messages(d: Discovery) Vector<String> {
   collect found in d.diagnostics {
     at := found.kind.span()
-    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${found.kind.message()}"
+    "${path.stem(found.identity.path)} ${found.stage} ${at.file_id()} ${at.start()}-${at.end()}: ${found
+      .to_report()
+      .summary()}"
   }
 }
 
