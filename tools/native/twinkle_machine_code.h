@@ -310,6 +310,18 @@ static void tw_tables_of_image(const struct tw_image *p, struct tw_loaded *to) {
 #include <pthread.h>
 #include <sys/mman.h>
 
+// Whether a thread may run code or write it is in a register, and `fork` does not give the child what is there now, but what the system kept when it last
+// took the processor from the thread. That can be from a time when the code was open, and then the child dies at its first step in the code. So every
+// child closes it again, before `fork` returns there.
+static void tw_close_code(void) { pthread_jit_write_protect_np(1); }
+
+static void tw_open_code(void) {
+  static bool children_close;
+  if (!children_close && pthread_atfork(0, 0, tw_close_code)) tw_refuse_image("the system cannot prepare child processes for it");
+  children_close = true;
+  pthread_jit_write_protect_np(0);
+}
+
 // Puts an image without a problem into memory. The code can be written until `tw_seal_code`, and nothing of it runs before. No other thread may be there.
 static void tw_load_image(const struct tw_image *p, size_t room, struct tw_loaded *to) {
   size_t end = (p->variables + p->variables_size + TW_PAGE_OF_IMAGE - 1) / TW_PAGE_OF_IMAGE * TW_PAGE_OF_IMAGE;
@@ -319,7 +331,7 @@ static void tw_load_image(const struct tw_image *p, size_t room, struct tw_loade
   if (end > p->variables && mmap(code + p->variables, end - p->variables, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
     tw_refuse_image("the system gives no memory for variables");
   }
-  pthread_jit_write_protect_np(0);
+  tw_open_code();
   memcpy(code, TW_PART_OF_IMAGE(p, char, code), p->code_size);
   void **addresses = (void **)(code + p->addresses);
   const uint64_t *numbers = TW_PART_OF_IMAGE(p, uint64_t, runtime);
@@ -330,7 +342,7 @@ static void tw_load_image(const struct tw_image *p, size_t room, struct tw_loade
 }
 
 static void tw_seal_code(const struct tw_loaded *loaded) {
-  pthread_jit_write_protect_np(1);
+  tw_close_code();
   sys_icache_invalidate(loaded->code, loaded->code_size);
 }
 #endif

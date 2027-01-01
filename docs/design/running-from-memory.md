@@ -239,6 +239,7 @@ There is one compiler with one path. The same source also makes the `twk` with D
 ## macOS
 
 - Memory for code needs `MAP_JIT`, and `pthread_jit_write_protect_np` while it is written. The variables are ordinary memory on pages behind it. A child after `fork` can run the code, which `twk test` needs. All of this was tried with and without the hardened runtime.
+- **A child of `fork` has to close the code again.** Whether a thread may write such memory or run it is in a register of the processor. The child does not get what is in there now, but what macOS kept when it last took the processor from the thread. If that was while the image was being copied, and the fork came soon after, the child could write the code but not run it, and ended with a bus error (signal 10). That needs a busy machine, so it was rare. `tw_open_code` makes every child close the code before `fork` returns there, and `tools/native/code_after_fork.py` forces that state. Apple's documents say nothing about it; PyPy [found the same](https://github.com/pypy/pypy/pull/5875). `twk run` alone never forks, and neither a new thread nor a new program (`posix_spawn`) takes over that state.
 - **A release needs entitlements,** and a `twk` that was built on the machine needs none. Tried with copies that were signed on this machine, not with a notarized release:
 
 | | Without | With |
