@@ -186,7 +186,7 @@ test "a variant is no function, and the error says what to write" {
     ),
     ("x := [[1]].map(.Dots)", "`.Dots` is not a function", "fn(x) { Shape.Dots(x) }"),
     ("f := Shape.Rect", "wrong number of arguments: expected 2, found 0", ""),
-    ("f := Option.Some\nx := f(1)", "type mismatch", "found Void?"),
+    ("f := Option.Some\nx := f(1)", "a value of type `_?` cannot be called", "only a function can"),
   ] {
     try rejects("${shape}${body}", message)
     try rejects("${shape}${body}", help)

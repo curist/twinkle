@@ -224,7 +224,8 @@ test "results without a type" {
   )
 
   if found.len() > 0
-    and found.all(fn(m) { m.contains("/b.tw: ") }) and found[0].contains("cannot interpolate") {} else {
+    and found.all(fn(m) { m.contains("/b.tw: ") })
+    and found.any(fn(m) { m.contains("cannot interpolate") }) {} else {
     try assert.fail("${found}")
   }
 }

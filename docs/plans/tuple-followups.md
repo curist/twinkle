@@ -11,11 +11,11 @@ cosmetic/parity items remain. Each is independent; tackle in priority order.
 | # | Item | Kind | Priority | Own design needed? |
 |---|------|------|----------|--------------------|
 | ~~B1~~ | ~~Nested tuple literal fails synth-mode~~ **DONE** | bug | High | no |
-| A | `(a,b) :=` / `for` / param destructuring | feature | High | yes |
+| ~~A~~ | ~~`(a,b) :=` / `for` / param destructuring~~ **DONE**, but for named functions (P) | feature | High | yes |
 | ~~B2~~ | ~~Module-global scrutinee erases to anyref~~ **DONE** | bug | Medium | no |
 | ~~B3~~ | ~~Byte tuple-field cast trap under re-match~~ **DONE** | bug | Low | no |
 | D | Tuple destructuring as the body of a `case` arm | gap | Low | no |
-| P | Tuple patterns in the parameters of functions | gap | Medium | after the C backend is in `main` |
+| P | Tuple patterns in the parameters of named functions. Closures have them | gap | Low | the author decides |
 | C | Cosmetic / parity cleanups (C1/C2/C5 done; C3/C4 deferred) | chore | Low | no |
 
 ---
@@ -213,20 +213,17 @@ brought up the short form.
 
 ## P — Tuple patterns in parameters
 
-Asked for by the author on December 31, 2026, to be built after the C backend is in `main`.
+Asked for by the author on December 31, 2026. **Closures have them** since January 1, 2027: `pairs.map(fn((a, b)) { a + b })`.
+The rule is in `docs/spec.md`, "Binding-position destructuring".
 
-```tw fragment
-sums := pairs.map(fn((a, b)) { a + b })
-```
+**Open: functions with a name**, `fn dist((x, y): (Int, Int)) Int`. The rule would be the same one, without a special case:
 
-**Today** a parameter is a name. A function that gets a pair takes it apart in its first line, with `(a, b) := c`. `:=`, `for` and `collect` accept the pattern already.
+- The parser reads the parameter already, and refuses it with an error of its own (`pattern_outside_closure`).
+- The checker and the lowering have what they need in `bind_params` and `lower_pattern_bindings`. They would call them for
+  a function too.
+- `: Type` has to be there, as for every parameter of a named function.
 
-**Rule.** The same as for `:=`: names, `_` and nested tuples, and nothing that can fail to match. `fn((a, b)) { ... }` means the same as `fn(c) { (a, b) := c ... }`. The
-function still has one parameter, so its type is `fn((A, B)) C`, and a function with two parameters does not fit in its place. Nothing is unpacked at a call.
-
-**To settle when it is built:**
-
-- Whether named functions take patterns too, `fn dist((x, y): (Int, Int)) Int`, or only closures. One rule for both is the first choice.
-- What the language server shows as the name of such a parameter, and named arguments, if there are any by then.
-
-**Places:** parser, formatter, both grammars (`docs/grammar.ebnf` and tree-sitter), spec, and stage0 only if `boot/` uses it.
+What is different is that such a function is called from elsewhere. The parameter has no name that the language server
+could show in the help for a call, in a hint before an argument or in the declaration. The pattern itself,
+`(x, y)`, would do for the first and the last, and there would be no hint. The names of parameters are also in the interface of
+a module, so a pattern would have to go there too.

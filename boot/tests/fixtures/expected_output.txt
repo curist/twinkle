@@ -1993,3 +1993,51 @@ true true true
 true false
 false false false
 2 true true
+== syntax/negative_patterns.tw
+smallest
+next
+other
+other
+minus sixteen
+minus one
+zero
+one
+other
+largest
+[-7, -7, -7, 30, 20, 10, 0, -7, 200, -7, -7]
+-7 -7
+[-1, -1, 3, 2, 1, 0, -1] -1
+1 2
+3 4 0
+back, on, by -2, to the end, to -1, to 1, stay
+[1, 2, 3, 4]
+a b -1 c 1 d
+99999
+== syntax/number_separators.tw
+1000000 -10 1 9223372036854775807 -9223372036854775808
+65535 9223372036854775807 -1 171
+1000.5 1.0005 102500000000 1e-9 -12.5
+true true true
+1000 [10, 11, 12]
+255
+10 1000
+a thousand, a thousand less, sixteen, other
+None Some(1000) None
+== syntax/tuple_parameters.tw
+[3, 7, 11]
+[1, 3, 5] [0, 0, 0]
+44
+2
+1atrue 2bfalse
+ab
+ab
+(one, 1)
+21
+1111
+98.5
+2
+32 -1
+[3, 7, 11] 100
+1 [a, b] 7 [a, b, p]
+44
+[3, 258]

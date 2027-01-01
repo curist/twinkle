@@ -291,7 +291,7 @@ test "a literal that does not fit, and an Int that is no literal" {
     ("x := both(1, fn(a) { a[0..1] }, 2)", "cannot index into `Int`"),
     ("x := both(1, fn(a) { for i in a { }\na }, 2)", "cannot iterate over `Int`"),
     ("x := both(1, fn(a) { a.v }, 2)", "no field `v` on type `Int`"),
-    ("x := both(1, fn(a) { a + 1.5 }, 2)", "arithmetic operator"),
+    ("x := both(1, fn(a) { a + 1.5 }, 2)", "`+` does not work on `Int` and `Float`"),
   ] {
     try assert_error(body, message)
   }

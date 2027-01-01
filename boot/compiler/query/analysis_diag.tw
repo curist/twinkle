@@ -2,6 +2,7 @@
 
 use @std.json
 
+use compiler.other_syntax
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use lib.source.diagnostics as diag
@@ -77,7 +78,11 @@ pub fn wrap_diags(
   diagnostics: Vector<diag.DiagKind>,
   type_names: Dict<Int, String>,
 ) Vector<AnalysisDiag> {
-  collect d in diagnostics {
+  if diagnostics.len() == 0 {
+    return []
+  }
+
+  collect d in other_syntax.explained(diagnostics, source.text) {
     AnalysisDiag.{
       identity: source.identity,
       version: source.version,

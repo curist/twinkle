@@ -167,5 +167,5 @@ fn read_text(path: String) String!String {
 }
 
 fn cannot_read(e: fs.FsError) String {
-  "Cannot read ${e}"
+  "cannot read ${e}"
 }

@@ -92,14 +92,27 @@ pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
     .unwrap_or(diags[0]).stage
   config := report.default_config()
   parts: Vector<String> = []
+  has_place := false
 
   for d in diags {
-    source := case fs.read_text(d.identity.path) {
-      .Ok(text) => text,
-      .Err(_) => "",
-    }
     reg := registry.empty()
     rep := d.to_report()
+    source := case fs.read_text(d.identity.path) {
+      .Ok(text) => {
+        has_place = true
+        text
+      },
+      .Err(_) => {
+        // There is no place to show in an entry that is not there.
+        if d.stage == "source" {
+          rep.labels = []
+        } else {
+          has_place = true
+        }
+
+        ""
+      },
+    }
     fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
@@ -108,8 +121,13 @@ pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
     parts = .append(render.render(rep, reg, config))
   }
 
-  sep := "\n\n"
-  "${stage}:\n${parts.join(sep)}"
+  text := parts.join("\n\n")
+
+  if has_place {
+    "${stage}:\n${text}"
+  } else {
+    text
+  }
 }
 
 /// Print the warnings that are not in `seen`, which several entries can reach. Returns `seen` with

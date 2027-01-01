@@ -58,6 +58,21 @@ boot/compiler/codegen/runtime/* + bridge/runtime helpers
 
 ---
 
+### Errors
+
+The parser, the checker and the other stages say what is wrong as a `DiagKind` (`lib/source/diagnostics.tw`), which has facts
+and no sentences. `query/diag_render.tw` has the words for all of them, so the command line and an editor say the same.
+
+For a file with errors, `other_syntax.tw` looks at its tokens once more, before anything is shown. It finds what is written as in
+another language, such as `let x = 1` or `f()?`, and names that instead of the places where the parser lost its way. It also finds
+the bracket without its other half, and leaves out the errors that only follow from an earlier one. It knows only forms that
+cannot be right in Twinkle, so it never guesses. What to write instead is in `query/other_languages.tw`. A file without errors does
+not get there and pays nothing.
+
+`name_hints.tw` and `similar_names.tw` look for the name that was meant where one does not exist. Such a hint is always a question.
+
+`tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
+
 ## Operational Model
 
 ### Rust stage0 (`src/`)

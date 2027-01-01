@@ -3022,19 +3022,34 @@ impl TypeChecker {
             });
         }
 
-        // Synthesize then branch type
-        let then_ty = self.synth_expr(then_branch)?;
-
         let Some(else_expr) = else_branch else {
             return Ok(MonoType::Void);
         };
 
-        // Both branches must have the same type. If then_ty is concrete, use it as context for
+        // If only the second branch says which type it is, it comes first, as in `synth_case`.
+        if Self::case_arm_needs_expected_type(then_branch)
+            && !Self::case_arm_needs_expected_type(else_expr)
+        {
+            let else_ty = self.synth_expr(else_expr)?;
+            let else_ty = self.zonk(&else_ty);
+            if is_context(&else_ty) {
+                self.check_expr(then_branch, &else_ty)?;
+                return Ok(self.zonk(&else_ty));
+            }
+            let then_ty = self.synth_expr(then_branch)?;
+            self.unify(&then_ty, &else_ty, then_branch.span)?;
+            return Ok(self.zonk(&then_ty));
+        }
+
+        // Synthesize then branch type
+        let then_ty = self.synth_expr(then_branch)?;
+
+        // Both branches must have the same type. If anything is known of then_ty, use it as context for
         // the else branch so that variant shorthands like `.Void` can be resolved.
         let then_zonked = self.zonk(&then_ty);
-        if !contains_meta(&then_zonked) && then_zonked != MonoType::Never {
+        if is_context(&then_zonked) {
             self.check_expr(else_expr, &then_zonked)?;
-            return Ok(then_zonked);
+            return Ok(self.zonk(&then_zonked));
         }
 
         let else_ty = self.synth_expr(else_expr)?;
@@ -3061,6 +3076,14 @@ impl TypeChecker {
         for arm in arms {
             if let Some(cond) = &arm.condition {
                 self.check_expr(cond, &MonoType::Bool)?;
+            }
+            // As in `synth_if`: an arm before this one says which type a shorthand belongs to.
+            if value_use == ValueUse::Kept
+                && let Some(known) = result_ty.as_ref().map(|ty| self.zonk(ty))
+                && is_context(&known)
+            {
+                self.check_expr(&arm.body, &known)?;
+                continue;
             }
             let arm_ty = self.synth_for(&arm.body, value_use)?;
             let arm_zonked = self.zonk(&arm_ty);
@@ -4067,6 +4090,10 @@ impl TypeChecker {
     }
 
     fn case_arm_needs_expected_type(expr: &Expr) -> bool {
+        // The type of a tuple is known only if those of its parts are.
+        if let Some(parts) = expr.tuple_elements() {
+            return parts.into_iter().any(Self::case_arm_needs_expected_type);
+        }
         match &expr.kind {
             ExprKind::VariantLit { .. } => true,
             ExprKind::RecordLit { name: None, .. } => true,
@@ -5448,4 +5475,9 @@ mod tests {
         assert_eq!(module.value_env.lookup("b"), Some(MonoType::Int));
         assert_eq!(module.value_env.lookup("c"), Some(MonoType::Int));
     }
+}
+
+/// Whether a type says enough to find the meaning of a shorthand such as `.Some(1)`: which type it is, not always of what.
+fn is_context(ty: &MonoType) -> bool {
+    !matches!(ty, MonoType::Never | MonoType::MetaVar(_))
 }

@@ -61,7 +61,7 @@ several: Vector<Program> = [
     name: "a module that is not there",
     files: [("one", "use nowhere\nuse two\n"), ("two", "n: Int = \"two\"\n")],
     found: [
-      "Cannot resolve module 'nowhere': expected file '${folder}/nowhere.tw'",
+      "there is no module `nowhere`: it would be the file `${folder}/nowhere.tw`",
       "type mismatch: expected Int, found String",
     ],
   },
@@ -549,6 +549,8 @@ fn project(count: Int) Result<String, String> {
   )
 }
 
+with_help := "type mismatch: expected Int, found String\nhelp: `Int.from_string(text)` reads a number, and gives an `Int?`, since there may be none"
+
 fn test_server_walks_once() Result<Void, String> {
   walks: Vector<Int> = []
   rounds: Vector<Int> = []
@@ -580,7 +582,7 @@ fn test_server_walks_once() Result<Void, String> {
         .map(fn(p) {
           p.diagnostics.map(fn(d) { d.message })
         }),
-      [[], ["type mismatch: expected Int, found String"]],
+      [[], [with_help]],
     )
   }
 

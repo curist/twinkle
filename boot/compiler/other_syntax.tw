@@ -1,0 +1,1428 @@
+//! Finds what somebody has written as in another language, in a file that has errors, and leaves out errors that only
+//! follow from others.
+//!
+//! The parser and the checker say where they could not go on, which is often not where the mistake is. This looks at the
+//! text again, and only then: a file without errors never gets here. Each form that it knows is one that cannot be
+//! right, whatever the names in it mean, so nothing here is a guess.
+
+use compiler.lexer
+use compiler.query.other_languages
+use compiler.tokens.{Token, TokenKind}
+use lib.module.core_lib
+use lib.module.loader
+use lib.source.diagnostics.{DiagKind, Habit, has_errors}
+use lib.source.span.{Span}
+
+// `span` is the place to show. The errors that start from `from` to `to` come from this, and so do those that do not know the
+// `names`.
+type Found = .{ span: Span, from: Int, to: Int, habit: Habit, names: Vector<String> }
+
+type Scan = .{
+  source: String,
+  tokens: Vector<Token>,
+  // For each token the one that opens the brackets around it, or -1. A bracket is not in itself.
+  around: Vector<Int>,
+  // For each bracket the other one of its pair, or -1.
+  pair: Vector<Int>,
+  // The names that the file declares.
+  declared: Dict<String, Bool>,
+  unpaired: Unpaired?,
+}
+
+// A bracket without the other one.
+// `until` is where its effect ends.
+type Unpaired = .{ at: Int, by_indent: Bool, until: Int }
+
+/// The errors of a file as somebody can use them who does not know the language. `source` is the text of the file.
+pub fn explained(diags: Vector<DiagKind>, source: String) Vector<DiagKind> {
+  if !has_errors(diags) {
+    return diags
+  }
+
+  // The lexer comes before the parser, and the checker goes back to what it could not know at first.
+  diags = .sort_by(fn(a, b) { a.span().start().compare(b.span().start()) })
+
+  scan := scan_of(source, diags[0].span().file_id())
+  found := collect i in 0..scan.tokens.len() {
+    case scan.found_at(i) {
+      .Some(f) => f,
+      .None => continue,
+    }
+  }
+  scan.without_follow_ups(scan.with_modules(scan.with_habits(diags, found)))
+}
+
+fn with_habits(scan: Scan, diags: Vector<DiagKind>, found: Vector<Found>) Vector<DiagKind> {
+  if found.len() == 0 {
+    return diags
+  }
+
+  shown: Dict<Int, Bool> = Dict.new()
+  names: Dict<String, Bool> = Dict.new()
+  out := collect d in diags {
+    at := case d {
+      .Error(_) => d.span().start(),
+      .Warning(_) => -1,
+    }
+
+    case found.find(fn(f) { f.from <= at and at <= f.to }) {
+      .Some(f) => {
+        if shown.has(f.from) {
+          continue
+        }
+
+        shown[f.from] = true
+
+        for name in f.names {
+          names[name] = true
+        }
+
+        .Error(.OtherLanguage(.{ span: f.span, habit: f.habit }))
+      },
+      .None => d,
+    }
+  }
+
+  out.filter(fn(d) {
+    case d {
+      .Error(.UndefinedVar(u)) => !names.has(u.name),
+      _ => true,
+    }
+  })
+}
+
+// A name that is used as a module, and is one of the library.
+fn with_modules(scan: Scan, diags: Vector<DiagKind>) Vector<DiagKind> {
+  collect d in diags {
+    case d {
+      .Error(.UndefinedVar(u)) => {
+        i := scan.token_at(u.span.start())
+
+        if scan.kind(i + 1) == .Dot and scan.is_name(i + 2) and is_library_module(u.name) {
+          u.hint = .LibraryModule
+        }
+
+        .Error(.UndefinedVar(u))
+      },
+      _ => d,
+    }
+  }
+}
+
+fn is_library_module(name: String) Bool {
+  core_lib.list_dir(loader.resolve_stdlib_root()).unwrap_or([]).contains("${name}.tw")
+}
+
+// ── Errors that follow from others ──────────────────────────────────
+// Once the parser has lost its way, what it says next is rarely a mistake of its own.
+fn without_follow_ups(scan: Scan, diags: Vector<DiagKind>) Vector<DiagKind> {
+  bracket := scan.unpaired.map(fn(u) { scan.tokens[u.at].span.start() }).unwrap_or(-1)
+  until := scan.unpaired.map(fn(u) { u.until }).unwrap_or(-1)
+  lexical_after := diags.any(fn(d) { is_syntax_error(d)
+    and !is_lost(d) and d.span().start() >= bracket })
+  shown_bracket := bracket < 0 or lexical_after
+  last_end := -1
+  out: Vector<DiagKind> = []
+
+  for d in diags {
+    if !is_syntax_error(d) {
+      out = .append(d)
+      continue
+    }
+
+    span := d.span()
+
+    // What is on the same line as the error before, or the very next that the parser has read.
+    follows := is_lost(d) and last_end >= 0 and scan.is_near(last_end, span.start())
+
+    if last_end < span.end() {
+      last_end = span.end()
+    }
+
+    if is_lost(d)
+      and !lexical_after and bracket >= 0 and span.start() >= bracket and span.start() <= until {
+      if !shown_bracket {
+        shown_bracket = true
+
+        case scan.unpaired {
+          .Some(u) => out = .append(scan.unpaired_error(u)),
+          .None => {},
+        }
+      }
+
+      continue
+    }
+
+    if !follows {
+      out = .append(d)
+    }
+  }
+
+  out
+}
+
+fn is_near(scan: Scan, before: Int, at: Int) Bool {
+  between := scan.source.slice(before.min(at), at)
+
+  // Where the text ends, the parser still misses what the earlier error is about.
+  !between.contains("\n") or between.trim() == "" or at >= scan.source.trim_end().len()
+}
+
+// Whether the error is about the form of the text, not about what it means.
+fn is_syntax_error(d: DiagKind) Bool {
+  case d {
+    .Error(.ParseError(_)) => true,
+    .Error(.MissingArmSeparator(_)) => true,
+    .Error(.OtherLanguage(_)) => true,
+    _ => false,
+  }
+}
+
+// Whether the parser only says what it would have liked to see. It begins all such messages in the same way.
+fn is_lost(d: DiagKind) Bool {
+  case d {
+    .Error(.ParseError(e)) => e.message.starts_with("expected "),
+    .Error(.MissingArmSeparator(_)) => true,
+    _ => false,
+  }
+}
+
+fn unpaired_error(scan: Scan, u: Unpaired) DiagKind {
+  token := scan.tokens[u.at]
+  .Error(
+    .Unpaired(
+      .{
+        span: token.span,
+        bracket: token.text,
+        missing: other_bracket(token.kind),
+        by_indent: u.by_indent,
+      },
+    ),
+  )
+}
+
+fn other_bracket(kind: TokenKind) String {
+  case kind {
+    .LParen => ")",
+    .LBracket => "]",
+    .LBrace => "}",
+    .RParen => "(",
+    .RBracket => "[",
+    _ => "{",
+  }
+}
+
+// ── The tokens ──────────────────────────────────────────────────────
+fn scan_of(source: String, file_id: Int) Scan {
+  tokens := lexer.lex(source, file_id).value
+  around: Vector<Int> = []
+  pair: Vector<Int> = collect _ in tokens {
+    -1
+  }
+  open: Vector<Int> = []
+  unpaired: Unpaired? = .None
+  outdented: Unpaired? = .None
+  line_indents: Vector<Int> = []
+  indent := 0
+
+  for token, i in tokens {
+    start := token.span.start()
+
+    if i == 0 or token.preceded_by_newline {
+      indent = column(source, start)
+    }
+
+    line_indents = .append(indent)
+
+    // What is opened in `${...}` ends there.
+    if token.kind == .StringContinue or token.kind == .StringEnd {
+      for open.len() > 0 and tokens[open[open.len() - 1]].kind != .StringStart {
+        if unpaired.is_none() {
+          unpaired = .Some(.{ at: open[open.len() - 1], by_indent: false, until: token.span.end() })
+        }
+
+        open = .drop_last()
+      }
+
+      if token.kind == .StringEnd and open.len() > 0 {
+        open = .drop_last()
+      }
+    }
+
+    if is_closer(token.kind) {
+      // Not from `${...}` to what is outside.
+      string := open.len() - 1
+
+      for string >= 0 and tokens[open[string]].kind != .StringStart {
+        string = .dec()
+      }
+
+      inner := open.slice(string + 1, open.len())
+
+      for inner.any(fn(o) { other_bracket(tokens[o].kind) == token.text }) {
+        o := open[open.len() - 1]
+        open = .drop_last()
+
+        if other_bracket(tokens[o].kind) == token.text {
+          pair[o] = i
+          pair[i] = o
+
+          // Two that belong together start lines with the same indentation.
+          if token.preceded_by_newline and indent < line_indents[o] and outdented.is_none() {
+            outdented = .Some(.{ at: o, by_indent: true, until: source.len() })
+          }
+
+          break
+        }
+
+        if unpaired.is_none() {
+          unpaired = .Some(.{ at: o, by_indent: false, until: source.len() })
+        }
+      }
+
+      if pair[i] < 0 and unpaired.is_none() {
+        unpaired = .Some(.{ at: i, by_indent: false, until: source.len() })
+      }
+    }
+
+    around = .append(open.last().unwrap_or(-1))
+
+    if token.kind == .LParen
+      or token.kind == .LBracket
+      or token.kind == .LBrace
+      or token.kind == .StringStart {
+      open = .append(i)
+    }
+  }
+
+  // A string without its end is an error of the lexer.
+  left := open.filter(fn(o) { tokens[o].kind != .StringStart })
+
+  if unpaired.is_none() and left.len() > 0 {
+    last := Unpaired.{ at: left[left.len() - 1], by_indent: false, until: source.len() }
+    unpaired = .Some(outdented.unwrap_or(last))
+  }
+
+  .{ source, tokens, around, pair, declared: declared_names(tokens), unpaired }
+}
+
+fn column(source: String, at: Int) Int {
+  start := at
+
+  for start > 0 and source[start - 1] != '\n' {
+    start = .dec()
+  }
+
+  at - start
+}
+
+fn is_closer(kind: TokenKind) Bool {
+  kind == .RParen or kind == .RBracket or kind == .RBrace
+}
+
+fn declared_names(tokens: Vector<Token>) Dict<String, Bool> {
+  names: Dict<String, Bool> = Dict.new()
+
+  for token, i in tokens {
+    if token.kind != .Ident {
+      continue
+    }
+
+    after := tokens.get(i + 1).map(fn(t) { t.kind }).unwrap_or(.Eof)
+    before := tokens.get(i - 1).map(fn(t) { t.kind }).unwrap_or(.Eof)
+
+    if after == .ColonEq or after == .Colon or before == .Fn or after == .In or before == .As {
+      names[token.text] = true
+    }
+  }
+
+  names
+}
+
+fn kind(scan: Scan, i: Int) TokenKind {
+  scan.tokens.get(i).map(fn(t) { t.kind }).unwrap_or(.Eof)
+}
+
+fn text(scan: Scan, i: Int) String {
+  scan.tokens.get(i).map(fn(t) { t.text }).unwrap_or("")
+}
+
+fn start(scan: Scan, i: Int) Int {
+  scan.tokens[i].span.start()
+}
+
+fn end(scan: Scan, i: Int) Int {
+  scan.tokens[i].span.end()
+}
+
+// Whether the token stands on the line of the one before it.
+fn goes_on(scan: Scan, i: Int) Bool {
+  i > 0 and i < scan.tokens.len() and scan.kind(i) != .Eof and !scan.tokens[i].preceded_by_newline
+}
+
+// Whether nothing stands between the token and the one before it.
+fn touches(scan: Scan, i: Int) Bool {
+  i > 0 and i < scan.tokens.len() and scan.end(i - 1) == scan.start(i) and scan.kind(i) != .Eof
+}
+
+fn is_name(scan: Scan, i: Int) Bool {
+  scan.kind(i) == .Ident and !scan.text(i)[0].is_upper()
+}
+
+fn is_type_name(scan: Scan, i: Int) Bool {
+  scan.kind(i) == .Ident and scan.text(i)[0].is_upper()
+}
+
+// Whether an expression can end with this token.
+fn ends_value(scan: Scan, i: Int) Bool {
+  case scan.kind(i) {
+    .Ident => true,
+    .IntLit => true,
+    .FloatLit => true,
+    .StringLit => true,
+    .StringEnd => true,
+    .RParen => true,
+    .RBracket => true,
+    .RBrace => true,
+    .True => true,
+    .False => true,
+    _ => false,
+  }
+}
+
+// Whether a value can only start with this token, and goes on the same line.
+fn starts_value(scan: Scan, i: Int) Bool {
+  scan.goes_on(i)
+    and case scan.kind(i) {
+      .Ident => true,
+      .IntLit => true,
+      .FloatLit => true,
+      .StringLit => true,
+      .StringStart => true,
+      .LParen => true,
+      .LBracket => true,
+      .Dot => true,
+      .True => true,
+      .False => true,
+      .If => true,
+      .Case => true,
+      .Try => true,
+      _ => false,
+    }
+}
+
+fn starts_statement(scan: Scan, i: Int) Bool {
+  !scan.goes_on(i) or scan.kind(i - 1) == .LBrace or scan.kind(i - 1) == .RBrace
+}
+
+// The last token on the line of this one.
+fn last_on_line(scan: Scan, i: Int) Int {
+  for scan.goes_on(i + 1) {
+    i = .inc()
+  }
+
+  i
+}
+
+fn token_at(scan: Scan, offset: Int) Int {
+  scan.tokens.position(fn(t) { t.span.start() == offset }).unwrap_or(-1)
+}
+
+fn written(scan: Scan, from: Int, to: Int) String {
+  scan.source.slice(scan.start(from), scan.end(to))
+}
+
+// ── What is found ───────────────────────────────────────────────────
+// From one token to another, and what comes from it on the lines of both.
+fn found(scan: Scan, from: Int, to: Int, habit: Habit) Found {
+  line_start := from
+
+  for scan.goes_on(line_start) and scan.around[line_start] == scan.around[from] {
+    line_start = .dec()
+  }
+
+  .{
+    span: scan.tokens[from].span.merge(scan.tokens[to].span),
+    from: scan.start(line_start),
+    to: scan.end(scan.last_on_line(to)),
+    habit,
+    names: [],
+  }
+}
+
+fn found_at(scan: Scan, i: Int) Found? {
+  habit_word := scan.word_at(i)
+
+  if habit_word.is_some() {
+    return habit_word
+  }
+
+  (case scan.kind(i) {
+    .Let => scan.declaration_at(i),
+    .If => if scan.kind(i + 1) == .Let {
+      .Some(scan.found(i + 1, i + 1, .PatternInCondition))
+    } else {
+      scan.assignment_in_condition_at(i).or_else(fn() { scan.colon_block_at(i) })
+    },
+    .Else => scan.colon_block_at(i),
+    .For => if scan.goes_on(i) and scan.ends_value(i - 1) and scan.kind(scan.around[i]) == .LBracket {
+      .Some(scan.found(i, i, .Comprehension))
+    } else {
+      scan.loop_at(i)
+    },
+    .Ident => scan.name_at(i),
+    .Type => scan.type_at(i),
+    .Fn => scan.function_at(i),
+    .Plus => scan.arithmetic_at(i),
+    .Minus => if scan.kind(i + 1) == .Gt and scan.touches(i + 1) {
+      scan.thin_arrow_at(i)
+    } else {
+      scan.arithmetic_at(i)
+    },
+    .Star => scan.arithmetic_at(i),
+    .Percent => scan.arithmetic_at(i),
+    .Slash => if scan.kind(i + 1) == .Star and scan.touches(i + 1) {
+      scan.comment_at(i, "/*", "*/")
+    } else {
+      scan.arithmetic_at(i)
+    },
+    .EqEq => if scan.kind(i + 1) == .Eq and scan.touches(i + 1) {
+      .Some(scan.found(i, i + 1, .Operator("===")))
+    } else {
+      .None
+    },
+    .BangEq => if scan.kind(i + 1) == .Eq and scan.touches(i + 1) {
+      .Some(scan.found(i, i + 1, .Operator("!==")))
+    } else {
+      .None
+    },
+    .FatArrow => scan.arrow_at(i),
+    .Question => scan.question_at(i),
+    .LBrace => scan.brace_at(i),
+    .Comma => scan.list_item_at(i),
+    .LParen => scan.list_item_at(i),
+    .Colon => scan.colon_at(i),
+    .RParen => cond {
+      scan.kind(i + 1) == .Eq and scan.is_named_function(scan.pair[i]) => .Some(
+        scan.found(i + 1, i + 1, .EqualsBody),
+      ),
+      scan.kind(i + 1) == .LParen
+        and scan.kind(i + 2) == .RParen and scan.goes_on(i + 1)
+        and scan.is_parameter_list(scan.pair[i]) => .Some(
+        scan.found(i + 1, i + 2, .EmptyTupleResult),
+      ),
+      _ => .None,
+    },
+    .LBracket => if scan.starts_pattern(i) {
+      .Some(scan.found(i, scan.pair[i].max(i), .VectorPattern))
+    } else {
+      .None
+    },
+    .Dot => scan.dot_at(i),
+    .DotDot => scan.spread_at(i),
+    .Lt => scan.comparison_at(i),
+    .LtEq => scan.comparison_at(i),
+    .Gt => scan.comparison_at(i),
+    .GtEq => scan.comparison_at(i),
+    .In => if scan.ends_value(i - 1) and scan.goes_on(i) and !scan.is_in_loop_head(i) {
+      .Some(scan.found(i, i, .Operator("in")))
+    } else {
+      .None
+    },
+    .As => if scan.ends_value(i - 1) and scan.is_type_name(i + 1) and !scan.is_import_line(i) {
+      .Some(scan.found(i, i, .Operator("as")))
+    } else {
+      .None
+    },
+    .Error => case scan.source[scan.start(i)] {
+      '#' => .Some(scan.found(i, i, .Comment("#"))),
+      '`' => scan.backtick_at(i),
+      _ => .None,
+    },
+    // A character is a number for the parser.
+    .IntLit => if scan.source[scan.start(i)] == '\'' {
+      scan.single_quotes_at(i)
+    } else {
+      .None
+    },
+    _ => .None,
+  }).or_else(fn() { scan.keyword_as_name_at(i) })
+}
+
+// ── Words ───────────────────────────────────────────────────────────
+// A word that starts something in another language, where nothing is called that.
+fn word_at(scan: Scan, i: Int) Found? {
+  word := scan.text(i)
+
+  if scan.kind(i) != .Ident or scan.declared.has(word) {
+    return .None
+  }
+
+  is_form := case word {
+    "let" => false,
+    "const" => return scan.declaration_at(i),
+    "var" => return scan.declaration_at(i),
+    "val" => return scan.declaration_at(i),
+    "mut" => scan.starts_statement(i) and scan.is_name(i + 1),
+    "elif" => scan.kind(i - 1) == .RBrace or scan.starts_statement(i),
+    "elsif" => scan.kind(i - 1) == .RBrace or scan.starts_statement(i),
+    "elseif" => scan.kind(i - 1) == .RBrace or scan.starts_statement(i),
+    "not" => !scan.ends_value(i - 1) or !scan.goes_on(i),
+    "new" => scan.is_type_name(i + 1),
+    "await" => scan.is_name(i + 1),
+    "lambda" => scan.is_name(i + 1) or scan.kind(i + 1) == .Colon,
+    "is" => scan.goes_on(i) and scan.ends_value(i - 1),
+    "default" => false,
+    "this" => false,
+    "self" => false,
+    "data" => scan.starts_statement(i) and scan.is_type_name(i + 1),
+    "record" => scan.starts_statement(i) and scan.is_type_name(i + 1),
+    _ => scan.starts_statement(i),
+  }
+
+  if !is_form or other_languages.word_help(word).is_none() or !scan.is_followed(i) {
+    return .None
+  }
+
+  last := scan.last_on_line(i)
+  opens := (collect j in i..last + 1 {
+    if scan.kind(j) != .LBrace or scan.around[j] != scan.around[i] {
+      continue
+    }
+
+    j
+  }).last()
+
+  // What is in the braces is written as in the other language too.
+  has_own_form := [
+    "match",
+    "switch",
+    "when",
+    "struct",
+    "class",
+    "record",
+    "data",
+    "enum",
+    "trait",
+    "interface",
+    "protocol",
+    "impl",
+  ].contains(word)
+  end := case opens {
+    .Some(j) => if has_own_form and scan.pair[j] > last {
+      scan.pair[j]
+    } else {
+      last
+    },
+    .None => last,
+  }
+  names := if ["import", "from", "require"].contains(word) {
+    collect j in i..last + 1 {
+      if !scan.is_name(j) {
+        continue
+      }
+
+      scan.text(j)
+    }
+  } else {
+    []
+  }
+  found := scan.found(i, i, .Word(word))
+  found.to = scan.end(end)
+  found.names = names
+  .Some(found)
+}
+
+// Two values never stand beside each other, so a word with a value behind it is no variable.
+fn is_followed(scan: Scan, i: Int) Bool {
+  if !scan.goes_on(i + 1) {
+    return false
+  }
+
+  case scan.kind(i + 1) {
+    .Ident => true,
+    .LBrace => true,
+    .IntLit => true,
+    .StringLit => true,
+    .StringStart => true,
+    .True => true,
+    .False => true,
+    .Fn => true,
+    .Type => true,
+    .Let => true,
+    .Colon => scan.text(i) == "lambda",
+    // `while (x) {`
+    .LParen => {
+      close := scan.pair[i + 1]
+      is_loop_end := scan.text(i) == "while" and scan.kind(i - 1) == .RBrace
+      close >= 0 and (is_loop_end or scan.kind(close + 1) == .LBrace and scan.goes_on(close + 1))
+    },
+    _ => false,
+  }
+}
+
+fn declaration_at(scan: Scan, i: Int) Found? {
+  name := if scan.text(i + 1) == "mut" {
+    i + 2
+  } else {
+    i + 1
+  }
+
+  if !scan.starts_statement(i) or !scan.goes_on(i + 1) or scan.kind(name) != .Ident {
+    return .None
+  }
+
+  found := scan.found(
+    i,
+    name - 1,
+    .Declaration(.{ word: scan.written(i, name - 1), name: scan.text(name) }),
+  )
+  found.names = [scan.text(name)]
+  .Some(found)
+}
+
+fn name_at(scan: Scan, i: Int) Found? {
+  next := scan.kind(i + 1)
+
+  cond {
+    scan.touches(i + 1) and scan.text(i).len() == 1 and (next == .StringLit or next == .StringStart) => .Some(
+      scan.found(i, i, .TextQuotes("a letter before it")),
+    ),
+    // `Int[]`
+    scan.is_type_name(i) and next == .LBracket and scan.kind(i + 2) == .RBracket => .Some(
+      scan.found(i, i + 2, .VectorType(scan.text(i))),
+    ),
+    // `Vector<Int>.new()`
+    scan.is_type_name(i) and next == .Lt => {
+      depth := 0
+      j := i + 1
+
+      for scan.goes_on(j) {
+        case scan.kind(j) {
+          .Lt => depth = .inc(),
+          .Gt => depth = .dec(),
+          .Ident => {},
+          .Comma => {},
+          .Question => {},
+          .Dot => {},
+          _ => return .None,
+        }
+
+        if depth == 0 {
+          break
+        }
+
+        j = .inc()
+      }
+
+      if depth == 0 and scan.kind(j + 1) == .Dot and scan.is_name(j + 2) {
+        .Some(scan.found(i, j, .TypeArguments))
+      } else {
+        .None
+      }
+    },
+    _ => .None,
+  }
+}
+
+// ── Declarations ────────────────────────────────────────────────────
+fn type_at(scan: Scan, i: Int) Found? {
+  if !scan.is_type_name(i + 1) {
+    return .None
+  }
+
+  eq := i + 2
+
+  for scan.kind(eq) != .Eq {
+    if scan.kind(eq) == .Eof or scan.tokens[eq].preceded_by_newline {
+      return .None
+    }
+
+    eq = .inc()
+  }
+
+  if scan.kind(eq + 1) == .LBrace and scan.is_name(eq + 2) and scan.kind(eq + 3) == .Colon {
+    found := scan.found(eq + 1, eq + 1, .RecordTypeWithoutDot)
+    close := scan.pair[eq + 1]
+
+    if close >= 0 {
+      found.to = scan.end(close)
+    }
+
+    return .Some(found)
+  }
+
+  // A `|` between variants, also at the start of the next lines.
+  j := eq + 1
+  pipe := -1
+
+  for scan.kind(j) != .Eof
+    and (j == eq + 1 or !scan.tokens[j].preceded_by_newline or scan.kind(j) == .Pipe) {
+    if scan.kind(j) == .Pipe and scan.around[j] == scan.around[i] and pipe < 0 {
+      pipe = j
+    }
+
+    j = .inc()
+  }
+
+  if pipe < 0 {
+    return .None
+  }
+
+  found := scan.found(pipe, pipe, .TypeAlternatives)
+  found.to = scan.end(j - 1)
+  .Some(found)
+}
+
+fn function_at(scan: Scan, i: Int) Found? {
+  if scan.kind(i + 1) == .Ident and scan.kind(i + 2) == .LBracket and scan.is_type_name(i + 3) {
+    .Some(scan.found(i + 2, scan.pair[i + 2].max(i + 2), .TypeParameterBrackets))
+  } else {
+    .None
+  }
+}
+
+// Whether `(` starts the parameters of a function with a name and without type parameters.
+fn is_named_function(scan: Scan, open: Int) Bool {
+  open > 1
+    and scan.kind(open) == .LParen and scan.kind(open - 1) == .Ident and scan.kind(open - 2) == .Fn
+}
+
+// Whether `(` starts the parameters of a function, or of the type of one.
+fn is_parameter_list(scan: Scan, open: Int) Bool {
+  if open < 1 or scan.kind(open) != .LParen {
+    return false
+  }
+
+  before := open - 1
+
+  // `fn f<T>(`
+  if scan.kind(before) == .Gt {
+    for before > 0 and scan.kind(before) != .Lt {
+      before = .dec()
+    }
+
+    before = .dec()
+  }
+
+  scan.kind(before) == .Fn or before > 0 and scan.kind(before - 1) == .Fn
+}
+
+fn thin_arrow_at(scan: Scan, i: Int) Found? {
+  around := scan.around[i]
+
+  cond {
+    scan.kind(i - 1) == .RParen and scan.is_parameter_list(scan.pair[i - 1]) => .Some(
+      scan.found(i, i + 1, .ResultMark("->")),
+    ),
+    around >= 0 and scan.is_case_arms(around) => .Some(scan.found(i, i + 1, .ThinArmArrow)),
+    _ => .None,
+  }
+}
+
+// A `:` before a result type, and a block that starts with one.
+fn colon_at(scan: Scan, i: Int) Found? {
+  if scan.kind(i - 1) == .RParen and scan.is_parameter_list(scan.pair[i - 1]) {
+    return .Some(scan.found(i, i, .ResultMark(":")))
+  }
+
+  around := scan.around[i]
+
+  // `xs[0:2]`
+  if around > 0
+    and scan.kind(around) == .LBracket and scan.touches(around) and scan.ends_value(around - 1) {
+    return .Some(scan.found(i, i, .SliceWithColon))
+  }
+
+  // `xs: [Int]`, but not the value of a field.
+  is_type_place := around < 0
+    or scan.is_parameter_list(around)
+    or scan.is_record_type(around)
+    or scan.kind(around) == .LBrace and scan.kind(around - 1) != .Dot
+
+  if is_type_place
+    and scan.kind(i + 1) == .LBracket and scan.is_type_name(i + 2) and scan.kind(i + 3) == .RBracket {
+    return .Some(scan.found(i + 1, i + 3, .VectorType(scan.text(i + 2))))
+  }
+
+  .None
+}
+
+// Whether `{` starts the fields of a type.
+fn is_record_type(scan: Scan, open: Int) Bool {
+  if scan.kind(open) != .LBrace or scan.kind(open - 1) != .Dot or scan.kind(open - 2) != .Eq {
+    return false
+  }
+
+  j := open - 3
+
+  for scan.goes_on(j) {
+    j = .dec()
+  }
+
+  (collect k in j..open {
+    scan.kind(k)
+  }).contains(.Type)
+}
+
+// ── Statements ──────────────────────────────────────────────────────
+// `if x:` and `else:`, where a `{` should follow.
+fn colon_block_at(scan: Scan, i: Int) Found? {
+  j := i + 1
+
+  for scan.goes_on(j) {
+    if scan.around[j] == scan.around[i] {
+      case scan.kind(j) {
+        .LBrace => return .None,
+        .Colon => return .Some(scan.found(j, j, .ColonBlock)),
+        _ => {},
+      }
+    }
+
+    j = .inc()
+  }
+
+  .None
+}
+
+// `if x = 1 {`
+fn assignment_in_condition_at(scan: Scan, i: Int) Found? {
+  j := i + 1
+
+  for scan.goes_on(j) and scan.kind(j) != .LBrace {
+    if scan.kind(j) == .Eq and scan.around[j] == scan.around[i] {
+      return .Some(scan.found(j, j, .Assignment))
+    }
+
+    j = .inc()
+  }
+
+  .None
+}
+
+fn loop_at(scan: Scan, i: Int) Found? {
+  j := i + 1
+
+  for scan.goes_on(j) and scan.kind(j) != .LBrace {
+    if scan.kind(j) == .Semi {
+      found := scan.found(i, j, .CountingLoop)
+      found.span = scan.tokens[i].span
+      return .Some(found)
+    }
+
+    j = .inc()
+  }
+
+  scan.colon_block_at(i)
+}
+
+fn is_in_loop_head(scan: Scan, i: Int) Bool {
+  j := i
+
+  for j > 0 {
+    j = .dec()
+
+    case scan.kind(j) {
+      .For => return true,
+      .Collect => return true,
+      .Comma => {},
+      .Ident => {},
+      .LParen => {},
+      .RParen => {},
+      _ => return false,
+    }
+  }
+
+  false
+}
+
+fn is_import_line(scan: Scan, i: Int) Bool {
+  for scan.goes_on(i) {
+    i = .dec()
+  }
+
+  scan.kind(i) == .Use or scan.kind(i) == .Pub
+}
+
+// ── Arms ────────────────────────────────────────────────────────────
+// Whether `{` starts the arms of a `case`, not those of a `cond`.
+fn is_case_arms(scan: Scan, open: Int) Bool {
+  if scan.kind(open) != .LBrace {
+    return false
+  }
+
+  j := open - 1
+
+  for j >= 0 {
+    if scan.around[j] == scan.around[open] {
+      case scan.kind(j) {
+        .Case => return true,
+        .Cond => return false,
+        .LBrace => return false,
+        .Fn => return false,
+        .ColonEq => return false,
+        _ => {},
+      }
+    }
+
+    j = .dec()
+  }
+
+  false
+}
+
+fn arrow_at(scan: Scan, i: Int) Found? {
+  around := scan.around[i]
+
+  if around >= 0 and scan.is_case_arms(around) {
+    return scan.pattern_before(i, around)
+  }
+
+  // `x => ..` or `(x, y) => ..`, where there are no arms.
+  if around >= 0 and scan.kind(around) == .LBrace and scan.kind(around - 1) == .Cond {
+    return .None
+  }
+
+  before := i - 1
+
+  if scan.kind(before) == .RParen and scan.pair[before] >= 0 {
+    open := scan.pair[before]
+
+    if scan.is_type_name(open + 1) or open + 1 == before and scan.kind(open - 1) == .Colon {
+      return .Some(scan.found(open, i, .ArrowFunctionType))
+    }
+
+    params := if open + 1 == before {
+      ""
+    } else {
+      scan.written(open + 1, before - 1)
+    }
+    return .Some(scan.found(open, i, .ArrowFunction(params)))
+  }
+
+  if scan.is_name(before) {
+    .Some(scan.found(before, i, .ArrowFunction(scan.text(before))))
+  } else {
+    .None
+  }
+}
+
+fn starts_pattern(scan: Scan, i: Int) Bool {
+  before := scan.kind(i - 1)
+  starts_item := before == .Comma or before == .LParen or before == .LBrace or !scan.goes_on(i)
+  starts_item and scan.is_in_pattern(i)
+}
+
+// Whether the token is a part of the pattern of an arm, which can have parentheses.
+fn is_in_pattern(scan: Scan, i: Int) Bool {
+  for scan.around[i] >= 0 and scan.kind(scan.around[i]) == .LParen {
+    i = scan.around[i]
+  }
+
+  around := scan.around[i]
+
+  if around < 0 or !scan.is_case_arms(around) {
+    return false
+  }
+
+  // Back to where the arm starts.
+  for i > around {
+    if scan.around[i] == around {
+      case scan.kind(i) {
+        .FatArrow => return false,
+        .Comma => return true,
+        _ => {},
+      }
+    }
+
+    i = .dec()
+  }
+
+  true
+}
+
+// What a pattern cannot have, before the `=>` at `arrow`.
+fn pattern_before(scan: Scan, arrow: Int, open: Int) Found? {
+  j := arrow - 1
+
+  for j > open {
+    if scan.around[j] == open {
+      case scan.kind(j) {
+        .Comma => return .None,
+        .FatArrow => return .None,
+        .If => return .Some(scan.found(j, arrow - 1, .PatternCondition)),
+        .Pipe => return .Some(scan.found(j, j, .PatternAlternatives)),
+        _ => {},
+      }
+    }
+
+    // The arm starts here.
+    if !scan.goes_on(j) {
+      return .None
+    }
+
+    j = .dec()
+  }
+
+  .None
+}
+
+// ── Values ──────────────────────────────────────────────────────────
+fn arithmetic_at(scan: Scan, i: Int) Found? {
+  if !scan.touches(i + 1) {
+    return .None
+  }
+
+  op := scan.kind(i)
+  next := scan.kind(i + 1)
+
+  // Where the left side of an assignment starts.
+  from := i - 1
+
+  for from > 0
+    and (scan.goes_on(from) and scan.kind(from - 1) != .LBrace
+      or scan.around[from] != scan.around[i]) {
+    from = .dec()
+  }
+
+  target := if from >= 0 and from < i {
+    scan.written(from, i - 1)
+  } else {
+    ""
+  }
+
+  cond {
+    next == .Eq and scan.goes_on(i) and target != "" => .Some(
+      scan.found(i, i + 1, .CompoundAssignment(.{ target, operator: "${scan.text(i)}=" })),
+    ),
+    op == .Star and next == .Star => .Some(scan.found(i, i + 1, .Operator("**"))),
+    op != next or op != .Plus and op != .Minus => .None,
+    // `x++`
+    scan.ends_value(i - 1) and scan.goes_on(i) and !scan.starts_value(i + 2) and target != "" => .Some(
+      scan.found(i, i + 1, .Step(.{ target, operator: "${scan.text(i)}${scan.text(i)}" })),
+    ),
+    op == .Plus and scan.ends_value(i - 1) and scan.goes_on(i) => .Some(
+      scan.found(i, i + 1, .Operator("++")),
+    ),
+    op == .Plus and scan.is_name(i + 2) => .Some(
+      scan.found(i, i + 1, .Step(.{ target: scan.text(i + 2), operator: "++" })),
+    ),
+    _ => .None,
+  }
+}
+
+fn question_at(scan: Scan, i: Int) Found? {
+  // A call or a name, not a type.
+  after_value := scan.touches(i)
+    and case scan.kind(i - 1) {
+      .RBracket => true,
+      .RParen => {
+        open := scan.pair[i - 1]
+        open > 0 and scan.touches(open) and scan.is_name(open - 1) and !scan.is_parameter_list(open)
+      },
+      _ => scan.is_name(i - 1),
+    }
+
+  if after_value and scan.touches(i + 1) {
+    case scan.kind(i + 1) {
+      .Dot => return .Some(scan.found(i, i + 1, .OptionalChain)),
+      _ => {},
+    }
+  }
+
+  if scan.kind(i + 1) == .Question
+    and scan.touches(i + 1) and scan.starts_value(i + 2) and !scan.is_type_name(i - 1) {
+    return .Some(scan.found(i, i + 1, .DefaultOperator))
+  }
+
+  if scan.starts_value(i + 1) {
+    j := i + 1
+
+    for scan.goes_on(j) {
+      if scan.kind(j) == .Colon and scan.around[j] == scan.around[i] {
+        return .Some(scan.found(i, j, .Ternary))
+      }
+
+      j = .inc()
+    }
+  }
+
+  if after_value and scan.kind(i + 1) != .Question {
+    .Some(scan.found(i, i, .QuestionMark))
+  } else {
+    .None
+  }
+}
+
+fn brace_at(scan: Scan, i: Int) Found? {
+  if scan.kind(i - 1) == .Dot and scan.touches(i) {
+    if scan.is_in_pattern(i - 1) {
+      return .Some(scan.found(i - 1, scan.pair[i].max(i), .RecordPattern))
+    }
+
+    return if scan.kind(i + 1) == .Ident and scan.kind(i + 2) == .Eq {
+      .Some(scan.found(i + 2, i + 2, .FieldWithEquals))
+    } else {
+      .None
+    }
+  }
+
+  if scan.kind(i + 2) != .Colon {
+    return .None
+  }
+
+  close := scan.pair[i].max(i)
+
+  if scan.kind(i + 1) == .StringLit or scan.kind(i + 1) == .IntLit {
+    found := scan.found(i, i, .DictLiteral)
+    found.to = scan.end(scan.last_on_line(close))
+    return .Some(found)
+  }
+
+  // `{ x: Int = 1 }` is a block with a declaration.
+  is_value := case scan.kind(i + 3) {
+    .IntLit => true,
+    .FloatLit => true,
+    .StringLit => true,
+    .StringStart => true,
+    .True => true,
+    .False => true,
+    .LBracket => true,
+    .Minus => true,
+    .Dot => true,
+    _ => scan.is_name(i + 3) and (scan.kind(i + 4) == .Comma or scan.kind(i + 4) == .RBrace),
+  }
+
+  if !scan.is_name(i + 1) or !is_value or scan.kind(i - 1) == .Eq and scan.kind(i - 3) == .Type {
+    return .None
+  }
+
+  type_name := if scan.is_type_name(i - 1) and scan.goes_on(i) {
+    scan.text(i - 1)
+  } else {
+    ""
+  }
+  found := scan.found(i, i, .RecordWithoutDot(.{ type_name }))
+  found.to = scan.end(scan.last_on_line(close))
+  .Some(found)
+}
+
+// `name: value` and `name = value` in a call, `name: Type = value` in a parameter list, and `name = value` in a record.
+fn list_item_at(scan: Scan, i: Int) Found? {
+  open := if scan.kind(i) == .LParen {
+    i
+  } else {
+    scan.around[i]
+  }
+
+  if open < 1 or scan.kind(i + 1) != .Ident {
+    return .None
+  }
+
+  if scan.kind(open) == .LBrace {
+    return if scan.kind(open - 1) == .Dot
+      and scan.touches(open) and scan.kind(i + 2) == .Eq and !scan.is_record_type(open) {
+      .Some(scan.found(i + 2, i + 2, .FieldWithEquals))
+    } else {
+      .None
+    }
+  }
+
+  // `add(b = 5)` gives `b` a value, and hands on none.
+  if scan.kind(open) == .LParen
+    and scan.kind(i + 2) == .Eq and scan.touches(open) and scan.is_name(open - 1)
+    and scan.kind(open - 2) != .Fn {
+    found := scan.found(i + 1, i + 2, .NamedArgument)
+    found.from = scan.start(i + 1)
+    found.to = scan.end(i + 2)
+    return .Some(found)
+  }
+
+  if scan.kind(open) != .LParen or scan.kind(i + 2) != .Colon {
+    return .None
+  }
+
+  if scan.is_parameter_list(open) {
+    j := i + 3
+
+    for scan.kind(j) != .Eof and j != scan.pair[open] {
+      if scan.around[j] == open {
+        case scan.kind(j) {
+          .Comma => return .None,
+          .Eq => return .Some(scan.found(j, j, .DefaultArgument)),
+          _ => {},
+        }
+      }
+
+      j = .inc()
+    }
+
+    return .None
+  }
+
+  // A call stands right behind what it calls. In `extern`, a parameter list does too.
+  if scan.touches(open)
+    and scan.ends_value(open - 1) and scan.is_name(i + 1) and scan.starts_value(i + 3) {
+    .Some(scan.found(i + 1, i + 2, .NamedArgument))
+  } else {
+    .None
+  }
+}
+
+fn dot_at(scan: Scan, i: Int) Found? {
+  is_number := scan.touches(i + 1)
+    and (scan.kind(i + 1) == .IntLit or scan.kind(i + 1) == .FloatLit)
+
+  cond {
+    !is_number => .None,
+    scan.ends_value(i - 1) and scan.touches(i) => .Some(scan.found(i + 1, i + 1, .NumberAsField)),
+    _ => .Some(scan.found(i, i + 1, .NumberWithoutZero)),
+  }
+}
+
+fn spread_at(scan: Scan, i: Int) Found? {
+  open := scan.around[i]
+  starts_item := scan.kind(i - 1) == .Comma or i - 1 == open
+
+  cond {
+    open < 1 or !starts_item => .None,
+    scan.kind(open) == .LBrace and scan.kind(open - 1) == .Dot => .Some(scan.found(i, i, .Spread)),
+    scan.kind(open) == .LBracket or scan.kind(open) == .LParen => .Some(
+      scan.found(i, i, .Operator("...")),
+    ),
+    _ => .None,
+  }
+}
+
+fn comparison_at(scan: Scan, i: Int) Found? {
+  is_upward := scan.kind(i) == .Lt or scan.kind(i) == .LtEq
+  goes_on_upward := scan.kind(i + 2) == .Lt or scan.kind(i + 2) == .LtEq
+  goes_on_downward := scan.kind(i + 2) == .Gt or scan.kind(i + 2) == .GtEq
+  is_operand := scan.is_name(i + 1) or scan.kind(i + 1) == .IntLit or scan.kind(i + 1) == .FloatLit
+
+  if scan.goes_on(i)
+    and scan.ends_value(i - 1) and is_operand
+    and (is_upward and goes_on_upward or !is_upward and goes_on_downward) {
+    .Some(scan.found(i, i + 2, .ChainedComparison(scan.text(i + 1))))
+  } else {
+    .None
+  }
+}
+
+fn backtick_at(scan: Scan, i: Int) Found? {
+  j := i + 1
+
+  for scan.goes_on(j) and !(scan.kind(j) == .Error and scan.source[scan.start(j)] == '`') {
+    j = .inc()
+  }
+
+  .Some(scan.found(i, i, .TextQuotes("backticks")))
+}
+
+// `'hello'`, but not a wrong escape in a `Byte`.
+fn single_quotes_at(scan: Scan, i: Int) Found? {
+  text := scan.written(i, i)
+  has_escape := text.contains("\\")
+
+  // `'é'` has more than one byte, but is meant as one character.
+  is_ascii := text.char_len() == text.len()
+  is_text := text.len() > 3 and text.ends_with("'") and !has_escape and is_ascii
+
+  if is_text {
+    .Some(scan.found(i, i, .TextQuotes("single quotes")))
+  } else {
+    .None
+  }
+}
+
+// A comment from `opening` to `closing`, which can be some lines below.
+fn comment_at(scan: Scan, i: Int, opening: String, closing: String) Found? {
+  rest := scan.source.slice(scan.start(i), scan.source.len())
+  found := scan.found(i, i + 1, .Comment(opening))
+
+  case rest.index_of(closing) {
+    .Some(offset) => found.to = .max(scan.start(i) + offset + closing.len()),
+    .None => {},
+  }
+
+  .Some(found)
+}
+
+// `type := 1`, `fn f(in: Int)` and `.{ case: Int }`.
+fn keyword_as_name_at(scan: Scan, i: Int) Found? {
+  is_keyword := case scan.kind(i) {
+    .Use => true,
+    .As => true,
+    .Fn => true,
+    .Pub => true,
+    .Type => true,
+    .Extern => true,
+    .If => true,
+    .Else => true,
+    .Case => true,
+    .Cond => true,
+    .For => true,
+    .In => true,
+    .Collect => true,
+    .Return => true,
+    .Break => true,
+    .Continue => true,
+    .True => true,
+    .False => true,
+    .Try => true,
+    .And => true,
+    .Or => true,
+    .Let => true,
+    .Defer => true,
+    _ => false,
+  }
+
+  if !is_keyword {
+    return .None
+  }
+
+  next := scan.kind(i + 1)
+  around := scan.around[i]
+  before := scan.kind(i - 1)
+  starts_item := before == .Comma or before == .LParen or before == .LBrace
+  is_name := next == .ColonEq
+    or next == .Colon and starts_item and around >= 0
+    and (scan.is_parameter_list(around) or scan.kind(around - 1) == .Dot)
+    or before == .Fn and next == .LParen and scan.goes_on(i)
+
+  if is_name {
+    .Some(scan.found(i, i, .KeywordAsName(scan.text(i))))
+  } else {
+    .None
+  }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+// What looks like another language in a text, whether or not it has errors.
+fn habits_in(source: String) Vector<Habit> {
+  scan := scan_of(source, 0)
+  collect i in 0..scan.tokens.len() {
+    case scan.found_at(i) {
+      .Some(f) => f.habit,
+      .None => continue,
+    }
+  }
+}
+
+test "nothing in a correct program looks like another language" {
+  for folder in ["stdlib", "prelude"] {
+    root := "${core_lib.root}/${folder}"
+
+    for file in core_lib.list_dir(root).unwrap_or([]) {
+      case core_lib.read_text("${root}/${file}") {
+        .Some(source) => case habits_in(source).first() {
+          .Some(habit) => try assert.fail("${file}: ${other_languages.title(habit)}"),
+          .None => {},
+        },
+        .None => {},
+      }
+    }
+  }
+}

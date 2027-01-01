@@ -427,7 +427,11 @@ fn hover_params(ctx: HoverContext, params: Vector<Param>, types: Vector<MonoType
     fn(p, i) {
       if ctx.on(p.name_span) {
         ty := try types.get(i)
-        ctx.shown_type(ty)
+
+        case p.pattern {
+          .Some(pattern) => ctx.hover_pattern(pattern, ty),
+          .None => ctx.shown_type(ty),
+        }
       } else {
         ctx.hover_optional_type_expr(p.ty)
       }

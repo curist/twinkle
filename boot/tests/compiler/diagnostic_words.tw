@@ -183,15 +183,15 @@ test "an editor gets the types, the reason and the help" {
     ("x := shapes.box([1]).size", "no field `size` on type `Box<Vector<Int>>`"),
     (
       "x := [shapes.make()].sort()",
-      "type argument `Shape` does not satisfy `Ord` required by `sort<T: Ord>`",
+      "type argument `Shape` does not satisfy `Ord` required by `sort<T: Ord>`\nhelp: a type says what comes first with a function in its file: `pub fn compare(a: Shape, b: Shape) Order`",
     ),
     (
       "x := shapes.box(1) == shapes.box(2)",
-      "type argument `Box<Int>` does not satisfy `Eq` required by `==`: type fn(Int) Int does not satisfy Eq",
+      "`==` does not work on `Box<Int>`, which does not satisfy `Eq`: type fn(Int) Int does not satisfy Eq",
     ),
     (
       "x := \"${"$"}{shapes.make()}\"",
-      "cannot interpolate `Shape`: type Shape does not satisfy Stringify\nhelp: implement an inherent to_string() -> String method",
+      "cannot interpolate `Shape`: type Shape does not satisfy Stringify\nhelp: a type says how it is shown with a function in its file: `pub fn to_string(value: Shape) String`",
     ),
     (
       "x := Dict.new().set(1.5, 1)",

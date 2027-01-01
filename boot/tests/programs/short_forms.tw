@@ -331,7 +331,7 @@ test "errors point at the wrong part" {
     "s := [.Circle(missing), Shape.Dot]",
     [("missing", "undefined variable `missing`")],
   )
-  try assert_errors("xs := [.Oval, Shape.Dot]", [(".Oval", "unknown variant .Oval")])
+  try assert_errors("xs := [.Oval, Shape.Dot]", [(".Oval", "type `Shape` has no variant `Oval`")])
 }
 
 // Nesting must not repeat the work for the inner parts at every level.

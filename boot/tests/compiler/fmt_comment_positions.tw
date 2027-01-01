@@ -109,6 +109,10 @@ test "in expressions" {
   try check_program("expressions")
 }
 
+test "in patterns" {
+  try check_program("patterns")
+}
+
 test "in test blocks" {
   try check_program("test_blocks")
 }

@@ -1854,6 +1854,10 @@
               {
                 "type": "SYMBOL",
                 "name": "wildcard_pattern"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "tuple_pattern"
               }
             ]
           }
@@ -3430,16 +3434,38 @@
         "type": "CHOICE",
         "members": [
           {
-            "type": "SYMBOL",
-            "name": "int_literal"
-          },
-          {
-            "type": "SYMBOL",
-            "name": "char_literal"
-          },
-          {
-            "type": "SYMBOL",
-            "name": "float_literal"
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "-"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "int_literal"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "char_literal"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "float_literal"
+                  }
+                ]
+              }
+            ]
           },
           {
             "type": "SYMBOL",
@@ -4289,11 +4315,11 @@
       "members": [
         {
           "type": "PATTERN",
-          "value": "0x[0-9a-fA-F]+"
+          "value": "0x[0-9a-fA-F](_?[0-9a-fA-F])*"
         },
         {
           "type": "PATTERN",
-          "value": "\\d+"
+          "value": "\\d(_?\\d)*"
         }
       ]
     },
@@ -4306,7 +4332,7 @@
     },
     "float_literal": {
       "type": "PATTERN",
-      "value": "\\d+\\.\\d+([eE][+-]?\\d+)?|\\d+[eE][+-]?\\d+"
+      "value": "\\d(_?\\d)*(\\.\\d(_?\\d)*([eE][+-]?\\d(_?\\d)*)?|[eE][+-]?\\d(_?\\d)*)"
     },
     "bool_literal": {
       "type": "CHOICE",

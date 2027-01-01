@@ -1,0 +1,157 @@
+//! Which name somebody probably meant who wrote one that does not exist.
+//!
+//! Only asked when there is an error, and only good for a question: nothing here knows what was meant.
+
+// What other languages call something that has another name here. Each only counts where a value or a module really
+// has the name on the right.
+fn name_elsewhere(name: String) Vector<String> {
+  case name {
+    "len" => ["length", "size", "count"],
+    "append" => ["push", "push_back", "add"],
+    "contains" => ["includes", "include", "has"],
+    "has" => ["contains", "contains_key", "has_key", "includes"],
+    "set" => ["insert", "put"],
+    "remove" => ["delete", "erase"],
+    "fold" => ["reduce", "foldl", "fold_left", "inject"],
+    "filter" => ["where", "select"],
+    "any" => ["some", "exists"],
+    "all" => ["every"],
+    "position" => ["index_of", "find_index"],
+    "index_of" => ["find", "position"],
+    "slice" => ["substring", "substr"],
+    "first" => ["head"],
+    "drop_first" => ["tail", "rest"],
+    "concat" => ["extend", "append"],
+    "to_string" => ["str", "show", "stringify"],
+    "from_string" => ["parse", "of_string"],
+    "to_ascii_upper" => ["to_upper", "to_uppercase", "to_upper_case", "upper", "uppercase"],
+    "to_ascii_lower" => ["to_lower", "to_lowercase", "to_lower_case", "lower", "lowercase"],
+    "trim" => ["strip"],
+    "and_then" => ["flat_map", "then", "bind"],
+    "unwrap" => ["expect", "get"],
+    "unwrap_or" => ["get_or_else", "or"],
+    "println" => ["printf", "print_line", "puts", "echo"],
+    _ => [],
+  }
+}
+
+/// The one of `candidates` that is most like `name`, if one is close enough to be meant. Of two that are equally close
+/// it is the first in the order of letters, so the answer does not depend on the order of `candidates`.
+pub fn closest(name: String, candidates: Vector<String>) String? {
+  wanted := key(name)
+  allowed := (wanted.len() / 4).min(2)
+  best: String? = .None
+  best_distance := allowed + 1
+
+  for candidate in candidates {
+    if candidate == name or candidate == "" {
+      continue
+    }
+
+    distance := distance_between(candidate, wanted, allowed)
+    is_better := case best {
+      .Some(known) => distance < best_distance or distance == best_distance and candidate < known,
+      .None => distance < best_distance,
+    }
+
+    if is_better {
+      best = .Some(candidate)
+      best_distance = distance
+    }
+  }
+
+  best
+}
+
+fn distance_between(candidate: String, wanted: String, allowed: Int) Int {
+  best := edits(key(candidate), wanted, allowed)
+
+  for other in name_elsewhere(candidate) {
+    best = .min(edits(key(other), wanted, allowed))
+  }
+
+  best
+}
+
+// `toString`, `to_string` and `tostring` are the same word.
+fn key(name: String) String {
+  name.replace("_", "").to_ascii_lower()
+}
+
+// How many letters have to be added, left out, replaced or swapped with their neighbor to make `a` of `b`, or some
+// number above `allowed` if it is more than that.
+fn edits(a: String, b: String, allowed: Int) Int {
+  if (a.len() - b.len()).abs() > allowed {
+    return allowed + 1
+  }
+
+  before: Vector<Int> = []
+  row := collect j in 0..b.len() + 1 {
+    j
+  }
+
+  for i in 0..a.len() {
+    next := [i + 1]
+
+    for j in 0..b.len() {
+      change := if a[i] == b[j] {
+        0
+      } else {
+        1
+      }
+      best := (row[j] + change).min(row[j + 1] + 1).min(next[j] + 1)
+
+      if i > 0 and j > 0 and a[i] == b[j - 1] and a[i - 1] == b[j] {
+        best = .min(before[j - 1] + 1)
+      }
+
+      next = .append(best)
+    }
+
+    before = row
+    row = next
+  }
+
+  row[b.len()]
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "a name that is nearly right finds the one that was meant" {
+  names := ["name", "compute", "to_string", "len", "read_text", "circumference", "set"]
+
+  try assert.all(collect (written, meant) in [
+    ("nmae", "name"),
+    // Too short for that.
+    ("nam", ""),
+    ("compue", "compute"),
+    ("toString", "to_string"),
+    ("ToString", "to_string"),
+    ("read_txt", "read_text"),
+    ("circumfrence", "circumference"),
+    ("circumfernces", "circumference"),
+    // Names of other languages, also with a mistake of their own.
+    ("length", "len"),
+    ("lenght", "len"),
+    ("put", "set"),
+  ] {
+    assert.equal(closest(written, names).unwrap_or(""), meant)
+  })
+}
+
+test "a name that is only a little like others finds none" {
+  names := ["map", "max", "total", "name", "x", "ys"]
+
+  for written in ["mat", "xs", "y", "totally", "game_over", "main", "nmea_id"] {
+    try assert.equal(closest(written, names), .None)
+  }
+}
+
+test "the order of the candidates makes no difference" {
+  try assert.equal(closest("value", ["valuf", "valua"]), .Some("valua"))
+  try assert.equal(closest("value", ["valua", "valuf"]), .Some("valua"))
+
+  // Fewer changes come first.
+  try assert.equal(closest("identifier", ["identifyer", "indentifyer"]), .Some("identifyer"))
+}
