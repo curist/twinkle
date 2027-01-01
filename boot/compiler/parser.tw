@@ -8,7 +8,7 @@ use .ast.{
   Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
   ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
   PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr,
-  TypeParam, TypePath, UnOp, UseDecl, VariantDecl,
+  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag,
 }
 use .cursor
 use .cursor.{Cursor}
@@ -732,7 +732,7 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
     name := c.text()
     c = .advance()
     fields: Vector<TypeExpr> = []
-    tag: Int? = .None
+    tag: WrittenTag? = .None
 
     if c.kind() == .LParen {
       c = .advance()
@@ -777,9 +777,9 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
         diagnostics_out = .concat(int_literal_errors(lit, negative))
         tag = .Some(
           if negative {
-            0 - magnitude
+            .{ value: 0 - magnitude, text: "-${lit.text()}" }
           } else {
-            magnitude
+            .{ value: magnitude, text: lit.text() }
           },
         )
       } else {

@@ -110,7 +110,10 @@ pub type RecordField = .{ name: String, ty: TypeExpr, span: Span, name_span: Spa
 
 // `tag` holds the explicitly-written `= N` value (pre-resolution); auto-increment
 // and distinctness are resolved later. `.None` means no `= N` was written.
-pub type VariantDecl = .{ name: String, fields: Vector<TypeExpr>, span: Span, tag: Int? }
+pub type VariantDecl = .{ name: String, fields: Vector<TypeExpr>, span: Span, tag: WrittenTag? }
+
+// `text` is the number in the source, as `0x10` or `-1`, for the formatter.
+pub type WrittenTag = .{ value: Int, text: String }
 
 // `type_args` is populated only for a parameterized contract bound (`IndexRead<E>`);
 // in type-expression position applied types use `TypeExprKind.Applied` instead, so

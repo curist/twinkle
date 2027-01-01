@@ -94,7 +94,7 @@ fn params(found: Vector<Param>) String {
 }
 
 fn variant_shape(v: VariantDecl) String {
-  list("${v.name}=${v.tag}", v.fields.map(type_shape))
+  list("${v.name}=${v.tag.map(fn(tag) { tag.value })}", v.fields.map(type_shape))
 }
 
 fn type_shape(ty: TypeExpr) String {

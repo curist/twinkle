@@ -907,7 +907,7 @@ fn format_variant_decl(v: VariantDecl) Doc {
   }
 
   case v.tag {
-    .Some(n) => doc.concat([base, doc.text(" = ${n}")]),
+    .Some(tag) => doc.concat([base, doc.text(" = ${tag.text}")]),
     .None => base,
   }
 }
