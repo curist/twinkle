@@ -39,7 +39,7 @@ pub source: String =
   \\}
   \\fn by_value(n: Int) Int {
   \\  s := 0
-  \\  for i in 0..n { s = s * 3 + eleven(i)(i, 1, s & 255, 3, 4, 5, 6, i, 8, 9 + i, s & 7) }
+  \\  for i in 0..n { s = s.wrapping_mul(3).wrapping_add(eleven(i)(i, 1, s & 255, 3, 4, 5, 6, i, 8, 9 + i, s & 7)) }
   \\  s
   \\}
   \\fn duo(n: Int) Duo { .{ a: n, b: n * 2 } }

@@ -29,61 +29,61 @@ pub source: String =
   \\}
   \\
   \\fn even(n: Int, a: Int, b: Int) Int { if n == 0 { a - b } else { odd(n - 1, b, a + 1) } }
-  \\fn odd(n: Int, a: Int, b: Int) Int { if n == 0 { a * b } else { even(n - 1, b * 3, a) } }
+  \\fn odd(n: Int, a: Int, b: Int) Int { if n == 0 { a.wrapping_mul(b) } else { even(n - 1, b.wrapping_mul(3), a) } }
   \\
   \\fn is_even(n: Int) Int { return if n == 0 { 1 } else { is_odd(n - 1, 1.5, n) } }
   \\fn is_odd(n: Int, x: Float, y: Int) Int { return if n == 0 { if x == 1.5 and y > 0 { 2 } else { 3 } } else { is_even(n - 1) } }
   \\
   \\fn many(n: Int) Int {
   \\  a := n + 1
-  \\  b := a * n + 2
-  \\  c := b * a + 3
-  \\  d := c * b + 4
-  \\  e := d * c + 5
-  \\  f := e * d + 6
-  \\  g := f * e + 7
-  \\  h := g * f + 8
-  \\  i := h * g + 9
-  \\  j := i * h + 10
-  \\  k := j * i + 11
-  \\  l := k * j + 12
-  \\  m := l * k + 13
-  \\  o := m * l + 14
-  \\  p := o * m + 15
-  \\  q := p * o + 16
-  \\  r := q * p + 17
-  \\  s := r * q + 18
-  \\  t := s * r + 19
-  \\  u := t * s + 20
-  \\  v := u * t + 21
-  \\  w := v * u + 22
-  \\  x := w * v + 23
-  \\  y := x * w + 24
-  \\  z := y * x + 25
+  \\  b := a.wrapping_mul(n).wrapping_add(2)
+  \\  c := b.wrapping_mul(a).wrapping_add(3)
+  \\  d := c.wrapping_mul(b).wrapping_add(4)
+  \\  e := d.wrapping_mul(c).wrapping_add(5)
+  \\  f := e.wrapping_mul(d).wrapping_add(6)
+  \\  g := f.wrapping_mul(e).wrapping_add(7)
+  \\  h := g.wrapping_mul(f).wrapping_add(8)
+  \\  i := h.wrapping_mul(g).wrapping_add(9)
+  \\  j := i.wrapping_mul(h).wrapping_add(10)
+  \\  k := j.wrapping_mul(i).wrapping_add(11)
+  \\  l := k.wrapping_mul(j).wrapping_add(12)
+  \\  m := l.wrapping_mul(k).wrapping_add(13)
+  \\  o := m.wrapping_mul(l).wrapping_add(14)
+  \\  p := o.wrapping_mul(m).wrapping_add(15)
+  \\  q := p.wrapping_mul(o).wrapping_add(16)
+  \\  r := q.wrapping_mul(p).wrapping_add(17)
+  \\  s := r.wrapping_mul(q).wrapping_add(18)
+  \\  t := s.wrapping_mul(r).wrapping_add(19)
+  \\  u := t.wrapping_mul(s).wrapping_add(20)
+  \\  v := u.wrapping_mul(t).wrapping_add(21)
+  \\  w := v.wrapping_mul(u).wrapping_add(22)
+  \\  x := w.wrapping_mul(v).wrapping_add(23)
+  \\  y := x.wrapping_mul(w).wrapping_add(24)
+  \\  z := y.wrapping_mul(x).wrapping_add(25)
   \\  for r2 in 0..n {
-  \\    a = a + b * r2
-  \\    b = b - z
+  \\    a = a.wrapping_add(b.wrapping_mul(r2))
+  \\    b = b.wrapping_sub(z)
   \\    z = z ^ a
   \\  }
-  \\  part := (a - z) * (b - y) + (c - x) * (d - w) + (e - v) * (f - u) + (g - t) * (h - s)
-  \\  part + (i - r) * (j - q) + (k - p) * (l - o) + m + n
+  \\  part := a.wrapping_sub(z).wrapping_mul(b.wrapping_sub(y)).wrapping_add(c.wrapping_sub(x).wrapping_mul(d.wrapping_sub(w))).wrapping_add(e.wrapping_sub(v).wrapping_mul(f.wrapping_sub(u))).wrapping_add(g.wrapping_sub(t).wrapping_mul(h.wrapping_sub(s)))
+  \\  part.wrapping_add(i.wrapping_sub(r).wrapping_mul(j.wrapping_sub(q))).wrapping_add(k.wrapping_sub(p).wrapping_mul(l.wrapping_sub(o))).wrapping_add(m).wrapping_add(n)
   \\}
   \\
   \\fn many_across_calls(n: Int) Int {
   \\  if n < 1 { return 1 }
   \\  a := many_across_calls(n - 1)
   \\  b := many_across_calls(n - 2) + a
-  \\  c := many_across_calls(n - 3) * 3 + b
+  \\  c := many_across_calls(n - 3).wrapping_mul(3).wrapping_add(b)
   \\  d := many_across_calls(n / 2) - c
-  \\  e := a * b + d
+  \\  e := a.wrapping_mul(b).wrapping_add(d)
   \\  f := c ^ e
-  \\  g := e * 5 - a
-  \\  h := f + g
+  \\  g := e.wrapping_mul(5).wrapping_sub(a)
+  \\  h := f.wrapping_add(g)
   \\  i := many_across_calls(n - 4)
-  \\  j := h * 7 + d
-  \\  k := j - g * 2
-  \\  l := many_across_calls(n - 5) * k
-  \\  a + b * c - d * e + f * g - h * i + j * k - l * n
+  \\  j := h.wrapping_mul(7).wrapping_add(d)
+  \\  k := j.wrapping_sub(g.wrapping_mul(2))
+  \\  l := many_across_calls(n - 5).wrapping_mul(k)
+  \\  a.wrapping_add(b.wrapping_mul(c)).wrapping_sub(d.wrapping_mul(e)).wrapping_add(f.wrapping_mul(g)).wrapping_sub(h.wrapping_mul(i)).wrapping_add(j.wrapping_mul(k)).wrapping_sub(l.wrapping_mul(n))
   \\}
   \\
   \\fn float_loop(n: Int, x: Float) Float {
@@ -159,7 +159,7 @@ pub source: String =
   \\fn bits(n: Int) Int {
   \\  count := 0
   \\  for n != 0 {
-  \\    n = n & (n - 1)
+  \\    n = n & n.wrapping_sub(1)
   \\    count = count + 1
   \\  }
   \\  count << 3 | count >> 1
@@ -168,14 +168,14 @@ pub source: String =
   \\fn choice(n: Int) Int {
   \\  s := 0
   \\  for i in 0..n {
-  \\    s = s * 3 + case i % 6 {
-  \\      0 => s + 7,
+  \\    s = s.wrapping_mul(3).wrapping_add(case i % 6 {
+  \\      0 => s.wrapping_add(7),
   \\      1 => i,
   \\      2 => s >> 3,
   \\      3 => 1234567890123,
   \\      4 => -1,
-  \\      _ => i * s,
-  \\    }
+  \\      _ => i.wrapping_mul(s),
+  \\    })
   \\  }
   \\  s
   \\}
