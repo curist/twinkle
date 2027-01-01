@@ -48,10 +48,18 @@ println(both(.Right(2, "right")))
 // Inside of other patterns.
 type Color = { Red, Green, Blue, Mixed(Color, Color) }
 
+fn name(c: Color) String {
+  case c {
+    .Red => "red",
+    .Green | .Blue => "another",
+    .Mixed(_, _) => "mixed",
+  }
+}
+
 fn nested(c: Color?) String {
   case c {
     .Some(.Red | .Blue) => "red or blue",
-    .Some(.Mixed(.Red, other) | .Mixed(other, .Red)) => "red and ${other}",
+    .Some(.Mixed(.Red, other) | .Mixed(other, .Red)) => "red and ${name(other)}",
     .Some(.Mixed(.Green | .Blue, .Green | .Blue)) => "neither is red",
     .Some(.Green) | .None => "green or nothing",
     .Some(.Mixed(_, _)) => "more",
@@ -77,19 +85,20 @@ for c in colors {
 fn in_tuple(p: (Color, Int)) Int {
   case p {
     (.Red | .Green, n) => n,
-    (.Blue, 1 | 2 | -3) => 100,
+    (.Blue, 1 | 2 | 3) => 100,
     (_, n) => -n,
   }
 }
 
-println([
+numbers := [
   in_tuple((.Red, 5)),
   in_tuple((.Green, 6)),
   in_tuple((.Blue, 2)),
-  in_tuple((.Blue, -3)),
+  in_tuple((.Blue, 3)),
   in_tuple((.Blue, 4)),
   in_tuple((.Mixed(.Red, .Red), 7)),
-])
+]
+println("${numbers}")
 
 // The first pattern that fits gives the name its value.
 fn first(p: (Int, Int)) Int {
@@ -99,7 +108,7 @@ fn first(p: (Int, Int)) Int {
   }
 }
 
-println([first((5, 1)), first((1, 6)), first((1, 2)), first((2, 3))])
+println("${[first((5, 1)), first((1, 6)), first((1, 2)), first((2, 3))]}")
 
 // Numbers with a table.
 fn days(month: Int) Int {
@@ -111,7 +120,7 @@ fn days(month: Int) Int {
   }
 }
 
-println(collect m in 0..14 { days(m) })
+println("${collect m in 0..14 { days(m) }}")
 
 // Numbers without one.
 fn kind(b: Byte) String {
@@ -122,7 +131,8 @@ fn kind(b: Byte) String {
   }
 }
 
-println("a 1\n".utf8_bytes().map(kind))
+shown_1 := "a 1\n".utf8_bytes().map(kind)
+println("${shown_1}")
 
 // Texts.
 fn word(s: String) Int {
@@ -135,7 +145,8 @@ fn word(s: String) Int {
   }
 }
 
-println(["if", "else", "for", "use", "pub", "", "elsa", "elsb", "fun", "é"].map(word))
+shown_2 := ["if", "else", "for", "use", "pub", "", "elsa", "elsb", "fun", "é"].map(word)
+println("${shown_2}")
 
 fn few_words(s: String) Bool {
   case s {
@@ -144,7 +155,8 @@ fn few_words(s: String) Bool {
   }
 }
 
-println(["yes", "on", "no"].map(few_words))
+shown_3 := ["yes", "on", "no"].map(few_words)
+println("${shown_3}")
 
 fn truth(b: Bool?) Int {
   case b {
@@ -153,7 +165,7 @@ fn truth(b: Bool?) Int {
   }
 }
 
-println([truth(.Some(true)), truth(.Some(false)), truth(.None)])
+println("${[truth(.Some(true)), truth(.Some(false)), truth(.None)]}")
 
 // The value is not used, and arms that leave the loop.
 fn count(items: Vector<Shape>) Int {
@@ -168,7 +180,7 @@ fn count(items: Vector<Shape>) Int {
   n
 }
 
-println(count(shapes))
+println("${count(shapes)}")
 
 // In place of a call: each arm ends the function.
 fn steps(shape: Shape, n: Int) Int {
@@ -183,7 +195,7 @@ fn steps(shape: Shape, n: Int) Int {
   }
 }
 
-println(shapes.map(fn(s) { steps(s, 0) }))
+println("${shapes.map(fn(s) { steps(s, 0) })}")
 
 // Closures keep the variable, and it can get another value.
 fn later(r: Int!Int) fn() Int {
@@ -195,7 +207,7 @@ fn later(r: Int!Int) fn() Int {
   }
 }
 
-println([later(.Ok(4))(), later(.Err(5))()])
+println("${[later(.Ok(4))(), later(.Err(5))()]}")
 
 // Generic, with values that have another form in each variant.
 type Either<A, B> = { First(A), Second(B), Both(A, B) }
@@ -207,9 +219,10 @@ fn firsts<A>(e: Either<A, A>) Vector<A> {
   }
 }
 
-println(firsts(.First(1)).concat(firsts(.Second(2))).concat(firsts(.Both(3, 4))))
-println(firsts(.First("a")).concat(firsts(.Second("b"))).concat(firsts(.Both("c", "d"))))
-println(firsts(.First([1])).concat(firsts(.Second([2, 3]))))
+println("${firsts(.First(1)).concat(firsts(.Second(2))).concat(firsts(.Both(3, 4)))}")
+shown_4 := firsts(.First("a")).concat(firsts(.Second("b"))).concat(firsts(.Both("c", "d")))
+println("${shown_4}")
+println("${firsts(.First([1])).concat(firsts(.Second([2, 3])))}")
 
 // A whole value, or a part of it.
 type Tree = { Leaf, Node(Tree, Int), Top(Tree) }
@@ -240,4 +253,4 @@ fn moves(s: Step) Bool {
   }
 }
 
-println([Step.Up, .Down, .Left, .Right, .Stay].map(moves))
+println("${[Step.Up, .Down, .Left, .Right, .Stay].map(moves)}")

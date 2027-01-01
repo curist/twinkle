@@ -432,6 +432,22 @@ pub enum Pattern {
 
     /// Tuple pattern: (a, b), (a, b, c), (a, b, c, d) — arity 2–4.
     Tuple(Vec<Pattern>, Span),
+
+    /// Two or more patterns with `|` between them, of which one has to fit. All of them bind the same names.
+    AnyOf(Vec<Pattern>, Span),
+}
+
+impl Pattern {
+    pub fn span(&self) -> Span {
+        match self {
+            Pattern::Wildcard(span)
+            | Pattern::Ident(_, span)
+            | Pattern::Literal(_, span)
+            | Pattern::Variant { span, .. }
+            | Pattern::Tuple(_, span)
+            | Pattern::AnyOf(_, span) => *span,
+        }
+    }
 }
 
 //

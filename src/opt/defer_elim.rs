@@ -573,7 +573,7 @@ fn max_local_in_op(op: &AnfOp, max: &mut u32) {
 fn max_local_in_pattern(pattern: &CorePattern, max: &mut u32) {
     match pattern {
         CorePattern::Var(local) => note_max(*local, max),
-        CorePattern::Variant { fields, .. } => {
+        CorePattern::Variant { fields, .. } | CorePattern::AnyOf(fields) => {
             for field in fields {
                 max_local_in_pattern(field, max);
             }

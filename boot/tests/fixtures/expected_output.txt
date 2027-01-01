@@ -2035,9 +2035,9 @@ right 2
 red or blue
 green or nothing
 red or blue
-red and Green
-red and Blue
-red and Red
+red and another
+red and another
+red and red
 neither is red
 more
 green or nothing
