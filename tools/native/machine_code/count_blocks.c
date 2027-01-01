@@ -11,11 +11,20 @@
 #define MOST_BLOCKS (1 << 21)
 uint64_t block_counts[MOST_BLOCKS];
 
+// For tools/native/known_facts.py, whose code has counters of its own, from this address on: room for 1 << 16 blocks of each function. FACTS is a
+// file with the number of blocks that each function has, 4 bytes each.
+#define FIRST_COUNTER (UINT64_C(1) << 44)
+static uint32_t *blocks_of;
+static size_t functions_to_count;
+
 // The runtime ends a program with this, and nothing that waits for the end in the usual way runs.
 _Noreturn void _exit(int code) {
   const char *path = getenv("COUNTED");
   FILE *f = path ? fopen(path, "wb") : 0;
-  if (f) {
+  if (f && blocks_of) {
+    for (size_t i = 0; i < functions_to_count; i++) fwrite((uint64_t *)FIRST_COUNTER + (i << 16), 8, blocks_of[i], f);
+    fclose(f);
+  } else if (f) {
     fwrite(block_counts, 1, sizeof block_counts, f);
     fclose(f);
   }
@@ -45,6 +54,13 @@ static int64_t distance_in(uint32_t word, int low, int bits) { return (int32_t)(
 static void count_blocks(char *code, char *room) {
   const uint32_t b = 0x14000000;
   size_t size;
+  if (getenv("FACTS")) {
+    blocks_of = (uint32_t *)read_file(getenv("FACTS"), &size);
+    functions_to_count = size / 4;
+    void *at = mmap((void *)FIRST_COUNTER, functions_to_count << 19, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+    if (at == MAP_FAILED) refuse("no room for counters", "");
+    return;
+  }
   const uint32_t *starts = (uint32_t *)read_file(getenv("BLOCKS"), &size);
   uint32_t *out = (uint32_t *)room;
   if (size / 4 > MOST_BLOCKS) refuse("too many blocks to count", "");

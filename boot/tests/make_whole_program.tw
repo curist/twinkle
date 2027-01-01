@@ -1,6 +1,6 @@
 // Writes machine code for a program, and the plan with which tools/native/machine_code/program.c runs it:
 //
-//   make_whole_program ENTRY OUT [counted | none | known]
+//   make_whole_program ENTRY OUT [counted | none | known | facts]
 //
 // writes OUT.code and OUT.plan, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
@@ -18,6 +18,7 @@ use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
 use compiler.pipeline
+use tests.helpers.facts
 use tests.helpers.left_out.{finished_with_left_out}
 use tests.helpers.native_programs
 
@@ -59,10 +60,13 @@ fn ssa_of(w: WithoutKnown) Function {
   if args.len() <= 3 {
     return finished(w)
   }
-  if args[3] == "known" {
-    finished_with_left_out(w)
-  } else {
-    with_checks(finished(w), args[3])
+  case args[3] {
+    "known" => finished_with_left_out(w),
+    "facts" => {
+      f := finished(w)
+      facts.with_counters(f, numbers.get(f.name).unwrap_or(0))
+    },
+    how => with_checks(finished(w), how),
   }
 }
 
@@ -107,6 +111,33 @@ limits := Limits.{
   moved: limit("INLINE_MOVED", chosen.moved),
   growth: limit("INLINE_GROWTH", chosen.growth),
   bodies_as_made: args.len() > 3 and args[3] == "known",
+}
+
+/// With `facts`: the functions as text. The place in it is the number of a function, for its counters.
+numbers: Dict<String, Int> = Dict.new()
+if args.len() > 3 and args[3] == "facts" {
+  case whole_program(
+    linked.code,
+    linked.starts,
+    fn(w) {
+      .Ok(finished(w))
+    },
+    limits,
+  ) {
+    .Ok(program) => {
+      for f, i in program.functions {
+        numbers[f.name] = i
+      }
+      unwrap(
+        fs
+          .write_text("${out}.ssa", program.functions.map(facts.text_of).join("\n"))
+          .map_err(fn(e) {
+            "${e}"
+          }),
+      )
+    },
+    .Err(problems) => error(problems.join("\n")),
+  }
 }
 
 program := case whole_program(linked.code, linked.starts, make, limits) {

@@ -1,0 +1,222 @@
+//! For tools/native/known_facts.py: SSA as text, and with a counter at the start of each block.
+
+use compiler.codegen.native.sites.{At, nowhere}
+use compiler.codegen.native.ssa.{
+  Address, Arithmetic, BlockId, Callee, Changes, Comparison, End, FloatArithmetic, Function,
+  OneOperand, Op, Step, TrapReason, Value, Width,
+}
+
+/// Where the counters are, see tools/native/machine_code/count_blocks.c. Each function has room for so many blocks.
+first_counter := 1 << 44
+
+blocks_of_one := 1 << 16
+
+/// `number` is the place of the function in the program.
+pub fn with_counters(f: Function, number: Int) Function {
+  if f.blocks.len() > blocks_of_one {
+    error("${f.name} has too many blocks to count")
+  }
+  for b, i in f.blocks {
+    first := f.kinds.len()
+    value := fn(k: Int) { Value.{ id: first + k } }
+    f.kinds = .concat([.Int64, .Int64, .Int64, .Int64])
+    address := Address.{ base: value(0), index: .None, scale: 1, offset: 0 }
+    steps: Vector<Step> = [
+      .{
+        results: [value(0)],
+        op: .ConstInt(first_counter + 8 * (number * blocks_of_one + i)),
+        span: nowhere,
+      },
+      .{ results: [value(1)], op: .Read(address, .Bytes8, .Sometimes), span: nowhere },
+      .{ results: [value(2)], op: .ConstInt(1), span: nowhere },
+      .{ results: [value(3)], op: .Calculate(.Add, value(1), value(2)), span: nowhere },
+      .{ results: [], op: .Write(address, .Bytes8, value(3)), span: nowhere },
+    ]
+    b.steps = steps.concat(b.steps)
+    f.blocks[i] = b
+  }
+  f
+}
+
+fn v(x: Value) String {
+  "v${x.id}"
+}
+
+fn vs(xs: Vector<Value>) String {
+  xs.map(v).join(",")
+}
+
+fn width(w: Width) String {
+  case w {
+    .Byte1 => "1",
+    .Bytes4 => "4",
+    .Bytes8 => "8",
+    .Float8 => "f",
+  }
+}
+
+fn address(a: Address) String {
+  "${v(a.base)} ${a.index.map(v).unwrap_or("-")} ${a.scale} ${a.offset}"
+}
+
+fn callee(c: Callee) String {
+  case c {
+    .Known(name) => "known ${name.replace(" ", "~")}",
+    .Closure(x) => "closure ${v(x)}",
+    .OfC(name) => "c ${name}",
+  }
+}
+
+fn arithmetic_name(x: Arithmetic) String {
+  case x {
+    .Add => "Add",
+    .Sub => "Sub",
+    .Mul => "Mul",
+    .DivSigned => "DivSigned",
+    .RemSigned => "RemSigned",
+    .And => "And",
+    .Or => "Or",
+    .Xor => "Xor",
+    .ShiftLeft => "ShiftLeft",
+    .ShiftRight => "ShiftRight",
+    .ShiftRightUnsigned => "ShiftRightUnsigned",
+  }
+}
+
+fn float_arithmetic_name(x: FloatArithmetic) String {
+  case x {
+    .AddFloat => "AddFloat",
+    .SubFloat => "SubFloat",
+    .MulFloat => "MulFloat",
+    .DivFloat => "DivFloat",
+    .MinFloat => "MinFloat",
+    .MaxFloat => "MaxFloat",
+  }
+}
+
+fn one_operand_name(x: OneOperand) String {
+  case x {
+    .Negate => "Negate",
+    .Absolute => "Absolute",
+    .RoundUp => "RoundUp",
+    .RoundDown => "RoundDown",
+    .RoundToZero => "RoundToZero",
+    .SquareRoot => "SquareRoot",
+    .CountOnes => "CountOnes",
+    .LowerHalf => "LowerHalf",
+    .WithSign => "WithSign",
+    .WithZeros => "WithZeros",
+    .InReference => "InReference",
+    .AsAddress => "AsAddress",
+    .AsReference => "AsReference",
+    .ToFloat => "ToFloat",
+    .ToInt => "ToInt",
+    .Bits => "Bits",
+    .FromBits => "FromBits",
+  }
+}
+
+fn comparison_name(x: Comparison) String {
+  case x {
+    .Equal => "Equal",
+    .NotEqual => "NotEqual",
+    .Less => "Less",
+    .LessEqual => "LessEqual",
+    .Greater => "Greater",
+    .GreaterEqual => "GreaterEqual",
+    .LessUnsigned => "LessUnsigned",
+    .LessEqualUnsigned => "LessEqualUnsigned",
+    .GreaterUnsigned => "GreaterUnsigned",
+    .GreaterEqualUnsigned => "GreaterEqualUnsigned",
+  }
+}
+
+fn changes_name(x: Changes) String {
+  case x {
+    .Never => "Never",
+    .Sometimes => "Sometimes",
+  }
+}
+
+fn reason_name(x: TrapReason) String {
+  case x {
+    .DivisionByZero => "DivisionByZero",
+    .RemainderByZero => "RemainderByZero",
+    .QuotientTooLarge => "QuotientTooLarge",
+    .FloatNotAnInt => "FloatNotAnInt",
+    .NullReference => "NullReference",
+    .IllegalCast => "IllegalCast",
+    .IndexOutOfBounds => "IndexOutOfBounds",
+    .MemoryOutOfBounds => "MemoryOutOfBounds",
+    .Unreachable => "Unreachable",
+  }
+}
+
+fn op(o: Op) String {
+  case o {
+    .ConstInt(n) => "int ${n}",
+    .ConstFloat(x) => "float ${x.bits()}",
+    .AddressOf(name) => "address ${name.replace(" ", "~")}",
+    .LastOfStack => "stack",
+    .Calculate(how, a, b) => "calc ${arithmetic_name(how)} ${v(a)} ${v(b)}",
+    .CalculateFloat(how, a, b) => "calc ${float_arithmetic_name(how)} ${v(a)} ${v(b)}",
+    .Convert(how, a) => "convert ${one_operand_name(how)} ${v(a)}",
+    .Compare(how, a, b) => "compare ${comparison_name(how)} ${v(a)} ${v(b)}",
+    .Either(c, a, b) => "either ${v(c)} ${v(a)} ${v(b)}",
+    .Read(at, w, changes) => "read ${address(at)} ${width(w)} ${changes_name(changes)}",
+    .Write(at, w, x) => "write ${address(at)} ${width(w)} ${v(x)}",
+    .Publish(at, w, x) => "publish ${address(at)} ${width(w)} ${v(x)}",
+    .ReadCell(at, w) => "readcell ${address(at)} ${width(w)}",
+    .WriteCell(at, w, x) => "writecell ${address(at)} ${width(w)} ${v(x)}",
+    .Swap(at, w, a, b) => "swap ${address(at)} ${width(w)} ${v(a)} ${v(b)}",
+    .Check => "check",
+    .Call(c, args) => "call ${callee(c)} ${vs(args)}",
+  }
+}
+
+fn end(e: End) String {
+  to := fn(b: BlockId) {
+    "${b.id}"
+  }
+  case e {
+    .Go(jump) => "go ${to(jump.to)} ${vs(jump.args)}",
+    .Branch(c, yes, no) => "branch ${v(c)} ${to(yes)} ${to(no)}",
+    .Choose(x, blocks, other) => "choose ${v(x)} ${blocks.map(to).join(",")} ${to(other)}",
+    .Return(xs) => "return ${vs(xs)}",
+    .TailCall(c, args) => "tail ${callee(c)} ${vs(args)}",
+    .Trap(reason) => "trap ${reason_name(reason)}",
+    .Never => "never",
+  }
+}
+
+/// A line for the function, each block, each step and each end. In front of a step is the function that it was in, if that is in place here.
+pub fn text_of(f: Function) String {
+  lines: Vector<String> = []
+  from := fn(at: At) String {
+    if at.is_nowhere() {
+      ""
+    } else {
+      f.sites[at.number].function.unwrap_or("").replace(" ", "~")
+    }
+  }
+  lines = .append(
+    "F ${f.name.replace(" ", "~")} ${f.kinds
+      .map(fn(k) {
+        case k {
+          .Int32 => "i",
+          .Int64 => "l",
+          .Float64 => "f",
+          .Reference => "r",
+        }
+      })
+      .join("")}",
+  )
+  for b in f.blocks {
+    lines = .append("B ${vs(b.params)}")
+    for s in b.steps {
+      lines = .append("S\t${from(s.span)}\t${vs(s.results)}\t${op(s.op)}")
+    }
+    lines = .append("E\t${from(b.span)}\t\t${end(b.end)}")
+  }
+  lines.join("\n")
+}

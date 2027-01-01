@@ -23,25 +23,25 @@
 
 ### What it brings
 
-Against the same compiler without it, on January 1, 2027. Instructions, and cycles from runs with other jobs on the machine, where a difference of up to 5% says little:
+Against the same compiler without it, on January 1, 2027. Both have [failures behind the rest](machine-code.md#what-mostly-happens-goes-straight-on), and what fails in a function that is in place goes behind its caller. Instructions, and cycles from runs with other jobs on the machine, where a difference of up to 5% says little:
 
 | | Instructions | Cycles | Its code |
 | --- | --- | --- | --- |
-| `strings` | -22.3% | -34% | -5.8% |
-| `tail_calls` | -24.7% | -20% | -6.4% |
-| `records` | -14.4% | -17% | -6.4% |
-| `awfy` | -12.0% | -6% | -5.7% |
-| `vector_updates` | -8.4% | -8% | -5.4% |
-| `parser` | -5.0% | -10% | -6.8% |
-| `number_loops` | -3.9% | -8% | -4.7% |
-| `sorting` | -3.6% | -3% | -4.5% |
-| `dict_updates_int` | -2.5% | -10% | -4.9% |
-| `string_search` | -2.2% | -5% | -5.8% |
-| `dicts` | -1.6% | -1% | -5.0% |
-| `calls` | -1.5% | -1% | -5.5% |
-| `dict_updates_string` | -1.2% | -7% | -5.4% |
-| The compiler checks its source | -6.7% | -8% | -0.2% |
-| It makes Wasm of its source | -5.2% | -2% | the same |
+| `tail_calls` | -25.1% | -21% | -6.4% |
+| `strings` | -22.7% | -34% | -5.9% |
+| `records` | -14.6% | -17% | -6.5% |
+| `awfy` | -12.7% | -12% | -5.8% |
+| `vector_updates` | -8.4% | -8% | -5.6% |
+| `parser` | -5.5% | -6% | -6.8% |
+| `number_loops` | -4.0% | -6% | -4.9% |
+| `sorting` | -3.7% | -4% | -4.8% |
+| `dict_updates_int` | -1.8% | -2% | -4.9% |
+| `string_search` | -1.7% | -4% | -5.8% |
+| `dicts` | -1.7% | -4% | -4.9% |
+| `calls` | -1.5% | -2% | -5.6% |
+| `dict_updates_string` | -0.8% | -1% | -5.4% |
+| The compiler checks its source | -6.8% | -9% | -0.4% |
+| It makes Wasm of its source | -5.0% | -2% | the same |
 
 ### What it costs
 
@@ -122,6 +122,8 @@ So each has its own work: ANF puts in place what changes how values are kept, an
 | Stack traces, several deep, in tasks, and behind a call at the end of a function | `tools/native/traces/in_place.tw`, compared with Wasm | `machine_code_traces.py --mistakes` |
 | Tasks can be stopped | `machine_code_tasks.py`, and that each `Check` is still there in `native_inline` | `machine_code_tasks.py --mistakes` |
 | The depth of the stack | `native_inline`: a call of a function that calls itself takes at most 32 bytes more | The mistake without limits |
+| What fails in a function in place is behind its caller, and names the function | `native_inline` | `tools/inlining_mistakes.py` |
+| A loop that came in with a function asks at its end, also if the question is a function in place, and the question there has its place in the source | `native_inline`, and a case in `tools/native/traces/callers.tw` | `tools/inlining_mistakes.py`, `machine_code_traces.py --mistakes` |
 | The same code for every number of tasks | `parts_output` | `tools/parts_mistakes.py` |
 
 Until the stack runs out, three of four functions that call themselves get as deep as before, and one, with dicts, gets 20% less deep.
@@ -130,7 +132,7 @@ Until the stack runs out, three of four functions that call themselves get as de
 
 ### What is next
 
-- **`parser` wins 5% where clang wins 12%.** What is missing is reading an element of a vector: 13% of its time is in `get`, and as much in the search through the tree behind it. A shorter `get` would help all programs with vectors more than any limit.
+- **`parser` wins 5% where clang wins 12%.** What is missing is reading an element of a vector: 13% of its time is in `get`, and as much in the search through the tree behind it. [What the language knows](known-facts.md#get-of-a-vector-in-parser) has a count of it: most of that search should not be there.
 - **Calls of closures that are known** could become calls of their functions on SSA. Then a function in place could take in the one that it gets, as in `map`.
 
 ## The rule

@@ -1,6 +1,6 @@
 # What the language knows, for the native code generator
 
-**Agreed with the author, not started. The next work on speed after [inlining](inlining.md).**
+**Agreed with the author. Counted, nothing is built.** "What the count says" has the numbers and proposes another order. It is the next work on speed after [inlining](inlining.md).
 
 The SSA of the [native code generator](machine-code.md) is made from the linked program. There a value is a number or "some reference", and most of what the type checker and the language know is gone. One fact is kept: a read of something that never changes (`Changes.Never`). This is about more of them.
 
@@ -16,6 +16,71 @@ Other compilers have to find such facts out, and often cannot, since anybody cou
 
 **Why in this order.** In `int_read_by_index` clang needs a fifth of our cycles, because it proves the index from the limits of the loop. That is row 1. Row 2 is also needed for work at compile time and for a `collect` on several cores. Row 5 may win much, but it is the most work.
 
+## What the count says
+
+`tools/native/known_facts.py` counts how often each block of SSA runs, after inlining, and looks for what could go away. The numbers are parts of all instructions that the process executes, in percent. How many instructions a step becomes is an estimate, so a difference of a few tenths says nothing. The tool also compares each answer that it finds with what happened: none was wrong.
+
+| | `vector_updates` | `dict_updates_int` | `dict_updates_string` | `records` | `number_loops` | `sorting` | `dicts` | `parser` | `tail_calls` | `calls` | `strings` | `string_search` | `awfy` | The compiler |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. All checks of an index | 8.0 | 7.5 | 10.6 | 1.5 | 24.9 | 11.5 | 13.7 | 12.7 | 4.0 | 6.5 | 13.8 | 7.9 | 17.1 | 5.6 |
+| 1a. What was asked before, constants and the limits of loops prove it | 0.5 | 1.0 | 0.7 | 0.6 | 3.8 | 0.5 | 1.1 | 1.4 | 0.0 | 0.9 | 5.1 | 0.8 | 3.5 | 0.7 |
+| 1b. And the array in a vector is as long as the vector | 1.3 | 1.4 | 0.7 | 0.8 | 14.9 | 0.9 | 1.6 | 2.6 | 1.6 | 2.3 | 11.4 | 0.9 | 9.9 | 1.5 |
+| 1c. And one check before a loop | 1.8 | 3.6 | 2.3 | 0.8 | 14.9 | 8.4 | 4.4 | 8.7 | 1.6 | 2.3 | 11.8 | 2.7 | 10.1 | 2.4 |
+| 2a. The same calculation or read again, no call between | 0.8 | 0.4 | 0.3 | 2.2 | 0.8 | 1.1 | 0.0 | 0.6 | 0.7 | 0.2 | 2.7 | 0.6 | 2.9 | 0.9 |
+| 2b. And with calls between | 1.9 | 1.3 | 1.0 | 2.5 | 1.4 | 1.4 | 0.7 | 1.1 | 0.7 | 0.2 | 5.1 | 0.9 | 3.5 | 1.5 |
+| 2c. The same call again | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 4.5 | 0.6 | 0.0 | 1.7 |
+| 3a. Checks for null | 2.3 | 1.2 | 1.5 | 2.2 | 2.2 | 4.3 | 2.1 | 1.9 | 5.5 | 3.6 | 1.7 | 2.0 | 2.1 | 1.9 |
+| 3b. And for the type | 6.7 | 4.5 | 5.8 | 3.5 | 8.6 | 7.9 | 8.7 | 8.7 | 9.8 | 12.7 | 3.3 | 6.7 | 3.5 | 5.5 |
+| 4. Questions that are answered already, null and variants | 0.9 | 0.1 | 0.5 | 0.0 | 0.2 | 0.0 | 0.2 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.5 | 0.2 |
+| 5a. Objects that stay in the function that made them | 0.1 | 1.2 | 0.9 | 8.9 | 0.0 | 0.2 | 0.7 | 0.6 | 0.0 | 0.0 | 0.2 | 0.1 | 1.0 | 0.8 |
+| 5b. And that are only given to functions | 0.2 | 2.9 | 2.1 | 9.6 | 0.0 | 0.7 | 1.4 | 0.9 | 1.1 | 0.0 | 0.3 | 0.4 | 3.0 | 1.5 |
+
+1a to 1c, 2a and 2b, 3a and 3b, and 5a and 5b each contain the row before. Rows cannot be added up, since one check can be in several. Each is the most that the fact can win, if it is always found and costs nothing.
+
+**Index checks (row 1).** The largest part comes from one fact that costs almost nothing: a vector is never longer than its array. A read asks for both today. With what was asked before, that is most of what can be won in `number_loops`, `strings` and `awfy`. `parser` and `sorting` need the check before a loop. Most of what is left are checks in the tree of vectors and dicts, and indexes that come from data.
+
+**The same again (row 2).** Little. Most of it has no call between, and the rest are mostly fields that never change, which are the same after any call. So knowing which calls are pure brings almost nothing here: at most 0.3% for reads, and equal pure calls are 0.2% in the compiler and nothing elsewhere. The equal calls of row 2c are two other things:
+
+- **Literals of strings** are functions that are called each time. In `strings` they are 4.5% for the second and later ones, and all of them 5.9% of its own code. They could be finished objects in the image, without any fact.
+- **`retire`,** which takes away the mark that only one owner has an object, is called twice for the same record in the compiler.
+
+**Null and type (row 3).** Nearly all of it follows from the type checker. The most frequent type check is the one behind `get` of a vector, where the caller knows what is in it. No other row helps all programs as evenly.
+
+**Questions that are answered already (row 4)** are not worth a pass of their own. That includes those whose answer depends on the way to them: at most 0.4%.
+
+**Objects (row 5)** matter for `records`, and for `awfy` and the dicts a little. Most objects are stored somewhere or returned.
+
+**What else came up:** a division by a constant keeps its checks, since `and` of something with zero is not calculated when the code is made. In `calls` that is most of 4%.
+
+### `get` of a vector in `parser`
+
+Each of its 11.7 million calls goes through the tree, and needs about 210 instructions, 41% of all that the process executes:
+
+| | Instructions for each call |
+| --- | --- |
+| Checks of an index | 29 |
+| Checks of a type | 16 |
+| Checks for null | 4 |
+| Enter and leave `get`, and the search in a node | 24 |
+| The search through the tree, and the rest | 137 |
+
+So all checks together are a quarter of it, and the search is the large part. **The search should not be there.** A node of a vector has a table of sizes only if its children are not full, as after `concat`, and `get` searches in this table. Without one it takes 5 bits of the index for each level. But each vector of references with more than one level has such tables, also if it was only made with `append` or `collect`: `promote_full_tail` in `runtime/arr.tw` adds a full leaf with `concat_trees`. The vectors of numbers push it along the right edge with `push_tail`, and have no tables. A vector of references also gets one level more than it needs. In a loop over 20,000 elements a read takes about 217 instructions, and 22 if the elements are of type `Int`, whose loop also reads whole leaves.
+
+What the searches cost, in percent of all instructions: `parser` 23.3, `dicts` 7.8, `string_search` 4.3, `sorting` 3.1, `dict_updates_int` 1.6, `strings` 1.3, `dict_updates_string` 1.2, `vector_updates` 0.5, the compiler 0.1. This is a defect of the runtime, and all backends have it.
+
+### The order that the numbers propose
+
+1. **Regular trees for vectors of references,** if only `append` made them. That is no fact, but more than any fact brings `parser`, and it helps Wasm and C too. Count again after it, since many checks in the search go away with it.
+2. **Limits without loops:** the array of a vector, what was asked on the way, constants, and equal reads without a call between. One pass can do all of it. Up to 15%.
+3. **Types and null,** as the type checker knows them, above all behind `get`. Between 3% and 13%. Null alone could also be left to the processor, as in many runtimes: reading at address 0 fails, and the handler says where. That needs no facts, but a handler for signals.
+4. **One check before a loop,** for `parser` and `sorting`. About 2% to 7%, and the most difficult of the limits.
+5. **Literals of strings as finished objects,** and `retire` once. Small jobs without facts.
+6. **Objects that stay,** for programs like `records`, after a design of their own.
+
+**Not for speed:** pure functions and variants. Pure functions are still needed for work at compile time and for a `collect` on several cores.
+
+**What the count does not say:** how many cycles this is. A check that never fails is cheap for the processor, so cycles will be less than these numbers.
+
 ## Rules
 
 - **Count first.** For each row: how many checks, calls and reads it would remove, weighted by how often they run, in the benchmarks and the compiler, after inlining. Removing repeated reads sounded good as well, and brought nothing for the C backend. A fact that nobody uses is not kept.
@@ -27,7 +92,9 @@ Other compilers have to find such facts out, and often cannot, since anybody cou
 
 ## Steps
 
-1. Count all rows after inlining, and put them into a new order if the numbers say so.
+The order from before the count. The proposal above is not decided.
+
+1. Count all rows after inlining, and put them into a new order if the numbers say so. **Done, see above.**
 2. Ranges, first without loops: from constants, lengths and the questions that were answered on the way.
 3. Ranges in loops, for a variable that goes up by a fixed step to a limit.
 4. Pure functions, worked out once for the whole program, and equal calls.
