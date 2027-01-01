@@ -1,6 +1,8 @@
 # Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.
 parser::a record literal does not replace what stands before it on the line
 machine code::random functions give the same as Wasm
+checked arithmetic in Wasm::all ways to write it, at the ends
+checked arithmetic in Wasm::with constants
 fixture output::access_runs/values.tw
 fixture output::cfg/mutvec_call/arraylit_seed.tw
 fixture output::cfg/mutvec_call/caller_alias.tw
@@ -313,6 +315,10 @@ tests/programs/index_write.tw: IndexWrite alone
 tests/programs/index_write.tw: IndexRead and IndexWrite
 tests/programs/index_write.tw: nested targets
 tests/programs/index_write.tw: variables in the target
+tests/programs/int_overflow.tw: the exact number, or an error
+tests/programs/int_overflow.tw: operators with constants
+tests/programs/int_overflow.tw: constants that nobody reads
+tests/programs/int_overflow.tw: nothing stops before its turn
 tests/programs/lines_and_statements.tw: the program that stage0 runs too prints what is expected
 tests/programs/lines_and_statements.tw: it prints the same after formatting
 tests/programs/lint_fix.tw: a record prefix is redundant where the type is known
@@ -411,6 +417,7 @@ tests/programs/number_rules.tw: gather traps on an index out of range
 tests/programs/number_rules.tw: slice traps on bounds out of range
 tests/programs/number_rules.tw: the index of a string is not cut to one that is there
 tests/programs/number_rules.tw: a number for the runtime fits 32 bits with a sign
+tests/programs/number_rules.tw: wrapping and checked methods
 tests/programs/open_operators.tw: the values are right
 tests/programs/open_operators.tw: the result of a function
 tests/programs/open_operators.tw: bitwise operators in a statement
@@ -529,7 +536,6 @@ tests/programs/top_level_function_reads.tw: function values
 tests/programs/top_level_function_reads.tw: destructured names
 tests/programs/top_level_function_reads.tw: a name reused at another type
 tests/programs/top_level_function_reads.tw: an annotated last binding
-tests/programs/top_level_function_reads.tw: reads before the first binding
 tests/programs/top_level_function_reads.tw: a diverging assignment
 tests/programs/top_level_function_reads.tw: a task reads the current value
 tests/programs/top_level_function_reads.tw: imported modules
