@@ -9,7 +9,7 @@ from pathlib import Path
 
 from compiler_mistakes import ROOT, STARTED, in_blocks, judge, not_once, run
 
-COMPILER = ROOT / 'tools/twk_on_node.sh'
+COMPILER = ROOT / 'tools/twk_for_suites.sh'
 FILE = 'lib/text/line_index.tw'
 
 

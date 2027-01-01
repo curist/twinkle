@@ -35,8 +35,18 @@ __attribute__((unused, noinline)) static int told_poll(struct pollfd *files, nfd
   if (poll(files, count, 0) <= 0 || !(files->revents & POLLNVAL)) tell_of_wait();
   return poll(files, count, ms);
 }
-#define write(...) note_refusal(write(__VA_ARGS__))
-#define writev(...) note_refusal(writev(__VA_ARGS__))
+// With TW_TAKES_PARTS the system takes no more than this at once. Without it nobody knows: a reader that is fast enough makes room while the
+// system takes a long text, and then it takes all. What a test prints repeats itself after another number of bytes.
+#define PART 1000
+__attribute__((unused, noinline)) static ssize_t write_part(int fd, const void *bytes, size_t length) {
+  return write(fd, bytes, length > PART && getenv("TW_TAKES_PARTS") ? PART : length);
+}
+// The first of them is never empty.
+__attribute__((unused, noinline)) static ssize_t write_part_of(int fd, const struct iovec *parts, int count) {
+  return getenv("TW_TAKES_PARTS") ? write_part(fd, parts->iov_base, parts->iov_len) : writev(fd, parts, count);
+}
+#define write(...) note_refusal(write_part(__VA_ARGS__))
+#define writev(...) note_refusal(write_part_of(__VA_ARGS__))
 #define read(...) note_refusal(read(__VA_ARGS__))
 #define poll(...) told_poll(__VA_ARGS__)
 #define select(...) (tell_of_wait(), select(__VA_ARGS__))

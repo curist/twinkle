@@ -301,7 +301,7 @@ def main():
             left = [f for f in os.listdir(p.store) if f.startswith('building.')]
             yield 'nothing is left of builds', f'{left}' if left else ''
             yield 'no C compiler', differs(p.run('run', 'says.tw', PATH='/no/such/folder', CC=''), prints='', ends_with=1,
-                                           writes_to_stderr=re.compile('^error: there is no C compiler: install zig'))
+                                           writes_to_stderr=re.compile('^error: there is no C compiler: install zig.*`twk run` and `twk test` need none only', re.S))
 
         def while_it_compiles(p, then):
             """What a program says if `then` happens while `twk` waits for its source."""

@@ -23,6 +23,9 @@ jobs:
           # WebAssembly JSPI, which 26 has.
           node-version: 26
 
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+
       - name: Build the compiler
         run: make bundle-cli
 

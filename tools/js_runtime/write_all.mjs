@@ -42,7 +42,8 @@ export function writeAllFd(fd, bytes) {
 
 const textEncoder = new TextEncoder();
 
-/** An output of this process, as the runtime wants it. */
+/** An output of this process, as the runtime wants it. When nobody reads it any more, as with `twk wat ... | head`, the process ends without a word, as
+ * others do and native programs too (tools/native/twinkle_output.c). */
 export function nodeStream(fd) {
   return {
     fd,
@@ -50,7 +51,12 @@ export function nodeStream(fd) {
       const bytes = typeof chunk === "string"
         ? textEncoder.encode(chunk)
         : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      writeAllFd(fd, bytes);
+      try {
+        writeAllFd(fd, bytes);
+      } catch (e) {
+        if (e?.code === "EPIPE") process.exit(0);
+        throw e;
+      }
       return true;
     },
   };

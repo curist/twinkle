@@ -1,4 +1,4 @@
-//! Connections over TCP, in programs that Node or Deno runs and in native ones. Browsers have none.
+//! Connections over TCP, in programs that Node runs and in native ones. Browsers have none.
 //!
 //! A call that has to wait lets other tasks go on, so a server has a task for each connection.
 //! Every call can end with an error instead of waiting for ever, except `accept`: see `NetError`.

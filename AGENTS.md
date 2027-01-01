@@ -16,7 +16,9 @@ Twinkle is a statically typed programming language targeting WebAssembly GC. It 
 ## Development Commands
 
 ### Primary compiler workflow
-`target/twk` is the standalone CLI produced by `make bundle-cli` (see below).
+`target/twk` is the compiler as a native program, produced by `make bundle-cli` (see below). It runs programs natively,
+so an `extern` for JavaScript and `proc.run_wasm` are errors there. `tools/twk_on_node.sh` is the same compiler on
+Node and runs programs as Wasm.
 ```bash
 target/twk build boot/main.tw -o /tmp/boot.wasm
 target/twk ir boot/main.tw --opt
@@ -44,12 +46,12 @@ Prefix with `TWINKLE_VERIFY_LEVEL=basic` to dump codegen even when the backend
 verifier rejects the module.
 
 ### Build the standalone CLI
-`make bundle-cli` rebuilds the self-hosted compiler payload (`target/boot.wasm`) and then builds
-`target/twk` as a Deno standalone executable:
+`make bundle-cli` rebuilds the compiler, both as a native program (`target/twk`) and as Wasm (`target/boot.wasm`).
+It needs Node 26 and a C compiler: zig 0.17 or clang 21, or later ones.
 ```bash
-make bundle-cli        # rebuild target/boot.wasm, then build ./target/twk
+make bundle-cli        # rebuild target/twk and target/boot.wasm, and target/renderer.wasm for the one on Node
 make quick-bundle-cli  # rebuild ./target/twk from an already-fresh target/boot.wasm
-make stage2            # rebuild target/boot.wasm only (no CLI bundle)
+make stage2            # like bundle-cli, without target/renderer.wasm
 make check-stage0      # build through the Rust stage0 too, and compare; before merging
 make pin-seed          # let builds start from the compiler of the current commit
 ```

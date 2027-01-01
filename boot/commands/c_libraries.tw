@@ -87,7 +87,7 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
     return true
   }
 
-  help := "`twk build FILE --native` makes one. Other builds make Wasm, and so do `run` and `test` with Deno or Node"
+  help := "`twk build FILE --native` makes one. Other builds make Wasm, and so do `run` and `test` on Node"
   own := of_the_project(artifacts, functions)
   if own.len() > 0 {
     // These places tell where to look, and those in the library would not.

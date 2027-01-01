@@ -299,3 +299,4 @@ documents name, such as `ownership.tw`, `twk ir --cfg` and `twk ir --census`, no
 | [fast-read-text.md](fast-read-text.md) | Direct-to-String `twinkle_runtime.read_file_string` host op backing `fs.read_text` — skips the `Vector<Byte>` PVec rebuild; ~5.6× faster reads. Boot needed an erased→typed `Result<String,String>` helper (stage0 uses erased variants, needed only the extern-safety allowlist) |
 | [native-traces.md](native-traces.md) | The trace of an error in native programs: ways from an address to a line of Twinkle, the choice, numbers and limits |
 | [std-net.md](std-net.md) | `@std.net`, TCP connections on Wasm and in native programs: host functions, one place where tasks wait for the system, decisions and costs |
+| [twk-without-deno.md](twk-without-deno.md) | `twk` as a native program of its own, with a command that builds native programs and needs only a C compiler |

@@ -32,6 +32,9 @@ jobs:
         with:
           node-version: 26
 
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+
       - name: Build the compiler
         run: make bundle-cli
 
@@ -67,27 +70,8 @@ jobs:
         with:
           node-version: 26
 
-      - name: Cache zig
-        id: zig
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/zig
-          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/native/install_zig.sh') }}
-
-      - name: Set up zig
-        if: steps.zig.outputs.cache-hit != 'true'
-        run: tools/native/install_zig.sh "$RUNNER_TEMP/zig"
-
-      # At once and not at the end, where nothing is kept when a test fails.
-      - name: Keep zig
-        if: steps.zig.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/zig
-          key: ${{ steps.zig.outputs.cache-primary-key }}
-
-      - name: Use zig
-        run: echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
 
       # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
       # The SQLite example needs it too, for the library of the system. Its traces need clang 21.

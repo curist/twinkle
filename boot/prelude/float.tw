@@ -120,9 +120,8 @@ pub fn to_fixed(f: Float, digits: Int) String {
   }
 }
 
-// Trigonometric, exponential, and logarithmic helpers bridge to the host's
-// `Math` object via `extern`, so they require the JS/Deno runner (the same host
-// that backs `target/twk run`); the imports are tree-shaken away when unused.
+// Trigonometric, exponential, and logarithmic helpers are those of `Math` in
+// JavaScript, and of C in a native program. The imports are tree-shaken away when unused.
 // The native `f64` operations (`abs`, `sqrt`, `floor`, `ceil`, `trunc`,
 // `round`, `min`, `max`) are compiler intrinsics and are not wrapped here.
 extern Math {

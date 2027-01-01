@@ -135,3 +135,23 @@ Possible directions:
 - require host resources to be used through callback-scoped APIs.
 
 This overlaps with both FFI design and the broader ownership question.
+
+---
+
+## 6. Where native builds keep what they compiled
+
+`twk build --native` and `twk run` through C keep compiled files in one store for the whole user
+(`~/.cache/twinkle/native`). All projects and worktrees share the runtime there, which is most of the work
+of a small program.
+
+**Open question:** is one store for the whole user right, or one in `target/` of each project? That one would
+go away with the project, but each project would compile the runtime again.
+
+---
+
+## 7. Where the version of `twk` comes from
+
+The native `twk` knows its version from `tools/npm/package.json`, which is built into the compiler. The wrapper for Node
+passes the version in the variable `TWK_VERSION` instead.
+
+**Open question:** should the version come only from the compiler, so that the wrapper no longer passes it?

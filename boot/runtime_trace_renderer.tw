@@ -2,7 +2,7 @@
 //!
 //! `render_runtime_trace` is the single entry point the host calls at the
 //! `run_wasm` boundary after a child module traps. It is pure in its four
-//! arguments — the child module's own bytes, the V8/Deno `.stack` string, the
+//! arguments — the child module's own bytes, the `.stack` string of V8, the
 //! trap message, and the `source_root` for reading source snippets — so it
 //! needs neither the compiler's ephemeral state nor the suspended CLI instance:
 //! it runs in a dedicated renderer instance loaded beside `boot.wasm`.

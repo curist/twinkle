@@ -82,6 +82,8 @@ SLOW += [('pipe', 'much', 'goes', 0), ('pipe', 'fails', 'goes', 0)]
 # Another task goes on while one waits for the reader.
 SLOW += [('pipe', 'another task', 'asks', 0), ('terminal', 'another task', 'asks', 0)]
 SLOW += [] if LINUX else [('pipe', 'by their names', 'answers', 0)]
+# The system takes only a part each time. Whoever writes wrongly after that is noticed for certain only here.
+SLOW += [('pipe', 'much as an error', 'parts', 0)]
 # The same for a library of C, in calls/prints. On Linux, more than the buffer holds goes wrong in one call, but not without a word. In `ends` nobody has
 # waited before that call, so the place is certainly full then.
 SLOW_LIBRARY = [('pipe', 'little by little', 'reads', 0), *((place, 'ends', 'reads', 1 if LINUX else 0) for place in ('pipe', 'terminal'))]
@@ -95,8 +97,8 @@ SLOW_MISTAKES = [
      'ended with 71, and never waited instead of 0'),
     ('a program makes the place wait', OUTPUT, r'if \(error == EAGAIN\) tw_wait_for_file\(fd, true\);', 'if (error == EAGAIN) tw_wait_for_file(fd, true), fcntl(fd, F_SETFL, 0);', ('pipe', 'little', 'reads'),
      'ended with 0, and the place is not as it was instead of 0'),
-    ('a program writes again what was written', OUTPUT, r'\n      part->iov_base = [^\n]*', '', ('pipe', 'much as an error', 'reads'), 'printed something else'),
-    ('a program forgets the rest', OUTPUT, r'(part->iov_len) -= done;', r'\1 = 0;', ('pipe', 'much as an error', 'reads'), 'printed something else'),
+    ('a program writes again what was written', OUTPUT, r'\n      part->iov_base = [^\n]*', '', ('pipe', 'much as an error', 'parts'), 'printed something else'),
+    ('a program forgets the rest', OUTPUT, r'(part->iov_len) -= done;', r'\1 = 0;', ('pipe', 'much as an error', 'parts'), 'printed something else'),
     ('the message of an error does not wait', OUTPUT, r'if \(length > 0\) tw_write_all\(2, ([^,]*), ([^;]*)\);', r'if (length > 0 && write(2, \1, \2) < 0) {}',
      ('pipe', 'only fails plainly', 'reads'), 'printed something else'),
     *([('the C library writes what it keeps', OUTPUT, r'size_t count = count_kept\(\);', 'size_t count = 0;', ('pipe', 'much', 'reads'), 'ended with 1 instead of 0'),
@@ -212,8 +214,8 @@ def main():
             return int(code) if code.isdigit() else run.stdout + run.stderr, error[1] if error else None, effect
 
         def fits(got, want):
-            """`got`, or `want` if the only difference is what else the message of the error says."""
-            return want if got[0] == want[0] and got[2] == want[2] and want[1] and want[1] in (got[1] or '') else got
+            """`got`, or `want` if the only difference is what else the message of the error says. Node does not begin it with a capital letter."""
+            return want if got[0] == want[0] and got[2] == want[2] and want[1] and want[1].lower() in (got[1] or '').lower() else got
 
         def in_terminal(program):
             run = subprocess.run(natively(limited(['sh', '-c', TERMINAL, 'sh', *program, 'leaves'], LIMIT)), capture_output=True, text=True, stdin=subprocess.DEVNULL)

@@ -9,7 +9,7 @@ stage0 bootstrap role.
 ## Goal
 
 Twinkle's canonical compiler is the self-hosted compiler in `boot/`, built as a
-WebAssembly GC module (`target/boot.wasm`) and bundled into the standalone
+WebAssembly GC module (`target/boot.wasm`) and a native program, the
 `target/twk` CLI.
 
 The Rust compiler in `src/` is stage0. Its job is to bootstrap the self-hosted
@@ -41,9 +41,10 @@ Boot compiler distribution:
 
 ```text
 boot/main.tw + boot/compiler/* + boot/lib/*
-  └─ the seed builds the compiler (round 1)
-       └─ that one builds the compiler, until nothing changes ─→ target/boot.wasm
-            └─ bundled with JS runtime ─→ target/twk
+  └─ the seed builds the new compiler, on Node
+       └─ that one builds itself as a native program ─→ target/twk
+            └─ twk builds the compiler as Wasm ─→ target/boot.wasm
+                 └─ boot.wasm has to build a copy of itself, on Node
 ```
 
 Runtime / library inputs:
@@ -114,6 +115,9 @@ parse
 lsp
 ```
 
+`target/twk` is a native program. `tools/twk_on_node.sh` is the same compiler in `target/boot.wasm`, run by Node as `twk` from npm does it. It is
+for tests where a program has to run as Wasm.
+
 `run`, `check`, `build`, `ir`, and LSP behavior should be implemented here first.
 Rust stage0 should only be updated when needed to keep bootstrapping possible or
 to preserve a useful reference implementation.
@@ -123,8 +127,8 @@ to preserve a useful reference implementation.
 The Makefile is the source of truth for bootstrap orchestration:
 
 ```text
-make stage2       # rebuild target/boot.wasm, starting with the seed
-make bundle-cli   # rebuild target/boot.wasm, then build target/twk
+make stage2       # rebuild target/twk and target/boot.wasm, starting with the seed
+make bundle-cli   # the same, and target/renderer.wasm for programs that run as Wasm
 make check-stage0 # build it through the Rust stage0 too, and compare
 make pin-seed     # let builds start from the compiler of the current commit
 make playground   # build the playground assets using the boot payload
@@ -141,9 +145,21 @@ A compiler in Twinkle needs a compiler to build it. There are two, and both lead
 - **stage0**, the Rust compiler, for `make boot-from-stage0`. It makes the seeds, and it is the independent check
   that no compiler from a file is needed to build this one.
 
-`tools/self_host.sh` does the rest for both: the first compiler builds the source, and each result builds it
-again, until a compiler writes a copy of itself. That one depends only on the source, and not on the compiler that
-was the first. `target/boot.wasm` is replaced only at the end.
+`tools/self_host.sh` does the rest for both. It starts with the first compiler, and makes `target/twk` on the way:
+
+1. The first compiler builds the source, on Node. The result does what the source says, but its code is still written by the old code
+   generator.
+2. That one builds the source as the native `twk`, also on Node.
+3. `twk` builds the source as `boot.wasm`, which takes it a fraction of the time that Node needs.
+4. `boot.wasm` builds the source on Node, and has to write a copy of itself. So the result depends only on the source and not on the compiler
+   that was the first, and the compiler does the same natively and as Wasm.
+
+`target/twk` and `target/boot.wasm` are replaced only at the end.
+
+**What a machine needs** for that: Python, Node with JSPI (26), and a C compiler. On a Mac that is the clang of `xcode-select --install`, elsewhere clang 21
+or later, or zig 0.17, which `tools/native/install_zig.sh` puts into a folder. A build without one of them ends with what is missing. Only
+a missing seed needs Rust. What the C compiler made stays in a store for all worktrees (`~/.cache/twinkle/native`), so a build only compiles
+the files that changed. After a change in the headers of the native runtime that is all of them.
 
 **The place of the seeds** is `~/.cache/twinkle/seeds` (or below `XDG_CACHE_HOME`; `TWINKLE_SEEDS` chooses another
 folder). All worktrees of a machine share it, and each seed has its checksum as its name. `tools/seed.py`
@@ -239,7 +255,7 @@ twinkle/
   boot/stdlib/            # @std modules
   playground/             # browser playground
   tree-sitter-twinkle/    # syntax grammar and highlighting queries
-  tools/                  # JS runtime, Deno bundling, generators
+  tools/                  # JS runtime, native runtime, build scripts, generators
   tests/                  # Rust stage0 tests
   docs/                   # spec, design notes, internals, plans
 ```

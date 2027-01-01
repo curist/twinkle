@@ -1,4 +1,4 @@
-//! V8/Deno stack-string parser for runtime trap traces.
+//! V8 stack-string parser for runtime trap traces.
 //!
 //! A trap surfaces to the host as a thrown `Error` whose `.stack` is a V8-shaped
 //! string: an `Error:` header, then `at ...` frames. The frames we care about
@@ -6,9 +6,8 @@
 //!
 //!   at user__$main::deeper (wasm://wasm/16d1f7aa:wasm-function[0]:0x246)
 //!
-//! Deno's standalone wrapper prints `wasm-function[0]` for every frame (the
-//! textual index is unusable), but the `0x` offset is a correct module-absolute
-//! PC — so downstream symbolication keys on the offset, not the index.
+//! The `0x` offset is a module-absolute PC, and downstream symbolication keys on
+//! that and not on the index.
 //!
 //! `parse_v8_stack` skips leading JS/import frames (notably the host `error`
 //! frame), retains only the first contiguous same-module Wasm group, and stops
@@ -122,7 +121,7 @@ fn parse_frame_line(raw: String) LineKind {
   }
 }
 
-/// Parse a V8/Deno `.stack` string into the child module's contiguous Wasm
+/// Parse a V8 `.stack` string into the child module's contiguous Wasm
 /// frame group, in stack order (innermost first).
 pub fn parse_v8_stack(stack: String) Vector<Frame> {
   frames: Vector<Frame> = []

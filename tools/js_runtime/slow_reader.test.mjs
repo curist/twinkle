@@ -101,9 +101,8 @@ for (const name of ["little", "much", "both", "much as an error", "fails", "only
     assert.equal(await problemOf(name), undefined);
   });
 }
-// As without waiting: Node makes an error of it.
-test("a program ends when the slow reader goes away", async () => {
-  assert.equal(await problemOf("much", here, { goesAway: true }), 1);
+test("a program ends without an error when the slow reader goes away", async () => {
+  assert.equal(await problemOf("much", here, { goesAway: true }), 0);
 });
 
 // The runtime in another folder, where write_all.mjs is changed.
@@ -141,6 +140,11 @@ function inTwoParts(write) {
   }, new Uint8Array([1, 2, 3]), (ms) => moments.push(ms));
   return { pieces, moments };
 }
+
+test("noticed: a reader that went away is an error", async () => {
+  const runtime = withMistake("gone", 'e?.code === "EPIPE"', "false");
+  assert.equal(await problemOf("much", runtime, { goesAway: true }), 1);
+});
 
 test("the moments get longer until something was written", () => {
   const { pieces, moments } = inTwoParts(writeAll);

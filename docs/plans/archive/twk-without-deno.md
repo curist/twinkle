@@ -1,10 +1,11 @@
 # `twk` without Deno
 
 `twk`, compiled natively, becomes a complete tool: one program that needs neither Deno nor a script. It does everything but run Wasm, and with a C compiler on
-the machine it builds native programs and runs them. The design is in [native-backend.md](../design/native-backend.md), the boundaries to other parts in
-[native-boundaries.md](native-boundaries.md).
+the machine it builds native programs and runs them. The design is in [native-backend.md](../../design/native-backend.md), the boundaries to other parts in
+[native-boundaries.md](../native-boundaries.md).
 
-**Status:** steps 1 to 5 are built, with traces. What is left are the [open questions](#open-questions), and C libraries, for which there is a place in `boot/lib/native`.
+**Status:** done on 2027-01-01. `target/twk` is the native program, and Deno is gone from the repository. How a build makes it is in
+[compiler-architecture.md](../../design/compiler-architecture.md#where-a-build-starts).
 
 ## What was missing
 
@@ -38,8 +39,8 @@ The native version does not run Wasm. Two things make sense, one after the other
 1. **First: a message, before anything is compiled.** Neither has it any more. It said that this `twk` runs no Wasm, and named the way out: `twk build app.tw --native -o app`, then `./app`.
    `@std.proc` gets `runs_wasm()`, which says whether `run_wasm` works. `run_wasm` in C ends the program with a message of the same kind, so no program needs the
    variable for missing host functions because of it.
-2. **Built. For `twk run`, see [the design](../design/native-backend.md#twk-run):** it builds natively and runs that, with the options of `twk build --native`, through the same store. The runtime is compiled once, so a small program costs one
-   or two short runs of clang, and nothing when it did not change. The program takes the place of `twk`. `twk test` builds in the same way, and its program splits into a process for each test, see [test-blocks.md](../design/test-blocks.md#native-tests). One difference remains: an `extern` for JavaScript is an error there.
+2. **Built. For `twk run`, see [the design](../../design/native-backend.md#twk-run):** it builds natively and runs that, with the options of `twk build --native`, through the same store. The runtime is compiled once, so a small program costs one
+   or two short runs of clang, and nothing when it did not change. The program takes the place of `twk`. `twk test` builds in the same way, and its program splits into a process for each test, see [test-blocks.md](../../design/test-blocks.md#native-tests). One difference remains: an `extern` for JavaScript is an error there.
 
 ### 3. Additions to the library
 
@@ -108,5 +109,4 @@ It becomes a thin caller of `twk`: it sets the runtime folder and the store of t
 
 ## Open questions
 
-1. Is one store for the whole user right, or one in `target/` of each project?
-2. Should the version come only from the compiler, so that the wrappers for Deno and Node no longer pass it?
+They moved to [open-questions.md](../../open-questions.md).

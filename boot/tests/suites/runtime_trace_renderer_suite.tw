@@ -111,14 +111,14 @@ fn missing_module_bytes() Vector<Byte> {
   wrap_module(sample_at(missing_rel_path).encode())
 }
 
-// A Deno-shaped stack: a leading host frame (the `error` shim), the two child
+// A stack as V8 writes it: a leading host frame (the `error` shim), the two child
 // Wasm frames, then a trailing host frame — the exact skip/keep/stop shape the
 // parser handles.
-fn deno_stack() String {
+fn v8_stack() String {
   lines: Vector<String> = [
     "Error: boom",
     "    at Object.error (file:///host.js:10:5)",
-    "    at user__deeper (wasm://wasm/abcd:wasm-function[0]:0x6e)",
+    "    at user__deeper (wasm://wasm/abcd:wasm-function[1]:0x6e)",
     "    at user__main (wasm://wasm/abcd:wasm-function[0]:0x64)",
     "    at run (file:///host.js:20:3)",
   ]
@@ -160,7 +160,7 @@ pub fn suite() runner.Suite {
     .test(
       "renders a source-mapped trace from full module bytes and a captured stack",
       fn() {
-        out := renderer.render_runtime_trace(module_bytes(), deno_stack(), "boom", root)
+        out := renderer.render_runtime_trace(module_bytes(), v8_stack(), "boom", root)
         stripped := strip_ansi(out)
         try assert.str_contains(stripped, "error: boom")
         try assert.str_contains(stripped, "--> ${rel_path}:2:1")
@@ -183,7 +183,7 @@ pub fn suite() runner.Suite {
         // a relative path never written under `root` — the backtrace must
         // still resolve file:line:col from the embedded line/col (no disk
         // read needed for locations), while the snippet block is dropped.
-        out := renderer.render_runtime_trace(missing_module_bytes(), deno_stack(), "boom", root)
+        out := renderer.render_runtime_trace(missing_module_bytes(), v8_stack(), "boom", root)
         stripped := strip_ansi(out)
         try assert.str_contains(stripped, "error: boom")
         try assert.is_false(stripped.contains("-->"))
@@ -199,7 +199,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Proves the empty-root case never disk-reads, even for a path that
         // does exist under `root`.
-        out := renderer.render_runtime_trace(module_bytes(), deno_stack(), "boom", "")
+        out := renderer.render_runtime_trace(module_bytes(), v8_stack(), "boom", "")
         stripped := strip_ansi(out)
         try assert.str_contains(stripped, "error: boom")
         try assert.is_false(stripped.contains("-->"))
@@ -225,7 +225,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Bytes that are not a wasm module at all.
         garbage: Vector<Byte> = [b(1), b(2), b(3)]
-        out := renderer.render_runtime_trace(garbage, deno_stack(), "boom", root)
+        out := renderer.render_runtime_trace(garbage, v8_stack(), "boom", root)
         stripped := strip_ansi(out)
         try assert.str_contains(stripped, "error: boom")
         try assert.str_contains(stripped, "no Twinkle stack trace available")
@@ -246,7 +246,7 @@ pub fn suite() runner.Suite {
     .test(
       "colors output per default_config (NO_COLOR parity)",
       fn() {
-        out := renderer.render_runtime_trace(module_bytes(), deno_stack(), "boom", root)
+        out := renderer.render_runtime_trace(module_bytes(), v8_stack(), "boom", root)
 
         if report.default_config().color {
           try assert.is_true(out.contains("\e["))

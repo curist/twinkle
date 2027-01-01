@@ -1381,7 +1381,7 @@ It does not have to be complete, but must not make later choices impossible:
 - Allocation that adds to a pointer, in line, and never frees.
 - Checks as in Wasm. Leaving them out would make the numbers meaningless.
 
-Measure on a quiet machine, in alternating runs against `target/twk run`: AWFY after warm-up, start-up time, the time of clang, the largest
+Measure on a quiet machine, in alternating runs against `tools/twk_on_node.sh run`: AWFY after warm-up, start-up time, the time of clang, the largest
 memory, and the share of time in allocation. Also measure with a small heap that is reused, because fresh memory from the system is slower than memory
 a collector would give back.
 

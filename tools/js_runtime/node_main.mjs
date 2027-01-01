@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // it failed.
 function complain(text) {
   try {
-    nodeStream(2).write(`${text}\n`);
+    writeAllFd(2, new TextEncoder().encode(`${text}\n`));
   } catch {}
 }
 

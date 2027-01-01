@@ -41,6 +41,9 @@ jobs:
           node-version: 26
 
       # The parts of `make test`, one by one: each shows its time, and all of them run even if one fails.
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+
       - name: Build the compiler
         id: build
         run: make bundle-cli

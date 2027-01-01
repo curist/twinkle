@@ -66,7 +66,7 @@ throughput.
 | [lighter-tasks.md](lighter-tasks.md) | **Built, one number to check.** Many native tasks that wait need less than in Go: beyond 1024, they share the addresses of their stacks, and what is in use is copied aside. Left: whether 1024 is right, on a quiet machine |
 | [parallel-compiler.md](parallel-compiler.md) | **In progress.** The compiler divides its work between tasks, so that a native `twk` uses all cores. Reading files, checking modules, optimizing and writing functions is divided. How many tasks there are comes from `Task.parallelism()`. Next is a shorter longest chain of modules |
 | [native-boundaries.md](native-boundaries.md) | **In use.** What the remaining parts of the native backend promise each other, and which files each may change, so that they can be built in parallel |
-| [twk-without-deno.md](twk-without-deno.md) | **Built, open questions left.** `twk` as a native program of its own, with a command that builds native programs and needs only a C compiler |
+| [native-seed.md](native-seed.md) | **Not begun.** The seed as a native program, so that a build only uses Node for its last check |
 | [machine-code.md](machine-code.md) | **In progress.** Machine code of our own. `twk run` and `twk test` use it on macOS with arm64. Next: program files without a C compiler, Linux, calls of C libraries |
 | [inlining.md](inlining.md) | **Built on SSA.** Functions put into their callers for our own machine code: the rule, what it brings and costs, what was tried, and what is next |
 | [known-facts.md](known-facts.md) | **Counted, order to be decided.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |

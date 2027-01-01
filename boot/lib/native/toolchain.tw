@@ -27,10 +27,19 @@ pub type Toolchain = .{
 type Found = .{ words: Vector<String>, system: String, identity: Vector<String> }
 
 clang_is_in := "on a Mac, `xcode-select --install` brings clang. On Linux it is the package `clang`"
-nobody_there := failures.with_help(
-  "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang",
-  [clang_is_in],
-)
+without_c := "`twk run` and `twk test` need none only on a Mac with Apple silicon, for programs that call no functions of C"
+
+// `twk run` and `twk test` keep the program in the store. There it is less clear why they ask for a C compiler.
+fn nobody_there(req: Request) String {
+  failures.with_help(
+    "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang",
+    if req.out == .Kept {
+      [clang_is_in, without_c]
+    } else {
+      [clang_is_in]
+    },
+  )
+}
 
 /// CC, zig or clang, in this order. They run in `folder`, since `zig cc --version` leaves a file where it runs.
 pub fn find(req: Request, folder: String) Result<Toolchain, String> {
@@ -97,7 +106,7 @@ fn named(req: Request, words: Vector<String>, folder: String) Result<Found, Stri
 }
 
 fn clang(req: Request, folder: String) Result<Found, String> {
-  program := try locate(req, "clang").map_err(fn(_) { nobody_there })
+  program := try locate(req, "clang").map_err(fn(_) { nobody_there(req) })
   ask_clang(req, [program], folder).map_err(fn(why) {
     failures.with_help("clang does not work: ${why}", [clang_is_in])
   })

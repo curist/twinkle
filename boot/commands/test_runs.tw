@@ -1,4 +1,4 @@
-//! How `twk test` runs what is chosen, and how each test went. `twk` with Deno or Node runs Wasm, and the native one builds native
+//! How `twk test` runs what is chosen, and how each test went. `twk` on Node runs Wasm, and the native one builds native
 //! programs, see `native_tests`. What is shown of it is the same, and in `test`.
 
 use @std.proc

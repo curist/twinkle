@@ -1,5 +1,5 @@
 //! Run command: compile a program and run it. A native `twk` becomes the program, by its own machine code in memory or through the C compiler
-//! (`commands/way_to_run.tw`), and the one with Deno or Node runs Wasm.
+//! (`commands/way_to_run.tw`), and the one on Node runs Wasm.
 //!
 //! Explicit mode runs the named file. Project mode (no file argument) runs the
 //! sole configured project entry, or the one named by `--target`.

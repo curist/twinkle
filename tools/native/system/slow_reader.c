@@ -1,7 +1,7 @@
 // Runs a program whose output nobody reads at first, for output_check.py. What it prints goes to a pipe or a terminal that is full and
 // gives an error instead of letting the program wait (O_NONBLOCK).
 //
-//   slow_reader pipe|terminal|/dev/tty reads|goes|asks|answers PROGRAM ARG ...
+//   slow_reader pipe|terminal|/dev/tty reads|goes|asks|answers|parts PROGRAM ARG ...
 //
 // Nothing here depends on time: the program says when it waits for the first time (slow_reader.h), and only then the reader
 //
@@ -9,6 +9,7 @@
 //   goes      reads a little and goes away
 //   asks      lets another task of the program do something, and reads only when that is done
 //   answers   the same as `reads`, and the program gets its input only now
+//   parts     the same as `reads`, and the system never takes a long text at once (slow_reader.h)
 //
 // The program gets two more arguments: the number of a file that ends when the other task may go on, and of one that it then writes to.
 // What the program printed comes out here. How it ended goes to the other output, and what else was wrong.
@@ -108,6 +109,7 @@ int main(int argc, char **argv) {
     words[argc - 3] = names[0];
     words[argc - 2] = names[1];
     setenv("TW_TELLS", names[1] + strlen("/dev/fd/"), 1);
+    if (!strcmp(then, "parts")) setenv("TW_TAKES_PARTS", "1", 1);
     execv(words[0], words);
     give_up("exec");
   }

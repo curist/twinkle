@@ -1,8 +1,7 @@
 .PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
-DENO_BIN    ?= deno
-# Runs the compiler in $$BOOT_WASM, or in target/boot.wasm.
+# Runs the compiler in $$BOOT_WASM.
 TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 
 # Source file sets — used for dependency tracking.
@@ -38,8 +37,8 @@ help:
 	@printf '  make test-blocks-mistakes  Check that the tests of test blocks notice mistakes\n'
 	@printf '  make dates-mistakes    Check that the tests of dates and times notice mistakes in the library\n'
 	@printf '  make file-errors-mistakes  Check that the tests of file errors notice a wrong path\n'
-	@printf '  make stage2            Rebuild target/boot.wasm, starting with the seed\n'
-	@printf '  make bundle-cli        Rebuild target/boot.wasm and build Deno target/twk\n'
+	@printf '  make stage2            Rebuild target/twk and target/boot.wasm, starting with the seed\n'
+	@printf '  make bundle-cli        The same, and target/renderer.wasm for the compiler on Node\n'
 	@printf '  make cli               Alias for bundle-cli\n'
 	@printf '  make check-stage0      Build through the Rust compiler too, and compare (before merging)\n'
 	@printf '  make pin-seed          Let builds start from the compiler of the current commit\n'
@@ -56,8 +55,8 @@ help:
 	@printf '  make playground-dev    Dev server against the in-repo compiler (TWINKLE_LOCAL)\n'
 
 # Fast day-to-day validation for boot compiler changes.
-boot-test: target/twk
-	target/twk test
+boot-test: target/boot.wasm target/renderer.wasm
+	tools/twk_for_suites.sh test
 
 # The linter over the project and all of its tests, also files that only have test blocks.
 lint: target/twk
@@ -75,7 +74,7 @@ seed-test:
 	python3 tools/seed_test.py --mistakes
 
 # That the scripts tools/*_mistakes.py see whether a mistake is noticed, with the target/twk that exists.
-mistakes-test: target/twk
+mistakes-test: target/boot.wasm target/renderer.wasm
 	python3 tools/compiler_mistakes_test.py
 
 # The examples of the documentation compile, with the target/twk that exists.
@@ -222,7 +221,7 @@ stage0: target/release/twk
 target/release/twk: $(RUST_SRCS)
 	cargo build --release
 
-# target/boot.wasm from the current boot sources, starting with the seed: a compiler that was built
+# target/twk and target/boot.wasm from the current boot sources, starting with the seed: a compiler that was built
 # through stage0 once on this machine, from the commit in tools/seed.pin. It ends with a compiler that
 # reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
@@ -260,31 +259,34 @@ boot/lib/module/core_lib.tw: FORCE
 .PHONY: FORCE
 FORCE:
 
-BUILD_RENDERER = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/runtime_trace_renderer.tw --lib -o target/renderer.wasm
+# The compiler in target/boot.wasm builds itself as a native program, which needs a C compiler.
+BUILD_TWK = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/main.tw --native -o target/twk
+BUILD_RENDERER = target/twk build boot/runtime_trace_renderer.tw --lib -o target/renderer.wasm
 
 # Build the runtime trap-trace renderer library beside the boot compiler. It is
 # a --lib artifact loaded on demand by the run_wasm boundary to render a child
 # trap's source-mapped stack (see docs/plans/runtime-stack-traces.md).
-target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
+target/renderer.wasm: target/twk boot/runtime_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
 	@printf '\n==> Build runtime trap-trace renderer -> $@\n'
 	$(BUILD_RENDERER)
 
-# Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
-	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
+# tools/self_host.sh writes it together with target/boot.wasm, and it is the newer one. So this only does something if it is gone or old. Make
+# itself would build it a second time, since it only sees that target/boot.wasm is new.
+target/twk: $(STAGE2_WASM)
+	@if [ ! -x $@ ] || [ $< -nt $@ ]; then echo '$(BUILD_TWK)'; $(BUILD_TWK); fi
 
-# target/boot.wasm and the standalone CLI.
-bundle-cli: stage2 target/twk
+# The native twk, target/boot.wasm, and what shows errors of programs that run as Wasm.
+bundle-cli: stage2 target/twk target/renderer.wasm
 
 cli: bundle-cli
 
-# Rebuild the standalone CLI from the existing target/boot.wasm without rebuilding
+# Rebuild the native twk from the existing target/boot.wasm without rebuilding
 # the self-hosted payload. This is only correct when target/boot.wasm is already fresh.
 # The renderer has to fit the compiler, so it is built again too. Not through its rule, which would
 # build that again if a source is newer than target/boot.wasm.
 quick-bundle-cli:
+	$(BUILD_TWK)
 	$(BUILD_RENDERER)
-	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # ---------------------------------------------------------------------------
 # Playground
@@ -295,7 +297,7 @@ quick-bundle-cli:
 # tree-sitter-twinkle for the grammar wasm + highlight query).
 #
 # `make playground` builds from the published packages (just npm + vite, no
-# Rust/Deno/self-host) — this is what the GitHub Pages deploy runs, so the deploy
+# Rust/self-host) — this is what the GitHub Pages deploy runs, so the deploy
 # stays cheap. It installs the latest published @twinkle-lang/twinkle +
 # tree-sitter-twinkle at build time, so the live site always tracks the newest
 # publish with no lockfile bump (publish, then push — done). `--no-save` keeps
@@ -360,7 +362,7 @@ fmt: target/twk
 
 clean:
 	cargo clean
-	rm -rf target/boot.wasm target/from-stage0 target/twk target/deno-assets
+	rm -rf target/boot.wasm target/from-stage0 target/twk
 
 # ---------------------------------------------------------------------------
 # npm package (@twinkle-lang/twinkle)

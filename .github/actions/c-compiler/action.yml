@@ -1,0 +1,37 @@
+name: C compiler
+description: zig, which builds the native twk, and what it compiled before. The clang of the system is too old for traces.
+
+runs:
+  using: composite
+  steps:
+    - name: Cache zig
+      id: zig
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/zig
+        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/native/install_zig.sh') }}
+
+    - name: Set up zig
+      if: steps.zig.outputs.cache-hit != 'true'
+      shell: bash
+      run: tools/native/install_zig.sh "$RUNNER_TEMP/zig"
+
+    # At once and not at the end, where nothing is kept when a test fails.
+    - name: Keep zig
+      if: steps.zig.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/zig
+        key: ${{ steps.zig.outputs.cache-primary-key }}
+
+    - name: Use zig
+      shell: bash
+      run: echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+    # Files are found by the hash of all that they depend on, so an older store only saves work.
+    - name: Cache what was compiled
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/twinkle/native
+        key: native-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('boot/**/*.tw', 'tools/native/twinkle*') }}
+        restore-keys: native-store-${{ runner.os }}-${{ runner.arch }}-

@@ -5,8 +5,8 @@
     tools/seed_test.py --mistakes     puts mistakes into copies of these files, each of which the tests have to notice
 
 The files are the real ones, in a small repository with stand-ins for cargo and Node. A compiler is a file
-there that says what source it is from and which compiler wrote it, so it takes as many rounds as a real one until
-nothing changes. The source is a file with these lines:
+there that says what source it is from and which compiler wrote it, so the
+steps of a build show in the last one. The native compiler is this file with such a text at its end. The source is a file with these lines:
 
     knows NAME ...       features that the compiler has
     uses NAME ...        features that its source needs
@@ -36,6 +36,9 @@ PLAIN = 'knows a\nuses a\ngenerator 1\n'
 
 
 # ---- The stand-ins, which are this file under other names
+
+# Before what a native compiler is. No line of this file looks like it.
+NATIVE = '\n' + '#' + ' native: '
 
 def note(text):
     with open(os.environ['STAND_IN_LOG'], 'a') as log:
@@ -71,6 +74,11 @@ def stand_in(name, words):
             sys.exit('error: no Rust today')
         os.makedirs('target/release', exist_ok=True)
         shutil.copy(sys.argv[0], 'target/release/twk')
+    elif name == 'twk' and Path(sys.argv[0]).parent.name != 'release':
+        # The native compiler.
+        by = json.loads(Path(sys.argv[0]).read_text().rpartition(NATIVE)[2])
+        note(f'native {os.getcwd()}')
+        Path(words[-1]).write_text(json.dumps(compiled(by)))
     elif name == 'twk':
         rust = {'knows': Path('src/knows.rs').read_text().split(), 'generator': 'rust', 'round': 0,
                 'rust': Path('src/main.rs').read_text()}
@@ -80,8 +88,17 @@ def stand_in(name, words):
         words = words[1:]
         note(f'{words[0]} {os.getcwd()}')
         result = compiled(by, {'run': 'bridge', 'build': 'uses'}[words[0]])
-        if words[0] == 'build':
+        if '--native' in words:
+            if os.environ.get('STAND_IN_NO_C'):
+                sys.exit('error: no C today')
+            Path(words[-1]).write_text(Path(__file__).read_text() + NATIVE + json.dumps(result))
+            Path(words[-1]).chmod(0o755)
+        elif words[0] == 'build':
             Path(words[-1]).write_text(json.dumps(result))
+    elif name == 'node' and words[0] == '-e':
+        sys.exit(1 if os.environ.get('STAND_IN_OLD_NODE') else 0)
+    elif name == 'node' and words[0] == '--version':
+        print('v1.2.3')
 
 
 # ---- The small repository
@@ -156,7 +173,7 @@ class Place:
         """The compiler is newer than all other files, and a file that is written now is newer than the compiler."""
         for file in self.repo.rglob('*'):
             if file.is_file():
-                os.utime(file, (1e9, 1e9) if file.name == 'boot.wasm' else (5e8, 5e8))
+                os.utime(file, (1e9, 1e9) if file.name in ('boot.wasm', 'twk') else (5e8, 5e8))
 
     def pin(self):
         text = (self.repo / 'tools/seed.pin').read_text()
@@ -174,6 +191,9 @@ class Place:
 
     def built(self, folder=None):
         return json.loads(((folder or self.repo) / 'target/boot.wasm').read_text())
+
+    def native(self):
+        return json.loads((self.repo / 'target/twk').read_text().rpartition(NATIVE)[2])
 
     def nothing_left(self):
         """Neither a build nor a seed in the making left anything behind."""
@@ -235,16 +255,37 @@ def test_a_missing_seed_is_made_once_for_all_worktrees(p):
 def test_a_build_ends_with_a_compiler_that_reproduces_itself(p):
     p.source(PLAIN.replace('generator 1', 'generator 2'))
     p.log.write_text('')
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'stage2', 'target/twk'), 0)
     same((p.built()['generator'], p.built()['written by']), (['2'], ['2']))
-    same((len(p.calls('cargo')), len(p.calls('build'))), (0, 3))
+    # The seed and the new compiler build on Node, then the native one, and at last boot.wasm on Node.
+    same((len(p.calls('cargo')), len(p.calls('build')), len(p.calls('native'))), (0, 3, 1))
+    same(p.native()['generator'], ['2'])
+
+
+def test_the_native_compiler_comes_from_boot_wasm_if_it_is_gone(p):
+    expect(p.run('make', 'target/twk'), 0)
+    p.all_built_long_ago()
+    (p.repo / 'target/twk').unlink()
+    p.log.write_text('')
+    expect(p.run('make', 'target/twk'), 0)
+    same((len(p.calls('build')), len(p.calls('native'))), (1, 0))
+    same(p.native(), p.built())
+
+
+def test_the_native_compiler_is_as_new_as_boot_wasm(p):
+    expect(p.run('make', 'target/twk'), 0)
+    p.all_built_long_ago()
+    os.utime(p.repo / 'target/twk', (9e8, 9e8))
+    p.log.write_text('')
+    expect(p.run('make', 'target/twk'), 0)
+    same(len(p.calls('build')), 1)
 
 
 def test_nothing_is_built_if_nothing_changed(p):
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'stage2', 'target/twk'), 0)
     p.log.write_text('')
     p.all_built_long_ago()
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'stage2', 'target/twk'), 0)
     same(p.log.read_text(), '')
 
 
@@ -432,7 +473,19 @@ def test_a_build_that_fails_later_keeps_the_last_compiler(p):
         os.utime(p.repo / 'target/boot.wasm', (1e9, 1e9))
         expect(p.run('make', 'stage2'), 1, text, without=['pin-seed'])
         same((p.repo / 'target/boot.wasm').read_text(), 'the last one')
+        same((p.repo / 'target/twk').exists(), False)
         p.nothing_left()
+
+
+def test_a_machine_without_a_C_compiler_hears_that(p):
+    p.source(PLAIN)
+    expect(p.run('make', 'stage2', STAND_IN_NO_C='1'), 1, 'no C today', 'as a native program', without=['pin-seed'])
+    same((p.repo / 'target/boot.wasm').exists(), False)
+
+
+def test_a_machine_with_an_old_node_hears_that(p):
+    p.source(PLAIN)
+    expect(p.run('make', 'stage2', STAND_IN_OLD_NODE='1'), 1, 'Node.js v1.2.3 is too old', without=['pin-seed'])
 
 
 def test_a_machine_without_node_hears_that(p):
@@ -560,26 +613,44 @@ MISTAKES = [
      'tools/self_host.sh', 'trap \'rm -rf "$dir"\' EXIT',
      ''),
     (test_a_build_ends_with_a_compiler_that_reproduces_itself,
-     'tools/self_host.sh', 'for n in 1 2 3; do',
-     'for n in 1 2; do'),
+     'tools/self_host.sh', '"$dir/twk" build -o "$dir/boot.wasm" ||',
+     'cp "$dir/new.wasm" "$dir/boot.wasm" ||'),
+    (test_a_build_that_fails_later_keeps_the_last_compiler,
+     'tools/self_host.sh', 'if ! cmp "$dir/boot.wasm" "$dir/again.wasm"; then',
+     'if false; then'),
     (test_a_build_ends_with_a_compiler_that_reproduces_itself,
-     'tools/self_host.sh', 'if cmp -s "$prev" "$next"; then',
-     'if [ "$n" = 2 ]; then'),
+     'tools/self_host.sh', 'mv "$dir/twk" "$twk"',
+     'true'),
+    (test_a_build_ends_with_a_compiler_that_reproduces_itself,
+     'Makefile', 'if [ ! -x $@ ] || [ $< -nt $@ ]; then',
+     'if true; then'),
+    (test_the_native_compiler_comes_from_boot_wasm_if_it_is_gone,
+     'Makefile', 'if [ ! -x $@ ] || [ $< -nt $@ ]; then',
+     'if false; then'),
+    (test_the_native_compiler_is_as_new_as_boot_wasm,
+     'Makefile', ' || [ $< -nt $@ ]',
+     ''),
+    (test_a_machine_with_an_old_node_hears_that,
+     'tools/self_host.sh', 'if ! node -e',
+     'if false && node -e'),
+    (test_a_machine_without_a_C_compiler_hears_that,
+     'tools/self_host.sh', "|| new_cannot 'as a native program'",
+     '|| exit 3'),
     (test_a_machine_without_node_hears_that,
      'tools/self_host.sh', 'if ! command -v node >/dev/null; then',
      'if false; then'),
     (test_a_source_that_the_seed_does_not_know_needs_a_new_pin,
-     'tools/self_host.sh', '[ "$n" != 1 ] || exit 3',
-     ''),
+     'tools/self_host.sh', 'build -o "$dir/new.wasm" || exit 3',
+     'build -o "$dir/new.wasm"'),
     (test_a_source_that_the_seed_does_not_know_needs_a_new_pin,
      'tools/self_host.sh', 'gen_bridge_wasm.tw || exit 3',
      'gen_bridge_wasm.tw'),
     (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/self_host.sh', '[ "$n" != 1 ] || exit 3',
-     'exit 3'),
+     'tools/self_host.sh', "|| new_cannot 'as a native program'",
+     '|| exit 3'),
     (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/self_host.sh', '  next="$dir/$n.wasm"',
-     '  next="$dir/$n.wasm"; cp "$prev" "$output"'),
+     'tools/self_host.sh', "printf '\\n==> Let boot.wasm build itself on Node\\n'",
+     'cp "$dir/boot.wasm" "$output"'),
     (test_nothing_is_built_if_nothing_changed,
      'tools/generate_core_lib.py', 'if not out_path.exists() or out_path.read_text(encoding="utf-8") != output:',
      'if True:'),

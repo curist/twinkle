@@ -1053,6 +1053,12 @@ pub fn suite() runner.Suite {
             p.variables = .remove("CC")
             p.variables["PATH"] = "/no/such/folder::${p.at("bin")}"
             try assert.err_contains(build.build(p.ask(own)), "there is no C compiler")
+            kept := p.ask(own)
+            kept.out = .Kept
+            try assert.err_contains(
+              build.build(kept),
+              "`twk run` and `twk test` need none only on a Mac",
+            )
 
             // Each says who it is by failing in its own way.
             try p.write("bin/clang", "#!/bin/sh\necho this is clang >&2; exit 1\n")
