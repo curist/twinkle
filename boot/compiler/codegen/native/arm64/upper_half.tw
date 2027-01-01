@@ -39,6 +39,7 @@ pub fn leaves_zeros(i: Instruction) Bool {
       .OrrNumber => by_size(size),
       .EorNumber => by_size(size),
     },
+    .WithFlags(same) => leaves_zeros(same),
     .Msub(size, _, _, _, _) => by_size(size),
     .Two(how, _, _) => case how {
       .Uxtw => true,
@@ -88,7 +89,7 @@ pub fn leaves_zeros(i: Instruction) Bool {
     .TailCall(_, _, _, _) => false,
     .Return(_, _) => false,
     .StoreArgument(_, _) => false,
-    .CallForGood(_) => false,
+    .CallForGood(_, _) => false,
     .Brk(_) => false,
   }
 }

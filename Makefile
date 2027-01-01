@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes checked-arithmetic-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes checked-arithmetic-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -34,6 +34,7 @@ help:
 	@printf '  make checked-arithmetic-mistakes  Check that the tests notice mistakes in how Wasm checks sums and products\n'
 	@printf '  make machine-code-mistakes  Check that the tests of machine code without C notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
+	@printf '  make unbound-reads-mistakes  Check that the tests of reads of variables that have no value yet notice mistakes\n'
 	@printf '  make value-discarding-mistakes  Check that the tests of values that are dropped notice mistakes\n'
 	@printf '  make semicolon-mistakes task-checks-mistakes  Check that the tests of `;`, which is an error, notice mistakes\n'
 	@printf '  make test-blocks-mistakes  Check that the tests of test blocks notice mistakes\n'
@@ -166,6 +167,7 @@ checked-arithmetic-mistakes:
 # Mistakes in the generator of machine code, each of which the tests have to notice, for the target/twk that exists.
 machine-code-mistakes:
 	python3 tools/native_codegen_mistakes.py
+	python3 tools/native_known_values_mistakes.py
 
 # Mistakes in how a record with one field becomes its field, each of which the tests have to
 # notice, for the target/twk that exists.
@@ -176,6 +178,10 @@ one-field-mistakes:
 # target/twk that exists.
 void-payload-mistakes:
 	python3 tools/void_payload_mistakes.py
+
+# Mistakes in which reads of top-level variables are checked, each of which the tests have to notice.
+unbound-reads-mistakes:
+	python3 tools/unbound_reads_mistakes.py
 
 # Mistakes in how values are dropped where `Void` is declared, each of which the tests have to notice,
 # for the target/twk that exists.

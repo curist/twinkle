@@ -1,6 +1,6 @@
 # What the language knows, for the native code generator
 
-**Agreed with the author. Counted, nothing is built.** "What the count says" has the numbers and proposes another order. It is the next work on speed after [inlining](inlining.md).
+**Agreed with the author.** "What the count says" has the numbers, and "Steps" the order. It is the next work on speed after [inlining](inlining.md).
 
 The SSA of the [native code generator](machine-code.md) is made from the linked program. There a value is a number or "some reference", and most of what the type checker and the language know is gone. One fact is kept: a read of something that never changes (`Changes.Never`). This is about more of them.
 
@@ -68,6 +68,8 @@ So all checks together are a quarter of it, and the search is the large part. **
 
 What the searches cost, in percent of all instructions: `parser` 23.3, `dicts` 7.8, `string_search` 4.3, `sorting` 3.1, `dict_updates_int` 1.6, `strings` 1.3, `dict_updates_string` 1.2, `vector_updates` 0.5, the compiler 0.1. This is a defect of the runtime, and all backends have it.
 
+**After the trees of vectors were made regular,** the order stayed the same. `get` in `parser` needs 70 instructions for each call now, not 210, and is 21% of the process. Of row 1, 8.1% is left there, and the check before a loop brings it nothing more. Index checks are still the largest row, then types.
+
 ### The order that the numbers propose
 
 1. **Regular trees for vectors of references,** if only `append` made them. That is no fact, but more than any fact brings `parser`, and it helps Wasm and C too. Count again after it, since many checks in the search go away with it.
@@ -81,6 +83,107 @@ What the searches cost, in percent of all instructions: `parser` 23.3, `dicts` 7
 
 **What the count does not say:** how many cycles this is. A check that never fails is cheap for the processor, so cycles will be less than these numbers.
 
+## Index checks that cannot fail
+
+**Built.** Three things work together, each in a file of its own in `codegen/native/`:
+
+- **What is read says what it is.** `codegen/runtime/lengths.tw` is the one place that knows which field of a vector or string counts the elements of which array. So a read can have two facts: this is a length, so it is not negative, and this is an array with room for as many elements as that field says. A vector that is a tree has only its end in the array, so the second fact also needs the fields that say that it is flat.
+- **Equal reads and calculations have one name,** also if they are made again behind a call (`known.tw`, `known_values.tw`). A field that can change keeps its name until something writes to fields, and an element until something writes to memory that is not a field (`loops.tw` says it for whole loops). A value is still not kept over a call.
+- **`limits.tw` looks for a proof** when a comparison comes: from the question back over sums, differences, the smaller of two values, and the answers on the way here. This is the method of ABCD (Bodik, Gupta and Sarkar). `small_numbers.tw` finds the numbers that are not negative and far from the end of 64 bits, like all that count up in small steps, so that a sum cannot go over the end.
+
+What it gave, in the whole process:
+
+| | Instructions | Cycles |
+| --- | --- | --- |
+| `number_loops` | -19.8% | in the noise |
+| `strings` | -14.6% | -8% |
+| `awfy` | -13.3% | -3% |
+| its `bubble` | -44.9% | -33% |
+| its `sieve` | -18.7% | -4% |
+| its `permute` | -11.7% | in the noise |
+| `records` | -7.1% | -9% |
+| `vector_updates` | -4.0% | in the noise |
+| `parser`, `calls`, `sorting`, `string_search`, `tail_calls` | -2.6% to -3.5% | in the noise |
+| The compiler | -2.4% to -3.0% | -1% to -6% |
+| `dicts`, `dict_updates_int`, `dict_updates_string` | -0.4% to -1.6% | in the noise |
+
+The code is 1.5% smaller in the compiler and 3.7% in `awfy`. Making it costs 1% more for a program that only prints, 2% for `awfy`, and 4% to 5% for the compiler. Rows 1a and 1b of the table above are 0.0% to 0.7% in all programs now. Row 1c is 6.9% in `sorting`, 2.7%, 1.9% and 1.8% in the dicts, 1.2% in the compiler, and next to nothing elsewhere. So **one check before a loop is worth less than it was.**
+
+**Each part was tried without the others** (`tools/native/known_values_limits.py`). Without the room in arrays, `number_loops` needs 14% more, and `strings` and `awfy` 8%. Without the search, 6% to 7%. Reading again what can change costs 0.5% in the mean. Questions with a sign bring less than 1%, but make the code smaller and a little cheaper to make. The search goes at most 8 steps back; more than 4 bring nothing, and cost nothing.
+
+**Memory that C can have** is never remembered: each read through an address of C and of the linear memory, where a `Buffer` is, is done where the program has it, also when nobody needs the number (`Changes.AnyTime`). C can write there at any time, from a thread of its own too. What the address is made of can be known. Whoever adds a read through an address of C has to give it this mark.
+
+**How mistakes are noticed:** the evaluator checks both facts at each read, and does each comparison again that was left out. Random functions compare sums and differences at the ends of 64 bits. Loops with an index that goes one too far have to end at the same element, and `traces/indexes.tw` compares message, place and trace with Wasm. `tools/native_known_values_mistakes.py` has a deliberate mistake for each rule.
+
+## Types and null
+
+**Built.** The type checker has settled the type of each reference, and that there is an object where the program uses one. So our machine code does not ask again: a cast and a check for null are no instructions any more. They would only find a mistake of the compiler.
+
+**One null is real:** a function can run before the statement that binds a variable that it reads. `codegen/unbound_reads.tw` finds these reads. The start of the program is a list of statements, and a function that nothing before a binding leads to cannot run before it. A function leads to those that it calls, and to those that it takes as a value, as somebody may call these from there on, also in another task. The compiler has no such read.
+
+**Such a read stops the program, in the words of Twinkle,** for numbers too, which were 0 in silence before:
+
+```text
+error: `count` has no value yet
+ --> app.tw:4:27
+  |
+4 |   for i in 0..n { s = s + count * i }
+  |                           ^^^^^^^^^
+  = help: it gets its value in line 11, and `size` runs before that
+```
+
+A variable that can be read too early has a second one, which says whether it has its value, and the read asks that one first. All others cost nothing. The check is made before the program is linked, from usual instructions, so Wasm, C and our machine code need to know nothing about it. One thing is special: if tasks run at the same time, who sees the sign also has to see the value, so it is written with release and read with acquire.
+
+**Everything else that is null is asked for by the program itself:** `None` where it is null, strings and tables that are made when they are first needed, and keys that were removed. A function of C that returns null without an option in its type is stopped by the code around the call.
+
+**Tests still ask.** `references.Program` has `checks_references`, and the evaluator of SSA and `make_whole_program ... known` set it. With it every cast and every check is there, and each program of `machine_code_programs` and the compiler itself run like that too. Instructions by hand with wrong casts only run like that. All programs also run with a collection at each allocation, without the checks.
+
+What it gave, in the whole process:
+
+| | Types: instructions | Types and null: instructions | Cycles |
+| --- | --- | --- | --- |
+| The compiler | -5.4% | -7.3% | -3% |
+| `calls` | -9.2% | -13.8% | -12% |
+| `number_loops` | -8.5% | -12.8% | -5% |
+| `parser` | -8.9% | -12.2% | -2% |
+| `dicts` | -7.0% | -9.9% | -4% |
+| `sorting` | -4.0% | -8.9% | -3% |
+| `tail_calls` | -4.4% | -7.8% | in the noise |
+| `string_search` | -5.1% | -7.6% | in the noise |
+| `vector_updates` | -4.7% | -7.4% | -5% |
+| `dict_updates_string`, `dict_updates_int` | -4.3%, -3.6% | -6.5%, -5.7% | in the noise |
+| `strings` | -2.2% | -4.2% | in the noise |
+| `records`, `awfy` | -1.2%, -1.1% | -3.7%, -3.7% | -1% |
+| of `awfy`: `bounce` | -7.1% | -10.7% | -8% |
+| of `awfy`: `sieve` | 0.0% | -8.8% | -4% |
+| of `awfy`: `towers` | +3.7% | +2.1% | +2% |
+
+**Making the code costs less,** since a check that is never made needs no block, no name and no register. The index checks had added 4% to 5% for the compiler, so this is more than paid back:
+
+| From the source to the code | M instructions before | Types | Types and null |
+| --- | --- | --- | --- |
+| The compiler | 138,803 | -6.4% | **-12.4%** |
+| `awfy` | 1,623 | -3.7% | **-6.1%** |
+| A program that only prints | 476 | +0.1% | -0.5% |
+
+The code of the compiler is 11.9% smaller, and that of `awfy` 9.6%.
+
+**Why `towers` needs 2.1% more.** What puts functions in place of calls sees their real size now, and most are smaller. So it decides otherwise in some places. In `towers` the slow way of `drop_last` was in place inside `move_top`, and is a call now, which saves and restores registers each time. Other limits were tried again with `inlining_limits.py`: 20 is still right. 26 makes programs 0.4% faster and the work to compile 1.4% more, 32 makes them 1.0% faster, and the work 7% and the code 10% more.
+
+**How mistakes are noticed:** `tools/unbound_reads_mistakes.py` has the mistakes in which reads are checked and what is said, and `native_codegen_mistakes.py` the ones of tests that do not ask any more. `traces/unbound.tw` compares message, place and trace of all kinds of values with Wasm, for C and for our machine code.
+
+### The count after it
+
+| In % of all instructions | `vector_updates` | `dict_updates_int` | `dict_updates_string` | `records` | `number_loops` | `sorting` | `dicts` | `parser` | `tail_calls` | `calls` | `strings` | `string_search` | `awfy` | The compiler |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. All checks of an index | 6.5 | 6.8 | 10.7 | 1.3 | 11.7 | 10.6 | 13.1 | 5.8 | 3.7 | 4.9 | 2.2 | 5.7 | 6.2 | 4.4 |
+| 1c. What one check before a loop could do | 0.2 | 2.8 | 2.0 | 0.4 | 0.0 | 7.6 | 2.1 | 0.2 | 0.0 | 0.0 | 0.2 | 0.8 | 0.1 | 1.2 |
+| 1d. What only the code around an array asks, not the program | 4.9 | 6.4 | 10.2 | 0.8 | 6.7 | 10.1 | 13.0 | 5.2 | 1.5 | 4.4 | 2.2 | 5.4 | 2.3 | 3.6 |
+
+**Row 1d is new, and changes the order.** A wrong index of a program, in `xs[i]` or a string, ends with an error of its own, "index 7 out of bounds for length 2". That check is explicit and stays. The second one belongs to the array below it. Wasm makes it at each access, and our machine code too. It can only fail if the code of the runtime itself is wrong, for vectors, dicts and strings. So it is like a wrong type: a mistake of ours and not of the program.
+
+**Proposal, not decided:** leave these out like the checks of types, and keep them in all tests. It wins more than a check before a loop, in all programs, and makes compiling cheaper, where a loop in two versions would make it dearer. What speaks against it: the type checker proves types, but nobody proves the runtime. Types, null and the program's own index would still be right, and yet a mistake in the trees of vectors would silently read or write other memory in the programs of users, where it stops today. The linear memory of `Buffer` keeps its checks in any case, since there the program gives the address.
+
 ## Rules
 
 - **Count first.** For each row: how many checks, calls and reads it would remove, weighted by how often they run, in the benchmarks and the compiler, after inlining. Removing repeated reads sounded good as well, and brought nothing for the C backend. A fact that nobody uses is not kept.
@@ -92,11 +195,12 @@ What the searches cost, in percent of all instructions: `parser` 23.3, `dicts` 7
 
 ## Steps
 
-The order from before the count. The proposal above is not decided.
+The author agreed to this order on January 1, 2027. Each step has its own tests, mistakes and measurement, and is removed again if its gain is lost in the noise.
 
-1. Count all rows after inlining, and put them into a new order if the numbers say so. **Done, see above.**
-2. Ranges, first without loops: from constants, lengths and the questions that were answered on the way.
-3. Ranges in loops, for a variable that goes up by a fixed step to a limit.
-4. Pure functions, worked out once for the whole program, and equal calls.
-5. Types, null and variants, as far as the count shows that checks are left.
-6. Objects that do not leave, after a design of their own.
+1. Count all rows after inlining. **Done.**
+2. Regular trees for vectors of references, and count again. **Done, and in `main`:** the order stayed the same.
+3. Checks of an index that cannot fail, without looking at loops as a whole: the array of a vector, what was asked on the way, constants, and equal reads without a call between. **Done,** see [above](#index-checks-that-cannot-fail).
+4. Types and null that the type checker has settled, above all behind `get`. **Done,** see [above](#types-and-null).
+5. One check before a loop. **Left out.** It needs each such loop twice, one without checks and one with them for when the question before it says no. That is more code and more work to compile, in every program. After the steps before it, only `sorting` would gain much, 7.6% of its instructions, the dicts 2% to 3%, and all others next to nothing. Most of it is checks that [only the runtime asks](#the-count-after-it) as well.
+
+Using the result of an equal pure call again is dropped as an idea for speed. Literals of strings as finished objects, `retire` once, and objects that stay in their function come later.

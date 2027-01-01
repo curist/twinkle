@@ -18,9 +18,10 @@ use compiler.codegen.native.memory
 use compiler.codegen.native.objects.{objects_of}
 use compiler.codegen.native.references
 use compiler.codegen.native.references.{Program}
-use compiler.codegen.native.ssa.{Arithmetic, Function, Kind, Signature, TrapReason, Value}
+use compiler.codegen.native.ssa.{Arithmetic, BlockId, Function, Kind, Signature, TrapReason, Value}
 use compiler.codegen.native.unused.{without_unused}
 use compiler.codegen.refs.{inside}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, ImportDef, Instr, ValType}
 
 pub type Signatures = Dict<String, Signature>
@@ -51,6 +52,7 @@ pub fn program_of(linked: LinkedModule) Program {
     constants,
     objects: objects_of(linked.types),
     switches: linked.switches,
+    checks_references: false,
   }
 }
 
@@ -147,6 +149,28 @@ fn check_division(b: Making, kind: Kind, smallest: Int, quotient: Bool) Making {
     b = .trap_if_top(.QuotientTooLarge)
   }
   b
+}
+
+/// The result of two numbers of 64 bits, if it fits. `stop` never returns. It gets the result of a sum or a difference in place of the left operand,
+/// so that a loop that counts does not have to keep the number before.
+fn calculate_or_stop(b: Making, op: Arithmetic, stop: String) Making {
+  (x, y) := (b.peek(1), b.peek(0))
+  b = .calculate(.Int64, op)
+  result := b.peek(0)
+  left := if op == .Mul {
+    x
+  } else {
+    result
+  }
+  (after, overflows) := b.made(.Int32, .Overflows(op, x, y))
+  fails := after.next()
+  fits := BlockId.{ id: fails.id + 1 }
+  after
+    .end_with(.Branch(overflows, fails, fits))
+    .begin([])
+    .add_step([], .Call(.Known(stop), [left, y]))
+    .end_with(.Never)
+    .begin([])
 }
 
 fn divide(b: Making, kind: Kind, op: Arithmetic) Making {
@@ -274,9 +298,9 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .I64Mul => .Ok(b.calculate(.Int64, .Mul)),
     .I64DivS => .Ok(divide(b, .Int64, .DivSigned)),
     .I64RemS => .Ok(divide(b, .Int64, .RemSigned)),
-    .I64AddChecked => unsupported("i64.add with a check"),
-    .I64SubChecked => unsupported("i64.sub with a check"),
-    .I64MulChecked => unsupported("i64.mul with a check"),
+    .I64AddChecked => .Ok(calculate_or_stop(b, .Add, int_overflow.add_does_not_fit)),
+    .I64SubChecked => .Ok(calculate_or_stop(b, .Sub, int_overflow.sub_does_not_fit)),
+    .I64MulChecked => .Ok(calculate_or_stop(b, .Mul, int_overflow.mul_does_not_fit)),
     .I64And => .Ok(b.calculate(.Int64, .And)),
     .I64Or => .Ok(b.calculate(.Int64, .Or)),
     .I64Xor => .Ok(b.calculate(.Int64, .Xor)),
@@ -325,12 +349,12 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     // References
     .RefNull(ht) => .Ok(b.push_typed(.Ref(true, ht), .ConstInt(0))),
     .RefIsNull => .Ok(b.push_op(.Reference, .ConstInt(0)).compare(.Equal)),
-    .RefAsNonNull => .Ok(references.check_null(b, b.peek(0))),
+    .RefAsNonNull => .Ok(ctx.program.check_null(b, b.peek(0))),
     .RefEq => .Ok(b.compare(.Equal)),
     .RefCast(nullable, ht) => ctx.program.cast(b, nullable, ht),
     .RefTest(nullable, ht) => ctx.program.test(b, nullable, ht),
-    .I31GetS => .Ok(references.small_number(b, .ShiftRight)),
-    .I31GetU => .Ok(references.small_number(b, .ShiftRightUnsigned)),
+    .I31GetS => .Ok(ctx.program.small_number(b, .ShiftRight)),
+    .I31GetU => .Ok(ctx.program.small_number(b, .ShiftRightUnsigned)),
     // Like `tw_i31`. `Void` is one of these, where it needs a value.
     .RefI31 => .Ok(
       b
@@ -356,7 +380,7 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .ArraySet(sym) => arrays.set(ctx.program, b, sym),
     .ArrayCompareSwap(sym) => arrays.compare_and_swap(ctx.program, b, sym),
     .StructCompareSwap(sym, i) => ctx.program.struct_swap(b, sym, i),
-    .ArrayLen => .Ok(arrays.length(b)),
+    .ArrayLen => .Ok(arrays.length(ctx.program, b)),
     .ArrayCopy(to, from) => arrays.copy(ctx.program, b, to, from),
     .GlobalGet(sym) => ctx.program.global_get(b, sym),
     .GlobalSet(sym) => ctx.program.global_set(b, sym),

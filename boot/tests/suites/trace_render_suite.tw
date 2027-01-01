@@ -105,6 +105,25 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "says what can be done about it below the source",
+      fn() {
+        message := "boom\nhelp: do it\nhelp: or not"
+        out := trace.render_trace(sample(), [frame_at(110, "deeper")], message, plain(), root)
+        try assert.str_contains(out, "error: boom\n --> ")
+        try assert.str_contains(out, "^\n  = help: do it\n  = help: or not\n\n")
+
+        // Without the source it stays in the message.
+        lost := trace.render_trace(
+          sample_at(missing_rel_path),
+          [frame_at(110, "deeper")],
+          message,
+          plain(),
+          root,
+        )
+        assert.str_contains(lost, "error: ${message}\n\n")
+      },
+    )
+    .test(
       "appends an ordered backtrace of resolved frames",
       fn() {
         frames: Vector<Frame> = [frame_at(110, "deeper"), frame_at(100, "main")]

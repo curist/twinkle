@@ -96,9 +96,22 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
 > {
   c.code = []
   c.span = b.span
-  (chosen, end) := try ctx.end(c, b.end)
+  last := b.steps.len()
+  (chosen, end) := case ctx.call_for_good(c, b) {
+    .Some(c) => {
+      last = .dec()
+      (c, .Leaves)
+    },
+    .None => case ctx.overflow_at_end(c, b) {
+      .Some((c, end)) => {
+        last = last - 2
+        (c, end)
+      },
+      .None => try ctx.end(c, b.end),
+    },
+  }
   c = chosen
-  for back in 0..b.steps.len() {
+  for back in b.steps.len() - last..b.steps.len() {
     step := b.steps[b.steps.len() - 1 - back]
     if step.op.can_be_left_out() and !c.needs_one_of(step.results) {
       continue
@@ -132,6 +145,60 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
       })
     })
   .Ok((c, .{ params, code, end }))
+}
+
+/// A function that is called last and never returns. Nothing behind it has to come back, so the call needs no frame, and no value is kept over it.
+fn call_for_good(ctx: Context, c: Choosing, b: Block) Choosing? {
+  never_returns := case b.end {
+    .Never => true,
+    .Trap(reason) => reason == .Unreachable,
+    _ => false,
+  }
+  step := try b.steps.last()
+  (sym, args) := case step.op {
+    .Call(.Known(sym), args) => (sym, args),
+    _ => return .None,
+  }
+  to := ctx.places(args)
+  if !never_returns or bytes_on_stack(to) > 0 {
+    return .None
+  }
+  c.span = step.span
+  .Some(c.write([.CallForGood(sym, real_ones(to))]).hand_over(args, to))
+}
+
+/// A block that calculates, and goes somewhere else if the result does not fit. The instruction that calculates answers that as well.
+fn overflow_at_end(ctx: Context, c: Choosing, b: Block) (Choosing, SelectedEnd)? {
+  n := b.steps.len()
+  (v, yes, no) := case b.end {
+    .Branch(v, yes, no) => (v, yes, no),
+    _ => return .None,
+  }
+  if n < 2 or c.needed[v.id] or b.steps[n - 1].results != [v] {
+    return .None
+  }
+  (op, x, y) := case b.steps[n - 1].op {
+    .Overflows(op, x, y) => (op, x, y),
+    _ => return .None,
+  }
+  calculates := b.steps[n - 2]
+  if calculates.op != .Calculate(op, x, y) {
+    return .None
+  }
+  result := calculates.results[0]
+  c.span = calculates.span
+  (after, code, condition) := ctx.calculate_with_flags(
+    c,
+    op,
+    if c.needed[result.id] {
+      .Some(of(result))
+    } else {
+      .None
+    },
+    x,
+    y,
+  )
+  .Some((after.write(code.append(.JumpIf(condition.opposite(), no))), .Splits([no], yes)))
 }
 
 // ── Writing ────────────────────────────────────────────────────────────
@@ -213,6 +280,7 @@ fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Co
         (after, code) := ctx.compare(c, a, b)
         return (after, code, condition_of(how, ctx.f.kind_of(a)))
       },
+      .Overflows(op, a, b) => return ctx.calculate_with_flags(c, op, .None, a, b),
       .Calculate(_, _, _) => case ctx.joined(v) {
         .Some(j) => return ctx.joined_flags(c, j),
         .None => {},
@@ -400,6 +468,10 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
     },
     .CalculateFloat(op, a, b) => .Ok(c.need([a, b]).write([.Floats(floats(op), d, of(a), of(b))])),
     .Convert(op, a) => .Ok(ctx.convert(c, op, s.results[0], a)),
+    .Overflows(_, _, _) => {
+      (after, code, condition) := ctx.flags(c, s.results[0])
+      .Ok(after.write(code.append(.Cset(d, condition))))
+    },
     .Compare(_, _, _) => {
       (after, code, condition) := ctx.flags(c, s.results[0])
       .Ok(after.write(code.append(.Cset(d, condition))))
@@ -433,7 +505,7 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
     },
     .AddressOf(sym) => .Ok(c.write([.Address(d, sym)])),
     .LastOfStack => .Ok(c.write([.LastOfStack(d)])),
-    .Read(at, width, _) => {
+    .Read(at, width, _, _) => {
       access := access_of(width)
       case ctx.name_of(c, at) {
         .Some(sym) => return .Ok(c.write([.LoadNamed(access, d, sym)])),
@@ -692,6 +764,49 @@ fn last_bit(size: Size) Int {
   }
 }
 
+/// Instructions that calculate, and the condition that holds behind them if the result does not fit 64 bits. `d` is for the result, if somebody needs it.
+fn calculate_with_flags(ctx: Context, c: Choosing, op: Arithmetic, d: Register?, a: Value, b: Value) (
+  Choosing,
+  Vector<Instruction>,
+  Condition,
+) {
+  if op == .Mul {
+    // The upper half of the product has to be what the sign of the lower half says.
+    (c1, upper) := c.need([a, b]).between(.General)
+    (c2, lower) := case d {
+      .Some(d) => (c1, d),
+      .None => c1.between(.General),
+    }
+    return (
+      c2,
+      [
+        .Three(.Mul, .X, lower, of(a), of(b)),
+        .Three(.Smulh, .X, upper, of(a), of(b)),
+        .WithFlags(.ThreeBent(.Sub, .X, .Fixed(zero), upper, lower, .RightWithSign(63))),
+      ],
+      .Ne,
+    )
+  }
+
+  // One instruction, whatever the operands are.
+  one := ctx.calculate(
+    .{ needed: c.needed, classes: c.classes, code: [], span: c.span },
+    op,
+    .X,
+    d.unwrap_or(.Fixed(zero)),
+    a,
+    b,
+  )
+  c.needed = one.needed
+  code: Vector<Instruction> = collect step in one.code.flat_map(fn(group) { group._0 }) {
+    case step {
+      .Run(i) => .WithFlags(i),
+      .Together(_) => error("internal: a sum is one instruction"),
+    }
+  }
+  (c, code, .Vs)
+}
+
 fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register, a: Value, b: Value) Choosing {
   with_number := fn(how: WithNumber, a: Value, n: Int) {
     c.need([a]).write([.Number(how, size, d, of(a), n)])
@@ -733,7 +848,11 @@ fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register,
     },
     .Sub => case ctx.small(b) {
       .Some(n) => with_number(.SubNumber, a, n),
-      .None => maybe_bent(.Sub),
+      .None => if ctx.constant(a) == .Some(0) {
+        c.need([b]).write([.Three(.Sub, size, d, .Fixed(zero), of(b))])
+      } else {
+        maybe_bent(.Sub)
+      },
     },
     .Mul => three(.Mul),
     .DivSigned => three(.Sdiv),
@@ -914,7 +1033,7 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       call: Instruction = .TailCall(target(callee), real_ones(to), on_stack, ctx.on_stack())
       .Ok((c.write([call]).hand_over_to(callee, args, to), .Leaves))
     },
-    .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)))]), .Leaves)),
+    .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)), [])]), .Leaves)),
     .Never => .Ok((c.write([.Brk(0)]), .Leaves)),
   }
 }

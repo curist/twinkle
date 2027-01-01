@@ -1,0 +1,49 @@
+//! Which arrays have room for all elements that their object counts.
+//!
+//! An array can be longer than what is in it, but never shorter. So whoever has compared an index with the number of elements need not compare it with
+//! the length of the array too. All code of the runtime keeps to this at each step: an object gets a longer array before it counts more elements.
+
+use compiler.codegen.runtime.arr.{pv_TAIL_LEN}
+use compiler.codegen.runtime.owned_vec.{
+  family_boxed, flat_families, own_FLAT, pv_LEN, pv_OWN, pv_SHIFT, pv_TAIL,
+}
+use compiler.codegen.runtime.string_layout.{get_BYTES, get_LENGTH, t_STRING}
+use compiler.codegen.wasm_ir.{Instr}
+
+/// Fields of one object. None of `all_lengths` is ever negative. If `flat` is not empty, it only holds while one of these fields has that number: else
+/// the vector is a tree, and the array is only the end of it.
+pub type Counted = .{ array: Int, length: Int, flat: Vector<(Int, Int)>, all_lengths: Vector<Int> }
+
+/// By the name of a type in a linked program.
+pub fn counted_arrays() Dict<String, Counted> {
+  out: Dict<String, Counted> = Dict.new()
+  out[t_STRING] = .{
+    array: field_of(get_BYTES),
+    length: field_of(get_LENGTH),
+    flat: [],
+    all_lengths: [field_of(get_LENGTH)],
+  }
+  for f in flat_families().append(family_boxed()) {
+    out[f.mutvec] = .{ array: 0, length: 1, flat: [], all_lengths: [1] }
+    out[f.vec] = .{
+      array: pv_TAIL,
+      length: pv_LEN,
+      flat: [(pv_SHIFT, 0), (pv_OWN, own_FLAT)],
+      all_lengths: [pv_LEN],
+    }
+  }
+  out[family_boxed().vec] = .{
+    array: pv_TAIL,
+    length: pv_TAIL_LEN,
+    flat: [],
+    all_lengths: [pv_LEN, pv_TAIL_LEN],
+  }
+  out
+}
+
+fn field_of(get: Instr) Int {
+  case get {
+    .StructGet(_, field) => field,
+    _ => error("internal: a field is read by another instruction"),
+  }
+}

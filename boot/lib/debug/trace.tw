@@ -21,6 +21,7 @@
 //! inventing a location.
 
 use lib.source.render
+use lib.source.render.{Excerpt}
 use lib.source.report.{RenderConfig}
 
 use .demangle.{demangle_frame_name}
@@ -125,13 +126,24 @@ pub fn render_frames(
   } else {
     resolved
   }
-  head := render.headline(config, .Error, message)
+
+  // What can be done about it goes below the source, as in an error of the compiler.
+  parts := message.split("\nhelp: ")
   source := case chosen.find(fn(rf) { rf.location.is_some() }).and_then(fn(rf) { rf.location }) {
-    .Some(at) => source_lines(at, config, source_root),
+    .Some(at) => source_lines(at, parts.drop_first(), config, source_root),
     .None => [],
   }
   bt := fold_calls(backtrace_lines(chosen), cut_off)
 
+  head := render.headline(
+    config,
+    .Error,
+    if source.len() > 0 {
+      parts[0]
+    } else {
+      message
+    },
+  )
   cond {
     bt.len() == 0 => no_trace_note(head),
     source.len() > 0 => "${head}\n${source.join("\n")}\n\n${bt.join("\n")}",
@@ -140,13 +152,14 @@ pub fn render_frames(
 }
 
 // Empty if the file cannot be read, or does not have this line any more.
-fn source_lines(at: FrameLoc, config: RenderConfig, source_root: String) Vector<String> {
+fn source_lines(at: FrameLoc, helps: Vector<String>, config: RenderConfig, source_root: String) Vector<
+  String,
+> {
   case symbolicate.line_of_file(source_root, at.file, at.line) {
-    .Some(text) => render.excerpt(
-      config,
-      at.file,
-      .{ text, line: at.line, column: at.column, width: at.width },
-    ),
+    .Some(text) => {
+      place := Excerpt.{ text, line: at.line, column: at.column, width: at.width }
+      render.excerpt(config, at.file, place).concat(place.helps_below(helps))
+    },
     .None => [],
   }
 }

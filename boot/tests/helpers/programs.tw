@@ -47,7 +47,7 @@ pub fn link(artifacts: PipelineArtifacts) LinkedModule {
     .AtWaits => runtime,
     .Anywhere => codegen.runtime_for(.Anywhere),
   }
-  made.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
+  made.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files)
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {

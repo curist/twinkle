@@ -89,6 +89,17 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Number(.EorNumber, .X, x(9), x(10), 0x5555555555555555), "eor x9, x10, #0x5555555555555555"),
     (.Number(.EorNumber, .X, x(11), x(12), -2), "eor x11, x12, #0xfffffffffffffffe"),
     (.Number(.EorNumber, .W, x(13), x(14), 0x70000000), "eor w13, w14, #0x70000000"),
+    (.Three(.Smulh, .X, x(1), x(2), x(3)), "smulh x1, x2, x3"),
+    (.WithFlags(.Three(.Add, .X, x(1), x(2), x(3))), "adds x1, x2, x3"),
+    (.WithFlags(.Three(.Sub, .X, x(4), x(5), x(6))), "subs x4, x5, x6"),
+    (.WithFlags(.Three(.Sub, .X, x(7), .Fixed(zero), x(8))), "subs x7, xzr, x8"),
+    (.WithFlags(.ThreeBent(.Add, .X, x(9), x(10), x(11), .Left(3))), "adds x9, x10, x11, lsl #3"),
+    (
+      .WithFlags(.ThreeBent(.Sub, .X, .Fixed(zero), x(12), x(13), .RightWithSign(63))),
+      "subs xzr, x12, x13, asr #63",
+    ),
+    (.WithFlags(.Number(.AddNumber, .X, x(14), x(15), 4095)), "adds x14, x15, #4095"),
+    (.WithFlags(.Number(.SubNumber, .X, .Fixed(zero), x(1), 1)), "subs xzr, x1, #1"),
     (.Msub(.X, x(1), x(2), x(3), x(4)), "msub x1, x2, x3, x4"),
     (.Msub(.W, x(5), x(6), x(7), x(8)), "msub w5, w6, w7, w8"),
     (.Floats(.Fadd, d(1), d(2), d(3)), "fadd d1, d2, d3"),
@@ -142,11 +153,16 @@ fn samples(register: fn(Int) Register) Vector<(Instruction, String)> {
     (.Cset(x(10), .Ls), "cset w10, ls"),
     (.Cset(x(11), .Mi), "cset w11, mi"),
     (.Cset(x(12), .Pl), "cset w12, pl"),
+    (.Cset(x(13), .Vs), "cset w13, vs"),
+    (.Cset(x(14), .Vc), "cset w14, vc"),
+    (.Ccmp(.X, x(1), x(2), .Vc, .Vs), "ccmp x1, x2, #1, vc"),
+    (.Ccmp(.X, x(1), x(2), .Vs, .Vc), "ccmp x1, x2, #0, vs"),
     (.Csel(.X, x(1), x(2), x(3), .Gt), "csel x1, x2, x3, gt"),
     (.Csel(.W, x(4), x(5), x(6), .Lo), "csel w4, w5, w6, lo"),
     (.Fcsel(d(1), d(2), d(3), .Mi), "fcsel d1, d2, d3, mi"),
     (.JumpIf(.Eq, to(5)), "b.eq #20"),
     (.JumpIf(.Pl, to(103)), "b.pl #-12"),
+    (.JumpIf(.Vc, to(7)), "b.vc #28"),
     (.JumpIfZero(.X, x(1), to(2)), "cbz x1, #8"),
     (.JumpIfZero(.W, x(2), to(101)), "cbz w2, #-4"),
     (.JumpIfNotZero(.X, x(3), to(4)), "cbnz x3, #16"),
@@ -270,7 +286,7 @@ no_frame: Allocated<Instruction> = .{
       ],
       next: .Some(to(1)),
     },
-    .{ code: [(.Runs(.CallForGood("c g")), nowhere)], next: .None },
+    .{ code: [(.Runs(.CallForGood("c g", [])), nowhere)], next: .None },
     .{ code: [(.Runs(.Return([], 0)), nowhere)], next: .None },
   ],
 }
@@ -710,11 +726,11 @@ fn test_registers_and_calls() Result<Void, String> {
   assert.ok(all.contains(floating(31)), "nothing is said about d31")
 }
 
-/// What becomes of a function that asks for the condition, up to the jump. `x`, `y` and `z` are its parameters, the last one a float.
+/// What becomes of a function that asks for the condition, up to the jump. Its parameters are `x`, `y`, and two floats, `z` and `u`.
 fn asked(condition: Vector<Instr>) Result<Vector<Instruction>, String> {
   f := FuncDef.{
     name: "f",
-    params: [.I64, .I64, .F64],
+    params: [.I64, .I64, .F64, .F64],
     results: [.I64],
     locals: [],
     body: condition.append(.If(.Some(.I64), [.I64Const(1)], [.I64Const(2)])),
@@ -736,9 +752,10 @@ fn test_two_conditions_need_one_jump() Result<Void, String> {
   x := Register.Wanted(0)
   y := Register.Wanted(1)
   z := Register.Wanted(2)
+  u := Register.Wanted(3)
   less: Vector<Instr> = [.LocalGet(0), .I64Const(3), .I64LtS]
   same: Vector<Instr> = [.LocalGet(1), .I64Const(4), .I64Eq]
-  above: Vector<Instr> = [.LocalGet(2), .LocalGet(2), .F64Gt]
+  above: Vector<Instr> = [.LocalGet(2), .LocalGet(3), .F64Gt]
   first := Instruction.CmpNumber(.X, x, 3)
   for expected, i in [
     ([less, same, [.I32And]], [first, .CcmpNumber(.X, y, 4, .Lt, .Ne), .JumpIf(.Ne, to(2))]),
@@ -751,10 +768,10 @@ fn test_two_conditions_need_one_jump() Result<Void, String> {
       [less, same, [.I32Eqz, .I32And]],
       [first, .CcmpNumber(.X, y, 4, .Lt, .Eq), .JumpIf(.Eq, to(2))],
     ),
-    ([less, above, [.I32And]], [first, .Fccmp(z, z, .Lt, .Le), .JumpIf(.Le, to(2))]),
+    ([less, above, [.I32And]], [first, .Fccmp(z, u, .Lt, .Le), .JumpIf(.Le, to(2))]),
     (
       [less, same, [.I32And], above, [.I32Or]],
-      [first, .CcmpNumber(.X, y, 4, .Lt, .Ne), .Fccmp(z, z, .Ne, .Gt), .JumpIf(.Le, to(2))],
+      [first, .CcmpNumber(.X, y, 4, .Lt, .Ne), .Fccmp(z, u, .Ne, .Gt), .JumpIf(.Le, to(2))],
     ),
   ] {
     (condition, instructions) := expected

@@ -23,6 +23,8 @@ void tw_check_shared(tw_ref value);
 #define TW_SHARED(place) (place)
 #endif
 #define TW_PUBLISH(place, v) TW_PUBLISH_((place), v)
+// A number that says that something else has its value. Nothing leads from the one to the other, so the processor has to keep the order.
+#define TW_READ_SIGN(place) __atomic_load_n(&(place), __ATOMIC_ACQUIRE)
 #define TW_PUBLISH_(place, v)                                                                  \
   ({                                                                                           \
     __typeof__(place) v_ = (v);                                                                \

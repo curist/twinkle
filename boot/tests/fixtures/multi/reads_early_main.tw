@@ -1,0 +1,16 @@
+//! Fixture: functions of two files that read variables. Only the one in this file runs too early.
+
+use .reads_early_lib as lib
+
+fn total(rounds: Int) Int {
+  sum := lib.count(rounds)
+  for i in 0..rounds {
+    println(numbers[i])
+    sum = sum + numbers[i]
+  }
+  sum
+}
+
+println(total(2))
+numbers := [1, 2]
+println(total(2))

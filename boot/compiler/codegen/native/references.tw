@@ -28,6 +28,15 @@ pub type Program = .{
   constants: Dict<String, Int>,
   objects: Objects,
   switches: Switches,
+  // For tests. The type checker has settled the type of each reference, and that it is not null where an object is used. So a cast only says what is
+  // known here and nowhere else. If that is wrong, the compiler has made a mistake, and with this the program stops there. Else it would
+  // read memory that is something else. A variable without a value is another matter, see `codegen/unbound_reads.tw`.
+  checks_references: Bool,
+}
+
+pub fn with_checked_references(p: Program) Program {
+  p.checks_references = true
+  p
 }
 
 pub fn at(base: Value, offset: Int) Address {
@@ -39,9 +48,12 @@ fn is_null(b: Making, v: Value) Making {
   b.push(v).push_op(.Reference, .ConstInt(0)).compare(.Equal)
 }
 
-/// Traps if `v` is null, unless that is known.
-pub fn check_null(b: Making, v: Value) Making {
+/// `v` is the address of an object from here on. Only a mistake of the compiler can make it null.
+pub fn check_null(p: Program, b: Making, v: Value) Making {
   ty := b.type_of(v)
+  if !p.checks_references {
+    return b.learn(v, non_null(ty))
+  }
   if !is_nullable(ty) {
     return b
   }
@@ -61,7 +73,7 @@ fn is_small_number(b: Making, v: Value) Making {
 
 /// Whether an object is of the type with this shape, or of one of its subtypes.
 fn is_object_of(b: Making, v: Value, s: Shape) Making {
-  b = .push_op(.Int32, .Read(at(v, 0), .Bytes4, .Never))
+  b = .push_op(.Int32, .Read(at(v, 0), .Bytes4, .Never, .Anything))
   b = .push_op(.Int32, .ConstInt(objects.type_mask)).calculate(.Int32, .And)
   b = .push_op(.Int32, .ConstInt(s.id))
   if s.last == s.id {
@@ -100,12 +112,13 @@ pub fn cast(p: Program, b: Making, nullable: Bool, ht: HeapType) Result<Making, 
     if nullable {
       b
     } else {
-      check_null(b, v)
+      p.check_null(b, v)
     }
   }
   check := fn(right: fn(Making) Making) Result<Making, String> {
     checked := fn(b: Making) Making { opposite(right(b)).trap_if_top(.IllegalCast) }
     done := cond {
+      !p.checks_references => b,
       !is_nullable(ty) => checked(b),
       nullable => try is_null(b, v).fork(
         .None,
@@ -116,7 +129,7 @@ pub fn cast(p: Program, b: Making, nullable: Bool, ht: HeapType) Result<Making, 
           .Ok(checked(b))
         },
       ),
-      _ => checked(is_null(b, v).trap_if_top(.IllegalCast)),
+      _ => checked(is_null(b, v).trap_if_top(.CastOfNull)),
     }
     .Ok(done.learn(v, .Ref(nullable and is_nullable(ty), ht)))
   }
@@ -228,8 +241,9 @@ pub fn test(p: Program, b: Making, nullable: Bool, ht: HeapType) Result<Making, 
 }
 
 /// The number in place of the reference to it. The shift says whether it has a sign.
-pub fn small_number(b: Making, shift: Arithmetic) Making {
-  check_null(b, b.peek(0))
+pub fn small_number(p: Program, b: Making, shift: Arithmetic) Making {
+  p
+    .check_null(b, b.peek(0))
     .convert(.Int64, .AsAddress)
     .convert(.Int32, .LowerHalf)
     .push_op(.Int32, .ConstInt(1))
@@ -279,10 +293,13 @@ fn in_state(last: Value, what: InState) Address {
 /// is made. Like `tw_allocate`: objects lie one after the other in the room that the thread has, and only when that is full does it take a call. The size is a multiple of 8.
 pub fn allocate(b: Making, size: Int, header: Int) Result<Making, String> {
   (b1, last) := b.made(.Int64, .LastOfStack)
-  (b2, object) := b1.made(.Int64, .Read(in_state(last, .NextObject), .Bytes8, .Sometimes))
+  (b2, object) := b1.made(
+    .Int64,
+    .Read(in_state(last, .NextObject), .Bytes8, .Sometimes, .Anything),
+  )
   b = b2.push(object).push_op(.Int64, .ConstInt(size)).calculate(.Int64, .Add)
   behind := b.peek(0)
-  b = .push_op(.Int64, .Read(in_state(last, .EndOfRoom), .Bytes8, .Sometimes))
+  b = .push_op(.Int64, .Read(in_state(last, .EndOfRoom), .Bytes8, .Sometimes, .Anything))
   made := try b
     .compare(.LessEqualUnsigned)
     .fork(
@@ -322,9 +339,14 @@ pub fn struct_new(p: Program, b: Making, sym: String) Result<Making, String> {
 pub fn struct_get(p: Program, b: Making, sym: String, field: Int) Result<Making, String> {
   f := p.objects.shape(sym).fields[field]
   object := b.peek(0)
-  b = check_null(b, object).drop_operands(1)
+  b = p.check_null(b, object).drop_operands(1)
   how := shared.reading_field(f.def, p.switches)
-  .Ok(b.push_typed(unpacked(f.def.ty), how.read(at(object, f.offset), f.width, changes(f.def))))
+  .Ok(
+    b.push_typed(
+      unpacked(f.def.ty),
+      how.read(at(object, f.offset), f.width, changes(f.def), f.holds),
+    ),
+  )
 }
 
 /// Of a number that was a byte.
@@ -341,7 +363,7 @@ pub fn struct_set(p: Program, b: Making, sym: String, field: Int) Result<Making,
   object := b.peek(1)
   v := b.peek(0)
   try can_write(f.def)
-  b = check_null(b, object).drop_operands(2)
+  b = p.check_null(b, object).drop_operands(2)
   shared.write(b, shared.writing_field(f.def, p.switches), at(object, f.offset), f.width, v)
 }
 
@@ -365,7 +387,7 @@ pub fn struct_swap(p: Program, b: Making, sym: String, field: Int) Result<Making
   f := p.objects.shape(sym).fields[field]
   object := b.peek(2)
   try can_write(f.def)
-  b = swap(check_null(b, object), at(object, f.offset), f.width)
+  b = swap(p.check_null(b, object), at(object, f.offset), f.width)
   done := b.peek(0)
   .Ok(b.drop_operands(2).push(done))
 }
@@ -396,7 +418,12 @@ pub fn global_get(p: Program, b: Making, sym: String) Result<Making, String> {
     _ => .Sometimes,
   }
   (after, place) := try place_of_global(b, g)
-  .Ok(after.push_typed(g.ty, .Read(place, objects.width_of(g.ty), how)))
+  .Ok(
+    after.push_typed(
+      g.ty,
+      shared.reading_global(g, p.switches).read(place, objects.width_of(g.ty), how, .Anything),
+    ),
+  )
 }
 
 pub fn global_set(p: Program, b: Making, sym: String) Result<Making, String> {

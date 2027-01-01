@@ -4,7 +4,7 @@ trace_check.py, which does the same for programs through C.
 
     tools/native/machine_code_traces.py [--mistakes]
 
-`--mistakes` puts mistakes into the code generator, which traces/in_place.tw and callers.tw have to notice: functions that went in place of calls are in the trace like all
+`--mistakes` puts mistakes into the code generator, which traces/in_place.tw, callers.tw and unbound.tw have to notice: functions that went in place of calls are in the trace like all
 others. The suite machine_code_traces has the mistakes in the tables. Only on macOS with arm64.
 """
 import argparse
@@ -60,7 +60,7 @@ def missed(folder, pool):
         with tempfile.TemporaryDirectory() as copy:
             changed_compiler(copy, [change])
             check.make = [TWK, 'run', f'{copy}/boot/tests/make_whole_program.tw', '--']
-            noticed = [p.split('\n')[0] for program in ('in_place.tw', 'callers.tw') for p in attempt(check.compared, program, BUILD)]
+            noticed = [p.split('\n')[0] for program in ('in_place.tw', 'callers.tw', 'unbound.tw') for p in attempt(check.compared, program, BUILD)]
         missed += not noticed
         print(f'{"ok    " if noticed else "MISSED"} {name}: {len(noticed)} traces{", like " + noticed[0] if noticed else ""}', flush=True)
     return missed

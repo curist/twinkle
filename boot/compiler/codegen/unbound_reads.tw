@@ -1,0 +1,390 @@
+//! Reads of top-level variables that may have no value yet.
+//!
+//! A function can run before the statement that binds a variable that it reads. No value is right there, so the program stops, says which variable
+//! it is and where that gets its value. Only such reads are checked, and only their variables have a global that says whether they are bound. It is
+//! the same for all backends, which see nothing but usual instructions.
+//!
+//! Most functions only run when all that they read is bound. The start of the program says which: its statements run one after the other, and a function
+//! that nothing before a binding leads to cannot run before it. A function leads to those that it calls and to those that it takes as a value, as
+//! someone else may call these at any time from there on. The host gets no function before the start has ended.
+
+use compiler.artifacts.{DebugFile}
+use compiler.codegen.enclosing_function.{name_at}
+use compiler.codegen.refs.{Refs, fold_refs, inside}
+use compiler.codegen.runtime.string_layout.{string_of_text}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr, WasmModule}
+use compiler.lower_core.top_level_bindings.{is_stale_flag}
+use compiler.parts
+use lib.source.span.{Span}
+use lib.text.line_index
+
+/// What the code of a function leads to, and the variables that it mentions.
+type Mentions = .{ functions: Vector<String>, variables: Vector<String> }
+
+type Walk = .{
+  functions: Dict<String, FuncDef>,
+  mentions: Dict<String, Mentions>,
+  variables: Dict<String, Bool>,
+  // How many others were bound before each one that is.
+  bound: Dict<String, Int>,
+  // Where each of them is bound.
+  places: Dict<String, Span>,
+  // How many were bound when the function could run first.
+  reached: Dict<String, Int>,
+  // The functions that are statements of a file, and what they read too early themselves.
+  statements: Dict<String, Vector<String>>,
+}
+
+/// `program` is not linked yet, so that the linker finds what the checks need of the runtime. `files` say where things are.
+pub fn with_checked_reads(program: WasmModule, files: Vector<DebugFile>) WasmModule {
+  variables: Dict<String, Bool> = Dict.new()
+  for g in program.globals {
+    if is_variable_of_program(g) {
+      variables[g.name] = true
+    }
+  }
+  start := case program.start {
+    .Some(sym) => sym,
+    .None => return program,
+  }
+  if variables.len() == 0 {
+    return program
+  }
+
+  found := parts.map(program.funcs, fn(f) { mentions(f.body, variables) })
+  w := Walk.{
+    functions: Dict.new(),
+    mentions: Dict.new(),
+    variables,
+    bound: Dict.new(),
+    places: Dict.new(),
+    reached: Dict.new(),
+    statements: Dict.new(),
+  }
+  for f, i in program.funcs {
+    w.functions[f.name] = f
+    w.mentions[f.name] = found[i]
+  }
+  for g in program.globals {
+    w = .reach(mentions(g.init, variables).functions)
+  }
+  for e in program.elems {
+    w = .reach(e.func_syms)
+  }
+  w = .run(start)
+
+  early := collect f, i in program.funcs {
+    w.read_early(f.name, found[i])
+  }
+  checked: Dict<String, Bool> = Dict.new()
+  for syms in early {
+    checked = .merge(syms)
+  }
+  if checked.len() == 0 {
+    return program
+  }
+
+  c := Checks.{ files, places: w.places, messages: Dict.new(), functions: [], at: .None }
+  program.funcs = collect f, i in program.funcs {
+    if early[i].len() > 0 {
+      c.at = .None
+      (after, body) := c.with_checks(f.body, early[i])
+      c = after
+      f.body = body
+    }
+    if w.statements.has(f.name) {
+      f.body = with_signs(f.body, checked)
+    }
+    f
+  }
+  program.funcs = .concat(c.functions)
+  program.globals = .concat(
+    collect sym, _ in checked {
+      GlobalDef.{ name: bound_sign(sym), writes: .AsSign, ty: .I32, init: [.I32Const(0)] }
+    },
+  )
+  program
+}
+
+fn is_variable_of_program(g: GlobalDef) Bool {
+  case g.writes {
+    .ByTopLevel => !is_stale_flag(g.name),
+    _ => false,
+  }
+}
+
+fn mentions(body: Vector<Instr>, variables: Dict<String, Bool>) Mentions {
+  fold_refs(
+    body,
+    Mentions.{ functions: [], variables: [] },
+    fn(m, r: Refs) {
+      case r {
+        .Calls(sym, _) => m.functions = .append(sym),
+        .TakesFunction(sym) => m.functions = .append(sym),
+        // It reads no variable.
+        .Stops(_) => {},
+        .Global(sym) => if variables.has(sym) {
+          m.variables = .append(sym)
+        },
+        .Nothing => {},
+        .Bodies(_, _) => {},
+        .CallsValue(_, _) => {},
+        .Makes(_) => {},
+        .MakesFromData(_, _) => {},
+        .Uses(_) => {},
+        .Copies(_, _) => {},
+        .Tests(_) => {},
+        .NullOf(_) => {},
+      }
+      m
+    },
+  )
+}
+
+/// From here on all of `names` can run, and what they lead to.
+fn reach(w: Walk, names: Vector<String>) Walk {
+  waiting := names
+  for waiting.len() > 0 {
+    name := waiting[waiting.len() - 1]
+    waiting = .drop_last()
+    if w.reached.has(name) {
+      continue
+    }
+    case w.mentions[name] {
+      .Some(m) => {
+        w.reached[name] = w.bound.len()
+        waiting = .concat(m.functions)
+      },
+      // A function of the host.
+      .None => {},
+    }
+  }
+  w
+}
+
+/// The start of the program calls `name`. If that has statements that bind something, they are followed one by one.
+fn run(w: Walk, name: String) Walk {
+  case w.functions[name] {
+    .Some(f) => if !w.reached.has(name) and !w.statements.has(name) and w.is_part_of_start(f) {
+      w.follow(f)
+    } else {
+      w.reach([name])
+    },
+    .None => w,
+  }
+}
+
+/// Whether it binds variables, or calls functions that do, like the one that runs the statements of all files.
+fn is_part_of_start(w: Walk, f: FuncDef) Bool {
+  w.binds(f)
+    or f.body.any(fn(instr) {
+      case instr {
+        .Call(sym) => w.functions[sym].map(fn(callee) { w.binds(callee) }).unwrap_or(false),
+        _ => false,
+      }
+    })
+}
+
+fn binds(w: Walk, f: FuncDef) Bool {
+  f.body.any(fn(instr) {
+    case instr {
+      .GlobalSet(sym) => w.variables.has(sym),
+      _ => false,
+    }
+  })
+}
+
+/// A binding is never inside of another instruction. What is there may not run, so a write there says nothing. Only the first write is the binding: later
+/// a variable can be empty for a while, when nobody reads it (see `opt/module_vars.tw`).
+fn follow(w: Walk, f: FuncDef) Walk {
+  w.statements[f.name] = []
+  at: Span? = .None
+  for instr in f.body {
+    at = last_mark(instr, at)
+    case instr {
+      .Call(sym) => w = .run(sym),
+      .GlobalSet(sym) => if w.variables.has(sym) and !w.bound.has(sym) {
+        w.bound[sym] = w.bound.len()
+        case at {
+          .Some(place) => w.places[sym] = place,
+          .None => {},
+        }
+      },
+      _ => {
+        m := mentions([instr], w.variables)
+        for sym in m.variables {
+          if !w.bound.has(sym) {
+            early := w.statements[f.name].unwrap()
+            w.statements[f.name] = early.append(sym)
+          }
+        }
+        w = .reach(m.functions)
+      },
+    }
+  }
+  w
+}
+
+/// The variables that the function can read before they are bound.
+fn read_early(w: Walk, name: String, m: Mentions) Dict<String, Bool> {
+  syms := case w.statements[name] {
+    .Some(found) => found,
+    .None => {
+      // All are bound at the end of the start.
+      first := w.reached[name].unwrap_or(w.bound.len())
+      m.variables.filter(fn(sym) { w.bound[sym].unwrap_or(first) >= first })
+    },
+  }
+  early: Dict<String, Bool> = Dict.new()
+  for sym in syms {
+    early[sym] = true
+  }
+  early
+}
+
+// ── The checks ─────────────────────────────────────────────────────────
+
+type Checks = .{
+  files: Vector<DebugFile>,
+  places: Dict<String, Span>,
+  // The function that stops the program, for a variable and who reads it.
+  messages: Dict<String, String>,
+  functions: Vector<FuncDef>,
+  // Where the code that comes next is from.
+  at: Span?,
+}
+
+/// The global that says whether the variable `sym` has a value. No name in a program has a dot.
+fn bound_sign(sym: String) String {
+  "${sym}.bound"
+}
+
+fn last_mark(instr: Instr, before: Span?) Span? {
+  case instr {
+    .SpanMark(at) => .Some(at),
+    _ => inside(instr).fold(before, fn(at, i) { last_mark(i, at) }),
+  }
+}
+
+fn with_checks(c: Checks, body: Vector<Instr>, early: Dict<String, Bool>) (Checks, Vector<Instr>) {
+  out: Vector<Instr> = []
+  for instr in body {
+    case instr {
+      .SpanMark(at) => {
+        c.at = .Some(at)
+        out = .append(instr)
+      },
+      .GlobalGet(sym) => {
+        if early.has(sym) {
+          (after, stop) := c.message_for(sym)
+          c = after
+          out = .concat(
+            [
+              .GlobalGet(bound_sign(sym)),
+              .I32Eqz,
+              .Unlikely,
+              .If(.None, [.Call(stop), .Unreachable], []),
+            ],
+          )
+        }
+        out = .append(instr)
+      },
+      .If(ty, yes, no) => {
+        (after_yes, checked_yes) := c.with_checks(yes, early)
+        (after_no, checked_no) := after_yes.with_checks(no, early)
+        c = after_no
+        out = .append(.If(ty, checked_yes, checked_no))
+      },
+      .Block(label, ty, inner) => {
+        (after, checked) := c.with_checks(inner, early)
+        c = after
+        out = .append(.Block(label, ty, checked))
+      },
+      .Loop(label, ty, inner) => {
+        (after, checked) := c.with_checks(inner, early)
+        c = after
+        out = .append(.Loop(label, ty, checked))
+      },
+      _ => out = .append(instr),
+    }
+  }
+  (c, out)
+}
+
+/// Behind every write, as a variable that is only bound somewhere inside is bound as well.
+fn with_signs(body: Vector<Instr>, checked: Dict<String, Bool>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    case instr {
+      .GlobalSet(sym) => {
+        out = .append(instr)
+        if checked.has(sym) {
+          out = .append(.I32Const(1)).append(.GlobalSet(bound_sign(sym)))
+        }
+      },
+      .If(ty, yes, no) => out = .append(.If(ty, with_signs(yes, checked), with_signs(no, checked))),
+      .Block(label, ty, inner) => out = .append(.Block(label, ty, with_signs(inner, checked))),
+      .Loop(label, ty, inner) => out = .append(.Loop(label, ty, with_signs(inner, checked))),
+      _ => out = .append(instr),
+    }
+  }
+  out
+}
+
+/// The function that stops the program where `sym` is read at the current place.
+fn message_for(c: Checks, sym: String) (Checks, String) {
+  message := c.message(sym)
+  key := "${sym} ${message}"
+  case c.messages[key] {
+    .Some(name) => (c, name),
+    .None => {
+      name := "${sym}.unbound${c.functions.len()}"
+      c.messages[key] = name
+      c.functions = .append(
+        .{
+          name,
+          params: [],
+          results: [],
+          locals: [],
+          body: string_of_text(message).concat([.Call("rt_core__trap"), .Unreachable]),
+        },
+      )
+      (c, name)
+    },
+  }
+}
+
+fn message(c: Checks, sym: String) String {
+  // Behind a dot is the number of another type that it has.
+  name := sym.split("::").last().unwrap_or(sym).split(".")[0]
+  says := "`${name}` has no value yet"
+  place := c.places[sym].and_then(fn(at) { c.line_of(at) })
+  case place {
+    .Some(line) => "${says}\nhelp: it gets its value in line ${line}, and ${c.reader()} runs before that",
+    .None => says,
+  }
+}
+
+fn file_of(c: Checks, at: Span) DebugFile? {
+  c.files.find(fn(f) { f.file_id == at.file_id() })
+}
+
+/// The reads are in the same file: others that use it start later, and files that use each other have no statements.
+fn line_of(c: Checks, at: Span) Int? {
+  file := try c.file_of(at)
+  .Some(line_index.new(file.source).byte_offset_to_position(at.start(), .Utf8).line + 1)
+}
+
+/// The function that the source of the read is in. Its code may have gone in place of a call.
+fn reader(c: Checks) String {
+  name := c.at
+    .and_then(fn(at) {
+      c.file_of(at).map(fn(f) { name_at(f.functions, at.start()) })
+    })
+    .unwrap_or("")
+  case name {
+    "" => "this code",
+    "<closure>" => "this function",
+    _ => "`${name}`",
+  }
+}

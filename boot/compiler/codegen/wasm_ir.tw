@@ -221,6 +221,8 @@ pub type GlobalWrites = {
   BeforeTasks,
   /// The top level, while tasks read it.
   ByTopLevel,
+  /// The top level too, to say that something else has its value: who reads the sign sees what was written before it.
+  AsSign,
   /// Whoever needs it first. Several may do that at the same time, each with a value that is right.
   AtFirstUse,
   /// Any task, under the lock of the memory for buffers.
@@ -236,6 +238,7 @@ pub fn is_variable(global: GlobalDef) Bool {
     .Never => false,
     .BeforeTasks => true,
     .ByTopLevel => true,
+    .AsSign => true,
     .AtFirstUse => true,
     .UnderLock => true,
     .ByItsTask => true,

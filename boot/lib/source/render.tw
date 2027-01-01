@@ -200,6 +200,17 @@ pub fn excerpt(config: RenderConfig, file: String, at: Excerpt) Vector<String> {
   lines
 }
 
+/// What can be done about it, below a place whose line numbers have as many digits as `pad` is long.
+pub fn help_line(pad: String, text: String) String {
+  "${pad} = help: ${text.replace("\n", "\n${pad}   ")}"
+}
+
+/// The lines of `helps` below `at`.
+pub fn helps_below(at: Excerpt, helps: Vector<String>) Vector<String> {
+  pad := repeat_str(" ", digit_count(at.line))
+  helps.map(fn(h) { help_line(pad, h) })
+}
+
 // ── Public render API ─────────────────────────────────────────────────
 pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) String {
   lines: Vector<String> = []
@@ -260,7 +271,7 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
     pad := repeat_str(" ", gutter_w)
 
     for h in report.help_lines {
-      lines = .append("${pad} = help: ${h.replace("\n", "\n${pad}   ")}")
+      lines = .append(help_line(pad, h))
     }
   }
 

@@ -252,17 +252,6 @@ test "an annotated last binding" {
   try assert.is_true(code.is_err())
 }
 
-test "reads before the first binding" {
-  try assert_checks_pass(
-    \\fn get() Int { y }
-    \\expect(get() == 0, 1)
-    \\y := 1
-    \\expect(get() == 1, 2)
-    \\
-    ,
-  )
-}
-
 // An assignment that never finishes must not decide the type of a copy.
 test "a diverging assignment" {
   try assert_checks_pass(

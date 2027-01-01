@@ -2,8 +2,8 @@
 
 use compiler.codegen.native.make_ssa.{Signatures}
 use compiler.codegen.native.ssa.{
-  Address, Block, BlockId, Callee, End, Function, Kind, OneOperand, Op, Signature, Step, Value,
-  Width,
+  Address, Block, BlockId, Callee, End, Function, Holds, Kind, OneOperand, Op, Signature, Step,
+  Value, Width,
 }
 use compiler.codegen.native.symbols.{of_c}
 
@@ -281,10 +281,14 @@ fn gives(c: Checking, op: Op, kind: Kind) Result<Bool, String> {
       .Ok(kind == to and c.has(a, from))
     },
     .Compare(_, a, b) => .Ok(kind == .Int32 and c.has(b, c.f.kind_of(a))),
+    .Overflows(op, a, b) => .Ok(
+      (op == .Add or op == .Sub or op == .Mul)
+        and kind == .Int32 and c.has(a, .Int64) and c.has(b, .Int64),
+    ),
     .Either(v, a, b) => .Ok(c.has(v, .Int32) and c.has(a, kind) and c.has(b, kind)),
-    .Read(at, width, _) => {
+    .Read(at, width, _, holds) => {
       try c.address(at)
-      .Ok(c.fits(width, kind))
+      .Ok(c.fits(width, kind) and fits_what_holds(width, holds))
     },
     .ReadCell(at, width) => {
       try c.address(at)
@@ -340,4 +344,12 @@ fn handed_over(c: Checking, args: Vector<Value>, to: BlockId) Result<Void, Strin
     c.kinds(args) == c.kinds(c.f.blocks[to.id].params),
     "values of other kinds are handed over than block ${to.id} takes",
   )
+}
+
+fn fits_what_holds(width: Width, holds: Holds) Bool {
+  case holds {
+    .Anything => true,
+    .Length => width == .Bytes4,
+    .Elements(_) => width == .Bytes8,
+  }
 }

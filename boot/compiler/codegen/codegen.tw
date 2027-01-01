@@ -47,6 +47,7 @@ use compiler.codegen.runtime.text as text_search
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.share_locals.{share_locals}
 use compiler.codegen.stack_check.{check_stack}
+use compiler.codegen.unbound_reads.{with_checked_reads}
 use compiler.codegen.wasm.{emit_linked_wasm, emit_linked_wasm_buffer}
 use compiler.codegen.wasm_ir.{ExportMeta, ExternMeta, ImportDef, MemoryExportDef, WasmModule}
 use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layouts}
@@ -232,6 +233,7 @@ fn linked(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) L
     error("this runtime is not the one for the program")
   }
 
+  program.program = with_checked_reads(program.program, debug_files)
   result := finalize_linked_module(runtime.link_with_runtime(program), program.outline)
   result.debug_files = debug_files
   result.switches = program.outline.switches

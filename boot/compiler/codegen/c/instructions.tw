@@ -371,10 +371,19 @@ fn is_shared_global(ctx: Context, g: GlobalDef) Bool {
       .Never => false,
       .BeforeTasks => false,
       .ByTopLevel => true,
+      .AsSign => true,
       .AtFirstUse => true,
       .UnderLock => false,
       .ByItsTask => false,
     },
+  }
+}
+
+fn reading_shared(g: GlobalDef) String {
+  if g.writes == .AsSign {
+    "TW_READ_SIGN"
+  } else {
+    "TW_SHARED"
   }
 }
 
@@ -703,7 +712,7 @@ fn instr(ctx: Context, instr: Instr, b: Body) Body {
         name := CExpr.Name(ctx.name_of(global_symbol(sym)))
         cond {
           !g.is_variable() => b.push(.{ expr: name, ty: g.ty }),
-          ctx.is_shared_global(g) => b.push_stored(ts, call("TW_SHARED", [name]), g.ty),
+          ctx.is_shared_global(g) => b.push_stored(ts, call(reading_shared(g), [name]), g.ty),
           _ => b.push_stored(ts, name, g.ty),
         }
       },

@@ -2,6 +2,7 @@
 //!
 //! The suites follow them through all steps without running machine code. `tools/native/machine_code_check.py` runs them, and compares with Wasm and C.
 
+use compiler.anf.{Switches}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.native.agreed
@@ -15,6 +16,7 @@ use compiler.codegen.native.references
 use compiler.codegen.native.ssa.{Function, Kind}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use tests.helpers.by_hand
 use tests.helpers.left_out.{
@@ -55,7 +57,7 @@ pub fn call_source(c: Case) String {
 
 /// The functions of the program that the cases call, and all that these call, and those of `by_hand`.
 pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram<Function>, String> {
-  compiled_by(make_ssa, source, cases)
+  compiled_by(make_ssa, .Anywhere, source, cases)
 }
 
 /// The same, and what `make_ssa` leaves out is done as well, and compared.
@@ -63,7 +65,7 @@ pub fn compiled_with_left_out(source: String, cases: Vector<Case>) Result<
   WholeProgram<Function>,
   String,
 > {
-  compiled_by(make_with_left_out, source, cases)
+  compiled_by(make_with_left_out, .Anywhere, source, cases)
 }
 
 /// The same, with functions in place of calls.
@@ -71,6 +73,16 @@ pub fn compiled_in_place(source: String, cases: Vector<Case>, limits: Limits) Re
   WholeProgram<Function>,
   String,
 > {
+  compiled_in_place_for(.Anywhere, source, cases, limits)
+}
+
+/// `AtWaits` is for a program without tasks, where loops need not ask whether the task has to stop.
+pub fn compiled_in_place_for(
+  switches: Switches,
+  source: String,
+  cases: Vector<Case>,
+  limits: Limits,
+) Result<WholeProgram<Function>, String> {
   compiled_all(
     fn(functions, program) {
       kept := cases
@@ -81,6 +93,7 @@ pub fn compiled_in_place(source: String, cases: Vector<Case>, limits: Limits) Re
         .append(start)
       in_place(functions, kept, program, limits)
     },
+    switches,
     source,
     cases,
   )
@@ -93,7 +106,7 @@ pub fn in_place(
   program: references.Program,
   limits: Limits,
 ) Result<Vector<Function>, String> {
-  last := if limits.bodies_as_made {
+  last := if limits.checks_all {
     finished_with_left_out
   } else {
     finished
@@ -117,7 +130,7 @@ type Make = fn(FuncDef, references.Program) Result<Function, String>
 
 type MakeAll = fn(Vector<FuncDef>, references.Program) Result<Vector<Function>, String>
 
-fn compiled_by(make: Make, source: String, cases: Vector<Case>) Result<
+fn compiled_by(make: Make, switches: Switches, source: String, cases: Vector<Case>) Result<
   WholeProgram<Function>,
   String,
 > {
@@ -125,32 +138,58 @@ fn compiled_by(make: Make, source: String, cases: Vector<Case>) Result<
     fn(functions, program) {
       .Ok(
         collect f in functions {
-          try make(f, program)
+          // Those have wrong casts on purpose.
+          by_itself := by_hand.functions.any(fn(own) { own.name == f.name })
+          try make(
+            f,
+            if by_itself {
+              program.with_checked_references()
+            } else {
+              program
+            },
+          )
         },
       )
     },
+    switches,
     source,
     cases,
   )
 }
 
-fn compiled_all(make: MakeAll, source: String, cases: Vector<Case>) Result<
+fn compiled_all(make: MakeAll, switches: Switches, source: String, cases: Vector<Case>) Result<
   WholeProgram<Function>,
   String,
 > {
   lines := cases.map(fn(c) {
     "println(\"\${${call_source(c)}}\")"
   })
+
+  // The functions of `int_overflow` need what this line uses.
+  lines = .append("if \"a\".concat(\"\${Int.from_string(\"1\")}\") == \"\" { error(\"no text\") }")
   linked := programs.link(try programs.compile_source("${source}${lines.join("\n")}\n"))
   linked.types = .concat(by_hand.types)
   linked.funcs = .concat(by_hand.functions)
   linked.data = .concat(by_hand.constants)
 
-  // Has all that programs without tasks have, and more.
-  linked.switches = .Anywhere
+  // The linker leaves these out if no function of the program calculates.
+  stops := collect f in int_overflow.module().funcs {
+    f.name = linked_symbol(int_overflow.namespace, f.name)
+    if linked.funcs.any(fn(there) { there.name == f.name }) {
+      continue
+    }
+    f
+  }
+  linked.funcs = .concat(stops)
+
+  // With tasks it has all that programs without them have, and more.
+  linked.switches = switches
   linked = checked(linked)
-  linked.funcs = .concat(by_hand.with_checks)
-  hand := by_hand.functions.concat(by_hand.with_checks)
+  hand := case switches {
+    .Anywhere => by_hand.functions.concat(by_hand.with_checks),
+    .AtWaits => by_hand.functions,
+  }
+  linked.funcs = .concat(hand.drop(by_hand.functions.len()))
   from(make, linked, cases.map(fn(c) { symbol(c.function) }).concat(hand.map(fn(f) { f.name })))
 }
 
@@ -164,6 +203,7 @@ fn mentioned(body: Vector<Instr>) Found {
       case r {
         .Calls(sym, _) => found.functions = .append(sym),
         .TakesFunction(sym) => found.functions = .append(sym),
+        .Stops(sym) => found.functions = .append(sym),
         .Global(sym) => found.globals = .append(sym),
         .MakesFromData(_, data) => found.constants = .append(data),
         _ => {},

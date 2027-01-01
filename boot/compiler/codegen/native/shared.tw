@@ -6,7 +6,7 @@
 
 use compiler.anf.{Switches}
 use compiler.codegen.native.making.{Making}
-use compiler.codegen.native.ssa.{Address, Changes, Op, Value, Width}
+use compiler.codegen.native.ssa.{Address, Changes, Holds, Op, Value, Width}
 use compiler.codegen.wasm_ir.{FieldDef, GlobalDef, ValType}
 
 pub type Reading = { ReadPlain, ReadAsCell }
@@ -76,6 +76,22 @@ pub fn writing_element(def: FieldDef, switches: Switches) Writing {
   )
 }
 
+/// What a number is behind is not where its address came from, so the processor has to keep the order.
+pub fn reading_global(g: GlobalDef, switches: Switches) Reading {
+  case g.writes {
+    .AsSign => case switches {
+      .AtWaits => .ReadPlain,
+      .Anywhere => .ReadAsCell,
+    },
+    .Never => .ReadPlain,
+    .BeforeTasks => .ReadPlain,
+    .ByTopLevel => .ReadPlain,
+    .AtFirstUse => .ReadPlain,
+    .UnderLock => .ReadPlain,
+    .ByItsTask => .ReadPlain,
+  }
+}
+
 pub fn writing_global(g: GlobalDef, switches: Switches) Writing {
   published_if(
     switches,
@@ -83,6 +99,7 @@ pub fn writing_global(g: GlobalDef, switches: Switches) Writing {
       .Never => false,
       .BeforeTasks => false,
       .ByTopLevel => true,
+      .AsSign => true,
       .AtFirstUse => true,
       .UnderLock => false,
       .ByItsTask => false,
@@ -101,9 +118,9 @@ fn published_if(switches: Switches, shared: Bool) Writing {
   }
 }
 
-pub fn read(how: Reading, at: Address, width: Width, changes: Changes) Op {
+pub fn read(how: Reading, at: Address, width: Width, changes: Changes, holds: Holds) Op {
   case how {
-    .ReadPlain => .Read(at, width, changes),
+    .ReadPlain => .Read(at, width, changes, holds),
     .ReadAsCell => .ReadCell(at, width),
   }
 }
@@ -114,7 +131,7 @@ pub fn write(b: Making, how: Writing, at: Address, width: Width, v: Value) Resul
     .Published => .Ok(b.add_step([], .Publish(at, width, v))),
     .WriteAsCell => .Ok(b.add_step([], .WriteCell(at, width, v))),
     .OnlyIfOther => b
-      .push_op(b.kinds[v.id], .Read(at, width, .Sometimes))
+      .push_op(b.kinds[v.id], .Read(at, width, .Sometimes, .Anything))
       .push(v)
       .compare(.NotEqual)
       .fork(
