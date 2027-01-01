@@ -20,7 +20,7 @@ pub fn lower_pattern(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType) Patter
 fn lower_shared(ctx: LowerCtx, pat: ast.Pattern, scrut_ty: MonoType, shared: Shared) PatternOut {
   case pat.kind {
     .Wildcard => .{ pattern: .Wildcard, ctx },
-    .Ident(name) => case shared.find(fn((n, _)) { n == name }) {
+    .Ident(name) => case shared.find(fn(s) { s._0 == name }) {
       .Some((_, local)) => .{ pattern: .Var(local), ctx },
       .None => {
         lo := ctx.alloc_local(name)

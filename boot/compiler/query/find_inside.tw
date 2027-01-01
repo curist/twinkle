@@ -11,7 +11,7 @@ pub fn in_code<A>(
   in_expr: fn(Expr) A?,
 ) A? {
   for item in items {
-    found := case item {
+    found: A? = case item {
       .Function(decl) => in_block(decl.body),
       .Stmt(stmt) => in_stmt(stmt),
       .Use(_) => .None,
