@@ -58,8 +58,8 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     bytes: bytes_of(w.words),
     fixups: w.fixups,
     calls: w.calls,
-    // Behind the instruction that changes the frame pointer.
-    frame: if frame.exists {
+    // Behind the instruction that changes the frame pointer. A function that only ends the program can begin with a frame for that.
+    frame: if frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame {
       8
     } else {
       0
@@ -516,12 +516,15 @@ fn leave_for(frame: Frame, handed: Int, got: Int) Vector<Int> {
   out.concat(change_stack_pointer(add_to_stack_pointer, up))
 }
 
+// stp x29, x30, [sp, #-16]! ; mov x29, sp
+new_frame: Vector<Int> = [0xA9BF7BFD, 0x910003FD]
+
 /// A function without a frame makes one for a call that never comes back, so that a trace has the function and its callers.
 fn frame_to_be_seen(frame: Frame) Vector<Int> {
   if frame.exists {
     []
   } else {
-    [0xA9BF7BFD, 0x910003FD]
+    new_frame
   }
 }
 
