@@ -17,7 +17,7 @@ places := [
 fn checks(place: String, body: String, expected: Vector<String>) Void!String {
   source := "fn get() Int!String { .Ok(1) }\nfn some() Int? { .Some(1) }\n${place.replace("@", body)}\n"
   found := quick_fixes.messages([("main.tw", source)])
-  try assert.equal((source, found.len()), (source, expected.len()))
+  try assert.equal(found.len(), expected.len())
 
   for message, i in expected {
     try assert.str_contains(found[i], message)
@@ -27,8 +27,8 @@ fn checks(place: String, body: String, expected: Vector<String>) Void!String {
 }
 
 test "nothing leaves it" {
-  for place in places {
-    for (body, what) in [
+  try assert.all(collect place in places {
+    assert.all(collect (body, what) in [
       ("defer println(\"\${try get()}\")", "try"),
       ("defer { x := try get() println(\"\${x}\") }", "try"),
       ("defer { x := try some() println(\"\${x}\") }", "try"),
@@ -40,9 +40,9 @@ test "nothing leaves it" {
       ("defer { defer println(\"\${try get()}\") }", "try"),
       ("defer { { if get().is_ok() { break } } println(\"a\") }", "break"),
     ] {
-      try checks(place, body, ["`${what}` cannot leave a `defer`"])
-    }
-  }
+      checks(place, body, ["`${what}` cannot leave a `defer`"])
+    })
+  })
 
   // The value has the type that the function returns.
   try checks(
@@ -53,8 +53,8 @@ test "nothing leaves it" {
 }
 
 test "what stays in it is allowed" {
-  for place in places {
-    for body in [
+  try assert.all(collect place in places {
+    assert.all(collect body in [
       // A loop of its own.
       "defer { for i in 0..3 { if i == 1 { continue } if i == 2 { break } println(\"\${i}\") } }",
       // A function has its own result.
@@ -62,9 +62,9 @@ test "what stays in it is allowed" {
       "defer { f := fn(i: Int) { if i == 1 { return } println(\"\${i}\") } f(1) }",
       "defer { _ := get() }",
     ] {
-      try checks(place, body, [])
-    }
-  }
+      checks(place, body, [])
+    })
+  })
 
   // What comes after it still can.
   try checks(places[1], "defer println(\"a\")\nif x == 1 { break }\nprintln(\"\${try get()}\")", [])

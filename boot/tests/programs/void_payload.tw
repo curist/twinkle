@@ -36,11 +36,9 @@ fn titles(src: String) Vector<String> {
 }
 
 fn rejected(cases: Vector<(String, Vector<String>)>) Void!String {
-  for (src, wanted) in cases {
-    try assert.equal((src, titles(src)), (src, wanted))
-  }
-
-  .Ok
+  assert.all(collect (src, wanted) in cases {
+    assert.equal(titles(src), wanted)
+  })
 }
 
 fn accepted(sources: Vector<String>) Void!String {

@@ -18,9 +18,9 @@ fn reads_as(source: String, meant: String) Void!String {
   expected := collect _ in 1..source.split(";").len() {
     not_used
   }
-  try assert.equal((source, messages), (source, expected))
+  try assert.equal(messages, expected)
   right := parser.parse(meant, 0)
-  try assert.equal((meant, right.diagnostics.len()), (meant, 0))
+  try assert.equal(right.diagnostics.len(), 0)
   assert.equal(program_shape.module_shape(found.value), program_shape.module_shape(right.value))
 }
 
@@ -36,7 +36,7 @@ test "it prints the same after formatting" {
 }
 
 test "a semicolon is one error, and what is around it is read as meant" {
-  for (source, meant) in [
+  try assert.all(collect (source, meant) in [
     ("a := 1; b := 2;", "a := 1\nb := 2"),
     (";a := 1;;", "a := 1"),
     ("f(); (g)(1); [a]; .None", "f()\n(g)(1)\n[a]\n.None"),
@@ -73,8 +73,8 @@ test "a semicolon is one error, and what is around it is read as meant" {
     ("(a; b) := (1; 2)", "(a, b) := (1, 2)"),
     ("a := b\n  .c();\nd := 1", "a := b.c()\nd := 1"),
   ] {
-    try reads_as(source, meant)
-  }
+    reads_as(source, meant)
+  })
 }
 
 /// A `;` in a text or a comment is part of it.

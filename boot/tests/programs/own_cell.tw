@@ -55,7 +55,7 @@ fn made(body: Vector<Instr>) Vector<String> {
 }
 
 test "a change of the cell is an error" {
-  for change in [
+  try assert.all(collect change in [
     "c.set(5)\n n + 1",
     "change(5)\n n + 1",
     "c.update(fn(m) { m + 1 })",
@@ -64,20 +64,20 @@ test "a change of the cell is an error" {
     "d.update(fn(s) { c.set(5)\n s })\n n + 1",
     "d.update(fn(s) { s })\n c.set(5)\n n + 1",
   ] {
-    try assert.equal((change, try exit_code(change)), (change, 1))
-  }
+    assert.equal(try exit_code(change), 1)
+  })
 }
 
 test "everything else is allowed" {
-  for other in [
+  try assert.all(collect other in [
     "n + 1",
     "c.get() + 1",
     "d.set(\"e\")\n n + 1",
     "d.update(fn(s) { s.concat(c.get().to_string()) })\n n + d.get().len() - 1",
     "same := Cell.new(n)\n same.set(5)\n same.update(fn(m) { m - 3 })",
   ] {
-    try assert.equal((other, try exit_code(other)), (other, 4))
-  }
+    assert.equal(try exit_code(other), 4)
+  })
 }
 
 test "only programs that update cells pay" {

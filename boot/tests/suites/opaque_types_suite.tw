@@ -101,11 +101,9 @@ fn hidden(type_name: String, action: String) String {
 // Each `source` has this error and no other one.
 fn refused(cases: Vector<(String, String, String)>) fn() Void!String {
   fn() {
-    for (source, type_name, action) in cases {
-      try assert.equal((source, errors(source)), (source, [hidden(type_name, action)]))
-    }
-
-    .Ok
+    assert.all(collect (source, type_name, action) in cases {
+      assert.equal(errors(source), [hidden(type_name, action)])
+    })
   }
 }
 
@@ -212,13 +210,13 @@ fn test_equality_does_not_name_hidden_parts() Void!String {
     "type argument `${ty}` does not satisfy `Eq` required by `==`"
   }
 
-  for (source, message) in [
+  try assert.all(collect (source, message) in [
     ("x := shapes.box() == shapes.box()", no_eq("Box")),
     ("x := [shapes.box()] == []", "${no_eq("Vector<Box>")}: type Box does not satisfy Eq"),
     ("x := shapes.open() == shapes.open()", "${no_eq("Open")}: type Box does not satisfy Eq"),
   ] {
-    try assert.equal((source, errors(source)), (source, [message]))
-  }
+    assert.equal(errors(source), [message])
+  })
 
   // In its own module nothing is hidden.
   try assert.equal(
@@ -272,26 +270,26 @@ fn with_files(main: String) Vector<(String, String)> {
 }
 
 fn test_around_a_type_of_c() Void!String {
-  for source in [
+  try assert.all(collect source in [
     "_ := (a.close(), files.close(a))",
     "_ := ([a, n.file], Dict.new().set(1, a), n.name)",
     "_ := files.Named.{ file: a, name: n.name }",
     "_ := files.temporary().map(fn(x) { x.close() })",
   ] {
-    try assert.equal((source, quick_fixes.messages(with_files(source))), (source, []))
-  }
+    assert.equal(quick_fixes.messages(with_files(source)), [])
+  })
 
   only_files := fn(action: String) {
     "`File` is opaque: only module `files` can ${action}"
   }
-  for (source, message) in [
+  try assert.all(collect (source, message) in [
     ("_ := a.raw", only_files("use field `raw`")),
     ("a.raw = n.file.raw", only_files("use field `raw`")),
     ("_ := fn(r) { File.{ raw: r } }", only_files(literal)),
   ] {
     found := quick_fixes.messages(with_files(source)).map(fn(m) { m.split("\n")[0] })
-    try assert.equal((source, found.filter(fn(m) { m.contains("opaque") })), (source, [message]))
-  }
+    assert.equal(found.filter(fn(m) { m.contains("opaque") }), [message])
+  })
 
   try assert.equal(
     quick_fixes.messages(with_files("_ := a == n.file")),
@@ -302,7 +300,7 @@ fn test_around_a_type_of_c() Void!String {
 
 // ── Declarations ────────────────────────────────────────────────────
 fn test_wrong_declarations() Void!String {
-  for (source, message) in [
+  assert.all(collect (source, message) in [
     ("opaque type T = .{ x: Int }", "`opaque` needs `pub`"),
     (
       \\x := 1
@@ -330,10 +328,8 @@ fn test_wrong_declarations() Void!String {
     ),
   ] {
     found := quick_fixes.messages([("main.tw", source)]).map(fn(m) { m.split("\n")[0] })
-    try assert.equal((source, found), (source, [message]))
-  }
-
-  .Ok
+    assert.equal(found, [message])
+  })
 }
 
 fn test_opaque_as_a_name() Void!String {
@@ -714,17 +710,14 @@ fn test_cycle() Void!String {
 
 // `Set` has no declaration in a source file.
 fn test_set() Void!String {
-  for (source, action) in [
+  try assert.all(collect (source, action) in [
     ("x := Set.from_vector([1]).entries", "use field `entries`"),
     ("s := Set.from_vector([1])\ns.entries = Dict.new()", "use field `entries`"),
     ("s: Set<Int> = .{ entries: Dict.new() }", literal),
     ("s: Set<Int> = Set.{ entries: Dict.new() }", literal),
   ] {
-    try assert.equal(
-      (source, errors(source)),
-      (source, ["`Set` is opaque: only module `set` can ${action}"]),
-    )
-  }
+    assert.equal(errors(source), ["`Set` is opaque: only module `set` can ${action}"])
+  })
 
   runs(
     "set",

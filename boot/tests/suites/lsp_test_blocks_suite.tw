@@ -69,10 +69,10 @@ fn test_places() Void!String {
 fn test_rename() Void!String {
   state := quick_fixes.server_with([(file, text)])
 
-  for (at, count) in [("half(n", 2), ("part :=", 2)] {
+  try assert.all(collect (at, count) in [("half(n", 2), ("part :=", 2)] {
     edit := try ask(state, "textDocument/rename", at, [("newName", .Str("other"))])
-    try assert.equal((at, edit.to_string().split("\"other\"").len() - 1), (at, count))
-  }
+    assert.equal(edit.to_string().split("\"other\"").len() - 1, count)
+  })
 
   // Nothing refers to a test, so its name is only a text to edit.
   found := try ask(state, "textDocument/prepareRename", "a half", [])

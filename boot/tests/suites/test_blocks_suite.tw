@@ -15,9 +15,19 @@ use tests.helpers.programs
 use tests.helpers.quick_fixes
 
 // ── What is a test ──────────────────────────────────────────────────
+// The source has no error, and these tests.
+fn has_tests(source: String, names: Vector<String>) Void!String {
+  parsed := parser.parse(source, 0)
+  try assert.equal(parsed.diagnostics.len(), 0)
+  try assert.equal(test_blocks.test_names(parsed.value), names)
+
+  // What only may have tests can have none.
+  assert.is_true(names.is_empty() or test_blocks.may_have_tests(source))
+}
+
 fn test_names_only() Void!String {
   // On one line with a string, `test` starts a block. Everywhere else it is a name.
-  for source in [
+  assert.all(collect source in [
     "test := 1",
     "test: Int = 1",
     "pub test := 1",
@@ -28,16 +38,12 @@ fn test_names_only() Void!String {
     "use test\nx := test.y",
     "type T = .{ test: Int }\nt: T = .{ test: 1 }\nx := t.test",
   ] {
-    parsed := parser.parse(source, 0)
-    try assert.equal((source, parsed.diagnostics.len()), (source, 0))
-    try assert.equal((source, test_blocks.test_names(parsed.value)), (source, []))
-  }
-
-  .Ok
+    has_tests(source, [])
+  })
 }
 
 fn test_reads_blocks() Void!String {
-  for (source, names) in [
+  assert.all(collect (source, names) in [
     ("test \"a\" { }", ["a"]),
     ("test\"a\"{}", ["a"]),
     ("x := 1 test \"a\" { x } test \"b\" { }", ["a", "b"]),
@@ -46,17 +52,12 @@ fn test_reads_blocks() Void!String {
     ("test r\"\\d\" { }", ["\\d"]),
     ("fn test() { }\ntest \"a\" { test() }", ["a"]),
   ] {
-    parsed := parser.parse(source, 0)
-    try assert.equal((source, parsed.diagnostics.len()), (source, 0))
-    try assert.equal((source, test_blocks.test_names(parsed.value)), (source, names))
-    try assert.equal((source, test_blocks.may_have_tests(source)), (source, true))
-  }
-
-  .Ok
+    has_tests(source, names)
+  })
 }
 
 fn test_mistakes() Void!String {
-  for (source, expected) in [
+  assert.all(collect (source, expected) in [
     ("test \"\" { }", ["a test needs a name"]),
     ("test \" \" { }", ["a test needs a name"]),
     ("test \"a\\nb\" { }", ["the name of a test is one line"]),
@@ -76,17 +77,14 @@ fn test_mistakes() Void!String {
     ("test \"a\" { }\ntest \"b\" { }\ntest \"a\" { }", ["duplicate test `a`"]),
     ("fn f( { }\ntest \"a\" { }", ["expected ')' after function parameters"]),
   ] {
-    found := quick_fixes.messages([("main.tw", source)])
-    try assert.equal((source, found), (source, expected))
-  }
-
-  .Ok
+    assert.equal(quick_fixes.messages([("main.tw", source)]), expected)
+  })
 }
 
 fn test_own_statements() Void!String {
   own := "a file with tests cannot run statements of its own\nhelp: each test starts the program anew and would run them too\nhelp: move what is worth a test into another file, together with its tests"
 
-  for (statement, is_error) in [
+  assert.all(collect (statement, is_error) in [
     ("limit := 10", false),
     ("limit: Int = 10", false),
     ("limit := [1, 2].map(fn(x) { x + 1 }).len()", false),
@@ -106,10 +104,8 @@ fn test_own_statements() Void!String {
     } else {
       []
     }
-    try assert.equal((statement, found), (statement, expected))
-  }
-
-  .Ok
+    assert.equal(found, expected)
+  })
 }
 
 // ── What may stand in it ────────────────────────────────────────────
@@ -128,11 +124,11 @@ types :=
 
 fn checks(body: String, expected: Vector<String>) Void!String {
   found := quick_fixes.messages([("main.tw", "${types}test \"a\" {\n${body}\n}\n")])
-  assert.equal((body, found.filter(fn(m) { !m.contains("unused import") })), (body, expected))
+  assert.equal(found.filter(fn(m) { !m.contains("unused import") }), expected)
 }
 
 fn test_bodies() Void!String {
-  for body in [
+  assert.all(collect body in [
     "",
     "return",
     "if some().is_some() { return }\ntry assert.equal(1, 1)",
@@ -148,14 +144,20 @@ fn test_bodies() Void!String {
     "f := fn(s: String) Int!Bad { .Ok(try number(s)) }\ntry f(\"1\")",
     "g := fn(s: String) { x := try number(s) r: Int!Bad = .Ok(x) r }\ntry g(\"1\")",
   ] {
-    try checks(body, [])
-  }
+    checks(body, [])
+  })
+}
 
-  .Ok
+// As many messages as `parts`, each with its part.
+fn contains_each(messages: Vector<String>, parts: Vector<String>) Void!String {
+  try assert.equal(messages.len(), parts.len())
+  assert.all(collect part, i in parts {
+    assert.str_contains(messages[i], part)
+  })
 }
 
 fn test_wrong_bodies() Void!String {
-  for (body, expected) in [
+  assert.all(collect (body, expected) in [
     ("return 5", ["`Void` has no value to give"]),
     // A check without its `try` would say nothing.
     (
@@ -178,15 +180,8 @@ fn test_wrong_bodies() Void!String {
     ("f := fn() Int!String { .Ok(try number(\"1\")) }\ntry f()", ["type mismatch"]),
   ] {
     found := quick_fixes.messages([("main.tw", "${types}test \"a\" {\n${body}\n}\n")])
-    kept := found.filter(fn(m) { !m.contains("unused import") })
-    try assert.equal((body, kept.len()), (body, expected.len()))
-
-    for message, i in expected {
-      try assert.str_contains(kept[i], message)
-    }
-  }
-
-  .Ok
+    contains_each(found.filter(fn(m) { !m.contains("unused import") }), expected)
+  })
 }
 
 // ── Programs without them ───────────────────────────────────────────
@@ -218,6 +213,17 @@ fn output(program: Result<PipelineArtifacts, CompileError>) (Vector<Byte>, Strin
     .Err(missing) => "${missing}",
   }
   .Ok((programs.emit_wasm(artifacts), programs.emit_wat(artifacts), c))
+}
+
+type Build = fn(String) Result<PipelineArtifacts, CompileError>
+
+// Whether the program in `file` is the same as the one in `other`.
+fn same_output(build: Build, file: String, other: String) Void!String {
+  (wasm, wat, c) := try output(build(file))
+  (other_wasm, other_wat, other_c) := try output(build(other))
+  try assert.equal(wat, other_wat)
+  try assert.equal(c, other_c)
+  assert.is_true(wasm == other_wasm)
 }
 
 project := [
@@ -278,21 +284,15 @@ project := [
 fn test_left_out() Void!String {
   (tests, plain) := try both("test_blocks_left_out", project)
 
-  for (what, build) in [
-    ("program", programs.compile_entry_path),
-    ("library", pipeline.compile_entry_path_lib),
-    ("native", pipeline.compile_entry_path_native),
+  assert.all(collect build in [
+    programs.compile_entry_path,
+    pipeline.compile_entry_path_lib,
+    pipeline.compile_entry_path_native,
   ] {
-    for file in ["main.tw", "digits.tw"] {
-      (wasm, wat, c) := try output(build("${tests}/${file}"))
-      (plain_wasm, plain_wat, plain_c) := try output(build("${plain}/${file}"))
-      try assert.equal((what, file, wat), (what, file, plain_wat))
-      try assert.equal((what, file, c), (what, file, plain_c))
-      try assert.equal((what, file, wasm == plain_wasm), (what, file, true))
-    }
-  }
-
-  .Ok
+    assert.all(collect file in ["main.tw", "digits.tw"] {
+      same_output(build, "${tests}/${file}", "${plain}/${file}")
+    })
+  })
 }
 
 // What is private and only for tests goes with them. A line with `~` is one of these.
@@ -342,18 +342,11 @@ fn test_helpers_left_out() Void!String {
     ],
   )
 
-  for (what, build) in [
-    ("program", programs.compile_entry_path),
-    ("library", pipeline.compile_entry_path_lib),
-  ] {
-    for file in ["main.tw", "part.tw"] {
-      (wasm, wat, c) := try output(build("${tests}/${file}"))
-      (plain_wasm, plain_wat, plain_c) := try output(build("${plain}/${file}"))
-      try assert.equal((what, file, wat), (what, file, plain_wat))
-      try assert.equal((what, file, c), (what, file, plain_c))
-      try assert.equal((what, file, wasm == plain_wasm), (what, file, true))
-    }
-  }
+  try assert.all(collect build in [programs.compile_entry_path, pipeline.compile_entry_path_lib] {
+    assert.all(collect file in ["main.tw", "part.tw"] {
+      same_output(build, "${tests}/${file}", "${plain}/${file}")
+    })
+  })
 
   // The same by the items that are left, which tells more than a program does.
   left := fn(root: String) {
@@ -457,7 +450,7 @@ fn test_lint() Void!String {
     ],
   )
 
-  for (source, count) in [
+  assert.all(collect (source, count) in [
     ("use setup\ntest \"a\" { println(\"\${setup.one()}\") }\n", 1),
     ("use setup.{one}\ntest \"a\" { println(\"\${one()}\") }\n", 1),
     // The module that it imports has the statement.
@@ -473,10 +466,8 @@ fn test_lint() Void!String {
     ),
   ] {
     found := try lint_findings.findings_in(rule, root, source)
-    try assert.equal((source, found.len()), (source, count))
-  }
-
-  .Ok
+    assert.equal(found.len(), count)
+  })
 }
 
 pub fn suite() runner.Suite {
