@@ -168,7 +168,11 @@ fn choice(f: Function, at: Int, r: Row) Function? {
   if first > 0 and most < places_for_each * count {
     first = 0
   }
-  if count < fewest or most - first < 0 or most - first >= places_for_each * count {
+
+  // Two numbers can be so far apart that the difference is no `Int`. Half of it always is one.
+  if count < fewest
+    or most / 2 - first / 2 >= places_for_each * count
+    or most - first >= places_for_each * count {
     return .None
   }
   places := Vector.make(most - first + 1, r.other)
