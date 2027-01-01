@@ -11,7 +11,6 @@ Work happens on branches, which are only on the computer of the author until the
 | `round-7` | Names of arguments, defaults of fields, `\|` in patterns, quotes around strings in containers, code actions and `twk fix`, a list of slow tests, names of the library's parameters, faster `join` and comparison of strings | The checks as a whole: linter, tests of the boot compiler, npm package, then the native tests, Linux, and the costs |
 | `pattern-choices` | `type X = { }` is an error: a type without variants can never have a value | Its tests, then merge |
 | `native-tests-all` | The mistakes that native tests have to notice are in one build, behind a switch | Its last runs, then merge |
-| `short-strings` | `==` of strings on V8 compares several bytes in a round | Measure; only if the gain is clear. Also find out whether adding pieces to a string is still slower than in 0.23.0 |
 | `test-limits` | A `test` is stopped after 10 s of work or 60 s by the clock. The report at the end shows the stacks of its tasks, and what they wait for | Its tests, then merge, in this round or the next |
 
 After each merge, the Rust compiler has to build `boot/main.tw` directly, until it is retired. The linter and `make mistakes-test` find most of what two branches break together.
@@ -61,4 +60,6 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 - `store.clean` looks at the whole store, and the keys of the store do not know the SDK or the settings of clang.
 - `http.start` with port 0 fails on Wasm.
 - Waking 50,000 tasks takes longer than in Go.
+- `==` of strings on V8 with the loop of `<`: faster from 8 bytes on, slower for shorter ones and for those that differ at once. Not taken over. [native-speed.md](native-speed.md) has the numbers.
+- Adding pieces to a string is 5% to 8% slower on V8 than in 0.23.0, since V8 no longer puts one function in place. Left as it is: a fix would depend on limits inside of V8.
 - A lint for a `Bool` argument without its name could follow, once our own code uses names.
