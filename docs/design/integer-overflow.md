@@ -168,14 +168,17 @@ Wasm has no flag for an overflow. So the program calculates it:
 ```text
 r = a + b                          r = a - b
 if ((a ^ r) & (b ^ r)) < 0         if ((a ^ b) & (a ^ r)) < 0
-  stop(a, b)                         stop(a, b)
+  stop(r, b)                         stop(r, b)
 ```
+
+**The functions that stop get the result and `b`,** and not `a`. They calculate it for the message: `r - b` after an addition and `r + b` after a subtraction, both wrapping, which gives exactly `a` also when `r` did not
+fit. With `a` itself, the call behind the code would keep `a` alive, and `i = i + 1` would need a second register and a copy in each round. On Wasm and in C it would be one more local.
 
 If one side is a constant, which is the most common case (`i + 1`), one comparison is enough:
 
 ```text
 r = a + 1
-if r < a  stop(a, 1)               for a constant below zero: r > a
+if r < a  stop(r, 1)               for a constant below zero: r > a
 ```
 
 **Negation:** `if a == smallest  stop(a)`.
@@ -204,7 +207,8 @@ r = a * 10
 These sequences were tried in Wasm against exact numbers: all pairs of numbers around 0, 2^31, 2^32, 2^62 and 2^63, and 200000 random ones of every size. All gave the exact result or stopped, whichever is right, also with constants,
 among them `-1` and the smallest `Int`. A mistake in one of them on purpose was noticed. Their **speed is not measured**, only their instructions.
 
-`stop(a, b)` is a function that never returns, one for each operator, and its call stands behind the code that usually runs. Otherwise each addition would need its own text.
+Each of these `stop` is a function that never returns, one for each operator, and its call stands behind the code that usually runs. Otherwise each addition would need its own text. **The one for a multiplication gets both
+operands,** since the result does not tell them. Where a constant is checked before the multiplication, they are at hand anyway.
 
 ### C
 
@@ -226,8 +230,8 @@ On arm64, the flag costs nothing and the jump is not taken:
 
 On amd64 it is `jo` after `add`, `sub`, `neg` and `imul`, which has the flag too.
 
-On arm64 the conditions `vs` and `vc` are missing in the list of the generator today. A division becomes comparisons before it, a jump to a block that stops, and the operation in the next block. An addition
-should not go that way: its check comes *after* it, from the same instruction. So its block ends with a jump that adds ("go there with the sum, or to the stop"), and choosing instructions makes `adds` and `b.vs` of it. Blocks that stop are
+On arm64 the conditions `vs` and `vc` are missing in the list of the generator today. In SSA, a checked addition becomes two plain instructions, the wrapping sum and "`a + b` overflows", which is 0 or 1 like a comparison. Then comes the
+usual jump to a block that stops. Choosing instructions joins them to `adds` and `b.vs`. So no block needs an end that also adds, and the passes over SSA see nothing new but one more comparison. Blocks that stop are
 moved behind the function already (`failures.tw`).
 
 What this loses: each checked addition ends a block, and there are many of them. Passes that look at one block see less, and `madd`, which adds and multiplies at once, sets no flags, should we want it. Additions that
