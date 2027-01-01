@@ -244,6 +244,7 @@ pub fn link(
     combined_init.init_func_id,
     entry_func_ids,
     pre_dce_method_table,
+    env,
   )
   live_functions: Vector<FunctionDef> = []
 
@@ -335,7 +336,7 @@ pub fn validate_compiled_module_links(
 
   // Imported refs must either be builtins, locally defined functions, or have
   // an ExternalRef recorded by the module compiler/lowering pipeline.
-  reachability_index := build_reachability_index(m.functions, Dict.new())
+  reachability_index := build_reachability_index(m.functions, .None)
 
   for f in m.functions {
     refs := collect_func_refs_indexed(f.body, reachability_index)

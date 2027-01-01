@@ -4,20 +4,18 @@
 //! Collects FuncId references from expression trees and resolves contract
 //! calls to their concrete implementations.
 
-use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FuncId, FunctionDef}
-use compiler.made_text.{quoting}
-use compiler.mono_type.{MonoType}
 use compiler.parts
+use compiler.resolver.{ResolvedEnv}
 
-use .contract_resolve.{exact_contract_ref}
+use .contract_resolve.{Methods, new_methods}
 
 pub type BfsState = .{ queue: Vector<Int>, reachable: Dict<Int, Bool> }
 
 pub type ReachabilityIndex = .{
   funcs_by_id: Dict<Int, FunctionDef>,
-  method_table: Dict<String, FuncId>,
-  method_refs_by_name: Dict<String, Vector<Int>>,
+  // Without them, calls of contract methods lead nowhere.
+  methods: Methods?,
 }
 
 /// Compute the set of reachable FuncIds starting from init + entry functions.
@@ -26,8 +24,9 @@ pub fn compute_reachable(
   init_id: FuncId?,
   entry_func_ids: Vector<Int>,
   method_table: Dict<String, FuncId>,
+  env: ResolvedEnv,
 ) Dict<Int, Bool> {
-  index := build_reachability_index(functions, method_table)
+  index := build_reachability_index(functions, .Some(new_methods(env, method_table)))
   reachable: Dict<Int, Bool> = Dict.new()
   queue: Vector<Int> = []
 
@@ -58,13 +57,12 @@ pub fn collect_func_refs(
   expr: CoreExpr,
   func_map: Dict<Int, FunctionDef>,
   method_table: Dict<String, FuncId>,
+  env: ResolvedEnv,
 ) Vector<Int> {
-  index := ReachabilityIndex.{
-    funcs_by_id: func_map,
-    method_table,
-    method_refs_by_name: build_method_refs_by_name(method_table),
-  }
-  collect_func_refs_indexed(expr, index)
+  collect_func_refs_indexed(
+    expr,
+    .{ funcs_by_id: func_map, methods: .Some(new_methods(env, method_table)) },
+  )
 }
 
 fn bfs_reachable(index: ReachabilityIndex, queue: Vector<Int>, reachable: Dict<Int, Bool>) BfsState {
@@ -94,33 +92,14 @@ fn add_refs(state: BfsState, refs: Vector<Int>) BfsState {
   refs.fold(state, maybe_add_ref)
 }
 
-pub fn build_reachability_index(functions: Vector<FunctionDef>, method_table: Dict<String, FuncId>) ReachabilityIndex {
+pub fn build_reachability_index(functions: Vector<FunctionDef>, methods: Methods?) ReachabilityIndex {
   funcs_by_id: Dict<Int, FunctionDef> = Dict.new()
 
   for f in functions {
     funcs_by_id[f.func_id.id] = f
   }
 
-  .{ funcs_by_id, method_table, method_refs_by_name: build_method_refs_by_name(method_table) }
-}
-
-fn build_method_refs_by_name(method_table: Dict<String, FuncId>) Dict<String, Vector<Int>> {
-  by_name: Dict<String, Vector<Int>> = Dict.new()
-
-  for key in method_table.keys() {
-    parts := key.split("::")
-    method_name := parts[parts.len() - 1]
-
-    case method_table[key] {
-      .Some(fid) => {
-        existing := by_name[method_name].unwrap_or([])
-        by_name[method_name] = existing.append(fid.id)
-      },
-      .None => {},
-    }
-  }
-
-  by_name
+  .{ funcs_by_id, methods }
 }
 
 fn get_body_refs(index: ReachabilityIndex, fid: Int) Vector<Int> {
@@ -140,7 +119,9 @@ fn bound_refs(index: ReachabilityIndex, func: FunctionDef) Vector<Int> {
       case bound {
         .Builtin(contract, args) => if args.len() > 0 {
           case contract.elem_method() {
-            .Some(name) => refs = .concat(index.method_refs_by_name[name].unwrap_or([])),
+            .Some(name) => refs = .concat(
+              index.methods.map(fn(m) { m.all_named(name) }).unwrap_or([]),
+            ),
             .None => {},
           }
         },
@@ -149,35 +130,6 @@ fn bound_refs(index: ReachabilityIndex, func: FunctionDef) Vector<Int> {
   }
 
   refs
-}
-
-// Resolve contract call references for DCE reachability.
-// For concrete receivers, uses exact resolution. For generic receivers (Var),
-// returns all method table entries matching ::method_name so monomorphization
-// can later pick the correct one. Comparing a value may also call the `eq` of the
-// types it consists of, so `Eq` keeps all of them. Making the text of a value is the same with
-// `to_string`, and with the function for strings in it.
-fn contract_call_refs(
-  contract: BuiltinContract,
-  method_name: String,
-  receiver_ty: MonoType,
-  index: ReachabilityIndex,
-) Vector<Int> {
-  all := index.method_refs_by_name[method_name].unwrap_or([])
-
-  case contract {
-    .Eq => return all,
-    .Stringify => return all.concat(index.method_refs_by_name[quoting].unwrap_or([])),
-    _ => {},
-  }
-
-  case exact_contract_ref(receiver_ty, method_name, index.method_table) {
-    .Some(fid) => [fid.id],
-    .None => case receiver_ty {
-      .Var(_) => all,
-      _ => [],
-    },
-  }
 }
 
 pub fn collect_func_refs_indexed(expr: CoreExpr, index: ReachabilityIndex) Vector<Int> {
@@ -221,10 +173,12 @@ pub fn collect_func_refs_indexed(expr: CoreExpr, index: ReachabilityIndex) Vecto
         stack = push_expr(stack, callee)
       },
       .ContractCall(contract, method_name, receiver, args) => {
-        refs = contract_call_refs(contract, method_name, receiver.ty, index).fold(
-          refs,
-          fn(out, id) { out.append(id) },
-        )
+        case index.methods {
+          .Some(m) => refs = .concat(
+            m.contract_refs(index.funcs_by_id, contract, method_name, receiver.ty),
+          ),
+          .None => {},
+        }
         stack = push_exprs_reverse(stack, args)
         stack = push_expr(stack, receiver)
       },

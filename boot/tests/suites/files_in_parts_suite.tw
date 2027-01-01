@@ -125,7 +125,13 @@ fn test_program_divided() Result<Void, String> {
   following := runs_of(
     4,
     fn() {
-      _ := dce.compute_reachable(core.functions, core.init_func_id, [], core.method_table)
+      _ := dce.compute_reachable(
+        core.functions,
+        core.init_func_id,
+        [],
+        core.method_table,
+        core.type_env,
+      )
     },
   )
   all := runs_of(

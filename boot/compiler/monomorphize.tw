@@ -11,7 +11,7 @@ use .contracts.{BuiltinContract}
 use .core_fold.{fold_children}
 use .core_ir.{
   CoreExpr, CoreExprKind, CoreModule, ExternImport, FieldInit, FuncId, FunctionDef, LocalId,
-  MatchArm, Param,
+  MatchArm, Param, function_def_sig,
 }
 use .equality.{
   EqualityOps, compare_parts, has_primitive_eq, is_eq_signature, needs_generated_eq,
@@ -664,23 +664,6 @@ fn recover_contract_elem(ctx: MonoCtx, recv: MonoType, contract: BuiltinContract
   .None
 }
 
-fn function_def_sig(func: FunctionDef) FunctionSig {
-  .{
-    // Which module it is from is not known here, and nothing asks.
-    id: .{ module: "", name: func.name },
-    type_params: func.type_params,
-    param_names: [],
-    params: collect p in func.params {
-      p.ty
-    },
-    ret: .Some(func.return_ty),
-    doc: .None,
-    extern_module: .None,
-    is_pub: true,
-    needs: [],
-  }
-}
-
 fn lookup_method_sig(ctx: MonoCtx, recv: MonoType, method_name: String) FunctionSig? {
   function := case recv {
     .Named(tid, _) => ctx.env.lookup_type_method(tid, method_name),
@@ -958,7 +941,7 @@ fn collect_text(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQu
 
   ops := TextOps.{
     concat: ctx.builtins.method_id("String", "concat"),
-    quoted: ctx.method_table["String::${quoting}"].unwrap(),
+    quoted: ctx.method_table["String::${quoting}"],
   }
   made := case text_function(ctx.env, ops, ty, span) {
     .Some(found) => found,
