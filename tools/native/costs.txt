@@ -3,20 +3,20 @@
 2,284,463,488	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-367,828,433	instructions	the same program again, twk alone
+381,440,419	instructions	the same program again, twk alone
 22,371,407,067	instructions	clang for the code of the benchmark parser
 16,627,788	instructions	hello
 115,852,908	instructions	a million short calls of C
 6,710,813,980	instructions	the compiler checks itself
-44,737,622,532	instructions	the compiler builds itself for Wasm
-13,308,285,517	instructions	the server, first check
-165,951,168	bytes	the server, in use after the first check
+46,645,304,767	instructions	the compiler builds itself for Wasm
+13,714,247,452	instructions	the server, first check
+169,806,624	bytes	the server, in use after the first check
 843,655,602	instructions	the server, check after an edit
 421,693,970	instructions	the server, completion after a key
 168,250,896	bytes	the server, in use after edits
 83,687,190	instructions	the server, references
-336,297,250	instructions	the server, rename
-173,824,976	bytes	the server, in use after searches
+349,299,570	instructions	the server, rename
+177,963,616	bytes	the server, in use after searches
 43,837,340	instructions	vector_updates set_owned
 295,105,788	instructions	vector_updates set_shared_once
 270,233,434	instructions	vector_updates set_keep_100

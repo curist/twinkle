@@ -682,7 +682,7 @@ fn lookup_method_sig(ctx: MonoCtx, recv: MonoType, method_name: String) Function
   // match; this is still signature-level recovery and does not inspect bodies.
   case resolve_contract_target_id(recv, method_name, ctx) {
     .Some(fid) => case ctx.func_map[fid.id] {
-      .Some(func) => .Some(function_def_sig(func)),
+      .Some(func) => .Some(func.function_def_sig()),
       .None => .None,
     },
     .None => .None,
