@@ -145,8 +145,8 @@ FROM_MEMORY = [
     ('there are fewer tests', 'twinkle_machine_code.h', '.test_blocks = (int64_t)p->test_blocks', '.test_blocks = (int64_t)p->test_blocks - 1', 'other tests'),
     ('the image is not for the tests', T, 's->error = fcntl(s->image.file, F_SETFD, 0) ? tw_errno() : posix_spawn', 's->error = posix_spawn',
      'writes to stderr: error: internal: the program cannot run from memory: there is none'),
-    ('the image stays open', T, 'else close(s->image.file);', '', 'files are open'),
-    ('an error of the start is lost', T, 'if (s->error) tw_image_failed(&s->image, TW_NO_NEW_START);', 's->error = 0;', 'says nothing of the start'),
+    ('the image stays open', T, 'else close(s->image.file);', '', 'other files are open'),
+    ('an error of the start is lost', T, '*image = s.image;\n  return s.error;', 'return 0;', 'says nothing of the start'),
 ]
 NO_START = T, 'posix_spawn(&process, next.path,', 'posix_spawn(&process, "/no/such/file",'
 
@@ -295,7 +295,9 @@ def main():
         def one_way(right):
             """What goes for both ways."""
             if not args.without_node and shutil.which('node'):
-                done = subprocess.run(['node', '--test', *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test'))], capture_output=True, text=True,
+                # Which tests are chosen is clear before there is a program, so that is the same for both ways. Clang takes most of the time here.
+                left_out = ['--test-skip-pattern', 'twk test: (chooses|a folder in)'] if right.with_c and not no_machine_code() else []
+                done = subprocess.run(['node', '--test', *left_out, *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test'))], capture_output=True, text=True,
                                       env={**os.environ, 'TESTED_TWK': native, 'TESTED_WITH_C': '1' if right.with_c else '', 'TWINKLE_STORE': right.environment['TWINKLE_STORE'],
                                            'TWINKLE_C_RUNTIME': HERE})
                 report('the same as on Wasm', done.stdout + done.stderr if done.returncode else '')

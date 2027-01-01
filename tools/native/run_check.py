@@ -159,6 +159,7 @@ def main():
             """A folder with the programs, a store, and a `twk`. The programs go through C if they need it."""
             def __init__(self, name, twk, needs_c=False, **environment):
                 self.folder, self.twk = f'{work}/{name}', twk
+                self.needs_c = needs_c
                 self.through_c = needs_c or bool(no_machine_code())
                 shutil.rmtree(self.folder, ignore_errors=True)
                 for file, text in (WITH_C if needs_c else PROGRAMS).items():
@@ -255,9 +256,7 @@ def main():
             p.write_changes('old')
             yield 'and back', differs(p.run('run', 'changes.tw'), prints=old, ends_with=0) or ('it is built again' if {'compile', 'link'} & {*p.was_asked()} else '')
 
-            made = subprocess.run([native, 'build', 'fails.tw', '--native', '-o', 'fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
-            want = subprocess.run([f'{p.folder}/fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
-            yield 'a program to compare with', '' if 'fails.tw:1:38' in want.stderr else f'{made.stderr}{want.stderr}'
+            want = fails[p.needs_c]
             yield 'an error of the program', differs(p.run('run', 'fails.tw'), writes_to_stderr=want.stderr, prints=want.stdout, ends_with=want.returncode)
 
             waits = p.start('run', 'waits.tw')
@@ -363,6 +362,14 @@ def main():
                 # The runtime is in the store, so nobody can see whether the first run compiles.
                 wrong = [f'{case}: {problem}' for case, problem in cases(Place(f'place_{i}', twk, needs_c)) if problem and case != 'the first time']
                 report(f'noticed: {name}', '' if any(notices in w for w in wrong) else f'only {wrong}')
+
+        # How the program with an error ends if `twk build --native` has made it. Once for all places, since this compiles the runtime.
+        fails = {}
+        for needs_c in False, True:
+            p = Place('compared', native, needs_c, TWINKLE_STORE=f'{work}/store_of_compared')
+            made = subprocess.run([native, 'build', 'fails.tw', '--native', '-o', 'fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
+            fails[needs_c] = subprocess.run([f'{p.folder}/fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
+            report(f'a program to compare with{", with C" if needs_c else ""}', '' if 'fails.tw:1:38' in fails[needs_c].stderr else f'{made.stderr}{fails[needs_c].stderr}')
 
         if not no_machine_code():
             print('── from memory')
