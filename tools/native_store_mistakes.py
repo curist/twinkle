@@ -44,7 +44,7 @@ MISTAKES = [
     ('headers around calls are not in the key', BUILD, '=> .Calls,\n', '=> .Plain,\n'),
     ('headers of the project are nowhere', BUILD, '["-iquote", b.project]', '[]'),
     ('all files get the folder of the project', BUILD, '.concat(["-I."]).concat(words)', '.concat(["-I.", "-iquote", b.project]).concat(words)'),
-    ('errors of declarations stay in C', BUILD, '      .Calls => b.declaration_errors(u.shown_name(), done.stderr),\n', ''),
+    ('errors of declarations stay in C', BUILD, '      .Calls => b.declaration_errors(u.shown_name(), done),\n', ''),
     ('libraries come after those that they need', BUILD,
      'req.link_options.concat(["-lm", "-lpthread"])', '["-lm", "-lpthread"].concat(req.link_options)'),
     # Files in the store

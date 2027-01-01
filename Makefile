@@ -120,11 +120,12 @@ exports-mistakes:
 workspace-mistakes:
 	python3 tools/workspace_mistakes.py
 
-# Mistakes in what keeps the C files of a program the same, and in the store for what was compiled from them, each of which the tests have to notice, for the
-# target/twk that exists.
+# Mistakes in what keeps the C files of a program the same, in the store for what was compiled from them, and in what a build says that fails, each of which
+# the tests have to notice, for the target/twk that exists.
 c-files-mistakes:
 	python3 tools/c_files_mistakes.py
 	python3 tools/native_store_mistakes.py
+	python3 tools/native_failures_mistakes.py
 
 # Mistakes in how boxed vectors grow and shrink in place, each of which the tests have to notice, for
 # the target/twk that exists.

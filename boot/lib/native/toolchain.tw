@@ -4,6 +4,7 @@ use @std.fs
 use @std.path
 use @std.proc
 
+use lib.native.failures
 use lib.native.request.{Request}
 
 pub type Toolchain = .{
@@ -16,6 +17,8 @@ pub type Toolchain = .{
   options: Vector<String>,
   /// The system that it compiles for: as somebody has named it, or else as clang calls it.
   system: String,
+  /// Whether the program brings its own C library, and nothing of this system is linked.
+  is_alone: Bool,
   /// Tells this compiler from every other one, also from a later one in the same place.
   identity: Vector<String>,
 }
@@ -23,12 +26,22 @@ pub type Toolchain = .{
 // `system` is that of this machine as the compiler calls it. Nobody asks clang if the program is for another one.
 type Found = .{ words: Vector<String>, system: String, identity: Vector<String> }
 
-nobody_there := "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang"
+clang_is_in := "on a Mac, `xcode-select --install` brings clang. On Linux it is the package `clang`"
+nobody_there := failures.with_help(
+  "there is no C compiler: install zig (https://ziglang.org) or clang, or set CC to one that understands the options of clang",
+  [clang_is_in],
+)
 
 /// CC, zig or clang, in this order. They run in `folder`, since `zig cc --version` leaves a file where it runs.
 pub fn find(req: Request, folder: String) Result<Toolchain, String> {
   checked := fn(name: String) {
     req.c_options.any(fn(o) { o.starts_with("-fsanitize=") and o.contains(name) })
+  }
+  if req.system != "" {
+    case failures.wrong_system(req.system) {
+      .Some(why) => return .Err(why),
+      .None => {},
+    }
   }
   chosen := words_of(req.variable("CC"))
   if req.system != "" and chosen.len() == 0 and checked("address") {
@@ -58,6 +71,7 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
     always: ["-std=gnu23"].concat(always),
     options: program_options(req),
     system: req.system,
+    is_alone: false,
     identity: found.identity,
   }
   if req.system == "" {
@@ -72,6 +86,7 @@ pub fn find(req: Request, folder: String) Result<Toolchain, String> {
     target := "${tools.system.split("-")[0]}-linux-musl"
     tools.words = .concat(["-target", target])
     tools.system = target
+    tools.is_alone = true
   }
   .Ok(tools)
 }
@@ -84,12 +99,15 @@ fn named(req: Request, words: Vector<String>, folder: String) Result<Found, Stri
 fn clang(req: Request, folder: String) Result<Found, String> {
   program := try locate(req, "clang").map_err(fn(_) { nobody_there })
   ask_clang(req, [program], folder).map_err(fn(why) {
-    "${nobody_there} (${why})"
+    failures.with_help("clang does not work: ${why}", [clang_is_in])
   })
 }
 
 fn ask_clang(req: Request, words: Vector<String>, folder: String) Result<Found, String> {
   version := try output_of(words.append("--version"), folder)
+  if version.contains("Free Software Foundation") {
+    return .Err("that is GCC, which does not understand all that twk asks for. Take clang or zig")
+  }
   system := if req.system == "" {
     (try output_of(words.append("-dumpmachine"), folder)).trim()
   } else {

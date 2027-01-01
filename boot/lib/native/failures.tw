@@ -1,0 +1,470 @@
+//! Why the C compiler or its linker did not do its work, in words for somebody who builds a program in Twinkle.
+//!
+//! Zig, clang and the linkers of the systems say the same in different words. What they said always stays in the message.
+
+use @std.testing.assert
+
+/// What the C compiler was asked to do.
+pub type Step = {
+  /// To compile this file of the runtime or of the program.
+  File(String),
+  /// To compile a file that the project has written.
+  OwnFile(String),
+  /// To compare declarations with their headers.
+  Declarations(String),
+  /// To link the program, which goes to this path.
+  Link(String),
+}
+
+/// What decides which advice fits.
+pub type Setting = .{
+  /// The system that somebody asked for, or "".
+  system: String,
+  /// Whether the program brings its own C library, as with zig on Linux. Then the compiler does not look for headers and libraries of
+  /// the system.
+  is_alone: Bool,
+  /// Whether somebody gave options to the C compiler.
+  has_options: Bool,
+  /// Where compiled files are kept.
+  store: String,
+}
+
+type Cause = {
+  Signal(Int),
+  DiskFull,
+  // The C compiler has no headers of C for the system that the program is for.
+  NoHeaders,
+  Header(String),
+  Library(String),
+  Symbols,
+  Option,
+  System,
+  NotWritable,
+}
+
+/// The message for a C compiler that ended with an exit code other than 0. `said` is what it wrote.
+pub fn message(step: Step, setting: Setting, exit_code: Int, said: String) String {
+  cause := cause_of(step, setting, exit_code, said)
+  happened := case cause {
+    .Some(cause) => in_words(cause, step, setting),
+    .None => if said.trim() == "" {
+      "${failed(step)}. It ended with code ${exit_code} and did not say why"
+    } else {
+      failed(step)
+    },
+  }
+  text := if said.trim() == "" {
+    happened
+  } else {
+    "${happened}:\n${said.trim_end()}"
+  }
+  with_help(text, cause.map(fn(cause) { advice(cause, setting) }).unwrap_or([]))
+}
+
+/// The advice for declarations whose header is not there, if `said` says that.
+pub fn help_for_header(setting: Setting, said: String) Vector<String> {
+  missing_header(said)
+    .map(fn(name) {
+      advice(.Header(name), setting)
+    })
+    .unwrap_or([])
+}
+
+/// `text` with a line for each advice.
+pub fn with_help(text: String, help: Vector<String>) String {
+  help.fold(
+    text,
+    fn(all, line) {
+      "${all}\n  = help: ${line}"
+    },
+  )
+}
+
+/// Something in the folder for compiled files cannot be written. `why` says what, and the reason of the system.
+pub fn cannot_write(store: String, why: String) String {
+  with_help(
+    "cannot write ${why}",
+    ["the folder for compiled files is ${store}. TWINKLE_STORE names another one"],
+  )
+}
+
+/// Why no program can be made for the system that somebody asked for, or None if that can be.
+pub fn wrong_system(system: String) String? {
+  known_processor := ["aarch64-", "arm64-", "x86_64-"].any(fn(start) { system.starts_with(start) })
+  known_system := ["linux", "macos", "apple"].any(fn(name) { system.contains(name) })
+  if known_processor and known_system {
+    return .None
+  }
+  .Some(
+    with_help(
+      "'${system}' is no system that a native program can be for",
+      [
+        "a name has a processor, `aarch64` or `x86_64`, and a system: `x86_64-linux-musl`, `aarch64-linux-gnu`, `aarch64-macos`",
+      ],
+    ),
+  )
+}
+
+fn cause_of(step: Step, setting: Setting, exit_code: Int, said: String) Cause? {
+  says := fn(texts: Vector<String>) {
+    texts.any(fn(text) { said.contains(text) })
+  }
+  (is_link, is_of_runtime) := case step {
+    .Link(_) => (true, false),
+    .File(_) => (false, true),
+    _ => (false, false),
+  }
+
+  // Without the lines about a place in a file, which can show any text.
+  about_all := said
+    .lines()
+    .filter(fn(line) { is_link or line.starts_with("error: ") or line.starts_with("clang") })
+  cond {
+    exit_code > 128 and exit_code < 160 => .Some(.Signal(exit_code - 128)),
+    // Clang starts other programs, and tells how they ended.
+    says(["unable to execute command: Killed"]) => .Some(.Signal(9)),
+    says(["No space left on device", "NoSpaceLeft"]) => .Some(.DiskFull),
+    setting.system != ""
+      and says(["unknown target triple", "unable to parse target query", " in target triple '"]) => .Some(
+      .System,
+    ),
+    is_of_runtime and setting.system != "" and missing_header(said).is_some() => .Some(.NoHeaders),
+    missing_header(said).is_some() => missing_header(said).map(fn(name) {
+      .Header(name)
+    }),
+    missing_library(said).is_some() => missing_library(said).map(fn(name) {
+      .Library(name)
+    }),
+    [
+      "unknown argument",
+      "unknown clang option",
+      "unsupported linker arg",
+      "unsupported option",
+      "unknown option",
+      "unrecognized option",
+      "invalid value '",
+    ].any(fn(text) {
+      about_all.any(fn(line) { line.contains(text) })
+    }) => .Some(.Option),
+    is_link and says(["undefined symbol", "Undefined symbols", "undefined reference"]) => .Some(
+      .Symbols,
+    ),
+    is_link and says(["Permission", "not permitted", "Read-only file system"]) => .Some(
+      .NotWritable,
+    ),
+    _ => .None,
+  }
+}
+
+// What stands between the two texts, where the first one comes for the first time.
+fn between(said: String, start: String, end: String) String? {
+  from := try said.index_of(start) + start.len()
+  rest := said.slice(from, said.len())
+  .Some(rest.slice(0, try rest.index_of(end)))
+}
+
+fn missing_header(said: String) String? {
+  before := said.slice(0, try said.index_of("' file not found"))
+  quoted := before.split("'")
+  .Some(quoted[quoted.len() - 1])
+}
+
+fn missing_library(said: String) String? {
+  [
+    ("dynamic system library \"", "\""),
+    ("library '", "' not found"),
+    ("library not found for -l", "\n"),
+    ("unable to find library -l", "\n"),
+    ("cannot find -l", ":"),
+  ].find_map(fn(way) {
+    between("${said}\n", way._0, way._1)
+  })
+}
+
+fn failed(step: Step) String {
+  case step {
+    .File(name) => "the C compiler does not accept ${name}",
+    .OwnFile(file) => "the C compiler does not accept '${file}'",
+    .Declarations(name) => "the C compiler does not accept ${name}",
+    .Link(_) => "the program cannot be linked",
+  }
+}
+
+fn in_words(cause: Cause, step: Step, setting: Setting) String {
+  case cause {
+    .Signal(number) => {
+      name := case number {
+        2 => " (interrupted)",
+        6 => " (it crashed)",
+        9 => " (killed)",
+        11 => " (it crashed)",
+        15 => " (terminated)",
+        _ => "",
+      }
+      work := case step {
+        .File(file) => "compiled ${file}",
+        .OwnFile(file) => "compiled '${file}'",
+        .Declarations(file) => "compiled ${file}",
+        .Link(_) => "linked the program",
+      }
+      "the C compiler was ended by signal ${number}${name} while it ${work}"
+    },
+    .DiskFull => "there is no room left on the disk",
+    .NoHeaders => "the C compiler has no headers for ${setting.system}",
+    .Header(name) => "the C compiler does not find the header '${name}'",
+    .Library(name) => "the library '${name}' is not found",
+    .Symbols => "the program uses functions of C that are in none of its libraries and C files",
+    .Option => if setting.has_options {
+      "the C compiler does not know an option"
+    } else {
+      "the C compiler does not know an option that twk needs"
+    },
+    .System => "the C compiler does not know the system '${setting.system}'",
+    .NotWritable => case step {
+      .Link(out) => "the program cannot be written to '${out}'",
+      _ => failed(step),
+    },
+  }
+}
+
+fn advice(cause: Cause, setting: Setting) Vector<String> {
+  with_c_files := "the C files of a library can be part of the project: list them under `files` in the section `[c]` of twinkle.toml"
+  clang_instead := "on Linux, zig makes programs that bring their own C library, and does not look into the folders of the system. Install clang and set CC=clang, which does"
+  case cause {
+    .Signal(number) => if number == 9 or number == 6 {
+      [
+        "this often happens when there is not enough memory. TWINKLE_JOBS=1 compiles one file at a time, which needs the least",
+      ]
+    } else {
+      []
+    },
+    .DiskFull => [
+      "the folder for compiled files is ${setting.store}. It can be deleted, and TWINKLE_STORE names another one",
+    ],
+    .NoHeaders => ["zig has the headers of C for each system: install it, and leave CC empty"],
+    .Header(_) => cond {
+      setting.system != "" => [
+        "the headers of this system do not count, since the program is for ${setting.system}. Name the folder of one for it: `--c-options \"-I/folder\"`, or the variable CPATH",
+      ],
+      setting.is_alone => [
+        clang_instead,
+        "or name the folder of the header: `--c-options \"-I/folder\"`, or the variable CPATH",
+      ],
+      _ => [
+        "on Linux, a package of its own has the headers of a library, such as `libsqlite3-dev` on Debian, and `libc6-dev` those of C. On a Mac, `xcode-select --install` brings those of the system",
+        "if it is in another folder, name that: `--c-options \"-I/folder\"`, or the variable CPATH. A header of the project is looked up from the folder with twinkle.toml",
+      ],
+    },
+    .Library(_) => cond {
+      setting.system != "" => [
+        "the program is for ${setting.system}, and libraries of another system do not fit. Name the folder of one that does: `--c-options \"-L/folder\"`",
+        with_c_files,
+      ],
+      setting.is_alone => [clang_instead, with_c_files],
+      _ => [
+        "on Linux, a package of its own has what the linker needs of a library, such as `libsqlite3-dev` on Debian",
+        "if it is in another folder, name that: `--c-options \"-L/folder\"`, or the variable LIBRARY_PATH",
+      ],
+    },
+    .Symbols => [
+      "name the library that has them under `libraries` in the section `[c]` of twinkle.toml, or the C file under `files`",
+    ].concat(if setting.is_alone {
+      [clang_instead]
+    } else {
+      []
+    }),
+    .Option => if setting.has_options {
+      [
+        "the options of `--c-options` go to the C compiler as they are. It can also be that this one is too old",
+      ]
+    } else {
+      ["it is too old, or is not clang: take a newer clang, or zig (https://ziglang.org)"]
+    },
+    .System => ["`zig targets` lists those that zig knows, and `x86_64-linux-musl` is one of them"],
+    .NotWritable => ["-o names another place"],
+  }
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────
+
+usual := Setting.{ system: "", is_alone: false, has_options: false, store: "/store" }
+
+// On Linux with zig.
+alone := Setting.{ system: "", is_alone: true, has_options: false, store: "/store" }
+
+for_linux := Setting.{
+  system: "x86_64-linux-musl",
+  is_alone: false,
+  has_options: false,
+  store: "/store",
+}
+
+a_file := Step.File("a.c")
+own_file := Step.OwnFile("native/a.c")
+link := Step.Link("out")
+
+// The message has to begin with `first`, have what the compiler said, and have `advice` in its last lines.
+fn tells(got: String, first: String, said: String, advice: String) Void!String {
+  lines := got.lines()
+  help := lines.filter(fn(line) { line.starts_with("  = help: ") }).join("\n")
+  try assert.equal(lines[0], first)
+  try assert.str_contains(got, said)
+  if advice == "" {
+    assert.equal(help, "")
+  } else {
+    assert.str_contains(help, advice)
+  }
+}
+
+test "a signal is named, also without any output" {
+  got := message(a_file, usual, 137, "")
+  first := "the C compiler was ended by signal 9 (killed) while it compiled a.c"
+  try tells(got, first, "", "TWINKLE_JOBS=1")
+
+  // Zig, after the system has ended the clang that it started.
+  got = message(a_file, usual, 134, "")
+  first = "the C compiler was ended by signal 6 (it crashed) while it compiled a.c"
+  try tells(got, first, "", "TWINKLE_JOBS=1")
+  got = message(link, usual, 139, "")
+  try tells(
+    got,
+    "the C compiler was ended by signal 11 (it crashed) while it linked the program",
+    "",
+    "",
+  )
+  said := "clang: error: unable to execute command: Killed\n"
+  got = message(own_file, usual, 1, said)
+  first = "the C compiler was ended by signal 9 (killed) while it compiled 'native/a.c':"
+  try tells(got, first, said, "TWINKLE_JOBS=1")
+}
+
+test "a compiler that says nothing" {
+  got := message(a_file, usual, 1, "\n")
+  first := "the C compiler does not accept a.c. It ended with code 1 and did not say why"
+  try tells(got, first, "", "")
+}
+
+test "a library that is not there, in the words of each linker" {
+  for said in [
+    "ld: library 'sqlite3' not found\nclang: error: linker command failed with exit code 1",
+    "ld: library not found for -lsqlite3\nclang: error: linker command failed with exit code 1",
+    "/usr/bin/ld.bfd: cannot find -lsqlite3: No such file or directory\nclang: error: linker command failed",
+    "ld.lld: error: unable to find library -lsqlite3",
+    "error: unable to find dynamic system library \"sqlite3\" using strategy paths_first. searched paths: none",
+  ] {
+    first := "the library 'sqlite3' is not found:"
+    try tells(message(link, usual, 1, said), first, said, "LIBRARY_PATH")
+    try tells(message(link, alone, 1, said), first, said, "CC=clang")
+    try tells(
+      message(link, for_linux, 1, said),
+      first,
+      said,
+      "the program is for x86_64-linux-musl",
+    )
+  }
+}
+
+test "functions that nothing has" {
+  first := "the program uses functions of C that are in none of its libraries and C files:"
+  for said in [
+    "Undefined symbols for architecture arm64:\n  \"_own\", referenced from:",
+    "a.c:(.text+0x10): undefined reference to `own'",
+    "ld.lld: error: undefined symbol: own",
+  ] {
+    try tells(message(link, usual, 1, said), first, said, "under `libraries`")
+    try tells(message(link, alone, 1, said), first, said, "CC=clang")
+  }
+}
+
+test "a header that is not there" {
+  said := "native/a.c:1:10: fatal error: 'sqlite3.h' file not found\n    1 | #include <sqlite3.h>"
+  first := "the C compiler does not find the header 'sqlite3.h':"
+  try tells(message(own_file, usual, 1, said), first, said, "libsqlite3-dev")
+  try tells(message(own_file, alone, 1, said), first, said, "CC=clang")
+  system := "/lib/inttypes.h:24:15: fatal error: 'inttypes.h' file not found"
+  first = "the C compiler has no headers for x86_64-linux-musl:"
+  try tells(message(a_file, for_linux, 1, system), first, system, "zig has the headers")
+  first = "the C compiler does not find the header 'sqlite3.h':"
+  try tells(message(own_file, for_linux, 1, said), first, said, "Name the folder of one for it")
+  try assert.equal(help_for_header(usual, "main.tw:1:2: error: too few arguments"), [])
+}
+
+test "options that the compiler does not know" {
+  given := usual
+  given.has_options = true
+  for said in [
+    "error: unknown clang option: \"-fbogus\"",
+    "clang: error: unknown argument: '-fbogus'",
+    "error: unsupported linker arg: --bogus",
+  ] {
+    try tells(
+      message(a_file, given, 1, said),
+      "the C compiler does not know an option:",
+      said,
+      "--c-options",
+    )
+  }
+  for said in ["ld: unknown options: --bogus", "/usr/bin/ld.bfd: unrecognized option '--bogus'"] {
+    try tells(
+      message(link, given, 1, said),
+      "the C compiler does not know an option:",
+      said,
+      "--c-options",
+    )
+  }
+
+  // Nobody gave any.
+  said := "error: invalid value 'gnu23' in '-std=gnu23'"
+  first := "the C compiler does not know an option that twk needs:"
+  try tells(message(a_file, usual, 1, said), first, said, "too old")
+}
+
+test "what a line of a file says is no reason" {
+  said := "native/a.c:1:9: error: expected ';'\n    1 | say(\"unknown argument: undefined symbol\")"
+  try tells(
+    message(own_file, usual, 1, said),
+    "the C compiler does not accept 'native/a.c':",
+    said,
+    "",
+  )
+}
+
+test "a disk without room" {
+  for said in [
+    "fatal error: error in backend: IO failure on output stream: No space left on device",
+    "error: unable to write: NoSpaceLeft",
+  ] {
+    try tells(message(a_file, usual, 1, said), "there is no room left on the disk:", said, "/store")
+  }
+}
+
+test "a place where the program cannot be written" {
+  for said in [
+    "ld: open() failed, errno=1 (Operation not permitted) for '/usr/out'",
+    "error: failed to open output binary: PermissionDenied",
+    "/usr/bin/ld.bfd: cannot open output file /usr/out: Permission denied",
+  ] {
+    first := "the program cannot be written to '/usr/out':"
+    try tells(message(.Link("/usr/out"), usual, 1, said), first, said, "-o")
+  }
+}
+
+test "systems that a program can be for" {
+  for system in [
+    "x86_64-linux-musl",
+    "aarch64-linux-gnu.2.36",
+    "aarch64-macos",
+    "arm64-apple-macosx",
+  ] {
+    try assert.is_none(wrong_system(system))
+  }
+  for system in ["linux", "x86_64-windows-gnu", "riscv64-linux-musl", "x86_64-freebsd"] {
+    first := "'${system}' is no system that a native program can be for"
+    try tells(wrong_system(system).unwrap(), first, "", "x86_64-linux-musl")
+  }
+  said := "error: unable to parse target query 'x86_64-linux-bogus': UnknownApplicationBinaryInterface"
+  setting := for_linux
+  setting.system = "x86_64-linux-bogus"
+  first := "the C compiler does not know the system 'x86_64-linux-bogus':"
+  try tells(message(a_file, setting, 1, said), first, said, "zig targets")
+}

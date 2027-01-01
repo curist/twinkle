@@ -251,6 +251,9 @@ twk build main.tw --native -o program
   distribution, and then those of the system do not fit. A library that is part of your project as C files works with both.
 
 `twk check` and the editor need no C compiler and no library.
+If the build fails, the first line of the error says what happened: a library or header that is not there, an option that the C compiler does not know, no room on the disk. Then comes what the C
+compiler or the linker wrote, and the lines with `help` say what you can do.
+
 
 **Wasm cannot call C.** A build without `--native` gives an error at the declaration, if the program uses it. So do `twk run` and `twk test` of the `twk` from npm. A module that has
 declarations nobody calls does no harm.
