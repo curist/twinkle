@@ -1,6 +1,7 @@
 # Names of arguments, and default values of fields
 
-**Status:** a design, nothing is built.
+**Status:** part 1 works in the compiler, the formatter and the editor (steps 1 and 2, without the grammars). stage0 does not know it, so our own code does not use it yet.
+Part 2 is a design.
 
 **Decided** by the author:
 
@@ -203,7 +204,7 @@ Two words have a meaning in `extern "c"`: `out` and `from`. As names of argument
 | --- | --- |
 | `f(widht: 2)` | `f` has no parameter `widht`. Did you mean `width`? |
 | `f(1, width: 2, 3)` | an argument without a name cannot follow one with a name |
-| `f(1, width: 2)` where `width` is the first | `width` already has a value, from the first argument |
+| `f(1, width: 2)` where `width` is the first | `width` gets two values, and where the first one is |
 | `f(height: 3)` | `f` also needs `width: Int`, and the others that are missing. Today it says only how many arguments it expected |
 | `g(width: 2)` for a variable `g` | the type of `g` has no names of parameters, only a declared function has |
 | `s.find(s: text)` | the receiver `s` stands before the dot |
@@ -214,7 +215,7 @@ The message today for `f(width: 2)` is a help for people who come from other lan
 - **Hover and signature help** have the names already. Signature help has to mark the parameter that is named, not the one that is next by position.
 - **Completion** offers `name:` for the parameters that are still open.
 - **The hints beside arguments** leave out an argument that has its name.
-- **Rename** of a parameter is a change inside of one file today. If others can call the function, it has to look at all of them. `width:` alone is a parameter and a variable at once, so renaming either one
+- **Rename** of a parameter was a change inside of one file. Now, if others can call the function, it looks at all of them, and refuses if one has an error that could hide such a call. `width:` alone is a parameter and a variable at once, so renaming either one
   writes out both, as for `.{ name }` today.
 - **Lint:** a rule `unnamed-bool` reports a bare `true` or `false` for a parameter of type `Bool`, if the function has other parameters, and
   `twk lint --fix` adds the name. What counts is the type in the declaration, so `assert.equal(x, true)` and `seen.set(k, true)` are left alone. For two arguments of the same type there
@@ -224,8 +225,7 @@ The message today for `f(width: 2)` is a help for people who come from other lan
 
 - The checker finds the parameter for each name and puts the arguments in order. Later steps see an ordinary call. If the order changed, lowering first
   calculates the arguments into variables in the order of the text, which it does for most calls anyway. The program does not get slower.
-- `Call` in the syntax tree gets a list of arguments instead of a list of expressions: `type Argument = .{ name: String?, name_span: Span, value: Expr }`. All places that take a call apart notice this when they are compiled, in
-  about thirty files. That is the largest part of the work, and the reason to do it with a type: nobody can forget a name silently.
+- `Call` in the syntax tree gets a list of arguments instead of a list of expressions: `type Argument = .{ name: ArgumentName?, value: Expr, span: Span }`. All places that take a call apart notice this when they are compiled. That is the largest part of the work, and the reason to do it with a type: nobody can forget a name silently.
 - Names of parameters are in the fingerprint of an interface already, for the editor. So a module is checked again if a name that it uses changes, without further work.
 - stage0 has to read names and put arguments in order, without good messages. Only then can the library use them.
 

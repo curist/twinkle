@@ -269,6 +269,20 @@ test "no rename that would change what a name means" {
   )
 }
 
+test "another name of a parameter is noticed in the other files" {
+  c := editor
+    .in_folder("/named_arguments")
+    .open("geometry.tw", "pub fn area(width: Int) Int { width }\n")
+    .open("main.tw", "use geometry.{area}\nx := area(width: 1)\n")
+    .pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  c = .change("geometry.tw", "pub fn area(side: Int) Int { side }\n").pause()
+  try assert.ok(
+    c.errors_of("main.tw")[0].contains("`area` has no parameter `width`"),
+    "${c.errors_of("main.tw")}",
+  )
+}
+
 test "definition and references of the name of an argument" {
   c := editor
     .in_folder("/named_arguments")
