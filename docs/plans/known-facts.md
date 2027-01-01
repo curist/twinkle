@@ -115,6 +115,46 @@ The code is 1.5% smaller in the compiler and 3.7% in `awfy`. Making it costs 1% 
 
 **How mistakes are noticed:** the evaluator checks both facts at each read, and does each comparison again that was left out. Random functions compare sums and differences at the ends of 64 bits. Loops with an index that goes one too far have to end at the same element, and `traces/indexes.tw` compares message, place and trace with Wasm. `tools/native_known_values_mistakes.py` has a deliberate mistake for each rule.
 
+## Types and null
+
+**Built.** The type checker has settled the type of each reference, and that there is an object where the program uses one. So our machine code does not ask again: a cast and a check for null are no instructions any more. They would only find a mistake of the compiler.
+
+**One null is real:** a function can run before the statement that binds a variable that it reads. `codegen/unbound_reads.tw` finds these reads. The start of the program is a list of statements, and a function that nothing before a binding leads to cannot run before it. A function leads to those that it calls, and to those that it takes as a value, as somebody may call these from there on, also in another task. The compiler has no such read. Each one is followed by an instruction of its own, `CheckBound`, which is made for all backends from the linked program. So Wasm, C and our machine code stop at the same place with the same message. **This changed what Wasm does:** before, it stopped where the value was used first, which could be in another function, and a text or a variable of which nothing was asked did not stop it at all. A number without a value is still 0.
+
+**Everything else that is null is asked for by the program itself:** `None` where it is null, strings and tables that are made when they are first needed, and keys that were removed. A function of C that returns null without an option in its type is stopped by the code around the call.
+
+**Tests still ask.** `references.Program` has `checks_references`, and the evaluator of SSA and `make_whole_program ... known` set it. With it every cast and every check is there, and each program of `machine_code_programs` and the compiler itself run like that too. Instructions by hand with wrong casts only run like that. All programs also run with a collection at each allocation, without the checks.
+
+What it gave, in the whole process:
+
+| | Types: instructions | Types and null: instructions | Cycles |
+| --- | --- | --- | --- |
+| The compiler | -5.4% | -7.3% | -3% |
+| `calls` | -9.2% | -13.8% | -12% |
+| `number_loops` | -8.5% | -12.8% | -5% |
+| `parser` | -8.9% | -12.2% | -2% |
+| `dicts` | -7.0% | -9.9% | -4% |
+| `sorting` | -4.0% | -8.9% | -3% |
+| `tail_calls` | -4.4% | -7.8% | in the noise |
+| `string_search` | -5.1% | -7.6% | in the noise |
+| `vector_updates` | -4.7% | -7.4% | -5% |
+| `dict_updates_string`, `dict_updates_int` | -4.3%, -3.6% | -6.5%, -5.7% | in the noise |
+| `strings` | -2.2% | -4.2% | in the noise |
+| `records`, `awfy` | -1.2%, -1.1% | -3.7%, -3.7% | -1% |
+| of `awfy`: `bounce` | -7.1% | -10.7% | -8% |
+| of `awfy`: `sieve` | 0.0% | -8.8% | -4% |
+| of `awfy`: `towers` | +3.7% | +2.1% | +2% |
+
+**Making the code costs less,** since a check that is never made needs no block, no name and no register. The index checks had added 4% to 5% for the compiler, so this is more than paid back:
+
+| From the source to the code | M instructions before | Types | Types and null |
+| --- | --- | --- | --- |
+| The compiler | 138,803 | -6.4% | **-12.4%** |
+| `awfy` | 1,623 | -3.7% | **-6.1%** |
+| A program that only prints | 476 | +0.1% | -0.5% |
+
+The code of the compiler is 11.9% smaller, and that of `awfy` 9.6%.
+
 ## Rules
 
 - **Count first.** For each row: how many checks, calls and reads it would remove, weighted by how often they run, in the benchmarks and the compiler, after inlining. Removing repeated reads sounded good as well, and brought nothing for the C backend. A fact that nobody uses is not kept.
@@ -131,7 +171,7 @@ The author agreed to this order on January 1, 2027. Each step has its own tests,
 1. Count all rows after inlining. **Done.**
 2. Regular trees for vectors of references, and count again. **Done, and in `main`:** the order stayed the same.
 3. Checks of an index that cannot fail, without looking at loops as a whole: the array of a vector, what was asked on the way, constants, and equal reads without a call between. **Done,** see [above](#index-checks-that-cannot-fail).
-4. Types and null that the type checker has settled, above all behind `get`.
+4. Types and null that the type checker has settled, above all behind `get`. **Done,** see [above](#types-and-null).
 5. One check before a loop.
 
 Using the result of an equal pure call again is dropped as an idea for speed. Literals of strings as finished objects, `retire` once, and objects that stay in their function come later.

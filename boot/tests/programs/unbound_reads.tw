@@ -3,6 +3,7 @@
 
 use @std.testing.assert
 
+use commands.common.{format_compile_error}
 use compiler.codegen.linker.{LinkedModule, name_in_module}
 use compiler.codegen.refs.{inside}
 use compiler.codegen.wasm_ir.{Instr}
@@ -152,6 +153,14 @@ test "a deferred call is at the end and wherever the program can end before" {
     ,
     ["xs"],
   )
+}
+
+test "a file that runs before" {
+  artifacts := case programs.compile_entry_path("boot/tests/fixtures/multi/reads_early_main.tw") {
+    .Ok(a) => a,
+    .Err(err) => error(format_compile_error(err)),
+  }
+  try assert.equal(checked(programs.link(artifacts)), ["numbers"])
 }
 
 test "a variable whose value is another one" {

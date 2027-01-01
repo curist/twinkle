@@ -1364,7 +1364,7 @@ not already break a rule:
   break programs that create the closure before the variable is set, so the behaviour
   stays, pending a decision, and the spec needs a sentence either way.
 - A function called before the top-level value it reads is bound reads 0 for a number and
-  stops with a null reference for most other types. The spec only says that programs must not
+  stops with a null reference at the read for all other types, except values of the host. The spec only says that programs must not
   rely on it. Open question: should this stop with an error at run time?
 - In a library, `pub x` next to `pub fn __get_x` exports one name twice and gives invalid
   Wasm. The getter name is part of how a host reads an exported value.
