@@ -76,8 +76,7 @@ static void say_too_many(uint32_t threads) {
   static bool said;
   if (said) return;
   said = true;
-  fprintf(stderr,
-          "note: tasks are ready, but the program has %u threads, all of them are busy or in calls that take long, and there can be no more.\n"
+  tw_say("note: tasks are ready, but the program has %u threads, all of them are busy or in calls that take long, and there can be no more.\n"
           "  The tasks wait until one of these calls ends.\n",
           threads);
 }

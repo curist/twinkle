@@ -9,17 +9,13 @@
 import { readFileSync, writeSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeAll } from "./write_all.mjs";
 
 const textEncoder = new TextEncoder();
 const here = dirname(fileURLToPath(import.meta.url));
 
 function writeAllFd(fd, bytes) {
-  let offset = 0;
-  while (offset < bytes.byteLength) {
-    const written = writeSync(fd, bytes, offset, bytes.byteLength - offset);
-    if (written <= 0) throw new Error("stdout write made no progress");
-    offset += written;
-  }
+  writeAll((rest) => writeSync(fd, rest), bytes);
 }
 
 function nodeStream(fd) {
@@ -33,6 +29,14 @@ function nodeStream(fd) {
       return true;
     },
   };
+}
+
+// What `console.error` says can get lost, since `process.exit` does not wait for a slow reader. This is the last word, so nobody can hear that
+// it failed.
+function complain(text) {
+  try {
+    writeAllFd(2, textEncoder.encode(`${text}\n`));
+  } catch {}
 }
 
 function readFirst(paths) {
@@ -52,8 +56,8 @@ function loadBootWasm() {
       `${here}/../../target/boot.wasm`, // dev fallback
     ]);
   } catch (e) {
-    console.error(`Error: boot compiler wasm not found: ${e.message}`);
-    console.error("Build it with: make stage2");
+    complain(`Error: boot compiler wasm not found: ${e.message}`);
+    complain("Build it with: make stage2");
     process.exit(1);
   }
 }
@@ -97,7 +101,7 @@ const WASM_GC_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 3, 1, 95, 
 
 async function main() {
   if (!WebAssembly.validate(WASM_GC_PROBE)) {
-    console.error(`error: twk needs Node.js 22 or newer; this is Node.js ${process.versions.node}`);
+    complain(`error: twk needs Node.js 22 or newer; this is Node.js ${process.versions.node}`);
     process.exit(1);
   }
   // Loaded only now, so that an older Node.js gets the message above and not a stack trace.
@@ -136,20 +140,20 @@ function isWasmStackOverflow(e) {
 main().catch((e) => {
   if (e.message?.startsWith("host.error:")) process.exit(1);
   if (e.code === "TWINKLE_NO_JSPI") {
-    console.error(
+    complain(
       `error: tasks, channels and \`twk lsp\` need WebAssembly JSPI, which Node.js ${process.versions.node}`
         + " does not have; Node.js 26 has it",
     );
     process.exit(1);
   }
   if (isWasmStackOverflow(e)) {
-    console.error(
+    complain(
       "error: compiler stack exhausted while walking deeply nested IR. "
         + "Split up deeply nested expressions, very long cond/if chains "
         + "or very long functions.",
     );
     process.exit(1);
   }
-  console.error(e.stack || e.message || e);
+  complain(e.stack || e.message || e);
   process.exit(1);
 });

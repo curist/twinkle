@@ -593,6 +593,7 @@ All that a program prints goes through `tools/native/twinkle_output.c`, and so d
 | --- | --- |
 | Nobody reads the output or the errors any more, as with `prog \| head` | Ends at once, without a word, with the exit code 0 |
 | Any other error, such as a full disk | Ends with `cannot write the output: No space left on device` and the exit code 1 |
+| Somebody reads, but slower than the program prints | The task that prints waits, and others go on |
 | It was started without output (`>&-`) | Goes on, and what it prints is lost |
 
 This is what `twk run` does. The differences that remain:
@@ -600,6 +601,21 @@ This is what `twk run` does. The differences that remain:
 - Natively, output is collected, so an error shows up when there is enough of it, when the program waits, or at its end. Nobody knows then which line it was. So the
   message has no place in the source, and a task cannot catch it with `try_await`, as it can on Wasm.
 - A program that fails when nobody reads its errors any more ends with 1 natively. With `twk run` it ends with 0.
+- With `twk run`, no other task goes on while the output waits.
+
+**Who waits.** Usually the system does that. But a pipe or a terminal can be open in a way that gives the error `EAGAIN` instead (`O_NONBLOCK`). That belongs to the open file, so whoever shares
+it can have done it: Node, ssh, a service that runs tests. A program cannot know it before, and must not change it back. So each place that writes waits by itself, with `poll`, and goes on where it
+stopped.
+
+The C library cannot do that. After this error, macOS keeps in the buffer of `stdout` what is not written yet, and glibc and musl throw it away. So `stdout` only collects, in a buffer of ours, and
+`twinkle_output.c` writes that itself. What a C library prints is in the same buffer, and so in order. But when the buffer is full in the middle of a call, the C library writes it:
+
+| | |
+| --- | --- |
+| macOS | It calls a function of ours, which waits |
+| Linux | It does not wait, and the rest is lost. The program notices that after the call and ends with `cannot write the output: Resource temporarily unavailable`. This takes a pipe of the kind above, and a single call that prints more than 32 KB. What many calls print is written in between |
+
+With an ordinary pipe the system lets the C library wait, and nothing of this matters.
 
 `SIGPIPE` has a handler that does nothing, for connections as well. So writing gives an error, and other programs that this one starts still get the signal, as they
 would not if it were ignored. `tools/native/output_check.py` tests all of this, with a disk that is really full.

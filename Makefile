@@ -203,7 +203,7 @@ target/release/twk: $(RUST_SRCS)
 # reproduces itself, so with which one it started makes no difference to the result.
 stage2: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
 	DENO_BIN="$(DENO_BIN)" TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
 # The same compiler from the current sources through stage0, without a seed. Seeds are made by this
@@ -246,7 +246,7 @@ target/renderer.wasm: $(STAGE2_WASM) boot/runtime_trace_renderer.tw $(wildcard b
 	$(BUILD_RENDERER)
 
 # Build the Deno standalone CLI from target/boot.wasm.
-target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs
+target/twk: $(STAGE2_WASM) target/renderer.wasm tools/build_deno_cli.sh tools/deno_v8_flags tools/js_runtime/runtime.mjs tools/js_runtime/deno_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs tools/js_runtime/deno_output.mjs
 	DENO_BIN="$(DENO_BIN)" tools/build_deno_cli.sh
 
 # target/boot.wasm and the standalone CLI.

@@ -22,8 +22,7 @@ static bool somebody_runs(void) {
 #ifdef TW_CHECK_STOPS
 static bool stops_all; // the others do not stand still yet
 _Noreturn void tw_wrong(const char *what) {
-  fprintf(stderr, "error: internal: %s\n", what);
-  fflush(stderr);
+  tw_say("error: internal: %s\n", what);
   _exit(70);
 }
 static void now_stops_all(bool so) { stops_all = so; }
