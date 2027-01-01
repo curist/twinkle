@@ -47,10 +47,10 @@ fn leaves(stmt: Stmt) Bool {
 A sign that `_` is wrong here: you can say what it stands for ("the ones without anything inside") and the type cannot. A
 `_ => error("..")` is no way out. It only tells when a program runs into it.
 
-## The same question in several places: sort once
+## The same question in several places: one flat enum, sorted once
 
-Most enums with many variants are asked the same few questions again and again: what is inside, is it a literal, can it stop the
-program. Let **one** function without `_` answer for all variants, with a small type that has the answers, and let all
+This is the normal way for an enum with many variants. It stays one flat list, as somebody always needs all of it: a parser, a printer,
+a table. But most of the others ask the same few questions again and again: what is inside, is it a literal, can it stop the program. Let **one** function without `_` answer for all variants, with a small type that has the answers, and let all
 others ask that one:
 
 ```tw
@@ -86,38 +86,64 @@ Two things make it work:
 - The sorting function has no `_`. With one, all others trust an answer that nobody has given.
 - It stands next to the enum. Somebody who finds no such function writes the walk again.
 
-## Two groups from the start: an enum in an enum
+### When a part of the program only handles some of them
 
-If the groups belong to what is modelled, make them types. Then a function can take only the group that it knows, and has nothing to
-leave out:
+Then the answer can be a smaller enum, so that the function for a group cannot even be given another variant, and its `case` needs
+no `_`:
 
 ```tw
-type WindowAction = { Close, Resize(Int, Int) }
-type TextAction = { Insert(String), Delete }
-type Action = { Window(WindowAction), Text(TextAction) }
+// The one flat list, for everybody.
+type Action = { Quit, OpenConfig, NewWindow, ScrollLines(Int) }
 
-fn in_text(text: String, action: TextAction) String {
+// What a part of the program can do.
+type AppAction = { Quit, OpenConfig }
+type TerminalAction = { NewWindow, ScrollLines(Int) }
+type Scoped = { App(AppAction), Terminal(TerminalAction) }
+
+// The only place that sorts.
+fn scoped(action: Action) Scoped {
   case action {
-    .Insert(more) => text.concat(more),
-    .Delete => "",
+    .Quit => .App(.Quit),
+    .OpenConfig => .App(.OpenConfig),
+    .NewWindow => .Terminal(.NewWindow),
+    .ScrollLines(n) => .Terminal(.ScrollLines(n)),
   }
 }
 
-fn after(text: String, action: Action) String {
+fn perform_app(action: AppAction) String {
   case action {
-    .Window(_) => text,
-    .Text(a) => in_text(text, a),
+    .Quit => "quit",
+    .OpenConfig => "config",
+  }
+}
+
+bound: Vector<Action> = [.Quit, .ScrollLines(3)]
+
+for action in bound {
+  case action.scoped() {
+    .App(a) => println(perform_app(a)),
+    .Terminal(_) => println("for the terminal"),
   }
 }
 ```
 
-An enum can only be split in one way, though, and each level is one more name in every pattern. So nest for a division that
-most of the users of the type need, and sort with a function for the others. A variant that fits two groups is a sign for a
-function.
+A new variant of `Action` does not compile until `scoped` says where it belongs. If it gets a variant in `AppAction`, `perform_app` has to
+handle it. The price is that its name is written in both types and in `scoped`.
 
-This is the same idea as the
-[subsets of tagged unions](https://mitchellh.com/writing/zig-comptime-tagged-union-subset) in Ghostty. Zig makes the smaller type at
-compile time. In Twinkle it is written by hand, and an exhaustive `case` keeps the two together.
+The idea is from Ghostty, where the parser of the configuration needs all actions and the rest only its own:
+[subsets of tagged unions](https://mitchellh.com/writing/zig-comptime-tagged-union-subset). There, Zig derives the smaller types at
+compile time. In Twinkle they are written by hand.
+
+## An enum in an enum: seldom
+
+`type Action = { App(AppAction), Terminal(TerminalAction) }` needs no sorting function, and no name twice. It costs more than it seems:
+
+- Every pattern and every construction gets longer, also for those who do not care about the groups: `.App(.Quit)`.
+- A variant that moves to another group breaks all its users. In the flat way, only `scoped` and the code for the two groups change.
+- An enum can be nested by one question only. Several sorting functions can ask several questions of the same flat list.
+
+So it is worth it if there is only one division, it will stay, and nearly everybody who uses the type begins with it. If in doubt, stay
+flat: a sorting function can be added at any time without changing a user.
 
 ## Finding the places
 
