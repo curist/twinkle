@@ -262,6 +262,14 @@ each round. Now the program has to stop at the right one, so clang looks at one 
 Our own machine code never had vectors, and V8 makes none of its own. What would bring them back helps all three: a count that grows by at most a constant in each round of a loop over an index cannot get larger than its start
 plus 2^31 times that constant. So one question in front of the loop is enough, as for index checks.
 
+**The collector was nearly all that the checks cost the compiler.** It takes several sums of addresses to follow one reference. With a check in each, clang no longer merged `use_for` into the loop of marking, nor the search for free lines into allocation.
+`raw.offset` in `boot/collector/raw.tw` moves an address without a check, and the code that runs for each reference or each free range uses it. Counts, and sizes that come from the program, are still checked. That took away half of what the compiler
+paid, on both native ways. Its own source, the trees of vectors and the dicts together are below 1%.
+
+**clang makes frames.** A check is one jump that is not taken. But as soon as two blocks of a function end in calls that never return, clang makes the frame for the whole function, since it has one place to make it and one to give it up. A small recursive function
+then does so in each step, as in `tail_calls`. Two index checks always had the same effect. A better form would do without the frame: the block that stops notes the numbers and the place in the state of the thread, and then ends with a tail call (`musttail`) of a function that stops.
+For the compiler, checks that fault instead of calling anything were worth about 3% before the change of the collector.
+
 ## What could be left out later
 
 A check can go where the compiler knows that the result fits. **Nothing of this is needed for the change.** In the order of what it is worth:
