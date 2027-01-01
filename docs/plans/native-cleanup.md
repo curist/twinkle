@@ -52,6 +52,20 @@ value stands out in them. The rule rewrote them at the time.
 - [ ] Look at the others with two or more parameters of one type, and judge each by how it reads: `both_parts`, `location_after`, `shares_diagnostic`,
   `add_pass_timing`, `emit_wasm_buf`, `if_break`, `take_checks`, `take_over_checks`, `both`, `chooses`, `plus`, `common`, `union`. Calls from another module stay methods, as the rule says
 
+**When `named-arguments`, `inlining` and `int-overflow` are merged**: walks that still say themselves what is inside, and end in `_`. See
+[enums.md](../design/enums.md). They were left alone because these branches change the files.
+
+- [ ] `checker.tw`: `subst_vars` and `contains_meta` are copies of those in `mono_type.tw`. `contains_type_var` is `contains_var` in `type_util.tw`. `occurs` is `any_part`
+  with a case for a variable. `type_as_written` is `map_parts` with a case for a function that never returns. `zonk_with_meta` also gives back whether something is open; it runs for every type,
+  so count its instructions.
+- [ ] `resolver.tw`: `reach_type` can use `type_parts` once that is in `mono_type.tw`, next to the type. Today it would make `resolver.tw` and `type_util.tw` need each other. The
+  move changes an import in `checker.tw`.
+- [ ] `codegen/emit.tw`: `op_ends_in_self_call` and `match_else_if_frame` list the operations with bodies.
+- [ ] `codegen/linker.tw` and `codegen/share_locals.tw` go over instructions without `refs.tw`.
+
+These need more than the bodies and can stay: `local_monos.tw`, `slot_assign.tw` and `bound_locals` also bind the variables of each arm, `branch_simp.tw` and `defer_elim.tw` treat a loop
+in another way than a branch, and `runtime_ownership.tw` goes through the program backwards. A new operation with bodies has to be added there by hand.
+
 After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does
 not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,
 one for each area.
