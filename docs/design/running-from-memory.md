@@ -263,7 +263,7 @@ There is one compiler with one path. The same source also makes the `twk` with D
 
 ## A program file without a C compiler
 
-**Tried in small: it works, without compiler, linker or `codesign`.** `twk build --native` stays on clang or zig, which make faster and smaller programs. How one asks for the other kind is open, see [below](#for-the-author).
+**Tried in small: it works, without compiler, linker or `codesign`.** `twk build --native` stays on clang or zig, which make faster and smaller programs. In the end our own code is the default, see [the commands](#the-commands-in-the-end).
 
 **How:** `twk` brings along the runtime as a finished program that only misses its code, the **base**. To build is to copy it and add the image.
 
@@ -351,6 +351,16 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 
 By hand, and to become tests with the steps above: `ps` and the arguments, `twk` replaced and deleted, a sandbox, a file without permission to be read, a debugger.
 
-## For the author
+## The commands in the end
 
-**What is the command for a program file without a C compiler?** `twk build` makes Wasm, and `twk build --native` calls clang or zig. It must not depend on whether a C compiler happens to be there, since the same command would make different programs. To be decided before step 7.
+**Decided by the author: `twk build app.tw` makes a program for this machine, with our own code. Wasm is then behind a flag.** So the three commands `run`, `test` and `build` use the same code generator, and none needs a C compiler.
+
+| | Makes |
+| --- | --- |
+| `twk build app.tw` | A program, by our own generator |
+| with a flag for Wasm | What `twk build` makes today |
+| with a flag for the C compiler | The fastest and smallest program, by clang or zig. Today `--native` |
+
+**When:** the default changes when our generator can do all that a program may need on macOS and Linux. Before that, `twk build` would refuse some programs or give another kind of result for them. Until then the new way has a flag of its own.
+
+**Open:** the names of the flags, whether `-o app.wasm` alone is enough to ask for Wasm, and what the `twk` from npm does, which runs on V8 and has no base program with it.
