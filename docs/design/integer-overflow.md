@@ -2,8 +2,8 @@
 
 **Status:** a design, nothing is built.
 
-**Decided** by the author: wrapping around in silence is a mistake to fix. **Everything else here is proposed,** and the
-[questions](#questions-for-the-author) at the end say what the author has to choose.
+**Decided** by the author: a result that does not fit always stops the program, in every build. **Everything else here is proposed,** and the
+[questions](#questions-for-the-author) at the end say what is open.
 
 Today the largest `Int` plus `1` is the smallest one, and nobody is told:
 
@@ -13,7 +13,7 @@ println(largest + 1)        // -9223372036854775808
 println(2.pow(63))          // -9223372036854775808
 ```
 
-**Proposed:** a result of `+`, `-`, `*` or unary `-` that does not fit an `Int` stops the program, with the place and the numbers, as an index out
+**So** a result of `+`, `-`, `*` or unary `-` that does not fit an `Int` stops the program, with the place and the numbers, as an index out
 of bounds does. This is always so: in tests and in programs, on Wasm and native. Code that wants to wrap says so, with `a.wrapping_add(b)`.
 
 ---
@@ -56,7 +56,7 @@ question either: 63 bits wrap too. Identifiers, hashes and times of others have 
 
 **Give an `Option` or a `Result`.** Honest, and `a + b * c` would be unreadable. By our [conventions](api-conventions.md) this is a mistake in the program, and those stop it.
 
-**Stop, always. Proposed.** It is what the language does with the other mistakes of this kind.
+**Stop, always. Decided.** It is what the language does with the other mistakes of this kind.
 
 ## The rules
 
@@ -274,12 +274,11 @@ What programs notice: one that wrapped by mistake now stops. One that wrapped on
 
 In the order of importance, each with a proposed answer.
 
-1. **Stop always, in every build?** Proposed: yes. No switch to turn it off. A program that needs the last cycle in one loop uses `wrapping_add` there.
-2. **Methods or operators for wrapping?** Proposed: the methods `wrapping_add`, `wrapping_sub` and `wrapping_mul`. Our code needs them in a few functions.
-3. **Is `checked_add` and so on part of this?** Proposed: yes, since `@std.date` and `@std.timestamp` recommend a sum that would stop.
-4. **Does `<<` stop if bits are lost?** Proposed: no. A shift is about bits, and `1 << 63` and `hash << 13` are right as they are. It means that `n << 3` and `n * 8` differ for large `n`, and that `(1 << 63) - 1` stops at the minus.
-5. **Does a hexadecimal literal with all 64 bits stay allowed?** Proposed: yes, for the same reason.
-6. **May a constant operation that never fits be an error when compiling?** Proposed: no error, maybe a lint. The same holds for `1 / 0`.
+1. **Methods or operators for wrapping?** Proposed: the methods `wrapping_add`, `wrapping_sub` and `wrapping_mul`. Our code needs them in a few functions.
+2. **Is `checked_add` and so on part of this?** Proposed: yes, since `@std.date` and `@std.timestamp` recommend a sum that would stop.
+3. **Does `<<` stop if bits are lost?** Proposed: no. A shift is about bits, and `1 << 63` and `hash << 13` are right as they are. It means that `n << 3` and `n * 8` differ for large `n`, and that `(1 << 63) - 1` stops at the minus.
+4. **Does a hexadecimal literal with all 64 bits stay allowed?** Proposed: yes, for the same reason.
+5. **May a constant operation that never fits be an error when compiling?** Proposed: no error, maybe a lint. The same holds for `1 / 0`.
 
 ## Sources
 

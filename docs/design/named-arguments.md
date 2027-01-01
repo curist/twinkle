@@ -6,9 +6,12 @@
 
 - A call can name its arguments, in the manner of Gleam: names are optional at the call, those with a name come after those without and can
   be in any order, `name:` is short for `name: name`, and it costs nothing when the program runs.
+- The name of the parameter is the name at the call. There is no second name.
 - Default values belong to the fields of records. Parameters have none.
+- A default can be any expression. It is computed each time a record is made without the field, in the module of the type.
 
-**Everything else here is proposed.** The [questions](#questions-for-the-author) at the end say what the author has to choose.
+**Everything else here is proposed.** The [questions](#questions-for-the-author) at the end say what is open. Until the author
+says otherwise, the proposals are the plan.
 
 Why parameters have no defaults: one rule is enough, and a function that wants optional arguments takes a record. And a function value stays
 simple, since its type says how many arguments a call has, without a second and shorter way to call it.
@@ -114,7 +117,7 @@ references_to(snap, target, include_declaration: true)
 | Reads like a sentence (`each:`, `with:`) | Only as well as the name inside | Yes | Yes |
 | What a reader has to know | Nothing | Which parameters have a name | Which name is which |
 
-**Proposed: A.** It adds no syntax to the declaration, and says the same thing once. What B buys is the freedom to change a parameter without
+**Decided: A.** It adds no syntax to the declaration, and says the same thing once. What B buys is the freedom to change a parameter without
 anybody noticing. We do not need it much: the compiler names every call that broke, and a rename in the editor changes them too, as for a
 function or a field. Fields of records have been part of an interface all along, and nobody declares two names for those.
 
@@ -392,8 +395,8 @@ So the language that tried both came to records with a name, and those we have.
 
 ## Recommendation
 
-1. Names of arguments with rule A: the name of the parameter, no new syntax in declarations.
-2. Defaults for fields, with any expression, calculated at each construction in the module of the type.
+1. Names of arguments with rule A: the name of the parameter, no new syntax in declarations. (decided)
+2. Defaults for fields, with any expression, calculated at each construction in the module of the type. (decided)
 3. Nothing that connects the two, and no row polymorphism.
 
 They are independent of each other, and names are the larger gain: they help in hundreds of calls, and defaults at about seven types.
@@ -416,12 +419,10 @@ Each one can be merged alone.
 
 In the order of importance, each with a proposed answer.
 
-1. **Is the name of the parameter the name at the call?** Proposed: yes (A). It differs from Gleam in this one point, and a second name can be added later without breaking anything. The price: changing a parameter of a public function can break callers.
-2. **Can a default be any expression, also one with effects?** Proposed: yes, calculated each time. Only constants would be easier to explain, and would exclude empty dicts, cells and our own test options.
-3. **Should names fill the fields of a last record?** Proposed: no, `.{ }` stays.
-4. **Is a default only for options?** Proposed: as advice in the documentation, and not as a rule. The compiler cannot know it.
-5. **Should `unnamed-bool` be on from the start?** Proposed: yes, once our code follows it, which its fix does.
-6. **Can the receiver be named in `String.replace(s: text, ..)`?** Proposed: yes, since it is a parameter like the others there.
+1. **Should names fill the fields of a last record?** Proposed: no, `.{ }` stays.
+2. **Is a default only for options?** Proposed: as advice in the documentation, and not as a rule. The compiler cannot know it.
+3. **Should `unnamed-bool` be on from the start?** Proposed: yes, once our code follows it, which its fix does.
+4. **Can the receiver be named in `String.replace(s: text, ..)`?** Proposed: yes, since it is a parameter like the others there.
 
 ## Sources
 
