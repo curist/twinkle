@@ -1,0 +1,285 @@
+// Looks at the trees of vectors. `height` and `tables` get their body from the test, since the
+// language cannot express it. The exit code is 0 if every tree is right.
+//
+// The model of a vector is the `Vector<Int>` of its keys, which is one flat array.
+use @std.proc
+
+// 0 without a tree, else the number of levels of nodes.
+fn height(xs: Vector<String>) Int {
+  if xs.len() > 1000000 {
+    height(xs.slice(0, 1))
+  } else {
+    0
+  }
+}
+
+// How many nodes have a table of sizes.
+fn tables(xs: Vector<String>) Int {
+  if xs.len() > 1000000 {
+    tables(xs.slice(0, 1))
+  } else {
+    0
+  }
+}
+
+fn fail(what: String) Void {
+  println(what)
+  proc.exit(1)
+}
+
+// Of a tree for `n` elements that has no gaps. The last 1 to 32 are behind the tree.
+fn least_height(n: Int) Int {
+  leaves := (n - 1) / 32
+  levels := 0
+  for leaves > 0 {
+    levels = .inc()
+    leaves = if leaves <= 32 {
+      0
+    } else {
+      (leaves + 31) / 32
+    }
+  }
+  levels
+}
+
+fn expect_even(xs: Vector<String>, what: String) Void {
+  if tables(xs) != 0 {
+    fail("${what}, ${xs.len()} elements: ${tables(xs)} nodes with a table of sizes")
+  }
+  if height(xs) != least_height(xs.len()) {
+    fail("${what}, ${xs.len()} elements: ${height(xs)} levels, not ${least_height(xs.len())}")
+  }
+}
+
+fn expect_elements(xs: Vector<String>, keys: Vector<Int>, what: String) Void {
+  if xs.len() != keys.len() {
+    fail("${what}: ${xs.len()} elements, not ${keys.len()}")
+  }
+  for key, i in keys {
+    if xs[i] != word(key) {
+      fail("${what}, ${keys.len()} elements: ${xs[i]} at ${i}, not ${word(key)}")
+    }
+  }
+  i := 0
+  for x in xs {
+    if x != word(keys[i]) {
+      fail("${what}, ${keys.len()} elements: ${x} comes as number ${i}, not ${word(keys[i])}")
+    }
+    i = .inc()
+  }
+}
+
+words := collect i in 0..3000 {
+  "w${i}"
+}
+
+fn word(key: Int) String {
+  words[key % 3000]
+}
+
+fn numbers(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i
+  }
+}
+
+fn collected(n: Int) Vector<String> {
+  collect i in 0..n {
+    word(i)
+  }
+}
+
+// Each way to make the first `n` words that only adds elements.
+fn from_appends(n: Int) Void {
+  keys := numbers(n)
+  check := fn(xs: Vector<String>, what: String) Void {
+    expect_elements(xs, keys, what)
+    expect_even(xs, what)
+  }
+  check(collected(n), "collect")
+
+  appended: Vector<String> = []
+  for i in 0..n {
+    appended = .append(word(i))
+  }
+  check(appended, "append")
+
+  // The older versions are still there, so none of them is changed.
+  versions: Vector<Vector<String>> = [[]]
+  for i in 0..n {
+    last := versions[versions.len() - 1]
+    versions = .append(last.append(word(i)))
+  }
+  check(versions[n], "append to a version that is kept")
+
+  check(keys.map(word), "map")
+  check(collected(n + n / 3).filter(fn(x) { x != "" }).slice(0, n), "filter and a slice from 0")
+  check(collected(n).join(" ").split(" "), "split")
+  check(collected(n).reverse().reverse(), "reverse")
+
+  joined: Vector<String> = []
+  for joined.len() < n {
+    from := joined.len()
+    count := (from % 32 + 1).min(n - from)
+    joined = .concat(
+      collect i in 0..count {
+        word(from + i)
+      },
+    )
+  }
+  check(joined, "concat of short vectors")
+
+  longer := collected(n + 70)
+  for _ in 0..70 {
+    longer = .drop_last()
+  }
+  check(longer, "drop_last")
+  for i in 0..n {
+    if i % 37 == 0 {
+      longer[i] = "other"
+      longer[i] = word(i)
+    }
+  }
+  check(longer, "set")
+
+  same := Vector.make(n, "same")
+  expect_even(same, "make")
+  if same.any(fn(x) { x != "same" }) {
+    fail("make, ${n} elements: another element")
+  }
+}
+
+type Version = .{ xs: Vector<String>, keys: Vector<Int>, even: Bool }
+
+fn next(seed: Int) Int {
+  (seed * 1103515245 + 12345) % 2147483648
+}
+
+fn pick(seed: Int, n: Int) Int {
+  seed / 64 % n
+}
+
+// What keeps a tree even and what does not, in turns. Each step starts from any of the versions
+// so far, and no step may change one of them.
+fn mixtures(seed: Int, steps: Int) Void {
+  s := next(seed)
+  start := pick(s, 1500)
+  versions: Vector<Version> = [.{ xs: collected(start), keys: numbers(start), even: true }]
+  for step in 0..steps {
+    s = next(s)
+    v := versions[versions.len() - 1 - pick(s, 4).min(versions.len() - 1)]
+    n := v.keys.len()
+    s = next(s)
+    op := pick(s, 10)
+    s = next(s)
+    size := [0, 1, 31, 32, 33, 64, 200, 1024, 1100][pick(s, 9)]
+    s = next(s)
+    at := if n == 0 {
+      0
+    } else {
+      pick(s, n)
+    }
+    key := step * 7
+    cond {
+      op < 3 => {
+        for i in 0..size {
+          v.xs = .append(word(key + i))
+        }
+        v.keys = .concat(
+          collect i in 0..size {
+            key + i
+          },
+        )
+      },
+      op == 3 => {
+        v.xs = .slice(0, at)
+        v.keys = .slice(0, at)
+      },
+      op == 4 and n > 0 => {
+        v.xs[at] = word(key)
+        v.keys[at] = key
+      },
+      op == 5 => {
+        count := size.min(n)
+        for _ in 0..count {
+          v.xs = .drop_last()
+        }
+        v.keys = .slice(0, n - count)
+      },
+      op == 6 => {
+        from := at.min(40)
+        v.xs = .slice(from, n)
+        v.keys = .slice(from, n)
+        v.even = v.even and from == 0
+      },
+      op == 7 => {
+        count := size % 33
+        v.xs = .concat(collected(count))
+        v.keys = .concat(numbers(count))
+      },
+      op == 8 and n < 4000 => {
+        other := versions[at % versions.len()]
+        v.even = if n == 0 {
+          other.even
+        } else {
+          v.even and other.keys.len() <= 32
+        }
+        v.xs = .concat(other.xs)
+        v.keys = .concat(other.keys)
+      },
+      // A new vector from the elements of an old one.
+      _ => {
+        v.xs = .map(fn(x) { x })
+        v.even = true
+      },
+    }
+
+    // Up to 32 elements there is no tree.
+    v.even = v.even or v.keys.len() <= 32
+    what := "seed ${seed}, step ${step}, operation ${op}"
+    expect_elements(v.xs, v.keys, what)
+    if v.even {
+      expect_even(v.xs, what)
+    }
+    versions = .append(v)
+  }
+  for v, i in versions {
+    expect_elements(v.xs, v.keys, "seed ${seed}, version ${i} at the end")
+  }
+}
+
+for n in [1, 32, 33, 64, 65, 1023, 1024, 1025, 1056, 1057, 1088, 1089, 2500] {
+  from_appends(n)
+}
+
+// The third level begins with more than 32 * 32 * 32 elements in the tree.
+for n in [32800, 32801, 33000] {
+  expect_even(collected(n), "collect")
+}
+
+// That the test sees a table and another height at all.
+uneven := collected(40).slice(1, 40).concat(collected(2000))
+if tables(uneven) == 0 or height(uneven) != 2 {
+  fail("a joined tree has ${tables(uneven)} tables and ${height(uneven)} levels")
+}
+
+// A root without a table, above a last node with one. Its leaves have 10, 25, 29 and then 32 elements, so
+// the length of the tree says nothing.
+below_root := collected(1034).concat(collected(61).slice(7, 61)).concat(collected(100))
+below_keys := numbers(1034).concat(numbers(61).slice(7, 61)).concat(numbers(100))
+if tables(below_root) != 1 or height(below_root) != 2 {
+  fail(
+    "a tree with an uneven last node has ${tables(below_root)} tables and ${height(below_root)} levels",
+  )
+}
+for i in 0..70 {
+  // The older version is still there.
+  before := below_root
+  below_root = .append(word(i))
+  below_keys = .append(i)
+  expect_elements(before, below_keys.drop_last(), "before an append below an even root")
+}
+for seed in 1..25 {
+  mixtures(seed * 7919, 40)
+}
+proc.exit(0)
