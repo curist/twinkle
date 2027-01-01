@@ -224,6 +224,33 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "void-name" => .Some(
+      .{
+        brief: "a name for a value of type `Void`, which has nothing in it",
+        detailed:
+          \\`Void` has a single value, so a variable of that type tells nothing. Write the
+          \\expression as a statement of its own:
+          \\
+          \\    // Avoid
+          \\    x := println("hi")
+          \\    y := if ready { start() }
+          \\
+          \\    // Prefer
+          \\    println("hi")
+          \\    if ready { start() }
+          \\
+          \\In a pattern or a loop, leave the name out, or write `_`:
+          \\
+          \\    // Avoid
+          \\    case save() { .Ok(v) => ..., .Err(e) => ... }
+          \\
+          \\    // Prefer
+          \\    case save() { .Ok => ..., .Err(e) => ... }
+          \\
+          \\A type parameter is not reported, even if it stands for `Void` somewhere.
+        ,
+      },
+    ),
     "unused-imports" => .Some(
       .{
         brief: "an imported name is never used",

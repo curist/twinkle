@@ -22,7 +22,7 @@ pub fn suite() {
       "filter keeps matching rows",
       fn() {
         t := people().filter(fn(r) { r.int("age") > 30 })
-        ok1 := try assert.equal(t.nrows, 2)
+        try assert.equal(t.nrows, 2)
         assert.equal(column.as_strs(try t.column("name")), ["bob", "cid"])
       },
     )
@@ -34,7 +34,7 @@ pub fn suite() {
           a * 2
         }
         t := try base.with_column("age2", column.int_col(doubled))
-        ok1 := try assert.equal(t.names, ["age", "name", "age2"])
+        try assert.equal(t.names, ["age", "name", "age2"])
         assert.equal(column.as_ints(try t.column("age2")), [50, 70, 90])
       },
     )
@@ -70,9 +70,9 @@ pub fn suite() {
         }
         asc := try t.order_by("x", Dir.Asc)
         desc := try t.order_by("x", Dir.Desc)
-        ok1 := try assert.equal(column.as_ints(try asc.column("x")), [2, 3, 1])
-        ok2 := try assert.is_true(column.is_null(try asc.column("x"), 2))
-        ok3 := try assert.equal(column.as_ints(try desc.column("x")), [1, 3, 2])
+        try assert.equal(column.as_ints(try asc.column("x")), [2, 3, 1])
+        try assert.is_true(column.is_null(try asc.column("x"), 2))
+        try assert.equal(column.as_ints(try desc.column("x")), [1, 3, 2])
         assert.is_true(column.is_null(try desc.column("x"), 0))
       },
     )

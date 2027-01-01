@@ -2,11 +2,7 @@
 
 use @std.testing.assert
 
-use commands.lint
-use compiler.query.analyze
-use lib.source.identity
-use lib.source.overlay
-use tests.helpers.programs
+use tests.helpers.lint_findings
 
 declarations :=
   \\type User = .{ name: String, tags: Vector<String> }
@@ -17,48 +13,10 @@ declarations :=
   \\fn forever(xs: Vector<Int>) Vector<Int> { forever(xs) }
   \\
 
-type Report = .{ rule: String, text: String, message: String }
+rules := ["unused-value", "lost-parameter-change"]
 
-fn reported(source: String) Vector<Report>!String {
-  text := "${declarations}${source}\n"
-  id := identity.from_path("/tmp/lost_changes/main.tw")
-  documents := overlay.from_documents([.{ identity: id, text, version: .Some(1) }])
-  state := analyze.new_state(programs.base_env, programs.prelude, documents, "/tmp/lost_changes")
-  state.lint_mode = true
-  result := analyze.analyze_module(id, programs.base_env, state)
-  errors := lint.collect_findings(result).diagnostics.map(fn(d) { d.to_report().summary() })
-  if errors.len() > 0 {
-    return .Err("${source}: ${errors}")
-  }
-
-  .Ok(
-    collect l in result.lints {
-      f := l.finding
-      if !["unused-value", "lost-parameter-change"].contains(f.rule) {
-        continue
-      }
-      .{ rule: f.rule, text: text.slice(f.span.start(), f.span.end()), message: f.message }
-    },
-  )
-}
-
-// Each source has findings of `rule` at these texts, and no others.
 fn finds(rule: String, cases: Vector<(String, Vector<String>)>) Void!String {
-  assert.all(collect (source, wanted) in cases {
-    found := (try reported(source)).map(fn(r) {
-      "${r.rule}: ${r.text}"
-    })
-    assert
-      .equal(
-        found,
-        wanted.map(fn(text) {
-          "${rule}: ${text}"
-        }),
-      )
-      .map_err(fn(problem) {
-        "${source}: ${problem}"
-      })
-  })
+  lint_findings.finds(declarations, rules, rule, cases)
 }
 
 test "a parameter that is changed and not read after it" {
@@ -160,7 +118,10 @@ test "how to keep the change" {
       "nothing uses the result of `add`, and it does nothing else; to keep it, write `ys = add(ys)`",
     ),
   ] {
-    found := try reported(source)
-    try assert.equal(found.map(fn(r) { r.message }), [message])
+    text := "${declarations}${source}\n"
+    found := collect rule in rules {
+      (try lint_findings.findings_of(rule, text)).map(fn(f) { f.message })
+    }
+    try assert.equal(found.flat_map(fn(messages) { messages }), [message])
   }
 }

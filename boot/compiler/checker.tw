@@ -38,6 +38,7 @@ use .resolver.{
 use .similar_names
 use .type_growth
 use .type_util.{subst_type_params, type_parts}
+use .void_names
 
 // ── Types ───────────────────────────────────────────────────────────
 type InferCtx = .{
@@ -115,6 +116,8 @@ type InferCtx = .{
   lints: Vector<LintFinding>,
   // The expressions whose value is not used, some of them more than once.
   unused_values: Vector<Expr>,
+  // The names that values got, some of them more than once. Only for the linter too.
+  named_values: Vector<void_names.NamedValue>,
 }
 
 // A short form or an integer literal that waits for its type, with what was in scope around it.
@@ -268,6 +271,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     rewrites: [],
     lints: [],
     unused_values: [],
+    named_values: [],
   }
 }
 
@@ -291,11 +295,23 @@ fn enter(ctx: InferCtx, kind: BoundaryKind) InferCtx {
   ctx
 }
 
-fn bind_optional(ctx: InferCtx, name: String?, ty: MonoType) InferCtx {
+fn bind_optional(ctx: InferCtx, name: String?, span: Span?, ty: MonoType) InferCtx {
   case name {
-    .Some(n) => ctx.bind_local(n, ty),
+    .Some(n) => case span {
+      .Some(at) => ctx.bind_named(n, at, ty),
+      .None => ctx.bind_local(n, ty),
+    },
     .None => ctx,
   }
+}
+
+// Bind a name that somebody chose to give to a value, which the linter looks at. Nobody chooses the type of a parameter.
+fn bind_named(ctx: InferCtx, name: String, span: Span, ty: MonoType) InferCtx {
+  if ctx.lint_mode {
+    ctx.named_values = .append(.{ name, span, ty })
+  }
+
+  ctx.bind_local(name, ty)
 }
 
 fn bind_local(ctx: InferCtx, name: String, ty: MonoType) InferCtx {
@@ -5744,7 +5760,7 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
 
   case pat.kind {
     .Wildcard => .{ ctx, diags },
-    .Ident(name) => .{ ctx: ctx.bind_local(name, expected), diags },
+    .Ident(name) => .{ ctx: ctx.bind_named(name, pat.span, expected), diags },
     .Literal(expr) => if zonk(expected, ctx.subst) == .Byte {
       // Route through check_expr so ByteOutOfRange fires for out-of-range
       // literals. Zonk first: a Byte scrutinee reached through a tuple/record
@@ -6180,9 +6196,13 @@ fn check_for(for_stmt: ForStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
     .Some(iter_expr) => {
       ib := cur_ctx.bind_iterable_vars(
         iter_expr,
-        for_stmt.pattern,
-        for_stmt.element_pattern,
-        for_stmt.index,
+        .{
+          pattern: for_stmt.pattern,
+          pattern_span: for_stmt.pattern_span,
+          element_pattern: for_stmt.element_pattern,
+          index: for_stmt.index,
+          index_span: for_stmt.index_span,
+        },
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -6200,16 +6220,17 @@ fn check_for(for_stmt: ForStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
   out_ctx.settle_short_forms(outer, body_stmts.diags)
 }
 
-type IterBindResult = .{ ctx: InferCtx, diags: Vector<DiagKind>, elem_ty: MonoType }
-
-fn bind_iterable_vars(
-  ctx: InferCtx,
-  iter_expr: Expr,
+type LoopNames = .{
   pattern: String?,
+  pattern_span: Span?,
   element_pattern: Pattern?,
   index: String?,
-  diags: Vector<DiagKind>,
-) IterBindResult {
+  index_span: Span?,
+}
+
+type IterBindResult = .{ ctx: InferCtx, diags: Vector<DiagKind>, elem_ty: MonoType }
+
+fn bind_iterable_vars(ctx: InferCtx, iter_expr: Expr, names: LoopNames, diags: Vector<DiagKind>) IterBindResult {
   ir := ctx.synth(iter_expr, diags)
   cur_ctx := ir.ctx
   cur_diags := ir.diags
@@ -6224,18 +6245,18 @@ fn bind_iterable_vars(
     kind: info.kind,
   }
 
-  case element_pattern {
+  case names.element_pattern {
     .Some(pat) => {
       pr := check_binder(pat, "a loop binding", info.elem_ty, cur_ctx, cur_diags)
       cur_ctx = pr.ctx
       cur_diags = pr.diags
     },
     .None => {
-      cur_ctx = .bind_optional(pattern, info.elem_ty)
+      cur_ctx = .bind_optional(names.pattern, names.pattern_span, info.elem_ty)
     },
   }
 
-  cur_ctx = .bind_optional(index, info.index_ty)
+  cur_ctx = .bind_optional(names.index, names.index_span, info.index_ty)
   .{ ctx: cur_ctx, diags: cur_diags, elem_ty: info.elem_ty }
 }
 
@@ -6340,9 +6361,13 @@ fn synth_collect(ce: CollectExpr, s: Span, ctx: InferCtx, diags: Vector<DiagKind
     .Some(iter_expr) => {
       ib := cur_ctx.bind_iterable_vars(
         iter_expr,
-        ce.pattern,
-        ce.element_pattern,
-        ce.index,
+        .{
+          pattern: ce.pattern,
+          pattern_span: ce.pattern_span,
+          element_pattern: ce.element_pattern,
+          index: ce.index,
+          index_span: ce.index_span,
+        },
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -6383,9 +6408,13 @@ fn check_collect(
     .Some(iter_expr) => {
       ib := cur_ctx.bind_iterable_vars(
         iter_expr,
-        ce.pattern,
-        ce.element_pattern,
-        ce.index,
+        .{
+          pattern: ce.pattern,
+          pattern_span: ce.pattern_span,
+          element_pattern: ce.element_pattern,
+          index: ce.index,
+          index_span: ce.index_span,
+        },
         cur_diags,
       )
       cur_ctx = ib.ctx
@@ -8478,12 +8507,12 @@ fn check_let(ls: LetStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
       // Annotated: x: T = value — use check mode to push expected type down
       ann := resolve_annotation(ty_expr, ctx, diags)
       cr := ann.ctx.check_expr(ls.value, ann.ty, ann.diags)
-      .{ ctx: cr.ctx.bind_local(ls.name, ann.ty), diags: cr.diags }
+      .{ ctx: cr.ctx.bind_named(ls.name, ls.name_span, ann.ty), diags: cr.diags }
     },
     .None => {
       // Inferred: x := value
       val_r := ctx.synth_exact(ls.value, diags)
-      ctx = val_r.ctx.bind_local(ls.name, val_r.ty)
+      ctx = val_r.ctx.bind_named(ls.name, ls.name_span, val_r.ty)
 
       case val_r.ty {
         .Function(_, .Never) => ctx = .note_never_returning(ls.value, val_r.ty),
@@ -11027,7 +11056,9 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     unreached_rebinds: ctx.unreached_rebinds,
     dropped,
     rewrites: ctx.rewrites,
-    lints: ctx.lints,
+    lints: ctx.lints.concat(
+      void_names.findings(ctx.named_values, fn(ty) { ctx.env.expand_aliases(zonk(ty, ctx.subst)) }),
+    ),
     unused_values: ctx.unused_values,
     timing: .{
       setup: t_setup - t0,

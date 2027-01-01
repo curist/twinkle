@@ -100,6 +100,9 @@ twk lint --only=unused-vars file.tw
 - `lost-parameter-change`: a parameter gets a new value that nothing reads, as in
   `fn rename(u: User) { u.name = "b" }`. Only what is certain is reported: nothing after the
   change or in a loop around it mentions the parameter, and no closure or `defer` does.
+- `void-name`: `x := println("hi")`. A name that `:=`, a pattern or a loop binds to a value of type
+  `Void` tells nothing. What counts is the type of the name, not the expression. `_` is fine, and so
+  are parameters and type parameters.
 
 ### Rules about cells
 

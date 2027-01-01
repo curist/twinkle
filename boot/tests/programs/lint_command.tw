@@ -461,6 +461,7 @@ test "lint_rules: every emitted rule id has a description" {
     "prefer-inc-dec",
     "lost-update",
     "lost-parameter-change",
+    "void-name",
     "changes-own-cell",
     "import-only-for-tests",
   ]
