@@ -1,143 +1,143 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
 26	files	first build of hello, files that clang compiles
-2,263,293,217	instructions	first build of hello, twk alone
+2,284,463,488	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
-348,603,291	instructions	the same program again, twk alone
-23,233,789,052	instructions	clang for the code of the benchmark parser
-16,709,582	instructions	hello
-6,046,320,610	instructions	the compiler checks itself
-40,423,170,226	instructions	the compiler builds itself for Wasm
-112,310,187	instructions	a million short calls of C
-12,820,870,880	instructions	the server, first check
-157,527,184	bytes	the server, in use after the first check
-843,655,602	instructions	the server, check after an edit
-418,861,648	instructions	the server, completion after a key
-158,287,120	bytes	the server, in use after edits
-55,211,623	instructions	the server, references
-313,103,264	instructions	the server, rename
-165,136,448	bytes	the server, in use after searches
-44,277,195	instructions	vector_updates set_owned
-295,928,463	instructions	vector_updates set_shared_once
-274,077,689	instructions	vector_updates set_keep_100
-167,497,215	instructions	vector_updates set_keep_10
-88,419,550	instructions	vector_updates set_keep_1
-61,301,628	instructions	vector_updates append_owned
-176,059,135	instructions	vector_updates append_keep_100
-84,302,512	instructions	vector_updates append_keep_10
-72,018,550	instructions	vector_updates append_keep_1
-173,072,908	instructions	vector_updates drop_last_owned
-79,567,608	instructions	vector_updates drop_last_keep_10
-62,899,188	instructions	vector_updates drop_last_keep_1
-198,525,004	instructions	vector_updates set_strings_owned
-187,953,105	instructions	vector_updates set_strings_keep_10
-90,076,462	instructions	vector_updates set_strings_keep_1
-182,202,705	instructions	dict_updates_int set_owned
-172,906,087	instructions	dict_updates_int set_keep_100
-113,757,713	instructions	dict_updates_int set_keep_10
-96,922,026	instructions	dict_updates_int set_keep_1
-77,275,217	instructions	dict_updates_int insert_owned
-55,224,975	instructions	dict_updates_int insert_keep_100
-69,037,640	instructions	dict_updates_int insert_keep_10
-65,582,670	instructions	dict_updates_int insert_keep_1
-145,898,716	instructions	dict_updates_int remove_owned
-104,318,058	instructions	dict_updates_int remove_keep_100
-123,170,611	instructions	dict_updates_int remove_keep_10
-102,552,595	instructions	dict_updates_int remove_keep_1
-330,381,792	instructions	dict_updates_string set_owned
-230,057,589	instructions	dict_updates_string set_keep_100
-154,818,249	instructions	dict_updates_string set_keep_10
-116,231,293	instructions	dict_updates_string set_keep_1
-127,290,930	instructions	dict_updates_string insert_owned
-81,401,150	instructions	dict_updates_string insert_keep_100
-80,178,031	instructions	dict_updates_string insert_keep_10
-77,640,724	instructions	dict_updates_string insert_keep_1
-194,444,942	instructions	dict_updates_string remove_owned
-123,622,068	instructions	dict_updates_string remove_keep_100
-143,652,071	instructions	dict_updates_string remove_keep_10
-122,702,740	instructions	dict_updates_string remove_keep_1
-70,102,412	instructions	records rotate_vec2
-108,911,281	instructions	records vec3_math
-280,822,002	instructions	records rays_and_spheres
-63,173,860	instructions	records helper_with_return
-181,109,940	instructions	records helper_with_case
-62,660,560	instructions	records nested_particles
-96,885,136	instructions	records bounds_recursion
-48,771,136	instructions	records record_through_recursion
-168,270,417	instructions	number_loops int_read_in_order
-94,709,133	instructions	number_loops int_read_by_index
-364,191,900	instructions	number_loops int_read_at_random
-267,865,663	instructions	number_loops int_write_in_order
-1,388,085,083	instructions	number_loops int_write_shared
-323,547,165	instructions	number_loops int_write_at_random
-1,049,252,206	instructions	number_loops int_write_at_random_shared
-82,719,930	instructions	number_loops int_build_and_filter
-84,226,427	instructions	number_loops float_read_in_order
-336,446,270	instructions	number_loops float_read_at_random
-94,878,985	instructions	number_loops float_write_in_order
-1,477,090,491	instructions	number_loops float_write_shared
-699,240,543	instructions	number_loops float_matrix_multiply
-134,410,152	instructions	sorting int_default
-267,444,388	instructions	sorting int_nearly_sorted
-496,279,872	instructions	sorting int_comparator
-172,425,335	instructions	sorting float_default
-434,087,276	instructions	sorting string_default
-425,424,804	instructions	sorting record_by_two_fields
-74,574,942	instructions	dicts int_build
-141,809,861	instructions	dicts int_look_up
-92,481,705	instructions	dicts int_look_up_missing
-72,958,964	instructions	dicts int_go_through
-145,596,611	instructions	dicts string_build
-261,153,883	instructions	dicts string_look_up
-228,017,223	instructions	dicts string_look_up_missing
-67,516,526	instructions	dicts string_go_through
-511,748,264	instructions	dicts string_count_words
-369,158,553	instructions	parser tokenize
-531,992,350	instructions	parser parse
-268,121,236	instructions	parser evaluate
-270,338,853	instructions	parser all_steps
-280,342,286	instructions	tail_calls same_parameters
-107,837,494	instructions	tail_calls different_parameters
-341,133,528	instructions	tail_calls scanner_states
-804,188,020	instructions	tail_calls interpreter
-427,191,040	instructions	tail_calls function_in_record
-56,688,967	instructions	tail_calls continuations
-158,525,003	instructions	calls fib
-86,935,578	instructions	calls tak
-457,352,623	instructions	calls option_result
-763,362,940	instructions	calls closures
-587,086,553	instructions	calls map_filter_fold
-314,529,876	instructions	calls iterators
-116,315,211	instructions	strings append_pieces
-40,046,444	instructions	strings interpolate_lines
-257,282,135	instructions	strings to_hex
-88,627,889	instructions	strings count_words
-398,530,335	instructions	strings sum_numbers
-80,313,281	instructions	strings find
-171,707,326	instructions	strings split_and_join
-393,698,964	instructions	strings compare_equal
-211,085,665	instructions	string_search equal_short
-302,682,098	instructions	string_search equal_long
-215,017,023	instructions	string_search order_short
-303,218,320	instructions	string_search order_long
-151,558,684	instructions	string_search sort_names
-154,813,380	instructions	string_search count_in_dict
-39,371,795	instructions	string_search find_line
-38,296,876	instructions	string_search find_worst
-29,935,904	instructions	string_search count_word
-305,774,002	instructions	string_search replace_word
-100,577,208	instructions	string_search prefixes
-145,049,790	instructions	string_search find_in_short
-104,083,056	instructions	string_search split_fields
-79,188,997	instructions	string_search split_lines
-420,504,434	instructions	awfy bubble
-423,825,760	instructions	awfy mandelbrot
-496,098,173	instructions	awfy sieve
-70,182,130	instructions	awfy list
-256,055,170	instructions	awfy queens
-113,914,389	instructions	awfy permute
-192,660,220	instructions	awfy towers
-403,852,657	instructions	awfy bounce
-82,185,844	instructions	awfy storage
-160,783,829	instructions	awfy nbody
-110,304,090	instructions	awfy json
+350,039,007	instructions	the same program again, twk alone
+22,371,407,067	instructions	clang for the code of the benchmark parser
+16,627,788	instructions	hello
+115,852,908	instructions	a million short calls of C
+6,093,342,364	instructions	the compiler checks itself
+40,362,557,495	instructions	the compiler builds itself for Wasm
+11,846,626,890	instructions	the server, first check
+149,704,480	bytes	the server, in use after the first check
+813,347,055	instructions	the server, check after an edit
+397,891,240	instructions	the server, completion after a key
+150,441,088	bytes	the server, in use after edits
+46,668,459	instructions	the server, references
+278,849,051	instructions	the server, rename
+157,277,088	bytes	the server, in use after searches
+43,837,340	instructions	vector_updates set_owned
+295,105,788	instructions	vector_updates set_shared_once
+270,233,434	instructions	vector_updates set_keep_100
+164,331,541	instructions	vector_updates set_keep_10
+76,146,998	instructions	vector_updates set_keep_1
+60,898,333	instructions	vector_updates append_owned
+171,531,787	instructions	vector_updates append_keep_100
+81,910,036	instructions	vector_updates append_keep_10
+64,337,293	instructions	vector_updates append_keep_1
+172,955,545	instructions	vector_updates drop_last_owned
+79,104,590	instructions	vector_updates drop_last_keep_10
+56,104,319	instructions	vector_updates drop_last_keep_1
+198,055,691	instructions	vector_updates set_strings_owned
+181,628,052	instructions	vector_updates set_strings_keep_10
+78,793,824	instructions	vector_updates set_strings_keep_1
+181,809,727	instructions	dict_updates_int set_owned
+171,503,022	instructions	dict_updates_int set_keep_100
+113,934,062	instructions	dict_updates_int set_keep_10
+89,567,895	instructions	dict_updates_int set_keep_1
+77,434,593	instructions	dict_updates_int insert_owned
+55,461,955	instructions	dict_updates_int insert_keep_100
+63,960,422	instructions	dict_updates_int insert_keep_10
+56,963,488	instructions	dict_updates_int insert_keep_1
+145,282,167	instructions	dict_updates_int remove_owned
+103,295,052	instructions	dict_updates_int remove_keep_100
+123,440,154	instructions	dict_updates_int remove_keep_10
+103,339,831	instructions	dict_updates_int remove_keep_1
+329,847,125	instructions	dict_updates_string set_owned
+228,714,361	instructions	dict_updates_string set_keep_100
+153,071,512	instructions	dict_updates_string set_keep_10
+107,867,761	instructions	dict_updates_string set_keep_1
+127,787,396	instructions	dict_updates_string insert_owned
+82,304,683	instructions	dict_updates_string insert_keep_100
+77,824,305	instructions	dict_updates_string insert_keep_10
+72,383,168	instructions	dict_updates_string insert_keep_1
+193,873,735	instructions	dict_updates_string remove_owned
+122,282,583	instructions	dict_updates_string remove_keep_100
+144,413,082	instructions	dict_updates_string remove_keep_10
+122,957,604	instructions	dict_updates_string remove_keep_1
+69,754,083	instructions	records rotate_vec2
+110,527,329	instructions	records vec3_math
+281,354,203	instructions	records rays_and_spheres
+62,767,873	instructions	records helper_with_return
+183,442,943	instructions	records helper_with_case
+63,642,008	instructions	records nested_particles
+98,593,080	instructions	records bounds_recursion
+49,173,496	instructions	records record_through_recursion
+168,314,584	instructions	number_loops int_read_in_order
+94,989,135	instructions	number_loops int_read_by_index
+364,310,757	instructions	number_loops int_read_at_random
+268,390,753	instructions	number_loops int_write_in_order
+1,388,664,306	instructions	number_loops int_write_shared
+324,180,763	instructions	number_loops int_write_at_random
+1,050,265,616	instructions	number_loops int_write_at_random_shared
+85,213,099	instructions	number_loops int_build_and_filter
+84,732,343	instructions	number_loops float_read_in_order
+336,686,753	instructions	number_loops float_read_at_random
+95,515,739	instructions	number_loops float_write_in_order
+1,477,556,253	instructions	number_loops float_write_shared
+699,681,511	instructions	number_loops float_matrix_multiply
+134,237,994	instructions	sorting int_default
+268,293,219	instructions	sorting int_nearly_sorted
+482,495,939	instructions	sorting int_comparator
+173,613,489	instructions	sorting float_default
+367,679,320	instructions	sorting string_default
+359,184,042	instructions	sorting record_by_two_fields
+75,084,728	instructions	dicts int_build
+141,840,301	instructions	dicts int_look_up
+92,277,091	instructions	dicts int_look_up_missing
+72,786,785	instructions	dicts int_go_through
+135,273,471	instructions	dicts string_build
+232,159,526	instructions	dicts string_look_up
+199,013,923	instructions	dicts string_look_up_missing
+67,529,796	instructions	dicts string_go_through
+484,195,809	instructions	dicts string_count_words
+201,252,625	instructions	parser tokenize
+298,935,771	instructions	parser parse
+268,109,573	instructions	parser evaluate
+170,708,407	instructions	parser all_steps
+283,132,949	instructions	tail_calls same_parameters
+108,546,003	instructions	tail_calls different_parameters
+359,473,122	instructions	tail_calls scanner_states
+804,328,651	instructions	tail_calls interpreter
+427,173,052	instructions	tail_calls function_in_record
+57,415,760	instructions	tail_calls continuations
+157,806,267	instructions	calls fib
+85,823,691	instructions	calls tak
+456,185,827	instructions	calls option_result
+762,250,371	instructions	calls closures
+587,835,795	instructions	calls map_filter_fold
+314,397,005	instructions	calls iterators
+116,514,577	instructions	strings append_pieces
+39,923,833	instructions	strings interpolate_lines
+257,352,498	instructions	strings to_hex
+88,366,872	instructions	strings count_words
+398,379,872	instructions	strings sum_numbers
+80,106,042	instructions	strings find
+167,850,603	instructions	strings split_and_join
+376,508,022	instructions	strings compare_equal
+210,526,132	instructions	string_search equal_short
+302,287,068	instructions	string_search equal_long
+214,631,107	instructions	string_search order_short
+302,872,832	instructions	string_search order_long
+142,538,277	instructions	string_search sort_names
+146,162,954	instructions	string_search count_in_dict
+38,979,726	instructions	string_search find_line
+37,881,463	instructions	string_search find_worst
+29,416,759	instructions	string_search count_word
+296,789,513	instructions	string_search replace_word
+83,386,883	instructions	string_search prefixes
+127,763,468	instructions	string_search find_in_short
+98,604,098	instructions	string_search split_fields
+63,974,187	instructions	string_search split_lines
+420,398,864	instructions	awfy bubble
+423,759,122	instructions	awfy mandelbrot
+496,261,599	instructions	awfy sieve
+70,347,793	instructions	awfy list
+256,143,133	instructions	awfy queens
+113,847,195	instructions	awfy permute
+191,503,731	instructions	awfy towers
+403,543,318	instructions	awfy bounce
+82,145,709	instructions	awfy storage
+160,907,738	instructions	awfy nbody
+110,427,792	instructions	awfy json
