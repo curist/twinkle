@@ -3,7 +3,7 @@
 
 use @std.testing.assert
 
-// The file here, so that tools/long_tests_mistakes.py can change it.
+// The file here, not the one inside of the compiler that runs this.
 use stdlib.testing.long_tests
 use stdlib.testing.long_tests.{Times, Took}
 
