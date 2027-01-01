@@ -11,7 +11,7 @@ use super::ty::{
 use super::type_map::TypeMap;
 use crate::module::artifacts::TypedModule;
 use crate::syntax::ast::{
-    BinOp, Block, CondArm, Expr, ExprId, ExprKind, FunctionDecl, Item, Literal, Pattern,
+    Argument, BinOp, Block, CondArm, Expr, ExprId, ExprKind, FunctionDecl, Item, Literal, Pattern,
     SourceFile, Stmt, StringPart, Type as AstType, UnOp,
 };
 use crate::syntax::span::Span;
@@ -1590,7 +1590,7 @@ impl TypeChecker {
     // Function calls
     //
 
-    fn synth_call(&mut self, callee: &Expr, args: &[Expr], span: Span) -> Result<MonoType, ()> {
+    fn synth_call(&mut self, callee: &Expr, args: &[Argument], span: Span) -> Result<MonoType, ()> {
         // Capture and clear expected return type so it doesn't leak into
         // nested synth_expr calls (e.g. synthesising the callee/base).
         // The value is used once for pre-unification at the right level.
@@ -1638,6 +1638,7 @@ impl TypeChecker {
                     return Ok(ty);
                 }
 
+                let args = self.unnamed_arguments(args, span)?;
                 let (field_types, result_ty) =
                     self.qualified_variant_signature(type_id, method_name);
                 self.type_map.set_expr_type(base.id, result_ty.clone());
@@ -1678,13 +1679,20 @@ impl TypeChecker {
             && let Some(sig) = self.value_env.get_function(name).cloned()
         {
             let call_label = format!("call to `{}`", name);
-            let (ret, callee_ty) =
-                self.synth_sig_call(&sig, args, call_expected, Some(&call_label), span)?;
+            let (ret, callee_ty) = self.synth_sig_call(
+                &sig,
+                args,
+                call_expected,
+                Some(&call_label),
+                span,
+                callee.id,
+            )?;
             self.type_map.set_expr_type(callee.id, callee_ty);
             return Ok(ret);
         }
 
         let callee_ty = self.synth_expr(callee)?;
+        let args = self.unnamed_arguments(args, span)?;
 
         match callee_ty {
             MonoType::Function { params, ret } => {
@@ -1741,9 +1749,9 @@ impl TypeChecker {
         &mut self,
         alias: &str,
         func_name: &str,
-        args: &[Expr],
+        args: &[Argument],
         span: Span,
-        _callee_id: ExprId,
+        callee_id: ExprId,
     ) -> Result<MonoType, ()> {
         // Dict.new() — emit fresh MetaVars for K and V so downstream usage can
         // resolve the type via unification.
@@ -1752,7 +1760,7 @@ impl TypeChecker {
             let v = self.fresh_meta();
             return Ok(MonoType::Dict(Box::new(k), Box::new(v)));
         }
-        self.synth_qualified_call(alias, func_name, args, span)
+        self.synth_qualified_call(alias, func_name, args, span, callee_id)
     }
 
     /// Shared logic for calling a function with a known FunctionSignature:
@@ -1762,10 +1770,11 @@ impl TypeChecker {
     fn synth_sig_call(
         &mut self,
         sig: &crate::types::ty::FunctionSignature,
-        args: &[Expr],
+        args: &[Argument],
         call_expected: Option<MonoType>,
         call_label: Option<&str>,
         span: Span,
+        callee_id: ExprId,
     ) -> Result<(MonoType, MonoType), ()> {
         if sig.params.len() != args.len() {
             self.errors.push(TypeError::WrongArity {
@@ -1775,6 +1784,7 @@ impl TypeChecker {
             });
             return Err(());
         }
+        let args = self.placed_arguments(&sig.param_names, args, callee_id, span)?;
         let fn_ty = MonoType::Function {
             params: sig.params.clone(),
             ret: Box::new(sig.ret.clone().unwrap_or(MonoType::Void)),
@@ -1804,12 +1814,71 @@ impl TypeChecker {
         Ok((ret, callee_ty))
     }
 
+    /// The values in the order of `param_names`, if there are as many. Where the call names some of
+    /// them, the type map learns which parameter each one is for.
+    fn placed_arguments<'a>(
+        &mut self,
+        param_names: &[String],
+        args: &'a [Argument],
+        callee_id: ExprId,
+        span: Span,
+    ) -> Result<Vec<&'a Expr>, ()> {
+        if args.iter().all(|arg| arg.name.is_none()) {
+            return Ok(args.iter().map(|arg| &arg.value).collect());
+        }
+
+        let mut placed: Vec<Option<&Expr>> = vec![None; args.len()];
+        let mut places = Vec::new();
+        let mut has_name = false;
+        for (i, arg) in args.iter().enumerate() {
+            let place = match &arg.name {
+                Some(name) => param_names.iter().position(|param| param == name),
+                None if has_name => None,
+                None => Some(i),
+            };
+            has_name |= arg.name.is_some();
+            let Some(place) = place.filter(|&place| placed.get(place) == Some(&None)) else {
+                self.errors.push(TypeError::UnsupportedFeature {
+                    feature: "argument without a parameter of its own",
+                    span,
+                    note: match &arg.name {
+                        Some(name) => format!("no parameter is left with the name `{name}`"),
+                        None => "it follows one with a name".to_string(),
+                    },
+                });
+                return Err(());
+            };
+            placed[place] = Some(&arg.value);
+            places.push(place);
+        }
+        self.type_map.set_argument_places(callee_id, places);
+        Ok(placed.into_iter().flatten().collect())
+    }
+
+    /// The values of a call of something whose parameters have no names.
+    fn unnamed_arguments<'a>(
+        &mut self,
+        args: &'a [Argument],
+        span: Span,
+    ) -> Result<Vec<&'a Expr>, ()> {
+        if args.iter().any(|arg| arg.name.is_some()) {
+            self.errors.push(TypeError::UnsupportedFeature {
+                feature: "names of arguments here",
+                span,
+                note: "only a declared function has names for its parameters".to_string(),
+            });
+            return Err(());
+        }
+        Ok(args.iter().map(|arg| &arg.value).collect())
+    }
+
     fn synth_qualified_call(
         &mut self,
         alias: &str,
         func_name: &str,
-        args: &[Expr],
+        args: &[Argument],
         span: Span,
+        callee_id: ExprId,
     ) -> Result<MonoType, ()> {
         // Capture expected return type up front so it cannot leak on early-exit
         // paths (e.g. arity mismatch).
@@ -1817,7 +1886,8 @@ impl TypeChecker {
 
         let qualified = format!("{}.{}", alias, func_name);
         if let Some(sig) = self.value_env.get_function(&qualified).cloned() {
-            let (ret, _callee_ty) = self.synth_sig_call(&sig, args, call_expected, None, span)?;
+            let (ret, _callee_ty) =
+                self.synth_sig_call(&sig, args, call_expected, None, span, callee_id)?;
             return Ok(ret);
         }
         // Not a function or undefined
@@ -2305,8 +2375,9 @@ impl TypeChecker {
         base: &Expr,
         base_ty: &MonoType,
         method: &str,
-        args: &[Expr],
+        args: &[Argument],
         span: Span,
+        callee_id: ExprId,
     ) -> Result<Option<MonoType>, ()> {
         // Capture expected return type up front so it cannot leak on early-exit
         // paths (e.g. method not found, arity mismatch).
@@ -2346,6 +2417,9 @@ impl TypeChecker {
             });
             return Err(());
         }
+        // The receiver has its place already.
+        let names = sig.param_names.get(1..).unwrap_or_default();
+        let args = self.placed_arguments(names, args, callee_id, span)?;
         let full_fn_ty = MonoType::Function {
             params: sig.params.clone(),
             ret: Box::new(sig.ret.clone().unwrap_or(MonoType::Void)),
@@ -2379,15 +2453,16 @@ impl TypeChecker {
         base: &Expr,
         base_ty: MonoType,
         method: &str,
-        args: &[Expr],
+        args: &[Argument],
         span: Span,
-        _callee_id: ExprId,
+        callee_id: ExprId,
     ) -> Result<MonoType, ()> {
         if let Some(ret_ty) =
-            self.try_synth_registered_method_call(base, &base_ty, method, args, span)?
+            self.try_synth_registered_method_call(base, &base_ty, method, args, span, callee_id)?
         {
             return Ok(ret_ty);
         }
+        let args = self.unnamed_arguments(args, span)?;
         if method == "iter"
             && args.is_empty()
             && let Some(elem_ty) = self.into_iterator_bound_elem(&base_ty)
@@ -2404,14 +2479,14 @@ impl TypeChecker {
             && args.len() == 1
             && let Some(elem_ty) = self.index_read_bound_elem(&base_ty)
         {
-            self.check_expr(&args[0], &MonoType::Int)?;
+            self.check_expr(args[0], &MonoType::Int)?;
             return Ok(elem_ty);
         }
         if method == "to_string" && args.is_empty() && self.has_stringify_bound(&base_ty) {
             return Ok(MonoType::String);
         }
         if method == "compare" && args.len() == 1 && self.has_ord_bound(&base_ty) {
-            self.check_expr(&args[0], &base_ty)?;
+            self.check_expr(args[0], &base_ty)?;
             return Ok(MonoType::named(crate::types::ty::ORDER_TYPE_ID));
         }
 
@@ -2482,11 +2557,13 @@ impl TypeChecker {
                 span,
                 note: format!("Byte has no method '{}'", method),
             }),
-            Some("Int" | "Float" | "Bool" | "Void") => self.errors.push(TypeError::UnsupportedFeature {
-                feature: "method on primitive type",
-                span,
-                note: format!("Type {:?} has no method '{}'", base_ty, method),
-            }),
+            Some("Int" | "Float" | "Bool" | "Void") => {
+                self.errors.push(TypeError::UnsupportedFeature {
+                    feature: "method on primitive type",
+                    span,
+                    note: format!("Type {:?} has no method '{}'", base_ty, method),
+                })
+            }
             _ => self.errors.push(TypeError::UnsupportedFeature {
                 feature: "unknown method call",
                 span,
@@ -3551,11 +3628,15 @@ impl TypeChecker {
             } else {
                 // Generic: instantiate type params with MetaVars, then synth each field
                 // and unify against the instantiated declared type to solve the MetaVars.
-                let def_fields: Vec<(String, MonoType)> = self
+                let all_fields = self
                     .type_env
                     .get_record_fields(type_id)
-                    .map(|fs| fs.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
+                    .map(<[_]>::to_vec)
                     .unwrap_or_default();
+                let def_fields: Vec<(String, MonoType)> = all_fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.ty.clone()))
+                    .collect();
 
                 // Create a fresh MetaVar for each type param
                 let inst_map: HashMap<String, MonoType> = type_params
@@ -3615,7 +3696,7 @@ impl TypeChecker {
 
                 // Validate each expected field: present, correctly typed
                 let mut ok = true;
-                for (expected_name, declared_ty) in &def_fields {
+                for ((expected_name, declared_ty), def) in def_fields.iter().zip(&all_fields) {
                     let concrete_ty = apply_subst(declared_ty, &subst2);
                     match field_synth
                         .iter()
@@ -3629,6 +3710,7 @@ impl TypeChecker {
                         Some((_, Err(()))) => {
                             ok = false;
                         }
+                        None if def.default.is_some() => {}
                         None => {
                             self.errors.push(TypeError::NoSuchField {
                                 record_type: record_name.clone(),
@@ -3764,20 +3846,23 @@ impl TypeChecker {
         // Apply substitution to declared field types for generic types
         let expected_fields_vec: Vec<_> = expected_fields
             .iter()
-            .map(|f| (f.name.clone(), apply_subst(&f.ty, &subst)))
+            .map(|f| {
+                let ty = apply_subst(&f.ty, &subst);
+                (f.name.clone(), ty, f.default.is_some())
+            })
             .collect();
 
         let expected_names: Vec<String> = expected_fields_vec
             .iter()
-            .map(|(name, _)| name.clone())
+            .map(|(name, _, _)| name.clone())
             .collect();
 
-        for (field_name, field_ty) in &expected_fields_vec {
+        for (field_name, field_ty, has_default) in &expected_fields_vec {
             let provided = fields.iter().find(|(name, _)| name == field_name);
 
             if let Some((_, value)) = provided {
                 self.check_expr(value, field_ty)?;
-            } else {
+            } else if !has_default {
                 // Missing field
                 let record_name = self
                     .type_env
@@ -4969,7 +5054,7 @@ fn collect_expr_refs(expr: &Expr, locals: &HashSet<String>, out: &mut HashSet<St
         ExprKind::Call { callee, args } => {
             collect_expr_refs(callee, locals, out);
             for arg in args {
-                collect_expr_refs(arg, locals, out);
+                collect_expr_refs(&arg.value, locals, out);
             }
         }
         ExprKind::FieldAccess { base, .. } => {

@@ -54,6 +54,7 @@ fn is_core(path: String) Bool {
 fn module_of(key: occ.SymbolKey) String? {
   case key {
     .Function(m, _) => .Some(m),
+    .Parameter(m, _, _) => .Some(m),
     .ModuleValue(m, _) => .Some(m),
     .TypeDef(m, _) => .Some(m),
     .Field(m, _, _) => .Some(m),
@@ -184,6 +185,7 @@ fn has_no_errors(store: cache.Store, path: String) Bool {
 fn can_be_used_elsewhere(store: cache.Store, key: occ.SymbolKey) Bool {
   (module, name) := case key {
     .Function(m, n) => (m, n),
+    .Parameter(m, function, _) => (m, function),
     .ModuleValue(m, n) => (m, n),
     .TypeDef(m, n) => (m, n),
     .Field(_, _, _) => return true,
@@ -290,12 +292,18 @@ fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, pa
     .None => return true,
   }
   is_typed := store.is_checked(path)
-  is_field := r.target.kind == .Field
+
+  // A shorthand says only what its value is, if there are no types.
+  is_member := case r.target.symbol_key {
+    .Field(_, _, _) => true,
+    .Parameter(_, _, _) => true,
+    _ => false,
+  }
   known: Dict<Int, Bool> = Dict.new()
 
   for site in index.occurrences {
     if site.name == r.old_name()
-      and !is_unresolved(site) and (is_typed or !is_field or site.role != .Shorthand) {
+      and !is_unresolved(site) and (is_typed or !is_member or site.role != .Shorthand) {
       known[site.span.start()] = true
     }
   }
@@ -313,7 +321,7 @@ fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, pa
       continue
     }
 
-    if r.can_mean_target(toks, i, path) {
+    if r.can_mean_target(parsed.module, toks, i, path) {
       return true
     }
   }
@@ -321,9 +329,24 @@ fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, pa
   false
 }
 
-// A symbol of its own file cannot be meant where only a field or method can stand.
-fn can_mean_target(r: Rename, toks: Vector<Token>, i: Int, path: String) Bool {
+// A symbol of its own file cannot be meant where only a field or method can stand, nor a parameter outside of its function
+// where no call can name it.
+fn can_mean_target(r: Rename, module: Module, toks: Vector<Token>, i: Int, path: String) Bool {
   is_plain := case r.target.symbol_key {
+    .Parameter(m, function, _) => {
+      if names_argument(toks, i) {
+        return true
+      }
+
+      is_inside := module.items.any(fn(item) { item.declared_names().contains(function)
+        and item.item_span().contains(toks[i].span.start()) })
+
+      if m != path or !is_inside {
+        return false
+      }
+
+      true
+    },
     .Local(_, _) => true,
     .TypeParam(_, _) => true,
     .ModuleValue(m, _) => m == path,
@@ -337,6 +360,44 @@ fn can_mean_target(r: Rename, toks: Vector<Token>, i: Int, path: String) Bool {
   before := toks[i - 1].kind
   is_label := toks[i + 1].kind == .Colon and (before == .LBrace or before == .Comma)
   before != .Dot and !is_label
+}
+
+// Whether the token is the name of an argument, as far as the text tells.
+fn names_argument(toks: Vector<Token>, i: Int) Bool {
+  if i == 0 or toks[i + 1].kind != .Colon {
+    return false
+  }
+
+  // Back to the parenthesis or brace around it.
+  depth := 0
+
+  at := i - 1
+
+  for at >= 0 {
+    case toks[at].kind {
+      .RParen => depth = .inc(),
+      .RBracket => depth = .inc(),
+      .RBrace => depth = .inc(),
+      .LParen => {
+        if depth == 0 {
+          return true
+        }
+
+        depth = .dec()
+      },
+      .LBracket => depth = .dec(),
+      .LBrace => depth = .dec(),
+      _ => {},
+    }
+
+    if depth < 0 {
+      return false
+    }
+
+    at = .dec()
+  }
+
+  false
 }
 
 // Where in the file the symbol can be used: for a local, from the start of its function to the
@@ -539,7 +600,7 @@ fn new_place(r: Rename, file: ChangedFile, site: occ.Occurrence) Int {
 
   for edit in file.edits {
     if edit.span.start() >= site.span.start() {
-      if edit.span.start() == site.span.start() and site.role == .Shorthand and site.kind != .Field {
+      if edit.span.start() == site.span.start() and site.role == .Shorthand {
         place = place + edit.new_text.len() - last_name(edit).len()
       }
 
@@ -558,7 +619,7 @@ fn last_name(edit: FileEdit) String {
   parts[parts.len() - 1]
 }
 
-// The symbol after the rename. The members of a type have its name in theirs.
+// The symbol after the rename. The members of a type have its name in theirs, and the parameters that of their function.
 fn renamed_key(r: Rename, key: occ.SymbolKey) occ.SymbolKey {
   if r.is_alias {
     return key
@@ -569,6 +630,7 @@ fn renamed_key(r: Rename, key: occ.SymbolKey) occ.SymbolKey {
   if key.encode_symbol_key() == target.encode_symbol_key() {
     return case key {
       .Function(m, _) => .Function(m, r.new_name),
+      .Parameter(m, f, _) => .Parameter(m, f, r.new_name),
       .ModuleValue(m, _) => .ModuleValue(m, r.new_name),
       .TypeDef(m, _) => .TypeDef(m, r.new_name),
       .Field(m, t, _) => .Field(m, t, r.new_name),
@@ -578,6 +640,11 @@ fn renamed_key(r: Rename, key: occ.SymbolKey) occ.SymbolKey {
   }
 
   case (target, key) {
+    (.Function(m, f), .Parameter(km, kf, p)) => if m == km and f == kf {
+      .Parameter(m, r.new_name, p)
+    } else {
+      key
+    },
     (.TypeDef(m, t), .Field(km, kt, f)) => if m == km and t == kt {
       .Field(m, r.new_name, f)
     } else {
@@ -646,6 +713,7 @@ fn describe(
 
   case key {
     .Function(m, _) => .Some("a function ${r.of_module(m)}"),
+    .Parameter(_, f, _) => .Some("a parameter of `${f}`${in_file}"),
     .ModuleValue(m, _) => .Some("a top-level variable ${r.of_module(m)}"),
     .TypeDef(m, _) => .Some("a type ${r.of_module(m)}"),
     .Field(_, t, _) => .Some("a field of `${t}`"),

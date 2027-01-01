@@ -1,6 +1,7 @@
 // Lexer, Parser, AST - Stage 1
 
 pub mod ast;
+mod field_defaults;
 pub mod lexer;
 pub mod parser;
 pub mod pretty;
@@ -28,6 +29,7 @@ pub fn parse_source(source: &str, file_name: &str) -> Result<(SourceFile, FileRe
         .parse_source_file()
         .map_err(|e| format_parse_error(&registry, e))?;
     attach_top_level_doc_comments(&mut source_file, source);
+    field_defaults::declare(&mut source_file, file_name);
 
     Ok((source_file, registry))
 }

@@ -823,12 +823,15 @@ fn handle_rename(state: State, req: protocol.Request) Step {
   // Most renames are locals/type parameters/module aliases. Those are confined
   // to this document, so answer them from the same lightweight snapshot as
   // prepareRename and avoid warming the whole workspace. If the document has the
-  // new name already, it takes the types of the imports to tell what it means.
+  // new name already, it takes the types of the imports to tell what it means. So it
+  // does to tell which calls name a parameter.
   local_warm := state.prepare_rename_snapshot(doc)
   state = local_warm.state
   is_local := query_rename.is_document_local_rename(local_warm.snap, offset)
 
-  if is_local and !doc.text.contains(rename_params.new_name) {
+  if is_local
+    and !doc.text.contains(rename_params.new_name)
+    and !query_rename.needs_types(local_warm.snap, offset) {
     renamed := query_rename.rename(local_warm.snap, input, entries, offset, rename_params.new_name)
     return state.renamed_step(req, renamed.edits)
   }
@@ -925,7 +928,7 @@ fn handle_completion(state: State, req: protocol.Request) Step {
     .Some(o) => o,
     .None => return state.empty_array_response_step(req),
   }
-  snap := case query_completion.with_member_name(doc.text, offset) {
+  snap := case query_completion.with_missing_name(doc.text, offset) {
     // The check is of a text that nobody wrote, so the cache does not take it over.
     .Some(text) => state.snapshot_of_text(doc, text),
     .None => {

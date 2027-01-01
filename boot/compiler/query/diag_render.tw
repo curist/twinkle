@@ -8,7 +8,8 @@ use compiler.resolver.{is_tuple_type_name, ty_to_string_named}
 use compiler.spelling.{Named}
 use compiler.tokens
 use lib.source.diagnostics.{
-  DiagKind, ErrorDiag, GenericDiag, HalfKind, MissingImportReason, NameHint, Remedy, WarningDiag,
+  ArgumentProblem, DiagKind, ErrorDiag, GenericDiag, HalfKind, MissingImportReason, NameHint, Remedy,
+  WarningDiag,
 }
 use lib.source.report.{Report, SpanLabel}
 use lib.source.span.{Span}
@@ -73,6 +74,48 @@ fn generic_warning(d: GenericDiag) Report {
     labels: [primary(d.span, .None)],
     help_lines: d.help_lines,
   }
+}
+
+fn argument_report(span: Span, problem: ArgumentProblem, names: TypeNames) Report {
+  labels := [primary(span, .None)]
+  (title, help_lines) := case problem {
+    .Unknown(p) => ("`${p.function}` has no parameter `${p.name}`", did_you_mean(p.similar)),
+    .Unnamed => (
+      "an argument without a name cannot follow one with a name",
+      ["write the name of its parameter before it, as in `name: value`"],
+    ),
+    .Twice(p) => {
+      labels = .append(secondary(p.first, .Some("the first one")))
+      ("`${p.name}` gets two values", [])
+    },
+    .Missing(p) => ("`${p.function}` also needs `${p.name}: ${fmt_ty(p.ty, names)}`", []),
+    .OfReceiver(p) => (
+      "`${p.name}` cannot be an argument here",
+      ["its value is what stands before the dot"],
+    ),
+    .OfValue(p) => (
+      case p.function {
+        .Some(name) => "the parameters of `${name}` have no names",
+        .None => "the parameters of this function have no names",
+      },
+      [
+        "only a declared function has names for them, and this is a value",
+        "write only the values, in the order of the parameters",
+      ],
+    ),
+    .OfBound(p) => (
+      "the parameters of `${p.method}` have no names here",
+      [
+        "the method is known from a bound, and each type can name its parameters differently",
+        "write only the values, in the order of the parameters",
+      ],
+    ),
+    .OfVariant => (
+      "the values of a variant have no names",
+      ["for names, let it hold a record: `.Size(.{ width: 1, height: 2 })`"],
+    ),
+  }
+  .{ severity: .Error, title, labels, help_lines }
 }
 
 fn spelling_report(span: Span, name: String, named: Named) Report {
@@ -190,6 +233,7 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       d.span,
       .None,
     ),
+    .ArgumentNames(d) => argument_report(d.span, d.problem, names),
     .MissingVariants(d) => {
       arms := collect text in d.missing.texts() {
         "\n    ${text},"

@@ -15,7 +15,9 @@ use compiler.function_id.{FunctionId}
 use compiler.imports
 use compiler.imports.{PlannedDep}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
+use compiler.query.ast_walk.{
+  NodeContext, find_node_in_block, find_node_in_defaults, find_node_in_expr, find_node_in_stmt,
+}
 use compiler.query.cache
 use compiler.query.find_inside
 use compiler.query.occurrences as occ
@@ -594,7 +596,12 @@ fn find_type_ref_in_types(types: Vector<TypeExpr>, offset: Int) Ref? {
 }
 
 fn find_type_ref_in_fields(fields: Vector<RecordField>, offset: Int) Ref? {
-  find_map(fields, fn(f) { find_type_ref(f.ty, offset) })
+  find_map(
+    fields,
+    fn(f) {
+      find_type_ref(f.ty, offset).or_else(fn() { find_type_ref_in_expr(try f.default, offset) })
+    },
+  )
 }
 
 fn find_type_ref_in_variants(variants: Vector<VariantDecl>, offset: Int) Ref? {
@@ -685,6 +692,7 @@ fn find_pattern_variant_ref(items: Vector<Item>, offset: Int) Ref? {
     items,
     fn(block) { find_pattern_variant_in_block(block, offset) },
     fn(stmt) { find_pattern_variant_in_stmt(stmt, offset) },
+    fn(e) { find_pattern_variant_in_expr(e, offset) },
   )
 }
 
@@ -760,6 +768,13 @@ fn find_expr_ref_in_items(items: Vector<Item>, offset: Int) Ref? {
           },
           .None => {},
         }
+      },
+      .Type(decl) => case find_node_in_defaults(decl, offset) {
+        .Some(ctx) => case expr_ref_from_node(ctx, offset) {
+          .Some(r) => return .Some(r),
+          .None => {},
+        },
+        .None => {},
       },
       .Stmt(stmt) => case find_node_in_stmt(stmt, offset) {
         .Some(ctx) => case expr_ref_from_node(ctx, offset) {
@@ -870,6 +885,7 @@ fn find_typed_expr_id(items: Vector<Item>, offset: Int) Int? {
   for item in items {
     found := case item {
       .Function(decl) => find_node_in_block(decl.body, offset),
+      .Type(decl) => find_node_in_defaults(decl, offset),
       .Stmt(stmt) => find_node_in_stmt(stmt, offset),
       _ => .None,
     }

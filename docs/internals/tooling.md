@@ -120,6 +120,12 @@ twk lint --only=unused-vars file.tw
   that a function or a `Cell` keeps, one that another variable got from the
   first, and one in a pattern as `(get, set) := ...`.
 
+### A rule about calls
+
+- `unnamed-bool`: a bare `true` or `false` among several arguments, where the parameter is declared as a `Bool`. It is **off**
+  until our own code follows it: `twk lint` and `--fix` leave it out, and only `--fix-unnamed-bool` uses it. The list `off` in
+  `boot/compiler/lint_rules.tw` says so.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the

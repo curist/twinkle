@@ -1,8 +1,8 @@
 use compiler.ast.{
-  BinOp, Block, BreakStmt, CDecl, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
-  ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Module, Param,
-  Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeExpr, TypeParam,
-  TypePath, UnOp, UseDecl, VariantDecl,
+  Argument, BinOp, Block, BreakStmt, CDecl, CaseArm, CollectExpr, CondArm, DeferStmt, Expr,
+  ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt,
+  LetStmt, Module, Param, Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl,
+  TypeExpr, TypeParam, TypePath, UnOp, UseDecl, VariantDecl, argument_values,
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
@@ -828,30 +828,25 @@ fn format_type_decl(decl: TypeDecl, tm: TriviaMap) Doc {
   parts = .append(doc.text("type ${decl.name}"))
 
   if decl.type_params.len() > 0 {
-    parts = .append(format_type_params(decl.type_params))
+    parts = .append(format_type_params(decl.type_params, tm))
   }
 
   parts = .append(doc.text(" = "))
 
   case decl.def {
     .Record(fields) => {
-      field_docs := collect f in fields {
-        format_record_field(f)
-      }
-      parts = .append(
-        format_plain_items(".{", "}", .Spaced, field_docs, record_field_spans(fields), tm),
-      )
+      parts = .append(format_record_fields(fields, tm))
     },
     .Sum(variants) => {
       variant_docs := collect v in variants {
-        format_variant_decl(v)
+        format_variant_decl(v, tm)
       }
       parts = .append(
         format_plain_items("{", "}", .Spaced, variant_docs, variant_decl_spans(variants), tm),
       )
     },
     .Alias(ty) => {
-      parts = .append(format_type_expr(ty))
+      parts = .append(format_type_expr(ty, tm))
     },
     .ErrorDef(sp) => {
       parts = .append(doc.unprintable(sp))
@@ -861,25 +856,25 @@ fn format_type_decl(decl: TypeDecl, tm: TriviaMap) Doc {
   doc.concat(parts)
 }
 
-fn format_type_params(params: Vector<TypeParam>) Doc {
+fn format_type_params(params: Vector<TypeParam>, tm: TriviaMap) Doc {
   param_docs := collect p in params {
-    format_type_param(p)
+    format_type_param(p, tm)
   }
   doc.tight_bracketed("<", ">", param_docs)
 }
 
-fn format_type_param(param: TypeParam) Doc {
+fn format_type_param(param: TypeParam, tm: TriviaMap) Doc {
   if param.bounds.len() == 0 {
     return doc.text(param.name)
   }
 
   bounds := collect b in param.bounds {
-    format_type_path(b, b.type_args)
+    format_type_path(b, b.type_args, tm)
   }
   doc.concat([doc.text("${param.name}: "), doc.join(bounds, doc.text(" + "))])
 }
 
-fn format_type_path(path: TypePath, args: Vector<TypeExpr>) Doc {
+fn format_type_path(path: TypePath, args: Vector<TypeExpr>, tm: TriviaMap) Doc {
   name := doc.text(path.segments.join("."))
 
   if args.len() == 0 {
@@ -887,21 +882,52 @@ fn format_type_path(path: TypePath, args: Vector<TypeExpr>) Doc {
   }
 
   arg_docs := collect a in args {
-    format_type_expr(a)
+    format_type_expr(a, tm)
   }
   doc.concat([name, doc.tight_bracketed("<", ">", arg_docs)])
 }
 
-fn format_record_field(field: RecordField) Doc {
-  doc.concat([doc.text("${field.name}: "), format_type_expr(field.ty)])
+fn format_record_fields(fields: Vector<RecordField>, tm: TriviaMap) Doc {
+  field_docs := collect f in fields {
+    format_record_field(f, tm)
+  }
+  is_multiline := collect f in fields {
+    case f.default {
+      .Some(value) => expr_is_multiline(value, tm),
+      .None => false,
+    }
+  }
+  format_bracketed_items(
+    ".{",
+    "}",
+    .Spaced,
+    field_docs,
+    is_multiline,
+    record_field_spans(fields),
+    tm,
+  )
 }
 
-fn format_variant_decl(v: VariantDecl) Doc {
+fn format_record_field(field: RecordField, tm: TriviaMap) Doc {
+  declared := [doc.text("${field.name}: "), format_type_expr(field.ty, tm)]
+
+  case field.default {
+    .Some(value) => format_assigned(
+      declared.append(doc.text(" = ")),
+      value,
+      format_expr(value, tm),
+      tm,
+    ),
+    .None => doc.concat(declared),
+  }
+}
+
+fn format_variant_decl(v: VariantDecl, tm: TriviaMap) Doc {
   base := if v.fields.len() == 0 {
     doc.text(v.name)
   } else {
     field_docs := collect f in v.fields {
-      format_type_expr(f)
+      format_type_expr(f, tm)
     }
     doc.concat([doc.text(v.name), doc.tight_bracketed("(", ")", field_docs)])
   }
@@ -913,38 +939,37 @@ fn format_variant_decl(v: VariantDecl) Doc {
 }
 
 // --- Type Expressions ---
-fn format_type_expr(ty: TypeExpr) Doc {
+fn format_type_expr(ty: TypeExpr, tm: TriviaMap) Doc {
   case ty.kind {
-    .Path(path) => format_type_path(path, []),
-    .Applied(path, args) => format_type_path(path, args),
+    .Path(path) => format_type_path(path, [], tm),
+    .Applied(path, args) => format_type_path(path, args, tm),
     .Function(params, ret) => {
       param_docs := collect p in params {
-        format_type_expr(p)
+        format_type_expr(p, tm)
       }
       doc.concat([
         doc.text("fn"),
         doc.tight_bracketed("(", ")", param_docs),
         doc.text(" "),
-        format_type_expr(ret),
+        format_type_expr(ret, tm),
       ])
     },
-    .Record(fields) => {
-      field_docs := collect f in fields {
-        format_record_field(f)
-      }
-      doc.spaced_bracketed(".{", "}", field_docs)
-    },
+    .Record(fields) => format_record_fields(fields, tm),
     .Sum(variants) => {
       variant_docs := collect v in variants {
-        format_variant_decl(v)
+        format_variant_decl(v, tm)
       }
       doc.spaced_bracketed("{", "}", variant_docs)
     },
-    .Optional(inner) => doc.concat([format_type_expr(inner), doc.text("?")]),
-    .Result(ok, err) => doc.concat([format_type_expr(ok), doc.text("!"), format_type_expr(err)]),
+    .Optional(inner) => doc.concat([format_type_expr(inner, tm), doc.text("?")]),
+    .Result(ok, err) => doc.concat([
+      format_type_expr(ok, tm),
+      doc.text("!"),
+      format_type_expr(err, tm),
+    ]),
     .Tuple(elems) => {
       elem_docs := collect e in elems {
-        format_type_expr(e)
+        format_type_expr(e, tm)
       }
       doc.tight_bracketed("(", ")", elem_docs)
     },
@@ -977,7 +1002,7 @@ fn format_function(decl: FunctionDecl, tm: TriviaMap) Doc {
   parts = .append(doc.text("fn ${decl.name}"))
 
   if decl.type_params.len() > 0 {
-    parts = .append(format_type_params(decl.type_params))
+    parts = .append(format_type_params(decl.type_params, tm))
   }
 
   param_docs := collect p in decl.params {
@@ -988,7 +1013,7 @@ fn format_function(decl: FunctionDecl, tm: TriviaMap) Doc {
   case decl.return_type {
     .Some(ret) => {
       parts = .append(doc.text(" "))
-      parts = .append(format_type_expr(ret))
+      parts = .append(format_type_expr(ret, tm))
     },
     .None => {},
   }
@@ -1155,7 +1180,7 @@ fn format_extern_fn_body(decl: ExternFunctionDecl, tm: TriviaMap) Doc {
   }
   brackets := doc.tight_bracketed("(", ")", param_docs)
   tail: Vector<Doc> = case decl.return_type {
-    .Some(ret) => [doc.text(" "), format_type_expr(ret)],
+    .Some(ret) => [doc.text(" "), format_type_expr(ret, tm)],
     .None => [],
   }
 
@@ -1201,7 +1226,7 @@ fn format_extern_fn(decl: ExternFunctionDecl, tm: TriviaMap) Doc {
   case decl.return_type {
     .Some(ret) => {
       parts = .append(doc.text(" "))
-      parts = .append(format_type_expr(ret))
+      parts = .append(format_type_expr(ret, tm))
     },
     .None => {},
   }
@@ -1227,7 +1252,7 @@ fn format_param(p: Param, tm: TriviaMap) Doc {
   }
 
   case p.ty {
-    .Some(ty) => doc.concat([name, doc.text(": "), format_type_expr(ty)]),
+    .Some(ty) => doc.concat([name, doc.text(": "), format_type_expr(ty, tm)]),
     .None => name,
   }
 }
@@ -1469,7 +1494,7 @@ fn format_let(s: LetStmt, tm: TriviaMap) Doc {
   case s.ty {
     .Some(ty) => {
       parts = .append(doc.text("${s.name}: "))
-      parts = .append(format_type_expr(ty))
+      parts = .append(format_type_expr(ty, tm))
       parts = .append(doc.text(" = "))
     },
     .None => if s.is_rebind {
@@ -1498,7 +1523,7 @@ fn format_let_pattern(s: LetPatternStmt, tm: TriviaMap) Doc {
   case s.ty {
     .Some(ty) => {
       parts = .append(doc.text(": "))
-      parts = .append(format_type_expr(ty))
+      parts = .append(format_type_expr(ty, tm))
       parts = .append(doc.text(" = "))
     },
     .None => parts = .append(doc.text(" := ")),
@@ -1772,7 +1797,7 @@ fn can_leave_out_payload(tm: TriviaMap, expr: Expr) Bool {
       return false
     },
     .Call(callee, args) => if names_variant(callee) {
-      (args, callee.span.end())
+      (argument_values(args), callee.span.end())
     } else {
       return false
     },
@@ -2111,7 +2136,7 @@ fn binop_prec(op: BinOp) Int {
 // excluding the argument list. Interior comments in that gap are threaded onto
 // their own line ahead of the segment instead of being dropped when the chain
 // collapses.
-type ChainSegment = .{ name: String, args: Vector<Expr>, gap_start: Int, gap_end: Int }
+type ChainSegment = .{ name: String, args: Vector<Argument>, gap_start: Int, gap_end: Int }
 
 type ChainResult = .{ base: Expr, segments: Vector<ChainSegment> }
 
@@ -2131,7 +2156,7 @@ fn finish_method_chain(base: Expr, segments: Vector<ChainSegment>) ChainResult? 
   .Some(.{ base, segments: reversed })
 }
 
-fn collect_method_chain(callee: Expr, args: Vector<Expr>) ChainResult? {
+fn collect_method_chain(callee: Expr, args: Vector<Argument>) ChainResult? {
   // Walk a Call(Field(obj, name), args) chain and collect segments.
   // Returns .None if this isn't a method chain (fewer than 2 segments).
   // A name like `Option.Some` cannot have a line break in it, so it is not a segment.
@@ -2181,30 +2206,30 @@ fn is_upper_name(name: String) Bool {
 }
 
 // Whether `arg`, the only argument of a call, stands right inside the parentheses.
-fn hugs_parens(arg: Expr, tm: TriviaMap) Bool {
-  is_self_breaking_arg(arg)
+fn hugs_parens(arg: Argument, tm: TriviaMap) Bool {
+  is_self_breaking_arg(arg.value)
     and !has_comment_in_trivia(tm.get_trivia(arg.span.start()))
     and !has_comment_in_trivia(tm.item_trailing_trivia(arg.span.end()))
     and !has_comment_in_trivia(tm.closing_token(arg.span.end()).leading_trivia)
 }
 
-fn format_chain_args(args: Vector<Expr>, tm: TriviaMap) Doc {
+fn format_chain_args(args: Vector<Argument>, tm: TriviaMap) Doc {
   arg_docs := collect a in args {
-    format_expr(a, tm)
+    format_argument(a, tm)
   }
-  format_plain_items("(", ")", .Tight, arg_docs, expr_spans(args), tm)
+  format_plain_items("(", ")", .Tight, arg_docs, argument_spans(args), tm)
 }
 
 fn format_chain_segment(seg: ChainSegment, tm: TriviaMap) Doc {
   args := if seg.args.len() == 1 and hugs_parens(seg.args[0], tm) {
-    doc.concat([doc.text("("), format_expr(seg.args[0], tm), doc.text(")")])
+    doc.concat([doc.text("("), format_argument(seg.args[0], tm), doc.text(")")])
   } else {
     format_chain_args(seg.args, tm)
   }
   doc.concat([doc.text(".${seg.name}"), args])
 }
 
-fn format_call(callee: Expr, args: Vector<Expr>, container: Span, tm: TriviaMap) Doc {
+fn format_call(callee: Expr, args: Vector<Argument>, container: Span, tm: TriviaMap) Doc {
   // Check for method chain: Call(Field(obj, name), args) with 2+ segments.
   // Treat the chain as one layout unit: either all segments stay flat after the
   // receiver, or every segment moves to its own continuation line. This avoids
@@ -2277,12 +2302,12 @@ fn format_call(callee: Expr, args: Vector<Expr>, container: Span, tm: TriviaMap)
     return doc.concat([
       format_callee(callee, tm),
       doc.text("("),
-      format_expr(args[0], tm),
+      format_argument(args[0], tm),
       doc.text(")"),
     ])
   }
 
-  doc.concat([format_callee(callee, tm), format_expr_items("(", ")", args, tm)])
+  doc.concat([format_callee(callee, tm), format_arguments(args, tm)])
 }
 
 // `opened` is where the part of the source that belongs to the first block starts.
@@ -2672,6 +2697,33 @@ fn format_expr_items(open: String, close: String, elems: Vector<Expr>, tm: Trivi
   format_bracketed_items(open, close, .Tight, elem_docs, is_multiline, expr_spans(elems), tm)
 }
 
+fn format_arguments(args: Vector<Argument>, tm: TriviaMap) Doc {
+  arg_docs := collect arg in args {
+    case arg.name {
+      .Some(_) => format_argument(arg, tm),
+      .None => format_list_element(arg.value, tm),
+    }
+  }
+  is_multiline := collect arg in args {
+    expr_is_multiline(arg.value, tm)
+  }
+  format_bracketed_items("(", ")", .Tight, arg_docs, is_multiline, argument_spans(args), tm)
+}
+
+// `name: name` gets its short form, as an entry of a record does.
+fn format_argument(arg: Argument, tm: TriviaMap) Doc {
+  name := case arg.name {
+    .Some(name) => name.text,
+    .None => return format_expr(arg.value, tm),
+  }
+
+  if arg.value.kind == .Ident(name) {
+    doc.text("${name}:")
+  } else {
+    named_value(name, arg.value, tm)
+  }
+}
+
 fn format_record_entries(entries: Vector<RecordEntry>, tm: TriviaMap) Doc {
   entry_docs := collect e in entries {
     format_record_entry(e, tm)
@@ -2683,6 +2735,12 @@ fn format_record_entries(entries: Vector<RecordEntry>, tm: TriviaMap) Doc {
     e.span
   }
   format_bracketed_items(".{", "}", .Spaced, entry_docs, is_multiline, spans, tm)
+}
+
+fn argument_spans(args: Vector<Argument>) Vector<Span> {
+  collect arg in args {
+    arg.span
+  }
 }
 
 fn expr_spans(exprs: Vector<Expr>) Vector<Span> {
@@ -2718,23 +2776,22 @@ fn import_item_span(item: ImportItem) Span {
 
 fn format_record_entry(entry: RecordEntry, tm: TriviaMap) Doc {
   case entry.value {
-    .Some(val) => case multiline_block_doc_for(val, tm) {
-      // `name:` then the `\\` block on its own indented lines (F1); the
-      // terminating comma is placed by the list layout on a fresh line.
-      .Some(block) => doc.concat([
-        doc.text("${entry.name}:"),
-        doc.concat([doc.hard_line(), block]).indent(),
-      ]),
-      .None => case val.kind {
-        .Ident(name) => if name == entry.name {
-          doc.text(entry.name)
-        } else {
-          doc.concat([doc.text("${entry.name}: "), format_expr(val, tm)])
-        },
-        _ => doc.concat([doc.text("${entry.name}: "), format_expr(val, tm)]),
-      },
+    .Some(val) => if val.kind == .Ident(entry.name) {
+      doc.text(entry.name)
+    } else {
+      named_value(entry.name, val, tm)
     },
     .None => doc.text(entry.name),
+  }
+}
+
+// `name: value`, in a record or a call.
+fn named_value(name: String, value: Expr, tm: TriviaMap) Doc {
+  case multiline_block_doc_for(value, tm) {
+    // `name:` then the `\\` block on its own indented lines (F1); the
+    // terminating comma is placed by the list layout on a fresh line.
+    .Some(block) => doc.concat([doc.text("${name}:"), doc.concat([doc.hard_line(), block]).indent()]),
+    .None => doc.concat([doc.text("${name}: "), format_expr(value, tm)]),
   }
 }
 
@@ -2786,7 +2843,7 @@ fn format_closure(params: Vector<Param>, ret_ty: TypeExpr?, body: Block, tm: Tri
   case ret_ty {
     .Some(ty) => {
       parts = .append(doc.text(" "))
-      parts = .append(format_type_expr(ty))
+      parts = .append(format_type_expr(ty, tm))
     },
     .None => {},
   }
@@ -3159,7 +3216,7 @@ fn is_simple_expr(expr: Expr, tm: TriviaMap) Bool {
       }
 
       for arg in args {
-        if !is_simple_expr(arg, tm) {
+        if !is_simple_expr(arg.value, tm) {
           return false
         }
       }

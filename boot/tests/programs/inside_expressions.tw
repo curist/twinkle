@@ -55,6 +55,8 @@ expressions := [
   "# + 1",
   "#.abs()",
   "id(#)",
+  "id(n: #)",
+  "xs.slice(end: 1, start: #).len()",
   "xs[#]",
   "Box.{ n: #, m: 1 }.n",
   "{ # }",
@@ -75,7 +77,17 @@ expressions := [
   "\"$".concat("{#}\""),
 ]
 
-// A statement with a place, and the source with the probe there and the marks.
+// A declaration with a place.
+declarations := [
+  "type D = .{ a: Int, d: Int = # }",
+  "type D = .{ a: Int = id(#), d: Int }",
+  "type D = { On(.{ a: Int, d: Int = # }), Off }",
+]
+
+// What the probe uses, outside of a function.
+around := "kind: Kind = .Br\nfn pick(a: Int, b: Int) Int { a + b }\n"
+
+// A form with a place, and the source with the probe there and the marks.
 type Source = .{ form: String, marked: String }
 
 fn sources() Vector<Source> {
@@ -87,9 +99,13 @@ fn sources() Vector<Source> {
     )
     .concat(["v: Box = .{ n: #, m: 1 }", "v: Kind = .Loop(#)"])
 
-  collect form in forms {
-    .{ form, marked: "${head}\n  ${form.replace("#", probe)}\n  0\n}\n" }
-  }
+  in_function := forms.map(fn(form) {
+    Source.{ form, marked: "${head}\n  ${form.replace("#", probe)}\n  0\n}\n" }
+  })
+  outside := declarations.map(fn(form) {
+    Source.{ form, marked: "${head}\n  0\n}\n${around}${form.replace("#", probe)}\n" }
+  })
+  in_function.concat(outside)
 }
 
 fn places_of(marked: String) Places {

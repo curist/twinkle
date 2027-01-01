@@ -49,6 +49,12 @@ pub type LintResult = .{
   warnings: Vector<AnalysisDiag>,
 }
 
+/// The result without the findings of these rules.
+pub fn without_rules(result: LintResult, rules: Vector<String>) LintResult {
+  result.findings = .filter(fn(f) { !rules.contains(f.rule) })
+  result
+}
+
 /// A LintResult plus the warm analysis cache produced while gathering it. The
 /// `--fix` loop threads this store back into the next pass so unchanged modules
 /// (and shared dependencies) are cache hits; only files an applied edit touched
@@ -558,6 +564,7 @@ pub type FixFlags = .{
   prefer_inc_dec: Bool,
   redundant_rebinding: Bool,
   lost_update: Bool,
+  unnamed_bool: Bool,
 }
 
 /// A `FixFlags` with every fix disabled — the base for `--fix-<rule>` selection
@@ -577,6 +584,7 @@ pub fn no_fixes() FixFlags {
     prefer_inc_dec: false,
     redundant_rebinding: false,
     lost_update: false,
+    unnamed_bool: false,
   }
 }
 
@@ -596,6 +604,7 @@ fn wants(flags: FixFlags, rule: String) Bool {
     "prefer-inc-dec" => flags.prefer_inc_dec,
     "redundant-rebinding" => flags.redundant_rebinding,
     "lost-update" => flags.lost_update,
+    "unnamed-bool" => flags.unnamed_bool,
     _ => false,
   }
 }
@@ -618,6 +627,8 @@ fn fix_flags_from_args(parsed: ParseResult) FixFlags {
     prefer_inc_dec: fix_all or parsed.has_flag("fix-prefer-inc-dec"),
     redundant_rebinding: fix_all or parsed.has_flag("fix-redundant-rebinding"),
     lost_update: fix_all or parsed.has_flag("fix-lost-update"),
+    // One that is off is no part of `--fix`.
+    unnamed_bool: parsed.has_flag("fix-unnamed-bool"),
   }
 }
 
@@ -636,6 +647,7 @@ fn any(flags: FixFlags) Bool {
     or flags.prefer_inc_dec
     or flags.redundant_rebinding
     or flags.lost_update
+    or flags.unnamed_bool
 }
 
 /// Edits for the selected rules, grouped by file path (skips report-only and
@@ -746,7 +758,7 @@ pub fn run_lint_command(parsed: ParseResult) {
   any_apply := flags.any()
 
   if !any_apply {
-    result := gather_lint_multi(targets)
+    result := gather_lint_multi(targets).without_rules(lint_rules.off)
     result.report_lint_result(explain, color)
 
     if result.diagnostics.len() == 0 and result.findings.len() == 0 {
@@ -785,7 +797,7 @@ pub fn run_lint_command(parsed: ParseResult) {
   }
 
   // Whatever is left: report-only lints, plus rewrites for rules not requested.
-  remaining := gather_lint_multi_cached(targets, fixed.store).result
+  remaining := gather_lint_multi_cached(targets, fixed.store).result.without_rules(lint_rules.off)
   remaining.report_lint_result(explain, color)
 
   if remaining.diagnostics.len() > 0 {

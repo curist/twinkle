@@ -728,3 +728,46 @@ fn a_shorthand_that_does_not_fit_earlier_branches_is_an_error() {
         assert!(!check_errors(src).is_empty(), "{src}");
     }
 }
+
+/// stage0 only compiles what the compiler of the language accepts, so a name that it would ignore
+/// gives a wrong program without a word.
+#[test]
+fn test_names_of_arguments_and_defaults_that_fit_nothing() {
+    let two = "fn f(a: Int, b: Int) Int { a }\n";
+    for (source, expected) in [
+        (
+            format!("{two}f(c: 1, b: 2)"),
+            "no parameter is left with the name `c`",
+        ),
+        (format!("{two}f(a: 1, 2)"), "it follows one with a name"),
+        (
+            format!("{two}f(a: 1, a: 2)"),
+            "no parameter is left with the name `a`",
+        ),
+        (
+            format!("{two}f(1, a: 2)"),
+            "no parameter is left with the name `a`",
+        ),
+        (format!("{two}f(a: 1)"), "Expected 2"),
+        (
+            "g := fn(a: Int) { a }\ng(a: 2)".into(),
+            "only a declared function",
+        ),
+        ("Option.Some(a: 1)".into(), "only a declared function"),
+        (
+            "type A = .{ x: Int, y: Int = 1 }\nz := A.{ y: 2 }".into(),
+            "'x'",
+        ),
+        (
+            "type A<T> = .{ x: Int, y: T }\nz := A.{ y: 2 }".into(),
+            "'x'",
+        ),
+        ("type A = .{ x: Int = \"a\" }".into(), "Type mismatch"),
+    ] {
+        let errors = check_errors(&source);
+        assert!(
+            errors.len() == 1 && errors[0].contains(expected),
+            "{source}\n{errors:?}"
+        );
+    }
+}

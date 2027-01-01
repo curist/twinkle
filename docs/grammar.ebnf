@@ -90,7 +90,7 @@ RecordFieldDecls =
     RecordFieldDecl { "," RecordFieldDecl } [ "," ] ;
 
 RecordFieldDecl =
-    Identifier ":" Type ;
+    Identifier ":" Type [ "=" Expr ] ;   (* with a default *)
 
 (* ===== Sum Types (Algebraic Data Types) ===== *)
 
@@ -322,7 +322,16 @@ Index =
     "[" Expr "]" ;
 
 ArgList =
-    Expr { "," Expr } [ "," ] ;
+    Argument { "," Argument } [ "," ] ;
+
+Argument =
+      Expr
+    | Identifier ":" [ Expr ] ;   (* `name:` alone means `name: name` *)
+
+(* Arguments with a name:
+   - None without a name can follow them.
+   - Only a call of a function takes them, and no variant.
+*)
 
 PrimaryExpr =
       Literal

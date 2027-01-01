@@ -504,29 +504,28 @@ class P { }
 --- `class` has no meaning here
 help: declare a record with `type Name = .{ field: Int }`; functions in the same file whose first parameter is a `Name` are its methods
 
-=== named arguments
-fn add(a: Int, b: Int) Int { a + b }
-println(add(a: 1, b: 2))
-println(add(a = 1, b = 2))
---- an argument has no name
-help: write only the values, in the order of the parameters
+=== a wrong name of an argument
+fn area(width: Int, height: Int) Int { width * height }
+println(area(widht: 1, height: 2))
+--- `area` has no parameter `widht`
+help: did you mean `width`?
 
 === named arguments with =
 fn add(a: Int, b: Int) Int { a + b }
 println(add(a = 1, b = 2))
 b := 1
 println(add(1, b = 2))
---- an argument has no name
-help: write only the values, in the order of the parameters
---- an argument has no name
-help: write only the values, in the order of the parameters
---- an argument has no name
-help: write only the values, in the order of the parameters
+--- an argument gets its name with `:`
+help: write `name: value`
+--- an argument gets its name with `:`
+help: write `name: value`
+--- an argument gets its name with `:`
+help: write `name: value`
 
 === a default value
 fn add(a: Int, b: Int = 2) Int { a + b }
 --- a parameter has no default value
-help: pass the value at each call, or write a second function that does
+help: a field of a record can have one: `type Options = .{ width: Int = 80 }`, and the function takes an `Options`
 
 === whole numbers as a Float
 x: Float = 1

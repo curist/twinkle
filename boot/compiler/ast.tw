@@ -106,7 +106,8 @@ pub type TypeDef = {
   ErrorDef(Span),
 }
 
-pub type RecordField = .{ name: String, ty: TypeExpr, span: Span, name_span: Span }
+// `default` is what a literal gets that leaves the field out. See `field_defaults`.
+pub type RecordField = .{ name: String, ty: TypeExpr, default: Expr?, span: Span, name_span: Span }
 
 // `tag` holds the explicitly-written `= N` value (pre-resolution); auto-increment
 // and distinctness are resolved later. `.None` means no `= N` was written.
@@ -201,7 +202,7 @@ pub type ExprKind = {
   BoolLit(Bool),
   Unary(UnOp, Expr),
   Binary(BinOp, Expr, Expr),
-  Call(Expr, Vector<Expr>),
+  Call(Expr, Vector<Argument>),
   Field(Expr, String),
   Index(Expr, Expr),
   BlockExpr(Block),
@@ -216,6 +217,25 @@ pub type ExprKind = {
   Closure(Vector<Param>, TypeExpr?, Block),
   Collect(CollectExpr),
   ErrorExpr,
+}
+
+/// What a call gives to a parameter. `name` is there if the call says which one, as in `f(width: 2)`. Without a name, `span` is
+/// that of the value.
+pub type Argument = .{ name: ArgumentName?, value: Expr, span: Span }
+
+/// `is_short` is set for `f(width:)`. The value is then the variable of this name, and its place is that of the name.
+pub type ArgumentName = .{ text: String, span: Span, is_short: Bool }
+
+/// The values of the arguments of a call, in the order in which they are written and computed. It is not that of the
+/// parameters if some have a name, see `argument_names`.
+pub fn argument_values(args: Vector<Argument>) Vector<Expr> {
+  collect arg in args {
+    arg.value
+  }
+}
+
+pub fn unnamed_argument(value: Expr) Argument {
+  .{ name: .None, value, span: value.span }
 }
 
 pub type CollectExpr = .{
@@ -891,7 +911,7 @@ pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A,
     ),
     .Unary(_, operand) => on_expr(acc, operand),
     .Binary(_, lhs, rhs) => on_expr(on_expr(acc, lhs), rhs),
-    .Call(callee, args) => args.fold(on_expr(acc, callee), on_expr),
+    .Call(callee, args) => args.fold(on_expr(acc, callee), fn(cur, arg) { on_expr(cur, arg.value) }),
     .Field(base, _) => on_expr(acc, base),
     .Index(base, idx) => on_expr(on_expr(acc, base), idx),
     .BlockExpr(block) => on_block(acc, block),
@@ -925,6 +945,7 @@ pub fn expr_starts(module: Module) Dict<Int, Int> {
     fn(acc: Dict<Int, Int>, item) {
       case item {
         .Function(decl) => add_block_starts(acc, decl.body),
+        .Type(decl) => decl.default_values().fold(acc, add_expr_starts),
         .Stmt(stmt) => add_stmt_starts(acc, stmt),
         _ => acc,
       }
@@ -1064,6 +1085,29 @@ pub fn record_variants(decl: TypeDecl) Vector<VariantDecl> {
         _ => false,
       } }),
     _ => [],
+  }
+}
+
+/// The default values of the fields in the declaration, for a walk through all code of a module. See `field_defaults`.
+pub fn default_values(decl: TypeDecl) Vector<Expr> {
+  fields := case decl.def {
+    .Record(fields) => fields,
+    .Sum(_) => decl
+      .record_variants()
+      .flat_map(fn(v) {
+        case v.fields[0].kind {
+          .Record(fields) => fields,
+          _ => [],
+        }
+      }),
+    .Alias(_) => [],
+    .ErrorDef(_) => [],
+  }
+  collect field in fields {
+    case field.default {
+      .Some(value) => value,
+      .None => continue,
+    }
   }
 }
 

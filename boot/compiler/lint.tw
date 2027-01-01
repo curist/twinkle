@@ -8,9 +8,11 @@
 //! spelling (constant-fn) slice it by span rather than re-rendering AST values.
 
 use compiler.ast.{
-  Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern, RecordEntry, Stmt,
-  TypeExpr, param_variables,
+  Argument, Block, CondArm, Expr, ForStmt, FunctionDecl, LetStmt, Module, Param, Pattern,
+  RecordEntry, Stmt, TypeExpr, argument_values, param_variables,
 }
+use compiler.field_defaults.{field_defaults}
+use compiler.left_out_fields.{left_out_fields}
 use compiler.lint_contract_functions.{lint_contract_function}
 use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
@@ -106,7 +108,7 @@ pub fn lint_module(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoTyp
   for item in module.items {
     case item {
       .Function(decl) => {
-        out = .concat(lint_record_copy(decl, env, source))
+        out = .concat(lint_record_copy(decl, cur))
         out = .concat(lint_constant_fn(decl, module, source))
         out = .concat(lint_contract_function(decl, env))
 
@@ -114,6 +116,12 @@ pub fn lint_module(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoTyp
         fn_ctx.types = param_types(decl)
         out = .concat(lint_block(decl.body, fn_ctx))
         out = .concat(lint_redundant_prefix_decl(decl, env, source))
+      },
+      .Type(decl) => {
+        for d in field_defaults(decl) {
+          out = .concat(lint_block(d.body, in_function))
+          out = .concat(lint_redundant_prefix_decl(d.as_function(), env, source))
+        }
       },
       .Stmt(stmt) => {
         out = .concat(lint_stmt(stmt, cur))
@@ -256,7 +264,7 @@ fn refs_in_expr(expr: Expr, name: String) NameRefs {
       }
 
       for a in args {
-        out = .merge_name_refs(refs_in_expr(a, name))
+        out = .merge_name_refs(refs_in_expr(a.value, name))
       }
 
       out
@@ -344,6 +352,11 @@ fn collect_name_refs(module: Module, name: String) NameRefs {
   for item in module.items {
     case item {
       .Function(decl) => out = .merge_name_refs(refs_in_block(decl.body, name)),
+      .Type(decl) => {
+        for d in field_defaults(decl) {
+          out = .merge_name_refs(refs_in_block(d.body, name))
+        }
+      },
       .Stmt(stmt) => out = .merge_name_refs(refs_in_stmt(stmt, name)),
       _ => {},
     }
@@ -753,7 +766,7 @@ fn constant_concat_chain(e: Expr) ConcatChain? {
     ) }),
     .Call(callee, args) => case callee.kind {
       .Field(base, "concat") => if args.len() == 1 {
-        constant_concat_chain(base).and_then(fn(chain) { chain.and_literal(args[0]) })
+        constant_concat_chain(base).and_then(fn(chain) { chain.and_literal(args[0].value) })
       } else {
         .None
       },
@@ -1186,7 +1199,7 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
 
         case callee.kind {
           .Ident(name) => if args.len() == 1 and ctx.is_public_prelude_io_sink(name) {
-            case redundant_stringify_arg(args[0], ctx.source) {
+            case redundant_stringify_arg(args[0].value, ctx.source) {
               .Some(arg) => out = .append(redundant_print_stringify_finding(expr, name, arg)),
               .None => {},
             }
@@ -1197,7 +1210,7 @@ fn lint_expr(expr: Expr, ctx: LintCtx) Vector<LintFinding> {
         out = .concat(lint_expr(callee, ctx))
 
         for a in args {
-          out = .concat(lint_expr(a, ctx))
+          out = .concat(lint_expr(a.value, ctx))
         }
         out
       },
@@ -1353,7 +1366,8 @@ fn expr_uses_name(e: Expr, name: String) Bool {
     .ErrorExpr => false,
     .Unary(_, inner) => expr_uses_name(inner, name),
     .Binary(_, l, r) => expr_uses_name(l, name) or expr_uses_name(r, name),
-    .Call(callee, args) => expr_uses_name(callee, name) or exprs_use_name(args, name),
+    .Call(callee, args) => expr_uses_name(callee, name)
+      or exprs_use_name(argument_values(args), name),
     .Field(base, _) => expr_uses_name(base, name),
     .Index(base, idx) => expr_uses_name(base, name) or expr_uses_name(idx, name),
     .Array(elems) => exprs_use_name(elems, name),
@@ -1409,7 +1423,8 @@ fn expr_rooted_at(e: Expr, tmp: String) Bool {
     .Ident(n) => n == tmp,
     .Field(base, _) => expr_rooted_at(base, tmp),
     .Index(base, idx) => expr_rooted_at(base, tmp) and !expr_uses_name(idx, tmp),
-    .Call(callee, args) => expr_rooted_at(callee, tmp) and !exprs_use_name(args, tmp),
+    .Call(callee, args) => expr_rooted_at(callee, tmp)
+      and !exprs_use_name(argument_values(args), tmp),
     _ => false,
   }
 }
@@ -1602,6 +1617,22 @@ fn exprs_ident_spans(exprs: Vector<Expr>, name: String) IdentSpans {
   out
 }
 
+// As for the entries of a record, `f(name:)` cannot change its name alone.
+fn argument_ident_spans(args: Vector<Argument>, name: String) IdentSpans {
+  is_short := args.any(fn(arg) {
+    case arg.name {
+      .Some(n) => n.is_short and n.text == name,
+      .None => false,
+    }
+  })
+
+  if is_short {
+    .Uncertain
+  } else {
+    exprs_ident_spans(argument_values(args), name)
+  }
+}
+
 fn record_ident_spans(entries: Vector<RecordEntry>, name: String) IdentSpans {
   out: IdentSpans = .Complete([])
 
@@ -1648,7 +1679,7 @@ fn expr_ident_spans(e: Expr, name: String) IdentSpans {
       _ => expr_ident_spans(left, name).merge_ident_spans(expr_ident_spans(right, name)),
     },
     .Call(callee, args) => expr_ident_spans(callee, name).merge_ident_spans(
-      exprs_ident_spans(args, name),
+      argument_ident_spans(args, name),
     ),
     .Field(base, _) => expr_ident_spans(base, name),
     .Index(base, index) => expr_ident_spans(base, name).merge_ident_spans(
@@ -2445,7 +2476,8 @@ fn inline_copy_finding_for_let(block: Block, i: Int, ls: LetStmt, ctx: LintCtx) 
         .None => false,
       }
       self_rebind := ls.is_rebind and ls.name == dom.src
-      sound := self_rebind or !source_used_after(block, i, dom.src)
+      sound := (self_rebind or !source_used_after(block, i, dom.src))
+        and !ctx.leaves_fields_out(ls.value, entries)
 
       if dom.majority and type_ok and sound {
         .Some(
@@ -2579,7 +2611,7 @@ fn walk_expr(ctx: PrefixCtx, expr: Expr, expected: Bool) Vector<LintFinding> {
       // (often from a later argument), so a bare `.{ … }` there has no known
       // expected type and would not typecheck. Left as a documented follow-up.
       for a in args {
-        out = .concat(ctx.walk_expr(a, false))
+        out = .concat(ctx.walk_expr(a.value, false))
       }
 
       out
@@ -2894,9 +2926,9 @@ fn updated_rhs_text(pname: String, fname: String, rhs: Expr, source: String) Str
 }
 
 // True when every argument is free of any reference to `base`.
-fn args_base_free(base: String, args: Vector<Expr>) Bool {
+fn args_base_free(base: String, args: Vector<Argument>) Bool {
   for a in args {
-    if refs_in_expr(a, base).has_bare {
+    if refs_in_expr(a.value, base).has_bare {
       return false
     }
   }
@@ -3000,9 +3032,18 @@ fn copy_finding(decl: FunctionDecl, rec_type: String, edits: Vector<FixEdit>) Ve
   ]
 }
 
+// Whether the record literal leaves the value of a field to its default. Then it is no copy with changes: who changes the
+// original keeps the value that this field has there.
+fn leaves_fields_out(ctx: LintCtx, literal: Expr, entries: Vector<RecordEntry>) Bool {
+  case ctx.type_map[literal.id] {
+    .Some(ty) => left_out_fields(ctx.env, ty, entries).len() > 0,
+    .None => false,
+  }
+}
+
 type RecordResult = .{ rec_type: String, entries: Vector<RecordEntry> }
 
-fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector<LintFinding> {
+fn lint_record_copy(decl: FunctionDecl, ctx: LintCtx) Vector<LintFinding> {
   // The result expression is the body's trailing expression.
   result := case decl.body.tail {
     .Some(e) => e,
@@ -3026,8 +3067,12 @@ fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector
     .None => return [],
   }
 
+  if ctx.leaves_fields_out(result, found.entries) {
+    return []
+  }
+
   written := fn(ty: TypeExpr?) {
-    ty.map(fn(t) { source.slice(t.span.start(), t.span.end()) })
+    ty.map(fn(t) { ctx.source.slice(t.span.start(), t.span.end()) })
   }
 
   // Flag if some parameter of the same type is copied field-by-field. One with other type arguments cannot be rebound.
@@ -3035,7 +3080,7 @@ fn lint_record_copy(decl: FunctionDecl, env: ResolvedEnv, source: String) Vector
     same_type := param.ty.is_some() and written(param.ty) == written(decl.return_type)
 
     if same_type and is_copy_rebuild(param.name, found.entries) {
-      edits := updated_copy_edits(param.name, found.entries, result, source)
+      edits := updated_copy_edits(param.name, found.entries, result, ctx.source)
       return copy_finding(decl, found.rec_type, edits)
     }
   }

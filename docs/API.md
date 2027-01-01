@@ -6,6 +6,9 @@ compiler-recognized contract reference is [contracts.md](contracts.md).
 `opaque Digest` stands for a type that hides its fields. Use it through its functions and methods
 (`docs/spec.md`, §8.2).
 
+The names in a signature are also those that a call can use, all but the receiver's in a call with a dot:
+`"7".pad_start(width: 3, fill: "0")` (`docs/spec.md`, §7.1).
+
 ## Primitive Types
 
 | Type | Wasm repr | Description |

@@ -221,6 +221,39 @@ p3: Point = .{ x, y: 99 } // mixed shorthand + explicit value
 
 Field access: `p.x`.
 
+### Default values of fields
+
+A field can have a default value. A literal can leave it out, and then has this value:
+
+```tw
+type Options = .{
+  port: Int,
+  host: String = "127.0.0.1",
+  tries: Int = 3,
+}
+
+local: Options = .{ port: 8080 }
+open := Options.{ port: 8080, host: "0.0.0.0" }
+```
+
+Afterwards nobody can tell whether the value was written. A missing field without a default is an error.
+
+- **A default is any expression.** It is computed each time a literal leaves the field out, so
+  `seen: Cell<Int> = Cell.new(0)` gives each record a cell of its own. First the written values are computed, in
+  the order of the literal, and then the missing ones, in the order of the declaration.
+- **It means what it means in the module of the type**, wherever the record is made, and can use private names
+  of that module. It does not see the other fields. `return` and `try` cannot leave it.
+- **In a generic record** it has to fit every type argument: `items: Vector<T> = []` does, `value: T = 0` does
+  not. It does not tell the type argument.
+- **It cannot need itself.** `type A = .{ next: A? = .Some(.{}) }` is an error at the declaration, also through other
+  types. A way through a function is fine.
+- The record of a variant can have defaults as well: `Listen(.{ port: Int, tries: Int = 3 })`.
+
+A default is for options, where leaving the field out means "no wish". In other records it takes away a help:
+without one, the compiler shows every literal that a new field makes wrong.
+
+### Records with one field
+
 A record with exactly one field costs nothing when the program runs: it is compiled to its field, in
 variables, calls, vectors, enums and closures alike. So a type of its own keeps apart what must not
 be mixed up, and is as fast as the plain value:
@@ -460,6 +493,30 @@ return types may be omitted when a contextual function type is available (from a
 parameter type or an annotated binding). Explicit callback annotations, if
 present, must agree with that contextual type. Where the contextual type has the result
 `Void`, the value of the body is dropped (§7.10).
+
+**Names of arguments.** A call can name its arguments, with the names of the parameters:
+
+```tw
+fn area(width: Int, height: Int, is_open: Bool) Int {
+  if is_open { width * height } else { 0 }
+}
+
+a := area(2, 3, is_open: true)
+b := area(height: 3, width: 2, is_open: false)
+
+height := 5
+c := area(2, is_open: true, height:)   // `height:` is short for `height: height`
+```
+
+- After the first argument with a name, all have one. They can be in any order.
+- Each parameter gets exactly one argument. A parameter has no default value: a function with options takes a record
+  (§4, default values of fields).
+- The arguments are computed in the order in which they are written. Types are checked in the order of the
+  parameters, so the order in the text does not change what can be inferred.
+- Names belong to a declared function: one of this or another module, a method, or one of the host or of C. The receiver of
+  a method stands before the dot and has no name there: `s.pad_start(width: 8, fill: "0")`.
+- A function value has none, since its type does not tell them (§7.8). Neither has a method of a contract that is called on a type
+  parameter, nor a variant.
 
 Functions cannot mutate caller-visible values via assignment; all assignment-like
 updates create new values and rebind local names. Side effects are explicit

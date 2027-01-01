@@ -464,6 +464,7 @@ test "lint_rules: every emitted rule id has a description" {
     "void-name",
     "stale-capture",
     "uncalled-main",
+    "unnamed-bool",
     "changes-own-cell",
     "import-only-for-tests",
   ]

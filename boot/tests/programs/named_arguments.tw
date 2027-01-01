@@ -1,0 +1,163 @@
+//! Names of arguments in calls: what is accepted, what is an error, and what the formatter and the linter do with them.
+//! What such programs do is in tests/run/named_arguments.tw.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.lint_findings
+use tests.helpers.quick_fixes
+
+// With what an editor says to help.
+fn errors_of(source: String) Vector<String> {
+  quick_fixes
+    .messages([("main.tw", "${source}\n")])
+    .filter(fn(text) { !text.starts_with("unused ") })
+}
+
+declared :=
+  \\fn show(a: Int, b: String, c: Bool) String { if c { b } else { a.to_string() } }
+  \\fn join<A, B>(first: A, second: B, with: fn(A, B) String) String { with(first, second) }
+  \\type P = .{ x: Int, f: fn(Int) Int }
+  \\fn moved(p: P, dx: Int, times: Int) Int { p.x + dx * times }
+  \\extern console fn log(text: String)
+  \\type Shape = { Rect(Float, Float), Dot }
+  \\p := P.{ x: 1, f: fn(n) { n } }
+  \\a := 1
+  \\
+
+test "shared program on the boot backend" {
+  try codegen_harness.check_shared_program("named_arguments")
+}
+
+test "where arguments can have names" {
+  for call in [
+    "show(1, \"b\", true)",
+    "show(1, \"b\", c: true)",
+    "show(c: true, b: \"b\", a: 1)",
+    "show(a:, c: true, b: \"b\",)",
+    "show(\n  a:\n    1,\n  b: \"b\",\n  c: true,\n)",
+    "p.moved(times: 1, dx: 2)",
+    "p.moved(2, times: 1)",
+    "moved(p:, times: 1, dx: 2)",
+    "moved(p, times: 1, dx: 2)",
+    "\"x\".pad_start(fill: \" \", width: 3)",
+    "String.pad_start(fill: \" \", width: 3, s: \"x\")",
+    "console.log(text: \"x\")",
+    "[1, 2].fold(f: fn(sum, x) { sum + x }, init: 0)",
+    "[1, 2].slice(end: 1, start: 0)",
+    // The types of the closure come from arguments that are written behind it.
+    "join(with: fn(x, y) { \"\${x + 1}\${y.len()}\" }, second: \"\", first: 1)",
+  ] {
+    try assert.equal(errors_of("${declared}\n_ := ${call}"), [])
+  }
+}
+
+test "mistakes" {
+  for (call, expected) in [
+    ("show(1, d: \"b\", c: true)", ["`show` has no parameter `d`"]),
+    ("moved(p, 1, timess: 2)", ["`moved` has no parameter `timess`\nhelp: did you mean `times`?"]),
+    // All that is wrong, and nothing that only follows from it.
+    ("show(x: 1, y: 2)", ["`show` has no parameter `x`", "`show` has no parameter `y`"]),
+    (
+      "show(b: \"b\", 1, true)",
+      collect _ in 0..2 {
+        "an argument without a name cannot follow one with a name\nhelp: write the name of its parameter before it, as in `name: value`"
+      },
+    ),
+    ("show(1, \"b\", a: 2)", ["`show` also needs `c: Bool`", "`a` gets two values"]),
+    ("show(a: 1, b: \"b\", c: true, a: 2)", ["`a` gets two values"]),
+    ("show(b: \"b\")", ["`show` also needs `a: Int`", "`show` also needs `c: Bool`"]),
+    ("join(1, second: 2)", ["`join` also needs `with: fn(A, B) String`"]),
+    ("show(1, \"b\", true, 4, c: true)", ["wrong number of arguments: expected 3, found 5"]),
+    ("show(1, \"b\")", ["wrong number of arguments: expected 3, found 2"]),
+    ("show(a: \"1\", b: \"b\", c: true)", ["type mismatch: expected Int, found String"]),
+    (
+      "p.moved(p:, dx: 1, times: 1)",
+      ["`p` cannot be an argument here\nhelp: its value is what stands before the dot"],
+    ),
+    (
+      "\"x\".pad_start(widht: 3, fill: \" \")",
+      ["`pad_start` has no parameter `widht`\nhelp: did you mean `width`?"],
+    ),
+    (
+      "Shape.Rect(w: 1.0, h: 2.0)",
+      collect _ in 0..2 {
+        "the values of a variant have no names\nhelp: for names, let it hold a record: `.Size(.{ width: 1, height: 2 })`"
+      },
+    ),
+    ("missing(a: 1)", ["there is no function `missing`"]),
+  ] {
+    try assert.equal(errors_of("${declared}\n_ := ${call}"), expected)
+  }
+}
+
+test "a function value has no names" {
+  for (before, call, called) in [
+    ("f := show", "f(a: 1, \"b\", true)", "`f`"),
+    ("f := fn(a: Int) Int { a }", "f(a: 1)", "`f`"),
+    ("", "p.f(n: 1)", "`p.f`"),
+    ("fs := [show]", "fs[0](1, \"b\", c: true)", "this function"),
+  ] {
+    messages := errors_of("${declared}\n${before}\n_ := ${call}")
+    try assert.equal(messages.len(), 1)
+    try assert.ok(
+      messages[0].starts_with("the parameters of ${called} have no names\n"),
+      messages[0],
+    )
+  }
+
+  in_a_bound := errors_of("fn least<T: Ord>(x: T, y: T) Bool { x.compare(other: y) == .Lt }")
+  try assert.equal(in_a_bound.len(), 1)
+  try assert.ok(
+    in_a_bound[0].starts_with("the parameters of `compare` have no names here\n"),
+    in_a_bound[0],
+  )
+}
+
+test "no other program than without names" {
+  start := "fn f(a: Int, b: Int) Int { a * 2 + b }\nfn run(x: Int, y: Int) Int { "
+  end := " }\nprintln(\"\${run(1, 2)}\")\n"
+  plain := try codegen_harness.codegen_src("${start}f(x, y)${end}")
+
+  for call in ["f(a: x, b: y)", "f(x, b: y)", "f(b: y, a: x)"] {
+    named := try codegen_harness.codegen_src("${start}${call}${end}")
+    try assert.ok(named == plain, "${call}: another program than `f(x, y)`")
+  }
+}
+
+test "the formatter" {
+  for source in [
+    "x := f(1, b: 2, c:)\n",
+    "x := f(b: fn(n) { n })\n",
+    "x := f(options: .{ port: 1 })\n",
+    "x := f(\n  // why\n  a: 1,\n  b: 2, // and this\n)\n",
+    "x = .f(a: 1).g(b:)\n",
+    "x := f(\n  text:\n    \\\\one\n    \\\\two\n  ,\n  n: 1,\n)\n",
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), source)
+  }
+
+  for (source, expected) in [
+    ("x := f( a :1,b:b , c : )\n", "x := f(a: 1, b:, c:)\n"),
+    ("x := f(a:\n  1)\n", "x := f(a: 1)\n"),
+    ("x := f(b: (b))\n", "x := f(b:)\n"),
+  ] {
+    try assert.equal(try quick_fixes.formatted(source), expected)
+  }
+}
+
+test "the linter reads a short name as a use of the variable" {
+  // `n2` can become `n`, but not where it is also the name of the parameter.
+  for (call, has_edits) in [("f(n2)", true), ("f(n2: n2)", true), ("f(n2:)", false)] {
+    source := "fn f(n2: Int) Int { n2 }\nfn g(a: Int) Int {\n  n := f(a)\n  n2 := f(n)\n  ${call}\n}"
+    found := try lint_findings.findings_of("redundant-rebinding", source)
+    try assert.equal(
+      found.map(fn(finding) { finding.edits.len() > 0 }),
+      if has_edits {
+        [true]
+      } else {
+        []
+      },
+    )
+  }
+}
