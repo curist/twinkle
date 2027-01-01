@@ -92,6 +92,9 @@ static char **variables(char *const env[], size_t *made) {
 }
 
 struct start {
+  const char *path; // Or a name to look for, without `/`.
+  // 0 for other programs.
+  struct tw_image_memory *image;
   char *const *words;
   const char *folder;
   char *const *env;
@@ -113,7 +116,10 @@ static int start(struct start *s) {
     char **all = variables(s->env, &made);
     tw_lock_new_files();
     error = prepare();
-    if (!error) error = posix_spawnp(&s->process, s->words[0], &actions, 0, s->words, all);
+    // Nobody else gets the image, since the lock holds all others that start a program.
+    if (!error && s->image && fcntl(s->image->file, F_SETFD, 0)) error = tw_errno();
+    if (!error) error = posix_spawnp(&s->process, s->path, &actions, 0, s->words, all);
+    if (s->image) fcntl(s->image->file, F_SETFD, FD_CLOEXEC);
     tw_unlock_new_files();
     for (size_t i = 0; i < made; i++) free(all[i]);
     free(all);
@@ -150,8 +156,26 @@ int tw_become_program(const char *path, char *const words[]) {
 }
 
 int tw_start_process(char *const words[], const char *folder, char *const env[], int out, int err, pid_t *process) {
-  struct start s = {.words = words, .folder = folder, .env = env, .out = out, .err = err};
+  struct start s = {.path = words[0], .words = words, .folder = folder, .env = env, .out = out, .err = err};
   tw_call(start_outside, &s);
   *process = s.process;
   return s.error;
+}
+
+static void start_image_outside(void *c) {
+  struct start *s = c;
+  struct tw_image_start next;
+  if (!tw_prepare_start(s->image, s->words, &next)) return;
+  s->path = next.path, s->words = next.words;
+  int error = start(s);
+  free(next.words);
+  tw_set_errno(error);
+  if (error) tw_image_failed(s->image, TW_NO_NEW_START);
+  else close(s->image->file);
+}
+int tw_start_process_with_image(struct tw_image_memory *image, char *const words[], int out, int err, pid_t *process) {
+  struct start s = {.image = image, .words = words, .folder = ".", .env = (char *const[]){0}, .out = out, .err = err};
+  tw_call(start_image_outside, &s);
+  *process = s.process;
+  return image->error;
 }

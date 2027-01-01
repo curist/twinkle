@@ -6,6 +6,7 @@
 - system/start_image.c hands bytes to a new start of itself. That is all that runs on Linux so far.
 - machine_code/start_image.tw starts images, and what they do is compared with programs that clang has made: arguments, input, output, exit codes, signals,
   errors with their places, open files, other programs that they start.
+- machine_code/run_image.tw runs the same images in other processes, several at once, with an empty input.
 - What is no image, or one for another runtime, is refused before anything runs.
 - With the hardened runtime of macOS it needs the right to run code from memory, and says so without it.
 - Only a program that uses `start_image` has the loader in it.
@@ -25,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from check import HERE, ROOT, change_file, copy_of_runtime, jobs, limited, natively, no_machine_code
 
 MACHINE_CODE = f'{HERE}/machine_code'
-RUN, START, CODE, HOST = 'twinkle_run_image.h', 'twinkle_start_image.c', 'twinkle_machine_code.h', 'twinkle_host.h'
+RUN, START, CODE, HOST, PROCESS = 'twinkle_run_image.h', 'twinkle_start_image.c', 'twinkle_machine_code.h', 'twinkle_host.h', 'twinkle_process.c'
 SAYS = '''use @std.fs
 use @std.io.stdin
 use @std.proc
@@ -112,8 +113,8 @@ def make_programs(twk, folder):
         f.write(image)
 
 
-def build_starter(twk, runtime, out):
-    p = subprocess.run([f'{runtime}/build.sh', f'{MACHINE_CODE}/start_image.tw', '-o', out], capture_output=True, text=True, env={**os.environ, 'TWK': twk})
+def build_starter(twk, runtime, out, name='start_image'):
+    p = subprocess.run([f'{runtime}/build.sh', f'{MACHINE_CODE}/{name}.tw', '-o', out], capture_output=True, text=True, env={**os.environ, 'TWK': twk})
     return p.stderr[:3000] if p.returncode else ''
 
 
@@ -166,6 +167,24 @@ def wrong_with(starter, programs):
     return problems + wrong_images(starter, programs)
 
 
+def wrong_in_others(runner, programs):
+    """The same for images that run in another process."""
+    problems = []
+    for name in 'says', 'fails':
+        command = [f'{programs}/{name}', *ARGUMENTS]
+        want = outcome(command, input='')
+        got = outcome([runner, f'{programs}/{name}.image', f'{programs}/{name}.tw', *ARGUMENTS])
+        if got != want:
+            problems.append(f'{name}: {got}\n  wanted {want}')
+    for what, arguments, text, code in (('another runtime', [f'{programs}/other.image', 'x'], 'it was made for another runtime', 1),
+                                        ('an empty one', ['/dev/null', 'x'], 'there is no memory for the program', 5),
+                                        ('no name', [f'{programs}/says.image'], 'a program needs a name', 5)):
+        got = outcome([runner, *arguments])
+        if got[0] or text not in got[1] or got[2] != code:
+            problems.append(f'{what}: {got}')
+    return problems
+
+
 # What a release has to ask the system for.
 ENTITLEMENTS = '''<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>
@@ -203,8 +222,14 @@ MISTAKES = [
     ('one address is missing', CODE, 'i < p->runtime_size / 8; i++) addresses', 'i + 1 < p->runtime_size / 8; i++) addresses', 'says'),
     ('errors have no places', CODE, '.call_tables = p->positions_size ? call_tables : 0', '.call_tables = 0', 'fails'),
     ('one argument is missing', START, 'for (size_t i = 1; i <= count; i++) to->words[i + 1]', 'for (size_t i = 2; i <= count; i++) to->words[i]', 'says'),
-    ('no name does not matter', HOST, 'if (TW_LENGTH(arguments) < 1) return', 'if (false) return', 'no name'),
+    ('no name does not matter', HOST, 'if (TW_LENGTH(arguments) < 1) return tw_new_text', 'if (false) return tw_new_text', 'no name'),
     ('the image is not for the next program', START, 'if (!fcntl(s->memory.file, F_SETFD, 0)) execv', 'execv', 'says'),
+]
+# The same for machine_code/run_image.tw.
+IN_OTHERS = [
+    ('the other process does not get the image', PROCESS, 'fcntl(s->image->file, F_SETFD, 0)', 'false', 'says'),
+    ('the image stays open behind a start', PROCESS, '  else close(s->image->file);\n', '', 'says'),
+    ('the word is missing', PROCESS, 's->path = next.path, s->words = next.words', 's->path = next.path', 'says'),
 ]
 # The same for system/start_image.c, on each system: with the case that notices it.
 OVER = [
@@ -255,21 +280,25 @@ def main():
         starter = f'{folder}/start'
         wrong = build_starter(args.twk, HERE, starter)
         say('images', [wrong] if wrong else wrong_with(starter, programs))
+        runner = f'{folder}/run'
+        wrong = build_starter(args.twk, HERE, runner, 'run_image')
+        say('images in other processes', [wrong] if wrong else wrong_in_others(runner, programs))
         say('who has the loader', [] if loader_is_in(starter) and not loader_is_in(f'{programs}/says') else ['not only those that use `start_image`'])
 
         say('signed like a release', signed(starter, programs, folder))
 
         def mistake(case):
-            number, (name, file, old, new, word) = case
+            number, (source, wrong_in, (name, file, old, new, word)) = case
             here = f'{folder}/changed{number}'
             copy_of_runtime(here)
             make_change(here, file, old, new)
-            wrong = build_starter(args.twk, here, f'{here}/start')
-            problems = [f'does not build: {wrong}'] if wrong else wrong_with(f'{here}/start', programs)
+            wrong = build_starter(args.twk, here, f'{here}/start', source)
+            problems = [f'does not build: {wrong}'] if wrong else wrong_in(f'{here}/start', programs)
             return name, [] if not wrong and any(x.startswith(word) for x in problems) else [f'not noticed: {problems}']
 
         if not args.no_mistakes and not failed:
-            for name, problems in pool.map(mistake, enumerate(MISTAKES)):
+            for name, problems in pool.map(mistake, enumerate([('start_image', wrong_with, m) for m in MISTAKES]
+                                                                 + [('run_image', wrong_in_others, m) for m in IN_OTHERS])):
                 say(name, problems)
     print(f'{len(failed)} failed')
     return 1 if failed else 0

@@ -1,16 +1,17 @@
-//! Tests that go on after a trap: each runs in a task, and a trap makes it fail with that message.
-//! `tools/native/suite_check.py` wants this, because a native program cannot run Wasm and traps
-//! where a test does so.
-//!
-//! Several run beside each other, so a native program does them on several cores. What it prints does
-//! not depend on which one ends first.
+//! Each test runs in a task, and several beside each other, so a native program does them on several cores. What it prints does not depend on which one
+//! ends first. A test that traps fails with that message, and the others go on.
 
 use @std.testing as runner
 
 // More than most machines have cores, and few enough for the memory that a test needs.
 at_once := 16
 
-type Entry = .{ test: runner.Test, outcome: Channel<Result<Void, String>> }
+type Entry = .{
+  test: runner.Test,
+  // Otherwise nobody asks for it, and the program would end while it runs.
+  is_chosen: Bool,
+  outcome: Channel<Result<Void, String>>,
+}
 
 /// The tests of `alone` have their turns one after the other, when all others have ended.
 pub fn in_tasks(suites: Vector<runner.Suite>, alone: Vector<runner.Suite>) Vector<runner.Suite> {
@@ -31,14 +32,24 @@ pub fn in_tasks(suites: Vector<runner.Suite>, alone: Vector<runner.Suite>) Vecto
 }
 
 fn entries_of(suites: Vector<runner.Suite>) Vector<Vector<Entry>> {
+  options := runner.default_options()
   suites.map(fn(s) {
-    s.tests.map(fn(test) { .{ test, outcome: Channel.bounded(1) } })
+    s.tests.map(fn(test) { .{
+      test,
+      is_chosen: options.chooses(s.name, test.name),
+      outcome: Channel.bounded(1),
+    } })
   })
 }
 
 // Returns when all have ended.
 fn run_all(entries: Vector<Vector<Entry>>, tasks: Int) {
-  all: Vector<Entry> = entries.fold([], fn(all, some) { all.concat(some) })
+  all: Vector<Entry> = entries.fold(
+    [],
+    fn(all, some) {
+      all.concat(some.filter(fn(e) { e.is_chosen }))
+    },
+  )
   next := Cell.new(0)
   workers := collect _ in 0..tasks {
     Task.spawn(fn() {

@@ -4,9 +4,16 @@
 //! whole test run. Nothing that a program adds is kept: each one starts from the same values.
 //! A test about how a compilation starts, or about what it keeps, uses `pipeline` itself.
 
-use compiler.artifacts.{CompileError, Forms, PipelineArtifacts}
+use @std.proc
+
+use commands.from_memory.{this_machine}
+use compiler.artifacts.{CompileError, Forms, PipelineArtifacts, Target}
 use compiler.codegen.codegen
+use compiler.codegen.codegen.{Runtime}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.native.make_image.{make_image}
+use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.module_compiler
 use compiler.pipeline
 use compiler.query.analyze
 
@@ -20,6 +27,8 @@ pub module := "input"
 pub base_env := analyze.with_base_env(prelude).env
 
 runtime := codegen.runtime()
+
+native_runtime := codegen.runtime_for(.Anywhere)
 
 /// The program with the source `src`.
 pub fn compile_source(src: String) Result<PipelineArtifacts, String> {
@@ -43,11 +52,19 @@ pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> 
 
 /// The program before it becomes bytes, for tests that look into it or change it.
 pub fn link(artifacts: PipelineArtifacts) LinkedModule {
-  made := case artifacts.opt.switches {
+  runtime_of(artifacts).link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
+}
+
+/// Like `link`, without the checks of what is linked.
+pub fn link_unverified(artifacts: PipelineArtifacts) LinkedModule {
+  runtime_of(artifacts).link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, [])
+}
+
+fn runtime_of(artifacts: PipelineArtifacts) Runtime {
+  case artifacts.opt.switches {
     .AtWaits => runtime,
-    .Anywhere => codegen.runtime_for(.Anywhere),
+    .Anywhere => native_runtime,
   }
-  made.link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
 }
 
 pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
@@ -56,4 +73,78 @@ pub fn emit_wasm(artifacts: PipelineArtifacts) Vector<Byte> {
 
 pub fn emit_wat(artifacts: PipelineArtifacts) String {
   runtime.codegen_with(artifacts.opt, artifacts.env, artifacts.builtins)
+}
+
+// ── Programs that run ───────────────────────────────────────────────
+//
+// As Wasm if the tests run on Wasm, and by our own machine code from memory if they are a native program. So tests of what a program does
+// are about the backend of the `twk` that runs them. They compile with `compile_to_run` or `compile_entry_to_run`, and a
+// test that looks into Wasm, and is right on each `twk`, uses the functions above.
+
+extern twinkle_runtime {
+  fn runs_images() Bool
+  // What went wrong or "", and then the exit code, the output and the errors.
+  fn run_image(image: Vector<Byte>, argv: Vector<String>) Vector<String>
+}
+
+/// What `runnable` needs a program to be compiled for.
+pub target := if proc.runs_wasm() {
+  Target.Wasm
+} else {
+  .Native
+}
+
+/// The program with the source `src`, for `runnable`.
+pub fn compile_to_run(src: String) Result<PipelineArtifacts, String> {
+  case target {
+    .Native => compile_native(src),
+    _ => compile_source(src),
+  }
+}
+
+/// The program in the file `path` and the modules that it uses, for `runnable`.
+pub fn compile_entry_to_run(path: String) Result<PipelineArtifacts, CompileError> {
+  module_compiler.compile_entry_for(prelude, path, target)
+}
+
+/// The program for `run`, which can run it several times.
+pub fn runnable(artifacts: PipelineArtifacts) Vector<Byte> {
+  if proc.runs_wasm() {
+    emit_wasm(artifacts)
+  } else {
+    image_of(link(artifacts), artifacts.project_root)
+  }
+}
+
+/// Like `runnable`, for a program that a test has changed.
+pub fn runnable_linked(linked: LinkedModule) Vector<Byte> {
+  if proc.runs_wasm() {
+    emit_linked_wasm(linked, true)
+  } else {
+    image_of(linked, "")
+  }
+}
+
+fn image_of(linked: LinkedModule, project_root: String) Vector<Byte> {
+  if !twinkle_runtime.runs_images() {
+    error("this system does not run programs from memory")
+  }
+  case make_image(linked, .Once, project_root, this_machine) {
+    .Ok(image) => image,
+    .Err(problems) => error(problems.join("\n")),
+  }
+}
+
+/// Runs what `runnable` gives, and gives the exit code. A program that fails has another one than 0.
+pub fn run(program: Vector<Byte>, args: Vector<String>) Int {
+  if proc.runs_wasm() {
+    return proc.run_wasm(program, args, "")
+  }
+  ended := twinkle_runtime.run_image(program, args)
+  if ended[0] != "" {
+    error(ended[0])
+  }
+  print(ended[2])
+  print(ended[3])
+  Int.from_string(ended[1]).unwrap()
 }

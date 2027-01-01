@@ -1,5 +1,4 @@
 use @std.fs
-use @std.proc
 
 use commands.common.{format_compile_error}
 use compiler.anf.{AnfModule}
@@ -23,26 +22,22 @@ pub fn codegen_inputs(src: String) Result<CodegenInputs, String> {
   .Ok(CodegenInputs.{ anf: artifacts.opt, env: artifacts.env, builtins: artifacts.builtins })
 }
 
-// Compiles `src` to Wasm and actually runs it (via the same
-// proc.run_wasm/emit_wasm path `twk run`/`twk test` use), returning the
-// guest process's exit code. `src` must end its work with `proc.exit(n)`
-// (import `@std.proc`); this is for end-to-end semantic assertions where
-// inspecting the emitted WAT text isn't enough to pin down runtime behavior.
+/// Compiles `src` and runs it, as Wasm or by our own machine code (see `programs.runnable`). Gives its exit code: `src` ends its work with
+/// `proc.exit(n)` from `@std.proc`. This is for what a program does, where looking into its code does not tell enough.
 pub fn run_exit_code(src: String) Result<Int, String> {
   run_with_args(src, ["test"])
 }
 
 /// Like `run_exit_code`, for a program that is given `args`.
 pub fn run_with_args(src: String, args: Vector<String>) Result<Int, String> {
-  artifacts := try programs.compile_source(src)
-  wasm_bytes := programs.emit_wasm(artifacts)
-  .Ok(proc.run_wasm(wasm_bytes, args, ""))
+  artifacts := try programs.compile_to_run(src)
+  .Ok(programs.run(programs.runnable(artifacts), args))
 }
 
 /// Like `run_exit_code`, for the program in the file `path` and the modules it uses.
 pub fn run_path_exit_code(path: String) Result<Int, String> {
-  case programs.compile_entry_path(path) {
-    .Ok(artifacts) => .Ok(proc.run_wasm(programs.emit_wasm(artifacts), ["test"], "")),
+  case programs.compile_entry_to_run(path) {
+    .Ok(artifacts) => .Ok(programs.run(programs.runnable(artifacts), ["test"])),
     .Err(err) => .Err(format_compile_error(err)),
   }
 }

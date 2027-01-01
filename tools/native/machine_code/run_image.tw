@@ -1,0 +1,40 @@
+// Runs an image that boot/tests/make_whole_program.tw has made in another process, several times at once, and is then like that program:
+//
+//   run_image IMAGE SOURCE [ARG ...]
+//
+// SOURCE and what follows are the arguments of the program.
+use @std.fs
+use @std.proc
+
+extern twinkle_runtime fn run_image(image: Vector<Byte>, argv: Vector<String>) Vector<String>
+
+fn open() Vector<String> {
+  fs.list_dir("/dev/fd").unwrap().map(fn(e) { e.name }).sort()
+}
+
+args := proc.args()
+image := case fs.read_bytes(args[1]) {
+  .Ok(image) => image,
+  .Err(e) => error("${args[1]}: ${e}"),
+}
+
+// The first one makes what all of them use.
+_ := twinkle_runtime.run_image(image, args.drop(2))
+before := open()
+running := collect _ in 0..8 {
+  Task.spawn(fn() { twinkle_runtime.run_image(image, args.drop(2)) })
+}
+ended := running.map(fn(t) { t.await() })
+if open() != before {
+  error("more files are open: ${open()}, not ${before}")
+}
+if ended.any(fn(e) { e != ended[0] }) {
+  error("they are different: ${ended}")
+}
+if ended[0].len() == 1 {
+  eprintln("error: ${ended[0][0]}")
+  proc.exit(5)
+}
+print(ended[0][2])
+eprint(ended[0][3])
+proc.exit(Int.from_string(ended[0][1]).unwrap())

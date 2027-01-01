@@ -382,8 +382,8 @@ it gains from both. One step at a time, each measured:
   signatures, such as the types of its global values, and what the checker counts or collects on the way
 - [ ] 3. **Optimize and write** functions side by side. The largest part: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time. At best 1.7 times as fast with four
   cores for a whole build
-- [ ] 4. **Run the test suites** each in a task. The runner can do that already on one core (`TWK_TEST_IN_TASKS`). Each suite collects what it prints, and the runner prints it in the usual order. Suites
-  that share a file, a variable of the environment or a `Cell` run alone
+- [x] 4. **Run the tests of the suites** each in a task, in every native build (`boot/tests/helpers/in_tasks.tw`). What a test prints appears in the usual order. Suites
+  that share something run alone at the end. On V8 all run one after the other
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
 

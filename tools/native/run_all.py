@@ -16,6 +16,7 @@ by collecting far more often than usual (tools/native/twinkle_heap.c). Longer ve
 """
 import argparse
 import os
+import resource
 import shlex
 import subprocess
 import sys
@@ -97,7 +98,8 @@ ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('S
 
 
 def run(command, environment):
-    """The code, the output and the seconds of a part. A line that came late says so: that is where the time went."""
+    """The code, the output and the seconds of a part: on the clock, which depends on what else runs, and of the processors, which hardly does. A line that
+    came late says so: that is where the time went. What runs in a container is not counted."""
     start = last = time.time()
     lines = []
     with subprocess.Popen([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -106,7 +108,10 @@ def run(command, environment):
             now = time.time()
             lines.append(line.rstrip('\n') + (f'  [{now - last:.0f} s]' if now - last >= LATE else ''))
             last = now
-    return p.returncode, '\n'.join(lines), time.time() - start
+        # With all that the part has started and waited for.
+        _, status, used = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+    return p.returncode, '\n'.join(lines), time.time() - start, used.ru_utime + used.ru_stime
 
 
 class Memory(threading.Thread):
@@ -137,16 +142,41 @@ class Memory(threading.Thread):
         return '' if self.least is None else f', at least {self.least} MB free so far'
 
 
+# A part with so much of the work of the whole run stands out, and one that took so many times longer than it worked, if it took such a part of the time.
+SHARE = 0.05
+WAITS = 4
+
+
+def standing_out(times, total):
+    """What to look at if the run takes too long, the most work first. Nothing if all parts are alike."""
+    work = sum(used for _, used, *_ in times)
+    found = []
+    for seconds, used, name, _ in sorted(times, key=lambda t: -t[1]):
+        waits = seconds > WAITS * used and seconds >= SHARE * total
+        if used >= SHARE * work or waits:
+            found.append(f'{used:7.0f} s of processors, {100 * used / max(work, 1e-9):3.0f}%, {seconds:5.0f} s on the clock  {name}'
+                         + (', which waits for something' if waits else ''))
+    return ['What stands out:', *found] if 0 < len(found) < len(times) else []
+
+
+def standing_out_is_right():
+    """One that works, one that waits and one that is neither, and nothing where all are alike."""
+    alike = [(10, 10, f'part {i}', 0) for i in range(40)]
+    found = standing_out([*alike, (100, 90, 'works', 0), (90, 2, 'waits', 0), (3, 0.1, 'short', 0)], 400)
+    assert [line.split('  ')[-1] for line in found[1:]] == ['works', 'waits, which waits for something'], found
+    assert standing_out(alike, 400) == [] and standing_out(alike[:2], 20) == []
+
+
 def show_on_github(times, total):
     """A table on the page of the run, if this is one."""
     page = os.environ.get('GITHUB_STEP_SUMMARY')
     if not page:
         return
     with open(page, 'a', encoding='utf-8') as f:
-        print('| Part | Seconds | |\n| --- | ---: | --- |', file=f)
-        for seconds, name, code in sorted(times, reverse=True):
-            print(f'| {name} | {seconds:.0f} | {"not run" if code == NOT_RUN else "**failed**" if code else "ok"} |', file=f)
-        print(f'| all, some at the same time | {total:.0f} | |\n', file=f)
+        print('| Part | Seconds | Of processors | |\n| --- | ---: | ---: | --- |', file=f)
+        for seconds, used, name, code in sorted(times, reverse=True):
+            print(f'| {name} | {seconds:.0f} | {used:.0f} | {"not run" if code == NOT_RUN else "**failed**" if code else "ok"} |', file=f)
+        print(f'| all, some at the same time | {total:.0f} | {sum(t[1] for t in times):.0f} | |\n', file=f)
 
 
 def main():
@@ -156,6 +186,7 @@ def main():
     p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 2))),
                    help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets two')
     args = p.parse_args()
+    standing_out_is_right()
     for name in args.parts:
         if name not in parts:
             p.error(f'no part {name}')
@@ -165,9 +196,9 @@ def main():
     memory.start()
 
     def report(name, result):
-        code, output, seconds = result
-        print(f'── {name}: {"ok" if code == 0 else "NOT RUN" if code == NOT_RUN else "FAILED"}, {seconds:.0f} s{memory.text()}\n{output.rstrip()}\n', flush=True)
-        times.append((seconds, name, code))
+        code, output, seconds, used = result
+        print(f'── {name}: {"ok" if code == 0 else "NOT RUN" if code == NOT_RUN else "FAILED"}, {seconds:.0f} s, {used:.0f} s of processors{memory.text()}\n{output.rstrip()}\n', flush=True)
+        times.append((seconds, used, name, code))
         if code:
             (not_run if code == NOT_RUN else failed).append(name)
 
@@ -181,7 +212,8 @@ def main():
         subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True,
                        env={k: v for k, v in os.environ.items() if k != 'NATIVE_TARGET'})
         os.environ['TWK_BUILDS'] = native
-        times.append((time.time() - start, 'the compiler as a native program', 0))
+        used = resource.getrusage(resource.RUSAGE_CHILDREN)
+        times.append((time.time() - start, used.ru_utime + used.ru_stime, 'the compiler as a native program', 0))
         print(f'the compiler as a native program: {times[-1][0]:.0f} s\n', flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
@@ -190,6 +222,7 @@ def main():
     for name in ALONE:
         if name in chosen:
             report(name, run(*ALONE[name]))
+    print(''.join(f'{line}\n' for line in standing_out(times, time.time() - start)), end='')
     show_on_github(times, time.time() - start)
     print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'no part failed' if not_run else 'all parts ok')
           + (f', NOT RUN: {" ".join(not_run)}' if not_run else ''))

@@ -1,4 +1,3 @@
-use @std.proc
 use @std.testing.assert
 
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedOp}
@@ -211,11 +210,11 @@ test "nothing uses the array of a finished vector" {
 
 // The first access after the last element, and the one before it, in every way to get there.
 test "a vector that grew ends after its last element" {
-  program := programs.emit_wasm(try compile_fixture("vector_growth_end"))
+  program := programs.runnable(try compile_fixture("vector_growth_end"))
   for elem in ["Int", "Bool", "Float", "Byte"] {
     for access in ["read", "write", "read loop", "write loop", "slice"] {
       for beyond in [0, 1] {
-        stopped := proc.run_wasm(program, ["test", access, "${beyond}", elem], "") != 0
+        stopped := programs.run(program, ["test", access, "${beyond}", elem]) != 0
         if stopped != (beyond == 1) {
           try assert.fail("${access} of ${elem}, ${beyond} after the last: stopped is ${stopped}")
         }
