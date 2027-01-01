@@ -351,7 +351,20 @@ fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite>
     },
     .ALoop(body) => add_closure_sites(body, out),
     .ADefer(body) => add_closure_sites(body, out),
-    _ => out,
+    .ACall(_, _) => out,
+    .ABinOp(_, _, _, _) => out,
+    .AUnOp(_, _, _) => out,
+    .ARecord(_, _) => out,
+    .ARecordGet(_, _, _) => out,
+    .ARecordUpdate(_, _, _, _) => out,
+    .AVariant(_, _, _) => out,
+    .AArrayLit(_) => out,
+    .AIndex(_, _, _, _) => out,
+    .AInit(_) => out,
+    .AAssign(_, _) => out,
+    .AGlobalSet(_, _) => out,
+    .AWrapAnyref(_, _) => out,
+    .AUnwrapAnyref(_, _) => out,
   }
 }
 
@@ -445,7 +458,21 @@ fn push_bodies(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
     },
     .ALoop(body) => out = .append(body),
     .ADefer(body) => out = .append(body),
-    _ => {},
+    .ACall(_, _) => {},
+    .ABinOp(_, _, _, _) => {},
+    .AUnOp(_, _, _) => {},
+    .AMakeClosure(_, _) => {},
+    .ARecord(_, _) => {},
+    .ARecordGet(_, _, _) => {},
+    .ARecordUpdate(_, _, _, _) => {},
+    .AVariant(_, _, _) => {},
+    .AArrayLit(_) => {},
+    .AIndex(_, _, _, _) => {},
+    .AInit(_) => {},
+    .AAssign(_, _) => {},
+    .AGlobalSet(_, _) => {},
+    .AWrapAnyref(_, _) => {},
+    .AUnwrapAnyref(_, _) => {},
   }
 
   out
@@ -535,7 +562,20 @@ fn collect_assigned_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
     },
     .ALoop(body) => collect_assigned_expr(body, out),
     .ADefer(body) => collect_assigned_expr(body, out),
-    _ => out,
+    .ACall(_, _) => out,
+    .ABinOp(_, _, _, _) => out,
+    .AUnOp(_, _, _) => out,
+    .AMakeClosure(_, _) => out,
+    .ARecord(_, _) => out,
+    .ARecordGet(_, _, _) => out,
+    .ARecordUpdate(_, _, _, _) => out,
+    .AVariant(_, _, _) => out,
+    .AArrayLit(_) => out,
+    .AIndex(_, _, _, _) => out,
+    .AInit(_) => out,
+    .AGlobalSet(_, _) => out,
+    .AWrapAnyref(_, _) => out,
+    .AUnwrapAnyref(_, _) => out,
   }
 }
 
@@ -566,7 +606,23 @@ fn op_always_diverges(op: AnfOp) Bool {
 
       true
     },
-    _ => false,
+    .ACall(_, _) => false,
+    .ALoop(_) => false,
+    .ADefer(_) => false,
+    .ABinOp(_, _, _, _) => false,
+    .AUnOp(_, _, _) => false,
+    .AMakeClosure(_, _) => false,
+    .ARecord(_, _) => false,
+    .ARecordGet(_, _, _) => false,
+    .ARecordUpdate(_, _, _, _) => false,
+    .AVariant(_, _, _) => false,
+    .AArrayLit(_) => false,
+    .AIndex(_, _, _, _) => false,
+    .AInit(_) => false,
+    .AAssign(_, _) => false,
+    .AGlobalSet(_, _) => false,
+    .AWrapAnyref(_, _) => false,
+    .AUnwrapAnyref(_, _) => false,
   }
 }
 

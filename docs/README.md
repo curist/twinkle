@@ -33,6 +33,7 @@ Language design notes, rationale, and open questions.
 - [dates.md](design/dates.md) — Moments, days and times of day: `@std.timestamp`, `@std.date` and `@std.time_of_day` (first draft)
 - [web.md](design/web.md) — HTTP server and client: the `@std.http` contract, middleware and dependencies, HTML as values
 - [api-conventions.md](design/api-conventions.md) — Naming and return-type conventions (Option/Result/trap, unwrap/must/_unsafe)
+- [enums.md](design/enums.md) — Proposal: when a `case` may end in `_`, when to write out the variants, and why one flat enum with a sorting function is mostly better than nested ones
 - [contracts.md](design/contracts.md) — Contract-system design rationale and non-goals
 - [stringify-vector.md](design/stringify-vector.md) — Historical plan for `Vector<T>` stringification under the earlier `Stringify` design
 

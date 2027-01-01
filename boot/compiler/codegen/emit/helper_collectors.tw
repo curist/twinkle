@@ -80,7 +80,21 @@ fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<Prepared
     },
     .ALoop(body) => cur_stack = .append(body),
     .ADefer(body) => cur_stack = .append(body),
-    _ => {},
+    .ACall(_, _) => {},
+    .ABinOp(_, _, _, _) => {},
+    .AUnOp(_, _, _) => {},
+    .AMakeClosure(_, _) => {},
+    .ARecord(_, _) => {},
+    .ARecordGet(_, _, _) => {},
+    .ARecordUpdate(_, _, _, _) => {},
+    .AVariant(_, _, _) => {},
+    .AArrayLit(_) => {},
+    .AIndex(_, _, _, _) => {},
+    .AInit(_) => {},
+    .AAssign(_, _) => {},
+    .AGlobalSet(_, _) => {},
+    .AWrapAnyref(_, _) => {},
+    .AUnwrapAnyref(_, _) => {},
   }
 
   cur_stack

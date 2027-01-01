@@ -41,13 +41,9 @@ pub fn has_unsupported_key(env: ResolvedEnv, ty: MonoType) Bool {
 // A quick look that can only be wrong if it says yes. Nearly all types end here.
 fn has_unusual_key(ty: MonoType) Bool {
   case ty {
-    .Vector(inner) => has_unusual_key(inner),
     .Dict(key, value) => !is_usual_key(key) or has_unusual_key(value),
     .Named(_, args) => args.len() > 0 and !args.all(is_usual_key),
-    .Function(params, ret) => has_unusual_key(ret) or params.any(has_unusual_key),
-    .Optional(inner) => has_unusual_key(inner),
-    .Result(ok, err) => has_unusual_key(ok) or has_unusual_key(err),
-    _ => false,
+    _ => ty.any_part(has_unusual_key),
   }
 }
 
@@ -111,16 +107,7 @@ fn hashed_types(
 
       found
     },
-    .Vector(inner) => hashed_types(env, inner, wanted, found),
-    .Optional(inner) => hashed_types(env, inner, wanted, found),
-    .Result(ok, err) => hashed_types(env, err, wanted, hashed_types(env, ok, wanted, found)),
-    .Function(params, ret) => hashed_types(
-      env,
-      ret,
-      wanted,
-      params.fold(found, fn(acc, param) { hashed_types(env, param, wanted, acc) }),
-    ),
-    _ => found,
+    _ => type_parts(ty).fold(found, fn(acc, part) { hashed_types(env, part, wanted, acc) }),
   }
 }
 
