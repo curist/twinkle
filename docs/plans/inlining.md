@@ -49,12 +49,12 @@ Instructions from the source to the code, with one thread and without the collec
 
 | | Before | Now |
 | --- | --- | --- |
-| A program that prints one line | 337 M | 337 M |
-| `records` | 972 M | about 1,015 M, +4% |
-| `strings` | 983 M | 1,027 M, +4% |
-| `parser` | 1,139 M | 1,197 M, +5% |
-| `awfy` | 1,297 M | 1,355 M, +5% |
-| The compiler, with the collector | 119,600 M | 135,800 M, +14%, and 2.2 GB in place of 1.9 GB at its highest point |
+| A program that prints one line | 343 M | 343 M |
+| `records` | 989 M | 1,034 M, +5% |
+| `strings` | 1,002 M | 1,046 M, +4% |
+| `parser` | 1,158 M | 1,218 M, +5% |
+| `awfy` | 1,323 M | 1,380 M, +4% |
+| The compiler, with the collector and all threads | 121,700 M | 140,300 M, +15% |
 
 **Only the smallest programs cost no more than before.** One with about 300 functions costs 4% to 5% more. More than half of that is for what goes in place, and the rest for the order and for the questions about each function. The next tables show what each part costs and brings, so that one can choose otherwise.
 

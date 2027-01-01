@@ -5,6 +5,7 @@ reads and calls again, and objects that nobody else gets. docs/plans/known-facts
     tools/native/known_facts.py [PROGRAM ...]     some of examples/performance/native, and `compiler`, which checks its source
     tools/native/known_facts.py --all PROGRAM     each kind on its own, with the functions that have most of it
     tools/native/known_facts.py --of NAME PROGRAM what a call of this function does, like rt_arr__get
+    tools/native/known_facts.py --mistakes        checks that wrong answers are noticed
 
 The code counts how often each block runs. What could go away is found in the SSA, and given as a part of all instructions that the process
 executes. How many instructions a step becomes is an estimate. Each answer that is found is compared with what happened: a way that should never
@@ -370,16 +371,34 @@ def show(functions, symbol, whole):
                 print(f'    {b.n / times:6.2f}  calls of {op[2]}')
 
 
+def notices_mistakes(functions):
+    """Whether limits that are one off give an answer that the run contradicts."""
+    ok = True
+    for what, off in (('at_most', 1), ('at_least', -1)):
+        right = getattr(Function, what)
+        setattr(Function, what, lambda f, v, *rest, right=right, off=off, n=1 if what == 'at_most' else 0:
+                right(f, v, *rest[:n], rest[n] + off, *rest[n + 1:]))
+        try:
+            count(functions)
+            ok = False
+            print(f'MISSED  {what} is one off')
+        except SystemExit:
+            print(f'ok      {what} is one off')
+        setattr(Function, what, right)
+    return ok
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('programs', nargs='*', metavar='PROGRAM')
     p.add_argument('--all', action='store_true')
     p.add_argument('--of', metavar='NAME')
+    p.add_argument('--mistakes', action='store_true')
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     args = p.parse_args()
     if no_machine_code():
         return NOT_RUN
-    programs = args.programs or list(SOURCES)
+    programs = args.programs or (['parser'] if args.mistakes else list(SOURCES))
     os.makedirs(FOLDER, exist_ok=True)
     make = f'{FOLDER}/make'
     subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/make_whole_program.tw', '-o', make, '--strip-debug'], check=True,
@@ -388,6 +407,9 @@ def main():
     table = {}
     for name in programs:
         whole, functions = run(make, loader, name)
+        if args.mistakes:
+            count(functions)
+            return 0 if notices_mistakes([Function(f.symbol, f.kinds, f.blocks) for f in functions]) else 1
         if args.of:
             show(functions, args.of, whole)
             continue
