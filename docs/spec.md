@@ -2310,6 +2310,8 @@ with a value of unknown type waits for that type like the operator (§8.1).
    open part, because its type is not known there.
    Type parameters can be declared in any order, also if the bound of one names another:
    `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
+   Each use has to tell all type parameters, and nobody can write them at the call. So a use of
+   `fn make<T>() Int { xs: Vector<T> = [] xs.len() }` is an error: only its body has `T`.
 2. **`:=` bindings are monomorphic** — after `f := id`, `f` has one type for all uses, and
    the uses can tell it. It is an error only if none does; annotate (`f: fn(Int) Int = id`)
    or use `fn`.

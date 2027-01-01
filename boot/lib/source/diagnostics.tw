@@ -210,6 +210,8 @@ pub type ErrorDiag = {
   // `form` is a short form, as `.Dot`, and `named` the same with the name of its type.
   CannotSynthesize(.{ span: Span, form: String, named: String }),
   AmbiguousType(.{ span: Span }),
+  // The use of a function with a type parameter that only its body has.
+  UntoldTypeParameter(.{ span: Span, function: String, param: String }),
   InvalidMethodSig(.{ span: Span, name: String }),
   NotARecord(.{ span: Span, ty: MonoType }),
   // A variant without its payload, which is not `Void`.
@@ -354,6 +356,7 @@ pub fn span(kind: DiagKind) Span {
       .UnsupportedKey(d) => d.span,
       .CannotSynthesize(d) => d.span,
       .AmbiguousType(d) => d.span,
+      .UntoldTypeParameter(d) => d.span,
       .InvalidMethodSig(d) => d.span,
       .NotARecord(d) => d.span,
       .MissingPayload(d) => d.span,

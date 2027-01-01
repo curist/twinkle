@@ -388,6 +388,14 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
       labels: [primary(d.span, .None)],
       help_lines: ["add a type annotation to resolve the ambiguity"],
     },
+    .UntoldTypeParameter(d) => .{
+      severity: .Error,
+      title: "nothing tells the type `${d.param}` of `${d.function}` here",
+      labels: [primary(d.span, .None)],
+      help_lines: [
+        "no use can tell it, as no parameter and no result has this type; take a value of it, or a function that gives one",
+      ],
+    },
     .InvalidMethodSig(d) => simple_error(
       "invalid method signature for `${d.name}`",
       d.span,
