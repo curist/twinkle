@@ -1,0 +1,612 @@
+// Values that are dropped where `Void` is declared, or in the arms of a statement. Every call here
+// writes into a trace, which tells whether it ran, how often and in which order.
+
+type Small = .{ a: Int, b: Int }
+
+type Large = .{ a: Int, b: String, c: Float, d: Vector<Int>, e: Bool, f: Small }
+
+type Shape = { Dot, Line(Int), Box(Int, String) }
+
+type Hook = .{ run: fn() Void, or_run: Option<fn() Void> }
+
+type Held<T> = .{ value: T, use_it: fn(T) Void }
+
+trace := Cell.new("")
+failed := Cell.new(0)
+
+fn note(s: String) Void {
+  trace.update(fn(old) { old.concat(s) })
+}
+
+fn expect(what: String, want: String) Void {
+  got := trace.get()
+  trace.set("")
+  if got != want {
+    println("${what}: ${got}, not ${want}")
+    failed.set(failed.get() + 1)
+  }
+}
+
+// Values of every layout.
+fn int(n: Int) Int {
+  note("i")
+  n
+}
+
+fn float() Float {
+  note("f")
+  1.5
+}
+
+fn bool(b: Bool) Bool {
+  note("b")
+  b
+}
+
+fn byte() Byte {
+  note("y")
+  7
+}
+
+fn string() String {
+  note("s")
+  "text"
+}
+
+fn option(some: Bool) Int? {
+  note("o")
+  if some {
+    .Some(1)
+  } else {
+    .None
+  }
+}
+
+fn result(good: Bool) Result<Int, String> {
+  note("r")
+  if good {
+    .Ok(1)
+  } else {
+    .Err("no")
+  }
+}
+
+fn small() Small {
+  note("m")
+  .{ a: 1, b: 2 }
+}
+
+fn large() Large {
+  note("l")
+  .{ a: 1, b: "b", c: 1.5, d: [1], e: true, f: small() }
+}
+
+fn shape(n: Int) Shape {
+  note("e")
+  case n {
+    0 => .Dot,
+    1 => .Line(n),
+    _ => .Box(n, "box"),
+  }
+}
+
+fn vector() Vector<Int> {
+  note("v")
+  [1, 2, 3]
+}
+
+fn dict() Dict<String, Int> {
+  note("d")
+  d: Dict<String, Int> = Dict.new()
+  d["a"] = 1
+  d
+}
+
+fn pair() (Int, String) {
+  note("p")
+  (1, "one")
+}
+
+fn closure() fn() Int {
+  note("c")
+  fn() { int(1) }
+}
+
+fn nothing() Void {
+  note("n")
+}
+
+// ── The end of a function that returns `Void` ──
+fn ends_in_int() Void {
+  int(1)
+}
+
+fn ends_in_float() Void {
+  float()
+}
+
+fn ends_in_bool() Void {
+  bool(true)
+}
+
+fn ends_in_byte() Void {
+  byte()
+}
+
+fn ends_in_string() Void {
+  string()
+}
+
+fn ends_in_option() Void {
+  option(true)
+}
+
+fn ends_in_result() Void {
+  _ := result(false)
+}
+
+fn ends_in_small() Void {
+  small()
+}
+
+fn ends_in_large() Void {
+  large()
+}
+
+fn ends_in_shape() Void {
+  shape(2)
+}
+
+fn ends_in_vector() Void {
+  vector()
+}
+
+fn ends_in_dict() Void {
+  dict()
+}
+
+fn ends_in_pair() Void {
+  pair()
+}
+
+fn ends_in_closure() Void {
+  closure()
+}
+
+fn ends_in_nothing() Void {
+  nothing()
+}
+
+ends_in_int()
+ends_in_float()
+ends_in_bool()
+ends_in_byte()
+ends_in_string()
+ends_in_option()
+ends_in_result()
+ends_in_small()
+ends_in_large()
+ends_in_shape()
+ends_in_vector()
+ends_in_dict()
+ends_in_pair()
+ends_in_closure()
+ends_in_nothing()
+expect("layouts", "ifbysormlmevdpcn")
+
+// The parts run once, from left to right.
+fn ends_in_parts() Void {
+  int(1)
+    + {
+      float()
+      2
+    }
+    * int(3)
+}
+
+fn ends_in_literal() Void {
+  5
+}
+
+fn ends_in_block() Void {
+  int(1)
+  {
+    float()
+    {
+      string()
+    }
+  }
+}
+
+ends_in_parts()
+ends_in_literal()
+ends_in_block()
+expect("parts", "ifiifs")
+
+// ── Arms and branches ──
+fn branches(b: Bool) Void {
+  if b {
+    int(1)
+  } else {
+    string()
+  }
+}
+
+fn chain(n: Int) Void {
+  if n == 0 {
+    int(1)
+  } else if n == 1 {
+    string()
+  } else {
+    small()
+  }
+}
+
+fn no_else(b: Bool) Void {
+  if b {
+    float()
+  }
+}
+
+fn arms(s: Shape) Void {
+  case s {
+    .Dot => {},
+    .Line(n) => int(n),
+    .Box(_, name) => {
+      note(name)
+      name.len()
+    },
+  }
+}
+
+fn conditions(n: Int) Void {
+  cond {
+    n == 0 => int(1),
+    n == 1 => large(),
+    _ => nothing(),
+  }
+}
+
+fn no_default(n: Int) Void {
+  cond {
+    n == 0 => int(1),
+    n == 1 => string(),
+  }
+}
+
+branches(true)
+branches(false)
+chain(0)
+chain(1)
+chain(2)
+no_else(true)
+no_else(false)
+arms(.Dot)
+arms(.Line(1))
+arms(.Box(1, "x"))
+conditions(0)
+conditions(1)
+conditions(2)
+no_default(0)
+no_default(1)
+no_default(2)
+expect("arms", "isismfixilmnis")
+
+// The same as statements, with something after them, in a function that has a result.
+fn statements(b: Bool, s: Shape) Int {
+  if b {
+    int(1)
+  } else {
+    string()
+  }
+  if b {
+    option(b)
+  }
+  case s {
+    .Dot => note("."),
+    .Line(n) => if n == 1 {
+      _ := result(b)
+    } else {
+      vector()
+    },
+    .Box(n, _) => cond {
+      n == 1 => byte(),
+      _ => case option(b) {
+        .Some(k) => int(k),
+        .None => pair(),
+      },
+    },
+  }
+  cond {
+    b => closure(),
+    _ => float(),
+  }
+  7
+}
+
+fn show(n: Int) Void {
+  note("${n}")
+}
+
+show(statements(true, .Dot))
+show(statements(false, .Line(1)))
+show(statements(true, .Line(2)))
+show(statements(true, .Box(1, "")))
+show(statements(true, .Box(2, "")))
+show(statements(false, .Box(2, "")))
+expect("statements", "io.c7srf7iovc7ioyc7iooic7sopf7")
+
+// An arm that does not complete stands next to ones of any type.
+fn stops(n: Int) Void {
+  case n {
+    0 => return,
+    1 => int(1),
+    2 => return,
+    3 => error("not here"),
+    _ => string(),
+  }
+}
+
+fn returns_early(b: Bool) Void {
+  if b {
+    int(1)
+    return
+  }
+  string()
+}
+
+stops(0)
+stops(1)
+stops(2)
+stops(4)
+returns_early(true)
+returns_early(false)
+expect("early returns", "isis")
+
+// ── Loops and defer ──
+fn loops() Void {
+  for i in 0..3 {
+    if i == 1 {
+      int(i)
+    } else {
+      string()
+    }
+  }
+  for x, i in [1.5, 2.5] {
+    case i {
+      0 => x,
+      _ => float(),
+    }
+  }
+  n := 0
+  for n < 2 {
+    n = n + 1
+    int(n)
+  }
+  for i in 0..9 {
+    cond {
+      i == 0 => continue,
+      i == 3 => break,
+      _ => small(),
+    }
+  }
+}
+
+loops()
+expect("loops", "sisfiimm")
+
+fn defers(b: Bool) Void {
+  defer if b {
+    int(1)
+  } else {
+    string()
+  }
+  defer float()
+  vector()
+}
+
+fn defers_in_block() Void {
+  {
+    defer int(1)
+    string()
+  }
+  float()
+}
+
+defers(true)
+defers(false)
+defers_in_block()
+expect("defer", "vfivfssif")
+
+// ── try ──
+fn tries(good: Bool) Result<Int, String> {
+  if good {
+    try result(true)
+  } else {
+    string()
+  }
+  case good {
+    true => int(1),
+    false => try result(false),
+  }
+  .Ok(2)
+}
+
+fn tries_option(some: Bool) Int? {
+  hook := fn() Void { option(some) }
+  hook()
+  if some {
+    try option(some)
+  }
+  .Some(int(3))
+}
+
+fn tries_both() Void {
+  _ := tries(true)
+  _ := tries(false)
+}
+
+tries_both()
+tries_option(true)
+tries_option(false)
+expect("try", "risrooioi")
+
+// ── Closures ──
+fn call(f: fn() Void) Void {
+  f()
+}
+
+fn each<T>(items: Vector<T>, f: fn(T) Void) Void {
+  for x in items {
+    f(x)
+  }
+}
+
+fn apply<T, U>(x: T, f: fn(T) U) U {
+  f(x)
+}
+
+call(fn() { int(1) })
+call(fn() { small() })
+call(fn() {
+  if bool(true) {
+    option(true)
+  } else {
+    string()
+  }
+})
+call(fn() {
+  note("(")
+  call(fn() {
+    _ := result(true)
+  })
+  float()
+})
+each([1, 2], fn(n) { int(n) })
+each(
+  ["a", "b"],
+  fn(s) {
+    note(s)
+    s.len()
+  },
+)
+expect("closures", "imbo(rfiiab")
+
+annotated: fn() Void = fn() { int(1) }
+annotated()
+annotated = fn() { string() }
+annotated()
+declared := fn(b: Bool) Void {
+  if b {
+    int(1)
+  } else {
+    large()
+  }
+}
+declared(true)
+declared(false)
+listed: Vector<fn() Void> = [fn() { int(1) }, fn() { pair() }]
+for f in listed {
+  f()
+}
+hook: Hook = .{ run: fn() { int(1) }, or_run: .Some(fn() { string() }) }
+run := hook.run
+run()
+case hook.or_run {
+  .Some(f) => f(),
+  .None => note("?"),
+}
+hook.run = fn() { float() }
+changed := hook.run
+changed()
+held := Held.{ value: 3, use_it: fn(n) { int(n) } }
+use_it := held.use_it
+use_it(held.value)
+// The closure has a result where the parameter asks for one.
+show(apply(4, fn(n) { int(n) }))
+expect("function types", "isilmipisfii4")
+
+// ── Generic functions ──
+fn drop_it<T>(x: T, make: fn(T) T) Void {
+  make(x)
+}
+
+fn drop_shown<T: Stringify>(x: T, b: Bool) Void {
+  if b {
+    "${x}"
+  } else {
+    x
+  }
+  note("${x}")
+}
+
+fn pick<T>(xs: Vector<T>) Void {
+  case xs.get(0) {
+    .Some(x) => x,
+    .None => note("-"),
+  }
+}
+
+drop_it(1, int)
+drop_it("a", fn(s) { s.concat(string()) })
+drop_it(small(), fn(_) { small() })
+drop_shown(1.5, true)
+drop_shown("t", false)
+pick([1])
+pick(["a"])
+pick([small()])
+none: Vector<Float> = []
+pick(none)
+expect("generic functions", "ismm1.5tm-")
+
+// ── Recursion ──
+// The call of `down` is the last step of `down`, and the one of `sum` is not that of `run_sum`.
+fn sum(n: Int, acc: Int) Int {
+  if n == 0 {
+    note("${acc}")
+    return acc
+  }
+  return sum(n - 1, acc + n)
+}
+
+fn run_sum(n: Int) Void {
+  sum(n, 0)
+}
+
+fn down(n: Int) Void {
+  if n > 0 {
+    down(n - 1)
+  } else {
+    int(n)
+  }
+}
+
+run_sum(100)
+down(1000)
+expect("recursion", "5050i")
+
+// Assignments are statements like others.
+fn assigns(b: Bool) Void {
+  n := 1
+  xs := [1]
+  if b {
+    n = int(2)
+  } else {
+    xs[0] = int(3)
+  }
+  case b {
+    true => xs = .append(n),
+    false => xs.append(9),
+  }
+  note("${xs}")
+}
+
+assigns(true)
+assigns(false)
+expect("assignments", "i[1, 2]i[3]")
+
+if failed.get() == 0 {
+  println("ok")
+} else {
+  error("${failed.get()} wrong")
+}

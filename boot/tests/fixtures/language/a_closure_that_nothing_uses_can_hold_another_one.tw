@@ -1,0 +1,20 @@
+fn f(n: Int) Int {
+  unused := fn(p: Int) Int {
+    inner := fn(q: Int) Int { n + q }
+    println("${inner(2)}")
+    p
+  }
+  n + 1
+}
+
+fn g(n: Int) fn(Int) Int {
+  none: Option<Int> = {
+    return fn(x) { x * n }
+  }
+  case none {
+    .Some(x) => fn(y) { x },
+    .None => fn(y) { n },
+  }
+}
+
+println("${f(3)} ${g(4)(2)}")

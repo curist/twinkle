@@ -1,0 +1,13 @@
+fn bump(cnt: Cell<Int>) (Int, Int) {
+  cnt.update(fn(n) { n + 1 })
+  (cnt.get(), cnt.get())
+}
+fn main() Int {
+  cnt := Cell.new(0)
+  (_, _) := bump(cnt)
+  cnt.get()
+}
+r := main()
+if r != 1 {
+  error("mismatch")
+}

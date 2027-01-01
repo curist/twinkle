@@ -1,0 +1,10 @@
+s := "hey"
+println("${s[0]}")
+
+for b, i in s {
+  println("${i}:${b}")
+}
+
+for b in s {
+  println("${b}")
+}

@@ -181,3 +181,35 @@ test "what counts as a level" {
     }
   }
 }
+
+// Builtin functions have fixed ids, some of them above 1000. A module can have so many functions or closures that
+// it gets there, and they are not taken for builtin ones.
+test "builtin functions beside many functions and closures" {
+  functions := fn(count: Int) {
+    repeated(
+      count,
+      fn(i) {
+        "fn f${i}() Int { ${i} }"
+      },
+    )
+  }
+  calls :=
+    \\counts: Dict<String, Int> = Dict.new()
+    \\for word in ["a", "b", "a"] { counts[word] = counts.get(word).unwrap_or(0) + 1 }
+    \\expect(counts.get("a").unwrap_or(0) == 2, 1)
+    \\expect((collect x in 0..4 { x * x }) == [0, 1, 4, 9], 2)
+    \\expect("abc".slice(1, 3) == "bc", 3)
+    \\
+
+  try assert_checks_pass("${functions(1200)}${calls}expect(f1199() == 1199, 4)\n")
+
+  closures := repeated(
+    200,
+    fn(i) {
+      "total = add_to(total, fn(x: Int) { x + ${i} })"
+    },
+  )
+  try assert_checks_pass(
+    "${functions(900)}fn add_to(n: Int, f: fn(Int) Int) Int { n + f(1) }\n${calls}total := 0\n${closures}expect(total == 20100, 4)\n",
+  )
+}

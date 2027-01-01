@@ -1,0 +1,10 @@
+// A fresh array undergoes an index update where the original is dead afterward.
+// The uniqueness pass should rewrite VECTOR_SET_UNSAFE → VECTOR_SET_IN_PLACE.
+
+fn make() Vector<Int> {
+    xs := [1, 2, 3]
+    xs[0] = 99
+    xs
+}
+
+println("${make()[0]}")

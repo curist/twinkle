@@ -1,5 +1,5 @@
 //! Numbers with an exponent, as `1e18`, from the source to what a program prints. Where such a
-//! number ends, and its mistakes, is tested in compiler/lexer/numbers.tw.
+//! number ends, and its mistakes, is tested in compiler/lexer/numbers.tw, and the values in fixtures/language/exponents.tw.
 
 use @std.testing.assert
 
@@ -7,16 +7,17 @@ use compiler.ast.{Expr}
 use compiler.codegen.c.literals
 use compiler.parser
 use compiler.query.diag_render
-use tests.helpers.codegen_harness
 use tests.helpers.modules
+use tests.helpers.printing_programs
 use tests.helpers.quick_fixes
 
-test "the program that stage0 runs too prints what is expected" {
-  try codegen_harness.check_shared_program("exponents")
+test "such a program prints what is expected" {
+  program := try printing_programs.find("language/exponents.tw")
+  try program.check()
 }
 
 test "it prints the same after formatting" {
-  program := try codegen_harness.shared_program("exponents")
+  program := try printing_programs.find("language/exponents.tw")
   formatted := try quick_fixes.formatted(program.source)
   try assert.equal(formatted, program.source)
 }

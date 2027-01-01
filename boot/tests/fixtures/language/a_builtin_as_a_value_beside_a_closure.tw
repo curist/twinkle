@@ -1,0 +1,4 @@
+fn show_all(xs: Vector<Int>) Vector<String> { xs.map(Int.to_string) }
+fn mark_all(xs: Vector<Int>, s: String) Vector<String> { xs.map(fn(x) { "${s}${x}" }) }
+println(show_all([1, 2]).join(" "))
+println(mark_all([1, 2], "a").join(" "))

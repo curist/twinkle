@@ -1,0 +1,11 @@
+type Rec = .{ n: Int }
+
+fn is(r: Rec, n: Int) Bool { r.n == n }
+
+fn count(rows: Vector<Rec>, n: Int) Int {
+  matches := fn(r) { is(r, n) }
+  rows.filter(matches).len()
+}
+
+twice := fn(x) { [x, x] }
+println("${count([.{ n: 1 }, .{ n: 2 }, .{ n: 1 }], 1)} ${twice("a").len()}")

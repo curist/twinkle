@@ -1,0 +1,64 @@
+// ASCII — each character is its own grapheme
+gs := "hello".graphemes().to_vector()
+print("ascii: [")
+for g, i in gs {
+  if i > 0 { print(", ") }
+  print(g)
+}
+println("]")
+
+// Combining mark: e + combining acute = single grapheme
+combining := "\u{0065}\u{0301}"
+gs2 := combining.graphemes().to_vector()
+println("combining_count=${gs2.len()}")
+println("combining_bytes=${gs2[0].len()}")
+
+// Emoji with skin tone modifier
+emoji_mod := "👍🏽"
+gs3 := emoji_mod.graphemes().to_vector()
+print("emoji_modifier: [")
+for g, i in gs3 {
+  if i > 0 { print(", ") }
+  print(g)
+}
+println("]")
+println("emoji_mod_count=${gs3.len()}")
+
+// Regional indicator flag
+flag := "🇺🇸"
+gs4 := flag.graphemes().to_vector()
+print("flag: [")
+for g, i in gs4 {
+  if i > 0 { print(", ") }
+  print(g)
+}
+println("]")
+println("flag_count=${gs4.len()}")
+
+// ZWJ family sequence
+family := "👨\u{200D}👩\u{200D}👧\u{200D}👦"
+gs5 := family.graphemes().to_vector()
+println("zwj_family_count=${gs5.len()}")
+println("zwj_bytes=${gs5[0].len()}")
+
+// GB11: ZWJ after non-ExtPict base should NOT merge with following emoji
+zwj_non_ep := "a\u{200D}😀"
+gs_zwj_ne := zwj_non_ep.graphemes().to_vector()
+println("zwj_non_extpict_count=${gs_zwj_ne.len()}")
+
+// Mixed text
+mixed := "a\u{0065}\u{0301}👍🏽🇺🇸"
+gs6 := mixed.graphemes().to_vector()
+println("mixed_count=${gs6.len()}")
+
+// Empty string
+gs7 := "".graphemes().to_vector()
+println("empty_count=${gs7.len()}")
+
+// Round-trip: join(graphemes(s)) == s
+rt1 := combining.graphemes().to_vector()
+println("roundtrip_combining=${rt1.join("") == combining}")
+
+rt_str := "a\u{0065}\u{0301}👍🏽🇺🇸👨\u{200D}👩\u{200D}👧\u{200D}👦"
+rt2 := rt_str.graphemes().to_vector()
+println("roundtrip_mixed=${rt2.join("") == rt_str}")

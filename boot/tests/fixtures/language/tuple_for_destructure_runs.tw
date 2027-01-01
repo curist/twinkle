@@ -1,0 +1,8 @@
+fn main() Int {
+  xs := [(1, 2), (3, 4)]
+  sum := 0
+  for (a, b) in xs { sum = sum + a * 10 + b }
+  sum
+}
+r := main()
+if r != 46 { error("mismatch") }

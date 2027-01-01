@@ -1,0 +1,13 @@
+fn f(n: Int) Int {
+  defer println("function")
+  x := {
+    defer println("block")
+    if n > 3 { return 0 }
+    n + 1
+  }
+  println("after")
+  x
+}
+
+println("${f(1)}")
+println("${f(5)}")

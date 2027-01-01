@@ -1,0 +1,8 @@
+fn f(v: Vector<Int>) Vector<Int> {
+  v[0] = 9
+  v = .append(v.len())
+  v = .append(v.len())
+  v
+}
+
+println("${f([1, 2, 3])}")

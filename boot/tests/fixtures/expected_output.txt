@@ -2076,3 +2076,1574 @@ ab
 1 ["a", "b"] 7 ["a", "b", "p"]
 44
 [3, 258]
+== language/alias_chain_depth3.tw
+1 2
+3 4
+5 6
+== language/and_short_circuit.tw
+ok
+== language/anonymous_record_variant.tw
+mismatch expected=Int found=String span=7
+missing name=x span=9
+same variant names: 1 2
+generic value=42
+== language/arithmetic.tw
+7
+-3
+12
+2
+true
+false
+3.5
+== language/bitwise_ops.tw
+15
+255
+240
+16
+16
+-4
+-1
+-256
+1
+2
+1
+-66
+255
+16
+-9223372036854775808
+171
+== language/byte_arithmetic_promotion.tw
+131
+67
+68
+1
+132
+33
+3
+133
+true
+false
+true
+195
+169
+364
+295
+true
+== language/byte_contextual_literals.tw
+10
+65
+66
+67
+10
+== language/byte_int_comparison.tw
+true
+false
+true
+false
+true
+false
+true
+false
+true
+true
+false
+false
+true
+true
+false
+false
+== language/byte_type.tw
+65
+0
+255
+got byte
+none
+none
+97
+42
+100
+== language/capability_records.tw
+42
+hello
+100
+== language/case_closure_pattern_binding.tw
+closure: 10 0
+unfold: 10 0
+== language/cell_update.tw
+1
+5
+6 6
+ab
+some 2
+[1, 2, 9]
+[1, 2]
+== language/closures.tw
+0
+1
+10
+10
+0
+1
+2
+== language/closures_in_generic_functions.tw
+4 3 ab
+[1, 2] [true, false] ["x", "y"]
+[7] ["z"]
+one 1 4 2.5
+[5, 5] ["t", "t"]
+== language/codegen_boundary_characterization.tw
+closure_typed: 15
+closure_erased: 30
+option_typed_some: 42
+option_typed_none: -1
+option_boundary_call: 99
+result_typed_ok: 10
+result_typed_err: oops
+result_boundary: 7
+iterator_sum: 6
+iterator_boundary: 10
+cell_read: 5
+all_boundaries_ok
+== language/collect.tw
+1
+4
+9
+16
+25
+2
+4
+== language/collect_break_unfold.tw
+3
+5
+== language/collect_check_mode.tw
+alice: 5
+bob: 3
+Some(alice)
+Some(bob)
+1 + 2 = 3
+3 + 4 = 7
+== language/collect_parity.tw
+3
+3
+6
+2
+0:10
+2:30
+2
+6
+== language/collect_while.tw
+3
+1
+3
+5
+0
+2
+3
+== language/contract_direct_compare.tw
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+== language/contract_generic_ord.tw
+Lt
+Eq
+Gt
+Lt
+1
+== language/contract_generic_stringify.tw
+value: 42
+value: 3.14
+value: true
+value: hello
+== language/contract_ord_float_nan.tw
+Gt
+Lt
+Eq
+== language/contract_ord_sort.tw
+[1, 2, 3, 4, 5]
+[1.1, 2.2, 3.3]
+[apple, banana, cherry]
+[10, 20, 30]
+== language/control_flow.tw
+positive
+zero
+negative
+one
+many
+other
+found: 7
+not found
+== language/defer_basic.tw
+c
+b
+a
+== language/defer_break.tw
+loop done
+after loop
+fn done
+== language/defer_capture.tw
+deferred: 1
+== language/defer_continue.tw
+before 0
+cleanup 0
+before 1
+after 1
+cleanup 1
+before 2
+cleanup 2
+== language/defer_if.tw
+inside if
+after if
+branch not taken: no defer
+== language/defer_loop.tw
+end 0
+end 1
+end 2
+== language/defer_return.tw
+cleanup
+result: 42
+== language/defer_return_loop_order.tw
+inner
+outer
+== language/dict_byte_keys.tw
+42
+true
+false
+2
+99
+1
+true
+== language/dict_methods.tw
+2
+true
+false
+1
+false
+1
+true
+false
+0
+== language/dicts.tw
+a: 1
+b: 2
+c: 3
+keys only: x
+keys only: y
+== language/empty_vector.tw
+0
+3
+hello
+world
+== language/error_types.tw
+parsed: 42
+parse error: not a number: "abc"
+parse error: out of range: -5
+chained ok: 84
+chained error: not a number: "???"
+== language/exponents.tw
+1000 1.5e-7 1e+21 -100000 1000 100 20
+== language/extern_fn_unused.tw
+== language/field_defaults.tw
+127.0.0.1:80 3 false
+127.0.0.1:81 3 true
+::1:82 1 false
+localhost:80 3 false
+true
+1 20 30 4: C B a d
+1 2 3 4: a b c d
+1 0 1 0
+10 -10
+20 -20
+1 2 same
+2 true 5
+1
+1 2 inner
+here:1
+there:2
+stop
+7 8 0
+4 10
+== language/first_class_method.tw
+hello foo
+hello foo
+30
+== language/first_class_method_args.tw
+6
+15
+== language/first_class_method_builtin.tw
+3
+42
+true
+hello world
+== language/first_class_method_hof.tw
+11,12,13
+== language/first_class_method_once.tw
+making foo
+hello foo
+== language/first_class_method_registered.tw
+2,4,6
+1,2,3
+== language/fold_inferred_callback.tw
+332833500
+== language/fold_small.tw
+45
+== language/for_break.tw
+1
+2
+3
+done
+found: 7
+== language/generic_types.tw
+1
+hello
+42
+true
+== language/generic_user_funcs.tw
+42
+hello
+true
+84
+Int wins
+== language/hello.tw
+hello, Twinkle!
+== language/hex_literals.tw
+255
+16
+0
+10
+256
+true
+255
+-1
+matched 255
+== language/if_else_variant_shorthand.tw
+circle 1
+square 2
+point
+found 42
+empty
+== language/iterator.tw
+sum=45
+squares: 0 1 4 9 16 25 36 49 64 81
+evens: 0 2 4 6 8
+first_three=36
+done
+== language/iterator_advanced.tw
+a
+b
+c
+total=6
+== language/iterator_direct_next.tw
+first=0
+== language/iterator_first_class_return.tw
+6
+== language/iterator_for_loop.tw
+0
+10
+20
+== language/iterator_indexed_collect.tw
+0: a
+1: b
+2: c
+== language/iterator_indexed_for.tw
+0: 10
+1: 20
+2: 30
+== language/iterator_rebind_shape_change.tw
+1
+== language/iterator_to_vector.tw
+empty: 0
+five: 0 1 2 3 4
+method: 0 1 2 3 4
+parity: true
+done
+== language/iterator_unfold_callback_typing.tw
+chars: H e l l o
+cumul: 1 3 6 10 15
+labels: item_0=10 item_1=20 item_2=30
+== language/iterator_unfold_collect_len.tw
+len: 5
+== language/iterator_unfold_nested_match_typing.tw
+flat: 1 2 3 4 5 6
+opt: 10 0 30 0 50
+desc: small medium large
+== language/iterator_unfold_rebind_callback_typing.tw
+fib: 1 1 2 3 5 8
+scan: 10 30 60
+stepped: 0 3 6 9
+== language/large_index_narrowing.tw
+42
+== language/lines_and_statements.tw
+1
+2
+4
+6
+3
+yes
+after if
+0
+1
+after for
+1
+2
+before last
+last
+1
+11
+7
+10
+4
+not two
+3
+7
+[1, 2]
+8
+None
+reached
+round 0
+one
+two
+a; b
+== language/loops.tw
+15
+120
+0: a
+1: b
+2: c
+done
+== language/method_chaining.tw
+5
+5
+3
+4
+hello world
+5
+== language/module_alias_shadow_local.tw
+2
+== language/module_globals.tw
+78
+hello world
+3
+== language/mutual_recursion.tw
+true
+false
+true
+false
+== language/named_arguments.tw
+1 two true
+1 two false
+3 x true
+7 short true
+7 names false
+1 x true
+c a b
+1 x true
+a c b
+a+b
+s new old
+a+b
+new s old
+5 x true
+1 5 true
+1 2 in false true.
+007
+42!
+16
+Ok("2 3 true") c a
+Err("odd 5") c
+Err("odd 3") c
+1 stays true c a
+left c
+600001
+4 9
+21 12
+6 5
+before
+0 last false
+== language/nested_field_update.tw
+42
+hello
+99
+hello
+== language/number_rules.tw
+ok
+== language/numeric_parsing.tw
+42
+none
+-7
+99
+none
+none
+none
+0
+3
+none
+none
+== language/option_amatch_typed_metadata.tw
+branch some 41
+branch none
+sent some 41
+sent none
+== language/option_assign_boundary.tw
+got 42
+none
+== language/option_assign_match_boundary.tw
+help run
+help none
+== language/option_boundary_call.tw
+got 42
+none
+== language/option_branch_merge_boundary.tw
+a: some 10
+b: none
+c: some 99
+d: none
+== language/option_generic_boundary.tw
+some: hello
+none
+some: 42
+none
+== language/option_local_match.tw
+found 42
+none
+got ok
+== language/option_match_branch_reassign.tw
+step1: none
+step2: some 42
+step3: some 42
+step4: none
+== language/option_record_field_boundary.tw
+alice: some
+bob: none
+alice: none
+bob: some
+== language/option_shorthand.tw
+found: 42
+not found
+lookup hit: world
+lookup miss
+first even: 4
+all odd, no evens
+== language/order_compare.tw
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+[1, 2, 3, 4, 5]
+[5, 4, 3, 2, 1]
+[apple, banana, cherry]
+Gt
+Lt
+Eq
+== language/payload_line.tw
+None 3
+true true false
+Some(3)
+== language/prelude_auto_import.tw
+2
+4
+6
+hello world
+42
+== language/prelude_qualified.tw
+10
+20
+hello
+42
+== language/qualified_builtin_variants.tw
+== language/range.tw
+0+1+2+3+4
+10+11+12
+0:0,1:1,2:2
+sum=10
+sq_sum=30
+even_sum=6
+step_sum=20
+== language/record_constructor_alias.tw
+1 2
+3 4
+5 6
+42
+== language/record_field_punning.tw
+Ada
+30
+Ada
+31
+== language/records.tw
+3
+4
+25
+4
+6
+72
+== language/recursive_types.tw
+2
+0
+== language/result_amatch_typed_metadata.tw
+branch ok 41
+branch err nope
+sent ok 41
+sent err nope
+== language/result_assign_boundary.tw
+ok: 42
+err: bad
+ok: 99
+err: fail
+== language/result_match_reassign_boundary.tw
+ok: run
+err: missing
+== language/result_shorthand.tw
+parsed: 42
+error: out of range: -5
+error: not a number: "abc"
+validated: 10
+error: must be positive
+found: 99
+not present
+error: key must be non-empty
+== language/result_try.tw
+parsed: 42
+error: out of range: -5
+validated: 10
+error: must be positive
+found: 99
+not present
+error: key must be non-empty
+== language/result_typed_specialization.tw
+ok: 42
+err: oops
+ok: 100
+err: fail
+ok: hello
+err: -1
+ok: 99
+err: bad
+nested ok(ok(1)): 1
+nested ok(err(x)): x
+nested err: outer
+inline ok(ok): 10
+inline ok(err): boom
+inline err: gone
+== language/result_void.tw
+ok
+err: must be positive
+validated: 5
+== language/shadow_rebind_closure_capture.tw
+10
+20
+42
+== language/stdlib_callable_shape_characterization.tw
+mq.vector=2
+mq.string=2
+mq.dict=1
+mq.cell=3
+mq.iterator=0
+dot.vector=2
+dot.string=abc
+dot.dict=true
+dot.cell=3
+dot.iterator=10
+dot.int=42
+dot.float=7.25
+dot.bool=true
+dot.byte=8
+ref.vector=2
+ref.string=xy
+ref.dict=true
+ref.cell=3
+ref.iterator=20
+ref.int=42
+ref.float=1.5
+ref.bool=false
+ref.byte=9
+== language/stdlib_numeric_dict_ext.tw
+42
+-7
+12
+12
+2
+3
+6
+3
+6
+== language/stdlib_path.tw
+a/b
+a/b/c
+a/b
+baz.tw
+baz
+.tw
+foo/baz
+true
+== language/stdlib_proc.tw
+true
+true
+NONE
+== language/stdlib_vector_string_ext.tw
+4
+2
+8
+2
+2
+4
+10
+3
+none
+true
+true
+true
+false
+4
+1
+a-b-c
+true
+7
+none
+true
+true
+2
+hello
+world
+[ok]
+1
+abc
+== language/string_byte_semantics.tw
+3
+2
+3
+4
+97
+195
+104
+105
+none
+0:104 1:101 2:108 3:108 4:111
+hello
+== language/string_chars.tw
+ascii: a b c
+ascii_len=3
+multi: é 你 👍
+mixed: a é 你 👍
+mixed_char_len=4
+empty_char_len=0
+collect: [a, é, 你, 👍]
+== language/string_code_point.tw
+Some(97)
+Some(98)
+Some(99)
+None
+Some(233)
+Some(20320)
+Some(128077)
+Some(97)
+Some(233)
+Some(20320)
+Some(128077)
+None
+None
+Some(a)
+Some(A)
+Some(é)
+Some(你)
+Some(👍)
+None
+None
+None
+None
+你
+Some(128077)
+== language/string_from_code_point_large_int.tw
+None
+None
+Some(A)
+== language/string_get.tw
+104
+none
+105
+none
+none
+== language/string_graphemes.tw
+ascii: [h, e, l, l, o]
+combining_count=1
+combining_bytes=3
+emoji_modifier: [👍🏽]
+emoji_mod_count=1
+flag: [🇺🇸]
+flag_count=1
+zwj_family_count=1
+zwj_bytes=25
+zwj_non_extpict_count=2
+mixed_count=4
+empty_count=0
+roundtrip_combining=true
+roundtrip_mixed=true
+== language/string_iteration_index.tw
+104
+0:104
+1:101
+2:121
+104
+101
+121
+== language/string_large_index_semantics.tw
+none
+none
+98
+== language/string_methods.tw
+hello
+world
+lo wo
+
+11
+hello world!
+hello
+== language/string_ordering.tw
+true
+false
+true
+true
+false
+true
+true
+true
+true
+true
+== language/string_slice.tw
+hel
+lo
+hello
+
+é
+你
+== language/string_utf8.tw
+5
+104
+101
+108
+108
+111
+Some(hello)
+2
+195
+169
+Some(é)
+4
+240
+159
+145
+141
+Some(👍)
+0
+Some()
+None
+None
+None
+Some(abc)
+round-trip: hello
+round-trip: 你好世界
+== language/strings.tw
+hello, world
+12
+hello, world
+Ada is 30 years old
+pi is approximately 3.14
+== language/strings_escape.tw
+line1
+line2
+tab	end
+back\slash
+say "hi"
+price: $10
+== language/strings_escape_hex.tw
+27
+91
+51
+49
+100
+27
+91
+48
+27
+true
+true
+== language/strings_escape_unicode.tw
+true
+true
+true
+Some(128077)
+Some(128077)
+== language/sum_closure_return_boundary.tw
+factory some: 10
+factory none
+composed some: hello world
+composed none
+== language/sum_function_roundtrip.tw
+roundtrip some: 42
+roundtrip none
+chain some: hello
+chain none
+nested some(some(5))
+nested none
+nested none
+== language/sum_record_field_roundtrip.tw
+a: value=some(1) error=ok(good)
+b: value=none error=err(bad)
+get_value a: 1
+get_value b: -1
+swapped a: value=none error=err(bad)
+swapped b: value=some(1) error=ok(good)
+== language/toplevel_rebind.tw
+x=10 y=11
+sum=55
+== language/type_alias.tw
+Hello, Alice
+42
+3
+== language/type_to_string_ref.tw
+42
+3.14
+true
+hello
+42,99,7
+== language/unfold_step_match.tw
+value=20 next=3
+done
+== language/value_discarding.tw
+ok
+== language/variant_collision.tw
+A: none
+A: some 42
+B: none
+B: all
+== language/vector_methods.tw
+6
+1
+2
+3
+4
+5
+6
+3
+2
+3
+4
+3
+6
+3
+3
+5
+None
+1
+None
+None
+None
+42
+updated
+== language/vectors.tw
+3
+1
+2
+3
+4
+99
+4
+== language/void_payload.tw
+ok
+negative
+ok
+negative
+ok
+ok
+large
+done
+next
+stop,go,wait 3
+some ok
+some bad
+both
+first
+second
+neither
+ok
+done,next,done
+ok
+second
+true
+true
+true
+false
+ok
+[true, false, true]
+go
+7
+== language/void_text.tw
+{}
+{}
+{}
+Ok({}) Err("the disk is full")
+[{}, {}]
+<{}>
+<Ok({})>
+true true false
+== language/closure_capture_cross_module/main.tw
+found: b
+== language/closure_capture_cross_module2/main.tw
+found by tag: b
+== language/dce_test/main.tw
+6
+== language/method_transitive_module/main.tw
+(0, 0)
+(5, 0)
+(5, 3)
+== language/method_via_type_import/main.tw
+4
+3
+25
+== language/method_via_type_import_aliased/main.tw
+5
+7
+== language/method_via_type_import_first_class/main.tw
+25
+== language/method_via_type_import_multi/main.tw
+10
+14
+== language/method_via_type_import_selective/main.tw
+12.56
+== language/module_alias_shadow_sibling/main.tw
+2
+== language/multi_module/main.tw
+0
+3
+4
+3
+25
+== language/multi_module_alias/main.tw
+3
+4
+4
+6
+== language/pub_values/main.tw
+3.14159
+100
+12.56636
+== language/qualified_variant_constructor/main.tw
+red
+green
+circle r=3.14
+rect 2x5
+unit square
+empty
+hold 42
+== language/qualified_variant_constructor_edge/main.tw
+active
+inactive
+ok2:100
+err2:fail
+active
+ok2:7
+== language/sum_closure_capture_option_record/main.tw
+found: b (tag=hello, pri=2)
+not found
+high priority: b
+== language/sum_cross_module_record/main.tw
+alpha: val=42 status=ok:good
+beta: val=none status=err:unset
+alpha: val=none status=ok:good
+beta: val=99 status=err:unset
+== updates/constant_folding.tw
+42
+true
+3.14
+== updates/dead_let.tw
+hello
+== updates/dict_after_user_call_not_rewritten.tw
+1
+== updates/dict_alias_live_update_not_rewritten.tw
+1
+2
+== updates/dict_chain_unique_rewritten.tw
+1
+false
+true
+== updates/dict_remove_captured_not_rewritten.tw
+1
+0
+== updates/dict_remove_helper_forward_wrapper.tw
+1
+false
+true
+== updates/dict_remove_helper_wrapper.tw
+1
+false
+true
+== updates/dict_remove_loop_helper_forward_wrapper.tw
+0
+== updates/dict_remove_loop_helper_wrapper.tw
+0
+== updates/dict_remove_loop_unique.tw
+0
+== updates/dict_remove_unique.tw
+1
+false
+true
+== updates/dict_set_after_if_join.tw
+2
+10
+30
+2
+20
+30
+== updates/dict_set_aliased_not_rewritten.tw
+0
+1
+== updates/dict_set_chain_alias_mid_not_rewritten.tw
+0
+1
+== updates/dict_set_chain_escape_at_end.tw
+3
+10
+20
+30
+== updates/dict_set_fresh_first_in_place.tw
+2
+10
+20
+== updates/dict_set_helper_forward_wrapper.tw
+2
+10
+20
+== updates/dict_set_helper_wrapper.tw
+2
+10
+20
+== updates/dict_set_loop_after_refresh.tw
+3
+1
+2
+== updates/dict_set_loop_aliased_not_rewritten.tw
+0
+3
+== updates/dict_set_loop_captured_not_rewritten.tw
+3
+== updates/dict_set_loop_helper_forward_wrapper.tw
+10
+== updates/dict_set_loop_helper_wrapper.tw
+10
+== updates/dict_set_loop_multiple_ops.tw
+20
+== updates/dict_set_loop_unique.tw
+10
+== updates/dict_set_loop_with_read.tw
+5
+== updates/dict_set_param_assign_back_chain.tw
+2
+10
+20
+== updates/dict_set_param_forward_bind_chain.tw
+2
+10
+20
+== updates/dict_set_param_result_aliased_not_rewritten.tw
+1
+2
+== updates/dict_set_param_then_set.tw
+2
+10
+20
+== updates/dict_set_unique.tw
+7
+1
+== updates/dict_stored_in_array_not_rewritten.tw
+0
+1
+== updates/field_borrow_dict.tw
+42
+== updates/fresh_wrapper_destructure_dict.tw
+42
+== updates/fresh_wrapper_destructure_reread_not_rewritten.tw
+43
+== updates/record_alias_escape_not_in_place.tw
+1
+== updates/record_aliased.tw
+10
+== updates/record_capture_escape_not_in_place.tw
+1
+== updates/record_in_place.tw
+42
+== updates/record_unique_in_place.tw
+13
+== updates/record_update_chain_alias_mid_not_in_place.tw
+2
+9
+== updates/record_update_chain_escape_at_end.tw
+10
+20
+30
+4
+== updates/vector_append_helper_forward_wrapper.tw
+3
+3
+== updates/vector_append_helper_wrapper.tw
+3
+3
+== updates/vector_append_loop_captured_not_rewritten.tw
+0
+1
+2
+3
+== updates/vector_append_loop_reads_acc_not_rewritten.tw
+0
+1
+2
+3
+== updates/vector_append_loop_seeded_not_rewritten.tw
+10
+4
+== updates/vector_append_loop_unique.tw
+3
+6
+== updates/vector_append_nonempty_init_loop.tw
+6
+15
+== updates/vector_append_straight_line.tw
+5
+50
+== updates/vector_append_then_set.tw
+99
+== updates/vector_builder_region_mixed_loop.tw
+8
+6
+== updates/vector_builder_region_mixed_straight_line.tw
+6
+63
+== updates/vector_concat_after_refresh_rewritten.tw
+3
+6
+== updates/vector_concat_dead_base.tw
+4
+10
+== updates/vector_concat_guard_fresh_rewritten.tw
+3
+6
+== updates/vector_concat_loop_after_refresh_rewritten.tw
+4
+10
+== updates/vector_concat_loop_self_not_rewritten.tw
+4
+1
+2
+1
+2
+== updates/vector_concat_loop_unique.tw
+6
+36
+== updates/vector_concat_prepend_loop_not_rewritten.tw
+4
+3
+2
+1
+0
+== updates/vector_concat_self_not_rewritten.tw
+4
+1
+2
+1
+2
+== updates/vector_concat_single_straight_line.tw
+3
+6
+== updates/vector_concat_straight_line.tw
+5
+75
+== updates/vector_set_after_append_chain.tw
+99
+== updates/vector_set_after_append_then_user_call.tw
+4
+99
+== updates/vector_set_after_branch_local_alias.tw
+1
+99
+== updates/vector_set_after_concat.tw
+4
+99
+== updates/vector_set_after_get.tw
+1
+99
+== updates/vector_set_after_indirect_call.tw
+3
+99
+== updates/vector_set_after_len.tw
+3
+99
+== updates/vector_set_after_len_in_branch.tw
+3
+99
+== updates/vector_set_after_safe_set_call.tw
+7
+99
+== updates/vector_set_after_slice.tw
+2
+99
+== updates/vector_set_after_user_call.tw
+3
+99
+== updates/vector_set_alias_via_assign.tw
+1
+99
+== updates/vector_set_alias_via_init.tw
+1
+99
+== updates/vector_set_aliased.tw
+1
+99
+== updates/vector_set_branch_alias_escape.tw
+1
+99
+== updates/vector_set_capture_in_branch.tw
+1
+99
+== updates/vector_set_captured.tw
+1
+99
+== updates/vector_set_cell_closure_loop_branch_escape_not_rewritten.tw
+1
+99
+== updates/vector_set_cell_closure_loop_branch_escape_not_rewritten_interp.tw
+1
+99
+== updates/vector_set_cell_closure_loop_branch_escape_wasm_stress.tw
+1
+99
+== updates/vector_set_from_make.tw
+42
+== updates/vector_set_in_if_branches.tw
+1
+== updates/vector_set_init_alias_capture_escape_in_branch.tw
+1
+99
+== updates/vector_set_move_via_assign_rebind.tw
+99
+== updates/vector_set_move_via_init_rebind.tw
+99
+== updates/vector_set_param.tw
+99
+== updates/vector_set_safe_option_not_rewritten.tw
+99
+== updates/vector_set_stored_in_array.tw
+1
+99
+== updates/vector_set_stored_in_option_variant.tw
+1
+99
+== updates/vector_set_twice_chain.tw
+20
+== updates/vector_set_unique.tw
+99
+== language/functions_know_the_types_of_module_variables.tw
+0 7
+8 some 4 14 15
+== language/a_captured_int_can_be_an_index.tw
+[[1, 2], [3, 9]]
+== language/a_byte_literal_is_a_byte_wherever_it_is_stored.tw
+66 67 68 69 65
+== language/an_operand_keeps_its_value_when_a_later_one_assigns_the_variable.tw
+6 5-6 [6, 7] 7-8
+== language/an_index_in_a_target_is_evaluated_once.tw
+[[1, 2], [9, 4]] [1, 8] [[1, 7]]
+[[7, 2], [3, 4]] 1 [5, 2]
+10901807
+== language/an_assigned_option_can_be_matched_after_a_loop_or_a_branch.tw
+b2 changed0 none
+3 over 6
+== language/values_are_equal_if_their_parts_are.tw
+true false false
+true false
+true false
+true false
+true false true
+true false
+true false true
+true false
+== language/the_eq_of_a_type_decides_what_is_equal.tw
+true true
+true true
+true false
+true false true
+== language/a_captured_constant_can_also_be_used_outside_the_closure.tw
+am m bn off
+== language/a_function_bound_to_a_name_needs_no_parameter_types.tw
+2 2
+== language/an_interpolation_can_have_braces_and_spaces.tw
+1|}2|3!
+== language/a_record_literal_takes_its_type_arguments_from_its_place.tw
+65 66 true
+== language/a_type_parameter_with_a_bound_can_be_indexed.tw
+6 97
+== language/a_name_in_a_block_at_the_top_level_is_not_the_module_variable.tw
+0
+10
+[1, 2] 5 1
+== language/a_module_variable_can_be_bound_by_a_tuple_and_bound_again.tw
+[1, 2] 2
+[3, 6, 9] 3
+== language/a_closure_that_nothing_uses_can_hold_another_one.tw
+4 8
+== language/a_value_stored_elsewhere_does_not_change.tw
+[3, 4] 0
+0 1 2 3
+0 0
+3:0 4:1 5:2
+== language/a_vector_can_be_read_between_two_appends.tw
+[9, 2, 3, 3, 4]
+== language/a_block_that_is_a_value_runs_its_defers_at_its_end.tw
+block
+after
+function
+2
+block
+function
+0
+== language/a_block_that_returns_can_be_an_operand.tw
+[] 7
+== language/an_operand_keeps_its_value_when_the_top_level_runs_during_a_call.tw
+1 2
+== language/one_task_runs_at_once.tw
+1 2
+== language/a_function_without_a_result_type_can_call_only_itself.tw
+a 3
+== language/a_closure_in_a_defer_sees_the_values_at_the_defer.tw
+inner [9]
+outer 10
+110
+== language/a_cell_holds_what_a_pattern_binds.tw
+2 5
+7 3
+c
+== language/a_receiver_shorthand_can_be_on_the_next_line.tw
+[1, 3] [1, 3, 4] 5
+== language/continue_keeps_the_index_of_an_iterator_loop.tw
+a0 b2 c4 a0 b2 c4 
+== language/the_index_of_a_range_loop_is_the_position.tw
+5:0 6:1 7:2 0:0 5:1 10:2 15:3 5:0 7:2 8:3 37:00 38:01 47:10 48:11 
+== language/a_range_can_go_in_both_directions.tw
+6 4 2 | 6:0 4:1 2:2 | ["6:0", "4:1", "2:2"]
+7 4 1 | 7:0 4:1 1:2 | ["7:0", "4:1", "1:2"]
+0 3 6 | 0:0 3:1 6:2 | ["0:0", "3:1", "6:2"]
+-1 -2 -3 | -1:0 -2:1 -3:2 | ["-1:0", "-2:1", "-3:2"]
+9:0 7:2 6:3 
+== language/a_range_that_cannot_get_to_its_end_is_empty.tw
+0[] 0[] 0[] 0[] 0[] 0[] 
+== language/break_in_a_collect_over_an_iterator_keeps_the_elements.tw
+[1, 2] [] [1, 2, 3, 4, 5]
+["1@0", "3@2", "4@3"]
+[[1], [1, 2], [1, 2, 3]]
+== language/chains_of_iterators.tw
+[0, 2, 4, 6]
+[1, 3, 5]
+[0, 1, 2] []
+[3, 4] []
+[0, 1, 2, 3]
+[6, 2, 7, 3, 8, 4]
+n1,n2,n4 n1,n2,n4
+== language/a_builtin_as_a_value_beside_a_closure.tw
+1 2
+a1 a2
+== language/a_function_can_return_before_an_end_that_is_never_reached.tw
+goes on
+5
+== language/an_arm_can_leave_the_function_or_give_a_variant.tw
+None Some(4) Some(3)
+Some(2) None
+Some(12) None Some(1)
+== language/a_defer_drops_a_result_or_option.tw
+body
+deferred late
+deferred b
+deferred a
+ok 1
+deferred early
+deferred b
+deferred a
+err early
+== language/strings_are_joined.tw
+[] [one] [, é, ] [ab]
+190
+0--1--2--3--4-
+== language/strings_in_containers_are_quoted.tw
+["a", "b c"] [["a"]] Some("a\"") Err("no") {"k": 1} [1, 2]
+bare bare ["a"] [#t] "x"
+== language/tuple_pattern_flat_irrefutable_bind.tw
+== language/tuple_pattern_nested_variant_holding_tuple.tw
+== language/tuple_pattern_refutable_fallthrough.tw
+== language/tuple_pattern_refutable_fallthrough-1.tw
+== language/tuple_pattern_nested_sub_tuple.tw
+== language/tuple_pattern_byte_field_rebound_rematch.tw
+== language/tuple_let_binding_runs.tw
+== language/tuple_for_destructure_runs.tw
+== language/tuple_collect_destructure_runs.tw
+== language/tuple_collect_iterator_destructure_runs.tw
+== language/tuple_let_nested_destructure_runs.tw
+== language/tuple_let_all_wildcard_binds_nothing.tw
+== language/tuple_rebind_runs.tw
+== language/drop_last_keeps_a_concatenated_vector_readable.tw
+== language/cuts_drop_a_root_with_few_grandchildren.tw
+== language/a_trie_taller_than_any_length_allows_traps.tw
+== language/short_slices_hold_their_own_elements.tw
+== language/slice_never_copies_the_whole_source.tw
+1
+== language/capture_by_value.tw
+0
+1
+== modules/alias/main.tw
+3
+4
+== modules/alias_method/main.tw
+6
+50
+== modules/alias_same_name/main.tw
+10
+== modules/destructure/main.tw
+3
+10
+7
+== modules/inherent_method/main.tw
+4
+52
+== modules/method_value_ref/main.tw
+25
+4,6
+== modules/multiseg/main.tw
+3
+== modules/name_collision/main.tw
+6
+50
+== modules/relative/main.tw
+hello world
+== modules/relative_alias/main.tw
+hello world
+== modules/simple/main.tw
+3
+10
+== modules/type_collision/main.tw
+255
+0
+== modules/own_variables/main.tw
+[1, 2, 3, 4] 7 [1]
+== modules/methods_of_unnamed_types/main.tw
+first 1 second 20 first 3

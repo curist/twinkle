@@ -1,10 +1,11 @@
 //! Names of arguments in calls: what is accepted, what is an error, and what the formatter and the linter do with them.
-//! What such programs do is in tests/run/named_arguments.tw.
+//! What such programs do is in fixtures/language/named_arguments.tw.
 
 use @std.testing.assert
 
 use tests.helpers.codegen_harness
 use tests.helpers.lint_findings
+use tests.helpers.printing_programs
 use tests.helpers.quick_fixes
 
 // With what an editor says to help.
@@ -25,8 +26,9 @@ declared :=
   \\a := 1
   \\
 
-test "shared program on the boot backend" {
-  try codegen_harness.check_shared_program("named_arguments")
+test "such a program prints what is expected" {
+  program := try printing_programs.find("language/named_arguments.tw")
+  try program.check()
 }
 
 test "where arguments can have names" {

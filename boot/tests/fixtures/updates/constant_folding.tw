@@ -1,0 +1,15 @@
+// 42
+// true
+// 3.14
+
+// Arithmetic folds
+x := 10 + 32
+println(x.to_string())
+
+// Comparison fold
+y := 5 < 10
+println(y.to_string())
+
+// Float fold
+z := 1.57 + 1.57
+println(z.to_string())

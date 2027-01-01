@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that the tests notice mistakes in how leaves are added to the trees of vectors.
+"""Checks that the tests notice mistakes in how leaves are added to the trees of vectors, and in how trees are joined.
 
     python3 tools/vector_trees_mistakes.py [--compiler TWK] [--jobs N] [NAME ...]
 
@@ -33,6 +33,12 @@ MISTAKES = [
      '.LocalGet(2),\n        .LocalGet(1),\n        .LocalGet(0),'),
     ('the level of a higher tree is that of the old one', ARR,
      '.StructNew(t_VEC_INTERNAL),\n    .LocalGet(1),\n    .I32Const(rt_BITS),\n    .I32Add,\n    .Return,', '.StructNew(t_VEC_INTERNAL),\n    .LocalGet(1),\n    .Return,'),
+    # Joined vectors have too many small nodes, or a level that they don't need
+    ('small nodes beside each other are never joined', ARR,
+     '      .Block("brk", .None, [.Loop("lp", .None, step)]),\n      .LocalGet(p_count),', '      .LocalGet(p_count),'),
+    ('a root with few grandchildren stays', ARR,
+     '              .LocalGet(l_count),\n              .I32Const(rt_ROOT_FILL),\n              .I32GtS,\n              .BrIf("brk"),\n              .I32Const(0),',
+     '              .Br("brk"),\n              .I32Const(0),'),
 ]
 
 if __name__ == '__main__':

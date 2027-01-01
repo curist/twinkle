@@ -72,40 +72,193 @@ fn tables_below() FuncDef {
   }
 }
 
-fn run_shapes() Result<Int, String> {
-  linked := case programs.compile_entry_to_run("boot/tests/fixtures/vectors/tree_shapes.tw") {
+// small_neighbours(node, shift, first, last) -> i32: how many children or elements the node has. Traps if two nodes beside
+// each other fit into one, unless one of them is the first or the last of its whole level. `first` and `last` say
+// whether `node` is.
+fn small_neighbours() FuncDef {
+  // L4=count, L5=index, L6=size of the child before, L7=size of this one
+  node: Vector<Instr> = [.LocalGet(0), .RefCast(false, .Named(t_NODE))]
+  is_last: Vector<Instr> = [.LocalGet(5), .LocalGet(4), .I32Const(1), .I32Sub, .I32Eq]
+  .{
+    name: "small_neighbours",
+    params: [.Ref(true, .Eq), .I32, .I32, .I32],
+    results: [.I32],
+    locals: [.I32, .I32, .I32, .I32],
+    body: [
+      Instr.LocalGet(1),
+      .I32Eqz,
+      .If(.None, [.LocalGet(0), .RefCast(false, .Named("rt_types__Array")), .ArrayLen, .Return], []),
+    ]
+      .concat(node)
+      .concat([
+        .Call("rt_arr__child_count"),
+        .LocalSet(4),
+        .Loop(
+          "next",
+          .None,
+          node
+            .concat([
+              .StructGet(t_NODE, vi_CHILDREN),
+              .LocalGet(5),
+              .ArrayGet(t_CHILDREN),
+              .LocalGet(1),
+              .I32Const(5),
+              .I32Sub,
+              .LocalGet(2),
+              .LocalGet(5),
+              .I32Eqz,
+              .I32And,
+              .LocalGet(3),
+            ])
+            .concat(is_last)
+            .concat([
+              .I32And,
+              .Call("small_neighbours"),
+              .LocalSet(7),
+              // Is there a child before, and do both fit into one node?
+              .LocalGet(5),
+              .I32Const(0),
+              .I32GtS,
+              .LocalGet(6),
+              .LocalGet(7),
+              .I32Add,
+              .I32Const(32),
+              .I32LeS,
+              .I32And,
+              // The first one is the child before
+              .LocalGet(2),
+              .LocalGet(5),
+              .I32Const(1),
+              .I32Eq,
+              .I32And,
+              .I32Eqz,
+              .I32And,
+              .LocalGet(3),
+            ])
+            .concat(is_last)
+            .concat([
+              .I32And,
+              .I32Eqz,
+              .I32And,
+              .If(.None, [.Unreachable], []),
+              .LocalGet(7),
+              .LocalSet(6),
+              .LocalGet(5),
+              .I32Const(1),
+              .I32Add,
+              .LocalTee(5),
+              .LocalGet(4),
+              .I32LtS,
+              .BrIf("next"),
+            ]),
+        ),
+        .LocalGet(4),
+      ]),
+  }
+}
+
+// needless_root(node, shift): traps if the root has one child, or so few grandchildren that one node could have them.
+fn needless_root() FuncDef {
+  // L2=count, L3=index, L4=grandchildren
+  node: Vector<Instr> = [.LocalGet(0), .RefAsNonNull]
+  .{
+    name: "needless_root",
+    params: [.Ref(true, .Named(t_NODE)), .I32],
+    results: [],
+    locals: [.I32, .I32, .I32],
+    body: [Instr.LocalGet(1), .I32Const(5), .I32LeS, .If(.None, [.Return], [])]
+      .concat(node)
+      .concat([
+        .Call("rt_arr__child_count"),
+        .LocalSet(2),
+        .Loop(
+          "next",
+          .None,
+          node.concat([
+            .StructGet(t_NODE, vi_CHILDREN),
+            .LocalGet(3),
+            .ArrayGet(t_CHILDREN),
+            .RefCast(false, .Named(t_NODE)),
+            .Call("rt_arr__child_count"),
+            .LocalGet(4),
+            .I32Add,
+            .LocalSet(4),
+            .LocalGet(3),
+            .I32Const(1),
+            .I32Add,
+            .LocalTee(3),
+            .LocalGet(2),
+            .I32LtS,
+            .BrIf("next"),
+          ]),
+        ),
+        .LocalGet(2),
+        .I32Const(2),
+        .I32LtS,
+        .LocalGet(4),
+        .I32Const(16),
+        .I32LeS,
+        .I32Or,
+        .If(.None, [.Unreachable], []),
+      ]),
+  }
+}
+
+// A field of the vector that is the parameter.
+fn field(i: Int) Vector<Instr> {
+  [.LocalGet(0), .RefAsNonNull, .StructGet("rt_types__PVec", i)]
+}
+
+// `with_tree` if the vector has a tree, and then the result is 0 or what it gives.
+fn if_tree(with_tree: Vector<Instr>) Vector<Instr> {
+  field(pv_ROOT).concat([.RefIsNull, .If(.Some(.I64), [.I64Const(0)], with_tree)])
+}
+
+// Runs the program with these bodies for the functions that it has for the test.
+fn run_shapes(file: String, bodies: Dict<String, Vector<Instr>>, added: Vector<FuncDef>) Result<
+  Int,
+  String,
+> {
+  linked := case programs.compile_entry_to_run("boot/tests/fixtures/vectors/${file}.tw") {
     .Ok(artifacts) => programs.link(artifacts),
     .Err(err) => return .Err(format_compile_error(err)),
   }
-  field := fn(i: Int) Vector<Instr> {
-    [.LocalGet(0), .RefAsNonNull, .StructGet("rt_types__PVec", i)]
-  }
-  height := field(pv_SHIFT).concat([.I32Const(5), .I32DivS, .I64ExtendI32U])
-  tables := field(pv_ROOT).concat([
-    .RefIsNull,
-    .If(
-      .Some(.I64),
-      [.I64Const(0)],
-      field(pv_ROOT).concat(field(pv_SHIFT)).append(.Call("tables_below")),
-    ),
-  ])
   found := 0
   linked.funcs = collect f in linked.funcs {
-    if f.name.ends_with("::height") {
-      found = .inc()
-      f.body = height
-    }
-    if f.name.ends_with("::tables") {
-      found = .inc()
-      f.body = tables
+    for name, body in bodies {
+      if f.name.ends_with("::${name}") {
+        found = .inc()
+        f.body = body
+      }
     }
     f
   }
-  try assert.equal(found, 2)
-  linked.funcs = .append(tables_below())
+  try assert.equal(found, bodies.len())
+  linked.funcs = .concat(added)
   .Ok(programs.run(programs.runnable_linked(linked), ["test"]))
 }
 
 test "vectors that only get more elements have even trees" {
-  try assert.equal(try run_shapes(), 0)
+  bodies: Dict<String, Vector<Instr>> = Dict.new()
+  bodies["height"] = field(pv_SHIFT).concat([.I32Const(5), .I32DivS, .I64ExtendI32U])
+  bodies["tables"] = if_tree(field(pv_ROOT).concat(field(pv_SHIFT)).append(.Call("tables_below")))
+  try assert.equal(try run_shapes("tree_shapes", bodies, [tables_below()]), 0)
+}
+
+// A mistake ends the program with a trap, since reads find the right element in such a tree too.
+test "vectors that are joined and cut have low trees with full nodes" {
+  root := field(pv_ROOT)
+  shift := field(pv_SHIFT)
+  bodies: Dict<String, Vector<Instr>> = Dict.new()
+  bodies["height"] = shift.concat([.I32Const(5), .I32DivS, .I64ExtendI32U])
+  bodies["neighbours"] = if_tree(
+    root
+      .concat(shift)
+      .concat([.I32Const(1), .I32Const(1), .Call("small_neighbours"), .I64ExtendI32U]),
+  )
+  bodies["roots"] = if_tree(root.concat(shift).concat([.Call("needless_root"), .I64Const(1)]))
+  try assert.equal(
+    try run_shapes("joined_shapes", bodies, [small_neighbours(), needless_root()]),
+    0,
+  )
 }

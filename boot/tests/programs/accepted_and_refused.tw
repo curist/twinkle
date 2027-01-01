@@ -1,0 +1,94 @@
+//! Which programs the compiler accepts, and what it says of the others.
+//!
+//! `fixtures/accepted_and_refused.txt` has the programs, each with the errors that it has, if any. Here only the
+//! first line of each error counts. What is said to help is in the other tests of errors, such as `first_mistakes.tw`.
+
+use @std.fs
+use @std.testing.assert
+
+use lib.module.loader
+use tests.helpers.programs
+
+type Checked = .{ name: String, source: String, errors: Vector<String> }
+
+fn checked_programs() Vector<Checked>!String {
+  file := "${loader.find_project_root("boot")}/tests/fixtures/accepted_and_refused.txt"
+  text := try fs
+    .read_text(file)
+    .map_err(fn(_) {
+      "cannot read ${file}"
+    })
+  .Ok(
+    collect part in "\n${text}".split("\n=== ").drop_first() {
+      parts := part.trim_end().split("\n--- ")
+      lines := parts[0].split("\n")
+      .{ name: lines[0], source: lines.drop_first().join("\n"), errors: parts.drop_first() }
+    },
+  )
+}
+
+// The errors of the file `path` with the text `source`. What the type checker accepts has to build too.
+fn errors_of(path: String, source: String) Vector<String> {
+  case programs.compile_text_to_run(path, "${source}\n") {
+    .Ok(artifacts) => if programs.emit_wat(artifacts).contains("(module") {
+      []
+    } else {
+      ["no module"]
+    },
+    .Err(.Diagnostics(d)) => d.diagnostics
+      .map(fn(d) { d.to_report() })
+      .filter(fn(report) { report.severity == .Error })
+      .map(fn(report) { report.title }),
+    .Err(_) => ["not an error of the program"],
+  }
+}
+
+fn check_some(is_accepted: Bool) Void!String {
+  some := (try checked_programs()).filter(fn(c) { c.errors.is_empty() == is_accepted })
+  try assert.is_true(some.len() > 0)
+  assert.all(collect c in some {
+    assert
+      .equal(errors_of("boot/made_by_a_test.tw", c.source), c.errors)
+      .map_err(fn(problem) {
+        "${c.name}: ${problem}"
+      })
+  })
+}
+
+test "the compiler accepts these programs" {
+  try check_some(true)
+}
+
+test "the compiler says what is wrong with these programs" {
+  try check_some(false)
+}
+
+// What a module keeps to itself, and whose names count. The programs that work are in fixtures/modules too, with
+// their output.
+test "what one module may not do with another" {
+  for (path, errors) in [
+    ("private/main.tw", ["`private_fn` of module `secret` is not `pub`"]),
+    (
+      "private_type/main.tw",
+      ["undefined type `shapes.Internal`", "undefined type `shapes.Internal`"],
+    ),
+    ("type_collision/main_bare.tw", ["undefined type `Color`"]),
+    ("destructure/main_bad_import.tw", ["module `.math` has no `nonexistent`"]),
+    ("destructure/main_no_parent_scope.tw", ["undefined variable `math`"]),
+    ("ext_method_primitive/main.tw", ["type `Int` has no method `zap`"]),
+    ("ext_method_foreign/main.tw", ["type `Circle` has no method `area`"]),
+  ] {
+    file := "${loader.find_project_root("boot")}/tests/fixtures/modules/${path}"
+    source := try fs
+      .read_text(file)
+      .map_err(fn(_) {
+        "cannot read ${file}"
+      })
+    found := errors_of(file, source)
+    try assert
+      .equal(found, errors)
+      .map_err(fn(problem) {
+        "${path}: ${problem}"
+      })
+  }
+}

@@ -1,7 +1,6 @@
 // A value of any type is dropped at the end of a body whose result is declared as `Void`, and in the
 // arms and branches of a statement (docs/spec.md, "Value discarding"). The values that are dropped,
-// and the order in which they are computed, are in tests/run/value_discarding.tw, which stage0 runs too.
-use @std.fs
+// and the order in which they are computed, are in fixtures/language/value_discarding.tw.
 use @std.testing.assert
 
 use compiler.checker
@@ -11,6 +10,7 @@ use compiler.lint_finding.{LintFinding}
 use compiler.parser
 use compiler.query.diag_render
 use tests.helpers.codegen_harness
+use tests.helpers.printing_programs
 use tests.helpers.programs
 
 fn checked(source: String) (Vector<String>, Vector<LintFinding>) {
@@ -50,11 +50,8 @@ fn assert_rejected(sources: Vector<String>, expected: String) Result<Void, Strin
 one := "fn one() Int { 1 }\nfn text() String { \"t\" }\n"
 
 test "values of every layout, once and in order" {
-  case codegen_harness.run_path_exit_code("tests/run/value_discarding.tw") {
-    .Ok(0) => {},
-    .Ok(code) => try assert.fail("exit code ${code}"),
-    .Err(message) => try assert.fail(message),
-  }
+  program := try printing_programs.find("language/value_discarding.tw")
+  try program.check()
 }
 
 test "where a value is dropped" {
@@ -325,7 +322,7 @@ test "a dropped Result is an error, and an Option a finding" {
 
 // The formatter neither adds nor removes what makes a value one that is dropped.
 test "the formatter changes nothing" {
-  source := try fs.read_text("tests/run/value_discarding.tw").map_err(fn(_) { "no fixture" })
+  source := (try printing_programs.find("language/value_discarding.tw")).source
   lexed := lexer.lex(source, 0)
   parsed := parser.parse(source, 0)
   formatted := try formatter.format(parsed.value, lexed.value, source).map_err(diag_render.summary)

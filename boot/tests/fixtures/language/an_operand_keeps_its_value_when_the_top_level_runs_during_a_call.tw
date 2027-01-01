@@ -1,0 +1,15 @@
+count := 1
+
+fn wait() Int {
+  Task.yield()
+  count
+}
+
+fn pair(a: Int, b: Int) String { "${a} ${b}" }
+
+fn run() Void { println(pair(count, wait())) }
+
+job := Task.spawn(fn() { run() })
+Task.yield()
+count = 2
+job.await()

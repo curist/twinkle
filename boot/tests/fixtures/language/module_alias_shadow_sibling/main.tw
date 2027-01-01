@@ -1,0 +1,4 @@
+use @std.path
+use .lib
+
+println("${lib.count_segments()}")

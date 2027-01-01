@@ -1,0 +1,15 @@
+fn f(n: Int, k: Int) Int {
+  defer {
+    g := fn(a: Int) Int {
+      defer println("inner ${[a].map(fn(x) { x + n + k })}")
+      h := fn(b: Int) Int { b * n }
+      h(a) + k
+    }
+    println("outer ${g(2)}")
+  }
+  n = 50
+  k = 60
+  n + k
+}
+
+println("${f(3, 4)}")

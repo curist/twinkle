@@ -1,0 +1,9 @@
+fn main() Int {
+  it := Iterator.unfold(0, fn(n: Int) {
+    if n < 2 { UnfoldStep.Yield((n, n * 10), n + 1) } else { UnfoldStep.Done }
+  })
+  ys := collect (a, b) in it { a * 10 + b }
+  ys[0] * 100 + ys[1]
+}
+r := main()
+if r != 20 { error("mismatch") }

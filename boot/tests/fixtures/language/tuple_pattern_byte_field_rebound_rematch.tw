@@ -1,0 +1,17 @@
+fn f(t: (Byte, Int)) Int {
+  case t {
+    (b, n) => {
+      b2 := b
+      case b2 {
+        65 => 100,
+        _ => n,
+      }
+    }
+  }
+}
+first: Byte = 65
+t: (Byte, Int) = (first, 7)
+r := f(t)
+if r != 100 {
+  error("mismatch")
+}

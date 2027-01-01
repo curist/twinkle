@@ -1,0 +1,33 @@
+fn add4(n: Int) Int {
+  n + 4
+}
+
+fn apply_update(c: Cell<Int>, f: fn(Int) Int) Int {
+  Cell.update(c, f)
+}
+
+counter := Cell.new(0)
+counter.update(fn(n) { n + 1 })
+println("${counter.get()}")
+
+apply_update(counter, add4)
+println("${counter.get()}")
+
+// The new value comes back, whatever its type is.
+n := counter.update(fn(n) { n + 1 })
+println("${n} ${counter.get()}")
+println(Cell.new("a").update(fn(s) { s.concat("b") }))
+found: Cell<Int?> = Cell.new(.None)
+case found.update(fn(_) {
+  .Some(2)
+}) {
+  .Some(x) => println("some ${x}"),
+  .None => println("none"),
+}
+
+// It is a value like any other: changing the copy does not change the cell.
+items := Cell.new([1])
+copy := items.update(fn(xs) { xs.append(2) })
+copy = .append(9)
+println("${copy}")
+println("${items.get()}")

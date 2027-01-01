@@ -1,0 +1,17 @@
+fn both() String {
+  mark := "m"
+  add := fn(s: String) { "${s}${mark}" }
+  "${add("a")} ${mark}"
+}
+
+fn nested(on: Bool) String {
+  mark := "n"
+  if on {
+    add := fn(s: String) { "${s}${mark}" }
+    add("b")
+  } else {
+    "off"
+  }
+}
+
+println("${both()} ${nested(true)} ${nested(false)}")

@@ -1,10 +1,11 @@
 //! Default values of fields: what is accepted, what is an error, and what the formatter and the linter do with them.
-//! What such programs do is in tests/run/field_defaults.tw.
+//! What such programs do is in fixtures/language/field_defaults.tw.
 
 use @std.testing.assert
 
 use tests.helpers.codegen_harness
 use tests.helpers.lint_findings
+use tests.helpers.printing_programs
 use tests.helpers.quick_fixes
 
 // With what an editor says to help.
@@ -14,8 +15,9 @@ fn errors_of(source: String) Vector<String> {
     .filter(fn(text) { !text.starts_with("unused ") })
 }
 
-test "shared program on the boot backend" {
-  try codegen_harness.check_shared_program("field_defaults")
+test "such a program prints what is expected" {
+  program := try printing_programs.find("language/field_defaults.tw")
+  try program.check()
 }
 
 test "a default is computed in the module of its type" {

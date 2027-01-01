@@ -1,0 +1,44 @@
+fn swap() Int {
+  a := 1
+  b := 2
+  (a, b) = (b, a)
+  if a * 10 + b != 21 { error("swap") }
+  ((a, _), b) = ((3, 99), 4)
+  a * 10 + b
+}
+fn bump(counter: Cell<Int>) (Int, Int) {
+  counter.update(fn(n) { n + 1 })
+  (counter.get(), counter.get() + 1)
+}
+fn once() Int {
+  counter := Cell.new(0)
+  a := 0
+  b := 0
+  (a, b) = bump(counter)
+  (_, _) = bump(counter)
+  counter.get() * 100 + a * 10 + b
+}
+fn loop_and_arm() Int {
+  xs: Vector<Int> = []
+  n := 0
+  for n < 5 { (xs, n) = (xs.append(n * n), n + 1) }
+  case n {
+    5 => (n, xs) = (xs.len(), []),
+    _ => {},
+  }
+  n * 10 + xs.len()
+}
+a := 1
+b := 2
+(a, b) = (b, a)
+fn shadow() Int {
+  a := 7
+  b := 8
+  (a, b) = (b, a)
+  a * 10 + b
+}
+if swap() != 34 { error("mismatch") }
+if once() != 212 { error("mismatch") }
+if loop_and_arm() != 50 { error("mismatch") }
+if shadow() != 87 { error("mismatch") }
+if a * 10 + b != 21 { error("mismatch") }

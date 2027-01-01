@@ -1,0 +1,21 @@
+fn turns(r: Range) Int {
+  n := 0
+  for _ in r {
+    n = n + 1
+    if n == 5 { break }
+  }
+  for _, i in r {
+    n = n + 1
+    if i == 5 { break }
+  }
+  n
+}
+
+fn show(r: Range) Void { print("${turns(r)}${collect x in r { x }} ") }
+
+show(range_step(0, 6, -1))
+show(range_step(6, 0, 1))
+show(range_step(4, 4, -1))
+show(range_step(4, 4, 1))
+show(range_step(0, 3, 0))
+show(range_step(3, 0, 0))

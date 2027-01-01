@@ -1,0 +1,7 @@
+fn main() Int {
+  xs := [(1, 2), (3, 4)]
+  ys := collect (a, b) in xs { a + b }
+  ys[0] * 10 + ys[1]
+}
+r := main()
+if r != 37 { error("mismatch") }

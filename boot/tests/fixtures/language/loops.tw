@@ -1,0 +1,32 @@
+fn sum(xs: Vector<Int>) Int {
+    acc := 0
+    for x in xs {
+        acc = acc + x
+    }
+    acc
+}
+
+fn product(xs: Vector<Int>) Int {
+    acc := 1
+    for x in xs {
+        acc = acc * x
+    }
+    acc
+}
+
+nums: Vector<Int> = [1, 2, 3, 4, 5]
+println("${sum(nums)}")
+println("${product(nums)}")
+
+// Indexed for loop: for elem, idx in coll
+words: Vector<String> = ["a", "b", "c"]
+for w, i in words {
+    println("${i}: ${w}")
+}
+
+// While-style loop
+n := 3
+for n > 0 {
+    n = n - 1
+}
+println("done")

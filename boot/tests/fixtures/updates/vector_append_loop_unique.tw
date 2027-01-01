@@ -1,0 +1,13 @@
+// Empty unique loop accumulator should rewrite from VECTOR_APPEND to builder ops.
+
+fn make() Vector<Int> {
+    xs: Vector<Int> = []
+    for x in [1, 2, 3] {
+        xs = xs.append(x * 2)
+    }
+    xs
+}
+
+out := make()
+println("${out.len()}")
+println("${out[2]}")

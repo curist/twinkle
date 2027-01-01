@@ -1,0 +1,12 @@
+type R = .{ xs: Vector<Int> }
+
+xs := [1]
+xs =
+  .append(3)
+r := R.{ xs }
+r.xs =
+  .append(4)
+some: Int? = .None
+some =
+  .Some(5)
+println("${xs} ${r.xs} ${some.unwrap_or(0)}")

@@ -1,0 +1,99 @@
+// Joins and cuts vectors, and looks at their trees. `height`, `neighbours` and `roots` get their body from the
+// test, since the language cannot express it. The last two stop the program if they find a mistake.
+// The bodies here have a loop, as such a function is never put in place of its call.
+use @std.proc
+
+// 0 without a tree, else the number of levels of nodes.
+fn height(xs: Vector<String>) Int {
+  found := 0
+  for x in xs {
+    found = found + x.len()
+  }
+  found
+}
+
+// Are there nodes beside each other that fit into one?
+fn neighbours(xs: Vector<String>) Int {
+  found := 0
+  for x in xs {
+    found = found + x.len()
+  }
+  found
+}
+
+// Is there a root that the tree does not need?
+fn roots(xs: Vector<String>) Int {
+  found := 0
+  for x in xs {
+    found = found + x.len()
+  }
+  found
+}
+
+fn expect(xs: Vector<String>, first: Int, what: String) {
+  // `roots` is never negative. It is asked here so that the call is not left out as unused.
+  if roots(xs) < 0 or xs[0] != first.to_string() {
+    println("${what}: ${xs[0]} is the first of ${xs.len()} elements, not ${first}")
+    proc.exit(1)
+  }
+}
+
+fn repeated(v: Vector<String>, times: Int) Vector<String> {
+  out := v
+  for _ in 1..times {
+    out = .concat(v)
+  }
+  out
+}
+
+words := collect i in 0..2200 {
+  i.to_string()
+}
+
+// Repeats a short vector, then cuts it across the split in its root. Its length stays the same, so the tree
+// must not get higher from round to round.
+v := repeated(words.slice(0, 1100), 17).slice(9339, 9384)
+for round in 0..8 {
+  joined := repeated(v, 32)
+  for x, i in joined {
+    if x != (539 + i % 45).to_string() or joined[i] != x {
+      println("round ${round}: ${x} at ${i}")
+      proc.exit(1)
+    }
+  }
+  if height(joined) > 2 {
+    println("round ${round}: ${height(joined)} levels for ${joined.len()} elements")
+    proc.exit(1)
+  }
+  if neighbours(joined) == 0 {
+    println("round ${round}: no tree")
+    proc.exit(1)
+  }
+  v = joined.slice(720, 765)
+}
+
+// An evenly filled vector, cut around the split in its root.
+for width in [33, 60, 300, 700] {
+  expect(words.slice(1000, 1000 + width), 1000, "slice")
+  expect(words.slice(1000, 2200).slice(0, width), 1000, "slice from the left")
+  expect(words.slice(0, 1000 + width).slice(1000, 1000 + width), 1000, "slice from the right")
+}
+
+// Then shortened from either end.
+cut := words.slice(1000, 1700)
+for cut.len() > 33 {
+  cut = .drop_last()
+  expect(cut, 1000, "drop_last")
+}
+cut = words.slice(400, 1060)
+for i in 401..1020 {
+  cut = .drop_first()
+  expect(cut, i, "drop_first")
+}
+
+// That the test sees a tree at all.
+if neighbours(words) == 0 or roots(words) == 0 or height(words) != 2 {
+  println("no tree")
+  proc.exit(1)
+}
+proc.exit(0)

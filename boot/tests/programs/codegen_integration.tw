@@ -247,7 +247,7 @@ test "codegen compiles a simple source program end to end" {
 
 test "phase 1 option boundary fixture compiles through boot codegen" {
   wat := try assert_codegen_path_compiles(
-    "tests/run/option_boundary_call.tw",
+    "boot/tests/fixtures/language/option_boundary_call.tw",
     "phase 1 option boundary fixture",
   )
   try assert.str_contains(wat, "rt_types__Variant")
@@ -290,7 +290,10 @@ test "generic print family stringifies before runtime sink" {
 }
 
 test "phase 3 string.get fixture compiles through boot codegen" {
-  wat := try assert_codegen_path_compiles("tests/run/string_get.tw", "phase 3 string.get fixture")
+  wat := try assert_codegen_path_compiles(
+    "boot/tests/fixtures/language/string_get.tw",
+    "phase 3 string.get fixture",
+  )
   try assert.str_contains(wat, "$Option<Byte>")
 }
 
@@ -304,7 +307,7 @@ test "phase 3 bool case compiles through boot codegen" {
 
 test "phase 3 large string index fixture compiles through boot codegen" {
   wat := try assert_codegen_path_compiles(
-    "tests/run/string_large_index_semantics.tw",
+    "boot/tests/fixtures/language/string_large_index_semantics.tw",
     "phase 3 large string index fixture",
   )
   try assert.str_contains(wat, "$Option<Byte>")

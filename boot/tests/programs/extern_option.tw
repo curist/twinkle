@@ -9,7 +9,3 @@ test "`.None` and `.Some` in every place" {
     7,
   )
 }
-
-test "builds the program that stage0 builds too" {
-  try codegen_harness.codegen_path("tests/run/extern_types_nullable.tw")
-}

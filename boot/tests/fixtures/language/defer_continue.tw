@@ -1,0 +1,12 @@
+// defer fires on continue before advancing to the next iteration.
+
+fn test() Void {
+    for i in range(3) {
+        defer println("cleanup ${i}")
+        println("before ${i}")
+        if i % 2 == 0 { continue }
+        println("after ${i}")
+    }
+}
+
+test()

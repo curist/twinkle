@@ -1,11 +1,11 @@
-//! Where a statement ends, and what happens to a `;`, which is not part of the language. The
-//! sources in tests/parser_errors that begin with `semicolon` are for both compilers.
+//! Where a statement ends, and what happens to a `;`, which is not part of the language. What programs
+//! do is in fixtures/language/lines_and_statements.tw.
 
 use @std.testing.assert
 
 use compiler.parser
 use compiler.query.diag_render
-use tests.helpers.codegen_harness
+use tests.helpers.printing_programs
 use tests.helpers.program_shape
 use tests.helpers.quick_fixes
 
@@ -24,12 +24,13 @@ fn reads_as(source: String, meant: String) Void!String {
   assert.equal(program_shape.module_shape(found.value), program_shape.module_shape(right.value))
 }
 
-test "the program that stage0 runs too prints what is expected" {
-  try codegen_harness.check_shared_program("lines_and_statements")
+test "such a program prints what is expected" {
+  program := try printing_programs.find("language/lines_and_statements.tw")
+  try program.check()
 }
 
 test "it prints the same after formatting" {
-  program := try codegen_harness.shared_program("lines_and_statements")
+  program := try printing_programs.find("language/lines_and_statements.tw")
   program.source = try quick_fixes.formatted(program.source)
   try assert.str_contains(program.source, "\na := 1\nb := a + 1\nprintln(")
   try program.check()

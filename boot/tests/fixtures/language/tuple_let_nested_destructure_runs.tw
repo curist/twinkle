@@ -1,0 +1,6 @@
+fn f() Int {
+  ((a, b), _) := ((1, 2), 3)
+  a * 10 + b
+}
+r := f()
+if r != 12 { error("mismatch") }

@@ -1,0 +1,26 @@
+s := "hi"
+
+case s.get(0) {
+  .Some(b) => println("${b}"),
+  .None => println("none"),
+}
+
+case s.get(99) {
+  .Some(b) => println("${b}"),
+  .None => println("none"),
+}
+
+case String.get(s, 1) {
+  .Some(b) => println("${b}"),
+  .None => println("none"),
+}
+
+case String.get(s, -1) {
+  .Some(b) => println("${b}"),
+  .None => println("none"),
+}
+
+case String.get(s, 4294967297) {
+  .Some(b) => println("${b}"),
+  .None => println("none"),
+}

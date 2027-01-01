@@ -1,0 +1,30 @@
+type Point = .{ x: Int, name: String }
+type Shape = { Empty, Dot(Point), Line(Vector<Point>, Int) }
+type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }
+
+fn at(x: Int) Point { .{ x, name: "p${x}" } }
+
+fn same<T>(a: T, b: T) Bool { a == b }
+
+fn tree(x: Int) Tree<Point> { .Node(.Leaf, at(x), .Node(.Leaf, at(0), .Leaf)) }
+
+fn index(keys: Vector<Int>) Dict<Int, Point> {
+  d: Dict<Int, Point> = Dict.new()
+  for k in keys {
+    d[k] = at(k)
+  }
+  d
+}
+
+fn point(x: Int) Result<Point, String> {
+  if x > 0 { .Ok(at(x)) } else { .Err("none") }
+}
+
+println("${at(1) == at(1)} ${at(1) == at(2)} ${at(1) != at(1)}")
+println("${Shape.Dot(at(1)) == .Dot(at(1))} ${Shape.Dot(at(1)) == .Empty}")
+println("${Shape.Line([at(1)], 2) == .Line([at(1)], 2)} ${Shape.Empty != .Empty}")
+println("${[at(1), at(2)] == [at(1), at(2)]} ${[at(1)] == [at(1), at(2)]}")
+println("${tree(1) == tree(1)} ${tree(1) == tree(2)} ${same(tree(3), tree(3))}")
+println("${index([1, 2]) == index([2, 1])} ${index([1]) == index([2])}")
+println("${point(1) == point(1)} ${point(1) == point(0)} ${point(0) == point(0)}")
+println("${(1, at(1)) == (1, at(1))} ${Option.Some(at(1)) == .Some(at(2))}")

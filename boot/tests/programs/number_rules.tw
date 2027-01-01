@@ -1,16 +1,14 @@
 use @std.testing.assert
 
-// The arithmetic operators at the ends of their range. tests/run/number_rules.tw has the values,
-// for this compiler and for stage0.
+// The arithmetic operators at the ends of their range. fixtures/language/number_rules.tw
+// has the values.
 
 use tests.helpers.codegen_harness
+use tests.helpers.printing_programs
 
 test "overflow, division and remainders" {
-  case codegen_harness.run_path_exit_code("tests/run/number_rules.tw") {
-    .Ok(0) => {},
-    .Ok(code) => try assert.fail("exit code ${code}"),
-    .Err(message) => try assert.fail(message),
-  }
+  program := try printing_programs.find("language/number_rules.tw")
+  try program.check()
 }
 
 // `expr`, in which `n` is the smallest `Int`, traps when it runs. The compiler can know its

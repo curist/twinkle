@@ -1,0 +1,18 @@
+fn letters() Iterator<String> {
+  letters := ["a", ".", "b", ".", "c"]
+  Iterator.unfold(0, fn(i: Int) {
+    if i < letters.len() { UnfoldStep.Yield(letters[i], i + 1) } else { UnfoldStep.Done }
+  })
+}
+
+for ch, i in letters() {
+  if ch == "." { continue }
+  print("${ch}${i} ")
+}
+
+for s in collect ch, i in letters() {
+  if ch == "." { continue }
+  "${ch}${i} "
+} {
+  print(s)
+}

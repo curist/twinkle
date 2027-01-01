@@ -1,0 +1,5 @@
+none: Vector<String> = []
+many := collect i in 0..100 { "${i}" }
+println("[${none.join(", ")}] [${["one"].join(", ")}] [${["", "é", ""].join(", ")}] [${["a", "b"].join("")}]")
+println("${many.join("").len()}")
+println(many.join("--").slice(0, 14))

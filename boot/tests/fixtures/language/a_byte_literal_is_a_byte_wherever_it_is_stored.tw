@@ -1,0 +1,25 @@
+type Box<T> = .{ value: T }
+
+letter: Byte = 65
+
+fn same<T>(x: T) T { x }
+
+fn show(b: Byte) String { "${b.to_int()}" }
+
+fn stored() String {
+  b: Byte = 66
+  c := Cell.new(b)
+  c.update(fn(x) { same(x) })
+  box: Box<Byte> = .{ value: 67 }
+  bytes: Vector<Byte> = []
+  bytes = bytes.append(68)
+  d: Dict<Int, Byte> = Dict.new()
+  d[1] = 69
+  last := case d[1] {
+    .Some(x) => x,
+    .None => letter,
+  }
+  "${show(c.get())} ${show(box.value)} ${show(bytes[0])} ${show(last)} ${show(letter)}"
+}
+
+println(stored())

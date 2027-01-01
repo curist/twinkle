@@ -1,0 +1,1816 @@
+=== error note regular call
+fn add(x: Int, y: Int) Int { x + y }
+add(1, "hello")
+--- type mismatch
+
+=== error note generic call
+fn first<A>(a: A, b: A) A { a }
+first(1, "hello")
+--- type mismatch
+
+=== failed let initializer does not emit undefined variable cascade
+fn main() {
+    s: Int = "oops"
+    println("${s}")
+}
+main()
+--- type mismatch
+
+=== failed top level let initializer does not emit undefined variable cascade
+t: Int = "oops"
+println("${t}")
+--- type mismatch
+
+=== byte literal out of range reports note
+b: Byte = 256
+--- integer literal 256 is out of range for Byte
+
+=== eq ne variant propagation no duplicate errors
+type TokenKind = { Use, Fn, Ident }
+fn check(kind: TokenKind) Bool { kind == .Use }
+
+=== eq both shorthand variants still fails
+type TokenKind = { Use, Fn, Ident }
+fn check() Bool { .Use == .Fn }
+--- nothing here tells the type of `.Use`
+
+=== eq wrong variant payload fails
+fn check(x: Int?) Bool { x == .Some("hello") }
+--- type mismatch
+
+=== qualified builtin variant constructors typecheck
+fn some_value() Int? { Option.Some(1) }
+fn none_value() Int? { Option.None }
+fn ok_value() Result<Int, String> { Result.Ok(1) }
+fn err_value() Result<Int, String> { Result.Err("nope") }
+
+=== qualified builtin variants synthesize branch type
+fn choose(flag: Bool) Int? {
+    x := if flag { Option.Some(1) } else { Option.None }
+    x
+}
+
+=== tail position tuple case typechecks
+fn f() Int {
+    case (1, 2) {
+        (a, b) => a + b
+    }
+}
+
+=== non tail position tuple case typechecks
+fn f() Int {
+    case (1, 2) {
+        (a, b) => a + b
+    }
+    0
+}
+
+=== record scrutinee still rejected
+type Point = .{ x: Int, y: Int }
+
+fn f() Int {
+    p := Point.{ x: 1, y: 2 }
+    case p {
+        _ => 0
+    }
+}
+--- cannot match on `Point`
+
+=== nested patterns that leave something out
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Option<Shape>) Int { case x { .None => 1, .Some(.Unit) => 2 } }
+--- this `case` does not handle every `Shape?`
+
+=== nested patterns that leave something out (2)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Option<Bool>) Int { case x { .None => 1, .Some(true) => 2 } }
+--- this `case` does not handle every `Bool?`
+
+=== nested patterns that leave something out (3)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Option<Int>) Int { case x { .None => 1, .Some(3) => 2 } }
+--- this `case` does not handle every `Int?`
+
+=== nested patterns that leave something out (4)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: (Bool, Shape)) Int { case x { (true, _) => 1, (_, .Unit) => 2 } }
+--- this `case` does not handle every `(Bool, Shape)`
+
+=== nested patterns that leave something out (5)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Tree) Int { case x { .Leaf => 1, .Node(.Leaf, _) => 2, .Node(_, true) => 3 } }
+--- this `case` does not handle every `Tree`
+
+=== nested patterns that leave something out (6)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Int) Int { case x { 1 => 1 } }
+--- this `case` does not handle every `Int`
+
+=== nested patterns that are complete
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Option<Shape>) Int { case x { .None => 1, .Some(.Unit) => 2, .Some(.Circle(_)) => 3 } }
+
+=== nested patterns that are complete (2)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: (Bool, Bool)) Int { case x { (true, _) => 1, (_, false) => 2, (_, true) => 3 } }
+
+=== nested patterns that are complete (3)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: (Bool, Int)) Int { case x { (true, n) => n, (false, n) => n } }
+
+=== nested patterns that are complete (4)
+type Shape = { Circle(Float), Unit }
+type Tree = { Leaf, Node(Tree, Bool) }
+fn f(x: Tree) Int { case x { .Leaf => 1, .Node(_, true) => 2, .Node(_, false) => 3 } }
+
+=== a payload that is not void cannot be left out
+x: Option<Void> = .Some
+
+=== a payload that is not void cannot be left out (2)
+x: Option<Void> = .Some()
+
+=== a payload that is not void cannot be left out (3)
+fn f(r: Result<Void, Int>) Int { case r { .Ok => 1, .Err(n) => n } }
+
+=== a payload that is not void cannot be left out (4)
+fn f(r: Option<Option<Void>>) Int { case r { .Some(.Some) => 1, .Some(.None) => 2, .None => 3 } }
+
+=== a payload that is not void cannot be left out (5)
+fn same<T>(a: T, b: T) T { a }
+x: Option<Void> = same(.Some, .None)
+
+=== a payload that is not void cannot be left out (6)
+fn f() Result<Void, String> { Result.Ok }
+
+=== a payload that is not void cannot be left out (7)
+fn f() Result<Void, String> { Result.Ok() }
+
+=== a payload that is not void cannot be left out (8)
+x := Option.Some
+y: Option<Void> = x
+
+=== a payload that is not void cannot be left out (9)
+x: Option<Int> = .Some
+--- `.Some` needs a value of type `Int`
+
+=== a payload that is not void cannot be left out (10)
+fn f<T>() Result<T, String> { .Ok }
+--- `.Ok` needs a value of type `T`
+
+=== a payload that is not void cannot be left out (11)
+fn f(x: Option<Int>) Int { case x { .Some => 1, .None => 2 } }
+--- `.Some` needs a value of type `Int`
+
+=== a payload that is not void cannot be left out (12)
+fn f(x: Option<Void>) Int { case x { .Some => 1 } }
+--- this `case` does not handle every `Void?`
+
+=== a payload that is not void cannot be left out (13)
+fn f(x: Option<Option<Void>>) Int { case x { .Some(.Some) => 1, .None => 2 } }
+--- this `case` does not handle every `Void??`
+
+=== a payload that is not void cannot be left out (14)
+type P = { Both(Void, Void) }
+x: P = .Both
+--- wrong number of arguments: expected 2, found 0
+
+=== a payload that is not void cannot be left out (15)
+type P = { Both(Void, Void) }
+x := P.Both
+--- wrong number of arguments: expected 2, found 0
+
+=== a payload that is not void cannot be left out (16)
+x: Option<Int> = Option.Some
+--- `Option.Some` needs a value of type `Int`
+
+=== a payload that is not void cannot be left out (17)
+f: fn(Int) Option<Int> = Option.Some
+--- `Option.Some` is not a function
+
+=== a payload that is not void cannot be left out (18)
+x := Option.Some
+x = Option.Some(1)
+--- type mismatch
+
+=== values are dropped where void is written
+fn f() Void { 5 }
+
+=== values are dropped where void is written (2)
+type Nothing = Void
+fn f() Nothing { 5 }
+g := fn() Nothing { 5 }
+
+=== values are dropped where void is written (3)
+f: fn() Void = fn() { 5 }
+
+=== values are dropped where void is written (4)
+f := fn() Void { 5 }
+f = fn() { "a" }
+
+=== values are dropped where void is written (5)
+fn call(f: fn(Int) Void) Void { f(1) }
+call(fn(n) { n })
+
+=== values are dropped where void is written (6)
+type R = .{ f: fn() Void }
+r := R.{ f: fn() { 5 } }
+r.f = fn() { "a" }
+
+=== values are dropped where void is written (7)
+f: Option<fn() Void> = .Some(fn() { 5 })
+
+=== values are dropped where void is written (8)
+if true { 5 } else { "a" }
+
+=== values are dropped where void is written (9)
+case 1 { 1 => 5, _ => { "a" } }
+
+=== values are dropped where void is written (10)
+cond { true => 5, false => "a" }
+
+=== values are dropped where void is written (11)
+fn f(b: Bool) Void { if b { if !b { 5 } else { "a" } } else { 1.5 } }
+
+=== values are dropped where void is written (12)
+for i in 0..2 { if i == 0 { 5 } else { "a" } }
+
+=== values are dropped where void is written (13)
+defer if true { 5 } else { "a" }
+
+=== values are not dropped elsewhere
+x: Void = 5
+--- type mismatch
+
+=== values are not dropped elsewhere (2)
+fn f() Void { return 5 }
+--- type mismatch
+
+=== values are not dropped elsewhere (3)
+fn f(x: Void) Void {}
+f(5)
+--- type mismatch
+
+=== values are not dropped elsewhere (4)
+type R = .{ v: Void }
+r := R.{ v: 5 }
+--- type mismatch
+
+=== values are not dropped elsewhere (5)
+fn f() Result<Void, String> { .Ok(5) }
+--- type mismatch
+
+=== values are not dropped elsewhere (6)
+fn call(f: fn(Int) Void) Void { f(1) }
+fn same(n: Int) Int { n }
+call(same)
+--- expected `fn(Int) Void`, found `fn(Int) Int`
+
+=== values are not dropped elsewhere (7)
+f: fn() Void = fn() Int { 5 }
+--- type mismatch
+
+=== values are not dropped elsewhere (8)
+fn f(b: Bool) { if b { 1 } else { "a" } }
+--- type mismatch
+
+=== values are not dropped elsewhere (9)
+x := if true { 1 } else { "a" }
+--- type mismatch
+
+=== values are not dropped elsewhere (10)
+fn both<T>(a: T, b: fn() T) Void {}
+both({}, fn() { 5 })
+--- type mismatch
+
+=== values are not dropped elsewhere (11)
+fn both<T>(a: fn() T, b: T) Void {}
+both(fn() { 5 }, {})
+--- type mismatch
+
+=== try and return outside functions
+fn get() Int!String { .Ok(1) }
+return
+--- `return` outside of a function
+
+=== try and return outside functions (2)
+fn get() Int!String { .Ok(1) }
+for x in [1] { return }
+--- `return` outside of a function
+
+=== try and return outside functions (3)
+fn get() Int!String { .Ok(1) }
+f := fn() Int!String { .Ok(try get()) }
+
+=== try and return outside functions (4)
+fn get() Int!String { .Ok(1) }
+f := fn(n: Int) { if n > 1 { return } }
+
+=== try and return outside functions (5)
+fn get() Int!String { .Ok(1) }
+f := fn(x: Int) { y := try get() r: Int!String = .Ok(x + y) r }
+
+=== earlier branches say what a shorthand is
+type Form = { Zero(Int), Same(Int, Int) }
+
+fn by_cond(a: Int) Form {
+  form := cond {
+    a < 0 => Form.Same(a, a),
+    a == 0 => .Zero(a),
+    _ => .Same(a, 1),
+  }
+  form
+}
+
+fn half_known(a: Int) Int? {
+  found := if a == 0 { Option.None } else { .Some(a) }
+  found
+}
+
+fn by_the_second(a: Int, b: Int?) Int {
+  found := if a == 0 { .None } else { b }
+  case found { .Some(n) => n, .None => 0 }
+}
+
+fn in_a_tuple(a: Int?) (Int, Form) {
+  (n, form) := case a {
+    .None => (0, Form.Zero(0)),
+    .Some(b) => case b {
+      1 => (1, .Zero(b)),
+      _ => (2, .Same(b, b)),
+    },
+  }
+  (n, form)
+}
+
+=== a shorthand that does not fit earlier branches is an error
+x := 1
+y := cond { x < 0 => Option.Some(1), _ => .Some("a") }
+--- type mismatch
+
+=== a shorthand that does not fit earlier branches is an error (2)
+x := 1
+y := if x < 0 { Option.Some(1) } else { .Ok(1) }
+--- type `Option` has no variant `Ok`
+
+=== a shorthand that does not fit earlier branches is an error (3)
+x := 1
+y := cond { x < 0 => .Some(1), _ => .None }
+--- nothing here tells the type of `.Some`
+
+=== names of arguments and defaults that fit nothing
+fn f(a: Int, b: Int) Int { a }
+f(c: 1, b: 2)
+--- `f` has no parameter `c`
+
+=== names of arguments and defaults that fit nothing (2)
+fn f(a: Int, b: Int) Int { a }
+f(a: 1, 2)
+--- an argument without a name cannot follow one with a name
+
+=== names of arguments and defaults that fit nothing (3)
+fn f(a: Int, b: Int) Int { a }
+f(a: 1, a: 2)
+--- `f` also needs `b: Int`
+--- `a` gets two values
+
+=== names of arguments and defaults that fit nothing (4)
+fn f(a: Int, b: Int) Int { a }
+f(1, a: 2)
+--- `f` also needs `b: Int`
+--- `a` gets two values
+
+=== names of arguments and defaults that fit nothing (5)
+fn f(a: Int, b: Int) Int { a }
+f(a: 1)
+--- `f` also needs `b: Int`
+
+=== names of arguments and defaults that fit nothing (6)
+g := fn(a: Int) { a }
+g(a: 2)
+--- the parameters of `g` have no names
+
+=== names of arguments and defaults that fit nothing (7)
+Option.Some(a: 1)
+--- the values of a variant have no names
+
+=== names of arguments and defaults that fit nothing (8)
+type A = .{ x: Int, y: Int = 1 }
+z := A.{ y: 2 }
+--- missing field `x` in record literal for `A`
+
+=== names of arguments and defaults that fit nothing (9)
+type A<T> = .{ x: Int, y: T }
+z := A.{ y: 2 }
+--- missing field `x` in record literal for `A<_>`
+
+=== names of arguments and defaults that fit nothing (10)
+type A = .{ x: Int = "a" }
+--- type mismatch
+
+=== check
+x := 0..10
+
+=== check (2)
+x := "a"..10
+--- type mismatch
+
+=== check (3)
+pub x := 1
+x = 2
+--- cannot rebind public binding `x`
+
+=== check (4)
+fn inferred_value() {
+  19 + 23
+}
+fn calls_forward() Int {
+  forward_helper() + 1
+}
+fn forward_helper() {
+  41
+}
+fn countdown_sum(n: Int) {
+  if n <= 0 { 0 } else { n + countdown_sum(n - 1) }
+}
+x := calls_forward() + countdown_sum(5)
+inferred_value()
+
+=== check (5)
+pub x := 1
+y := fn() Int {
+  x := 2
+  x = x + 1
+  x
+}
+
+=== check (6)
+(a, b) := (1, 2)
+c: Int = a + b
+
+=== check (7)
+(a, .Some(x)): (Int, Int?) = (1, .Some(2))
+--- tuple binding pattern must contain only names, `_`, or nested tuples
+
+=== check (8)
+(a, b, c) := (1, 2)
+--- type mismatch
+
+=== check (9)
+((a, b), c) := ((1, 2), 3)
+d: Int = a + b + c
+
+=== check (10)
+a := 1
+b := 2
+(a, b) = (b, a)
+
+=== check (11)
+a := 1
+b := 2
+((a, _), b) = ((3, "x"), 4)
+
+=== check (12)
+a := 1
+b := 2
+(_, _) = (1, "x")
+
+=== check (13)
+a := 1
+b := 2
+(a, missing) = (3, 4)
+--- undefined variable `missing`
+
+=== check (14)
+a := 1
+b := 2
+(a, a) = (3, 4)
+--- `a` is assigned twice
+
+=== check (15)
+a := 1
+b := 2
+(a, (b, a)) = (3, (4, 5))
+--- `a` is assigned twice
+
+=== check (16)
+a := 1
+b := 2
+(a, b) = (3, 4, 5)
+--- no field `_2` on type `(Int, Int)`
+
+=== check (17)
+a := 1
+b := 2
+(a, b) = ("x", 4)
+--- type mismatch
+
+=== check (18)
+a := 1
+b := 2
+(a, 0) = (3, 4)
+--- only variables can be assigned from a tuple
+
+=== check (19)
+a := 1
+b := 2
+(a, b.x) = (3, 4)
+--- only variables can be assigned from a tuple
+
+=== syntax
+pub opaque type Box<T> = .{ x: T }
+pub opaque type E = { A, B(Int) }
+
+=== syntax (2)
+pub opaque := 1
+
+=== syntax (3)
+opaque := 1
+x := opaque
+type T = Int
+
+=== syntax (4)
+fn opaque(opaque: Int) Int { opaque }
+
+=== syntax (5)
+type T = .{ opaque: Int }
+
+=== syntax (6)
+x := 0x7FFFFFFFFFFFFFFF
+
+=== syntax (7)
+extern host fn noop()
+
+=== syntax (8)
+extern math fn add(a: Int, b: Int) Int
+
+=== syntax (9)
+pub extern io {
+  fn read() String
+  fn write(s: String)
+}
+
+=== syntax (10)
+extern canvas {
+  fn clear()
+  fn draw_rect(x: Float, y: Float, w: Float, h: Float)
+  fn get_width() Int
+}
+
+=== syntax (11)
+fn f() (Int, Int)? { .Some((1, 2)) }
+
+=== syntax (12)
+fn f() (Int, String)!String { .Ok((1, "a")) }
+
+=== syntax (13)
+test := 1
+test
+
+=== syntax (14)
+fn test(test: Int) { test }
+test(1)
+
+=== syntax (15)
+pub test := 1
+
+=== syntax (16)
+type Rec = .{ x: Int }
+
+=== syntax (17)
+fn f() Int { case 1 { x => x } }
+
+=== syntax (18)
+type Color = { Red, Mixed(Int) }
+a := Color.Red
+b := Color.Mixed(1)
+
+=== syntax (19)
+x := 0x8000000000000000
+
+=== syntax (20)
+x := 0x
+--- a hexadecimal number needs digits after `0x`
+
+=== syntax (21)
+x := 0xG
+--- a hexadecimal number needs digits after `0x`
+
+=== syntax (22)
+use .
+--- expected module name after 'use'
+
+=== syntax (23)
+use ..foo
+--- expected module name after 'use'
+
+=== syntax (24)
+use foo.bar as baz.{x}
+--- there is no module `foo.bar`
+
+=== syntax (25)
+use foo.bar.{}
+--- import destructuring list cannot be empty
+
+=== syntax (26)
+extern fn helper(x: Int) Int
+--- expected module name after 'extern'
+
+=== syntax (27)
+extern host fn BadName()
+--- the name of a function starts with a lowercase letter
+
+=== syntax (28)
+1 := 2
+--- expected expression
+
+=== syntax (29)
+x := 'A
+--- unterminated character literal
+
+=== syntax (30)
+x := ''
+--- empty character literal; use a single character or escape sequence
+
+=== syntax (31)
+x := 'ab'
+--- a string is not written with single quotes
+
+=== syntax (32)
+x := 'é'
+--- character literal must contain exactly one ASCII character; use a Unicode escape like '\u{...}' for non-ASCII code points
+
+=== syntax (33)
+x := "\x1
+--- unterminated string literal
+
+=== syntax (34)
+x := 1
+y := \\a ${x
+  \\y}
+--- interpolation in a multiline string must close on the same line
+
+=== syntax (35)
+x := case (1, 2) { (a) => a, _ => 0 }
+--- tuple patterns support 2–4 elements; use a record for more
+
+=== syntax (36)
+x := case (1, 2) { (a, b, c, d, e) => a, _ => 0 }
+--- tuple patterns support 2–4 elements; use a record for more
+
+=== syntax (37)
+fn f() Int { case 1 { 1 => defer, _ => 0 } }
+--- 'defer' is a statement and cannot be used where an expression is expected in case arm body
+
+=== syntax (38)
+fn f() { foo(return 1) }
+--- 'return' is a statement and cannot be used where an expression is expected in call argument
+
+=== syntax (39)
+fn f() { [return 1] }
+--- 'return' is a statement and cannot be used where an expression is expected in array element
+
+=== syntax (40)
+fn f() { (return 1) }
+--- 'return' is a statement and cannot be used where an expression is expected in grouped expression
+
+=== syntax (41)
+test "a"
+x := 1
+--- expected '{' after the name of the test
+
+=== syntax (42)
+test "a" {
+--- this `{` has no `}`
+
+=== syntax (43)
+fn Foo() Int { 1 }
+--- the name of a function starts with a lowercase letter
+
+=== syntax (44)
+X := 42
+--- the name of a variable starts with a lowercase letter
+
+=== syntax (45)
+type point = { A }
+--- the name of a type starts with an uppercase letter
+
+=== syntax (46)
+type foo<T> = .{ x: Int }
+--- the name of a type starts with an uppercase letter
+
+=== syntax (47)
+fn foo(X: Int) Int { X }
+--- the name of a parameter starts with a lowercase letter
+
+=== syntax (48)
+fn bar(a: Int, B: Int) Int { a }
+--- the name of a parameter starts with a lowercase letter
+
+=== syntax (49)
+type R = .{ Name: String }
+--- the name of a field starts with a lowercase letter
+
+=== syntax (50)
+use foo as Bar
+--- the name of a module starts with a lowercase letter
+
+=== syntax (51)
+use Foo
+--- there is no module `Foo`
+
+=== syntax (52)
+fn f() Int { case 1 { X => X } }
+--- variant `.X` does not belong to `Int`
+--- undefined variable `X`
+
+=== syntax (53)
+fn f() { for X in [1] { } }
+--- the name of a variable starts with a lowercase letter
+
+=== syntax (54)
+x := 1
+x.Some
+--- no field `Some` on type `Int`
+
+=== syntax (55)
+type F = .{ bar: Int }
+foo := F.{ bar: 1 }
+foo.bar.Baz
+--- no field `Baz` on type `Int`
+
+=== syntax (56)
+println(__host_cwd())
+--- there is no function `__host_cwd`
+
+=== syntax (57)
+xs := [1, 2]
+ys := __prelude_vector.map(xs, fn(x: Int) Int { x * 2 })
+--- undefined variable `__prelude_vector`
+
+=== syntax (58)
+x := "${1
+--- expected `}` after the expression in `${...}`
+
+=== alias as record field
+// Regression: a type alias used as a record field type must expand, not collapse
+// to Void. Records were once resolved before aliases, so a field whose type was
+// an alias saw the alias's placeholder target (Void). Aliases now resolve first.
+
+type Binding = .{ id: Int }
+
+// Alias to a builtin generic, used as a field type.
+type Env = Dict<String, Binding>
+
+// Alias to a builtin Vector, used as a field type.
+type Ids = Vector<Int>
+
+// Alias to a user record, used as a field type.
+type AliasedBinding = Binding
+
+type Walk = .{ env: Env, ids: Ids, current: AliasedBinding }
+
+fn make() Walk {
+    Walk.{ env: Dict.new(), ids: [], current: .{ id: 0 } }
+}
+
+fn main() {
+    w := make()
+
+    // Field types must be the expanded targets, so these methods/fields resolve.
+    n := w.env.len() + w.ids.len() + w.current.id
+
+    println("${n}")
+}
+
+=== alias chain depth3
+// Alias chain of depth 3: A -> B -> C -> record
+
+type Coord = .{ x: Int, y: Int }
+type C = Coord
+type B = C
+type A = B
+
+fn accept_coord(c: Coord) Int {
+    c.x + c.y
+}
+
+fn main() {
+    a: Coord = A.{ x: 1, y: 2 }
+    b: Coord = B.{ x: 3, y: 4 }
+    c: Coord = C.{ x: 5, y: 6 }
+
+    accept_coord(a)
+    accept_coord(b)
+    accept_coord(c)
+}
+
+=== alias chain generic
+// Alias chain with generics: IntW -> W -> Wrapper<Int>
+
+type Wrapper<T> = .{ value: T }
+type W = Wrapper<Int>
+type IntW = W
+
+fn main() {
+    a: Wrapper<Int> = IntW.{ value: 42 }
+    _v: Int = a.value
+}
+
+=== byte contextual literals
+// Integer literals should contextually type-check as Byte when expected.
+
+b: Byte = 10
+
+fn takes_byte(x: Byte) Int {
+  x.to_int()
+}
+
+n: Int = takes_byte(10)
+
+bytes: Vector<Byte> = [65, 66, 67]
+
+=== case contextual inference
+type Mono = { Void, Int }
+
+fn case_variant_from_later_arm(flag: Bool, xs: Vector<Mono>) Mono {
+  case flag {
+    true => .Void,
+    _ => xs[0],
+  }
+}
+
+fn case_block_tail_variant_from_later_arm(flag: Bool, xs: Vector<Mono>) Mono {
+  case flag {
+    true => {
+      .Void
+    },
+    _ => xs[0],
+  }
+}
+
+type MaybeInt = { Some(Int), None }
+
+fn case_option_from_later_arm(flag: Bool, xs: Vector<Int>) MaybeInt {
+  case flag {
+    true => .None,
+    _ => MaybeInt.Some(xs[0]),
+  }
+}
+
+=== contextual inference
+// Contextual inference: expected return type flows into generic call arguments.
+
+type MyError = { NotFound(String), InvalidInput(String) }
+
+fn ok_or<T, E>(opt: T?, err: E) Result<T, E> {
+  case opt {
+    .Some(v) => .Ok(v),
+    .None => .Err(err),
+  }
+}
+
+// Gap A: variant shorthand against a generic param solved by return-type context.
+// The annotated binding provides Result<Int, MyError>, which solves E = MyError
+// before checking the second argument.
+fn test_ok_or_annotated(opt: Int?) Result<Int, MyError> {
+  r: Result<Int, MyError> = ok_or(opt, .NotFound("missing"))
+  r
+}
+
+// Gap A via try: function return type Result<Int, MyError> constrains
+// the try-expression to return Result<_, MyError>, solving E.
+fn test_ok_or_try(opt: Int?) Result<Int, MyError> {
+  x := try ok_or(opt, .NotFound("missing"))
+  .Ok(x)
+}
+
+// Gap B: unannotated closure param inferred from generic callback position.
+type Item = .{ name: String, value: Int }
+
+fn find<A>(xs: Vector<A>, f: fn(A) Bool) A? {
+  .None
+}
+
+fn test_closure_param(items: Vector<Item>) Item? {
+  // The expected type of f is fn(Item) Bool — A is solved from xs first,
+  // then the closure param a gets type Item without annotation.
+  find(items, fn(a) { a.name == "x" })
+}
+
+// Gap A via function call: ok_or(opt, .Variant(...)) with annotated binding.
+fn test_ok_or_call_annotated(opt: Int?) Result<Int, MyError> {
+  r: Result<Int, MyError> = ok_or(opt, .InvalidInput("bad"))
+  r
+}
+
+// Gap A via try + function call.
+fn test_ok_or_call_try(opt: Int?) Result<Int, MyError> {
+  x := try ok_or(opt, .NotFound("missing"))
+  .Ok(x)
+}
+
+// Gap B via method call: items.find(fn(a) { ... }) with unannotated closure.
+fn filter<A>(xs: Vector<A>, f: fn(A) Bool) Vector<A> {
+  xs
+}
+
+fn test_closure_method_style(items: Vector<Item>) Vector<Item> {
+  filter(items, fn(item) { item.value > 0 })
+}
+
+=== dict inference
+fn from_assignment() {
+  d := Dict.new()
+  d["a"] = 1
+  d["b"] = 2
+}
+
+fn from_return() Dict<String, Int> {
+  d := Dict.new()
+  d["x"] = 1
+  d
+}
+
+fn takes_dict(d: Dict<String, Bool>) Bool { d.has("x") }
+
+fn from_call_arg() {
+  d := Dict.new()
+  d["x"] = true
+  takes_dict(d)
+}
+
+=== eq ne variant propagation
+// Eq/Ne should propagate type context across operands so shorthand
+// variants type-check when the other side has a known sum type.
+
+type TokenKind = { Use, Fn, Ident, Eof }
+type Color = { Red, Green, Blue }
+
+fn check_use(kind: TokenKind) Bool {
+  kind == .Use
+}
+
+fn check_not_fn(kind: TokenKind) Bool {
+  kind != .Fn
+}
+
+fn check_variant_lhs(kind: TokenKind) Bool {
+  .Eof == kind
+}
+
+fn check_option(x: Int?) Bool {
+  x == .Some(42)
+}
+
+fn check_option_none(x: Int?) Bool {
+  x == .None
+}
+
+=== extern fn
+// Extern function declarations should type-check successfully.
+// Calls use module-qualified syntax: module.func(args).
+
+extern console fn log(msg: String)
+extern crypto fn random() Float
+extern env fn helper(x: Int, y: Int) Int
+pub extern host fn noop()
+
+// Call sites should type-check against the declared signature
+fn main() {
+  console.log("hello")
+  x := crypto.random()
+  y := env.helper(1, 2)
+  host.noop()
+}
+
+=== functions
+// Test function calls and parameters
+
+fn add(x: Int, y: Int) Int {
+    x + y
+}
+
+fn greet(name: String) Void {
+    println(name)
+}
+
+fn main() {
+    add(1, 2)
+    greet("world")
+}
+
+=== generic types
+type Pair<A, B> = .{ first: A, second: B }
+fn swap<A, B>(p: Pair<A, B>) Pair<B, A> {
+    .{ first: p.second, second: p.first }
+}
+
+type Tree<T> = { Leaf, Node(T, Tree<T>, Tree<T>) }
+fn depth<T>(t: Tree<T>) Int {
+    case t {
+        .Leaf => 0,
+        .Node(_, l, r) => {
+            ld := depth(l)
+            rd := depth(r)
+            if ld > rd { ld + 1 } else { rd + 1 }
+        },
+    }
+}
+
+=== indexread bound generic elem
+type Box<T> = .{ v: T }
+
+fn first<C: IndexRead<Box<Int>>>(xs: C) Box<Int> {
+  xs.at(0)
+}
+
+x := first([Box.{ v: 1 }])
+
+=== indexread bound named elem
+type D = { A }
+
+fn first<C: IndexRead<D>>(xs: C) D {
+  xs.at(0)
+}
+
+x := first([D.A])
+
+=== inference
+// Generic function inference: MetaVars are solved from argument types.
+
+fn id<A>(x: A) A { x }
+
+// These should all type-check with inferred concrete types:
+result_int := id(42)          // infers Int
+result_str := id("hello")     // infers String
+
+// Type annotation provides concrete type for the binding:
+annotated: fn(Int) Int = id
+
+fn apply<A, B>(f: fn(A) B, x: A) B {
+    f(x)
+}
+
+doubled := apply(fn(n: Int) Int { n * 2 }, 5)
+
+// Callback function expression: infer param + return from expected type.
+doubled_inferred := apply(fn(n) { n * 2 }, 5)
+
+// Callback function expression: infer from annotated binding context.
+inc: fn(Int) Int = fn(n) { n + 1 }
+three := inc(2)
+
+=== interpolation user to string
+type Point = .{ x: Int, y: Int }
+
+fn to_string(p: Point) String {
+    "(${p.x}, ${p.y})"
+}
+
+fn render_point() String {
+    p := Point.{ x: 3, y: 4 }
+    "${p}"
+}
+
+=== method value ref
+// Method value reference type inference for monomorphic methods
+
+type Foo = .{ x: Int }
+
+fn double_x(f: Foo) Int {
+  f.x * 2
+}
+
+fn hello(_: Foo) {
+  println("hello")
+}
+
+fn translate(f: Foo, dx: Int, dy: Int) Int {
+  f.x + dx + dy
+}
+
+fn main() {
+  foo := Foo.{ x: 5 }
+
+  // Monomorphic method value ref: fn(Foo) Int → fn() Int
+  f := foo.double_x
+
+  // Void-returning method: fn(Foo) Void → fn() Void
+  g := foo.hello
+
+  // Receiver stripping with additional params: fn(Foo, Int, Int) Int → fn(Int, Int) Int
+  h := foo.translate
+}
+
+=== method value ref annotated
+// Annotated polymorphic method value reference
+
+type Box<T> = .{ value: T }
+
+fn unwrap<T>(b: Box<T>) T {
+  b.value
+}
+
+fn main() {
+  b := Box.{ value: 42 }
+
+  // Polymorphic method with annotation to resolve type var T
+  f: fn() Int = b.unwrap
+}
+
+=== primitive to string methods
+fn int_to_string_method() String {
+    n := 1
+    n.to_string()
+}
+
+fn float_to_string_method() String {
+    f := 1.5
+    f.to_string()
+}
+
+fn bool_to_string_method() String {
+    b := true
+    b.to_string()
+}
+
+fn string_to_string_method() String {
+    s := "abc"
+    s.to_string()
+}
+
+fn unary_minus_parenthesized() String {
+    (-1).to_string()
+}
+
+=== primitives
+// Test primitive types and literals
+
+fn test_int() Int {
+    42
+}
+
+fn test_float() Float {
+    3.14
+}
+
+fn test_bool() Bool {
+    true
+}
+
+fn test_string() String {
+    "hello"
+}
+
+fn test_void() Void {
+    println("test")
+}
+
+=== record constructor alias
+// Aliases to record types should work as named constructors
+
+type Point = .{ x: Int, y: Int }
+type P = Point
+
+// Simple alias constructor
+fn make_p() P {
+    P.{ x: 10, y: 20 }
+}
+
+// Direct constructor still works
+fn make_point() Point {
+    Point.{ x: 1, y: 2 }
+}
+
+// Alias chain: Q -> P -> Point
+type Q = P
+
+fn make_q() Q {
+    Q.{ x: 30, y: 40 }
+}
+
+// Alias and direct constructors unify (both produce Point)
+fn accept_point(p: Point) Int {
+    p.x + p.y
+}
+
+fn main() {
+    a: Point = Point.{ x: 1, y: 2 }
+    b: Point = P.{ x: 3, y: 4 }
+    c: Point = Q.{ x: 5, y: 6 }
+
+    // All three unify with Point
+    accept_point(a)
+    accept_point(b)
+    accept_point(c)
+}
+
+=== record constructor alias generic
+// Concrete alias to generic record should work as constructor
+
+type Box<T> = .{ value: T }
+type IntBox = Box<Int>
+type StringBox = Box<String>
+
+fn main() {
+    a: Box<Int> = IntBox.{ value: 42 }
+    b: Box<String> = StringBox.{ value: "hello" }
+
+    // Verify field types are correctly substituted
+    _v: Int = a.value
+    _w: String = b.value
+}
+
+=== record field punning
+type User = .{ name: String, age: Int }
+
+fn mk_user(name: String, age: Int) User {
+  User.{ name, age }
+}
+
+fn birthday(u: User) User {
+  name := u.name
+  age := u.age + 1
+  .{ name, age }
+}
+
+user := mk_user("Ada", 30)
+older := birthday(user)
+ok := older.age == 31
+
+=== return stmt
+// Functions whose bodies end with a bare `return` statement (no trailing expression)
+// should typecheck without error. Return is a diverging statement (type Never),
+// which unifies with any expected type.
+
+fn always_returns(x: Int) Int {
+  return x + 1
+}
+
+fn early_return(x: Int) Int {
+  if x < 0 {
+    return 0
+  }
+  x
+}
+
+fn return_void() Void {
+  return
+}
+
+// Block ending with return inside an annotated function
+fn find_first(arr: Vector<Int>, target: Int) Int {
+  for x in arr {
+    if x == target {
+      return x
+    }
+  }
+  -1
+}
+
+=== type alias
+// Type aliases expand transparently; they are not new nominal types
+
+type Score = Int
+type Name = String
+
+fn double_score(s: Score) Score {
+    s + s
+}
+
+fn greet(n: Name) Void {
+    println(n)
+}
+
+fn main() {
+    // Aliases unify with their target types
+    x: Int = double_score(10)
+    greet("hello")
+}
+
+=== vector empty inference
+fn from_append() {
+  xs := []
+  xs = xs.append(42)
+}
+
+fn from_return() Vector<Int> {
+  xs := []
+  xs
+}
+
+fn takes_strings(v: Vector<String>) Int { v.len() }
+
+fn from_call_arg() {
+  xs := []
+  xs = xs.append("a")
+  takes_strings(xs)
+}
+
+=== alias constructor not record primitive
+// Alias to a primitive type cannot be used as record constructor
+type MyInt = Int
+
+fn main() {
+    x := MyInt.{ value: 1 }
+}
+--- expected a record type, got `Int`
+
+=== alias constructor not record sum
+// Alias to a sum type cannot be used as record constructor
+type MaybeInt = Option<Int>
+
+fn main() {
+    x := MaybeInt.{ value: 1 }
+}
+--- expected a record type, got `Int?`
+
+=== byte literal out of range negative
+b: Byte = -1
+--- type mismatch
+
+=== byte non literal narrowing
+n: Int = 10
+b: Byte = n
+--- type mismatch
+
+=== callback annotation mismatch
+// Error: callback annotations must agree with the expected function type.
+
+fn apply<A, B>(f: fn(A) B, x: A) B {
+    f(x)
+}
+
+value := apply(fn(n: String) Int { 1 }, 5)
+--- type mismatch
+
+=== collect iterator indexed
+it := Iterator.unfold(0, fn(i: Int) {
+  if i < 3 {
+    UnfoldStep.Yield(i, i + 1)
+  } else {
+    UnfoldStep.Done
+  }
+})
+
+_ := collect x, i in it { x + i }
+
+=== collect while non bool cond
+_ := collect 1 { 42 }
+--- type mismatch
+
+=== defer never
+// Defer body must not have Never type.
+fn foo() Int {
+    defer return 0
+    42
+}
+--- 'return' is a statement and cannot be used where an expression is expected
+
+=== dict invalid key
+// Dict key must be Int or String — Bool is not allowed
+fn bad(x: Dict<Bool, Int>) Int {
+    x["key"]
+}
+--- `Bool` cannot be a key of a `Dict`
+--- type mismatch
+--- type mismatch
+
+=== dict new ambiguous
+fn no_usage() {
+  d := Dict.new()
+}
+--- cannot infer type for this expression
+
+=== eq both shorthand variants
+// Both sides are context-free shorthand variants — should still fail.
+type TokenKind = { Use, Fn, Ident, Eof }
+
+fn test() Bool {
+  .Use == .Fn
+}
+--- nothing here tells the type of `.Use`
+
+=== extern unsafe boundary
+// Extern declarations reject compound boundary types in Phase 1.
+
+extern host fn send(xs: Vector<Int>)
+--- extern functions only support primitive boundary types
+
+=== extern void param
+// Void is valid as an extern return but not as a boundary parameter.
+
+extern host fn takes_void(x: Void)
+--- extern functions only support primitive boundary types
+
+=== field method collision
+// This test documents the expected behavior for field/method collision detection
+// Once inherent methods are implemented in Stage 3, this should fail with TypeError::FieldMethodCollision
+
+type Point = .{ x: Int, y: Int, len: Int }
+
+// This function would be an inherent method once Stage 3 is implemented
+// because its first parameter is Point (the type defined in this module)
+fn len(p: Point) Int {
+  p.x + p.y
+}
+
+fn main() {
+  p := Point.{ x: 1, y: 2, len: 3 }
+
+  // This should eventually trigger FieldMethodCollision error
+  // because 'len' exists as both:
+  // 1. A field on Point
+  // 2. An inherent method (the len function above)
+  val := p.len
+}
+--- inherent method `len` conflicts with field `len` on `Point`
+
+=== generic body return mismatch
+// Error: the body of a generic function must type-check against its declared return type.
+// `x` has type A but the function claims to return Int — unsound coercion.
+
+fn bad<A>(x: A) Int { x }
+--- type mismatch
+
+=== generic method mismatch
+// Error: generic inherent method return type must unify with annotation.
+// `Box<String>.get()` returns String, not Int.
+
+type Box<T> = .{ value: T }
+fn get<T>(b: Box<T>) T { b.value }
+
+b := Box.{ value: "hello" }
+x: Int = b.get()   // should fail: String != Int
+--- type mismatch
+
+=== generic ref escape
+fn id<A>(x: A) A { x }
+
+fn foo() {
+}
+
+=== interpolation missing to string
+type Point = .{ x: Int, y: Int }
+
+fn render_point() String {
+    p := Point.{ x: 1, y: 2 }
+    "${p}"
+}
+
+=== interpolation wrong to string arity
+type User = .{ name: String }
+
+fn to_string(u: User, prefix: String) String {
+    prefix.concat(u.name)
+}
+
+fn render_user() String {
+    u := User.{ name: "Ada" }
+    "${u}"
+}
+
+=== interpolation wrong to string return
+type Counter = .{ n: Int }
+
+fn to_string(c: Counter) Int {
+    c.n
+}
+
+fn render_counter() String {
+    c := Counter.{ n: 7 }
+    "${c}"
+}
+
+=== method value ref ambiguous
+// Ambiguous polymorphic method value without annotation should fail
+
+type Wrap = .{ x: Int }
+
+fn convert<T>(w: Wrap) T {
+  error("not implemented")
+}
+
+fn main() {
+  w := Wrap.{ x: 1 }
+
+  // w.convert is polymorphic: fn<T>(Wrap) T
+  // T is not constrained by receiver type → ambiguous type
+  f := w.convert
+}
+--- cannot infer type for this expression
+
+=== module scope rebind
+// Rebinding a pub binding at module scope is not allowed
+pub x := 10
+x = 20
+--- cannot rebind public binding `x`
+
+=== no variants
+// A type without variants can never have a value.
+type Nothing = { }
+--- `Nothing` has no variants, so it can never have a value
+
+=== polymorphic binding
+// Error: binding a polymorphic function without a type annotation is ambiguous.
+// `id` has type fn(?0) ?0 after instantiation — the MetaVar ?0 is unsolved.
+
+fn id<A>(x: A) A { x }
+f := id   // should fail: AmbiguousType
+--- cannot infer type for this expression
+
+=== record field punning undefined var
+type User = .{ name: String }
+
+fn bad() User {
+  .{ name }
+}
+--- undefined variable `name`
+
+=== removed free parse helpers
+fn bad_int_parse() Option<Int> {
+    int_from_string("42")
+}
+
+fn bad_float_parse() Option<Float> {
+    float_from_string("3.14")
+}
+--- there is no function `int_from_string`
+--- there is no function `float_from_string`
+
+=== removed free to string helpers
+fn bad_int() String {
+    int_to_string(1)
+}
+
+fn bad_float() String {
+    float_to_string(1.0)
+}
+
+fn bad_bool() String {
+    bool_to_string(true)
+}
+
+fn bad_string() String {
+    string_to_string("x")
+}
+--- there is no function `int_to_string`
+--- there is no function `float_to_string`
+--- there is no function `bool_to_string`
+--- there is no function `string_to_string`
+
+=== type mismatch
+// Test type mismatch error
+
+fn add(x: Int, y: Int) Int {
+    x + "hello"  // Error: can't add Int and String
+}
+--- `+` does not work on `Int` and `String`
+
+=== undefined type
+// Test undefined type error
+
+fn use_missing(x: MissingType) Int {
+    0
+}
+--- undefined type `MissingType`
+
+=== undefined var
+// Test undefined variable error
+
+fn test() Int {
+    foo  // Error: foo is not defined
+}
+--- undefined variable `foo`
+
+=== variant shorthand no context
+// Variant shorthand without any type context should still fail.
+type MyError = { NotFound(String), BadInput }
+
+fn test() {
+  // No type annotation, no expected type — cannot infer which sum type
+  x := .NotFound("missing")
+}
+--- nothing here tells the type of `.NotFound`
+
+=== vector empty ambiguous
+fn no_usage() {
+  xs := []
+}
+--- cannot infer type for this expression
+
+=== wrong arity
+// Test wrong arity error
+
+fn add(x: Int, y: Int) Int {
+    x + y
+}
+
+fn main() {
+    add(1, 2, 3)  // Error: expects 2 arguments, got 3
+}
+--- wrong number of arguments: expected 2, found 3
+
+=== patterns
+type S = { A(Int), B(Float), C, D(Int) }
+fn f(s: S) Int {
+  case s { .A(n) | .D(n) => n, .B(_) | .C => 0 }
+}
+println("${f(.C)}")
+
+=== patterns (2)
+type S = { A(Int), B(Float), C, D(Int) }
+fn f(s: S) Int {
+  case s { .A(n) | .C => 1, _ => 0 }
+}
+println("${f(.C)}")
+--- this pattern does not bind `n`, but another one of the arm does
+
+=== patterns (3)
+type S = { A(Int), B(Float), C, D(Int) }
+fn f(s: S) Int {
+  case s { .A(n) | .B(n) => 1, _ => 0 }
+}
+println("${f(.C)}")
+--- `n` has another type than in the first pattern of the arm: expected Int, found Float
+
+=== patterns (4)
+type S = { A(Int), B(Float), C, D(Int) }
+fn f(s: S) Int {
+  case s { .A(_) | .B(_) => 1, .C => 0 }
+}
+println("${f(.C)}")
+--- this `case` does not handle every `S`
+
+=== patterns (5)
+type S = { A(Int), B(Float), C, D(Int) }
+fn f(s: S) Int {
+  for (a | a, b) in [(1, 2)] { println("${a}") }
+  1
+}
+println("${f(.C)}")
+--- a pattern in a loop binding has no alternatives; use `case`
+
+=== extern fn (2)
+// End-to-end test for extern function declarations.
+// Extern functions are namespaced by their module name.
+
+extern console fn log(msg: String)
+extern math fn add(a: Int, b: Int) Int
+extern env fn env_helper(x: Float) Float
+
+console.log("hello")
+result := math.add(1, 2)
+y := env.env_helper(3.14)
+
+=== extern fn unused
+// Unused extern declarations still describe required host imports.
+
+extern unused fn ping()
+
+value := 1
+
+=== extern types
+extern dom type Element
+
+extern dom {
+  fn get_element(id: String) Element
+  fn append_child(parent: Element, child: Element) Element
+}
+
+type Box<T> = .{ value: T }
+
+type App = .{
+  root: Element,
+  elements: Vector<Element>,
+  by_id: Dict<String, Element>,
+  boxed: Box<Element>,
+}
+
+fn mk_app(root_id: String, child_id: String) App {
+  root := dom.get_element(root_id)
+  child := dom.get_element(child_id)
+  elements: Vector<Element> = [root, child]
+  by_id: Dict<String, Element> = Dict.new().set("root", root).set("child", child)
+  boxed: Box<Element> = .{ value: root }
+  App.{ root: root, elements: elements, by_id: by_id, boxed: boxed }
+}
+
+fn choose_element(flag: Bool, a: Element, b: Element) Element {
+  if flag { a } else { b }
+}
+
+app := mk_app("root", "child")
+chosen := choose_element(true, app.root, app.elements[1])
+dom.append_child(app.boxed.value, chosen)
+
+=== extern types nullable
+extern dom type Element
+
+extern dom {
+  fn get_element(id: String) Element
+  fn has_element(id: String) Bool
+  fn same_node(a: Element, b: Element) Bool
+  fn query_selector(el: Element, sel: String) Element?
+  fn set_parent(child: Element, parent: Element?) Void
+}
+
+// Option<ExternRef> as function parameter and return type
+fn maybe_get(id: String) Element? {
+  if dom.has_element(id) {
+    .Some(dom.get_element(id))
+  } else {
+    .None
+  }
+}
+
+// Pattern matching on Option<ExternRef>
+fn describe(el: Element?) String {
+  case el {
+    .None => "nothing",
+    .Some(e) => "found",
+  }
+}
+
+// try sugar with Option<ExternRef>
+fn require_element(id: String) Element? {
+  el := try maybe_get(id)
+  .Some(el)
+}
+
+// Option<ExternRef> in record fields
+type SearchResult = .{
+  target: Element?,
+  fallback: Element,
+}
+
+fn search(root_id: String, target_id: String) SearchResult {
+  root := dom.get_element(root_id)
+  target := maybe_get(target_id)
+  .{ target: target, fallback: root }
+}
+
+// Option<ExternRef> in Vector
+fn find_elements(ids: Vector<String>) Vector<Element?> {
+  collect id in ids { maybe_get(id) }
+}
+
+// Extern fn returning Element? at the import boundary
+fn find_child(parent: Element, selector: String) Element? {
+  dom.query_selector(parent, selector)
+}
+
+// Exercise the codegen: bind locals, thread through functions
+result := maybe_get("root")
+msg := describe(result)
+sr := search("root", "missing")
+println(describe(sr.target))
+child := find_child(dom.get_element("root"), ".item")
+println(describe(child))
+// Extern fn with Element? parameter at the import boundary
+dom.set_parent(dom.get_element("root"), .None)
+
+=== alias circle itself
+type Loop = Loop
+
+fn f(x: Loop) Int {
+  1
+}
+--- circular type alias: `Loop`
+
+=== alias circle two
+type First = Second
+
+type Second = Vector<First>
+
+fn f(x: First) Int {
+  1
+}
+--- circular type alias: `First`
+--- circular type alias: `Second`
+
+=== alias circle view
+type I64View = I64View
+
+fn f(x: I64View) Int {
+  1
+}
+--- circular type alias: `I64View`
+
+=== alias circle parameter
+type Many<T> = Vector<T>
+
+type T = Many<Int>
+
+fn f(xs: T) T {
+  xs
+}

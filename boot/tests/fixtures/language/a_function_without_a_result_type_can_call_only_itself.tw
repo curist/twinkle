@@ -1,0 +1,9 @@
+fn stop(n: Int) {
+  if n == 0 { error("stopped") } else { stop(n - 1) }
+}
+
+fn text(s: String) String { if s == "" { stop(2) } else { s } }
+
+fn number(n: Int) Int { if n == 0 { stop(2) } else { n } }
+
+println("${text("a")} ${number(3)}")

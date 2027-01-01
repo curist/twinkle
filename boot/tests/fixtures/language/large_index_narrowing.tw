@@ -1,0 +1,4 @@
+// Tests index narrowing path.
+
+xs: Vector<Int> = [42, 99]
+println("${xs[0]}")

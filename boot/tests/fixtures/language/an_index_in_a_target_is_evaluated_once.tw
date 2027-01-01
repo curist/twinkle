@@ -1,0 +1,37 @@
+type Row = .{ cells: Vector<Int>, name: String }
+
+trace := Cell.new("")
+
+fn at(i: Int) Int {
+  trace.set("${trace.get()}${i}")
+  i
+}
+
+fn run() String {
+  grid := [[1, 2], [3, 4]]
+  grid[at(1)][at(0)] = at(9)
+  rows := [Row.{ cells: [1, 2], name: "a" }]
+  rows[at(0)].cells[at(1)] = at(8)
+  lists := [[1]]
+  lists[at(0)] = .append(at(7))
+  "${grid} ${rows[0].cells} ${lists}"
+}
+
+fn rebound() String {
+  grid := [[1, 2], [3, 4]]
+  i := 0
+  grid[i][{
+    i = 1
+    0
+  }] = 7
+  kept := [1, 2]
+  kept[0] = {
+    kept = [3, 4]
+    5
+  }
+  "${grid} ${i} ${kept}"
+}
+
+println(run())
+println(rebound())
+println(trace.get())

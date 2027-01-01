@@ -1,0 +1,6 @@
+2:11: error: unterminated string literal
+3:1: error: expected ',' or ')' in call arguments
+4:1: error: expected expression
+4:1: error: expected ',' or ')' in call arguments
+4:1: error: expected ')' after call arguments
+4:1: error: expected '}' to close block

@@ -1,0 +1,12 @@
+// Reading accumulator inside loop body blocks builder rewrite.
+
+fn make() Vector<Int> {
+    xs: Vector<Int> = []
+    for x in [1, 2, 3] {
+        println("${xs.len()}")
+        xs = xs.append(x)
+    }
+    xs
+}
+
+println("${make().len()}")

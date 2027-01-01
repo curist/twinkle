@@ -1,9 +1,11 @@
-//! A variant with one payload can be written without it. The payload is then `Void`.
+//! A variant with one payload can be written without it. The payload is then `Void`. What programs
+//! do with it is in fixtures/language/void_payload.tw.
 
 use @std.testing.assert
 
 use compiler.ir_print.{render_core_module}
 use tests.helpers.codegen_harness
+use tests.helpers.printing_programs
 use tests.helpers.programs
 use tests.helpers.quick_fixes
 
@@ -60,16 +62,19 @@ fn same_code(short: String, long: String) Void!String {
   )
 }
 
-test "the program that stage0 runs too prints what is expected" {
-  try codegen_harness.check_shared_program("void_payload")
+test "such a program prints what is expected" {
+  program := try printing_programs.find("language/void_payload.tw")
+  try program.check()
 }
 
 test "a payload starts on the line of its variant" {
-  try codegen_harness.check_shared_program("payload_line")
+  program := try printing_programs.find("language/payload_line.tw")
+  try program.check()
 }
 
-test "has a text in both compilers" {
-  try codegen_harness.check_shared_program("void_text")
+test "has a text" {
+  program := try printing_programs.find("language/void_text.tw")
+  try program.check()
 }
 
 test "goes through tasks and channels" {

@@ -1,0 +1,43 @@
+type Field = .{ name: String, size: Int }
+
+at := 1
+limit := 7
+some: Int? = .Some(4)
+double := fn(n: Int) { n * 2 }
+count := Cell.new(0)
+
+fn resize(fields: Vector<Field>) Vector<Field> {
+  fields[at].size = limit
+  fields
+}
+
+fn next_limit() Int {
+  c := Cell.new(limit)
+  c.update(fn(n) { n + 1 })
+  c.get()
+}
+
+fn show_some() String {
+  case some {
+    .Some(n) => "some ${n}",
+    .None => "none",
+  }
+}
+
+fn doubled() Int {
+  f := Cell.new(double)
+  g := f.get()
+  g(limit)
+}
+
+fn bump() Void {
+  add := fn() { count.set(count.get() + limit) }
+  add()
+  add()
+}
+
+fields := resize([.{ name: "a", size: 0 }, .{ name: "b", size: 0 }])
+bump()
+count.update(fn(n) { n + 1 })
+println("${fields[0].size} ${fields[1].size}")
+println("${next_limit()} ${show_some()} ${doubled()} ${count.get()}")

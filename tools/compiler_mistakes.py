@@ -59,8 +59,7 @@ def run(compiler, tests, seconds=None, mistake=()):
         boot = Path(folder) / 'boot'
         shutil.copytree(ROOT / 'boot', boot)
         # Some suites read these programs.
-        for programs in ('tests/run', 'examples'):
-            shutil.copytree(ROOT / programs, Path(folder) / programs)
+        shutil.copytree(ROOT / 'examples', Path(folder) / 'examples')
         suites, files = [t for t in tests if not in_blocks(t)], [t for t in tests if in_blocks(t)]
         commands = []
         if suites:

@@ -1,0 +1,85 @@
+//! The programs under `fixtures` that print something, with what they have to print: `fixtures/expected_output.txt`.
+//! There a line `== path` starts the output of the program at that path.
+
+use @std.fs
+use @std.testing.assert
+
+use commands.common.{format_compile_error}
+use lib.module.loader
+use tests.helpers.programs
+
+pub type PrintingProgram = .{ path: String, source: String, output: String }
+
+pub fn fixtures_dir() String {
+  "${loader.find_project_root("boot")}/tests/fixtures"
+}
+
+pub fn all() Vector<PrintingProgram>!String {
+  out: Vector<PrintingProgram> = []
+  for expected in try expected_outputs() {
+    out = .append(try expected.with_source())
+  }
+  .Ok(out)
+}
+
+pub fn find(path: String) PrintingProgram!String {
+  outputs := try expected_outputs()
+  found := try outputs.find(fn(o) { o.path == path }).ok_or("no output for ${path}")
+  found.with_source()
+}
+
+fn with_source(expected: Expected) PrintingProgram!String {
+  source := try fs
+    .read_text("${fixtures_dir()}/${expected.path}")
+    .map_err(fn(_) {
+      "cannot read ${expected.path}"
+    })
+  .Ok(.{ path: expected.path, source, output: expected.output })
+}
+
+/// Run the program, and compare what it prints, but for blank space at the end.
+pub fn check(program: PrintingProgram) Void!String {
+  path := "${fixtures_dir()}/${program.path}"
+  compiled := try programs
+    .compile_text_to_run(path, gathering(program.source))
+    .map_err(format_compile_error)
+  code := programs.run(programs.runnable(compiled), [program.output.trim_end()])
+  assert.equal(code, 0)
+}
+
+type Expected = .{ path: String, output: String }
+
+fn expected_outputs() Vector<Expected>!String {
+  text := try fs
+    .read_text("${fixtures_dir()}/expected_output.txt")
+    .map_err(fn(_) { "cannot read the expected output" })
+  out: Vector<Expected> = []
+  for part in "\n${text}".split("\n== ").drop_first() {
+    (path, output) := case part.index_of("\n") {
+      .Some(end) => (part.slice(0, end), part.slice(end + 1, part.len())),
+      .None => (part, ""),
+    }
+    out = .append(.{ path, output })
+  }
+  .Ok(out)
+}
+
+// The program gathers what it would print, and exits with 1 if that is not its argument.
+fn gathering(src: String) String {
+  start :=
+    \\use @std.proc
+    \\said := Cell.new("")
+    \\fn say_part<T: Stringify>(x: T) Void { said.set(said.get().concat(x.to_string())) }
+    \\fn say<T: Stringify>(x: T) Void { say_part(x) say_part("\n") }
+    \\
+
+  end :=
+    \\
+    \\if proc.args()[0] != said.get().trim_end() {
+    \\  println("printed:\n".concat(said.get()))
+    \\  proc.exit(1)
+    \\}
+    \\
+
+  "${start}${src.replace("println(", "say(").replace("print(", "say_part(")}${end}"
+}

@@ -1,0 +1,17 @@
+fn show(r: Range) Void {
+  plain := ""
+  for x in r { plain = "${plain}${x} " }
+  indexed := ""
+  for x, i in r { indexed = "${indexed}${x}:${i} " }
+  println("${plain}| ${indexed}| ${collect x, i in r { "${x}:${i}" }}")
+}
+
+show(range_step(6, 0, -2))
+show(range_step(7, 0, -3))
+show(range_step(0, 7, 3))
+show(range_step(-1, -4, -1))
+for x, i in range_step(9, 0, -1) {
+  if x == 8 { continue }
+  if x == 5 { break }
+  print("${x}:${i} ")
+}

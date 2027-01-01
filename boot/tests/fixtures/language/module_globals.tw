@@ -1,0 +1,19 @@
+pi := 3
+greeting := "hello"
+
+fn double_pi() Int {
+    pi * 2 * 13
+}
+
+fn make_greeting(suffix: String) String {
+    "${greeting} ${suffix}"
+}
+
+fn count_items() Int {
+    xs := [10, 20, 30]
+    xs.len()
+}
+
+println("${double_pi()}")
+println(make_greeting("world"))
+println("${count_items()}")

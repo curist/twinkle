@@ -186,7 +186,7 @@ test "drops all braces around the value of an arm at once" {
 }
 
 test "keeps the programs of the repository" {
-  for dir in ["tests/run", "examples"] {
+  for dir in ["boot/tests/fixtures/language", "examples"] {
     entries := try fs
       .list_dir(dir)
       .map_err(fn(_) {

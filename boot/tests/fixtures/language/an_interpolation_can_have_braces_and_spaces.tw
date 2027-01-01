@@ -1,0 +1,5 @@
+type Named = .{ name: String, n: Int }
+
+fn show(x: Named) String { "${x.name}${x.n}" }
+
+println("${ show(.{ name: "", n: 1 }) }|${show(Named.{ name: "}", n: 2 })}|${ { 3 } }!")

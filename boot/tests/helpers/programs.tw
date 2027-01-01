@@ -4,6 +4,7 @@
 //! whole test run. Nothing that a program adds is kept: each one starts from the same values.
 //! A test about how a compilation starts, or about what it keeps, uses `pipeline` itself.
 
+use @std.path.{dirname}
 use @std.proc
 
 use commands.from_memory.{this_machine}
@@ -13,9 +14,14 @@ use compiler.codegen.codegen.{Runtime}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.native.make_image.{make_image}
 use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.imports
 use compiler.module_compiler
 use compiler.pipeline
+use compiler.program_steps
 use compiler.query.analyze
+use lib.module.loader
+use lib.source.identity
+use lib.source.overlay
 
 /// What a compilation knows of the prelude, for tests that analyze programs.
 pub prelude := pipeline.known_prelude()
@@ -105,6 +111,26 @@ pub fn compile_to_run(src: String) Result<PipelineArtifacts, String> {
 /// The program in the file `path` and the modules that it uses, for `runnable`.
 pub fn compile_entry_to_run(path: String) Result<PipelineArtifacts, CompileError> {
   module_compiler.compile_entry_for(prelude, path, target)
+}
+
+/// Like `compile_entry_to_run`, but the file `path` is taken to have the text `src`.
+pub fn compile_text_to_run(path: String, src: String) Result<PipelineArtifacts, CompileError> {
+  root := loader.find_project_root(dirname(path))
+  entry := identity.from_path(
+    imports.canonical_module_path(path, imports.make_canonical_roots(root)),
+  )
+  sources := overlay.empty().put(.{ identity: entry, text: src, version: .None })
+  base := analyze.with_base_env(prelude)
+  state := analyze.new_state(base.env, base.store, sources, root).with_tests(.LeftOut)
+  program_steps.compile(fn() {
+    module_compiler
+      .lower(entry, state, target)
+      .map_err(fn(result) {
+        .Diagnostics(
+          .{ diagnostics: result.diagnostics.concat(result.program_errors), env: result.env },
+        )
+      })
+  })
 }
 
 /// The program for `run`, which can run it several times.
