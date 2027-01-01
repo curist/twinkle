@@ -13,41 +13,42 @@ type Widths = .{
   bits: Vector<Int>,
   changes: Vector<Int>,
   constants: Vector<Int?>,
-  has_changed: Bool,
+  // A block that comes earlier has to be looked at again.
+  goes_back: Bool,
 }
 
 /// By value. First all are taken to need no bits, and then each gets those that it needs, until nothing changes. A number of 32 bits counts without its
-/// sign, so it never needs more than 32.
+/// sign, so it never needs more than 32. Values are made before they are used in the order of the blocks, so only jumps back make another round necessary.
 pub fn widths(f: Function) Vector<Int> {
   w := Widths.{
     bits: Vector.make(f.kinds.len(), 0),
     changes: Vector.make(f.kinds.len(), 0),
     constants: Vector.make(f.kinds.len(), .None),
-    has_changed: true,
+    goes_back: true,
   }
   for p in f.blocks[0].params {
-    w.bits[p.id] = all_of(f.kind_of(p))
+    w.bits[p.id] = all_of(f.kinds[p.id])
   }
-  for b in f.blocks {
-    for s in b.steps {
-      case s.op {
-        .ConstInt(n) => w.constants[s.results[0].id] = .Some(n),
-        _ => {},
-      }
-    }
-  }
-  for w.has_changed {
-    w.has_changed = false
-    for b in f.blocks {
+  for w.goes_back {
+    w.goes_back = false
+    for b, at in f.blocks {
       for s in b.steps {
-        for v in s.results {
-          w = .needs(f.kind_of(v), v, w.of(f, f.kind_of(v), s.op))
+        case s.op {
+          .ConstInt(n) => {
+            w.constants[s.results[0].id] = .Some(n)
+            w.bits[s.results[0].id] = bits_of(n).min(all_of(f.kinds[s.results[0].id]))
+          },
+          _ => {
+            for v in s.results {
+              w = .needs(f.kinds[v.id], v, w.of(all_of(f.kinds[v.id]), s.op), false)
+            }
+          },
         }
       }
       case b.end {
         .Go(jump) => {
           for p, i in f.blocks[jump.to.id].params {
-            w = .needs(f.kind_of(p), p, w.bits[jump.args[i].id])
+            w = .needs(f.kinds[p.id], p, w.bits[jump.args[i].id], jump.to.id <= at)
           }
         },
         _ => {},
@@ -57,7 +58,7 @@ pub fn widths(f: Function) Vector<Int> {
   w.bits
 }
 
-fn needs(w: Widths, kind: Kind, v: Value, bits: Int) Widths {
+fn needs(w: Widths, kind: Kind, v: Value, bits: Int, is_back: Bool) Widths {
   if bits <= w.bits[v.id] {
     return w
   }
@@ -67,7 +68,7 @@ fn needs(w: Widths, kind: Kind, v: Value, bits: Int) Widths {
   } else {
     bits
   }
-  w.has_changed = true
+  w.goes_back = w.goes_back or is_back
   w
 }
 
@@ -91,24 +92,22 @@ pub fn bits_of(n: Int) Int {
   bits
 }
 
-fn of(w: Widths, f: Function, kind: Kind, op: Op) Int {
-  all := all_of(kind)
-  of := fn(v: Value) Int { w.bits[v.id] }
+/// `all` is how many bits the kind has.
+fn of(w: Widths, all: Int, op: Op) Int {
   found := case op {
-    .ConstInt(n) => bits_of(n),
-    .Calculate(how, a, b) => w.of_result(how, all, a, b),
-    .Convert(.WithZeros, a) => of(a),
+    .Calculate(how, a, b) => w.of_result(how, all, w.bits[a.id], w.bits[b.id], b),
+    .Convert(.WithZeros, a) => w.bits[a.id],
     // Those with the highest of 32 bits are negative.
-    .Convert(.WithSign, a) => if of(a) < 32 {
-      of(a)
+    .Convert(.WithSign, a) => if w.bits[a.id] < 32 {
+      w.bits[a.id]
     } else {
       all
     },
-    .Convert(.LowerHalf, a) => of(a),
+    .Convert(.LowerHalf, a) => w.bits[a.id],
     .Convert(.CountOnes, _) => 6,
     .Compare(_, _, _) => 1,
     .Overflows(_, _, _) => 1,
-    .Either(_, a, b) => of(a).max(of(b)),
+    .Either(_, a, b) => w.bits[a.id].max(w.bits[b.id]),
     .Read(_, width, _, _) => of_width(width),
     .ReadCell(_, width) => of_width(width),
     .Swap(_, _, _, _) => 1,
@@ -126,44 +125,52 @@ fn of_width(width: Width) Int {
   }
 }
 
-/// `all` is how many bits the kind has. What is not negative needs fewer.
-fn of_result(w: Widths, how: Arithmetic, all: Int, a: Value, b: Value) Int {
-  (x, y) := (w.bits[a.id], w.bits[b.id])
-  known := x < all and y < all
-  known_shift := w.constants[b.id].map(fn(n) { n & all - 1 })
-  fits := fn(bits: Int) Int {
-    if known and bits < all {
-      bits
-    } else {
-      all
-    }
-  }
+/// `x` and `y` are the bits of the operands. Only what has fewer than `all` is not negative.
+fn of_result(w: Widths, how: Arithmetic, all: Int, x: Int, y: Int, b: Value) Int {
+  fit := x < all and y < all
   case how {
-    .Add => fits(x.max(y) + 1),
-    .Mul => fits(x + y),
     .And => x.min(y),
     .Or => x.max(y),
     .Xor => x.max(y),
-    .DivSigned => fits(x),
-    // Less than the divisor, and no more than the other one.
-    .RemSigned => fits(x.min(y)),
-    .ShiftLeft => case known_shift {
-      .Some(n) => if x + n < all {
-        x + n
-      } else {
-        all
-      },
-      .None => all,
-    },
-    .ShiftRight => if x < all {
-      x - known_shift.unwrap_or(0).min(x)
+    .Add => if fit {
+      x.max(y) + 1
     } else {
       all
     },
-    .ShiftRightUnsigned => case known_shift {
-      .Some(n) => x - n.min(x),
-      .None => x,
+    .Mul => if fit {
+      x + y
+    } else {
+      all
     },
     .Sub => all,
+    .DivSigned => if fit {
+      x
+    } else {
+      all
+    },
+    // Less than the divisor, and no more than the other one.
+    .RemSigned => if fit {
+      x.min(y)
+    } else {
+      all
+    },
+    .ShiftLeft => case w.constants[b.id] {
+      .Some(n) => x + (n & all - 1),
+      .None => all,
+    },
+    .ShiftRight => if x < all {
+      x - w.shift(all, b).min(x)
+    } else {
+      all
+    },
+    .ShiftRightUnsigned => x - w.shift(all, b).min(x),
+  }
+}
+
+/// How far at least.
+fn shift(w: Widths, all: Int, b: Value) Int {
+  case w.constants[b.id] {
+    .Some(n) => n & all - 1,
+    .None => 0,
   }
 }

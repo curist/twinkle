@@ -1,0 +1,81 @@
+// Results that do not fit an `Int`. The functions are so small that they are in place of their calls, or have no frame of their own, and still are in
+// the trace.
+use @std.proc
+
+largest := 9223372036854775807
+
+fn plus(a: Int, b: Int) Int {
+  a + b
+}
+
+fn minus(a: Int, b: Int) Int {
+  a - b
+}
+
+fn times(a: Int, b: Int) Int {
+  a * b
+}
+
+fn negated(a: Int) Int {
+  -a
+}
+
+fn two_more(a: Int) Int {
+  plus(a, 1) + 1
+}
+
+fn with_itself(a: Int, rounds: Int) Int {
+  for _ in 0..rounds {
+    a = a + a
+  }
+  a
+}
+
+fn not_used(a: Int) Int {
+  b := a * 3
+  7
+}
+
+fn work(a: Int) Int {
+  Task.yield()
+  two_more(a)
+}
+
+fn wait_for(a: Int) Int {
+  t := Task.spawn(fn() { work(a) })
+  t.await() + 1
+}
+
+// From the arguments, so that the compiler does not know it.
+one := proc.args().len() - 1
+kind := proc.args()[1]
+println("before ${kind}")
+cond {
+  kind == "a sum" => println(plus(largest, one)),
+  kind == "a difference" => println(minus(-largest, 1 + one)),
+  kind == "a product" => println(times(largest / 2, 2 + one)),
+  kind == "a negated number" => println(negated(-largest - one)),
+  kind == "the first of two" => println(two_more(largest - 1 + one)),
+  kind == "the second of two" => println(two_more(largest - one)),
+  kind == "in a loop" => println(with_itself(one, 100)),
+  kind == "not used" => println(not_used(largest - one)),
+  kind == "in a function value" => println([1, largest, one].fold(0, fn(sum, n) { sum + n })),
+  kind == "at the top" => println(largest + one),
+  kind == "in a task" => println(wait_for(largest)),
+  kind == "in a task that nobody waits for" => {
+    t := Task.spawn(fn() { work(largest) })
+    Task.yield()
+    Task.yield()
+  },
+  kind == "caught" => {
+    t := Task.spawn(fn() { work(largest - one) })
+    case t.try_await() {
+      .Ok(n) => println(n),
+      .Err(e) => println("caught ${e}"),
+    }
+
+    // The program goes on, and this one has a trace of its own.
+    println(times(largest, 1 + one))
+  },
+  _ => println("no such case"),
+}
