@@ -6,6 +6,7 @@ many have the same name and methods of the same names. Some say themselves how t
 written. The statements update values under several names, send them through helpers, recursion, closures, cells and
 tasks, and compare them. The model has values that cannot change, and knows no difference between a record with one
 field and any other."""
+import json
 import random
 
 from case import Program, Ran
@@ -270,14 +271,19 @@ def as_text(t, v):
     if isinstance(t, Record):
         return t.own['to_string'] + as_text(t.fields[0][1], v[0])
     if isinstance(t, Vector):
-        return f'[{", ".join(as_text(t.of, x) for x in v)}]'
+        return f'[{", ".join(as_part(t.of, x) for x in v)}]'
     if isinstance(t, Option):
-        return f'Some({as_text(t.of, v[0])})' if v else 'None'
+        return f'Some({as_part(t.of, v[0])})' if v else 'None'
     if isinstance(t, Result):
-        return f'{["Ok", "Err"][v[0]]}({as_text(t.of[v[0]], v[1])})'
+        return f'{["Ok", "Err"][v[0]]}({as_part(t.of[v[0]], v[1])})'
     if isinstance(t, Pair):
-        return f'({as_text(t.of[0], v[0])}, {as_text(t.of[1], v[1])})'
+        return f'({as_part(t.of[0], v[0])}, {as_part(t.of[1], v[1])})'
     return str(v)
+
+
+def as_part(t, v):
+    """Its text inside of another value: a string is there as in source code."""
+    return json.dumps(v, ensure_ascii=False) if t is STRING else as_text(t, v)
 
 
 def steps(t, v):
@@ -581,7 +587,7 @@ class Generator:
             x, t, v = self.r.choice(found)
             self.lines.append(f'println("${{{x}}} ${{[{x}]}} ${{through({x})}}")')
             text = as_text(t, v)
-            self.printed.append(f'{text} [{text}] {text}')
+            self.printed.append(f'{text} [{as_part(t, v)}] {text}')
 
     def sort(self):
         types = [t for t in self.types if isinstance(t, Record) and 'compare' in t.own and len(t.fields) == 1]
