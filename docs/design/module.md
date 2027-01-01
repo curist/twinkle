@@ -281,7 +281,7 @@ The environment of a module (`ResolvedEnv`) has three parts:
 - `known`: the tables of the imported modules and of all that they rest on. The checker finds the definition and the methods of a type there, also if the module has no name for the type.
 
 So a name in the source never leads to something that is not imported, and a value always has its methods. A name stands for what the module declares, then for what it imports, then for what the prelude has. Each of these is
-bound after the one that it hides. Of several prelude modules with a function of one name, the first one keeps it.
+bound after the one that it hides. The functions of the prelude are methods only. The few that have a name of their own are in `free_functions` of `base_env.tw`.
 
 `known` often has more than any value of the module can lead to, since a module comes as a whole. `types_in_reach` are those that a value can have, for the lists of an editor. They are ordered by their names, and those of one name by their modules, so that a list follows from the source alone.
 

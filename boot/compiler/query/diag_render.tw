@@ -168,7 +168,11 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
     },
     .UndefinedVar(d) => .{
       severity: .Error,
-      title: "undefined variable `${d.name}`",
+      title: if d.is_called {
+        "there is no function `${d.name}`"
+      } else {
+        "undefined variable `${d.name}`"
+      },
       labels: [primary(d.span, .None)],
       help_lines: name_help(d.name, d.hint),
     },
@@ -775,9 +779,22 @@ fn name_help(name: String, hint: NameHint) Vector<String> {
     .Assigned => [
       "`${name} := ...` declares a variable, and `=` only gives a new value to one that is there",
     ],
+    .MethodOfArgument(m) => {
+      receiver := m.argument.unwrap_or("value")
+      more := if m.has_more {
+        "..."
+      } else {
+        ""
+      }
+      ["`${name}` is a method: write `${receiver}.${name}(${more})`"]
+    },
     .Similar(other) => case other_languages.word_help(name) {
       .Some(text) => [text],
       .None => ["did you mean `${other}`?"],
+    },
+    .Method => case other_languages.word_help(name) {
+      .Some(text) => [text],
+      .None => ["`${name}` is a method: `fn(x) { x.${name}() }` is a function that calls it"],
     },
     .NoHint => case other_languages.word_help(name) {
       .Some(text) => [text],
@@ -983,7 +1000,9 @@ test "TypeMismatch: primary label contains expected and found types" {
 }
 
 test "UndefinedVar: title contains the variable name" {
-  kind := DiagKind.Error(.UndefinedVar(.{ span: s(4, 7), name: "foo", hint: .NoHint }))
+  kind := DiagKind.Error(
+    .UndefinedVar(.{ span: s(4, 7), name: "foo", hint: .NoHint, is_called: false }),
+  )
   r := to_report(kind, no_names)
 
   case r.severity {
@@ -1215,7 +1234,9 @@ test "type names within other types come from the snapshot" {
 }
 
 test "primary label span matches the diagnostic span" {
-  kind := DiagKind.Error(.UndefinedVar(.{ span: s(7, 14), name: "bar", hint: .NoHint }))
+  kind := DiagKind.Error(
+    .UndefinedVar(.{ span: s(7, 14), name: "bar", hint: .NoHint, is_called: false }),
+  )
   r := to_report(kind, no_names)
   try assert.equal(r.labels[0].span.start(), 7)
   try assert.equal(r.labels[0].span.end(), 14)

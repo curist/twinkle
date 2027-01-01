@@ -1141,6 +1141,11 @@ found; otherwise the entry file's directory is the root (single-file scripts).
 `println`, `Vector`, `Dict`, `Set`, `String`, `Range`, etc.) is always implicitly
 in scope — no `use` needed. Richer stdlib modules require an explicit `use @...`.
 
+The functions of the prelude are methods of its types: `xs.len()`, or `Vector.len` as a value. `len(xs)`
+is an error. These functions are called by their name alone: `print`, `println`, `eprint`, `eprintln`
+and `error`, which take any value that has a text, and `range`, `range_from` and `range_step`, which
+make a `Range` from numbers.
+
 **Aliasing** is required when two imports share the same last-segment name;
 importing two same-identifier modules without `as` is a compile-time error:
 
@@ -1244,7 +1249,7 @@ Wildcard imports (`use foo.*`) will never be supported.
 
 * A function or top-level binding of the module hides an imported function or value of the
   same name. It is still available through its module: `use e` and `e.x`.
-* An imported function or value hides a prelude function of the same name.
+* An imported function or value hides a prelude function of the same name, such as `error`.
 * Declaring a type with the name of an imported type is a compile-time error.
 * So is giving one name to two imported things, of two modules or of one, as in
   `use e.{x, y as x}`. Importing the same thing twice is allowed, and so is importing one

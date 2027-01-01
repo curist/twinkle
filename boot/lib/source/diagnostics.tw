@@ -39,6 +39,10 @@ pub type NameHint = {
   Assigned,
   // There is a module `@std.name`, and the name is used as one.
   LibraryModule,
+  // It is called, and is a method of its first argument.
+  MethodOfArgument(.{ argument: String?, has_more: Bool }),
+  // It is used as a value, and is a method.
+  Method,
 }
 
 /// Something that is written as in another language, and not valid here.
@@ -149,7 +153,7 @@ pub type ErrorDiag = {
   WantedWholeLiteral(.{ span: Span, expected: MonoType, value: Float }),
   // An `Int` literal where a `Float` is expected.
   WantedFloatLiteral(.{ span: Span, value: Int }),
-  UndefinedVar(.{ span: Span, name: String, hint: NameHint }),
+  UndefinedVar(.{ span: Span, name: String, hint: NameHint, is_called: Bool }),
   UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
@@ -408,7 +412,7 @@ test "has_errors is true when any error present" {
 }
 
 test "has_errors is true when errors mixed with warnings" {
-  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x", hint: .NoHint }))
+  e := DiagKind.Error(.UndefinedVar(.{ span: s(0, 3), name: "x", hint: .NoHint, is_called: false }))
   w := DiagKind.Warning(.UnusedImport(.{ span: s(4, 9), binding: "unused", acts_on_load: false }))
   try assert.is_true(has_errors([w, e]))
 }
@@ -420,7 +424,9 @@ test "span from Error.ParseError" {
 }
 
 test "span from Error.UndefinedVar" {
-  k := DiagKind.Error(.UndefinedVar(.{ span: s(5, 8), name: "foo", hint: .NoHint }))
+  k := DiagKind.Error(
+    .UndefinedVar(.{ span: s(5, 8), name: "foo", hint: .NoHint, is_called: false }),
+  )
   try assert.equal(k.span().start(), 5)
   try assert.equal(k.span().end(), 8)
 }

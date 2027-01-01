@@ -447,7 +447,7 @@ test "many rounds without a type for all calls" {
 
 // The names of the parameters that the checker adds are not those of the program.
 test "type parameters with unusual names" {
-  for name in ["_T", "_Tag", "_T2", "T"] {
+  for name in ["T_", "Tag", "T2", "T"] {
     try assert_exits(
       "fn make<${name}>(x: ${name}, n: Int) { if n == 0 { ([x], []) } else { make(x, n - 1) } }\nfn run() Int { make(7, 1)._0[0] + make(\"a\", 2)._1.append(\"ab\")[0].len() }\nproc.exit(run())\n",
       9,

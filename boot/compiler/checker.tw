@@ -344,7 +344,40 @@ fn lookup_local(ctx: InferCtx, name: String) MonoType? {
 
 fn undefined_variable(ctx: InferCtx, name: String, span: Span) DiagKind {
   locals := ctx.locals.flat_map(fn(frame) { frame.keys() })
-  .Error(.UndefinedVar(.{ span, name, hint: name_hints.for_value(ctx.env, name, locals) }))
+  .Error(
+    .UndefinedVar(
+      .{ span, name, hint: name_hints.for_value(ctx.env, name, locals), is_called: false },
+    ),
+  )
+}
+
+// The same error for a name that is called. `arg_tys` are the types of the arguments.
+fn undefined_function(
+  ctx: InferCtx,
+  d: DiagKind,
+  callee: Expr,
+  args: Vector<Expr>,
+  arg_tys: Vector<MonoType>,
+) DiagKind {
+  case (callee.kind, d) {
+    (.Ident(name), .Error(.UndefinedVar(u))) => {
+      // One with an uppercase letter is meant to be a variant.
+      u.is_called = !name[0].is_upper()
+
+      if arg_tys.len() > 0 and name_hints.has_method(ctx.env, written(arg_tys[0], ctx.subst), name) {
+        argument: String? = case args[0].kind {
+          .Ident(n) => .Some(n),
+          _ => .None,
+        }
+        u.hint = .MethodOfArgument(.{ argument, has_more: args.len() > 1 })
+      } else if u.hint == .Method {
+        u.hint = .NoHint
+      }
+
+      .Error(.UndefinedVar(u))
+    },
+    _ => d,
+  }
 }
 
 // The same for the left side of an assignment.
@@ -354,7 +387,7 @@ fn undefined_target(ctx: InferCtx, name: String, span: Span) DiagKind {
     .Some(similar) => .Similar(similar),
     .None => .Assigned,
   }
-  .Error(.UndefinedVar(.{ span, name, hint }))
+  .Error(.UndefinedVar(.{ span, name, hint, is_called: false }))
 }
 
 // Whether a function called `name` takes a value of type `ty` first.
@@ -3186,6 +3219,7 @@ fn synth_call_general(
 
   // Without a function type to check them against, the arguments give the parameter types.
   arg_tys: Vector<MonoType> = []
+  callee_errors := diags.len()..cur_diags.len()
   is_failed := cur_ctx.is_from_failed(callee_ty)
 
   for arg in args {
@@ -3210,6 +3244,10 @@ fn synth_call_general(
     } else {
       arg_tys = .append(ar.ty)
     }
+  }
+
+  for i in callee_errors {
+    cur_diags[i] = cur_ctx.undefined_function(cur_diags[i], callee, args, arg_tys)
   }
 
   if callee_ty == .Never {
