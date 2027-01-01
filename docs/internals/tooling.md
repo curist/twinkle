@@ -187,6 +187,13 @@ on, the check that is due or running is brought to its end, and another one foll
 With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
 themselves, with any client, since an edit at an old place would destroy a file.
 
+#### Inside of expressions
+
+What an editor asks for at a place or for a whole file (hints, folding, signature help, definitions, completion) goes over the syntax
+tree. Only `fold_parts` and `fold_stmt` in `boot/compiler/ast.tw` say what is inside of an expression or a statement. A search for the first
+answer goes through `boot/compiler/query/find_inside.tw`, which uses them. A query adds only what is special to it, and a new kind of expression
+works everywhere at once. `boot/tests/programs/inside_expressions.tw` asks each question inside of each kind, so add a new one there.
+
 #### References of a variant
 
 At the declaration of a variant, find references also lists the patterns that take it without its name: `_`, or a variable, where
