@@ -106,6 +106,10 @@ test "signature help shows the parameter that the name is of" {
     // While the call is not complete, or the text cannot be read.
     ("x := area(is_open: §", "is_open: Bool"),
     ("x := area(1, is_open: true, §", "height: Int"),
+    // A comma within an argument does not separate those of this call.
+    ("x := area(area(1, 2, true), §2, true)", "height: Int"),
+    ("x := area([1, 2].len(), §2, true)", "height: Int"),
+    ("x := area(area(is_open: true, 1, 2), §2, true)", "height: Int"),
     // A comma in a text or a comment separates nothing.
     ("x := area(\"a, b\".len(), §2, true)", "height: Int"),
     ("x := area(1, // a, b\n  §2, true)", "height: Int"),
