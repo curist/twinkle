@@ -1,7 +1,6 @@
 # @twinkle-lang/twinkle
 
-Twinkle is a statically typed, value-oriented language targeting Wasm GC. This
-package ships both the `twk` command-line compiler and an embeddable JS library
+Twinkle is a statically typed language with immutable values. It compiles to WebAssembly GC and to native programs. This package ships both the `twk` command-line compiler and an embeddable JS library
 for compiling and running Twinkle programs from Node.js.
 
 ## Install

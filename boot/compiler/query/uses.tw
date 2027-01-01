@@ -17,7 +17,14 @@ pub opaque type Uses = .{
 pub type Use = .{ place: Span, role: OccurrenceRole }
 
 // Their positions stand for them in `kinds`.
-roles: Vector<OccurrenceRole> = [.Declaration, .Reference, .Write, .Import, .Shorthand]
+roles: Vector<OccurrenceRole> = [
+  .Declaration,
+  .Reference,
+  .Write,
+  .Import,
+  .Shorthand,
+  .ShorthandName,
+]
 
 fn number_of(role: OccurrenceRole) Int {
   case role {
@@ -26,6 +33,7 @@ fn number_of(role: OccurrenceRole) Int {
     .Write => 2,
     .Import => 3,
     .Shorthand => 4,
+    .ShorthandName => 5,
   }
 }
 
@@ -36,6 +44,7 @@ fn shared_name(key: SymbolKey) String? {
     .TypeParam(_, _) => .None,
     .ModuleAlias(_, _) => .None,
     .Function(_, name) => .Some(name),
+    .Parameter(_, _, name) => .Some(name),
     .TypeDef(_, name) => .Some(name),
     .ModuleValue(_, name) => .Some(name),
     .Field(_, _, name) => .Some(name),
@@ -44,12 +53,25 @@ fn shared_name(key: SymbolKey) String? {
   }
 }
 
+fn is_parameter_of(key: SymbolKey, module: String) Bool {
+  case key {
+    .Parameter(declared_in, _, _) => declared_in == module,
+    _ => false,
+  }
+}
+
 /// Whether other modules can refer to the symbol.
 pub fn is_shared(key: SymbolKey) Bool {
   shared_name(key).is_some()
 }
 
-pub fn from_occurrences(occurrences: Vector<Occurrence>, catch_alls: Vector<CatchAll>) Uses {
+/// Those of `module`. Its own parameters are left out: they are many, and hardly any is used elsewhere. A search for one
+/// looks into the module that declares it.
+pub fn from_occurrences(
+  module: String,
+  occurrences: Vector<Occurrence>,
+  catch_alls: Vector<CatchAll>,
+) Uses {
   uses := Uses.{ symbols: [], places: [], kinds: [], catch_alls }
 
   // The numbers of the symbols with a name. They are few, and a key for each symbol would be long.
@@ -57,6 +79,11 @@ pub fn from_occurrences(occurrences: Vector<Occurrence>, catch_alls: Vector<Catc
 
   for site in occurrences {
     key := site.symbol_key
+
+    if is_parameter_of(key, module) {
+      continue
+    }
+
     name := case shared_name(key) {
       .Some(name) => name,
       .None => continue,

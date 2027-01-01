@@ -23,7 +23,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{closure_sites, collect_free_locals}
 use compiler.core_ir.{CorePattern, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bodies, bound_locals, next_local_id}
+use compiler.opt.analysis.{bound_locals, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
 use compiler.parts
 use lib.source.span
@@ -279,7 +279,32 @@ fn has_defer(expr: AnfExpr) Bool {
 fn has_defer_op(op: AnfOp) Bool {
   case op {
     .ADefer(_) => true,
-    _ => bodies(op).any(has_defer),
+    .AIf(_, then_e, else_e) => has_defer(then_e) or has_defer(else_e),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        if has_defer(arm.body) {
+          return true
+        }
+      }
+
+      false
+    },
+    .ALoop(loop_body) => has_defer(loop_body),
+    .ACall(_, _) => false,
+    .ABinOp(_, _, _, _) => false,
+    .AUnOp(_, _, _) => false,
+    .AMakeClosure(_, _) => false,
+    .ARecord(_, _) => false,
+    .ARecordGet(_, _, _) => false,
+    .ARecordUpdate(_, _, _, _) => false,
+    .AVariant(_, _, _) => false,
+    .AArrayLit(_) => false,
+    .AIndex(_, _, _, _) => false,
+    .AInit(_) => false,
+    .AAssign(_, _) => false,
+    .AGlobalSet(_, _) => false,
+    .AWrapAnyref(_, _) => false,
+    .AUnwrapAnyref(_, _) => false,
   }
 }
 

@@ -3,7 +3,7 @@
 //! Finds the deepest AST node at a given byte offset, returning a NodeContext
 //! that both hover and definition can pattern-match on to do their specific work.
 
-use compiler.ast.{Block, CaseArm, Expr, Pattern, Stmt}
+use compiler.ast.{Block, CaseArm, Expr, Pattern, Stmt, TypeDecl}
 use compiler.query.find_inside
 use compiler.query.util.{find_map}
 
@@ -39,6 +39,11 @@ fn gap_between(start: Int, end: Int, offset: Int) NodeContext? {
   } else {
     .None
   }
+}
+
+/// The same in the default values of fields that the type declares.
+pub fn find_node_in_defaults(decl: TypeDecl, offset: Int) NodeContext? {
+  find_map(decl.default_values(), fn(e) { find_node_in_expr(e, offset) })
 }
 
 pub fn find_node_in_stmt(stmt: Stmt, offset: Int) NodeContext? {

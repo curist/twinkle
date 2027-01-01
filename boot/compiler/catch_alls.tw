@@ -35,13 +35,13 @@ pub fn catch_alls(module: Module, env: ResolvedEnv, type_map: Dict<Int, MonoType
     fn(found: Vector<CatchAll>, item) {
       case item {
         .Function(decl) => ctx.in_block(found, decl.body),
+        .Type(decl) => decl.default_values().fold(found, fn(acc, e) { ctx.in_expr(acc, e) }),
         .Stmt(stmt) => stmt.fold_stmt(
           found,
           fn(acc, e) { ctx.in_expr(acc, e) },
           fn(acc, b) { ctx.in_block(acc, b) },
         ),
         .Use(_) => found,
-        .Type(_) => found,
         .ExternFunction(_) => found,
         .ExternType(_) => found,
         .ErrorItem(_) => found,

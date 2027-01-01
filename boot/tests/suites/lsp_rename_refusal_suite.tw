@@ -12,7 +12,7 @@ use .lsp_rename_suite.{
 dollar := "$"
 
 // A rename from any of the marked places fails with `message`.
-fn assert_refused(files: Marked, new_name: String, message: String) Void!String {
+pub fn assert_refused(files: Marked, new_name: String, message: String) Void!String {
   docs := files.fold(
     document_store.empty(),
     fn(docs, file) {

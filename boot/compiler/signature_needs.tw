@@ -17,7 +17,7 @@ use .function_id.{FunctionId}
 use .growing_types.{Flow, flows_into, growing_call_error}
 use .made_text.{is_text_signature, shown_parts}
 use .mono_type.{MonoType}
-use .needs.{Body, BodyUse, Failure, FunctionUse, Need, add_need}
+use .needs.{Body, BodyUse, DefaultUse, Failure, FunctionUse, Need, add_need}
 use .resolver.{FunctionSig, ResolvedEnv}
 use .type_util.{
   builtin_container_elem, contains_var, match_type_against, subst_type_params, type_parts,
@@ -80,7 +80,7 @@ pub fn settle(members: Vector<Member>) Vector<Member> {
 
   // What a function needs can lead to more functions that it uses, so look for those that never
   // end once all is known. Then the functions that use them fail as well.
-  st = .spread_needs().fail_growing().spread_needs()
+  st = .fail_endless_defaults().spread_needs().fail_growing().spread_needs()
 
   collect m in members {
     m.failures = st.failures[m.path].unwrap_or([])
@@ -165,6 +165,78 @@ fn spread_needs(st: Settling) Settling {
   }
 
   st
+}
+
+// Add an error to each default of a field that is needed to compute itself.
+fn fail_endless_defaults(st: Settling) Settling {
+  // By the key of the function for it.
+  uses: Dict<String, Vector<DefaultUse>> = Dict.new()
+
+  for m in st.members {
+    for body in m.bodies {
+      if body.defaults.len() > 0 {
+        uses[FunctionId.{ module: m.path, name: body.name }.key()] = body.defaults
+      }
+    }
+  }
+
+  for m in st.members {
+    for body in m.bodies {
+      id := FunctionId.{ module: m.path, name: body.name }
+
+      for used in body.defaults {
+        if leads_to(uses, used.function.key(), id.key()) {
+          st = .fail_default(id, endless_default_error(used.span))
+          break
+        }
+      }
+    }
+  }
+
+  st
+}
+
+// Whether the default `from` computes the default `to`, or is that one.
+fn leads_to(uses: Dict<String, Vector<DefaultUse>>, from: String, to: String) Bool {
+  seen: Dict<String, Bool> = Dict.new()
+  pending := [from]
+
+  for pending.len() > 0 {
+    key := pending[pending.len() - 1]
+    pending = .drop_last()
+
+    if key == to {
+      return true
+    }
+
+    if !seen.has(key) {
+      seen[key] = true
+      pending = .concat(uses[key].unwrap_or([]).map(fn(used) { used.function.key() }))
+    }
+  }
+
+  false
+}
+
+// It counts even if nothing uses the default.
+fn fail_default(st: Settling, id: FunctionId, error: diag.DiagKind) Settling {
+  known := st.failures[id.module].unwrap_or([])
+  all := st.found[id.module].unwrap_or(Dict.new())
+  all[id.name] = add_need(
+    all[id.name].unwrap_or([]),
+    .Fails(.{ module: id.module, index: known.len() }, .PlainFunction),
+  )
+  st.found[id.module] = all
+  st.failures[id.module] = known.append(error)
+  st
+}
+
+fn endless_default_error(span: Span) diag.DiagKind {
+  diag.error_with_help(
+    span,
+    "this default never ends: the record here leaves out a field whose default makes it again",
+    ["write the field in this record, or make the record in a function"],
+  )
 }
 
 // Add an error to each function that leads back to itself with an ever larger type.
@@ -388,6 +460,7 @@ fn key(at: UseSite, hashed: HashedType) UseSite {
               contract: BuiltinContract.Eq.name(),
               owner: whole.used_by.map(short_name).unwrap_or("=="),
               reason: .None,
+              remedy: .NoRemedy,
             },
           ),
         ),

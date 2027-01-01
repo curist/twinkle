@@ -1,0 +1,97 @@
+//! The lint rule `unnamed-bool`: `references_to(snap, target, true)`. Only who knows the function knows what is true there.
+//! `references_to(snap, target, include_declaration: true)` says it.
+//!
+//! What counts is the type in the declaration, so `assert.equal(x, true)` is fine. A single argument is fine as well: the name
+//! of the function says what it is for.
+
+use compiler.ast.{Argument, Block, Expr, Module}
+use compiler.check_result.{CheckResult}
+use compiler.lint_finding.{LintFinding}
+use compiler.query.call_resolve
+
+pub fn unnamed_bools(module: Module, checked: CheckResult) Vector<LintFinding> {
+  module.items.fold(
+    [],
+    fn(found: Vector<LintFinding>, item) {
+      case item {
+        .Function(decl) => in_block(checked, found, decl.body),
+        .Type(decl) => decl.default_values().fold(found, fn(acc, e) { in_expr(checked, acc, e) }),
+        .Stmt(stmt) => stmt.fold_stmt(
+          found,
+          fn(acc, e) { in_expr(checked, acc, e) },
+          fn(acc, b) { in_block(checked, acc, b) },
+        ),
+        .Use(_) => found,
+        .ExternFunction(_) => found,
+        .ExternType(_) => found,
+        .ErrorItem(_) => found,
+      }
+    },
+  )
+}
+
+fn in_block(checked: CheckResult, found: Vector<LintFinding>, block: Block) Vector<LintFinding> {
+  on_expr := fn(acc: Vector<LintFinding>, e: Expr) { in_expr(checked, acc, e) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { in_block(checked, inner, b) })
+    },
+    on_expr,
+  )
+}
+
+fn in_expr(checked: CheckResult, found: Vector<LintFinding>, expr: Expr) Vector<LintFinding> {
+  case expr.kind {
+    .Call(callee, args) => found = .concat(in_call(checked, callee, args)),
+    _ => {},
+  }
+  expr.fold_parts(
+    found,
+    fn(acc, e) { in_expr(checked, acc, e) },
+    fn(acc, b) { in_block(checked, acc, b) },
+  )
+}
+
+// One finding for the first such value: the arguments after it need their names too.
+fn in_call(checked: CheckResult, callee: Expr, args: Vector<Argument>) Vector<LintFinding> {
+  called := case call_resolve.resolve_callee(callee, checked) {
+    .Some(found) => found,
+    .None => return [],
+  }
+  first := if called.has_receiver {
+    1
+  } else {
+    0
+  }
+  unnamed := args.take_while(fn(arg) { arg.name.is_none() })
+  names := called.sig.param_names.drop(first)
+
+  // A function value has no names.
+  if args.len() < 2 or names.len() < args.len() {
+    return []
+  }
+
+  for arg, i in unnamed {
+    is_literal := case arg.value.kind {
+      .BoolLit(_) => true,
+      _ => false,
+    }
+
+    if is_literal and called.sig.params[first + i] == .Bool {
+      return [
+        .{
+          span: arg.value.span,
+          message: "nothing here says what this is for; write `${names[i]}:` before it",
+          rule: "unnamed-bool",
+          edits: collect at in i..unnamed.len() {
+            start := unnamed[at].value.span.start()
+            .{ start, end: start, replacement: "${names[at]}: " }
+          },
+        },
+      ]
+    }
+  }
+
+  []
+}

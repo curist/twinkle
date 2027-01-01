@@ -30,12 +30,14 @@ pub type SymbolKind = {
 ///
 /// Global/imported symbols (functions, types, fields, variants, module values)
 /// carry canonical origin metadata so per-file indexes can be matched across a
-/// workspace query. Local lexical symbols carry the declaring module path plus a
+/// workspace query. So do the parameters of a declared function, by module, function and
+/// name, as a call can name them in any file. Local lexical symbols carry the declaring module path plus a
 /// per-file local id; they are unique within their file but need not be stable
 /// across edits.
 pub type SymbolKey = {
   Local(String, Int),
   Function(String, String),
+  Parameter(String, String, String),
   TypeDef(String, String),
   TypeParam(String, Int),
   ModuleAlias(String, Int),
@@ -57,9 +59,9 @@ pub type SymbolDef = .{
   detail: SymbolDetail,
 }
 
-/// `Shorthand` is the name in `.{ name }`, which stands for a field and for a value. There is an
-/// occurrence of each, with the same span.
-pub type OccurrenceRole = { Declaration, Reference, Write, Import, Shorthand }
+/// The name in `.{ name }` or `f(name:)` stands for a field or parameter, as `ShorthandName`, and for
+/// a value, as `Shorthand`. There is an occurrence of each, with the same span.
+pub type OccurrenceRole = { Declaration, Reference, Write, Import, Shorthand, ShorthandName }
 
 /// `declared` tells which declaration is meant if the file has several of the symbol: a top-level
 /// variable can be bound again with `:=`.
@@ -102,6 +104,7 @@ pub fn encode_symbol_key(key: SymbolKey) String {
   case key {
     .Local(m, id) => "L\t${m}\t${id}",
     .Function(m, n) => "F\t${m}\t${n}",
+    .Parameter(m, f, p) => "R\t${m}\t${f}\t${p}",
     .TypeDef(m, n) => "T\t${m}\t${n}",
     .TypeParam(m, id) => "P\t${m}\t${id}",
     .ModuleAlias(m, id) => "A\t${m}\t${id}",
@@ -230,14 +233,14 @@ pub fn occurrence_at_offset(index: OccurrenceIndex, offset: Int) Occurrence? {
   best
 }
 
-/// If `occ` is the field in `.{ name }`, the value that is given to it. Otherwise `occ`.
+/// If `occ` is the name in `.{ name }` or `f(name:)`, the value that is given to it. Otherwise `occ`.
 pub fn value_of_shorthand(index: OccurrenceIndex, occ: Occurrence) Occurrence {
-  if occ.role != .Shorthand {
+  if occ.role != .ShorthandName {
     return occ
   }
 
   index.occurrences
-    .find(fn(other) { other.role == .Shorthand and other.kind != .Field and other.span == occ.span })
+    .find(fn(other) { other.role == .Shorthand and other.span == occ.span })
     .unwrap_or(occ)
 }
 

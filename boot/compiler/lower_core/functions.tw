@@ -27,7 +27,7 @@ pub fn lower_function(
   }
 
   // Get the actual param types from the function signature
-  case ctx.env.lookup_function(decl.name) {
+  case ctx.env.functions[decl.name] {
     .Some(sig) => {
       i := 0
 
@@ -46,7 +46,7 @@ pub fn lower_function(
   }
 
   // Set current_fn_return_type for try desugaring
-  ret_ty_for_try: MonoType? = case ctx.env.lookup_function(decl.name) {
+  ret_ty_for_try: MonoType? = case ctx.env.functions[decl.name] {
     .Some(sig) => case sig.ret {
       .Some(t) => .Some(t.result_type()),
       .None => .Some(.Void),
@@ -63,11 +63,11 @@ pub fn lower_function(
   ctx.is_outside = false
 
   // Get return type and declared type params from signature
-  type_params := case ctx.env.lookup_function(decl.name) {
+  type_params := case ctx.env.functions[decl.name] {
     .Some(sig) => sig.type_params,
     .None => [],
   }
-  ret_ty := case ctx.env.lookup_function(decl.name) {
+  ret_ty := case ctx.env.functions[decl.name] {
     .Some(sig) => case sig.ret {
       .Some(t) => t.result_type(),
       .None => .Void,

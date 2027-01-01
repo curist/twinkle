@@ -17,10 +17,23 @@ PARAMETER = re.compile(r'(?:^|,)\s*([a-z_]\w*)\s*(:|(?=,)|$)')
 LOOP = re.compile(r'(?<![.\w])(?:for|collect) (\(?\w+(?:, \w+)*\)?) in ')
 # One arm of a `case`, with plain names in a variant or a tuple.
 PATTERN = re.compile(r'(?:\.[A-Z]\w*)?\((\w+(?:, \w+)*)\) => ')
+# Where one of these four can begin, or a bracket, a text or a comment.
+BEGIN = re.compile(r'["\'/\\()\[\]{}]|(?<![.\w])[a-z_]|\.(?=[A-Z])')
 # What only its own module can use. A value has its name in front, at the start of a line.
 PRIVATE = re.compile(r'(?:fn|type|opaque type) (\w+)|(\w+)(?=(?:: [^=\n]+?)? :?= )')
 # The methods that syntax such as `==` calls, so that nothing names them (boot/compiler/contracts.tw).
 CALLED_BY_SYNTAX = {'to_string', 'eq', 'compare', 'len', 'at', 'set_at', 'append', 'iter', 'slice'}
+# Any line that could start a test block. Most files have none.
+TEST = re.compile(r'^\s*test[ \t]*(?:r?"|\\\\)', re.M)
+# What means nothing for brackets, texts and comments. Most of a file is that, and going over it letter by letter takes long.
+PLAIN = re.compile(r'[^"\'/\\()\[\]{}]+')
+PLAIN_IN_LINE = re.compile(r'[^"\'/\\()\[\]{}\n]+')
+PLAIN_IN_TEXT = re.compile(r'[^"\\$]+')
+
+
+def behind(plain, source, i):
+    found = plain.match(source, i)
+    return found.end() if found else i
 
 
 def skipped(source, i):
@@ -34,7 +47,7 @@ def skipped(source, i):
     if source[i] != '"':
         return i
     is_raw = re.search(r'(?<!\w)r$', source[max(0, i - 2):i])
-    i += 1
+    i = behind(PLAIN_IN_TEXT, source, i + 1)
     while source[i] != '"':
         if source[i] == '\\' and not is_raw:
             i += 2
@@ -42,6 +55,7 @@ def skipped(source, i):
             i = closed(source, i + 1)
         else:
             i += 1
+        i = behind(PLAIN_IN_TEXT, source, i)
     return i + 1
 
 
@@ -49,9 +63,10 @@ def closed(source, i):
     """Behind the bracket that closes the one at i."""
     depth = 0
     while True:
-        behind = skipped(source, i)
-        if behind != i:
-            i = behind
+        i = behind(PLAIN, source, i)
+        end = skipped(source, i)
+        if end != i:
+            i = end
             continue
         depth += (source[i] in OPEN) - (source[i] in CLOSE)
         i += 1
@@ -65,9 +80,12 @@ def starts_of_lines(source):
     while i < len(source):
         if i == line:
             yield i
-        behind = skipped(source, i)
-        if behind != i:
-            i = behind
+        i = behind(PLAIN_IN_LINE, source, i)
+        if i == len(source):
+            return
+        end = skipped(source, i)
+        if end != i:
+            i = end
         elif source[i] in OPEN:
             i = closed(source, i)
         else:
@@ -99,13 +117,18 @@ def without_texts(code):
     """The code without texts and comments, but with what stands in a `${..}`."""
     out, i = '', 0
     while i < len(code):
-        behind = skipped(code, i)
-        if behind == i:
+        end_of_plain = behind(PLAIN, code, i)
+        if end_of_plain != i:
+            out += code[i:end_of_plain]
+            i = end_of_plain
+            continue
+        end_of_text = skipped(code, i)
+        if end_of_text == i:
             out += code[i]
             i += 1
             continue
         if code[i] == '"' and not re.search(r'(?<!\w)r$', out):
-            while i < behind:
+            while i < end_of_text:
                 if code.startswith('${', i):
                     end = closed(code, i + 1)
                     # In brackets, as if it was given to a function.
@@ -114,7 +137,7 @@ def without_texts(code):
                 else:
                     i += 2 if code[i] == '\\' else 1
         out += ' '
-        i = behind
+        i = end_of_text
     return out
 
 
@@ -128,10 +151,11 @@ def end_of_line(code, i):
 def local_names(code):
     """The local variables and parameters in a function, with the places where each hides all else of its name."""
     found, opened, i = [], [], 0
-    while i < len(code):
-        behind = skipped(code, i)
-        if behind != i:
-            i = behind
+    while begin := BEGIN.search(code, i):
+        i = begin.start()
+        end = skipped(code, i)
+        if end != i:
+            i = end
             continue
         if code[i] in CLOSE:
             opened.pop()
@@ -195,6 +219,8 @@ def names_of(item):
 
 
 def without_tests(source):
+    if not TEST.search(source):
+        return source
     try:
         parts = declarations(source)
     except IndexError:

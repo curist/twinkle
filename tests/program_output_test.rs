@@ -878,10 +878,10 @@ for x, i in range_step(9, 0, -1) {
     assert_eq!(
         output_of("range-directions", source),
         "\
-6 4 2 | 6:0 4:1 2:2 | [6:0, 4:1, 2:2]
-7 4 1 | 7:0 4:1 1:2 | [7:0, 4:1, 1:2]
-0 3 6 | 0:0 3:1 6:2 | [0:0, 3:1, 6:2]
--1 -2 -3 | -1:0 -2:1 -3:2 | [-1:0, -2:1, -3:2]
+6 4 2 | 6:0 4:1 2:2 | [\"6:0\", \"4:1\", \"2:2\"]
+7 4 1 | 7:0 4:1 1:2 | [\"7:0\", \"4:1\", \"1:2\"]
+0 3 6 | 0:0 3:1 6:2 | [\"0:0\", \"3:1\", \"6:2\"]
+-1 -2 -3 | -1:0 -2:1 -3:2 | [\"-1:0\", \"-2:1\", \"-3:2\"]
 9:0 7:2 6:3"
     );
 }
@@ -950,7 +950,7 @@ println("${collect x in count(4) {
 
     assert_eq!(
         output_of("collect-iterator-break", source),
-        "[1, 2] [] [1, 2, 3, 4, 5]\n[1@0, 3@2, 4@3]\n[[1], [1, 2], [1, 2, 3]]"
+        "[1, 2] [] [1, 2, 3, 4, 5]\n[\"1@0\", \"3@2\", \"4@3\"]\n[[1], [1, 2], [1, 2, 3]]"
     );
 }
 
@@ -1118,6 +1118,42 @@ fn numbers_with_an_exponent_are_the_nearest_float() {
     assert_eq!(output_of("exponents", source), expected.trim_end());
 }
 
+/// The values are computed in the order of the call, whatever the order of the parameters.
+#[test]
+fn arguments_go_to_the_parameters_that_they_name() {
+    let source = include_str!("run/named_arguments.tw");
+    let expected = include_str!("run/named_arguments.expected");
+    assert_eq!(output_of("named_arguments", source), expected.trim_end());
+}
+
+/// The defaults are computed for each record, after the values that are written.
+#[test]
+fn fields_that_are_left_out_get_their_defaults() {
+    let source = include_str!("run/field_defaults.tw");
+    let expected = include_str!("run/field_defaults.expected");
+    assert_eq!(output_of("field_defaults", source), expected.trim_end());
+}
+
+/// They use what only the module of the type knows. The program checks that and prints nothing.
+#[test]
+fn defaults_are_computed_in_the_module_of_the_type() {
+    let modules = [
+        (
+            "main",
+            include_str!("../boot/tests/fixtures/field_defaults/main.tw"),
+        ),
+        (
+            "options",
+            include_str!("../boot/tests/fixtures/field_defaults/options.tw"),
+        ),
+        (
+            "base",
+            include_str!("../boot/tests/fixtures/field_defaults/base.tw"),
+        ),
+    ];
+    assert_eq!(output_of_modules("field_default_modules", &modules), "");
+}
+
 /// The end of these functions is never reached. What they give back is only known from a `return` before it.
 #[test]
 fn a_function_can_return_before_an_end_that_is_never_reached() {
@@ -1233,7 +1269,7 @@ fn closures_in_generic_functions() {
     let source = include_str!("run/closures_in_generic_functions.tw");
     assert_eq!(
         output_of("closures-in-generic-functions", source),
-        "4 3 ab\n[1, 2] [true, false] [x, y]\n[7] [z]\none 1 4 2.5\n[5, 5] [t, t]"
+        "4 3 ab\n[1, 2] [true, false] [\"x\", \"y\"]\n[7] [\"z\"]\none 1 4 2.5\n[5, 5] [\"t\", \"t\"]"
     );
 }
 
@@ -1332,4 +1368,24 @@ fn mistakes_in_several_patterns_of_an_arm() {
         "binder",
         "for (a | a, b) in [(1, 2)] { println(\"${a}\") }\n  1"
     ));
+}
+
+/// A string inside of another value is in quotes, as with the boot compiler. Anything else keeps its text.
+#[test]
+fn strings_in_containers_are_quoted() {
+    let source = r##"
+type Tag = .{ name: String }
+fn to_string(t: Tag) String { "#${t.name}" }
+fn show<T: Stringify>(x: T) String { x.to_string() }
+d: Dict<String, Int> = Dict.new()
+d["k"] = 1
+some: Option<String> = .Some("a\"")
+failed: Result<Int, String> = .Err("no")
+println("${["a", "b c"]} ${[["a"]]} ${some} ${failed} ${d} ${[1, 2]}")
+println("${"bare"} ${show("bare")} ${show(["a"])} ${[Tag.{ name: "t" }]} ${String.from_part("x")}")
+"##;
+    assert_eq!(
+        output_of("quoted", source),
+        "[\"a\", \"b c\"] [[\"a\"]] Some(\"a\\\"\") Err(\"no\") {\"k\": 1} [1, 2]\nbare bare [\"a\"] [#t] \"x\""
+    );
 }

@@ -1,0 +1,128 @@
+//! What is said of a value whose type does not allow what is done with it. For a type of the library, nobody can follow
+//! the advice to write a function in the file of the type.
+
+use @std.testing.assert
+
+use lib.module.core_lib
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+// A type as a program writes it, and the import for it.
+type Known = .{ name: String, import: String }
+
+// All types that the modules of the library offer.
+fn in_modules(folder: String, path: String) Vector<Known> {
+  core_lib
+    .list_dir(folder)
+    .unwrap_or([])
+    .flat_map(fn(entry) {
+      name := entry.split("/").last().unwrap_or("")
+      if !name.ends_with(".tw") {
+        return in_modules("${folder}/${name}", "${path}.${name}")
+      }
+      module := name.slice(0, name.len() - 3)
+      source := core_lib.read_text("${folder}/${name}").unwrap_or("")
+      source
+        .split("\n")
+        .flat_map(fn(line) {
+          types_in_line(line, "${path}.${module}", module)
+        })
+    })
+}
+
+fn types_in_line(line: String, path: String, module: String) Vector<Known> {
+  if !line.starts_with("pub type ") and !line.starts_with("pub opaque type ") {
+    return []
+  }
+
+  declared := line.split("type ")[1].split(" =")[0]
+  parts := declared.split("<")
+  args := if parts.len() > 1 {
+    "<Int>"
+  } else {
+    ""
+  }
+  [.{ name: "${module}.${parts[0]}${args}", import: "use ${path}\n" }]
+}
+
+fn without_import() Vector<Known> {
+  collect name in programs.base_env.type_bindings.keys().sort() {
+    entry := case programs.base_env.lookup_type(name) {
+      .Some(e) => e,
+      .None => continue,
+    }
+    args := collect _ in 0..entry.arity {
+      "Int"
+    }
+    .{
+      name: if args.is_empty() {
+        name
+      } else {
+        "${name}<${args.join(", ")}>"
+      },
+      import: "",
+    }
+  }
+}
+
+fn uses(t: Known) String {
+  "${t.import}type Mine = .{ part: ${t.name} }\nfn show(v: ${t.name}, m: Mine) {\n  println(v)\n  println(\"\${v}\")\n  println([v])\n  println(v < v)\n  println(v == v)\n  println([v].sort().len())\n  x := v + v\n  println(m)\n  println(m < m)\n  d: Dict<${t.name}, Int> = Dict.new()\n  println(d.len())\n}\n"
+}
+
+test "no advice is about the file of a type of the library" {
+  all := without_import().concat(in_modules("${core_lib.root}/stdlib", "@std"))
+
+  for name in ["Cell<Int>", "Channel<Int>", "json.Json", "response.Body"] {
+    try assert.is_true(all.any(fn(t) { t.name == name }))
+  }
+
+  try assert.all(collect t in all {
+    said := quick_fixes.messages([("main.tw", uses(t))])
+    wrong := said.filter(fn(m) { m.contains("in its file") and !m.contains(": Mine") })
+    assert.equal(
+      (
+        t.name,
+        said.filter(fn(m) { m.contains("there is no") or m.contains("undefined") }).concat(wrong),
+      ),
+      (t.name, []),
+    )
+  })
+}
+
+test "a type of this program has the advice, in this file or in another one" {
+  used := "use shapes\nuse areas\nprintln(shapes.make())\nprintln(shapes.make() < shapes.make())\nprintln(areas.make())\n"
+  try assert.equal(
+    quick_fixes
+      .messages([
+        ("main.tw", used),
+        ("areas.tw", "use deep\npub fn make() deep.Deep { deep.make() }\n"),
+        ("deep.tw", "pub type Deep = .{ f: fn() Int }\npub fn make() Deep { .{ f: fn() { 1 } } }\n"),
+        (
+          "shapes.tw",
+          "pub type Shape = .{ f: fn() Int }\npub fn make() Shape { .{ f: fn() { 1 } } }\n",
+        ),
+      ])
+      .map(fn(m) { m.split("help: ").last().unwrap_or("") }),
+    [
+      "a type says how it is shown with a function in its file: `pub fn to_string(value: Shape) String`",
+      "a type says what comes first with a function in its file: `pub fn compare(a: Shape, b: Shape) Order`",
+      "a type says how it is shown with a function in its file: `pub fn to_string(value: Deep) String`",
+    ],
+  )
+}
+
+test "an error that is shown by `try`" {
+  help := fn(ty: String) {
+    source := "fn work() Result<Int, ${ty}> { error(\"\") }\ntype Mine = .{ f: fn() Int }\ntest \"a\" { x := try work() println(x) }\n"
+    quick_fixes
+      .messages([("main.tw", source)])
+      .map(fn(m) { m.split("help: ").last().unwrap_or("") })
+  }
+  shown := "no function returns it to a caller here, so it is shown:"
+  try assert.equal(
+    help("Mine"),
+    ["${shown} give its type a function `to_string`, or use `map_err` before `try`"],
+  )
+  try assert.equal(help("Cell<Int>"), ["${shown} use `map_err` before `try`"])
+  try assert.equal(help("fn() Int"), ["${shown} use `map_err` before `try`"])
+}

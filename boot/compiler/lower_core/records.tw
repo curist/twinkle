@@ -4,6 +4,7 @@ use compiler.ast as ast
 use compiler.ast.{Expr}
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FieldId, FieldInit, GlobalId, MatchArm}
+use compiler.left_out_fields.{left_out_fields}
 use compiler.lower_core.calls.{builtin_type_name, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
 use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx, unexpected}
@@ -86,6 +87,19 @@ pub fn lower_record_fields(
         ctx = r.ctx
       },
     }
+  }
+
+  for left_out in left_out_fields(ctx.env, ty, entries) {
+    found := ctx.find_func(left_out.default.function)
+    ctx = found.ctx
+    function := case found.func_id {
+      .Some(id) => id,
+      .None => unexpected(s, "no function for the default of a field"),
+    }
+    callee := CoreExpr.{ kind: .GlobalFunc(function), ty: .Function([], left_out.ty), span: s }
+    fields = .append(
+      .{ field: .{ id: left_out.at }, value: ctx.call_expr(callee, [], left_out.ty, s) },
+    )
   }
 
   .{ ctx, expr: .{ kind: .Record(tid, fields), ty, span: s } }

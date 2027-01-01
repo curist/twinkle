@@ -14,8 +14,8 @@
 //! checker type map are a later refinement (Phase 3b).
 
 use compiler.ast.{
-  Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module, Pattern,
-  RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
+  Argument, Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module,
+  Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
 }
 use compiler.catch_alls.{catch_alls}
 use compiler.check_result.{CheckResult, MethodCallInfo}
@@ -110,15 +110,9 @@ fn walk_module(ctx: Ctx, module: Module) Builder {
   for item in module.items {
     case item {
       .Function(fd) => b = ctx.walk_function_item(b, function_env, fd),
-      .Type(td) => b = ctx.walk_type_item(b, td),
+      .Type(td) => b = ctx.walk_type_item(b, function_env, td),
       .Use(ud) => b = ctx.walk_use_item(b, ud),
-      .ExternFunction(ed) => b = ctx.emit_decl(
-        b,
-        ed.name,
-        ed.name_span,
-        .Function,
-        .Function(ctx.mod, extern_name(ed)),
-      ),
+      .ExternFunction(ed) => b = ctx.walk_extern_function(b, ed),
       .Stmt(s) => {
         w := ctx.walk_top_level_stmt(b, top_env, s)
         b = w.b
@@ -126,6 +120,17 @@ fn walk_module(ctx: Ctx, module: Module) Builder {
       },
       _ => {},
     }
+  }
+
+  b
+}
+
+fn walk_extern_function(ctx: Ctx, b: Builder, ed: ExternFunctionDecl) Builder {
+  name := extern_name(ed)
+  b = ctx.emit_decl(b, ed.name, ed.name_span, .Function, .Function(ctx.mod, name))
+
+  for p in ed.params {
+    b = ctx.emit_decl(b, p.name, p.name_span, .Parameter, .Parameter(ctx.mod, name, p.name))
   }
 
   b
@@ -215,14 +220,20 @@ fn walk_function_item(ctx: Ctx, b: Builder, env: Env, fd: FunctionDecl) Builder 
 
   for p in fd.params {
     w.b = inner.walk_type_expr_opt(w.b, p.ty)
-    w = inner.declare(w.b, w.env, p.name, p.name_span, .Parameter)
+    key := occ.SymbolKey.Parameter(ctx.mod, fd.name, p.name)
+    w = if p.name == "_" {
+      // Each is another one.
+      inner.declare(w.b, w.env, p.name, p.name_span, .Parameter)
+    } else {
+      inner.bind(w.b, w.env, p.name, p.name_span, .{ key, kind: .Parameter, declared: .None })
+    }
   }
 
   w.b = inner.walk_type_expr_opt(w.b, fd.return_type)
   inner.walk_block(w.b, w.env, fd.body)
 }
 
-fn walk_type_item(ctx: Ctx, b: Builder, td: TypeDecl) Builder {
+fn walk_type_item(ctx: Ctx, b: Builder, env: Env, td: TypeDecl) Builder {
   b = ctx.emit_decl(b, td.name, td.name_span, .Type, ctx.type_decl_key(td.name))
 
   alloc := ctx.alloc_tparams(b, td.type_params)
@@ -255,7 +266,7 @@ fn walk_type_item(ctx: Ctx, b: Builder, td: TypeDecl) Builder {
     .ErrorDef(_) => {},
   }
 
-  b
+  td.default_values().fold(b, fn(found, value) { inner.walk_expr(found, env, value) })
 }
 
 fn walk_use_item(ctx: Ctx, b: Builder, ud: UseDecl) Builder {
@@ -425,7 +436,7 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
       b = ctx.walk_expr(b, env, callee)
 
       for a in args {
-        b = ctx.walk_expr(b, env, a)
+        b = ctx.walk_argument(b, env, callee, a)
       }
 
       b
@@ -522,6 +533,52 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
       ctx.walk_block(w.b, w.env, body)
     },
     .Collect(ce) => ctx.walk_collect(b, env, ce),
+  }
+}
+
+// The name is a use of the parameter. One that stands for the value too is a use of both.
+fn walk_argument(ctx: Ctx, b: Builder, env: Env, callee: Expr, arg: Argument) Builder {
+  name := case arg.name {
+    .Some(name) => name,
+    .None => return ctx.walk_expr(b, env, arg.value),
+  }
+
+  case ctx.parameter_key(callee, name.text) {
+    .Some(key) => {
+      role := if name.is_short {
+        occ.OccurrenceRole.ShorthandName
+      } else {
+        .Reference
+      }
+      b = ctx.add_occ(b, key, name.text, .Parameter, role, name.span, .None)
+    },
+    .None => {},
+  }
+
+  if name.is_short {
+    ctx.ref_value(b, env, name.text, .Shorthand, name.span, .Some(arg.value.id))
+  } else {
+    ctx.walk_expr(b, env, arg.value)
+  }
+}
+
+// The parameter `name` of the function that the checker found for a call.
+fn parameter_key(ctx: Ctx, callee: Expr, name: String) occ.SymbolKey? {
+  typed := try ctx.typed
+  id := try typed.method_calls[callee.id]
+    .and_then(fn(meta) { meta.function })
+    .or_else(fn() {
+      typed.uses[callee.id].map(fn(used) { used.function })
+    })
+  sig := try typed.env.signature_of(id)
+
+  if !sig.param_names.contains(name) {
+    return .None
+  }
+
+  case ctx.key_of_function(id) {
+    .Function(module, function) => .Some(.Parameter(module, function, name)),
+    _ => .None,
   }
 }
 
@@ -796,7 +853,7 @@ fn walk_record_entries(
 ) Builder {
   for entry in entries {
     role := if entry.value.is_none() {
-      occ.OccurrenceRole.Shorthand
+      occ.OccurrenceRole.ShorthandName
     } else {
       occ.OccurrenceRole.Reference
     }
@@ -819,7 +876,7 @@ fn walk_record_entries(
       },
       // Shorthand `.{ x }` is a use of the value `x` (and the field).
       .None => {
-        b = ctx.ref_value(b, env, entry.name, role, entry.span, .None)
+        b = ctx.ref_value(b, env, entry.name, .Shorthand, entry.span, .None)
       },
     }
   }

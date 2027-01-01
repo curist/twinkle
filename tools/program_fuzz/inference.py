@@ -194,8 +194,8 @@ ELEMENTS = [('Int', '4', '4'), ('String', '"s"', 's'), ('Bool', 'true', 'true'),
             ('Byte', 'by', '7'), ('Vector<Int>', '[1, 2]', '[1, 2]')]
 ARGUMENTS = ['1', '"a"', 'Pt.{ a: 1, b: "z" }', '[true]', 'x']
 TYPES = 'type Pt = .{ a: Int, b: String }\ntype Holder<V> = .{ v: V?, f: fn(V) V }\n'
-# `T` and `_T` were once the compiler's own names for type parameters.
-PARAMETERS = ['A', '_T', '_T2', 'B', 'T', 'Key', 'V', 'T1', 'U']
+# `T` was once the compiler's own name for a type parameter.
+PARAMETERS = ['A', 'T2', 'T_', 'B', 'T', 'Key', 'V', 'T1', 'U']
 
 
 class OpenResults:

@@ -7,7 +7,7 @@
 //! It also reports `i := c.get()` with `c.set(i + 1)` later in the same block, if that is the next change of the cell
 //! there. It says nothing about `c.set(i)`, which puts back what was there.
 
-use compiler.ast.{Block, Expr, Module, RecordEntry, Stmt}
+use compiler.ast.{Block, Expr, Module, RecordEntry, Stmt, argument_values}
 use compiler.cell_changes.{changes_of, names_of, receiver_of, uses_of}
 use compiler.check_result.{CheckResult}
 use compiler.lint.{same_path}
@@ -37,6 +37,7 @@ pub fn lost_updates(module: Module, checked: CheckResult, source: String) Vector
     fn(found: Vector<LintFinding>, item) {
       case item {
         .Function(decl) => ctx.in_block(found, decl.body),
+        .Type(decl) => decl.default_values().fold(found, fn(acc, e) { ctx.in_expr(acc, e) }),
         .Stmt(stmt) => stmt.fold_stmt(
           found,
           fn(acc, e) { ctx.in_expr(acc, e) },
@@ -102,7 +103,7 @@ fn set_after(ctx: Ctx, stmt: Stmt, rest: Vector<Stmt>, tail: Expr?) LintFinding?
   case next.kind {
     .Call(callee, args) => {
       _ := try receiver_of(ctx.checked, callee, "cell$set")
-      arg := try args.get(0)
+      arg := (try args.get(0)).value
       puts_back := case arg.kind {
         .Ident(_) => true,
         _ => false,
@@ -127,7 +128,7 @@ fn finding(ctx: Ctx, expr: Expr) LintFinding? {
   case expr.kind {
     .Call(callee, args) => {
       cell := try receiver_of(ctx.checked, callee, "cell$set")
-      arg := try args.get(0)
+      arg := (try args.get(0)).value
       reads := ctx.reads_of(cell, [], arg)
       if args.len() != 1 or reads.is_empty() {
         return .None
@@ -208,7 +209,8 @@ fn can_run_again(ctx: Ctx, expr: Expr) Bool {
     .NamedRecord(_, entries) => ctx.entries_can_run_again(entries),
     .Call(callee, args) => receiver_of(ctx.checked, callee, "cell$get").is_some()
       or case callee.kind {
-        .Field(base, _) => ctx.has_built_in_type(base) and again(base) and args.all(again),
+        .Field(base, _) => ctx.has_built_in_type(base)
+          and again(base) and argument_values(args).all(again),
         _ => false,
       },
     _ => false,

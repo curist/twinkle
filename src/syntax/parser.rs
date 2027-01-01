@@ -1567,7 +1567,7 @@ impl Parser {
 
         let mut args = Vec::new();
         while !self.peek_is(TokenKind::RParen) && !self.is_eof() {
-            args.push(self.parse_expr_in("call argument")?);
+            args.push(self.parse_argument()?);
 
             if !self.peek_is(TokenKind::RParen) {
                 self.expect(TokenKind::Comma)?;
@@ -1585,6 +1585,36 @@ impl Parser {
             },
             span,
         ))
+    }
+
+    fn parse_argument(&mut self) -> ParseResult<Argument> {
+        let is_named = self.peek_is(TokenKind::Ident)
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|next| next.kind == TokenKind::Colon);
+        if !is_named {
+            return Ok(Argument {
+                name: None,
+                value: self.parse_expr_in("call argument")?,
+            });
+        }
+
+        let name = self.expect(TokenKind::Ident)?;
+        self.expect(TokenKind::Colon)?;
+        let value = if self.peek_is(TokenKind::Comma) || self.peek_is(TokenKind::RParen) {
+            Expr::new(
+                self.alloc_expr_id(),
+                ExprKind::Ident(name.text.clone()),
+                name.span,
+            )
+        } else {
+            self.parse_expr_in("call argument")?
+        };
+        Ok(Argument {
+            name: Some(name.text),
+            value,
+        })
     }
 
     fn parse_field_access(&mut self, base: Expr) -> ParseResult<Expr> {
@@ -2478,11 +2508,19 @@ impl Parser {
 
             self.expect(TokenKind::Colon)?;
             let field_ty = self.parse_type()?;
-            let field_span = field_start.span.merge(&field_ty.span());
+            let mut field_span = field_start.span.merge(&field_ty.span());
+            let mut default = None;
+            if self.peek_is(TokenKind::Eq) {
+                self.advance();
+                let value = self.parse_expr_in("default of a field")?;
+                field_span = field_span.merge(&value.span);
+                default = Some(FieldDefault::Written(Box::new(value)));
+            }
 
             fields.push(RecordField {
                 name: field_name,
                 ty: field_ty,
+                default,
                 span: field_span,
             });
 

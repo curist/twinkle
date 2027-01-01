@@ -15,11 +15,15 @@ use compiler.check_result.{CheckResult}
 use compiler.lexer
 use compiler.mono_type.{MonoType}
 use compiler.parser
-use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_stmt}
+use compiler.query.ast_walk.{
+  NodeContext, find_node_in_block, find_node_in_defaults, find_node_in_stmt,
+}
 use compiler.query.cursor_context
 use compiler.query.cursor_context.{ImportPrefix, RebindInfo, RebindTarget}
 use compiler.query.find_inside
+use compiler.query.open_fields
 use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.signature_help
 use compiler.query.util.{find_map}
 use compiler.resolver.{
   FunctionSig, MethodEntry, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant,
@@ -36,32 +40,43 @@ pub fn complete(snap: SemanticSnapshot, offset: Int, source: String) Vector<
 
   case ctx {
     .Member(member) => member_completions(snap, member.dot_offset, source),
-    .General(prefix) => general_completions(snap, prefix, offset),
+    .General(prefix) => argument_name_completions(snap, prefix, offset, source)
+      .concat(field_name_completions(snap, prefix, offset, source))
+      .concat(general_completions(snap, prefix, offset)),
     .Import(ip) => import_completions(snap, ip),
     .Variant => variant_completions(snap, offset),
     .RebindContinuation(info) => rebind_continuation_completions(snap, info, source),
   }
 }
 
-/// The text with a name put in at `offset`, if a member name can begin there. Otherwise nothing
-/// can be checked while there is only the dot.
-pub fn with_member_name(source: String, offset: Int) String? {
-  if offset < 2 or source[offset - 1] != '.' {
-    return .None
+/// The text with a name put in at `offset`, if only a name is missing there: after the dot of a member, or for an entry of
+/// a record literal before another one. Otherwise nothing can be checked until it is written.
+pub fn with_missing_name(source: String, offset: Int) String? {
+  if offset >= 2 and (ends_with_member_dot(source, offset) or is_empty_entry(source, offset)) {
+    .Some("${source.slice(0, offset)}member${source.slice(offset, source.len())}")
+  } else {
+    .None
+  }
+}
+
+fn ends_with_member_dot(source: String, offset: Int) Bool {
+  if source[offset - 1] != '.' {
+    return false
   }
 
   before := source[offset - 2]
-  ends_value := before == ')'
+  before == ')'
     or before == ']'
     or before == '}'
     or before == '"'
     or cursor_context.extract_ident_before(source, offset - 1) != ""
+}
 
-  if !ends_value {
-    return .None
-  }
-
-  .Some("${source.slice(0, offset)}member${source.slice(offset, source.len())}")
+// Between `{` or `,` and `,`.
+fn is_empty_entry(source: String, offset: Int) Bool {
+  before := source.slice(0, offset).trim_end()
+  after := source.slice(offset, source.len()).trim_start()
+  after.starts_with(",") and (before.ends_with("{") or before.ends_with(","))
 }
 
 // ── Member completions ──────────────────────────────────────────────
@@ -190,6 +205,10 @@ fn find_receiver_type(items: Vector<Item>, type_map: Dict<Int, MonoType>, offset
           }
 
           ctx := try find_node_in_block(decl.body, offset)
+          receiver_type_from_ctx(type_map, ctx)
+        },
+        .Type(decl) => {
+          ctx := try find_node_in_defaults(decl, offset)
           receiver_type_from_ctx(type_map, ctx)
         },
         .Stmt(stmt) => {
@@ -415,6 +434,33 @@ fn sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
     .None => "Void",
   }
   "fn(${parts.join(", ")}) ${ret}"
+}
+
+// ── Names of arguments ──────────────────────────────────────────────
+// `name:` for each parameter that the argument at the cursor can be for.
+fn argument_name_completions(snap: SemanticSnapshot, prefix: String, offset: Int, source: String) Vector<
+  lsp_completion.CompletionItem,
+> {
+  collect (name, ty) in signature_help.open_names(snap, offset, source) {
+    if !name.starts_with(prefix) {
+      continue
+    }
+
+    .{ label: "${name}:", kind: .Field, detail: .Some(ty), documentation: .None }
+  }
+}
+
+// `name:` for each field that the entry at the cursor of a record literal can be for.
+fn field_name_completions(snap: SemanticSnapshot, prefix: String, offset: Int, source: String) Vector<
+  lsp_completion.CompletionItem,
+> {
+  collect field in open_fields.open_fields(snap, offset, source) {
+    if !field.name.starts_with(prefix) {
+      continue
+    }
+
+    .{ label: "${field.name}:", kind: .Field, detail: .Some(field.text), documentation: .None }
+  }
 }
 
 // ── General completions ─────────────────────────────────────────────
@@ -812,6 +858,7 @@ fn variant_completions(snap: SemanticSnapshot, offset: Int) Vector<lsp_completio
     parsed.module.items,
     fn(block) { find_case_info_in_block(block, offset) },
     fn(stmt) { find_case_info_in_stmt(stmt, offset) },
+    fn(e) { find_case_info_in_expr(e, offset) },
   )
   ci := case info {
     .Some(ci) => ci,

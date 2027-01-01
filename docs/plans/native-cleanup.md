@@ -63,8 +63,15 @@ value stands out in them. The rule rewrote them at the time.
 - [ ] `codegen/emit.tw`: `op_ends_in_self_call` and `match_else_if_frame` list the operations with bodies.
 - [ ] `codegen/linker.tw` and `codegen/share_locals.tw` go over instructions without `refs.tw`.
 
-These need more than the bodies and can stay: `local_monos.tw`, `slot_assign.tw` and `bound_locals` also bind the variables of each arm, `branch_simp.tw` and `defer_elim.tw` treat a loop
-in another way than a branch, and `runtime_ownership.tw` goes through the program backwards. A new operation with bodies has to be added there by hand.
+These stay as they are:
+
+- **They run for every operation in every round of the optimizer**: `const_fold.tw`, `copy_prop.tw`, `dead_let.tw`, `has_defer` in `defer_elim.tw`, the walks in `anf_analysis.tw`, and `push_op_children`
+  in `emit/helper_collectors.tw`. With `bodies`, or a function that gets a closure for each body, the phase `optimize` needed 5 to 8 % more instructions: a vector for each branch, and a call
+  through a closure where a direct one returned two values without an allocation. They name every operation instead, so the compiler reports a new one.
+- **They need more than the bodies**: `local_monos.tw`, `slot_assign.tw` and `bound_locals` also bind the variables of each arm, `branch_simp.tw` and `elim_op` in `defer_elim.tw` treat
+  a loop in another way than a branch, and `runtime_ownership.tw` goes through the program backwards.
+
+Some of the second kind end in `_`, so nothing reports a new operation with bodies there. Find the references of `ALoop` to see where.
 
 After `std-net` and `calling-c`: host functions are in a header that each C file compiles again, because the runtime does
 not know what a string is. With fixed ids for strings, byte arrays, arrays and variants they become ordinary C files,

@@ -12,12 +12,13 @@ use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
-  CDecl, ExternFunctionDecl, FunctionDecl, ImportItem, Item, Module, TypeDecl, TypeExpr, TypeParam,
-  TypePath, VariantDecl, type_param_names,
+  CDecl, ExternFunctionDecl, FunctionDecl, ImportItem, Item, Module, RecordField, TypeDecl, TypeExpr,
+  TypeParam, TypePath, VariantDecl, type_param_names,
 }
 use .c_functions
 use .c_functions.{CFunction, CPointer}
 use .contracts.{BuiltinContract, resolve_builtin_contract_name}
+use .field_defaults
 use .function_id.{FunctionId, builtin_module}
 use .mono_type.{
   MonoType, TypeId, inferred_type_var, is_inferred_type_var, mentions_never, shown_type_var,
@@ -29,7 +30,13 @@ use .query.type_registry.{TypeRegistry}
 use .similar_names
 
 // ── Resolved Types ──────────────────────────────────────────────────
-pub type ResolvedField = .{ name: String, ty: MonoType }
+/// `default` is the function that computes the value where a literal leaves the field out.
+pub type ResolvedField = .{ name: String, ty: MonoType, default: FunctionId? }
+
+/// A field without a default.
+pub fn plain_field(name: String, ty: MonoType) ResolvedField {
+  .{ name, ty, default: .None }
+}
 
 // `tag` is the resolved integer tag (default 0..n, or the custom mapping from
 // explicit `= N` values). Meaningful for field-less enums; for payload-carrying
@@ -814,7 +821,16 @@ fn reach_type_id(r: Reach, tid: TypeId) Reach {
 // What the definition of the type mentions.
 fn reach_parts(r: Reach, tid: TypeId) Reach {
   case r.env.type_entry(tid).def {
-    .Some(.Record(_, _, fields)) => fields.fold(r, fn(all, field) { all.reach_type(field.ty) }),
+    // Who makes the record calls the functions for the defaults.
+    .Some(.Record(_, _, fields)) => fields.fold(
+      r,
+      fn(all, field) {
+        case field.default {
+          .Some(function) => all.reach_type(field.ty).reach_function(function.name),
+          .None => all.reach_type(field.ty),
+        }
+      },
+    ),
     .Some(.Sum(_, _, variants)) => variants.fold(
       r,
       fn(all, variant) { variant.fields.fold(all, reach_type) },
@@ -2156,10 +2172,10 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
           .Some(t) => t,
           .None => MonoType.ErrorType,
         }
-        .{ name: field.name, ty }
+        .{ name: field.name, ty, default: env.default_of(decl.name, field) }
       }
-      new_env := env.set_type_def(decl.name, .Record(decl.name, type_params, resolved_fields))
-      .{ env: new_env, diagnostics: diags }
+      env = .set_type_def(decl.name, .Record(decl.name, type_params, resolved_fields))
+      .{ env: env.with_defaults(type_params, resolved_fields), diagnostics: diags }
     },
     .Sum(variants) => {
       variant_names := collect v in variants {
@@ -2186,6 +2202,7 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
             f.name
           }
           diags = .concat(check_dup_names(field_names, "field", variant.fields[0].span))
+          display_name := decl.record_name(variant)
           resolved_record_fields: Vector<ResolvedField> = collect field in record_fields {
             r := env.resolve_type_expr(field.ty, names)
             diags = .concat(r.diagnostics)
@@ -2193,9 +2210,8 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
               .Some(t) => t,
               .None => MonoType.ErrorType,
             }
-            ResolvedField.{ name: field.name, ty }
+            ResolvedField.{ name: field.name, ty, default: env.default_of(display_name, field) }
           }
-          display_name := decl.record_name(variant)
           synth_tid := case env.type_index[display_name] {
             .Some(idx) => env.types[idx].id,
             .None => error("unreachable: synthesized type '${display_name}' not registered"),
@@ -2204,6 +2220,7 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
             synth_tid,
             .Record(display_name, type_params, resolved_record_fields),
           )
+          env = .with_defaults(type_params, resolved_record_fields)
           synth_args: Vector<MonoType> = collect tp in type_params {
             MonoType.Var(tp.name)
           }
@@ -2247,6 +2264,44 @@ fn resolve_type_def(env: ResolvedEnv, decl: TypeDecl) ResolveResult {
     },
     .ErrorDef(_) => .{ env, diagnostics: diags },
   }
+}
+
+// The function for the default of a field, if it has one.
+fn default_of(env: ResolvedEnv, record: String, field: RecordField) FunctionId? {
+  field.default.map(fn(_) { .{
+    module: env.module_path,
+    name: field_defaults.function_name(record, field.name),
+  } })
+}
+
+// Declares the functions for the defaults of the fields. No name stands for one. Each has those type parameters that the type of
+// its field mentions: a use tells no others.
+fn with_defaults(
+  env: ResolvedEnv,
+  type_params: Vector<ResolvedTypeParam>,
+  fields: Vector<ResolvedField>,
+) ResolvedEnv {
+  for field in fields {
+    id := case field.default {
+      .Some(id) => id,
+      .None => continue,
+    }
+    env = .with_signature(
+      .{
+        id,
+        type_params: type_params.filter(fn(p) { field.ty.mentions_param(p.name) }),
+        param_names: [],
+        params: [],
+        ret: .Some(field.ty),
+        doc: .None,
+        extern_module: .None,
+        is_pub: false,
+        needs: [],
+      },
+    )
+  }
+
+  env
 }
 
 fn set_type_def(env: ResolvedEnv, name: String, def: ResolvedTypeDef) ResolvedEnv {

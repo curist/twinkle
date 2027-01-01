@@ -290,6 +290,12 @@ fn collect_nullary_variants_op(
     } else {
       out
     },
-    _ => op.sub_bodies().fold(out, fn(found, body) { collect_nullary_variants(body, slots, found) }),
+    _ => {
+      for body in op.sub_bodies() {
+        out = collect_nullary_variants(body, slots, out)
+      }
+
+      out
+    },
   }
 }

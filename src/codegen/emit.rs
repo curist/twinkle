@@ -10600,25 +10600,22 @@ mod tests {
         let inner_id = type_env.add_type(TypeDef::Record {
             name: "Inner".to_string(),
             type_params: vec![],
-            fields: vec![RecordField {
-                name: "value".to_string(),
-                ty: MonoType::Int,
-            }],
+            fields: vec![RecordField::plain("value", MonoType::Int)],
             doc: None,
         });
         let wrapper_id = type_env.add_type(TypeDef::Record {
             name: "Wrapper".to_string(),
             type_params: vec![],
-            fields: vec![RecordField {
-                name: "slot".to_string(),
-                ty: MonoType::Named {
+            fields: vec![RecordField::plain(
+                "slot",
+                MonoType::Named {
                     type_id: CELL_TYPE_ID,
                     args: vec![MonoType::Named {
                         type_id: inner_id,
                         args: vec![],
                     }],
                 },
-            }],
+            )],
             doc: None,
         });
         let anf = AnfModule {

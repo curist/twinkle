@@ -1,8 +1,8 @@
 //! The text of a record or an enum without a `to_string` of its own, as `User { name: "Ada", age: 36 }` and `Circle(1.5)`.
 //!
 //! The compiler makes a function for it, for each type of which something asks for the text. Each part
-//! is shown as its own type says. Only a string that is itself a field or a payload is written as in
-//! source code, in quotes: otherwise nobody could tell where it ends.
+//! is shown as its own type says. Only a string is written as in source code, in quotes: otherwise nobody
+//! could tell where it ends. The containers of the library show their parts by the same rule.
 //!
 //! The function is what somebody would write by hand, one `case` with a string in each arm, so a value
 //! can be as deep as with that.
@@ -19,8 +19,16 @@ use lib.source.span.{Span}
 /// The function of the prelude that writes a string as in source code, a method of `String`.
 pub quoting: String = "quoted"
 
+/// The function of the prelude that gives the text of a part for any type, a function of `String`. Its body
+/// comes from `part_text_body`.
+pub part_text: String = "from_part"
+
 /// The functions that a made one calls.
-pub type TextOps = .{ concat: FuncId, quoted: FuncId }
+pub type TextOps = .{
+  concat: FuncId,
+  // The linker keeps it only for a program that shows a string inside of another value.
+  quoted: FuncId?,
+}
 
 pub type TextFunction = .{ params: Vector<Param>, body: CoreExpr }
 
@@ -208,9 +216,15 @@ fn joined(b: TextBuilder, pieces: Vector<Piece>) CoreExpr {
     )
 }
 
+/// The body of `String.from_part` for the type of `value`, its parameter.
+pub fn part_text_body(env: ResolvedEnv, ops: TextOps, value: CoreExpr) CoreExpr {
+  TextBuilder.{ env, ops, span: value.span }.text_of_part(value)
+}
+
+// A string that is a part of another value is shown as in source code. This is the one place that says so.
 fn text_of_part(b: TextBuilder, value: CoreExpr) CoreExpr {
   case value.ty {
-    .String => b.call(b.ops.quoted, [value]),
+    .String => b.call(b.ops.quoted.unwrap(), [value]),
     _ => b.expr(.ContractCall(.Stringify, "to_string", value, []), .String),
   }
 }

@@ -104,7 +104,7 @@ pub fn transpose<T, E>(res: Result<T?, E>) Option<Result<T, E>> {
 /// `Ok(<v>)`, `Err(e)` as `Err(<e>)`.
 pub fn to_string<T: Stringify, E: Stringify>(res: Result<T, E>) String {
   case res {
-    .Ok(v) => "Ok(${v.to_string()})",
-    .Err(e) => "Err(${e.to_string()})",
+    .Ok(v) => "Ok(${String.from_part(v)})",
+    .Err(e) => "Err(${String.from_part(e)})",
   }
 }

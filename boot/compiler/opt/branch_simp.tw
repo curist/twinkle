@@ -181,7 +181,21 @@ fn branch_simplify_op(op: AnfOp, types: Dict<Int, MonoType>) OpSimpResult {
       r := branch_simplify(inner, types)
       .{ op: .ADefer(r.expr), changed: r.changed, goes_on: true, breaks: false, never: r.never }
     },
-    _ => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .ACall(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .ABinOp(_, _, _, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AUnOp(_, _, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AMakeClosure(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .ARecord(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .ARecordGet(_, _, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .ARecordUpdate(_, _, _, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AVariant(_, _, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AArrayLit(_) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AIndex(_, _, _, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AInit(_) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AAssign(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AGlobalSet(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AWrapAnyref(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
+    .AUnwrapAnyref(_, _) => .{ op, changed: false, goes_on: true, breaks: false, never: [] },
   }
 }
 

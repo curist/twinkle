@@ -4,6 +4,7 @@
 //! name of the code would be the wrong one for them.
 
 use compiler.ast.{Block, Expr, Module, Stmt}
+use compiler.field_defaults.{field_defaults}
 
 /// From `at` on, up to the next entry, the source belongs to the function `name`. That is `<closure>` for one without
 /// a name, and empty for what is in no function.
@@ -17,6 +18,15 @@ pub fn parts(module: Module) Vector<Part> {
       .Function(f) => {
         w := Walk.{ found: found.append(.{ at: f.span.start(), name: f.name }), name: f.name }
         found = w.in_block(f.body).found.append(.{ at: f.span.end(), name: "" })
+      },
+      .Type(t) => {
+        for d in field_defaults(t) {
+          w := Walk.{
+            found: found.append(.{ at: d.body.span.start(), name: d.function }),
+            name: d.function,
+          }
+          found = w.in_block(d.body).found.append(.{ at: d.body.span.end(), name: "" })
+        }
       },
       .Stmt(s) => found = Walk.{ found, name: "" }.in_stmt(s).found,
       _ => {},

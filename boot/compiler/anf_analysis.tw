@@ -2,8 +2,6 @@
 //!
 //! Uses Dict<Int, Bool> as a set (Twinkle has no HashSet).
 
-use compiler.opt.analysis.{bodies}
-
 use .anf.{AnfExpr, AnfOp, Atom}
 use .core_ir.{CorePattern, FuncId, LocalId}
 
@@ -343,15 +341,32 @@ fn add_closure_sites(expr: AnfExpr, out: Vector<ClosureSite>) Vector<ClosureSite
 
 fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite> {
   case op {
-    .AMakeClosure(func_id, free_vars) => out = .append(.{ func_id, free_vars }),
-    _ => {},
-  }
+    .AMakeClosure(func_id, free_vars) => out.append(.{ func_id, free_vars }),
+    .AIf(_, then_e, else_e) => add_closure_sites(else_e, add_closure_sites(then_e, out)),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        out = add_closure_sites(arm.body, out)
+      }
 
-  for body in bodies(op) {
-    out = add_closure_sites(body, out)
+      out
+    },
+    .ALoop(body) => add_closure_sites(body, out),
+    .ADefer(body) => add_closure_sites(body, out),
+    .ACall(_, _) => out,
+    .ABinOp(_, _, _, _) => out,
+    .AUnOp(_, _, _) => out,
+    .ARecord(_, _) => out,
+    .ARecordGet(_, _, _) => out,
+    .ARecordUpdate(_, _, _, _) => out,
+    .AVariant(_, _, _) => out,
+    .AArrayLit(_) => out,
+    .AIndex(_, _, _, _) => out,
+    .AInit(_) => out,
+    .AAssign(_, _) => out,
+    .AGlobalSet(_, _) => out,
+    .AWrapAnyref(_, _) => out,
+    .AUnwrapAnyref(_, _) => out,
   }
-
-  out
 }
 
 // ── function references ─────────────────────────────────────────────
@@ -427,13 +442,41 @@ fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
 }
 
 fn push_bodies(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
-  inner := bodies(op)
+  out := stack
 
-  for i in 0..inner.len() {
-    stack = .append(inner[inner.len() - 1 - i])
+  case op {
+    .AIf(_, then_e, else_e) => {
+      out = .append(else_e)
+      out = .append(then_e)
+    },
+    .AMatch(_, arms) => {
+      i := arms.len() - 1
+
+      for i >= 0 {
+        out = .append(arms[i].body)
+        i = .dec()
+      }
+    },
+    .ALoop(body) => out = .append(body),
+    .ADefer(body) => out = .append(body),
+    .ACall(_, _) => {},
+    .ABinOp(_, _, _, _) => {},
+    .AUnOp(_, _, _) => {},
+    .AMakeClosure(_, _) => {},
+    .ARecord(_, _) => {},
+    .ARecordGet(_, _, _) => {},
+    .ARecordUpdate(_, _, _, _) => {},
+    .AVariant(_, _, _) => {},
+    .AArrayLit(_) => {},
+    .AIndex(_, _, _, _) => {},
+    .AInit(_) => {},
+    .AAssign(_, _) => {},
+    .AGlobalSet(_, _) => {},
+    .AWrapAnyref(_, _) => {},
+    .AUnwrapAnyref(_, _) => {},
   }
 
-  stack
+  out
 }
 
 // ── collect_assigned_locals ─────────────────────────────────────────
@@ -504,15 +547,37 @@ fn collect_assigned_expr(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
 
 fn collect_assigned_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
   case op {
-    .AAssign(local, _) => out = set_add(out, local.id),
-    _ => {},
-  }
+    .AAssign(local, _) => set_add(out, local.id),
+    .AIf(_, then_e, else_e) => {
+      result := collect_assigned_expr(then_e, out)
+      collect_assigned_expr(else_e, result)
+    },
+    .AMatch(_, arms) => {
+      result := out
 
-  for body in bodies(op) {
-    out = collect_assigned_expr(body, out)
-  }
+      for arm in arms {
+        result = collect_assigned_expr(arm.body, result)
+      }
 
-  out
+      result
+    },
+    .ALoop(body) => collect_assigned_expr(body, out),
+    .ADefer(body) => collect_assigned_expr(body, out),
+    .ACall(_, _) => out,
+    .ABinOp(_, _, _, _) => out,
+    .AUnOp(_, _, _) => out,
+    .AMakeClosure(_, _) => out,
+    .ARecord(_, _) => out,
+    .ARecordGet(_, _, _) => out,
+    .ARecordUpdate(_, _, _, _) => out,
+    .AVariant(_, _, _) => out,
+    .AArrayLit(_) => out,
+    .AIndex(_, _, _, _) => out,
+    .AInit(_) => out,
+    .AGlobalSet(_, _) => out,
+    .AWrapAnyref(_, _) => out,
+    .AUnwrapAnyref(_, _) => out,
+  }
 }
 
 // ── expr_always_diverges ────────────────────────────────────────────
@@ -542,7 +607,23 @@ fn op_always_diverges(op: AnfOp) Bool {
 
       true
     },
-    _ => false,
+    .ACall(_, _) => false,
+    .ALoop(_) => false,
+    .ADefer(_) => false,
+    .ABinOp(_, _, _, _) => false,
+    .AUnOp(_, _, _) => false,
+    .AMakeClosure(_, _) => false,
+    .ARecord(_, _) => false,
+    .ARecordGet(_, _, _) => false,
+    .ARecordUpdate(_, _, _, _) => false,
+    .AVariant(_, _, _) => false,
+    .AArrayLit(_) => false,
+    .AIndex(_, _, _, _) => false,
+    .AInit(_) => false,
+    .AAssign(_, _) => false,
+    .AGlobalSet(_, _) => false,
+    .AWrapAnyref(_, _) => false,
+    .AUnwrapAnyref(_, _) => false,
   }
 }
 

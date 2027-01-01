@@ -18,7 +18,7 @@ use .equality.{
   types_with_generated_eq,
 }
 use .internal_error.{unexpected_program_message}
-use .made_text.{TextOps, is_text_signature, quoting, text_function}
+use .made_text.{TextOps, is_text_signature, part_text, part_text_body, quoting, text_function}
 use .mono_type.{MonoType, TypeId, stored_type}
 use .one_field.{OneFieldRecords}
 use .parts
@@ -612,23 +612,6 @@ fn recover_contract_elem(ctx: MonoCtx, recv: MonoType, contract: BuiltinContract
   .None
 }
 
-fn function_def_sig(func: FunctionDef) FunctionSig {
-  .{
-    // Which module it is from is not known here, and nothing asks.
-    id: .{ module: "", name: func.name },
-    type_params: func.type_params,
-    param_names: [],
-    params: collect p in func.params {
-      p.ty
-    },
-    ret: .Some(func.return_ty),
-    doc: .None,
-    extern_module: .None,
-    is_pub: true,
-    needs: [],
-  }
-}
-
 fn lookup_method_sig(ctx: MonoCtx, recv: MonoType, method_name: String) FunctionSig? {
   function := case recv {
     .Named(tid, _) => ctx.env.lookup_type_method(tid, method_name),
@@ -647,7 +630,7 @@ fn lookup_method_sig(ctx: MonoCtx, recv: MonoType, method_name: String) Function
   // match; this is still signature-level recovery and does not inspect bodies.
   case resolve_contract_target_id(recv, method_name, ctx) {
     .Some(fid) => case ctx.func_map[fid.id] {
-      .Some(func) => .Some(function_def_sig(func)),
+      .Some(func) => .Some(func.function_def_sig()),
       .None => .None,
     },
     .None => .None,
@@ -896,6 +879,18 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
   parts.fold(queue, fn(q, part) { collect_instantiations(part.body, ctx, q) })
 }
 
+fn text_ops(ctx: MonoCtx) TextOps {
+  .{
+    concat: ctx.builtins.method_id("String", "concat"),
+    quoted: ctx.method_table["String::${quoting}"],
+  }
+}
+
+// Whether `fid` is the function of the prelude for the text of a part, whose body depends on the type.
+fn is_part_text(ctx: MonoCtx, fid: FuncId) Bool {
+  ctx.method_table["String::${part_text}"] == .Some(fid)
+}
+
 // Generate the text of a type, and those of its parts.
 fn collect_text(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQueue {
   key := generated_key(ty, "to_string")
@@ -904,11 +899,7 @@ fn collect_text(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQu
     return queue
   }
 
-  ops := TextOps.{
-    concat: ctx.builtins.method_id("String", "concat"),
-    quoted: ctx.method_table["String::${quoting}"].unwrap(),
-  }
-  made := case text_function(ctx.env, ops, ty, span) {
+  made := case text_function(ctx.env, ctx.text_ops(), ty, span) {
     .Some(found) => found,
     .None => error(
       unexpected_program_message(
@@ -1875,6 +1866,15 @@ fn specialize(ctx: MonoCtx, version: Version) Specialization {
     },
     body: apply_subst_to_expr(gf.body, version.subst),
     return_ty: gf.return_ty.subst_vars(version.subst),
+  }
+
+  if ctx.is_part_text(gf.func_id) {
+    param := func.params[0]
+    func.body = part_text_body(
+      ctx.env,
+      ctx.text_ops(),
+      .{ kind: .Local(param.local), ty: param.ty, span: gf.body.span },
+    )
   }
 
   if func_has_free_var(func) {

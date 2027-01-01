@@ -105,8 +105,8 @@ pub type Habit = {
   Operator(String),
   // `` `text` `` or `f"text"`
   TextQuotes(String),
-  // `f(name: value)`
-  NamedArgument,
+  // `f(name = value)`
+  ArgumentWithEquals,
   // `fn f(x: Int = 1)`
   DefaultArgument,
   // `if x:`
@@ -131,9 +131,38 @@ pub type Habit = {
   KeywordAsName(String),
 }
 
+/// What is wrong with the names in a call.
+pub type ArgumentProblem = {
+  // `function` has no parameter `name`, maybe a `similar` one.
+  Unknown(.{ function: String, name: String, similar: String? }),
+  // It has no name, and stands behind one that has.
+  Unnamed,
+  // The parameter has a value already, at `first`.
+  Twice(.{ name: String, first: Span }),
+  // The parameter has none.
+  Missing(.{ function: String, name: String, ty: MonoType }),
+  // The value of this parameter stands before the dot.
+  OfReceiver(.{ name: String }),
+  // The call is one of a function value, which is called this in the source.
+  OfValue(.{ function: String? }),
+  // The call is one of a method that a bound gives.
+  OfBound(.{ method: String }),
+  OfVariant,
+}
+
 // ── Diagnostic enums ─────────────────────────────────────────────────
 /// A value that has to become text, and why its type does not allow that.
-pub type TextProblem = .{ span: Span, ty: MonoType, reason: String }
+pub type TextProblem = .{ span: Span, ty: MonoType, reason: String, remedy: Remedy }
+
+/// What a program can do about a type that does not allow something.
+pub type Remedy = {
+  // The type is one of the program, which can give it a function.
+  OwnFunction,
+  // A method of this name gives a value that is in there, and that one allows it.
+  ValueInside(String),
+  // Nobody can change the type.
+  NoRemedy,
+}
 
 /// What has a value only in some cases: an `if` without `else`, or a `cond` without a last arm that always runs.
 pub type HalfKind = { If, Cond }
@@ -157,6 +186,7 @@ pub type ErrorDiag = {
   UndefinedVar(.{ span: Span, name: String, hint: NameHint, is_called: Bool }),
   UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
+  ArgumentNames(.{ span: Span, problem: ArgumentProblem }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
   MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
@@ -172,7 +202,9 @@ pub type ErrorDiag = {
   NoMember(.{ span: Span, type_name: String, name: String, is_method: Bool, similar: String? }),
   MissingField(.{ span: Span, name: String, ty: MonoType }),
   // `reason` is there if it says more than that the type does not satisfy the contract.
-  ContractViolation(.{ span: Span, ty: MonoType, contract: String, owner: String, reason: String? }),
+  ContractViolation(
+    .{ span: Span, ty: MonoType, contract: String, owner: String, reason: String?, remedy: Remedy },
+  ),
   // A type that a `Dict` or `Set` cannot hash. `used_as` says as what, `reason` how the code
   // there needs it, if the type is not written there.
   UnsupportedKey(.{ span: Span, ty: MonoType, used_as: String, reason: String? }),
@@ -315,6 +347,7 @@ pub fn span(kind: DiagKind) Span {
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
+      .ArgumentNames(d) => d.span,
       .TypeArityMismatch(d) => d.span,
       .MissingVariants(d) => d.span,
       .DuplicateField(d) => d.span,

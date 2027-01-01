@@ -111,7 +111,16 @@ pub enum TypeDef {
 pub struct RecordField {
     pub name: String,
     pub ty: Type,
+    pub default: Option<FieldDefault>,
     pub span: Span,
+}
+
+/// What a literal without the field gets
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldDefault {
+    Written(Box<Expr>),
+    /// The function that computes it, see `field_defaults`
+    Function(String),
 }
 
 /// Sum type variant
@@ -146,6 +155,13 @@ pub struct ExternFunctionDecl {
     pub params: Vec<Param>,
     pub return_type: Option<Type>,
     pub span: Span,
+}
+
+/// Argument of a call: `1`, `width: 1`, or `width:` for `width: width`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Argument {
+    pub name: Option<String>,
+    pub value: Expr,
 }
 
 /// Function parameter
@@ -207,7 +223,10 @@ pub enum ExprKind {
     Unary { op: UnOp, expr: Box<Expr> },
 
     /// Function call
-    Call { callee: Box<Expr>, args: Vec<Expr> },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Argument>,
+    },
 
     /// Field access: expr.field
     FieldAccess { base: Box<Expr>, field: String },

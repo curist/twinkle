@@ -27,6 +27,8 @@ SUITES = ['lsp_definition', 'lsp_hover', 'tests/programs/inside_expressions.tw',
 MISTAKES = [
     # A part is left out
     ('interpolations have no parts', AST, '.Interpolation(e) => on_expr(cur, e)', '.Interpolation(_) => cur'),
+    ('arguments with names have no parts', AST, 'fn(cur, arg) { on_expr(cur, arg.value) }',
+     'fn(cur, arg) { if arg.name.is_some() { cur } else { on_expr(cur, arg.value) } }'),
     ('tuples have no parts', AST, '.Tuple(elems) => elems.fold(acc, on_expr),\n    .Record', '.Tuple(_) => acc,\n    .Record'),
     ('records have no parts', AST, '.Record(entries) => entries.fold(acc, on_entry)', '.Record(_) => acc'),
     ('named records have no parts', AST, '.NamedRecord(_, entries) => entries.fold(acc, on_entry)',

@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::intrinsics::registry;
 use crate::syntax::ast::{
-    BinOp, Block, CaseArm, Expr, ExprId, ExprKind, ExternFunctionDecl, FunctionDecl, Item, Literal,
-    Pattern, SourceFile, Stmt, StringPart,
+    Argument, BinOp, Block, CaseArm, Expr, ExprId, ExprKind, ExternFunctionDecl, FunctionDecl,
+    Item, Literal, Pattern, SourceFile, Stmt, StringPart,
 };
 use crate::syntax::span::Span;
 use crate::types::check::collect_pattern_names;
@@ -3017,14 +3017,18 @@ impl Lowerer {
                         }
                     };
                     let lowered_val = self.lower_expr(field_expr)?;
-                    lowered_fields.push((FieldId(idx), lowered_val));
+                    lowered_fields.push((idx, lowered_val));
                 }
-                // Sort by FieldId for deterministic output
-                lowered_fields.sort_by_key(|(fid, _)| *fid);
-                Some(CoreExprKind::Record {
+                self.lower_defaults(ty, &mut lowered_fields, span)?;
+                let (bindings, placed) = self.in_place(lowered_fields);
+                let record = CoreExprKind::Record {
                     type_id,
-                    fields: lowered_fields,
-                })
+                    fields: placed
+                        .into_iter()
+                        .map(|(idx, value)| (FieldId(idx), value))
+                        .collect(),
+                };
+                Some(after_bindings(bindings, record, ty, span))
             }
 
             // --- Variant literal ---
@@ -3335,13 +3339,114 @@ impl Lowerer {
     // Call lowering
     // -----------------------------------------------------------------------
 
+    /// Add calls of the functions for the defaults of the fields that are not in `fields`.
+    fn lower_defaults(
+        &mut self,
+        record: &MonoType,
+        fields: &mut Vec<(usize, CoreExpr)>,
+        span: Span,
+    ) -> Option<()> {
+        let MonoType::Named { type_id, args } = record else {
+            return Some(());
+        };
+        let type_params = self
+            .type_env
+            .get_def(*type_id)
+            .map(|def| def.type_params().to_vec())
+            .unwrap_or_default();
+        let subst = crate::types::check::build_type_subst(&type_params, args);
+        let declared = self
+            .type_env
+            .get_record_fields(*type_id)
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        for (idx, field) in declared.into_iter().enumerate() {
+            let Some(function) = field.default else {
+                continue;
+            };
+            if fields.iter().any(|(written, _)| *written == idx) {
+                continue;
+            }
+            let ty = crate::types::check::apply_subst(&field.ty, &subst);
+            let func_id = self.resolve_named_func_id(&function, span)?;
+            let callee = CoreExpr {
+                kind: CoreExprKind::GlobalFunc(func_id),
+                ty: MonoType::Function {
+                    params: vec![],
+                    ret: Box::new(ty.clone()),
+                },
+                span,
+            };
+            let call = CoreExprKind::Call {
+                callee: Box::new(callee),
+                args: vec![],
+            };
+            fields.push((
+                idx,
+                CoreExpr {
+                    kind: call,
+                    ty,
+                    span,
+                },
+            ));
+        }
+        Some(())
+    }
+
+    /// Lower the values in `written`, each with the place that it is for. The result is in the order
+    /// of the places. Where that is another one than that of the source, the values are computed
+    /// before, and `Bindings` has them.
+    fn in_place(
+        &mut self,
+        mut written: Vec<(usize, CoreExpr)>,
+    ) -> (Bindings, Vec<(usize, CoreExpr)>) {
+        let mut bindings = Vec::new();
+        if !written.is_sorted_by_key(|(place, _)| *place) {
+            for (_, value) in &mut written {
+                let local = self.local_allocator.alloc();
+                let read = CoreExpr {
+                    kind: CoreExprKind::Local(local),
+                    ty: value.ty.clone(),
+                    span: value.span,
+                };
+                bindings.push((local, std::mem::replace(value, read)));
+            }
+            written.sort_by_key(|(place, _)| *place);
+        }
+        (bindings, written)
+    }
+
+    /// The arguments of a call, and the receiver before them if there is one. `places` has the
+    /// parameter that each argument is for, if they are not in that order.
+    fn lower_arguments(
+        &mut self,
+        places: Option<&[usize]>,
+        receiver: Option<CoreExpr>,
+        args: &[Argument],
+    ) -> Option<(Bindings, Vec<CoreExpr>)> {
+        let first = usize::from(receiver.is_some());
+        let mut written: Vec<(usize, CoreExpr)> = receiver.map(|r| (0, r)).into_iter().collect();
+        for (i, arg) in args.iter().enumerate() {
+            let place = places.map_or(i, |places| places[i]);
+            written.push((first + place, self.lower_expr(&arg.value)?));
+        }
+        let (bindings, placed) = self.in_place(written);
+        Some((
+            bindings,
+            placed.into_iter().map(|(_, value)| value).collect(),
+        ))
+    }
+
     fn lower_call(
         &mut self,
         callee: &Expr,
-        args: &[Expr],
+        args: &[Argument],
         ret_ty: &MonoType,
         span: Span,
     ) -> Option<CoreExprKind> {
+        let places = self.type_map.get_argument_places(callee.id).cloned();
+        let places = places.as_deref();
+
         // Field-access calls: module.func(args) or receiver.method(args)
         if let ExprKind::FieldAccess { base, field } = &callee.kind {
             // Module-qualified call: alias.func(args), unless the path names a
@@ -3355,10 +3460,7 @@ impl Lowerer {
                     || self.func_table.contains_key(&qualified)
                 {
                     let func_id = self.resolve_named_func_id(&qualified, span)?;
-                    let mut lowered_args = Vec::new();
-                    for a in args {
-                        lowered_args.push(self.lower_expr(a)?);
-                    }
+                    let (bindings, lowered_args) = self.lower_arguments(places, None, args)?;
                     let func_ty = MonoType::Function {
                         params: lowered_args.iter().map(|a| a.ty.clone()).collect(),
                         ret: Box::new(ret_ty.clone()),
@@ -3368,10 +3470,11 @@ impl Lowerer {
                         ty: func_ty,
                         span,
                     };
-                    return Some(CoreExprKind::Call {
+                    let call = CoreExprKind::Call {
                         callee: Box::new(func_expr),
                         args: lowered_args,
-                    });
+                    };
+                    return Some(after_bindings(bindings, call, ret_ty, span));
                 }
                 self.errors.push(LowerError::InternalError {
                     message: format!("no FuncId for '{}'", qualified),
@@ -3384,44 +3487,37 @@ impl Lowerer {
             if let Some(type_id) = self.try_resolve_type_from_expr(base)
                 && let Some(variant_idx) = self.type_env.get_variant_index(type_id, field)
             {
-                let mut lowered_args = Vec::new();
-                for a in args {
-                    lowered_args.push(self.lower_expr(a)?);
-                }
+                let (_, lowered_args) = self.lower_arguments(places, None, args)?;
                 return Some(self.variant(type_id, variant_idx, lowered_args, span));
             }
 
             // Method call via FieldAccess: receiver.method(args)
-            return self.lower_method_call(base, field, args, ret_ty, span);
+            return self.lower_method_call(base, field, args, places, ret_ty, span);
         }
 
         // Regular call
         let callee_expr = self.lower_expr(callee)?;
-        let mut lowered_args = Vec::new();
-        for a in args {
-            lowered_args.push(self.lower_expr(a)?);
-        }
-        Some(CoreExprKind::Call {
+        let (bindings, lowered_args) = self.lower_arguments(places, None, args)?;
+        let call = CoreExprKind::Call {
             callee: Box::new(callee_expr),
             args: lowered_args,
-        })
+        };
+        Some(after_bindings(bindings, call, ret_ty, span))
     }
 
     fn lower_method_call(
         &mut self,
         base: &Expr,
         method: &str,
-        args: &[Expr],
-        _ret_ty: &MonoType,
+        args: &[Argument],
+        places: Option<&[usize]>,
+        ret_ty: &MonoType,
         span: Span,
     ) -> Option<CoreExprKind> {
         let base_expr = self.lower_expr(base)?;
         let base_ty = base_expr.ty.clone();
 
-        let mut all_args = vec![base_expr];
-        for a in args {
-            all_args.push(self.lower_expr(a)?);
-        }
+        let (bindings, mut all_args) = self.lower_arguments(places, Some(base_expr), args)?;
 
         let error_count_before = self.errors.len();
         let func_id = if let Some(func_id) =
@@ -3511,10 +3607,11 @@ impl Lowerer {
             span,
         };
 
-        Some(CoreExprKind::Call {
+        let call = CoreExprKind::Call {
             callee: Box::new(func_expr),
             args: all_args,
-        })
+        };
+        Some(after_bindings(bindings, call, ret_ty, span))
     }
 
     // -----------------------------------------------------------------------
@@ -3921,8 +4018,14 @@ impl Lowerer {
                     span,
                 }),
                 StringPart::Interpolation(e) => {
-                    let to_string_call =
-                        self.lower_method_call(e, "to_string", &[], &MonoType::String, e.span)?;
+                    let to_string_call = self.lower_method_call(
+                        e,
+                        "to_string",
+                        &[],
+                        None,
+                        &MonoType::String,
+                        e.span,
+                    )?;
                     Some(CoreExpr {
                         kind: to_string_call,
                         ty: MonoType::String,
@@ -6406,4 +6509,27 @@ fn prelude_variant_field_type(
         }
     }
     None
+}
+
+/// Values that are computed before an expression, in this order.
+type Bindings = Vec<(LocalId, CoreExpr)>;
+
+fn after_bindings(
+    bindings: Bindings,
+    kind: CoreExprKind,
+    ty: &MonoType,
+    span: Span,
+) -> CoreExprKind {
+    bindings
+        .into_iter()
+        .rev()
+        .fold(kind, |body, (local, value)| CoreExprKind::Let {
+            local,
+            value: Box::new(value),
+            body: Box::new(CoreExpr {
+                kind: body,
+                ty: ty.clone(),
+                span,
+            }),
+        })
 }

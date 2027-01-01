@@ -10,7 +10,7 @@ use compiler.query.semantic
 use compiler.query.uses
 
 // Some names stand for more than one symbol.
-source := "use shapes.{area as size}\npub type Side = { Left, Right(Int) }\npub type Box<T> = .{ side: Side, held: T }\npub type Turn = { Left, Back }\npub type Door = .{ side: Int, held: Turn }\npub door := Door.{ side: 1, held: .Left }\npub total := 1\npub fn of(side: Side) Box<Int> {\n  held := size(2)\n  .{ side, held }\n}\nfn sum(b: Box<Int>) Int {\n  c := b\n  c.side = .Right(3)\n  c.held + b.held + total\n}\n"
+source := "use shapes.{area as size}\npub type Side = { Left, Right(Int) }\npub type Box<T> = .{ side: Side, held: T }\npub type Turn = { Left, Back }\npub type Door = .{ side: Int, held: Turn }\npub door := Door.{ side: 1, held: .Left }\npub total := 1\npub fn of(side: Side) Box<Int> {\n  held := size(n: 2)\n  .{ side, held }\n}\nfn sum(b: Box<Int>) Int {\n  c := b\n  c.side = .Right(3)\n  c.held + b.held + total\n}\n"
 
 fn store() cache.Store {
   diagnostics.analyze_workspace(
@@ -28,14 +28,20 @@ fn store() cache.Store {
 
 fn test_same_as_index() Void!String {
   index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
-  found := uses.from_occurrences(index.occurrences, index.catch_alls)
+  found := uses.from_occurrences("/p/main.tw", index.occurrences, index.catch_alls)
   seen: Dict<String, Bool> = Dict.new()
 
   for site in index.occurrences {
     key := site.symbol_key
     try assert.equal(source.slice(site.span.start(), site.span.end()), site.name)
-    seen[site.name] = uses.is_shared(key)
-    expected := if uses.is_shared(key) {
+
+    // A module's own parameters are left out: who searches for one looks into the whole index of that module.
+    kept := case key {
+      .Parameter(declared_in, _, _) => declared_in != "/p/main.tw",
+      _ => uses.is_shared(key),
+    }
+    seen[site.name] = kept
+    expected := if kept {
       index
         .occurrences_for_symbol(key)
         .map(fn(s) {
@@ -54,7 +60,10 @@ fn test_same_as_index() Void!String {
     )
   }
 
-  // Symbols of each kind, and a name that only an import gives.
+  // Symbols of each kind, a name that only an import gives, and the parameter of another module that a call names.
+  try assert.equal(seen.get("n"), .Some(true))
+  try assert.equal(seen.get("b"), .Some(false))
+
   for name in ["Side", "Left", "Right", "Box", "side", "held", "total", "of", "sum", "area", "size"] {
     try assert.ok(seen.has(name), name)
   }
@@ -64,7 +73,7 @@ fn test_same_as_index() Void!String {
 
 fn test_unknown_symbol() Void!String {
   index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
-  found := uses.from_occurrences(index.occurrences, index.catch_alls)
+  found := uses.from_occurrences("/p/main.tw", index.occurrences, index.catch_alls)
   assert.equal(found.of_symbol(SymbolKey.Function("/p/main.tw", "missing")).len(), 0)
 }
 

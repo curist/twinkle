@@ -6,8 +6,8 @@ use super::ty::{
 };
 use crate::module::artifacts::ResolvedModule;
 use crate::syntax::ast::{
-    ExternFunctionDecl, ExternTypeDecl, FunctionDecl, Item, SourceFile, Type as AstType, TypeDecl,
-    TypeDef as AstTypeDef,
+    ExternFunctionDecl, ExternTypeDecl, FieldDefault, FunctionDecl, Item, SourceFile,
+    Type as AstType, TypeDecl, TypeDef as AstTypeDef,
 };
 use crate::syntax::span::Span;
 use std::collections::{HashMap, HashSet};
@@ -318,6 +318,7 @@ impl Resolver {
                             resolved_fields.push(RecordField {
                                 name: field.name.clone(),
                                 ty,
+                                default: default_function(field),
                             });
                         }
                         Err(()) => {
@@ -356,6 +357,7 @@ impl Resolver {
                                 Ok(ty) => resolved_record_fields.push(RecordField {
                                     name: field.name.clone(),
                                     ty,
+                                    default: default_function(field),
                                 }),
                                 Err(()) => return Err(()),
                             }
@@ -856,4 +858,12 @@ fn topo_sort_aliases<'a>(
         .copied()
         .collect();
     (result, circular)
+}
+
+/// The function for the default of a field. `parse_source` declares one for each.
+fn default_function(field: &crate::syntax::ast::RecordField) -> Option<String> {
+    field.default.as_ref().map(|default| match default {
+        FieldDefault::Function(name) => name.clone(),
+        FieldDefault::Written(_) => unreachable!("a default without a function"),
+    })
 }

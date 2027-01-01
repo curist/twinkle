@@ -287,10 +287,10 @@ pub fn failure() String {
   lib.more(1000);
   await pause();
   for (let i = 0; i < 2; i++) {
-    assert.equal(lib.read(), "Some(kept) Ok(Some(kept))");
+    assert.equal(lib.read(), 'Some("kept") Ok(Some("kept"))');
     assert.equal(lib.read(), "None Ok(None)");
     assert.equal(lib.quiet_twice(), true);
-    assert.equal(lib.failure(), "Err(broken) Err(broken)");
+    assert.equal(lib.failure(), 'Err("broken") Err("broken")');
   }
 });
 

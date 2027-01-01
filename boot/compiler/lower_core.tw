@@ -14,6 +14,7 @@ use .core_ir.{
   CoreExpr, CoreModule, ExternalValueRef, FieldId, FuncId, FunctionDef, GlobalId, LocalId,
   ModuleMethod,
 }
+use .field_defaults.{all_functions}
 use .function_id.{FunctionId}
 use .lower_core.calls.{lower_call}
 use .lower_core.closures.{lower_closure, promise_result, stopping_function_value}
@@ -337,11 +338,8 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   ctx := new_ctx(check_result, builtins)
 
   // First the functions of the module. They also hide those that the compiler builds.
-  for item in module.items {
-    case item {
-      .Function(decl) => ctx = .declare_func(decl.name),
-      _ => {},
-    }
+  for decl in all_functions(module) {
+    ctx = .declare_func(decl.name)
   }
 
   // Pre-pass 1: give every top-level variable its global. The slots are in source
@@ -388,17 +386,14 @@ pub fn lower_module(module: Module, check_result: CheckResult, builtins: Builtin
   // Lower each function
   functions: Vector<FunctionDef> = []
 
-  for item in module.items {
-    case item {
-      .Function(decl) => case ctx.func_table[decl.name] {
-        .Some(fid) => {
-          r := lower_function(ctx, decl, fid, lower_block)
-          functions = .append(r.def)
-          ctx = r.ctx
-        },
-        .None => {},
+  for decl in all_functions(module) {
+    case ctx.func_table[decl.name] {
+      .Some(fid) => {
+        r := lower_function(ctx, decl, fid, lower_block)
+        functions = .append(r.def)
+        ctx = r.ctx
       },
-      _ => {},
+      .None => {},
     }
   }
 
