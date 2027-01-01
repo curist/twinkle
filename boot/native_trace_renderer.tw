@@ -6,12 +6,14 @@
 use lib.debug.bytes.{read_number}
 use lib.debug.native_calls.{CallTable}
 use lib.debug.native_trace
+use lib.debug.native_trace.{Failure}
 use lib.source.report.{default_config}
 
-// The bytes of: 0 the message, 1 the addresses, 2 the positions, and from 3 on each table of calls.
+// The bytes of: 0 the message, 1 the addresses, 2 the positions, from 3 on each table of calls, and behind these the title of each place.
 extern twinkle_runtime fn trace_part(part: Int) Vector<Byte>
 
-// The number of tables and their addresses, where the stack ran out, and what the calls return to.
+// The number of tables and their addresses. Then how many places there are, or 0 for an error, and for each a trace: its length, where the
+// stack ran out, and what the calls return to.
 words := twinkle_runtime.trace_part(1)
 
 fn word(i: Int) Int {
@@ -22,15 +24,29 @@ count := word(0)
 tables := collect i in 0..count {
   CallTable.{ address: word(1 + i), bytes: twinkle_runtime.trace_part(3 + i) }
 }
-returns := collect i in count + 2..words.len() / 8 {
-  word(i)
+places := word(count + 1)
+
+fn failure(message: String, at: Int) Failure {
+  .{
+    message,
+    overflow: word(at + 1),
+    returns: collect i in at + 2..at + 1 + word(at) {
+      word(i)
+    },
+  }
 }
+
 message := String.from_utf8(twinkle_runtime.trace_part(0)).unwrap_or("runtime error")
-eprintln(
-  native_trace.render(
-    twinkle_runtime.trace_part(2),
-    tables,
-    .{ message, overflow: word(count + 1), returns },
-    default_config(),
-  ),
-)
+positions := twinkle_runtime.trace_part(2)
+eprintln(if places == 0 {
+  native_trace.render(positions, tables, failure(message, count + 2), default_config())
+} else {
+  at := count + 2
+  all := collect i in 0..places {
+    title := String.from_utf8(twinkle_runtime.trace_part(3 + count + i)).unwrap_or("a task")
+    place := failure(title, at)
+    at = at + 1 + word(at)
+    place
+  }
+  native_trace.render_places(positions, tables, all, message)
+})

@@ -1,5 +1,7 @@
 //! How a test went.
 
+use @std.proc
+
 use lib.argparse.style
 use stdlib.testing.long_tests.{Took}
 
@@ -17,8 +19,14 @@ pub type Outcome = .{
   worked: Int?,
 }
 
+/// What comes from a run of tests: how each of them went, or that somebody has interrupted them, which is the last one.
+pub type Event = { Ended(Int, Outcome), Interrupted(Interruption) }
+
+/// The tests that were running, each with what it said about where it was, or "". `code` is how `twk` ends.
+pub type Interruption = .{ code: Int, running: Vector<(String, String)> }
+
 /// From the parts by which a host tells it: the code, the report, the counts, what was printed, what it says about times, and what it
-/// took itself.
+/// took itself, or "" if it was stopped.
 pub fn outcome(parts: Vector<String>) Outcome {
   took := numbers(parts[5])
   .{
@@ -49,6 +57,24 @@ fn numbers(text: String) Vector<Int> {
 /// What it took, for the list of those that took long.
 pub fn took(outcome: Outcome, name: String) Took {
   .{ name, us: outcome.us, worked: outcome.worked }
+}
+
+/// Says what was running, and ends `twk`.
+pub fn say_and_end(i: Interruption) Never {
+  lines := if i.running.is_empty() {
+    ["interrupted before a test was running"]
+  } else {
+    collect (label, report) in i.running {
+      line := "interrupted while this was running: ${label}"
+      if report == "" {
+        line
+      } else {
+        "${line}\n${indented(report)}"
+      }
+    }
+  }
+  eprintln("\n${lines.join("\n")}")
+  proc.exit(i.code)
 }
 
 /// What a run says, below the name of the test.

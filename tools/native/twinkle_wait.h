@@ -105,13 +105,18 @@ extern const struct tw_outside {
 // somebody ready for a while, all go on that are due by then. They get behind those that are ready, so neither side keeps the other one from its turns.
 extern enum tw_first { TW_READY_FIRST, TW_ONE_FIRST, TW_ALL_DUE_FIRST } tw_outside_first;
 
+// What a wait is for, and until when at most, or TW_NEVER. With the lock.
+enum tw_awaited { TW_A_TIME, TW_A_TURN, TW_INPUT, TW_A_PROGRAM, TW_A_CONNECTION };
+enum tw_awaited tw_what_it_waits_for(const struct tw_wait *wait, uint64_t *until);
+
 struct task *tw_task_that_runs(void);
 bool tw_somebody_is_ready(void);
 bool tw_has_other_threads(void);
 // Whether any of them has something to do, also in a call into C or the system. With the lock.
 bool tw_others_work(void);
-// Ends the turn. Whoever gets the task wakes it. The lock goes along, and the task comes back without it.
-void tw_park(void);
+// Ends the turn. Whoever gets the task wakes it. The lock goes along, and the task comes back without it. `wait` is for who asks where the task is, and null for
+// what has none.
+void tw_park(const struct tw_wait *wait);
 void tw_wake(struct task *t);
 // The same for a turn that ends although the task could go on: it is the last one of those that are ready.
 void tw_let_next_go(void);

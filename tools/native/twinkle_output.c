@@ -238,6 +238,22 @@ void tw_give_output(void) {
   funlockfile(stdout);
 }
 
+void tw_take_output(int ms) {
+  for (; ftrylockfile(stdout); ms--) {
+    if (!ms) {
+      is_over = true;
+      return;
+    }
+    nanosleep(&(struct timespec){.tv_nsec = 1000000}, 0);
+  }
+#ifdef TW_CHECK_STOPS
+  is_over_for_others = true;
+#endif
+  // Who ends the program has no other use for an error here.
+  if (empty()) {}
+  is_over = true;
+}
+
 // All that can wait for the reader. Gives the error, or 0.
 struct writing {
   FILE *stream;
@@ -280,6 +296,10 @@ void tw_flush_output(void) {
 
 void tw_write(FILE *stream, const char *bytes, size_t length, bool line) {
   tw_need_room();
+  if (TW_UNLIKELY(is_over) && tw_ends_program(TW_STATE->room.thread)) {
+    write_line(fileno(stream), bytes, length, line);
+    return;
+  }
   // What fits goes nowhere yet, and nobody waits for it.
   if (stream == stdout && !in_terminal && !__atomic_load_n(&others_printed, __ATOMIC_RELAXED) && !ftrylockfile(stdout)) {
     TW_STATE->room.thread->has_output = true;

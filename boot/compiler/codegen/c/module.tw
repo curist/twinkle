@@ -80,13 +80,11 @@ pub fn emit_c(linked: LinkedModule, options: Options) Result<Vector<CFile>, Vect
 
   types := types_of(linked.types)
   calls := call_graph(types.ids, linked)
-  linked = case linked.switches {
-    .AtWaits => if starts_tasks(linked) {
-      error("this program with tasks was not compiled for a native build")
-    } else {
-      linked
-    },
-    .Anywhere => with_checks(linked, calls),
+  if linked.switches == .AtWaits and starts_tasks(linked) {
+    error("this program with tasks was not compiled for a native build")
+  }
+  if linked.switches == .Anywhere or options.starts.can_be_asked() {
+    linked = with_checks(linked, calls)
   }
   ctx := module_context(types, linked, calls, options.prefix)
   traced := options.traced_from.is_some()

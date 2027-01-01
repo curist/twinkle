@@ -35,8 +35,8 @@ void tw_test_report_begins(void);
 
 struct tw_result {
   int64_t test; // -1 for a test program
-  // It was still running when somebody interrupted all. Nothing else counts then.
-  int32_t was_interrupted;
+  // It was ended because it took too long, or because somebody interrupted all while it was running. Then the report says where it was.
+  int32_t was_stopped, was_interrupted;
   // 0 only for a test that is right.
   int32_t code;
   int32_t has_counts;

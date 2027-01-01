@@ -245,6 +245,15 @@ static const struct tw_outside outside;
 static bool somebody_waits(void) { return heap_count || source_count; }
 static bool needs_somebody(void) { return !asker.waits && somebody_waits(); }
 
+enum tw_awaited tw_what_it_waits_for(const struct tw_wait *w, uint64_t *until) {
+  *until = w->until;
+  if (w->pauses) return TW_A_TURN;
+  if (!w->source || w->rests) return TW_A_TIME;
+  if (w->side->answers) return TW_A_PROGRAM;
+  // No connection can have this number (`tw_start_output`).
+  return w->source->fd ? TW_A_CONNECTION : TW_INPUT;
+}
+
 // For who frees it after the wait.
 static struct tw_wait *new_wait(uint64_t until) {
   tw_outside = &outside;
@@ -299,7 +308,7 @@ static enum tw_outcome wait_in_line(struct tw_source *source, struct tw_side *si
   ask_for(source);
   if (until != TW_NEVER) add_to_heap(w);
   check_begins(w);
-  tw_park();
+  tw_park(w);
   tw_lock_tasks();
   check_ends(w);
   enum tw_outcome outcome = w->outcome;
@@ -324,7 +333,7 @@ void tw_sleep(int64_t ms) {
   struct tw_wait *w = new_wait(tw_in_ms(ms < 1 ? 1 : ms));
   add_to_heap(w);
   check_begins(w);
-  tw_park();
+  tw_park(w);
   has_waited(w);
 }
 
@@ -349,7 +358,7 @@ static void step_back(void) {
   add_to_heap(w);
   if (!tw_outside_first) tw_outside_first = TW_ONE_FIRST;
   check_begins(w);
-  tw_park();
+  tw_park(w);
   has_waited(w);
 }
 static bool pause_for_outside(void) {

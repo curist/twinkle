@@ -80,7 +80,7 @@ MISTAKES_IN_JS = [
     ('nobody knows how long a test took', 'twk test: a test block that waits', 'test_process.mjs', r'\(performance\.now\(\) - started\)', '0', r'passed\\n.,\n.*undefined'),
     ('a test that waits seems to work', 'twk test: a test block that waits', 'test_process.mjs', r'user \+ system', '1e9', 'worked'),
     ('what a program says about times is lost', 'twk test: the failures come first', 'runtime.mjs', r'(testRun\.times = ).*;', r'\1"";', 'the test is not in the list'),
-    ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'process\.stderr\.write\(`.*\);', '', 'interrupted while this was running'),
+    ('nobody says which test was interrupted', 'twk test: who interrupts', 'test_process.mjs', r'finish\(resolve, \{ interrupted: .* \}\);', 'process.exit(signal === "SIGINT" ? 130 : 143);', 'interrupted while this was running'),
 ]
 
 

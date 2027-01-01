@@ -37,7 +37,7 @@ struct task {
   struct task *older, *newer; // of all that have not ended
   uint64_t started;           // counts
   struct tw_task *seen_as;    // what the program has, null for the top level
-  enum { NOT_STARTED, READY, HAS_TURN, IN_CHANNEL, FOR_TASK, OUTSIDE, ENDED } state;
+  enum { NOT_STARTED, READY, HAS_TURN, TO_SEND, TO_RECEIVE, FOR_TASK, OUTSIDE, ENDED } state;
   struct range *range;    // where its stack is, or null before it starts
   struct tw_state *stack; // the state at its end, or null
   void *place; // where it stopped, null while it runs
@@ -53,7 +53,11 @@ struct task {
   struct error *error;        // that it ended with
   bool asked;                 // whether anybody waited for this one
   struct tw_queue waiting;
+  // For who asks where it is (twinkle_where.c): the number of the task that it waits for, and what it waits for outside, or null.
+  uint64_t awaits;
+  const struct tw_wait *waits;
 };
+static inline bool is_in_channel(const struct task *t) { return t->state == TO_SEND || t->state == TO_RECEIVE; }
 
 // An error before it is an object. The memory is not that of the collector. Behind the message are the `count` addresses
 // of its trace.
@@ -207,6 +211,8 @@ void tw_empty_stack(struct tw_state *stack);
 void tw_empty_unused_stack(struct tw_state *stack);
 // From now on, an overflow is an error of the task that runs.
 void tw_handle_faults(void);
+// For the handler of a signal: the thread of the program that it has interrupted, or null for any other. Needs `tw_handle_faults` in that thread.
+struct tw_thread *tw_interrupted_thread(const void *signal_context);
 
 // twinkle_ranges.c. A task that is ready gets its range for a turn, also its first. False if another one uses it: then the task is in its
 // line, and is ready again later.

@@ -137,6 +137,7 @@ tw_ref tw_task_try_await(tw_ref r) {
     struct task *t = seen_as->runs;
     t->asked = true;
     current->state = FOR_TASK;
+    current->awaits = t->started;
     add(&t->waiting, current);
     end_turn();
     // The task that ends has these for itself.
@@ -205,7 +206,7 @@ static void answer(struct task *t, bool closed, tw_ref v) {
 
 // With the lock, which goes to the loop. A function of its own, so that a value that waits is on no stack and only in `current`.
 static __attribute__((noinline)) bool wait_to_send(struct tw_channel *c, tw_ref v) {
-  current->state = IN_CHANNEL;
+  current->state = TO_SEND;
   current->value = v;
   add(&c->senders, current);
   end_turn();
@@ -260,7 +261,7 @@ tw_ref tw_channel_receive(tw_ref r) {
     tw_unlock_tasks();
     return (tw_ref)&no_value;
   }
-  current->state = IN_CHANNEL;
+  current->state = TO_RECEIVE;
   add(&c->receivers, current);
   end_turn();
   tw_ref v = current->value;

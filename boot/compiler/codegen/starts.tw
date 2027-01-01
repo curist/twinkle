@@ -9,3 +9,13 @@ pub type Starts = {
   /// It is a test as a whole.
   AsTest,
 }
+
+/// Whether its loops and functions ask now and then whether they have to stand still. A program with tasks always does. A test can hang, and then it has to
+/// say at which line (`tools/native/twinkle_where.h`).
+pub fn can_be_asked(starts: Starts) Bool {
+  case starts {
+    .Once => false,
+    .ForBlocks(_) => true,
+    .AsTest => true,
+  }
+}

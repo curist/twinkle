@@ -158,7 +158,7 @@ void tw_net_close(int64_t id) {
   tw_lock_tasks();
   // Whoever goes on after this can listen at the same port again.
   if (close_open(id, tw_task_that_runs())) tw_unlock_tasks();
-  else tw_park();
+  else tw_park(0);
 }
 
 static struct open *new_open(int fd, bool listens) {

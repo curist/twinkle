@@ -3,6 +3,7 @@
 
 use lib.debug.native_calls.{CallTable, Place}
 use lib.debug.native_positions
+use lib.debug.native_positions.{Positions}
 use lib.debug.section.{entry_in}
 use lib.debug.symbolicate.{ResolvedFrame, frame_at}
 use lib.debug.trace
@@ -53,6 +54,41 @@ pub fn render(
     .Some(p) => p,
     .None => return trace.render_frames([], false, failure.message, config, ""),
   }
+  trace.render_frames(
+    frames(p, tables, failure),
+    failure.is_cut_off(),
+    failure.message,
+    config,
+    p.root,
+  )
+}
+
+/// Where tasks are, in place of an error. The message of each says what it does. `note` is what there is to say about all of them, or empty.
+pub fn render_places(
+  positions: Vector<Byte>,
+  tables: Vector<CallTable>,
+  places: Vector<Failure>,
+  note: String,
+) String {
+  decoded := native_positions.decode(positions)
+  parts := collect place in places {
+    calls := case decoded {
+      .Some(p) => trace.call_lines(frames(p, tables, place), place.is_cut_off()),
+      .None => [],
+    }
+    [place.message].concat(calls).join("\n")
+  }
+  if note != "" {
+    parts = .append(note)
+  }
+  parts.join("\n\n")
+}
+
+fn is_cut_off(failure: Failure) Bool {
+  failure.returns.len() >= most_returns
+}
+
+fn frames(p: Positions, tables: Vector<CallTable>, failure: Failure) Vector<ResolvedFrame> {
   first := if failure.overflow != 0 and frame_was_there(tables, failure) {
     1
   } else {
@@ -93,11 +129,5 @@ pub fn render(
       }
     }
   }
-  trace.render_frames(
-    frames,
-    failure.returns.len() >= most_returns,
-    failure.message,
-    config,
-    p.root,
-  )
+  frames
 }

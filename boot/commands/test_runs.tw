@@ -5,7 +5,7 @@ use @std.proc
 
 use commands.linked.{linked_for_wasm, linked_tests}
 use commands.native_tests
-use commands.test_outcome.{Outcome, outcome}
+use commands.test_outcome.{Event, outcome}
 use compiler.pipeline.{LinkedProgram}
 use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
@@ -13,7 +13,7 @@ use lib.argparse.app.{ParseResult}
 /// Runs these tests, and gives how each of them went, in their order. `labels` are for who interrupts them. None if the program cannot
 /// be compiled, and then this has said why.
 pub fn of_blocks(root: String, chosen: Chosen, labels: Vector<String>, parsed: ParseResult) Iterator<
-  Outcome,
+  Event,
 >? {
   if !proc.runs_wasm() {
     return native_tests.of_blocks(root, chosen, labels, parsed)
@@ -25,7 +25,12 @@ pub fn of_blocks(root: String, chosen: Chosen, labels: Vector<String>, parsed: P
       0,
       fn(i) {
         if i < labels.len() {
-          .Yield(run(program, i, labels[i]), i + 1)
+          event := run(program, i, labels[i])
+          next := case event {
+            .Ended(_, _) => i + 1,
+            .Interrupted(_) => labels.len(),
+          }
+          .Yield(event, next)
         } else {
           .Done
         }
@@ -35,7 +40,7 @@ pub fn of_blocks(root: String, chosen: Chosen, labels: Vector<String>, parsed: P
 }
 
 /// Runs a test program, whose arguments begin with its path.
-pub fn of_program(file: String, argv: Vector<String>, label: String, parsed: ParseResult) Outcome? {
+pub fn of_program(file: String, argv: Vector<String>, label: String, parsed: ParseResult) Event? {
   if !proc.runs_wasm() {
     return native_tests.of_program(file, argv, label, parsed)
   }
@@ -51,14 +56,20 @@ pub fn of_program(file: String, argv: Vector<String>, label: String, parsed: Par
 extern twinkle_runtime {
   // Makes a program ready to run, and gives its number: the module, the arguments of the program, and the folder of its sources.
   fn test_program(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int
-  // Runs the program for one of its tests, or as `whole_program`. The name is for who interrupts it. The result has the parts for `outcome`.
-  fn run_test(program: Int, test: Int, name: String) Vector<String>
+  // Runs the program for one of its tests, or as `whole_program`. The result has the parts for `outcome`. If somebody
+  // interrupts it, only the code for `twk` to end with.
+  fn run_test(program: Int, test: Int) Vector<String>
 }
 
 whole_program := -1
 
-fn run(program: Int, test: Int, name: String) Outcome {
-  outcome(twinkle_runtime.run_test(program, test, name))
+fn run(program: Int, test: Int, name: String) Event {
+  parts := twinkle_runtime.run_test(program, test)
+  if parts.len() == 1 {
+    .Interrupted(.{ code: Int.from_string(parts[0]).unwrap(), running: [(name, "")] })
+  } else {
+    .Ended(test.max(0), outcome(parts))
+  }
 }
 
 // Compiles a program and makes it ready to run. Gives its number, or none after telling why there is none. While the tests run, the

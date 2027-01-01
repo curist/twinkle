@@ -1,4 +1,4 @@
-//! Where a program with tasks can be asked to stop, for example because the turn of a task is over.
+//! Where a program with tasks or tests can be asked to stop, for example because the turn of a task is over.
 //!
 //! Whatever can run for long has to pass a `tw_check` (`tools/native/twinkle.h`) again and again:
 //! - **A circle of calls,** in at least one of its functions, before any call that goes on in the circle. Often not at the
@@ -9,7 +9,7 @@
 //! Not in the runtime (`codegen/runtime`). Its loops end after as many rounds as a value is long, and some change
 //! what tasks share, which nobody may see half done.
 //!
-//! A program without tasks does not come here.
+//! A program without either does not come here.
 
 use compiler.codegen.c.call_graph.{CallGraph, Circles, circles}
 use compiler.codegen.c.counted_loops.{Around, Counted, Places, set_locals}

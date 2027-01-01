@@ -279,7 +279,7 @@ static int64_t host_twinkle_runtime_run_wasm(tw_ref bytes, tw_ref arguments, tw_
 static int64_t host_twinkle_runtime_test_program(tw_ref bytes, tw_ref arguments, tw_ref root) {
   return host_twinkle_runtime_run_wasm(bytes, arguments, root);
 }
-static tw_ref host_twinkle_runtime_run_test(int64_t program, int64_t test, tw_ref label) {
+static tw_ref host_twinkle_runtime_run_test(int64_t program, int64_t test) {
   tw_trap("a native program does not run Wasm");
 }
 static int32_t host_twinkle_runtime_tests_ran(int64_t passed, int64_t failed, int64_t left_out, tw_ref times) {

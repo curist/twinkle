@@ -71,7 +71,7 @@ MISTAKES = [
     ('a function that has not started is no root', 'tasks', 'twinkle_tasks.c',
      r'\n  place\(&t->value\);', r'\n  if (t->state != NOT_STARTED) place(&t->value);'),
     ('a value with a waiting sender is no root', 'channels', 'twinkle_tasks.c',
-     r'\n  place\(&t->value\);', r'\n  if (t->state != IN_CHANNEL) place(&t->value);', 'O2'),
+     r'\n  place\(&t->value\);', r'\n  if (!is_in_channel(t)) place(&t->value);', 'O2'),
     ('a value for a task that was woken is no root', 'channels', 'twinkle_tasks.c',
      r'\n  place\(&t->value\);', r'\n  if (t->state != READY) place(&t->value);'),
     ('a value for the top level is no root', 'channels', 'twinkle_tasks.c',

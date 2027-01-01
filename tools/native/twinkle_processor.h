@@ -43,6 +43,8 @@ __attribute__((always_inline)) static inline char *tw_end_of_memory(void) {
 //
 // TW_FRAME_OF_PLACE is the frame of the function that stopped there.
 //
+// TW_FRAME_OF_REGISTERS is that of the function that saved these with `tw_save_and_call`.
+//
 // TW_EMPTY_STACK is where the stack pointer has to be when a function starts on such a stack.
 #if defined(__aarch64__)
 #define TW_SAVE_REGISTERS(at)                                                                  \
@@ -56,6 +58,7 @@ __attribute__((naked, noinline)) static uint64_t tw_save_and_call(uint64_t *regi
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 16)
 #define TW_PLACE_SIZE 160
 #define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[10])
+#define TW_FRAME_OF_REGISTERS(registers) ((const uint64_t *)(registers)[10])
 __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
       "sub sp, sp, #160\n"
@@ -87,6 +90,7 @@ __attribute__((naked, noinline)) static uint64_t tw_save_and_call(uint64_t *regi
 #define TW_EMPTY_STACK(end) ((uintptr_t)(end) - 24)
 #define TW_PLACE_SIZE 56
 #define TW_FRAME_OF_PLACE(place) (((const uint64_t *const *)(place))[4])
+#define TW_FRAME_OF_REGISTERS(registers) ((const uint64_t *)(registers)[1])
 __attribute__((naked, noinline)) static void tw_switch(void **from, void *to) {
   __asm__(
       "pushq %rbx\n pushq %rbp\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
