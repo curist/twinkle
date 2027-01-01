@@ -19,7 +19,7 @@ use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{elem_family_suffix, mutvec_families}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{next_local_id}
+use compiler.opt.analysis.{bodies, next_local_id}
 use compiler.opt.use_count.{count_uses}
 use compiler.parts
 use lib.source.span
@@ -99,19 +99,10 @@ fn collect_defs(e: AnfExpr, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
 }
 
 fn collect_defs_in_op(op: AnfOp, defs: Dict<Int, AnfOp>) Dict<Int, AnfOp> {
-  case op {
-    .AIf(_, t, e) => collect_defs(e, collect_defs(t, defs)),
-    .AMatch(_, arms) => {
-      cur := defs
-      for arm in arms {
-        cur = collect_defs(arm.body, cur)
-      }
-      cur
-    },
-    .ALoop(b) => collect_defs(b, defs),
-    .ADefer(b) => collect_defs(b, defs),
-    _ => defs,
+  for body in bodies(op) {
+    defs = collect_defs(body, defs)
   }
+  defs
 }
 
 // Classify a producer op directly: a builder freeze (collect), a Vector.make, or
@@ -369,19 +360,7 @@ fn handle_has_foreign_rebind(e: AnfExpr, h: LocalId, defs: Dict<Int, AnfOp>, ids
 fn op_has_foreign_rebind(op: AnfOp, h: LocalId, defs: Dict<Int, AnfOp>, ids: OpIds) Bool {
   case op {
     .AAssign(target, val) => target.id == h.id and !rebind_threads_handle(val, h, defs, ids),
-    .AIf(_, t, e) => handle_has_foreign_rebind(t, h, defs, ids)
-      or handle_has_foreign_rebind(e, h, defs, ids),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        if handle_has_foreign_rebind(arm.body, h, defs, ids) {
-          return true
-        }
-      }
-      false
-    },
-    .ALoop(b) => handle_has_foreign_rebind(b, h, defs, ids),
-    .ADefer(b) => handle_has_foreign_rebind(b, h, defs, ids),
-    _ => false,
+    _ => bodies(op).any(fn(body) { handle_has_foreign_rebind(body, h, defs, ids) }),
   }
 }
 

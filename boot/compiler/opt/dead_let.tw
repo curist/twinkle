@@ -3,6 +3,7 @@
 use compiler.anf.{AnfExpr, AnfMatchArm, AnfOp}
 use compiler.anf_analysis.{collect_assigned_locals, set_has}
 use compiler.core_ir.{LocalId}
+use compiler.opt.analysis.{change_bodies}
 use compiler.opt.use_count.{count_uses, expr_is_pure, is_pure}
 use lib.source.span.{Span}
 
@@ -63,35 +64,15 @@ fn dead_let_spine(expr: AnfExpr, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>
 type OpElimResult = .{ op: AnfOp, changed: Bool }
 
 fn dead_let_op(op: AnfOp, uses: Dict<Int, Int>, assigned: Dict<Int, Bool>) OpElimResult {
-  case op {
-    .AIf(cond_e, then_e, else_e) => {
-      then_r := dead_let_inner(then_e, uses, assigned)
-      else_r := dead_let_inner(else_e, uses, assigned)
-      .{ op: .AIf(cond_e, then_r.expr, else_r.expr), changed: then_r.changed or else_r.changed }
-    },
-    .AMatch(scrutinee, arms) => {
-      changed := false
-      new_arms: Vector<AnfMatchArm> = collect arm in arms {
-        r := dead_let_inner(arm.body, uses, assigned)
-
-        if r.changed {
-          changed = true
-        }
-
-        AnfMatchArm.{ pattern: arm.pattern, body: r.expr }
-      }
-      .{ op: .AMatch(scrutinee, new_arms), changed }
-    },
-    .ALoop(body) => {
+  (changed_op, changed) := change_bodies(
+    op,
+    false,
+    fn(changed, body) {
       r := dead_let_inner(body, uses, assigned)
-      .{ op: .ALoop(r.expr), changed: r.changed }
+      (r.expr, changed or r.changed)
     },
-    .ADefer(inner) => {
-      r := dead_let_inner(inner, uses, assigned)
-      .{ op: .ADefer(r.expr), changed: r.changed }
-    },
-    _ => .{ op, changed: false },
-  }
+  )
+  .{ op: changed_op, changed }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────

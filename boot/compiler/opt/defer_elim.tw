@@ -23,7 +23,7 @@ use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfOp, Atom, FieldAtom}
 use compiler.anf_analysis.{closure_sites, collect_free_locals}
 use compiler.core_ir.{CorePattern, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
-use compiler.opt.analysis.{bound_locals, next_local_id}
+use compiler.opt.analysis.{bodies, bound_locals, next_local_id}
 use compiler.opt.branch_simp.{splice_branch}
 use compiler.parts
 use lib.source.span
@@ -279,18 +279,7 @@ fn has_defer(expr: AnfExpr) Bool {
 fn has_defer_op(op: AnfOp) Bool {
   case op {
     .ADefer(_) => true,
-    .AIf(_, then_e, else_e) => has_defer(then_e) or has_defer(else_e),
-    .AMatch(_, arms) => {
-      for arm in arms {
-        if has_defer(arm.body) {
-          return true
-        }
-      }
-
-      false
-    },
-    .ALoop(loop_body) => has_defer(loop_body),
-    _ => false,
+    _ => bodies(op).any(has_defer),
   }
 }
 

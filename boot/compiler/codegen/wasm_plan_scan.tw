@@ -286,21 +286,6 @@ fn collect_nullary_variants_op(
     } else {
       out
     },
-    .AIf(_, then_e, else_e) => {
-      cur := collect_nullary_variants(then_e, slots, out)
-      collect_nullary_variants(else_e, slots, cur)
-    },
-    .AMatch(_, arms) => {
-      cur := out
-
-      for arm in arms {
-        cur = collect_nullary_variants(arm.body, slots, cur)
-      }
-
-      cur
-    },
-    .ALoop(body) => collect_nullary_variants(body, slots, out),
-    .ADefer(body) => collect_nullary_variants(body, slots, out),
-    _ => out,
+    _ => op.sub_bodies().fold(out, fn(found, body) { collect_nullary_variants(body, slots, found) }),
   }
 }
