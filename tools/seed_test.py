@@ -114,7 +114,7 @@ class Place:
             self.write(name, text.replace(right, wrong))
         for name in ('Cargo.toml', 'Cargo.lock', 'src/main.rs', 'boot/native_trace_renderer.tw', 'boot/stdlib/a.tw',
                      'boot/stdlib/b.tw', 'boot/compiler/codegen/c/call_table.tw', 'tools/generate_bridge_bytes.mjs',
-                     *(f'tools/js_runtime/{part}.mjs' for part in ('runtime', 'deno_main', 'node_host'))):
+                     *(f'tools/js_runtime/{part.name}' for part in (ROOT / 'tools/js_runtime').glob('*.mjs'))):
             self.write(name, '')
         self.write('src/knows.rs', 'a b')
         self.write('tools/npm/package.json', '{"version": "1"}')
