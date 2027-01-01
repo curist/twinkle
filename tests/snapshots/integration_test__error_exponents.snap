@@ -1,0 +1,5 @@
+---
+source: tests/integration_test.rs
+expression: err_msg
+---
+"exponents.tw:1:6: the exponent of this number has no digits\n   1 | a := 1e\n\n           ^"

@@ -284,6 +284,7 @@ tests/programs/dict_secrets.tw: versions of a dict do not change each other
 tests/programs/dict_secrets.tw: chosen texts cost no more than others
 tests/programs/enum_containers.tw: tasks and channels
 tests/programs/enum_layout.tw: programs whose types have the same ids
+tests/programs/exponents.tw: the program that stage0 runs too prints what is expected
 tests/programs/extern_option.tw: `.None` and `.Some` in every place
 tests/programs/fmt_same_program.tw: keeps the text of a multiline string
 tests/programs/function_value.tw: arguments of builtins

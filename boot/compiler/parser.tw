@@ -2040,6 +2040,10 @@ fn parse_pattern(c: Cursor) PatternParse {
       diagnostics_out = .concat(int_literal_errors(c, false))
     }
 
+    if k == .FloatLit {
+      diagnostics_out = .concat(float_literal_errors(c))
+    }
+
     expr_kind: ExprKind = case k {
       .IntLit => .IntLit(parse_int_literal(c.text())),
       .FloatLit => .FloatLit(parse_float_literal(c.text())),
@@ -2374,6 +2378,22 @@ fn int_literal_errors(c: Cursor, negated: Bool) Vector<DiagKind> {
   ]
 }
 
+// Reports the literal at the cursor if no `Float` is near it. There is no way to write infinity as a
+// literal, so it is never meant.
+fn float_literal_errors(c: Cursor) Vector<DiagKind> {
+  if parse_float_literal(c.text()).is_finite() {
+    return []
+  }
+
+  [
+    diag.error_with_help(
+      c.span(),
+      "number literal does not fit in `Float`",
+      ["the largest `Float` is 1.7976931348623157e308"],
+    ),
+  ]
+}
+
 // ── Prefix expression parsing ──────────────────────────────────────
 fn parse_prefix(c: Cursor) ExprParse {
   diagnostics_out: Vector<DiagKind> = []
@@ -2386,6 +2406,7 @@ fn parse_prefix(c: Cursor) ExprParse {
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },
     .FloatLit => {
+      diagnostics_out = float_literal_errors(c)
       expr := new_expr(c, .FloatLit(parse_float_literal(c.text())), c.span())
       .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
     },

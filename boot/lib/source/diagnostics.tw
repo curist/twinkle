@@ -35,6 +35,8 @@ pub type ErrorDiag = {
   TypeMismatch(.{ span: Span, expected: MonoType, found: MonoType }),
   // A `return` without a value, where the function gives an `expected`.
   BareReturn(.{ span: Span, expected: MonoType }),
+  // A `Float` literal where an `Int` or a `Byte` is expected.
+  WantedWholeLiteral(.{ span: Span, expected: MonoType, value: Float }),
   UndefinedVar(.{ span: Span, name: String }),
   UndefinedType(.{ span: Span, name: String }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
@@ -164,6 +166,7 @@ pub fn span(kind: DiagKind) Span {
     .Error(e) => case e {
       .TypeMismatch(d) => d.span,
       .BareReturn(d) => d.span,
+      .WantedWholeLiteral(d) => d.span,
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
@@ -236,6 +239,7 @@ pub fn message(kind: DiagKind) String {
     .Error(e) => case e {
       .TypeMismatch(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found ${d.found.ty_to_string()}",
       .BareReturn(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found Void",
+      .WantedWholeLiteral(d) => "type mismatch: expected ${d.expected.ty_to_string()}, found Float",
       .UndefinedVar(d) => "undefined variable: ${d.name}",
       .UndefinedType(d) => "undefined type: ${d.name}",
       .WrongArity(d) => "expected ${d.expected} arguments, got ${d.found}",
@@ -323,6 +327,18 @@ pub fn message(kind: DiagKind) String {
   }
 }
 
+// The number without a point and an exponent, if it is one of the `Int`s. 2^63 is the first that is not.
+fn whole_literal_help(value: Float) Vector<String> {
+  rule := "a literal with a point or an exponent is a `Float`"
+
+  // What is written for a 0 may be another number, as `1e-999`.
+  if value == 0.0 or value != value.trunc() or value.abs() >= 9223372036854775808.0 {
+    return [rule]
+  }
+
+  ["${rule}; without them, this number is `${value.to_int()}`"]
+}
+
 pub fn help_lines(kind: DiagKind) Vector<String> {
   case kind {
     .Error(e) => case e {
@@ -340,6 +356,7 @@ pub fn help_lines(kind: DiagKind) Vector<String> {
       .MethodNameTaken(d) => method_name_taken_help(d.name, d.first_type, d.type_name),
       .CannotSynthesize(d) => unknown_type_help(d.named),
       .InvalidControlFlow(d) => d.help_lines,
+      .WantedWholeLiteral(d) => whole_literal_help(d.value),
       .BareReturn(_) => [
         "write the value on the same line as `return`: a line break ends the statement",
       ],

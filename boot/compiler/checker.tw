@@ -4590,13 +4590,29 @@ fn fit_expected(r: SynthOut, expr: Expr, expected: MonoType) CheckOut {
   u := r.ctx.unify(r.ty, expected, expr.span, r.diags)
 
   if u.diags.len() == r.diags.len() + 1 {
+    at := r.diags.len()
+
     case r.ctx.unwanted_result(r.ty, expected, expr.span) {
-      .Some(err) => u.diags[r.diags.len()] = err,
-      .None => {},
+      .Some(err) => u.diags[at] = err,
+      .None => case (u.diags[at], float_literal(expr)) {
+        (.Error(.TypeMismatch(d)), .Some(value)) => if d.expected == .Int or d.expected == .Byte {
+          u.diags[at] = .Error(.WantedWholeLiteral(.{ span: d.span, expected: d.expected, value }))
+        },
+        _ => {},
+      },
     }
   }
 
   .{ ctx: u.ctx, diags: u.diags }
+}
+
+// The value of `1e3` or `-1.5`.
+fn float_literal(expr: Expr) Float? {
+  case expr.kind {
+    .FloatLit(value) => .Some(value),
+    .Unary(.Neg, inner) => float_literal(inner).map(fn(value) { -value }),
+    _ => .None,
+  }
 }
 
 // The error if a function with a result is used where one is declared to have none. It is not
@@ -5388,7 +5404,7 @@ fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<
       ctx.check_expr(expr, .Byte, diags)
     } else {
       r := ctx.synth(expr, diags)
-      u := r.ctx.unify(r.ty, expected, pat.span, r.diags)
+      u := r.fit_expected(expr, expected)
 
       // As for a `case` on a Float itself. Lowering has no test for one.
       if r.ty == .Float and u.diags.len() == r.diags.len() {

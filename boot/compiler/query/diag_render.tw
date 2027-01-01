@@ -79,6 +79,12 @@ fn error_to_report(e: ErrorDiag, ctx: RenderCtx) Report {
       labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, ctx)}, found Void"))],
       help_lines: diag.help_lines(.Error(e)),
     },
+    .WantedWholeLiteral(d) => .{
+      severity: .Error,
+      title: "type mismatch",
+      labels: [primary(d.span, .Some("expected ${fmt_ty(d.expected, ctx)}, found Float"))],
+      help_lines: diag.help_lines(.Error(e)),
+    },
     .UndefinedVar(d) => simple_error("undefined variable `${d.name}`", d.span, .None),
     .WrongArity(d) => simple_error(
       "wrong number of arguments: expected ${d.expected}, found ${d.found}",

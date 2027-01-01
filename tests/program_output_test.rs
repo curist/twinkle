@@ -1111,6 +1111,14 @@ fn statements_end_where_they_cannot_go_on() {
     );
 }
 
+/// The bits of many literals. What the lexer makes of their text is tested there.
+#[test]
+fn numbers_with_an_exponent_are_the_nearest_float() {
+    let source = include_str!("run/exponents.tw");
+    let expected = include_str!("run/exponents.expected");
+    assert_eq!(output_of("exponents", source), expected.trim_end());
+}
+
 /// The end of these functions is never reached. What they give back is only known from a `return` before it.
 #[test]
 fn a_function_can_return_before_an_end_that_is_never_reached() {
