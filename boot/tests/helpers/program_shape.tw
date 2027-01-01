@@ -3,7 +3,9 @@
 //! are the same program.
 
 use compiler.ast
-use compiler.ast.{Block, Expr, Item, LetStmt, Module, Param, Pattern, Stmt, TypeExpr, VariantDecl}
+use compiler.ast.{
+  Block, Expr, Item, LetStmt, Module, Param, Pattern, Stmt, TypeExpr, VariantDecl, argument_values,
+}
 
 pub fn module_shape(module: Module) String {
   // The formatter sorts imports.
@@ -127,6 +129,7 @@ fn pattern_shape(pat: Pattern) String {
       subs.map(pattern_shape),
     ),
     .Tuple(subs) => list("tuple", subs.map(pattern_shape)),
+    .AnyOf(alternatives) => list("|", alternatives.map(pattern_shape)),
     .ErrorPattern => "error",
   }
 }
@@ -186,7 +189,8 @@ fn expr_shape(expr: Expr) String {
       return list(".${n}", [])
     },
     .Call(callee, args) => case callee.kind {
-      .Field(_, n) => if n[0] >= 'A' and n[0] <= 'Z' and args.all(is_empty_block) and args.len() < 2 {
+      .Field(_, n) => if n[0] >= 'A'
+        and n[0] <= 'Z' and argument_values(args).all(is_empty_block) and args.len() < 2 {
         return expr_shape(callee)
       },
       _ => {},

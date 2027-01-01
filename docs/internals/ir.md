@@ -268,7 +268,9 @@ The reference interpreter operates directly on Core IR:
 * **Environment**: one flat `HashMap<LocalId, Value>` per call frame.
   `Let` inserts, `Assign` overwrites.
 * **Loop**: `Loop { body }` repeatedly evaluates body until `Break`.
-* **Match**: first matching pattern wins. Variant patterns check type_id + variant_id.
+* **Match**: first matching pattern wins. Variant patterns check type_id + variant_id. `AnyOf` has the
+  alternatives of `p | q`, from left to right. All of them give the same locals a value, so one local stands for a name in
+  the whole arm, and the body is there once.
 * **Dict**: `Vec<(Value, Value)>` in the interpreter (linear scan). Key equality
   uses structural `==`. Long-term, K is restricted to `Int` or `String`.
 

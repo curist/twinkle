@@ -7,7 +7,7 @@
 use compiler.lexer
 use compiler.tokens.{Token}
 
-type ScanResult = .{ name: String, commas: Int, paren_pos: Int }
+type ScanResult = .{ name: String, paren_pos: Int }
 
 pub type ImportPrefix = .{
   parent: Vector<String>,
@@ -32,7 +32,7 @@ pub type CompletionContext = {
   RebindContinuation(RebindInfo),
 }
 
-pub type CallContext = .{ name: String, paren_offset: Int, active_parameter: Int }
+pub type CallContext = .{ name: String, paren_offset: Int }
 
 /// Classify the source context at `offset` for completion. Cursor-hole lexing
 /// keeps text after the cursor from being consumed as a continuation of the
@@ -75,6 +75,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
       if before_dot.kind == .LBrace
         or before_dot.kind == .FatArrow
         or before_dot.kind == .Comma
+        or before_dot.kind == .Pipe
         or before_dot.kind == .ColonEq {
         return .Variant
       }
@@ -117,7 +118,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
 pub fn call_at(source: String, offset: Int) CallContext? {
   bytes := source.utf8_bytes()
   scan := try scan_back_to_call(bytes, offset)
-  .Some(.{ name: scan.name, paren_offset: scan.paren_pos, active_parameter: scan.commas })
+  .Some(.{ name: scan.name, paren_offset: scan.paren_pos })
 }
 
 fn find_cursor_hole(tokens: Vector<Token>) Int {
@@ -276,11 +277,9 @@ fn classify_rebind_lhs(tokens: Vector<Token>, eq_idx: Int, source: String) LhsCl
 }
 
 fn scan_back_to_call(bytes: Vector<Byte>, offset: Int) ScanResult? {
-  // Walk backward from cursor to find the matching open paren, counting commas
-  // at depth 0 relative to the call argument list.
+  // Walk backward from cursor to find the matching open paren.
   pos := offset - 1
   depth := 0
-  commas := 0
 
   for pos >= 0 {
     b := bytes[pos].to_int()
@@ -300,13 +299,10 @@ fn scan_back_to_call(bytes: Vector<Byte>, offset: Int) ScanResult? {
       if depth == 0 {
         name := try extract_name_before(bytes, pos)
 
-        return .Some(.{ name, commas, paren_pos: pos })
+        return .Some(.{ name, paren_pos: pos })
       }
 
       depth = .dec()
-    } else if b == 44 and depth == 0 {
-      // , at the active call level.
-      commas = .inc()
     }
 
     pos = .dec()

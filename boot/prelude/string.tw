@@ -412,6 +412,14 @@ pub fn quoted(s: String) String {
   out.concat(s.slice(start, s.len())).concat("\"")
 }
 
+/// The text of a value inside of another one, as an element of a vector has it: a string in quotes, as by
+/// `quoted`, and any other value as by its own `to_string`.
+// Only the compiler knows here whether `value` is a string, so it puts the first rule into this function
+// (`text_of_part` in boot/compiler/made_text.tw). All texts of containers go through it.
+pub fn from_part<T: Stringify>(value: T) String {
+  value.to_string()
+}
+
 fn hex_digit(n: Int) String {
   "0123456789abcdef".slice(n, n + 1)
 }

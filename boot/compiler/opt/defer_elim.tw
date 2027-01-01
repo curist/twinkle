@@ -290,7 +290,21 @@ fn has_defer_op(op: AnfOp) Bool {
       false
     },
     .ALoop(loop_body) => has_defer(loop_body),
-    _ => false,
+    .ACall(_, _) => false,
+    .ABinOp(_, _, _, _) => false,
+    .AUnOp(_, _, _) => false,
+    .AMakeClosure(_, _) => false,
+    .ARecord(_, _) => false,
+    .ARecordGet(_, _, _) => false,
+    .ARecordUpdate(_, _, _, _) => false,
+    .AVariant(_, _, _) => false,
+    .AArrayLit(_) => false,
+    .AIndex(_, _, _, _) => false,
+    .AInit(_) => false,
+    .AAssign(_, _) => false,
+    .AGlobalSet(_, _) => false,
+    .AWrapAnyref(_, _) => false,
+    .AUnwrapAnyref(_, _) => false,
   }
 }
 
@@ -584,7 +598,11 @@ fn remap_pattern(pattern: CorePattern, renames: Renames) CorePattern {
       vid,
       fields.map(fn(f) { remap_pattern(f, renames) }),
     ),
-    _ => pattern,
+    .AnyOf(alternatives) => .AnyOf(alternatives.map(fn(p) { remap_pattern(p, renames) })),
+    .Wildcard => pattern,
+    .LitInt(_) => pattern,
+    .LitBool(_) => pattern,
+    .LitStr(_) => pattern,
   }
 }
 

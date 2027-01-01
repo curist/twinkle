@@ -102,8 +102,8 @@ fn test_env() resolver.ResolvedEnv {
         "Range",
         [],
         [
-          resolver.ResolvedField.{ name: "start", ty: mono_type.MonoType.Int },
-          resolver.ResolvedField.{ name: "end", ty: mono_type.MonoType.Int },
+          resolver.plain_field("start", mono_type.MonoType.Int),
+          resolver.plain_field("end", mono_type.MonoType.Int),
         ],
       ),
     ),
@@ -2201,7 +2201,7 @@ pub fn suite() runner.Suite {
             resolver.ResolvedTypeDef.Record(
               "dep.Point",
               [],
-              [resolver.ResolvedField.{ name: "x", ty: mono_type.MonoType.Int }],
+              [resolver.plain_field("x", mono_type.MonoType.Int)],
             ),
           ),
           span: span.new(0, 0, 0),
@@ -2333,7 +2333,7 @@ pub fn suite() runner.Suite {
         found := false
 
         for m in msgs {
-          if m.contains("bitwise") {
+          if m.contains("work on the bits") or m.contains("works on the bits") {
             found = true
           }
         }

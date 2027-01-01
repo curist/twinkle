@@ -39,7 +39,7 @@ fn assert_arms(body: String, expected: String) Void!String {
 fn test_layouts() Void!String {
   todo_dot := "error(\"TODO: handle .Dot\")"
   todo_rect := "error(\"TODO: handle .Rect\")"
-  arms := "    .Circle(r) => r,\n    .Rect(value0, value1) => ${todo_rect},\n    .Dot => ${todo_dot},\n"
+  arms := "    .Circle(r) => r,\n    .Rect(_, _) => ${todo_rect},\n    .Dot => ${todo_dot},\n"
   whole := "fn f(s: Shape) Float {\n  case s {\n${arms}  }\n}\n"
 
   // One arm on each line, with and without the last comma, and all on one line.
@@ -59,14 +59,14 @@ fn test_layouts() Void!String {
   for body in ["case s {}", "case s { }", "case s {\n  }", "case s {\n\n  }"] {
     try assert_arms(
       "fn f(s: Shape) Float {\n  ${body}\n}\n",
-      "fn f(s: Shape) Float {\n  case s {\n    .Circle(value0) => error(\"TODO: handle .Circle\"),\n    .Rect(value0, value1) => ${todo_rect},\n    .Dot => ${todo_dot},\n  }\n}\n",
+      "fn f(s: Shape) Float {\n  case s {\n    .Circle(_) => error(\"TODO: handle .Circle\"),\n    .Rect(_, _) => ${todo_rect},\n    .Dot => ${todo_dot},\n  }\n}\n",
     )
   }
 
   // Comments stay with the arm that they are about.
   try assert_arms(
     "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\") // no comma\n    // more\n  }\n}\n",
-    "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\"), // no comma\n    // more\n    .Rect(value0, value1) => {},\n    .Dot => {},\n  }\n}\n",
+    "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\"), // no comma\n    // more\n    .Rect(_, _) => {},\n    .Dot => {},\n  }\n}\n",
   )
 
   // Several arms on one line.
@@ -79,7 +79,7 @@ fn test_layouts() Void!String {
 fn test_after_string_lines() Void!String {
   assert_arms(
     "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n  }\n}\n",
-    "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n    ,\n    .Rect(value0, value1) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }\n}\n",
+    "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n    ,\n    .Rect(_, _) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }\n}\n",
   )
 }
 
@@ -87,11 +87,11 @@ fn test_after_string_lines() Void!String {
 fn test_in_a_string() Void!String {
   try assert_arms(
     "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\" }}>\n}\n",
-    "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\", .Rect(value0, value1) => error(\"TODO: handle .Rect\"), .Dot => error(\"TODO: handle .Dot\") }}>\n}\n",
+    "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\", .Rect(_, _) => error(\"TODO: handle .Rect\"), .Dot => error(\"TODO: handle .Dot\") }}>\n}\n",
   )
   assert_arms(
     "fn f(s: Shape) String {\n  \"é\${case s { .Circle(_) => \"c\" }}>\"\n}\n",
-    "fn f(s: Shape) String {\n  \"é\${case s {\n    .Circle(_) => \"c\",\n    .Rect(value0, value1) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }}>\"\n}\n",
+    "fn f(s: Shape) String {\n  \"é\${case s {\n    .Circle(_) => \"c\",\n    .Rect(_, _) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }}>\"\n}\n",
   )
 }
 
@@ -107,7 +107,7 @@ fn test_long_arm() Void!String {
 fn test_qualified() Void!String {
   try assert_arms(
     "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n  }\n}\n",
-    "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n    Shape.Circle(value0) => error(\"TODO: handle .Circle\"),\n    Shape.Rect(value0, value1) => error(\"TODO: handle .Rect\"),\n  }\n}\n",
+    "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n    Shape.Circle(_) => error(\"TODO: handle .Circle\"),\n    Shape.Rect(_, _) => error(\"TODO: handle .Rect\"),\n  }\n}\n",
   )
   main := "use shapes\n\nfn f(s: shapes.Shape) {\n  case s {\n    shapes.Shape.Dot => {},\n  }\n}\n"
   files := [("main.tw", main), ("shapes.tw", shapes)]
@@ -116,7 +116,7 @@ fn test_qualified() Void!String {
   )
   try assert.str_contains(
     action.text,
-    "    shapes.Shape.Dot => {},\n    shapes.Shape.Circle(value0) => {},\n    shapes.Shape.Rect(value0, value1) => {},\n  }",
+    "    shapes.Shape.Dot => {},\n    shapes.Shape.Circle(_) => {},\n    shapes.Shape.Rect(_, _) => {},\n  }",
   )
   files[0] = ("main.tw", action.text)
   assert.equal(quick_fixes.messages(files), [])
@@ -126,15 +126,35 @@ fn test_builtin_and_generic() Void!String {
   for (params, body, added) in [
     ("b: Bool", "case b { true => 1 }", "    false => error(\"TODO: handle false\"),\n"),
     ("o: Int?", "case o { .Some(v) => v }", "    .None => error("),
-    ("o: Int?", "case o { Option.None => 1 }", "    Option.Some(value0) => error("),
-    ("r: Int!String", "case r { .Ok(v) => v }", "    .Err(value0) => error("),
-    ("o: Shape?", "case o { .None => 1 }", "    .Some(value0) => error("),
-    ("t: Tree<Int>", "case t { .Leaf => 1 }", "    .Node(value0, value1, value2) => error("),
+    ("o: Int?", "case o { Option.None => 1 }", "    Option.Some(_) => error("),
+    ("r: Int!String", "case r { .Ok(v) => v }", "    .Err(_) => error("),
+    ("o: Shape?", "case o { .None => 1 }", "    .Some(_) => error("),
+    ("t: Tree<Int>", "case t { .Leaf => 1 }", "    .Node(_, _, _) => error("),
   ] {
     text := "${shapes}type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }\n\nfn f(${params}) Int {\n  ${body}\n}\n"
     done := try fixed(text, "case")
     try assert.str_contains(done, added)
     try assert.equal(try quick_fixes.formatted(done), done)
+  }
+
+  .Ok
+}
+
+// A record says what it is. Two of the same would get the same name, and some names are words of the language.
+fn test_names_from_records() Void!String {
+  text := "type TextRange = .{ start: Int }\ntype Case = .{ n: Int }\ntype Alias = TextRange\ntype Hidden<T> = .{ of: T }\ntype Node = {\n  One(TextRange),\n  Two(TextRange, Int, TextRange),\n  Mixed(Hidden<Int>, Alias),\n  Own(.{ x: Int }),\n  Word(Case),\n  Tuple((Int, Int)),\n  List(Vector<TextRange>),\n}\n\nfn f(n: Node?) {\n  case n {\n    .None => {},\n    .Some(.Two(_, 1, _)) => {},\n  }\n}\n"
+  done := try fixed(text, "case n")
+
+  for arm in [
+    ".Some(.One(text_range)) => {}",
+    ".Some(.Two(_, _, _)) => {}",
+    ".Some(.Mixed(hidden, text_range)) => {}",
+    ".Some(.Own(own)) => {}",
+    ".Some(.Word(_)) => {}",
+    ".Some(.Tuple(_)) => {}",
+    ".Some(.List(_)) => {}",
+  ] {
+    try assert.str_contains(done, "    ${arm},\n")
   }
 
   .Ok
@@ -689,6 +709,7 @@ pub fn suite() runner.Suite {
     .test("missing arms: a line that is too long", test_long_arm)
     .test("missing arms: qualified as the other arms", test_qualified)
     .test("missing arms: builtin and generic types", test_builtin_and_generic)
+    .test("missing arms: names from records", test_names_from_records)
     .test("missing arms: another function called `error`", test_other_error)
     .test("missing arms: nested", test_nested)
     .test("missing arms: UTF-16 positions and CRLF", test_positions)

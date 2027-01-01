@@ -45,7 +45,11 @@ fn max_local_in_pattern(pat: CorePattern, m: Int) Int {
 
       r
     },
-    _ => m,
+    .AnyOf(alternatives) => max_local_in_pattern(alternatives[0], m),
+    .Wildcard => m,
+    .LitInt(_) => m,
+    .LitBool(_) => m,
+    .LitStr(_) => m,
   }
 }
 
@@ -77,7 +81,11 @@ fn bound_by_pattern(pattern: CorePattern, out: Vector<Int>) Vector<Int> {
   case pattern {
     .Var(local) => out.append(local.id),
     .Variant(_, _, fields) => fields.fold(out, fn(acc, f) { bound_by_pattern(f, acc) }),
-    _ => out,
+    .AnyOf(alternatives) => bound_by_pattern(alternatives[0], out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
   }
 }
 
@@ -223,7 +231,21 @@ pub fn bodies(op: AnfOp) Vector<AnfExpr> {
     },
     .ALoop(body) => [body],
     .ADefer(body) => [body],
-    _ => [],
+    .ACall(_, _) => [],
+    .ABinOp(_, _, _, _) => [],
+    .AUnOp(_, _, _) => [],
+    .AMakeClosure(_, _) => [],
+    .ARecord(_, _) => [],
+    .ARecordGet(_, _, _) => [],
+    .ARecordUpdate(_, _, _, _) => [],
+    .AVariant(_, _, _) => [],
+    .AArrayLit(_) => [],
+    .AIndex(_, _, _, _) => [],
+    .AInit(_) => [],
+    .AAssign(_, _) => [],
+    .AGlobalSet(_, _) => [],
+    .AWrapAnyref(_, _) => [],
+    .AUnwrapAnyref(_, _) => [],
   }
 }
 
@@ -240,7 +262,21 @@ pub fn map_bodies(op: AnfOp, f: fn(AnfExpr) AnfExpr) AnfOp {
     ),
     .ALoop(body) => .ALoop(f(body)),
     .ADefer(body) => .ADefer(f(body)),
-    _ => op,
+    .ACall(_, _) => op,
+    .ABinOp(_, _, _, _) => op,
+    .AUnOp(_, _, _) => op,
+    .AMakeClosure(_, _) => op,
+    .ARecord(_, _) => op,
+    .ARecordGet(_, _, _) => op,
+    .ARecordUpdate(_, _, _, _) => op,
+    .AVariant(_, _, _) => op,
+    .AArrayLit(_) => op,
+    .AIndex(_, _, _, _) => op,
+    .AInit(_) => op,
+    .AAssign(_, _) => op,
+    .AGlobalSet(_, _) => op,
+    .AWrapAnyref(_, _) => op,
+    .AUnwrapAnyref(_, _) => op,
   }
 }
 

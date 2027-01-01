@@ -18,47 +18,13 @@ use .equality.{
   types_with_generated_eq,
 }
 use .internal_error.{unexpected_program_message}
-use .made_text.{TextOps, is_text_signature, quoting, text_function}
+use .made_text.{TextOps, is_text_signature, part_text, part_text_body, quoting, text_function}
 use .mono_type.{MonoType, TypeId, stored_type}
 use .one_field.{OneFieldRecords}
 use .parts
 use .resolver.{FunctionSig, ResolvedEnv}
 use .symbol_names.{applied}
-use .type_util.{builtin_container_elem, contains_var, match_type_against}
-
-// ── Type helpers ──────────────────────────────────────────────────
-// Apply substitution to a MonoType.
-fn apply_subst(ty: MonoType, subst: Dict<String, MonoType>) MonoType {
-  case ty {
-    .Var(name) => case subst[name] {
-      .Some(concrete) => concrete,
-      .None => ty,
-    },
-    .Vector(e) => MonoType.Vector(apply_subst(e, subst)),
-    .Dict(k, v) => MonoType.Dict(apply_subst(k, subst), apply_subst(v, subst)),
-    .Function(params, ret) => {
-      new_params: Vector<MonoType> = []
-
-      for p in params {
-        new_params = .append(apply_subst(p, subst))
-      }
-
-      MonoType.Function(new_params, apply_subst(ret, subst))
-    },
-    .Named(tid, args) => {
-      new_args: Vector<MonoType> = []
-
-      for a in args {
-        new_args = .append(apply_subst(a, subst))
-      }
-
-      MonoType.Named(tid, new_args)
-    },
-    .Optional(inner) => MonoType.Optional(apply_subst(inner, subst)),
-    .Result(ok, err) => MonoType.Result(apply_subst(ok, subst), apply_subst(err, subst)),
-    _ => ty,
-  }
-}
+use .type_util.{builtin_container_elem, contains_var, match_type_against, type_parts}
 
 // Type parameter names in the signature, in order.
 fn collect_signature_vars(func: FunctionDef) VarCollectState {
@@ -83,28 +49,10 @@ fn collect_vars_in_order(ty: MonoType, seen: Dict<String, Bool>, result: Vector<
 
       .{ seen, result }
     },
-    .Vector(e) => collect_vars_in_order(e, seen, result),
-    .Dict(k, v) => {
-      st := collect_vars_in_order(k, seen, result)
-      collect_vars_in_order(v, st.seen, st.result)
-    },
-    .Function(params, ret) => {
-      st := params.fold(
-        VarCollectState.{ seen, result },
-        fn(st, p) { collect_vars_in_order(p, st.seen, st.result) },
-      )
-      collect_vars_in_order(ret, st.seen, st.result)
-    },
-    .Named(_, args) => args.fold(
+    _ => type_parts(ty).fold(
       VarCollectState.{ seen, result },
-      fn(st, a) { collect_vars_in_order(a, st.seen, st.result) },
+      fn(st, part) { collect_vars_in_order(part, st.seen, st.result) },
     ),
-    .Optional(inner) => collect_vars_in_order(inner, seen, result),
-    .Result(ok, err) => {
-      st := collect_vars_in_order(ok, seen, result)
-      collect_vars_in_order(err, st.seen, st.result)
-    },
-    _ => .{ seen, result },
   }
 }
 
@@ -410,13 +358,13 @@ fn recover_call_return(
     i = .inc()
   }
 
-  direct := apply_subst(target.return_ty, local)
+  direct := target.return_ty.subst_vars(local)
 
   if contains_var(direct) and !visited.has(fid_id) {
     next_visited := visited
     next_visited[fid_id] = true
     local = ctx.augment_subst_from_contract_calls(target.body, local, next_visited)
-    return apply_subst(target.return_ty, local)
+    return target.return_ty.subst_vars(local)
   }
 
   direct
@@ -443,14 +391,14 @@ fn augment_subst_from_contract_calls(
         subst = ctx.augment_subst_from_contract_calls(a, subst, visited)
       }
 
-      if contains_var(apply_subst(expr.ty, subst)) {
-        concrete_recv := apply_subst(receiver.ty, subst)
+      if contains_var(expr.ty.subst_vars(subst)) {
+        concrete_recv := receiver.ty.subst_vars(subst)
 
         case resolve_contract_target_id(concrete_recv, method_name, ctx) {
           .Some(fid) => case ctx.func_map[fid.id] {
             .Some(target) => {
               arg_tys := [concrete_recv].concat(collect a in args {
-                apply_subst(a.ty, subst)
+                a.ty.subst_vars(subst)
               })
               concrete_ret := ctx.recover_call_return(fid.id, target, arg_tys, visited)
 
@@ -488,11 +436,11 @@ fn augment_subst_from_contract_calls(
       // `View.at -> E`, lowered to a `Call(GlobalFunc(...))`), mirroring the
       // ContractCall case above.
       case callee.kind {
-        .GlobalFunc(fid) => if contains_var(apply_subst(expr.ty, subst)) {
+        .GlobalFunc(fid) => if contains_var(expr.ty.subst_vars(subst)) {
           case ctx.func_map[fid.id] {
             .Some(target) => {
               arg_tys := collect a in args {
-                apply_subst(a.ty, subst)
+                a.ty.subst_vars(subst)
               }
               concrete_ret := ctx.recover_call_return(fid.id, target, arg_tys, visited)
 
@@ -615,7 +563,7 @@ fn recover_bound_elem(
   }
 
   recv := case subst.get(recv_param_name) {
-    .Some(t) => apply_subst(t, subst),
+    .Some(t) => t.subst_vars(subst),
     .None => return subst,
   }
 
@@ -731,7 +679,7 @@ fn resolve_method_return_from_sig(ctx: MonoCtx, recv: MonoType, method_name: Str
     .None => MonoType.Void,
   }
 
-  .Some(apply_subst(ret, subst))
+  .Some(ret.subst_vars(subst))
 }
 
 fn resolve_method_arg_from_sig(ctx: MonoCtx, recv: MonoType, method_name: String, arg_index: Int) MonoType? {
@@ -745,7 +693,7 @@ fn resolve_method_arg_from_sig(ctx: MonoCtx, recv: MonoType, method_name: String
   }
 
   subst := ctx.recover_sig_subst(sig, recv)
-  .Some(apply_subst(sig.params[arg_index], subst))
+  .Some(sig.params[arg_index].subst_vars(subst))
 }
 
 fn resolve_contract_target_id(receiver_ty: MonoType, method_name: String, ctx: MonoCtx) FuncId? {
@@ -931,6 +879,18 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
   parts.fold(queue, fn(q, part) { collect_instantiations(part.body, ctx, q) })
 }
 
+fn text_ops(ctx: MonoCtx) TextOps {
+  .{
+    concat: ctx.builtins.method_id("String", "concat"),
+    quoted: ctx.method_table["String::${quoting}"],
+  }
+}
+
+// Whether `fid` is the function of the prelude for the text of a part, whose body depends on the type.
+fn is_part_text(ctx: MonoCtx, fid: FuncId) Bool {
+  ctx.method_table["String::${part_text}"] == .Some(fid)
+}
+
 // Generate the text of a type, and those of its parts.
 fn collect_text(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQueue {
   key := generated_key(ty, "to_string")
@@ -939,11 +899,7 @@ fn collect_text(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQu
     return queue
   }
 
-  ops := TextOps.{
-    concat: ctx.builtins.method_id("String", "concat"),
-    quoted: ctx.method_table["String::${quoting}"],
-  }
-  made := case text_function(ctx.env, ops, ty, span) {
+  made := case text_function(ctx.env, ctx.text_ops(), ty, span) {
     .Some(found) => found,
     .None => error(
       unexpected_program_message(
@@ -1176,7 +1132,7 @@ fn collect_instantiations_if_spine(expr: CoreExpr, ctx: MonoCtx, queue: InstQueu
 
 // ── Substitution application to expressions ──────────────────────
 fn apply_subst_to_expr(expr: CoreExpr, subst: Dict<String, MonoType>) CoreExpr {
-  .{ kind: apply_subst_to_kind(expr.kind, subst), ty: apply_subst(expr.ty, subst), span: expr.span }
+  .{ kind: apply_subst_to_kind(expr.kind, subst), ty: expr.ty.subst_vars(subst), span: expr.span }
 }
 
 fn expr_has_free_var(expr: CoreExpr) Bool {
@@ -1905,11 +1861,20 @@ fn specialize(ctx: MonoCtx, version: Version) Specialization {
     is_init: false,
     type_params: [],
     params: collect p in gf.params {
-      p.ty = apply_subst(p.ty, version.subst)
+      p.ty = .subst_vars(version.subst)
       p
     },
     body: apply_subst_to_expr(gf.body, version.subst),
-    return_ty: apply_subst(gf.return_ty, version.subst),
+    return_ty: gf.return_ty.subst_vars(version.subst),
+  }
+
+  if ctx.is_part_text(gf.func_id) {
+    param := func.params[0]
+    func.body = part_text_body(
+      ctx.env,
+      ctx.text_ops(),
+      .{ kind: .Local(param.local), ty: param.ty, span: gf.body.span },
+    )
   }
 
   if func_has_free_var(func) {

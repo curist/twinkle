@@ -6,7 +6,7 @@
 //! about the methods of the library that give a changed value, as `xs.append(1)`, and about functions of the same
 //! module that are made of nothing else.
 
-use compiler.ast.{BinOp, Block, Expr, FunctionDecl, Module, RecordEntry, UnOp}
+use compiler.ast.{BinOp, Block, Expr, FunctionDecl, Module, RecordEntry, UnOp, argument_values}
 use compiler.check_result.{CheckResult}
 use compiler.function_id.{FunctionId, builtin_module}
 use compiler.lint_finding.{LintFinding}
@@ -121,7 +121,7 @@ fn finding(ctx: Known, expr: Expr) LintFinding? {
     .None => (
       expr.span,
       case expr.kind {
-        .Call(callee, args) => ctx.call_message(expr, callee, args, changed),
+        .Call(callee, args) => ctx.call_message(expr, callee, argument_values(args), changed),
         _ => if ctx.has_no_effect(expr) {
           "this value is not used, and computing it has no effect"
         } else {
@@ -334,7 +334,7 @@ pub fn has_no_effect(ctx: Known, expr: Expr) Bool {
     .Variant(_, parts) => parts.all(no_effect),
     .Record(entries) => ctx.entries_have_no_effect(entries),
     .NamedRecord(_, entries) => ctx.entries_have_no_effect(entries),
-    .Call(callee, args) => args.all(no_effect)
+    .Call(callee, args) => argument_values(args).all(no_effect)
       and (names_variant(callee)
         or ctx.gives_changed_value(expr) and ctx.base_has_no_effect(callee)
         and !ctx.takes_number(callee)

@@ -15,6 +15,8 @@ import compiler_mistakes
 CHECKER = 'compiler/checker.tw'
 MADE = 'compiler/made_text.tw'
 MONO = 'compiler/monomorphize.tw'
+# The prelude as the changed compiler has it in itself.
+CORE = 'lib/module/core_lib.tw'
 KEPT = 'compiler/core_linker/contract_resolve.tw'
 
 SUITES = ['tests/programs/made_text.tw', 'tests/compiler/kept_methods.tw']
@@ -32,6 +34,8 @@ MISTAKES = [
     ('parts are not asked for', CHECKER, 'ctx = try prove_contract(part, contract, ctx, active, .None)', ''),
     ('recursion while explaining is not noticed', CHECKER, 'if seen.contains(ty) {\n    return .Again', 'if false {\n    return .Again'),
     ('what a part needs is not read', 'compiler/signature_needs.tw', '"to_string" => sig', '"no_such" => sig'),
+    ('strings in containers have no quotes', MONO, 'if ctx.is_part_text(gf.func_id) {', 'if false {'),
+    ('one container does not ask for the text of a part', CORE, 'String.from_part(k)\\n', 'k.to_string()\\n'),
     ('the linker drops the functions of the parts', KEPT, 'todo = .concat(found)', ''),
     ('the linker drops the function for strings', KEPT, 'refs = .concat(rule.string_part)', ''),
     ('the linker keeps the functions of the parts beside the own one', KEPT, 'if !decided {', 'if true {'),

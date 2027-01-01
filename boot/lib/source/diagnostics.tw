@@ -7,6 +7,7 @@
 use compiler.mono_type.{MonoType}
 use compiler.spelling.{Named}
 
+use .bits_of_bools.{BitsOfBools}
 use .missing_arms.{MissingArms}
 use .report.{SuggestedFix}
 use .span.{Span}
@@ -89,7 +90,7 @@ pub type Habit = {
   TypeParameterBrackets,
   // `1 -> ...` in a `case`.
   ThinArmArrow,
-  // `1 | 2 => ...` in a `case`.
+  // `1, 2 => ...` or `1 or 2 => ...` in a `case`.
   PatternAlternatives,
   // `n if n > 1 => ...` in a `case`.
   PatternCondition,
@@ -104,8 +105,8 @@ pub type Habit = {
   Operator(String),
   // `` `text` `` or `f"text"`
   TextQuotes(String),
-  // `f(name: value)`
-  NamedArgument,
+  // `f(name = value)`
+  ArgumentWithEquals,
   // `fn f(x: Int = 1)`
   DefaultArgument,
   // `if x:`
@@ -128,6 +129,25 @@ pub type Habit = {
   ChainedComparison(String),
   // A word of this language as a name.
   KeywordAsName(String),
+}
+
+/// What is wrong with the names in a call.
+pub type ArgumentProblem = {
+  // `function` has no parameter `name`, maybe a `similar` one.
+  Unknown(.{ function: String, name: String, similar: String? }),
+  // It has no name, and stands behind one that has.
+  Unnamed,
+  // The parameter has a value already, at `first`.
+  Twice(.{ name: String, first: Span }),
+  // The parameter has none.
+  Missing(.{ function: String, name: String, ty: MonoType }),
+  // The value of this parameter stands before the dot.
+  OfReceiver(.{ name: String }),
+  // The call is one of a function value, which is called this in the source.
+  OfValue(.{ function: String? }),
+  // The call is one of a method that a bound gives.
+  OfBound(.{ method: String }),
+  OfVariant,
 }
 
 // ── Diagnostic enums ─────────────────────────────────────────────────
@@ -166,6 +186,7 @@ pub type ErrorDiag = {
   UndefinedVar(.{ span: Span, name: String, hint: NameHint, is_called: Bool }),
   UndefinedType(.{ span: Span, name: String, similar: String? }),
   WrongArity(.{ span: Span, expected: Int, found: Int }),
+  ArgumentNames(.{ span: Span, problem: ArgumentProblem }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
   MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
@@ -249,7 +270,14 @@ pub type ErrorDiag = {
   CondDefaultNotLast(.{ span: Span }),
   MissingArmSeparator(.{ span: Span, next_span: Span }),
   CStyleLogicalOp(.{ span: Span, operator: String, suggestion: String }),
+  // `|` and the like between conditions.
+  BitsOfBools(BitsOfBools),
   UnreachableCaseArm(.{ span: Span, covered_by: Span }),
+  // One of several patterns of an arm binds fewer names than the others. Each of `missing` has the place where the first
+  // of them binds it.
+  AlternativeWithoutNames(.{ span: Span, missing: Vector<(String, Span)> }),
+  // `name` has the type `ty` here, and another one where the first pattern of the arm binds it.
+  AlternativeTypes(.{ span: Span, name: String, ty: MonoType, first: Span, first_ty: MonoType }),
   // `use` of a module that does not exist. `file` is where it would be, if that is a place in the project.
   // `member_of` is set if the name without its last part is a module.
   MissingModule(.{ span: Span, name: String, file: String?, similar: String?, member_of: String? }),
@@ -319,6 +347,7 @@ pub fn span(kind: DiagKind) Span {
       .UndefinedVar(d) => d.span,
       .UndefinedType(d) => d.span,
       .WrongArity(d) => d.span,
+      .ArgumentNames(d) => d.span,
       .TypeArityMismatch(d) => d.span,
       .MissingVariants(d) => d.span,
       .DuplicateField(d) => d.span,
@@ -372,7 +401,10 @@ pub fn span(kind: DiagKind) Span {
       .CondDefaultNotLast(d) => d.span,
       .MissingArmSeparator(d) => d.span,
       .CStyleLogicalOp(d) => d.span,
+      .BitsOfBools(d) => d.span,
       .UnreachableCaseArm(d) => d.span,
+      .AlternativeWithoutNames(d) => d.span,
+      .AlternativeTypes(d) => d.span,
       .MissingModule(d) => d.span,
       .Unpaired(d) => d.span,
       .OtherLanguage(d) => d.span,
@@ -392,6 +424,12 @@ pub fn span(kind: DiagKind) Span {
 pub fn fixes(kind: DiagKind, source: String) Vector<SuggestedFix> {
   case kind {
     .Error(.MissingVariants(d)) => d.missing
+      .fix(source)
+      .map(fn(fix) {
+        [fix]
+      })
+      .unwrap_or([]),
+    .Error(.BitsOfBools(d)) => d
       .fix(source)
       .map(fn(fix) {
         [fix]

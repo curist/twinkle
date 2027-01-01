@@ -1,13 +1,14 @@
 //! Call and method-name helpers for Core lowering.
 
-use compiler.ast.{Expr}
+use compiler.ast.{Argument, Expr}
 use compiler.builtin_refs
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{CoreExpr, FuncId, MatchArm}
+use compiler.core_ir.{CoreExpr, FuncId, LocalId, MatchArm}
 use compiler.lower_core.context.{ExprOut, LowerCtx}
-use compiler.lower_core.helpers.{extract_type_name_expr, variant_expr, void_expr}
+use compiler.lower_core.helpers.{extract_type_name_expr, local_expr, variant_expr, void_expr}
 use compiler.lower_core.types.{find_variant_index, resolve_type_id, variant_field_types}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.placed_arguments
 use compiler.resolver.{ResolvedVariant}
 use lib.source.span.{Span}
 
@@ -99,7 +100,80 @@ pub fn variant_from_tag(
   .{ kind: .Match(tag, all_arms), ty, span: s }
 }
 
+/// A call with its arguments in the order in which they are written.
 pub fn lower_call(
+  ctx: LowerCtx,
+  callee_expr: Expr,
+  args: Vector<Argument>,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  order := ctx.argument_orders[callee_expr.id]
+  call := lower_ordered_call(
+    ctx,
+    callee_expr,
+    placed_arguments.in_order(args, order),
+    ty,
+    s,
+    lower_expr_fn,
+  )
+
+  case order {
+    .Some(places) => computed_as_written(call, places),
+    .None => call,
+  }
+}
+
+// Computes the arguments of a call in the order in which they are written, before it. `places` has where each one is
+// written. What the call has before them, a receiver, comes first.
+fn computed_as_written(call: ExprOut, places: Vector<Int>) ExprOut {
+  (callee, args) := case call.expr.kind {
+    .Call(callee, args) => (callee, args),
+    _ => return call,
+  }
+  ctx := call.ctx
+  before := args.len() - places.len()
+  written := collect i in 0..args.len() {
+    i
+  }
+
+  for at, i in places {
+    written[before + at] = before + i
+  }
+
+  values: Vector<(LocalId, CoreExpr)> = []
+
+  for i in written {
+    if !is_literal(args[i]) {
+      tmp := ctx.alloc_anon_local()
+      ctx = tmp.ctx
+      values = .append((tmp.local, args[i]))
+      args[i] = local_expr(tmp.local, args[i].ty, args[i].span)
+    }
+  }
+
+  expr := call.expr
+  expr.kind = .Call(callee, args)
+
+  for (local, value) in values.reverse() {
+    expr = .{ kind: .Let(local, value, expr), ty: expr.ty, span: expr.span }
+  }
+  .{ expr, ctx }
+}
+
+fn is_literal(expr: CoreExpr) Bool {
+  case expr.kind {
+    .LitInt(_) => true,
+    .LitFloat(_) => true,
+    .LitBool(_) => true,
+    .LitStr(_) => true,
+    _ => false,
+  }
+}
+
+// `args` are in the order of the parameters.
+fn lower_ordered_call(
   ctx: LowerCtx,
   callee_expr: Expr,
   args: Vector<Expr>,

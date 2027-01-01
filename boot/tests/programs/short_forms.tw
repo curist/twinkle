@@ -485,7 +485,7 @@ test "suggested arms type check" {
   void_case := "fn f(s: Shape) Void { case s { .Circle(_) => {}, .Dot => {}, } }"
 
   case try apply_fix(types.concat(void_case)) {
-    fixed => if !fixed.contains(".Rect(value0, value1) => {},") {
+    fixed => if !fixed.contains(".Rect(_, _) => {},") {
       try assert.fail("expected an empty arm: ${fixed}")
     },
   }

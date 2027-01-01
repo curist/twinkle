@@ -120,6 +120,12 @@ twk lint --only=unused-vars file.tw
   that a function or a `Cell` keeps, one that another variable got from the
   first, and one in a pattern as `(get, set) := ...`.
 
+### A rule about calls
+
+- `unnamed-bool`: a bare `true` or `false` among several arguments, where the parameter is declared as a `Bool`. It is **off**
+  until our own code follows it: `twk lint` and `--fix` leave it out, and only `--fix-unnamed-bool` uses it. The list `off` in
+  `boot/compiler/lint_rules.tw` says so.
+
 ### Rules about cells
 
 - `lost-update`: a cell is read and then set with a value that is made of the
@@ -196,6 +202,23 @@ on, the check that is due or running is brought to its end, and another one foll
 
 With a client that cannot watch files, the errors change with the next edit. Find references and rename look at the disk
 themselves, with any client, since an edit at an old place would destroy a file.
+
+#### Inside of expressions
+
+What an editor asks for at a place or for a whole file (hints, folding, signature help, definitions, completion) goes over the syntax
+tree. Only `fold_parts` and `fold_stmt` in `boot/compiler/ast.tw` say what is inside of an expression or a statement. A search for the first
+answer goes through `boot/compiler/query/find_inside.tw`, which uses them. A query adds only what is special to it, and a new kind of expression
+works everywhere at once. `boot/tests/programs/inside_expressions.tw` asks each question inside of each kind, so add a new one there.
+
+#### References of a variant
+
+At the declaration of a variant, find references also lists the patterns that take it without its name: `_`, or a variable, where
+no earlier arm takes all values of the variant (`boot/compiler/catch_alls.tw`). That is where a variant that is added next to it would end up
+too, see [enums.md](../design/enums.md). The protocol has no way to say that a place is of another kind: a `Location` is a file
+and a range. So an editor shows the line with the `_` like any other, and for large enums there are more of these than names.
+That is why a search from a use does not list them.
+
+They are no occurrences. Rename, highlights and semantic tokens do not know them.
 
 #### Errors in files that are not open
 

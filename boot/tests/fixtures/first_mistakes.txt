@@ -88,8 +88,8 @@ fn a(s: Shape) Int {
 }
 --- this `case` does not handle every `Shape`: missing .Square, .Tri
 help: add what is missing, or `_ => ...` for all other values:
-    .Square(value0) => error("TODO: handle .Square"),
-    .Tri(value0, value1) => error("TODO: handle .Tri"),
+    .Square(_) => error("TODO: handle .Square"),
+    .Tri(_, _) => error("TODO: handle .Tri"),
 
 === let
 let x = 3
@@ -468,14 +468,52 @@ help: write `pattern => result`
 --- an arm is written with `=>`
 help: write `pattern => result`
 
-=== several patterns in one arm
+=== a comma between the patterns of an arm
 n := 1
 case n {
-  1 | 2 => println("a"),
+  0 => println("z"),
+  1, 2 => println("a"),
   _ => println("b"),
 }
---- an arm has only one pattern
-help: write an arm for each of them
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== `or` between the patterns of an arm
+n := 1
+case n {
+  0 => println("z"),
+  1 or 2 => println("a"),
+  _ => println("b"),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== `||` between the patterns of an arm
+n := 1
+case n {
+  0 => println("z"),
+  1 || 2 => println("a"),
+  _ => println("b"),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== a comma between variants with payloads
+s: Int!Int = .Ok(1)
+case s {
+  .Ok(n), .Err(n) => println(n),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
+
+=== `or` inside of a pattern
+s: Int? = .Some(1)
+case s {
+  .Some(1 or 2) => println("a"),
+  _ => println("b"),
+}
+--- the patterns of an arm are separated by `|`
+help: write `.First | .Second => result`
 
 === a pattern with a condition
 n := 1
@@ -504,29 +542,28 @@ class P { }
 --- `class` has no meaning here
 help: declare a record with `type Name = .{ field: Int }`; functions in the same file whose first parameter is a `Name` are its methods
 
-=== named arguments
-fn add(a: Int, b: Int) Int { a + b }
-println(add(a: 1, b: 2))
-println(add(a = 1, b = 2))
---- an argument has no name
-help: write only the values, in the order of the parameters
+=== a wrong name of an argument
+fn area(width: Int, height: Int) Int { width * height }
+println(area(widht: 1, height: 2))
+--- `area` has no parameter `widht`
+help: did you mean `width`?
 
 === named arguments with =
 fn add(a: Int, b: Int) Int { a + b }
 println(add(a = 1, b = 2))
 b := 1
 println(add(1, b = 2))
---- an argument has no name
-help: write only the values, in the order of the parameters
---- an argument has no name
-help: write only the values, in the order of the parameters
---- an argument has no name
-help: write only the values, in the order of the parameters
+--- an argument gets its name with `:`
+help: write `name: value`
+--- an argument gets its name with `:`
+help: write `name: value`
+--- an argument gets its name with `:`
+help: write `name: value`
 
 === a default value
 fn add(a: Int, b: Int = 2) Int { a + b }
 --- a parameter has no default value
-help: pass the value at each call, or write a second function that does
+help: a field of a record can have one: `type Options = .{ width: Int = 80 }`, and the function takes an `Options`
 
 === whole numbers as a Float
 x: Float = 1
@@ -1129,7 +1166,7 @@ x := load("b").unwrap_or("").lines().foo().map(fn(l) { l.trim() })
 help: the standard library has a module of this name: `use @std.fs`
 --- this `case` does not handle every `Result<String, String>`: missing .Err
 help: add what is missing, or `_ => ...` for all other values:
-    .Err(value0) => {},
+    .Err(_) => {},
 --- type `Vector<String>` has no method `foo`
 
 === dividing whole numbers for a Float
@@ -1485,3 +1522,24 @@ f(true)
 --- this `if` has a value only when its condition is true: its value is used here
 help: add an `else` with the other value: `if condition { a } else { b }`
 help: if nobody needs the value, drop it where it is: `_ := ...`
+
+=== the operators of other languages between conditions
+x := 3
+size := cond {
+  x < 0 | x > 100 => "out",
+  x > 1 & x < 5 => "small",
+  _ => "in",
+}
+println(size)
+--- `|` works on the bits of an `Int`, not on conditions
+help: write `or` for `|`
+--- `&` works on the bits of an `Int`, not on conditions
+help: write `and` for `&`
+
+=== variants as a condition
+type Color = { Red, Green, Blue }
+c := Color.Red
+println(cond { .Red | .Green => 1, _ => 2 })
+println(c)
+--- only an arm of a `case` can have several patterns with `|`
+help: write `case value { .First | .Second => result }`

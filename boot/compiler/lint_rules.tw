@@ -4,6 +4,9 @@
 
 pub type RuleInfo = .{ brief: String, detailed: String }
 
+/// Rules that are only used where somebody asks for their fix: our own code does not follow them yet.
+pub off := ["unnamed-bool"]
+
 pub fn describe(rule: String) RuleInfo? {
   case rule {
     "direct-rebinding" => .Some(
@@ -297,6 +300,26 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "unnamed-bool" => .Some(
+      .{
+        brief: "a bare `true` or `false` among other arguments does not say what it is for",
+        detailed:
+          \\Only who knows the function knows what is true here. The name of the
+          \\parameter says it:
+          \\
+          \\    // Avoid
+          \\    references_to(snap, target, true)
+          \\
+          \\    // Prefer
+          \\    references_to(snap, target, include_declaration: true)
+          \\
+          \\What counts is the type in the declaration, so `seen.set(key, true)` is fine for
+          \\a `Dict<String, Bool>`. A single argument is not reported either.
+          \\
+          \\The rule is off for now. `twk lint --fix-unnamed-bool` writes the names.
+        ,
+      },
+    ),
     "unused-imports" => .Some(
       .{
         brief: "an imported name is never used",
@@ -524,6 +547,24 @@ pub fn describe(rule: String) RuleInfo? {
           \\`else`, and imperative chains — branches with multiple statements or
           \\an early `break`/`return` — are left alone, since those read fine as
           \\`if`/`else if` and would not be pure `cond` arms.
+        ,
+      },
+    ),
+    "unused-contract-function" => .Some(
+      .{
+        brief: "this function looks like the text or the equality of its type, and is neither",
+        detailed:
+          \\A type says how it is printed with a function `to_string` in its own file,
+          \\and how it is compared with `eq`. Only one that takes and returns what the
+          \\contract asks for counts. Any other one is just a function of that name,
+          \\and the compiler goes by the parts of the value:
+          \\
+          \\    // Avoid: `println(user)` shows all fields
+          \\    fn to_string(u: User, indent: Int) String { ... }
+          \\
+          \\    // Prefer: another name for another function
+          \\    fn indented(u: User, indent: Int) String { ... }
+          \\    fn to_string(u: User) String { u.indented(0) }
         ,
       },
     ),

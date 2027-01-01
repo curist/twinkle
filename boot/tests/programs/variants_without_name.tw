@@ -1,0 +1,251 @@
+//! "Find references" at the declaration of a variant also lists the patterns that take it without its name. Who adds
+//! a variant like it has to look there.
+
+use @std.fs
+use @std.json
+use @std.testing.assert
+
+use lib.text.line_index
+use tests.helpers.editor
+use tests.helpers.editor.{Client, marks}
+use tests.suites.lsp_rename_suite.{rename_request}
+
+// In the sources, `§` stand around each place that the search for `Loop` has to find.
+shapes := "pub type Code = { Call(Int), §Loop§(Int), Br }\npub type Other = { Loop, Call, Rest }\n"
+
+head := "use shapes\nuse shapes.{Code, Other}\n"
+
+config := "[project]\nname = \"variants\"\nentries = [\"main.tw\"]\n"
+
+fn plain(marked: String) String {
+  marked.replace("§", "")
+}
+
+// The places in `name` that `method` answers with at the variant `Loop` in the file `from`, as "start text".
+fn places(c: Client, from: String, offset: Int, name: String, text: String) Vector<String>!String {
+  result := try json
+    .field("result", json.raw().list())
+    .decode(c.ask("textDocument/references", from, offset).result)
+  index := line_index.new(text)
+  found: Vector<String> = []
+
+  for item in result {
+    uri := try json.field("uri", json.string()).decode(item)
+    range := try json.field("range", json.raw()).decode(item)
+    offset_of := fn(end: String) Int!String {
+      at := try json.field(end, json.raw()).decode(range)
+      line := try json.field("line", json.int()).decode(at)
+      character := try json.field("character", json.int()).decode(at)
+      index.position_to_byte_offset(.{ line, character }, .Utf16).ok_or("no such place")
+    }
+
+    if uri == "file://${c.folder}/${name}" {
+      start := try offset_of("start")
+      found = .append("${start} ${text.slice(start, try offset_of("end"))}")
+    }
+  }
+
+  .Ok(found)
+}
+
+fn expected(marked: String) Vector<String> {
+  marks(marked).map(fn(m) {
+    "${m._0} ${m._1}"
+  })
+}
+
+declared: Int = shapes.index_of("§Loop").unwrap()
+
+// The search in a project of two files, with `marked` in one that is open, and then in one that is not.
+fn assert_found(marked: String) Void!String {
+  marked = "${head}${marked}"
+  text := plain(marked)
+  folder := try fs
+    .make_temp_dir()
+    .map_err(fn(e) {
+      "${e}"
+    })
+  defer fs.remove_all(folder)
+
+  for (name, content) in [("twinkle.toml", config), ("shapes.tw", plain(shapes)), ("main.tw", text)] {
+    try fs
+      .write_text("${folder}/${name}", content)
+      .map_err(fn(e) {
+        "${e}"
+      })
+  }
+
+  closed := editor.in_folder(folder).open("shapes.tw", plain(shapes)).pause()
+  try assert.equal(closed.errors_of("shapes.tw"), [])
+
+  for c in [closed, closed.open("main.tw", text).pause()] {
+    found := try places(c, "shapes.tw", declared, "main.tw", text)
+    try assert.ok(found == expected(marked), "expected ${expected(marked)}, got ${found}: ${text}")
+    try assert.equal(
+      try places(c, "shapes.tw", declared, "shapes.tw", plain(shapes)),
+      expected(shapes),
+    )
+  }
+
+  .Ok
+}
+
+test "a pattern for what no other arm takes" {
+  try assert_found("fn f(c: Code) Int { case c { .Call(n) => n, §_§ => 0 } }\n")
+  try assert_found("fn f(c: Code) Int { case c { .Call(n) => n, §other§ => f(other) } }\n")
+  try assert_found("fn f(c: Code) Int { case c { §_§ => 0 } }\n")
+  try assert_found("fn f(c: Code) Int { case c { .Br => 1, .Call(1) => 2, §_§ => 0 } }\n")
+
+  // Some of them are taken before.
+  try assert_found("fn f(c: Code) Int { case c { .§Loop§(1) => 1, §_§ => 0 } }\n")
+}
+
+test "a pattern inside of another one" {
+  try assert_found(
+    "fn f(c: Code?) Int { case c { .Some(.Br) => 1, .Some(§_§) => 2, .None => 0 } }\n",
+  )
+  try assert_found("fn f(c: Code?) Int { case c { .Some(.Br) => 1, §_§ => 2 } }\n")
+  try assert_found(
+    "fn f(a: Code, b: Code) Int { case (a, b) { (.Br, .Br) => 1, (.Br, §_§) => 2, §_§ => 3 } }\n",
+  )
+  try assert_found(
+    "fn f(a: Code, b: Int) Int { case (a, b) { (.Br, n) => n, (§_§, 1) => 2, (§rest§, _) => f(rest, 1) } }\n",
+  )
+}
+
+test "one of several patterns" {
+  try assert_found("fn f(c: Code) Int { case c { .Call(_) | .Br => 1, §_§ => 0 } }\n")
+  try assert_found("fn f(c: Code) Int { case c { .Call(_) | §_§ => 1 } }\n")
+  try assert_found("fn f(c: Code) Int { case c { .Call(_) | .§Loop§(_) | _ => 1 } }\n")
+  try assert_found(
+    "fn f(c: Code?) Int { case c { .Some(.Br) => 1, .Some(.Call(_) | §_§) | .None => 2 } }\n",
+  )
+  try assert_found(
+    "fn f(c: Code?) Int { case c { .Some(.§Loop§(_)) => 1, .Some(.Call(_) | _) | .None => 2 } }\n",
+  )
+  try assert_found(
+    "fn f(a: Code, b: Int) Int { case (a, b) { (.Br | .Call(_), 1) => 1, (.Br, n) | (§_§, n) => n } }\n",
+  )
+}
+
+test "a pattern for two values of the enum is listed once" {
+  try assert_found("fn f(a: Code, b: Code) Int { case (a, b) { (.Br, .Br) => 1, §_§ => 2 } }\n")
+}
+
+test "everywhere in a module" {
+  try assert_found("c := Code.Br\nn := case c { .Br => 1, §_§ => 2 }\nprintln(n)\n")
+  try assert_found(
+    "fn f(cs: Vector<Code>) Vector<Int> {\n  cs.map(fn(c) {\n    for 1 > 2 { case c { .Br => {}, §_§ => {} } }\n    case c { .Br => case c { .Call(_) => 1, §_§ => 2 }, §_§ => 3 }\n  })\n}\n",
+  )
+}
+
+test "patterns that do not take it" {
+  for code in [
+    // The name is there, or an arm before it takes all of them.
+    "fn f(c: Code) Int { case c { .Call(_) => 0, .§Loop§(_) => 1, .Br => 2 } }\n",
+    "fn f(c: Code) Int { case c { .§Loop§(n) => n, _ => 1 } }\n",
+    "fn f(c: Code?) Int { case c { .Some(.§Loop§(_)) => 1, .Some(_) => 2, .None => 0 } }\n",
+    // All values are taken, whatever they are: no variant was chosen from others.
+    "fn f(c: Code?) Int { case c { .Some(_) => 1, .None => 0 } }\n",
+    "fn f(c: Code?) Int { case c { .None => 1, _ => 0 } }\n",
+    "fn f(a: Code, b: Int) Int { case (a, b) { (_, 1) => 1, _ => 0 } }\n",
+    // Other types.
+    "fn f(o: Other) Int { case o { .Call => 1, _ => 0 } }\n",
+    "fn f(n: Int) Int { case n { 1 => 1, _ => 0 } }\n",
+  ] {
+    try assert_found(code)
+  }
+}
+
+// More combinations than an error lists. Only the last of them tell that `Loop` comes to the arm.
+test "many combinations" {
+  names := collect i in 0..20 {
+    "V${i}"
+  }
+  rows := collect name in names.drop_last() {
+    "(.${name}, .${name}, _) => 1"
+  }
+  try assert_found(
+    "type Big = { ${names.join(", ")} }\nfn f(a: Big, b: Big, c: Code) Int {\n  case (a, b, c) { ${rows.join(
+      ", ",
+    )}, (.V19, .V19, .Br) => 2, §_§ => 0 }\n}\n",
+  )
+}
+
+test "names with a type before them, type parameters and other types" {
+  try assert_found(
+    "fn f(c: Code) Int { case c { Code.Br => 1, shapes.Code.Call(_) => 2, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "type Box<T> = { Full(T), Empty }\nfn f(b: Box<Code>) Int { case b { .Full(.Br) => 1, .Full(§_§) => 2, .Empty => 0 } }\n",
+  )
+  try assert_found(
+    "fn f(r: Code!Bool) Int { case r { .Ok(.Br) => 1, .Err(true) => 2, .Err(_) => 3, .Ok(§_§) => 4 } }\n",
+  )
+  try assert_found(
+    "type Alias = Code\nfn f(a: Alias, b: Bool) Int { case (a, b) { (.Br, true) => 1, (§_§, false) => 2, (§_§, _) => 3 } }\n",
+  )
+}
+
+test "aliases" {
+  try assert_found(
+    "type Alias = Code\nfn f(a: Alias) Int { case a { .Br => 1, §_§ => 0 } }\nfn g(a: Vector<Alias>) Int { case a[0] { .Br => 1, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "type Pair<T> = (T, Bool)\nfn f(p: Pair<Code>) Int { case p { (.Br, _) => 1, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "type Alias = Code\na: Alias = .Br\nn := case a { .Br => 1, §_§ => 0 }\nprintln(n)\nfn f() Int { b: Alias = .Br\n case b { .Br => 1, §_§ => 0 } }\nfn g(h: fn() Alias) Int { case h() { .Br => 1, §_§ => 0 } }\n",
+  )
+  try assert_found(
+    "fn f(r: R) Int { case r.a { .Br => 1, §_§ => 0 } }\ntype R = .{ a: Later }\ntype Later = Code\n",
+  )
+  try assert_found(
+    "type Alias = Code\ntype R = .{ a: Alias? }\nfn f(r: R) Int { case r.a { .Some(.Br) => 1, §_§ => 0 } }\n",
+  )
+}
+
+// Somebody has just written the new variant, and other files do not know it yet.
+test "a new variant" {
+  user := "use shapes.{Code}\nfn f(c: Code) Int { case c { .Br => 1, _ => 0 } }\nfn g(c: Code) Int { case c { .Br => 1, .Loop(_) => 2, .Call(_) => 3 } }\n"
+  new := "pub type Code = { Call(Int), Loop(Int), Br, New }\n"
+  c := editor
+    .in_folder("/a_new_variant")
+    .open("shapes.tw", plain(shapes))
+    .open("main.tw", user)
+    .pause()
+  at := user.index_of("_ =>").unwrap()
+
+  for changed in [c.change("shapes.tw", new), c.change("shapes.tw", new).pause()] {
+    found := try places(changed, "shapes.tw", new.index_of("New").unwrap(), "main.tw", user)
+    try assert.equal(found, ["${at} _"])
+  }
+}
+
+// At a use, the question is where else the name is.
+test "the search from a use, and a rename, only know names" {
+  user := "use shapes.{Code}\nfn f(c: Code) Int { case c { .Loop(n) => n, _ => 0 } }\nfn g(c: Code) Int { case c { .Br => 1, _ => 0 } }\n"
+  c := editor
+    .in_folder("/variants_without_name")
+    .open("shapes.tw", plain(shapes))
+    .open("main.tw", user)
+    .pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  at := user.index_of("Loop").unwrap()
+  found := try places(c, "main.tw", at, "main.tw", user)
+  try assert.equal(found, ["${at} Loop"])
+
+  for (name, text, offset) in [("main.tw", user, at), ("shapes.tw", plain(shapes), declared)] {
+    place := line_index.new(text).byte_offset_to_position(offset, .Utf16)
+    request := rename_request(1, "file://${c.folder}/${name}", place.line, place.character, "Again")
+    edits_of := fn(file: String) {
+      json.field(
+        "result",
+        json.field("changes", json.field("file://${c.folder}/${file}", json.raw().list())),
+      )
+    }
+    answer := c.server.handle_message(request).outgoing[0]
+    try assert.equal((try edits_of("main.tw").decode(answer)).len(), 1)
+    try assert.equal((try edits_of("shapes.tw").decode(answer)).len(), 1)
+  }
+}

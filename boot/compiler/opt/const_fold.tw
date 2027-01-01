@@ -172,7 +172,21 @@ fn constant_fold_op(op: AnfOp) OpFoldResult {
       r := constant_fold(inner)
       .{ op: .ADefer(r.expr), changed: r.changed }
     },
-    _ => .{ op, changed: false },
+    .ACall(_, _) => .{ op, changed: false },
+    .ABinOp(_, _, _, _) => .{ op, changed: false },
+    .AUnOp(_, _, _) => .{ op, changed: false },
+    .AMakeClosure(_, _) => .{ op, changed: false },
+    .ARecord(_, _) => .{ op, changed: false },
+    .ARecordGet(_, _, _) => .{ op, changed: false },
+    .ARecordUpdate(_, _, _, _) => .{ op, changed: false },
+    .AVariant(_, _, _) => .{ op, changed: false },
+    .AArrayLit(_) => .{ op, changed: false },
+    .AIndex(_, _, _, _) => .{ op, changed: false },
+    .AInit(_) => .{ op, changed: false },
+    .AAssign(_, _) => .{ op, changed: false },
+    .AGlobalSet(_, _) => .{ op, changed: false },
+    .AWrapAnyref(_, _) => .{ op, changed: false },
+    .AUnwrapAnyref(_, _) => .{ op, changed: false },
   }
 }
 

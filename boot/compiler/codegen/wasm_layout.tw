@@ -10,7 +10,8 @@ use compiler.core_ir.{FieldId, VariantId}
 use compiler.elem_family.{elem_family_of}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver.{
-  ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, plain_resolved_type_params,
+  ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, plain_field,
+  plain_resolved_type_params,
 }
 use compiler.symbol_names.{type_name}
 use compiler.type_util.{field_types, subst_type_params}
@@ -246,11 +247,7 @@ fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLa
         view_def: ResolvedTypeDef = .Record(
           "View",
           plain_resolved_type_params(["C"]),
-          [
-            .{ name: "source", ty: source_ty },
-            .{ name: "start", ty: .Int },
-            .{ name: "count", ty: .Int },
-          ],
+          [plain_field("source", source_ty), plain_field("start", .Int), plain_field("count", .Int)],
         )
         view_def
       } else {
@@ -620,9 +617,9 @@ pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
               "View",
               plain_resolved_type_params(["C"]),
               [
-                .{ name: "source", ty: source_ty },
-                .{ name: "start", ty: .Int },
-                .{ name: "count", ty: .Int },
+                plain_field("source", source_ty),
+                plain_field("start", .Int),
+                plain_field("count", .Int),
               ],
             )
             view_def
@@ -829,11 +826,7 @@ test "layout_of String" {
 }
 
 test "layout_of Record" {
-  env := env_with_record(
-    "Point",
-    10,
-    [ResolvedField.{ name: "x", ty: .Int }, ResolvedField.{ name: "y", ty: .Int }],
-  )
+  env := env_with_record("Point", 10, [plain_field("x", .Int), plain_field("y", .Int)])
   l := layout_of(.Named(TypeId.{ id: 10 }, []), env)
 
   case l {
@@ -1149,7 +1142,7 @@ test "pvec_wasm_type per family" {
 }
 
 test "layout_of record Vector<Int> field is PVecI64" {
-  fields := [ResolvedField.{ name: "col", ty: .Vector(.Int) }]
+  fields := [plain_field("col", .Vector(.Int))]
   base := env_with_record("Col", 30, fields)
   l := layout_of(.Named(TypeId.{ id: 30 }, []), base)
 
@@ -1170,7 +1163,7 @@ test "layout_of record Vector<Int> field is PVecI64" {
 }
 
 test "layout_of record Vector<String> field is boxed" {
-  fields := [ResolvedField.{ name: "col", ty: .Vector(.String) }]
+  fields := [plain_field("col", .Vector(.String))]
   base := env_with_record("Col", 31, fields)
   l := layout_of(.Named(TypeId.{ id: 31 }, []), base)
 

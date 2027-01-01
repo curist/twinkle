@@ -113,7 +113,11 @@ fn collect_binding_monos(
 
       out
     },
-    _ => out,
+    .AnyOf(alternatives) => collect_binding_monos(alternatives[0], scrutinee_mono, env, out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
   }
 }
 

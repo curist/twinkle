@@ -90,7 +90,7 @@ RecordFieldDecls =
     RecordFieldDecl { "," RecordFieldDecl } [ "," ] ;
 
 RecordFieldDecl =
-    Identifier ":" Type ;
+    Identifier ":" Type [ "=" Expr ] ;   (* with a default *)
 
 (* ===== Sum Types (Algebraic Data Types) ===== *)
 
@@ -322,7 +322,16 @@ Index =
     "[" Expr "]" ;
 
 ArgList =
-    Expr { "," Expr } [ "," ] ;
+    Argument { "," Argument } [ "," ] ;
+
+Argument =
+      Expr
+    | Identifier ":" [ Expr ] ;   (* `name:` alone means `name: name` *)
+
+(* Arguments with a name:
+   - None without a name can follow them.
+   - Only a call of a function takes them, and no variant.
+*)
 
 PrimaryExpr =
       Literal
@@ -414,6 +423,13 @@ CaseArm =
     Pattern "=>" ArmBody ;
 
 Pattern =
+    SinglePattern { "|" SinglePattern } ;
+(* Implementation note:
+   - The alternatives of a pattern in a `case` arm bind the same names with the
+     same types. The type checker rejects alternatives in the binders of
+     `for`, `collect` and closures. *)
+
+SinglePattern =
       EnumPattern
     | WildcardPattern
     | LiteralPattern
@@ -429,8 +445,7 @@ TuplePattern =
     "(" Pattern "," Pattern { "," Pattern } [ "," ] ")" ;
 (* Implementation note:
    - Arity is 2-4, matching tuple literals/types (see spec.md Tuples).
-   - A single parenthesized pattern `(p)` requires a top-level comma to be a
-     TuplePattern; without one it stays a plain (non-tuple) Pattern. *)
+   - `(p)` without a comma is an error. Parentheses do not group patterns. *)
 
 EnumPattern =
       ShorthandEnumPattern

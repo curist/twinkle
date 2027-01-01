@@ -99,7 +99,7 @@ for name, code, args, result, model in [
     ('err', 'a.err()', [RI], Opt(Text), lambda r: None if ok(r) else (r[1],)),
     ('transpose', 'a.transpose()', [Res(OI, Text)], Opt(RI),
      lambda r: (r,) if not ok(r) else None if r[1] is None else (('ok', r[1][0]),)),
-    ('to_string', 'a.to_string()', [RI], Text, lambda r: f'Ok({r[1]})' if ok(r) else f'Err({r[1]})'),
+    ('to_string', 'a.to_string()', [RI], Text, lambda r: f'Ok({r[1]})' if ok(r) else f'Err({quoted(r[1])})'),
 ]:
     F(f'Result.{name}', code, args, result, model)
 
@@ -737,7 +737,7 @@ for name, code, args, result, model in [
     ('merge', D + '.merge(dict_of(b))', [Changes, Changes], DI, lambda a, b: {**dict_of(a), **dict_of(b)}),
     ('to_string', f'"${{{D}}}"', [Changes], Text, lambda a: str(dict_of(a))),
     ('to_string', 'text_dict_of(a).to_string()', [TextChanges], Text,
-     lambda a: '{' + ', '.join(f'{k}: {v}' for k, v in dict_of(a).items()) + '}'),
+     lambda a: '{' + ', '.join(f'{quoted(k)}: {quoted(v) if isinstance(v, str) else v}' for k, v in dict_of(a).items()) + '}'),
 ]:
     F(f'Dict.{name.removeprefix("Dict.")}', code, args, result, model)
 for name, code, args, result, model in [
@@ -883,6 +883,13 @@ F('Tuples.compare', '(a.compare(b), a == b)', [T2, T2], Tup(Order, Bool),
   lambda a, b: (cmp((a[0], a[1].encode()), (b[0], b[1].encode())), a == b))
 F('Tuples.compare', '(a.compare(b), a == b)', [T3, T3], Tup(Order, Bool), lambda a, b: (cmp(a, b), a == b))
 F('Tuples.to_string', '"${a}"', [T3], Text, lambda a: str(a))
+F('Tuples.to_string', '"${a}"', [T2], Text, lambda a: f'({a[0]}, {quoted(a[1])})')
+# Strings inside of other values, with all that needs an escape.
+Quotables = Vec(Quotable)
+F('Vector.to_string', '"${a}"', [Quotables], Text, lambda a: '[' + ', '.join(map(quoted, a)) + ']')
+F('Set.to_string', '"${Set.from_vector(a)}"', [Quotables], Text, lambda a: '{' + ', '.join(map(quoted, dict.fromkeys(a))) + '}')
+F('Option.to_string', '"${a}"', [Opt(Quotable)], Text, lambda o: printed(o, quoted))
+F('String.from_part', '"${String.from_part(a)}${String.from_part(b)}"', [Quotable, Int], Text, lambda a, b: f'{quoted(a)}{b}')
 F('Tuples.elements', 'case a { (x, y, z) => z ^ y ^ x + a._0 + a._1 }', [T3], Int, lambda a: a[2] ^ a[1] ^ wrap(a[0] + a[0] + a[1]))
 
 # ── @std.buffer ─────────────────────────────────────────────────────────────

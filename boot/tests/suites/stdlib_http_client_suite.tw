@@ -314,7 +314,7 @@ pub fn suite() runner.Suite {
         call := client.get(there).with_timeout(100)
         s := script([.Piece(30, "a"), .Piece(40, "b"), .Piece(0, "c")])
         s.head_ms = 10
-        try assert.equal(text(call.send_on(s.host())), "201 Created: Some(abc)")
+        try assert.equal(text(call.send_on(s.host())), "201 Created: Some(\"abc\")")
         try assert.equal(s.limits.get(), [90, 60, 20, 20])
 
         s = script([.Piece(30, "a"), .Piece(70, "b"), .Piece(0, "c")])
@@ -335,7 +335,7 @@ pub fn suite() runner.Suite {
         s := script(steps)
         try assert.equal(
           text(client.get(there).with_max_body(9).send_on(s.host())),
-          "201 Created: Some(abcdefghi)",
+          "201 Created: Some(\"abcdefghi\")",
         )
         s = script(steps)
         try assert.equal(

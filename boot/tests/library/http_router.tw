@@ -138,7 +138,7 @@ test "several parameters" {
       },
     )
     .handler()
-  try assert.equal(show(both(request.new(.Get, "/1/x/2"))), "200 Some(1) Some(2) None")
+  try assert.equal(show(both(request.new(.Get, "/1/x/2"))), "200 Some(\"1\") Some(\"2\") None")
 }
 
 test "middleware fits around one route" {

@@ -1,0 +1,41 @@
+use .base.{Deep, Inner}
+
+limit := 100
+made := Cell.new(0)
+
+fn next() Int {
+  made.update(fn(n) { n + 1 })
+  made.get()
+}
+
+fn name() String {
+  "private"
+}
+
+pub type Options = .{
+  port: Int,
+  limit: Int = limit,
+  name: String = name(),
+  inner: Inner = .{ depth: 2 },
+  number: Int = next(),
+}
+
+pub type Shape = { Box(.{ width: Int, height: Int = 5 }), Dot }
+
+pub type Page<T> = .{ items: Vector<T> = [] }
+
+pub fn add<T>(p: Page<T>, item: T) Page<T> {
+  p.items = .append(item)
+  p
+}
+
+pub fn area(s: Shape) Int {
+  case s {
+    .Box(b) => b.width * b.height,
+    .Dot => 0,
+  }
+}
+
+pub fn deep(d: Deep) Int {
+  d.value
+}

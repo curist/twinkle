@@ -1095,7 +1095,7 @@ fn test_provider() Void!String {
   try assert.is_true(try json.field("resolveProvider", json.bool()).decode(provider))
   assert.equal(
     try json.field("codeActionKinds", json.string().list()).decode(provider),
-    ["quickfix", "refactor.move"],
+    ["quickfix", "refactor.move", "refactor.rewrite"],
   )
 }
 

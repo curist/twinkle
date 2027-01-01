@@ -3003,6 +3003,15 @@ fn collect_pattern_locals_typed(
                 );
             }
         }
+        // All of them bind the same locals with the same types.
+        CorePattern::AnyOf(alternatives) => collect_pattern_locals_typed(
+            &alternatives[0],
+            expected_mono,
+            option_iter_item_state,
+            type_env,
+            concrete_func_sigs,
+            out,
+        ),
         CorePattern::Wildcard
         | CorePattern::LitInt(_)
         | CorePattern::LitBool(_)

@@ -131,6 +131,7 @@ module.exports = grammar({
       field('name', $.identifier),
       ':',
       field('type', $.type),
+      optional(seq('=', field('default', $._expression))),
     ),
 
     sum_type_def: $ => seq(
@@ -473,9 +474,18 @@ module.exports = grammar({
       ')',
     ),
 
+    _argument: $ => choice($._expression, $.named_argument),
+
+    // `name:` alone stands for `name: name`.
+    named_argument: $ => seq(
+      field('name', $.identifier),
+      ':',
+      optional(field('value', $._expression)),
+    ),
+
     arguments: $ => seq(
-      $._expression,
-      repeat(seq(',', $._expression)),
+      $._argument,
+      repeat(seq(',', $._argument)),
       optional(','),
     ),
 
@@ -582,6 +592,18 @@ module.exports = grammar({
     ),
 
     _pattern: $ => choice(
+      $._single_pattern,
+      $.alternative_pattern,
+    ),
+
+    // `.A | .B`. The parser allows it wherever a pattern can stand, and the
+    // compiler only in the arms of a `case`.
+    alternative_pattern: $ => seq(
+      $._single_pattern,
+      repeat1(seq('|', $._single_pattern)),
+    ),
+
+    _single_pattern: $ => choice(
       $.enum_pattern,
       $.wildcard_pattern,
       $.literal_pattern,
