@@ -19,23 +19,23 @@ fn no_nulls(n: Int) Vector<Bool> {
 }
 
 pub fn with_nulls(data: ColData, nulls: Vector<Bool>) Column {
-  Column.{ data, nulls }
+  .{ data, nulls }
 }
 
 pub fn int_col(values: Vector<Int>) Column {
-  Column.{ data: ColData.IntCol(values), nulls: no_nulls(values.len()) }
+  .{ data: ColData.IntCol(values), nulls: no_nulls(values.len()) }
 }
 
 pub fn float_col(values: Vector<Float>) Column {
-  Column.{ data: ColData.FloatCol(values), nulls: no_nulls(values.len()) }
+  .{ data: ColData.FloatCol(values), nulls: no_nulls(values.len()) }
 }
 
 pub fn str_col(values: Vector<String>) Column {
-  Column.{ data: ColData.StrCol(values), nulls: no_nulls(values.len()) }
+  .{ data: ColData.StrCol(values), nulls: no_nulls(values.len()) }
 }
 
 pub fn bool_col(values: Vector<Bool>) Column {
-  Column.{ data: ColData.BoolCol(values), nulls: no_nulls(values.len()) }
+  .{ data: ColData.BoolCol(values), nulls: no_nulls(values.len()) }
 }
 
 pub fn len(c: Column) Int {
@@ -108,7 +108,7 @@ pub fn gather(c: Column, idx: Vector<Int>) Column {
     .BoolCol(v) => ColData.BoolCol(v.gather(idx)),
   }
 
-  Column.{ data: new_data, nulls: c.nulls.gather(idx) }
+  .{ data: new_data, nulls: c.nulls.gather(idx) }
 }
 
 /// Like gather, but a negative index produces a null cell (type-appropriate
@@ -149,7 +149,7 @@ pub fn gather_or_null(c: Column, idx: Vector<Int>) Column {
     }),
   }
 
-  Column.{ data: new_data, nulls }
+  .{ data: new_data, nulls }
 }
 
 /// Structural subrange [start, end) of a column, sharing the source tree.
@@ -161,7 +161,7 @@ pub fn slice(c: Column, start: Int, end: Int) Column {
     .BoolCol(v) => ColData.BoolCol(v.slice(start, end)),
   }
 
-  Column.{ data: new_data, nulls: c.nulls.slice(start, end) }
+  .{ data: new_data, nulls: c.nulls.slice(start, end) }
 }
 
 /// Read a single element as a boxed Scalar (CNull when masked).
@@ -196,10 +196,10 @@ pub fn compare_at(c: Column, i: Int, j: Int) Order {
   }
 
   case c.data {
-    .IntCol(v) => Int.compare(v[i], v[j]),
-    .FloatCol(v) => Float.compare(v[i], v[j]),
-    .StrCol(v) => String.compare(v[i], v[j]),
-    .BoolCol(v) => Int.compare(bool_rank(v[i]), bool_rank(v[j])),
+    .IntCol(v) => v[i].compare(v[j]),
+    .FloatCol(v) => v[i].compare(v[j]),
+    .StrCol(v) => v[i].compare(v[j]),
+    .BoolCol(v) => bool_rank(v[i]).compare(bool_rank(v[j])),
   }
 }
 
@@ -242,7 +242,7 @@ fn first_non_null(cells: Vector<Scalar>) Scalar? {
   for c in cells {
     case c {
       .CNull => {},
-      _ => { return .Some(c) },
+      _ => return .Some(c),
     }
   }
 
@@ -256,7 +256,7 @@ fn pack_ints(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String> 
     case c {
       .CInt(n) => data = .append(n),
       .CNull => data = .append(0),
-      _ => { return .Err("mixed cell types in from_cells (expected Int)") },
+      _ => return .Err("mixed cell types in from_cells (expected Int)"),
     }
   }
 
@@ -271,7 +271,7 @@ fn pack_floats(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String
       .CFloat(f) => data = .append(f),
       .CInt(n) => data = .append(n.to_float()),
       .CNull => data = .append(0.0),
-      _ => { return .Err("mixed cell types in from_cells (expected Float)") },
+      _ => return .Err("mixed cell types in from_cells (expected Float)"),
     }
   }
 
@@ -285,7 +285,7 @@ fn pack_strs(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String> 
     case c {
       .CStr(s) => data = .append(s),
       .CNull => data = .append(""),
-      _ => { return .Err("mixed cell types in from_cells (expected Str)") },
+      _ => return .Err("mixed cell types in from_cells (expected Str)"),
     }
   }
 
@@ -299,7 +299,7 @@ fn pack_bools(cells: Vector<Scalar>, nulls: Vector<Bool>) Result<Column, String>
     case c {
       .CBool(b) => data = .append(b),
       .CNull => data = .append(false),
-      _ => { return .Err("mixed cell types in from_cells (expected Bool)") },
+      _ => return .Err("mixed cell types in from_cells (expected Bool)"),
     }
   }
 

@@ -1,0 +1,85 @@
+// What file functions do with paths and entries that are out of the ordinary, and with what error. The
+// systems have other messages and another order of entries, and must not show it.
+use @std.fs
+use @std.proc
+
+// check.py gives each run an empty folder.
+above := proc.args()[1]
+folder := "${above}/inside"
+
+fn show<T>(name: String, result: Result<T, fs.FsError>) {
+  text := case result {
+    .Ok(_) => "ok",
+    .Err(e) => "${e}".replace(folder, "FOLDER").replace(above, "ABOVE").replace(proc.cwd(), "HERE"),
+  }
+  println("${name}: ${text}")
+}
+
+fn show_all(path: String) {
+  full := "${folder}/${path}"
+  show("make ${path}", fs.mkdirp(full))
+  show("write ${path}", fs.write_text(full, "text"))
+  show("read ${path}", fs.read_text(full))
+  show("read bytes of ${path}", fs.read_bytes(full))
+  show("read buffer of ${path}", fs.read_buffer(full))
+  show("list ${path}", fs.list_dir(full))
+  println("${path} exists: ${fs.exists(full)}")
+}
+
+show("folder", fs.mkdirp(folder))
+show("file", fs.write_text("${folder}/file", "text"))
+paths := [
+  "a/b/",
+  "a//c",
+  "a/./d/../e",
+  "missing/../f",
+  "file",
+  "file/",
+  "file/below",
+  "file/below/more",
+  "a",
+  "..",
+  "n".repeat(300),
+]
+for path in paths {
+  show_all(path)
+}
+show("new file with a slash", fs.write_text("${folder}/new/", "text"))
+show("missing", fs.read_text("${folder}/missing"))
+show("write below missing", fs.write_text("${folder}/missing/file", "text"))
+show("list missing", fs.list_dir("${folder}/missing"))
+for path in ["", ".", "/", "/usr", "/usr/bin"] {
+  show("make '${path}'", fs.mkdirp(path))
+  show("read '${path}'", fs.read_text(path))
+  println("'${path}' exists: ${fs.exists(path)}")
+}
+
+// Not another file whose name ends there.
+zero := "${folder}/file\u{0}more"
+show("read a path with a zero", fs.read_text(zero))
+show("write there", fs.write_text(zero, "other"))
+show("make it", fs.mkdirp("${folder}/z\u{0}more"))
+show("list it", fs.list_dir("${folder}/a\u{0}more"))
+println(
+  "${fs.exists(zero)} ${fs.exists("${folder}/z")} ${fs.read_text("${folder}/file").unwrap_or("")}",
+)
+println(proc.env("PATH\u{0}more").is_none())
+
+show("folder for names", fs.mkdirp("${folder}/names"))
+for name in ["z", "B", "a", "\u{e9}", "10", "9", "_", ".hidden", "a b", "a-b", "\u{65e5}", "ab"] {
+  show(name, fs.write_text("${folder}/names/${name}", name))
+}
+show("folder", fs.mkdirp("${folder}/names/m"))
+entries := fs.list_dir("${folder}/names").unwrap_or([])
+println(
+  entries
+    .map(fn(e) {
+      kind := case e.kind {
+        .File => "file",
+        .Dir => "folder",
+        .Other => "other",
+      }
+      "${e.name}: ${kind}"
+    })
+    .join(", "),
+)

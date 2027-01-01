@@ -7,8 +7,10 @@
 //! ownership for good.
 //!
 //! An update of a shared dict makes a new one. A flat dict is copied when it is small, or when
-//! enough updates in place have paid for the copy. Otherwise it becomes a tree (see
-//! `dict.tw`) in its own header, once, and the new dict shares nearly all of it. A tree that
+//! enough updates in place have paid for the copy. Otherwise a tree with the same entries is made (see
+//! `dict.tw`), once, and the new dict shares nearly all of it. The header keeps the tree in `root` for further
+//! updates (`tree_of`). The dict itself stays flat, and whoever reads it does not see that anything has
+//! changed. This is so for any thread: the tree is one pointer to something complete. A tree that
 //! then has a single owner for as many updates as it has entries becomes flat again. So no
 //! sequence of updates copies more than a constant number of entries per update, and no
 //! early copy of a dict makes it slow for good.
@@ -42,6 +44,8 @@ use compiler.codegen.wasm_ir.{
 
 t_DICT := "rt_types__PDict"
 t_NODE := "rt_types__HamtNode"
+// Entries of a node.
+hn_ENTRIES := 1
 t_ENTRY := "rt_types__HamtEntry"
 t_ORDER := "rt_types__PVec"
 t_SLOTS := "rt_types__ArrayI64"
@@ -49,7 +53,8 @@ t_ENTRIES := "rt_types__Array"
 t_INT := "rt_types__BoxedInt"
 // Entries of a dict, not counting the removed ones.
 pd_SIZE := 0
-// The tree. Null while the dict is flat, like the order.
+// The root of the tree. In a flat dict null, or once somebody has updated the dict while it was shared, a node
+// with only one entry: the same dict as a tree.
 pd_ROOT := 1
 pd_ORDER := 2
 // Entries that were removed but still take a place in the order.
@@ -111,15 +116,15 @@ fn add_fields(t: TypeDef) TypeDef {
     .Struct("PDict", fields, sup, is_final) => {
       fields[pd_ORDER].ty = .Ref(true, .Named("PVec"))
       added: Vector<FieldDef> = [
-        .{ name: .Some("own"), mutable: true, ty: .I32 },
-        .{ name: .Some("updates"), mutable: true, ty: .I32 },
-        .{ name: .Some("slots"), mutable: true, ty: .Ref(true, .Named("ArrayI64")) },
-        .{ name: .Some("entries"), mutable: true, ty: .Ref(true, .Named("Array")) },
+        .{ name: .Some("own"), writes: .WhileRead, ty: .I32 },
+        .{ name: .Some("updates"), writes: .WhileRead, ty: .I32 },
+        .{ name: .Some("slots"), writes: .BeforeShared, ty: .Ref(true, .Named("ArrayI64")) },
+        .{ name: .Some("entries"), writes: .BeforeShared, ty: .Ref(true, .Named("Array")) },
       ]
       .Struct("PDict", fields.concat(added), sup, is_final)
     },
     .Struct("HamtNode", fields, sup, is_final) => {
-      own := FieldDef.{ name: .Some("own"), mutable: true, ty: .I32 }
+      own := FieldDef.{ name: .Some("own"), writes: .BeforeShared, ty: .I32 }
       .Struct("HamtNode", fields.append(own), sup, is_final)
     },
     _ => t,
@@ -144,13 +149,13 @@ fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
     [
       GlobalDef.{
         name: "no_slots",
-        mutable: false,
+        writes: .Never,
         ty: .Ref(false, .Named(t_SLOTS)),
         init: [.I64Const(0), .ArrayNewFixed(t_SLOTS, 1)],
       },
       GlobalDef.{
         name: "no_entries",
-        mutable: false,
+        writes: .Never,
         ty: .Ref(false, .Named(t_ENTRIES)),
         init: [.ArrayNewFixed(t_ENTRIES, 0)],
       },
@@ -168,7 +173,7 @@ fn add_operations(m: WasmModule, always_copy: Bool) WasmModule {
     entry_count_fn(),
     key_distance_fn(),
     copy_fn(),
-    to_tree_fn(),
+    tree_of_fn(),
     to_flat_fn(),
     independent_fn(),
     retire_fn(),
@@ -525,8 +530,8 @@ fn copy_fn() FuncDef {
 }
 
 // ── Between the two forms ───────────────────────────────────────────
-// to_tree(dict): turns a flat dict into a tree, in its header.
-fn to_tree_fn() FuncDef {
+// tree_of(dict) -> dict: a flat dict as a tree. Nobody owns any part of either afterwards.
+fn tree_of_fn() FuncDef {
   // L1=entries, L2=dense, L3=i, L4=entries kept, L5=key, L6=tree
   entries: Expr = [.LocalGet(1), .RefAsNonNull]
   keep := seq([
@@ -543,12 +548,24 @@ fn to_tree_fn() FuncDef {
     ),
     assign(4, next(local(4))),
   ])
+  made_before := at(
+    field(0, pd_ROOT).concat([.RefAsNonNull, .StructGet(t_NODE, hn_ENTRIES)]),
+    int(0),
+  ).append(.RefCast(false, .Named(t_DICT)))
+  only_entry: Expr = [
+    .I32Const(0),
+    .LocalGet(6),
+    .ArrayNewFixed(t_ENTRIES, 1),
+    .I32Const(0),
+    .StructNew(t_NODE),
+  ]
   .{
-    name: "to_tree",
+    name: "tree_of",
     params: [dict_ref()],
-    results: [],
+    results: [dict_ref()],
     locals: [entries_null(), entries_null(), .I32, .I32, .Anyref, dict_null()],
     body: seq([
+      when(is_present(field(0, pd_ROOT)), give(made_before)),
       assign(1, field(0, pd_ENTRIES)),
       assign(2, field(0, pd_SIZE).append(.ArrayNewDefault(t_ENTRIES))),
       count_up(
@@ -558,12 +575,10 @@ fn to_tree_fn() FuncDef {
         seq([assign(5, at(entries, local(3))), when(is_present(local(5)), keep)]),
       ),
       assign(6, call("freeze_dense", [[.LocalGet(2), .RefAsNonNull], local(4)])),
-      set_field(0, pd_ROOT, field(6, pd_ROOT)),
-      set_field(0, pd_ORDER, field(6, pd_ORDER)),
-      set_field(0, pd_REMOVED, int(0)),
-      set_field(0, pd_UPDATES, int(0)),
-      set_field(0, pd_SLOTS, [.RefNull(.Named(t_SLOTS))]),
-      set_field(0, pd_ENTRIES, [.RefNull(.Named(t_ENTRIES))]),
+      // An update in place would not reach the tree.
+      set_field(0, pd_OWN, int(0)),
+      set_field(0, pd_ROOT, only_entry),
+      [.LocalGet(6), .RefAsNonNull],
     ]),
   }
 }
@@ -847,8 +862,8 @@ fn take_fn(key: KeyForm) FuncDef {
 }
 
 // ── Updating ────────────────────────────────────────────────────────
-// independent(dict) -> dict?: a copy of a flat dict if that is cheap or has been paid for.
-// Otherwise the dict is a tree afterwards.
+// independent(dict) -> dict?: a copy of a flat dict if that is cheap or has been paid for, and if there is no
+// tree yet.
 fn independent_fn() FuncDef {
   paid := calc(int(small), calc(field(0, pd_UPDATES), int(copied_per_update), .I32Mul), .I32Add)
 
@@ -861,16 +876,20 @@ fn independent_fn() FuncDef {
     locals: [],
     body: seq([
       when(
-        calc(calc(entry_count(0), paid, .I32LeS), many, .I32Or),
+        seq([
+          calc(calc(entry_count(0), paid, .I32LeS), many, .I32Or),
+          field(0, pd_ROOT),
+          [.RefIsNull, .I32And],
+        ]),
         seq([set_field(0, pd_UPDATES, int(0)), give(call("copy", [local(0)]))]),
       ),
-      call("to_tree", [local(0)]),
       [.RefNull(.Named(t_DICT))],
     ]),
   }
 }
 
-// `change` on a copy in the local `copy` if there is one, otherwise the operation for trees.
+// `change` on a copy in the local `copy` if there is one, otherwise the operation for trees, with the tree in
+// local 0.
 fn on_independent(copy: Int, change: Expr, tree: Expr) Expr {
   seq([
     when(
@@ -882,6 +901,7 @@ fn on_independent(copy: Int, change: Expr, tree: Expr) Expr {
           is_present(local(copy)),
           seq([change, set_field(copy, pd_UPDATES, int(0)), give([.LocalGet(copy), .RefAsNonNull])]),
         ),
+        assign(0, call("tree_of", [[.LocalGet(0), .RefAsNonNull]])),
       ]),
     ),
     tree,

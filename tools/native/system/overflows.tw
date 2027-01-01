@@ -1,0 +1,130 @@
+// Runs out of stack again and again, in different tasks and at different places: in functions of the
+// program, and wherever the runtime works in between. Everybody else goes on. For task_check.py,
+// with small stacks.
+use @std.fs
+
+type Case = .{ name: String, run: fn(Int) Int }
+
+cell := Cell.new(0)
+channel: Channel<String> = Channel.bounded(2)
+
+// Not a loop in disguise.
+fn back(n: Int, below: Int) Int {
+  if below % 2 == 0 {
+    below * 3 + n
+  } else {
+    below + 1
+  }
+}
+
+fn plain(n: Int) Int {
+  if n < 0 {
+    return 0
+  }
+  back(n, plain(n + 1))
+}
+
+fn numbers(n: Int) Int {
+  cell.set(cell.get() + "${n.to_float() / 7.0}".len())
+  back(n, numbers(n + 1))
+}
+
+fn objects(held: Vector<String>, n: Int) Int {
+  more := if held.len() > 20 {
+    ["${n}"]
+  } else {
+    held.append("${n}")
+  }
+  back(more.len(), objects(more, n + 1))
+}
+
+fn printing(n: Int) Int {
+  println(".")
+  back(n, printing(n + 1))
+}
+
+fn files(n: Int) Int {
+  found := fs.exists("no such file")
+  back(
+    if found {
+      1
+    } else {
+      n
+    },
+    files(n + 1),
+  )
+}
+
+fn channels(n: Int) Int {
+  _ := channel.send("${n}")
+  got := channel.recv().unwrap_or("")
+  back(got.len(), channels(n + 1))
+}
+
+fn turns(n: Int) Int {
+  Task.yield()
+  back(n, turns(n + 1))
+}
+
+fn tasks(n: Int) Int {
+  Task.spawn(fn() { cell.set(n) }).await()
+  back(n, tasks(n + 1))
+}
+
+cases := [
+  Case.{ name: "plain", run: plain },
+  Case.{ name: "numbers", run: numbers },
+  Case.{
+    name: "objects",
+    run: fn(n) {
+      objects([], n)
+    },
+  },
+  Case.{ name: "printing", run: printing },
+  Case.{ name: "files", run: files },
+  Case.{ name: "channels", run: channels },
+  Case.{ name: "turns", run: turns },
+  Case.{ name: "tasks", run: tasks },
+]
+
+fn report(name: String, r: Result<Int, String>) {
+  case r {
+    .Ok(n) => println("${name}: ok ${n}"),
+    .Err(m) => println("${name}: ${m}"),
+  }
+}
+
+// All start in the same way, so that a function always meets the end of the stack at the same place in its frame.
+fn started(c: Case) Task<Int> {
+  Task.spawn(fn() { c.run(0) })
+}
+
+over: Channel<Int> = Channel.new()
+holder := Task.spawn(fn() {
+  held := collect i in 0..10 {
+    "held ${i}"
+  }
+  over.recv()
+  held.join(",")
+})
+for _ in 0..3 {
+  for c in cases {
+    report(c.name, started(c).try_await())
+  }
+}
+
+// Several at a time, each on its own stack.
+for t in collect c in cases {
+  started(c)
+} {
+  report("together", t.try_await())
+}
+over.close()
+println(holder.await())
+
+// Nobody waits for this one, but the program goes on until nothing is left to do.
+started(cases[0])
+Task.spawn(fn() {
+  Task.yield()
+  println("end")
+})

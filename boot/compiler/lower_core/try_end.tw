@@ -1,0 +1,69 @@
+//! A `try` outside of functions: in a test, or in the statements of a module. Nobody receives its error, so it ends the program.
+//!
+//! The host gets the text at once, when it can tell the place of the `try`, and the program only ends after the `defer`s that
+//! were reached. The host keeps the error, whatever they do. `test_program` ends a test in the same way.
+
+use compiler.core_ir.{CoreExpr, ExternImport, FuncId}
+use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.lower_core.helpers.{global_func_expr, return_expr}
+use compiler.mono_type.{MonoType}
+use compiler.symbol_names.{extern_function}
+use lib.source.span.{Span}
+
+/// The host function that ends the program if a `try` has failed.
+pub fn end_import() ExternImport {
+  host_function("end_after_try", [])
+}
+
+fn host_function(name: String, param_tys: Vector<MonoType>) ExternImport {
+  .{
+    name: extern_function("twinkle_runtime", name),
+    wasm_module: "twinkle_runtime",
+    wasm_name: name,
+    param_tys,
+    return_ty: .None,
+    c: .None,
+  }
+}
+
+fn imported(ctx: LowerCtx, function: ExternImport) (FuncId, LowerCtx) {
+  key := "twinkle_runtime.${function.wasm_name}"
+
+  case ctx.func_table[key] {
+    .Some(func_id) => (func_id, ctx),
+    .None => {
+      r := ctx.alloc_func_id()
+      r.ctx.func_table[key] = r.func_id
+
+      // Behind those that the module declares.
+      place := (ctx.env.known.len(), ctx.env.functions.len() + ctx.externs.len())
+      r.ctx.externs = .append(.{ place, func_id: r.func_id, declared: function })
+      (r.func_id, r.ctx)
+    },
+  }
+}
+
+/// What a `try` with an error does, whose text is `text`: return, so that the `defer`s run.
+pub fn leave(ctx: LowerCtx, text: CoreExpr, s: Span) ExprOut {
+  (failed, with_failed) := imported(ctx, host_function("try_failed", [.String]))
+  (end, with_end) := imported(with_failed, end_import())
+  with_end.end_after_try = .Some(end)
+  told := with_end.alloc_anon_local()
+  .{
+    expr: .{
+      kind: .Let(told.local, call(failed, [text], s), return_expr(.None, s)),
+      ty: .Void,
+      span: s,
+    },
+    ctx: told.ctx,
+  }
+}
+
+/// The first statement of a module that can end this way. As the first `defer` it runs after all others.
+pub fn end_after_defers(end: FuncId, s: Span) CoreExpr {
+  .{ kind: .Defer(call(end, [], s)), ty: .Void, span: s }
+}
+
+fn call(host: FuncId, args: Vector<CoreExpr>, s: Span) CoreExpr {
+  .{ kind: .Call(global_func_expr(host, s), args), ty: .Void, span: s }
+}

@@ -4,7 +4,6 @@ use @std.testing as runner
 use commands.ir
 use compiler.anf.{AnfExpr, AnfOp}
 use compiler.backend.prepared_ir.{PreparedFunc, SlotInfo}
-use compiler.builtins
 use compiler.codegen.codegen.{prepare_codegen}
 use compiler.codegen.mutvec_region
 use tests.helpers.programs
@@ -109,7 +108,7 @@ fn rewritten_calls(src: String, name: String) Int {
   case programs.compile_source(src) {
     .Ok(a) => {
       m := mutvec_region.rewrite_module(a.opt, a.builtins)
-      fid := builtins.id(a.builtins, name)
+      fid := a.builtins.id(name)
       c := 0
       for f in m.functions {
         c = c + count_calls_expr(f.body, fid.id)
@@ -148,7 +147,7 @@ fn is_named_wasm_type(info: SlotInfo, want: String) Bool {
 
 fn find_prepared_func(funcs: Vector<PreparedFunc>, name: String) PreparedFunc? {
   for pf in funcs {
-    if pf.name == name {
+    if pf.name == "${programs.module}::${name}" {
       return .Some(pf)
     }
   }
@@ -251,7 +250,7 @@ pub fn suite() runner.Suite {
       fn() {
         try assert.equal(
           region_count(
-            "type Box = .{ v: Vector<Int> }\nfn f(n: Int) Box {\n  xs := collect i in range(n) { i }\n  xs[0] = 1\n  Box.{ v: xs }\n}\nprintln(f(5).v.len().to_string())\n",
+            "type Box = .{ v: Vector<Int>, n: Int }\nfn f(n: Int) Box {\n  xs := collect i in range(n) { i }\n  xs[0] = 1\n  Box.{ v: xs, n }\n}\nprintln(f(5).v.len().to_string())\n",
           ),
           0,
         )

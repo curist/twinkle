@@ -83,8 +83,8 @@ pub fn changed_text(file: ChangedFile) String {
   at := 0
 
   for edit in file.edits {
-    parts = .append(file.source.slice(at, edit.span.start)).append(edit.new_text)
-    at = edit.span.end
+    parts = .append(file.source.slice(at, edit.span.start())).append(edit.new_text)
+    at = edit.span.end()
   }
 
   parts.append(file.source.slice(at, file.source.len())).join("")
@@ -126,26 +126,19 @@ pub fn analyze(p: Program, store: cache.Store, entry: String) diagnostics.Worksp
   )
 }
 
-/// Analyze the program of each of `starts` that is not a part of an earlier one.
+/// Analyze the programs that start from `starts`.
 pub fn analyze_all(p: Program, store: cache.Store, starts: Vector<String>) Analysis {
-  errors: Vector<Diagnostic> = []
-  reached: Dict<String, Bool> = Dict.new()
-
-  for start in starts {
-    if reached.has(start) {
-      continue
-    }
-
-    out := p.analyze(store, start)
-    store = out.cache
-    errors = .concat(out.diagnostics.filter(fn(d) { d.severity == .Error }))
-
-    for path in out.modules.unwrap_or([start]) {
-      reached[path] = true
-    }
-  }
-
-  .{ cache: store, errors }
+  found := diagnostics.analyze_programs(
+    store,
+    .{
+      entries: starts.map(fn(start) { identity.from_path(start).uri }),
+      project_root: p.project_root,
+      open_documents: p.documents,
+    },
+    .None,
+    fn() { false },
+  )
+  .{ cache: found.cache, errors: found.diagnostics.filter(fn(d) { d.severity == .Error }) }
 }
 
 // ── Errors ──────────────────────────────────────────────────────────
@@ -193,14 +186,14 @@ pub fn describe(p: Program, found: NewError) String {
 }
 
 fn start_of(d: Diagnostic) Int {
-  d.span.map(fn(s) { s.start }).unwrap_or(0)
+  d.span.map(fn(s) { s.start() }).unwrap_or(0)
 }
 
 fn old_place(file: ChangedFile, place: Int) Int {
   moved := 0
 
   for edit in file.edits {
-    start := edit.span.start + moved
+    start := edit.span.start() + moved
 
     if place <= start {
       break
@@ -208,7 +201,7 @@ fn old_place(file: ChangedFile, place: Int) Int {
 
     // Inside what an edit wrote.
     if place < start + edit.new_text.len() {
-      return edit.span.start
+      return edit.span.start()
     }
 
     moved = moved + edit.new_text.len() - edit.span.len()

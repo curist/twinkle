@@ -1,0 +1,17 @@
+//! Who may do what. A handler that takes an `Admin` cannot run without the check, because only this module can make one.
+
+use @std.http
+use @std.http.{Handler, Request, Response}
+
+pub opaque type Admin = .{ token: String }
+
+/// Runs `next` for a request with `Authorization: Bearer` and this token. Nobody is an admin if the token is empty.
+pub fn with_admin(token: String, next: fn(Admin, Request) Response) Handler {
+  fn(req) {
+    if token != "" and req.headers.get("Authorization") == .Some("Bearer ${token}") {
+      next(.{ token }, req)
+    } else {
+      http.from_status(.Unauthorized).with_header("WWW-Authenticate", "Bearer")
+    }
+  }
+}

@@ -122,7 +122,7 @@ pub fn new_variant(sum: WasmSumLayout, vid: Int, payload: Vector<Instr>) Vector<
 pub fn build_variant_singleton_global(sum: WasmSumLayout, vid: Int, global_sym: String) GlobalDef {
   .{
     name: global_sym,
-    mutable: false,
+    writes: .Never,
     ty: .Ref(false, .Named(sum.sym)),
     init: new_variant(sum, vid, []),
   }

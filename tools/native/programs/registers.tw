@@ -1,0 +1,37 @@
+// More objects in use at once than fit in registers, and nothing refers to them but the variables of a
+// function. Clang keeps some of them only in registers while other objects are made.
+//
+// They are strings that are made while the program runs. The compiler may keep the fields of a small
+// record in variables, and then there is no object.
+fn turn(rounds: Int) String {
+  a := "${rounds}a"
+  b := "${rounds}b"
+  c := "${rounds}c"
+  d := "${rounds}d"
+  e := "${rounds}e"
+  f := "${rounds}f"
+  g := "${rounds}g"
+  h := "${rounds}h"
+  i := "${rounds}i"
+  j := "${rounds}j"
+  text := ""
+  for k in 0..rounds {
+    // Each one gets the object of another, and one a new object.
+    first := a
+    a = b
+    b = c
+    c = d
+    d = e
+    e = f
+    f = g
+    g = h
+    h = i
+    i = j
+    j = "${k}${first.slice(0, first.len().min(9))}"
+    text = "${k}${text.slice(0, text.len().min(9))}"
+  }
+  "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${text}"
+}
+
+println(turn(1))
+println(turn(500))

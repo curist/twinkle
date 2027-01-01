@@ -5,8 +5,9 @@
 
 use compiler.anf.{AnfModule}
 use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.enclosing_function.{Part}
 use compiler.core_ir.{CoreModule}
-use compiler.query.analyze.{AnalysisDiag}
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.resolver.{ResolvedEnv}
 
 /// Diagnostics payload bundled with the env needed to resolve type names.
@@ -16,27 +17,38 @@ pub type DiagnosticsError = .{ diagnostics: Vector<AnalysisDiag>, env: ResolvedE
 /// CLI commands format these for display; tooling can inspect them directly.
 pub type CompileError = { Diagnostics(DiagnosticsError), Internal(String) }
 
-// A source file referenced by the compiled program, carried with its full text
-// through the codegen pipeline (unlike `lib.debug.section.FileEntry`, which is
-// source-less). Codegen precomputes line/col from this and drops the source
-// text before it reaches the emitted `twinkle.debug` section.
-pub type DebugFile = .{ file_id: Int, path: String, source: String }
+/// What a program is compiled for.
+pub type Target = {
+  Wasm,
+  /// The exports of the entry file are for a host.
+  WasmLibrary,
+  Native,
+}
 
+/// A source file of the program, for what the output says about places in the source. The path is the one that the output shows,
+/// and the text never gets into the output. `functions` says which function each place is in.
+pub type DebugFile = .{ file_id: Int, path: String, source: String, functions: Vector<Part> }
+
+/// A finished program, and what the backends need to write it. It has no earlier form of the program: these are as large
+/// as this one, and nothing that comes after reads them.
 pub type PipelineArtifacts = .{
   env: ResolvedEnv,
   builtins: BuiltinRegistry,
-  core: CoreModule,
-  mono: CoreModule,
-  anf: AnfModule,
   opt: AnfModule,
   warnings: Vector<AnalysisDiag>,
   // Absolute project root, so downstream consumers (e.g. the renderer) can
   // resolve `debug_files` paths without re-deriving it.
   project_root: String,
-  // File table (file_id -> path + source) threaded to codegen for the
-  // twinkle.debug section.
   debug_files: Vector<DebugFile>,
   // When true, the emitter omits the `name` and `twinkle.debug` custom
   // sections (opt-in via `twk build --strip-debug`).
   strip_debug: Bool,
+}
+
+/// All forms that a program goes through, for commands and tests that look at them.
+pub type Forms = .{
+  core: CoreModule,
+  mono: CoreModule,
+  anf: AnfModule,
+  artifacts: PipelineArtifacts,
 }

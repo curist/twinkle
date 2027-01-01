@@ -1,0 +1,353 @@
+//! For each function of C that a program declares, the one function that calls it. All that is
+//! special about C is in there: it checks and converts what the program gives, calls, and converts what
+//! comes back. `tools/native/twinkle_calls.h` has what these functions share.
+//!
+//! The functions of a header are in a file of their own, which includes the header. So clang compares
+//! each declaration with the real function. Numbers go through variables of the declared type, and clang refuses
+//! to change their size or sign on the way. `#line` says where the declaration is, so that is the
+//! place of the error.
+
+use compiler.anf.{Switches}
+use compiler.ast.{CName}
+use compiler.c_functions.{CFunction, CParam, CPointer, CValue}
+use compiler.codegen.c.declarations.{declare, head, types_of_headers}
+use compiler.codegen.c.instructions.{Context}
+use compiler.codegen.c.names.{identifier}
+use compiler.codegen.c.uses.{no_uses}
+use compiler.codegen.c.values.{result_type}
+use compiler.codegen.linker.{LinkedModule}
+use lib.query.keys.{hash_text}
+use lib.source.span.{Span}
+use lib.text.line_index
+use lib.text.line_index.{LineIndex}
+
+prefix_of_FILES := "calls_"
+
+// Comes after the headers of the libraries.
+strict_header := "#include \"twinkle_strict.h\""
+
+/// Whether a file of a program has these functions. The name alone does not say so, since the others are
+/// named after functions.
+pub fn is_file_of_calls(name: String, text: String) Bool {
+  name.starts_with(prefix_of_FILES) and text.contains("\n${strict_header}\n")
+}
+
+/// The name of the function around `c`. Several modules can call the same one, which is there once.
+pub fn call_name(c: CFunction) String {
+  "call_${identifier(c.name)}_${(hash_text(c.key()) & 0xFFFFFFFF).to_hex()}"
+}
+
+/// The lines of the C files with the calls, by the names of the files.
+pub fn call_files(ctx: Context, linked: LinkedModule) Vector<(String, Vector<String>)> {
+  places := places_of(linked)
+  by_header: Dict<String, Vector<String>> = Dict.new()
+  seen: Dict<String, Bool> = Dict.new()
+  for imp in linked.imports {
+    case linked.c_functions[imp.as_sym] {
+      .Some(c) => if !seen.has(call_name(c)) {
+        seen[call_name(c)] = true
+        by_header[c.header.text] = by_header.get(c.header.text).unwrap_or([]).append(imp.as_sym)
+      },
+      .None => {},
+    }
+  }
+
+  collect header, syms in by_header {
+    name := "${prefix_of_FILES}${identifier(header)}_${(hash_text(header) & 0xFFFFFFFF).to_hex()}"
+    (name, file_lines(ctx, linked, syms, places))
+  }
+}
+
+// ── Places in the source ───────────────────────────────────────────────
+
+type Place = .{ path: String, lines: LineIndex }
+
+type Places = .{ files: Dict<Int, Place> }
+
+fn places_of(linked: LinkedModule) Places {
+  files: Dict<Int, Place> = Dict.new()
+  for f in linked.debug_files {
+    files[f.file_id] = .{ path: f.path, lines: line_index.new(f.source) }
+  }
+  .{ files }
+}
+
+// Puts each of `lines` at the line of the program with `span`.
+fn at(places: Places, span: Span, lines: Vector<String>) Vector<String> {
+  case places.files[span.file_id()] {
+    .Some(place) => {
+      line := place.lines.byte_offset_to_position(span.start(), .Utf8).line + 1
+      lines.flat_map(fn(l) {
+        ["#line ${line} ${c_string(place.path)}", l]
+      })
+    },
+    .None => lines,
+  }
+}
+
+fn c_string(text: String) String {
+  "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
+// ── Files ──────────────────────────────────────────────────────────────
+
+fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: Places) Vector<
+  String,
+> {
+  uses := no_uses()
+  for name in types_of_headers {
+    uses.types[name] = true
+  }
+  functions: Vector<CFunction> = []
+  for sym in syms {
+    uses.results[ctx.signatures.func_signature(sym).results] = true
+    functions = .append(linked.c_functions.get(sym).unwrap())
+  }
+
+  // Types can come from another block, with a header of its own.
+  pointers: Dict<String, CPointer> = Dict.new()
+  headers: Dict<String, CName> = Dict.new()
+  headers[functions[0].header.text] = functions[0].header
+  for f in functions {
+    for p in f.results().concat(f.params) {
+      case p.value {
+        .Pointer(to, _) => {
+          pointers["${to.header.text} ${to.name}"] = to
+          headers[to.header.text] = to.header
+        },
+        _ => {},
+      }
+    }
+  }
+
+  // Nothing here is in a trace, and the functions of a library need nothing for one.
+  lines := declare(ctx, uses, Dict.new())
+    .filter(fn(line) { line != "TW_KEEP_CALLS_APART" })
+    .append("#include \"twinkle_calls.h\"")
+  for _, header in headers {
+    lines = .concat(places.at(header.span, ["#include \"${header.text}\""]))
+  }
+  lines = .append(strict_header)
+  for _, to in pointers {
+    lines = .concat(places.at(to.span, ["_Static_assert(sizeof(${to.name} *), \"\");"]))
+  }
+  for sym, i in syms {
+    f := functions[i]
+    lines = .append("").concat(
+      places.at(
+        f.span,
+        in_c(f)
+          .append("TW_LOCAL ${head(ctx, sym)} {")
+          .concat(body(f, ctx.signatures.func_signature(sym).results, linked.switches)),
+      ),
+    ).append("}")
+  }
+  lines
+}
+
+// ── The call itself ────────────────────────────────────────────────────
+
+// It can run on another stack than what is around it, and sees only a struct with all that goes to C and
+// comes back (`tools/native/twinkle_on_thread.h`). What the function gives has the type that the header says.
+fn in_c(f: CFunction) Vector<String> {
+  name := call_name(f)
+  fields := collect p, i in f.params {
+    "${c_type(p.value)}c${i};"
+  }
+
+  // In C, from the address of what is given. `text` is what a text becomes, see `sign_check`.
+  called := fn(from: String, text: fn(String) String) {
+    arguments := collect p, i in f.params {
+      field := "((struct ${name}_given *)${from})->c${i}"
+      case p.value {
+        .Text(_) => if p.is_out {
+          "&${field}"
+        } else {
+          text(field)
+        },
+        _ => if p.is_out {
+          "&${field}"
+        } else {
+          field
+        },
+      }
+    }
+    "${f.c_name}(${arguments.join(", ")})"
+  }
+  whole := fn(from: String) {
+    called(from, fn(field) { field })
+  }
+  result := if f.result.is_some() {
+    "__typeof__(${whole("0")}) result;"
+  } else {
+    ""
+  }
+  stored := if f.result.is_some() {
+    "((struct ${name} *)at)->result = "
+  } else {
+    ""
+  }
+  ["struct ${name}_given { ${fields.join(" ")} };"]
+    .concat(any_sign(f, "struct ${name} { struct ${name}_given given; ${result} };"))
+    .append("static void in_${name}(void *at) {")
+    .concat(sign_check(f, called("at", fn(_) { "0" })))
+    .concat(any_sign(f, "${stored}${whole("at")};"))
+    .append("}")
+}
+
+// ── What is around it ──────────────────────────────────────────────────
+
+fn body(f: CFunction, result_letters: String, switches: Switches) Vector<String> {
+  before: Vector<String> = []
+  copies: Vector<String> = []
+  frees: Vector<String> = []
+  arguments: Vector<String> = []
+  given := 0
+  for p, i in f.params {
+    name := "c${i}"
+    if p.is_out {
+      arguments = .append("0")
+      continue
+    }
+
+    from := "p${given}"
+    given = .inc()
+    arguments = .append(name)
+    who := who_of(f, p)
+    case p.value {
+      .Integer("int64_t") => before = .append("int64_t ${name} = ${from};"),
+      .Integer(ty) => before = .append(
+        "${ty} ${name}; if (__builtin_add_overflow(${from}, (int64_t)0, &${name})) tw_does_not_fit(${from}, \"${ty}\", ${who});",
+      ),
+      .Decimal("double") => before = .append("double ${name} = ${from};"),
+      .Decimal(_) => before = .append("float ${name} = tw_float_for_c(${from}, ${who});"),
+      .Truth => before = .append("bool ${name} = ${from} != 0;"),
+      .Pointer(_, _) => before = .append("${c_type(p.value)}${name} = tw_pointer_for_c(${from});"),
+      .Memory => before = .append("void *${name} = tw_memory + (uint32_t)${from};"),
+      .Text(_) => {
+        // All checks come before the first copy, since nobody would free it after an error.
+        before = .append("tw_check_text(${from}, ${who});")
+        copies = .append("const char *${name} = tw_text_for_c(${from});")
+        frees = .append("free((void *)${name});")
+      },
+    }
+  }
+
+  // Texts first: they can lie in a copy, or in memory that the next call changes.
+  texts: Vector<String> = []
+  others: Vector<String> = []
+  values: Vector<String> = []
+  for r, i in f.results() {
+    from := if f.result.is_some() and i == 0 {
+      "all.result"
+    } else {
+      "all.given.c${place_of(f, r)}"
+    }
+    to := "r${i}"
+    values = .append(to)
+    who := who_of(f, r)
+    case r.value {
+      .Text(nullable) => {
+        texts = .append("const char *problem${i} = 0;").append(
+          "tw_ref ${to} = tw_text_from_c(${from}, ${nullable}, &problem${i});",
+        )
+        others = .append("if (problem${i}) tw_call_failed(problem${i}, ${who});")
+      },
+      .Integer(_) => others = .append("int64_t ${to} = TW_INTEGER_FROM_C(${from}, ${who});"),
+      .Decimal(_) => others = .append("double ${to} = ${from};"),
+      .Truth => others = .append("int32_t ${to} = TW_TRUTH_FROM_C(${from});"),
+      .Pointer(p, nullable) => others = .append(
+        "const volatile __typeof__(${p.name}) *t${i} = ${from}; tw_ref ${to} = tw_pointer_from_c((void *)t${i}, ${nullable}, ${who});",
+      ),
+      .Memory => {},
+    }
+  }
+  back := case values.len() {
+    0 => [],
+    1 => ["return r0;"],
+    _ => ["return (${result_type(result_letters)}){${values.join(", ")}};"],
+  }
+
+  // In a program with tasks C has a stack of its own, and only the copies need some of this one.
+  room := if switches == .AtWaits or copies.len() > 0 {
+    ["tw_need_room();"]
+  } else {
+    []
+  }
+  name := call_name(f)
+  call := case switches {
+    .Anywhere => "TW_CALL_C",
+    .AtWaits => "TW_CALL_C_HERE",
+  }
+
+  room
+    .concat(before)
+    .concat(copies)
+    .append("struct ${name} all = {.given = {${arguments.join(", ")}}};")
+    .append("${call}(in_${name}, &all);")
+    .concat(any_sign_of_all(texts))
+    .concat(frees)
+    .concat(others)
+    .concat(back)
+}
+
+// How the program calls the function, and the name of the value, for messages.
+fn who_of(f: CFunction, p: CParam) String {
+  "\"${f.name}\", \"${p.name}\", \"${p.written}\""
+}
+
+fn place_of(f: CFunction, p: CParam) Int {
+  f.params.position(fn(other) { other.name == p.name }).unwrap()
+}
+
+// The type of a variable, up to its name.
+fn c_type(value: CValue) String {
+  case value {
+    .Integer(ty) => "${ty} ",
+    .Decimal(ty) => "${ty} ",
+    .Truth => "bool ",
+    .Text(_) => "const char *",
+    .Pointer(p, _) => "${p.name} *",
+    .Memory => "void *",
+  }
+}
+
+fn has_text(f: CFunction) Bool {
+  f.params.any(fn(p) {
+    case p.value {
+      .Text(_) => !p.is_out,
+      _ => false,
+    }
+  })
+}
+
+// Text is `const char *` in one library and `const unsigned char *` in another, which is all the
+// same. But a pointer to an `int` must not lead to an `unsigned`. Clang has one option for both. So the
+// call allows it if there is a text, and then the other parameters are checked by themselves.
+fn sign_check(f: CFunction, call: String) Vector<String> {
+  if has_text(f) and f.params.any(fn(p) { p.is_out }) {
+    ["if (0) (void)${call};"]
+  } else {
+    []
+  }
+}
+
+fn any_sign(f: CFunction, call: String) Vector<String> {
+  if has_text(f) {
+    any_sign_of_all([call])
+  } else {
+    [call]
+  }
+}
+
+fn any_sign_of_all(lines: Vector<String>) Vector<String> {
+  if lines.len() == 0 {
+    []
+  } else {
+    [
+      "_Pragma(\"clang diagnostic push\") _Pragma(\"clang diagnostic ignored \\\"-Wpointer-sign\\\"\")",
+    ]
+      .concat(lines)
+      .append("_Pragma(\"clang diagnostic pop\")")
+  }
+}

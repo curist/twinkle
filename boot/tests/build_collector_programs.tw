@@ -1,0 +1,66 @@
+//! Writes the C of the tests in `boot/tests/collector` to a folder, for
+//! `tools/native/collector_check.py`: into `run` in it, or with `mistakes` into one for each
+//! mistake in `helpers/collector_mistakes.tw` that a test has to notice. Prints what each of these is as soon as it is there,
+//! separated by tabs: its folder, the arguments, a part of the message that it has to end with, and the name of the mistake.
+//! Those that the compiler has to notice are for `suites/collector_suite.tw`.
+//!
+//! Only a program with this code can compile them, see `helpers/collector_programs.tw`.
+//!
+//! Run: target/twk run boot/tests/build_collector_programs.tw -- FOLDER [mistakes]
+
+use @std.path
+use @std.proc
+
+use commands.c_files.{write_c_files}
+use compiler.native_collector.{collector_in_c}
+use compiler.pipeline
+use lib.native.outside
+use tests.helpers.collector_mistakes
+use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
+
+folder := proc.args()[1]
+
+// Writing takes longer than trying them: each mistake is in another place, so the whole program is compiled for each. What
+// does not depend on the mistake is made once or left out.
+
+// The same for all of them. The mistakes are in the program, which has a collector as well.
+collector := collector_in_c()
+
+fn write(name: String, edits: Vector<Edit>, has_traces: Bool) Result<Void, String> {
+  artifacts := try collector_programs.compile("run", edits)
+  artifacts.strip_debug = !has_traces
+  files := try pipeline.link(artifacts).emit_c(false).map_err(fn(problems) { problems.join("\n") })
+  write_c_files(
+    files.append(collector),
+    outside.none,
+    path.join(folder, name),
+    !artifacts.strip_debug,
+  )
+}
+
+fn write_mistakes() Result<Void, String> {
+  for m, i in collector_mistakes.wrong_results {
+    case m.noticed {
+      .ByTest(args, message) => {
+        name := "mistake_${i}"
+        try write(name, m.edits, false).map_err(fn(message) {
+          "${m.name}: ${message}"
+        })
+        println("${name}\t${args.join(" ")}\t${message}\t${m.name}")
+      },
+      .ByCompiler(_) => return .Err("${m.name} is not for a test"),
+    }
+  }
+  .Ok
+}
+
+result := if proc.args().contains("mistakes") {
+  write_mistakes()
+} else {
+  write("run", [], true)
+}
+case result {
+  .Ok(_) => {},
+  .Err(message) => error(message),
+}

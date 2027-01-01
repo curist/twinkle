@@ -3,7 +3,7 @@
 //! Finds the deepest AST node at a given byte offset, returning a NodeContext
 //! that both hover and definition can pattern-match on to do their specific work.
 
-use compiler.ast.{Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart, stmt_span}
+use compiler.ast.{Block, CaseArm, CondArm, Expr, Pattern, RecordEntry, Stmt, StringPart}
 use compiler.query.util.{find_map}
 
 /// A node found at a byte offset, with context about where it sits.
@@ -23,7 +23,7 @@ pub type NodeContext = {
 pub fn find_node_in_block(block: Block, offset: Int) NodeContext? {
   find_map(block.stmts, fn(stmt) { find_node_in_stmt(stmt, offset) })
     .or_else(fn() { find_in_opt_expr(block.tail, offset) })
-    .or_else(fn() { gap_between(block.span.start + 1, block.span.end - 1, offset) })
+    .or_else(fn() { gap_between(block.span.start() + 1, block.span.end() - 1, offset) })
 }
 
 // The braces are not part of a gap: they belong to the expression that has the block, whose
@@ -37,7 +37,7 @@ fn gap_between(start: Int, end: Int, offset: Int) NodeContext? {
 }
 
 pub fn find_node_in_stmt(stmt: Stmt, offset: Int) NodeContext? {
-  if !stmt_span(stmt).contains(offset) {
+  if !stmt.stmt_span().contains(offset) {
     return .None
   }
 
@@ -106,10 +106,10 @@ fn find_child_node(expr: Expr, offset: Int) NodeContext? {
       .or_else(fn() { find_in_opt_expr(else_expr, offset) }),
     .Case(scrutinee, arms, case_end) => find_node_in_expr(scrutinee, offset)
       .or_else(fn() { find_node_in_case_arms(arms, scrutinee, offset) })
-      .or_else(fn() { gap_between(scrutinee.span.end, case_end.brace, offset) }),
+      .or_else(fn() { gap_between(scrutinee.span.end(), case_end.brace, offset) }),
     .Cond(arms) => find_node_in_cond_arms(arms, offset).or_else(fn() { gap_between(
-      expr.name_span.start + "cond".len(),
-      expr.name_span.end - 1,
+      expr.name_span.start() + "cond".len(),
+      expr.name_span.end() - 1,
       offset,
     ) }),
     .Array(elems) => find_node_in_exprs(elems, offset),

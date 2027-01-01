@@ -1,0 +1,181 @@
+//! The body of a C function while it is written, with the operand stack of Wasm as C
+//! expressions.
+//!
+//! An operand is either a temporary variable, which is set once, or an expression that has no
+//! effect, cannot trap and reads nothing that can change but locals. So the only instruction
+//! that could change an operand on the stack is one that sets a local it reads, and `set_local`
+//! stores such operands first. Everything else becomes a temporary at once, which keeps the
+//! order of Wasm.
+
+use compiler.codegen.c.expr.{CExpr}
+use compiler.codegen.c.values.{Types}
+use compiler.codegen.debug_lines.{RawLine}
+use compiler.codegen.wasm_ir.{ValType}
+use lib.source.span
+use lib.source.span.{Span}
+
+pub type Operand = .{ expr: CExpr, ty: ValType }
+
+pub type Body = .{
+  lines: Vector<String>,
+  depth: Int,
+  stack: Vector<Operand>,
+  temporaries: Int,
+  labels: Int,
+  // The C labels that a jump leads to.
+  jumped_to: Dict<String, Bool>,
+  // Whether control reaches this point. What follows a jump is never run, and not written.
+  live: Bool,
+  // Whether the next `If` is hardly ever entered.
+  unlikely: Bool,
+  // Where the instructions come from now, and the lines that call something from another place than the one before.
+  // Whatever can trap or call is written at once, so a line has one position, which is the one that Wasm has there.
+  span: Span,
+  marks: Vector<RawLine>,
+}
+
+/// Where a function that calls itself starts again.
+pub start_label: String = "start"
+
+// Longer expressions are harder to read than another variable.
+longest_expression := 100
+
+pub fn empty_body() Body {
+  .{
+    lines: [],
+    depth: 1,
+    stack: [],
+    temporaries: 0,
+    labels: 0,
+    jumped_to: Dict.new(),
+    live: true,
+    unlikely: false,
+    span: span.unknown(),
+    marks: [],
+  }
+}
+
+pub fn line(b: Body, text: String) Body {
+  before := case b.marks.last() {
+    .Some(m) => m.span,
+    .None => span.unknown(),
+  }
+  if before != b.span and calls_something(text) {
+    b.marks = .append(.{ offset: b.lines.len(), span: b.span })
+  }
+  b.lines = .append("${"  ".repeat(b.depth)}${text}")
+  b
+}
+
+// Whether there is a name with arguments: a function, or a macro, which may contain a call. Only the place of a call is
+// ever asked for, and an error is one too.
+fn calls_something(text: String) Bool {
+  for i in 1..text.len() {
+    if text.at(i) == '(' and (text.at(i - 1).is_alnum() or text.at(i - 1) == '_') {
+      return true
+    }
+  }
+  false
+}
+
+/// An expression for its effect, which uses up the last `n` operands.
+pub fn statement(b: Body, n: Int, expr: CExpr) Body {
+  b.drop_operands(n).line("${expr.text()};")
+}
+
+/// A line after which control never comes back to this body.
+pub fn leave(b: Body, text: String) Body {
+  b = .line(text)
+  b.live = false
+  b
+}
+
+pub fn push(b: Body, operand: Operand) Body {
+  b.stack = .append(operand)
+  b
+}
+
+/// The results in the variable `name`, which is a struct if there are several.
+pub fn push_all(b: Body, name: String, results: Vector<ValType>) Body {
+  if results.len() == 1 {
+    return b.push(.{ expr: .Name(name), ty: results[0] })
+  }
+  for ty, i in results {
+    b = .push(.{ expr: .Name("${name}.r${i}"), ty })
+  }
+  b
+}
+
+/// Pushes an expression that is an operand as it is.
+pub fn push_pure(b: Body, ts: Types, expr: CExpr, ty: ValType) Body {
+  if expr.width() > longest_expression {
+    b.push_stored(ts, expr, ty)
+  } else {
+    b.push(.{ expr, ty })
+  }
+}
+
+/// Pushes an expression that has to be calculated here.
+pub fn push_stored(b: Body, ts: Types, expr: CExpr, ty: ValType) Body {
+  name := b.next_temporary()
+  b.temporaries = .inc()
+  b.line("${ts.c_type(ty)} ${name} = ${expr.text()};").push(.{ expr: .Name(name), ty })
+}
+
+/// A variable without a value yet. Its name is `next_temporary` of the body before.
+pub fn declare(b: Body, ts: Types, ty: ValType) Body {
+  text := "${ts.c_type(ty)} ${b.next_temporary()};"
+  b.temporaries = .inc()
+  b.line(text)
+}
+
+pub fn next_temporary(b: Body) String {
+  "t${b.temporaries}"
+}
+
+/// The operand `depth` places below the top.
+pub fn peek(b: Body, depth: Int) Operand {
+  b.stack[b.stack.len() - 1 - depth]
+}
+
+/// The last `n` operands, the deepest one first.
+pub fn expressions(b: Body, n: Int) Vector<CExpr> {
+  b.stack.slice(b.stack.len() - n, b.stack.len()).map(fn(o) { o.expr })
+}
+
+pub fn drop_operands(b: Body, n: Int) Body {
+  b.stack = .slice(0, b.stack.len() - n)
+  b
+}
+
+/// Stores the operands that read `local`, before it gets another value.
+pub fn save_reads_of(b: Body, ts: Types, local: Int) Body {
+  b.save_where(ts, fn(o) { o.expr.reads(local) })
+}
+
+/// Stores the operands that read any local, before code that can set several.
+pub fn save_reads(b: Body, ts: Types) Body {
+  b.save_where(ts, fn(o) { o.expr.reads_locals() })
+}
+
+fn save_where(b: Body, ts: Types, concerned: fn(Operand) Bool) Body {
+  for i in 0..b.stack.len() {
+    o := b.stack[i]
+    if concerned(o) {
+      name := b.next_temporary()
+      b.temporaries = .inc()
+      b = .line("${ts.c_type(o.ty)} ${name} = ${o.expr.text()};")
+      b.stack[i].expr = .Name(name)
+    }
+  }
+  b
+}
+
+pub fn mark_jump(b: Body, label: String) Body {
+  b.jumped_to[label] = true
+  b
+}
+
+pub fn is_loop(b: Body) Bool {
+  b.jumped_to.has(start_label)
+}

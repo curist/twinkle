@@ -60,10 +60,10 @@ test("compiler emits the standard WebAssembly function name section", async () =
 
   assert.equal(sections.length, 1);
   const names = decodeFunctionNames(sections[0]);
-  assert.match(names.get(0), /\$extern_/, "imported function occupies index zero");
+  assert.match(names.get(0), /::extern:/, "imported function occupies index zero");
   assert.ok(
     [...names.entries()].some(
-      ([index, name]) => index > 0 && name.startsWith("user__") && !name.includes("$extern_"),
+      ([index, name]) => index > 0 && name.startsWith("user__") && !name.includes("::extern:"),
     ),
     "defined Twinkle functions follow imported functions in index space",
   );
@@ -96,45 +96,52 @@ test("compiler emits the twinkle.debug section with a versioned line program", a
     return s;
   };
 
-  // Format v3 (portable disk-backed debug info): the file table carries only
-  // `file_id` + a project-relative or `@`-logical `path` — no inline source
-  // text and no absolute build path — and each line-program entry additionally
-  // precomputes absolute start/end line/col so the renderer never needs source
-  // to print a location.
-  assert.equal(u[p++], 3, "version byte");
+  // Version 6: files are paths, relative to the project or `@`-logical, with neither
+  // source text nor an absolute path. Origins are files, or functions in them that
+  // the optimizer put in place of a call. Entries of a
+  // line program are steps from the one before (boot/lib/debug/steps.tw), and have
+  // line and column, so that the renderer needs no source to print a location.
+  assert.equal(u[p++], 6, "version byte");
   const fileCount = uleb();
   assert.ok(fileCount > 0, "file table carries the referenced files");
-  const fileIds = new Set();
   for (let i = 0; i < fileCount; i++) {
-    const id = uleb();
-    const path = readStr();
-    assert.ok(path.length > 0, "file entry carries a relative/logical path");
-    fileIds.add(id);
+    assert.ok(readStr().length > 0, "file entry carries a relative/logical path");
+  }
+  const originCount = uleb();
+  assert.ok(originCount >= fileCount, "each file has an origin");
+  for (let i = 0; i < originCount; i++) {
+    assert.ok(uleb() < fileCount, "an origin is in one of the files");
+    readStr(); // the function, or nothing
   }
 
   const funcCount = uleb();
   assert.ok(funcCount > 0, "at least one function has debug info");
 
   let sawLine = false;
+  let bodyStart = 0;
   for (let i = 0; i < funcCount; i++) {
-    uleb(); // func_idx
-    const bodyStart = uleb();
+    bodyStart += uleb();
     assert.ok(bodyStart > 0 && bodyStart < wasm.length, "plausible body_start");
     const lineCount = uleb();
+    let origin = -1;
+    let line = 0;
     for (let j = 0; j < lineCount; j++) {
-      uleb(); // delta offset
-      const fileId = uleb();
-      uleb(); // span start
-      uleb(); // span end
-      const startLine = uleb();
-      const startCol = uleb();
-      const endLine = uleb();
-      const endCol = uleb();
-      assert.ok(fileIds.has(fileId), "line-program file_id is present in the file table");
-      assert.ok(startLine > 0 && startCol > 0 && endLine > 0 && endCol > 0, "absolute 1-based line/col");
+      let lines = uleb() & 7; // above it the distance from the last offset
+      if (lines === 7) {
+        const change = uleb();
+        lines = change & 2 ? -((change >> 2) + 1) : change >> 2;
+        if (change & 1) origin = uleb() - 1;
+      }
+      line += lines;
+      if (origin < 0) continue; // no position from here on
+      const column = uleb();
+      const width = uleb();
+      assert.ok(origin < originCount, "the origin of an entry is in the table");
+      assert.ok(line > 0 && column > 0 && width > 0, "absolute 1-based line/col");
       sawLine = true;
     }
   }
+  assert.equal(p, u.length, "nothing is left behind the last function");
   assert.ok(sawLine, "at least one line-program entry maps an offset to a span");
 });
 
@@ -189,6 +196,42 @@ test("null and undefined of an optional extern type are .None", async () => {
   assert.equal(code, 0);
   assert.deepEqual(seen, [null, null, node]);
   assert.equal(seen[2], node);
+});
+
+test("dicts, vectors and channels give a value of the host as an option", async () => {
+  const seen = [];
+  const source = `extern host {
+  type Item
+  fn make(n: Int) Item
+  fn show(item: Item) Void
+}
+fn show(item: Item?) Void {
+  case item {
+    .Some(i) => host.show(i),
+    .None => println("none"),
+  }
+}
+d: Dict<String, Item> = Dict.new()
+d["a"] = host.make(1)
+show(d["a"])
+show(d["b"])
+v := [host.make(2)]
+show(v.get(0))
+show(v.get(1))
+c: Channel<Item> = Channel.bounded(1)
+_ := c.send(host.make(3))
+c.close()
+show(c.recv())
+show(c.recv())
+`;
+  let out = "";
+  const code = await runSource(source, {
+    imports: { host: { make: (n) => ({ n: Number(n) }), show: (item) => { seen.push(item.n); } } },
+    stdout: { write: (text) => { out += text; } },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, [1, 2, 3]);
+  assert.equal(out, "none\nnone\nnone\n");
 });
 
 test("the host cannot return null or undefined for an extern type that is not optional", async () => {

@@ -1,0 +1,73 @@
+//! Which function a place in the source is in, by the names that a trace shows.
+//!
+//! The optimizer puts small functions in place of their calls. Then the code of one function has places from others, and the
+//! name of the code would be the wrong one for them.
+
+use compiler.ast.{Block, Expr, Module, Stmt}
+
+/// From `at` on, up to the next entry, the source belongs to the function `name`. That is `<closure>` for one without
+/// a name, and empty for what is in no function.
+pub type Part = .{ at: Int, name: String }
+
+/// The parts of a file, in their order.
+pub fn parts(module: Module) Vector<Part> {
+  found: Vector<Part> = []
+  for item in module.items {
+    case item {
+      .Function(f) => {
+        w := Walk.{ found: found.append(.{ at: f.span.start(), name: f.name }), name: f.name }
+        found = w.in_block(f.body).found.append(.{ at: f.span.end(), name: "" })
+      },
+      .Stmt(s) => found = Walk.{ found, name: "" }.in_stmt(s).found,
+      _ => {},
+    }
+  }
+  found.sort_by(fn(a, b) { a.at.compare(b.at) })
+}
+
+/// The name for the place `at`.
+pub fn name_at(parts: Vector<Part>, at: Int) String {
+  low := 0
+  high := parts.len()
+  for low < high {
+    middle := (low + high) / 2
+    if parts[middle].at <= at {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  if low == 0 {
+    ""
+  } else {
+    parts[low - 1].name
+  }
+}
+
+// `name` is that of the function around it.
+type Walk = .{ found: Vector<Part>, name: String }
+
+fn in_block(w: Walk, block: Block) Walk {
+  block.fold_block(w, in_stmt, in_expr)
+}
+
+fn in_stmt(w: Walk, stmt: Stmt) Walk {
+  stmt.fold_stmt(w, in_expr, in_block)
+}
+
+fn in_expr(w: Walk, expr: Expr) Walk {
+  case expr.kind {
+    .Closure(_, _, body) => {
+      around := w.name
+
+      // At its very first byte, the function around it makes it.
+      w.found = .append(.{ at: expr.span.start() + 1, name: "<closure>" })
+      w.name = "<closure>"
+      w = .in_block(body)
+      w.found = .append(.{ at: expr.span.end(), name: around })
+      w.name = around
+      w
+    },
+    _ => expr.fold_parts(w, in_expr, in_block),
+  }
+}

@@ -1,0 +1,114 @@
+name: Native
+
+# Programs through C, on Linux, compared with the same programs on Wasm. macOS is for `make native-test` on the
+# machine of whoever changes something, and so is Linux on ARM, in a container (tools/native/linux_check.sh). So a
+# branch only gets the processor that is hard to have there, x86-64. `main` and pull requests get both.
+
+on:
+  push:
+    branches: [main, native-c-backend]
+    paths-ignore: ['docs/**', '**/*.md', 'tree-sitter-twinkle/**', 'playground/**', 'editors/**']
+  pull_request:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The compiler is the same Wasm on every machine, and takes long to build.
+  compiler:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up the compiler that builds start from
+        uses: ./.github/actions/seed
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Build the compiler
+        run: make bundle-cli
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiler
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+          retention-days: 1
+
+  native:
+    needs: compiler
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(github.ref == 'refs/heads/native-c-backend' && '["ubuntu-26.04"]' || '["ubuntu-26.04", "ubuntu-26.04-arm"]') }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 90
+    env:
+      # What one program may use. Several run at the same time.
+      TW_HEAP_MB: 3000
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Cache zig
+        id: zig
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/native/install_zig.sh') }}
+
+      - name: Set up zig
+        if: steps.zig.outputs.cache-hit != 'true'
+        run: tools/native/install_zig.sh "$RUNNER_TEMP/zig"
+
+      # At once and not at the end, where nothing is kept when a test fails.
+      - name: Keep zig
+        if: steps.zig.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/zig
+          key: ${{ steps.zig.outputs.cache-primary-key }}
+
+      - name: Use zig
+        run: echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
+      # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
+      - name: Set up clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
+          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
+
+      - name: Build the command line tool
+        run: make quick-bundle-cli
+
+      - name: Run the tests of native programs
+        run: make native-test

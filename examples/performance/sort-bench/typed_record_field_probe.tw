@@ -16,7 +16,7 @@ fn make_col(n: Int) Col {
   xs := collect i in range(n) {
     i * 3
   }
-  Col.{ data: xs, n }
+  .{ data: xs, n }
 }
 
 fn sum_col(c: Col) Int {
@@ -30,4 +30,4 @@ fn sum_col(c: Col) Int {
 }
 
 c := make_col(1000)
-println(sum_col(c).to_string())
+println(sum_col(c))

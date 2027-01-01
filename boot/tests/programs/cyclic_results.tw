@@ -1,0 +1,547 @@
+// Functions without a result annotation in modules that import each other. Their types are
+// known in the whole cycle, as they are inside one module.
+use @std.fs
+use @std.testing.assert
+
+use compiler.imports
+use compiler.query.analyze
+use compiler.query.cache
+use compiler.query.diagnostics
+use compiler.query.semantic
+use compiler.query.signature_help
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.codegen_harness
+use tests.helpers.own_folder
+use tests.helpers.programs
+
+// A name and the source of each module, `main` among them.
+type Program = Vector<(String, String)>
+
+root: String = own_folder.of("cyclic_results")
+
+fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
+  folder := own_folder.new("cyclic_results")
+
+  for (name, source) in modules {
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  got := try codegen_harness.run_path_exit_code("${folder}/main.tw")
+
+  if got == expected {
+    .Ok
+  } else {
+    .Err("exit code ${got}, not ${expected}: ${modules}")
+  }
+}
+
+fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
+  docs := collect (name, text) in modules {
+    overlay.OverlayDocument.{
+      identity: identity.from_path("${root}/${name}.tw"),
+      text,
+      version: .Some(1),
+    }
+  }
+  env := programs.base_env
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root)
+  path := imports.canonical_module_path("${root}/${entry}.tw", imports.make_canonical_roots(root))
+  analyze.analyze_module(identity.from_path(path), env, state)
+}
+
+fn error_messages(result: analyze.ModuleResult) Vector<String> {
+  collect d in result.diagnostics {
+    case d.kind {
+      .Error(_) => "${d.identity.path}: ${d.kind.message()}",
+      _ => continue,
+    }
+  }
+}
+
+// The only error is in the module `at`, for each entry module.
+fn assert_error(modules: Program, at: String, expected: String) Result<Void, String> {
+  for (entry, _) in modules {
+    found := error_messages(analyzed(modules, entry, programs.prelude))
+
+    if found.len() != 1 or !found[0].contains("/${at}.tw: ") or !found[0].contains(expected) {
+      return .Err("${found}, not ${expected} in `${at}`: ${modules}")
+    }
+  }
+
+  .Ok
+}
+
+fn main_with(uses: String, body: String) (String, String) {
+  ("main", "use @std.proc\n${uses}\nfn result() Int { ${body} }\nproc.exit(result())\n")
+}
+
+// `a` uses what `b` makes without importing the module `d` of the type: in a cycle with `b`,
+// in a longer one, and in none. `d` is outside, or belongs to the cycle.
+fn assert_arrives(d: String, b: String, a: String, body: String, expected: Int) Result<Void, String> {
+  main := main_with("use a", body)
+  a_with_z := "use b\n${a}\npub fn z() Int { 1 }\n"
+  b_with_y := "use a\nuse d\n${b}\npub fn y() Int { a.z() }\n"
+
+  for modules in [
+    [("d", d), ("b", "use d\n${b}\n"), ("a", a_with_z), main],
+    [("d", d), ("b", b_with_y), ("a", a_with_z), main],
+    [("d", d), ("b", b_with_y), ("a", a_with_z), main_with("use b\nuse a", body)],
+    [("d", "use a\n${d}\npub fn x() Int { a.z() }\n"), ("b", b_with_y), ("a", a_with_z), main],
+    [
+      ("d", d),
+      ("c", "use d\nuse a\n${b}\npub fn x() Int { a.z() }\n"),
+      ("b", "use c\npub fn mk() { c.mk() }\n"),
+      ("a", a_with_z),
+      main,
+    ],
+  ] {
+    try assert_exits(modules, expected)
+  }
+
+  .Ok
+}
+
+test "valid uses" {
+  for (a, b, body) in [
+    ("pub fn w() { b.name() }", "pub fn name() { \"bob\" }", "a.w().len() + 6"),
+    ("pub fn w() String { b.name() }", "pub fn name() { \"bob\" }", "a.w().len() + 6"),
+    ("pub fn w() { [b.name()] }", "pub fn name() { \"bob\" }", "a.w()[0].len() + 6"),
+    ("pub fn w() { b.xs().append(2) }", "pub fn xs() { [7] }", "a.w()[0] + a.w()[1]"),
+    ("pub fn w() { b.mk().n }", "pub type P = .{ n: Int }\npub fn mk() { P.{ n: 9 } }", "a.w()"),
+    // The function as a value.
+    ("pub fn w() { f := b.name\n f().len() }", "pub fn name() { \"bob\" }", "a.w() + 6"),
+    ("pub fn w() { b.f }", "pub fn f() { 9 }", "a.w()()"),
+    // Each use has its own type.
+    (
+      "pub fn w<A>(x: A) Vector<A> { b.stack().append(x) }",
+      "pub fn stack() { [] }",
+      "a.w(7)[0] + a.w(\"ab\")[0].len()",
+    ),
+    // They call each other.
+    (
+      "pub fn w(n: Int) { if n == 0 { [] } else { b.v(n - 1).append(n) } }",
+      "pub fn v(n: Int) { if n == 0 { [] } else { a.w(n - 1).append(n) } }",
+      "a.w(3).len() * 3",
+    ),
+    (
+      "pub fn w(n: Int) { b.fail(n) }\npub fn first<A>(xs: Vector<A>) A { if xs.len() == 0 { w(1) } else { xs[0] } }",
+      "pub fn fail(n: Int) { if n == 0 { error(\"no\") } else { a.w(n - 1) } }",
+      "a.first([7]) + a.first([\"ab\"]).len()",
+    ),
+  ] {
+    one := ("a", "use b\n${a}\npub fn z() Int { 1 }\n")
+    other := ("b", "use a\n${b}\npub fn y() Int { a.z() }\n")
+
+    for uses in ["use a", "use b\nuse a", "use a\nuse b"] {
+      try assert_exits([one, other, main_with(uses, body)], 9)
+    }
+
+    // The way through a third module.
+    try assert_exits(
+      [
+        one,
+        ("b", "use c\nuse a\n${b}\npub fn y() Int { c.x() }\n"),
+        ("c", "use a\npub fn x() Int { a.z() }\n"),
+        main_with("use c\nuse a", body),
+      ],
+      9,
+    )
+  }
+}
+
+// The type comes from the last of several modules, imported by name or under another one.
+test "a longer cycle" {
+  for uses in ["use a", "use b\nuse a", "use c\nuse a"] {
+    try assert_exits(
+      [
+        ("a", "use b.{next as other}\npub fn w() { other() }\n"),
+        ("b", "use c.{last}\npub fn next() { (last(), last().len()) }\n"),
+        ("c", "use a\npub fn last() { \"bob\" }\npub fn back() { a.w() }\n"),
+        main_with(uses, "a.w()._0.len() + a.w()._1 + 3"),
+      ],
+      9,
+    )
+  }
+}
+
+test "wrong uses" {
+  for (a, b) in [
+    ("pub fn w() String { b.wrong() }", "pub fn wrong() { 7 }"),
+    ("pub fn w() Vector<String> { b.wrong() }", "pub fn wrong() { [7] }"),
+    ("pub fn w() String { f: fn() String = b.wrong\n f() }", "pub fn wrong() { 7 }"),
+    ("pub fn w() { x: String = b.wrong()\n x }", "pub fn wrong() { step() }\nfn step() { 7 }"),
+    ("pub fn w<A>(x: A) Vector<A> { b.wrong() }", "pub fn wrong() { [7] }"),
+    ("pub fn w<A>(x: A) Vector<A> { b.wrong().append(1) }", "pub fn wrong() { [] }"),
+  ] {
+    one := ("a", "use b\n${a}\npub fn z() Int { 1 }\n")
+    other := ("b", "use a\n${b}\npub fn y() Int { a.z() }\n")
+    try assert_error(
+      [one, other, ("main", "use a\nprintln(\"\${a.z()}\")\n")],
+      "a",
+      "type mismatch",
+    )
+    try assert_error(
+      [other, one, ("main", "use b\nuse a\nprintln(\"\${a.z()}\")\n")],
+      "a",
+      "type mismatch",
+    )
+    try assert_error(
+      [
+        one,
+        ("b", "use c\n${b}\npub fn y() Int { c.x() }\n"),
+        ("c", "use a\npub fn x() Int { a.z() }\n"),
+      ],
+      "a",
+      "type mismatch",
+    )
+  }
+}
+
+test "results without a type" {
+  try assert_error(
+    [
+      ("a", "use b\npub fn w(n: Int) { (b.v(n), b.v(n)) }\n"),
+      ("b", "use a\npub fn v(n: Int) { [a.w(n)] }\n"),
+    ],
+    "a",
+    "infinite type",
+  )
+
+  // `b` cannot print what has no type. That is the error, and not the use in `a`.
+  found := error_messages(
+    analyzed(
+      [
+        ("a", "use b\npub fn w() Vector<Int> { b.v() }\npub fn z() Int { 1 }\n"),
+        (
+          "b",
+          "use a\npub fn v() { xs := []\n println(\"\${xs}\")\n xs }\npub fn y() Int { a.z() }\n",
+        ),
+      ],
+      "a",
+      programs.prelude,
+    ),
+  )
+
+  if found.len() > 0
+    and found.all(fn(m) { m.contains("/b.tw: ") }) and found[0].contains("cannot interpolate") {} else {
+    try assert.fail("${found}")
+  }
+}
+
+// `a` depends on `d` only through the inferred result of `b`.
+test "a changed dependency of another module" {
+  others := [
+    ("a", "use b\npub fn w() String { b.name() }\npub fn z() Int { 1 }\n"),
+    ("b", "use a\nuse d\npub fn name() { d.value() }\npub fn y() Int { a.z() }\n"),
+  ]
+  first := analyzed(
+    others.append(("d", "pub fn value() String { \"s\" }\n")),
+    "a",
+    programs.prelude,
+  )
+
+  if !first.ok {
+    try assert.fail("${error_messages(first)}")
+  }
+
+  second := analyzed(others.append(("d", "pub fn value() Int { 7 }\n")), "a", first.state.cache)
+  found := error_messages(second)
+
+  if found.len() == 1 and found[0].contains("type mismatch") {} else {
+    try assert.fail("${found}, not a type mismatch")
+  }
+}
+
+test "methods arrive with a type" {
+  d := "pub type D = .{ n: Int, tag: Int }\npub fn mk() { D.{ n: 4, tag: 1 } }\npub fn get(d: D) { d.n * 2 }\npub fn next(d: D) { D.{ n: d.n, tag: d.tag + 1 } }"
+
+  for (b, a) in [
+    ("pub fn mk() { d.mk() }", "pub fn g() { b.mk().get() }"),
+    ("pub fn mk() d.D { d.mk() }", "pub fn g() Int { b.mk().next().get() }"),
+    ("pub fn mk() { [d.mk()] }", "pub fn g() { b.mk()[0].get() }"),
+    (
+      "pub fn mk() { Option.Some(d.mk()) }",
+      "pub fn g() { case b.mk() { .Some(x) => x.get(), .None => 0 } }",
+    ),
+    ("pub type R<T> = .{ d: T }\npub fn mk() { R.{ d: d.mk() } }", "pub fn g() { b.mk().d.get() }"),
+    ("pub fn mk() { (1, d.mk()) }", "pub fn g() { b.mk()._1.get() }"),
+    ("pub fn mk() { fn() { d.mk() } }", "pub fn g() { f := b.mk()\n f().get() }"),
+    ("pub fn mk() { fn(f: fn(d.D) Int) { f(d.mk()) } }", "pub fn g() { b.mk()(fn(x) { x.get() }) }"),
+    // The module has a type and a function with the same names.
+    (
+      "pub fn mk() { d.mk() }",
+      "type D = .{ m: Int }\nfn get(d: D) { d.m }\npub fn g() { b.mk().get() + D.{ m: 0 }.get() }",
+    ),
+  ] {
+    try assert_arrives(d, b, a, "a.g()", 8)
+  }
+
+  // Through another function without an annotation, and to the entry module.
+  try assert_arrives(d, "pub fn mk() { d.mk() }", "pub fn g() { b.mk() }", "a.g().get()", 8)
+
+  // Another type arrives with the result of a method.
+  try assert_arrives(
+    "pub type D = .{ n: Int }\ntype E = .{ k: Int }\npub fn mk() { D.{ n: 4 } }\npub fn inner(d: D) { E.{ k: d.n } }\npub fn twice(e: E) { e.k * 2 }",
+    "pub fn mk() { d.mk() }",
+    "pub fn g() { b.mk().inner().twice() }",
+    "a.g()",
+    8,
+  )
+}
+
+test "contracts arrive with a type" {
+  d := "pub type D = .{ n: Int, tag: Int }\npub fn mk(t: Int) { D.{ n: 4, tag: t } }\n"
+
+  for (methods, a) in [
+    (
+      "pub fn eq(a: D, b: D) Bool { a.n == b.n }",
+      "b.mk()(1) == b.mk()(2) and [b.mk()(1)] == [b.mk()(2)]",
+    ),
+    ("pub fn compare(a: D, b: D) Order { b.tag.compare(a.tag) }", "b.mk()(2) < b.mk()(1)"),
+    (
+      "pub fn to_string(d: D) { \"D\${d.tag}\" }",
+      "\"\${b.mk()(1)} \${[b.mk()(2)]}\" == \"D1 [D2]\"",
+    ),
+  ] {
+    try assert_arrives(
+      d.concat(methods),
+      "pub fn mk() { fn(t: Int) { d.mk(t) } }",
+      "pub fn g() { if ${a} { 9 } else { 0 } }",
+      "a.g()",
+      9,
+    )
+  }
+
+  try assert_arrives(
+    "pub type G<T> = .{ xs: Vector<T> }\npub fn mk<T>(x: T) { G.{ xs: [x, x] } }\npub fn len<T>(g: G<T>) Int { g.xs.len() }\npub fn at<T>(g: G<T>, i: Int) T { g.xs[i] }\npub fn set_at<T>(g: G<T>, i: Int, v: T) G<T> { g.xs[i] = v\n g }\npub fn append<T>(g: G<T>, v: T) G<T> { G.{ xs: g.xs.append(v) } }\npub fn slice<T>(g: G<T>, a: Int, b: Int) G<T> { G.{ xs: g.xs[a..b] } }",
+    "pub fn mk() { d.mk(3) }",
+    "fn sum<C: IndexRead<Int> + IndexWrite<Int> + Sliceable>(c: C) Int { c[0] = 5\n s := 0\n for x in c { s = s + x }\n s + c[1..2].len() }\npub fn g() { sum(b.mk()) }",
+    "a.g()",
+    9,
+  )
+  try assert_arrives(
+    "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 4 } }\npub fn iter(d: D) Iterator<Int> { Iterator.unfold(0, fn(i) { if i < d.n { .Yield(i, i + 1) } else { .Done } }) }",
+    "pub fn mk() { d.mk() }",
+    "fn sum<C: IntoIterator<Int>>(c: C) Int { s := 0\n for x in c { s = s + x }\n s }\npub fn g() { t := sum(b.mk())\n for x in b.mk().iter() { t = t + x }\n t }",
+    "a.g()",
+    12,
+  )
+}
+
+// A type also arrives with a top-level value, and two types with one name stay apart.
+test "types from values and with one name" {
+  d := "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 4 } }\npub fn get(d: D) { d.n * 2 }\n"
+  try assert_exits(
+    [("d", d), ("b", "use d\npub x := [d.mk()]\n"), main_with("use b", "b.x[0].get()")],
+    8,
+  )
+  try assert_exits(
+    [
+      ("d", d),
+      ("b", "use d\npub x := d.mk()\npub y := fn() { x }\n"),
+      ("a", "use b\npub x := b.y\n"),
+      main_with("use a.{x}", "x().get()"),
+    ],
+    8,
+  )
+  try assert_exits(
+    [
+      ("d", d),
+      ("e", d.replace("* 2", "+ 100")),
+      ("b", "use d\npub fn mk() { d.mk() }\n"),
+      ("c", "use e\npub fn mk() { e.mk() }\n"),
+      ("a", "use b\nuse c\npub fn both() { (b.mk(), c.mk()) }\n"),
+      main_with("use a", "a.both()._0.get() + a.both()._1.get()"),
+    ],
+    112,
+  )
+}
+
+// Functions of the host are methods of its types.
+test "extern types" {
+  for b in [
+    "use d\npub fn mk() { d.make() }\n",
+    "use a\nuse d\npub fn mk() { d.make() }\npub fn y() Int { a.z() }\n",
+  ] {
+    modules := [
+      (
+        "d",
+        "pub extern canvas type Ctx\npub extern canvas fn mk() Ctx\npub extern canvas fn fill(c: Ctx, n: Int)\npub fn make() { canvas.mk() }\npub fn twice(c: Ctx) { c.fill(1)\n c.fill(2) }\n",
+      ),
+      ("b", b),
+      ("a", "use b\npub fn g() { x := b.mk()\n x.twice()\n x.fill(3) }\npub fn z() Int { 1 }\n"),
+    ]
+    found := error_messages(analyzed(modules, "a", programs.prelude))
+
+    if found.len() > 0 {
+      try assert.fail("${found}: ${modules}")
+    }
+  }
+}
+
+// All is annotated. The order of the imports decides which module of the cycle comes first.
+test "any order of imports" {
+  for (q, value) in [
+    ("pub type Q = .{ p: a.P }", ".{ p: .{ n: 2 } }"),
+    ("pub type Q = a.P", ".{ n: 2 }"),
+  ] {
+    receiver := if value == ".{ n: 2 }" {
+      "x"
+    } else {
+      "x.p"
+    }
+
+    for uses in ["use a", "use b\nuse a", "use a\nuse b", "use c\nuse a", "use a\nuse c"] {
+      try assert_exits(
+        [
+          (
+            "a",
+            "use b\npub type P = .{ n: Int }\npub fn twice(p: P) Int { p.n * 2 }\npub fn z() Int { b.y() }\n",
+          ),
+          ("b", "use c\nuse a\n${q}\npub fn y() Int { c.w(${value}) }\n"),
+          ("c", "use b\npub fn w(x: b.Q) Int { ${receiver}.twice() }\n"),
+          main_with(uses, "a.z()"),
+        ],
+        4,
+      )
+    }
+  }
+}
+
+// Only values bring the methods. The names stay private to the modules that import them.
+test "names do not arrive" {
+  d := "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 4 } }\npub fn get(d: D) { d.n * 2 }\n"
+
+  for (a, expected) in [
+    ("use b\npub fn g() { x: D = b.mk()\n x.n }", "undefined type"),
+    ("use b.{D, mk}\npub fn g() { x: D = mk()\n x.n }", "module `b` has no `D`"),
+    ("use b\npub fn g() { get(b.mk()) }", "undefined variable"),
+    ("use b\npub fn g() { d.get(b.mk()) }", "undefined variable"),
+    ("use b\npub fn g() { D.get(b.mk()) }", "undefined variable"),
+    ("use b\npub fn g() { b.D.get(b.mk()) }", ""),
+  ] {
+    for b in [
+      "use d\npub fn mk() { d.mk() }\n",
+      "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n",
+    ] {
+      modules := [("d", d), ("b", b), ("a", "${a}\npub fn z() Int { 1 }\n")]
+      found := error_messages(analyzed(modules, "a", programs.prelude))
+
+      if found.len() == 0 or !found[0].contains(expected) {
+        try assert.fail("${found}, not ${expected}: ${modules}")
+      }
+    }
+  }
+}
+
+// The function of a method that is not imported has the name that its module gave it.
+test "names in errors and signatures" {
+  others: Program = [
+    ("b", "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n"),
+    (
+      "d",
+      "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 4 } }\npub fn get(d: D, by: Int) { d.n * by }\npub fn cmp<T: Ord>(d: D, x: T) Bool { x < x }\n",
+    ),
+  ]
+  wrong := "use b\npub fn z() Int { 1 }\npub fn less() { b.mk().cmp(fn() { 1 }) }\n"
+  found := error_messages(analyzed(others.append(("a", wrong)), "a", programs.prelude))
+
+  if found.len() != 1 or !found[0].contains("required by cmp<T: Ord>") {
+    try assert.fail("${found}")
+  }
+
+  source := "use b\npub fn z() Int { 1 }\npub fn more() { b.mk().get(3) }\n"
+  documents := collect (name, text) in others.append(("a", source)) {
+    diagnostics.DocumentInput.{ uri: "file://${root}/${name}.tw", version: .Some(1), text }
+  }
+  snapshot := semantic.snapshot_workspace(
+    programs.prelude,
+    .{ entry_uri: "file://${root}/a.tw", project_root: root, open_documents: documents },
+  )
+  at := try source.index_of("(3)").ok_or("no call")
+  help := try signature_help.signature_help(snapshot, at + 1, source).ok_or("no signature")
+
+  if help.name == "get" and help.label == "fn get(by: Int) Int" {} else {
+    try assert.fail("${help.name}: ${help.label}")
+  }
+}
+
+// What a module declares hides a function it imports, and must not have the name of an
+// imported type. The import cycle changes neither.
+test "own names first" {
+  for y in ["", "use a\npub fn y() Int { a.z() }\n"] {
+    try assert_exits(
+      [
+        ("b", "${y}pub fn f() String { \"s\" }\npub fn len() { 2 }\n"),
+        (
+          "a",
+          "use b.{f, len as size}\npub fn f() Int { 1 }\npub fn g() Int { f() + size() + 1 }\npub fn z() Int { 1 }\n",
+        ),
+        main_with("use a", "a.g()"),
+      ],
+      4,
+    )
+    found := error_messages(
+      analyzed(
+        [
+          ("b", "${y}pub type T = .{ n: Int }\npub fn mk() { T.{ n: 1 } }\n"),
+          ("a", "use b.{T, mk}\npub type T = .{ s: String }\npub fn z() Int { 1 }\n"),
+        ],
+        "a",
+        programs.prelude,
+      ),
+    )
+
+    if found.len() != 1 or !found[0].contains("duplicate type definition") {
+      try assert.fail("${found}, not a duplicate type")
+    }
+  }
+}
+
+// Only another member of the cycle imports `d`.
+test "a changed type of another module" {
+  others := [
+    ("a", "use b\npub fn w() Int { b.mk().n + b.mk().get() }\npub fn z() Int { 1 }\n"),
+    ("b", "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n"),
+  ]
+  source := "pub type D = .{ n: Int }\npub fn mk() { D.{ n: 1 } }\npub fn get(d: D) Int { 7 }\n"
+  first := analyzed(others.append(("d", source)), "a", programs.prelude)
+
+  if !first.ok {
+    try assert.fail("${error_messages(first)}")
+  }
+
+  for (from, to) in [
+    ("Int { 7 }", "String { \"s\" }"),
+    ("n: Int }", "n: Float }"),
+    ("fn get", "fn got"),
+  ] {
+    changed := source.replace(from, to)
+
+    if from == "n: Int }" {
+      changed = .replace("n: 1", "n: 1.0")
+    }
+
+    second := analyzed(others.append(("d", changed)), "a", first.state.cache)
+
+    if error_messages(second).len() == 0 {
+      try assert.fail("no error after ${to}")
+    }
+  }
+}
+
+// The body needs no more than this, but the caller needs the type inside.
+test "an open short form in an import" {
+  try assert_error(
+    [
+      ("a", "use b\npub fn w() { b.mk(1) }\npub fn z() Int { 1 }\n"),
+      (
+        "b",
+        "use a\npub fn mk(n: Int) { if n > 5 { .None } else { .Some(n) } }\nfn u() Int? { mk(2) }\npub fn y() Int { u()\n a.z() }\n",
+      ),
+    ],
+    "a",
+    "the body of `b.mk` does not tell its result type",
+  )
+}

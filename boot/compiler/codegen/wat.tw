@@ -4,11 +4,13 @@
 //! Uses Vector<String> line buffer to avoid quadratic string concatenation.
 
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{declared}
 use compiler.codegen.type_order.{compute_type_order, find_type_def, type_def_has_self_edge}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr,
   MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule, enum_tag_field,
 }
+use compiler.parts
 
 // ── Helpers ────────────────────────────────────────────────────────────
 // Wasm symbols are $-prefixed. Since "$" before interpolation "${" is
@@ -85,15 +87,13 @@ fn emit_wat_parts(
 
   ft_registry := build_functype_registry(imports, funcs)
 
-  for i in 0..ft_registry.entries.len() {
-    entry := ft_registry.entries[i]
-    lines = .append(emit_functype_def(i, entry.params, entry.results))
+  for name, sig in ft_registry {
+    lines = .append("  (type ${sym(name)} (func${emit_func_sig(sig.params, sig.results)}))")
   }
 
   for imp in imports {
-    idx := ft_registry.lookup_functype(imp.params, imp.results)
     s := sym(imp.as_sym)
-    ft := sym("functype_${idx}")
+    ft := sym(functype_name(imp.params, imp.results))
     lines = .append("  (import \"${imp.module}\" \"${imp.name}\" (func ${s} (type ${ft})))")
   }
 
@@ -125,18 +125,15 @@ fn emit_wat_parts(
     s := sym(g.name)
     vt := emit_val_type(g.ty)
 
-    if g.mutable {
+    if g.is_variable() {
       lines = .append("  (global ${s} (mut ${vt}) ${init_str})")
     } else {
       lines = .append("  (global ${s} ${vt} ${init_str})")
     }
   }
 
-  for f in funcs {
-    idx := ft_registry.lookup_functype(f.params, f.results)
-    func_lines := emit_func_def(f, idx)
-
-    for fl in func_lines {
+  for block in parts.map(funcs, emit_func_def) {
+    for fl in block {
       lines = .append(fl)
     }
   }
@@ -155,7 +152,7 @@ fn emit_wat_parts(
     }
   }
 
-  ref_func_syms := collect_ref_func_syms(funcs, elems)
+  ref_func_syms := declared(funcs, elems)
 
   if ref_func_syms.len() > 0 {
     syms_str := (collect s in ref_func_syms {
@@ -256,7 +253,7 @@ fn emit_typedef_line(td: TypeDef, indent: Int) String {
       }
     },
     .Array(name, field) => {
-      inner := if field.mutable {
+      inner := if field.is_mutable() {
         vt := emit_val_type(field.ty)
         "(mut ${vt})"
       } else {
@@ -278,7 +275,7 @@ fn emit_typedef_line(td: TypeDef, indent: Int) String {
 }
 
 fn emit_field_def(f: FieldDef) String {
-  ty_str := if f.mutable {
+  ty_str := if f.is_mutable() {
     vt := emit_val_type(f.ty)
     "(mut ${vt})"
   } else {
@@ -297,48 +294,33 @@ fn emit_field_def(f: FieldDef) String {
 // ── Functype registry (deduplication) ──────────────────────────────────
 type FuncSigPair = .{ params: Vector<ValType>, results: Vector<ValType> }
 
-type FuncTypeRegistry = .{ entries: Vector<FuncSigPair>, keys: Dict<String, Int> }
+fn build_functype_registry(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) Dict<
+  String,
+  FuncSigPair,
+> {
+  types: Dict<String, FuncSigPair> = Dict.new()
 
-fn build_functype_registry(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) FuncTypeRegistry {
-  init := FuncTypeRegistry.{ entries: [], keys: Dict.new() }
-  reg := imports.fold(init, fn(r, imp) { r.register_functype(imp.params, imp.results) })
-  funcs.fold(reg, fn(r, f) { r.register_functype(f.params, f.results) })
-}
-
-fn register_functype(reg: FuncTypeRegistry, params: Vector<ValType>, results: Vector<ValType>) FuncTypeRegistry {
-  key := sig_key(params, results)
-
-  if reg.keys.has(key) {
-    return reg
+  for imp in imports {
+    types[functype_name(imp.params, imp.results)] = .{ params: imp.params, results: imp.results }
   }
 
-  idx := reg.entries.len()
-  .{ entries: reg.entries.append(.{ params, results }), keys: reg.keys.set(key, idx) }
-}
-
-fn lookup_functype(reg: FuncTypeRegistry, params: Vector<ValType>, results: Vector<ValType>) Int {
-  key := sig_key(params, results)
-
-  case reg.keys[key] {
-    .Some(idx) => idx,
-    .None => error("lookup_functype: unknown sig ${key}"),
+  for f in funcs {
+    types[functype_name(f.params, f.results)] = .{ params: f.params, results: f.results }
   }
+
+  types
 }
 
-fn sig_key(params: Vector<ValType>, results: Vector<ValType>) String {
+// A type of functions is named by its parameters and results, with characters that a name can
+// have.
+fn functype_name(params: Vector<ValType>, results: Vector<ValType>) String {
   p := collect vt in params {
     emit_val_type(vt)
   }
   r := collect vt in results {
     emit_val_type(vt)
   }
-  "P(${p.join(",")})R(${r.join(",")})"
-}
-
-fn emit_functype_def(idx: Int, params: Vector<ValType>, results: Vector<ValType>) String {
-  sig := emit_func_sig(params, results)
-  ft := sym("functype_${idx}")
-  "  (type ${ft} (func${sig}))"
+  "functype:${p.join("&")}->${r.join("&")}".replace("(", "").replace(")", "").replace(" ", "_")
 }
 
 fn emit_func_sig(params: Vector<ValType>, results: Vector<ValType>) String {
@@ -362,9 +344,9 @@ fn emit_func_sig(params: Vector<ValType>, results: Vector<ValType>) String {
 }
 
 // ── Function definition emission ───────────────────────────────────────
-fn emit_func_def(f: FuncDef, type_idx: Int) Vector<String> {
+fn emit_func_def(f: FuncDef) Vector<String> {
   ns := sym(f.name)
-  ft := sym("functype_${type_idx}")
+  ft := sym(functype_name(f.params, f.results))
   lines: Vector<String> = ["  (func ${ns} (type ${ft})"]
 
   // Params
@@ -534,6 +516,8 @@ fn emit_instr(instr: Instr, indent: Int) Vector<String> {
     .ArrayGet(ty) => ["${pad}array.get ${sym(ty)}"],
     .ArrayGetU(ty) => ["${pad}array.get_u ${sym(ty)}"],
     .ArraySet(ty) => ["${pad}array.set ${sym(ty)}"],
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
     .ArrayLen => ["${pad}array.len"],
     .ArrayCopy(dst, src) => ["${pad}array.copy ${sym(dst)} ${sym(src)}"],
     // Calls
@@ -738,64 +722,6 @@ fn hex_digit(n: Int) String {
   }
 }
 
-// ── ref.func declarative segment collection ────────────────────────────
-fn collect_ref_func_syms(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<String> {
-  seen: Dict<String, Bool> = Dict.new()
-
-  for f in funcs {
-    for instr in f.body {
-      seen = collect_ref_funcs_instr(instr, seen)
-    }
-  }
-
-  // Remove syms already in active elem segments
-  for elem in elems {
-    for s in elem.func_syms {
-      seen = .remove(s)
-    }
-  }
-
-  seen.keys().sort()
-}
-
-fn collect_ref_funcs_instr(instr: Instr, seen: Dict<String, Bool>) Dict<String, Bool> {
-  case instr {
-    .RefFunc(s) => seen.set(s, true),
-    .If(_, then_body, else_body) => {
-      s := seen
-
-      for i in then_body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      for i in else_body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    .Block(_, _, body) => {
-      s := seen
-
-      for i in body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    .Loop(_, _, body) => {
-      s := seen
-
-      for i in body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    _ => seen,
-  }
-}
-
 // ── Inline instruction emission (for globals, data offsets, etc.) ──────
 fn emit_instrs_inline(instrs: Vector<Instr>) String {
   (collect instr in instrs {
@@ -813,4 +739,422 @@ fn emit_instr_flat(instr: Instr) String {
   (collect l in lines {
     l.trim()
   }).join(" ")
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn empty_module() WasmModule {
+  .{
+    namespace: "test",
+    types: [],
+    imports: [],
+    funcs: [],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+}
+
+fn mod_with_types(types: Vector<TypeDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_imports(imports: Vector<ImportDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_funcs(funcs: Vector<FuncDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_globals(globals: Vector<GlobalDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_data(data: Vector<DataSegment>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data,
+    start: m.start,
+  }
+}
+
+fn mod_with_exports(exports: Vector<ExportDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_funcs_and_start(funcs: Vector<FuncDef>, start: String?) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start,
+  }
+}
+
+fn contains(haystack: String, needle: String) Bool {
+  if needle.len() > haystack.len() {
+    return false
+  }
+
+  if needle.len() == 0 {
+    return true
+  }
+
+  for i in 0..haystack.len() - needle.len() + 1 {
+    if haystack.slice(i, i + needle.len()) == needle {
+      return true
+    }
+  }
+
+  false
+}
+
+test "empty module emits (module)" {
+  wat := emit_wat_unlinked_for_test(empty_module())
+  try assert.ok(contains(wat, "(module"), "should contain (module")
+}
+
+test "struct type def" {
+  m := mod_with_types([
+    TypeDef.Struct(
+      "Point",
+      [
+        FieldDef.{ name: .Some("x"), writes: .BeforeShared, ty: .I64 },
+        FieldDef.{ name: .Some("y"), writes: .BeforeShared, ty: .I64 },
+      ],
+      .None,
+      true,
+    ),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(type $Point (struct"), "should have struct type")
+  try assert.ok(contains(wat, "(field $x (mut i64))"), "should have mutable field x")
+  try assert.ok(contains(wat, "(field $y (mut i64))"), "should have mutable field y")
+}
+
+test "struct type with supertype" {
+  m := mod_with_types([
+    TypeDef.Struct(
+      "Child",
+      [FieldDef.{ name: .None, writes: .Never, ty: .Anyref }],
+      .Some("Parent"),
+      false,
+    ),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(sub $Parent"), "should have sub Parent")
+}
+
+test "non-final struct without supertype" {
+  m := mod_with_types([
+    TypeDef.Struct("Base", [FieldDef.{ name: .None, writes: .Never, ty: .I32 }], .None, false),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(type $Base (sub (struct"), "non-final should have sub wrapper")
+}
+
+test "array type def" {
+  m := mod_with_types([
+    TypeDef.Array("MyArr", FieldDef.{ name: .None, writes: .BeforeShared, ty: .Anyref }),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(type $MyArr (array (mut anyref)))"), "should have array type")
+}
+
+test "func type def" {
+  m := mod_with_types([TypeDef.FuncType("MySig", [.I64, .I64], [.I64])])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(
+    contains(wat, "(type $MySig (func (param i64 i64) (result i64)))"),
+    "should have functype",
+  )
+}
+
+test "import emission" {
+  m := mod_with_imports([
+    ImportDef.{
+      module: "twinkle_runtime",
+      name: "print",
+      as_sym: "host_print",
+      params: [.Anyref],
+      results: [],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(
+    contains(wat, "(import \"twinkle_runtime\" \"print\" (func $host_print"),
+    "should have import",
+  )
+}
+
+test "function with body" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "add",
+      params: [.I64, .I64],
+      results: [.I64],
+      locals: [],
+      body: [Instr.LocalGet(0), Instr.LocalGet(1), Instr.I64Add],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(func $add"), "should have func name")
+  try assert.ok(contains(wat, "local.get $p0"), "should get param 0")
+  try assert.ok(contains(wat, "local.get $p1"), "should get param 1")
+  try assert.ok(contains(wat, "i64.add"), "should have i64.add")
+}
+
+test "function with extra locals" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "f",
+      params: [.I64],
+      results: [.I64],
+      locals: [.I64, .Anyref],
+      body: [Instr.LocalGet(0)],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(param $p0 i64)"), "param p0")
+  try assert.ok(contains(wat, "(local $p1 i64)"), "local p1")
+  try assert.ok(contains(wat, "(local $p2 anyref)"), "local p2")
+}
+
+test "global emission" {
+  m := mod_with_globals([
+    GlobalDef.{ name: "g1", writes: .ByTopLevel, ty: .I64, init: [Instr.I64Const(42)] },
+    GlobalDef.{ name: "g2", writes: .Never, ty: .I32, init: [Instr.I32Const(0)] },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(global $g1 (mut i64) i64.const 42)"), "mutable global")
+  try assert.ok(contains(wat, "(global $g2 i32 i32.const 0)"), "immutable global")
+}
+
+test "data segment passive" {
+  m := mod_with_data([DataSegment.{ name: "d0", offset: [], bytes: [65, 66, 67] }])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(data $d0 \"\\41\\42\\43\")"), "passive data with hex bytes")
+}
+
+test "export emission" {
+  m := mod_with_exports([ExportDef.{ wasm_name: "main", func_sym: "f_main" }])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(export \"main\" (func $f_main))"), "should have export")
+}
+
+test "start function" {
+  m := mod_with_funcs_and_start(
+    [FuncDef.{ name: "init", params: [], results: [], locals: [], body: [] }],
+    .Some("init"),
+  )
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(start $init)"), "should have start")
+}
+
+test "if/block/loop emission" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "ctrl",
+      params: [],
+      results: [],
+      locals: [],
+      body: [
+        Instr.Block(
+          "b0",
+          .None,
+          [
+            Instr.Loop(
+              "l0",
+              .None,
+              [
+                Instr.I32Const(1),
+                Instr.If(.Some(.I64), [Instr.I64Const(1)], [Instr.I64Const(2)]),
+                Instr.Drop,
+                Instr.Br("l0"),
+              ],
+            ),
+          ],
+        ),
+      ],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(block $b0"), "should have block")
+  try assert.ok(contains(wat, "(loop $l0"), "should have loop")
+  try assert.ok(contains(wat, "(if (result i64)"), "should have if with result")
+  try assert.ok(contains(wat, "(then"), "should have then")
+  try assert.ok(contains(wat, "(else"), "should have else")
+  try assert.ok(contains(wat, "br $l0"), "should have br")
+}
+
+test "ref.func generates declarative elem segment" {
+  m := mod_with_funcs([
+    FuncDef.{ name: "f", params: [], results: [], locals: [], body: [Instr.RefFunc("target")] },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(elem declare func $target)"), "should have declarative elem")
+}
+
+test "functype deduplication" {
+  m := mod_with_funcs([
+    FuncDef.{ name: "f1", params: [.I64], results: [.I64], locals: [], body: [Instr.LocalGet(0)] },
+    FuncDef.{ name: "f2", params: [.I64], results: [.I64], locals: [], body: [Instr.LocalGet(0)] },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.equal(wat.split("\n  (type $functype:").len() - 1, 1)
+}
+
+test "ref types in val_type" {
+  m := mod_with_types([
+    TypeDef.Struct(
+      "S",
+      [
+        FieldDef.{ name: .None, writes: .Never, ty: ValType.Ref(true, HeapType.Named("Foo")) },
+        FieldDef.{ name: .None, writes: .Never, ty: ValType.Ref(false, HeapType.Eq) },
+      ],
+      .None,
+      true,
+    ),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(ref null $Foo)"), "nullable ref")
+  try assert.ok(contains(wat, "(ref eq)"), "non-nullable ref")
+}
+
+test "struct/array instructions" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "ops",
+      params: [],
+      results: [.Anyref],
+      locals: [],
+      body: [
+        Instr.I64Const(1),
+        Instr.I64Const(2),
+        Instr.StructNew("Pt"),
+        Instr.StructGet("Pt", 0),
+        Instr.ArrayLen,
+      ],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "struct.new $Pt"), "struct.new")
+  try assert.ok(contains(wat, "struct.get $Pt 0"), "struct.get")
+  try assert.ok(contains(wat, "array.len"), "array.len")
+}
+
+test "memory load/store/size instructions" {
+  module := mod_with_funcs([
+    FuncDef.{
+      name: "f",
+      params: [],
+      results: [],
+      locals: [],
+      body: [Instr.I32Const(0), Instr.I64Load(3, 16), Instr.Drop, Instr.MemorySize, Instr.Drop],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(module)
+  try assert.str_contains(wat, "i64.load offset=16 align=8")
+  try assert.str_contains(wat, "memory.size")
 }

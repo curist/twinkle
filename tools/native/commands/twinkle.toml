@@ -1,0 +1,9 @@
+[project]
+name = "commands"
+entries = ["cmd/main.tw", "cmd/other.tw"]
+
+[test]
+entries = ["tests/main.tw"]
+
+[lib]
+entries = ["shapes.tw"]

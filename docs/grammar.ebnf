@@ -26,6 +26,8 @@ TopLevel =
     | ExternDecl
     | ExternTypeDecl
     | ExternBlock
+    | ExternCBlock
+    | TestDecl
     | TopLevelStmt ;
 
 (* Implementation note:
@@ -37,7 +39,12 @@ TopLevel =
      A fn named `main` has no distinguished status. *)
 
 ImportDecl =
-    "use" ModulePath [ "as" Identifier ] ;
+      "use" ModulePath [ "as" Identifier ]
+    | "use" ModulePath "." "{" ImportItem { "," ImportItem } [ "," ] "}" ;
+
+ImportItem =
+      Identifier [ "as" Identifier ]      (* a function or value *)
+    | UpperIdent [ "as" UpperIdent ] ;    (* a type *)
 
 ModulePath =
       "@" Identifier { "." Identifier }   (* stdlib module: @std.fs, @std.buffer *)
@@ -53,7 +60,16 @@ ModulePath =
    - Relative imports resolve from the importing file's parent directory.
    - Parent traversal (`..foo`) is not supported in MVP.
    - Project root: nearest ancestor directory containing twinkle.toml.
-   - No wildcard or destructuring in MVP (see docs/design/module.md "No Destructuring Imports"). *)
+   - `use foo.bar.{f, T as U}` binds the names in braces, and not the module "bar".
+   - There is no wildcard. *)
+
+(* ===== Tests ===== *)
+
+TestDecl =
+    "test" String Block ;
+(* `test` is a keyword only in front of a string on the same line, at the start of a top-level item.
+   The string is on one line, not empty and without interpolation. A module with a TestDecl has no
+   TopLevelStmt that binds no new name. *)
 
 (* ===== Type Declarations ===== *)
 
@@ -161,6 +177,32 @@ ExternTypeSig =
    - `extern <mod> type <Name>` declares an opaque nominal type backed by
      `externref`. The type lives in the declaring Twinkle module's type namespace,
      not in the host-module namespace. See docs/plans/extern-types.md. *)
+
+(* Functions of C, only for native programs. *)
+ExternCBlock =
+    [ "pub" ] "extern" "\"c\"" Identifier "from" StringLiteral "{"
+    { ExternCFnSig | ExternCTypeSig }
+    "}" ;
+
+ExternCFnSig =
+    "fn" Identifier "(" [ ExternCParam { "," ExternCParam } [ "," ] ] ")" [ Type ] [ CName ] ;
+
+ExternCParam =
+    [ "out" ] Param ;
+
+ExternCTypeSig =
+    "type" UpperIdent [ CName ] ;
+
+CName =
+    "from" StringLiteral ;
+(* Implementation note:
+   - The string after "extern" is always "c". The one after the name of the block is a header, and
+     the others are names in C. None of them can have an interpolation.
+   - "from" and "out" are ordinary identifiers everywhere else, and "out" is one here too if a ":"
+     follows, as in `fn f(out: Int)`.
+   - There is no form without the block, and "pub" can only be in front of the block.
+   - A CName may be on the line after its declaration.
+   - Which types can be in a declaration is in docs/spec.md, "Functions of C". *)
 
 (* ===== Function Expressions (values) ===== *)
 
@@ -418,7 +460,9 @@ IdentifierPattern =
 TryExpr =
     "try" UnaryExpr ;
 (* Implementation note:
-   - Semantics: works only with `Result<T, E>`; `try` propagates `Err`.
+   - Works with `Result<T, E>` and `Option<T>`: the function returns the `.Err(e)` or `.None` at once.
+   - At top level there is no function to return from. There it needs a `Result` whose error can be
+     shown, and an error ends the program.
    - Enforced in type checking, not grammar. *)
 
 (* ===== Loop Constructs ===== *)
@@ -566,6 +610,8 @@ DeferStmt =
    - Does NOT trigger on traps (OOB, div-by-zero, `error()`).
    - Since `{ ... }` is an expression, `defer { a() b() }` is valid.
    - There is no type constraint on the deferred expression; the result is discarded.
+   - Nothing in the deferred expression can leave it: no `try`, no `return`, and no `break` or
+     `continue` of a loop outside of it. The other defers still have to run.
    - Full design: see docs/design/defer.md. *)
 
 BreakStmt =
@@ -577,7 +623,7 @@ ContinueStmt =
 ReturnStmt =
     "return" [ Expr ] ;
 (* Implementation note:
-   - `return expr` allowed in any function; type must match function return.
+   - `return expr` allowed in any function; type must match function return. Not at top level.
    - Bare `return` is allowed for `Void` returns.
    - `break` and `continue` are only valid in loop/collect bodies.
    - `break expr` is not supported. *)

@@ -1,0 +1,178 @@
+// Tasks and channels hold their results and values themselves. So these live as long as the program can reach
+// them, also through each other, and no longer.
+type Link = .{ next: Channel<Link>, name: String }
+
+fn text(n: Int) String {
+  (collect i in 0..n % 5 + 1 {
+    "part ${i} of ${n}"
+  }).join(", ")
+}
+
+fn churn(rounds: Int) Int {
+  total := 0
+  for n in 0..rounds {
+    total = total + text(n).len()
+  }
+  total
+}
+
+fn name_of(o: Link?) String {
+  case o {
+    .Some(l) => l.name,
+    .None => "none",
+  }
+}
+
+// ── Results that are asked for late, and again ──
+kept := collect n in 0..4 {
+  Task.spawn(fn() { text(n) })
+}
+Task.yield()
+churn(4)
+for t in kept {
+  println(t.await())
+}
+churn(4)
+println("${kept[3].await()} ${kept[3].try_await()}")
+
+// ── Those that nobody has any more ──
+for n in 0..10 {
+  Task.spawn(fn() { text(n) })
+  dropped: Channel<String> = Channel.bounded(3)
+  _ := dropped.send(text(n))
+  _ := dropped.send(text(n + 1))
+}
+Task.yield()
+churn(4)
+
+// They end when new values are where nothing should be left of them.
+fn start_and_forget(n: Int) {
+  for i in 0..n {
+    _ := Task.spawn(fn() {
+      Task.yield()
+      churn(1)
+      Task.yield()
+      text(i)
+    })
+  }
+}
+
+start_and_forget(6)
+Task.yield()
+churn(4)
+between := collect n in 0..20 {
+  Option.Some(text(n))
+}
+for _ in 0..3 {
+  Task.yield()
+}
+churn(4)
+for b in between {
+  print("${b.unwrap_or("none").len()} ")
+}
+println("")
+
+// ── A channel that leads to itself, and two that lead to each other ──
+fn circle(name: String) Channel<Link> {
+  c: Channel<Link> = Channel.bounded(2)
+  _ := c.send(.{ next: c, name })
+  c
+}
+
+fn pair(name: String) Channel<Link> {
+  a: Channel<Link> = Channel.bounded(1)
+  b: Channel<Link> = Channel.bounded(1)
+  _ := a.send(.{ next: b, name: "${name} to b" })
+  _ := b.send(.{ next: a, name: "${name} to a" })
+  a
+}
+
+for n in 0..5 {
+  circle(text(n))
+  pair(text(n))
+}
+one := circle("circle")
+two := pair("pair")
+churn(4)
+println(name_of(one.recv()))
+case two.recv() {
+  .Some(l) => {
+    churn(2)
+    println("${l.name}, ${name_of(l.next.recv())}")
+  },
+  .None => {},
+}
+
+// ── A result that leads to a task, and to a channel ──
+nested := Task.spawn(fn() {
+  c: Channel<Task<String>> = Channel.bounded(1)
+  _ := c.send(Task.spawn(fn() { text(7) }))
+  c
+})
+churn(2)
+inner := nested.await()
+churn(4)
+case inner.recv() {
+  .Some(t) => println(t.await()),
+  .None => {},
+}
+
+// ── Only a task that waits has the channel, until it sends the way back ──
+ways: Channel<Channel<String>> = Channel.new()
+waiting := Task.spawn(fn() {
+  own: Channel<String> = Channel.new()
+  _ := ways.send(own)
+  own.recv()
+})
+way := ways.recv()
+Task.yield()
+churn(4)
+case way {
+  .Some(c) => {
+    _ := c.send(text(3))
+    {}
+  },
+  .None => {},
+}
+println(waiting.await())
+
+// ── Errors that somebody asks for late, and again ──
+fn failing(n: Int) Vector<Task<Int>> {
+  collect i in 0..n {
+    Task.spawn(fn() Int {
+      error("kept ${text(i)}")
+    })
+  }
+}
+
+fn ask(all: Vector<Task<Int>>) String {
+  (collect t in all {
+    "${t.try_await()}"
+  }).join("; ")
+}
+
+errors := failing(6)
+Task.yield()
+churn(4)
+println(ask(errors))
+churn(4)
+println("${ask(errors)} ${errors[0] == errors[0]} ${errors[0] == errors[1]}")
+
+// Others run before whoever asked gets the error, and nobody else has the task.
+fn ask_at_once(n: Int) String {
+  "${Task
+    .spawn(fn() Int {
+      error("at once ${text(n)}")
+    })
+    .try_await()}"
+}
+
+for n in 0..3 {
+  for _ in 0..2 {
+    Task.spawn(fn() {
+      Task.yield()
+      churn(4)
+    })
+  }
+  println(ask_at_once(n))
+}

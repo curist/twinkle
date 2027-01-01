@@ -1,0 +1,56 @@
+// Calls that have to end with an error. The argument says which, and calls_check.py what it says.
+use @std.proc
+
+use things
+
+fn fail(which: String) {
+  case which {
+    "int8 high" => println(c.next_int8(128)),
+    "int8 low" => println(c.next_int8(-129)),
+    "uint8 high" => println(c.next_uint8(256)),
+    "uint8 low" => println(c.next_uint8(-1)),
+    "short" => println(c.next_short(32768)),
+    "ushort" => println(c.next_ushort(65536)),
+    "int high" => println(c.next_int(2147483648)),
+    "int low" => println(c.next_int(-2147483649)),
+    "uint" => println(c.next_uint(4294967296)),
+    "ulong" => println(c.next_ulong(-1)),
+    "uint64" => println(c.next_uint64(-1)),
+    "size" => println(c.next_size(-1)),
+    "float" => println(c.half_float(1000000000000000000000000000000000000000.0)),
+    "large result" => println(c.next_uint64(9223372036854775807)),
+    "zero" => println(c.length_of("a\u{0}b")),
+    "zero in an option" => println(c.length_or_null(.Some("\u{0}"))),
+    "second zero" => println(c.longer("fine", "\u{0}")),
+    "null pointer" => println(c.counter_must().value()),
+    "null text" => println(c.never_nothing()),
+    "null out" => {
+      (code, _) := c.open_counter_always("bad")
+      println(code)
+    },
+    "not utf8" => println(c.not_utf8()),
+    _ => error("no case ${which}"),
+  }
+}
+
+which := proc.args()[1]
+if which == "leaks" {
+  // If the copies stay, they need 600 megabytes more.
+  // Texts whose call fails, or fails to give a result, and tasks that end with it.
+  text := "x".repeat(1000000)
+  for _ in 0..600 {
+    failed := Task.spawn(fn() { c.longer(text, "\u{0}") })
+    _ := failed.try_await()
+    empty := Task.spawn(fn() { c.after_first_always("") })
+    _ := empty.try_await()
+    null := Task.spawn(fn() Int {
+      (code, _) := c.open_counter_always(text)
+      code
+    })
+    _ := null.try_await()
+  }
+  println(c.peak_kilobytes() < 300000)
+} else {
+  println("before")
+  fail(which)
+}

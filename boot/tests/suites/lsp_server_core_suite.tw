@@ -1,8 +1,8 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.query.cache as query_cache
-use lib.json
 use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
@@ -18,8 +18,8 @@ fn only_out(step: server_core.Step) json.Json!String {
 
 fn published_for(step: server_core.Step, uri: String) json.Json!String {
   for out in step.outgoing {
-    params := try out.decode(json.field("params", json.raw()))
-    out_uri := try params.decode(json.field("uri", json.string()))
+    params := try json.field("params", json.raw()).decode(out)
+    out_uri := try json.field("uri", json.string()).decode(params)
 
     if out_uri == uri {
       return .Ok(out)
@@ -30,8 +30,8 @@ fn published_for(step: server_core.Step, uri: String) json.Json!String {
 }
 
 fn diagnostic_count(out: json.Json) Int!String {
-  params := try out.decode(json.field("params", json.raw()))
-  diagnostics := try params.decode(json.field("diagnostics", json.raw().list()))
+  params := try json.field("params", json.raw()).decode(out)
+  diagnostics := try json.field("diagnostics", json.raw().list()).decode(params)
   .Ok(diagnostics.len())
 }
 
@@ -50,16 +50,16 @@ pub fn suite() runner.Suite {
         msg := protocol.Message.Request(.{ id: .IntId(1), method: "initialize", params: .None })
         step := server_core.initial_state().handle_message(msg)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        try assert.equal(try caps.decode(json.field("positionEncoding", json.string())), "utf-16")
-        sync := try caps.decode(json.field("textDocumentSync", json.raw()))
-        try assert.is_true(try sync.decode(json.field("openClose", json.bool())))
-        try assert.equal(try sync.decode(json.field("change", json.int())), 2)
-        save := try sync.decode(json.field("save", json.raw()))
-        try assert.is_true(!try save.decode(json.field("includeText", json.bool())))
-        info := try result.decode(json.field("serverInfo", json.raw()))
-        try assert.equal(try info.decode(json.field("name", json.string())), "twinkle-lsp")
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        try assert.equal(try json.field("positionEncoding", json.string()).decode(caps), "utf-16")
+        sync := try json.field("textDocumentSync", json.raw()).decode(caps)
+        try assert.is_true(try json.field("openClose", json.bool()).decode(sync))
+        try assert.equal(try json.field("change", json.int()).decode(sync), 2)
+        save := try json.field("save", json.raw()).decode(sync)
+        try assert.is_true(!try json.field("includeText", json.bool()).decode(save))
+        info := try json.field("serverInfo", json.raw()).decode(result)
+        try assert.equal(try json.field("name", json.string()).decode(info), "twinkle-lsp")
         .Ok
       },
     )
@@ -81,7 +81,7 @@ pub fn suite() runner.Suite {
         try assert.is_true(step.state.shutdown_requested)
         out := try only_out(step)
 
-        case try out.decode(json.field("result", json.raw())) {
+        case try json.field("result", json.raw()).decode(out) {
           .Null => .Ok,
           _ => assert.fail("expected null result"),
         }
@@ -103,9 +103,9 @@ pub fn suite() runner.Suite {
         msg := protocol.Message.Request(.{ id: .IntId(9), method: "twinkle/nope", params: .None })
         step := server_core.initial_state().handle_message(msg)
         out := try only_out(step)
-        err := try out.decode(json.field("error", json.raw()))
-        try assert.equal(try err.decode(json.field("code", json.int())), -32601)
-        try assert.equal(try err.decode(json.field("message", json.string())), "method not found")
+        err := try json.field("error", json.raw()).decode(out)
+        try assert.equal(try json.field("code", json.int()).decode(err), -32601)
+        try assert.equal(try json.field("message", json.string()).decode(err), "method not found")
         .Ok
       },
     )
@@ -113,13 +113,13 @@ pub fn suite() runner.Suite {
       "didOpen stores the document",
       fn() {
         params := json.object([
-          json.kv(
+          (
             "textDocument",
             json.object([
-              json.kv("uri", .Str("file:///a.tw")),
-              json.kv("languageId", .Str("twinkle")),
-              json.kv("version", .Int(1)),
-              json.kv("text", .Str("x := 1\n")),
+              ("uri", .Str("file:///a.tw")),
+              ("languageId", .Str("twinkle")),
+              ("version", .Int(1)),
+              ("text", .Str("x := 1\n")),
             ]),
           ),
         ])
@@ -146,6 +146,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -155,11 +156,8 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///a.tw")), json.kv("version", .Int(2))]),
-          ),
-          json.kv("contentChanges", json.array([json.object([json.kv("text", .Str("new"))])])),
+          ("textDocument", json.object([("uri", .Str("file:///a.tw")), ("version", .Int(2))])),
+          ("contentChanges", .Array([json.object([("text", .Str("new"))])])),
         ])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didChange",
@@ -185,6 +183,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -194,24 +193,18 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         change_event := json.object([
-          json.kv("text", .Str(" beautiful")),
-          json.kv(
+          ("text", .Str(" beautiful")),
+          (
             "range",
             json.object([
-              json.kv(
-                "start",
-                json.object([json.kv("line", .Int(0)), json.kv("character", .Int(5))]),
-              ),
-              json.kv("end", json.object([json.kv("line", .Int(0)), json.kv("character", .Int(5))])),
+              ("start", json.object([("line", .Int(0)), ("character", .Int(5))])),
+              ("end", json.object([("line", .Int(0)), ("character", .Int(5))])),
             ]),
           ),
         ])
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///a.tw")), json.kv("version", .Int(2))]),
-          ),
-          json.kv("contentChanges", json.array([change_event])),
+          ("textDocument", json.object([("uri", .Str("file:///a.tw")), ("version", .Int(2))])),
+          ("contentChanges", .Array([change_event])),
         ])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didChange",
@@ -236,6 +229,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -247,39 +241,30 @@ pub fn suite() runner.Suite {
 
         // First change: replace "bbb" (line 1, char 0..3) with "ccc"
         change1 := json.object([
-          json.kv("text", .Str("ccc")),
-          json.kv(
+          ("text", .Str("ccc")),
+          (
             "range",
             json.object([
-              json.kv(
-                "start",
-                json.object([json.kv("line", .Int(1)), json.kv("character", .Int(0))]),
-              ),
-              json.kv("end", json.object([json.kv("line", .Int(1)), json.kv("character", .Int(3))])),
+              ("start", json.object([("line", .Int(1)), ("character", .Int(0))])),
+              ("end", json.object([("line", .Int(1)), ("character", .Int(3))])),
             ]),
           ),
         ])
 
         // Second change: insert "X" at line 0, char 0
         change2 := json.object([
-          json.kv("text", .Str("X")),
-          json.kv(
+          ("text", .Str("X")),
+          (
             "range",
             json.object([
-              json.kv(
-                "start",
-                json.object([json.kv("line", .Int(0)), json.kv("character", .Int(0))]),
-              ),
-              json.kv("end", json.object([json.kv("line", .Int(0)), json.kv("character", .Int(0))])),
+              ("start", json.object([("line", .Int(0)), ("character", .Int(0))])),
+              ("end", json.object([("line", .Int(0)), ("character", .Int(0))])),
             ]),
           ),
         ])
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///a.tw")), json.kv("version", .Int(2))]),
-          ),
-          json.kv("contentChanges", json.array([change1, change2])),
+          ("textDocument", json.object([("uri", .Str("file:///a.tw")), ("version", .Int(2))])),
+          ("contentChanges", .Array([change1, change2])),
         ])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didChange",
@@ -304,6 +289,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -313,15 +299,10 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///tmp/dep.tw")), json.kv("version", .Int(2))]),
-          ),
-          json.kv(
+          ("textDocument", json.object([("uri", .Str("file:///tmp/dep.tw")), ("version", .Int(2))])),
+          (
             "contentChanges",
-            json.array([
-              json.object([json.kv("text", .Str("pub fn answer() String { \"nope\" }\n"))]),
-            ]),
+            .Array([json.object([("text", .Str("pub fn answer() String { \"nope\" }\n"))])]),
           ),
         ])
         msg := protocol.Message.Notification(.{
@@ -330,7 +311,7 @@ pub fn suite() runner.Suite {
         })
         changed := state.handle_message(msg)
         save_params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///tmp/dep.tw"))])),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/dep.tw"))])),
         ])
         save_msg := protocol.Message.Notification(.{
           method: "textDocument/didSave",
@@ -349,13 +330,13 @@ pub fn suite() runner.Suite {
       "missing import publishes diagnostics without breaking state",
       fn() {
         params := json.object([
-          json.kv(
+          (
             "textDocument",
             json.object([
-              json.kv("uri", .Str("file:///tmp/missing_import.tw")),
-              json.kv("languageId", .Str("twinkle")),
-              json.kv("version", .Int(1)),
-              json.kv("text", .Str("use missing\nx := 1\n")),
+              ("uri", .Str("file:///tmp/missing_import.tw")),
+              ("languageId", .Str("twinkle")),
+              ("version", .Int(1)),
+              ("text", .Str("use missing\nx := 1\n")),
             ]),
           ),
         ])
@@ -375,13 +356,13 @@ pub fn suite() runner.Suite {
       fn() {
         uri := "file:///tmp/reopen.tw"
         open_params := json.object([
-          json.kv(
+          (
             "textDocument",
             json.object([
-              json.kv("uri", .Str(uri)),
-              json.kv("languageId", .Str("twinkle")),
-              json.kv("version", .Int(1)),
-              json.kv("text", .Str("x := 1\n")),
+              ("uri", .Str(uri)),
+              ("languageId", .Str("twinkle")),
+              ("version", .Int(1)),
+              ("text", .Str("x := 1\n")),
             ]),
           ),
         ])
@@ -394,9 +375,7 @@ pub fn suite() runner.Suite {
             }),
           )
         try assert.is_some(open_step.state.documents.get(uri))
-        close_params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-        ])
+        close_params := json.object([("textDocument", json.object([("uri", .Str(uri))]))])
         close_step := open_step.state.handle_message(
           protocol.Message.Notification(.{
             method: "textDocument/didClose",
@@ -405,13 +384,13 @@ pub fn suite() runner.Suite {
         )
         try assert.is_none(close_step.state.documents.get(uri))
         reopen_params := json.object([
-          json.kv(
+          (
             "textDocument",
             json.object([
-              json.kv("uri", .Str(uri)),
-              json.kv("languageId", .Str("twinkle")),
-              json.kv("version", .Int(2)),
-              json.kv("text", .Str("x := 2\n")),
+              ("uri", .Str(uri)),
+              ("languageId", .Str("twinkle")),
+              ("version", .Int(2)),
+              ("text", .Str("x := 2\n")),
             ]),
           ),
         ])
@@ -424,11 +403,8 @@ pub fn suite() runner.Suite {
         doc := try reopen_step.state.documents.get(uri).ok_or("missing reopened document")
         try assert.equal(try doc.version.ok_or("missing version"), 2)
         change_params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str(uri)), json.kv("version", .Int(3))]),
-          ),
-          json.kv("contentChanges", json.array([json.object([json.kv("text", .Str("x := 3\n"))])])),
+          ("textDocument", json.object([("uri", .Str(uri)), ("version", .Int(3))])),
+          ("contentChanges", .Array([json.object([("text", .Str("x := 3\n"))])])),
         ])
         change_step := reopen_step.state.handle_message(
           protocol.Message.Notification(.{
@@ -456,6 +432,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -465,14 +442,8 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///tmp/dep.tw")), json.kv("version", .Int(2))]),
-          ),
-          json.kv(
-            "contentChanges",
-            json.array([json.object([json.kv("text", .Str("pub fn answer() Int { 1 }\n"))])]),
-          ),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/dep.tw")), ("version", .Int(2))])),
+          ("contentChanges", .Array([json.object([("text", .Str("pub fn answer() Int { 1 }\n"))])])),
         ])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didChange",
@@ -480,7 +451,7 @@ pub fn suite() runner.Suite {
         })
         changed := state.handle_message(msg)
         save_params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///tmp/dep.tw"))])),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/dep.tw"))])),
         ])
         save_msg := protocol.Message.Notification(.{
           method: "textDocument/didSave",
@@ -503,6 +474,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: opened,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -511,9 +483,7 @@ pub fn suite() runner.Suite {
           parse_dirty_uris: Dict.new(),
           full_dirty: false,
         }
-        params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///a.tw"))])),
-        ])
+        params := json.object([("textDocument", json.object([("uri", .Str("file:///a.tw"))]))])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didClose",
           params: .Some(params),
@@ -522,11 +492,11 @@ pub fn suite() runner.Suite {
         try assert.is_none(step.state.documents.get("file:///a.tw"))
         out := try only_out(step)
         try assert.equal(
-          try out.decode(json.field("method", json.string())),
+          try json.field("method", json.string()).decode(out),
           "textDocument/publishDiagnostics",
         )
-        params_out := try out.decode(json.field("params", json.raw()))
-        diagnostics := try params_out.decode(json.field("diagnostics", json.raw().list()))
+        params_out := try json.field("params", json.raw()).decode(out)
+        diagnostics := try json.field("diagnostics", json.raw().list()).decode(params_out)
         try assert.equal(diagnostics.len(), 0)
         .Ok
       },
@@ -538,9 +508,7 @@ pub fn suite() runner.Suite {
         state := server_core.initial_state()
         state.documents = opened
         state.full_dirty = true
-        params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///a.tw"))])),
-        ])
+        params := json.object([("textDocument", json.object([("uri", .Str("file:///a.tw"))]))])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didClose",
           params: .Some(params),
@@ -549,6 +517,20 @@ pub fn suite() runner.Suite {
         try assert.is_true(!step.state.full_dirty)
         try assert.equal(step.outgoing.len(), 1)
         try assert.is_true(!step.state.diagnostics_pending)
+
+        // Checks that have begun are about a file that is closed.
+        try assert.is_true(step.state.diagnostics_round != state.diagnostics_round)
+        .Ok
+      },
+    )
+    .test(
+      "a request to shut down during checks stays",
+      fn() {
+        state := server_core.initial_state()
+        checked := state.publish_due_diagnostics().state
+        state = .handle_message(.Request(.{ id: .IntId(1), method: "shutdown", params: .None })).state
+        try assert.is_true(state.shutdown_requested)
+        try assert.is_true(state.take_checks(checked).shutdown_requested)
         .Ok
       },
     )
@@ -561,9 +543,7 @@ pub fn suite() runner.Suite {
           .open("file:///b.tw", "y := 2\n", .Some(1))
         state := server_core.initial_state()
         state.documents = opened
-        params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///a.tw"))])),
-        ])
+        params := json.object([("textDocument", json.object([("uri", .Str("file:///a.tw"))]))])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didClose",
           params: .Some(params),
@@ -603,9 +583,9 @@ pub fn suite() runner.Suite {
         msg := protocol.Message.Request(.{ id: .IntId(1), method: "initialize", params: .None })
         step := server_core.initial_state().handle_message(msg)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        try assert.is_true(try caps.decode(json.field("codeActionProvider", json.bool())))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        try assert.is_true(try json.field("codeActionProvider", json.bool()).decode(caps))
         .Ok
       },
     )
@@ -625,14 +605,12 @@ pub fn suite() runner.Suite {
           id: .IntId(7),
           method: "textDocument/documentSymbol",
           params: .Some(
-            json.object([
-              json.kv("textDocument", json.object([json.kv("uri", .Str("file:///a.tw"))])),
-            ]),
+            json.object([("textDocument", json.object([("uri", .Str("file:///a.tw"))]))]),
           ),
         })
         step := state.handle_message(req)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw().list()))
+        result := try json.field("result", json.raw().list()).decode(out)
         try assert.equal(result.len(), 1)
         .Ok
       },
@@ -643,9 +621,9 @@ pub fn suite() runner.Suite {
         msg := protocol.Message.Request(.{ id: .IntId(1), method: "initialize", params: .None })
         step := server_core.initial_state().handle_message(msg)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        try assert.is_true(try caps.decode(json.field("documentFormattingProvider", json.bool())))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        try assert.is_true(try json.field("documentFormattingProvider", json.bool()).decode(caps))
         .Ok
       },
     )
@@ -661,6 +639,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -670,11 +649,8 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///tmp/format.tw"))])),
-          json.kv(
-            "options",
-            json.object([json.kv("tabSize", .Int(2)), json.kv("insertSpaces", .Bool(true))]),
-          ),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/format.tw"))])),
+          ("options", json.object([("tabSize", .Int(2)), ("insertSpaces", .Bool(true))])),
         ])
         msg := protocol.Message.Request(.{
           id: .IntId(4),
@@ -683,12 +659,12 @@ pub fn suite() runner.Suite {
         })
         step := state.handle_message(msg)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw()))
-        edits := try result.decode(json.raw().list())
+        result := try json.field("result", json.raw()).decode(out)
+        edits := try json.raw().list().decode(result)
         try assert.equal(edits.len(), 1)
         edit := edits[0]
         try assert.equal(
-          try edit.decode(json.field("newText", json.string())),
+          try json.field("newText", json.string()).decode(edit),
           "fn f() String {\n  \\\\one line\n}\n",
         )
         .Ok
@@ -706,6 +682,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -715,11 +692,8 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///tmp/format.tw"))])),
-          json.kv(
-            "options",
-            json.object([json.kv("tabSize", .Int(2)), json.kv("insertSpaces", .Bool(true))]),
-          ),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/format.tw"))])),
+          ("options", json.object([("tabSize", .Int(2)), ("insertSpaces", .Bool(true))])),
         ])
         msg := protocol.Message.Request(.{
           id: .IntId(4),
@@ -728,15 +702,28 @@ pub fn suite() runner.Suite {
         })
         step := state.handle_message(msg)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw()))
-        edits := try result.decode(json.raw().list())
+        result := try json.field("result", json.raw()).decode(out)
+        edits := try json.raw().list().decode(result)
         try assert.equal(edits.len(), 1)
         edit := edits[0]
         try assert.equal(
-          try edit.decode(json.field("newText", json.string())),
+          try json.field("newText", json.string()).decode(edit),
           "// a\nx := 1 // b\n",
         )
         .Ok
+      },
+    )
+    .test(
+      "a check waits for its time",
+      fn() {
+        state := server_core.initial_state()
+        state.diagnostics_pending = true
+        state.diagnostics_deadline_ms = 1000000000000000.0
+        try assert.is_false(state.diagnostics_due())
+        early := state.publish_due_diagnostics()
+        try assert.is_true(early.state.diagnostics_pending)
+        state.diagnostics_deadline_ms = 0.0
+        assert.is_true(state.diagnostics_due())
       },
     )
     .test(
@@ -751,8 +738,9 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: true,
-          diagnostics_deadline_ms: 999999999999.0,
+          diagnostics_deadline_ms: 1000000000000000.0,
           last_published: Dict.new(),
           client: client_capabilities.none(),
           diagnostics_tier: .Full,
@@ -760,14 +748,8 @@ pub fn suite() runner.Suite {
           full_dirty: false,
         }
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///tmp/pending-format.tw"))]),
-          ),
-          json.kv(
-            "options",
-            json.object([json.kv("tabSize", .Int(2)), json.kv("insertSpaces", .Bool(true))]),
-          ),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/pending-format.tw"))])),
+          ("options", json.object([("tabSize", .Int(2)), ("insertSpaces", .Bool(true))])),
         ])
         msg := protocol.Message.Request(.{
           id: .IntId(5),
@@ -776,12 +758,12 @@ pub fn suite() runner.Suite {
         })
         step := state.handle_message(msg)
         out := try only_out(step)
-        result := try out.decode(json.field("result", json.raw()))
-        edits := try result.decode(json.raw().list())
+        result := try json.field("result", json.raw()).decode(out)
+        edits := try json.raw().list().decode(result)
         try assert.equal(edits.len(), 1)
         edit := edits[0]
         try assert.equal(
-          try edit.decode(json.field("newText", json.string())),
+          try json.field("newText", json.string()).decode(edit),
           "fn f() String {\n  \"\\u{0065}\"\n}\n",
         )
         .Ok
@@ -809,6 +791,7 @@ pub fn suite() runner.Suite {
           should_exit: false,
           documents: docs,
           query_cache: query_cache.empty(),
+          diagnostics_round: 0,
           diagnostics_pending: false,
           diagnostics_deadline_ms: 0.0,
           last_published: Dict.new(),
@@ -820,18 +803,15 @@ pub fn suite() runner.Suite {
 
         // Trigger diagnostics via didChange on the main file
         change_params := json.object([
-          json.kv(
+          (
             "textDocument",
-            json.object([
-              json.kv("uri", .Str("file:///tmp/main_import.tw")),
-              json.kv("version", .Int(2)),
-            ]),
+            json.object([("uri", .Str("file:///tmp/main_import.tw")), ("version", .Int(2))]),
           ),
-          json.kv(
+          (
             "contentChanges",
-            json.array([
-              json.object([json.kv("text", .Str("use dep.{used_fn, unused_fn}\nx := used_fn()\n"))]),
-            ]),
+            .Array(
+              [json.object([("text", .Str("use dep.{used_fn, unused_fn}\nx := used_fn()\n"))])],
+            ),
           ),
         ])
         msg := protocol.Message.Notification(.{
@@ -840,7 +820,7 @@ pub fn suite() runner.Suite {
         })
         changed := state.handle_message(msg)
         save_params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///tmp/main_import.tw"))])),
+          ("textDocument", json.object([("uri", .Str("file:///tmp/main_import.tw"))])),
         ])
         save_msg := protocol.Message.Notification(.{
           method: "textDocument/didSave",
@@ -850,14 +830,14 @@ pub fn suite() runner.Suite {
 
         // Find diagnostics for main_import.tw
         main_out := try published_for(step, "file:///tmp/main_import.tw")
-        params_out := try main_out.decode(json.field("params", json.raw()))
-        items := try params_out.decode(json.field("diagnostics", json.raw().list()))
+        params_out := try json.field("params", json.raw()).decode(main_out)
+        items := try json.field("diagnostics", json.raw().list()).decode(params_out)
 
         // Should have an unused import warning for unused_fn
         found_unused := false
 
         for item in items {
-          msg_str := case item.decode(json.field("message", json.string())) {
+          msg_str := case json.field("message", json.string()).decode(item) {
             .Ok(m) => m,
             .Err(_) => continue,
           }
@@ -866,14 +846,14 @@ pub fn suite() runner.Suite {
             found_unused = true
 
             // Should have data with a uniform fix payload.
-            data := try item.decode(json.field("data", json.raw()))
-            fixes := try data.decode(json.field("fixes", json.raw().list()))
+            data := try json.field("data", json.raw()).decode(item)
+            fixes := try json.field("fixes", json.raw().list()).decode(data)
             fix := fixes[0]
-            edits := try fix.decode(json.field("edits", json.raw().list()))
+            edits := try json.field("edits", json.raw().list()).decode(fix)
             edit := edits[0]
 
             // Should have replacement that keeps only used_fn
-            replacement := try edit.decode(json.field("replacement", json.string()))
+            replacement := try json.field("replacement", json.string()).decode(edit)
             try assert.str_contains(replacement, "used_fn")
             try assert.is_false(replacement.contains("unused_fn"))
           }
@@ -910,9 +890,7 @@ pub fn suite() runner.Suite {
         opened := document_store.empty().open("file:///a.tw", "x := 1\n", .Some(1))
         state := server_core.initial_state()
         state.documents = opened
-        params := json.object([
-          json.kv("textDocument", json.object([json.kv("uri", .Str("file:///a.tw"))])),
-        ])
+        params := json.object([("textDocument", json.object([("uri", .Str("file:///a.tw"))]))])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didSave",
           params: .Some(params),
@@ -932,11 +910,8 @@ pub fn suite() runner.Suite {
         state := server_core.initial_state()
         state.documents = opened
         params := json.object([
-          json.kv(
-            "textDocument",
-            json.object([json.kv("uri", .Str("file:///a.tw")), json.kv("version", .Int(2))]),
-          ),
-          json.kv("contentChanges", json.array([json.object([json.kv("text", .Str("new"))])])),
+          ("textDocument", json.object([("uri", .Str("file:///a.tw")), ("version", .Int(2))])),
+          ("contentChanges", .Array([json.object([("text", .Str("new"))])])),
         ])
         msg := protocol.Message.Notification(.{
           method: "textDocument/didChange",

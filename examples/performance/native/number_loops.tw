@@ -1,0 +1,236 @@
+// Loops over vectors of `Int` and `Float`, in order and at random places.
+use .harness
+use .harness.{Benchmark}
+
+fn sum_in_order(xs: Vector<Int>, start: Int) Int {
+  sum := start
+  for x in xs {
+    sum = harness.mix(sum, x)
+  }
+  sum
+}
+
+fn sum_by_index(xs: Vector<Int>, start: Int) Int {
+  sum := start
+  for i in 0..xs.len() {
+    sum = sum + (xs[i] ^ i)
+  }
+  sum
+}
+
+fn sum_at_random(xs: Vector<Int>, places: Vector<Int>, start: Int) Int {
+  sum := start
+  for place in places {
+    sum = harness.mix(sum, xs[place])
+  }
+  sum
+}
+
+/// Each number depends on the one before.
+fn write_in_order(xs: Vector<Int>, rounds: Int) Int {
+  for r in 0..rounds {
+    for i in 1..xs.len() {
+      xs[i] = xs[i] + xs[i - 1] + r & 0xffffff
+    }
+  }
+  sum_by_index(xs, 0)
+}
+
+fn write_at_random(xs: Vector<Int>, places: Vector<Int>, rounds: Int) Int {
+  for r in 0..rounds {
+    for place, i in places {
+      xs[place] = xs[place] ^ i + r
+    }
+  }
+  sum_by_index(xs, 0)
+}
+
+fn build(n: Int) Int {
+  squares := collect i in 0..n {
+    i * i
+  }
+  odd := squares.filter(Int.is_odd)
+  odd.len() + squares[n / 2] + odd[odd.len() - 1]
+}
+
+fn dot(xs: Vector<Float>, ys: Vector<Float>, start: Float) Float {
+  sum := start
+  for x, i in xs {
+    sum = sum + x * ys[i]
+  }
+  sum
+}
+
+fn floats_at_random(xs: Vector<Float>, places: Vector<Int>, start: Float) Float {
+  sum := start
+  for place in places {
+    sum = sum * 0.5 + xs[place]
+  }
+  sum
+}
+
+/// Heat that spreads along a rod.
+fn smooth(xs: Vector<Float>, rounds: Int) Float {
+  for _ in 0..rounds {
+    before := xs[0]
+    for i in 1..xs.len() - 1 {
+      here := xs[i]
+      xs[i] = here + 0.25 * (before - 2.0 * here + xs[i + 1])
+      before = here
+    }
+  }
+  dot(xs, xs, 0.0)
+}
+
+/// Multiply two square matrices that are vectors of rows.
+fn multiply(a: Vector<Vector<Float>>, b: Vector<Vector<Float>>) Vector<Vector<Float>> {
+  size := a.len()
+  collect row in a {
+    collect column in 0..size {
+      sum := 0.0
+      for k in 0..size {
+        sum = sum + row[k] * b[k][column]
+      }
+      sum
+    }
+  }
+}
+
+fn float_checksum(x: Float) Int {
+  (x * 1000.0).round().to_int()
+}
+
+count := harness.hidden(50000)
+
+ints := harness.random_ints(harness.hidden(6), count, 1000)
+
+floats := ints.map(fn(n) { n.to_float() / 1000.0 })
+
+places := harness.shuffled(harness.hidden(7), count)
+
+matrix := collect i in 0..40 {
+  collect j in 0..40 {
+    floats[i * 40 + j]
+  }
+}
+
+/// A case that goes through all numbers `times` times.
+fn case_of(name: String, times: Int, run: fn(Int) Int) Benchmark {
+  .{ name, size: times, ops: times * count, run }
+}
+
+/// `f` gets the number of the round, so that no round is the same as the one before.
+fn repeat(times: Int, f: fn(Int) Int) Int {
+  sum := 0
+  for r in 0..times {
+    sum = harness.mix(sum, f(r))
+  }
+  sum
+}
+
+harness.run_all([
+  case_of(
+    "int_read_in_order",
+    40,
+    fn(n) {
+      repeat(n, fn(r) { sum_in_order(ints, r) })
+    },
+  ),
+  case_of(
+    "int_read_by_index",
+    60,
+    fn(n) {
+      repeat(n, fn(r) { sum_by_index(ints, r) })
+    },
+  ),
+  case_of(
+    "int_read_at_random",
+    40,
+    fn(n) {
+      repeat(n, fn(r) { sum_at_random(ints, places, r) })
+    },
+  ),
+  // A new vector has no other owner. One that is used again later has to stay as it is.
+  case_of(
+    "int_write_in_order",
+    20,
+    fn(n) {
+      write_in_order(
+        collect x in ints {
+          x + n
+        },
+        n,
+      )
+    },
+  ),
+  case_of("int_write_shared", 5, fn(n) { write_in_order(ints, n) }),
+  case_of(
+    "int_write_at_random",
+    20,
+    fn(n) {
+      write_at_random(
+        collect x in ints {
+          x + n
+        },
+        places,
+        n,
+      )
+    },
+  ),
+  case_of("int_write_at_random_shared", 5, fn(n) { write_at_random(ints, places, n) }),
+  case_of(
+    "int_build_and_filter",
+    2,
+    fn(n) {
+      repeat(n, fn(r) { build(count + r) })
+    },
+  ),
+  case_of(
+    "float_read_in_order",
+    40,
+    fn(n) {
+      repeat(n, fn(r) { float_checksum(dot(floats, floats, r.to_float())) })
+    },
+  ),
+  case_of(
+    "float_read_at_random",
+    40,
+    fn(n) {
+      repeat(n, fn(r) { float_checksum(floats_at_random(floats, places, r.to_float())) })
+    },
+  ),
+  case_of(
+    "float_write_in_order",
+    20,
+    fn(n) {
+      float_checksum(
+        smooth(
+          collect x in floats {
+            x * 2.0
+          },
+          n,
+        ),
+      )
+    },
+  ),
+  case_of("float_write_shared", 5, fn(n) { float_checksum(smooth(floats, n)) }),
+  Benchmark.{
+    name: "float_matrix_multiply",
+    size: 10,
+    ops: 10 * 40 * 40 * 40,
+    run: fn(n) {
+      result := matrix
+      for _ in 0..n {
+        result = multiply(result, matrix)
+
+        // Keep the numbers small.
+        result = .map(
+          fn(row) {
+            row.map(fn(x) { x / 20.0 })
+          },
+        )
+      }
+      float_checksum(result[3][4] + result[39][39])
+    },
+  },
+])

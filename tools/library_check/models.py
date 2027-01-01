@@ -112,6 +112,8 @@ F('Task.spawn', '{ c := Cell.new(0)\n t := Task.spawn(fn() { c.set(a) })\n t.awa
 F('Task.await', '{ t := Task.spawn(fn() { 100 / a })\n t.await() }', [Small], Int, lambda a: need(a) or int(100 / a))
 F('Task.try_await', 'Task.spawn(fn() { 100 / a }).try_await()', [Small], Res(Int, AnyError),
   lambda a: ('ok', int(100 / a)) if a else ('err', ''))
+# How many it is depends on the machine.
+F('Task.parallelism', 'Task.parallelism() >= 1', [], Bool, lambda: True)
 F('Task.yield', '{ log: Cell<Vector<Int>> = Cell.new([])\n'
   ' work := fn(n: Int) { fn() { for i in 0..3 { log.update(fn(xs) { xs.append(n * 10 + i) })\n Task.yield() } } }\n'
   ' s := Task.spawn(work(1))\n t := Task.spawn(work(2))\n s.await()\n t.await()\n log.get().sort() }', [], Ints,
@@ -310,7 +312,6 @@ for name, code, args, result, model in [
     ('Float.to_int', 'a.to_int()', [Float], Int, to_int),
     ('Float.bits', 'if a != a { 0 } else { a.bits() }', [Float], Int, lambda a: 0 if math.isnan(a) else bits(a)),
     ('Float.from_bits', 'Float.from_bits(a)', [Int], Float, from_bits),
-    ('String.from_char_code', 'String.from_char_code(a)', [CodePoint], Opt(Text), lambda n: (chr(n),) if 0 <= n < 128 else None),
     ('String.from_byte', 'String.from_byte(a)', [Byte], Opt(Text), lambda n: (chr(n),) if n < 128 else None),
     ('String.from_code_point', 'String.from_code_point(a)', [CodePoint], Opt(Text), encoded),
 ]:
@@ -449,11 +450,6 @@ def lines(s):
     return out
 
 
-def code_points(s, a, b):
-    a, b = (min(max(n, 0), len(s)) for n in (a, b))
-    return s[a:b]
-
-
 def find(s, part):
     n = s.encode().find(part.encode())
     return None if n < 0 else (n,)
@@ -483,8 +479,7 @@ for name, code, args, result, model in [
     ('slice', 'a.slice(b, c)', [Text, Index, Index], Text, byte_slice),
     ('slice', 'a[b..c]', [Text, Index, Index], Text, byte_slice),
     ('concat', 'a.concat(b)', [Text, Text], Text, str.__add__),
-    ('char_code_at', 'a.char_code_at(b)', [Text, Index], Int, byte_at),
-    ('char_code_at', 'a[b].to_int()', [Text, Index], Int, byte_at),
+    ('s[i]', 'a[b].to_int()', [Text, Index], Int, byte_at),
     ('utf8_bytes', 'a.utf8_bytes()', [Text], Bytes, lambda s: list(s.encode())),
     ('String.from_utf8', 'String.from_utf8(a)', [Utf8], Opt(Text), valid_utf8),
     ('String.from_byte', 'String.from_byte(a)', [Byte], Opt(Text), lambda n: (chr(n),) if n < 128 else None),
@@ -508,7 +503,6 @@ for name, code, args, result, model in [
     ('to_ascii_upper', 'a.to_ascii_upper()', [Text], Text, lambda s: s.encode().upper().decode()),
     ('to_ascii_lower', 'a.to_ascii_lower()', [Ascii], Text, str.lower),
     ('to_ascii_lower', 'a.to_ascii_lower()', [Text], Text, lambda s: s.encode().lower().decode()),
-    ('substring', 'a.substring(b, c)', [Text, Index, Index], Text, code_points),
     ('chars', 'a.chars().to_vector()', [Text], Texts, list),
     ('char_len', 'a.char_len()', [Text], Int, len),
     ('code_point_at', 'a.code_point_at(b)', [Text, Index], OI, lambda s, i: (ord(s[i]),) if 0 <= i < len(s) else None),
@@ -650,7 +644,6 @@ def queue_of(moves):
 QU = ['queue']
 for name, code, args, result, model in [
     ('queue.new', '{ q: Queue<Int> = queue.new()\n q.to_vector() }', [], Ints, lambda: []),
-    ('queue.singleton', 'queue.singleton(a).to_vector()', [Int], Ints, lambda a: [a]),
     ('queue.from_vector', 'queue.from_vector(a).push_back(b).push_front(b).to_vector()', [Ints, Int], Ints, lambda a, b: [b] + a + [b]),
     ('to_vector', 'queue_of(a).to_vector()', [Steps], Ints, queue_of),
     ('len', 'queue_of(a).len()', [Steps], Int, lambda a: len(queue_of(a))),
@@ -671,7 +664,6 @@ for name, code, args, result, model in [
      lambda a: sorted(a, reverse=True)),
     ('heap.new_ord', '{ h: Heap<String> = heap.new_ord()\n for x in a { h = .push(x) }\n h.to_vector() }', [Texts], Texts,
      lambda a: sorted(a, key=str.encode)),
-    ('heap.singleton', 'heap.singleton(a, Int.compare).push(b).to_vector()', [Int, Int], Ints, lambda a, b: sorted([a, b])),
     ('heap.from_vector', H + '.to_vector()', [Ints], Ints, sorted),
     ('to_vector', H + '.to_vector()', [Smalls], Ints, sorted),
     ('len', H + '.len()', [Smalls], Int, len),
@@ -704,7 +696,7 @@ def dict_of(changes):
 
 def Entries(key):
     ks, vs = Vec(key), Ints
-    return Type(f'Dict<{key.name}, Int>', None, None, lambda x: f'{{ d := {x}\n "${{{ks.show("d.keys()")}}}${{{vs.show("d.values()")}}}${{d.len()}}" }}',
+    return Type(f'Dict<{key.name}, Int>', None, None, None, lambda x: f'{{ d := {x}\n "${{{ks.show("d.keys()")}}}${{{vs.show("d.values()")}}}${{d.len()}}" }}',
                 lambda d: ks.printed(list(d)) + vs.printed(list(d.values())) + str(len(d)))
 
 
@@ -838,7 +830,7 @@ for name, code, args, result, model in [
 
 # ── @std.view, over a window that leaves out elements at both ends of its vector ──
 Window = Tup(*[variant(Int, lambda r, e: r.choice([0, 0, 1, 2, 5, 33]))] * 2)
-W = 'view.from(a).sub(b._0, a.len() - b._1)'
+W = 'view.from(a).slice(b._0, a.len() - b._1)'
 
 
 def window(f):
@@ -855,7 +847,7 @@ for name, code, args, result, model in [
     ('view.from', TV, [], Smalls, lambda a: a), ('len', '.len()', [], Int, len), ('is_empty', '.is_empty()', [], Bool, lambda a: not a),
     ('at', '.at(c)', [Index], Int, element), ('first', '.first()', [], OI, first), ('last', '.last()', [], OI, lambda a: first(a[::-1])),
     ('drop_first', '.drop_first()' + TV, [], Smalls, lambda a: a[1:]), ('drop_last', '.drop_last()' + TV, [], Smalls, lambda a: a[:-1]),
-    ('sub', '.sub(c, d)' + TV, [Index, Index], Smalls, clamped), ('slice', '.slice(c, d)' + TV, [Index, Index], Smalls, clamped),
+    ('slice', '.slice(c, d)' + TV, [Index, Index], Smalls, clamped),
     ('to_vector', TV, [], Smalls, lambda a: a), ('iter', '.iter()' + TV, [], Smalls, lambda a: a),
     ('fold', '.fold(1, fn(acc, x) { acc * 3 + x })', [], Int, lambda a: wrap(functools.reduce(lambda p, x: p * 3 + x, a, 1))),
     ('take', '.take(c)' + TV, [Index], Smalls, lambda a, n: a[:max(n, 0)]), ('drop', '.drop(c)' + TV, [Index], Smalls, lambda a, n: a[max(n, 0):]),
@@ -870,7 +862,7 @@ for name, code, args, result, model in [
     F(f'@std.view.{name}', W + code, [Smalls, Window] + args, result, window(model), uses=['view'])
 for name, model in [('chunks', chunks), ('windows', windows)]:
     F(f'@std.view.{name}', f'{W}.{name}(c).map(fn(v) {{ v.to_vector() }})', [Short, Window, Count], Lists, window(model), uses=['view'])
-F('@std.view.view.from', 'view.from(a).sub(b, c).to_vector()', [Text, Index, Index], Bytes,
+F('@std.view.view.from', 'view.from(a).slice(b, c).to_vector()', [Text, Index, Index], Bytes,
   lambda s, i, j: clamped(list(s.encode()), i, j), uses=['view'])
 
 # ── Tuples ──────────────────────────────────────────────────────────────────
@@ -925,3 +917,13 @@ for name, code, args, result, model in [
     ('iter', B % 'b_.view_u8(b, 8).iter().to_vector()', [Room, Offset], Ints, lambda a, i: a[i:i + 8]),
 ]:
     F(f'@std.buffer.{name}', code, args, result, model, uses=BU)
+
+# ── @std.json, @std.html, @std.http ─────────────────────────────────────────
+import web  # noqa: E402
+
+web.rules(F, js_number)
+
+# ── @std.date, @std.time_of_day, @std.timestamp ─────────────────────────────
+import dates  # noqa: E402
+
+dates.rules(F)

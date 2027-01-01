@@ -14,8 +14,8 @@ use commands.test.{run_test_command}
 use commands.wat.{run_wat_command}
 use lib.argparse.app
 use lib.argparse.app.{ParseResult}
-use lib.argparse.argv.{normalize_argv}
 use lib.argparse.command
+use lib.module.core_lib
 
 fn file_command(name: String, help: String) {
   command.make(name, help).add_required_positional("file", "Path to the .tw source file")
@@ -50,6 +50,7 @@ lint_cmd := command
   .add_flag("fix-prefer-cond", "Apply only the if/else-if chain -> `cond` rewrite")
   .add_flag("fix-prefer-inc-dec", "Apply only the self-rebinding +/- 1 rewrite")
   .add_flag("fix-redundant-rebinding", "Apply only the redundant-rebinding accumulator rewrite")
+  .add_flag("fix-lost-update", "Apply only the `set` of a changed `get` -> `update` rewrite")
   .add_flag("explain", "Show the full rationale for each reported rule")
 
 ir_cmd := file_command("ir", "Compile and print compiler IR")
@@ -68,9 +69,14 @@ run_cmd := command
   .add_option("target", "In project mode, the project entry to run")
 
 build_cmd := command
-  .make("build", "Compile to linked WAT or Wasm")
+  .make("build", "Compile to linked WAT or Wasm, to C, or to a native program")
   .add_positional("file", "Path to a .tw source file (omit for project mode)")
-  .add_short_option("output", "o", "Output path (.wat or .wasm)")
+  .add_short_option("output", "o", "Output path (.wat or .wasm, or the program with --native)")
+  .add_option("c-files", "Write C into this folder instead, one file for each part")
+  .add_flag("native", "Build a native program, with the C compiler in CC, zig or clang")
+  .add_option("system", "With --native, another system, such as x86_64-linux-musl")
+  .add_option("c-options", "With --native, more options for the C compiler, such as \"-O0 -g\"")
+  .add_flag("verbose", "With --native, say which files were compiled")
   .add_option(
     "target",
     "In project mode, the entry to build; also selects a lib entry with --lib/--node/--web",
@@ -85,11 +91,19 @@ build_cmd := command
     "web",
     "Build the library entry and emit a runnable Vite web bundle under target/<name>/web/",
   )
-  .add_flag("strip-debug", "Omit the name and twinkle.debug custom sections from the .wasm output")
+  .add_flag(
+    "strip-debug",
+    "Leave out function names and positions, so that an error shows no trace",
+  )
 
 test_cmd := command
-  .make("test", "Run configured project test entries")
-  .add_option("filter", "Only run tests whose name contains this substring")
+  .make("test", "Run test blocks and the configured test programs of a project")
+  .add_positional(
+    "path",
+    "A file or folder with tests (repeatable; omit for the whole project with its test entries)",
+  )
+  .add_option("file", "Only run tests in files whose path contains this text")
+  .add_option("filter", "Only run tests whose name contains this text")
   .add_flag("verbose", "Print per-test output")
 
 new_cmd := command
@@ -114,7 +128,7 @@ fmt_cmd := command
   .add_flag("check", "Check whether source is formatted")
 
 wat_cmd := file_command("wat", "Print linked WAT, optionally filtered to one function")
-  .add_option("func", "Only print functions whose (mangled) name contains this substring")
+  .add_option("func", "Only print functions whose name contains this substring")
   .add_flag("list", "With --func, print only matching function header lines")
   .add_flag("calls", "With --func, print only the call targets inside matching functions")
 
@@ -147,7 +161,7 @@ fn file_detail(parsed: ParseResult, render: fn(String) String) String!String {
 fn twk_version() String {
   case proc.env("TWK_VERSION") {
     .Some(v) => v,
-    .None => "dev",
+    .None => core_lib.version,
   }
 }
 
@@ -200,7 +214,7 @@ fn build_command_plan(parsed: ParseResult) CommandPlan!String {
         "run" => try file_detail(
           parsed,
           fn(file) {
-            "Would run '${file}' via WASM backend."
+            "Would run '${file}'."
           },
         ),
         "build" => {
@@ -248,7 +262,8 @@ fn run_command(parsed: ParseResult) {
   }
 }
 
-argv := normalize_argv(proc.args())
+// The path of the program comes first, whatever its name is.
+argv := ["twk"].concat(proc.args().drop_first())
 case cli.parse(argv) {
   .Ok(parsed) => run_command(parsed),
   .Err(err) => case err {

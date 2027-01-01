@@ -1,11 +1,13 @@
-//! Run command: compile and execute via Wasm backend.
+//! Run command: compile a program and run it. A native `twk` builds a native program, and the one with Deno or
+//! Node runs Wasm.
 //!
 //! Explicit mode runs the named file. Project mode (no file argument) runs the
 //! sole configured project entry, or the one named by `--target`.
 
 use @std.proc
 
-use commands.common.{format_compile_error, print_warnings}
+use commands.build.{start_kept}
+use commands.linked.{linked_for_wasm}
 use compiler.pipeline
 use lib.argparse.app.{ParseResult}
 use lib.project.context
@@ -23,7 +25,7 @@ pub fn run_run_command(parsed: ParseResult) {
     } else {
       []
     }
-    run_file(file, [file].concat(user_args))
+    run_file(file, [file].concat(user_args), parsed)
     return
   }
 
@@ -42,22 +44,47 @@ pub fn run_run_command(parsed: ParseResult) {
       proc.exit(1)
     },
   }
-  run_file(entry.abs_path, [entry.abs_path])
+  run_file(entry.abs_path, [entry.abs_path], parsed)
 }
 
-fn run_file(file: String, argv: Vector<String>) {
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => {
-      eprintln(format_compile_error(err))
-      proc.exit(1)
-    },
+// The program at this path takes the place of this one, and has these as `proc.args()`. So its input, output, signals and
+// exit code are its own. Only comes back if that does not work, with the word for the failure as `run_process` has it.
+extern twinkle_runtime fn become_program(path: String, argv: Vector<String>) String
+
+fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
+  if proc.runs_wasm() {
+    run_wasm(file, argv)
+  } else {
+    run_native(file, argv, parsed)
   }
-  print_warnings(artifacts.warnings)
-  wasm_bytes := pipeline.emit_wasm(artifacts)
-  exit_code := proc.run_wasm(wasm_bytes, argv, artifacts.project_root)
+}
+
+fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
+  _ := start_kept(
+    fn() { pipeline.compile_entry_path_native(file) },
+    .Once,
+    parsed,
+    fn(program) { twinkle_runtime.become_program(program, argv) },
+  )
+  proc.exit(1)
+}
+
+fn run_wasm(file: String, argv: Vector<String>) {
+  written := case write(file) {
+    .Some(written) => written,
+    .None => proc.exit(1),
+  }
+  exit_code := proc.run_wasm(written.wasm, argv, written.project_root)
 
   if exit_code != 0 {
     proc.exit(exit_code)
   }
+}
+
+type Written = .{ wasm: Vector<Byte>, project_root: String }
+
+// While the program runs, the compiler keeps nothing else of it.
+fn write(file: String) Written? {
+  program := try linked_for_wasm(file)
+  .Some(.{ wasm: program.emit_wasm(), project_root: program.project_root })
 }

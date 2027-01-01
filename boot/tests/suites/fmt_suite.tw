@@ -33,6 +33,19 @@ fn read_case(name: String, suffix: String) Result<String, String> {
   }
 }
 
+/// tools/generate_core_lib.py writes it in this form. If it did not, formatting the project would change the lines
+/// that the compiler has in its debug info, and so the compiler itself.
+fn test_core_lib() Result<Void, String> {
+  written := try fs.read_text("boot/lib/module/core_lib.tw").map_err(fn(_) { "cannot read it" })
+  formatted := try format_ok(written)
+
+  if formatted == written {
+    .Ok
+  } else {
+    .Err("the formatter changes boot/lib/module/core_lib.tw; correct tools/generate_core_lib.py")
+  }
+}
+
 fn assert_fmt_case(name: String) fn() Result<Void, String> {
   fn() {
     original := try read_case(name, "original")
@@ -182,6 +195,7 @@ pub fn suite() runner.Suite {
     .test("preserves right-nested non-associative binary parens", assert_fmt_case("binary_parens"))
     .test("breaks logical or chains by alternative", assert_fmt_case("logical_or_chain"))
     .test("formats declarations and top-level spacing", assert_fmt_case("declarations"))
+    .test("formats test blocks", assert_fmt_case("test_blocks"))
     .test("keeps unicode escapes as written", test_unicode_escape_formatting)
     .test(
       "keeps comments in an import list that is not in order",
@@ -267,6 +281,7 @@ pub fn suite() runner.Suite {
     )
     .test("preserves interleaved binary comments", assert_fmt_case("interleaved_comments"))
     .test("groups extern declarations by module", assert_fmt_case("extern_decls"))
+    .test("keeps blocks with functions of C", assert_fmt_case("extern_c"))
     .test(
       "a comment follows its extern declaration into the block",
       assert_fmt_case("extern_comments"),
@@ -363,4 +378,5 @@ pub fn suite() runner.Suite {
     .test("keeps comments at the brackets of lists", assert_fmt_case("list_comments"))
     .test("keeps a file that has only comments", assert_fmt_case("only_comments"))
     .test("formats tuple binding and destructuring forms", assert_fmt_case("tuple_binding"))
+    .test("the library that the compiler contains is written as formatted", test_core_lib)
 }

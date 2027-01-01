@@ -1,0 +1,78 @@
+//! Compiles programs that use the collector in `boot/collector`.
+//!
+//! No import leads to it. Here, the files are put where the library is, and the program as well:
+//! at the root `/__twinkle_core`, so that `use collector.mark` finds them. The compiler has no
+//! option for it, so nothing that a user writes can do the same.
+
+use @std.fs
+use @std.path
+
+use commands.common.{format_compile_error}
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.codegen.codegen
+use compiler.codegen.collector_check.{check_collector}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.module_compiler
+use compiler.program_steps
+use compiler.query.analyze
+use lib.module.core_lib
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+/// A change to a file of the collector or to the program: `from` becomes `to`. It has to be there
+/// exactly once, or the change says something else than when it was written.
+pub type Edit = .{ file: String, from: String, to: String }
+
+/// The program `boot/tests/collector/<name>.tw`, with the collector it uses.
+pub fn compile(name: String, edits: Vector<Edit>) Result<PipelineArtifacts, String> {
+  sources := overlay.empty()
+  for folder in ["collector", "tests/collector"] {
+    for entry in try fs
+      .list_dir("boot/${folder}")
+      .map_err(fn(_) {
+        "no folder boot/${folder}"
+      }) {
+      sources = .put(try document("${folder}/${entry.name}", edits))
+    }
+  }
+
+  id := identity.from_path(path.join(core_lib.root, "tests/collector/${name}.tw"))
+  base := analyze.with_base_env(programs.prelude)
+  state := analyze.new_state(base.env, base.store, sources, core_lib.root)
+  program_steps.compile(fn() {
+    module_compiler
+      .lower(id, state, .Wasm)
+      .map_err(fn(result) {
+        format_compile_error(.Diagnostics(.{ diagnostics: result.diagnostics, env: result.env }))
+      })
+  })
+}
+
+/// The program of `compile` before the check, which `check` does.
+pub fn compile_and_link(name: String, edits: Vector<Edit>) Result<LinkedModule, String> {
+  artifacts := try compile(name, edits)
+  .Ok(codegen.runtime().link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, []))
+}
+
+pub fn check(linked: LinkedModule) Result<Void, String> {
+  check_collector(linked)
+}
+
+fn document(file: String, edits: Vector<Edit>) Result<overlay.OverlayDocument, String> {
+  text := try fs
+    .read_text("boot/${file}")
+    .map_err(fn(_) {
+      "cannot read boot/${file}"
+    })
+  for edit in edits {
+    if edit.file == file {
+      parts := text.split(edit.from)
+      if parts.len() != 2 {
+        return .Err("boot/${file} has `${edit.from}` ${parts.len() - 1} times and not once")
+      }
+      text = parts.join(edit.to)
+    }
+  }
+  .Ok(.{ identity: identity.from_path(path.join(core_lib.root, file)), text, version: .None })
+}

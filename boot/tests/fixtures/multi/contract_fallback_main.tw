@@ -1,4 +1,4 @@
-use lib.json
+use @std.json
 
 use .contract_fallback_box
 

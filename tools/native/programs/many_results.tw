@@ -1,0 +1,63 @@
+// Functions with results in several registers, also through function values and in cycles.
+fn pick(n: Int, f: Float) (Int, Float, String)? {
+  if n % 3 == 0 {
+    .None
+  } else {
+    .Some((n, f / 2.0, "s${n}"))
+  }
+}
+
+fn find(xs: Vector<Float>, x: Float) Float? {
+  for y in xs {
+    if y > x {
+      return .Some(y)
+    }
+  }
+  .None
+}
+
+fn half(n: Int) Result<Int, String> {
+  if n % 2 == 0 {
+    .Ok(n / 2)
+  } else {
+    .Err("odd ${n}")
+  }
+}
+
+fn quarter(n: Int) Result<Int, String> {
+  return half(try half(n))
+}
+
+for n in 0..5 {
+  println(
+    "${n} ${pick(n, n.to_float())} ${half(n)} ${quarter(n)} ${find([1.0, 2.5], n.to_float())}",
+  )
+}
+fs: Vector<fn(Int) Result<Int, String>> = [
+  half,
+  quarter,
+  fn(n) {
+    .Ok(n + 1)
+  },
+]
+for f in fs {
+  println(f(6))
+}
+
+fn even(n: Int, f: Float) Float? {
+  if n == 0 {
+    .Some(f)
+  } else {
+    return odd(n - 1, "x", f)
+  }
+}
+
+fn odd(n: Int, s: String, f: Float) Float? {
+  if n == 0 {
+    .None
+  } else {
+    return even(n - 1, f + 1.0)
+  }
+}
+
+println("${even(3000000, 0.5)} ${even(3000001, 0.5)}")

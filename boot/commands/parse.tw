@@ -3,7 +3,7 @@
 use @std.fs
 use @std.proc
 
-use commands.common.{exit_usage_error, fs_error_message, get_positional}
+use commands.common.{exit_usage_error, get_positional}
 use compiler.parser
 use lib.argparse.app.{ParseResult}
 use lib.source.diagnostics as diag
@@ -17,12 +17,12 @@ pub fn run_parse_command(parsed: ParseResult) {
   source := case fs.read_text(file) {
     .Ok(text) => text,
     .Err(err) => {
-      eprintln("error: failed to read '${file}': ${fs_error_message(err)}")
+      eprintln("error: failed to read ${err}")
       proc.exit(1)
     },
   }
   reg := registry.empty()
-  added := registry.add_file(reg, file, source)
+  added := reg.add_file(file, source)
   parsed_mod := parser.parse(source, added.file_id)
   item_count := parsed_mod.value.items.len()
   diag_count := parsed_mod.diagnostics.len()
@@ -36,9 +36,9 @@ pub fn run_parse_command(parsed: ParseResult) {
     }
     msg := d.message()
 
-    case registry.line_col(reg, sp) {
+    case reg.line_col(sp) {
       .Some(pos) => eprintln("${file}:${pos.line}:${pos.column}: ${label}: ${msg}"),
-      .None => eprintln("${file}:${sp.start}: ${label}: ${msg}"),
+      .None => eprintln("${file}:${sp.start()}: ${label}: ${msg}"),
     }
   }
 

@@ -1,0 +1,211 @@
+//! The host functions that have a version in C, in `tools/native/twinkle_host.h`.
+
+use compiler.codegen.wasm_ir.{ImportDef, ValType}
+
+fn known(module: String) Vector<String> {
+  case module {
+    "twinkle_runtime" => [
+      "abi_2",
+      "args",
+      "become_program",
+      "chosen_test",
+      "cwd",
+      "end_after_try",
+      "env",
+      "eprint",
+      "eprintln",
+      "error",
+      "exists",
+      "exit",
+      "file_info",
+      "f64_to_string",
+      "is_terminal",
+      "make_temp_dir",
+      "make_temp_file",
+      "mkdirp",
+      "net_accept",
+      "net_close",
+      "net_connect",
+      "net_listen",
+      "net_port",
+      "net_read",
+      "net_stop",
+      "net_write",
+      "next_result",
+      "now",
+      "parse_float",
+      "print",
+      "println",
+      "random_i64",
+      "read_buffer_open",
+      "read_buffer_take",
+      "read_dir",
+      "read_file",
+      "read_file_string",
+      "remove",
+      "remove_all",
+      "rename",
+      "run_process",
+      "run_test",
+      "run_wasm",
+      "runs_wasm",
+      "sleep",
+      "start_tests",
+      "stderr_write_bytes",
+      "stdin_eof",
+      "stdin_read_chunk",
+      "stdin_read_timeout",
+      "stdout_write_bytes",
+      "test_program",
+      "tests_ran",
+      "touch",
+      // Only for `boot/native_trace_renderer.tw`, and clang finds it nowhere else.
+      "trace_part",
+      "try_failed",
+      "unix_ms",
+      "write_buffer_raw",
+      "write_bytes",
+      "write_file",
+    ],
+    "Math" => [
+      "acos",
+      "acosh",
+      "asin",
+      "asinh",
+      "atan",
+      "atan2",
+      "atanh",
+      "cbrt",
+      "cos",
+      "cosh",
+      "exp",
+      "expm1",
+      "fround",
+      "hypot",
+      "imul",
+      "log",
+      "log10",
+      "log1p",
+      "log2",
+      "pow",
+      "random",
+      "sign",
+      "sin",
+      "sinh",
+      "tan",
+      "tanh",
+    ],
+    "task" => [
+      "channel_bounded",
+      "channel_close",
+      "channel_new",
+      "channel_recv",
+      "channel_recv_is_value",
+      "channel_recv_value",
+      "channel_send",
+      "is_same_host_object",
+      "suspend_await",
+      "suspend_try_await",
+      "suspend_yield",
+      "task_create",
+      "try_await_err_message",
+      "try_await_is_ok",
+      "try_await_ok_value",
+    ],
+    _ => [],
+  }
+}
+
+fn is_float(ty: ValType) Bool {
+  case ty {
+    .F64 => true,
+    _ => false,
+  }
+}
+
+pub fn has_c_version(imp: ImportDef) Bool {
+  // A program can declare the functions of `Math` itself, and with other types.
+  known(imp.module).contains(imp.name)
+    and (imp.module != "Math" or imp.params.concat(imp.results).all(is_float))
+}
+
+/// What a program has to do without, if this function has no version in C.
+pub fn without(imp: ImportDef) String {
+  if imp.module == "twinkle_runtime" and ["http_open", "http_read", "http_close"].contains(imp.name) {
+    return "no `@std.http.client` yet, because it has no TLS. Programs that run as Wasm have it"
+  }
+  "no host function `${imp.module}.${imp.name}`"
+}
+
+// Functions that neither change nor ask anything outside of the memory of a program, or ask for what is the same each time.
+type Harmless = .{ module: String, names: Vector<String>, why: String }
+
+/// All host functions that a program with tests can call before it splits, see `reaches_outside`.
+pub harmless := [
+  Harmless.{
+    module: "twinkle_runtime",
+    names: ["args", "cwd", "env", "runs_wasm"],
+    why: "the same as long as a program runs",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["abi_2", "f64_to_string", "parse_float"],
+    why: "no more than a calculation",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: [
+      "exists",
+      "file_info",
+      "read_buffer_open",
+      "read_buffer_take",
+      "read_dir",
+      "read_file",
+      "read_file_string",
+    ],
+    why: "changes nothing, and tests that start at the same time get the same answer. For what is no usual file, such as a source of random numbers, the runtime splits by itself",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["is_terminal"],
+    why: "the runtime answers for tests already while it prepares them",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["now"],
+    why: "counts from the start of the program, so what a value has measured before the split was true",
+  },
+  .{
+    module: "twinkle_runtime",
+    names: ["end_after_try", "error", "try_failed"],
+    why: "the end of a program splits by itself, and what comes before it stays in memory",
+  },
+  .{
+    module: "Math",
+    names: known("Math").filter(fn(name) { name != "random" }),
+    why: "no more than a calculation",
+  },
+  .{
+    module: "task",
+    names: [
+      "channel_bounded",
+      "channel_close",
+      "channel_new",
+      "channel_recv",
+      "channel_recv_is_value",
+      "channel_recv_value",
+      "channel_send",
+      "is_same_host_object",
+      "try_await_err_message",
+      "try_await_is_ok",
+      "try_await_ok_value",
+    ],
+    why: "channels are memory. Until there is a task, who waits at one gets an error, and that splits",
+  },
+]
+
+/// Whether a call can have an effect that somebody else sees, or a result that is another one next time. A program for tests splits before
+/// the first such call, so that each test has the effect or result for itself. Every function that is not named above can, also each function of C.
+pub fn reaches_outside(imp: ImportDef) Bool {
+  !harmless.any(fn(h) { h.module == imp.module and h.names.contains(imp.name) })
+}

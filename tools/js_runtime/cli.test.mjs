@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { runWasmBytesAsync, loadLibBytes } from "./runtime.mjs";
 import { nodeHost } from "./node_host.mjs";
@@ -32,6 +32,23 @@ test("twk works in folders and on files with names that are not ASCII", () => {
       assert.equal(run(["run", `${name}/main.tw`], root).stdout, "1\n");
       assert.equal(run(["run", "main.tw"], dir).stdout, "1\n");
       assert.equal(run(["check", "é.tw"], dir).status, 0);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an error of a file names it once, as it was given", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-errors-"));
+  try {
+    writeFileSync(join(root, "main.tw"), "println(1)\n");
+    for (const [args, message] of [
+      [["parse", "none.tw"], "error: failed to read none.tw: no such file or directory\n"],
+      [["build", "main.tw", "-o", "main.tw/out.wasm"], "error: failed to create main.tw: file already exists\n"],
+      [["test", "./src/none.tw"], "error: src/none.tw: no such file or directory\n"],
+    ]) {
+      const { status, stderr } = spawnSync("node", [entry, ...args], { cwd: root, encoding: "utf8" });
+      assert.deepEqual([args[0], status, stderr], [args[0], 1, message]);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -120,9 +137,9 @@ test("a trace shows the caller of a plain call, not of a returned one", () => {
 });
 
 test("an error in a small helper that a loop calls names the line in the helper", () => {
-  // The code of the helper is in the loop, so the helper has no frame of its own. How it is
+  // The code of the helper is in the loop, so there is one frame for both, with the name of the function that the line is in. How it is
   // written, straight or with branches, makes no difference to what is shown. The record is there
-  // because one with branches only goes in place where that saves a record.
+  // because one with branches only goes in place where that saves a record, which a single field is not.
   const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
   try {
     const env = { ...process.env, RENDERER_WASM: buildRenderer(root), NO_COLOR: "1" };
@@ -134,9 +151,9 @@ test("an error in a small helper that a loop calls names the line in the helper"
     for (const [name, body] of Object.entries(bodies)) {
       const trapPath = join(root, `${name}.tw`);
       const source =
-        "type P = .{ n: Int }\n" +
+        "type P = .{ n: Int, m: Int }\n" +
         `fn helper(xs: Vector<Int>, p: P) Int {\n${body}}\n` +
-        "fn sum(xs: Vector<Int>) Int {\n  t := 0\n  for i in 0..9 { t = t + helper(xs, .{ n: i }) }\n  t\n}\n" +
+        "fn sum(xs: Vector<Int>) Int {\n  t := 0\n  for i in 0..9 { t = t + helper(xs, .{ n: i, m: i }) }\n  t\n}\n" +
         "println(sum([1, 2, 3]))\n";
       writeFileSync(trapPath, source);
       const { status, stderr } = spawnSync("node", [entry, "run", trapPath], { encoding: "utf8", env });
@@ -144,7 +161,7 @@ test("an error in a small helper that a loop calls names the line in the helper"
       assert.notEqual(status, 0);
       const line = source.slice(0, source.indexOf("xs[")).split("\n").length;
       const frames = [...stderr.matchAll(/^\s*at (\S+) \(.*?:(\d+):/gm)].map((m) => [m[1], Number(m[2])]);
-      assert.deepEqual(frames, [["sum", line], ["<script>", source.split("\n").length - 1]], stderr);
+      assert.deepEqual(frames, [["helper", line], ["<script>", source.split("\n").length - 1]], stderr);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -604,6 +621,36 @@ test("twk run resolves a project-relative snippet path when launched from the pr
   }
 });
 
+test("a stack that runs out has a message of ours, and a trace that ends somewhere", () => {
+  const dir = mkdtempSync(join(tmpdir(), "twk-overflow-"));
+  const rendererDir = mkdtempSync(join(tmpdir(), "twk-renderer-"));
+  try {
+    const rendererPath = buildRenderer(rendererDir);
+    const file = join(dir, "down.tw");
+    writeFileSync(file, `fn down(n: Int) Int {
+  1 + down(n + 1)
+}
+
+case Task.spawn(fn() { down(0) }).try_await() {
+  .Ok(n) => println(n),
+  .Err(e) => println("task: \${e}"),
+}
+println(down(0))
+`);
+    const run = spawnSync("node", [entry, "run", file], {
+      encoding: "utf8",
+      env: { ...process.env, RENDERER_WASM: rendererPath, NO_COLOR: "1" },
+    });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "task: stack overflow\n");
+    assert.match(run.stderr, /^error: stack overflow\n --> down\.tw:2:7\n/);
+    assert.match(run.stderr, /\n\n  at down \(down\.tw:2:7\)\n  \.\.\. the same call over and over\n$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(rendererDir, { recursive: true, force: true });
+  }
+});
+
 test("twk run ./foo.tw with no manifest resolves its snippet via the entry-dir fallback", () => {
   // No `twinkle.toml` anywhere: `find_project_root(".")` returns `"."`, the
   // producer absolutizes it to the CWD (which contains the file), and the
@@ -706,6 +753,53 @@ test("twk build rejects -o combined with --node", () => {
     const r = twk(root, ["build", "--node", "-o", "out.wasm"]);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /-o\/--output cannot be combined with --node\/--web/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("twk build --c-files writes C into a folder, with a list of what belongs to the program", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-c-"));
+  try {
+    writeFileSync(join(root, "a.tw"), 'println("a")\n');
+    const list = join(root, "made/c/files.txt");
+    const build = () => twk(root, ["build", "a.tw", "--c-files", "made/c"]);
+    assert.equal(build().status, 0);
+    const names = readFileSync(list, "utf8");
+    assert.deepEqual(names.trimEnd().split("\n").concat("files.txt", "outside.txt", "traces.txt", "version.txt").sort(), readdirSync(join(root, "made/c")).sort());
+    assert.match(readFileSync(join(root, "made/c/program.c"), "utf8"), /^#include "twinkle\.h"\n/);
+
+    const traces = () => readFileSync(join(root, "made/c/traces.txt"), "utf8");
+    assert.equal(traces(), "yes\n");
+    assert.match(readFileSync(join(root, "made/c/version.txt"), "utf8"), /^[0-9a-f]+\n$/);
+    assert.equal(twk(root, ["build", "a.tw", "--c-files", "made/c", "--strip-debug"]).status, 0);
+    assert.equal(traces(), "", "a stripped program has no tables");
+    assert.ok(!readFileSync(list, "utf8").includes("positions.c"));
+
+    writeFileSync(join(root, "made/c/earlier.c"), "");
+    assert.equal(build().status, 0);
+    assert.equal(readFileSync(list, "utf8"), names, "the list has only this program");
+    assert.ok(existsSync(join(root, "made/c/earlier.c")), "nothing is deleted");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("twk build names --c-files for -o x.c, and rejects it with other outputs", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-c-"));
+  try {
+    writeFileSync(join(root, "a.tw"), 'println("a")\n');
+    for (const [options, message] of [
+      [["-o", "a.c"], /use --c-files DIR in place of -o a\.c/],
+      [["-o", "a.wasm", "--c-files", "c"], /cannot be combined with --c-files/],
+      [["--lib", "--c-files", "c"], /--c-files cannot be combined with --lib/],
+      [["--node", "--c-files", "c"], /--c-files cannot be combined with --lib/],
+    ]) {
+      const r = twk(root, ["build", "a.tw", ...options]);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, message);
+    }
+    assert.deepEqual(readdirSync(root), ["a.tw"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -828,4 +922,26 @@ test("a warning that several entries reach is shown once", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("twk lsp ends with the reason when the input is not of the protocol", () => {
+  const r = spawnSync("node", [entry, "lsp"], { input: "no header\r\n\r\n", encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, "error: invalid LSP frame: invalid header line\n");
+  assert.equal(r.stdout, "");
+});
+
+test("twk lsp still publishes the errors of a file it was given when the input ends", () => {
+  const frame = (message) => {
+    const text = JSON.stringify({ jsonrpc: "2.0", ...message });
+    return `Content-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`;
+  };
+  const input = frame({ id: 1, method: "initialize", params: { capabilities: {} } })
+    + frame({
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri: "file:///nowhere/a.tw", languageId: "twinkle", version: 1, text: 'x: Int = "a"\n' } },
+    });
+  const r = spawnSync("node", [entry, "lsp"], { input, encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /publishDiagnostics.*type mismatch/);
 });

@@ -9,10 +9,11 @@
 
 use compiler.ast.{
   Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern, RecordEntry,
-  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl, punned_value,
+  RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
 }
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
+use compiler.function_id.{FunctionId}
 use compiler.imports
 use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
@@ -24,9 +25,7 @@ use compiler.query.declaration_text.{
 }
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map, find_map_indexed}
-use compiler.resolver.{
-  FunctionSig, ResolvedEnv, ResolvedTypeParam, ResolvedVariant, TypeEntry, ty_to_string_env,
-}
+use compiler.resolver.{FunctionSig, ResolvedEnv, ResolvedTypeParam, ResolvedVariant, TypeEntry}
 use compiler.tokens.{Token}
 use compiler.type_util
 use lib.source.span.{Span}
@@ -61,18 +60,17 @@ fn hover_last_check(snap: SemanticSnapshot, byte_offset: Int, source: String) Ho
   checked := try snap.cache.last_checked(snap.canonical_path)
   tokens := lexer.lex(source, 0).value
   token := tokens[try token_at(tokens, byte_offset)]
-  same := try same_text_around(checked.parsed.source, source, token.span.start, token.span.end)
+  same := try same_text_around(checked.parsed.source, source, token.span.start(), token.span.end())
 
   // Expressions have other ids in each tree, so the text, the tree and the types change together.
   snap.parsed = .Some(checked.parsed)
   snap.typed = .Some(checked.typed)
   shift := same.start - same.old_start
-  result := try hover_in(snap, token.span.start - shift, checked.parsed.source)
-  result.span.start = result.span.start + shift
-  result.span.end = result.span.end + shift
+  result := try hover_in(snap, token.span.start() - shift, checked.parsed.source)
+  result.span = .with_range(result.span.start() + shift, result.span.end() + shift)
 
   // The old token can go on where the new one ends.
-  if result.span.start < same.start or result.span.end > same.end {
+  if result.span.start() < same.start or result.span.end() > same.end {
     return .None
   }
 
@@ -93,7 +91,7 @@ fn hover_in(snap: SemanticSnapshot, byte_offset: Int, source: String) HoverResul
     tokens,
     at,
     token,
-    offset: token.span.start,
+    offset: token.span.start(),
     type_params: [],
   }
   find_map(ctx.items, fn(item) { ctx.hover_item(item) })
@@ -108,7 +106,7 @@ fn token_at(tokens: Vector<Token>, offset: Int) Int? {
   for first < end {
     middle := (first + end) / 2
 
-    if tokens[middle].span.end <= offset {
+    if tokens[middle].span.end() <= offset {
       first = middle + 1
     } else {
       end = middle
@@ -132,7 +130,7 @@ fn shown_type(ctx: HoverContext, ty: MonoType) HoverResult? {
     return .None
   }
 
-  ctx.shown(ty_to_string_env(ctx.typed.env, ty), .None)
+  ctx.shown(ctx.typed.env.ty_to_string_env(ty), .None)
 }
 
 // The type of a part of the code with an error in it.
@@ -143,7 +141,13 @@ fn has_error(ty: MonoType) Bool {
 fn shown_function(ctx: HoverContext, sig: FunctionSig) HoverResult? {
   ctx.shown(
     function_text(ctx.typed.env, sig),
-    sig.doc.or_else(fn() { ctx.own_function_doc(sig.name) }),
+    sig.doc.or_else(fn() {
+      if sig.id.module == ctx.typed.env.module_path {
+        ctx.own_function_doc(sig.id.name)
+      } else {
+        .None
+      }
+    }),
   )
 }
 
@@ -165,7 +169,7 @@ fn dots_since(ctx: HoverContext, start: Int) Int {
   dots := 0
 
   for i in 0..ctx.at {
-    if ctx.tokens[i].kind == .Dot and ctx.tokens[i].span.start >= start {
+    if ctx.tokens[i].kind == .Dot and ctx.tokens[i].span.start() >= start {
       dots = .inc()
     }
   }
@@ -227,7 +231,7 @@ fn import_path_span(ctx: HoverContext, decl: UseDecl) Span? {
   path: Span? = .None
 
   for token, i in ctx.tokens {
-    if !decl.span.contains(token.span.start) or token.kind == .Use {
+    if !decl.span.contains(token.span.start()) or token.kind == .Use {
       continue
     }
 
@@ -351,7 +355,7 @@ fn hover_variants(ctx: HoverContext, variants: Vector<VariantDecl>, sum: MonoTyp
     fn(v) {
       cond {
         !ctx.on(v.span) => .None,
-        ctx.offset == v.span.start => ctx.hover_variant_name(sum, v.name),
+        ctx.offset == v.span.start() => ctx.hover_variant_name(sum, v.name),
         // The number in `Red = 1`.
         ctx.token.kind == .IntLit => ctx.shown_type(.Int),
         _ => ctx.hover_type_exprs(v.fields),
@@ -365,8 +369,13 @@ fn hover_function_decl(ctx: HoverContext, decl: FunctionDecl) HoverResult? {
 
   case sig {
     .Some(s) => {
+      // The name of a test says all that there is to know about it.
       if ctx.on(decl.name_span) {
-        return ctx.shown_function(s)
+        return if decl.test.is_some() {
+          .None
+        } else {
+          ctx.shown_function(s)
+        }
       }
 
       ctx.type_params = s.type_params
@@ -555,7 +564,7 @@ fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
     .Record(entries) => ctx.hover_entry_name(expr, entries),
     .NamedRecord(name, entries) => ctx
       .hover_entry_name(expr, entries)
-      .or_else(fn() { ctx.hover_dotted_type(name.split("."), expr.span.start) }),
+      .or_else(fn() { ctx.hover_dotted_type(name.split("."), expr.span.start()) }),
     _ => .None,
   }
 }
@@ -695,10 +704,10 @@ fn field_type(ctx: HoverContext, record: MonoType, name: String) MonoType? {
 
 // Hover on the name of a field in the record literal `expr`.
 fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>) HoverResult? {
-  entry := try entries.find(fn(e) { e.span.start == ctx.offset })
+  entry := try entries.find(fn(e) { e.span.start() == ctx.offset })
 
   if entry.value.is_none() {
-    return ctx.hover_ident(punned_value(entry), entry.name)
+    return ctx.hover_ident(entry.punned_value(), entry.name)
   }
 
   record := try ctx.typed.type_map[expr.id]
@@ -710,14 +719,16 @@ fn hover_entry_name(ctx: HoverContext, expr: Expr, entries: Vector<RecordEntry>)
 fn hover_recorded_method(ctx: HoverContext, callee: Expr, base: Expr) HoverResult? {
   meta := try ctx.typed.method_calls[callee.id]
 
-  if meta.func_name == "" {
-    contract := try meta.contract
-    code := try contract_method_text(contract, meta.method_name)
-    name := contract.name()
-    return ctx.shown(code, .Some("Contract method from `${name}`."))
+  function := case meta.function {
+    .Some(id) => id,
+    .None => {
+      contract := try meta.contract
+      code := try contract_method_text(contract, meta.method_name)
+      name := contract.name()
+      return ctx.shown(code, .Some("Contract method from `${name}`."))
+    },
   }
-
-  sig := try ctx.typed.env.lookup_registered_function(meta.func_name)
+  sig := try ctx.typed.env.signature_of(function)
 
   if meta.has_receiver {
     sig = call_resolve.instantiate_receiver_sig(sig, callee.id, base, ctx.typed)
@@ -728,8 +739,7 @@ fn hover_recorded_method(ctx: HoverContext, callee: Expr, base: Expr) HoverResul
 
 // For a method that the checker did not record, as in a call with an error.
 fn hover_method_by_name(ctx: HoverContext, callee: Expr, base: Expr, method: String) HoverResult? {
-  func_name := try method_function_name(base, method, ctx.typed)
-  sig := try ctx.typed.env.lookup_registered_function(func_name)
+  sig := try ctx.typed.env.signature_of(try method_function(base, method, ctx.typed))
 
   if ctx.typed.env.private_elsewhere(sig).is_some() {
     return .None
@@ -738,44 +748,15 @@ fn hover_method_by_name(ctx: HoverContext, callee: Expr, base: Expr, method: Str
   ctx.shown_function(call_resolve.instantiate_receiver_sig(sig, callee.id, base, ctx.typed))
 }
 
-fn method_function_name(base: Expr, method: String, typed: CheckResult) String? {
-  case typed.type_map[base.id] {
-    .Some(ty) => case method_function_name_for_type(ty, method, typed.env) {
-      .Some(func_name) => return .Some(func_name),
-      .None => {},
-    },
-    .None => {},
-  }
-
-  case base.kind {
-    .Ident(type_name) => typed.env.lookup_method(type_name, method),
-    _ => .None,
-  }
-}
-
-fn method_function_name_for_type(ty: MonoType, method: String, env: ResolvedEnv) String? {
-  case ty {
-    .Named(tid, _) => env.lookup_type_method(tid, method),
-    _ => {
-      owner := try builtin_method_owner(ty)
-      env.lookup_method(owner, method)
-    },
-  }
-}
-
-fn builtin_method_owner(ty: MonoType) String? {
-  case ty {
-    .Vector(_) => .Some("Vector"),
-    .Dict(_, _) => .Some("Dict"),
-    .String => .Some("String"),
-    .Int => .Some("Int"),
-    .Float => .Some("Float"),
-    .Bool => .Some("Bool"),
-    .Byte => .Some("Byte"),
-    .Optional(_) => .Some("Option"),
-    .Result(_, _) => .Some("Result"),
-    _ => .None,
-  }
+fn method_function(base: Expr, method: String, typed: CheckResult) FunctionId? {
+  typed.type_map[base.id]
+    .and_then(fn(ty) { typed.env.method_of(ty, method) })
+    .or_else(fn() {
+      case base.kind {
+        .Ident(type_name) => typed.env.lookup_method(type_name, method),
+        _ => .None,
+      }
+    })
 }
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -811,7 +792,7 @@ fn hover_type_path(ctx: HoverContext, path: TypePath) HoverResult? {
     return .None
   }
 
-  ctx.hover_dotted_type(path.segments, path.span.start)
+  ctx.hover_dotted_type(path.segments, path.span.start())
 }
 
 // Hover on a part of `Type` or `module.Type`, which starts at `start`.
@@ -896,8 +877,8 @@ fn hover_pattern(ctx: HoverContext, pat: Pattern, expected: MonoType) HoverResul
     .Literal(_) => ctx.shown_type(expected),
     .Variant(name, subs) => ctx.hover_variant_pattern(name, subs, expected),
     .QualifiedVariant(segments, name, subs) => if !subs.any(fn(p) { ctx.on(p.span) })
-      and ctx.dots_since(pat.span.start) < segments.len() {
-      ctx.hover_dotted_type(segments, pat.span.start)
+      and ctx.dots_since(pat.span.start()) < segments.len() {
+      ctx.hover_dotted_type(segments, pat.span.start())
     } else {
       ctx.hover_variant_pattern(name, subs, expected)
     },

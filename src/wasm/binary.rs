@@ -235,6 +235,7 @@ fn encode_instr(instr: &Instr, ctx: &Ctx, labels: &mut Vec<String>, bytes: &mut 
         F64Add => we::Instruction::F64Add,
         F64Sub => we::Instruction::F64Sub,
         F64Mul => we::Instruction::F64Mul,
+        F64Max => we::Instruction::F64Max,
         F64Div => we::Instruction::F64Div,
         F64Neg => we::Instruction::F64Neg,
         F64Eq => we::Instruction::F64Eq,

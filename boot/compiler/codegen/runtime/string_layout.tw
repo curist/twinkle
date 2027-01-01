@@ -25,8 +25,8 @@ pub fn string_type(name: String, bytes: String) TypeDef {
   .Struct(
     name,
     [
-      .{ name: .Some("bytes"), mutable: false, ty: .Ref(false, .Named(bytes)) },
-      .{ name: .Some("len"), mutable: false, ty: .I32 },
+      .{ name: .Some("bytes"), writes: .Never, ty: .Ref(false, .Named(bytes)) },
+      .{ name: .Some("len"), writes: .Never, ty: .I32 },
     ],
     .None,
     true,

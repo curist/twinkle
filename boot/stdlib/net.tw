@@ -1,0 +1,154 @@
+//! Connections over TCP, in programs that Node or Deno runs and in native ones. Browsers have none.
+//!
+//! A call that has to wait lets other tasks go on, so a server has a task for each connection.
+//! Every call can end with an error instead of waiting for ever, except `accept`: see `NetError`.
+
+extern twinkle_runtime {
+  fn net_listen(host: String, port: Int) String!String
+  fn net_port(id: Int) Int
+  fn net_accept(id: Int) Int
+  fn net_stop(id: Int) Void
+  fn net_connect(host: String, port: Int, timeout_ms: Int) String!String
+  fn net_read(id: Int, max: Int, timeout_ms: Int) Vector<Byte>!String
+  fn net_write(id: Int, bytes: Vector<Byte>, timeout_ms: Int) String
+  fn net_close(id: Int) Void
+}
+
+/// Why something with a connection did not work. `Closed` is a connection that either side closed or that
+/// broke, and `Refused` a port where nobody listens.
+pub type NetError = { AddressInUse, PermissionDenied, Refused, Closed, Timeout, Other(String) }
+
+/// A port that takes connections.
+pub opaque type Listener = .{ id: Int, bound: Int }
+
+/// A connection, the same on both sides. It stays open until `close`, also if nobody holds it any more.
+pub opaque type Conn = .{ id: Int }
+
+/// Wait for connections at an address of this machine: "127.0.0.1" for programs on this machine only, "0.0.0.0" or
+/// "::" for all. The port 0 is any free one, which `port` tells.
+pub fn listen(host: String, port: Int) Listener!NetError {
+  case refusal(host, port, 0) {
+    .Some(e) => .Err(e),
+    .None => {
+      id := number(try twinkle_runtime.net_listen(host, port).map_err(error_of))
+      .Ok(.{ id, bound: twinkle_runtime.net_port(id) })
+    },
+  }
+}
+
+/// The next connection, or `.None` once the listener is stopped. Several tasks can wait here, and get their connections in turn.
+pub fn accept(l: Listener) Conn? {
+  id := twinkle_runtime.net_accept(l.id)
+
+  if id == 0 {
+    .None
+  } else {
+    .Some(.{ id })
+  }
+}
+
+/// Take no more connections. Every task in `accept` gets `.None`. Connections that were accepted stay open.
+pub fn stop(l: Listener) Void {
+  twinkle_runtime.net_stop(l.id)
+}
+
+/// The port that the listener has, also after `stop`.
+pub fn port(l: Listener) Int {
+  l.bound
+}
+
+/// Connect to a port of a machine, given by its name or address. If the name stands for several addresses, they are tried in turn.
+pub fn connect(host: String, port: Int, timeout_ms: Int) Conn!NetError {
+  case refusal(host, port, 1) {
+    .Some(e) => .Err(e),
+    .None => {
+      opened := try twinkle_runtime.net_connect(host, port, timeout_ms).map_err(error_of)
+      .Ok(.{ id: number(opened) })
+    },
+  }
+}
+
+/// The next bytes, from 1 to `max` of them, as soon as there are any. No bytes mean that the other side sends no more.
+///
+/// Do not wait long with the last reads if the end matters: macOS forgets a connection a minute after the other side closed it. All bytes that
+/// came can still be read then, but after them comes `.Err(.Closed)` in place of the end.
+///
+/// After `.Err(.Timeout)` the connection is as before. One call gives 64 KB at most. Tasks that read from the
+/// same connection at the same time get their bytes in turn.
+pub fn read(c: Conn, max: Int, timeout_ms: Int) Vector<Byte>!NetError {
+  if max < 1 {
+    error("net.read: `max` must be at least 1, not ${max}")
+  }
+  twinkle_runtime.net_read(c.id, max, timeout_ms).map_err(error_of)
+}
+
+/// Send all bytes. This returns when the system has taken them, which says nothing about the other side: it may get them
+/// later or never. If several tasks write at the same time, the bytes of each call stay together.
+///
+/// After `.Err(.Timeout)` nobody knows how many bytes were sent, so the connection is closed.
+pub fn write(c: Conn, bytes: Vector<Byte>, timeout_ms: Int) Void!NetError {
+  case twinkle_runtime.net_write(c.id, bytes, timeout_ms) {
+    "" => .Ok,
+    failure => .Err(error_of(failure)),
+  }
+}
+
+/// Close the connection for both sides. Tasks that wait for it get `.Err(.Closed)`, and a second `close` does nothing.
+///
+/// If the other side sent something that was not read, it may lose what it did not get yet. That is so on every system.
+pub fn close(c: Conn) Void {
+  twinkle_runtime.net_close(c.id)
+}
+
+/// A text for messages.
+pub fn to_string(e: NetError) String {
+  case e {
+    .AddressInUse => "the address is in use",
+    .PermissionDenied => "permission denied",
+    .Refused => "connection refused",
+    .Closed => "the connection is closed",
+    .Timeout => "timeout",
+    .Other(text) => text,
+  }
+}
+
+// What the hosts would take in different ways.
+fn refusal(host: String, port: Int, first_port: Int) NetError? {
+  cond {
+    host == "" or host.contains("\0") => .Some(
+      .Other("a host is a name or an address, not '${host}'"),
+    ),
+    port < first_port or port > 65535 => .Some(.Other("there is no port ${port}")),
+    _ => .None,
+  }
+}
+
+fn number(opened: String) Int {
+  Int.from_string(opened).unwrap()
+}
+
+// The hosts name an error as the system does. What it means is here, once for all of them.
+fn error_of(failure: String) NetError {
+  case failure {
+    "timeout" => .Timeout,
+    "closed" => .Closed,
+    "ECONNRESET" => .Closed,
+    "ECONNABORTED" => .Closed,
+    "EPIPE" => .Closed,
+    "ENOTCONN" => .Closed,
+    "ETIMEDOUT" => .Closed,
+    "EADDRINUSE" => .AddressInUse,
+    "EACCES" => .PermissionDenied,
+    "EPERM" => .PermissionDenied,
+    "ECONNREFUSED" => .Refused,
+    "ENOTFOUND" => .Other("there is no host of this name"),
+    "EAI_AGAIN" => .Other("the name of the host cannot be looked up now"),
+    "EADDRNOTAVAIL" => .Other("this machine does not have the address"),
+    "EAFNOSUPPORT" => .Other("this machine does not have this kind of address"),
+    "ENETUNREACH" => .Other("no way leads to the host"),
+    "EHOSTUNREACH" => .Other("no way leads to the host"),
+    "EMFILE" => .Other("too many open files"),
+    "ENFILE" => .Other("too many open files"),
+    _ => .Other(failure),
+  }
+}

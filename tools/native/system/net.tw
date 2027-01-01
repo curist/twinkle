@@ -1,0 +1,11 @@
+// The tests of `@std.net` alone (net_check.py), which are a part of the tests of the compiler as well.
+use @std.proc
+use @std.testing as runner
+
+use boot.tests.suites.stdlib_net_suite
+
+if proc.args().get(1) == Option.Some("little") {
+  runner.run_all([stdlib_net_suite.with_little_data()])
+} else {
+  runner.run_all([stdlib_net_suite.suite()])
+}

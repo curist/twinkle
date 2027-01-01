@@ -351,9 +351,10 @@ fn appended_to(expr: AnfExpr, push_id: FuncId, found: Vector<LocalId>) Vector<Lo
 
 pub fn detect_candidates(m: AnfModule, b: BuiltinRegistry) Vector<RegionCandidate> {
   vectors := vector_builder_config(b)
-  out: Vector<RegionCandidate> = []
-  for f in m.functions {
-    out = appending_loops(f, f.body, vectors, Dict.new(), out)
-  }
-  out
+  m.functions.flat_map(fn(f) { candidates_in(f, vectors) })
+}
+
+/// Those of one function.
+pub fn candidates_in(f: AnfFunctionDef, vectors: BuilderConfig) Vector<RegionCandidate> {
+  appending_loops(f, f.body, vectors, Dict.new(), [])
 }

@@ -4,6 +4,7 @@ use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedFunc, Prep
 use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.core_ir.{FuncId}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 
 /// The arguments, if `op` is a call of the function `callee`.
 pub fn args_of_call(op: PreparedOp, callee: FuncId) Vector<PreparedAtom>? {
@@ -22,6 +23,15 @@ pub fn collect_op_types(
   funcs: Vector<PreparedFunc>,
   type_of: fn(PreparedFunc, SlotId, PreparedOp) MonoType?,
 ) Vector<MonoType> {
+  parts
+    .gather(funcs, fn(run) { op_types_in(run, type_of) }, fn(all, more) { all.merge(more) })
+    .values()
+}
+
+fn op_types_in(funcs: Vector<PreparedFunc>, type_of: fn(PreparedFunc, SlotId, PreparedOp) MonoType?) Dict<
+  String,
+  MonoType,
+> {
   seen: Dict<String, MonoType> = Dict.new()
 
   for func in funcs {
@@ -49,9 +59,7 @@ pub fn collect_op_types(
     }
   }
 
-  collect _, ty in seen {
-    ty
-  }
+  seen
 }
 
 fn push_op_children(op: PreparedOp, stack: Vector<PreparedExpr>) Vector<PreparedExpr> {

@@ -2,8 +2,8 @@ use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedFunc}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId}
+use compiler.function_id.{builtin_function}
 use compiler.mono_type.{MonoType}
-use compiler.resolver as resolver
 use compiler.resolver.{ResolvedEnv}
 
 // How a callable's direct calls are lowered
@@ -51,22 +51,12 @@ fn builtin_target(fid: FuncId, builtins: BuiltinRegistry, env: ResolvedEnv) Call
     .Some(e) => e,
     .None => return .None,
   }
-  sig := case resolver.lookup_registered_function(env, entry.name) {
-    .Some(s) => s,
-    .None => case entry.canonical_name {
-      .Some(canonical) => case resolver.lookup_registered_function(env, canonical) {
-        .Some(s) => s,
-        .None => case resolver.lookup_registered_function(env, "__${entry.name}") {
-          .Some(s) => s,
-          .None => return .None,
-        },
-      },
-      .None => case resolver.lookup_registered_function(env, "__${entry.name}") {
-        .Some(s) => s,
-        .None => return .None,
-      },
-    },
-  }
+  signature := fn(name: String) { env.signature_of(builtin_function(name)) }
+  sig := try signature(entry.name)
+    .or_else(fn() { entry.canonical_name.and_then(signature) })
+    .or_else(fn() {
+      signature("__${entry.name}")
+    })
   ret := case sig.ret {
     .Some(r) => r,
     .None => return .None,

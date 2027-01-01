@@ -1,356 +1,364 @@
 //! LSP command: start the Language Server Protocol server.
 //!
-//! Cooperative task model (see docs/plans/lsp-task-migration.md). The top-level
-//! acts as the input reader, parking on `stdin.read_chunk` between chunks
-//! instead of polling with a timeout. Chunks are handed to a dispatcher task through
-//! a channel; the dispatcher owns frame decoding, JSON-RPC message handling, and
-//! response writes. Workspace diagnostics use a worker-style task: debounce tasks
-//! only enqueue generation-tagged jobs, and the diagnostics worker publishes only if
-//! its generation is still current. This is cooperative single-threaded concurrency,
-//! not CPU parallelism: other tasks run only where an analysis yields, between modules. An
-//! outdated analysis ends there, and the next one goes on with what it has checked.
+//! Three tasks, none of which relies on running undisturbed (docs/design/parallel-tasks.md):
+//!
+//! - The top level reads the input and hands on each chunk. It waits until the chunk is done, so that
+//!   an `exit` cannot leave it asleep at stdin.
+//! - The owner has the state of the server. Only this task changes it, and only this task writes to the
+//!   client. All that concerns it arrives as an `Event` over one channel, so it does one thing at a
+//!   time, and never waits for the worker.
+//! - The worker checks the workspace, which can take long. A job brings the state to look at, and the
+//!   result goes back as an event. If messages have come in meanwhile, the owner keeps its
+//!   own state and only takes over what the worker has checked.
 
-use @std.date
 use @std.io.stdin
 use @std.io.stdout
+use @std.json
 use @std.proc
 use @std.time
 
 use compiler.query.progress
 use lib.argparse.app.{ParseResult}
-use lib.json
 use lib.lsp.framing
 use lib.lsp.inbox
 use lib.lsp.protocol
 use lib.lsp.server_core
 
-type LoopCtx = .{
-  shared: Cell<server_core.State>,
-  gen: Cell<Int>,
-  progress: Cell<Int>,
-  chunks: Channel<Vector<Byte>>,
-  chunk_acks: Channel<Bool>,
-  diagnostics: Channel<Int>,
+type Event = {
+  // The reader waits for `go_on` after it.
+  Input(Vector<Byte>),
+  EndOfInput,
+  // The time for diagnostics may have come.
+  ChecksDue,
+  // From the worker: what it is doing, and the outcome.
+  Progress(String),
+  Checked(server_core.Step),
 }
+
+type Job = .{ state: server_core.State, reports_progress: Bool }
+
+type Links = .{
+  events: Channel<Event>,
+  // For the reader. With `false` the server has ended.
+  go_on: Channel<Bool>,
+  jobs: Channel<Job>,
+  // The checks that the owner wants. The worker looks whether its job is still about them.
+  wanted_round: Cell<Int>,
+}
+
+type Running = .{ round: Int, progress_token: String }
+
+// What the owner knows.
+type Server = .{
+  state: server_core.State,
+  waiting: inbox.Inbox,
+  running: Running?,
+  progress_count: Int,
+}
+
+type Ending = { Exited(Int), InvalidInput(String) }
 
 pub fn run_lsp_command(_parsed: ParseResult) {
-  ctx := LoopCtx.{
-    shared: Cell.new(server_core.initial_state()),
-    gen: Cell.new(0),
-    progress: Cell.new(0),
-    chunks: Channel.new(),
-    chunk_acks: Channel.new(),
-    diagnostics: Channel.bounded(8),
+  // The owner never waits at `go_on` and `jobs`: the reader and the worker have taken what was there
+  // before they send the next event.
+  links := Links.{
+    events: Channel.new(),
+    go_on: Channel.bounded(1),
+    jobs: Channel.bounded(1),
+    wanted_round: Cell.new(0),
   }
+  owner := Task.spawn(fn() { links.serve() })
+  worker: Task<Void> = Task.spawn(fn() { links.check_workspaces() })
 
-  dispatcher: Task<Void> = Task.spawn(fn() { ctx.dispatch_loop() })
-  diagnostics: Task<Void> = Task.spawn(fn() { ctx.diagnostics_loop() })
+  links.read_input()
+  ending := owner.await()
+  links.jobs.close()
 
-  for !ctx.shared.get().should_exit {
-    // Park on stdin until a chunk (or EOF) is available. After handing a chunk to
-    // the dispatcher, wait for its ack before parking again so an `exit`
-    // notification cannot leave the reader asleep on stdin.
-    chunk := stdin.read_chunk(chunk_bytes)
-
-    if chunk.len() == 0 and stdin.eof() {
-      break
-    }
-
-    if chunk.len() > 0 {
-      if ctx.chunks.send(chunk).is_err() {
-        break
-      }
-
-      case ctx.chunk_acks.recv() {
-        .Some(_) => {},
-        .None => break,
-      }
-    }
-
-    if ctx.shared.get().should_exit {
-      break
-    }
-  }
-
-  ctx.chunks.close()
-  dispatcher.await()
-
-  ctx.diagnostics.close()
-  diagnostics.await()
-
-  if ctx.shared.get().should_exit and !ctx.shared.get().shutdown_requested {
-    proc.exit(1)
-  }
-}
-
-fn dispatch_loop(ctx: LoopCtx) {
-  waiting := inbox.empty()
-
-  for true {
-    chunk := case ctx.chunks.recv() {
-      .Some(found) => found,
-      .None => break,
-    }
-    waiting = ctx.process_messages(receive_or_exit(waiting, chunk))
-
-    if ctx.chunk_acks.send(true).is_err() or ctx.shared.get().should_exit {
-      break
-    }
-
-    Task.yield()
-  }
-
-  ctx.chunk_acks.close()
-}
-
-fn receive_or_exit(waiting: inbox.Inbox, chunk: Vector<Byte>) inbox.Inbox {
-  case waiting.receive(chunk) {
-    .Ok(received) => received,
-    .Err(msg) => {
+  case ending {
+    .Exited(0) => worker.await(),
+    .Exited(code) => proc.exit(code),
+    .InvalidInput(msg) => {
       eprintln("error: ${msg}")
       proc.exit(1)
     },
   }
 }
 
-fn diagnostics_loop(ctx: LoopCtx) {
+fn read_input(links: Links) {
   for true {
-    case ctx.diagnostics.recv() {
-      .Some(job_gen) => ctx.run_diagnostics_job(job_gen),
-      .None => break,
+    chunk := stdin.read_chunk(chunk_bytes)
+
+    if chunk.len() == 0 {
+      if stdin.eof() {
+        _ := links.events.send(.EndOfInput)
+        return
+      }
+
+      continue
+    }
+
+    if links.events.send(.Input(chunk)).is_err() {
+      return
+    }
+
+    case links.go_on.recv() {
+      .Some(true) => {},
+      _ => return,
     }
   }
 }
 
-fn write_message(ctx: LoopCtx, out: json.Json) {
-  stdout.write_text(framing.encode_message(out.stringify()))
-}
-
-fn begin_progress(ctx: LoopCtx, title: String, message: String, percentage: Int?) String {
-  if !ctx.shared.get().client.work_done_progress {
-    return ""
+fn serve(links: Links) Ending {
+  server := Server.{
+    state: server_core.initial_state(),
+    waiting: inbox.empty(),
+    running: .None,
+    progress_count: 0,
   }
 
-  next := ctx.progress.get() + 1
-  ctx.progress.set(next)
-  token := "twinkle-lsp-${next}"
+  // The timers that are left find nobody.
+  defer links.events.close()
+  has_input := true
 
-  ctx.write_message(
-    protocol.request(
-      .StringId("twinkle-lsp-create-${next}"),
-      "window/workDoneProgress/create",
-      .Some(json.object([json.kv("token", .Str(token))])),
-    ),
-  )
-  ctx.write_message(progress_notification(token, "begin", title, message, percentage))
-  token
-}
-
-fn report_progress(ctx: LoopCtx, token: String, message: String, percentage: Int?) {
-  if token == "" {
-    return
-  }
-
-  ctx.write_message(progress_notification(token, "report", "", message, percentage))
-}
-
-fn end_progress(ctx: LoopCtx, token: String, message: String) {
-  if token == "" {
-    return
-  }
-
-  ctx.write_message(progress_notification(token, "end", "", message, .None))
-}
-
-fn progress_notification(
-  token: String,
-  kind: String,
-  title: String,
-  message: String,
-  percentage: Int?,
-) json.Json {
-  value_fields: Vector<json.Field> = [
-    json.kv("kind", .Str(kind)),
-    json.kv("message", .Str(message)),
-  ]
-
-  // Omit `percentage` for indeterminate (spinner-style) progress; include it
-  // only when a concrete value is supplied.
-  case percentage {
-    .Some(pct) => value_fields = .append(json.kv("percentage", .Int(pct))),
-    .None => {},
-  }
-
-  if title != "" {
-    value_fields = .append(json.kv("title", .Str(title)))
-    value_fields = .append(json.kv("cancellable", .Bool(false)))
-  }
-
-  protocol.notification(
-    "$/progress",
-    .Some(json.object([json.kv("token", .Str(token)), json.kv("value", json.object(value_fields))])),
-  )
-}
-
-// Handle the waiting messages and return what is left, the start of a message. Re-arms the
-// debounce timer whenever a handled message refreshes the diagnostics deadline.
-fn process_messages(ctx: LoopCtx, waiting: inbox.Inbox) inbox.Inbox {
-  last_read := date.now()
-
-  for true {
-    next := case waiting.next() {
+  // Checks that have begun still tell their outcome.
+  for has_input or server.running.is_some() {
+    event := case links.events.recv() {
       .Some(found) => found,
       .None => break,
     }
-    waiting = next.inbox
-    ctx.process_message(next)
 
-    if ctx.shared.get().should_exit {
-      break
+    case event {
+      .Input(chunk) => {
+        server = case links.take_input(server, chunk) {
+          .Ok(next) => next,
+          .Err(msg) => {
+            _ := links.go_on.send(false)
+            return .InvalidInput(msg)
+          },
+        }
+        has_input = !server.state.should_exit
+        _ := links.go_on.send(has_input)
+      },
+      .EndOfInput => has_input = false,
+      .ChecksDue => {},
+      .Progress(message) => server.report_progress(message),
+      .Checked(step) => server = links.take_checks(server, step),
     }
 
-    // While that message took its time, the client may have cancelled one that still waits. The
-    // reader is not at stdin now, because it waits for the ack.
-    if waiting.messages.len() > 0 and date.now() - last_read >= read_ahead_ms {
-      waiting = receive_or_exit(waiting, stdin.read_timeout(chunk_bytes, 1))
-      last_read = date.now()
+    if !server.state.should_exit {
+      server = links.start_due_checks(server)
     }
   }
 
-  waiting
+  is_error := server.state.should_exit and !server.state.shutdown_requested
+  .Exited(
+    if is_error {
+      1
+    } else {
+      0
+    },
+  )
 }
 
-fn process_message(ctx: LoopCtx, next: inbox.Next) {
+// Handles the messages of a chunk. The start of the next one stays in `waiting`.
+fn take_input(links: Links, server: Server, chunk: Vector<Byte>) Result<Server, String> {
+  server.waiting = try server.waiting.receive(chunk)
+  last_read := time.now()
+
+  for !server.state.should_exit {
+    next := case server.waiting.next() {
+      .Some(found) => found,
+      .None => break,
+    }
+    server.waiting = next.inbox
+    server = links.process_message(server, next)
+
+    // While that message took its time, the client may have cancelled one that still waits. The
+    // reader is not at stdin now, because it waits for `go_on`.
+    if server.waiting.messages.len() > 0 and time.now() - last_read >= read_ahead_ms {
+      server.waiting = try server.waiting.receive(stdin.read_timeout(chunk_bytes, 1))
+      last_read = time.now()
+    }
+  }
+
+  .Ok(server)
+}
+
+fn process_message(links: Links, server: Server, next: inbox.Next) Server {
   case next.message {
     .Request(req) => if next.is_cancelled {
-      ctx.write_message(server_core.cancelled_response(req))
-      return
+      write_message(server_core.cancelled_response(req))
+      return server
     },
     _ => {},
   }
 
-  before := ctx.shared.get()
-  step := before.handle_message(next.message)
-  ctx.shared.set(step.state)
-
-  for out in step.outgoing {
-    ctx.write_message(out)
-  }
-
-  // A message that (re)armed diagnostics refreshes the deadline; start a
-  // fresh debounce so the worker publishes once the client falls idle.
-  if step.state.diagnostics_pending
-    and step.state.diagnostics_deadline_ms != before.diagnostics_deadline_ms {
-    ctx.schedule_diagnostics()
-  }
+  links.take_step(server, server.state.handle_message(next.message))
 }
 
-// Spawn a debounce task: wait the debounce window, then enqueue a diagnostics
-// job iff no newer change bumped the generation token meanwhile. The worker owns
-// synchronous publication so all diagnostics output passes through one place.
-fn schedule_diagnostics(ctx: LoopCtx) {
-  my_gen := ctx.gen.get() + 1
-  ctx.gen.set(my_gen)
-  deadline := ctx.shared.get().diagnostics_deadline_ms
+fn take_step(links: Links, server: Server, step: server_core.Step) Server {
+  before := server.state.diagnostics_round
+  server.state = step.state
+
+  for out in step.outgoing {
+    write_message(out)
+  }
+
+  if server.state.diagnostics_round != before {
+    links.wanted_round.set(server.state.diagnostics_round)
+    links.wake_at(server.state.diagnostics_deadline_ms)
+  }
+
+  server
+}
+
+// Each new deadline gets a timer. One that was put off is not due when its first timer ends.
+fn wake_at(links: Links, deadline: Float) {
   Task.spawn(fn() {
-    // The sleep takes whole milliseconds and may end early. A job that comes before the deadline
-    // does nothing, and no other would follow.
-    for date.now() < deadline {
-      time.sleep((deadline - date.now()).to_int() + 1)
+    // The sleep takes whole milliseconds and may end early.
+    for time.now() < deadline {
+      time.sleep((deadline - time.now()).to_int() + 1)
     }
 
-    if ctx.gen.get() == my_gen {
-      case ctx.diagnostics.send(my_gen) {
-        .Ok(_) => {},
-        .Err(.Closed) => {},
-      }
-    }
+    _ := links.events.send(.ChecksDue)
   })
 }
 
-fn run_diagnostics_job(ctx: LoopCtx, job_gen: Int) {
-  if ctx.gen.get() != job_gen or !ctx.shared.get().diagnostics_due() {
-    return
+// The worker has one job at a time. Checks that become due meanwhile start when it is back.
+fn start_due_checks(links: Links, server: Server) Server {
+  if server.running.is_some() or !server.state.diagnostics_due() {
+    return server
   }
 
-  tier := ctx.shared.get().diagnostics_tier
-  is_full := tier != .Parse
-
   // The check after a pause in typing is short, and too frequent to announce.
-  token := if tier == .Full {
-    ctx.begin_progress("Checking workspace", "Preparing diagnostics", .None)
+  reports_progress := server.state.diagnostics_tier == .Full
+    and server.state.client.work_done_progress
+
+  token := if reports_progress {
+    server.progress_count = .inc()
+    begin_progress(server.progress_count)
   } else {
     ""
   }
 
-  // During a full analysis the sink serves two purposes:
-  //   1. Bridge compiler stage events to spinner-style progress reports
-  //      (only when the client supports work-done progress, i.e. token != "").
-  //   2. Periodically yield so the single-threaded reader/dispatcher can service
-  //      requests (e.g. format-on-save) during a long cold analysis, which would
-  //      otherwise block until the synchronous walk completes.
-  // Task.yield is event-loop-fair: the scheduler forces a macrotask hop at least
-  // every few ms so continuous yielding cannot starve pending stdin/timers (see
-  // suspend_yield in tools/js_runtime/runtime.mjs). We still throttle our own
-  // yields so a big cold build does not pay for an event-loop round-trip on every
-  // module-stage event. The sink runs for every full analysis, even without a
-  // progress token, since responsiveness must not depend on progress support.
-  sink: progress.ProgressSink? = if is_full {
-    last_msg := Cell.new("")
-    last_time := Cell.new(0.0)
-    last_yield := Cell.new(0.0)
-    .Some(
-      fn(ev) {
-        now := date.now()
+  server.running = .Some(.{ round: server.state.diagnostics_round, progress_token: token })
+  _ := links.jobs.send(.{ state: server.state, reports_progress })
+  server
+}
 
-        if token != "" {
-          msg := progress_message(ev)
+fn take_checks(links: Links, server: Server, step: server_core.Step) Server {
+  running := case server.running {
+    .Some(found) => found,
+    .None => return server,
+  }
 
-          if msg != last_msg.get() and now - last_time.get() >= progress_throttle_ms {
-            ctx.report_progress(token, msg, .None)
-            last_msg.set(msg)
-            last_time.set(now)
-          }
-        }
-
-        if now - last_yield.get() >= progress_yield_ms {
-          last_yield.set(now)
-          Task.yield()
-        }
-      },
+  if running.round == server.state.diagnostics_round {
+    server.report_progress("Publishing diagnostics")
+    server = links.take_step(
+      server,
+      .{ state: server.state.take_checks(step.state), outgoing: step.outgoing },
     )
+    server.end_progress("Diagnostics ready")
   } else {
-    .None
+    server.state = .take_over_checks(step.state)
+    server.end_progress("Diagnostics superseded")
   }
 
-  step := ctx.shared
-    .get()
-    .publish_due_diagnostics_with_progress(sink, fn() { ctx.gen.get() != job_gen })
+  server.running = .None
+  server
+}
 
-  if ctx.gen.get() == job_gen {
-    ctx.report_progress(token, "Publishing diagnostics", .None)
-
-    // Requests to close a file or to shut down can have come in between.
-    done := step.state
-    now := ctx.shared.get()
-    done.documents = now.documents
-    done.shutdown_requested = now.shutdown_requested
-    done.should_exit = now.should_exit
-    ctx.shared.set(done)
-
-    for out in step.outgoing {
-      ctx.write_message(out)
+fn check_workspaces(links: Links) {
+  for true {
+    case links.jobs.recv() {
+      .Some(job) => {
+        step := job.state.publish_due_diagnostics_with_progress(
+          .Some(links.progress_sink(job.reports_progress)),
+          fn() { links.wanted_round.get() != job.state.diagnostics_round },
+        )
+        _ := links.events.send(.Checked(step))
+      },
+      .None => break,
     }
-
-    if step.state.diagnostics_pending {
-      ctx.schedule_diagnostics()
-    }
-
-    ctx.end_progress(token, "Diagnostics ready")
-  } else {
-    ctx.shared.set(ctx.shared.get().take_over_checks(step.state))
-    ctx.end_progress(token, "Diagnostics superseded")
   }
+}
+
+// Tells the owner now and then what the compiler is doing, and lets other tasks run where there is
+// only one core: a request must not wait for the end of a long check, whether or not the client wants to
+// see progress. A yield goes through the event loop there, so it is not done at every event.
+fn progress_sink(links: Links, reports_progress: Bool) progress.ProgressSink {
+  last_message := Cell.new("")
+  last_time := Cell.new(0.0)
+  last_yield := Cell.new(0.0)
+  fn(ev) {
+    now := time.now()
+
+    if reports_progress {
+      message := progress_message(ev)
+
+      if message != last_message.get() and now - last_time.get() >= progress_throttle_ms {
+        _ := links.events.send(.Progress(message))
+        last_message.set(message)
+        last_time.set(now)
+      }
+    }
+
+    if now - last_yield.get() >= progress_yield_ms {
+      last_yield.set(now)
+      Task.yield()
+    }
+  }
+}
+
+// Header and text in one piece.
+fn write_message(out: json.Json) {
+  stdout.write_text(framing.encode_message(out.to_string()))
+}
+
+fn begin_progress(count: Int) String {
+  token := "twinkle-lsp-${count}"
+  write_message(
+    protocol.request(
+      .StringId("twinkle-lsp-create-${count}"),
+      "window/workDoneProgress/create",
+      .Some(json.object([("token", .Str(token))])),
+    ),
+  )
+  write_message(
+    progress_notification(token, "begin", "Checking workspace", "Preparing diagnostics"),
+  )
+  token
+}
+
+fn report_progress(server: Server, message: String) {
+  server.write_progress("report", message)
+}
+
+fn end_progress(server: Server, message: String) {
+  server.write_progress("end", message)
+}
+
+fn write_progress(server: Server, kind: String, message: String) {
+  case server.running {
+    .Some(running) => if running.progress_token != "" {
+      write_message(progress_notification(running.progress_token, kind, "", message))
+    },
+    .None => {},
+  }
+}
+
+fn progress_notification(token: String, kind: String, title: String, message: String) json.Json {
+  value_fields: Vector<(String, json.Json)> = [("kind", .Str(kind)), ("message", .Str(message))]
+
+  if title != "" {
+    value_fields = .append(("title", .Str(title)))
+    value_fields = .append(("cancellable", .Bool(false)))
+  }
+
+  protocol.notification(
+    "$/progress",
+    .Some(json.object([("token", .Str(token)), ("value", json.object(value_fields))])),
+  )
 }
 
 /// As much as the host reads at once, so that what has arrived together is seen together.

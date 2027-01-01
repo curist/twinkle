@@ -1,0 +1,77 @@
+// collect every 23
+// Arithmetic, comparisons, conversions and the text of floats.
+infinity := 1.0 / 0.0
+nan := infinity - infinity
+texts := "0 -0 1 -1 0.1 0.2 0.3 1.5 2.5 -2.5 3.7 -3.7 100 1e20 1e21 123456789012345680000 1e-6 1e-7 1.5e-7 5e-324 2.2250738585072014e-308 2.225073858507201e-308 1.7976931348623157e308 4503599627370496.5 9007199254740992 9007199254740993 9223372036854774784 0.30000000000000004 0.3333333333333333"
+
+// Which bits a calculated NaN has is up to the processor.
+fn bits(x: Float) Int {
+  if x.is_nan() {
+    0
+  } else {
+    x.bits()
+  }
+}
+
+numbers := texts
+  .split(" ")
+  .map(fn(s) { Float.from_string(s).unwrap() })
+  .concat([infinity, -infinity, nan])
+
+fn at(i: Int) Float {
+  numbers[i]
+}
+
+for i in 0..numbers.len() {
+  a := at(i)
+  println(
+    "${a}: ${-a} ${a.abs()} ${a.floor()} ${a.ceil()} ${a.trunc()} ${a.sqrt()} ${a.round()} ${bits(a)}",
+  )
+  for j in 0..numbers.len() {
+    b := at(j)
+    println("  ${b}: ${a + b} ${a - b} ${a * b} ${a / b} ${a % b}")
+    println("  ${a < b} ${a <= b} ${a > b} ${a >= b} ${a == b} ${a != b} ${a.min(b)} ${a.max(b)}")
+    println("  ${a.compare(b)}")
+
+    // The text does not show the sign of zero.
+    println("  ${bits(a * b)} ${bits(a + b)} ${bits(a.min(b))} ${bits(a.max(b))} ${bits(a % b)}")
+  }
+}
+
+// `a * b + c` in one step gives another result.
+a := 1.0 + 1.0 / 134217728.0
+b := 1.0 - 1.0 / 134217728.0
+println(at(0) + a * b - 1.0)
+x := 0.1
+for i in 0..50 {
+  x = x * 1.1 + 0.3
+}
+println(x)
+
+for n in [0, 1, -1, 1 << 53, (1 << 53) + 1, 1 << 63, (1 << 63) - 1] {
+  println("${n.to_float()}")
+}
+
+// Powers of two, below which the numbers are closer together than above.
+p := 1.0
+for i in 0..1100 {
+  println(p)
+  p = p / 2.0
+}
+p = 1.0
+for i in 0..1025 {
+  println(p)
+  p = p * 2.0
+}
+
+// Bit patterns from all over the range.
+seed := 1
+for i in 0..20000 {
+  seed = seed * 6364136223846793005 + 1442695040888963407
+  println(Float.from_bits(seed))
+}
+
+// A NaN that nobody calculates with keeps its bits.
+for n in [0x7ff8000000000000, 0x7ff8000000000123, 0x7ff0000000000001, -1, -2251799813685247] {
+  println(Float.from_bits(n).bits())
+}

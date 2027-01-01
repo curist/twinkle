@@ -1,0 +1,423 @@
+//! A heap and the state of its collector, all of it in raw memory.
+//!
+//! The heap is a range of addresses that is reserved once. It consists of blocks of 32 KB, and
+//! those of lines of 16 bytes. The blocks from `start` to `end` were in use at some time, and `end`
+//! grows. An object of up to 32 KB lies in one block. A larger one has blocks of its own.
+//!
+//! There are far more addresses than memory. An address costs nothing as long as nobody writes there,
+//! so a large object always finds enough of them in a row. What has a limit is the memory of the
+//! blocks, see `memory`.
+//!
+//! Beside the heap there are tables:
+//!
+//! - `lines` and `ranges`: a bit for each line, whether something in it is alive, and whether a range
+//!   for new objects starts there, see `lines`
+//! - `blocks`: 32 bits for each block, how much room it has, or that it is a part of a large object
+//! - `pins`: a bit for each block, whether its objects have to stay where they are
+//! - `parts`: 32 bits for each block, whether and when its objects move away, see `move`
+//! - `starts` and `marks`: a bit for each 8 bytes, where the objects are that were alive in the
+//!   last collection, and those that the running one has found. `new_lines` belongs to `lines` in the same way. So a collection can be
+//!   given up as long as it marks, see `mark.give_up`
+//!
+//! The collector cannot use variables of a file or records, so the state is a list of words, and
+//! a `Heap` is where that starts. Each word has a function here.
+
+use .object
+use .raw
+use .raw.{Address}
+
+pub type Heap = Address
+
+// ── Lines and blocks ───────────────────────────────────────────────────
+
+/// Smaller lines waste less memory, because an object keeps all of the lines that it is in. As the
+/// tables have a bit for each, they cost little.
+pub fn line_size() Int {
+  1 << line_bits()
+}
+
+/// An address without so many of its last bits says which line it is in.
+pub fn line_bits() Int {
+  4
+}
+
+/// Objects up to this size go into holes between used lines.
+pub fn most_small() Int {
+  128
+}
+
+/// Holes that are shorter stay empty. Every small object has to fit into any hole that is taken, so
+/// this is not less than `most_small`.
+pub fn least_hole() Int {
+  128
+}
+
+pub fn block_size() Int {
+  32768
+}
+
+/// Where the block starts that `at` is in.
+pub fn block_of(at: Address) Address {
+  at & -block_size()
+}
+
+/// Where this block ends.
+pub fn end_of_block(at: Address) Address {
+  block_of(at) + block_size()
+}
+
+/// The blocks that `size` bytes need.
+pub fn blocks_for(size: Int) Int {
+  size + block_size() - 1 >> 15
+}
+
+// ── The state ──────────────────────────────────────────────────────────
+fn word(state: Address, n: Int) Address {
+  state + 8 * n
+}
+
+// So many words are here, each with its own number below this. Behind them are the places of the markers.
+fn words() Int {
+  25
+}
+
+/// Where the first block starts.
+pub fn start(heap: Heap) Address {
+  raw.load64(word(heap, 1))
+}
+
+/// Where the last block ends that was ever in use.
+pub fn end(heap: Heap) Address {
+  raw.load64(word(heap, 2))
+}
+
+pub fn set_end(heap: Heap, end: Address) {
+  raw.store64(word(heap, 2), end)
+}
+
+/// Where the reserved addresses end.
+pub fn reserved_end(heap: Heap) Address {
+  raw.load64(word(heap, 3))
+}
+
+/// The table of types, see `object`.
+pub fn types(heap: Heap) Address {
+  raw.load64(word(heap, 4))
+}
+
+/// The ids of all types are below this.
+pub fn type_count(heap: Heap) Int {
+  raw.load64(word(heap, 10))
+}
+
+/// The bytes from what should be an object with this header to the next one, or 0 if there is no such type.
+pub fn room_of(heap: Heap, header: Int) Int {
+  if object.type_id(header) < type_count(heap) {
+    object.room(types(heap), header)
+  } else {
+    0
+  }
+}
+
+/// The table of `lines`.
+pub fn lines(heap: Heap) Address {
+  raw.load64(word(heap, 5))
+}
+
+/// The table of `blocks`.
+pub fn blocks(heap: Heap) Address {
+  raw.load64(word(heap, 6))
+}
+
+/// Where the objects start that were alive in the last collection, see `bits`.
+pub fn starts(heap: Heap) Address {
+  raw.load64(word(heap, 7))
+}
+
+/// Where the objects start that the running collection has found.
+pub fn marks(heap: Heap) Address {
+  raw.load64(word(heap, 8))
+}
+
+/// The lines that the running collection has found, as `lines` has those of the last one.
+pub fn new_lines(heap: Heap) Address {
+  raw.load64(word(heap, 24))
+}
+
+/// What was found is now what was alive. The other tables are free for the next collection.
+pub fn swap_tables(heap: Heap) {
+  marks := marks(heap)
+  raw.store64(word(heap, 8), starts(heap))
+  raw.store64(word(heap, 7), marks)
+  new_lines := new_lines(heap)
+  raw.store64(word(heap, 24), lines(heap))
+  raw.store64(word(heap, 5), new_lines)
+}
+
+/// The first block that nobody has taken or passed since the last collection, in the search for holes. These are free lines in a
+/// block that has used ones too.
+pub fn cursor(heap: Heap) Address {
+  raw.load64(word(heap, 11))
+}
+
+pub fn set_cursor(heap: Heap, at: Address) {
+  raw.store64(word(heap, 11), at)
+}
+
+/// No block before this one is empty.
+pub fn first_empty(heap: Heap) Address {
+  raw.load64(word(heap, 12))
+}
+
+pub fn set_first_empty(heap: Heap, block: Address) {
+  raw.store64(word(heap, 12), block)
+}
+
+/// The bytes that allocation took since the last collection, but for `own_taken` of each thread. It is 0 only if no thread has taken
+/// anything.
+pub fn taken(heap: Heap) Int {
+  raw.load64(word(heap, 13))
+}
+
+pub fn set_taken(heap: Heap, bytes: Int) {
+  raw.store64(word(heap, 13), bytes)
+}
+
+/// The bytes that it may take before the next one.
+pub fn allowance(heap: Heap) Int {
+  raw.load64(word(heap, 14))
+}
+
+pub fn set_allowance(heap: Heap, bytes: Int) {
+  raw.store64(word(heap, 14), bytes)
+}
+
+/// The allowance is never less than this.
+pub fn least_allowance(heap: Heap) Int {
+  raw.load64(word(heap, 15))
+}
+
+/// The table of `ranges`, see `lines`.
+pub fn ranges(heap: Heap) Address {
+  raw.load64(word(heap, 17))
+}
+
+/// The bytes of all blocks that have memory, also of those that are empty.
+pub fn memory(heap: Heap) Int {
+  raw.load64(word(heap, 18))
+}
+
+pub fn set_memory(heap: Heap, bytes: Int) {
+  raw.store64(word(heap, 18), bytes)
+}
+
+/// `memory` is never more than this.
+pub fn most_memory(heap: Heap) Int {
+  raw.load64(word(heap, 19))
+}
+
+/// All blocks before this one have memory.
+pub fn first_without_memory(heap: Heap) Address {
+  raw.load64(word(heap, 16))
+}
+
+pub fn set_first_without_memory(heap: Heap, block: Address) {
+  raw.store64(word(heap, 16), block)
+}
+
+/// The bytes of stacks and registers that this collection has searched.
+pub fn searched(heap: Heap) Int {
+  raw.load64(word(heap, 9))
+}
+
+pub fn set_searched(heap: Heap, bytes: Int) {
+  raw.store64(word(heap, 9), bytes)
+}
+
+/// Where the search for long holes goes on, for medium objects: behind the last one, or at the start of a block.
+pub fn medium_cursor(heap: Heap) Address {
+  raw.load64(word(heap, 0))
+}
+
+pub fn set_medium_cursor(heap: Heap, at: Address) {
+  raw.store64(word(heap, 0), at)
+}
+
+/// The table of `pins`, see `blocks`.
+pub fn pins(heap: Heap) Address {
+  raw.load64(word(heap, 20))
+}
+
+/// The table of `parts`, see `blocks`.
+pub fn parts(heap: Heap) Address {
+  raw.load64(word(heap, 21))
+}
+
+/// Memory for `move` alone, of `room_to_choose` bytes.
+pub fn choice(heap: Heap) Address {
+  raw.load64(word(heap, 22))
+}
+
+/// A move has at most so many parts.
+pub fn most_parts() Int {
+  1024
+}
+
+pub fn room_to_choose() Int {
+  16 * (block_size() / line_size() + 6) + 8 * (most_parts() + 1)
+}
+
+/// Whether the last collection has moved what it can, so that there is no more room to get.
+pub fn has_moved(heap: Heap) Bool {
+  raw.load64(word(heap, 23)) != 0
+}
+
+pub fn set_moved(heap: Heap, moved: Bool) {
+  raw.store64(
+    word(heap, 23),
+    if moved {
+      1
+    } else {
+      0
+    },
+  )
+}
+
+/// How many markers the heap can have, see `marker`.
+pub fn most_markers() Int {
+  16
+}
+
+/// Where it says where the marker `n` is, or 0 if there is none yet.
+pub fn place_of_marker(heap: Heap, n: Int) Address {
+  word(heap, words() + n)
+}
+
+// ── Threads ────────────────────────────────────────────────────────────
+
+/// What a thread has that makes objects: ranges of free room and a block with more of them, which nobody else uses. A pair of zeros is no
+/// range. As with the heap, each word has a function here.
+pub type Thread = Address
+
+/// A thread without any room.
+pub fn new_thread() Thread {
+  raw.reserve(8 * 6)
+}
+
+/// Says where the two words are for the range of small objects: the next one goes to what `next` holds, up to
+/// what `limit` holds. A program has them where it finds them fast, since it has the code for small objects in line, and
+/// a native one has others for each stack. So whoever calls the collector for a thread says each time where they are, and nothing
+/// here depends on how they lie there.
+pub fn use_range(thread: Thread, next: Address, limit: Address) {
+  raw.store64(word(thread, 0), next)
+  raw.store64(word(thread, 1), limit)
+}
+
+pub fn next(thread: Thread) Address {
+  raw.load64(raw.load64(word(thread, 0)))
+}
+
+pub fn limit(thread: Thread) Address {
+  raw.load64(raw.load64(word(thread, 1)))
+}
+
+pub fn set_range(thread: Thread, next: Address, limit: Address) {
+  raw.store64(raw.load64(word(thread, 0)), next)
+  raw.store64(raw.load64(word(thread, 1)), limit)
+}
+
+/// The same for objects that are too large for a hole.
+pub fn medium_next(thread: Thread) Address {
+  raw.load64(word(thread, 2))
+}
+
+pub fn medium_limit(thread: Thread) Address {
+  raw.load64(word(thread, 3))
+}
+
+pub fn set_medium_range(thread: Thread, next: Address, limit: Address) {
+  raw.store64(word(thread, 2), next)
+  raw.store64(word(thread, 3), limit)
+}
+
+/// Where the search for holes goes on in the block that the thread has: behind the last hole. That can be where the block ends, or 0 if
+/// it has none.
+pub fn holes(thread: Thread) Address {
+  raw.load64(word(thread, 4))
+}
+
+pub fn set_holes(thread: Thread, at: Address) {
+  raw.store64(word(thread, 4), at)
+}
+
+/// What the thread took in its block, as far as `taken` does not have it yet.
+pub fn own_taken(thread: Thread) Int {
+  raw.load64(word(thread, 5))
+}
+
+pub fn set_own_taken(thread: Thread, bytes: Int) {
+  raw.store64(word(thread, 5), bytes)
+}
+
+// ── Making one ─────────────────────────────────────────────────────────
+
+/// Makes a heap without objects. Its blocks have up to `most_memory` bytes of memory or a little
+/// more, somewhere in `addresses` bytes. The program may take `least_allowance` bytes before a collection, which
+/// has to be more than 0. `types` is the table with `type_count` entries. To make objects it needs a `Thread`, see `new_thread`.
+///
+/// The memory for the state comes from here as well, so nobody else has to know how large it is.
+pub fn create(
+  addresses: Int,
+  most_memory: Int,
+  types: Address,
+  type_count: Int,
+  least_allowance: Int,
+) Heap {
+  heap := raw.reserve(8 * (words() + most_markers()))
+  blocks := blocks_for(addresses)
+  size := blocks * block_size()
+  most_memory = blocks_for(most_memory) * block_size()
+
+  // One block more, so that the first one can start at a multiple of its size.
+  start := block_of(raw.reserve(size + block_size()) + block_size() - 1)
+
+  raw.store64(word(heap, 1), start)
+  raw.store64(word(heap, 2), start)
+  raw.store64(word(heap, 3), start + size)
+  raw.store64(word(heap, 4), types)
+  raw.store64(word(heap, 10), type_count)
+  raw.store64(word(heap, 5), raw.reserve(size / line_size() / 8))
+  raw.store64(word(heap, 24), raw.reserve(size / line_size() / 8))
+  raw.store64(word(heap, 6), raw.reserve(blocks * 4))
+  raw.store64(word(heap, 7), raw.reserve(size / 64))
+  raw.store64(word(heap, 8), raw.reserve(size / 64))
+  raw.store64(word(heap, 17), raw.reserve(size / line_size() / 8))
+  raw.store64(word(heap, 20), raw.reserve((blocks + 63 >> 6) * 8))
+  raw.store64(word(heap, 21), raw.reserve(blocks * 4))
+  raw.store64(word(heap, 22), raw.reserve(room_to_choose()))
+  raw.store64(word(heap, 11), start)
+  raw.store64(word(heap, 12), start)
+  raw.store64(word(heap, 14), least_allowance)
+  raw.store64(word(heap, 15), least_allowance)
+  raw.store64(word(heap, 19), most_memory)
+  raw.store64(word(heap, 16), start)
+  raw.store64(word(heap, 0), start)
+  heap
+}
+
+/// Ends the program: it holds so much that there is no memory left.
+pub fn out_of_memory() Never {
+  raw.stop(1)
+}
+
+/// Ends the program: there is memory, but the objects lie so far apart that a large one has no room
+/// between them.
+pub fn out_of_addresses() Never {
+  raw.stop(3)
+}
+
+/// Ends the program: what should be a new object is none. The program has not written its header,
+/// or a size that the header does not have.
+pub fn broken() Never {
+  raw.stop(2)
+}

@@ -1,0 +1,2 @@
+c: Channel<Int> = Channel.bounded(0)
+c.close()

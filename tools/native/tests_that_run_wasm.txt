@@ -1,0 +1,575 @@
+# Tests of the compiler that run Wasm, and so cannot pass in a native program. See suite_check.py.
+parser::a record literal does not replace what stands before it on the line
+fixture output::access_runs/values.tw
+fixture output::cfg/mutvec_call/arraylit_seed.tw
+fixture output::cfg/mutvec_call/caller_alias.tw
+fixture output::cfg/mutvec_call/mixed_owned.tw
+fixture output::cfg/mutvec_call/multi_wrap.tw
+fixture output::cfg/mutvec_call/recursive_record_alias.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_alias.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_capture.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_double_pass.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_field_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_mixed_lineage.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_mixed_mono.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_nested_borrow.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_sugar.tw
+fixture output::cfg/mutvec_call/recursive_record_boxed_swap.tw
+fixture output::cfg/mutvec_call/recursive_record_by_value_helper.tw
+fixture output::cfg/mutvec_call/recursive_record_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_field_alias_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_field_alias_hop.tw
+fixture output::cfg/mutvec_call/recursive_record_field_escape.tw
+fixture output::cfg/mutvec_call/recursive_record_fresh_lineage.tw
+fixture output::cfg/mutvec_call/recursive_record_fresh_substitute.tw
+fixture output::cfg/mutvec_call/recursive_record_helper_closure.tw
+fixture output::cfg/mutvec_call/recursive_record_helper_substitute.tw
+fixture output::cfg/mutvec_call/recursive_record_mixed_lineage.tw
+fixture output::cfg/mutvec_call/recursive_record_multi_scalar.tw
+fixture output::cfg/mutvec_call/recursive_record_mutual.tw
+fixture output::cfg/mutvec_call/recursive_record_other_field.tw
+fixture output::cfg/mutvec_call/recursive_record_scratch.tw
+fixture output::cfg/mutvec_call/recursive_record_shared_helper.tw
+fixture output::cfg/mutvec_call/recursive_record_two_hop.tw
+fixture output::cfg/mutvec_call/recursive_record_unsupported.tw
+fixture output::cfg/mutvec_call/sieve_escape.tw
+fixture output::cfg/mutvec_call/sieve_scratch.tw
+fixture output::cfg/mutvec_call/split_callers.tw
+fixture output::cfg/mutvec_call/wrap_capture.tw
+fixture output::cfg/mutvec_call/wrap_diff_return.tw
+fixture output::cfg/mutvec_call/wrap_multi_exit.tw
+fixture output::cfg/param_thaw/append_after_freeze.tw
+fixture output::cfg/param_thaw/arg_alias.tw
+fixture output::cfg/param_thaw/boxed_elements.tw
+fixture output::cfg/param_thaw/call_in_construction.tw
+fixture output::cfg/param_thaw/captured_producer.tw
+fixture output::cfg/param_thaw/captured_receiver.tw
+fixture output::cfg/param_thaw/collect_inline_arg.tw
+fixture output::cfg/param_thaw/collect_local.tw
+fixture output::cfg/param_thaw/early_return.tw
+fixture output::cfg/param_thaw/forwarded_handle.tw
+fixture output::cfg/param_thaw/function_value.tw
+fixture output::cfg/param_thaw/incoming_pvec.tw
+fixture output::cfg/param_thaw/inlined_local.tw
+fixture output::cfg/param_thaw/loop_handoff.tw
+fixture output::cfg/param_thaw/multi_sites.tw
+fixture output::cfg/param_thaw/mutual_recursive.tw
+fixture output::cfg/param_thaw/optional_read.tw
+fixture output::cfg/param_thaw/record_carrier.tw
+fixture output::cfg/param_thaw/recursive.tw
+fixture output::cfg/param_thaw/second_freeze.tw
+fixture output::cfg/param_thaw/sort_return.tw
+fixture output::cfg/param_thaw/sum_scalar.tw
+fixture output::cfg/param_thaw/two_callers.tw
+fixture output::cfg/param_thaw/two_receivers.tw
+fixture output::cfg/param_thaw/zero_iterations.tw
+fixture output::cfg/sound_uniqueness/field_dict_alias_old.tw
+fixture output::cfg/sound_uniqueness/field_dict_sibling_shared.tw
+fixture output::cfg/sound_uniqueness/field_dict_update.tw
+fixture output::cfg/sound_uniqueness/field_set_wrapper.tw
+fixture output::cfg/sound_uniqueness/field_shell_only.tw
+fixture output::cfg/sound_uniqueness/field_transport_ctx.tw
+fixture output::cfg/sound_uniqueness/field_vector_alias_old.tw
+fixture output::cfg/sound_uniqueness/field_vector_update.tw
+fixture output::cfg/sound_uniqueness/field_visit_rec.tw
+fixture output::cfg/sound_uniqueness/leak_ret.tw
+fixture output::cfg/sound_uniqueness/loop_field_alias.tw
+fixture output::cfg/sound_uniqueness/loop_field_dict_update.tw
+fixture output::cfg/sound_uniqueness/loop_set_insert.tw
+fixture output::cfg/sound_uniqueness/red_delegate_chain.tw
+fixture output::cfg/sound_uniqueness/red_delegate_read_after.tw
+fixture output::cfg/sound_uniqueness/red_mixed_delegate_update.tw
+fixture output::cfg/sound_uniqueness/red_transport_read_after.tw
+fixture output::cfg/sound_uniqueness/red_transport_wrapper_chain.tw
+fixture output::cfg/sound_uniqueness/ret_field_alias.tw
+fixture output::cfg/sound_uniqueness/ret_field_loop.tw
+fixture output::cfg/sound_uniqueness/ret_field_seq.tw
+fixture output::cfg/sound_uniqueness/shared_wrapper_set_at_split.tw
+fixture output::cfg/sound_uniqueness/transport_field_join_read.tw
+fixture output::cfg/sound_uniqueness/transport_field_loop.tw
+fixture output::cfg/sound_uniqueness/transport_field_reread_after.tw
+fixture output::cfg/sound_uniqueness/transport_fresh_wrap.tw
+fixture output::cfg/sound_uniqueness/transport_proj_wrap.tw
+fixture output::cfg/sound_uniqueness/transport_wrapper_single.tw
+fixture output::cfg/sound_uniqueness/visit_aliased.tw
+fixture output::cfg/sound_uniqueness/visit_rec.tw
+fixture output::cfg/sound_uniqueness/visit_rec_run.tw
+fixture output::sound_uniqueness/phase8a_vector_set_alias.tw
+fixture output::sound_uniqueness/phase8a_vector_set_fresh.tw
+fixture output::sound_uniqueness/phase8a_vector_set_loop.tw
+fixture output::sound_uniqueness/phase8b_vector_set_loop_alias.tw
+fixture output::sound_uniqueness/phase8b_vector_set_loop_read_helper.tw
+fixture output::sound_uniqueness/phase8b_vector_set_nested.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_distinct_locals_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_duplicate_helper_arg_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_get_after_set_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_helper_mediated_positive.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_keys_after_set_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_positive.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_retains_source_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_copy_carrier_unknown_call_negative.tw
+fixture output::sound_uniqueness/phase8d_dict_merge_helper_mixed_callers.tw
+fixture output::sound_uniqueness/phase8d_dict_merge_helper_return.tw
+fixture output::sound_uniqueness/phase8d_dict_merge_targeted_min.tw
+fixture output::sound_uniqueness/phase8d_dict_roundtrip.tw
+fixture output::sound_uniqueness/phase8d_dict_set_alias.tw
+fixture output::sound_uniqueness/phase8d_dict_set_fresh.tw
+fixture output::sound_uniqueness/phase8d_dict_set_loop_read_helper.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_alias.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_fresh.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_keys_borrow_negative.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_loop_read_helper.tw
+fixture output::sound_uniqueness/phase8e_dict_remove_roundtrip.tw
+fixture output::sound_uniqueness/phase8f_record_set_alias.tw
+fixture output::sound_uniqueness/phase8f_record_set_fresh.tw
+fixture output::sound_uniqueness/phase8h_ksu_battery.tw
+fixture output::sound_uniqueness/uneven_vector_set.tw
+fixture output::loops/record_in_loop.tw
+fixture output::loops/vector_in_loop.tw
+fixture output::records/fields_in_variables.tw
+fixture output::records/made_on_no_way.tw
+fixture output::records/same_record.tw
+fixture output::split/options_and_results.tw
+fixture output::iterators/loops_and_chains.tw
+fixture output::iterators/recursive_types.tw
+fixture output::helpers/early_returns.tw
+fixture output::helpers/updated_values.tw
+fixture output::records/known_conditions.tw
+fixture output::records/from_calls.tw
+fixture output::records/inside_another_in_loop.tw
+fixture output::records/decided_branches.tw
+fixture output::helpers/with_records.tw
+fixture output::records/through_calls.tw
+fmt::a multiline return in an arm keeps its string
+record parameters::a recursion makes no record to pass it
+record parameters::a record that exists is passed as it is
+record parameters::a record that is needed is made once, by the caller
+record parameters::a large function has one version
+record parameters::versions that call each other do not fill the stack
+opaque types::everything that reveals nothing works outside
+opaque types::a set is opaque
+opaque types::`opaque` stays a name
+collector::raw memory loads, stores, copies and clears
+collector::heaps of special shapes agree with the model
+collector::objects move when that is the only way to get memory
+collector::random programs agree with the model
+collector::the memory that a program needs has a limit
+collector::a program that holds too much ends
+collector::mistakes in the collector are noticed
+collector::empty blocks give their memory to others
+fixture output::one_field/own_rules.tw
+fixture output::one_field/self_containing.tw
+fixture output::one_field/values.tw
+records with one field::two modules have types and methods with the same names
+tests/compiler/access_runs.tw: reads of Int after code that reads another field
+tests/compiler/access_runs.tw: reads of Float after code that reads another field
+tests/compiler/access_runs.tw: deferred reads of Int
+tests/compiler/access_runs.tw: deferred reads of Float
+tests/library/buffer.tw: truncate does not make a region longer
+tests/library/byte_literal.tw: an element of a vector literal
+tests/library/byte_literal.tw: a branch of if, case and cond
+tests/library/byte_literal.tw: nested in vectors, tuples, records and short forms
+tests/library/byte_literal.tw: the results of a function and of a closure
+tests/library/byte_literal.tw: a closure parameter without a type
+tests/library/byte_literal.tw: a closure parameter that is an Int
+tests/library/byte_literal.tw: a key of a Dict and an element of a Set
+tests/library/byte_literal.tw: a literal without a Byte is an Int
+tests/library/byte_literal.tw: a literal as the key of a Dict
+tests/programs/alias_constructors.tw: an alias from another module
+tests/programs/alias_constructors.tw: an alias from an import cycle
+tests/programs/alias_constructors.tw: an alias of the module itself
+tests/programs/alias_constructors.tw: a type of its own with the same name
+tests/programs/check_command.tw: a warning of the parser
+tests/programs/check_command.tw: a warning of the parser in an imported module
+tests/programs/codegen_integration.tw: tuple pattern: flat irrefutable bind
+tests/programs/codegen_integration.tw: tuple pattern: nested variant-holding-tuple
+tests/programs/codegen_integration.tw: tuple pattern: refutable positions with fallthrough
+tests/programs/codegen_integration.tw: tuple pattern: nested sub-tuple
+tests/programs/codegen_integration.tw: tuple pattern: module-global scrutinee
+tests/programs/codegen_integration.tw: tuple pattern: module-global nested scrutinee
+tests/programs/codegen_integration.tw: tuple pattern: byte field rebound re-match
+tests/programs/codegen_integration.tw: projection move: sibling read in successor
+tests/programs/codegen_integration.tw: projection move: bound intermediate rebinds a fresh record
+tests/programs/codegen_integration.tw: projection move: rebound shell reads the fresh record
+tests/programs/codegen_integration.tw: match: module-global sum scrutinee
+tests/programs/codegen_integration.tw: let-pattern: flat destructure
+tests/programs/codegen_integration.tw: let-pattern: nested with wildcard
+tests/programs/codegen_integration.tw: let-pattern: single evaluation
+tests/programs/codegen_integration.tw: let-pattern: module global
+tests/programs/codegen_integration.tw: let-pattern: all-wildcard binder
+tests/programs/codegen_integration.tw: for: element-pattern destructure
+tests/programs/codegen_integration.tw: for: element-pattern destructure with index
+tests/programs/codegen_integration.tw: collect: element-pattern destructure
+tests/programs/codegen_integration.tw: byte literal: Vector.make fill
+tests/programs/codegen_integration.tw: byte literal: nested Vector.make
+tests/programs/codegen_integration.tw: byte literal: append and index write
+tests/programs/codegen_integration.tw: byte literal: collect body
+tests/programs/codegen_integration.tw: byte literal: Cell contents
+tests/programs/codegen_integration.tw: byte literal: dict key and value
+tests/programs/codegen_integration.tw: byte literal: closure argument
+tests/programs/codegen_integration.tw: byte literal: user-defined generics
+tests/programs/codegen_integration.tw: byte literal: function and case results
+tests/programs/codegen_integration.tw: types named like struct symbols
+tests/programs/contract_method.tw: derived equality
+tests/programs/contract_method.tw: own equality
+tests/programs/contract_method.tw: own equality of a part
+tests/programs/contract_method.tw: own equality of an enum without payloads
+tests/programs/contract_method.tw: own equality of a generic type
+tests/programs/contract_method.tw: cells
+tests/programs/contract_method.tw: channels, tasks and iterators
+tests/programs/contract_method.tw: values with shared parts
+tests/programs/contract_method.tw: the same reference
+tests/programs/contract_method.tw: values unequal to themselves in every place
+tests/programs/contract_method.tw: the same long string
+tests/programs/contract_method.tw: deep values of large types
+tests/programs/contract_method.tw: an enum with very many variants
+tests/programs/contract_method.tw: every part of a large value
+tests/programs/contract_method.tw: functions named like builtins
+tests/programs/contract_method.tw: another method called eq
+tests/programs/contract_method.tw: equality of a recursive type with a literal
+tests/programs/contract_method.tw: a method that needs itself for its elements
+tests/programs/contract_method.tw: Stringify and Ord
+tests/programs/contract_method.tw: access contracts
+tests/programs/contract_method.tw: an interpolated element
+tests/programs/contract_syntax.tw: loops
+tests/programs/contract_syntax.tw: collect
+tests/programs/contract_syntax.tw: a type with both contracts
+tests/programs/contract_syntax.tw: leaving a loop and rebinding the collection
+tests/programs/contract_syntax.tw: reads
+tests/programs/contract_syntax.tw: writes
+tests/programs/contract_syntax.tw: nested writes
+tests/programs/contract_syntax.tw: writes on a type without `append`
+tests/programs/contract_syntax.tw: types of elements
+tests/programs/contract_syntax.tw: methods with inferred results
+tests/programs/contract_syntax.tw: types of the library
+tests/programs/contract_syntax.tw: traps
+tests/programs/contract_syntax.tw: private methods and types of other modules
+tests/programs/cyclic_alias.tw: an alias stands for any type
+tests/programs/cyclic_alias.tw: a chain of aliases
+tests/programs/cyclic_alias.tw: methods
+tests/programs/cyclic_results.tw: valid uses
+tests/programs/cyclic_results.tw: a longer cycle
+tests/programs/cyclic_results.tw: methods arrive with a type
+tests/programs/cyclic_results.tw: contracts arrive with a type
+tests/programs/cyclic_results.tw: types from values and with one name
+tests/programs/cyclic_results.tw: any order of imports
+tests/programs/cyclic_results.tw: own names first
+tests/programs/dce_funcs.tw: drops the body of a closure that nothing creates
+tests/programs/dce_funcs.tw: keeps the functions of a file without statements
+tests/programs/defer_block.tw: a block used as a statement
+tests/programs/defer_block.tw: a block used as a value
+tests/programs/defer_block.tw: return and try out of a block
+tests/programs/defer_block.tw: blocks in and around loops
+tests/programs/defer_block.tw: blocks inside branches, closures and defers
+tests/programs/defer_block.tw: captured, shadowed and rebound variables
+tests/programs/defer_block.tw: top-level blocks
+tests/programs/defer_closure.tw: captured parameters, locals and generics
+tests/programs/defer_closure.tw: rebinding after the defer
+tests/programs/defer_closure.tw: return, try, break and continue
+tests/programs/defer_closure.tw: own bindings at several exits
+tests/programs/defer_closure.tw: recursion and top-level blocks
+tests/programs/defer_closure.tw: defer inside a deferred block
+tests/programs/defer_closure.tw: closures nested in the deferred closure
+tests/programs/defer_closure.tw: closures shared by specializations
+tests/programs/defer_closure.tw: collections updated after the defer
+tests/programs/dict_secrets.tw: dicts behave the same with all secrets
+tests/programs/dict_secrets.tw: a program cannot find out the hash of a key
+tests/programs/dict_secrets.tw: chosen numbers cost no more than others
+tests/programs/dict_secrets.tw: chosen short texts cost no more than others
+tests/programs/dict_secrets.tw: keys with one hash stay apart
+tests/programs/dict_secrets.tw: keys spread as if their places were random
+tests/programs/dict_secrets.tw: texts of all lengths have hashes of their own
+tests/programs/dict_secrets.tw: versions of a dict do not change each other
+tests/programs/dict_secrets.tw: chosen texts cost no more than others
+tests/programs/enum_containers.tw: tasks and channels
+tests/programs/enum_layout.tw: programs whose types have the same ids
+tests/programs/extern_option.tw: `.None` and `.Some` in every place
+tests/programs/fmt_same_program.tw: keeps the text of a multiline string
+tests/programs/function_value.tw: arguments of builtins
+tests/programs/function_value.tw: tasks and channels
+tests/programs/function_value.tw: literals
+tests/programs/function_value.tw: chosen by a branch
+tests/programs/function_value.tw: top-level variables and captures
+tests/programs/function_value.tw: generic functions
+tests/programs/function_value.tw: builtins and externs
+tests/programs/function_value.tw: the function from a tag to a variant
+tests/programs/function_value.tw: a variant is no function, and the error says what to write
+tests/programs/function_value.tw: bound methods
+tests/programs/function_value.tw: functions that never return
+tests/programs/function_value.tw: arguments stay unchanged
+tests/programs/function_value.tw: unlike function types
+tests/programs/helper_alias.tw: a field shared by a helper is not updated in place
+tests/programs/helper_alias.tw: a parameter shared twice is not returned as uniquely owned
+tests/programs/helper_alias.tw: facts about a replaced or copied field do not survive the call
+tests/programs/helper_alias.tw: a helper that shares nothing leaves the caller's update correct
+tests/programs/index_write.tw: IndexWrite alone
+tests/programs/index_write.tw: IndexRead and IndexWrite
+tests/programs/index_write.tw: nested targets
+tests/programs/index_write.tw: variables in the target
+tests/programs/lines_and_statements.tw: the program that stage0 runs too prints what is expected
+tests/programs/lines_and_statements.tw: it prints the same after formatting
+tests/programs/lint_fix.tw: a record prefix is redundant where the type is known
+tests/programs/lint_fix.tw: an import that the program does not need is unused
+tests/programs/lint_fix.tw: a fix drops an import whose module only declares things
+tests/programs/lint_fix.tw: an own `println` may need a string
+tests/programs/lint_fix.tw: a fix after characters that are not ASCII
+tests/programs/lint_fix.tw: a call in parentheses keeps them
+tests/programs/lint_fix.tw: a function of another module reads better as a method
+tests/programs/lint_fix.tw: a fix of a call can leave an import that is not needed
+tests/programs/lint_fix.tw: a copied record can have values in parentheses
+tests/programs/long_programs.tw: statements in a function
+tests/programs/long_programs.tw: calls at top level
+tests/programs/long_programs.tw: interpolations at top level
+tests/programs/long_programs.tw: tasks at top level
+tests/programs/long_programs.tw: rebinding a captured global
+tests/programs/long_programs.tw: equality of an enum with many variants
+tests/programs/loop_exit.tw: a string grown beside the exit is seen by the rest of the round
+tests/programs/loop_exit.tw: a vector grown beside the exit is seen by the rest of the round
+tests/programs/loop_exit.tw: a vector of references grown beside the exit is seen by the rest of the round
+tests/programs/module_names.tw: own function hides an import
+tests/programs/module_names.tw: private types of one name keep their own methods for a contract
+tests/programs/module_names.tw: own function hides an import for other modules of a cycle
+tests/programs/module_names.tw: an import hides the prelude
+tests/programs/module_names.tw: an import hides a function that the compiler builds
+tests/programs/module_names.tw: two names of one module as one
+tests/programs/module_names.tw: a binding hides a module
+tests/programs/module_names.tw: exported names can be imported
+tests/programs/module_names.tw: an imported value with the name of a module
+tests/programs/module_names.tw: two imports of a name
+tests/programs/module_names.tw: two modules of a name
+tests/programs/module_names.tw: a method next to a type of the same name
+tests/programs/module_names.tw: private methods that stay usable
+tests/programs/module_names.tw: a static function of an alias
+tests/programs/multi_module.tw: a builtin type is the same type in every module
+tests/programs/multi_module.tw: modules that use each other share the builtin types
+tests/programs/multi_module.tw: only an imported module uses tasks
+tests/programs/multi_module.tw: a bound names an element type that the body does not use
+tests/programs/nested_closure_capture.tw: scalars at two and three levels
+tests/programs/nested_closure_capture.tw: reference values at two and three levels
+tests/programs/nested_closure_capture.tw: type-parameter values
+tests/programs/nested_closure_capture.tw: captures used, reordered and shadowed by the middle closure
+tests/programs/nested_closure_capture.tw: loop, pattern, tuple and block locals
+tests/programs/nested_closure_capture.tw: closures stored in records, vectors and other closures
+tests/programs/nested_closure_capture.tw: callbacks inside callbacks
+tests/programs/nested_closure_capture.tw: collect, for, case and try in the inner closure
+tests/programs/nested_closure_capture.tw: closures sharing one built vector
+tests/programs/nested_closure_capture.tw: function values that build and return vectors
+tests/programs/nested_closure_capture.tw: pattern locals of captured, global and tuple scrutinees
+tests/programs/nested_closure_capture.tw: captured values stay frozen when the outer name is updated
+tests/programs/nested_closure_capture.tw: type parameters that only a capture mentions
+tests/programs/nested_closure_capture.tw: capture-only type parameters at depth
+tests/programs/nested_closure_capture.tw: captures tell specializations apart
+tests/programs/nested_closure_capture.tw: bounds used inside closures
+tests/programs/nested_closure_capture.tw: generic containers in closures
+tests/programs/nested_closure_capture.tw: generic closures as callbacks
+tests/programs/nested_closure_capture.tw: closures in recursive generic functions
+tests/programs/nested_update.tw: vectors of vectors
+tests/programs/nested_update.tw: an index that changes
+tests/programs/nested_update.tw: fields
+tests/programs/nested_update.tw: dict keys
+tests/programs/nested_update.tw: receiver shorthand
+tests/programs/nested_update.tw: rebinding in an index
+tests/programs/nested_update.tw: rebinding a record root in an index
+tests/programs/nested_update.tw: index variables across a suspension
+tests/programs/nested_update.tw: top-level targets across a suspension
+tests/programs/nested_update.tw: nested statements and sharing
+tests/programs/never_completes.tw: return in every place
+tests/programs/never_completes.tw: break in every place
+tests/programs/never_completes.tw: continue in every place
+tests/programs/never_completes.tw: a call that never returns in every place
+tests/programs/never_completes.tw: constant conditions
+tests/programs/never_completes.tw: operands
+tests/programs/never_completes.tw: types that no value determines
+tests/programs/never_completes.tw: loops
+tests/programs/never_completes.tw: functions that never return, as values
+tests/programs/never_completes.tw: functions used before they are checked
+tests/programs/never_completes.tw: top-level variables
+tests/programs/never_completes.tw: assigned parts of a value that never arrives
+tests/programs/never_types.tw: a function that never completes
+tests/programs/never_types.tw: written type arguments
+tests/programs/never_types.tw: inferred type arguments
+tests/programs/never_types.tw: a variable bound again
+tests/programs/never_types.tw: other holders bound again
+tests/programs/never_types.tw: a type does not depend on the place
+tests/programs/never_types.tw: a result that never returns
+tests/programs/never_types.tw: a chain of functions that never return
+tests/programs/never_types.tw: imported values that never return
+tests/programs/never_types.tw: a top-level value known late
+tests/programs/never_types.tw: a name hidden by another variable
+tests/programs/never_types.tw: a loop condition that never completes
+tests/programs/never_types.tw: a variable used at two types
+tests/programs/number_rules.tw: overflow, division and remainders
+tests/programs/number_rules.tw: divisions that trap
+tests/programs/number_rules.tw: gather traps on an index out of range
+tests/programs/number_rules.tw: slice traps on bounds out of range
+tests/programs/open_operators.tw: the values are right
+tests/programs/open_operators.tw: the result of a function
+tests/programs/open_operators.tw: bitwise operators in a statement
+tests/programs/open_operators.tw: a short form as the other operand
+tests/programs/open_results.tw: each use has its own type
+tests/programs/open_results.tw: any part of a result can be open
+tests/programs/open_results.tw: functions as values
+tests/programs/open_results.tw: a part that nothing depends on
+tests/programs/open_results.tw: functions that never return
+tests/programs/open_results.tw: top-level values
+tests/programs/open_results.tw: types that take many rounds
+tests/programs/open_results.tw: type parameters with unusual names
+tests/programs/operand_order.tw: call arguments
+tests/programs/operand_order.tw: callee
+tests/programs/operand_order.tw: operators
+tests/programs/operand_order.tw: method receivers
+tests/programs/operand_order.tw: record, tuple, vector and variant literals
+tests/programs/operand_order.tw: string interpolation
+tests/programs/operand_order.tw: index bases, ranges and conditions
+tests/programs/operand_order.tw: updates in a later operand
+tests/programs/operand_order.tw: update statements
+tests/programs/operand_order.tw: nesting and control flow
+tests/programs/operand_order.tw: parameters
+tests/programs/operand_order.tw: numbers across a suspension
+tests/programs/operand_order.tw: vectors across a suspension
+tests/programs/operand_order.tw: suspension in top-level code
+tests/programs/own_cell.tw: a change of the cell is an error
+tests/programs/own_cell.tw: everything else is allowed
+tests/programs/param_thaw_runtime.tw: a read out of bounds stops the program
+tests/programs/param_thaw_runtime.tw: a write out of bounds stops the program
+tests/programs/rebinding_rules.tw: target without a variable
+tests/programs/rebinding_rules.tw: valid rebinding
+tests/programs/rebinding_rules.tw: tuple rebinding
+tests/programs/receiver_shorthand.tw: the method can stand on the next line
+tests/programs/record_results.tw: a result that is only read is not made
+tests/programs/record_results.tw: a result that is needed is made once, by the caller
+tests/programs/record_results.tw: a record that exists is returned as it is
+tests/programs/record_results.tw: a call as the last step does not fill the stack
+tests/programs/records_in_variables.tw: a record that nothing needs whole is not made
+tests/programs/records_in_variables.tw: only the ways that need a record make it
+tests/programs/records_in_variables.tw: a loop makes no record for its next round
+tests/programs/records_in_variables.tw: a record that is needed whole is made once
+tests/programs/return_call.tw: without a result
+tests/programs/return_call.tw: with a result
+tests/programs/return_call.tw: new vectors
+tests/programs/return_call.tw: functions that never return
+tests/programs/return_call.tw: in branches
+tests/programs/return_call.tw: in loops
+tests/programs/return_call.tw: small helpers in loops
+tests/programs/return_call.tw: function values
+tests/programs/return_call.tw: function values in top-level variables
+tests/programs/return_call.tw: generic functions
+tests/programs/return_call.tw: self calls
+tests/programs/return_call.tw: defer, try and builtin functions
+tests/programs/return_through_function_value.tw: last statement
+tests/programs/return_through_function_value.tw: last expression without return
+tests/programs/return_through_function_value.tw: bound and then returned
+tests/programs/return_through_function_value.tw: inside the last if
+tests/programs/return_through_function_value.tw: inside the last case
+tests/programs/return_through_function_value.tw: inside the last cond
+tests/programs/return_through_function_value.tw: inside a loop
+tests/programs/return_through_function_value.tw: inside a nested closure
+tests/programs/return_through_function_value.tw: after a defer
+tests/programs/return_through_function_value.tw: generic functions
+tests/programs/return_through_function_value.tw: builtin function values
+tests/programs/return_through_function_value.tw: vectors built on another path
+tests/programs/return_through_function_value.tw: bound branches without calls
+tests/programs/return_through_function_value.tw: deep mutual recursion
+tests/programs/return_through_function_value.tw: void operands keep their effects
+tests/programs/return_through_function_value.tw: operands that never complete
+tests/programs/semantic_control_flow.tw: nothing after a break or return runs
+tests/programs/short_forms.tw: any element of a vector literal gives the type
+tests/programs/short_forms.tw: the type can be given for a part inside
+tests/programs/short_forms.tw: any branch gives the type
+tests/programs/short_forms.tw: operands and arguments give each other's type
+tests/programs/short_forms.tw: the results of a function give each other's type
+tests/programs/short_forms.tw: a part that never completes gives no type
+tests/programs/short_forms.tw: evaluation order
+tests/programs/short_forms.tw: the body of a generic function gives its result type
+tests/programs/short_forms.tw: a caller does not give a generic function its result type
+tests/programs/short_forms.tw: statements in an arm use the types of other arms
+tests/programs/top_level_capture.tw: straight-line rebinding
+tests/programs/top_level_capture.tw: index update
+tests/programs/top_level_capture.tw: field update
+tests/programs/top_level_capture.tw: dict update
+tests/programs/top_level_capture.tw: nested update
+tests/programs/top_level_capture.tw: rebinding inside if
+tests/programs/top_level_capture.tw: rebinding inside case
+tests/programs/top_level_capture.tw: rebinding inside for
+tests/programs/top_level_capture.tw: rebinding inside a bare block
+tests/programs/top_level_capture.tw: a block-local copy keeps its value
+tests/programs/top_level_capture.tw: closures passed to functions and stored
+tests/programs/top_level_capture.tw: several closures over one variable
+tests/programs/top_level_capture.tw: nested closures
+tests/programs/top_level_capture.tw: closures created in loops
+tests/programs/top_level_capture.tw: named functions read the current value
+tests/programs/top_level_capture.tw: a closure that replaces itself calls the old one
+tests/programs/top_level_capture.tw: cells stay shared
+tests/programs/top_level_capture.tw: updates do not leak through sharing
+tests/programs/top_level_capture.tw: captured types
+tests/programs/top_level_capture.tw: imported variables
+tests/programs/top_level_capture.tw: defer keeps values from its statement
+tests/programs/top_level_capture.tw: closures created by a defer
+tests/programs/top_level_capture.tw: a defer that binds the name of its capture
+tests/programs/top_level_capture.tw: defers in top-level blocks
+tests/programs/top_level_capture.tw: tasks that outlive an update
+tests/programs/top_level_capture.tw: a long block after a closure
+tests/programs/top_level_function_reads.tw: assignment
+tests/programs/top_level_function_reads.tw: new binding of the same type
+tests/programs/top_level_function_reads.tw: rebinding in blocks and loops
+tests/programs/top_level_function_reads.tw: vectors
+tests/programs/top_level_function_reads.tw: records, dicts and strings
+tests/programs/top_level_function_reads.tw: functions called through others
+tests/programs/top_level_function_reads.tw: top-level closures still capture
+tests/programs/top_level_function_reads.tw: function values
+tests/programs/top_level_function_reads.tw: destructured names
+tests/programs/top_level_function_reads.tw: a name reused at another type
+tests/programs/top_level_function_reads.tw: an annotated last binding
+tests/programs/top_level_function_reads.tw: reads before the first binding
+tests/programs/top_level_function_reads.tw: a diverging assignment
+tests/programs/top_level_function_reads.tw: a task reads the current value
+tests/programs/top_level_function_reads.tw: imported modules
+tests/programs/top_level_function_reads.tw: an imported name reused at another type
+tests/programs/top_level_statements.tw: a function can tell a type
+tests/programs/top_level_statements.tw: a statement can tell a type
+tests/programs/top_level_statements.tw: a function uses a later value
+tests/programs/top_level_statements.tw: a function whose result is known
+tests/programs/top_level_statements.tw: a name that is bound twice
+tests/programs/type_param_order.tw: a chain of bounds
+tests/programs/type_param_order.tw: a call from a function with the same bounds
+tests/programs/type_param_order.tw: indexed assignment
+tests/programs/type_param_order.tw: iteration
+tests/programs/type_param_order.tw: a type with its own method
+tests/programs/value_alias.tw: a value assigned to a second name is not updated in place through either
+tests/programs/value_alias.tw: a value that is read some rounds of a loop later is not updated in place
+tests/programs/value_alias.tw: a branch result that still has another name is not updated in place
+tests/programs/value_alias.tw: neither version of a persistently updated value is updated in place
+tests/programs/value_alias.tw: a helper returning its parameter or a shared value does not return ownership
+tests/programs/value_alias.tw: a builder started from a value in use does not make its result exclusive
+tests/programs/value_alias.tw: no version of a vector shows an update made to another version
+tests/programs/value_alias.tw: how a vector is stored never shows, whatever its length and element type
+tests/programs/value_alias.tw: a vector that grows and shrinks shows neither old elements nor another version's
+tests/programs/value_alias.tw: a collected vector has the elements of its loop, however the loop ends
+tests/programs/value_alias.tw: a collected vector of any type of element can be changed, cut and joined
+tests/programs/value_alias.tw: a vector that only loops append to is still not changed for its other names
+tests/programs/value_alias.tw: a string that grows in a loop has its parts in order, and no other string changes
+tests/programs/value_alias.tw: loops at the top level change variables that others read
+tests/programs/value_alias.tw: only so many variables of the module become locals
+tests/programs/value_alias.tw: loops at the top level change variables that are read through another module
+tests/programs/value_alias.tw: loops at the top level change variables that tasks read
+tests/programs/value_alias.tw: a vector that grew ends after its last element
+tests/programs/value_alias.tw: a vector kept in another value keeps its content and its versions
+tests/programs/value_alias.tw: bytes survive the way into strings, files and digests and back
+tests/programs/value_alias.tw: a value whose earlier name is dead is updated correctly
+tests/programs/value_discarding.tw: values of every layout, once and in order
+tests/programs/value_discarding.tw: tasks
+tests/programs/value_discarding.tw: tail calls
+tests/programs/vector_repr_agreement.tw: a vector rebound to a boxed result
+tests/programs/vector_repr_agreement.tw: an updated copy leaves the original alone
+tests/programs/vector_repr_agreement.tw: reads and bulk operations on an updated copy
+tests/programs/vector_repr_agreement.tw: record fields and variant payloads
+tests/programs/vector_repr_agreement.tw: nested closures
+tests/programs/vector_repr_agreement.tw: arguments, returns, branches and loops
+tests/programs/vector_repr_agreement.tw: tuple patterns at every depth
+tests/programs/vector_versions.tw: elements that are null references
+tests/programs/vector_versions.tw: who shares an array, and what it keeps
+tests/programs/vector_versions.tw: an owner grows and shrinks in place
+tests/programs/void_payload.tw: the program that stage0 runs too prints what is expected
+tests/programs/void_payload.tw: a payload starts on the line of its variant
+tests/programs/void_payload.tw: goes through tasks and channels

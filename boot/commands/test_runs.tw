@@ -1,0 +1,75 @@
+//! How `twk test` runs what is chosen, and how each test went. `twk` with Deno or Node runs Wasm, and the native one builds native
+//! programs, see `native_tests`. What is shown of it is the same, and in `test`.
+
+use @std.proc
+
+use commands.linked.{linked_for_wasm, linked_tests}
+use commands.native_tests
+use commands.test_outcome.{Outcome, outcome}
+use compiler.pipeline.{LinkedProgram}
+use compiler.test_blocks.{Chosen}
+use lib.argparse.app.{ParseResult}
+
+/// Runs these tests, and gives how each of them went, in their order. `labels` are for who interrupts them. None if the program cannot
+/// be compiled, and then this has said why.
+pub fn of_blocks(root: String, chosen: Chosen, labels: Vector<String>, parsed: ParseResult) Iterator<
+  Outcome,
+>? {
+  if !proc.runs_wasm() {
+    return native_tests.of_blocks(root, chosen, labels, parsed)
+  }
+
+  program := try ready(fn() { linked_tests(root, chosen) }, ["test"])
+  .Some(
+    Iterator.unfold(
+      0,
+      fn(i) {
+        if i < labels.len() {
+          .Yield(run(program, i, labels[i]), i + 1)
+        } else {
+          .Done
+        }
+      },
+    ),
+  )
+}
+
+/// Runs a test program, whose arguments begin with its path.
+pub fn of_program(file: String, argv: Vector<String>, label: String, parsed: ParseResult) Outcome? {
+  if !proc.runs_wasm() {
+    return native_tests.of_program(file, argv, label, parsed)
+  }
+
+  program := try ready(fn() { linked_for_wasm(file) }, argv)
+  .Some(run(program, whole_program, label))
+}
+
+// ── On Wasm ─────────────────────────────────────────────────────────
+
+// The host runs each test in a new instance of the program, and outside of this process, so that nothing in a
+// test can end or change it.
+extern twinkle_runtime {
+  // Makes a program ready to run, and gives its number: the module, the arguments of the program, and the folder of its sources.
+  fn test_program(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int
+  // Runs the program for one of its tests, or as `whole_program`. The name is for who interrupts it. The result has the parts of `Outcome`.
+  fn run_test(program: Int, test: Int, name: String) Vector<String>
+}
+
+whole_program := -1
+
+fn run(program: Int, test: Int, name: String) Outcome {
+  parts := twinkle_runtime.run_test(program, test, name)
+  outcome(parts[0], parts[1], parts[2], parts[3])
+}
+
+// Compiles a program and makes it ready to run. Gives its number, or none after telling why there is none. While the tests run, the
+// compiler keeps nothing else of them.
+fn ready(linked: fn() LinkedProgram?, argv: Vector<String>) Int? {
+  (bytes, source_root) := try written(linked)
+  .Some(twinkle_runtime.test_program(bytes, argv, source_root))
+}
+
+fn written(linked: fn() LinkedProgram?) (Vector<Byte>, String)? {
+  program := try linked()
+  .Some((program.emit_wasm(), program.project_root))
+}

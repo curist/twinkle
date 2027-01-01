@@ -15,13 +15,13 @@
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom}
 use compiler.builder_region_detect.{atom_is_local, expr_references, op_references_deep}
-use compiler.builtins
 use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.elem_family.{elem_family_suffix, mutvec_families}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{next_local_id}
 use compiler.opt.use_count.{count_uses}
+use compiler.parts
 use lib.source.span
 
 pub type MutVecProducer = { CollectSeed, MakeSeed, ArrayLitSeed }
@@ -69,20 +69,20 @@ type OpIds = .{
 fn typed_freeze_ids(b: BuiltinRegistry) Dict<String, Int> {
   out: Dict<String, Int> = Dict.new()
   for f in mutvec_families() {
-    out[f.suffix] = builtins.id(b, "vector$builder_freeze${f.suffix}").id
+    out[f.suffix] = b.id("vector$builder_freeze${f.suffix}").id
   }
   out
 }
 
 fn resolve_ids(b: BuiltinRegistry) OpIds {
   .{
-    set_unsafe: builtins.id(b, "vector$set_unsafe"),
-    append: builtins.id(b, "vector$append"),
-    len: builtins.id(b, "vector$len"),
-    make: builtins.id(b, "vector$make"),
-    builder_new: builtins.id(b, "vector$builder_new"),
-    builder_push: builtins.id(b, "vector$builder_push"),
-    freeze_box: builtins.id(b, "vector$builder_freeze"),
+    set_unsafe: b.id("vector$set_unsafe"),
+    append: b.id("vector$append"),
+    len: b.id("vector$len"),
+    make: b.id("vector$make"),
+    builder_new: b.id("vector$builder_new"),
+    builder_push: b.id("vector$builder_push"),
+    freeze_box: b.id("vector$builder_freeze"),
     typed_freeze: typed_freeze_ids(b),
   }
 }
@@ -548,13 +548,13 @@ type MutVecIds = .{
 
 fn resolve_mutvec_ids(b: BuiltinRegistry, suffix: String) MutVecIds {
   .{
-    new: builtins.id(b, "vector$__mutvec_new${suffix}"),
-    make: builtins.id(b, "vector$__mutvec_make${suffix}"),
-    push: builtins.id(b, "vector$__mutvec_push${suffix}"),
-    set: builtins.id(b, "vector$__mutvec_set${suffix}"),
-    get: builtins.id(b, "vector$__mutvec_get${suffix}"),
-    len: builtins.id(b, "vector$__mutvec_len${suffix}"),
-    freeze: builtins.id(b, "vector$__mutvec_freeze${suffix}"),
+    new: b.id("vector$__mutvec_new${suffix}"),
+    make: b.id("vector$__mutvec_make${suffix}"),
+    push: b.id("vector$__mutvec_push${suffix}"),
+    set: b.id("vector$__mutvec_set${suffix}"),
+    get: b.id("vector$__mutvec_get${suffix}"),
+    len: b.id("vector$__mutvec_len${suffix}"),
+    freeze: b.id("vector$__mutvec_freeze${suffix}"),
   }
 }
 
@@ -902,25 +902,11 @@ fn rewrite_func(f: AnfFunctionDef, regions: Vector<MutVecRegion>, ids: OpIds, b:
   f
 }
 
-fn regions_for(all: Vector<MutVecRegion>, func_id: FuncId) Vector<MutVecRegion> {
-  out: Vector<MutVecRegion> = []
-  for r in all {
-    if r.func_id.id == func_id.id {
-      out = .append(r)
-    }
-  }
-  out
-}
-
 // Rewrite every claimed MutVec region in the module to its flat mutable form.
 // Pure ANF->ANF transform, run immediately before builder_region.rewrite_module
 // before builder_region. Unclaimed code is byte-identical.
 pub fn rewrite_module(m: AnfModule, b: BuiltinRegistry) AnfModule {
   ids := resolve_ids(b)
-  regions := detect_regions(m, b)
-  result := m
-  result.functions = collect f in m.functions {
-    rewrite_func(f, regions_for(regions, f.func_id), ids, b)
-  }
-  result
+  m.functions = parts.map(m.functions, fn(f) { rewrite_func(f, detect_in_func(f, ids), ids, b) })
+  m
 }

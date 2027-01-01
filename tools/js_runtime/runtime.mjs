@@ -17,6 +17,7 @@
 // The bridge module is embedded (base64) rather than loaded from disk/network,
 // so every entry point gets it with the runtime. See tools/generate_bridge_bytes.mjs.
 import { bridgeBytes } from "./bridge_bytes.mjs";
+import { openHttp } from "./http_client.mjs";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -27,14 +28,71 @@ const RESULT_OK = 0;
 const RESULT_ERR = 1;
 
 // ---------------------------------------------------------------------------
-// HostExit
+// The end of a program
 // ---------------------------------------------------------------------------
 
+/** What `proc.exit` throws, to leave the code that called it. */
 export class HostExit extends Error {
   constructor(code) {
     super(`host.exit(${code})`);
     this.name = "HostExit";
     this.code = code;
+  }
+}
+
+/** The number of a test that stands for the whole program, with all that it does by itself. */
+const WHOLE_PROGRAM = -1;
+
+/**
+ * What `proc.exit` throws in a test where that is a failure to show with its place, and no HostExit. A test block has to reach its
+ * end, whatever the code is. A test program can say with a code that it has failed. Only at its end it has run all of its
+ * tests, so no code can say that all is well.
+ */
+class EndOfTest extends Error {
+  constructor(code, test) {
+    super(test === WHOLE_PROGRAM
+      ? `proc.exit(${code}) ended the test program, which skips the tests that are left. ` +
+        "When all tests are done, let the program run to its end instead"
+      : `proc.exit(${code}) ended the program before the end of the test`);
+    this.name = "EndOfTest";
+  }
+}
+
+/**
+ * The end of one program, which comes once: with `proc.exit`, or when its result is known. This process may go
+ * on after it, but nothing of the program does. Its tasks get no turn any more, and what they wait for is given up, as
+ * that would keep the process from ending.
+ */
+class ProgramEnd {
+  reached = false;
+  exit = null; // what `proc.exit` threw, if the program ended with it: a HostExit, or an EndOfTest
+  // What a `try` outside of functions met. The program goes on only for its `defer`s, and whatever they do, this is why it ends.
+  failedTry = null;
+  #waits = new Set();
+
+  /** Calls `giveUp` at the end, unless the function that this returns is called before. */
+  onEnd(giveUp) {
+    if (this.reached) giveUp();
+    else this.#waits.add(giveUp);
+    return () => this.#waits.delete(giveUp);
+  }
+
+  reach(exit = null) {
+    if (this.reached) return;
+    this.reached = true;
+    this.exit = this.failedTry ?? exit;
+    for (const giveUp of this.#waits) giveUp();
+    this.#waits.clear();
+  }
+
+  /** Why the program ended, if `thrown` came out of it. */
+  reason(thrown) {
+    return this.failedTry ?? this.exit ?? thrown;
+  }
+
+  /** For code that can still be called from outside, or goes on after a call of the host. */
+  check() {
+    if (this.exit) throw this.exit;
   }
 }
 
@@ -88,12 +146,26 @@ function makeResultErr(b, value) {
   return b.variant_new(RESULT_TYPE_ID, RESULT_ERR, payload);
 }
 
-// What @std.fs gets for a failed file operation: a fixed word for the errors that
-// it has a case for (FsError), otherwise the message.
-function fsFailure(e) {
+// The fixed word for an error that the library has a case for.
+function wordFor(e) {
   if (e?.code === "ENOENT") return "not-found";
   if (e?.code === "EACCES" || e?.code === "EPERM") return "permission-denied";
-  return e?.message || String(e);
+}
+
+// What @std.fs gets for a failed file operation: such a word, or the reason. The library knows the path, so of
+// "ENOTDIR: not a directory, open 'a/b'" only the middle is left.
+function fsFailure(e) {
+  const message = e?.message || String(e);
+  return wordFor(e) ?? /^[A-Z0-9]+: ([^,]*)/.exec(message)?.[1] ?? message;
+}
+
+// The same for a program that did not start, with the whole message.
+const spawnFailure = (e) => wordFor(e) ?? (e?.message || String(e));
+
+// An operation that not every host has.
+function fsOperation(host, name) {
+  if (!host[name]) throw new Error(`files here do not have the operation "${name}"`);
+  return host[name].bind(host);
 }
 
 // Runs a file operation that has no result. "" means that it went well.
@@ -301,26 +373,44 @@ function importListFromExternMeta(externMeta) {
  * set for exactly as long as an export runs, which nothing can interrupt but calls that the
  * host makes itself. While other code of the library is suspended it is not set for that code.
  */
-function makeLibraryCalls(wasmBytes) {
+function makeLibraryCalls(wasmBytes, end) {
   const { flag, set_flag } = new WebAssembly.Instance(new WebAssembly.Module(exportFlagBytes)).exports;
   let layout;
   return {
+    end,
     inExport: false,
     callsHost: false, // whether the library has externs, or other imports that may suspend
     scheduler: null, // of its tasks, if it has any
+    mayExit: false, // whether it has `proc.exit`
+    // Gives the cells that are being updated, and puts others in their place. Only libraries with `Cell.update` have it.
+    swapUpdates: null,
 
     // The same function for calls from outside.
     asExport(fn) {
-      const { scheduler } = this;
-      if (!this.callsHost && !scheduler) return fn;
+      const { scheduler, swapUpdates } = this;
+      if (!this.callsHost && !scheduler && !swapUpdates && !this.mayExit) return fn;
+      // An error leaves the cells that the export was updating, and the host may go on after it.
+      const runExport = swapUpdates
+        ? (f, args) => {
+          const before = swapUpdates(null);
+          swapUpdates(before);
+          try {
+            return f(...args);
+          } catch (e) {
+            swapUpdates(before);
+            throw e;
+          }
+        }
+        : (f, args) => f(...args);
       return (...args) => {
+        end.check();
         // The host calls an export while another one waits for it.
-        if (this.inExport) return fn(...args);
+        if (this.inExport) return runExport(fn, args);
         // In this order the two stay in step if there is no stack left to set the flag.
         set_flag(1);
         this.inExport = true;
         try {
-          return fn(...args);
+          return runExport(fn, args);
         } finally {
           set_flag(0);
           this.inExport = false;
@@ -583,6 +673,7 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
     };
     let plain = (...args) => {
       const result = fn.apply(recv, marshalArgs(args));
+      library?.end.check();
       if (result instanceof Promise) refusePromise(result);
       return marshalReturn(result, ret);
     };
@@ -590,6 +681,7 @@ function bridgeExternImports(importList, hostImports, b, jspi = false, imports =
       // It stands in for a call that may suspend, which waits for any object with `then`.
       plain = (...args) => {
         const result = fn.apply(recv, marshalArgs(args));
+        library.end.check();
         if (typeof result === "object" && typeof result?.then === "function") refusePromise(result);
         return marshalReturn(result, ret);
       };
@@ -692,6 +784,15 @@ function write(stream, text) {
   stream.write(text);
 }
 
+/** Ends the program if a `try` outside of functions has failed. */
+function endAfterTry(runtime) {
+  const failure = runtime.end.failedTry;
+  if (!failure) return;
+  if (!runtime.suppressErrorPrint) write(runtime.stderr, `${failure.message}\n`);
+  runtime.end.reach(failure);
+  throw failure;
+}
+
 function makeHostImports(b, runtime) {
   const ensureHostBuffer = (needed = 0) => {
     const state = runtime.hostBuffer ??= { bytes: new Uint8Array(1024 * 1024), next: 8 };
@@ -705,6 +806,16 @@ function makeHostImports(b, runtime) {
   };
   const hostBufOffset = (ptr, off) => Number(ptr) + Number(off);
 
+  // The path of what the host has made in the folder `aboveRef`.
+  const newTemporary = (operation, aboveRef) => {
+    const above = runtime.host.resolvePath(runtime.cwd, decodeString(b, aboveRef));
+    try {
+      return makeResultOk(b, encodeString(b, fsOperation(runtime.host, operation)(above)));
+    } catch (e) {
+      return makeResultErr(b, encodeString(b, fsFailure(e)));
+    }
+  };
+
   // Every host capability lives under a single import namespace,
   // "twinkle_runtime": the compiler-emitted core builtins (console I/O,
   // f64_to_string, numeric parsing, the stage0 linear-memory buffer shim) and
@@ -714,6 +825,8 @@ function makeHostImports(b, runtime) {
     // The form in which values cross. Programs import it and never call it; see
     // checkHostAbi.
     [HOST_ABI]: () => {},
+    // A library imports this if an export has a record with one field, see heldDesc.
+    one_field_records: () => {},
 
     // --- Console I/O ---
     print: (s) => write(runtime.stdout, decodeString(b, s)),
@@ -725,8 +838,7 @@ function makeHostImports(b, runtime) {
       // boundary: try_await may recover it, while unrecovered failures still
       // reject the enclosing run. Top-level direct-runtime errors retain the
       // existing write-then-throw behavior.
-      const inSpawnedTask = runtime.scheduler?.current !== undefined
-        && runtime.scheduler.current !== 0;
+      const inSpawnedTask = runtime.scheduler?.isInSpawnedTask();
       if (!runtime.suppressErrorPrint && !inSpawnedTask) write(runtime.stderr, msg + "\n");
       const err = new Error("host.error: " + msg);
       err.twinkleMessage = msg; // raw message for the trap renderer
@@ -801,10 +913,24 @@ function makeHostImports(b, runtime) {
     cwd: () => encodeString(b, runtime.cwd),
     is_terminal: (fd) => runtime.host.isTerminal?.(Number(fd), runtime) ? 1 : 0,
     exit: (code) => {
-      const c = typeof code === "bigint" ? Number(code) : code;
-      throw new HostExit(c);
+      // The system keeps only the lowest byte of the code.
+      const isSuccess = BigInt.asUintN(8, code) === 0n;
+      const test = runtime.testRun?.test;
+      const isFailure = test !== undefined && (test !== WHOLE_PROGRAM || isSuccess);
+      const exit = isFailure ? new EndOfTest(code, test) : new HostExit(Number(code));
+      endAfterTry(runtime);
+      runtime.end.reach(exit);
+      throw exit;
     },
+    // --- `try` outside of functions, where nobody receives the error ---
+    // The place of the `try` is only known now. The program ends when its `defer`s have run.
+    try_failed: (messageRef) => {
+      const message = decodeString(b, messageRef);
+      runtime.end.failedTry = Object.assign(new Error(message), { twinkleMessage: message });
+    },
+    end_after_try: () => endAfterTry(runtime),
     now: () => performance.now(),
+    unix_ms: () => BigInt(Date.now()),
 
     // --- Random numbers ---
     // The secrets of the hash of dict keys. Without a source of good random numbers there is
@@ -820,26 +946,44 @@ function makeHostImports(b, runtime) {
     sleep: (_ms) => {
       throw new Error("twinkle_runtime.sleep requires the async JSPI runtime");
     },
-    run_wasm: (bytesRef, argvRef, srcRootRef) => {
-      const childBytes = decodeByteArray(b, bytesRef);
-      const childArgv = decodeStringArray(b, argvRef);
-      const [programPath, ...guestArgs] = childArgv;
-      const sourceRoot = srcRootRef === undefined ? "" : decodeString(b, srcRootRef);
-      const exitCode = runWasmBytes(childBytes, {
-        programPath: programPath ?? "<memory>.wasm",
-        guestArgs,
-        cwd: runtime.cwd,
-        env: runtime.env,
-        stdout: runtime.stdout,
-        stderr: runtime.stderr,
-        imports: runtime.imports,
-        host: runtime.host,
-        // Forward the renderer so a further-nested run_wasm renders its own
-        // child against the right module (each level scopes its own handler).
-        rendererWasm: runtime.rendererWasm,
-        childTrapHandler: makeChildTrapHandler(runtime, sourceRoot),
-      });
-      return BigInt(exitCode);
+    run_process: () => {
+      throw new Error("proc.run needs a runtime where a program can wait (JSPI), and does not work in a library");
+    },
+    runs_wasm: () => 1,
+    // For the native `twk test`, whose programs split into a process for each test.
+    start_tests: () => {
+      throw new Error("only a native program can start native tests");
+    },
+    next_result: () => {
+      throw new Error("only a native program can start native tests");
+    },
+    // For the native `twk run`.
+    become_program: () => {
+      throw new Error("only a native program can hand over to another one");
+    },
+    run_wasm: (...refs) => {
+      const [bytes, opts] = childProgram(b, runtime, refs);
+      return BigInt(runWasmBytes(bytes, opts));
+    },
+
+    // --- Tests ---
+    // For `twk test`: makes a program ready for any number of runs, and gives its number.
+    test_program: (bytesRef, argvRef, srcRootRef) => {
+      const [programPath, ...guestArgs] = decodeStringArray(b, argvRef);
+      const program = { programPath, guestArgs, cwd: runtime.cwd, env: runtime.env, sourceRoot: decodeString(b, srcRootRef) };
+      runtime.testPrograms.push([decodeByteArray(b, bytesRef), program]);
+      return BigInt(runtime.testPrograms.length - 1);
+    },
+    run_test: () => {
+      throw new Error("tests run in a process of their own, which cannot be started here");
+    },
+    // For a program that runs as a test: which of its tests it should run.
+    chosen_test: () => BigInt(runtime.testRun?.test ?? WHOLE_PROGRAM),
+    // For the end of all suites. Whether somebody else tells the user.
+    tests_ran: (passed, failed, leftOut) => {
+      if (runtime.testRun?.test !== WHOLE_PROGRAM) return 0;
+      runtime.testRun.counts = `${passed} ${failed} ${leftOut}`;
+      return 1;
     },
 
     // --- File system (routed through the injected host adapter) ---
@@ -899,6 +1043,40 @@ function makeHostImports(b, runtime) {
         return makeStringArray(b, [fsFailure(e)]);
       }
     },
+    rename: (fromRef, toRef) => {
+      const [from, to] = [fromRef, toRef].map((ref) => runtime.host.resolvePath(runtime.cwd, decodeString(b, ref)));
+      return fsStatus(b, () => fsOperation(runtime.host, "rename")(from, to));
+    },
+    remove: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      return fsStatus(b, () => fsOperation(runtime.host, "remove")(filePath));
+    },
+    // The status, and the entry that it is about, as a path from the given one on. "" for that one itself.
+    remove_all: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      try {
+        fsOperation(runtime.host, "removeAll")(filePath);
+        return makeStringArray(b, ["", ""]);
+      } catch (e) {
+        return makeStringArray(b, [fsFailure(e), e.entry ?? ""]);
+      }
+    },
+    make_temp_dir: (aboveRef) => newTemporary("makeTempDir", aboveRef),
+    make_temp_file: (aboveRef) => newTemporary("makeTempFile", aboveRef),
+    touch: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      return fsStatus(b, () => fsOperation(runtime.host, "touch")(filePath));
+    },
+    // The status, the kind as in read_dir, the size in bytes, and the last change in seconds since 1970.
+    file_info: (pathRef) => {
+      const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
+      try {
+        const { kind, size, modified } = fsOperation(runtime.host, "info")(filePath);
+        return makeStringArray(b, ["", kind, `${size}`, `${modified}`]);
+      } catch (e) {
+        return makeStringArray(b, [fsFailure(e)]);
+      }
+    },
     exists: (pathRef) => {
       const filePath = runtime.host.resolvePath(runtime.cwd, decodeString(b, pathRef));
       return runtime.host.exists(filePath) ? 1 : 0;
@@ -953,9 +1131,94 @@ function makeHostImports(b, runtime) {
     stderr_write_bytes: (bytesRef) => {
       runtime.stderr.write(decodeByteArray(b, bytesRef));
     },
+
+    // --- TCP connections (@std.net) ---
+    // Those that may wait are replaced where programs can: see netWaits.
+    net_listen: () => makeResultErr(b, encodeString(b, noNet(runtime))),
+    net_connect: () => makeResultErr(b, encodeString(b, noNet(runtime))),
+    net_accept: () => 0n,
+    net_read: () => makeResultErr(b, encodeString(b, "closed")),
+    net_write: () => encodeString(b, "closed"),
+    net_port: (id) => BigInt(runtime.net?.port(Number(id)) ?? 0),
+    net_stop: (id) => { runtime.net?.close(Number(id)); },
+    net_close: (id) => { runtime.net?.close(Number(id)); },
+
+    // --- Calls to other servers (@std.http.client) ---
+    // The first two are replaced where programs can wait: see httpWaits.
+    http_open: () => makeStringArray(b, ["failed", "HTTP calls need WebAssembly JSPI, which this engine does not have; Node.js 26 has it"]),
+    http_read: () => makeResultErr(b, encodeString(b, "the reply is closed")),
+    http_close: (id) => { runtime.http?.close(Number(id)); },
   };
 
   return { twinkle_runtime };
+}
+
+// Why a program gets no connection.
+const noNet = (runtime) => runtime.host.openNet
+  ? "TCP connections need WebAssembly JSPI, which this engine does not have; Node.js 26 has it"
+  : "there are no TCP connections here: browsers do not let programs have any";
+
+// The functions of @std.net that return a Promise. The host adapter does the work (node_net.mjs).
+function netWaits(b, runtime) {
+  if (!runtime.host.openNet) return {};
+  let opening; // one for the program, also if two tasks need it at the same time
+  const net = async () => {
+    opening ??= runtime.host.openNet().then((opened) => {
+      runtime.net = opened;
+      runtime.end.onEnd(() => opened.end());
+    });
+    await opening;
+    if (runtime.end.reached) await new Promise(() => {});
+    return runtime.net;
+  };
+  const opened = (result) => result.failure === undefined
+    ? makeResultOk(b, encodeString(b, String(result)))
+    : makeResultErr(b, encodeString(b, result.failure));
+  return {
+    async net_listen(host, port) {
+      const name = decodeString(b, host);
+      return opened(await (await net()).listen(name, Number(port)));
+    },
+    async net_connect(host, port, ms) {
+      const name = decodeString(b, host);
+      return opened(await (await net()).connect(name, Number(port), Number(ms)));
+    },
+    async net_accept(id) {
+      return BigInt(await (await net()).accept(Number(id)));
+    },
+    async net_read(id, max, ms) {
+      const result = await (await net()).read(Number(id), Number(max), Number(ms));
+      return typeof result === "string"
+        ? makeResultErr(b, encodeString(b, result))
+        : makeResultOk(b, makeByteArray(b, result));
+    },
+    async net_write(id, bytes, ms) {
+      const copy = decodeByteArray(b, bytes);
+      return encodeString(b, await (await net()).write(Number(id), copy, Number(ms)));
+    },
+  };
+}
+
+// The functions of @std.http.client that return a Promise. Every host has `fetch`, so none has to do anything for them.
+function httpWaits(b, runtime) {
+  return {
+    async http_open(method, url, headers, body, ms) {
+      if (!runtime.http) {
+        const opened = runtime.http = openHttp();
+        runtime.end.onEnd(() => opened.end());
+      }
+      const said = await runtime.http.open(
+        decodeString(b, method), decodeString(b, url), decodeStringArray(b, headers), decodeByteArray(b, body), Number(ms),
+      );
+      return makeStringArray(b, said);
+    },
+    async http_read(id, ms) {
+      const result = await runtime.http.read(Number(id), Number(ms));
+      return typeof result === "string"
+        ? makeResultErr(b, encodeString(b, result))
+        : makeResultOk(b, makeByteArray(b, result));
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -973,6 +1236,13 @@ function makeHostImports(b, runtime) {
 export function createMemoryHost(initialFiles) {
   const files = initialFiles instanceof Map ? initialFiles : new Map(initialFiles ?? []);
   const norm = (p) => (p.startsWith("/") ? p : "/" + p).replace(/\/+/g, "/");
+  // When each content was first asked about, in seconds. `files` is open to everybody, so a write is not the only way to
+  // change a file. Whoever changes one has to give it a new array.
+  const times = new WeakMap();
+  const modified = (data) => {
+    if (!times.has(data)) times.set(data, Math.floor(Date.now() / 1000));
+    return times.get(data);
+  };
   return {
     files,
     resolvePath(cwd, p) {
@@ -1010,6 +1280,12 @@ export function createMemoryHost(initialFiles) {
       return [...names].sort();
     },
     entryKind(path) { return files.has(norm(path)) ? "f" : "d"; },
+    info(path) {
+      const data = files.get(norm(path));
+      if (data !== undefined) return { kind: "f", size: data.length, modified: modified(data) };
+      if (this.exists(path)) return { kind: "d", size: 0, modified: 0 };
+      throw Object.assign(new Error(`file not found: ${path}`), { code: "ENOENT" });
+    },
     mkdirp() { /* virtual dirs are implicit */ },
     readStdin(_maxBytes, _timeoutMs, runtime) {
       runtime.stdinEof = true;
@@ -1067,6 +1343,7 @@ function makeTaskUnavailableImports() {
     channel_recv_is_value: unavailable,
     channel_recv_value: unavailable,
     channel_close: unavailable,
+    is_same_host_object: unavailable,
   };
 }
 
@@ -1074,10 +1351,55 @@ function makeTaskUnavailableImports() {
 // Cooperative task scheduler (JSPI binding of the abstract suspension intrinsics)
 // ---------------------------------------------------------------------------
 
-// What a task without a result ends with, the i31 of zero.
-const VOID_RESULT = 0;
+/**
+ * What a `Task` or `Channel` of the program holds, in a field that only it refers to. The engine has
+ * one collector for the objects of Wasm and JavaScript, so when the program cannot reach a
+ * task or channel any more, its state is freed with all that is in it.
+ */
+class State {
+  // Older compilers wrote programs that hold a number instead, and the engine asks for it here.
+  [Symbol.toPrimitive]() {
+    throw new Error(
+      "this program was compiled by an older version of Twinkle, whose tasks and channels this " +
+      "runtime does not know. Compile it again",
+    );
+  }
+}
 
-const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: true };
+class TaskState extends State {
+  constructor(number, closure) {
+    super();
+    this.number = number; // in the order in which the tasks were started
+    this.closure = closure; // until it runs
+    this.state = "new"; // then "running", "done" or "failed"
+    this.result = undefined;
+    this.error = null;
+    this.waiters = [];
+    this.awaited = false;
+    this.updates = null; // the cells that it is updating, while others have the turn
+  }
+}
+
+class ChannelState extends State {
+  constructor(capacity) {
+    super();
+    this.capacity = capacity;
+    this.buffer = [];
+    this.sendQ = [];
+    this.recvQ = [];
+    this.closed = false;
+  }
+}
+
+/**
+ * What the scheduler needs of the event loop: a clock in milliseconds that only goes forward, and a call when the loop has had a turn, in
+ * which timers and input get their chance. A timer is the slower way for the second, since hosts make each one wait for a millisecond or
+ * more.
+ */
+const hostEventLoop = {
+  now: () => performance.now(),
+  afterTurn: globalThis.setImmediate ? (f) => setImmediate(f) : (f) => setTimeout(f, 0),
+};
 
 /**
  * The JS host side of Twinkle's stackful Task<T> model. The compiler lowers
@@ -1088,11 +1410,11 @@ const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: 
  *
  * Each task body runs on its own JSPI stack via promising(__task_run). A body
  * suspends by calling a Suspending import that returns a Promise the scheduler
- * controls; resuming = resolving that Promise. All host imports speak plain
- * i32 task ids — JS never constructs or inspects a Task<T> GC struct.
+ * controls; resuming = resolving that Promise. All host imports take and give
+ * the TaskState or ChannelState — JS never inspects a Task<T> GC struct.
  *
  * Concurrency invariant: at most one task has the turn, and scheduler.current is
- * its id. runOne gives the turn by resolving exactly one parked Promise (or
+ * its state. runOne gives the turn by resolving exactly one parked Promise (or
  * starting one body); the task keeps it until it parks, completes or fails.
  *
  * Wasm code is not always on the stack during a turn: a Suspending import that
@@ -1102,50 +1424,46 @@ const CLOSED_CHANNEL = { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: 
  * neither start another task nor conclude that no task has work left, so
  * schedule() does nothing while a turn is held.
  */
-function createTaskScheduler(bridge, library = null) {
-  const TOP = 0;
-  // Upper bound on how long continuous Task.yield()ing may withhold the host
-  // event loop. suspend_yield normally re-schedules via a microtask (cheap), but
-  // a task that yields in a tight loop would then keep the microtask queue
-  // non-empty forever and starve the host's timer/IO (macrotask) phase — pending
-  // stdin never gets read, setTimeout never fires. Forcing a macrotask hop at
-  // least this often lets the event loop service timers and IO between yields.
-  const YIELD_MACROTASK_MS = 4;
+function createTaskScheduler(bridge, end, library = null, eventLoop = hostEventLoop) {
+  // Top-level is a pseudo-task so it can be parked as an await-waiter. It is
+  // "awaited" by definition (its failure is the program's failure).
+  const top = new TaskState(0, null);
+  top.state = "running";
+  top.awaited = true;
+  // How long tasks may run on before the event loop has a turn. One task resumes the next through a microtask, which is cheap, but timers and
+  // input wait until there are no more of these. Tasks that yield, exchange values or call a host that answers at once would never let them.
+  const LONGEST_RUN_MS = 4;
   const s = {
-    nextId: 1,
-    nextChannelId: 1,
-    current: TOP,
+    started: 0, // how many tasks were
+    current: top,
     turnHeld: true, // a task is executing; top-level has the first turn
-    // The program holds a task or channel as a number, so nothing says when it no longer does.
-    // What can be known without an entry has none: a task in neither of the first two maps has
-    // ended without a result, and a channel that is not in the map is closed and empty.
-    tasks: new Map(), // those that have not ended, or have failed
-    results: new Map(), // of the others, by id
-    failures: new Map(), // the failed tasks that nobody has awaited
-    channels: new Map(),
-    runnable: [], // entries: {kind:'start', id} | {kind:'resume', id, fire}
+    // The failed tasks that nobody has awaited. One that the program cannot reach any more stays
+    // here, since JavaScript does not say so, and its failure may have to be reported.
+    failures: new Set(),
+    runnable: [], // entries: {kind:'start', task} | {kind:'resume', task, fire}
     pendingHost: 0, // in-flight timers / stdin reads
     blockedOnTask: 0, // tasks parked awaiting another task
     blockedOnChannel: 0, // tasks parked sending/receiving on a channel
     pumping: false,
     promisingTaskRun: null,
+    // Gives the cells that the running task is updating, and puts others in their place. Only programs with
+    // `Cell.update` have it.
+    swapUpdates: null,
     settled: false,
     topLevelDone: false,
     loaded: false, // the library is loaded, and its exports may start and wake tasks
     doneResolve: null,
     doneReject: null,
-    lastYieldMacrotask: 0, // Date.now() of the last forced macrotask yield hop
+    runningSince: null, // when the first task ran since the event loop had a turn, or null
+    turnIsDue: false, // the next task runs only after that turn
   };
   s.done = new Promise((res, rej) => {
     s.doneResolve = res;
     s.doneReject = rej;
   });
-
-  // Top-level is a pseudo-task so it can be parked as an await-waiter. It is
-  // "awaited" by definition (its failure is the program's failure).
-  s.tasks.set(TOP, {
-    id: TOP, closure: null, state: "running", result: undefined, error: null,
-    waiters: [], awaited: true,
+  s.done.catch(() => {}); // An exit can come before anybody waits for the end.
+  end.onEnd(() => {
+    if (end.exit) settleDone(() => s.doneReject(end.exit));
   });
 
   const asError = (e) => (e instanceof Error ? e : new Error(String(e)));
@@ -1156,7 +1474,7 @@ function createTaskScheduler(bridge, library = null) {
   // only V8's `.message`.
   const tryFailResult = (err) => ({
     kind: "err",
-    message: (err && (err.twinkleMessage ?? err.message)) ?? "runtime error",
+    message: messageOfFailure(err),
   });
 
   function settleDone(fn) {
@@ -1166,7 +1484,7 @@ function createTaskScheduler(bridge, library = null) {
   }
 
   // In the order in which the tasks were started.
-  const unawaitedFailures = () => [...s.failures.values()].sort((a, b) => a.id - b.id);
+  const unawaitedFailures = () => [...s.failures].sort((a, b) => a.number - b.number);
 
   function checkQuiescence() {
     if (s.pumping || s.runnable.length > 0 || s.pendingHost > 0) return;
@@ -1208,40 +1526,64 @@ function createTaskScheduler(bridge, library = null) {
       return;
     }
     s.pumping = true;
+    // Whoever is next has to wait for the turn, so no task loses its place by it. Until then `pumping` keeps others from running a task, and
+    // from taking the pause for the end or a deadlock.
+    if (s.runningSince === null) {
+      s.runningSince = eventLoop.now();
+      eventLoop.afterTurn(hadTurn);
+    } else if (eventLoop.now() - s.runningSince >= LONGEST_RUN_MS) {
+      s.turnIsDue = true;
+      return;
+    }
     queueMicrotask(runOne);
+  }
+
+  // This is asked for once when tasks begin to run, and not when it is due, since the loop often has a turn without that.
+  function hadTurn() {
+    s.runningSince = null;
+    if (!s.turnIsDue) return;
+    s.turnIsDue = false;
+    s.pumping = false;
+    schedule();
+  }
+
+  function endTurn() {
+    if (s.swapUpdates) s.current.updates = s.swapUpdates(null);
+    s.turnHeld = false;
   }
 
   // The task that has the turn parked, completed or failed: let another one run.
   function yieldTurn() {
-    s.turnHeld = false;
+    endTurn();
     schedule();
   }
 
   function runOne() {
     s.pumping = false;
+    if (end.reached) return;
     const entry = s.runnable.shift();
     if (!entry) {
       checkQuiescence();
       return;
     }
     s.turnHeld = true;
-    s.current = entry.id;
+    const rec = entry.task;
+    s.current = rec;
+    if (rec.updates) {
+      s.swapUpdates(rec.updates);
+      rec.updates = null;
+    }
     if (entry.kind === "start") {
-      const rec = s.tasks.get(entry.id);
-      if (!rec || rec.state !== "new") {
-        yieldTurn();
-        return;
-      }
       rec.state = "running";
       let p;
       try {
         p = s.promisingTaskRun(rec.closure);
         rec.closure = null;
       } catch (e) {
-        onFail(entry.id, e);
+        onFail(rec, e);
         return;
       }
-      p.then((r) => onComplete(entry.id, r), (e) => onFail(entry.id, e));
+      p.then((r) => onComplete(rec, r), (e) => onFail(rec, e));
     } else {
       // resume: deliver a parked value/rejection with current set to the owner.
       entry.fire();
@@ -1258,74 +1600,62 @@ function createTaskScheduler(bridge, library = null) {
         // Err-shaped discriminant so the awaiter can recover it as a Result.
         if (w.tryMode) {
           const result = tryFailResult(rec.error);
-          s.runnable.push({ kind: "resume", id: w.id, fire: () => w.resolve(result) });
+          s.runnable.push({ kind: "resume", task: w.task, fire: () => w.resolve(result) });
         } else {
           const err = asError(rec.error);
-          s.runnable.push({ kind: "resume", id: w.id, fire: () => w.reject(err) });
+          s.runnable.push({ kind: "resume", task: w.task, fire: () => w.reject(err) });
         }
       } else {
         const result = w.tryMode ? { kind: "ok", value: rec.result } : rec.result;
-        s.runnable.push({ kind: "resume", id: w.id, fire: () => w.resolve(result) });
+        s.runnable.push({ kind: "resume", task: w.task, fire: () => w.resolve(result) });
       }
     }
   }
 
-  function onComplete(id, result) {
-    const rec = s.tasks.get(id);
-    if (!rec) return;
+  function onComplete(rec, result) {
     rec.state = "done";
     rec.result = result;
-    s.tasks.delete(id);
-    if (result !== VOID_RESULT) s.results.set(id, result);
     wakeWaiters(rec);
-    if (id === TOP) {
+    if (rec === top) {
       // Top-level finished; drain spawned-but-unawaited tasks before exit.
       s.topLevelDone = true;
     }
     yieldTurn();
   }
 
-  function onFail(id, err) {
-    const rec = s.tasks.get(id);
-    if (!rec) return;
+  function onFail(rec, err) {
+    if (end.reached) {
+      // Nobody of a library that is loaded waits for its end, so it is told to the host as a whole.
+      if (s.loaded && err === end.exit) Promise.reject(err);
+      return;
+    }
     rec.state = "failed";
     rec.error = err;
-    if (id === TOP) {
+    if (rec === top) {
       // A top-level trap/exit is the program's outcome; do not drain.
       settleDone(() => s.doneReject(asError(err)));
       return;
     }
-    if (!rec.awaited) s.failures.set(id, rec);
+    if (!rec.awaited) s.failures.add(rec);
     wakeWaiters(rec);
     yieldTurn();
   }
 
   // --- abstract suspension intrinsics (host import implementations) ---
 
-  // task_create(closure) -> i32 : eager-enqueue, do NOT run the body now.
+  // task_create(closure) -> state : eager-enqueue, do NOT run the body now.
   function taskCreate(closure) {
-    const id = s.nextId++;
-    s.tasks.set(id, {
-      id, closure, state: "new", result: undefined, error: null,
-      waiters: [], awaited: false,
-    });
-    s.runnable.push({ kind: "start", id });
+    const task = new TaskState(++s.started, closure);
+    s.runnable.push({ kind: "start", task });
     // The task that has the turn keeps it until it parks/completes, at which
     // point yieldTurn() starts this body. No synchronous start here.
-    return id;
+    return task;
   }
 
-  // The state and result or error of the task if it has ended, otherwise null.
-  function endedTask(what, targetId) {
-    const tid = Number(targetId);
-    const target = s.tasks.get(tid);
-    if (!target) {
-      if (!(tid > TOP && tid < s.nextId)) throw new Error(what + ": invalid task id " + tid);
-      return { state: "done", result: s.results.has(tid) ? s.results.get(tid) : VOID_RESULT };
-    }
-    if (target.state !== "failed") return null;
-    s.failures.delete(tid);
-    return target;
+  // Whether the task has ended. Whoever asks gets to know its failure, if there is one.
+  function hasEnded(task) {
+    if (task.state === "failed") s.failures.delete(task);
+    return task.state === "failed" || task.state === "done";
   }
 
   function resultOf(ended) {
@@ -1336,36 +1666,32 @@ function createTaskScheduler(bridge, library = null) {
   const tryResultOf = (ended) =>
     ended.state === "failed" ? tryFailResult(ended.error) : { kind: "ok", value: ended.result };
 
-  // suspend_await(targetId) -> anyref
-  async function suspendAwait(targetId) {
-    const ended = endedTask("Task.await", targetId);
-    if (ended) return resultOf(ended);
-    const target = s.tasks.get(Number(targetId));
+  // suspend_await(target) -> anyref
+  async function suspendAwait(target) {
+    if (hasEnded(target)) return resultOf(target);
     target.awaited = true;
     const caller = s.current;
     s.blockedOnTask++;
     const p = new Promise((resolve, reject) => {
-      target.waiters.push({ id: caller, resolve, reject });
+      target.waiters.push({ task: caller, resolve, reject });
     });
     yieldTurn();
     return p;
   }
 
-  // suspend_try_await(targetId) -> anyref : like suspend_await, but a task
+  // suspend_try_await(target) -> anyref : like suspend_await, but a task
   // failure is returned as an Err-shaped discriminant object instead of
   // re-thrown. The caller parks until the target settles, then inspects the
   // result with try_await_is_ok / try_await_ok_value / try_await_err_message.
   // Marking the target `awaited` suppresses the unawaited-failure drain so a
   // recovered task is not also surfaced as the program's failure.
-  async function suspendTryAwait(targetId) {
-    const ended = endedTask("Task.try_await", targetId);
-    if (ended) return tryResultOf(ended);
-    const target = s.tasks.get(Number(targetId));
+  async function suspendTryAwait(target) {
+    if (hasEnded(target)) return tryResultOf(target);
     target.awaited = true;
     const caller = s.current;
     s.blockedOnTask++;
     const p = new Promise((resolve, reject) => {
-      target.waiters.push({ id: caller, resolve, reject, tryMode: true });
+      target.waiters.push({ task: caller, resolve, reject, tryMode: true });
     });
     yieldTurn();
     return p;
@@ -1386,33 +1712,11 @@ function createTaskScheduler(bridge, library = null) {
   }
 
   // suspend_yield() -> void : re-enqueue at the back of the runnable queue.
-  //
-  // Fast path: re-schedule via a microtask so tasks round-robin without host
-  // overhead. But to keep continuous yielding from starving the host event loop
-  // (see YIELD_MACROTASK_MS), force a macrotask hop (setTimeout) at least that
-  // often. The hop is accounted as pendingHost so quiescence/await detection
-  // does not treat the yielding task as finished while the timer is in flight.
   function suspendYield() {
     const caller = s.current;
-    // The turn ends here, but the next one starts only in resume(): the hop is
-    // there to give the host event loop a pause from tasks.
-    s.turnHeld = false;
     return new Promise((resolve) => {
-      const resume = () => {
-        s.runnable.push({ kind: "resume", id: caller, fire: () => resolve() });
-        schedule();
-      };
-      const now = Date.now();
-      if (now - s.lastYieldMacrotask >= YIELD_MACROTASK_MS) {
-        s.lastYieldMacrotask = now;
-        s.pendingHost++;
-        setTimeout(() => {
-          s.pendingHost--;
-          resume();
-        }, 0);
-      } else {
-        resume();
-      }
+      enqueueResume(caller, resolve);
+      yieldTurn();
     });
   }
 
@@ -1424,12 +1728,12 @@ function createTaskScheduler(bridge, library = null) {
         .then(
           (value) => {
             s.pendingHost--;
-            s.runnable.push({ kind: "resume", id: caller, fire: () => resolve(value) });
+            s.runnable.push({ kind: "resume", task: caller, fire: () => resolve(value) });
             schedule();
           },
           (err) => {
             s.pendingHost--;
-            s.runnable.push({ kind: "resume", id: caller, fire: () => reject(asError(err)) });
+            s.runnable.push({ kind: "resume", task: caller, fire: () => reject(asError(err)) });
             schedule();
           },
         );
@@ -1445,42 +1749,23 @@ function createTaskScheduler(bridge, library = null) {
     };
   }
 
-  function enqueueResume(id, resolve, value) {
-    s.runnable.push({ kind: "resume", id, fire: () => resolve(value) });
+  function enqueueResume(task, resolve, value) {
+    s.runnable.push({ kind: "resume", task, fire: () => resolve(value) });
   }
 
   function wakeChannelWaiter(waiter, value) {
     s.blockedOnChannel--;
-    enqueueResume(waiter.id, waiter.resolve, value);
+    enqueueResume(waiter.task, waiter.resolve, value);
   }
 
-  function requireChannel(id) {
-    const cid = Number(id);
-    const ch = s.channels.get(cid);
-    if (ch) return ch;
-    if (!(cid > 0 && cid < s.nextChannelId)) throw new Error("Channel: invalid channel id " + cid);
-    return CLOSED_CHANNEL;
-  }
-
-  // A closed channel changes only when a value is taken from it.
-  function forgetIfDrained(id, ch) {
-    if (ch.closed && ch.buffer.length === 0) s.channels.delete(Number(id));
-  }
-
-  function channelNew() {
-    const id = s.nextChannelId++;
-    s.channels.set(id, { capacity: 0, buffer: [], sendQ: [], recvQ: [], closed: false });
-    return id;
-  }
+  const channelNew = () => new ChannelState(0);
 
   function channelBounded(capacity) {
     const cap = Number(capacity);
     if (!Number.isInteger(cap) || cap < 1) {
       throw new Error("Channel.bounded: capacity must be >= 1");
     }
-    const id = s.nextChannelId++;
-    s.channels.set(id, { capacity: cap, buffer: [], sendQ: [], recvQ: [], closed: false });
-    return id;
+    return new ChannelState(cap);
   }
 
   // The answer to a send that need not wait, otherwise undefined.
@@ -1500,15 +1785,14 @@ function createTaskScheduler(bridge, library = null) {
     return undefined;
   }
 
-  function channelSend(id, value) {
-    const ch = requireChannel(id);
+  function channelSend(ch, value) {
     const sent = sendAtOnce(ch, value);
     if (sent !== undefined) return sent;
 
     const caller = s.current;
     s.blockedOnChannel++;
     const p = new Promise((resolve) => {
-      ch.sendQ.push({ id: caller, value, resolve });
+      ch.sendQ.push({ task: caller, value, resolve });
     });
     yieldTurn();
     return p;
@@ -1540,26 +1824,22 @@ function createTaskScheduler(bridge, library = null) {
     return undefined;
   }
 
-  function channelRecv(id) {
-    const ch = requireChannel(id);
+  function channelRecv(ch) {
     const received = recvAtOnce(ch);
-    forgetIfDrained(id, ch);
     if (received !== undefined) return received;
 
     const caller = s.current;
     s.blockedOnChannel++;
     const p = new Promise((resolve) => {
-      ch.recvQ.push({ id: caller, resolve });
+      ch.recvQ.push({ task: caller, resolve });
     });
     yieldTurn();
     return p;
   }
 
-  function channelClose(id) {
-    const ch = requireChannel(id);
+  function channelClose(ch) {
     if (ch.closed) return;
     ch.closed = true;
-    forgetIfDrained(id, ch);
 
     for (;;) {
       const receiver = ch.recvQ.shift();
@@ -1584,28 +1864,24 @@ function createTaskScheduler(bridge, library = null) {
 
   // The operations that may suspend, for an export of a library, which cannot.
   s.plainImports = {
-    suspend_await(id) {
-      const ended = endedTask("Task.await", id);
-      if (ended) return resultOf(ended);
+    suspend_await(task) {
+      if (hasEnded(task)) return resultOf(task);
       throw library.cannotWait("Task.await");
     },
-    suspend_try_await(id) {
-      const ended = endedTask("Task.try_await", id);
-      if (ended) return tryResultOf(ended);
+    suspend_try_await(task) {
+      if (hasEnded(task)) return tryResultOf(task);
       throw library.cannotWait("Task.try_await");
     },
     suspend_yield() {
       throw library.cannotWait("Task.yield");
     },
-    channel_send(id, value) {
-      const sent = sendAtOnce(requireChannel(id), value);
+    channel_send(ch, value) {
+      const sent = sendAtOnce(ch, value);
       if (sent !== undefined) return sent;
       throw library.cannotWait("Channel.send");
     },
-    channel_recv(id) {
-      const ch = requireChannel(id);
+    channel_recv(ch) {
       const received = recvAtOnce(ch);
-      forgetIfDrained(id, ch);
       if (received !== undefined) return received;
       throw library.cannotWait("Channel.recv");
     },
@@ -1626,13 +1902,16 @@ function createTaskScheduler(bridge, library = null) {
     channel_recv_is_value: channelRecvIsValue,
     channel_recv_value: channelRecvValue,
     channel_close: channelClose,
+    is_same_host_object: Object.is,
   };
 
   s.wrapHostSuspending = (op) => new WebAssembly.Suspending(wrapHostSuspending(op));
 
   s.schedule = schedule;
-  s.onTopLevelComplete = () => onComplete(TOP, undefined);
-  s.onTopLevelFail = (e) => onFail(TOP, e);
+  s.runTopLevel = () => { s.current = top; };
+  s.isInSpawnedTask = () => s.current !== top;
+  s.onTopLevelComplete = () => onComplete(top, undefined);
+  s.onTopLevelFail = (e) => onFail(top, e);
   return s;
 }
 
@@ -1659,7 +1938,7 @@ function moduleNeedsTasks(wasmModule) {
 // Wasm preparation (shared by sync and async paths)
 // ---------------------------------------------------------------------------
 
-function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
+function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}) {
   const {
     programPath = "<memory>.wasm",
     guestArgs = [],
@@ -1671,6 +1950,9 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
     imports = {},
     rendererWasm,
     childTrapHandler,
+    module,
+    testRun = null,
+    ownCommand,
   } = opts;
 
   if (!host) {
@@ -1679,6 +1961,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
 
   const b = instantiateBridge();
   const runtime = {
+    end,
     programArgs: [programPath, ...guestArgs],
     cwd,
     env,
@@ -1693,10 +1976,15 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
     // True for a child launched with a trap handler: its `error` import must not
     // pre-print, leaving the boundary handler as the sole printer.
     suppressErrorPrint: !!childTrapHandler,
+    // What is known of the test that this run is, see runTest. A program that it starts itself is an ordinary one again.
+    testRun,
+    // How `twk` is started, which `twk test` does for the runs of its programs.
+    ownCommand,
+    testPrograms: [],
   };
 
   const hostImports = makeHostImports(b, runtime);
-  const mainModule = new WebAssembly.Module(wasmBytes);
+  const mainModule = module ?? new WebAssembly.Module(wasmBytes);
   const externMeta = readExternMeta(mainModule);
 
   // Install task imports before auto-bridging so the internal task namespace is
@@ -1711,7 +1999,7 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
   let scheduler = null;
   if (needsTasks || taskNeedUnknown) {
     if (jspi) {
-      scheduler = createTaskScheduler(b, library);
+      scheduler = createTaskScheduler(b, end, library, opts.eventLoop);
       runtime.scheduler = scheduler;
       hostImports.task = scheduler.imports;
     } else {
@@ -1724,11 +2012,12 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
   // module is a lib build with callback params.
   const exportMeta = readExportMeta(mainModule);
   const callbackRegistry = makeCallbackRegistry();
-  provideCallbackImports(hostImports, exportMeta, b, callbackRegistry);
+  provideCallbackImports(hostImports, exportMeta, b, callbackRegistry, end);
+  if (library) library.mayExit = !!externMeta.twinkle_runtime?.exit;
 
   autoBridgeExternImports(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   checkHostAbi(mainModule, externMeta);
-  if (library) provideLibraryWaits(library, hostImports, jspi, scheduler);
+  if (library) provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime);
 
   return {
     mainModule,
@@ -1745,7 +2034,26 @@ function prepareWasm(wasmBytes, opts, { jspi = false, library = null } = {}) {
   };
 }
 
-const sleepFor = (ms) => new Promise((resolve) => setTimeout(resolve, Number(ms) > 0 ? Number(ms) : 0));
+function joinBytes(parts) {
+  const all = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
+}
+
+// What a program wrote, which can be anything.
+const processText = (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+
+const sleepFor = (end) => (ms) => new Promise((resolve) => {
+  const timer = setTimeout(() => {
+    isOver();
+    resolve();
+  }, Number(ms) > 0 ? Number(ms) : 0);
+  const isOver = end.onEnd(() => clearTimeout(timer));
+});
 
 // How an import that may suspend is made from a function that returns a Promise. With tasks,
 // others run in the meantime.
@@ -1753,7 +2061,7 @@ const suspendingWith = (scheduler) => (op) =>
   scheduler ? scheduler.wrapHostSuspending(op) : new WebAssembly.Suspending(op);
 
 // The operations of the runtime itself that wait: in a library, exports use them too.
-function provideLibraryWaits(library, hostImports, jspi, scheduler) {
+function provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime) {
   const rt = hostImports.twinkle_runtime;
   const unavailable = rt.sleep;
   rt.sleep = (ms) => {
@@ -1768,9 +2076,13 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler) {
     {
       module: "twinkle_runtime",
       name: "sleep",
-      bindings: [{ plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor) }],
+      bindings: [{ plain: rt.sleep, suspending: suspendingWith(scheduler)(sleepFor(runtime.end)) }],
     },
   ];
+  for (const [name, op] of Object.entries({ ...netWaits(b, runtime), ...httpWaits(b, runtime) })) {
+    const plain = () => { throw library.cannotWait(name.replace("_", ".")); };
+    waits.push({ module: "twinkle_runtime", name, bindings: [{ plain, suspending: suspendingWith(scheduler)(op) }] });
+  }
   if (scheduler) {
     library.scheduler = scheduler;
     for (const [name, plain] of Object.entries(scheduler.plainImports)) {
@@ -1784,6 +2096,15 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler) {
 // Public API — synchronous
 // ---------------------------------------------------------------------------
 
+// What an error says to the program, or to who runs it. Engines have their own words for a full stack, and
+// a program is the same on all of them, and as a native one.
+function messageOfFailure(e) {
+  if (e && e.twinkleMessage === undefined && /^(Maximum call stack size exceeded|too much recursion)/.test(e.message ?? "")) {
+    return "stack overflow";
+  }
+  return (e && (e.twinkleMessage ?? e.message)) ?? "runtime error";
+}
+
 // Normalize a caught child error into the renderer's trap-info shape. The host
 // `error` import tags its throw with the raw `twinkleMessage`; native wasm traps
 // (div0, OOB, unreachable) only carry V8's `.message`. A missing `.stack` is a
@@ -1791,7 +2112,7 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler) {
 function trapInfoFromError(e) {
   return {
     stack: (e && e.stack) ?? "",
-    message: (e && (e.twinkleMessage ?? e.message)) ?? "runtime error",
+    message: messageOfFailure(e),
   };
 }
 
@@ -1804,8 +2125,9 @@ let cachedRendererLib = null;
 // `__twinkle_start` are already synchronous; this just skips the JSPI/task
 // awaiting the async loader needs.
 function loadLibSync(wasmBytes, opts = {}) {
-  const library = makeLibraryCalls(wasmBytes);
-  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, scheduler } = prepareWasm(wasmBytes, opts, { library });
+  const end = new ProgramEnd();
+  const library = makeLibraryCalls(wasmBytes, end);
+  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, scheduler } = prepareWasm(wasmBytes, opts, end, { library });
   const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   runtime.instance = instance;
   if (instance.exports.__twinkle_start) {
@@ -1833,12 +2155,19 @@ function renderChildTrace(runtime, childBytes, stack, message, sourceRoot) {
   return cachedRendererLib.render_runtime_trace(childBytes, stack, message, sourceRoot);
 }
 
+// V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show, and
+// knows this number (boot/lib/debug/trace.tw).
+function keepWholeStacks() {
+  Error.stackTraceLimit = 1000;
+}
+
 // Opt-in child-trap handler installed by the `run_wasm` import when a renderer
 // is available. It renders the trace, prints it once to stderr, and yields a
 // nonzero exit code. Without a renderer it returns undefined, so the runner
 // re-throws exactly as before (embeddable/web unaffected).
 function makeChildTrapHandler(runtime, sourceRoot) {
   if (!runtime.rendererWasm) return undefined;
+  keepWholeStacks();
   return (trapInfo, childBytes) => {
     let out;
     try {
@@ -1854,8 +2183,36 @@ function makeChildTrapHandler(runtime, sourceRoot) {
   };
 }
 
+/** The bytes and the options for a program that this one starts, from the arguments of `run_wasm`. */
+function childProgram(b, runtime, [bytesRef, argvRef, srcRootRef]) {
+  const [programPath, ...guestArgs] = decodeStringArray(b, argvRef);
+  const sourceRoot = srcRootRef === undefined ? "" : decodeString(b, srcRootRef);
+  return [decodeByteArray(b, bytesRef), {
+    programPath: programPath ?? "<memory>.wasm",
+    guestArgs,
+    cwd: runtime.cwd,
+    env: runtime.env,
+    stdout: runtime.stdout,
+    stderr: runtime.stderr,
+    imports: runtime.imports,
+    host: runtime.host,
+    // Forward the renderer so a further-nested run_wasm renders its own
+    // child against the right module (each level scopes its own handler).
+    rendererWasm: runtime.rendererWasm,
+    childTrapHandler: makeChildTrapHandler(runtime, sourceRoot),
+  }];
+}
+
+/** The exit code of a program that did not reach its end. Throws the failure if nobody is there to show it. */
+function codeAfterFailure(failure, wasmBytes, opts) {
+  if (failure instanceof HostExit) return failure.code;
+  if (opts.childTrapHandler) return opts.childTrapHandler(trapInfoFromError(failure), wasmBytes);
+  throw failure;
+}
+
 export function runWasmBytes(wasmBytes, opts = {}) {
-  const { mainModule, hostImports, b, runtime, imports, externMeta, jspi, scheduler } = prepareWasm(wasmBytes, opts);
+  const end = new ProgramEnd();
+  const { mainModule, hostImports, b, runtime, imports, externMeta, jspi, scheduler } = prepareWasm(wasmBytes, opts, end);
   try {
     const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler);
     runtime.instance = instance;
@@ -1867,13 +2224,7 @@ export function runWasmBytes(wasmBytes, opts = {}) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof HostExit) {
-      return e.code;
-    }
-    if (opts.childTrapHandler) {
-      return opts.childTrapHandler(trapInfoFromError(e), wasmBytes);
-    }
-    throw e;
+    return codeAfterFailure(end.reason(e), wasmBytes, opts);
   }
 }
 
@@ -1906,12 +2257,28 @@ function cbKey(desc) {
   return `${args}__${libNativeTag(desc.ret)}`;
 }
 
+// A record with one field is its field in the guest, and a record for the host. These go from one to
+// the other: the descriptor of what the guest has, the value for the guest, and the value for JS.
+function heldDesc(desc) {
+  return desc?.kind === "field" ? heldDesc(desc.of) : desc;
+}
+
+function fieldOf(value, desc) {
+  return desc?.kind === "field" ? fieldOf(value[desc.name], desc.of) : value;
+}
+
+function asRecord(value, desc) {
+  return desc?.kind === "field" ? { [desc.name]: asRecord(value, desc.of) } : value;
+}
+
 // `b` is the embedded bridge, used to marshal String (a guest GC ref) across the
 // boundary — the same path the extern "str" marshalling uses. `instance` and
 // `registry` are only needed for `fn`-typed (callback) args, where a JS callback
 // is registered and turned into a guest closure guest-side. `ids` is retained as
 // an optional collector for callers that want explicit lifetime management.
-function coerceLibArg(value, kind, b, instance, registry, ids) {
+function coerceLibArg(value, desc, b, instance, registry, ids) {
+  const kind = heldDesc(desc);
+  value = fieldOf(value, desc);
   if (kind && typeof kind === "object") {
     if (kind.kind === "fn") {
       const cbid = registry.add(value);
@@ -1932,6 +2299,9 @@ function coerceLibArg(value, kind, b, instance, registry, ids) {
 }
 
 function coerceLibReturn(value, kind, b, instance) {
+  if (kind?.kind === "field") {
+    return asRecord(coerceLibReturn(value, heldDesc(kind), b, instance), kind);
+  }
   if (kind && typeof kind === "object") {
     return guestToJs(value, kind, b, instance); // vec / dict / rec
   }
@@ -1955,6 +2325,7 @@ function boxedGuestToJs(ref, kind, b) {
     case "float": return b.boxed_float_get(ref);
     case "bool": return !!b.i31_get(ref);
     case "byte": return b.i31_get(ref);
+    case "void": return undefined;
     case "str": return decodeString(b, ref);
     default: return ref;
   }
@@ -1966,18 +2337,25 @@ function boxedJsToGuest(value, kind, b) {
     case "float": return b.boxed_float_new(Number(value));
     case "bool": return b.i31_new(value ? 1 : 0);
     case "byte": return b.i31_new(Number(value) & 0xff);
+    case "void": return b.i31_new(0);
     case "str": return encodeString(b, String(value));
     default: return value;
   }
 }
 
 function guestElemToJs(ref, desc, b, instance) {
+  if (desc?.kind === "field") {
+    return asRecord(guestElemToJs(ref, heldDesc(desc), b, instance), desc);
+  }
   return (desc && typeof desc === "object")
     ? guestToJs(ref, desc, b, instance)
     : boxedGuestToJs(ref, desc, b);
 }
 
 function jsElemToGuest(value, desc, b, instance, tracked = false) {
+  if (desc?.kind === "field") {
+    return jsElemToGuest(fieldOf(value, desc), heldDesc(desc), b, instance, tracked);
+  }
   return (desc && typeof desc === "object")
     ? jsToGuest(value, desc, b, instance, tracked)
     : boxedJsToGuest(value, desc, b);
@@ -1994,6 +2372,10 @@ function recId(desc) {
 // produce. Extended for dict/rec in later tasks.
 function guestToJs(ref, desc, b, instance) {
   if (desc.kind === "vec") {
+    if (desc.elem?.kind === "field") {
+      const held = guestToJs(ref, { kind: "vec", elem: heldDesc(desc.elem) }, b, instance);
+      return Array.from(held, (value) => asRecord(value, desc.elem));
+    }
     // A Vector<Byte> goes through linear memory in bulk rather than element by element.
     if (desc.elem === "byte") {
       return decodeByteArray(b, instance.exports.__lib_vec_to_array_byte(ref));
@@ -2041,7 +2423,7 @@ function guestToJs(ref, desc, b, instance) {
         b.array_set(argsArr, i, jsElemToGuest(jsArgs[i], argDescs[i], b, instance));
       }
       const resultRef = instance.exports.__lib_apply(closureRef, argsArr);
-      return desc.ret === "void" ? undefined : guestElemToJs(resultRef, desc.ret, b, instance);
+      return guestElemToJs(resultRef, desc.ret, b, instance);
     };
   }
   return ref;
@@ -2052,6 +2434,10 @@ function guestToJs(ref, desc, b, instance) {
 // fields (`tracked`), but not for what is in a vector or dict.
 function jsToGuest(value, desc, b, instance, tracked = false) {
   if (desc.kind === "vec") {
+    if (desc.elem?.kind === "field") {
+      const held = Array.from(value, (element) => fieldOf(element, desc.elem));
+      return jsToGuest(held, { kind: "vec", elem: heldDesc(desc.elem) }, b, instance, tracked);
+    }
     // A Vector<Byte> is bulk-copied through linear memory (childBytes can be
     // multi-MB); other element types box one ref per element.
     const flat = desc.elem === "byte"
@@ -2113,10 +2499,10 @@ function makeCallbackRegistry() {
 // Provide a `twinkle.lib.cb_<key>` host import for every distinct callback
 // signature that appears in an export's params. The import looks up the JS
 // callback by cbid, marshals guest args → JS and the return JS → guest.
-function provideCallbackImports(hostImports, exportMeta, b, registry) {
+function provideCallbackImports(hostImports, exportMeta, b, registry, end) {
   const seen = new Set();
   for (const meta of exportMeta) {
-    for (const desc of meta.args ?? []) {
+    for (const desc of (meta.args ?? []).map(heldDesc)) {
       if (!desc || typeof desc !== "object" || desc.kind !== "fn") continue;
       const key = cbKey(desc);
       if (seen.has(key)) continue;
@@ -2127,6 +2513,7 @@ function provideCallbackImports(hostImports, exportMeta, b, registry) {
         const jsFn = registry.get(cbid);
         const jsArgs = nativeArgs.map((a, i) => coerceLibReturn(a, argKinds[i], b));
         const result = jsFn(...jsArgs);
+        end.check();
         return desc.ret === "void" ? undefined : coerceLibArg(result, desc.ret, b);
       };
     }
@@ -2135,6 +2522,7 @@ function provideCallbackImports(hostImports, exportMeta, b, registry) {
 
 // The exports of a loaded library as JS values and functions.
 function libraryExports(instance, exportMeta, b, registry, library) {
+  library.swapUpdates = instance.exports.__cells_in_update ?? null;
   // A closure that the library returned runs its code through __lib_apply.
   const guest = { exports: { ...instance.exports } };
   if (guest.exports.__lib_apply) guest.exports.__lib_apply = library.asExport(guest.exports.__lib_apply);
@@ -2160,8 +2548,9 @@ function libraryExports(instance, exportMeta, b, registry, library) {
 }
 
 export async function loadLibBytes(wasmBytes, opts = {}) {
-  const library = makeLibraryCalls(wasmBytes);
-  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, { jspi: hasJspi, library });
+  const end = new ProgramEnd();
+  const library = makeLibraryCalls(wasmBytes, end);
+  const { mainModule, hostImports, b, runtime, imports, externMeta, exportMeta, callbackRegistry, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, end, { jspi: hasJspi, library });
 
   const instance = instantiateWithExternRetry(mainModule, hostImports, b, jspi, imports, externMeta, scheduler, library);
   runtime.instance = instance;
@@ -2170,20 +2559,28 @@ export async function loadLibBytes(wasmBytes, opts = {}) {
   const start = instance.exports.__twinkle_start;
   if (runsTasks) {
     scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
-    scheduler.current = 0;
+    scheduler.swapUpdates = instance.exports.__cells_in_update ?? null;
+    scheduler.runTopLevel();
     (start ? WebAssembly.promising(start)() : Promise.resolve())
       .then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
-    await scheduler.done;
-    scheduler.loaded = true;
-  } else if (start) {
-    await (hasJspi ? WebAssembly.promising(start)() : start());
   }
+  try {
+    if (runsTasks) await scheduler.done;
+    else if (start) await (hasJspi ? WebAssembly.promising(start)() : start());
+  } catch (e) {
+    end.reach();
+    throw end.reason(e);
+  }
+  if (runsTasks) scheduler.loaded = true;
 
   return libraryExports(instance, exportMeta, b, callbackRegistry, library);
 }
 
 export async function runWasmBytesAsync(wasmBytes, opts = {}) {
-  const { mainModule, hostImports, b, runtime, imports, externMeta, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, { jspi: hasJspi });
+  const end = new ProgramEnd();
+  // The program that runs this one may end before it.
+  const isOver = opts.runBy?.onEnd(() => end.reach());
+  const { mainModule, hostImports, b, runtime, imports, externMeta, jspi, needsTasks, scheduler } = prepareWasm(wasmBytes, opts, end, { jspi: hasJspi });
 
   if (hasJspi) {
     const suspendHost = suspendingWith(scheduler);
@@ -2197,7 +2594,8 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     // for sleep), so bypassing the extern bridge's marshalling is correct.
     const rt = hostImports.twinkle_runtime;
 
-    rt.sleep = suspendHost(sleepFor);
+    rt.sleep = suspendHost(sleepFor(end));
+    for (const [name, op] of Object.entries({ ...netWaits(b, runtime), ...httpWaits(b, runtime) })) rt[name] = suspendHost(op);
 
     // Wrap stdin reads as suspending imports so the event loop stays free while
     // Twinkle waits for LSP input. Keep chunk and timeout reads on the same
@@ -2212,32 +2610,46 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         makeByteArray(b, await runtime.host.readStdinAsync(maxBytes, timeoutMs, runtime)),
     );
 
+    // The failure, or "", the exit code and what the program wrote.
+    rt.run_process = suspendHost(async (wordsRef, folderRef, envRef) => {
+      const [command, ...args] = decodeStringArray(b, wordsRef);
+      const cwd = runtime.host.resolvePath(runtime.cwd, decodeString(b, folderRef));
+      const pairs = decodeStringArray(b, envRef);
+      const env = { ...runtime.env };
+      for (let i = 0; i < pairs.length; i += 2) env[pairs[i]] = pairs[i + 1];
+      if (!runtime.host.runProcess) return makeStringArray(b, ["programs cannot be started here"]);
+      try {
+        const { code, stdout, stderr } = await runtime.host.runProcess(command, args, { cwd, env }, end);
+        return makeStringArray(b, ["", `${code}`, processText(stdout), processText(stderr)]);
+      } catch (e) {
+        return makeStringArray(b, [spawnFailure(e)]);
+      }
+    });
+
     // Wrap run_wasm as a suspending import so child programs can themselves use
     // JSPI suspending imports. In task-enabled programs this also preserves the
     // scheduler's single-resume discipline.
-    rt.run_wasm = suspendHost(
-      async (bytesRef, argvRef, srcRootRef) => {
-        const childBytes = decodeByteArray(b, bytesRef);
-        const childArgv = decodeStringArray(b, argvRef);
-        const [programPath, ...guestArgs] = childArgv;
-        const sourceRoot = srcRootRef === undefined ? "" : decodeString(b, srcRootRef);
-        const exitCode = await runWasmBytesAsync(childBytes, {
-          programPath: programPath ?? "<memory>.wasm",
-          guestArgs,
-          cwd: runtime.cwd,
-          env: runtime.env,
-          stdout: runtime.stdout,
-          stderr: runtime.stderr,
-          imports: runtime.imports,
-          host: runtime.host,
-          // Forward the renderer so a further-nested run_wasm renders its own
-          // child against the right module (each level scopes its own handler).
-          rendererWasm: runtime.rendererWasm,
-          childTrapHandler: makeChildTrapHandler(runtime, sourceRoot),
-        });
-        return BigInt(exitCode);
-      },
-    );
+    rt.run_wasm = suspendHost(async (...refs) => {
+      const [bytes, opts] = childProgram(b, runtime, refs);
+      return BigInt(await runWasmBytesAsync(bytes, { ...opts, runBy: end }));
+    });
+
+    // One run of a test program, see runTest. Gives the exit code, the report of a failure, how many tests passed,
+    // failed and were left out, or "" if the program says nothing about that, and what a single test printed. The output of a whole
+    // program is shown as it comes.
+    rt.run_test = suspendHost(async (programRef, testRef, labelRef) => {
+      const [test, label] = [Number(testRef), decodeString(b, labelRef)];
+      const { TestProgram } = await runtime.host.openTests();
+      const entry = runtime.testPrograms[Number(programRef)];
+      if (!(entry[0] instanceof TestProgram)) entry[0] = new TestProgram(runtime.ownCommand, ...entry);
+      const printed = [];
+      const { code, report, counts } = await entry[0].run(test, label, (isError, bytes) => {
+        if (test === WHOLE_PROGRAM) (isError ? runtime.stderr : runtime.stdout).write(bytes);
+        else printed.push(bytes);
+      });
+      if (test === WHOLE_PROGRAM) entry[0].close();
+      return makeStringArray(b, [`${code}`, report, counts, processText(joinBytes(printed))]);
+    });
   }
 
   try {
@@ -2249,8 +2661,9 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
         // Stackful task path: drive top-level (pseudo-task 0) and the spawned
         // task bodies through the cooperative scheduler.
         scheduler.promisingTaskRun = WebAssembly.promising(instance.exports.__task_run);
+        scheduler.swapUpdates = instance.exports.__cells_in_update ?? null;
         const start = WebAssembly.promising(instance.exports.__twinkle_start);
-        scheduler.current = 0;
+        scheduler.runTopLevel();
         start().then(scheduler.onTopLevelComplete, scheduler.onTopLevelFail);
         await scheduler.done;
       } else if (hasJspi) {
@@ -2262,12 +2675,29 @@ export async function runWasmBytesAsync(wasmBytes, opts = {}) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof HostExit) {
-      return e.code;
-    }
-    if (opts.childTrapHandler) {
-      return opts.childTrapHandler(trapInfoFromError(e), wasmBytes);
-    }
-    throw e;
+    return codeAfterFailure(end.reason(e), wasmBytes, opts);
+  } finally {
+    end.reach();
+    isOver?.();
   }
+}
+
+/**
+ * One run of a test program: that of the test `opts.test`, or of the whole program, which is WHOLE_PROGRAM. It gets an instance of
+ * its own, so nothing is left of the runs before it. The result has the exit code, the report of a failure as text, and `counts`, see
+ * the import `tests_ran`.
+ */
+export async function runTest(wasmBytes, { test, sourceRoot, ...opts }) {
+  keepWholeStacks();
+  const testRun = { test, counts: "" };
+  let report = "";
+  const code = await runWasmBytesAsync(wasmBytes, {
+    ...opts,
+    testRun,
+    childTrapHandler: ({ message, stack }) => {
+      report = opts.rendererWasm ? renderChildTrace(opts, wasmBytes, stack, message, sourceRoot) : `error: ${message}`;
+      return 1;
+    },
+  });
+  return { code, report, counts: testRun.counts };
 }

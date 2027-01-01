@@ -1,6 +1,8 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
+type Link = .{ next: Channel<Link>, name: String }
+
 fn recv_int(ch: Channel<Int>) Int? {
   value := try ch.recv()
   .Some(value)
@@ -225,6 +227,62 @@ pub fn suite() runner.Suite {
         try assert.is_true(ch.recv() == .Some(.Ok(.None)))
         try assert.is_true(ch.recv() == .Some(.Err("x")))
         try assert.is_true(ch.recv() == .None)
+        .Ok
+      },
+    )
+    .test(
+      "channels can lead to themselves and to each other",
+      fn() {
+        a: Channel<Link> = Channel.bounded(2)
+        b: Channel<Link> = Channel.bounded(1)
+        try a
+          .send(.{ next: a, name: "to a" })
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try a
+          .send(.{ next: b, name: "to b" })
+          .map_err(fn(e) {
+            "${e}"
+          })
+        try b
+          .send(.{ next: a, name: "back" })
+          .map_err(fn(e) {
+            "${e}"
+          })
+        names := collect _ in 0..2 {
+          case a.recv() {
+            .Some(l) => {
+              try assert.is_true(l.next == a or l.next == b)
+              l.name
+            },
+            .None => "none",
+          }
+        }
+        try assert.is_true(names == ["to a", "to b"])
+        try assert.is_false(a == b)
+        case b.recv() {
+          .Some(l) => assert.is_true(l.next == a),
+          .None => .Err("the channel is empty"),
+        }
+      },
+    )
+    .test(
+      "a value is still there after the ring of its channel grew and was empty again",
+      fn() {
+        ch: Channel<Int> = Channel.bounded(1000)
+        for round in 1..4 {
+          for i in 0..100 * round {
+            try ch
+              .send(i)
+              .map_err(fn(e) {
+                "${e}"
+              })
+          }
+          for i in 0..100 * round {
+            try assert.is_true(ch.recv() == .Some(i))
+          }
+        }
         .Ok
       },
     )

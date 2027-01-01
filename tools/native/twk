@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# `twk run FILE [-- ARGS]` as a native program, for tools that take a compiler:
+#
+#   tools/program_fuzz/run.py --compiler tools/native/twk
+#
+# It never runs a program as Wasm: one that needs a host function without a version in C ends with an error.
+# NATIVE_BUILD has options for build.sh, such as -O0 or --check.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+twk="${TWK:-$here/../../target/twk}"
+[ "${1:-}" = run ] || exec "$twk" "$@"
+file="$2"
+shift 2
+[ "${1:-}" = -- ] && shift
+
+# On macOS, `mktemp` alone does not look at TMPDIR.
+folder="$(mktemp -d "${TMPDIR:-/tmp}/twk.XXXXXX")"
+trap 'rm -rf "$folder"' EXIT
+# What is asked of the collector is for the program, and not for a native compiler that builds it.
+if ! env -u TW_GC_EVERY -u TW_GC_CHECK -u TW_GC_STATS -u TW_HEAP_MB "${TWK_BUILDS:-$twk}" build "$file" --c-files "$folder/c" > /dev/null 2> "$folder/log"; then
+  cat "$folder/log" >&2
+  exit 1
+fi
+cat "$folder/log" >&2
+if ! "$here/build.sh" "$folder/c" -o "$folder/program" ${NATIVE_BUILD:-} 2> "$folder/log"; then
+  echo "internal: clang rejects the C" >&2
+  head -c 3000 "$folder/log" >&2
+  exit 1
+fi
+# The program is the first of its own arguments, as with `twk run`.
+exec_as='exec -a "$0" "$@"'
+${NATIVE_RUN:-} bash -c "$exec_as" "$file" "$folder/program" "$@"

@@ -1,14 +1,18 @@
 use @std.path
 
 use compiler.builtin_refs
+use compiler.function_id.{builtin_function}
 use compiler.imports
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{
-  FunctionSig, ResolvedEnv, ResolvedTypeDef, TypeEntry, plain_resolved_type_params,
+  FunctionSig, ResolvedEnv, ResolvedTypeDef, TypeEntry, method_entry, plain_resolved_type_params,
+  with_signature,
 }
 use compiler.signatures
+use compiler.signatures.{SignatureGroup}
 use lib.module.loader
+use lib.source.span
 
 fn builtin_sig(
   name: String,
@@ -29,7 +33,7 @@ fn builtin_doc_sig(
   doc: String?,
 ) FunctionSig {
   .{
-    name,
+    id: builtin_function(name),
     type_params: plain_resolved_type_params(type_params),
     param_names,
     params,
@@ -46,15 +50,15 @@ fn builtin_type_entry(next: Cell<Int>, arity: Int, def: ResolvedTypeDef) TypeEnt
     id: next_builtin_type_id(next),
     arity,
     def: .Some(def),
-    span: .{ file_id: 0, start: 0, end: 0 },
+    span: span.new(0, 0, 0),
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
 }
 
 fn next_builtin_type_id(next: Cell<Int>) TypeId {
-  id := next.get()
-  next.set(id + 1)
+  id := next.update(fn(n) { n + 1 }) - 1
   .{ id }
 }
 
@@ -248,8 +252,9 @@ fn reserved_stdlib_type_entries(start_id: Int) Vector<TypeEntry> {
       id: .{ id: start_id + i },
       arity: rts[i].arity,
       def: .None,
-      span: .{ file_id: 0, start: 0, end: 0 },
+      span: span.new(0, 0, 0),
       is_extern: false,
+      c_pointer: .None,
       opaque_in: .None,
     }
   }
@@ -296,38 +301,16 @@ pub fn builtin_type_env() ResolvedEnv {
 }
 
 // ── method registration from signature groups ────────────────────────────────
-fn register_methods_from_groups(env: ResolvedEnv, groups: Vector<signatures.SignatureGroup>) ResolvedEnv {
-  cur := env
-
+fn register_methods_from_groups(env: ResolvedEnv, groups: Vector<SignatureGroup>) ResolvedEnv {
   for group in groups {
-    entries := group.group_method_entries()
-
     case group.receiver {
       .None => {},
-      .Some(recv) => {
-        cur = .register_bound_methods(recv, entries)
+      .Some(receiver) => {
+        methods := collect sig, i in group.sigs {
+          method_entry(group.names[i], sig.id)
+        }
+        env = .register_bound_methods(receiver, methods)
       },
-    }
-  }
-
-  cur
-}
-
-fn set_prelude_function_origins(
-  env: ResolvedEnv,
-  groups: Vector<signatures.SignatureGroup>,
-  prelude_dir: String,
-  canonical_roots: imports.CanonicalRoots,
-) ResolvedEnv {
-  for group in groups {
-    module_path := imports.canonical_module_path(
-      path.join(prelude_dir, "${group.stem}.tw"),
-      canonical_roots,
-    )
-
-    for sig in group.sigs {
-      internal_name := signatures.to_internal_name(group.receiver, sig.name)
-      env = .set_function_origin(internal_name, .{ module_path, func_name: sig.name })
     }
   }
 
@@ -347,30 +330,42 @@ fn hide_set_fields(env: ResolvedEnv, prelude_dir: String, canonical_roots: impor
   }
 }
 
-fn bind_public_free_builtins(env: ResolvedEnv) ResolvedEnv {
-  for name in [
-    // Public print/error sinks bind to the generic prelude wrappers in
-    // prelude/io.tw. The hidden string-only sinks they delegate to are bound
-    // just below so the wrapper bodies can call them by name.
-    "print",
-    "println",
-    "error",
-    "eprint",
-    "eprintln",
-    "range",
-    "range_from",
-    "range_step",
-    // Hidden string-only runtime sinks (called only from prelude/io.tw).
-    "__print_string",
-    "__println_string",
-    "__error_string",
-    "__eprint_string",
-    "__eprintln_string",
-  ] {
-    env = .bind_function(name, name)
+// What every module can call without a type or a module before it.
+free_functions := [
+  // These are generic and in prelude/io.tw. They call the hidden ones below, which only write strings.
+  "print",
+  "println",
+  "error",
+  "eprint",
+  "eprintln",
+  "range",
+  "range_from",
+  "range_step",
+  "__print_string",
+  "__println_string",
+  "__error_string",
+  "__eprint_string",
+  "__eprintln_string",
+]
+
+fn bind_free_functions(env: ResolvedEnv, prelude: Vector<SignatureGroup>) ResolvedEnv {
+  for name in free_functions {
+    in_prelude := prelude
+      .filter(fn(group) { group.receiver.is_none() })
+      .flat_map(fn(group) { group.sigs })
+      .find(fn(sig) { sig.id.name == name })
+      .map(fn(sig) { sig.id })
+    env = .bind_function(name, in_prelude.unwrap_or(builtin_function(name)))
   }
 
   env
+}
+
+fn loaded_signatures(dir: String) Vector<SignatureGroup> {
+  case signatures.load_signatures(dir, builtin_type_env()) {
+    .Ok(groups) => groups,
+    .Err(msg) => error("builtin_env: failed to load the signatures in ${dir}: ${msg}"),
+  }
 }
 
 pub fn builtin_env() ResolvedEnv {
@@ -382,24 +377,9 @@ pub fn builtin_env() ResolvedEnv {
   sigs_dir := path.join(prelude_dir, "signatures")
   canonical_roots := imports.make_canonical_roots(root)
 
-  // Load and resolve builtin/runtime signature stubs (parse + type-resolve only,
-  // no codegen).
-  groups := case signatures.load_signatures(sigs_dir, builtin_type_env()) {
-    .Ok(g) => g,
-    .Err(msg) => error("builtin_env: failed to load prelude signatures: ${msg}"),
-  }
-
-  // Load public signatures from the actual prelude modules as well. These
-  // provide the prelude-backed methods like Vector.map and Option.map that are
-  // not represented in prelude/signatures/*.tw.
-  prelude_groups := case signatures.load_signatures(prelude_dir, builtin_type_env()) {
-    .Ok(g) => g,
-    .Err(msg) => error("builtin_env: failed to load prelude sources: ${msg}"),
-  }
-
-  // Derive FunctionSigs with internal names from the signature groups.
-  sig_fns := signatures.all_internal_sigs(groups)
-  prelude_fns := signatures.all_internal_sigs(prelude_groups)
+  // Only the signatures count. Nothing of these files is compiled here.
+  prelude := loaded_signatures(prelude_dir)
+  builtins := signatures.as_builtins(loaded_signatures(sigs_dir), prelude)
 
   // Functions NOT covered by any signature file: I/O builtins, low-level
   // vector builders, and host ops.
@@ -422,28 +402,18 @@ pub fn builtin_env() ResolvedEnv {
   all_named_type_names := builtin_type_names(builtin_named_types)
     .concat(reserved_stdlib_type_names())
     .concat(builtin_type_names(tuple_types))
-  env := resolver
-    .empty_env()
-    .with_types(all_named_types, all_named_type_names)
-    .with_registered_functions(sig_fns.concat(prelude_fns).concat(hardcoded))
+  env := resolver.empty_env().with_types(all_named_types, all_named_type_names)
 
-  // Pin reserved stdlib type origins so a module's import of the defining stdlib
-  // module (e.g. @std.view) matches the seeded id instead of allocating a fresh,
-  // divergent one in plan_export_type_ids.
+  // The module that declares such a type gives it this id too.
   env = with_reserved_stdlib_origins(env, builtin_named_types.len())
-  env = bind_public_free_builtins(env)
 
-  // Actual prelude module functions should carry canonical imported origins in
-  // the builtin environment so internal/prelude modules can link through the
-  // same imported-function identity model as user modules.
-  env = set_prelude_function_origins(env, prelude_groups, prelude_dir, canonical_roots)
+  // The library itself is checked with these signatures of the prelude. For all others `unit.with_prelude` puts what the check of the
+  // prelude found in their place.
+  known := builtins.concat(prelude)
+  env = known.flat_map(fn(group) { group.sigs }).concat(hardcoded).fold(env, with_signature)
+  env = bind_free_functions(env, prelude)
   env = hide_set_fields(env, prelude_dir, canonical_roots)
-
-  // Register methods derived from signature groups and prelude modules.
-  env = register_methods_from_groups(env, groups)
-  env = register_methods_from_groups(env, prelude_groups)
-
-  env
+  register_methods_from_groups(env, known)
 }
 
 /// Register the builtins that only the library may call: those of `@std.buffer` (`__buf_*`),
@@ -487,4 +457,241 @@ pub fn add_internal_builtins(env: ResolvedEnv) ResolvedEnv {
     .add_function(
       builtin_sig("__buf_store_bytes", [], ["bytes", "ptr"], [.Vector(.Byte), .Int], .Some(.Void)),
     )
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.resolver.{is_builtin_type_name}
+
+//! Guardrail tests: lock the current behaviour of builtin_env() so that any
+//! unintended regression is caught immediately.
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+fn require_sig(name: String) Result<FunctionSig, String> {
+  case builtin_env().lookup_function(name) {
+    .Some(sig) => .Ok(sig),
+    .None => .Err("builtin_env() missing function: ${name}"),
+  }
+}
+
+fn require_registered_sig(name: String) Result<FunctionSig, String> {
+  case builtin_env().signature_of(builtin_function(name)) {
+    .Some(sig) => .Ok(sig),
+    .None => .Err("builtin_env() missing registered function: ${name}"),
+  }
+}
+
+fn require_method(type_name: String, method_name: String) Result<String, String> {
+  case builtin_env().lookup_method(type_name, method_name) {
+    .Some(id) => .Ok(id.name),
+    .None => .Err("builtin_env() missing method ${type_name}.${method_name}"),
+  }
+}
+
+test "builtin and reserved type ids stay synchronized with stage0" {
+  env := builtin_env()
+  send_error := try env.lookup_type("SendError").ok_or("missing SendError builtin")
+  view := try env.lookup_type("View").ok_or("missing View reservation")
+  tuple2 := try env.lookup_type("Tuple2").ok_or("missing Tuple2 builtin")
+  tuple3 := try env.lookup_type("Tuple3").ok_or("missing Tuple3 builtin")
+  tuple4 := try env.lookup_type("Tuple4").ok_or("missing Tuple4 builtin")
+
+  try assert.equal(send_error.id.id, 11)
+  try assert.equal(view.id.id, 12)
+  try assert.equal(tuple2.id.id, 13)
+  try assert.equal(tuple3.id.id, 14)
+  try assert.equal(tuple4.id.id, 15)
+}
+
+test "every type of the builtin environment is known as builtin" {
+  for name in builtin_env().type_names {
+    if is_builtin_type_name(name) != reserved_stdlib_type_origin(name).is_none() {
+      try assert.fail("${name} is exported by the modules that use it")
+    }
+  }
+}
+
+test "builtin_env has string$len" {
+  sig := try require_registered_sig("string$len")
+  try assert.equal(sig.params.len(), 1)
+  try assert.equal(sig.type_params.len(), 0)
+}
+
+test "builtin_env has string$concat with two params" {
+  sig := try require_registered_sig("string$concat")
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has string$get returning Option<Byte>" {
+  sig := try require_registered_sig("string$get")
+  try assert.equal(sig.params.len(), 2)
+  inner := try sig.ret.ok_or("expected Some")
+
+  case inner {
+    .Optional(.Byte) => {},
+    _ => try assert.fail("expected Optional(Byte)"),
+  }
+}
+
+test "builtin_env has vector$append with type param T" {
+  sig := try require_registered_sig("vector$append")
+  try assert.equal(sig.type_params.len(), 1)
+  try assert.equal(sig.type_params[0].name, "T")
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has vector$get returning Option<T>" {
+  sig := try require_registered_sig("vector$get")
+  try assert.equal(sig.type_params.len(), 1)
+  inner := try sig.ret.ok_or("expected Some")
+
+  case inner {
+    .Optional(.Var(_)) => {},
+    _ => try assert.fail("expected Optional(Var(_))"),
+  }
+}
+
+test "builtin_env has dict$new with two type params" {
+  sig := try require_registered_sig("dict$new")
+  try assert.equal(sig.type_params.len(), 2)
+}
+
+test "builtin_env has dict$set" {
+  _ := try require_registered_sig("dict$set")
+}
+
+test "builtin_env has range_from" {
+  sig := try require_sig("range_from")
+  try assert.equal(sig.params.len(), 2)
+  try assert.equal(sig.type_params.len(), 0)
+}
+
+test "builtin_env has range" {
+  sig := try require_sig("range")
+  try assert.equal(sig.params.len(), 1)
+}
+
+test "builtin_env has range_step with three params" {
+  sig := try require_sig("range_step")
+  try assert.equal(sig.params.len(), 3)
+}
+
+test "builtin_env has cell$new" {
+  sig := try require_registered_sig("cell$new")
+  try assert.equal(sig.type_params.len(), 1)
+}
+
+test "builtin_env has cell$set" {
+  sig := try require_registered_sig("cell$set")
+  try assert.equal(sig.params.len(), 2)
+}
+
+test "builtin_env has iterator$unfold" {
+  sig := try require_registered_sig("iterator$unfold")
+  try assert.equal(sig.type_params.len(), 2)
+}
+
+test "a method that the prelude has in Twinkle is that function, not a builtin" {
+  env := builtin_env()
+
+  prelude := [
+    ("Vector", "map", 2),
+    ("Iterator", "map", 2),
+    ("Option", "map", 2),
+    ("Result", "map", 3),
+    ("Vector", "to_string", 1),
+    ("Int", "compare", 0),
+  ]
+
+  for (owner, method, type_params) in prelude {
+    id := try env.lookup_method(owner, method).ok_or("no method ${owner}.${method}")
+    try assert.str_contains(id.module, "prelude/${owner.to_ascii_lower()}.tw")
+    try assert.equal(id.name, method)
+    sig := try env.signature_of(id).ok_or("no signature of ${owner}.${method}")
+    try assert.equal(sig.type_params.len(), type_params)
+  }
+}
+
+test "builtin_env has byte$to_int" {
+  sig := try require_registered_sig("byte$to_int")
+  try assert.equal(sig.params.len(), 1)
+}
+
+test "builtin_env has byte$from_int returning Option<Byte>" {
+  sig := try require_registered_sig("byte$from_int")
+  inner := try sig.ret.ok_or("expected Some")
+
+  case inner {
+    .Optional(.Byte) => {},
+    _ => try assert.fail("expected Optional(Byte)"),
+  }
+}
+
+test "builtin_env has int$to_string" {
+  _ := try require_registered_sig("int$to_string")
+}
+
+test "builtin_env has float$to_string" {
+  _ := try require_registered_sig("float$to_string")
+}
+
+test "builtin_env hides internal implementation names from free namespace" {
+  try assert.is_none(builtin_env().lookup_function("bool$to_string"))
+  try assert.is_none(builtin_env().lookup_function("int$to_string"))
+  try assert.is_none(builtin_env().lookup_function("string$len"))
+  try assert.is_none(builtin_env().lookup_function("dict$new"))
+  try assert.is_none(builtin_env().lookup_function("string$substring"))
+  try assert.is_none(builtin_env().lookup_function("vector$builder_new"))
+  try assert.is_none(builtin_env().lookup_function("host_read_file"))
+}
+
+test "String.len resolves to string$len" {
+  fn_name := try require_method("String", "len")
+  try assert.equal(fn_name, "string$len")
+}
+
+test "String.get resolves to string$get" {
+  fn_name := try require_method("String", "get")
+  try assert.equal(fn_name, "string$get")
+}
+
+test "String.concat resolves to string$concat" {
+  fn_name := try require_method("String", "concat")
+  try assert.equal(fn_name, "string$concat")
+}
+
+test "Vector.len resolves to vector$len" {
+  fn_name := try require_method("Vector", "len")
+  try assert.equal(fn_name, "vector$len")
+}
+
+test "Vector.append resolves to vector$append" {
+  fn_name := try require_method("Vector", "append")
+  try assert.equal(fn_name, "vector$append")
+}
+
+test "Dict.get resolves to dict$get" {
+  fn_name := try require_method("Dict", "get")
+  try assert.equal(fn_name, "dict$get")
+}
+
+test "Cell.set resolves to cell$set" {
+  fn_name := try require_method("Cell", "set")
+  try assert.equal(fn_name, "cell$set")
+}
+
+test "Int.to_string resolves to int$to_string" {
+  fn_name := try require_method("Int", "to_string")
+  try assert.equal(fn_name, "int$to_string")
+}
+
+test "Byte.to_int resolves to byte$to_int" {
+  fn_name := try require_method("Byte", "to_int")
+  try assert.equal(fn_name, "byte$to_int")
+}
+
+test "Iterator.unfold resolves to iterator$unfold" {
+  fn_name := try require_method("Iterator", "unfold")
+  try assert.equal(fn_name, "iterator$unfold")
 }

@@ -1,0 +1,200 @@
+use @std.testing.assert
+
+test "lines splits on newline" {
+  parts := "a\nb\nc".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[0], "a")
+  try assert.equal(parts[1], "b")
+  try assert.equal(parts[2], "c")
+}
+
+test "lines handles \\r\\n" {
+  parts := "a\r\nb\r\nc".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[0], "a")
+  try assert.equal(parts[1], "b")
+  try assert.equal(parts[2], "c")
+}
+
+test "lines trailing newline produces empty last element" {
+  parts := "a\nb\n".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[2], "")
+}
+
+test "lines empty string returns empty vector" {
+  parts := "".lines()
+  try assert.equal(parts.len(), 0)
+}
+
+test "lines single line no newline" {
+  parts := "hello".lines()
+  try assert.equal(parts.len(), 1)
+  try assert.equal(parts[0], "hello")
+}
+
+test "lines mixed \\n and \\r\\n" {
+  parts := "a\r\nb\nc".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[0], "a")
+  try assert.equal(parts[1], "b")
+  try assert.equal(parts[2], "c")
+}
+
+test "lines with multibyte utf8 characters" {
+  parts := "日本語\n中文\n한국어".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[0], "日本語")
+  try assert.equal(parts[1], "中文")
+  try assert.equal(parts[2], "한국어")
+}
+
+test "lines with multibyte utf8 and \\r\\n" {
+  parts := "café\r\nnaïve\r\nrésumé".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[0], "café")
+  try assert.equal(parts[1], "naïve")
+  try assert.equal(parts[2], "résumé")
+}
+
+test "lines with emoji" {
+  parts := "hello 🌟\nworld 🎉".lines()
+  try assert.equal(parts.len(), 2)
+  try assert.equal(parts[0], "hello 🌟")
+  try assert.equal(parts[1], "world 🎉")
+}
+
+test "lines consecutive newlines produce empty strings" {
+  parts := "a\n\n\nb".lines()
+  try assert.equal(parts.len(), 4)
+  try assert.equal(parts[0], "a")
+  try assert.equal(parts[1], "")
+  try assert.equal(parts[2], "")
+  try assert.equal(parts[3], "b")
+}
+
+test "lines only newlines" {
+  parts := "\n\n".lines()
+  try assert.equal(parts.len(), 3)
+  try assert.equal(parts[0], "")
+  try assert.equal(parts[1], "")
+  try assert.equal(parts[2], "")
+}
+
+test "lines bare \\r without \\n is not a line break" {
+  parts := "a\rb".lines()
+  try assert.equal(parts.len(), 1)
+  try assert.equal(parts[0], "a\rb")
+}
+
+test "strip_prefix returns remainder on match" {
+  result := "fn hello()".strip_prefix("fn ")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "hello()")
+}
+
+test "strip_prefix returns None on no match" {
+  try assert.is_none("hello".strip_prefix("world"))
+}
+
+test "strip_prefix empty prefix always matches" {
+  result := "hello".strip_prefix("")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "hello")
+}
+
+test "strip_prefix exact match returns empty string" {
+  result := "hello".strip_prefix("hello")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "")
+}
+
+test "strip_prefix longer prefix returns None" {
+  try assert.is_none("hi".strip_prefix("hello"))
+}
+
+test "strip_prefix with multibyte utf8" {
+  result := "日本語テスト".strip_prefix("日本語")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "テスト")
+}
+
+test "strip_suffix returns remainder on match" {
+  result := "file.tw".strip_suffix(".tw")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "file")
+}
+
+test "strip_suffix returns None on no match" {
+  try assert.is_none("file.tw".strip_suffix(".rs"))
+}
+
+test "strip_suffix empty suffix always matches" {
+  result := "hello".strip_suffix("")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "hello")
+}
+
+test "strip_suffix exact match returns empty string" {
+  result := "hello".strip_suffix("hello")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "")
+}
+
+test "strip_suffix with multibyte utf8" {
+  result := "テスト完了".strip_suffix("完了")
+  try assert.is_some(result)
+  try assert.equal(try result.ok_or("none"), "テスト")
+}
+
+test "count finds occurrences" {
+  try assert.equal("abcabc".count("abc"), 2)
+  try assert.equal("aaa".count("a"), 3)
+  try assert.equal("hello".count("xyz"), 0)
+}
+
+test "count with multibyte utf8 needle" {
+  try assert.equal("日本語と日本文化".count("日本"), 2)
+  try assert.equal("café café café".count("café"), 3)
+}
+
+test "count non-overlapping" {
+  // "aaa" with needle "aa" should find 1 (non-overlapping)
+  try assert.equal("aaa".count("aa"), 1)
+  try assert.equal("aaaa".count("aa"), 2)
+}
+
+test "count empty needle returns 0" {
+  try assert.equal("hello".count(""), 0)
+}
+
+test "count single char braces" {
+  try assert.equal("fn() { { } }".count("{"), 2)
+  try assert.equal("fn() { { } }".count("}"), 2)
+}
+
+test "replace all occurrences" {
+  try assert.equal("a,b,c".replace(",", ";"), "a;b;c")
+  try assert.equal("hello world".replace("world", "there"), "hello there")
+}
+
+test "replace no match returns original" {
+  try assert.equal("hello".replace("xyz", "!"), "hello")
+}
+
+test "replace empty old returns original" {
+  try assert.equal("hello".replace("", "!"), "hello")
+}
+
+test "replace with empty new deletes occurrences" {
+  try assert.equal("a--b--c".replace("--", ""), "abc")
+}
+
+test "replace multiple adjacent occurrences" {
+  try assert.equal("aaa".replace("a", "bb"), "bbbbbb")
+}
+
+test "replace with multibyte utf8" {
+  try assert.equal("hello世界hello".replace("hello", "你好"), "你好世界你好")
+  try assert.equal("café".replace("é", "e"), "cafe")
+}

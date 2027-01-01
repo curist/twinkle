@@ -1,0 +1,191 @@
+// Far more tasks and channels than there is memory for at once, for task_check.py.
+use @std.proc
+
+fn number(i: Int) Int {
+  proc.args().get(i).and_then(fn(s) { Int.from_string(s) }).unwrap_or(0)
+}
+
+count := number(2)
+total := Cell.new(0)
+text := "x".repeat(4000)
+
+fn add(n: Int) Void {
+  _ := total.update(fn(t) { t + n })
+}
+
+// About 8 KB, whose last element is `n`.
+fn large(n: Int) Vector<Int> {
+  collect i in 0..1000 {
+    n - 999 + i
+  }
+}
+
+fn last(xs: Vector<Int>) Int {
+  xs[xs.len() - 1]
+}
+
+fn filled(n: Int) Channel<Vector<Int>> {
+  c: Channel<Vector<Int>> = Channel.bounded(n)
+  for i in 0..n {
+    _ := c.send(large(i))
+  }
+  c
+}
+
+type Link = .{ next: Channel<Link>, value: Vector<Int> }
+
+fn deep(n: Int) Int {
+  if n == 0 {
+    0
+  } else {
+    n % 2 + (deep(n - 1) ^ 1)
+  }
+}
+
+case proc.args().get(1).unwrap_or("") {
+  // Each ends before the next one starts.
+  "one by one" => {
+    for n in 0..count {
+      Task.spawn(fn() { add(n) }).await()
+    }
+  },
+  "deep" => {
+    for n in 0..count {
+      Task.spawn(fn() { add(deep(100000) * 0 + n) }).await()
+    }
+  },
+  // All exist, and each runs without waiting.
+  "started at once" => {
+    all := collect n in 0..count {
+      Task.spawn(fn() { add(n) })
+    }
+    for t in all {
+      t.await()
+    }
+  },
+  // All of them wait at the same time.
+  "waiting at once" => {
+    gate: Channel<Int> = Channel.new()
+    begun: Channel<Int> = Channel.new()
+    all := collect n in 0..count {
+      Task.spawn(fn() {
+        _ := begun.send(n)
+        gate.recv()
+        add(n)
+      })
+    }
+    for _ in 0..count {
+      begun.recv()
+    }
+    gate.close()
+    for t in all {
+      t.await()
+    }
+  },
+  // The same number, but a few at a time.
+  "in groups" => {
+    for _ in 0..count / 10 {
+      group := collect n in 0..10 {
+        Task.spawn(fn() {
+          Task.yield()
+          add(n)
+        })
+      }
+      for t in group {
+        t.await()
+      }
+    }
+  },
+  "channels" => {
+    for n in 0..count {
+      c: Channel<Int> = Channel.bounded(2)
+      _ := c.send(n)
+      c.close()
+      add(c.recv().unwrap_or(0))
+    }
+  },
+  // Channels that are closed while something is in them, and a long queue that is empty in the end.
+  "values" => {
+    c: Channel<Int> = Channel.bounded(count)
+    for n in 0..count {
+      _ := c.send(n)
+    }
+    c.close()
+    for n in c {
+      add(n)
+    }
+  },
+  // Each of these holds a large value, and nobody has it after its round.
+  "results" => {
+    for n in 0..count {
+      add(last(Task.spawn(fn() { large(n) }).await()))
+    }
+  },
+  // The next one starts when one is about to end.
+  "results that nobody wants" => {
+    ends: Channel<Int> = Channel.new()
+    for n in 0..count {
+      Task.spawn(fn() {
+        add(n)
+        _ := ends.send(n)
+        large(n)
+      })
+      ends.recv()
+    }
+  },
+  "open channels" => {
+    for n in 0..count {
+      c: Channel<Vector<Int>> = Channel.bounded(4)
+      _ := c.send(large(n))
+      _ := c.send(large(n))
+      add(c.recv().map(last).unwrap_or(0))
+    }
+  },
+  // Two channels that are long one after the other. There is not enough memory for both.
+  "one after the other" => {
+    first := filled(count)
+    for _ in 1..count {
+      first.recv()
+    }
+    second := filled(count)
+    for n in 0..count {
+      add(second.recv().map(last).unwrap_or(0))
+    }
+    add(first.recv().map(last).unwrap_or(0) + 1 - count)
+  },
+  "circles" => {
+    for n in 0..count {
+      a: Channel<Link> = Channel.bounded(1)
+      b: Channel<Link> = Channel.bounded(1)
+      _ := a.send(.{ next: b, value: large(n) })
+      _ := b.send(.{ next: a, value: large(n) })
+      add(n)
+    }
+  },
+  "failures" => {
+    for n in 0..count {
+      case Task
+        .spawn(fn() Vector<Int> {
+          error("${n} ${text}")
+        })
+        .try_await() {
+        .Ok(_) => {},
+        .Err(message) => add(message.len() - text.len() - "${n} ".len() + n),
+      }
+    }
+  },
+  // The first of them is reported in the end.
+  "failures that nobody wants" => {
+    ends: Channel<Int> = Channel.new()
+    for n in 0..count {
+      Task.spawn(fn() {
+        add(n)
+        _ := ends.send(n)
+        error("${n} ${text}")
+      })
+      ends.recv()
+    }
+  },
+  _ => {},
+}
+println(total.get())

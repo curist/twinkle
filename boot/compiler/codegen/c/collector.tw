@@ -1,0 +1,136 @@
+//! What the collector needs in the C of a program: its own functions, what each type of object
+//! refers to, and where the globals are.
+//!
+//! The collector (`boot/collector`) is a module of its own that was compiled and linked without the
+//! program. Its functions come into the same file as those of the program, but only
+//! `tools/native/twinkle_heap.c` calls them, by the names that it exports.
+
+use compiler.codegen.c.names.{c_name}
+use compiler.codegen.c.type_ids.{is_object}
+use compiler.codegen.c.values.{Types, field_name}
+use compiler.codegen.c.versions.{is_in_c}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.linker_dce.{nothing_reached}
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{FuncDef, TypeDef}
+use compiler.task_check.{is_checked}
+
+/// The file that it is in, without the ending.
+pub name_of_FILE := "collector"
+
+/// Whether a file of a program is the collector. Other files are named after functions of the program, which are
+/// never called so.
+pub fn is_file_of_collector(name: String) Bool {
+  name == "${name_of_FILE}.c"
+}
+
+/// The functions of the collector that its exports lead to. Not the one that prepares its
+/// files: there is nothing to prepare, see `collector_check`. Raw memory has its versions in C.
+pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
+  by_name: Dict<String, FuncDef> = Dict.new()
+  for f in collector.funcs {
+    by_name[f.name] = f
+  }
+  reached := nothing_reached()
+  for _, sym in exported(collector) {
+    reached = .add(sym)
+  }
+  next := 0
+  for next < reached.queue.len() {
+    name := reached.queue[next]
+    next = .inc()
+    if is_in_c(name) {
+      continue
+    }
+    case by_name[name] {
+      .Some(f) => reached = .add_targets(f.body),
+      .None => {},
+    }
+  }
+  collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_in_c(f.name) })
+}
+
+/// The C names of the functions of the collector. A program that contains the collector as well, as
+/// its tests do, has other names for its own functions.
+pub fn collector_names(collector: LinkedModule) Dict<String, String> {
+  names: Dict<String, String> = Dict.new()
+  for f in collector.funcs {
+    names[f.name] = "tw_internal_${c_name(f.name)}"
+  }
+  for name, sym in exported(collector) {
+    names[sym] = "tw_collector_${name}"
+  }
+  names
+}
+
+/// The functions that other C files call, by the name in Twinkle.
+pub fn exported(collector: LinkedModule) Dict<String, String> {
+  found: Dict<String, String> = Dict.new()
+  for e in collector.exports {
+    if e.wasm_name != "__twinkle_start" {
+      found[e.wasm_name] = e.func_sym
+    }
+  }
+  found
+}
+
+/// All types of objects, for `tools/native/twinkle_types.h`: for each its id, its struct, and where a record
+/// refers to other objects.
+pub fn type_list_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  entries := collect td in types {
+    sym := type_def_name(td)
+    if !is_object(td) or ts.ids.same_of(sym) != sym {
+      continue
+    }
+    struct := ts.struct_name(sym)
+    case td {
+      .Array(_, _) => "  ARRAY(ID_${struct}, ${struct})",
+      _ => {
+        references := collect f, i in ts.fields_of(sym) {
+          if ts.letter(f.ty) != "r" {
+            continue
+          }
+          "TW_REFERENCE(${struct}, ${field_name(f, i)})"
+        }
+        "  RECORD(ID_${struct}, ${struct}, ${references.join(" ")})"
+      },
+    }
+  }
+  [
+    "#define TW_IDS_OF_PROGRAM ${ts.ids.count}",
+    ["#define TW_TYPES_OF_PROGRAM(RECORD, ARRAY)"].concat(entries).join(" \\\n"),
+    "#include \"twinkle_types.h\"",
+  ]
+}
+
+/// The types with an owner, for `tools/native/twinkle_task_check.h`. Owners of the nodes of a tree only count if the vector
+/// has one. That check only works if the ownership of all vectors and dicts was followed.
+pub fn owner_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
+  if !is_checked() {
+    return ["#define TW_OWNERS_NOT_FOLLOWED"]
+  }
+  owners := collect td in types {
+    sym := type_def_name(td)
+    has_owner := case td {
+      .Struct(_, fields, _, _) => fields.any(fn(f) { f.name == .Some("own")
+        and f.writes == .WhileRead }),
+      _ => false,
+    }
+    if !has_owner or ts.ids.same_of(sym) != sym {
+      continue
+    }
+    "OWNER(${ts.struct_name(sym)})"
+  }
+  ["#define TW_OWNERS_OF_PROGRAM(OWNER) ${owners.join(" ")}"]
+}
+
+/// The globals with a reference, by their C names.
+pub fn root_lines(names: Vector<String>) Vector<String> {
+  list := collect name in names {
+    "  &${name},"
+  }
+  ["tw_ref *const tw_globals[] = {"]
+    .concat(list)
+    .append("  0};")
+    .append("const uint32_t tw_global_count = ${names.len()};")
+}

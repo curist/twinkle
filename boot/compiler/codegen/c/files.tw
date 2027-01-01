@@ -1,0 +1,124 @@
+//! Which functions are in which C file.
+//!
+//! The functions are in the order of their names, so those of a module are together, and it does not
+//! matter in which order the compiler came to them. A file ends where the hash of the next name
+//! says so. So each end depends on one function only: an edit can move an end next to it, and all
+//! others stay where they are.
+
+use compiler.parts
+use lib.query.keys.{hash_text}
+
+// Lines of functions in a file: at least the first number, and on average both together. More files let
+// an edit change less, but each one costs clang some time for what all have in common.
+least_LINES := 5000
+
+further_LINES := 5000
+
+/// What decides the file of a function: its lines, and the functions that it mentions. Those that are in no file do not matter.
+pub type Placed = .{ lines: Int, mentions: Vector<String> }
+
+// The same with numbers, in the order of the names.
+type Numbered = .{ lines: Int, mentions: Vector<Int>, hash: Int }
+
+nobody := -1
+
+several := -2
+
+/// The functions of each file. A function that `goes_with_user` allows is beside the only one that
+/// mentions it. Clang can put it in place of the call there, and leave it out. `shared` are those that are
+/// mentioned outside of all functions.
+pub fn cut(
+  functions: Dict<String, Placed>,
+  shared: Dict<String, Bool>,
+  goes_with_user: fn(String) Bool,
+) Vector<Vector<String>> {
+  names := functions.keys().sort()
+  number_of: Dict<String, Int> = Dict.new()
+  for name, i in names {
+    number_of[name] = i
+  }
+  placed := parts.map(
+    names,
+    fn(name) {
+      f := functions.get(name).unwrap()
+      Numbered.{
+        lines: f.lines,
+        mentions: collect other in f.mentions {
+          if !number_of.has(other) {
+            continue
+          }
+          number_of.get(other).unwrap()
+        },
+        hash: hash_text(name) & 0xFFFFFFFF,
+      }
+    },
+  )
+
+  // The only one that mentions a function.
+  users := Vector.make(names.len(), nobody)
+  for name in shared.keys() {
+    case number_of[name] {
+      .Some(i) => users[i] = several,
+      .None => {},
+    }
+  }
+  for f, user in placed {
+    for i in f.mentions {
+      if i != user {
+        users[i] = if users[i] == nobody {
+          user
+        } else {
+          several
+        }
+      }
+    }
+  }
+
+  // Functions that only mention each other have no host. Nothing calls them, so they are left out.
+  guests: Vector<Vector<Int>> = Vector.make(names.len(), [])
+  hosts: Vector<Int> = []
+  for name, i in names {
+    if users[i] >= 0 and goes_with_user(name) {
+      guests[users[i]] = .append(i)
+    } else {
+      hosts = .append(i)
+    }
+  }
+
+  files: Vector<Vector<Int>> = []
+  here: Vector<Int> = []
+  lines := 0
+  for host in hosts {
+    group := with_guests(host, guests)
+    n := 0
+    for member in group {
+      n = n + placed[member].lines
+    }
+
+    // Long functions end a file more often, so files of long functions do not get larger.
+    chosen := placed[host].hash % further_LINES
+    if lines >= least_LINES and chosen < n {
+      files = .append(here)
+      here = []
+      lines = 0
+    }
+    here = .concat(group)
+    lines = lines + n
+  }
+  if here.len() > 0 {
+    files = .append(here)
+  }
+  files.map(fn(file) {
+    file.map(fn(i) { names[i] })
+  })
+}
+
+fn with_guests(host: Int, guests: Vector<Vector<Int>>) Vector<Int> {
+  group := [host]
+  next := 0
+  for next < group.len() {
+    group = .concat(guests[group[next]])
+    next = .inc()
+  }
+  group
+}

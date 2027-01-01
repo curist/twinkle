@@ -1,0 +1,31 @@
+// Nobody can ask for these errors any more. The task that was started first still counts.
+fn churn(rounds: Int) Int {
+  total := 0
+  for n in 0..rounds {
+    total = total + "number ${n}".len()
+  }
+  total
+}
+
+fn start(name: String, turns: Int) Void {
+  _ := Task.spawn(fn() Int {
+    for _ in 0..turns {
+      Task.yield()
+    }
+    error("${name} after ${turns}")
+  })
+}
+
+handled := Task.spawn(fn() Int { error("handled") })
+start("first", 6)
+late := Task.spawn(fn() Int { error("late") })
+start("second", 1)
+start("third", 0)
+start("fourth", 3)
+for _ in 0..12 {
+  Task.yield()
+  churn(10)
+}
+println("${handled.try_await()} ${late.try_await()}")
+churn(50)
+println("end")

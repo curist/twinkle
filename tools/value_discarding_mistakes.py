@@ -7,7 +7,7 @@ import sys
 
 import compiler_mistakes
 
-SUITES = ['value_discarding', 'unused_values', 'lint_command']
+SUITES = ['tests/programs/value_discarding.tw', 'tests/programs/unused_values.tw', 'tests/programs/lint_command.tw']
 CHECKER = 'compiler/checker.tw'
 LOWER = 'compiler/lower_core.tw'
 UNUSED = 'compiler/unused_values.tw'
@@ -45,21 +45,36 @@ MISTAKES = [
      'body_r := pr.ctx.synth_for(arm.expr, .Dropped, pr.diags)'),
     # What is said about it
     ('a dropped Result is not reported', CHECKER,
-     'if !r.ctx.is_cell_update(expr) {', 'if false {'),
+     'if value_use != .Deferred and !r.ctx.is_cell_update(expr) {', 'if false {'),
     ('what Cell.update gives back is reported', CHECKER,
-     'if !r.ctx.is_cell_update(expr) {', 'if true {'),
+     'value_use != .Deferred and !r.ctx.is_cell_update(expr)', 'value_use != .Deferred'),
+    ('a Result that is the value of a defer is reported', CHECKER,
+     'if value_use != .Deferred and !r', 'if !r'),
+    ('nothing in a defer is reported', CHECKER,
+     'if value_use != .Deferred and !r', 'if ctx.boundary.kind != .Defer and !r'),
+    ('a deferred if without else counts as another statement', CHECKER,
+     'if else_expr.is_none() and value_use == .Kept {', 'if else_expr.is_none() {'),
+    ('a deferred cond without a last arm counts as another statement', CHECKER,
+     'if !has_default and value_use == .Kept {', 'if !has_default {'),
     ('a dropped value of unknown type stays unknown', CHECKER,
      '.MetaVar(_) => r.ctx.dropped_types = .append(ty),', '.MetaVar(_) => {},'),
     ('an error in a dropped value is lost', CHECKER,
      '    r.ctx.unused_values = .append(expr)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags: r.diags }',
      '    r.ctx.unused_values = .append(expr)\n  }\n\n  .{ ty: .Void, ctx: r.ctx, diags }'),
+    # A dropped `Result`
+    ('a dropped result is no error', CHECKER,
+     'r.ctx.dropped_results[expr.id] = expr.span', '{}'),
+    ('the result of a defer is an error', CHECKER,
+     'if value_use != .Deferred and can_be_result(ty) {', 'if can_be_result(ty) {'),
+    ('a result whose type comes later is dropped without an error', CHECKER,
+     '    .Result(_, _) => true,\n    .MetaVar(_) => true,', '    .Result(_, _) => true,\n    .MetaVar(_) => false,'),
     # What the linter says of values without an effect
     ('a dropped value is not looked at', CHECKER,
      'r.ctx.unused_values = .append(expr)', '{}'),
     ('a value is reported each time it is checked', UNUSED,
      '    seen[expr.id] = true\n', ''),
     ('a dropped option is reported by both rules', UNUSED,
-     'l.rule != "unused-must-use" or !unused.has(l.span.start)', 'true'),
+     'l.rule != "unused-must-use" or !unused.has(l.span.start())', 'true'),
     ('a dropped Void is reported', UNUSED,
      '    .Void => return .None,\n', ''),
     ('only operators are reported', UNUSED,

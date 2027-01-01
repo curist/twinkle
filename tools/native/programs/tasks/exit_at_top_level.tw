@@ -1,0 +1,9 @@
+use @std.proc
+
+Task.spawn(fn() {
+  println("one")
+  Task.yield()
+  println("never")
+})
+Task.yield()
+proc.exit(7)

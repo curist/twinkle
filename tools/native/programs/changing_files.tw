@@ -1,0 +1,129 @@
+// Files that get another name, go away, or are asked for their size and time.
+use @std.fs
+use @std.proc
+
+// check.py gives each run an empty folder.
+folder := proc.args()[1]
+
+fn text_of(e: fs.FsError) String {
+  "${e}".replace(folder, "FOLDER")
+}
+
+fn show<T>(name: String, result: Result<T, fs.FsError>) {
+  case result {
+    .Ok(_) => println("${name}: ok"),
+    .Err(e) => println("${name}: ${text_of(e)}"),
+  }
+}
+
+fn at(name: String) String {
+  "${folder}/${name}"
+}
+
+fn write(name: String, text: String) {
+  show("write ${name}", fs.write_text(at(name), text))
+}
+
+fn read(name: String) {
+  println("${name} has: ${fs.read_text(at(name)).unwrap_or("nothing")}")
+}
+
+fn rename(from: String, to: String) {
+  show("rename ${from} to ${to}", fs.rename(at(from), at(to)))
+}
+
+fn remove(name: String) {
+  show("remove ${name}", fs.remove(at(name)))
+  println("${name} exists: ${fs.exists(at(name))}")
+}
+
+fn sh(script: String) {
+  cmd := proc.command(["sh", "-c", script])
+  cmd.folder = folder
+  code := cmd.run().map(fn(r) { r.exit_code }).unwrap_or(-1)
+  println("${script}: exit code ${code}")
+}
+
+fn show_info(name: String) {
+  case fs.info(at(name)) {
+    .Ok(i) => {
+      kind := case i.kind {
+        .File => "file of ${i.size}",
+        .Dir => "folder",
+        .Other => "other",
+      }
+      println("${name} is a ${kind}")
+    },
+    .Err(e) => println("info of ${name}: ${text_of(e)}"),
+  }
+}
+
+fn modified(name: String) Int {
+  fs.info(at(name)).unwrap_or(.{ kind: .Other, size: 0, modified: -1 }).modified
+}
+
+// ── Other names ──
+write("a", "one")
+write("b", "two")
+rename("a", "c")
+read("c")
+rename("c", "b")
+read("b")
+read("c")
+rename("missing", "b")
+rename("b", "missing/b")
+show("folder", fs.mkdirp(at("inside/deep")))
+rename("b", "inside")
+rename("inside", "b")
+rename("inside", "inside/deep/more")
+rename("inside", "other")
+rename("b", "other/b")
+read("other/b")
+write("é ü", "names")
+rename("é ü", "日本")
+read("日本")
+rename("日本", "日本")
+read("日本")
+
+// ── Removing ──
+remove("missing")
+remove("other")
+remove("other/deep")
+remove("other/b")
+remove("other")
+write("kept", "content")
+show("folder", fs.mkdirp(at("kept_folder")))
+write("kept_folder/file", "content")
+sh("ln -s kept link; ln -s kept_folder folder_link; ln -s nowhere broken")
+remove("link")
+remove("folder_link")
+remove("broken")
+sh("test ! -L broken")
+read("kept")
+read("kept_folder/file")
+remove("kept/below")
+
+// ── What is known ──
+write("ten", "0123456789")
+write("empty", "")
+sh("ln -s ten link")
+for name in ["ten", "empty", "link", "kept_folder", "missing", "ten/below"] {
+  show_info(name)
+}
+sh("touch -t 200101020304 ten")
+old := modified("ten")
+println("old: ${old > 900000000 and old < 1000000000}")
+write("new", "")
+show("touch", fs.touch(at("ten")))
+println("touched: ${modified("ten") >= modified("new")}")
+read("ten")
+show("touch missing", fs.touch(at("missing")))
+println("exists: ${fs.exists(at("missing"))}")
+
+zero := "${folder}/ten\u{0}more"
+show("remove a path with a zero", fs.remove(zero))
+show("touch it", fs.touch(zero))
+show("ask for it", fs.info(zero))
+show("rename it", fs.rename(zero, at("x")))
+show("rename to it", fs.rename(at("ten"), zero))
+read("ten")

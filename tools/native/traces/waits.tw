@@ -1,0 +1,17 @@
+// Fails when its input ends. Until then a test can take its source away.
+use @std.io.stdin
+
+fn wait_for_end() Int {
+  n := 0
+  for !stdin.eof() {
+    n = n + stdin.read_chunk(10).len()
+  }
+  n
+}
+
+fn fail(n: Int) Int {
+  1 / (n - n)
+}
+
+println("ready")
+println(fail(wait_for_end()))

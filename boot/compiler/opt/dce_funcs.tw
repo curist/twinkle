@@ -24,15 +24,17 @@
 
 use compiler.anf.{AnfFunctionDef, AnfModule}
 use compiler.anf_analysis.{collect_free_locals, collect_func_refs}
+use compiler.parts
 
 // Drop functions unreachable from the module roots. A module without statements or lib
 // exports has none, and `twk ir` and `twk wat` still show its functions. There all functions
 // count as roots that can stand alone.
 pub fn sweep_dead_functions(m: AnfModule) AnfModule {
-  by_id: Dict<Int, AnfFunctionDef> = Dict.new()
+  refs := parts.map(m.functions, fn(f) { collect_func_refs(f.body, true, Dict.new()) })
+  by_id: Dict<Int, Dict<Int, Bool>> = Dict.new()
 
-  for f in m.functions {
-    by_id[f.func_id.id] = f
+  for f, i in m.functions {
+    by_id[f.func_id.id] = refs[i]
   }
 
   reachable: Dict<Int, Bool> = Dict.new()
@@ -47,9 +49,8 @@ pub fn sweep_dead_functions(m: AnfModule) AnfModule {
   }
 
   // After module linking there may be several per-source-module init functions,
-  // while `init_func_id` names only the synthesized entry init (mirrors
-  // opt/pipeline.tw's compute_pinned). Seed every `is_init` function as a root so
-  // module-level side effects and their transitive callees are never dropped.
+  // while `init_func_id` names only the synthesized entry init. Seed every `is_init`
+  // function as a root so module-level side effects and their transitive callees are never dropped.
   for f in m.functions {
     if f.is_init and !reachable.has(f.func_id.id) {
       reachable[f.func_id.id] = true
@@ -83,9 +84,7 @@ pub fn sweep_dead_functions(m: AnfModule) AnfModule {
     i = .inc()
 
     case by_id[fid] {
-      .Some(f) => {
-        refs := collect_func_refs(f.body, true, Dict.new())
-
+      .Some(refs) => {
         for rid in refs.keys() {
           if !reachable.has(rid) {
             reachable[rid] = true

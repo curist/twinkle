@@ -1,0 +1,76 @@
+//! What is kept of the occurrences of a closed module has to say the same as its index.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.query.cache
+use compiler.query.diagnostics
+use compiler.query.occurrences.{SymbolKey}
+use compiler.query.semantic
+use compiler.query.uses
+
+// Some names stand for more than one symbol.
+source := "use shapes.{area as size}\npub type Side = { Left, Right(Int) }\npub type Box<T> = .{ side: Side, held: T }\npub type Turn = { Left, Back }\npub type Door = .{ side: Int, held: Turn }\npub door := Door.{ side: 1, held: .Left }\npub total := 1\npub fn of(side: Side) Box<Int> {\n  held := size(2)\n  .{ side, held }\n}\nfn sum(b: Box<Int>) Int {\n  c := b\n  c.side = .Right(3)\n  c.held + b.held + total\n}\n"
+
+fn store() cache.Store {
+  diagnostics.analyze_workspace(
+    cache.empty(),
+    .{
+      entry_uri: "file:///p/main.tw",
+      project_root: "/p",
+      open_documents: [
+        .{ uri: "file:///p/main.tw", text: source, version: .None },
+        .{ uri: "file:///p/shapes.tw", text: "pub fn area(n: Int) Int { n * n }\n", version: .None },
+      ],
+    },
+  ).cache
+}
+
+fn test_same_as_index() Void!String {
+  index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
+  found := uses.from_occurrences(index.occurrences)
+  seen: Dict<String, Bool> = Dict.new()
+
+  for site in index.occurrences {
+    key := site.symbol_key
+    try assert.equal(source.slice(site.span.start(), site.span.end()), site.name)
+    seen[site.name] = uses.is_shared(key)
+    expected := if uses.is_shared(key) {
+      index
+        .occurrences_for_symbol(key)
+        .map(fn(s) {
+          (s.span.start(), s.span.end(), s.role)
+        })
+    } else {
+      []
+    }
+    try assert.is_true(
+      found
+        .of_symbol(key)
+        .map(fn(u) {
+          (u.place.start(), u.place.end(), u.role)
+        })
+        == expected,
+    )
+  }
+
+  // Symbols of each kind, and a name that only an import gives.
+  for name in ["Side", "Left", "Right", "Box", "side", "held", "total", "of", "sum", "area", "size"] {
+    try assert.ok(seen.has(name), name)
+  }
+
+  .Ok
+}
+
+fn test_unknown_symbol() Void!String {
+  index := try semantic.occurrences_of(store(), "/p/main.tw").ok_or("no index")
+  found := uses.from_occurrences(index.occurrences)
+  assert.equal(found.of_symbol(SymbolKey.Function("/p/main.tw", "missing")).len(), 0)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("uses")
+    .test("say the same as the index", test_same_as_index)
+    .test("a symbol that the module does not use", test_unknown_symbol)
+}

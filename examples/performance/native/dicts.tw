@@ -1,0 +1,98 @@
+// Dicts: build, look up, count, go through all.
+use .harness
+use .harness.{Benchmark}
+
+count := harness.hidden(5000)
+
+int_keys := harness.shuffled(harness.hidden(9), count).map(fn(n) { n * 13 })
+
+string_keys := int_keys.map(fn(n) {
+  "user-${n}"
+})
+
+fn build<K>(keys: Vector<K>) Dict<K, Int> {
+  d: Dict<K, Int> = Dict.new()
+  for key, i in keys {
+    d[key] = i
+  }
+  d
+}
+
+fn look_up<K>(d: Dict<K, Int>, keys: Vector<K>, times: Int) Int {
+  sum := 0
+  for r in 0..times {
+    for key in keys {
+      case d[key] {
+        .Some(value) => {
+          sum = harness.mix(sum, value + r)
+        },
+        .None => {
+          sum = sum + 3
+        },
+      }
+    }
+  }
+  sum
+}
+
+fn go_through<K>(d: Dict<K, Int>, times: Int) Int {
+  sum := 0
+  for r in 0..times {
+    for _, value in d {
+      sum = harness.mix(sum, value + r)
+    }
+  }
+  sum
+}
+
+fn count_words(words: Vector<String>, times: Int) Int {
+  counts: Dict<String, Int> = Dict.new()
+  for _ in 0..times {
+    for word in words {
+      counts = .update(word, 1, Int.inc)
+    }
+  }
+  go_through(counts, 1)
+}
+
+ints := build(int_keys)
+
+strings := build(string_keys)
+
+missing_ints := int_keys.map(fn(n) { n + 1 })
+
+missing_strings := int_keys.map(fn(n) {
+  "guest-${n}"
+})
+
+/// Few different words, but every one is a new string.
+words := harness
+  .random_ints(harness.hidden(10), count, 300)
+  .map(fn(n) {
+    "word${n}"
+  })
+
+fn case_of(name: String, times: Int, run: fn(Int) Int) Benchmark {
+  .{ name, size: times, ops: times * count, run }
+}
+
+fn build_often<K>(keys: Vector<K>, times: Int) Int {
+  sum := 0
+  for r in 0..times {
+    d := build(keys)
+    sum = harness.mix(sum, d.len() + d.get(keys[r]).unwrap())
+  }
+  sum
+}
+
+harness.run_all([
+  case_of("int_build", 4, fn(n) { build_often(int_keys, n) }),
+  case_of("int_look_up", 20, fn(n) { look_up(ints, int_keys, n) }),
+  case_of("int_look_up_missing", 20, fn(n) { look_up(ints, missing_ints, n) }),
+  case_of("int_go_through", 40, fn(n) { go_through(ints, n) }),
+  case_of("string_build", 4, fn(n) { build_often(string_keys, n) }),
+  case_of("string_look_up", 10, fn(n) { look_up(strings, string_keys, n) }),
+  case_of("string_look_up_missing", 10, fn(n) { look_up(strings, missing_strings, n) }),
+  case_of("string_go_through", 40, fn(n) { go_through(strings, n) }),
+  case_of("string_count_words", 10, fn(n) { count_words(words, n) }),
+])

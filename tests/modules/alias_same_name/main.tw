@@ -1,0 +1,13 @@
+use .facade
+use .shapes
+
+type Point = facade.Point
+
+type Points = Vector<Point>
+
+fn total(points: Points) Int {
+  points.fold(0, fn(sum, p) { sum + shapes.sum(p) })
+}
+
+pair: facade.Pair<Int, Point> = .{ first: 1, second: .{ x: 2, y: 3 } }
+println("${total([pair.second, .{ x: pair.first, y: 4 }])}")

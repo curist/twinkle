@@ -1,0 +1,203 @@
+//! Strings that share the array of their bytes. `concat` may write behind the end of its first
+//! part, so what matters is that no string changes, whatever is appended to it or to others,
+//! and that a text which grows at its end is not copied whole for each part.
+
+use @std.buffer
+use @std.testing.assert
+
+// A string with the bytes that it must have.
+type Text = .{ s: String, bytes: Vector<Byte> }
+
+fn matches(t: Text) Bool {
+  if t.s.len() != t.bytes.len() {
+    return false
+  }
+  for b, i in t.bytes {
+    if t.s[i] != b {
+      return false
+    }
+  }
+  t.s.utf8_bytes() == t.bytes
+}
+
+// Only a buffer can make a string of any bytes, among them those that no text has.
+fn text_of(codes: Vector<Int>) Text {
+  b := buffer.new(codes.len() + 1)
+  for code, i in codes {
+    b.set_byte(i, code)
+  }
+  bytes := collect code in codes {
+    Byte.from_int(code).unwrap_or("?"[0])
+  }
+  t := Text.{ s: b.to_string(0, codes.len()), bytes }
+  b.free()
+  t
+}
+
+fn with(a: Text, b: Text) Text {
+  .{ s: a.s.concat(b.s), bytes: a.bytes.concat(b.bytes) }
+}
+
+fn letters(n: Int, first: Int) Text {
+  text_of(collect i in 0..n {
+    97 + (first + i) % 26
+  })
+}
+
+// What `concat` may take for a sign of its own or for the end of a text.
+fn parts() Vector<Text> {
+  [
+    text_of([]),
+    text_of([0]),
+    text_of([255]),
+    text_of([255, 255]),
+    text_of([120, 255]),
+    text_of([255, 120]),
+    text_of([0, 255, 0]),
+    letters(1, 3),
+    letters(9, 5),
+    letters(63, 1),
+    letters(200, 7),
+  ]
+}
+
+fn all_match(ts: Vector<Text>) Result<Void, String> {
+  for t, i in ts {
+    if !t.matches() {
+      return .Err("string ${i} of ${t.bytes.len()} bytes has changed")
+    }
+  }
+  .Ok
+}
+
+// Several strings go on from each string, and from what was made of it.
+test "all that goes on from a string leaves it as it is" {
+  for size in [0, 1, 10, 11, 12, 13, 16, 63, 64, 100, 1000] {
+    first := letters(size, 0)
+    made := [first]
+    for a in parts() {
+      one := first.with(a)
+      made = .append(one)
+      for b in parts() {
+        made = .append(one.with(b)).append(one.with(b).with(a)).append(first.with(b))
+      }
+    }
+    try all_match(made)
+  }
+}
+
+test "random appends" {
+  seed := 7
+  chunks := parts()
+  for _ in 0..40 {
+    made := [letters(50, 0)]
+    for _ in 0..150 {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      r := seed / 65536
+      from := made[if r % 3 == 0 {
+        r / 7 % made.len()
+      } else {
+        made.len() - 1
+      }]
+
+      // Now and then another of the long strings, or the string itself.
+      other := if r % 11 == 0 {
+        made[r / 13 % made.len()]
+      } else {
+        chunks[r / 5 % chunks.len()]
+      }
+      if from.bytes.len() + other.bytes.len() < 5000 {
+        made = .append(from.with(other))
+      }
+    }
+    try all_match(made)
+  }
+}
+
+test "a string appended to itself" {
+  t := letters(40, 0)
+  made := [t]
+  for _ in 0..8 {
+    t = .with(t)
+    made = .append(t).append(t.with(t)).append(t.with(letters(1, 0)))
+  }
+  try all_match(made)
+}
+
+// Everything that looks at a string must see its own end, not that of the array.
+test "comparing, slicing and dict keys see only the string" {
+  base := letters(100, 0).s.concat("|")
+  one := base.concat("one")
+  two := base.concat("two")
+  again := base.concat("one")
+  try assert.is_true(one == again and one != two and base != one)
+  try assert.is_true(one < two and base < one and two > again)
+  try assert.equal(one.slice(100, 104), "|one")
+  try assert.equal(base.slice(100, 104), "|")
+  try assert.equal(base.get(101), .None)
+  try assert.is_true(base.ends_with("|") and one.ends_with("one") and two.ends_with("two"))
+  try assert.equal(base.index_of("one"), .None)
+
+  d: Dict<String, Int> = Dict.new()
+  d[base] = 1
+  d[one] = 2
+  d[two] = 3
+  try assert.equal(d.len(), 3)
+  try assert.equal(d.get(again), .Some(2))
+  try assert.equal(d.get(letters(100, 0).s.concat("|two")), .Some(3))
+  try assert.equal(d.get(base.concat("")), .Some(1))
+  try assert.equal(
+    case one.concat("!") {
+      "one!" => 0,
+      _ => 1,
+    },
+    1,
+  )
+}
+
+test "tasks and closures" {
+  base := letters(90, 0).s.concat("|")
+  go_on := fn(name: String) String {
+    s := base
+    for i in 0..20 {
+      s = .concat("${name}${i}")
+      Task.yield()
+    }
+    s
+  }
+  tasks := collect name in ["a", "b", "c"] {
+    Task.spawn(fn() { go_on(name) })
+  }
+  got := collect t in tasks {
+    t.await()
+  }
+  for name, i in ["a", "b", "c"] {
+    want := base
+    for j in 0..20 {
+      want = "${want}${name}${j}"
+    }
+    try assert.equal(got[i], want)
+  }
+  try assert.equal(base.len(), 91)
+
+  held := Cell.new(base)
+  add := fn(x: String) {
+    held.update(fn(s) { s.concat(x) })
+  }
+  before := held.get()
+  add("x")
+  between := held.get()
+  add("y")
+  try assert.is_true(before == base and between == "${base}x")
+  try assert.equal(held.get(), "${base}xy")
+}
+
+test "the host reads only the string" {
+  zeros := 0.to_string().repeat(80)
+  one := zeros.concat("1")
+  try assert.equal(Float.from_string(one.concat(".5")), .Some(1.5))
+  try assert.equal(Float.from_string(one), .Some(1.0))
+  try assert.equal(Float.from_string(zeros), .Some(0.0))
+  try assert.equal(Int.from_string(one.concat("2")), .Some(12))
+  try assert.equal(Int.from_string(one), .Some(1))
+}

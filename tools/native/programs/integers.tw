@@ -1,0 +1,63 @@
+// Integer operations at the edges of their range. `at` hides values from the compiler.
+smallest := 1 << 63
+largest := smallest - 1
+numbers := [
+  0,
+  1,
+  -1,
+  2,
+  -2,
+  7,
+  -7,
+  63,
+  64,
+  65,
+  255,
+  4294967295,
+  4294967296,
+  -4294967297,
+  largest,
+  smallest,
+]
+
+fn at(i: Int) Int {
+  numbers[i]
+}
+
+for i in 0..numbers.len() {
+  a := at(i)
+  println("${a}: ${0 - a} ${a + 1} ${a - 1} ${~a}")
+  for j in 0..numbers.len() {
+    b := at(j)
+    println("  ${b}: ${a + b} ${a - b} ${a * b} ${a & b} ${a | b} ${a ^ b} ${a << b} ${a >> b}")
+    println("  ${a < b} ${a <= b} ${a > b} ${a >= b} ${a == b} ${a != b}")
+    if b != 0 and !(a == smallest and b == -1) {
+      println("  ${a / b}")
+    }
+    if b != 0 {
+      println("  ${a % b}")
+    }
+  }
+}
+
+// Sums that only fit after they went round.
+sum := largest
+for i in 0..5 {
+  sum = sum + largest * i
+}
+println(sum)
+
+fn collatz(n: Int) Int {
+  steps := 0
+  for n != 1 {
+    n = if n % 2 == 0 {
+      n / 2
+    } else {
+      3 * n + 1
+    }
+    steps = steps + 1
+  }
+  steps
+}
+
+println(collatz(27))

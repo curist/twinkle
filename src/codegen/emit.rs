@@ -23,8 +23,8 @@ use crate::ir::lower::prelude as prelude_ids;
 use crate::runtime::types::{
     T_ARRAY, T_BOXED_FLOAT, T_BOXED_INT, T_BYTES, T_CHANNEL, T_CLOSURE, T_CLOSURE_ENV,
     T_CLOSURE_FUNC, T_ITER_STATE, T_PVEC, T_STRING, T_TASK, T_VARIANT, ref_array, ref_array_null,
-    ref_bytes, ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null, ref_string,
-    ref_string_null, string_bytes, string_len, string_of_stack,
+    ref_bytes, ref_bytes_null, ref_iter_state_null, ref_pdict_null, ref_pvec, ref_pvec_null,
+    ref_string, ref_string_null, string_bytes, string_len, string_of_stack,
 };
 use crate::types::env::TypeEnv;
 use crate::types::ty::{
@@ -4962,8 +4962,6 @@ fn emit_prelude_call(
         LoweringKind::VectorSetInPlace => emit_vector_set_in_place_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringGet => emit_string_get_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringSlice => emit_string_slice_intrinsic(args, bind_ty, ctx),
-        LoweringKind::CharCodeAt => emit_char_code_at_intrinsic(args, bind_ty, ctx),
-        LoweringKind::FromCharCode => emit_from_char_code_intrinsic(args, bind_ty, ctx),
         LoweringKind::FromByte => emit_from_byte_intrinsic(args, bind_ty, ctx),
         LoweringKind::FromCodePoint => emit_from_code_point_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringUtf8Bytes => emit_string_utf8_bytes_intrinsic(args, bind_ty, ctx),
@@ -4977,12 +4975,14 @@ fn emit_prelude_call(
         LoweringKind::FloatBits => emit_float_bits_intrinsic(args, ctx),
         LoweringKind::IntToFloat => emit_int_to_float_intrinsic(args, ctx),
         LoweringKind::FloatToInt => emit_float_to_int_intrinsic(args, ctx),
+        LoweringKind::FloatMax => emit_float_max_intrinsic(args, ctx),
         LoweringKind::IntCompare => emit_int_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::FloatCompare => emit_float_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringCompare => emit_string_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::ByteCompare => emit_byte_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::TaskSpawn => emit_task_spawn_intrinsic(args, bind_ty, ctx),
         LoweringKind::TaskAwait => emit_task_await_intrinsic(args, bind_ty, ctx),
+        LoweringKind::TaskParallelism => vec![Instr::I64Const(1)],
         LoweringKind::TaskYield => emit_task_yield_intrinsic(bind_ty, ctx),
         LoweringKind::ChannelNew => emit_channel_new_intrinsic(bind_ty, ctx),
         LoweringKind::ChannelBounded => emit_channel_bounded_intrinsic(args, bind_ty, ctx),
@@ -5876,7 +5876,7 @@ fn channel_ref_null() -> ValType {
     }
 }
 
-fn emit_channel_id(arg: &Atom, ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
+fn emit_channel_state(arg: &Atom, ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
     let mut instrs = emit_atom(arg, Some(&channel_ref_null()), ctx);
     instrs.push(Instr::RefCast {
         nullable: false,
@@ -5946,7 +5946,7 @@ fn emit_channel_send_intrinsic(
     ));
     err_body.push(Instr::StructNew(result_sym));
 
-    let mut instrs = emit_channel_id(&args[0], ctx);
+    let mut instrs = emit_channel_state(&args[0], ctx);
     instrs.extend(emit_atom(&args[1], Some(&ValType::Anyref), ctx));
     instrs.push(Instr::Call(CHANNEL_SEND.to_string()));
     instrs.push(Instr::If {
@@ -5986,7 +5986,7 @@ fn emit_channel_recv_intrinsic(
     ];
     none_body.extend(emit_coerce_stack(&ref_variant(), bind_ty));
 
-    let mut instrs = emit_channel_id(&args[0], ctx);
+    let mut instrs = emit_channel_state(&args[0], ctx);
     instrs.push(Instr::Call(CHANNEL_RECV.to_string()));
     instrs.push(Instr::LocalSet(raw));
     instrs.push(Instr::LocalGet(raw));
@@ -6005,7 +6005,7 @@ fn emit_channel_close_intrinsic(
     ctx: &mut EmitCtx<'_>,
 ) -> Vec<Instr> {
     ensure_channel_close_import(ctx);
-    let mut instrs = emit_channel_id(&args[0], ctx);
+    let mut instrs = emit_channel_state(&args[0], ctx);
     instrs.push(Instr::Call(CHANNEL_CLOSE.to_string()));
     instrs.extend(emit_void_value(Some(bind_ty)));
     instrs
@@ -6660,71 +6660,6 @@ fn emit_string_slice_intrinsic(
     instrs.extend(end_i32);
     instrs.push(Instr::Call("rt_str__substring".to_string()));
     instrs.extend(emit_coerce_stack(&ref_string(), bind_ty));
-    instrs
-}
-
-fn emit_char_code_at_intrinsic(
-    args: &[Atom],
-    bind_ty: &ValType,
-    ctx: &mut EmitCtx<'_>,
-) -> Vec<Instr> {
-    // String.char_code_at(s: String, i: Int) -> Int
-    // Read byte from string array, zero-extend to i64
-    let mut instrs = emit_trap_unless(emit_string_index_in_bounds(&args[0], &args[1], ctx));
-    instrs.extend(emit_atom(&args[0], Some(&ref_string_null()), ctx));
-    instrs.push(string_bytes());
-    instrs.extend(emit_atom(&args[1], Some(&ValType::I64), ctx));
-    instrs.push(Instr::I32WrapI64);
-    instrs.push(Instr::ArrayGetU(T_BYTES.to_string()));
-    instrs.push(Instr::I64ExtendI32U);
-    instrs.extend(emit_coerce_stack(&ValType::I64, bind_ty));
-    instrs
-}
-
-fn emit_from_char_code_intrinsic(
-    args: &[Atom],
-    _bind_ty: &ValType,
-    ctx: &mut EmitCtx<'_>,
-) -> Vec<Instr> {
-    // String.from_char_code(n: Int) -> Option<String>
-    // For single-byte values (0-127 ASCII), create a 1-byte string.
-    // Values outside 0-127 → None (full Unicode support via host in future).
-    let mut instrs = emit_atom(&args[0], Some(&ValType::I64), ctx);
-    instrs.push(Instr::I64Const(0));
-    instrs.push(Instr::I64GeS); // code >= 0
-    instrs.extend(emit_atom(&args[0], Some(&ValType::I64), ctx));
-    instrs.push(Instr::I64Const(128));
-    instrs.push(Instr::I64LtS); // code < 128
-    instrs.push(Instr::I32And);
-    instrs.push(Instr::If {
-        result: Some(ValType::Anyref),
-        then_body: {
-            // Some(single-byte string)
-            let mut v = vec![
-                Instr::I32Const(0), // type_id (Option)
-                Instr::I32Const(1), // variant_id (Some)
-            ];
-            v.extend(emit_atom(&args[0], Some(&ValType::I64), ctx));
-            v.push(Instr::I32WrapI64);
-            v.extend(string_of_stack(1));
-            v.extend(emit_coerce_stack(&ref_string(), &ValType::Anyref));
-            v.push(Instr::ArrayNewFixed(T_ARRAY.to_string(), 1));
-            v.push(Instr::StructNew(T_VARIANT.to_string()));
-            v.extend(emit_coerce_stack(&ref_variant(), &ValType::Anyref));
-            v
-        },
-        else_body: {
-            // None
-            let mut v = vec![
-                Instr::I32Const(0), // type_id
-                Instr::I32Const(0), // variant_id (None)
-                Instr::ArrayNewFixed(T_ARRAY.to_string(), 0),
-                Instr::StructNew(T_VARIANT.to_string()),
-            ];
-            v.extend(emit_coerce_stack(&ref_variant(), &ValType::Anyref));
-            v
-        },
-    });
     instrs
 }
 
@@ -7942,6 +7877,14 @@ fn emit_float_to_int_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Inst
     instrs
 }
 
+fn emit_float_max_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
+    // Float.max(a: Float, b: Float) -> Float
+    let mut instrs = emit_atom(&args[0], Some(&ValType::F64), ctx);
+    instrs.extend(emit_atom(&args[1], Some(&ValType::F64), ctx));
+    instrs.push(Instr::F64Max);
+    instrs
+}
+
 fn emit_byte_to_int_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
     // Byte.to_int(b: Byte) -> Int
     // Byte is i32, Int is i64 — zero-extend
@@ -8128,7 +8071,7 @@ fn ensure_task_create_import(ctx: &mut EmitCtx<'_>) {
         name: TASK_CREATE.to_string(),
         as_sym: TASK_CREATE.to_string(),
         params: vec![ValType::Anyref],
-        results: vec![ValType::I32],
+        results: vec![ValType::Anyref],
     });
 }
 
@@ -8137,7 +8080,7 @@ fn ensure_suspend_await_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: SUSPEND_AWAIT.to_string(),
         as_sym: SUSPEND_AWAIT.to_string(),
-        params: vec![ValType::I32],
+        params: vec![ValType::Anyref],
         results: vec![ValType::Anyref],
     });
 }
@@ -8158,7 +8101,7 @@ fn ensure_channel_new_import(ctx: &mut EmitCtx<'_>) {
         name: CHANNEL_NEW.to_string(),
         as_sym: CHANNEL_NEW.to_string(),
         params: vec![],
-        results: vec![ValType::I32],
+        results: vec![ValType::Anyref],
     });
 }
 
@@ -8168,7 +8111,7 @@ fn ensure_channel_bounded_import(ctx: &mut EmitCtx<'_>) {
         name: CHANNEL_BOUNDED.to_string(),
         as_sym: CHANNEL_BOUNDED.to_string(),
         params: vec![ValType::I32],
-        results: vec![ValType::I32],
+        results: vec![ValType::Anyref],
     });
 }
 
@@ -8177,7 +8120,7 @@ fn ensure_channel_send_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: CHANNEL_SEND.to_string(),
         as_sym: CHANNEL_SEND.to_string(),
-        params: vec![ValType::I32, ValType::Anyref],
+        params: vec![ValType::Anyref, ValType::Anyref],
         results: vec![ValType::I32],
     });
 }
@@ -8187,7 +8130,7 @@ fn ensure_channel_recv_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: CHANNEL_RECV.to_string(),
         as_sym: CHANNEL_RECV.to_string(),
-        params: vec![ValType::I32],
+        params: vec![ValType::Anyref],
         results: vec![ValType::Anyref],
     });
 }
@@ -8217,7 +8160,7 @@ fn ensure_channel_close_import(ctx: &mut EmitCtx<'_>) {
         module: TASK_HOST_MODULE.to_string(),
         name: CHANNEL_CLOSE.to_string(),
         as_sym: CHANNEL_CLOSE.to_string(),
-        params: vec![ValType::I32],
+        params: vec![ValType::Anyref],
         results: vec![],
     });
 }

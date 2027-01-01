@@ -1,0 +1,58 @@
+//! Writes the C files of a program into a folder, for somebody who wants to look at them, or to compile them later.
+
+use @std.fs
+use @std.path
+
+use compiler.codegen.c.module.{CFile}
+use lib.module.core_lib
+use lib.native.command.{version_NAME}
+use lib.native.outside.{Outside}
+
+// The names of the files that belong to the program, one in each line.
+list_NAME := "files.txt"
+
+// What is not here but belongs to the program: libraries, and C files of the project.
+outside_NAME := "outside.txt"
+
+// Whether an error shows where it happened. Empty if not.
+traces_NAME := "traces.txt"
+
+/// The folder can have files of an earlier build, which stay. The list is empty until all files are
+/// there, so nobody takes a mixture of two builds for a program.
+pub fn write_c_files(files: Vector<CFile>, outside: Outside, folder: String, traced: Bool) Result<
+  Void,
+  String,
+> {
+  try fs
+    .mkdirp(folder)
+    .map_err(fn(err) {
+      "failed to create ${err}"
+    })
+
+  names := files
+    .map(fn(f) {
+      "${f.name}\n"
+    })
+    .join("")
+  no_files := CFile.{ name: list_NAME, text: "" }
+  all_files := CFile.{ name: list_NAME, text: names }
+  others := CFile.{ name: outside_NAME, text: outside.write() }
+  traces := CFile.{
+    name: traces_NAME,
+    text: if traced {
+      "yes\n"
+    } else {
+      ""
+    },
+  }
+  version := CFile.{ name: version_NAME, text: "${core_lib.sources}\n" }
+  for f in [no_files, version, traces, others].concat(files).append(all_files) {
+    out := path.join(folder, f.name)
+    try fs
+      .write_text(out, f.text)
+      .map_err(fn(err) {
+        "failed to write ${err}"
+      })
+  }
+  .Ok
+}

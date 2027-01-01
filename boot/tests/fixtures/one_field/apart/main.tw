@@ -1,0 +1,52 @@
+// Types and methods with the same names in two modules, all with an Int behind them.
+use @std.proc
+
+use .first
+use .second
+
+type Id = .{ no: Int }
+
+fn next(id: Id) Id {
+  .{ no: id.no + 1 }
+}
+
+fn to_string(id: Id) String {
+  "main ${id.no}"
+}
+
+fn shown<T: Stringify>(x: T) String {
+  x.to_string()
+}
+
+fn twice<T>(x: T, f: fn(T) T) T {
+  f(f(x))
+}
+
+a := first.new(1)
+b := second.new(1)
+c := Id.{ no: 1 }
+said := [
+  shown(a.next()),
+  shown(b.next()),
+  shown(c.next()),
+  shown(twice(a, fn(x) { x.next() })),
+  shown(twice(b, fn(x) { x.next() })),
+  shown(twice(c, next)),
+  shown(twice(1, fn(x) { x + 1 })),
+  "${a == first.new(2)} ${b == second.new(2)} ${c == Id.{ no: 2 }}",
+]
+want := [
+  "first 2",
+  "second 101",
+  "main 2",
+  "first 3",
+  "second 201",
+  "main 3",
+  "3",
+  "true false false",
+]
+
+if said != want {
+  println("${said}")
+  proc.exit(1)
+}

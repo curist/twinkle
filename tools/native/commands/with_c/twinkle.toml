@@ -1,0 +1,7 @@
+[project]
+name = "with_c"
+entries = ["main.tw"]
+
+[c]
+files = ["native/small.c"]
+libraries = ["m"]

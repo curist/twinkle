@@ -1,16 +1,24 @@
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use compiler.ast
-use compiler.imports
+use compiler.function_id.{FunctionId, builtin_function}
 use compiler.mono_type as mono_type
 use compiler.parser
 use compiler.resolver
-use compiler.resolver.{plain_resolved_type_params}
-use lib.module.loader
+use compiler.resolver.{method_entry, plain_resolved_type_params}
 use lib.source.span
 
 // ── Helpers ──────────────────────────────────────────────────────────
+// A function of the module, whose path is empty here.
+fn own_function(name: String) FunctionId {
+  .{ module: "", name }
+}
+
+// An environment with a function that every module has.
+fn of_prelude(sig: resolver.FunctionSig) resolver.ResolvedEnv {
+  resolver.empty_env().with_signature(sig).bind_function(sig.id.name, sig.id)
+}
+
 fn resolve_src(src: String) resolver.ResolveResult {
   parsed := parser.parse(src, 0)
   resolver.empty_env().resolve(parsed.value)
@@ -583,10 +591,10 @@ pub fn suite() runner.Suite {
 
         for d in r.diagnostics {
           if d.message().contains("circular") {
-            has_span := d.span().start > 0
+            has_span := d.span().start() > 0
 
             if !has_span {
-              has_span = d.span().end > 0
+              has_span = d.span().end() > 0
             }
 
             if has_span {
@@ -772,12 +780,12 @@ pub fn suite() runner.Suite {
       "manual method registration + lookup",
       fn() {
         env := resolver.empty_env()
-        entry := resolver.MethodEntry.{ method_name: "len", function_name: "string$len" }
+        entry := method_entry("len", builtin_function("string$len"))
         env.methods["String"] = [entry]
 
         case env.lookup_method("String", "len") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "string$len")
+            try assert.equal(fn_name.key(), "@builtin::string$len")
             .Ok
           },
           .None => .Err("expected Some"),
@@ -798,18 +806,16 @@ pub fn suite() runner.Suite {
               [resolver.ResolvedField.{ name: "x", ty: mono_type.MonoType.Int }],
             ),
           ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver
           .empty_env()
           .register_type_entry(entry, "dep.Point")
           .bind_type("Point", tid)
-          .register_bound_methods(
-            "Point",
-            [resolver.MethodEntry.{ method_name: "len", function_name: "len" }],
-          )
+          .register_bound_methods("Point", [method_entry("len", own_function("len"))])
         try assert.equal(
           try env.find_type_name(tid).ok_or("preferred type name missing"),
           "dep.Point",
@@ -817,7 +823,7 @@ pub fn suite() runner.Suite {
 
         case env.lookup_type_method(tid, "len") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "len")
+            try assert.equal(fn_name.key(), "::len")
             .Ok
           },
           .None => .Err("expected type-id method lookup to succeed"),
@@ -827,12 +833,12 @@ pub fn suite() runner.Suite {
     .test(
       "register_bound_methods: String.len",
       fn() {
-        me := resolver.MethodEntry.{ method_name: "len", function_name: "string$len" }
+        me := method_entry("len", builtin_function("string$len"))
         env := resolver.empty_env().register_bound_methods("String", [me])
 
         case env.lookup_method("String", "len") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "string$len")
+            try assert.equal(fn_name.key(), "@builtin::string$len")
             .Ok
           },
           .None => .Err("expected Some"),
@@ -842,12 +848,12 @@ pub fn suite() runner.Suite {
     .test(
       "register_bound_methods: Vector.append",
       fn() {
-        me := resolver.MethodEntry.{ method_name: "append", function_name: "vector$append" }
+        me := method_entry("append", builtin_function("vector$append"))
         env := resolver.empty_env().register_bound_methods("Vector", [me])
 
         case env.lookup_method("Vector", "append") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "vector$append")
+            try assert.equal(fn_name.key(), "@builtin::vector$append")
             .Ok
           },
           .None => .Err("expected Some"),
@@ -857,12 +863,12 @@ pub fn suite() runner.Suite {
     .test(
       "register_bound_methods: Int.to_string",
       fn() {
-        me := resolver.MethodEntry.{ method_name: "to_string", function_name: "int$to_string" }
+        me := method_entry("to_string", builtin_function("int$to_string"))
         env := resolver.empty_env().register_bound_methods("Int", [me])
 
         case env.lookup_method("Int", "to_string") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "int$to_string")
+            try assert.equal(fn_name.key(), "@builtin::int$to_string")
             .Ok
           },
           .None => .Err("expected Some"),
@@ -872,12 +878,12 @@ pub fn suite() runner.Suite {
     .test(
       "register_bound_methods: Dict.keys",
       fn() {
-        me := resolver.MethodEntry.{ method_name: "keys", function_name: "dict$keys" }
+        me := method_entry("keys", builtin_function("dict$keys"))
         env := resolver.empty_env().register_bound_methods("Dict", [me])
 
         case env.lookup_method("Dict", "keys") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "dict$keys")
+            try assert.equal(fn_name.key(), "@builtin::dict$keys")
             .Ok
           },
           .None => .Err("expected Some"),
@@ -892,7 +898,7 @@ pub fn suite() runner.Suite {
 
         case env.lookup_method("Point", "to_string") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "to_string")
+            try assert.equal(fn_name.key(), "::to_string")
             .Ok
           },
           .None => .Err("expected to_string to be registered on Point"),
@@ -919,7 +925,7 @@ pub fn suite() runner.Suite {
 
         case env.lookup_method("Shape", "area") {
           .Some(fn_name) => {
-            try assert.equal(fn_name, "area")
+            try assert.equal(fn_name.key(), "::area")
             .Ok
           },
           .None => .Err("expected area to be registered on Shape"),
@@ -1073,7 +1079,7 @@ pub fn suite() runner.Suite {
         env := try resolve_ok(src)
 
         case env.lookup_method("Box", "unwrap") {
-          .Some(fn_name) => assert.equal(fn_name, "unwrap"),
+          .Some(fn_name) => assert.equal(fn_name.key(), "::unwrap"),
           .None => .Err("expected unwrap to be registered on Box"),
         }
       },
@@ -1081,13 +1087,13 @@ pub fn suite() runner.Suite {
     .test(
       "T1 register_methods twice merges",
       fn() {
-        me := resolver.MethodEntry.{ method_name: "len", function_name: "string$len" }
+        me := method_entry("len", builtin_function("string$len"))
         env := resolver.empty_env().register_bound_methods("String", [me])
         env2 := env.register_bound_methods("String", [me])
 
         // Should still find the method (even if registered twice)
         case env2.lookup_method("String", "len") {
-          .Some(fn_name) => assert.equal(fn_name, "string$len"),
+          .Some(fn_name) => assert.equal(fn_name.key(), "@builtin::string$len"),
           .None => .Err("expected String.len after double registration"),
         }
       },
@@ -1113,7 +1119,7 @@ pub fn suite() runner.Suite {
       fn() {
         // Pre-populate env with a "map" function (simulating prelude)
         prelude_sig := resolver.FunctionSig.{
-          name: "map",
+          id: builtin_function("map"),
           type_params: plain_resolved_type_params(["A", "B"]),
           param_names: ["xs", "f"],
           params: [
@@ -1126,7 +1132,7 @@ pub fn suite() runner.Suite {
           is_pub: true,
           needs: [],
         }
-        env := resolver.empty_env().with_functions([prelude_sig])
+        env := of_prelude(prelude_sig)
 
         // User defines their own "map" — should shadow prelude's
         src := "fn map(x: Int) Int { x }"
@@ -1147,7 +1153,7 @@ pub fn suite() runner.Suite {
       "user function shadows prelude without diagnostic",
       fn() {
         prelude_sig := resolver.FunctionSig.{
-          name: "to_string",
+          id: builtin_function("to_string"),
           type_params: [],
           param_names: ["x"],
           params: [mono_type.MonoType.Int],
@@ -1157,7 +1163,7 @@ pub fn suite() runner.Suite {
           is_pub: true,
           needs: [],
         }
-        env := resolver.empty_env().with_functions([prelude_sig])
+        env := of_prelude(prelude_sig)
 
         // User redefines to_string — should NOT produce a "duplicate" diagnostic
         src := "fn to_string(x: Float) String { \"\" }"
@@ -1223,8 +1229,9 @@ pub fn suite() runner.Suite {
           id: mono_type.TypeId.{ id: 0 },
           arity: 0,
           def: .None,
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env = .add_type(e1, "Foo")
@@ -1232,8 +1239,9 @@ pub fn suite() runner.Suite {
           id: mono_type.TypeId.{ id: 1 },
           arity: 0,
           def: .None,
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env = .add_type(e2, "Bar")
@@ -1251,8 +1259,9 @@ pub fn suite() runner.Suite {
           id: tid,
           arity: 0,
           def: .Some(resolver.ResolvedTypeDef.Alias("geom.Support", [], mono_type.MonoType.Int)),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
+          span: span.new(0, 0, 0),
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver.empty_env().register_type_entry(entry, "geom.Support")
@@ -1274,7 +1283,7 @@ pub fn suite() runner.Suite {
       fn() {
         env := resolver.empty_env()
         sig1 := resolver.FunctionSig.{
-          name: "foo",
+          id: own_function("foo"),
           type_params: [],
           param_names: ["x"],
           params: [mono_type.MonoType.Int],
@@ -1286,7 +1295,7 @@ pub fn suite() runner.Suite {
         }
         env = .add_function(sig1)
         sig2 := resolver.FunctionSig.{
-          name: "bar",
+          id: own_function("bar"),
           type_params: [],
           param_names: ["x"],
           params: [mono_type.MonoType.String],
@@ -1308,7 +1317,7 @@ pub fn suite() runner.Suite {
       fn() {
         env := resolver.empty_env()
         sig1 := resolver.FunctionSig.{
-          name: "foo",
+          id: own_function("foo"),
           type_params: [],
           param_names: ["x"],
           params: [mono_type.MonoType.Int],
@@ -1322,7 +1331,7 @@ pub fn suite() runner.Suite {
 
         // Add another "foo" — should shadow the first
         sig2 := resolver.FunctionSig.{
-          name: "foo",
+          id: own_function("foo"),
           type_params: [],
           param_names: ["x"],
           params: [mono_type.MonoType.String],
@@ -1409,32 +1418,6 @@ pub fn suite() runner.Suite {
           .None => return .Err("Pair not found"),
         }
         try assert.equal(pair_entry.arity, 2)
-        .Ok
-      },
-    )
-    .test(
-      "H2 user inherent method colliding with builtin emits diagnostic",
-      fn() {
-        // User type Point + builtin-registered method "show" on Point,
-        // then user defines fn show(p: Point) — should conflict.
-        src := "type Point = .{ x: Int }\nfn show(p: Point) String { \"\" }"
-        parsed := parser.parse(src, 0)
-
-        // Pre-register a builtin "show" method on Point
-        env := resolver.empty_env()
-        env.methods["Point"] = [
-          resolver.MethodEntry.{ method_name: "show", function_name: "__builtin_show" },
-        ]
-        r := env.resolve(parsed.value)
-        found := false
-
-        for d in r.diagnostics {
-          if d.message().contains("show") {
-            found = true
-          }
-        }
-
-        try assert.is_true(found)
         .Ok
       },
     )
@@ -1683,7 +1666,7 @@ pub fn suite() runner.Suite {
     .test(
       "duplicate builtin methods are deduplicated",
       fn() {
-        me := resolver.MethodEntry.{ method_name: "len", function_name: "string$len" }
+        me := method_entry("len", builtin_function("string$len"))
         env := resolver.empty_env().register_bound_methods("String", [me])
         env = .register_bound_methods("String", [me])
 
@@ -1702,878 +1685,6 @@ pub fn suite() runner.Suite {
             .Ok
           },
           .None => .Err("String methods should exist"),
-        }
-      },
-    )
-    .test(
-      "extract_exports finds pub types",
-      fn() {
-        src := "pub type Foo = .{ x: Int }\ntype Bar = .{ y: Bool }\npub type Baz = .{ z: String }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        try assert.equal(exports.visible_types.len(), 2)
-        try assert.equal(exports.support_types.len(), 0)
-
-        // Should have Foo and Baz, not Bar
-        names: Vector<String> = collect et in exports.visible_types {
-          et.name
-        }
-        try assert.vec_contains(names, "Foo")
-        try assert.vec_contains(names, "Baz")
-        .Ok
-      },
-    )
-    .test(
-      "extract_exports separates support-only imported types",
-      fn() {
-        tid := mono_type.TypeId.{ id: 11 }
-        entry := resolver.TypeEntry.{
-          id: tid,
-          arity: 0,
-          def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        sig := resolver.FunctionSig.{
-          name: "expose",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.Named(tid, [])],
-          ret: .Some(mono_type.MonoType.Named(tid, [])),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        parsed := parser.parse("pub fn expose(x: Int) Int { x }", 0)
-        env := resolver.empty_env().register_type_entry(entry, "dep.Support").with_functions([sig])
-        exports := env.extract_exports(parsed.value)
-        try assert.equal(exports.visible_types.len(), 0)
-        try assert.equal(exports.support_types.len(), 1)
-        try assert.equal(exports.support_types[0].name, "dep.Support")
-        .Ok
-      },
-    )
-    .test(
-      "extract_exports includes transitive support-only imported types",
-      fn() {
-        inner_tid := mono_type.TypeId.{ id: 21 }
-        outer_tid := mono_type.TypeId.{ id: 22 }
-        inner_entry := resolver.TypeEntry.{
-          id: inner_tid,
-          arity: 0,
-          def: .Some(
-            resolver.ResolvedTypeDef.Record(
-              "dep.Inner",
-              [],
-              [resolver.ResolvedField.{ name: "value", ty: mono_type.MonoType.Int }],
-            ),
-          ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        outer_entry := resolver.TypeEntry.{
-          id: outer_tid,
-          arity: 0,
-          def: .Some(
-            resolver.ResolvedTypeDef.Record(
-              "dep.Outer",
-              [],
-              [
-                resolver.ResolvedField.{
-                  name: "inner",
-                  ty: mono_type.MonoType.Named(inner_tid, []),
-                },
-              ],
-            ),
-          ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        sig := resolver.FunctionSig.{
-          name: "expose",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.Named(outer_tid, [])],
-          ret: .Some(mono_type.MonoType.Named(outer_tid, [])),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        parsed := parser.parse("pub fn expose(x: Int) Int { x }", 0)
-        env := resolver
-          .empty_env()
-          .register_type_entry(inner_entry, "dep.Inner")
-          .register_type_entry(outer_entry, "dep.Outer")
-          .with_functions([sig])
-        exports := env.extract_exports(parsed.value)
-        try assert.equal(exports.visible_types.len(), 0)
-        try assert.equal(exports.support_types.len(), 2)
-        names: Vector<String> = collect et in exports.support_types {
-          et.name
-        }
-        try assert.vec_contains(names, "dep.Inner")
-        try assert.vec_contains(names, "dep.Outer")
-        .Ok
-      },
-    )
-    .test(
-      "extract_exports includes support types referenced by visible exported type definitions",
-      fn() {
-        support_tid := mono_type.TypeId.{ id: 23 }
-        wrapper_tid := mono_type.TypeId.{ id: 24 }
-        support_entry := resolver.TypeEntry.{
-          id: support_tid,
-          arity: 0,
-          def: .Some(
-            resolver.ResolvedTypeDef.Record(
-              "dep.Support",
-              [],
-              [resolver.ResolvedField.{ name: "value", ty: mono_type.MonoType.Int }],
-            ),
-          ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        wrapper_entry := resolver.TypeEntry.{
-          id: wrapper_tid,
-          arity: 0,
-          def: .Some(
-            resolver.ResolvedTypeDef.Record(
-              "Wrapper",
-              [],
-              [
-                resolver.ResolvedField.{
-                  name: "inner",
-                  ty: mono_type.MonoType.Named(support_tid, []),
-                },
-              ],
-            ),
-          ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        parsed := parser.parse("pub type Wrapper = .{ inner: Int }", 0)
-        env := resolver
-          .empty_env()
-          .register_type_entry(support_entry, "dep.Support")
-          .add_type(wrapper_entry, "Wrapper")
-        exports := env.extract_exports(parsed.value)
-        try assert.equal(exports.visible_types.len(), 1)
-        try assert.equal(exports.visible_types[0].name, "Wrapper")
-        try assert.equal(exports.support_types.len(), 1)
-        try assert.equal(exports.support_types[0].name, "dep.Support")
-        .Ok
-      },
-    )
-    .test(
-      "extract_exports finds pub functions",
-      fn() {
-        src := "pub fn add(a: Int, b: Int) Int { a + b }\nfn helper() { }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        try assert.equal(exports.functions.len(), 1)
-        try assert.equal(exports.functions[0].name, "add")
-        try assert.equal(exports.functions[0].source_name, "add")
-        .Ok
-      },
-    )
-    .test(
-      "extract_exports includes inherent methods",
-      fn() {
-        src := "pub type Point = .{ x: Int, y: Int }\npub fn translate(p: Point, dx: Int) Point { Point.{ x: p.x + dx, y: p.y } }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-
-        case exports.methods[exports.visible_types[0].entry.id.id] {
-          .Some(methods) => {
-            found := false
-
-            for m in methods {
-              if m.method_name == "translate" {
-                found = true
-              }
-            }
-
-            try assert.is_true(found)
-            .Ok
-          },
-          .None => .Err("Point should have methods"),
-        }
-      },
-    )
-    .test(
-      "extract_exports includes support method functions for exported support types",
-      fn() {
-        env_tid := mono_type.TypeId.{ id: 31 }
-        env_entry := resolver.TypeEntry.{
-          id: env_tid,
-          arity: 0,
-          def: .Some(
-            resolver.ResolvedTypeDef.Record(
-              "dep.Env",
-              [],
-              [resolver.ResolvedField.{ name: "value", ty: mono_type.MonoType.Int }],
-            ),
-          ),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        make_sig := resolver.FunctionSig.{
-          name: "make_env",
-          type_params: [],
-          param_names: [],
-          params: [],
-          ret: .Some(mono_type.MonoType.Named(env_tid, [])),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        resolve_sig := resolver.FunctionSig.{
-          name: "dep.resolve",
-          type_params: [],
-          param_names: ["env"],
-          params: [mono_type.MonoType.Named(env_tid, [])],
-          ret: .Some(mono_type.MonoType.Int),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        env := resolver
-          .empty_env()
-          .register_type_entry(env_entry, "dep.Env")
-          .add_function(make_sig)
-          .register_function(resolve_sig)
-          .register_bound_methods(
-            "dep.Env",
-            [resolver.MethodEntry.{ method_name: "resolve", function_name: "dep.resolve" }],
-          )
-          .register_receiver_methods(
-            env_tid,
-            [resolver.MethodEntry.{ method_name: "resolve", function_name: "dep.resolve" }],
-          )
-        parsed := parser.parse("pub fn make_env() Int { 0 }", 0)
-        exports := env.extract_exports(parsed.value)
-        try assert.equal(exports.support_types.len(), 1)
-        try assert.equal(exports.support_types[0].name, "dep.Env")
-        try assert.equal(exports.support_functions.len(), 1)
-        try assert.equal(exports.support_functions[0].name, "dep.resolve")
-
-        case exports.methods[env_tid.id] {
-          .Some(methods) => {
-            found := false
-
-            for m in methods {
-              if m.method_name == "resolve" and m.function_name == "dep.resolve" {
-                found = true
-              }
-            }
-
-            try assert.is_true(found)
-            .Ok
-          },
-          .None => .Err("dep.Env should have support methods"),
-        }
-      },
-    )
-    .test(
-      "merge_module_exports adds qualified types",
-      fn() {
-        // Create exports with a type
-        src := "pub type Foo = .{ x: Int }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-
-        // Merge into a fresh env under alias "m"
-        env := resolver.empty_env()
-        env = .merge_module_exports("m", "", exports)
-
-        // Should be able to look up "m.Foo"
-        try assert.is_true(env.has_type("m.Foo"))
-
-        // But not bare "Foo"
-        try assert.is_true(!env.has_type("Foo"))
-        .Ok
-      },
-    )
-    .test(
-      "merge_module_exports registers support types without binding them",
-      fn() {
-        tid := mono_type.TypeId.{ id: 13 }
-        entry := resolver.TypeEntry.{
-          id: tid,
-          arity: 0,
-          def: .Some(resolver.ResolvedTypeDef.Alias("dep.Support", [], mono_type.MonoType.Int)),
-          span: span.Span.{ file_id: 0, start: 0, end: 0 },
-          is_extern: false,
-          opaque_in: .None,
-        }
-        sig := resolver.FunctionSig.{
-          name: "expose",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.Named(tid, [])],
-          ret: .Some(mono_type.MonoType.Named(tid, [])),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        exports := resolver.ModuleExports.{
-          doc: .None,
-          visible_types: [],
-          support_types: [
-            resolver.ExportedType.{ name: "dep.Support", entry, origin: .Some("dep::Support") },
-          ],
-          functions: [
-            resolver.ExportedFunction.{ name: "expose", sig, source_name: "expose", origin: .None },
-          ],
-          support_functions: [],
-          methods: Dict.new(),
-          values: [],
-        }
-        env := resolver.empty_env().merge_module_exports("mod", "", exports)
-        try assert.is_true(!env.has_type("dep.Support"))
-        try assert.is_true(env.has_function("mod.expose"))
-        try assert.equal(
-          try env.find_type_name(mono_type.TypeId.{ id: 0 }).ok_or("support type missing"),
-          "dep.Support",
-        )
-        .Ok
-      },
-    )
-    .test(
-      "merge_module_exports adds qualified functions to method table",
-      fn() {
-        src := "pub fn greet(name: String) String { name }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        env := resolver.empty_env()
-        env = .merge_module_exports("mymod", "", exports)
-
-        // Should have "mymod.greet" as a function
-        try assert.is_true(env.has_function("mymod.greet"))
-
-        // Should have method entry so mymod.greet(...) works via checker
-        case env.methods["mymod"] {
-          .Some(methods) => {
-            found := false
-
-            for m in methods {
-              if m.method_name == "greet" {
-                found = true
-              }
-            }
-
-            try assert.is_true(found)
-            .Ok
-          },
-          .None => .Err("mymod should have method entries"),
-        }
-      },
-    )
-    .test(
-      "merge_selective_imports adds unqualified bindings",
-      fn() {
-        src := "pub fn add(a: Int, b: Int) Int { a + b }\npub fn sub(a: Int, b: Int) Int { a - b }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "add",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
-        ]
-        env := resolver.empty_env()
-        env = .merge_selective_imports("math", "", exports, items)
-
-        // "add" should be available unqualified
-        try assert.is_true(env.has_function("add"))
-
-        // Selective imports should not expose the parent module namespace.
-        try assert.is_true(!env.has_function("sub"))
-        try assert.is_true(!env.has_function("math.add"))
-        try assert.is_true(!env.has_function("math.sub"))
-        try assert.is_true(!env.has_function("$import$.math.add"))
-        .Ok
-      },
-    )
-    .test(
-      "mixed selective and aliased full import of same module reuses type id",
-      fn() {
-        src := "pub type Diagnostic = .{ message: String }\npub fn error(message: String) Diagnostic { Diagnostic.{ message } }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports_for_module(parsed.value, "test://diagnostic", Dict.new())
-        items: Vector<ast.ImportItem> = [
-          .Type(
-            ast.ImportTypeItem.{
-              name: "Diagnostic",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
-        ]
-        env := resolver.empty_env()
-        env = .merge_selective_imports("diagnostic", "", exports, items)
-        env = .merge_module_exports("diag", "", exports)
-        bare := try env.lookup_type("Diagnostic").ok_or("missing selective type binding")
-        aliased := try env
-          .lookup_type("diag.Diagnostic")
-          .ok_or("missing aliased module type binding")
-        try assert.equal(bare.id.id, aliased.id.id)
-        .Ok
-      },
-    )
-    .test(
-      "same module imported under two full aliases reuses type id",
-      fn() {
-        src := "pub type Diagnostic = .{ message: String }\npub fn error(message: String) Diagnostic { Diagnostic.{ message } }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports_for_module(parsed.value, "test://diagnostic", Dict.new())
-        env := resolver.empty_env()
-        env = .merge_module_exports("diag_a", "", exports)
-        env = .merge_module_exports("diag_b", "", exports)
-        first := try env
-          .lookup_type("diag_a.Diagnostic")
-          .ok_or("missing first aliased module type binding")
-        second := try env
-          .lookup_type("diag_b.Diagnostic")
-          .ok_or("missing second aliased module type binding")
-        try assert.equal(first.id.id, second.id.id)
-        .Ok
-      },
-    )
-    .test(
-      "merge_selective_imports with alias renames",
-      fn() {
-        src := "pub fn calculate(x: Int) Int { x }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "calculate",
-              alias: .Some("calc"),
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
-        ]
-        env := resolver.empty_env()
-        env = .merge_selective_imports("mod", "", exports, items)
-
-        // Should be available as "calc", not "calculate"
-        try assert.is_true(env.has_function("calc"))
-        try assert.is_true(!env.has_function("calculate"))
-        .Ok
-      },
-    )
-    .test(
-      "standalone selective value import does not retain hidden function bindings",
-      fn() {
-        src := "pub fn add(a: Int, b: Int) Int { a + b }\npub fn sub(a: Int, b: Int) Int { a - b }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "add",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
-        ]
-        env := resolver.empty_env().merge_selective_imports("math", "", exports, items)
-        try assert.is_true(env.has_function("add"))
-        try assert.is_true(!env.has_function("math.add"))
-        try assert.is_true(!env.has_function("$import$.math.add"))
-        found_registered := false
-
-        for sig in env.functions {
-          if sig.name == "math.add" {
-            found_registered = true
-          }
-
-          if sig.name.starts_with("$import$.math.") {
-            return .Err("unexpected hidden selective-import function retained: ${sig.name}")
-          }
-        }
-
-        try assert.is_true(found_registered)
-
-        for name in env.function_bindings.keys() {
-          if name.starts_with("$import$.math.") {
-            return .Err("unexpected hidden selective-import function binding retained: ${name}")
-          }
-        }
-
-        .Ok
-      },
-    )
-    .test(
-      "standalone selective type import does not retain hidden import bindings",
-      fn() {
-        src := "pub type Point = .{ x: Int }\npub type Line = .{ p: Point }\npub fn id(p: Point) Point { p }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        items: Vector<ast.ImportItem> = [
-          .Type(
-            ast.ImportTypeItem.{
-              name: "Point",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
-        ]
-        env := resolver.empty_env()
-        env = .merge_selective_imports("geom", "", exports, items)
-        try assert.is_true(env.has_type("Point"))
-        try assert.is_true(!env.has_type("$import$.geom.Point"))
-        try assert.is_true(!env.has_type("geom.Point"))
-        try assert.is_true(!env.has_type("Line"))
-        try assert.is_true(!env.has_type("geom.Line"))
-        try assert.equal(
-          try env.find_type_name(mono_type.TypeId.{ id: 1 }).ok_or("stored unselected type missing"),
-          "geom.Line",
-        )
-
-        for name in env.type_names {
-          if name.starts_with("$import$.geom.") {
-            return .Err("unexpected hidden selective-import stored type retained: ${name}")
-          }
-        }
-
-        for name in env.type_bindings.keys() {
-          if name.starts_with("$import$.geom.") {
-            return .Err("unexpected hidden selective-import binding retained: ${name}")
-          }
-        }
-
-        .Ok
-      },
-    )
-    .test(
-      "merge_prelude_exports adds unqualified without alias",
-      fn() {
-        src := "pub fn helper(x: Int) Int { x }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        env := resolver.empty_env()
-        env = .merge_prelude_exports("", "", exports)
-
-        // Should be available as unqualified "helper"
-        try assert.is_true(env.has_function("helper"))
-        .Ok
-      },
-    )
-    .test(
-      "merge_prelude_exports does not shadow builtins",
-      fn() {
-        // Pre-populate with a builtin "len"
-        builtin_sig := resolver.FunctionSig.{
-          name: "len",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.String],
-          ret: .Some(mono_type.MonoType.Int),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        env := resolver.empty_env().with_functions([builtin_sig])
-
-        // Create prelude export with a different "len"
-        src := "pub fn len(x: Int) Int { x }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        env = .merge_prelude_exports("", "", exports)
-
-        // Should still have the builtin version (String param, not Int)
-        case env.lookup_function("len") {
-          .Some(sig) => {
-            try assert.equal(mono_to_string(sig.params[0]), "String")
-            .Ok
-          },
-          .None => .Err("len should exist"),
-        }
-      },
-    )
-    .test(
-      "qualified type path resolves after merge",
-      fn() {
-        // Create a module with a public type
-        src := "pub type Color = .{ r: Int, g: Int, b: Int }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-
-        // Merge into env
-        env := resolver.empty_env()
-        env = .merge_module_exports("gfx", "", exports)
-
-        // Now resolve a module that uses gfx.Color
-        src2 := "type Canvas = .{ bg: gfx.Color }"
-        r2 := env.resolve(parser.parse(src2, 0).value)
-        try assert.equal(r2.diagnostics.len(), 0)
-        .Ok
-      },
-    )
-    .test(
-      "merge_module_exports sets canonical function origins",
-      fn() {
-        src := "pub fn greet(name: String) String { name }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        env := resolver.empty_env()
-        env = .merge_module_exports("mymod", "test/mymod.tw", exports)
-
-        // The registered function "mymod.greet" should have an origin
-        case env.lookup_function_origin("mymod.greet") {
-          .Some(origin) => {
-            try assert.equal(origin.module_path, "test/mymod.tw")
-            try assert.equal(origin.func_name, "greet")
-            .Ok
-          },
-          .None => .Err("expected function origin for mymod.greet"),
-        }
-      },
-    )
-    .test(
-      "merge_selective_imports sets canonical function origins",
-      fn() {
-        src := "pub fn add(a: Int, b: Int) Int { a + b }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        items: Vector<ast.ImportItem> = [
-          .Value(
-            ast.ImportValueItem.{
-              name: "add",
-              alias: .None,
-              span: span.Span.{ file_id: 0, start: 0, end: 0 },
-            },
-          ),
-        ]
-        env := resolver.empty_env()
-        env = .merge_selective_imports("math", "test/math.tw", exports, items)
-
-        // The registered function "math.add" should have an origin
-        case env.lookup_function_origin("math.add") {
-          .Some(origin) => {
-            try assert.equal(origin.module_path, "test/math.tw")
-            try assert.equal(origin.func_name, "add")
-            .Ok
-          },
-          .None => .Err("expected function origin for math.add"),
-        }
-      },
-    )
-    .test(
-      "merge_prelude_exports sets canonical function origins",
-      fn() {
-        src := "pub fn filter(v: Vector<Int>) Vector<Int> { v }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        root := loader.find_project_root("boot")
-        roots := imports.make_canonical_roots(root)
-        prelude_vector := imports.canonical_module_path(
-          "${loader.resolve_prelude_root()}/vector.tw",
-          roots,
-        )
-        env := resolver.empty_env()
-        env = .merge_prelude_exports("__prelude_vector", prelude_vector, exports)
-
-        case env.lookup_function_origin("filter") {
-          .Some(origin) => {
-            try assert.equal(origin.module_path, prelude_vector)
-            try assert.equal(origin.func_name, "filter")
-            .Ok
-          },
-          .None => .Err("expected function origin for prelude filter"),
-        }
-      },
-    )
-    .test(
-      "local function shadows prelude origin",
-      fn() {
-        src := "pub fn filter(v: Vector<Int>) Vector<Int> { v }"
-        parsed := parser.parse(src, 0)
-        r := resolver.empty_env().resolve(parsed.value)
-        exports := r.env.extract_exports(parsed.value)
-        env := resolver.empty_env()
-        env = .merge_prelude_exports("__prelude_vector", "prelude/vector.tw", exports)
-
-        // Verify origin exists
-        try assert.is_some(env.lookup_function_origin("filter"))
-
-        // Now add a local function that shadows it
-        env = .add_function(
-          resolver.FunctionSig.{
-            name: "filter",
-            type_params: [],
-            param_names: ["x"],
-            params: [mono_type.MonoType.Int],
-            ret: .Some(mono_type.MonoType.Int),
-            doc: .None,
-            extern_module: .None,
-            is_pub: true,
-            needs: [],
-          },
-        )
-
-        // Origin should be cleared for the now-local function
-        case env.lookup_function_origin("filter") {
-          .Some(_) => .Err("expected stale origin to be cleared after local shadow"),
-          .None => .Ok,
-        }
-      },
-    )
-    .test(
-      "with_functions drops origins for removed registered targets",
-      fn() {
-        imported := resolver.FunctionSig.{
-          name: "filter",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.Int],
-          ret: .Some(mono_type.MonoType.Int),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        local := resolver.FunctionSig.{
-          name: "local_only",
-          type_params: [],
-          param_names: [],
-          params: [],
-          ret: .Some(mono_type.MonoType.Void),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        env := resolver
-          .empty_env()
-          .with_functions([imported, local])
-          .set_function_origin("filter", .{ module_path: "prelude/vector.tw", func_name: "filter" })
-        try assert.is_some(env.lookup_function_origin("filter"))
-        env = .with_functions([local])
-
-        case env.lookup_function_origin("filter") {
-          .Some(_) => .Err("expected removed function origin to be dropped by with_functions"),
-          .None => .Ok,
-        }
-      },
-    )
-    .test(
-      "merge_module_exports preserves original defining origin across re-export metadata",
-      fn() {
-        sig := resolver.FunctionSig.{
-          name: "foo",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.Int],
-          ret: .Some(mono_type.MonoType.Int),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        exports := resolver.ModuleExports.{
-          doc: .None,
-          visible_types: [],
-          support_types: [],
-          functions: [
-            resolver.ExportedFunction.{
-              name: "foo",
-              sig,
-              source_name: "foo",
-              origin: .Some(.{ module_path: "test/a.tw", func_name: "foo" }),
-            },
-          ],
-          support_functions: [],
-          methods: Dict.new(),
-          values: [],
-        }
-        env := resolver.empty_env().merge_module_exports("bridge", "test/b.tw", exports)
-
-        case env.lookup_function_origin("bridge.foo") {
-          .Some(origin) => {
-            try assert.equal(origin.module_path, "test/a.tw")
-            try assert.equal(origin.func_name, "foo")
-            .Ok
-          },
-          .None => .Err("expected re-exported function to preserve original defining origin"),
-        }
-      },
-    )
-    .test(
-      "merge_module_exports preserves support function origins",
-      fn() {
-        helper_sig := resolver.FunctionSig.{
-          name: "helper",
-          type_params: [],
-          param_names: ["x"],
-          params: [mono_type.MonoType.Int],
-          ret: .Some(mono_type.MonoType.Int),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        exports := resolver.ModuleExports.{
-          doc: .None,
-          visible_types: [],
-          support_types: [],
-          functions: [],
-          support_functions: [
-            resolver.ExportedFunction.{
-              name: "helper",
-              sig: helper_sig,
-              source_name: "helper",
-              origin: .Some(.{ module_path: "test/support.tw", func_name: "helper" }),
-            },
-          ],
-          methods: Dict.new(),
-          values: [],
-        }
-        env := resolver.empty_env().merge_module_exports("support_mod", "test/bridge.tw", exports)
-
-        case env.lookup_function_origin("support_mod.helper") {
-          .Some(origin) => {
-            try assert.equal(origin.module_path, "test/support.tw")
-            try assert.equal(origin.func_name, "helper")
-            .Ok
-          },
-          .None => .Err("expected support function to preserve canonical origin"),
         }
       },
     )

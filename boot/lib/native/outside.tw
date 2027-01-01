@@ -1,0 +1,44 @@
+//! What a program with functions of C needs besides its own files.
+
+/// From the section `[c]` of `twinkle.toml`.
+pub type Outside = .{
+  /// The folder of the project, where headers and files are looked up. "" for a program without functions of C.
+  project: String,
+  /// Files of C, by their paths in the project.
+  files: Vector<String>,
+  /// The names of libraries that it is linked with.
+  libraries: Vector<String>,
+}
+
+pub none: Outside = .{ project: "", files: [], libraries: [] }
+
+/// As text, for the folder of `--c-files`.
+pub fn write(outside: Outside) String {
+  if outside.project == "" {
+    return ""
+  }
+  text := "project ${outside.project}\n"
+  for file in outside.files {
+    text = .concat("file ${file}\n")
+  }
+  for name in outside.libraries {
+    text = .concat("library ${name}\n")
+  }
+  text
+}
+
+/// What `write` has written.
+pub fn read(text: String) Outside {
+  found := none
+  for line in text.split("\n") {
+    at := line.index_of(" ").unwrap_or(line.len())
+    value := line.slice(at + 1, line.len())
+    case line.slice(0, at) {
+      "project" => found.project = value,
+      "file" => found.files = .append(value),
+      "library" => found.libraries = .append(value),
+      _ => {},
+    }
+  }
+  found
+}

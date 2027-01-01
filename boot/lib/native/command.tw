@@ -1,0 +1,137 @@
+//! `twk build --native`: what the options of the command mean for a native build, and what it says.
+
+use @std.fs
+use @std.path
+
+use compiler.codegen.c.module.{CFile}
+use compiler.native_collector.{collector_in_c}
+use compiler.native_renderer.{renderer_in_c}
+use lib.argparse.app.{ParseResult}
+use lib.module.core_lib
+use lib.native.build
+use lib.native.outside
+use lib.native.outside.{Outside}
+use lib.native.request.{Out, OwnC, Program, Traces, Written}
+use lib.native.toolchain
+
+/// What a program is built from.
+pub type Source = .{
+  program: Program,
+  /// None if the program has it already.
+  collector: OwnC?,
+  /// Whether its C is made for traces.
+  traced: Bool,
+  outside: Outside,
+}
+
+/// The file beside the C of a program that says which compiler wrote it, as a hash of its code. The runtime belongs to
+/// one compiler, and no file of C says so, since they would all be new for each version.
+pub version_NAME := "version.txt"
+
+/// The name of a program without -o: beside the source, without the extension.
+pub fn default_program(file: String) String {
+  path.join(path.dirname(file), path.stem(file))
+}
+
+/// Whether a path names C and not a program in Twinkle: a file of C, or a folder that `--c-files` has written.
+pub fn is_c(file: String) Bool {
+  path.extension(file) == ".c" or fs.list_dir(file).is_ok()
+}
+
+/// The C behind such a path.
+pub fn read_c(file: String) Result<Source, String> {
+  if path.extension(file) == ".c" {
+    return .Ok(.{ program: .ByHand(file), collector: .None, traced: false, outside: outside.none })
+  }
+
+  list := fs.read_text(path.join(file, "files.txt")).unwrap_or("")
+  names := list.split("\n").filter(fn(name) { name != "" })
+  if names.len() == 0 {
+    return .Err(
+      "${file} has no C of a program: files.txt is missing, or empty as after a build that did not end",
+    )
+  }
+  written_by := fs.read_text(path.join(file, version_NAME)).unwrap_or("").trim()
+  if written_by != core_lib.sources {
+    return .Err(
+      "another version of twk has written the C in ${file}, and the runtime of this one does not fit: write it again with --c-files",
+    )
+  }
+  files: Vector<Written> = []
+  for name in names {
+    text := try fs
+      .read_text(path.join(file, name))
+      .map_err(fn(err) {
+        "cannot read ${err}"
+      })
+    files = .append(.{ name, text })
+  }
+  traced := fs.read_text(path.join(file, "traces.txt")).unwrap_or("").trim() != ""
+  others := outside.read(fs.read_text(path.join(file, "outside.txt")).unwrap_or(""))
+  .Ok(.{ program: .Files(files), collector: .None, traced, outside: others })
+}
+
+fn own_c(name: String, files: fn() Vector<CFile>) OwnC {
+  .{
+    name,
+    compiler: core_lib.sources,
+    files: fn() {
+      files().map(fn(f) { Written.{ name: f.name, text: f.text } })
+    },
+  }
+}
+
+/// What frees the memory of each program.
+pub fn collector() OwnC {
+  own_c(
+    "collector",
+    fn() {
+      [collector_in_c()]
+    },
+  )
+}
+
+fn traces() Traces {
+  .{ version: core_lib.call_tables, renderer: own_c("renderer", renderer_in_c) }
+}
+
+/// Builds and gives the path of the program. None if that does not work, and then this has said why. It also says where
+/// the program is, but not of one that only stays in the store.
+pub fn build_program(source: Source, out: Out, parsed: ParseResult) String? {
+  req := source.program.make(out)
+  req.collector = source.collector
+  req.project = source.outside.project
+  req.more_c = source.outside.files.map(fn(file) { path.join(req.project, file) })
+  req.link_options = source.outside.libraries.map(fn(name) {
+    "-l${name}"
+  })
+  if source.traced and !parsed.has_flag("strip-debug") {
+    req.traces = .Some(traces())
+  }
+  req.system = parsed.get_option("system").unwrap_or("")
+  req.c_options = toolchain.words_of(parsed.get_option("c-options").unwrap_or(""))
+
+  case build.build(req) {
+    .Ok(report) => {
+      eprint(report.messages)
+      if parsed.has_flag("verbose") {
+        eprintln(
+          "compiled ${report.compiled.len()} of ${report.files} files:${report.compiled
+            .map(fn(name) {
+              " ${name}"
+            })
+            .join("")}",
+        )
+      }
+      case out {
+        .Path(out) => println("Native output: ${out}"),
+        .Kept => {},
+      }
+      .Some(report.program)
+    },
+    .Err(message) => {
+      eprintln("error: ${message}")
+      .None
+    },
+  }
+}

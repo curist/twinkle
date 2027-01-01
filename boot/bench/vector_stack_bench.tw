@@ -5,8 +5,8 @@
 //! elements the stack has at most. Every row does about the same number of steps.
 //! `form` as the only argument runs just that one.
 
-use @std.date
 use @std.proc
+use @std.time
 
 type Item = .{ n: Int, next: Int }
 
@@ -99,12 +99,12 @@ fn report(form: String, n: Int, steps: Int, run: fn(Int) Int) Void {
     return
   }
   for _ in 0..5 {
-    start := date.now()
+    start := time.now()
     sum := 0
     for _ in 0..steps / n {
       sum = (sum + run(n)) % 1000003
     }
-    println("${form} ${n}\t${date.now() - start}\t${sum}")
+    println("${form} ${n}\t${time.now() - start}\t${sum}")
   }
 }
 

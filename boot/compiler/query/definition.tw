@@ -10,13 +10,14 @@ use @std.fs
 use compiler.ast.{
   Block, Expr, FunctionDecl, Item, Pattern, RecordEntry, Stmt, TypeDecl, TypeDef, TypeExpr, TypePath,
 }
+use compiler.function_id.{FunctionId}
 use compiler.imports
 use compiler.imports.{PlannedDep}
 use compiler.mono_type.{MonoType, TypeId}
 use compiler.query.ast_walk.{NodeContext, find_node_in_block, find_node_in_expr, find_node_in_stmt}
 use compiler.query.cache
 use compiler.query.occurrences as occ
-use compiler.query.semantic
+use compiler.query.references
 use compiler.query.semantic.{SemanticSnapshot}
 use compiler.resolver.{ResolvedEnv}
 use lib.module.core_lib
@@ -122,7 +123,7 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
     .Some(i) => i,
     .None => return .None,
   }
-  first := case occ.occurrence_at_offset(index, byte_offset) {
+  first := case index.occurrence_at_offset(byte_offset) {
     .Some(o) => o,
     .None => return .None,
   }
@@ -135,19 +136,13 @@ fn occurrence_definition(snap: SemanticSnapshot, byte_offset: Int) DefinitionRes
     return .None
   }
 
-  case occ.definition_for_occurrence(index, occurrence) {
+  case index.definition_for_occurrence(occurrence) {
     .Some(def) => return definition_result_from_symbol(def),
     .None => {},
   }
 
-  for candidate in semantic.occurrences_for_cached_modules(snap.cache).indexes {
-    case occ.definition_for_occurrence(candidate, occurrence) {
-      .Some(def) => return definition_result_from_symbol(def),
-      .None => {},
-    }
-  }
-
-  .None
+  loc := try references.declaration_location(snap, occurrence)
+  .Some(.{ uri: loc.uri, span: loc.span })
 }
 
 fn definition_result_from_symbol(def: occ.SymbolDef) DefinitionResult? {
@@ -216,7 +211,7 @@ fn resolve_ref(snap: SemanticSnapshot, ref: Ref, byte_offset: Int) DefinitionRes
             .Some(entries) => {
               for entry in entries {
                 if entry.method_name == field {
-                  return ctx.resolve_registered_function(entry.function_name)
+                  return ctx.resolve_function(entry.function)
                 }
               }
             },
@@ -240,18 +235,11 @@ fn resolve_ref(snap: SemanticSnapshot, ref: Ref, byte_offset: Int) DefinitionRes
 }
 
 fn resolve_function_name(ctx: DefCtx, name: String) DefinitionResult? {
-  registered := case ctx.env.function_bindings[name] {
-    .Some(target) => target,
-    .None => return .None,
-  }
-  ctx.resolve_registered_function(registered)
+  ctx.resolve_function(try ctx.env.function_bindings[name])
 }
 
-fn resolve_registered_function(ctx: DefCtx, registered: String) DefinitionResult? {
-  case ctx.env.function_origins[registered] {
-    .Some(origin) => find_function_in_module(ctx.snap, origin.module_path, origin.func_name),
-    .None => find_function_in_module(ctx.snap, ctx.snap.canonical_path, local_name(registered)),
-  }
+fn resolve_function(ctx: DefCtx, id: FunctionId) DefinitionResult? {
+  find_function_in_module(ctx.snap, id.module, id.name)
 }
 
 fn resolve_type_name(ctx: DefCtx, name: String) DefinitionResult? {
@@ -309,11 +297,9 @@ fn resolve_variant_name(ctx: DefCtx, name: String, scrutinee: Expr?) DefinitionR
     .None => {},
   }
 
-  // Fallback for qualified variants and constructor calls: scan visible types.
-  for i in 0..ctx.env.types.len() {
-    entry := ctx.env.types[i]
-
-    case ctx.find_variant_by_type_id(entry.id, name) {
+  // Fallback for qualified variants and constructor calls.
+  for tid in ctx.env.types_in_reach() {
+    case ctx.find_variant_by_type_id(tid, name) {
       .Some(target) => return .Some(target),
       .None => {},
     }
@@ -388,6 +374,9 @@ fn find_type_in_module(snap: SemanticSnapshot, module_path: String, name: String
     case item {
       .Type(decl) => if decl.name == name {
         return .Some(.{ uri: identity.from_path(module_path).uri, span: type_name_span(decl) })
+      },
+      .ExternType(decl) => if decl.name == name {
+        return .Some(.{ uri: identity.from_path(module_path).uri, span: decl.name_span })
       },
       _ => {},
     }

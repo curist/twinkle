@@ -1,0 +1,89 @@
+//! What `twk build --native` is asked to make.
+
+use @std.proc
+
+/// A file of C that `twk` has written.
+pub type Written = .{ name: String, text: String }
+
+/// A file that is known by its hash. Its text is only asked for if somebody has to read it, which is seldom: there is an
+/// object of it from an earlier build.
+pub type Source = .{
+  name: String,
+  /// As `store.hash` gives it.
+  hash: String,
+  text: fn() Result<String, String>,
+}
+
+/// Where the C comes from.
+pub type Program = {
+  /// The files of a program in Twinkle.
+  Files(Vector<Written>),
+  /// One written by hand, by its path.
+  ByHand(String),
+}
+
+/// C that this `twk` writes from sources in itself, so it is the same for all programs.
+pub type OwnC = .{
+  name: String,
+  /// Stands for the code of this `twk`, since that decides what `files` gives.
+  compiler: String,
+  /// Takes a while, so it is only asked when there is a C compiler and the store does not have them.
+  files: fn() Vector<Written>,
+}
+
+/// What it takes to show where an error happened.
+pub type Traces = .{
+  /// Of the tables of calls, see `compiler.codegen.c.call_table`.
+  version: String,
+  /// The program that shows the error.
+  renderer: OwnC,
+}
+
+/// Where the finished program goes.
+pub type Out = {
+  /// This path.
+  Path(String),
+  /// It stays in the store, and is only linked if it is not there yet.
+  Kept,
+}
+
+pub type Request = .{
+  program: Program,
+  /// What frees the memory. None if it is one of the files of the program, or if that needs none.
+  collector: OwnC?,
+  /// None if an error only shows its message.
+  traces: Traces?,
+  out: Out,
+  /// The system that it is for, by the name that clang has for it. "" is this one.
+  system: String,
+  /// For each run of the C compiler.
+  c_options: Vector<String>,
+  /// More files of C, by their paths, for libraries that are linked in.
+  more_c: Vector<String>,
+  /// Where headers of the project are looked up, by its path. "" for a program without functions of C.
+  project: String,
+  /// For the linker, such as `-lsqlite3`.
+  link_options: Vector<String>,
+  /// The value of a variable of the environment, if there is one.
+  env: fn(String) String?,
+}
+
+pub fn make(program: Program, out: Out) Request {
+  .{
+    program,
+    collector: .None,
+    traces: .None,
+    out,
+    system: "",
+    c_options: [],
+    more_c: [],
+    project: "",
+    link_options: [],
+    env: proc.env,
+  }
+}
+
+/// The value of a variable, "" if there is none.
+pub fn variable(req: Request, name: String) String {
+  req.env(name).unwrap_or("")
+}

@@ -1,0 +1,375 @@
+//! Adds to the assembly of a native program what a trace needs: from where each call was made.
+//!
+//! Clang writes for each instruction the line that it comes from, and the calls that it put in place on the way there:
+//!
+//! ```text
+//!   .loc  4 7 3    ; twinkle/pick:7:3 @[ twinkle/outer:12:16 ]
+//!   bl    _rt_arr__get
+//! ```
+//!
+//! Every function of the program is a "file" for clang, since its C starts with `#line 1 "twinkle/NAME"`, and lines
+//! count from there. So this needs nothing but the text, which looks the same on all systems. It puts a
+//! label behind each call and writes the table that `lib.debug.native_calls` reads, with the labels in it. The assembler
+//! then does all calculation with addresses. What clang wrote for debuggers is left out, if nobody wants it.
+//!
+//! No instruction changes, and nothing here depends on where a function is in a source file.
+//!
+//! A file goes through here only once as long as the code of this module and of those that it uses stays the same.
+//! `core_lib.call_tables` is a hash of it, see `lib.native.build`.
+
+use lib.debug.function_key.{key_of}
+use lib.debug.steps.{code_of, distance_scale, numbers_after}
+
+/// The table of the C file `name`.
+pub fn table_name(name: String) String {
+  "tw_calls_${name}"
+}
+
+/// In front of the name of a function with positions, where C has the name of a file.
+pub file_prefix: String = "twinkle/"
+
+// How the two kinds of assembly write the same things.
+type Dialect = .{ local: String, constants: String, hidden: String }
+
+mach_o := Dialect.{ local: "L", constants: "\t.section\t__TEXT,__const", hidden: ".private_extern" }
+elf := Dialect.{ local: ".L", constants: "\t.section\t.rodata,\"a\",@progbits", hidden: ".hidden" }
+
+// A function while its instructions are read. `calls` and `inlined` are the lists of its record.
+type Function = .{
+  symbol: String,
+  // From here on it has a frame.
+  frame: String?,
+  inlined: Vector<String>,
+  // The index in `inlined`, from 1, by the text of the list entry.
+  known: Dict<String, Int>,
+  calls: Vector<String>,
+  // Where the last call returns to, the inlined call that it is in, and its line.
+  last: String,
+  last_inlined: Int,
+  last_line: Int,
+}
+
+type Table = .{
+  dialect: Dialect,
+  // All distances between instructions are a multiple of this.
+  unit: Int,
+  out: String,
+  functions: Vector<String>,
+  records: Vector<String>,
+  names: Dict<String, Int>,
+  labels: Int,
+}
+
+fn new_label(t: Table) (Table, String) {
+  t.labels = .inc()
+  (t, "${t.dialect.local}tw${t.labels}")
+}
+
+fn write(t: Table, text: String) Table {
+  t.out = .concat(text)
+  t
+}
+
+type Place = .{ name: String, line: Int }
+
+// The functions of the program in the comment of a `.loc`, the innermost first.
+fn places(comment: String) Vector<Place> {
+  found: Vector<Place> = []
+  for part in comment.split("@[") {
+    case part.index_of(file_prefix) {
+      .Some(at) => {
+        fields := part.slice(at + file_prefix.len(), part.len()).split(":")
+        line := if fields.len() > 1 {
+          number_at_start(fields[1])
+        } else {
+          0
+        }
+        found = .append(.{ name: fields[0], line })
+      },
+      .None => {},
+    }
+  }
+  found
+}
+
+fn number_at_start(text: String) Int {
+  n := 0
+  for i in 0..text.len() {
+    digit := text.at(i)
+    if digit < '0' or digit > '9' {
+      break
+    }
+    n = 10 * n + (digit - '0')
+  }
+  n
+}
+
+fn index_of_name(t: Table, name: String) (Table, Int) {
+  case t.names[name] {
+    .Some(i) => (t, i),
+    .None => {
+      i := t.names.len()
+      t.names[name] = i
+      (t, i)
+    },
+  }
+}
+
+fn add_call(t: Table, f: Function, comment: String) (Table, Function) {
+  at := places(comment)
+  if at.len() == 0 {
+    return (t, f)
+  }
+  call := 0
+  line := 0
+  for i in 0..at.len() {
+    p := at[at.len() - 1 - i]
+    (with_name, name) := t.index_of_name(p.name)
+    t = with_name
+    entry := "${call},${line},${name}"
+    call = case f.known[entry] {
+      .Some(known) => known,
+      .None => {
+        f.inlined = .append(entry)
+        f.known[entry] = f.inlined.len()
+        f.inlined.len()
+      },
+    }
+    line = p.line
+  }
+  (with_label, label) := t.new_label()
+  lines := line - f.last_line
+  changed: Int? = if call == f.last_inlined {
+    .None
+  } else {
+    .Some(call)
+  }
+  distance := "(${label}-${f.last})*${distance_scale / t.unit}+${code_of(lines, changed)}"
+  f.calls = .append(
+    numbers_after(lines, changed).fold(
+      distance,
+      fn(e, n) {
+        "${e},${n}"
+      },
+    ),
+  )
+  f.last = label
+  f.last_inlined = call
+  f.last_line = line
+  (with_label.write("${label}:\n"), f)
+}
+
+fn list(entries: Vector<String>) Vector<String> {
+  ["\t.uleb128 ${entries.len()}"].concat(
+    entries.map(fn(e) {
+      "\t.uleb128 ${e}"
+    }),
+  )
+}
+
+fn end_function(t: Table, f: Function, end: String) Table {
+  frame := case f.frame {
+    .Some(label) => "${label}-${f.symbol}",
+    .None => "0",
+  }
+  t.functions = .append(f.symbol)
+  t.records = .append("\t.uleb128 ${end}-${f.symbol},${frame}").concat(list(f.inlined)).concat(
+    list(f.calls),
+  )
+  t
+}
+
+// With sanitizers and data for a debugger, the assembly of a small program has more than a million lines. So these look at
+// the text where it is, and only those that matter become strings of their own.
+fn has(text: String, at: Int, part: String) Bool {
+  if at + part.len() > text.len() {
+    return false
+  }
+  for i in 0..part.len() {
+    if text.at(at + i) != part.at(i) {
+      return false
+    }
+  }
+  true
+}
+
+// Where the line after `at` starts.
+fn next_line(text: String, at: Int) Int {
+  for at < text.len() and text.at(at) != '\n' {
+    at = .inc()
+  }
+  if at < text.len() {
+    at + 1
+  } else {
+    at
+  }
+}
+
+fn is_call(text: String, at: Int) Bool {
+  has(text, at, "\tbl\t")
+    or has(text, at, "\tblr\t")
+    or has(text, at, "\tcallq\t")
+    or has(text, at, "\tcall\t")
+}
+
+fn makes_frame(text: String, at: Int) Bool {
+  has(text, at, "\tmov\tx29, sp")
+    or has(text, at, "\tadd\tx29, sp,")
+    or has(text, at, "\tmovq\t%rsp, %rbp")
+}
+
+fn is_debug_section(text: String, at: Int) Bool {
+  has(text, at, "\t.section\t__DWARF") or has(text, at, "\t.section\t.debug_")
+}
+
+// Where what follows a debug section starts. On macOS one directive stands behind all sections.
+fn after_section(text: String, at: Int) Int {
+  at = next_line(text, at)
+  for at < text.len()
+    and !has(text, at, "\t.section\t") and !has(text, at, ".subsections_via_symbols") {
+    at = next_line(text, at)
+  }
+  at
+}
+
+/// The assembly with a table named `table` at its end, or why that is not possible. `for_debugger` leaves what
+/// clang wrote for one.
+pub fn add_call_table(assembly: String, table: String, for_debugger: Bool) String!String {
+  t := Table.{
+    dialect: if assembly.contains("\t.section\t__TEXT,") {
+      mach_o
+    } else {
+      elf
+    },
+    // Each instruction of arm64 has four bytes.
+    unit: if assembly.contains("\tx29, ") {
+      4
+    } else {
+      1
+    },
+    out: "",
+    functions: [],
+    records: [],
+    names: Dict.new(),
+    labels: 0,
+  }
+  start := "${t.dialect.local}func_begin"
+  end := "${t.dialect.local}func_end"
+  if !assembly.contains(start) {
+    return .Err("the assembly has no lines: clang needs -gline-tables-only")
+  }
+
+  // The comments are the only place in the text that is easy to read, but nothing guarantees them.
+  if assembly.contains("DW_TAG_inlined_subroutine") and !assembly.contains("@[") {
+    return .Err(
+      "this clang does not write which calls it put in place: traces need clang 21 or later, or zig 0.17",
+    )
+  }
+
+  symbol := ""
+
+  // The last `.loc` starts here.
+  place := 0
+  reading: Function? = .None
+
+  // All before this is in `out`, or left out.
+  done := 0
+  next := 0
+  for next < assembly.len() {
+    at := next
+    next = if is_debug_section(assembly, at) {
+      after_section(assembly, at)
+    } else {
+      next_line(assembly, at)
+    }
+
+    if has(assembly, at, "\t.") {
+      is_place := has(assembly, at, "\t.loc\t")
+      if is_place {
+        place = at
+      }
+      if !for_debugger
+        and (is_place or has(assembly, at, "\t.file\t") or is_debug_section(assembly, at)) {
+        t = .write(assembly.slice(done, at))
+        done = next
+      }
+      continue
+    }
+
+    if assembly.at(at) == '\t' {
+      case reading {
+        .Some(f) => if is_call(assembly, at) {
+          t = .write(assembly.slice(done, next))
+          done = next
+          (with_call, called) := t.add_call(f, assembly.slice(place, next_line(assembly, place)))
+          t = with_call
+          reading = .Some(called)
+        } else if f.frame.is_none() and makes_frame(assembly, at) {
+          t = .write(assembly.slice(done, next))
+          done = next
+          (with_label, label) := t.new_label()
+          t = with_label.write("${label}:\n")
+          f.frame = .Some(label)
+          reading = .Some(f)
+        },
+        .None => {},
+      }
+    } else if has(assembly, at, start) {
+      reading = .Some(
+        .{
+          symbol,
+          frame: .None,
+          inlined: [],
+          known: Dict.new(),
+          calls: [],
+          last: symbol,
+          last_inlined: 1,
+          last_line: 0,
+        },
+      )
+    } else if has(assembly, at, end) {
+      case reading {
+        .Some(f) => t = .end_function(f, label_at(assembly, at, next)),
+        .None => {},
+      }
+      reading = .None
+    } else if !has(assembly, at, t.dialect.local) {
+      symbol = label_at(assembly, at, next)
+    }
+  }
+  t = .write(assembly.slice(done, assembly.len()))
+  .Ok("${t.out}${t.table_lines(table).join("\n")}\n")
+}
+
+// The name in front of the colon, or nothing.
+fn label_at(text: String, at: Int, end: Int) String {
+  line := text.slice(at, end)
+  line.slice(0, line.index_of(":").unwrap_or(0))
+}
+
+fn table_lines(t: Table, name: String) Vector<String> {
+  base := "${t.dialect.local}tw_calls"
+  heads := collect symbol in t.functions {
+    "\t.long ${symbol}-${base}"
+  }
+  names := t.names
+    .keys()
+    .map(fn(symbol) {
+      key := key_of(symbol)
+      "\t.long ${key & 0xffffffff}\n\t.short ${key >> 32}"
+    })
+  [
+    t.dialect.constants,
+    "\t.globl ${name}",
+    "\t${t.dialect.hidden} ${name}",
+    "\t.p2align 2",
+    "${name}:",
+    "${base}:",
+    "\t.long ${base}_end-${base},${heads.len()},${base}_names-${base},${t.unit}",
+  ]
+    .concat(heads)
+    .concat(t.records)
+    .append("${base}_names:")
+    .concat(names)
+    .append("${base}_end:")
+}

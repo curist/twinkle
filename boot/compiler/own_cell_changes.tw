@@ -1,0 +1,80 @@
+//! The lint rule `changes-own-cell`: `c.update(fn(old) { c.set(1) … })`. The program stops there, as the change would
+//! be lost when `update` stores the result of the function.
+//!
+//! It reports what the function does itself. It says nothing about functions that this one calls or makes.
+
+use compiler.ast.{Block, Expr, Module}
+use compiler.cell_changes.{changes_of, names_of, receiver_of}
+use compiler.check_result.{CheckResult}
+use compiler.lint_finding.{LintFinding}
+
+rule := "changes-own-cell"
+
+pub fn own_cell_changes(module: Module, checked: CheckResult) Vector<LintFinding> {
+  module.items.fold(
+    [],
+    fn(found: Vector<LintFinding>, item) {
+      case item {
+        .Function(decl) => in_block(checked, found, decl.body),
+        .Stmt(stmt) => stmt.fold_stmt(
+          found,
+          fn(acc, e) { in_expr(checked, acc, e) },
+          fn(acc, b) { in_block(checked, acc, b) },
+        ),
+        _ => found,
+      }
+    },
+  )
+}
+
+fn in_block(checked: CheckResult, found: Vector<LintFinding>, block: Block) Vector<LintFinding> {
+  on_expr := fn(acc: Vector<LintFinding>, e: Expr) { in_expr(checked, acc, e) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { in_block(checked, inner, b) })
+    },
+    on_expr,
+  )
+}
+
+fn in_expr(checked: CheckResult, found: Vector<LintFinding>, expr: Expr) Vector<LintFinding> {
+  found = .concat(findings(checked, expr))
+  expr.fold_parts(
+    found,
+    fn(acc, e) { in_expr(checked, acc, e) },
+    fn(acc, b) { in_block(checked, acc, b) },
+  )
+}
+
+fn findings(checked: CheckResult, expr: Expr) Vector<LintFinding> {
+  (callee, args) := case expr.kind {
+    .Call(callee, args) => (callee, args),
+    _ => return [],
+  }
+  cell := case receiver_of(checked, callee, "cell$update") {
+    .Some(base) => base,
+    .None => return [],
+  }
+  (params, body) := case args.get(0) {
+    .Some(arg) => case arg.kind {
+      .Closure(params, _, body) => (params, body),
+      _ => return [],
+    },
+    .None => return [],
+  }
+
+  names := names_of(cell)
+  if params.any(fn(p) { names.contains(p.name) }) {
+    return []
+  }
+
+  collect call in changes_of(checked, cell, body.stmts, body.tail) {
+    .{
+      span: call.span,
+      message: "this changes the cell that the `update` around it is changing, which stops the program; return the new value instead",
+      rule,
+      edits: [],
+    }
+  }
+}

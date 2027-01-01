@@ -5,8 +5,8 @@
 // claim. Inputs are pre-materialized outside the timed region.
 //
 //   target/twk run examples/performance/compiler/heap_build_drain.tw
-use @std.date
 use @std.heap
+use @std.time
 
 fn min_int(a: Int, b: Int) Order {
   a.compare(b)
@@ -25,14 +25,14 @@ fn noise(n: Int) Vector<Int> {
 fn bench(n: Int) {
   xs := noise(n)
 
-  t0 := date.now()
+  t0 := time.now()
   h := heap.from_vector(xs, min_int)
   drained := h.to_vector()
-  heap_dt := date.now() - t0
+  heap_dt := time.now() - t0
 
-  t1 := date.now()
+  t1 := time.now()
   sorted := xs.sort_by(min_int)
-  sort_dt := date.now() - t1
+  sort_dt := time.now() - t1
 
   println("${n}\t${heap_dt}\t${sort_dt}\t${drained.len()}\t${sorted.len()}")
 }

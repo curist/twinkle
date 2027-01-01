@@ -1,0 +1,20 @@
+// asks CASE NUMBER: `Task.parallelism()` has to be NUMBER, or anything from 1 if that is 0. In the case `asks alone` the program has nothing
+// to do for another thread, so none may start. In `asks in tasks` they ask as well, and all have to get the same.
+use @std.proc
+
+wanted := Int.from_string(proc.args()[2]).unwrap()
+most := Task.parallelism()
+if most < 1 or wanted != 0 and most != wanted {
+  error("${most} tasks at once in place of ${wanted}")
+}
+if proc.args()[1] == "asks in tasks" {
+  others := collect _ in 0..50 {
+    Task.spawn(fn() { Task.parallelism() })
+  }
+  for other in others {
+    if other.await() != most {
+      error("a task gets another number")
+    }
+  }
+}
+println("asked")

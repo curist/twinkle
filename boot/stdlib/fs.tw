@@ -12,10 +12,54 @@ extern twinkle_runtime {
   fn read_buffer_open(path: String) Int
   fn read_buffer_take(ptr: Int) Void
   fn write_buffer_raw(path: String, ptr: Int, len: Int) String
+  fn rename(from: String, to: String) String
+  fn remove(path: String) String
+  fn touch(path: String) String
+  fn env(name: String) Vector<String>
+  fn make_temp_dir(above: String) String!String
+  fn make_temp_file(above: String) String!String
+  fn remove_all(path: String) Vector<String>
+  fn file_info(path: String) Vector<String>
 }
 
-/// File system error type.
-pub type FsError = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+/// Why a file operation failed.
+pub type FsErrorKind = { NotFound, PermissionDenied, InvalidUtf8, Other(String) }
+
+/// A failure, and the path that it is about, as the program wrote it.
+pub type FsError = .{
+  kind: FsErrorKind,
+  path: String,
+  /// Only for `rename`: the path that `path` should have got. The error can be about either.
+  new_path: String?,
+}
+
+/// An error about one path.
+pub fn error_at(path: String, kind: FsErrorKind) FsError {
+  .{ kind, path, new_path: .None }
+}
+
+/// A text for messages, such as `config.toml: no such file or directory`.
+pub fn to_string(e: FsError) String {
+  reason := case e.kind {
+    .NotFound => "no such file or directory",
+    .PermissionDenied => "permission denied",
+    .InvalidUtf8 => "not valid UTF-8",
+    .Other(message) => message,
+  }
+  paths := case e.new_path {
+    .Some(new_path) => "${shown(e.path)} -> ${shown(new_path)}",
+    .None => shown(e.path),
+  }
+  "${paths}: ${reason}"
+}
+
+fn shown(path: String) String {
+  if path == "" {
+    "''"
+  } else {
+    path
+  }
+}
 
 /// Kind of directory entry.
 pub type EntryKind = { File, Dir, Other }
@@ -23,29 +67,45 @@ pub type EntryKind = { File, Dir, Other }
 /// A directory entry with name and kind.
 pub type DirEntry = .{ name: String, kind: EntryKind }
 
-// The host describes a failure with a fixed word for each case of `FsError`, or
-// with its own message.
-fn error_of(failure: String) FsError {
-  case failure {
-    "not-found" => .NotFound,
-    "permission-denied" => .PermissionDenied,
-    "invalid-utf8" => .InvalidUtf8,
+/// What the system knows about a file or directory.
+pub type FileInfo = .{
+  kind: EntryKind,
+  /// In bytes. For a directory it says nothing.
+  size: Int,
+  /// The last change of the content, in seconds since 1970.
+  modified: Int,
+}
+
+// The host describes a failure with a fixed word for each case of `FsErrorKind`, or
+// with its own reason, which does not name the path. No system takes a path with a zero byte, and
+// each host has other words for that.
+fn error_of(failure: String, path: String) FsError {
+  kind: FsErrorKind = cond {
+    path.contains("\u{0}") => .Other("a path cannot contain a zero byte"),
+    failure == "not-found" => .NotFound,
+    failure == "permission-denied" => .PermissionDenied,
+    failure == "invalid-utf8" => .InvalidUtf8,
     _ => .Other(failure),
   }
+  error_at(path, kind)
+}
+
+fn about<T>(result: T!String, path: String) T!FsError {
+  result.map_err(fn(failure) { error_of(failure, path) })
 }
 
 // An operation without a result gives "" when it went well.
-fn done(status: String) Void!FsError {
+fn done(status: String, path: String) Void!FsError {
   if status == "" {
     .Ok
   } else {
-    .Err(error_of(status))
+    .Err(error_of(status, path))
   }
 }
 
 /// Read raw file bytes from path.
 pub fn read_bytes(path: String) Vector<Byte>!FsError {
-  twinkle_runtime.read_file(path).map_err(error_of)
+  about(twinkle_runtime.read_file(path), path)
 }
 
 /// Read a file as UTF-8 text.
@@ -53,7 +113,7 @@ pub fn read_bytes(path: String) Vector<Byte>!FsError {
 /// Reads straight to a `String` via the host, skipping the `Vector<Byte>` +
 /// `String.from_utf8` round-trip. The host validates UTF-8.
 pub fn read_text(path: String) String!FsError {
-  twinkle_runtime.read_file_string(path).map_err(error_of)
+  about(twinkle_runtime.read_file_string(path), path)
 }
 
 /// Read raw file bytes directly into a linear-memory Buffer.
@@ -65,13 +125,12 @@ pub fn read_buffer(path: String) Buffer!FsError {
   size := twinkle_runtime.read_buffer_open(path)
 
   if size < 0 {
-    return .Err(
-      cond {
-        size == -1 => .NotFound,
-        size == -2 => .PermissionDenied,
-        _ => .Other("cannot read '${path}'"),
-      },
-    )
+    failure := cond {
+      size == -1 => "not-found",
+      size == -2 => "permission-denied",
+      _ => "cannot be read",
+    }
+    return .Err(error_of(failure, path))
   }
 
   buf := buffer.new(size)
@@ -81,22 +140,30 @@ pub fn read_buffer(path: String) Buffer!FsError {
 
 /// Write a string to a file.
 pub fn write_text(path: String, content: String) Void!FsError {
-  done(twinkle_runtime.write_file(path, content))
+  done(twinkle_runtime.write_file(path, content), path)
 }
 
 /// Write raw bytes to a file.
 pub fn write_bytes(path: String, bytes: Vector<Byte>) Void!FsError {
-  done(twinkle_runtime.write_bytes(path, bytes))
+  done(twinkle_runtime.write_bytes(path, bytes), path)
 }
 
 /// Write bytes directly from a linear-memory Buffer.
 pub fn write_buffer(path: String, buf: Buffer) Void!FsError {
-  done(twinkle_runtime.write_buffer_raw(path, buf.address(), buf.len()))
+  done(twinkle_runtime.write_buffer_raw(path, buf.address(), buf.len()), path)
 }
 
 /// Create a directory and any missing parents.
 pub fn mkdirp(path: String) Void!FsError {
-  done(twinkle_runtime.mkdirp(path))
+  done(twinkle_runtime.mkdirp(path), path)
+}
+
+fn kind_of(entry: String) EntryKind {
+  cond {
+    entry.starts_with("f") => .File,
+    entry.starts_with("d") => .Dir,
+    _ => .Other,
+  }
 }
 
 /// List entries in a directory.
@@ -104,17 +171,12 @@ pub fn list_dir(path: String) Vector<DirEntry>!FsError {
   found := twinkle_runtime.read_dir(path)
 
   if found[0] != "" {
-    return .Err(error_of(found[0]))
+    return .Err(error_of(found[0], path))
   }
 
   .Ok(
     collect entry in found.drop_first() {
-      kind: EntryKind = cond {
-        entry.starts_with("f") => .File,
-        entry.starts_with("d") => .Dir,
-        _ => .Other,
-      }
-      DirEntry.{ name: entry.slice(1, entry.len()), kind }
+      DirEntry.{ name: entry.slice(1, entry.len()), kind: kind_of(entry) }
     },
   )
 }
@@ -122,4 +184,97 @@ pub fn list_dir(path: String) Vector<DirEntry>!FsError {
 /// Return true if path exists on the filesystem.
 pub fn exists(path: String) Bool {
   twinkle_runtime.exists(path)
+}
+
+/// Give a file or directory another path. A file that is there already is replaced, and nobody ever
+/// sees the path without one of the two. Both have to be on the same file system.
+///
+/// The system does not say which of the two paths an error is about. So the error holds both, with `to` as its `new_path`.
+pub fn rename(from: String, to: String) Void!FsError {
+  // A zero byte in `to` is as wrong as one in `from`.
+  status := twinkle_runtime.rename(from, to)
+  if status == "" {
+    return .Ok
+  }
+  e := error_of(status, "${from}${to}")
+  e.path = from
+  e.new_path = .Some(to)
+  .Err(e)
+}
+
+/// Remove a file or an empty directory. Of a link, only the link goes.
+pub fn remove(path: String) Void!FsError {
+  done(twinkle_runtime.remove(path), path)
+}
+
+/// Make a new, empty directory where the system keeps temporary files, and give its absolute path. Nobody
+/// else gets the same one, and only the user can look into it.
+///
+/// The place is TMPDIR, or `/tmp` if that is not set, and an error is about this directory. Nothing removes the directory by itself:
+///
+/// ```tw
+/// dir := try fs.make_temp_dir()
+/// defer fs.remove_all(dir)
+/// ```
+pub fn make_temp_dir() String!FsError {
+  above := temporary()
+  about(twinkle_runtime.make_temp_dir(above), above)
+}
+
+/// Make a new, empty file there, which only the user can read and write, and give its absolute path.
+pub fn make_temp_file() String!FsError {
+  above := temporary()
+  about(twinkle_runtime.make_temp_file(above), above)
+}
+
+fn temporary() String {
+  chosen := twinkle_runtime.env("TMPDIR").get(0).unwrap_or("")
+  if chosen == "" {
+    "/tmp"
+  } else {
+    chosen
+  }
+}
+
+/// Remove a file, or a directory with all that is in it. Of a link only the link goes, never what it leads to.
+///
+/// What cannot be removed stays, and all else goes. The error is about the first of these, so its
+/// path can be that of something in the directory. The path has to end with a name, so it is an
+/// error to remove an empty path, `/`, `.` or `..`.
+pub fn remove_all(path: String) Void!FsError {
+  last := path.split("/").filter(fn(part) { part != "" }).last().unwrap_or(".")
+  if last == "." or last == ".." {
+    return .Err(error_at(path, .Other("the path does not end with a name")))
+  }
+
+  // The status, and the entry that it is about, or "" for `path` itself.
+  found := twinkle_runtime.remove_all(path)
+  done(
+    found[0],
+    cond {
+      found[1] == "" => path,
+      path.ends_with("/") => "${path}${found[1]}",
+      _ => "${path}/${found[1]}",
+    },
+  )
+}
+
+/// Set the time of the last change to now. The file has to exist.
+pub fn touch(path: String) Void!FsError {
+  done(twinkle_runtime.touch(path), path)
+}
+
+/// Kind, size and time of the last change. For a link, those of its target.
+pub fn info(path: String) FileInfo!FsError {
+  found := twinkle_runtime.file_info(path)
+
+  if found[0] != "" {
+    return .Err(error_of(found[0], path))
+  }
+
+  .Ok(.{ kind: kind_of(found[1]), size: number(found[2]), modified: number(found[3]) })
+}
+
+fn number(text: String) Int {
+  Int.from_string(text).unwrap()
 }

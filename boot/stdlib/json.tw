@@ -1,0 +1,737 @@
+//! JSON: values, from text and to text, and decoders that turn them into the types of a program.
+//!
+//! ```tw
+//! use @std.json
+//!
+//! type User = .{ name: String, age: Int }
+//!
+//! user: json.Decoder<User> = .{
+//!   decode: fn(value) {
+//!     .Ok(.{
+//!       name: try json.field("name", json.string()).decode(value),
+//!       age: try json.field("age", json.int()).decode(value),
+//!     })
+//!   },
+//! }
+//! found := json.parse("[{\"name\": \"Ada\", \"age\": 36}]").and_then(user.list().decode)
+//! ```
+//!
+//! What JSON is, is taken literally (RFC 8259): no comments, no comma at the end, no line break in a string.
+
+/// Any value. An object keeps the order of its keys. `Int` is a number that is written without a fraction and an exponent, if it
+/// fits, and `Float` any other.
+pub type Json = {
+  Null,
+  Bool(Bool),
+  Int(Int),
+  Float(Float),
+  Str(String),
+  Array(Vector<Json>),
+  Object(Dict<String, Json>),
+}
+
+/// Something that takes a value apart, and says in words what is wrong with one that does not fit.
+///
+/// Decoders are put together from smaller ones. The record is open, so any function can be one, as for the records of a program:
+/// `.{ decode: fn(value) { ... } }`.
+pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
+
+fn make<A>(f: fn(Json) Result<A, String>) Decoder<A> {
+  .{ decode: f }
+}
+
+type ParseResult<A> = .{ value: A, next: Int }
+
+/// The value that a text stands for. An error names the place, counted in bytes from 0.
+///
+/// Of several equal keys in one object, the last one counts. Half of a surrogate pair (`"\ud834"`) is an error, since no `String` can hold it. So is
+/// text that is nested more than 512 levels deep.
+pub fn parse(input: String) Result<Json, String> {
+  start := skip_ws(input, 0)
+  parsed := try parse_value(input, start, 512)
+  end := skip_ws(input, parsed.next)
+
+  if end != input.len() {
+    .Err("unexpected trailing input at ${end}")
+  } else {
+    .Ok(parsed.value)
+  }
+}
+
+fn skip_ws(input: String, i: Int) Int {
+  j := i
+
+  for j < input.len() and input[j].is_space() {
+    j = .inc()
+  }
+
+  j
+}
+
+// `room` is how many arrays and objects may still be inside each other here. Without a limit, a text from outside could use up the stack.
+fn parse_value(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  j := skip_ws(input, i)
+
+  if j >= input.len() {
+    return .Err("unexpected end of input")
+  }
+
+  case input[j] {
+    'n' => parse_word(input, j, "null", .Null),
+    't' => parse_word(input, j, "true", .Bool(true)),
+    'f' => parse_word(input, j, "false", .Bool(false)),
+    '"' => {
+      s := try parse_json_string(input, j)
+      .Ok(.{ value: Json.Str(s.value), next: s.next })
+    },
+    '[' => parse_array(input, j, room),
+    '{' => parse_object(input, j, room),
+    _ => if input[j] == '-' or input[j].is_digit() {
+      parse_number(input, j)
+    } else {
+      .Err("unexpected character at ${j}")
+    },
+  }
+}
+
+fn parse_word(input: String, i: Int, word: String, value: Json) Result<ParseResult<Json>, String> {
+  for byte, k in word {
+    // Not with `slice`, which cannot end inside a letter of several bytes.
+    if input.get(i + k) != .Some(byte) {
+      return .Err("expected ${word} at ${i}")
+    }
+  }
+
+  .Ok(.{ value, next: i + word.len() })
+}
+
+fn parse_number(input: String, i: Int) Result<ParseResult<Json>, String> {
+  j := i
+  has_float_part := false
+
+  if j < input.len() and input[j] == '-' {
+    j = .inc()
+  }
+
+  if j >= input.len() or !input[j].is_digit() {
+    return .Err("expected number at ${i}")
+  }
+
+  if input[j] == '0' {
+    j = .inc()
+  } else {
+    for j < input.len() and input[j].is_digit() {
+      j = .inc()
+    }
+  }
+
+  if j < input.len() and input[j] == '.' {
+    has_float_part = true
+    j = .inc()
+
+    if j >= input.len() or !input[j].is_digit() {
+      return .Err("expected digit after decimal point at ${j}")
+    }
+
+    for j < input.len() and input[j].is_digit() {
+      j = .inc()
+    }
+  }
+
+  if j < input.len() and (input[j] == 'e' or input[j] == 'E') {
+    has_float_part = true
+    j = .inc()
+
+    if j < input.len() and (input[j] == '+' or input[j] == '-') {
+      j = .inc()
+    }
+
+    if j >= input.len() or !input[j].is_digit() {
+      return .Err("expected digit in exponent at ${j}")
+    }
+
+    for j < input.len() and input[j].is_digit() {
+      j = .inc()
+    }
+  }
+
+  text := input.slice(i, j)
+
+  whole: Int? = if has_float_part {
+    .None
+  } else {
+    Int.from_string(text)
+  }
+
+  case whole {
+    .Some(n) => .Ok(.{ value: Json.Int(n), next: j }),
+    .None => case Float.from_string(text) {
+      .Some(f) => .Ok(.{ value: Json.Float(f), next: j }),
+      .None => .Err("invalid number at ${i}"),
+    },
+  }
+}
+
+fn parse_json_string(input: String, i: Int) Result<ParseResult<String>, String> {
+  if i >= input.len() or input[i] != '"' {
+    return .Err("expected string at ${i}")
+  }
+
+  // Fast path: scan verbatim content up to the first quote, escape, or control
+  // byte. When the string has no escapes (the common case), the content is the
+  // literal source slice — return it in one shot, skipping the per-byte buffer
+  // build and utf-8 re-decode. Escaped strings fall through to the slow path.
+  k := i + 1
+
+  for k < input.len() and input[k] != '"' and input[k] != '\\' and input[k] >= 0x20 {
+    k = .inc()
+  }
+
+  if k < input.len() and input[k] == '"' {
+    return .Ok(.{ value: input.slice(i + 1, k), next: k + 1 })
+  }
+
+  if k < input.len() and input[k] < 0x20 {
+    return .Err("unescaped control character in string at ${k}")
+  }
+
+  out: Vector<Byte> = []
+  j := i + 1
+
+  for j < input.len() {
+    c := input[j]
+
+    if c == '"' {
+      case String.from_utf8(out) {
+        .Some(s) => return .Ok(.{ value: s, next: j + 1 }),
+        .None => return .Err("invalid utf-8 in string at ${i}"),
+      }
+    }
+
+    if c < 0x20 {
+      return .Err("unescaped control character in string at ${j}")
+    }
+
+    if c == '\\' {
+      esc := try parse_escape(input, j)
+      out = .concat(esc.value.utf8_bytes())
+      j = esc.next
+    } else {
+      out = .append(input[j])
+      j = .inc()
+    }
+  }
+
+  .Err("unterminated string at ${i}")
+}
+
+fn parse_escape(input: String, i: Int) Result<ParseResult<String>, String> {
+  if i + 1 >= input.len() or input[i] != '\\' {
+    return .Err("expected escape at ${i}")
+  }
+
+  c := input[i + 1]
+
+  case c {
+    '"' => .Ok(.{ value: "\"", next: i + 2 }),
+    '\\' => .Ok(.{ value: "\\", next: i + 2 }),
+    '/' => .Ok(.{ value: "/", next: i + 2 }),
+    'b' => .Ok(.{ value: code_point_string(0x08), next: i + 2 }),
+    'f' => .Ok(.{ value: code_point_string(0x0C), next: i + 2 }),
+    'n' => .Ok(.{ value: "\n", next: i + 2 }),
+    'r' => .Ok(.{ value: "\r", next: i + 2 }),
+    't' => .Ok(.{ value: "\t", next: i + 2 }),
+    'u' => parse_unicode_escape(input, i),
+    _ => .Err("invalid escape at ${i}"),
+  }
+}
+
+fn parse_unicode_escape(input: String, i: Int) Result<ParseResult<String>, String> {
+  code := try read_unicode_code_unit(input, i)
+
+  if code >= 0xD800 and code <= 0xDBFF {
+    next := i + 6
+
+    if next + 5 >= input.len() or input[next] != '\\' or input[next + 1] != 'u' {
+      return .Err("expected low surrogate after high surrogate at ${i}")
+    }
+
+    low := try read_unicode_code_unit(input, next)
+
+    if low < 0xDC00 or low > 0xDFFF {
+      return .Err("invalid low surrogate at ${next}")
+    }
+
+    scalar := 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+
+    case String.from_code_point(scalar) {
+      .Some(s) => .Ok(.{ value: s, next: next + 6 }),
+      .None => .Err("invalid unicode code point at ${i}"),
+    }
+  } else if code >= 0xDC00 and code <= 0xDFFF {
+    .Err("unexpected low surrogate at ${i}")
+  } else {
+    case String.from_code_point(code) {
+      .Some(s) => .Ok(.{ value: s, next: i + 6 }),
+      .None => .Err("invalid unicode code point at ${i}"),
+    }
+  }
+}
+
+fn read_unicode_code_unit(input: String, i: Int) Result<Int, String> {
+  if i + 5 >= input.len() {
+    return .Err("incomplete unicode escape at ${i}")
+  }
+
+  a := hex_value(input[i + 2])
+  b := hex_value(input[i + 3])
+  c := hex_value(input[i + 4])
+  d := hex_value(input[i + 5])
+
+  if a < 0 or b < 0 or c < 0 or d < 0 {
+    return .Err("invalid unicode escape at ${i}")
+  }
+
+  .Ok(((a * 0x10 + b) * 0x10 + c) * 0x10 + d)
+}
+
+fn hex_value(c: Byte) Int {
+  cond {
+    c >= '0' and c <= '9' => c - '0',
+    c >= 'A' and c <= 'F' => c - 'A' + 10,
+    c >= 'a' and c <= 'f' => c - 'a' + 10,
+    _ => -1,
+  }
+}
+
+fn code_point_string(code: Int) String {
+  case String.from_code_point(code) {
+    .Some(s) => s,
+    .None => "",
+  }
+}
+
+fn parse_array(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  if room == 0 {
+    return .Err("nested too deeply at ${i}")
+  }
+
+  items: Vector<Json> = []
+  j := skip_ws(input, i + 1)
+
+  if j < input.len() and input[j] == ']' {
+    return .Ok(.{ value: Json.Array(items), next: j + 1 })
+  }
+
+  for true {
+    item := try parse_value(input, j, room - 1)
+    items = .append(item.value)
+    j = skip_ws(input, item.next)
+
+    if j >= input.len() {
+      return .Err("unterminated array at ${i}")
+    }
+
+    c := input[j]
+
+    if c == ']' {
+      return .Ok(.{ value: Json.Array(items), next: j + 1 })
+    }
+
+    if c != ',' {
+      return .Err("expected ',' or ']' at ${j}")
+    }
+
+    j = skip_ws(input, j + 1)
+
+    if j < input.len() and input[j] == ']' {
+      return .Err("trailing comma in array at ${j}")
+    }
+  }
+
+  .Err("unreachable")
+}
+
+fn parse_object(input: String, i: Int, room: Int) Result<ParseResult<Json>, String> {
+  if room == 0 {
+    return .Err("nested too deeply at ${i}")
+  }
+
+  obj: Dict<String, Json> = Dict.new()
+  j := skip_ws(input, i + 1)
+
+  if j < input.len() and input[j] == '}' {
+    return .Ok(.{ value: Json.Object(obj), next: j + 1 })
+  }
+
+  for true {
+    if j >= input.len() or input[j] != '"' {
+      return .Err("expected object key at ${j}")
+    }
+
+    key := try parse_json_string(input, j)
+    j = skip_ws(input, key.next)
+
+    if j >= input.len() or input[j] != ':' {
+      return .Err("expected ':' after object key at ${j}")
+    }
+
+    value := try parse_value(input, j + 1, room - 1)
+    obj[key.value] = value.value
+    j = skip_ws(input, value.next)
+
+    if j >= input.len() {
+      return .Err("unterminated object at ${i}")
+    }
+
+    c := input[j]
+
+    if c == '}' {
+      return .Ok(.{ value: Json.Object(obj), next: j + 1 })
+    }
+
+    if c != ',' {
+      return .Err("expected ',' or '}' at ${j}")
+    }
+
+    j = skip_ws(input, j + 1)
+
+    if j < input.len() and input[j] == '}' {
+      return .Err("trailing comma in object at ${j}")
+    }
+  }
+
+  .Err("unreachable")
+}
+
+/// `json.object([("id", .Int(7)), ("tags", .Array([]))])`. Of several equal keys, the last one counts.
+pub fn object(fields: Vector<(String, Json)>) Json {
+  obj: Dict<String, Json> = Dict.new()
+
+  for (key, value) in fields {
+    obj[key] = value
+  }
+
+  .Object(obj)
+}
+
+/// Takes any value, as it is.
+pub fn raw() Decoder<Json> {
+  make(fn(json: Json) Result<Json, String> {
+    .Ok(json)
+  })
+}
+
+/// Takes a string.
+pub fn string() Decoder<String> {
+  make(fn(json: Json) Result<String, String> {
+    case json {
+      .Str(s) => .Ok(s),
+      _ => .Err("expected string"),
+    }
+  })
+}
+
+/// Takes a number that is an `Int`. `1.0` and `1e3` are not: they were written as other numbers.
+pub fn int() Decoder<Int> {
+  make(fn(json: Json) Result<Int, String> {
+    case json {
+      .Int(n) => .Ok(n),
+      _ => .Err("expected int"),
+    }
+  })
+}
+
+/// Takes `true` and `false`.
+pub fn bool() Decoder<Bool> {
+  make(fn(json: Json) Result<Bool, String> {
+    case json {
+      .Bool(b) => .Ok(b),
+      _ => .Err("expected bool"),
+    }
+  })
+}
+
+/// Takes any number.
+pub fn float() Decoder<Float> {
+  make(fn(json: Json) Result<Float, String> {
+    case json {
+      .Float(f) => .Ok(f),
+      .Int(n) => .Ok(n.to_float()),
+      _ => .Err("expected number"),
+    }
+  })
+}
+
+/// Gives `value`, whatever it is given.
+pub fn succeed<A>(value: A) Decoder<A> {
+  make(fn(_: Json) {
+    .Ok(value)
+  })
+}
+
+/// Refuses everything, with this message. Together with `and_then` it is for rules of a program.
+pub fn fail<A>(message: String) Decoder<A> {
+  make(fn(_: Json) {
+    .Err(message)
+  })
+}
+
+/// Decodes, and changes the result.
+pub fn map<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B> {
+  make(fn(json: Json) {
+    case da.decode(json) {
+      .Ok(a) => .Ok(f(a)),
+      .Err(e) => .Err(e),
+    }
+  })
+}
+
+/// Decodes, and chooses with the result what decodes the same value again.
+pub fn and_then<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B> {
+  make(fn(json: Json) {
+    case da.decode(json) {
+      .Err(e) => .Err(e),
+      .Ok(a) => f(a).decode(json),
+    }
+  })
+}
+
+/// Takes an object, and decodes the value of this key. It has to be there.
+pub fn field<A>(key: String, da: Decoder<A>) Decoder<A> {
+  make(fn(json: Json) {
+    case json {
+      .Object(obj) => case obj[key] {
+        .Some(value) => case da.decode(value) {
+          .Ok(a) => .Ok(a),
+          .Err(e) => .Err("field '${key}': ${e}"),
+        },
+        .None => .Err("missing field '${key}'"),
+      },
+      _ => .Err("expected object for field '${key}'"),
+    }
+  })
+}
+
+/// The same for a key that may be missing. That and `null` give `.None`.
+pub fn optional_field<A>(key: String, da: Decoder<A>) Decoder<A?> {
+  make(fn(json: Json) {
+    case json {
+      .Object(obj) => case obj[key] {
+        .None => .Ok(.None),
+        .Some(.Null) => .Ok(.None),
+        .Some(value) => case da.decode(value) {
+          .Ok(a) => .Ok(.Some(a)),
+          .Err(e) => .Err("field '${key}': ${e}"),
+        },
+      },
+      _ => .Err("expected object"),
+    }
+  })
+}
+
+/// Takes an array, and decodes the item at this position.
+pub fn index<A>(i: Int, da: Decoder<A>) Decoder<A> {
+  make(fn(json: Json) {
+    case json {
+      .Array(arr) => {
+        if i < 0 or i >= arr.len() {
+          return .Err("index ${i} out of bounds (length ${arr.len()})")
+        }
+
+        case da.decode(arr[i]) {
+          .Ok(a) => .Ok(a),
+          .Err(e) => .Err("index ${i}: ${e}"),
+        }
+      },
+      _ => .Err("expected array"),
+    }
+  })
+}
+
+/// Gives `.None` for `null`, and decodes anything else.
+pub fn nullable<A>(da: Decoder<A>) Decoder<A?> {
+  make(fn(json: Json) {
+    case json {
+      .Null => .Ok(.None),
+      _ => case da.decode(json) {
+        .Ok(a) => .Ok(.Some(a)),
+        .Err(e) => .Err(e),
+      },
+    }
+  })
+}
+
+/// Takes an array, and decodes each item.
+pub fn list<A>(da: Decoder<A>) Decoder<Vector<A>> {
+  make(fn(json: Json) {
+    case json {
+      .Array(arr) => {
+        out: Vector<A> = []
+
+        for item, i in arr {
+          case da.decode(item) {
+            .Ok(a) => out = .append(a),
+            .Err(e) => return .Err("index ${i}: ${e}"),
+          }
+        }
+
+        .Ok(out)
+      },
+      _ => .Err("expected array"),
+    }
+  })
+}
+
+/// Takes an object with any keys, and decodes each value.
+pub fn dict<A>(da: Decoder<A>) Decoder<Dict<String, A>> {
+  make(fn(json: Json) { json.decode_dict_values(da) })
+}
+
+fn decode_dict_values<A>(json: Json, da: Decoder<A>) Result<Dict<String, A>, String> {
+  case json {
+    .Object(obj) => {
+      out: Dict<String, A> = Dict.new()
+
+      for key in obj.keys() {
+        value := case obj[key] {
+          .Some(v) => v,
+          .None => Json.Null,
+        }
+
+        case da.decode(value) {
+          .Ok(a) => out[key] = a,
+          .Err(e) => return .Err("key '${key}': ${e}"),
+        }
+      }
+
+      .Ok(out)
+    },
+    _ => .Err("expected object"),
+  }
+}
+
+/// Tries the decoders in turn. The first that takes the value gives the result.
+pub fn one_of<A>(decoders: Vector<Decoder<A>>) Decoder<A> {
+  make(fn(json: Json) {
+    i := 0
+
+    for i < decoders.len() {
+      case decoders[i].decode(json) {
+        .Ok(a) => return .Ok(a),
+        .Err(_) => {},
+      }
+
+      i = .inc()
+    }
+
+    .Err("no decoder matched")
+  })
+}
+
+/// What an object has at this key, also if it is `null`. `.None` if it has no such key, or if the value is no object.
+pub fn get(json: Json, key: String) Json? {
+  case json {
+    .Object(obj) => obj[key],
+    _ => .None,
+  }
+}
+
+/// JSON in one line, without spaces. It also makes `"${value}"` work.
+///
+/// JSON has no infinite numbers and no NaN. They become `null`, as in JavaScript.
+pub fn to_string(json: Json) String {
+  case json {
+    .Null => "null",
+    .Bool(b) => if b {
+      "true"
+    } else {
+      "false"
+    },
+    .Int(n) => n.to_string(),
+    // As in JavaScript, since JSON has no word for them.
+    .Float(f) => if f.is_finite() {
+      f.to_string()
+    } else {
+      "null"
+    },
+    .Str(s) => quote_string(s),
+    .Array(arr) => {
+      if arr.len() == 0 {
+        return "[]"
+      }
+
+      parts: Vector<String> = []
+
+      for item in arr {
+        parts = .append(item.to_string())
+      }
+
+      "[".concat(parts.join(",")).concat("]")
+    },
+    .Object(obj) => {
+      keys := obj.keys()
+
+      if keys.len() == 0 {
+        return "{}"
+      }
+
+      parts: Vector<String> = []
+
+      for key in keys {
+        val := case obj[key] {
+          .Some(v) => v,
+          .None => Json.Null,
+        }
+        entry := quote_string(key).concat(":").concat(val.to_string())
+        parts = .append(entry)
+      }
+
+      "{".concat(parts.join(",")).concat("}")
+    },
+  }
+}
+
+fn quote_string(s: String) String {
+  buf: Vector<Byte> = []
+
+  for b in s.utf8_bytes() {
+    n := b.to_int()
+    escape := case n {
+      '"' => "\\\"",
+      '\\' => "\\\\",
+      0x08 => "\\b",
+      0x0C => "\\f",
+      '\n' => "\\n",
+      '\r' => "\\r",
+      '\t' => "\\t",
+      _ => if n < 0x20 {
+        "\\u00${hex_digit(n / 0x10)}${hex_digit(n % 0x10)}"
+      } else {
+        ""
+      },
+    }
+
+    if escape == "" {
+      buf = .append(b)
+    } else {
+      for eb in escape.utf8_bytes() {
+        buf = .append(eb)
+      }
+    }
+  }
+
+  inner := case String.from_utf8(buf) {
+    .Some(s) => s,
+    .None => "",
+  }
+  "\"".concat(inner).concat("\"")
+}
+
+fn hex_digit(n: Int) String {
+  if n < 10 {
+    code_point_string('0' + n)
+  } else {
+    code_point_string('a' + n - 10)
+  }
+}

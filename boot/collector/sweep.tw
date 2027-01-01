@@ -1,0 +1,38 @@
+//! Finds the free memory after marking. No object is looked at: a line that is not used has
+//! nothing in it that is alive, and new objects can go there.
+
+use .allocate
+use .allowance
+use .bits
+use .blocks
+use .heap
+use .heap.{Heap}
+use .lines
+use .raw.{Address}
+
+/// Counts the free lines of each block, makes the blocks of dead large objects empty, and lets
+/// allocation start again. Returns the bytes in lines and blocks that are used.
+pub fn sweep(h: Heap) Int {
+  used := 0
+  block := heap.start(h)
+  for block < heap.end(h) {
+    if !blocks.has_memory(h, block) {
+      block = block + heap.block_size()
+    } else if blocks.is_large(h, block) {
+      count := blocks.count_of_large(h, block)
+      if bits.has(bits.origin(h, heap.starts(h)), block) {
+        used = used + count * heap.block_size()
+      } else {
+        blocks.set_empty(h, block, count)
+      }
+      block = block + count * heap.block_size()
+    } else {
+      in_block := lines.used_in_block(h, block)
+      blocks.set_used_lines(h, block, in_block)
+      used = used + in_block * heap.line_size()
+      block = block + heap.block_size()
+    }
+  }
+  allocate.start_again(h, allowance.after(h, used + heap.searched(h)))
+  used
+}

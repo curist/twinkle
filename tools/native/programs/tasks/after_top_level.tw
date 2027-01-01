@@ -1,0 +1,23 @@
+// The program lasts as long as its tasks.
+a := Task.spawn(fn() {
+  println("a")
+  1
+})
+Task.spawn(fn() {
+  println(a.await())
+  println(a.await())
+  c: Channel<Int> = Channel.bounded(1)
+  sum := 0
+  for i in 0..100 {
+    _ := c.send(i)
+    case c.recv() {
+      .Some(v) => {
+        sum = sum + v
+      },
+      .None => {},
+    }
+  }
+  println(sum)
+  Task.spawn(fn() { println("last") })
+})
+println("end")

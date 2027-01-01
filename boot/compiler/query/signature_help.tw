@@ -2,11 +2,11 @@
 //! the callee's signature with active parameter index.
 
 use compiler.ast.{Block, CaseArm, CondArm, Expr, FunctionDecl, Item, RecordEntry, Stmt, StringPart}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.query.call_resolve
 use compiler.query.cursor_context
 use compiler.query.semantic.{SemanticSnapshot}
-use compiler.resolver.{FunctionSig, ResolvedEnv, ty_to_string_env}
+use compiler.resolver.{FunctionSig, ResolvedEnv}
 use lib.source.span.{Span}
 
 pub type SignatureHelpResult = .{
@@ -126,7 +126,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) CallInfo? {
       }
 
       // Check if cursor is in the argument area (after callee)
-      if offset > callee.span.end {
+      if offset > callee.span.end() {
         return .Some(.{ callee, args, call_span: expr.span })
       }
 
@@ -262,7 +262,7 @@ fn build_result(sig: FunctionSig, active: Int, env: ResolvedEnv, skip: Int) Sign
   parts: Vector<String> = []
 
   for i in skip..sig.params.len() {
-    ty_text := ty_to_string_env(env, sig.params[i])
+    ty_text := env.ty_to_string_env(sig.params[i])
     label := if i < sig.param_names.len() and sig.param_names[i] != "" {
       "${sig.param_names[i]}: ${ty_text}"
     } else {
@@ -273,12 +273,13 @@ fn build_result(sig: FunctionSig, active: Int, env: ResolvedEnv, skip: Int) Sign
   }
 
   ret := case sig.ret {
-    .Some(t) => ty_to_string_env(env, t),
+    .Some(t) => env.ty_to_string_env(t),
     .None => "Void",
   }
-  full_label := "fn ${sig.name}(${parts.join(", ")}) ${ret}"
+  name := env.shown_function_name(sig.id)
+  full_label := "fn ${name}(${parts.join(", ")}) ${ret}"
 
-  .Some(.{ name: sig.name, label: full_label, param_labels, active_parameter: active })
+  .Some(.{ name, label: full_label, param_labels, active_parameter: active })
 }
 
 fn compute_active_parameter(info: CallInfo, byte_offset: Int, source: String) Int {
@@ -286,7 +287,7 @@ fn compute_active_parameter(info: CallInfo, byte_offset: Int, source: String) In
   // being careful to skip nested parens/brackets/braces.
   // Use utf8_bytes for correct byte-level indexing (spans are byte offsets).
   bytes := source.utf8_bytes()
-  start := info.callee.span.end
+  start := info.callee.span.end()
   depth := 0
   commas := 0
 
@@ -328,7 +329,7 @@ fn source_scan_signature_help(env: ResolvedEnv, byte_offset: Int, source: String
       last_dot := find_last_dot(name)
 
       if last_dot >= 0 {
-        try env.lookup_function(name.substring(last_dot + 1, name.len()))
+        try env.lookup_function(name.slice(last_dot + 1, name.len()))
       } else {
         return .None
       }

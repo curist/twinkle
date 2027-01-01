@@ -1,0 +1,227 @@
+// Tasks that hold objects in every place where the scheduler or a stopped stack has them, while others
+// allocate. What is printed shows the order of turns.
+type Item = .{ name: String, parts: Vector<String>, weight: Float }
+
+fn item(name: String, n: Int) Item {
+  .{
+    name: "${name}${n}",
+    parts: collect i in 0..n {
+      "${name}-${i}"
+    },
+    weight: n.to_float() / 2.0,
+  }
+}
+
+fn text(i: Item) String {
+  "${i.name} ${i.parts.join(",")} ${i.weight}"
+}
+
+// Makes garbage in the size of what others hold, so that whatever is freed too early is written over.
+fn churn(rounds: Int) Int {
+  total := 0
+  for n in 0..rounds {
+    total = total + item("garbage", n % 5).text().len()
+  }
+  total
+}
+
+// ── Functions that have not started, and results ──
+captured := collect n in 0..4 {
+  item("captured", n)
+}
+tasks := collect one, n in captured {
+  Task.spawn(fn() {
+    println("start ${n}")
+    churn(3)
+    mine := one
+    mine.parts = .append("by task ${n}")
+    mine
+  })
+}
+println("spawned ${churn(20)}")
+for t in tasks {
+  println(t.await().text())
+}
+
+// Results stay for whoever asks later, and again.
+churn(20)
+for t in tasks {
+  println(t.await().text())
+}
+
+// Each kind of result.
+nothing := Task.spawn(fn() {})
+nothing.await()
+nothing.await()
+println("${Task.spawn(fn() { 0 }).await()} ${Task.spawn(fn() { 9000000000000 }).await()}")
+println("${Task.spawn(fn() { 0.25 }).await()} ${Task.spawn(fn() { false }).await()}")
+println(
+  "${Task.spawn(fn() Int? { .None }).await()} ${Task
+    .spawn(fn() Int? {
+      .Some(0)
+    })
+    .await()}",
+)
+
+// ── Stopped stacks ──
+// Each level holds objects in locals across the calls that stop it.
+fn dig(depth: Int, name: String) String {
+  mine := item(name, depth)
+  list := collect i in 0..depth {
+    "${name}.${i}"
+  }
+  below := if depth == 0 {
+    Task.yield()
+    churn(4)
+    "bottom"
+  } else {
+    dig(depth - 1, name)
+  }
+  Task.yield()
+  churn(2)
+  "${mine.name}/${mine.parts.len()}/${list.join("")}(${below})"
+}
+
+diggers := collect n in 0..3 {
+  Task.spawn(fn() {
+    dig(4, "d${n}")
+  })
+}
+for d in diggers {
+  println(d.await())
+}
+
+// Numbers with and without a point, which are in registers of their own.
+fn sums(n: Int, x: Float) String {
+  a := n * 3
+  b := n - 7
+  c := n ^ 21
+  d := x * 1.5
+  e := x - 0.25
+  f := x / 3.0
+  for i in 0..6 {
+    Task.yield()
+    a = a * 5 + b
+    b = b + c - i
+    c = c ^ a
+    d = d + e
+    e = e * 1.25 - f
+    f = f + 0.5
+  }
+  "${a} ${b} ${c} ${d} ${e} ${f}"
+}
+
+for t in collect n in 1..6 {
+  Task.spawn(fn() { sums(n, n.to_float()) })
+} {
+  println(t.await())
+}
+
+// More objects in use at once than a stopped function keeps in memory.
+fn many(name: String, rounds: Int) String {
+  a := "${name}a"
+  b := "${name}b"
+  c := "${name}c"
+  d := "${name}d"
+  e := "${name}e"
+  f := "${name}f"
+  g := "${name}g"
+  h := "${name}h"
+  i := "${name}i"
+  j := "${name}j"
+  for k in 0..rounds {
+    Task.yield()
+    first := a
+    a = b
+    b = c
+    c = d
+    d = e
+    e = f
+    f = g
+    g = h
+    h = i
+    i = j
+    j = "${k}${first.slice(0, first.len().min(9))}"
+  }
+  "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j}"
+}
+
+for t in collect n in 0..4 {
+  Task.spawn(fn() {
+    many("m${n}", 25)
+  })
+} {
+  println(t.await())
+}
+
+// ── Order ──
+log := Cell.new("")
+
+fn note(s: String) {
+  log.update(fn(all) { all.concat(s) })
+}
+
+a := Task.spawn(fn() {
+  note("a1 ")
+  Task.yield()
+  note("a2 ")
+  Task.yield()
+  note("a3 ")
+})
+b := Task.spawn(fn() {
+  note("b1 ")
+  inner := Task.spawn(fn() {
+    note("i1 ")
+    Task.yield()
+    note("i2 ")
+  })
+  Task.yield()
+  note("b2 ")
+  inner.await()
+  note("b3 ")
+})
+c := Task.spawn(fn() {
+  note("c1 ")
+  a.await()
+  note("c2 ")
+})
+note("top1 ")
+Task.yield()
+note("top2 ")
+b.await()
+note("top3 ")
+c.await()
+println(log.get())
+
+// An answer that is there already does not end the turn.
+early := Task.spawn(fn() { 1 })
+early.await()
+other := Task.spawn(fn() { println("the next turn") })
+println("${early.await()} ${early.try_await().unwrap_or(0)}, the same turn")
+other.await()
+
+// Several wait for one, and go on in the order in which they came.
+slow := Task.spawn(fn() {
+  Task.yield()
+  Task.yield()
+  item("slow", 2)
+})
+waiting := collect n in 0..3 {
+  Task.spawn(fn() {
+    println("${n} ${slow.await().text()}")
+  })
+}
+for w in waiting {
+  w.await()
+}
+
+// ── After the top level ──
+Task.spawn(fn() {
+  held := item("late", 3)
+  for i in 0..3 {
+    Task.yield()
+    churn(5)
+    println("${i} ${held.text()}")
+  }
+})
+println("end")

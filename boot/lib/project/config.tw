@@ -2,8 +2,9 @@
 //!
 //! This is intentionally not a full TOML parser. It understands only the small
 //! shape the tooling needs: an optional `name`, a `[project]` section with
-//! `name`/`entries`, and a `[test]` section with `entries`. A legacy top-level
-//! `name = "..."` (the original root-marker form) is still accepted.
+//! `name`/`entries`, a `[test]` section with `entries`, a `[lib]` section, and a `[c]` section with
+//! `libraries` and `files`. A legacy top-level `name = "..."` (the original root-marker form) is
+//! still accepted.
 
 use @std.fs
 use @std.path
@@ -15,11 +16,15 @@ pub type Config = .{
   project_entries: Vector<String>,
   test_entries: Vector<String>,
   lib_entries: Vector<String>,
+  c: CLibraries?,
 }
+
+/// The section `[c]`, which a project needs to call functions of C. `files` are C files of the project.
+pub type CLibraries = .{ libraries: Vector<String>, files: Vector<String> }
 
 /// The defaults used for a missing or empty `twinkle.toml`.
 pub fn empty() Config {
-  .{ name: .None, project_entries: [], test_entries: [], lib_entries: [] }
+  .{ name: .None, project_entries: [], test_entries: [], lib_entries: [], c: .None }
 }
 
 /// Load and validate the project config rooted at `project_root`.
@@ -63,7 +68,7 @@ fn read(dir: String) Result<Config, String> {
   file := toml_path(dir)
   content := case fs.read_text(file) {
     .Ok(text) => text,
-    .Err(_) => return .Err("failed to read ${file}"),
+    .Err(err) => return .Err("failed to read ${err}"),
   }
   in_file := fn(problem: String) {
     "${file}: ${problem}"
@@ -76,13 +81,22 @@ fn read(dir: String) Result<Config, String> {
 // Those `entries` of the config in `dir` whose imports resolve from `root`, relative to `root`.
 fn entries_of(root: String, dir: String, entries: Vector<String>) Vector<String> {
   collect entry in entries {
-    file := path.normalize(path.join(dir, entry))
+    place := path.normalize(path.join(dir, entry))
+    folder := if is_folder(entry) {
+      place
+    } else {
+      path.dirname(place)
+    }
 
-    if loader.find_project_root(path.dirname(file)) != root {
+    if loader.find_project_root(folder) != root {
       continue
     }
 
-    file.substring(root.len() + 1, file.len())
+    if place == root {
+      "."
+    } else {
+      place.slice(root.len() + 1, place.len())
+    }
   }
 }
 
@@ -103,11 +117,16 @@ pub fn parse(content: String) Result<Config, String> {
       if !closed {
         return .Err("malformed section header: ${line}")
       }
-      name := line.substring(1, line.len() - 1).trim()
-      if name != "project" and name != "test" and name != "lib" {
+      name := line.slice(1, line.len() - 1).trim()
+      if name != "project" and name != "test" and name != "lib" and name != "c" {
         return .Err("unknown section: [${name}]")
       }
       section = name
+
+      // An empty section counts: a program can call the C library without linking anything.
+      if name == "c" {
+        cfg.c = .Some(cfg.c.unwrap_or(.{ libraries: [], files: [] }))
+      }
       continue
     }
 
@@ -115,8 +134,8 @@ pub fn parse(content: String) Result<Config, String> {
       .Some(i) => i,
       .None => return .Err("malformed line: ${line}"),
     }
-    key := line.substring(0, eq).trim()
-    value := line.substring(eq + 1, line.len()).trim()
+    key := line.slice(0, eq).trim()
+    value := line.slice(eq + 1, line.len()).trim()
     cfg = try cfg.apply_entry(section, key, value)
   }
 
@@ -166,6 +185,17 @@ fn apply_entry(cfg: Config, section: String, key: String, value: String) Result<
     return .Err("unknown key in [lib]: ${key}")
   }
 
+  if section == "c" {
+    c := cfg.c.unwrap()
+    case key {
+      "libraries" => c.libraries = try parse_string_array(value),
+      "files" => c.files = try parse_string_array(value),
+      _ => return .Err("unknown key in [c]: ${key}"),
+    }
+    cfg.c = .Some(c)
+    return .Ok(cfg)
+  }
+
   .Err("unknown section: ${section}")
 }
 
@@ -174,7 +204,7 @@ fn parse_string(value: String) Result<String, String> {
   if !quoted {
     return .Err("expected a quoted string, got: ${value}")
   }
-  .Ok(value.substring(1, value.len() - 1))
+  .Ok(value.slice(1, value.len() - 1))
 }
 
 fn parse_string_array(value: String) Result<Vector<String>, String> {
@@ -183,7 +213,7 @@ fn parse_string_array(value: String) Result<Vector<String>, String> {
     return .Err("expected an array, got: ${value}")
   }
 
-  inner := value.substring(1, value.len() - 1).trim()
+  inner := value.slice(1, value.len() - 1).trim()
   out: Vector<String> = []
   if inner == "" {
     return .Ok(out)
@@ -206,27 +236,49 @@ pub fn entries(cfg: Config) Vector<String> {
   cfg.project_entries.concat(cfg.test_entries).concat(cfg.lib_entries)
 }
 
-/// Resolve all configured entries against `project_root`, yielding absolute
-/// (or root-relative) `.tw` paths. Empty when nothing is configured, which
-/// lets callers fall back to their default discovery.
-pub fn entry_paths(cfg: Config, project_root: String) Vector<String> {
-  collect entry in cfg.entries() {
-    path.join(project_root, entry)
-  }
-}
-
-/// Validate that all configured entries are project-local `.tw` files.
+/// Validate that all configured entries are project-local `.tw` files, or in `[test]` also folders.
 pub fn validate(cfg: Config) Result<Void, String> {
   for entry in cfg.project_entries {
     try validate_entry(entry)
   }
   for entry in cfg.test_entries {
-    try validate_entry(entry)
+    if entry == "" {
+      return .Err("an entry in [test] is a .tw file or a folder, not \"\"")
+    }
+    try validate_local(entry)
   }
   for entry in cfg.lib_entries {
     try validate_entry(entry)
   }
+  case cfg.c {
+    .Some(c) => {
+      for file in c.files {
+        if !file.ends_with(".c") {
+          return .Err("a file in [c] must be a .c file: ${file}")
+        }
+        try validate_local(file)
+      }
+      for name in c.libraries {
+        ok := name != "" and !name.starts_with("-") and name.utf8_bytes().all(is_library_byte)
+        if !ok {
+          return .Err(
+            "a library in [c] is a name as after `-l`, without folder or ending: \"${name}\"",
+          )
+        }
+      }
+    },
+    .None => {},
+  }
   .Ok
+}
+
+/// An entry of `[test]` without the ending of a source file. It stands for all files with test blocks in this folder.
+pub fn is_folder(entry: String) Bool {
+  !entry.ends_with(".tw")
+}
+
+fn is_library_byte(b: Byte) Bool {
+  b.is_alnum() or b == '_' or b == '-' or b == '+' or b == '.'
 }
 
 fn validate_entry(entry: String) Result<Void, String> {
@@ -234,6 +286,10 @@ fn validate_entry(entry: String) Result<Void, String> {
   if !is_tw {
     return .Err("entry must be a .tw file: ${entry}")
   }
+  validate_local(entry)
+}
+
+fn validate_local(entry: String) Result<Void, String> {
   if entry.starts_with("/") {
     return .Err("entry must be project-local, not absolute: ${entry}")
   }
@@ -241,4 +297,235 @@ fn validate_entry(entry: String) Result<Void, String> {
     return .Err("entry must not escape the project root: ${entry}")
   }
   .Ok
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use tests.helpers.disk_project
+
+// The config of the project at `folder`, below the given files.
+fn load_at(name: String, folder: String, files: Vector<(String, String)>) Result<Config, String> {
+  root := try disk_project.write_files("project_config/${name}", files)
+  load("${root}/${folder}")
+}
+
+// What a project links with.
+fn linked(text: String) Result<(Vector<String>, Vector<String>)?, String> {
+  .Ok(
+    (try parse(text)).c.map(fn(c) {
+      (c.libraries, c.files)
+    }),
+  )
+}
+
+test "empty content yields defaults" {
+  cfg := try parse("")
+  try assert.equal(cfg.name, .None)
+  try assert.equal(cfg.project_entries.len(), 0)
+  try assert.equal(cfg.test_entries.len(), 0)
+  try assert.equal(cfg.lib_entries.len(), 0)
+}
+
+test "the section for C" {
+  try assert.equal(linked("[project]\nname = \"a\"\n"), .Ok(.None))
+  try assert.equal(linked("[c]\n"), .Ok(.Some(([], []))))
+  found := linked("[c]\nlibraries = [\"sqlite3\", \"c++\"]\nfiles = [\"native/a.c\"]\n")
+  try assert.equal(found, .Ok(.Some((["sqlite3", "c++"], ["native/a.c"]))))
+  for line in [
+    "libraries = [\"-lsqlite3\"]",
+    "libraries = [\"a b\"]",
+    "libraries = [\"\"]",
+    "files = [\"a.h\"]",
+    "files = [\"/a.c\"]",
+    "files = [\"../a.c\"]",
+    "flags = [\"-g\"]",
+  ] {
+    case parse("[c]\n${line}\n").and_then(validate) {
+      .Ok(_) => try assert.fail("accepted ${line}"),
+      .Err(_) => {},
+    }
+  }
+}
+
+test "legacy top-level name is accepted" {
+  cfg := try parse("name = \"twinkle-boot\"")
+  try assert.equal(cfg.name, .Some("twinkle-boot"))
+}
+
+test "names can have any letters" {
+  cfg := try parse("[project]\nname = \"é日\"\nentries = [\"é/日.tw\", \"b.tw\"]\n")
+  try assert.equal(cfg.name, .Some("é日"))
+  try assert.equal(cfg.project_entries, ["é/日.tw", "b.tw"])
+}
+
+test "project section name and entries parse" {
+  cfg := try parse("[project]\nname = \"demo\"\nentries = [\"cmd/app.tw\", \"cmd/server.tw\"]\n")
+  try assert.equal(cfg.name, .Some("demo"))
+  try assert.equal(cfg.project_entries.len(), 2)
+  try assert.equal(cfg.project_entries[0], "cmd/app.tw")
+  try assert.equal(cfg.project_entries[1], "cmd/server.tw")
+}
+
+test "test section entries parse" {
+  cfg := try parse("[test]\nentries = [\"tests/main.tw\"]\n")
+  try assert.equal(cfg.test_entries.len(), 1)
+  try assert.equal(cfg.test_entries[0], "tests/main.tw")
+}
+
+test "lib section entry shorthand parses to a one-element list" {
+  cfg := try parse("[lib]\nentry = \"demo.tw\"\n")
+  try assert.equal(cfg.lib_entries.len(), 1)
+  try assert.equal(cfg.lib_entries[0], "demo.tw")
+}
+
+test "lib section entries list parses" {
+  cfg := try parse("[lib]\nentries = [\"math.tw\", \"text.tw\"]\n")
+  try assert.equal(cfg.lib_entries.len(), 2)
+  try assert.equal(cfg.lib_entries[0], "math.tw")
+  try assert.equal(cfg.lib_entries[1], "text.tw")
+}
+
+test "comments and blank lines are ignored" {
+  cfg := try parse("# a comment\n\n[project]\n  # indented comment\nname = \"x\"\n")
+  try assert.equal(cfg.name, .Some("x"))
+}
+
+test "unknown key reports an error" {
+  case parse("[project]\nbogus = \"y\"\n") {
+    .Ok(_) => try assert.fail("expected unknown-key error"),
+    .Err(_) => {},
+  }
+}
+
+test "malformed line reports an error" {
+  case parse("not a valid line") {
+    .Ok(_) => try assert.fail("expected malformed-line error"),
+    .Err(_) => {},
+  }
+}
+
+test "validate accepts project-local .tw entries" {
+  cfg := try parse("[test]\nentries = [\"tests/main.tw\"]\n")
+  try cfg.validate()
+}
+
+test "validate rejects non-.tw entry" {
+  cfg := try parse("[project]\nentries = [\"tests/main.txt\"]\n")
+  case cfg.validate() {
+    .Ok(_) => try assert.fail("expected non-.tw rejection"),
+    .Err(_) => {},
+  }
+}
+
+test "validate rejects path escaping the project root" {
+  cfg := try parse("[project]\nentries = [\"../outside.tw\"]\n")
+  case cfg.validate() {
+    .Ok(_) => try assert.fail("expected escaping-path rejection"),
+    .Err(_) => {},
+  }
+}
+
+test "load returns defaults when no twinkle.toml is present" {
+  cfg := try load("/nonexistent-twinkle-dir-xyz")
+  try assert.equal(cfg.name, .None)
+  try assert.equal(cfg.project_entries.len(), 0)
+}
+
+test "entries unions project then test then lib entries" {
+  cfg := try parse(
+    "[project]\nentries = [\"cmd/app.tw\"]\n[test]\nentries = [\"tests/main.tw\"]\n[lib]\nentry = \"demo.tw\"\n",
+  )
+  all := cfg.entries()
+  try assert.equal(all.len(), 3)
+  try assert.equal(all[0], "cmd/app.tw")
+  try assert.equal(all[1], "tests/main.tw")
+  try assert.equal(all[2], "demo.tw")
+}
+
+test "a project without entries takes its own from the file above" {
+  cfg := try load_at(
+    "above",
+    "inner",
+    [
+      (
+        "twinkle.toml",
+        "[project]\nname = \"outer\"\nentries = [\"main.tw\", \"inner/main.tw\", \"inner2/main.tw\", \"inner/deep/main.tw\"]\n[test]\nentries = [\"inner/tests/main.tw\"]\n[lib]\nentry = \"inner/./lib.tw\"\n",
+      ),
+      ("inner/twinkle.toml", "name = \"inner\"\n"),
+      ("inner/deep/twinkle.toml", ""),
+    ],
+  )
+  try assert.equal(cfg.name, .Some("inner"))
+  try assert.equal(cfg.project_entries, ["main.tw"])
+  try assert.equal(cfg.test_entries, ["tests/main.tw"])
+  try assert.equal(cfg.lib_entries, ["lib.tw"])
+}
+
+test "an entry of [test] can be a folder, which belongs to the project that it is or is in" {
+  files := [
+    ("twinkle.toml", "[test]\nentries = [\"inner\", \"inner/some\", \"other\"]\n"),
+    ("inner/twinkle.toml", ""),
+  ]
+  try assert.equal(
+    (try load_at("folders", ".", files)).test_entries,
+    ["inner", "inner/some", "other"],
+  )
+  try assert.equal((try load_at("folders", "inner", files)).test_entries, [".", "some"])
+
+  for entry in ["", "/folder", "../folder"] {
+    cfg := try parse("[test]\nentries = [\"${entry}\"]")
+    try assert.is_err(cfg.validate())
+  }
+
+  cfg := try parse("[project]\nentries = [\"folder\"]")
+  try assert.is_err(cfg.validate())
+}
+
+test "the entries of the nearest file win" {
+  cfg := try load_at(
+    "nearest",
+    "inner",
+    [
+      ("twinkle.toml", "[project]\nentries = [\"inner/main.tw\"]\n"),
+      ("inner/twinkle.toml", "[test]\nentries = [\"tests.tw\"]\n"),
+    ],
+  )
+  try assert.equal(cfg.project_entries, [])
+  try assert.equal(cfg.test_entries, ["tests.tw"])
+}
+
+test "a file above that lists only other projects is passed" {
+  cfg := try load_at(
+    "levels",
+    "a/b/c",
+    [
+      ("twinkle.toml", "[project]\nentries = [\"a/b/c/far.tw\"]\n"),
+      ("a/twinkle.toml", "[project]\nentries = [\"b/c/near.tw\"]\n"),
+      ("a/b/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n"),
+      ("a/b/c/twinkle.toml", ""),
+    ],
+  )
+  try assert.equal(cfg.project_entries, ["near.tw"])
+}
+
+test "a project without entries and without a file above has none" {
+  cfg := try load_at("alone", "inner", [("inner/twinkle.toml", "name = \"inner\"\n")])
+  try assert.equal(cfg.name, .Some("inner"))
+  try assert.equal(cfg.entries(), [])
+}
+
+test "a malformed file above is an error that names it, if it is needed" {
+  above := ("twinkle.toml", "nonsense")
+  case load_at("malformed", "inner", [above, ("inner/twinkle.toml", "")]) {
+    .Ok(_) => try assert.fail("expected an error"),
+    .Err(msg) => {
+      try assert.is_true(msg.contains("/twinkle.toml: malformed line"))
+      try assert.is_false(msg.contains("inner/twinkle.toml"))
+    },
+  }
+
+  own := ("inner/twinkle.toml", "[project]\nentries = [\"main.tw\"]\n")
+  cfg := try load_at("malformed", "inner", [above, own])
+  try assert.equal(cfg.project_entries, ["main.tw"])
 }

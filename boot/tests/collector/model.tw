@@ -1,0 +1,952 @@
+//! A heap, and a model of it in dicts that knows what each object holds. It allocates like a
+//! program, and compares every collection with what the model says.
+
+use @std.testing.assert as assert
+
+use collector.allocate
+use collector.bits
+use collector.blocks
+use collector.check
+use collector.find
+use collector.heap
+use collector.heap.{Heap, Thread}
+use collector.lines
+use collector.mark
+use collector.marker
+use collector.move
+use collector.object
+use collector.raw
+use collector.raw.{Address}
+use collector.sweep
+use tests.collector.types
+
+/// `references` is what its references hold, in the order of their offsets. `made_at` is where it was when it was made, on which its
+/// other words depend.
+pub type Object = .{
+  at: Address,
+  made_at: Address,
+  type_id: Int,
+  length: Int,
+  references: Vector<Int>,
+}
+
+/// `objects` are all that were alive in the last collection or are newer. The program holds the
+/// `roots`, and `latest` is what it made last. `words` stands for its stack, which may also have
+/// `old_words` that keep something alive by chance. Each object is made by any of the `threads`, which take
+/// turns here. `given_back` counts the blocks that lost their
+/// memory. In a collection, the last `on_stack` of the `roots` are words, or a random number of them if it does not say how many, and `known_to_words` are the objects that the stack knew in the last collection. With `moves_often`, objects move after some collections without need. `new_places` says where they went since the last object was
+/// made, `moved` counts them, and `left` the blocks that became empty. `given_up` counts the collections that were not finished.
+pub type World = .{
+  heap: Heap,
+  threads: Vector<Thread>,
+  words: Address,
+  old_words: Bool,
+  objects: Dict<Address, Object>,
+  roots: Vector<Address>,
+  latest: Address,
+  dead: Vector<Address>,
+  seed: Int,
+  allocated: Int,
+  since_collection: Int,
+  most_alive: Int,
+  collections: Int,
+  given_back: Int,
+  moves_often: Bool,
+  on_stack: Int?,
+  known_to_words: Vector<Address>,
+  new_places: Dict<Address, Address>,
+  moved: Int,
+  left: Int,
+  given_up: Int,
+}
+
+/// A number from 0 to `n - 1` that depends on nothing but the arguments.
+pub fn random(seed: Int, a: Int, b: Int, n: Int) Int {
+  x := (seed * 31 + a) * 1000003 + b
+  x = (x ^ x >> 30) * 0x3F58476D1CE4E5B9
+  x = (x ^ x >> 27) * 0x14D049BB133111EB
+  ((x ^ x >> 31) & 0xFFFFFFFF) % n
+}
+
+most_words := 1000
+
+/// A heap for `size` bytes, with a collection after `allowance` bytes or more. It has as many addresses,
+/// so its blocks always lie next to each other.
+pub fn world(size: Int, allowance: Int, seed: Int) World {
+  world_in(size, size, allowance, seed)
+}
+
+/// The same with so many `addresses` for `size` bytes of memory.
+pub fn world_in(addresses: Int, size: Int, allowance: Int, seed: Int) World {
+  h := heap.create(addresses, size, types.write_table(), types.count(), allowance)
+  .{
+    heap: h,
+    threads: [new_thread()],
+    words: raw.reserve(8 * most_words),
+    old_words: true,
+    objects: Dict.new(),
+    roots: [],
+    latest: 0,
+    dead: [],
+    seed,
+    allocated: 0,
+    since_collection: 0,
+    most_alive: 0,
+    collections: 0,
+    given_back: 0,
+    moves_often: false,
+    on_stack: .None,
+    known_to_words: [],
+    new_places: Dict.new(),
+    moved: 0,
+    left: 0,
+    given_up: 0,
+  }
+}
+
+fn new_thread() Thread {
+  t := heap.new_thread()
+  words := raw.reserve(16)
+  heap.use_range(t, words, words + 8)
+  t
+}
+
+/// The same with `count` threads.
+pub fn with_threads(w: World, count: Int) World {
+  w.threads = collect _ in 0..count {
+    new_thread()
+  }
+  w
+}
+
+fn room(o: Object) Int {
+  types.room(o.type_id, o.length)
+}
+
+// What a word that is no reference holds. It looks like one, so nobody can mix them up. Like all that is random here, it depends
+// on places in the heap and not on where the system has put the heap, so that each run does the same.
+fn filler(h: Heap, at: Address, word: Int) Int {
+  start := heap.start(h)
+  start + ((at + 8 * word - start) * 31 & 0xFFFF8)
+}
+
+// Of a huge object only so many words are written and checked, and the last one.
+most_checked := 40000
+
+// Writes all of these behind the header.
+fn write_words(h: Heap, at: Address, words: Int) {
+  start := heap.start(h)
+  for word in 1..words.min(most_checked) {
+    // The same as `filler`, for one after the other.
+    place := at + 8 * word
+    raw.store64(place, start + ((place - start) * 31 & 0xFFFF8))
+  }
+  if words > most_checked {
+    raw.store64(at + 8 * (words - 1), filler(h, at, words - 1))
+  }
+}
+
+// Whether all of them still hold that.
+fn has_words(h: Heap, o: Object) Bool {
+  start := heap.start(h)
+  words := o.room() / 8
+
+  // The bits that differ somewhere. So there is no jump for each word.
+  different := 0
+  for word in 1..words.min(most_checked) {
+    place := o.made_at + 8 * word
+    different = different | raw.load64(o.at + 8 * word) ^ start + ((place - start) * 31 & 0xFFFF8)
+  }
+  if words > most_checked {
+    different = different | raw.load64(o.at + 8 * (words - 1)) ^ filler(h, o.made_at, words - 1)
+  }
+  different == 0
+}
+
+// ── The program ────────────────────────────────────────────────────────
+
+// What a thread can have by itself: what a program has in line, and the call if that is not enough.
+fn take_own(h: Heap, t: Thread, size: Int) Address {
+  at := heap.next(t)
+  if size <= heap.limit(t) - at {
+    heap.set_range(t, at + size, heap.limit(t))
+    return at
+  }
+  allocate.from_own(h, t, size)
+}
+
+// What all have taken since the last collection.
+fn taken(w: World) Int {
+  w.threads.fold(heap.taken(w.heap), fn(sum, t) { sum + heap.own_taken(t) })
+}
+
+/// The bytes that new blocks can have, without a collection.
+pub fn available(w: World) Int {
+  h := w.heap
+  empty := 0
+  block := blocks.next_empty(h, heap.start(h))
+  for block < heap.end(h) {
+    empty = empty + heap.block_size()
+    block = blocks.next_empty(h, block + heap.block_size())
+  }
+  heap.most_memory(h) - heap.memory(h) + empty
+}
+
+// For each block that was in use once, whether it has memory now.
+fn with_memory(w: World) Vector<Bool> {
+  h := w.heap
+  collect n in 0..(heap.end(h) - heap.start(h)) / heap.block_size() {
+    blocks.has_memory(h, heap.start(h) + n * heap.block_size())
+  }
+}
+
+// The state counts the memory of all blocks, and within the limit. Blocks without memory hold nothing,
+// and nobody has touched them since they gave it back. `before` is what `with_memory` said before the
+// last object was made.
+fn check_memory(w: World, before: Vector<Bool>) Result<World, String> {
+  h := w.heap
+  now := w.with_memory()
+  counted := 0
+  for has_memory in now {
+    if has_memory {
+      counted = counted + heap.block_size()
+    }
+  }
+  if heap.memory(h) != counted or counted > heap.most_memory(h) {
+    return .Err(
+      "the blocks have ${counted} bytes of at most ${heap.most_memory(h)}, but ${heap.memory(h)} are counted",
+    )
+  }
+  given_back := 0
+  for has_memory, n in now {
+    if has_memory {
+      continue
+    }
+    block := heap.start(h) + n * heap.block_size()
+    if n >= before.len() or before[n] {
+      given_back = .inc()
+    }
+    for k in 0..6 {
+      last := heap.block_size() / 8 - 1
+      word := case k {
+        0 => 0,
+        1 => last,
+        _ => random(w.seed, block - heap.start(h) + w.allocated, k, last),
+      }
+      if raw.load64(block + 8 * word) != 0 {
+        return .Err("somebody wrote to ${block + 8 * word}, which has no memory")
+      }
+    }
+    if lines.used_in_block(h, block) != 0 {
+      return .Err("the lines of the block at ${block} are used, but it has no memory")
+    }
+  }
+  if given_back > 0 and counted != heap.most_memory(h) {
+    return .Err("more memory was given back than the limit asks for")
+  }
+  w.given_back = w.given_back + given_back
+  .Ok(w)
+}
+
+/// Makes an object, `latest`, with what `reference` says for each of its references. There may be
+/// a collection before, in which objects can move. So what `reference` says is changed as the program would change it on its stack, if it
+/// had no pins.
+pub fn make(w: World, type_id: Int, length: Int, reference: fn(Int) Int) Result<World, String> {
+  h := w.heap
+  size := types.room(type_id, length)
+  taken := w.taken()
+  w.new_places = Dict.new()
+
+  // In a large heap only collections look at this, since it takes long.
+  is_watched := heap.most_memory(h) <= 1 << 22
+  before: Vector<Bool> = if is_watched {
+    w.with_memory()
+  } else {
+    []
+  }
+  thread := w.threads[random(w.seed, w.allocated, 1, w.threads.len())]
+  at := take_own(h, thread, size)
+  is_due := false
+  if at == 0 {
+    // The other threads may have a little more that nobody knows of yet.
+    is_due = heap.taken(h) + heap.own_taken(thread) >= heap.allowance(h)
+    at = allocate.allocate(h, thread, size)
+    if at != 0 and is_due {
+      return .Err("the collection does not come when it is due")
+    }
+  }
+  if w.taken() - taken > heap.blocks_for(size) * heap.block_size() {
+    return .Err("more is counted than an object can take")
+  }
+  if w.taken() < taken {
+    return .Err("what a thread took is forgotten")
+  }
+  if at == 0 {
+    new := heap.blocks_for(size) * heap.block_size()
+    if !is_due and new <= w.available() and new <= heap.reserved_end(h) - heap.end(h) {
+      return .Err("a collection without a reason")
+    }
+    w = try w.collect_and_check()
+    at = allocate.allocate(h, thread, size)
+    if at == 0 {
+      if heap.has_moved(h) {
+        return .Err("no room and no error, although all has moved")
+      }
+      w = try w.move_and_check()
+      at = allocate.allocate(h, thread, size)
+    }
+  }
+
+  // All objects since the last collection lie in memory that nobody else has.
+  w.since_collection = w.since_collection + size
+  if w.since_collection > heap.most_memory(h) {
+    return .Err("no collection, although ${w.since_collection} bytes were taken since the last one")
+  }
+  if at % 8 != 0 or at < heap.start(h) or at + size > heap.end(h) or w.objects.has(at) {
+    return .Err("no place for an object: ${at} in ${heap.start(h)} to ${heap.end(h)}")
+  }
+  if is_watched and w.taken() != taken {
+    w = try w.check_memory(before)
+  }
+
+  raw.store64(at, object.header(type_id, length))
+  write_words(h, at, size / 8)
+  references := collect k in 0..types.reference_count(type_id, length) {
+    value := w.now_at(reference(k))
+    raw.store64(at + types.reference_offset(type_id, k), value)
+    value
+  }
+  w.objects[at] = .{ at, made_at: at, type_id, length, references }
+  w.latest = at
+  w.allocated = w.allocated + size
+  .Ok(w)
+}
+
+// Where an object is that was at `at` before the last one was made.
+fn now_at(w: World, at: Address) Address {
+  w.new_places[at].unwrap_or(at)
+}
+
+/// The reference `k` of the object at `at` becomes `value`.
+pub fn set_reference(w: World, at: Address, k: Int, value: Int) World {
+  o := w.objects[at].unwrap()
+  raw.store64(at + types.reference_offset(o.type_id, k), value)
+  o.references[k] = value
+  w.objects[at] = o
+  w
+}
+
+pub fn hold(w: World, at: Address) World {
+  w.roots = .append(at)
+  w
+}
+
+pub fn no_references(_: Int) Int {
+  0
+}
+
+/// Makes `count` objects without references and holds all of them.
+pub fn make_many(w: World, type_id: Int, length: Int, count: Int) Result<World, String> {
+  for _ in 0..count {
+    w = try w.make(type_id, length, no_references)
+    w = .hold(w.latest)
+  }
+  .Ok(w)
+}
+
+// ── The model ──────────────────────────────────────────────────────────
+
+// All objects in the order of their addresses, with their first address and the one behind the last. What else is said
+// about each of them is in another vector, at the same place.
+type Places = .{ starts: Vector<Address>, ends: Vector<Address>, objects: Vector<Object> }
+
+fn places(w: World) Result<Places, String> {
+  starts := w.objects.keys().sort()
+  objects := collect at in starts {
+    w.objects[at].unwrap()
+  }
+  end := heap.start(w.heap)
+  for at, i in starts {
+    if at < end {
+      return .Err("the object at ${at} starts before ${end}, where another one ends")
+    }
+    end = at + objects[i].room()
+  }
+  ends := collect o in objects {
+    o.at + o.room()
+  }
+  .Ok(.{ starts, ends, objects })
+}
+
+// The place of the last object that does not start behind `number`, or -1.
+fn place_before(p: Places, number: Int) Int {
+  low := 0
+  high := p.starts.len()
+  for low < high {
+    middle := (low + high) / 2
+    if p.starts[middle] <= number {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  low - 1
+}
+
+// The start of the object that `number` is an address in, or 0.
+fn object_at(p: Places, number: Int) Address {
+  place := p.place_before(number)
+  if place >= 0 and number < p.ends[place] {
+    p.starts[place]
+  } else {
+    0
+  }
+}
+
+// Whether each object is a root or can be reached from one.
+fn alive(p: Places, roots: Vector<Address>) Vector<Bool> {
+  found := Vector.make(p.starts.len(), false)
+  open := roots
+  for open.len() > 0 {
+    at := open[open.len() - 1]
+    open = .drop_last()
+    place := p.place_before(at)
+    if place >= 0 and p.starts[place] == at and !found[place] {
+      found[place] = true
+      for reference in p.objects[place].references {
+        open = .append(reference)
+      }
+    }
+  }
+  found
+}
+
+// ── Collections ────────────────────────────────────────────────────────
+
+// Numbers that the search for objects is asked about.
+fn questions(w: World, p: Places) Vector<Int> {
+  h := w.heap
+  at_random := fn(k: Int, n: Int) Int { random(w.seed, w.collections, k, n) }
+  numbers := [
+    0,
+    1,
+    -1,
+    8,
+    heap.start(h) - 8,
+    heap.start(h) - 1,
+    heap.start(h),
+    heap.end(h) - 8,
+    heap.end(h) - 1,
+    heap.end(h),
+    heap.end(h) + 8,
+    heap.reserved_end(h),
+  ]
+  for i in 0..60 {
+    numbers = .append(heap.start(h) + at_random(i, heap.end(h) - heap.start(h) + 1))
+    if w.dead.len() > 0 {
+      numbers = .append(w.dead[at_random(100 + i, w.dead.len())])
+    }
+    if p.starts.len() > 0 {
+      at := p.starts[at_random(200 + i, p.starts.len())]
+      room := p.ends[p.place_before(at)] - at
+      numbers = .append(at).append(at - 1).append(at + 1).append(at + at_random(300 + i, room)).append(
+        at + room - 1,
+      ).append(at + room).append(at + room + 8)
+    }
+  }
+  numbers
+}
+
+fn check_search(w: World, p: Places, numbers: Vector<Int>) Result<Void, String> {
+  for number in numbers {
+    found := find.object_at(w.heap, number)
+    if found != object_at(p, number) {
+      return .Err("the object at ${number} is ${object_at(p, number)}, but found is ${found}")
+    }
+  }
+  .Ok
+}
+
+/// Collects, with roots of all kinds, and looks at everything that a collection leaves behind.
+pub fn collect_and_check(w: World) Result<World, String> {
+  h := w.heap
+  w.collections = .inc()
+  w.since_collection = 0
+  at_random := fn(k: Int, n: Int) Int { random(w.seed, -w.collections, k, n) }
+  p := try w.places()
+  numbers := w.questions(p)
+  before := w.with_memory()
+
+  // Whether an address is asked for before others in the same place makes no difference.
+  for t in w.threads {
+    allocate.close_ranges(w.heap, t)
+  }
+  mark.begin(h)
+  if at_random(0, 2) == 0 {
+    try w.check_search(p, numbers)
+  }
+
+  // The first roots are exact, the others are somewhere on the stack: as an address in the
+  // object, or just behind it.
+  // Each word keeps a whole block in its place, so there are only a few before most moves.
+  will_move := w.moves_often and at_random(4, 2) == 0
+  exact := case w.on_stack {
+    .Some(count) => w.roots.len() - count.min(w.roots.len()),
+    .None => if will_move {
+      (w.roots.len() - 2).max(0)
+    } else {
+      at_random(1, w.roots.len() + 1).max(w.roots.len() - most_words + 100)
+    },
+  }
+  known: Vector<Address> = []
+  on_stack: Vector<Int> = []
+  for root, i in w.roots {
+    if i < exact {
+      mark.add_root(h, root)
+      known = .append(root)
+    } else {
+      room := w.objects[root].unwrap().room()
+      on_stack = .append(
+        root
+          + case at_random(10 + i, 4) {
+            0 => 0,
+            1 => room,
+            _ => at_random(10000 + i, room),
+          },
+      )
+    }
+  }
+
+  // Numbers that are no addresses, or old ones.
+  if w.old_words {
+    count := if will_move {
+      2
+    } else {
+      at_random(2, 40)
+    }
+    for k in 0..count {
+      on_stack = .append(numbers[at_random(100 + k, numbers.len())])
+    }
+  }
+  w.known_to_words = []
+  for number, i in on_stack {
+    raw.store64(w.words + 8 * i, number)
+    w.known_to_words = .append(p.object_at(number)).append(p.object_at(number - 1))
+  }
+  known = .concat(w.known_to_words)
+  mark.add_words(h, w.words, w.words + 8 * on_stack.len())
+  mark.add_root(h, 0)
+  mark.add_root(h, 2 * at_random(3, 1000) + 1)
+  try w.check_search(p, numbers)
+  if w.is_checked() {
+    try check_soundness(h)
+  }
+  try w.trace()
+  if w.is_checked() {
+    try assert.equal(check.unknown_object(h), 0)
+  }
+  used := sweep.sweep(h)
+  if w.is_checked() {
+    check.fill_dead(h)
+  }
+  if w.taken() != 0 {
+    return .Err("${w.taken()} bytes are still counted after a collection")
+  }
+
+  alive := p.alive(known)
+  try w.check_tables(p, alive, before, used)
+  try w.check_contents(p, alive)
+  given_back := w.given_back
+  w = try w.check_memory(before)
+  try assert.equal(w.given_back, given_back)
+  w = .without_dead(p, alive)
+  if will_move {
+    w = if at_random(6, 2) == 0 {
+      try w.move_and_check()
+    } else {
+      // It ends after some objects, then after some parts, and then goes on to the end.
+      move.begin(h)
+      if at_random(11, 2) == 0 {
+        for move.look_at_blocks(h, 7) {}
+        move.choose(h, 1)
+        move.find_places(h, at_random(8, 60))
+      } else {
+        move.look_at_blocks(h, 1)
+      }
+      try w
+        .move_parts_and_check(at_random(7, 8 * 1024), at_random(10, 4))
+        .and_then(fn(w) { w.move_parts_and_check(
+          at_random(9, 3 * heap.block_size()),
+          heap.most_parts(),
+        ) })
+    }
+  }
+  .Ok(w)
+}
+
+/// Begins a collection and gives it up, after any of its steps. The program goes on as if there had been none, but for the ranges that its threads had.
+pub fn collect_and_give_up(w: World, step: Int) World {
+  h := w.heap
+  at_random := fn(k: Int, n: Int) Int { random(w.seed, step, 3000 + k, n) }
+  for t in w.threads {
+    allocate.close_ranges(h, t)
+  }
+  mark.begin(h)
+  for root, i in w.roots {
+    if i % 2 == 0 {
+      mark.add_root(h, root)
+    } else if i < most_words {
+      raw.store64(w.words, root + 8)
+      mark.add_words(h, w.words, w.words + 8)
+    }
+  }
+  if at_random(0, 4) > 0 {
+    mark.begin_trace(h)
+    first := marker.of(h, 0)
+    second := marker.of(h, 1)
+    mark.trace_some(h, first, at_random(1, 200))
+    if at_random(2, 2) == 0 {
+      marker.hand_over(first, second)
+      mark.trace_some(h, second, at_random(3, 20))
+    }
+  }
+  mark.give_up(h)
+  w.given_up = .inc()
+  w
+}
+
+/// Objects move after a collection. Those that the stack knows stay, and all others have the same contents and references, wherever they are.
+pub fn move_and_check(w: World) Result<World, String> {
+  w = try w.move_parts_and_check(heap.most_memory(w.heap), heap.most_parts())
+  if !heap.has_moved(w.heap) {
+    return .Err("nobody is told that all has moved")
+  }
+  .Ok(w)
+}
+
+/// The same with parts of up to `most` bytes, and only the first `count` of them. After each part all is as it should be.
+pub fn move_parts_and_check(w: World, most: Int, count: Int) Result<World, String> {
+  h := w.heap
+  move.begin(h)
+  for move.look_at_blocks(h, 1 + random(w.seed, w.collections, 6, 10)) {}
+  if move.choose(h, most) < 0 {
+    return .Err("a move would need more memory than it wins")
+  }
+  if heap.has_moved(h) and most < heap.most_memory(h) {
+    return .Err("somebody is told that all has moved, and it has not yet")
+  }
+  for move.find_places(h, 1 + random(w.seed, w.collections, 5, 100)) {}
+  left_before := w.left
+  for _ in 0..count {
+    if !move.next_part(h) {
+      break
+    }
+    w = try w.move_part_and_check(most, left_before)
+  }
+  .Ok(w)
+}
+
+fn move_part_and_check(w: World, most: Int, left_before: Int) Result<World, String> {
+  h := w.heap
+  before := w.with_memory()
+  old := try w.places()
+  given_back := w.given_back
+  left := move.move(h)
+  places: Dict<Address, Address> = Dict.new()
+  moved := 0
+  for at in old.starts {
+    new := move.new_place(h, at)
+    places[at] = new
+    if new == at {
+      continue
+    }
+    w.moved = .inc()
+    moved = moved + w.objects[at].unwrap().room()
+  }
+  if moved > most and left > 1 {
+    return .Err("${moved} bytes have moved, and only ${most} were allowed to")
+  }
+  for at in w.known_to_words {
+    if at != 0 and places[at].unwrap_or(at) != at {
+      return .Err("the object at ${at} has moved, although a word leads to it")
+    }
+  }
+  move.end(h)
+  used := sweep.sweep(h)
+  new_place := fn(at: Address) Address { places[at].unwrap_or(at) }
+  objects: Dict<Address, Object> = Dict.new()
+  for o in old.objects {
+    o.at = new_place(o.at)
+    o.references = .map(new_place)
+    if objects.has(o.at) {
+      return .Err("two objects have moved to ${o.at}")
+    }
+    objects[o.at] = o
+  }
+  w.objects = objects
+  w.roots = .map(new_place)
+  w.latest = new_place(w.latest)
+
+  // They can have moved before, since the last object was made.
+  for at, before in w.new_places {
+    places[at] = new_place(before)
+  }
+  w.new_places = places
+  w.left = w.left + left
+  if w.is_checked() {
+    check.fill_dead(h)
+  }
+
+  new := try w.places()
+  all := Vector.make(new.starts.len(), true)
+  try w.check_tables(new, all, before, used)
+  try w.check_contents(new, all)
+  try w.check_soundness_after(w.left - left_before)
+  w = try w.check_memory(before)
+  try assert.equal(w.given_back, given_back)
+  .Ok(w)
+}
+
+fn check_soundness_after(w: World, left: Int) Result<Void, String> {
+  if w.is_checked() {
+    try check_soundness(w.heap)
+  }
+
+  // A block that is left was not empty before, and is now.
+  h := w.heap
+  empty := 0
+  block := heap.start(h)
+  for block < heap.end(h) {
+    if blocks.part(h, block) == blocks.has_left() {
+      empty = .inc()
+      if !blocks.is_empty(h, block) {
+        return .Err("the block at ${block} was left and is not empty")
+      }
+    }
+    block = block + heap.block_size()
+  }
+  assert.equal(empty, left)
+}
+
+// As many markers as there are threads. Any of them does a little, or gets something from another one, in any order.
+fn trace(w: World) Result<Void, String> {
+  h := w.heap
+  count := w.threads.len()
+  if count == 1 {
+    mark.trace(h)
+    return .Ok
+  }
+  markers := collect n in 0..count {
+    marker.of(h, n)
+  }
+  mark.begin_trace(h)
+  step := 0
+  for markers.any(fn(m) { marker.waiting(m) > 0 }) {
+    step = .inc()
+    at_random := fn(k: Int, n: Int) Int { random(w.seed, w.collections * 1000003 + step, k, n) }
+    m := markers[at_random(0, count)]
+    other := markers[at_random(1, count)]
+    if marker.waiting(m) > 0 {
+      before := marker.waiting(m)
+      left := mark.trace_some(h, m, 1 + at_random(2, 40))
+      try assert.equal(left, marker.waiting(m))
+      try assert.is_true(left > 0 or before <= 40 or marker.waiting(m) == 0)
+    } else if m != other {
+      before := marker.waiting(other)
+      marker.hand_over(other, m)
+      try assert.equal(marker.waiting(m) + marker.waiting(other), before)
+    }
+  }
+  mark.end_trace(h)
+  .Ok
+}
+
+/// Collects when the program holds only the `roots`.
+pub fn collect_with(w: World, roots: Vector<Int>) Result<World, String> {
+  w.roots = roots
+  w.collect_and_check()
+}
+
+// With some seeds the collector also looks for mistakes itself. There are none, and it must not make
+// any. Not with all seeds, since it notes the new objects, which a collection does only if it has to.
+fn is_checked(w: World) Bool {
+  w.seed % 3 == 0
+}
+
+/// The collector finds nothing wrong with the objects that were made.
+pub fn check_soundness(h: Heap) Result<Void, String> {
+  check.know_new_objects(h)
+  case check.broken_object(h) {
+    0 => .Ok,
+    at => .Err("the object at ${at} is broken"),
+  }
+}
+
+fn lines_in_block() Int {
+  heap.block_size() / heap.line_size()
+}
+
+// The words that have a bit for each line of a block.
+fn words_of_block() Int {
+  lines_in_block() / 64
+}
+
+// The bits of the lines that the small objects from `place` on use in the block that starts at `block`, and how many of
+// these objects there are.
+type UsedLines = .{ words: Vector<Int>, objects: Int }
+
+fn lines_used_from(p: Places, alive: Vector<Bool>, place: Int, block: Address) UsedLines {
+  words := Vector.make(words_of_block(), 0)
+  first := place
+  for place < p.starts.len() and p.starts[place] < block + heap.block_size() {
+    if alive[place] {
+      o := p.objects[place]
+      from := o.at - block
+      last := (from + types.size(o.type_id, o.length) - 1) / heap.line_size()
+      line := from / heap.line_size()
+
+      // All lines up to the last one, or to the end of a word.
+      for line <= last {
+        count := (last - line + 1).min(64 - line % 64)
+        ones := if count == 64 {
+          -1
+        } else {
+          (1 << count) - 1
+        }
+        words[line / 64] = words[line / 64] | ones << line % 64
+        line = line + count
+      }
+    }
+    place = .inc()
+  }
+  .{ words, objects: place - first }
+}
+
+fn check_tables(w: World, p: Places, alive: Vector<Bool>, before: Vector<Bool>, used: Int) Result<
+  Void,
+  String,
+> {
+  h := w.heap
+  start := heap.start(h)
+  starts := bits.origin(h, heap.starts(h))
+  count := 0
+  for is_alive, place in alive {
+    if is_alive {
+      count = .inc()
+      if !bits.has(starts, p.starts[place]) {
+        return .Err("the object at ${p.starts[place]} is alive, but not marked")
+      }
+    }
+  }
+  marked := 0
+  found_starts := heap.starts(h)
+  for i in 0..(heap.end(h) - start) / 512 {
+    marked = marked + raw.count_ones(raw.load64(found_starts + 8 * i))
+  }
+  if marked != count {
+    return .Err("${marked} are marked, but ${count} are alive")
+  }
+
+  // The blocks and the objects in them, both in order.
+  table := heap.lines(h)
+  all_used := 0
+  place := 0
+  large_block := 0
+  end_of_large := 0
+  for block in 0..(heap.end(h) - start) / heap.block_size() {
+    at := start + block * heap.block_size()
+
+    // A large one is alone in its blocks.
+    if place < p.starts.len() and p.starts[place] == at {
+      o := p.objects[place]
+      size := types.size(o.type_id, o.length)
+      if size > heap.block_size() {
+        if alive[place] {
+          large_block = block
+          end_of_large = block + heap.blocks_for(size)
+        }
+        place = .inc()
+      }
+    }
+    small := p.lines_used_from(alive, place, at)
+    place = place + small.objects
+    in_block := 0
+    for word, i in small.words {
+      in_block = in_block + raw.count_ones(word)
+      found := raw.load64(table + 8 * (block * words_of_block() + i))
+      if found != word {
+        line := 64 * i + raw.zeros_below(found ^ word)
+        return .Err(
+          "line ${line} of block ${block} is used and should not be, or the other way round",
+        )
+      }
+    }
+    all_used = all_used + heap.line_size() * in_block
+    expected := cond {
+      block < end_of_large => (1 << 31) + block - large_block,
+      block < before.len() and !before[block] => lines_in_block() + 1,
+      _ => lines_in_block() - in_block,
+    }
+    if block < end_of_large {
+      all_used = all_used + heap.block_size()
+    }
+    found := raw.load32(heap.blocks(h) + 4 * block)
+    if found != expected {
+      return .Err("the entry of block ${block} should be ${expected}, but is ${found}")
+    }
+  }
+  assert.equal(used, all_used)
+}
+
+fn check_contents(w: World, p: Places, alive: Vector<Bool>) Result<Void, String> {
+  for is_alive, place in alive {
+    if !is_alive {
+      continue
+    }
+    o := p.objects[place]
+    right := raw.load64(o.at) == object.header(o.type_id, o.length)
+    for reference, k in o.references {
+      right = right and raw.load64(o.at + types.reference_offset(o.type_id, k)) == reference
+    }
+    if o.references.is_empty() {
+      right = right and has_words(w.heap, o)
+    }
+    if !right {
+      return .Err("the object at ${o.at} of type ${o.type_id} has changed")
+    }
+  }
+  .Ok
+}
+
+fn without_dead(w: World, p: Places, alive: Vector<Bool>) World {
+  objects: Dict<Address, Object> = Dict.new()
+  dead: Vector<Address> = []
+  bytes := 0
+  for o, place in p.objects {
+    if alive[place] {
+      objects[o.at] = o
+      bytes = bytes + o.room()
+      continue
+    }
+    dead = .append(o.at)
+
+    // With some seeds the memory keeps its old bytes, which look like objects. With the others
+    // it holds what cannot be one.
+    if w.seed % 2 == 0 {
+      words := o.room() / 8
+      raw.fill(o.at, 8 * words.min(most_checked), 0xFF)
+      if words > most_checked {
+        raw.store64(o.at + 8 * (words - 1), -1)
+      }
+    }
+  }
+  w.dead = dead.concat(w.dead.slice(0, w.dead.len().min(200)))
+  w.objects = objects
+  w.most_alive = .max(bytes)
+  w
+}
+
+pub fn describe(w: World) String {
+  size := heap.end(w.heap) - heap.start(w.heap)
+  "${w.collections} collections, ${w.allocated} bytes in a heap of ${size}, at most ${w.most_alive} alive, ${w.given_back} blocks given back, ${w.moved} objects moved and left ${w.left} blocks"
+}

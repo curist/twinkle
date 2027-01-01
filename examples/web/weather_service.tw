@@ -1,0 +1,14 @@
+//! In place of a service of somebody else, so that the example needs no internet: `GET /now?city=Taipei` is `{"degrees":24}`.
+
+use @std.http
+use @std.http.{Request, Response}
+use @std.json
+
+degrees := Dict.new().set("Taipei", 24).set("New York", 3)
+
+pub fn app(req: Request) Response {
+  case req.param("city").and_then(fn(city) { degrees.get(city) }) {
+    .Some(n) => http.json(json.object([("degrees", .Int(n))])),
+    .None => http.from_status(.NotFound),
+  }
+}

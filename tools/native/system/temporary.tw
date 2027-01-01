@@ -1,0 +1,111 @@
+// What temporary_check.py looks at from outside: the place of temporary files, many programs at once, and folders that somebody
+// changes while they are removed. The arguments are a case and a folder that belongs to it alone.
+use @std.fs
+use @std.proc
+
+args := proc.args()
+folder := args[2]
+
+fn text_of(e: fs.FsError) String {
+  "${e}".replace(proc.cwd(), "HERE").replace(folder, "FOLDER")
+}
+
+fn must<T>(result: Result<T, fs.FsError>) T {
+  case result {
+    .Ok(value) => value,
+    .Err(e) => error(text_of(e)),
+  }
+}
+
+fn show<T>(name: String, result: Result<T, fs.FsError>) {
+  case result {
+    .Ok(_) => println("${name}: ok"),
+    .Err(e) => println("${name}: ${text_of(e)}"),
+  }
+}
+
+fn at(name: String) String {
+  "${folder}/${name}"
+}
+
+/// Where the new file or folder is, without the part of its name that is another one each time.
+fn show_place(name: String, result: String!fs.FsError) {
+  case result {
+    .Ok(path) => {
+      parts := path.split("twinkle_")
+      rights := proc
+        .command(["sh", "-c", "ls -ld \"$0\" | cut -c 1-10", path])
+        .run()
+        .map(fn(r) { r.stdout.trim() })
+        .unwrap_or("no shell")
+      println(
+        "${name}: ${parts[0].replace(proc.cwd(), "HERE").replace(folder, "FOLDER")}, new: ${parts.len()
+        == 2
+          and parts[1] != ""}, ${rights}",
+      )
+      must(fs.remove_all(path))
+    },
+    .Err(e) => println("${name}: ${text_of(e)}"),
+  }
+}
+
+/// A folder with a chain of folders in it that has more parts than there may be open files, and is longer than a path may be on any system.
+/// Each round moves the one so far to the lower end of a new one. The names are long, since macOS takes the more time for each step
+/// the deeper a folder is.
+fn make_deep() {
+  below := "${"d".repeat(50)}/".repeat(15)
+  must(fs.mkdirp(at("deep")))
+  must(fs.write_text(at("deep/file"), ""))
+  for _ in 0..6 {
+    must(fs.mkdirp(at("next/${below}")))
+    must(fs.rename(at("deep"), at("next/${below}deep")))
+    must(fs.rename(at("next"), at("deep")))
+  }
+}
+
+case args[1] {
+  "place" => {
+    show_place("dir", fs.make_temp_dir())
+    show_place("file", fs.make_temp_file())
+  },
+  // Prints what it made, and leaves it there.
+  "many" => {
+    for i in 0..100 {
+      println(
+        must(if i % 2 == 0 {
+          fs.make_temp_dir()
+        } else {
+          fs.make_temp_file()
+        }),
+      )
+    }
+  },
+  "few open files" => {
+    for _ in 0..100 {
+      must(fs.remove_all(must(fs.make_temp_file())))
+      must(fs.remove_all(must(fs.make_temp_dir())))
+    }
+    for i in 0..100 {
+      must(fs.mkdirp(at("wide/${i}/below")))
+    }
+    show("wide", fs.remove_all(at("wide")))
+    make_deep()
+    show("deep", fs.remove_all(at("deep")))
+    println("they exist: ${fs.exists(at("wide"))} ${fs.exists(at("deep"))}")
+  },
+  // Somebody changes `tree/victim` at a bad moment: the runtime has code for this put into it. Nothing in `outside` may go.
+  _ => {
+    for name in ["tree/victim", "outside"] {
+      must(fs.mkdirp(at(name)))
+      must(fs.write_text(at("${name}/file"), "text"))
+    }
+    for i in 0..20 {
+      must(fs.write_text(at("tree/${i}"), ""))
+      must(fs.write_text(at("outside/${i}"), ""))
+    }
+    println("an error: ${fs.remove_all(at("tree")).is_err()}")
+    println("the change happened: ${fs.exists(at("changed"))}")
+    names := must(fs.list_dir(at("outside"))).map(fn(e) { e.name })
+    println("outside: ${names.len()}, with the file: ${names.contains("file")}")
+  },
+}

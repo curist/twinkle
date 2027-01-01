@@ -1,0 +1,36 @@
+//! Runs something as if the machine could run several tasks at the same time. That is a setting of the whole program, so suites that
+//! use this run alone, see tests/main.tw.
+
+use compiler.parts
+
+/// What `work` gives if `tasks` can run at the same time.
+pub fn in_parts<T>(tasks: Int, work: fn() T) T {
+  parts.with_tasks(tasks, fn(_) {}, work)
+}
+
+/// The same with another order: on one core the last one of the runs that wait for a turn gets it first, and on several cores
+/// nobody knows.
+pub fn backwards<T>(tasks: Int, work: fn() T) T {
+  parts.with_tasks(
+    tasks,
+    fn(run) {
+      for _ in run..tasks * 10 {
+        Task.yield()
+      }
+    },
+    work,
+  )
+}
+
+/// Into how many runs `work` is divided if `tasks` can run at the same time.
+pub fn runs_of(tasks: Int, work: fn() Void) Int {
+  runs := Cell.new(0)
+  parts.with_tasks(
+    tasks,
+    fn(_) {
+      runs.update(fn(n) { n + 1 })
+    },
+    work,
+  )
+  runs.get()
+}

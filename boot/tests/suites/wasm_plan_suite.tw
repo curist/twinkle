@@ -6,7 +6,6 @@ use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{backend_context}
 use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.prepared_ir.{CaptureParam}
-use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_layout.{mono_to_key}
 use compiler.codegen.wasm_plan.{plan_wasm_types}
@@ -20,7 +19,7 @@ use tests.helpers.programs
 
 // ── Helpers ─────────────────────────────────────────────────────────
 fn dummy_span() span.Span {
-  span.Span.{ file_id: 0, start: 0, end: 0 }
+  span.new(0, 0, 0)
 }
 
 fn empty_builtins() BuiltinRegistry {
@@ -75,7 +74,9 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
   m
 }
@@ -87,6 +88,7 @@ fn env_with_record(name: String, type_id: Int, fields: Vector<ResolvedField>) Re
     def: .Some(ResolvedTypeDef.Record(name, [], fields)),
     span: dummy_span(),
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   resolver.empty_env().add_type(entry, name)
@@ -101,6 +103,7 @@ fn env_with_two_records() ResolvedEnv {
     ),
     span: dummy_span(),
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   outer := TypeEntry.{
@@ -115,6 +118,7 @@ fn env_with_two_records() ResolvedEnv {
     ),
     span: dummy_span(),
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   resolver.empty_env().add_type(inner, "Inner").add_type(outer, "Outer")
@@ -138,6 +142,7 @@ fn env_with_recursive_record() ResolvedEnv {
     ),
     span: dummy_span(),
     is_extern: false,
+    c_pointer: .None,
     opaque_in: .None,
   }
   resolver.empty_env().add_type(node, "Node")
@@ -180,8 +185,7 @@ pub fn test_string_pool_entry() Result<Void, String> {
   e := StringPoolEntry.{
     global_sym: "$str_0",
     getter_sym: "$str_0_get",
-    data_segment_name: "$data_strings",
-    byte_offset: 0,
+    data_segment_name: "$str_0",
     byte_len: 5,
   }
   try assert.equal(e.global_sym, "$str_0")
@@ -196,7 +200,9 @@ pub fn test_plan_empty_module() Result<Void, String> {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
   env := resolver.empty_env()
   builtins := empty_builtins()
@@ -357,28 +363,18 @@ pub fn test_plan_string_offsets() Result<Void, String> {
   reg := plan(anf, resolver.empty_env(), empty_builtins())
   try assert.equal(reg.string_pool.len(), 3)
 
-  // Offsets should be cumulative: "ab"=0, "cde"=2, "f"=5
   case reg.string_pool["ab"] {
-    .Some(e) => {
-      try assert.equal(e.byte_offset, 0)
-      try assert.equal(e.byte_len, 2)
-    },
+    .Some(e) => try assert.equal(e.byte_len, 2),
     .None => return assert.fail("missing 'ab'"),
   }
 
   case reg.string_pool["cde"] {
-    .Some(e) => {
-      try assert.equal(e.byte_offset, 2)
-      try assert.equal(e.byte_len, 3)
-    },
+    .Some(e) => try assert.equal(e.byte_len, 3),
     .None => return assert.fail("missing 'cde'"),
   }
 
   case reg.string_pool["f"] {
-    .Some(e) => {
-      try assert.equal(e.byte_offset, 5)
-      try assert.equal(e.byte_len, 1)
-    },
+    .Some(e) => try assert.equal(e.byte_len, 1),
     .None => return assert.fail("missing 'f'"),
   }
 
@@ -460,10 +456,10 @@ pub fn test_plan_closure_registers_func_type() Result<Void, String> {
 
   for td in reg.type_defs {
     case td {
-      .FuncType(name, _, _) => if name.contains("$ft_") {
+      .FuncType(name, _, _) => if name.contains("$call:") {
         found_func_type = true
       },
-      .Struct(name, _, _, _) => if name.contains("$closure_") {
+      .Struct(name, _, _, _) => if name.contains("$closure:") {
         found_closure_struct = true
       },
       _ => {},
@@ -685,10 +681,7 @@ pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() R
     MonoType.Vector(.String),
     .Let(
       mk_local(11),
-      .ACall(
-        .AGlobalFunc(mk_func(200)),
-        [.ALitVoid, .AGlobalFunc(bi.id(builtins, "int$to_string"))],
-      ),
+      .ACall(.AGlobalFunc(mk_func(200)), [.ALitVoid, .AGlobalFunc(builtins.id("int$to_string"))]),
       span.unknown(),
       .Atom(.ALocal(mk_local(11))),
     ),
@@ -696,7 +689,7 @@ pub fn test_plan_builtin_higher_order_global_function_arg_registers_func_sig() R
   )
   reg := plan(mk_module([caller, map]), env, builtins)
 
-  case reg.concrete_func_sigs[bi.id(builtins, "int$to_string").id] {
+  case reg.concrete_func_sigs[builtins.id("int$to_string").id] {
     .Some(sig) => {
       try assert.equal(sig.param_types.len(), 1)
       try assert.ok(
@@ -746,18 +739,15 @@ pub fn test_plan_callable_separation_tracks_closure_and_direct_calls() Result<Vo
     MonoType.Vector(.String),
     .Let(
       mk_local(11),
-      .ACall(
-        .AGlobalFunc(mk_func(200)),
-        [.ALitVoid, .AGlobalFunc(bi.id(builtins, "int$to_string"))],
-      ),
+      .ACall(.AGlobalFunc(mk_func(200)), [.ALitVoid, .AGlobalFunc(builtins.id("int$to_string"))]),
       span.unknown(),
       .Let(
         mk_local(12),
-        .ACall(.AGlobalFunc(bi.id(builtins, "int$to_string")), [.ALitInt(7)]),
+        .ACall(.AGlobalFunc(builtins.id("int$to_string")), [.ALitInt(7)]),
         span.unknown(),
         .Let(
           mk_local(13),
-          .ACall(.AGlobalFunc(bi.id(builtins, "__println_string")), [.ALocal(mk_local(12))]),
+          .ACall(.AGlobalFunc(builtins.id("__println_string")), [.ALocal(mk_local(12))]),
           span.unknown(),
           .Atom(.ALocal(mk_local(11))),
         ),
@@ -766,8 +756,8 @@ pub fn test_plan_callable_separation_tracks_closure_and_direct_calls() Result<Vo
     caller_mono,
   )
   reg := plan(mk_module([caller, map]), env, builtins)
-  int_to_string := bi.id(builtins, "int$to_string").id
-  println_id := bi.id(builtins, "__println_string").id
+  int_to_string := builtins.id("int$to_string").id
+  println_id := builtins.id("__println_string").id
   try assert.ok(
     case reg.closure_materialized_funcs[int_to_string] {
       .Some(true) => true,
@@ -804,7 +794,7 @@ pub fn test_plan_runtime_imports() Result<Void, String> {
   builtins := simple_builtins()
 
   // A function that calls the hidden println sink (a runtime builtin)
-  print_id := bi.id(builtins, "__println_string")
+  print_id := builtins.id("__println_string")
   mono := mono1(0, MonoType.Void)
   f := mk_func_def(
     100,
@@ -905,7 +895,6 @@ pub fn test_registry_empty() Result<Void, String> {
     module_globals_order: [],
     string_pool: Dict.new(),
     string_pool_order: [],
-    string_pool_next_offset: 0,
     runtime_imports: [],
     variant_singletons: Dict.new(),
     dense_tables: Dict.new(),
@@ -1009,19 +998,24 @@ pub fn test_plan_module_globals() Result<Void, String> {
   global_monos: Dict<Int, MonoType> = Dict.new()
   global_monos[0] = MonoType.Int
   global_monos[1] = MonoType.String
+  global_names: Dict<Int, String> = Dict.new()
+  global_names[0] = "main::count"
+  global_names[1] = "main::title"
   anf := AnfModule.{
     functions: [init_fn, user_fn],
     init_func_id: .Some(mk_func(1)),
     extern_imports: Dict.new(),
     global_monos,
+    global_names,
     lib_exports: [],
+    switches: .AtWaits,
   }
   reg := plan(anf, resolver.empty_env(), empty_builtins())
 
   // local 0 should be a module global (referenced outside init, bound in init)
   try case reg.module_globals[0] {
     .Some(gentry) => {
-      try assert.str_contains(gentry.sym, "0")
+      try assert.equal(gentry.sym, "$main::count")
       result: Result<Void, String> = case gentry.mono {
         .Int => .Ok,
         _ => assert.fail("expected Int mono for global 0"),
@@ -1051,8 +1045,8 @@ pub fn test_plan_nested_record_dependencies_are_ordered() Result<Void, String> {
     mono,
   )
   reg := plan(mk_module([f]), env, empty_builtins())
-  inner_idx := try reg.type_index["$Inner$t10"].ok_or("missing Inner type index")
-  outer_idx := try reg.type_index["$Outer$t11"].ok_or("missing Outer type index")
+  inner_idx := try reg.type_index["$Inner"].ok_or("missing Inner type index")
+  outer_idx := try reg.type_index["$Outer"].ok_or("missing Outer type index")
   try assert.ok(inner_idx < outer_idx, "expected Inner to be registered before Outer")
   .Ok
 }
@@ -1071,7 +1065,7 @@ pub fn test_plan_recursive_record_terminates() Result<Void, String> {
   )
   reg := plan(mk_module([f]), env, empty_builtins())
 
-  case reg.type_index["$Node$t12"] {
+  case reg.type_index["$Node"] {
     .Some(_) => .Ok,
     .None => assert.fail("expected recursive Node type to be registered"),
   }

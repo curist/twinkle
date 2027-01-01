@@ -28,7 +28,7 @@ pub fn run(size: Int) Int {
       buf.set_i64(base + 16, s3 % 5 - 2)
       buf.set_i64(base + 24, s4 % 5 - 2)
       seed = s4
-      k = k + 1
+      k = .inc()
     }
     step := 0
     bounces := 0
@@ -66,21 +66,21 @@ pub fn run(size: Int) Int {
         buf.set_i64(base + 16, xv)
         buf.set_i64(base + 24, yv)
         if bounced {
-          bounces = bounces + 1
+          bounces = .inc()
         }
-        j = j + 1
+        j = .inc()
       }
-      step = step + 1
+      step = .inc()
     }
     checksum := bounces
     j := 0
     for j < ball_count {
       base := j * 4 * 8
       checksum = checksum + buf.get_i64(base) + buf.get_i64(base + 8)
-      j = j + 1
+      j = .inc()
     }
     total = checksum
-    rep = rep + 1
+    rep = .inc()
   }
   total
 }

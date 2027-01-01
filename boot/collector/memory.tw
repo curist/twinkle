@@ -1,0 +1,112 @@
+//! How much memory the blocks have.
+//!
+//! The limit of a heap counts the memory of its blocks, and not the addresses. A block gets memory when
+//! it is used for the first time, and keeps it when it is empty, because the next object can have it
+//! and new memory costs the system time. Only when new blocks need more than the limit leaves do empty
+//! ones somewhere else give theirs back, as many as it takes and no more. Or all of them, when the program has waited for a while, see
+//! `give_back_some`.
+//!
+//! So what is empty is never in the way of a large object, wherever it lies. What is in the way are
+//! blocks with at least one line that is alive. Their objects only move when that is the last way to get memory, see `move`.
+//!
+//! The tables beside the heap are not counted. They have memory for the blocks up to the end of the
+//! heap, about a twentieth of them.
+
+use .blocks
+use .heap
+use .heap.{Heap}
+use .raw
+use .raw.{Address}
+
+/// `count` empty blocks in a row that get memory, unless they have some, and are in use after that. 0
+/// if the limit does not leave enough.
+pub fn new_blocks(h: Heap, count: Int) Address {
+  size := count * heap.block_size()
+
+  // This is the same for any place that the blocks may have: if some of them are empty and have
+  // memory already, there is less to get, and as much less that others can give back.
+  too_much := heap.memory(h) + size - heap.most_memory(h)
+  if too_much > 0 and too_much > size_of_empty(h) {
+    return 0
+  }
+
+  first := blocks.next_without_memory(h, heap.first_without_memory(h))
+  heap.set_first_without_memory(h, first)
+  at := blocks.free_row(h, first.min(heap.first_empty(h)), count)
+  if at == 0 {
+    // After a collection there may be room, or when objects have moved.
+    if heap.taken(h) == 0 and heap.has_moved(h) {
+      heap.out_of_addresses()
+    }
+    return 0
+  }
+
+  end := at + size
+  memory := heap.memory(h) + size - size_with_memory(h, at, end)
+  heap.set_memory(h, memory)
+  if memory > heap.most_memory(h) {
+    give_back(h, memory - heap.most_memory(h), at, end)
+  }
+  blocks.set_empty(h, at, count)
+  heap.set_end(h, heap.end(h).max(end))
+  at
+}
+
+/// Empty blocks give back up to `most` bytes, though nobody needs them. Returns how many. With 0 there is nothing left.
+pub fn give_back_some(h: Heap, most: Int) Int {
+  size := size_of_empty(h).min(most)
+  give_back(h, size, 0, 0)
+  size
+}
+
+/// The bytes of all blocks that have memory and nothing in them.
+pub fn size_of_empty(h: Heap) Int {
+  size := 0
+  block := blocks.next_empty(h, heap.first_empty(h))
+  for block < heap.end(h) {
+    size = size + heap.block_size()
+    block = blocks.next_empty(h, block + heap.block_size())
+  }
+  size
+}
+
+fn size_with_memory(h: Heap, block: Address, end: Address) Int {
+  size := 0
+  for block < end {
+    if blocks.has_memory(h, block) {
+      size = size + heap.block_size()
+    }
+    block = block + heap.block_size()
+  }
+  size
+}
+
+// Empty blocks give back `size` bytes, but none of those from `start` to `end`. The last ones do, since
+// the next objects go to the first ones. The caller knows that there are enough.
+fn give_back(h: Heap, size: Int, start: Address, end: Address) {
+  block := heap.end(h)
+  for size > 0 {
+    block = block - heap.block_size()
+    if block >= start and block < end {
+      block = start
+      continue
+    }
+    if !blocks.is_empty(h, block) {
+      continue
+    }
+
+    // One call for all that lie next to each other.
+    end_of_row := block + heap.block_size()
+    blocks.set_without_memory(h, block)
+    size = size - heap.block_size()
+    for size > 0
+      and block != end and block > heap.start(h) and blocks.is_empty(h, block - heap.block_size()) {
+      block = block - heap.block_size()
+      blocks.set_without_memory(h, block)
+      size = size - heap.block_size()
+    }
+    raw.give_back(block, end_of_row - block)
+    heap.set_memory(h, heap.memory(h) - (end_of_row - block))
+    heap.set_first_without_memory(h, heap.first_without_memory(h).min(block))
+  }
+}

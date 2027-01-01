@@ -5,15 +5,18 @@ use compiler.ast
 use compiler.base_env.{builtin_env}
 use compiler.builtin_refs
 use compiler.builtins.{make_builtin_registry}
+use compiler.check_result.{CheckResult}
 use compiler.checker
 use compiler.contracts.{BuiltinContract}
 use compiler.core_fold.{fold_children}
 use compiler.core_ir
 use compiler.core_linker.dce
 use compiler.core_linker
+use compiler.function_id.{FunctionId}
 use compiler.lower_core
 use compiler.mono_type as mono_type
 use compiler.monomorphize
+use compiler.one_field.{one_field_records}
 use compiler.parser
 use compiler.resolver
 use compiler.resolver.{plain_resolved_type_params}
@@ -32,7 +35,7 @@ fn parse_ok(src: String) Result<ast.Module, String> {
   .Ok(parsed.value)
 }
 
-fn check_src(src: String) checker.CheckResult {
+fn check_src(src: String) CheckResult {
   parsed := parser.parse(src, 0)
   resolved := resolver.empty_env().resolve(parsed.value)
   checker.check(parsed.value, resolved.env, false)
@@ -80,6 +83,29 @@ fn lower_src_with_env(src: String, env: resolver.ResolvedEnv) Result<lower_core.
   }
 
   .Ok(lower_core.lower_module(parsed.value, check_result, make_builtin_registry()))
+}
+
+/// An environment with functions of another module, which take nothing and return a number.
+fn imported_functions(names: Vector<String>) resolver.ResolvedEnv {
+  names.fold(
+    resolver.empty_env(),
+    fn(env: resolver.ResolvedEnv, name) {
+      id := FunctionId.{ module: "other.tw", name }
+      env
+        .with_signature(.{
+          id,
+          type_params: [],
+          param_names: [],
+          params: [],
+          ret: .Some(.Int),
+          doc: .None,
+          extern_module: .None,
+          is_pub: true,
+          needs: [],
+        })
+        .bind_function(name, id)
+    },
+  )
 }
 
 fn lower_src_with_builtin_env(src: String) Result<lower_core.LowerResult, String> {
@@ -537,8 +563,8 @@ pub fn suite() runner.Suite {
           functions: [],
           type_env: resolver.empty_env(),
           init_func_id: .None,
-          func_table: Dict.new(),
           extern_imports: Dict.new(),
+          global_names: Dict.new(),
           method_table: Dict.new(),
           lib_exports: [],
         }
@@ -1084,10 +1110,14 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn id<T>(x: T) T { x }\nfn f() Int { id(42) }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
 
         // Generic id should be dropped, specialized version added
-        // Only f and id__Int should remain
+        // Only f and id<Int> should remain
         has_generic := false
         has_specialized := false
 
@@ -1111,7 +1141,11 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn fail<T>(msg: String) T { error(msg) }\nfn f() Int { fail(\"oops\") }"
         lr := try lower_src_with_builtin_env(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
         has_generic_fail := false
         has_specialized_fail := false
 
@@ -1120,7 +1154,7 @@ pub fn suite() runner.Suite {
             has_generic_fail = true
           }
 
-          if func.name.starts_with("fail__") {
+          if func.name.starts_with("fail<") {
             has_specialized_fail = true
           }
         }
@@ -1135,7 +1169,11 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "type Decoder<T> = .{ run: fn(Int) T }\nfn fail<T>(msg: String) Decoder<T> { .{ run: fn(_: Int) T { error(msg) } } }\nfn decode<T>(x: Int, d: Decoder<T>) T { d.run(x) }\nfn f() Int { decode(0, fail(\"oops\")) }"
         lr := try lower_src_with_builtin_env(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
         has_generic_fail := false
         spec_fail_id: Int? = .None
         f_body: core_ir.CoreExpr? = .None
@@ -1145,7 +1183,7 @@ pub fn suite() runner.Suite {
             has_generic_fail = true
           }
 
-          if func.name.starts_with("fail__") {
+          if func.name.starts_with("fail<") {
             spec_fail_id = .Some(func.func_id.id)
           }
 
@@ -1172,7 +1210,11 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn compose<A, B, C>(f: fn(B) C, g: fn(A) B) fn(A) C { fn(x) { f(g(x)) } }\ndouble := fn(x: Int) Int { x * 2 }\nadd1 := fn(x: Int) Int { x + 1 }\nf := compose(add1, double)"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
         defined: Dict<Int, Bool> = Dict.new()
         compose_body: core_ir.CoreExpr? = .None
         has_generic_compose := false
@@ -1184,7 +1226,7 @@ pub fn suite() runner.Suite {
             has_generic_compose = true
           }
 
-          if func.name.starts_with("compose__") {
+          if func.name.starts_with("compose<") {
             compose_body = .Some(func.body)
           }
         }
@@ -1212,14 +1254,18 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn keep<A, B>(a: A, b: B) fn() Int {\n  fn() {\n    x := a\n    1\n  }\n}\nfn f() Int { keep(1, true)() + keep(1, 2)() + keep(true, 2)() }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
         names := collect func in result.functions {
           func.name
         }
-        lambdas := names.filter(fn(n) { n.starts_with("__lambda") }).sort()
+        lambdas := names.filter(fn(n) { n.contains(".fn") }).sort()
 
         // keep is specialized three ways, but its closure only mentions A.
-        try assert.equal(lambdas, ["__lambda__Bool", "__lambda__Int"])
+        try assert.equal(lambdas, ["keep.fn1<Bool>", "keep.fn1<Int>"])
         .Ok
       },
     )
@@ -1228,7 +1274,11 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn first<T>(a: T, b: T) T { a }\nfn pick<T>(x: T) T { first(x, x) }\nfn f() Int { pick(42) }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
 
         // first and pick are generic, should be dropped
         // f + specialized first + specialized pick = 3 functions
@@ -1319,7 +1369,7 @@ pub fn suite() runner.Suite {
     .test(
       "lower for-in iterator loop follows type definition rather than preferred stored name",
       fn() Result<Void, String> {
-        s0 := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s0 := span.new(0, 0, 0)
         t := mono_type.MonoType.Var("T")
 
         // Iterator (TypeId 62) — the type under test, intentionally a Sum
@@ -1336,6 +1386,7 @@ pub fn suite() runner.Suite {
           ),
           span: s0,
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
 
@@ -1360,6 +1411,7 @@ pub fn suite() runner.Suite {
           ),
           span: s0,
           is_extern: false,
+          c_pointer: .None,
           opaque_in: .None,
         }
         env := resolver
@@ -1430,11 +1482,12 @@ pub fn suite() runner.Suite {
         src := "fn f(xs: Vector<String>) Vector<String> { xs.sort_by(String.compare) }"
         lr := try lower_src_with_builtin_env(src)
         body := lr.module.functions[0].body
-        compare_id := try lr.func_table["string$compare"].ok_or(
-          "expected string$compare in func_table",
-        )
-        try assert.ok(has_func_id(body, compare_id.id), "expected string$compare reference")
-        .Ok
+        compare := try builtin_env().lookup_method("String", "compare").ok_or("no `String.compare`")
+        number := try lr.imported_functions
+          .keys()
+          .find(fn(id) { lr.imported_functions[id] == .Some(compare) })
+          .ok_or("`String.compare` is not used")
+        assert.ok(has_func_id(body, number), "expected a reference to `String.compare`")
       },
     )
     .test(
@@ -1531,63 +1584,44 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "imported prelude aliases reuse one phantom func id",
+      "a function with two names in a module is one function",
       fn() Result<Void, String> {
-        filter_sig := resolver.FunctionSig.{
-          name: "filter",
-          type_params: plain_resolved_type_params(["T"]),
-          param_names: ["xs", "pred"],
-          params: [
-            mono_type.MonoType.Vector(mono_type.MonoType.Var("T")),
-            mono_type.MonoType.Function([mono_type.MonoType.Var("T")], mono_type.MonoType.Bool),
-          ],
-          ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("T"))),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        vector_filter_sig := resolver.FunctionSig.{
-          name: "vector_filter",
-          type_params: plain_resolved_type_params(["T"]),
-          param_names: ["xs", "pred"],
-          params: [
-            mono_type.MonoType.Vector(mono_type.MonoType.Var("T")),
-            mono_type.MonoType.Function([mono_type.MonoType.Var("T")], mono_type.MonoType.Bool),
-          ],
-          ret: .Some(mono_type.MonoType.Vector(mono_type.MonoType.Var("T"))),
-          doc: .None,
-          extern_module: .None,
-          is_pub: true,
-          needs: [],
-        }
-        origin := resolver.FunctionOrigin.{ module_path: "prelude/vector.tw", func_name: "filter" }
-        env := resolver
-          .empty_env()
-          .with_functions([filter_sig, vector_filter_sig])
-          .set_function_origin("filter", origin)
-          .set_function_origin("vector_filter", origin)
-        lr := try lower_src_with_env("fn main() Int { 0 }", env)
-        filter_id := try lr.func_table["filter"].ok_or("expected filter in func_table")
-        vector_filter_id := try lr.func_table["vector_filter"].ok_or(
-          "expected vector_filter in func_table",
+        env := imported_functions(["size"])
+        env = .bind_function("length", env.function_bindings["size"].unwrap())
+        lr := try lower_src_with_env("fn main() Int { size() + length() }", env)
+        assert.equal(lr.imported_functions.values().map(fn(id) { id.key() }), ["other.tw::size"])
+      },
+    )
+    .test(
+      "a module refers only to the functions that it uses",
+      fn() Result<Void, String> {
+        env := imported_functions(["unused", "used", "also_unused"])
+        lr := try lower_src_with_env("fn main() Int { used() }", env)
+        try assert.equal(lr.imported_functions.values().map(fn(id) { id.name }), ["used"])
+        assert.equal(lr.func_table.keys(), ["main"])
+      },
+    )
+    .test(
+      "the order of extern functions is not that of their uses",
+      fn() Result<Void, String> {
+        src :=
+          \\extern js {
+          \\  fn first() Int
+          \\  fn unused() Int
+          \\  fn second() Int
+          \\}
+          \\fn main() Int { js.second() + js.first() + js.second() }
+        lr := try lower_src(src)
+        assert.equal(
+          lr.module.extern_imports.values().map(fn(e) { e.wasm_name }),
+          ["first", "second"],
         )
-        try assert.equal(filter_id.id, vector_filter_id.id)
-
-        case lr.imported_func_origins[filter_id.id] {
-          .Some(found) => {
-            try assert.equal(found.module_path, "prelude/vector.tw")
-            try assert.equal(found.func_name, "filter")
-            .Ok
-          },
-          .None => .Err("expected imported origin for shared prelude filter FuncId"),
-        }
       },
     )
     .test(
       "core linker validation rejects unresolved imported func ids",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         body := core_ir.CoreExpr.{
           kind: .Call(
             core_ir.CoreExpr.{
@@ -1611,22 +1645,17 @@ pub fn suite() runner.Suite {
         }
         module := core_ir.CompiledModule.{
           path: "test/main.tw",
-          core: core_ir.CoreModule.{
-            functions: [func],
-            type_env: resolver.empty_env(),
-            init_func_id: .None,
-            func_table: Dict.new(),
-            extern_imports: Dict.new(),
-            method_table: Dict.new(),
-            lib_exports: [],
-          },
-          func_table: Dict.new(),
+          name: "test/main",
+          functions: [func],
+          init_func_id: .None,
+          methods: [],
+          types: [],
           external_refs: Dict.new(),
           extern_imports: Dict.new(),
           builtin_count: 0,
           value_exports: Dict.new(),
           value_refs: Dict.new(),
-          defined_global_count: 0,
+          global_names: [],
           lib_exports: [],
         }
         global_ids: Dict<String, Dict<String, Int>> = Dict.new()
@@ -1647,7 +1676,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker validation rejects missing external targets",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         body := core_ir.CoreExpr.{
           kind: .Call(
             core_ir.CoreExpr.{
@@ -1673,22 +1702,17 @@ pub fn suite() runner.Suite {
         ext_refs[100] = core_ir.ExternalRef.{ module_path: "dep/math.tw", func_name: "missing" }
         module := core_ir.CompiledModule.{
           path: "test/main.tw",
-          core: core_ir.CoreModule.{
-            functions: [func],
-            type_env: resolver.empty_env(),
-            init_func_id: .None,
-            func_table: Dict.new(),
-            extern_imports: Dict.new(),
-            method_table: Dict.new(),
-            lib_exports: [],
-          },
-          func_table: Dict.new(),
+          name: "test/main",
+          functions: [func],
+          init_func_id: .None,
+          methods: [],
+          types: [],
           external_refs: ext_refs,
           extern_imports: Dict.new(),
           builtin_count: 0,
           value_exports: Dict.new(),
           value_refs: Dict.new(),
-          defined_global_count: 0,
+          global_names: [],
           lib_exports: [],
         }
         global_ids: Dict<String, Dict<String, Int>> = Dict.new()
@@ -1712,7 +1736,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker contract reachability prefers exact method target",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
         receiver := core_ir.CoreExpr.{ kind: .LitInt(1), ty: mono_type.MonoType.Int, span: s }
         body := core_ir.CoreExpr.{
           kind: .ContractCall(BuiltinContract.Stringify, "to_string", receiver, []),
@@ -1752,7 +1776,7 @@ pub fn suite() runner.Suite {
     .test(
       "core linker contract reachability uses method table for generic receivers",
       fn() Result<Void, String> {
-        s := span.Span.{ file_id: 0, start: 0, end: 0 }
+        s := span.new(0, 0, 0)
 
         // Generic receiver (Var) can't resolve exactly — should use method table.
         receiver := core_ir.CoreExpr.{
@@ -1779,7 +1803,11 @@ pub fn suite() runner.Suite {
       fn() Result<Void, String> {
         src := "fn id<T>(x: T) T { x }\nfn wrap<T>(x: T) T { id(x) }\nfn f() Int { wrap(42) }"
         lr := try lower_src(src)
-        result := monomorphize.monomorphize(lr.module, make_builtin_registry())
+        result := monomorphize.monomorphize(
+          lr.module,
+          make_builtin_registry(),
+          one_field_records(lr.module.type_env),
+        )
 
         // Both id and wrap should be specialized, originals dropped
         for func in result.functions {

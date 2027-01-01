@@ -2,7 +2,6 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use lib.lsp.document_store
-use lib.text.line_index
 
 pub fn suite() runner.Suite {
   runner
@@ -16,7 +15,7 @@ pub fn suite() runner.Suite {
         try assert.equal(doc.identity.path, "/a.tw")
         try assert.equal(doc.text, "one\ntwo")
         try assert.equal(try doc.version.ok_or("missing version"), 1)
-        pos := line_index.byte_offset_to_position(doc.index, 4, .Utf16)
+        pos := doc.index.byte_offset_to_position(4, .Utf16)
         try assert.equal(pos.line, 1)
         try assert.equal(pos.character, 0)
         .Ok
@@ -30,7 +29,7 @@ pub fn suite() runner.Suite {
         doc := try changed.get("file:///a.tw").ok_or("missing document")
         try assert.equal(doc.text, "a𝄞b\ncd")
         try assert.equal(try doc.version.ok_or("missing version"), 2)
-        pos := line_index.byte_offset_to_position(doc.index, 5, .Utf16)
+        pos := doc.index.byte_offset_to_position(5, .Utf16)
         try assert.equal(pos.character, 3)
         .Ok
       },

@@ -5,7 +5,7 @@
 // allocation, so (build - get) isolates the alloc/order-append cost.
 //
 //   target/twk run examples/performance/compiler/dict_int_get.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   d: Dict<Int, Int> = Dict.new()
@@ -14,7 +14,7 @@ fn bench(n: Int) {
     d = .set(i, i)
   }
 
-  t0 := date.now()
+  t0 := time.now()
   idx := 0
   sum := 0
 
@@ -27,7 +27,7 @@ fn bench(n: Int) {
       }
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${sum}")
 }
 

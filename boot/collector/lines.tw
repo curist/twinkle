@@ -1,0 +1,217 @@
+//! What is in each line of the heap, in two tables with a bit for each line:
+//!
+//! - `lines`: something here is alive, and the table `starts` knows the objects. The bytes of all
+//!   other lines are what was there before
+//! - `ranges`: here starts a range that allocation took since the last collection. It took all free
+//!   lines from here to the next one that is used, or to the end of the block. Only its first line
+//!   says so, because most ranges are never looked at again. New objects lie in it one after the
+//!   other, from its start on. If the last one does not end where the range does, a word follows
+//!   that is 0, as no header is
+//!
+//! One word is for 64 lines, and a block has several whole words.
+
+use .heap
+use .heap.{Heap}
+use .raw
+use .raw.{Address}
+
+// ── Words of a table ───────────────────────────────────────────────────
+
+/// The place in `table` that belongs to the address 0, which is `heap.lines(h)` or `heap.ranges(h)`.
+/// No table goes down that far, but then an address leads to its bit without a look at the heap.
+pub fn origin(h: Heap, table: Address) Address {
+  table - word_of(0, heap.start(h))
+}
+
+fn word_of(origin: Address, at: Address) Address {
+  origin + (at >> heap.line_bits() + 6) * 8
+}
+
+// Which of the 64 lines of its word `at` is in.
+fn place_of(at: Address) Int {
+  at >> heap.line_bits() & 63
+}
+
+// The bytes that belong to a word.
+fn reach_of_word() Int {
+  64 * heap.line_size()
+}
+
+fn has(origin: Address, at: Address) Bool {
+  (raw.load64(word_of(origin, at)) >> place_of(at) & 1) != 0
+}
+
+// The first line from `at` on with a bit, or `end`.
+fn next(origin: Address, at: Address, end: Address) Address {
+  place := place_of(at)
+  bits := raw.load64(word_of(origin, at)) >> place << place
+  at = at & -reach_of_word()
+  for bits == 0 {
+    at = at + reach_of_word()
+    if at >= end {
+      return end
+    }
+    bits = raw.load64(word_of(origin, at))
+  }
+  at + raw.zeros_below(bits) * heap.line_size()
+}
+
+/// Takes all bits away from one of the tables.
+pub fn clear(h: Heap, table: Address) {
+  raw.clear(table, (heap.end(h) - heap.start(h)) / reach_of_word() * 8)
+}
+
+/// All lines of a block are free.
+pub fn clear_block(h: Heap, block: Address) {
+  raw.clear(word_of(origin(h, heap.lines(h)), block), heap.block_size() / heap.line_size() / 8)
+}
+
+// ── Used lines ─────────────────────────────────────────────────────────
+
+/// `use_for` will be asked for an object at `at` soon.
+pub fn fetch(origin: Address, at: Address) {
+  raw.fetch(word_of(origin, at))
+}
+
+/// The lines of an object are used, unless it is large and has blocks of its own. `origin` is that
+/// of the table `lines`. Nearly always one word has all of its lines, and then there is no loop. Several threads can do this at
+/// the same time, as they mark.
+pub fn use_for(origin: Address, object: Address, size: Int) Void {
+  first := object >> heap.line_bits()
+  more := (object + size - 1 >> heap.line_bits()) - first
+  place := first & 63
+  if place + more > 63 {
+    if size <= heap.block_size() {
+      use_each(origin, object, size)
+    }
+    return
+  }
+  word := word_of(origin, object)
+
+  // As many ones as there are lines. `more` is up to 63.
+  ones := (2 << more) - 1
+  set_new(word, ones << place)
+}
+
+// Only writes if one of the bits is new. A write takes the word away from all other processors, although they often look at it.
+fn set_new(word: Address, bits: Int) Void {
+  if (bits & ~raw.load_bits(word)) != 0 {
+    raw.set_bits(word, bits)
+  }
+}
+
+fn use_each(origin: Address, object: Address, size: Int) {
+  at := object & -heap.line_size()
+  for at < object + size {
+    set_new(word_of(origin, at), 1 << place_of(at))
+    at = at + heap.line_size()
+  }
+}
+
+pub fn is_used(h: Heap, at: Address) Bool {
+  has(origin(h, heap.lines(h)), at)
+}
+
+/// How many of the lines of a block are used, after marking.
+pub fn used_in_block(h: Heap, block: Address) Int {
+  origin := origin(h, heap.lines(h))
+  count := 0
+  at := block
+  for at < block + heap.block_size() {
+    count = count + raw.count_ones(raw.load64(word_of(origin, at)))
+    at = at + reach_of_word()
+  }
+  count
+}
+
+// ── Holes ──────────────────────────────────────────────────────────────
+
+/// Where the first hole from `at` on starts, or `end`, the end of the block. It has room for
+/// `heap.least_hole()` bytes. A shorter piece stays empty.
+pub fn next_hole(h: Heap, at: Address, end: Address) Address {
+  origin := origin(h, heap.lines(h))
+  place := place_of(at)
+  for at < end {
+    word := word_of(origin, at)
+    at = at & -reach_of_word()
+    free := ~raw.load64(word) >> place << place
+
+    // A hole can begin in the last lines of this word and go on in the next one, unless the block ends here.
+    behind := if at + reach_of_word() < end {
+      ~raw.load64(word + 8)
+    } else {
+      0
+    }
+    starts := starts_of_runs(free, behind)
+    if starts != 0 {
+      return at + raw.zeros_below(starts) * heap.line_size()
+    }
+    at = at + reach_of_word()
+    place = 0
+  }
+  end
+}
+
+// The bits of a word that are the first of as many ones as a hole has lines at least. `behind` is the next word.
+fn starts_of_runs(bits: Int, behind: Int) Int {
+  length := 1
+  for length < heap.least_hole() / heap.line_size() {
+    moved := bits >> length & (1 << 64 - length) - 1 | behind << 64 - length
+    bits = bits & moved
+    behind = behind & behind >> length
+    length = 2 * length
+  }
+  bits
+}
+
+/// Where the hole ends that starts at `at`. `end` is the end of the block.
+pub fn end_of_hole(h: Heap, at: Address, end: Address) Address {
+  next(origin(h, heap.lines(h)), at, end)
+}
+
+// ── Ranges for new objects ─────────────────────────────────────────────
+
+/// Allocation takes the hole that starts at `at`, or the empty block.
+pub fn take_range(h: Heap, at: Address) {
+  word := word_of(origin(h, heap.ranges(h)), at)
+  raw.store64(word, raw.load64(word) | 1 << place_of(at))
+}
+
+/// The table `starts` knows the objects in the range that starts at `at` now, so nobody has to look
+/// for it again.
+pub fn forget_range(h: Heap, at: Address) {
+  word := word_of(origin(h, heap.ranges(h)), at)
+  raw.store64(word, raw.load64(word) & ~(1 << place_of(at)))
+}
+
+/// Where the range starts that has `at` in it, or 0.
+pub fn start_of_range(h: Heap, at: Address) Address {
+  used := origin(h, heap.lines(h))
+  ranges := origin(h, heap.ranges(h))
+  line := at & -heap.line_size()
+  first := heap.block_of(at)
+  for line >= first and !has(used, line) {
+    if has(ranges, line) {
+      return line
+    }
+
+    // Past all lines before this one that have the same word, if there is nothing in it.
+    nothing := raw.load64(word_of(used, line)) | raw.load64(word_of(ranges, line))
+    line = if nothing == 0 {
+      (line & -reach_of_word()) - heap.line_size()
+    } else {
+      line - heap.line_size()
+    }
+  }
+  0
+}
+
+/// The first line from `at` on where a range starts, or `end`.
+pub fn next_range(h: Heap, at: Address, end: Address) Address {
+  next(origin(h, heap.ranges(h)), at, end)
+}
+
+/// Where the range ends that starts at `at`.
+pub fn end_of_range(h: Heap, at: Address) Address {
+  end_of_hole(h, at, heap.end_of_block(at))
+}

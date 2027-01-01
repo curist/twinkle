@@ -21,4 +21,4 @@ fn make_read_and_pass() Bool {
   head or any_true(xs)
 }
 
-println(make_read_and_pass().to_string())
+println(make_read_and_pass())

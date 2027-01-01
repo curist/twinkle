@@ -1,0 +1,24 @@
+// A recursion that takes a record and returns one.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type State = .{ steps: Int, value: Int }
+
+fn walk(s: State, depth: Int) State {
+  if depth == 0 {
+    return s
+  }
+  t := walk(.{ steps: s.steps + 1, value: s.value * 5 % 1009 }, depth - 1)
+  .{ steps: t.steps + 1, value: t.value + s.value }
+}
+
+fn run(n: Int) Int {
+  s := walk(.{ steps: 0, value: 1 }, n)
+  s.steps * 7 + s.value
+}
+
+println(run(rounds))

@@ -24,6 +24,7 @@ use compiler.opt.branch_simp.{never_there, splice_branch}
 use compiler.opt.defer_elim.{remap_expr}
 use compiler.opt.use_count.{count_uses}
 use compiler.opt.value_at_end.{value_at_end}
+use compiler.parts
 use lib.source.span.{Span}
 
 // The most operations in a helper, and the most that one function may gain. The branches and
@@ -51,6 +52,8 @@ type Records = .{ reads: Vector<Bool>, makes: Bool }
 pub type Helpers = .{ all: Dict<Int, Helper>, with_records: Dict<Int, Helper> }
 
 type Inliner = .{
+  // Whether the calls are in a function of the library.
+  in_library: Bool,
   helpers: Helpers,
   uses: Dict<Int, Int>,
   next: Cell<Int>,
@@ -68,8 +71,9 @@ no_traffic := Traffic.{ made: Dict.new(), read: Dict.new(), copies: [] }
 /// The helpers among `functions`.
 pub fn find_helpers(functions: Vector<AnfFunctionDef>) Helpers {
   out := Helpers.{ all: Dict.new(), with_records: Dict.new() }
-  for f in functions {
-    case as_helper(f) {
+  found := parts.map(functions, as_helper)
+  for f, i in functions {
+    case found[i] {
       .Some(h) => {
         out.all[f.func_id.id] = h
         if h.records.is_some() {
@@ -258,6 +262,7 @@ pub fn inline_helpers(func: AnfFunctionDef, helpers: Helpers) AnfFunctionDef? {
     return .None
   }
   inl := Inliner.{
+    in_library: is_in_library(func),
     helpers,
     uses: count_uses(func.body),
     next: Cell.new(next_local_id(func)),
@@ -414,6 +419,9 @@ fn put_in_place(
   }
 
   body := remap_expr(f.body, .{ locals: names, closures: Dict.new(), globals: Dict.new() })
+  if is_in_library(f) and !inl.in_library {
+    body = at_place(body, sp)
+  }
 
   // If there is only one way and it ends with another value, the assignment after the call does.
   stores := target
@@ -435,6 +443,24 @@ fn put_in_place(
   body
 }
 
+fn is_in_library(f: AnfFunctionDef) Bool {
+  f.name.starts_with("@")
+}
+
+// `expr` as if all of it was written at `sp`. A trace shows no places in the library if there are others, so an error in a
+// function of the library has to point to the call of it, also where there is none any more.
+fn at_place(expr: AnfExpr, sp: Span) AnfExpr {
+  case expr {
+    .Let(local, op, _, rest) => .Let(
+      local,
+      map_bodies(op, fn(body) { at_place(body, sp) }),
+      sp,
+      at_place(rest, sp),
+    ),
+    _ => expr,
+  }
+}
+
 // The variable `x` in `x = f(x, ...)`, if `x` is passed once and the result goes nowhere else.
 fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) LocalId? {
   case rest {
@@ -452,8 +478,7 @@ fn updated_by(inl: Inliner, args: Vector<Atom>, result: LocalId, rest: AnfExpr) 
 }
 
 fn fresh(inl: Inliner, ty: MonoType?) Int {
-  id := inl.next.get()
-  inl.next.set(id + 1)
+  id := inl.next.update(fn(n) { n + 1 }) - 1
   case ty {
     .Some(t) => inl.types.update(fn(types) {
       types[id] = t

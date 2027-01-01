@@ -10,7 +10,7 @@
 
 use compiler.ast.{
   Block, CaseArm, CollectExpr, Expr, FunctionDecl, Module, Pattern, RecordEntry, Stmt, TypeDecl,
-  UseDecl, stmt_span,
+  UseDecl,
 }
 
 // ── Node types ───────────────────────────────────────────────────────
@@ -60,17 +60,6 @@ pub fn find_path(module: Module, offset: Int) AstPath {
   .{ nodes: [] }
 }
 
-/// Return the deepest node in the path, or .None if the path is empty.
-pub fn deepest(path: AstPath) NodeRef? {
-  n := path.nodes.len()
-
-  if n == 0 {
-    return .None
-  }
-
-  .Some(path.nodes[n - 1])
-}
-
 /// Return the parent of the deepest node, or .None if the path has fewer than two nodes.
 pub fn parent(path: AstPath) NodeRef? {
   n := path.nodes.len()
@@ -80,22 +69,6 @@ pub fn parent(path: AstPath) NodeRef? {
   }
 
   .Some(path.nodes[n - 2])
-}
-
-/// Return the innermost enclosing function declaration in the path.
-pub fn enclosing_fn(path: AstPath) FunctionDecl? {
-  i := path.nodes.len() - 1
-
-  for i >= 0 {
-    case path.nodes[i] {
-      .FnDecl(decl) => return .Some(decl),
-      _ => {},
-    }
-
-    i = .dec()
-  }
-
-  .None
 }
 
 // ── Block / statement / expression traversal ─────────────────────────
@@ -129,7 +102,7 @@ fn path_in_block(block: Block, offset: Int) Vector<NodeRef> {
 }
 
 fn path_in_stmt(stmt: Stmt, offset: Int) Vector<NodeRef> {
-  s := stmt_span(stmt)
+  s := stmt.stmt_span()
 
   if !s.contains(offset) {
     return []
@@ -412,4 +385,175 @@ fn path_in_collect(col: CollectExpr, offset: Int) Vector<NodeRef> {
   }
 
   path_in_block(col.body, offset)
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.parser
+
+fn parse_src(src: String) Module {
+  parser.parse(src, 0).value
+}
+
+fn node_tag(n: NodeRef?) String {
+  case n {
+    .Some(.FnDecl(_)) => "FnDecl",
+    .Some(.TypeDecl(_)) => "TypeDecl",
+    .Some(.UseDecl(_)) => "UseDecl",
+    .Some(.Block(_)) => "Block",
+    .Some(.Stmt(_)) => "Stmt",
+    .Some(.Expr(_)) => "Expr",
+    .Some(.Arm(_)) => "Arm",
+    .Some(.Pattern(_)) => "Pattern",
+    .None => "None",
+  }
+}
+
+// Return the byte offset of the first occurrence of `needle` in `src`.
+fn offset_of(src: String, needle: String) Int {
+  i := 0
+  needle_len := needle.len()
+
+  for i + needle_len <= src.len() {
+    if src.slice(i, i + needle_len) == needle {
+      return i
+    }
+
+    i = .inc()
+  }
+
+  -1
+}
+
+test "parent returns None for single-node path" {
+  src := "x := 1"
+  module := parse_src(src)
+  path := find_path(module, 0)
+  try assert.is_some(path.nodes.last())
+  try assert.is_none(path.parent())
+}
+
+test "find_path on top-level let stmt" {
+  src := "x := 42"
+  module := parse_src(src)
+  off := offset_of(src, "42")
+  path := find_path(module, off)
+
+  // deepest should be an Expr (the int literal)
+  case path.nodes.last() {
+    .Some(.Expr(_)) => {},
+    other => try assert.fail("expected Expr, got ${node_tag(other)}"),
+  }
+
+  // parent should be a Stmt
+  case path.parent() {
+    .Some(.Stmt(_)) => {},
+    other => try assert.fail("expected Stmt, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path enters function body" {
+  src := "fn foo() Int { 99 }"
+  module := parse_src(src)
+  off := offset_of(src, "99")
+  path := find_path(module, off)
+
+  // root should be FnDecl
+  case path.nodes[0] {
+    .FnDecl(d) => try assert.equal(d.name, "foo"),
+    other => try assert.fail("expected FnDecl at root, got ${node_tag(.Some(other))}"),
+  }
+
+  // deepest should be an Expr (int literal)
+  case path.nodes.last() {
+    .Some(.Expr(_)) => {},
+    other => try assert.fail("expected Expr deepest, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path descends into nested block" {
+  src := "fn f() Int { { 7 } }"
+  module := parse_src(src)
+  off := offset_of(src, "7")
+  path := find_path(module, off)
+  try assert.is_true(path.nodes.len() >= 4)
+
+  case path.nodes[0] {
+    .FnDecl(_) => {},
+    other => try assert.fail("expected FnDecl at root, got ${node_tag(.Some(other))}"),
+  }
+
+  case path.nodes.last() {
+    .Some(.Expr(_)) => {},
+    other => try assert.fail("expected Expr deepest, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path finds pattern in case arm" {
+  src := "fn f(x: Int) Int { case x { 1 => 10, _ => 0 } }"
+  module := parse_src(src)
+  off := offset_of(src, "_ =>")
+  path := find_path(module, off)
+
+  case path.nodes.last() {
+    .Some(.Pattern(_)) => {},
+    other => try assert.fail("expected Pattern deepest, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path finds arm body expression" {
+  src := "fn f(x: Int) Int { case x { 1 => 10, _ => 0 } }"
+  module := parse_src(src)
+  off := offset_of(src, "10")
+  path := find_path(module, off)
+  arm_found := false
+
+  for node in path.nodes {
+    case node {
+      .Arm(_) => {
+        arm_found = true
+      },
+      _ => {},
+    }
+  }
+
+  try assert.is_true(arm_found)
+
+  case path.nodes.last() {
+    .Some(.Expr(_)) => {},
+    other => try assert.fail("expected Expr deepest, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path returns TypeDecl for type item" {
+  src := "type Point = .{ x: Int, y: Int }"
+  module := parse_src(src)
+  off := offset_of(src, "Point")
+  path := find_path(module, off)
+
+  case path.nodes.last() {
+    .Some(.TypeDecl(_)) => {},
+    other => try assert.fail("expected TypeDecl, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path returns UseDecl for use item" {
+  src := "use lib.source.span"
+  module := parse_src(src)
+  off := offset_of(src, "span")
+  path := find_path(module, off)
+
+  case path.nodes.last() {
+    .Some(.UseDecl(_)) => {},
+    other => try assert.fail("expected UseDecl, got ${node_tag(other)}"),
+  }
+}
+
+test "find_path returns empty path for offset past end" {
+  src := "x := 1"
+  module := parse_src(src)
+  path := find_path(module, 9999)
+  try assert.equal(path.nodes.len(), 0)
+  try assert.is_none(path.nodes.last())
 }

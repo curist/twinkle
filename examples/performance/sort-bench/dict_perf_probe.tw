@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 // Compares Twinkle Dict (persistent HAMT) against Clojure's persistent map on the
 // same operation family: persistent build (set/assoc in a loop, no transients),
@@ -10,12 +10,12 @@ fn next_seed(seed: Int) Int {
 }
 
 fn print_time(label: String, start: Float, guard: Int) Void {
-  println("${label}: ${date.now() - start}ms (checksum ${guard})")
+  println("${label}: ${time.now() - start}ms (checksum ${guard})")
 }
 
 fn bench_int(n: Int) Void {
   // build: keys 0..n-1, each once
-  start_build := date.now()
+  start_build := time.now()
   d: Dict<Int, Int> = Dict.new()
 
   for i in range(n) {
@@ -25,7 +25,7 @@ fn bench_int(n: Int) Void {
   print_time("int build  (n sets)        ", start_build, d.len())
 
   // random get over present keys
-  start_get := date.now()
+  start_get := time.now()
   acc := 0
   seed := 12345
 
@@ -43,7 +43,7 @@ fn bench_int(n: Int) Void {
   print_time("int get    (n random hits) ", start_get, acc % 100000)
 
   // random update of existing keys
-  start_upd := date.now()
+  start_upd := time.now()
   seed2 := 999
   e := d
 
@@ -56,7 +56,7 @@ fn bench_int(n: Int) Void {
 }
 
 fn bench_string(n: Int) Void {
-  start_build := date.now()
+  start_build := time.now()
   d: Dict<String, Int> = Dict.new()
 
   for i in range(n) {
@@ -65,7 +65,7 @@ fn bench_string(n: Int) Void {
 
   print_time("str build  (n sets)        ", start_build, d.len())
 
-  start_get := date.now()
+  start_get := time.now()
   acc := 0
   seed := 12345
 

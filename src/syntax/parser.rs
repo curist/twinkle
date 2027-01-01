@@ -1,6 +1,7 @@
 use super::ast::ExprId;
 use crate::syntax::ast::*;
 use crate::syntax::span::{FileId, Span};
+use crate::syntax::test_blocks;
 use crate::syntax::tokens::{Token, TokenKind};
 
 pub type ParseResult<T> = Result<T, ParseError>;
@@ -37,6 +38,8 @@ pub enum ParseErrorKind {
     },
     /// Empty destructuring import list: `use foo.{}`
     EmptyImportList,
+    /// A block `extern "c"`. Only the compiler in `boot/` makes native programs.
+    ExternC,
     /// A statement keyword appeared where an expression is required.
     StatementInExpression {
         statement: &'static str,
@@ -191,9 +194,24 @@ impl Parser {
             .unwrap_or_else(|| self.eof_span());
         let mut items = Vec::new();
 
+        let mut tests = Vec::new();
+        let mut places = Vec::new();
+
         while !self.is_eof() || !self.pending_items.is_empty() {
-            items.push(self.parse_item()?);
+            let start = self.pos;
+            if self.pending_items.is_empty()
+                && test_blocks::starts_test(&self.tokens[self.pos..])
+            {
+                self.read_over_test()?;
+                tests.push(start..self.pos);
+                continue;
+            }
+            let item = self.parse_item()?;
+            places.push(start..self.pos);
+            items.push(item);
         }
+
+        let items = test_blocks::drop_what_tests_need(items, &self.tokens, &tests, &places);
 
         let end_span = items
             .last()
@@ -221,6 +239,17 @@ impl Parser {
         Ok(SourceFile { items, span })
     }
 
+    fn read_over_test(&mut self) -> ParseResult<()> {
+        self.advance();
+        if self.peek_is(TokenKind::StringLit) {
+            self.parse_string_literal()?;
+        } else {
+            self.parse_string_interpolation()?;
+        }
+        self.parse_block()?;
+        Ok(())
+    }
+
     fn parse_item(&mut self) -> ParseResult<Item> {
         // Drain any buffered items from extern block desugaring
         if !self.pending_items.is_empty() {
@@ -237,7 +266,9 @@ impl Parser {
 
         // `pub opaque type`: only the boot compiler checks what `opaque` hides.
         if is_pub
-            && self.peek().is_some_and(|t| t.kind == TokenKind::Ident && t.text == "opaque")
+            && self
+                .peek()
+                .is_some_and(|t| t.kind == TokenKind::Ident && t.text == "opaque")
             && self
                 .tokens
                 .get(self.pos + 1)
@@ -687,6 +718,9 @@ impl Parser {
         // Save position to allow rewind for the function path
         let start_pos = self.pos;
         let start = self.expect(TokenKind::Extern)?;
+        if self.peek_is(TokenKind::StringLit) {
+            return Err(ParseError::new(ParseErrorKind::ExternC, start.span));
+        }
         let module_tok = self.expect(TokenKind::Ident)?;
         let module = module_tok.text.clone();
 
@@ -2821,6 +2855,16 @@ mod tests {
         let tokens = Lexer::lex(source, file_id).unwrap();
         let mut parser = Parser::new(tokens, file_id);
         parser.parse_stmt()
+    }
+
+    #[test]
+    fn test_extern_c_says_who_has_it() {
+        let source = "extern \"c\" lib from \"lib.h\" {\n  fn f()\n}";
+        let error = crate::syntax::parse_source(source, "test.tw").unwrap_err();
+        assert_eq!(
+            error.to_string().lines().next(),
+            Some("test.tw:1:1: stage0 has no `extern \"c\"`, only the compiler in boot/ does")
+        );
     }
 
     #[test]

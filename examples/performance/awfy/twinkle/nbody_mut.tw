@@ -68,7 +68,7 @@ fn init(buf: buffer.Buffer) {
     px = px + buf.get_f64(off(b, 3)) * m
     py = py + buf.get_f64(off(b, 4)) * m
     pz = pz + buf.get_f64(off(b, 5)) * m
-    b = b + 1
+    b = .inc()
   }
   buf.set_f64(off(0, 3), (0.0 - px) / solar_mass)
   buf.set_f64(off(0, 4), (0.0 - py) / solar_mass)
@@ -120,19 +120,19 @@ fn advance(buf: buffer.Buffer, dt: Float) {
       vx = vx - dx * jmass * mag
       vy = vy - dy * jmass * mag
       vz = vz - dz * jmass * mag
-      j = j + 1
+      j = .inc()
     }
     buf.set_f64(off(i, 3), vx)
     buf.set_f64(off(i, 4), vy)
     buf.set_f64(off(i, 5), vz)
-    i = i + 1
+    i = .inc()
   }
   k := 0
   for k < n {
     buf.set_f64(off(k, 0), buf.get_f64(off(k, 0)) + dt * buf.get_f64(off(k, 3)))
     buf.set_f64(off(k, 1), buf.get_f64(off(k, 1)) + dt * buf.get_f64(off(k, 4)))
     buf.set_f64(off(k, 2), buf.get_f64(off(k, 2)) + dt * buf.get_f64(off(k, 5)))
-    k = k + 1
+    k = .inc()
   }
 }
 
@@ -152,9 +152,9 @@ fn energy(buf: buffer.Buffer) Float {
       dz := buf.get_f64(off(i, 2)) - buf.get_f64(off(j, 2))
       dist := (dx * dx + dy * dy + dz * dz).sqrt()
       e = e - buf.get_f64(off(i, 6)) * buf.get_f64(off(j, 6)) / dist
-      j = j + 1
+      j = .inc()
     }
-    i = i + 1
+    i = .inc()
   }
   e
 }
@@ -171,7 +171,7 @@ pub fn run(size: Int) Int {
   i := 0
   for i < size {
     advance(buf, 0.01)
-    i = i + 1
+    i = .inc()
   }
   (energy(buf) * 100000000.0).round().to_int()
 }

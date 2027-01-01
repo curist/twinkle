@@ -1,9 +1,10 @@
 use @std.testing.assert as assert
+use @std.testing as runner
+
 use frame.column
 use frame.column.{ColData}
 use frame.table
 use frame.table.{Dir, Table}
-use @std.testing as runner
 
 fn people() Table {
   cols := [column.int_col([25, 35, 45]), column.str_col(["ann", "bob", "cid"])]
@@ -15,7 +16,8 @@ fn people() Table {
 }
 
 pub fn suite() {
-  runner.suite("query")
+  runner
+    .suite("query")
     .test(
       "filter keeps matching rows",
       fn() {
@@ -61,7 +63,7 @@ pub fn suite() {
     .test(
       "order_by preserves null ordering behavior",
       fn() {
-        c := column.with_nulls(ColData.IntCol([3, 1, 2]), [false, true, false])
+        c := ColData.IntCol([3, 1, 2]).with_nulls([false, true, false])
         t := case table.from_columns(["x"], [c]) {
           .Ok(v) => v,
           .Err(e) => error(e),

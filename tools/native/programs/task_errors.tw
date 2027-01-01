@@ -1,0 +1,125 @@
+// Errors in tasks: who gets them, with which message, and that no code of the task runs afterwards.
+use @std.proc
+
+fn text(r: Result<Int, String>) String {
+  case r {
+    .Ok(n) => "ok ${n}",
+    .Err(m) => "error ${m}",
+  }
+}
+
+zero := proc.args().len() - proc.args().len()
+list := [1, 2, 3]
+dict: Dict<String, Int> = Dict.new()
+
+fails: Vector<fn() Int> = [
+  fn() { error("on purpose") },
+  fn() { error("") },
+  fn() { error("with \0 a zero, and ünïcödé") },
+  fn() { 1 / zero },
+  fn() { 1 % zero },
+  fn() { list[zero + 7] },
+  fn() { list[zero - 1] },
+  fn() { (9000000000000000000.0 * list.len().to_float()).to_int() },
+  fn() { (0.0 / zero.to_float()).to_int() },
+  fn() {
+    c: Channel<Int> = Channel.bounded(zero)
+    _ := c.send(1)
+    0
+  },
+]
+for f in fails {
+  println(text(Task.spawn(f).try_await()))
+}
+
+// Asked twice, by others, and later.
+bad := Task.spawn(fn() Int { error("kept") })
+println("${text(bad.try_await())} ${text(bad.try_await())}")
+others := collect n in 0..3 {
+  Task.spawn(fn() {
+    println("${n} ${text(bad.try_await())}")
+  })
+}
+for o in others {
+  o.await()
+}
+
+// While several wait, the ones with `await` fail as well.
+worse := Task.spawn(fn() Int {
+  Task.yield()
+  Task.yield()
+  error("spreads")
+})
+chain := Task.spawn(fn() { worse.await() + 1 })
+longer := Task.spawn(fn() {
+  println("before")
+  n := chain.await()
+  println("never")
+  n
+})
+beside := Task.spawn(fn() { println(text(worse.try_await())) })
+println(text(longer.try_await()))
+println(text(chain.try_await()))
+beside.await()
+
+// Nothing of the task runs after the error, not even `defer`.
+deferred := Task.spawn(fn() Int {
+  defer println("never")
+  if zero == 0 {
+    error("without defer")
+  }
+  1
+})
+println(text(deferred.try_await()))
+fine := Task.spawn(fn() Int {
+  defer println("deferred")
+  1
+})
+println(text(fine.try_await()))
+
+// Deep in calls and with objects around, many times, and what others hold is still there.
+fn deep(n: Int, held: Vector<String>) Int {
+  more := held.append("${n}")
+  if n == 0 {
+    error(more.join(" "))
+  }
+  deep(n - 1, more) + more.len()
+}
+
+holder := Task.spawn(fn() {
+  mine := collect i in 0..5 {
+    "mine ${i}"
+  }
+  for _ in 0..12 {
+    Task.yield()
+  }
+  mine.join(",")
+})
+for n in 0..10 {
+  println(
+    text(
+      Task
+        .spawn(fn() {
+          deep(n, ["start"])
+        })
+        .try_await(),
+    ),
+  )
+}
+println(holder.await())
+
+// A channel goes on without the one that failed.
+c: Channel<Int> = Channel.new()
+Task.spawn(fn() {
+  _ := c.send(1)
+  _ := c.send(2)
+  c.close()
+})
+reader := Task.spawn(fn() Int {
+  c.recv()
+  error("in the middle")
+})
+println(text(reader.try_await()))
+for v in c {
+  println(v)
+}

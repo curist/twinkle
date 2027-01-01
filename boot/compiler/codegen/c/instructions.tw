@@ -1,0 +1,941 @@
+//! C for the instructions of a function body.
+
+use compiler.anf.{Switches}
+use compiler.codegen.c.body.{Body, Operand, empty_body, start_label}
+use compiler.codegen.c.expr.{CExpr, call, local_name, number}
+use compiler.codegen.c.host.{reaches_outside}
+use compiler.codegen.c.literals.{float64, int32, int64}
+use compiler.codegen.c.signatures.{Signature, Signatures}
+use compiler.codegen.c.values.{
+  Types, field_name, function_type, heap_type, is_nullable, non_null, result_type, type_of_letter,
+  unpacked,
+}
+use compiler.codegen.refs.{inside}
+use compiler.codegen.wasm_ir.{FieldDef, GlobalDef, HeapType, ImportDef, Instr, ValType}
+use lib.source.span
+use lib.source.span.{Span}
+
+/// What the instructions of a function need to know. `label` is the only part that differs
+/// inside a function.
+pub type Context = .{
+  types: Types,
+  signatures: Signatures,
+  switches: Switches,
+  // Functions, and globals and constant data by `global_symbol` and `data_symbol`.
+  names: Dict<String, String>,
+  globals: Dict<String, GlobalDef>,
+  data_sizes: Dict<String, Int>,
+  imports: Dict<String, ImportDef>,
+  func_params: Dict<String, Vector<ValType>>,
+  func_results: Dict<String, Vector<ValType>>,
+  // The function itself.
+  name: String,
+  signature: Signature,
+  locals: Vector<ValType>,
+  // The C labels of the blocks and loops around the instruction.
+  labels: Dict<String, String>,
+}
+
+/// Functions, globals and constant data can have the same name, which C does not allow.
+pub fn global_symbol(name: String) String {
+  "global ${name}"
+}
+
+pub fn data_symbol(name: String) String {
+  "data ${name}"
+}
+
+pub fn name_of(ctx: Context, sym: String) String {
+  case ctx.names[sym] {
+    .Some(name) => name,
+    .None => error("C backend: unknown name ${sym}"),
+  }
+}
+
+pub fn instrs(ctx: Context, body: Vector<Instr>, b: Body) Body {
+  for instr, i in body {
+    if !b.live {
+      // Wasm has the rest as well, and code behind it goes on with the position from there.
+      b.span = last_span(body.slice(i, body.len())).unwrap_or(b.span)
+      break
+    }
+    b = ctx.instr(instr, b)
+  }
+  b
+}
+
+fn last_span(body: Vector<Instr>) Span? {
+  found: Span? = .None
+  for instr in body {
+    last := case instr {
+      .SpanMark(at) => .Some(at),
+      _ => last_span(inside(instr)),
+    }
+    if last.is_some() {
+      found = last
+    }
+  }
+  found
+}
+
+// ── Shapes that many instructions share ─────────────────────────────────
+
+// An operation without effects on numbers, made of the operands in their order.
+fn unary(ctx: Context, b: Body, ty: ValType, f: fn(CExpr) CExpr) Body {
+  b.drop_operands(1).push_pure(ctx.types, f(b.peek(0).expr), ty)
+}
+
+fn binary(ctx: Context, b: Body, ty: ValType, f: fn(CExpr, CExpr) CExpr) Body {
+  b.drop_operands(2).push_pure(ctx.types, f(b.peek(1).expr, b.peek(0).expr), ty)
+}
+
+fn prefix(ctx: Context, b: Body, ty: ValType, op: String) Body {
+  ctx.unary(
+    b,
+    ty,
+    fn(x) {
+      .Unary(op, x)
+    },
+  )
+}
+
+fn convert(ctx: Context, b: Body, ty: ValType, c_type: String) Body {
+  ctx.unary(
+    b,
+    ty,
+    fn(x) {
+      .Cast(c_type, x)
+    },
+  )
+}
+
+fn infix(ctx: Context, b: Body, ty: ValType, op: String) Body {
+  ctx.binary(
+    b,
+    ty,
+    fn(x, y) {
+      .Infix(op, x, y)
+    },
+  )
+}
+
+fn unsigned(ctx: Context, b: Body, c_type: String, op: String) Body {
+  ctx.binary(
+    b,
+    .I32,
+    fn(x, y) {
+      .Infix(op, .Cast(c_type, x), .Cast(c_type, y))
+    },
+  )
+}
+
+// `f` of the last `n` operands, for an `f` without effects.
+fn pure_call(ctx: Context, b: Body, n: Int, f: String, ty: ValType) Body {
+  b.drop_operands(n).push_pure(ctx.types, call(f, b.expressions(n)), ty)
+}
+
+// The same for an `f` that can trap or reads what can change.
+fn stored_call(ctx: Context, b: Body, n: Int, f: String, ty: ValType) Body {
+  ctx.stored(b, n, call(f, b.expressions(n)), ty)
+}
+
+fn stored(ctx: Context, b: Body, n: Int, expr: CExpr, ty: ValType) Body {
+  b.drop_operands(n).push_stored(ctx.types, expr, ty)
+}
+
+// ── References ─────────────────────────────────────────────────────────
+fn struct_type(ctx: Context, sym: String) CExpr {
+  .Name(ctx.types.struct_name(sym))
+}
+
+// Wasm checks only references whose type allows null.
+fn checked(ctx: Context, o: Operand) CExpr {
+  cond {
+    !is_nullable(o.ty) => o.expr,
+    ctx.types.letter(o.ty) == "f" => call("tw_nonnull_func", [o.expr]),
+    _ => call("tw_nonnull", [o.expr]),
+  }
+}
+
+fn can_be_i31(o: Operand) Bool {
+  case heap_type(o.ty) {
+    .Named(_) => false,
+    .None_ => false,
+    _ => true,
+  }
+}
+
+// Whether the type of the operand already says that it is a `sym` or null.
+fn known_to_be(ctx: Context, o: Operand, sym: String) Bool {
+  case heap_type(o.ty) {
+    .Named(name) => ctx.types.ids.is_subtype(name, sym),
+    .None_ => true,
+    _ => false,
+  }
+}
+
+fn cast(ctx: Context, b: Body, nullable: Bool, ht: HeapType) Body {
+  o := b.peek(0)
+  ty := ValType.Ref(nullable, ht)
+  null := if nullable {
+    "_null"
+  } else {
+    ""
+  }
+  case ht {
+    .Named(sym) => if ctx.known_to_be(o, sym) {
+      ctx.without_null(b, nullable, ty)
+    } else {
+      any := if can_be_i31(o) {
+        "ANY_"
+      } else {
+        ""
+      }
+      macro := "TW_${any}CAST${null.to_ascii_upper()}"
+      ctx.stored(b, 1, call(macro, [ctx.struct_type(sym), o.expr]), ty)
+    },
+    .I31 => case heap_type(o.ty) {
+      .I31 => ctx.without_null(b, nullable, ty),
+      _ => ctx.stored_call(b, 1, "tw_cast_i31${null}", ty),
+    },
+    .None_ => ctx.stored_call(b, 1, "tw_cast_none", ty),
+    // Every object is one of these.
+    .Any => ctx.without_null(b, nullable, ty),
+    .Eq => ctx.without_null(b, nullable, ty),
+    .Func => ctx.without_null(b, nullable, ty),
+    .Extern => ctx.without_null(b, nullable, ty),
+  }
+}
+
+// A cast that can fail only for null.
+fn without_null(ctx: Context, b: Body, nullable: Bool, ty: ValType) Body {
+  o := b.peek(0)
+  if nullable or !is_nullable(o.ty) {
+    b.drop_operands(1).push(.{ expr: o.expr, ty })
+  } else {
+    ctx.stored(b, 1, ctx.checked(o), ty)
+  }
+}
+
+// The type of an object never changes, so a test is an operand as it is.
+fn test(ctx: Context, b: Body, nullable: Bool, ht: HeapType) Body {
+  o := b.peek(0)
+  not_null := CExpr.Infix("!=", o.expr, number(0))
+  is_it := case ht {
+    .Named(sym) => cond {
+      ctx.known_to_be(o, sym) => not_null,
+      can_be_i31(o) => call("TW_ANY_IS", [ctx.struct_type(sym), o.expr]),
+      _ => call("TW_IS", [ctx.struct_type(sym), o.expr]),
+    },
+    .I31 => call("tw_is_i31", [o.expr]),
+    .None_ => number(0),
+    _ => not_null,
+  }
+  result := if nullable {
+    CExpr.Infix("||", .Unary("!", o.expr), is_it)
+  } else {
+    is_it
+  }
+  b.drop_operands(1).push_pure(ctx.types, result, .I32)
+}
+
+fn select(ctx: Context, b: Body) Body {
+  x := b.peek(2)
+  y := b.peek(1)
+  c := b.peek(0)
+  ty := case ctx.types.letter(x.ty) {
+    "r" => if is_nullable(x.ty) {
+      ctx.either(x.ty, y.ty)
+    } else {
+      ctx.either(y.ty, x.ty)
+    },
+    "f" => .Funcref,
+    _ => x.ty,
+  }
+  b.drop_operands(3).push_pure(ctx.types, .Conditional(c.expr, x.expr, y.expr), ty)
+}
+
+// A type for both. `a` allows null if one of them does.
+fn either(ctx: Context, a: ValType, c: ValType) ValType {
+  case heap_type(a) {
+    .Named(sym) => if ctx.known_to_be(.{ expr: number(0), ty: c }, sym) {
+      a
+    } else {
+      .Anyref
+    },
+    _ => .Anyref,
+  }
+}
+
+// ── Objects ────────────────────────────────────────────────────────────
+fn struct_new(ctx: Context, b: Body, sym: String) Body {
+  fields := ctx.types.fields_of(sym)
+  struct := ctx.struct_type(sym)
+  values := b.expressions(fields.len())
+  b = ctx.stored(b, fields.len(), call("TW_NEW", [struct]), .Ref(false, .Named(sym)))
+  object := b.peek(0).expr
+  for f, i in fields {
+    b = .statement(0, call("TW_SET_FIELD", [struct, object, .Name(field_name(f, i)), values[i]]))
+  }
+  b
+}
+
+/// The macro that reads a field, see `tools/native/twinkle.h` and `twinkle_shared.h`.
+pub fn reading(field: FieldDef, switches: Switches) String {
+  case field.writes {
+    .Never => "TW_FIELD",
+    .BeforeShared => "TW_FIELD",
+    .WhileRead => "TW_SHARED_FIELD",
+    .AsCell => case switches {
+      .AtWaits => "TW_FIELD",
+      .Anywhere => "TW_LOAD_CELL",
+    },
+  }
+}
+
+/// The macro that writes it.
+pub fn writing(field: FieldDef, switches: Switches) String {
+  case field.writes {
+    .Never => "TW_SET_FIELD",
+    .BeforeShared => "TW_SET_FIELD",
+    .WhileRead => case field.ty {
+      .Ref(_, _) => "TW_PUBLISH_IN_FIELD",
+      _ => case switches {
+        .AtWaits => "TW_SET_SHARED_NUMBER",
+        .Anywhere => "TW_CHANGE_SHARED_NUMBER",
+      },
+    },
+    .AsCell => case switches {
+      .AtWaits => "TW_SET_FIELD",
+      .Anywhere => "TW_STORE_CELL",
+    },
+  }
+}
+
+fn struct_get(ctx: Context, b: Body, sym: String, field: Int, signed: Bool) Body {
+  o := b.peek(0)
+  f := ctx.types.fields_of(sym)[field]
+  read := call(
+    reading(f, ctx.switches),
+    [ctx.struct_type(sym), ctx.checked(o), .Name(field_name(f, field))],
+  )
+  value := if signed {
+    CExpr.Cast("int8_t", read)
+  } else {
+    read
+  }
+
+  // What never changes can be read later as well.
+  if f.is_mutable() or is_nullable(o.ty) {
+    ctx.stored(b, 1, value, unpacked(f.ty))
+  } else {
+    b.drop_operands(1).push_pure(ctx.types, value, unpacked(f.ty))
+  }
+}
+
+fn struct_set(ctx: Context, b: Body, sym: String, field: Int) Body {
+  f := ctx.types.fields_of(sym)[field]
+  object := ctx.checked(b.peek(1))
+  b.statement(
+    2,
+    call(
+      writing(f, ctx.switches),
+      [ctx.struct_type(sym), object, .Name(field_name(f, field)), b.peek(0).expr],
+    ),
+  )
+}
+
+// How tasks that run at the same time read and write what `writes` says, apart from fields.
+fn is_shared(ctx: Context, element: FieldDef) Bool {
+  case ctx.switches {
+    .AtWaits => false,
+    .Anywhere => case element.writes {
+      .Never => false,
+      .BeforeShared => false,
+      .WhileRead => true,
+      .AsCell => true,
+    },
+  }
+}
+
+fn is_shared_global(ctx: Context, g: GlobalDef) Bool {
+  case ctx.switches {
+    .AtWaits => false,
+    .Anywhere => case g.writes {
+      .Never => false,
+      .BeforeTasks => false,
+      .ByTopLevel => true,
+      .AtFirstUse => true,
+      .UnderLock => false,
+      .ByItsTask => false,
+    },
+  }
+}
+
+fn array_new(ctx: Context, b: Body, sym: String, operands: Int, maker: String) Body {
+  arguments := [ctx.struct_type(sym)].concat(b.expressions(operands))
+  ctx.stored(b, operands, call(maker, arguments), .Ref(false, .Named(sym)))
+}
+
+fn array_new_fixed(ctx: Context, b: Body, sym: String, n: Int) Body {
+  struct := ctx.struct_type(sym)
+  values := b.expressions(n)
+  b = ctx.stored(b, n, call("TW_NEW_ARRAY", [struct, number(n)]), .Ref(false, .Named(sym)))
+  object := b.peek(0).expr
+  for v, i in values {
+    b = .statement(0, call("TW_INIT_AT", [struct, object, number(i), v]))
+  }
+  b
+}
+
+fn array_new_data(ctx: Context, b: Body, sym: String, data: String) Body {
+  size := case ctx.data_sizes[data] {
+    .Some(n) => n,
+    .None => error("C backend: unknown data ${data}"),
+  }
+  constant := [ctx.struct_type(sym), .Name(ctx.name_of(data_symbol(data))), number(size)]
+  made := call("TW_ARRAY_DATA", constant.concat(b.expressions(2)))
+  ctx.stored(b, 2, made, .Ref(false, .Named(sym)))
+}
+
+fn array_get(ctx: Context, b: Body, sym: String) Body {
+  element := ctx.types.element_of(sym)
+  macro := if ctx.is_shared(element) {
+    "TW_SHARED_AT"
+  } else {
+    "TW_AT"
+  }
+  read := call(macro, [ctx.struct_type(sym), ctx.checked(b.peek(1)), b.peek(0).expr])
+  ctx.stored(b, 2, read, unpacked(element.ty))
+}
+
+fn array_set(ctx: Context, b: Body, sym: String) Body {
+  array := ctx.checked(b.peek(2))
+  macro := if ctx.is_shared(ctx.types.element_of(sym)) {
+    "TW_PUBLISH_AT"
+  } else {
+    "TW_SET_AT"
+  }
+  b.statement(3, call(macro, [ctx.struct_type(sym), array, b.peek(1).expr, b.peek(0).expr]))
+}
+
+fn array_compare_swap(ctx: Context, b: Body, sym: String) Body {
+  place := [ctx.struct_type(sym), ctx.checked(b.peek(3)), b.peek(2).expr]
+  ctx.stored(b, 4, call("TW_SWAP_AT", place.concat([b.peek(1).expr, b.peek(0).expr])), .I32)
+}
+
+fn struct_compare_swap(ctx: Context, b: Body, sym: String, field: Int) Body {
+  f := ctx.types.fields_of(sym)[field]
+  place := [ctx.struct_type(sym), ctx.checked(b.peek(2)), CExpr.Name(field_name(f, field))]
+  ctx.stored(b, 3, call("TW_SWAP_FIELD", place.concat([b.peek(1).expr, b.peek(0).expr])), .I32)
+}
+
+fn array_copy(ctx: Context, b: Body, to: String, from: String) Body {
+  target := [ctx.struct_type(to), ctx.checked(b.peek(4)), b.peek(3).expr]
+  source := [ctx.struct_type(from), ctx.checked(b.peek(2)), b.peek(1).expr]
+  b.statement(5, call("TW_ARRAY_COPY", target.concat(source).append(b.peek(0).expr)))
+}
+
+// ── Calls ──────────────────────────────────────────────────────────────
+
+// The arguments in the order of the signature, with zeros where the callee has no parameter.
+fn arguments(ctx: Context, sig: Signature, params: Vector<ValType>, values: Vector<CExpr>) Vector<
+  CExpr,
+> {
+  at := sig.places(ctx.types.letters(params))
+  out := collect _ in 0..sig.params.len() {
+    number(0)
+  }
+  for v, i in values {
+    out[at[i]] = v
+  }
+  out
+}
+
+fn push_results(ctx: Context, b: Body, n: Int, called: CExpr, results: Vector<ValType>) Body {
+  case results.len() {
+    0 => b.statement(n, called),
+    1 => ctx.stored(b, n, called, results[0]),
+    _ => {
+      name := b.next_temporary()
+      b = .drop_operands(n)
+      b.temporaries = .inc()
+      b
+        .line("${result_type(ctx.types.letters(results))} ${name} = ${called.text()};")
+        .push_all(name, results)
+    },
+  }
+}
+
+pub fn params_of(ctx: Context, sym: String) Vector<ValType> {
+  case ctx.func_params[sym] {
+    .Some(params) => params,
+    .None => error("C backend: unknown function ${sym}"),
+  }
+}
+
+fn called(ctx: Context, b: Body, sym: String) CExpr {
+  params := ctx.params_of(sym)
+  sig := ctx.signatures.func_signature(sym)
+  name := ctx.name_of(sym)
+  name = case ctx.imports[sym] {
+    .Some(imp) => if reaches_outside(imp) {
+      "TW_OUTSIDE_CALL(${name})"
+    } else {
+      name
+    },
+    .None => name,
+  }
+  call(name, ctx.arguments(sig, params, b.expressions(params.len())))
+}
+
+fn direct_call(ctx: Context, b: Body, sym: String) Body {
+  results := case ctx.func_results[sym] {
+    .Some(tys) => tys,
+    .None => error("C backend: unknown function ${sym}"),
+  }
+  ctx.push_results(b, ctx.params_of(sym).len(), ctx.called(b, sym), results)
+}
+
+// The function reference is on top of the arguments.
+fn called_value(ctx: Context, b: Body, ty: String) CExpr {
+  (params, _) := ctx.types.func_type_of(ty)
+  sig := ctx.signatures.type_signature(ty)
+  values := b.drop_operands(1).expressions(params.len())
+  f := CExpr.Cast(function_type(sig.params, sig.results), ctx.checked(b.peek(0)))
+  .Call(f, ctx.arguments(sig, params, values))
+}
+
+fn value_call(ctx: Context, b: Body, ty: String) Body {
+  (params, results) := ctx.types.func_type_of(ty)
+  called := ctx.called_value(b, ty)
+  shape := ctx.types.letters(results)
+  b = .drop_operands(params.len() + 1)
+  if results.len() == 0 {
+    return b.line("TW_APART ${called.text()};")
+  }
+
+  // `TW_APART` is for statements, so the variable comes first.
+  name := b.next_temporary()
+  b.temporaries = .inc()
+  b = .line("${result_type(shape)} ${name};").line("TW_APART ${name} = ${called.text()};")
+  b.push_all(name, results)
+}
+
+// Where the signatures differ, the call is not part of a cycle, and nothing depends on the
+// frame being given up. See `signatures`.
+fn tail_call(ctx: Context, b: Body, sig: Signature, called: CExpr) Body {
+  text := called.text()
+  same := sig.params == ctx.signature.params and sig.results == ctx.signature.results
+
+  // The frame is given up here. Where clang keeps it all the same, a trace leaves it out,
+  // because it has no position.
+  here := b.span
+  b.span = span.unknown()
+  b = cond {
+    same => b.leave("TW_TAIL return ${text};"),
+    sig.results == "" => b.line("${text};").leave("return;"),
+    _ => b.leave("return ${text};"),
+  }
+  b.span = here
+  b
+}
+
+// A call of the function itself is a loop.
+fn call_itself(ctx: Context, b: Body) Body {
+  params := ctx.params_of(ctx.name)
+  b = .save_reads(ctx.types)
+  for value, i in b.expressions(params.len()) {
+    b = .line("${local_name(i)} = ${value.text()};")
+  }
+  b.mark_jump(start_label).leave("goto ${start_label};")
+}
+
+pub fn return_operands(ctx: Context, b: Body) Body {
+  n := ctx.signature.results.len()
+  values := b.expressions(n).map(fn(e) { e.text() })
+  b.leave(case n {
+    0 => "return;",
+    1 => "return ${values[0]};",
+    _ => "return (${result_type(ctx.signature.results)}){${values.join(", ")}};",
+  })
+}
+
+// ── Control flow ───────────────────────────────────────────────────────
+
+// Runs a body that starts with an empty stack. If it has a result, that goes into `result`.
+fn nested(ctx: Context, b: Body, body: Vector<Instr>, result: String?) Body {
+  outer := b.stack
+  b.stack = []
+  b.depth = .inc()
+  b.live = true
+  b = ctx.instrs(body, b)
+  case result {
+    .Some(name) => if b.live {
+      b = .line("${name} = ${b.peek(0).expr.text()};")
+    },
+    .None => {},
+  }
+  b.stack = outer
+  b.depth = .dec()
+  b
+}
+
+fn declare_result(ctx: Context, b: Body, ty: ValType?) Body {
+  case ty {
+    .Some(vt) => b.declare(ctx.types, vt),
+    .None => b,
+  }
+}
+
+fn push_result(b: Body, name: String?, ty: ValType?) Body {
+  case ty {
+    .Some(vt) => b.push(.{ expr: .Name(name.unwrap_or("")), ty: vt }),
+    .None => b,
+  }
+}
+
+fn if_else(ctx: Context, b: Body, ty: ValType?, yes: Vector<Instr>, no: Vector<Instr>) Body {
+  condition := if b.unlikely {
+    call("TW_UNLIKELY", b.expressions(1)).text()
+  } else {
+    b.peek(0).expr.text()
+  }
+  b.unlikely = false
+  b = .drop_operands(1)
+
+  // The condition is written after these, and still reads its locals before anything sets them.
+  b = .save_reads(ctx.types)
+  result := ty.map(fn(_) { b.next_temporary() })
+  b = ctx.nested(ctx.declare_result(b, ty).line("if (${condition}) {"), yes, result)
+  live := b.live
+  if no.len() > 0 {
+    b = ctx.nested(b.line("} else {"), no, result)
+    live = live or b.live
+  } else {
+    live = true
+  }
+  b.live = live
+  push_result(b.line("}"), result, ty)
+}
+
+fn new_label(ctx: Context, b: Body, label: String, kind: String) (Context, String) {
+  name := "${kind}${b.labels}"
+  ctx.labels[label] = name
+  (ctx, name)
+}
+
+fn block(ctx: Context, b: Body, label: String, ty: ValType?, body: Vector<Instr>) Body {
+  b = .save_reads(ctx.types)
+  result := ty.map(fn(_) { b.next_temporary() })
+  (inner, end) := ctx.new_label(b, label, "end")
+  b.labels = .inc()
+  b = inner.nested(ctx.declare_result(b, ty).line("{"), body, result).line("}")
+  if b.jumped_to.has(end) {
+    b = .line("${end}:;")
+    b.live = true
+  }
+  push_result(b, result, ty)
+}
+
+fn loop(ctx: Context, b: Body, label: String, ty: ValType?, body: Vector<Instr>) Body {
+  b = .save_reads(ctx.types)
+  result := ty.map(fn(_) { b.next_temporary() })
+  (inner, again) := ctx.new_label(b, label, "loop")
+  b.labels = .inc()
+  b = inner.nested(ctx.declare_result(b, ty).line("${again}: {"), body, result).line("}")
+  push_result(b, result, ty)
+}
+
+fn label_of(ctx: Context, label: String) String {
+  case ctx.labels[label] {
+    .Some(name) => name,
+    .None => error("C backend: no label ${label} around a jump"),
+  }
+}
+
+fn jump_table(ctx: Context, b: Body, labels: Vector<String>, default: String) Body {
+  b = .drop_operands(1).line("switch (${CExpr.Cast("uint32_t", b.peek(0).expr).text()}) {")
+  for label, i in labels {
+    target := ctx.label_of(label)
+    b = .mark_jump(target).line("  case ${i}: goto ${target};")
+  }
+  target := ctx.label_of(default)
+  b.mark_jump(target).line("  default: goto ${target};").leave("}")
+}
+
+// ── Linear memory ──────────────────────────────────────────────────────
+fn load(ctx: Context, b: Body, c_type: String, offset: Int, ty: ValType) Body {
+  ctx.stored(b, 1, call("TW_LOAD", [.Name(c_type), b.peek(0).expr, number(offset)]), ty)
+}
+
+fn store(b: Body, c_type: String, offset: Int) Body {
+  address := b.peek(1).expr
+  b.statement(2, call("TW_STORE", [.Name(c_type), address, number(offset), b.peek(0).expr]))
+}
+
+// ── All instructions ───────────────────────────────────────────────────
+fn instr(ctx: Context, instr: Instr, b: Body) Body {
+  ts := ctx.types
+  case instr {
+    // Locals and globals
+    .LocalGet(i) => b.push(.{ expr: .Local(i), ty: ctx.locals[i] }),
+    .LocalSet(i) => {
+      value := b.peek(0).expr.text()
+      b.drop_operands(1).save_reads_of(ts, i).line("${local_name(i)} = ${value};")
+    },
+    .LocalTee(i) => {
+      value := b.peek(0).expr.text()
+      b
+        .drop_operands(1)
+        .save_reads_of(ts, i)
+        .line("${local_name(i)} = ${value};")
+        .push(.{ expr: .Local(i), ty: ctx.locals[i] })
+    },
+    .GlobalGet(sym) => case ctx.globals[sym] {
+      .Some(g) => {
+        name := CExpr.Name(ctx.name_of(global_symbol(sym)))
+        cond {
+          !g.is_variable() => b.push(.{ expr: name, ty: g.ty }),
+          ctx.is_shared_global(g) => b.push_stored(ts, call("TW_SHARED", [name]), g.ty),
+          _ => b.push_stored(ts, name, g.ty),
+        }
+      },
+      .None => error("C backend: unknown global ${sym}"),
+    },
+    .GlobalSet(sym) => {
+      name := ctx.name_of(global_symbol(sym))
+      value := b.peek(0).expr
+      if ctx.is_shared_global(ctx.globals[sym].unwrap()) {
+        b.statement(1, call("TW_PUBLISH", [.Name(name), value]))
+      } else {
+        b.drop_operands(1).line("${name} = ${value.text()};")
+      }
+    },
+    // Constants
+    .I32Const(v) => b.push(.{ expr: .Literal(int32(v)), ty: .I32 }),
+    .I64Const(v) => b.push(.{ expr: .Literal(int64(v)), ty: .I64 }),
+    .F64Const(v) => b.push(.{ expr: .Literal(float64(v)), ty: .F64 }),
+    // Integers of 32 bits
+    .I32Add => ctx.pure_call(b, 2, "TW_ADD32", .I32),
+    .I32Sub => ctx.pure_call(b, 2, "TW_SUB32", .I32),
+    .I32Mul => ctx.pure_call(b, 2, "TW_MUL32", .I32),
+    .I32DivS => ctx.stored_call(b, 2, "tw_div32", .I32),
+    .I32RemS => ctx.stored_call(b, 2, "tw_rem32", .I32),
+    .I32Eqz => ctx.prefix(b, .I32, "!"),
+    .I32Eq => ctx.infix(b, .I32, "=="),
+    .I32Ne => ctx.infix(b, .I32, "!="),
+    .I32LtS => ctx.infix(b, .I32, "<"),
+    .I32GtS => ctx.infix(b, .I32, ">"),
+    .I32LeS => ctx.infix(b, .I32, "<="),
+    .I32GeS => ctx.infix(b, .I32, ">="),
+    .I32LtU => ctx.unsigned(b, "uint32_t", "<"),
+    .I32GtU => ctx.unsigned(b, "uint32_t", ">"),
+    .I32LeU => ctx.unsigned(b, "uint32_t", "<="),
+    .I32GeU => ctx.unsigned(b, "uint32_t", ">="),
+    .I32And => ctx.infix(b, .I32, "&"),
+    .I32Or => ctx.infix(b, .I32, "|"),
+    .I32Xor => ctx.infix(b, .I32, "^"),
+    .I32Shl => ctx.pure_call(b, 2, "TW_SHL32", .I32),
+    .I32ShrU => ctx.pure_call(b, 2, "TW_SHR32_U", .I32),
+    .I32Popcnt => ctx.unary(
+      b,
+      .I32,
+      fn(x) {
+        call("__builtin_popcount", [.Cast("uint32_t", x)])
+      },
+    ),
+    // Integers of 64 bits
+    .I64Add => ctx.pure_call(b, 2, "TW_ADD64", .I64),
+    .I64Sub => ctx.pure_call(b, 2, "TW_SUB64", .I64),
+    .I64Mul => ctx.pure_call(b, 2, "TW_MUL64", .I64),
+    .I64DivS => ctx.stored_call(b, 2, "tw_div64", .I64),
+    .I64RemS => ctx.stored_call(b, 2, "tw_rem64", .I64),
+    .I64Eqz => ctx.prefix(b, .I32, "!"),
+    .I64Eq => ctx.infix(b, .I32, "=="),
+    .I64Ne => ctx.infix(b, .I32, "!="),
+    .I64LtS => ctx.infix(b, .I32, "<"),
+    .I64GtS => ctx.infix(b, .I32, ">"),
+    .I64LeS => ctx.infix(b, .I32, "<="),
+    .I64GeS => ctx.infix(b, .I32, ">="),
+    .I64LtU => ctx.unsigned(b, "uint64_t", "<"),
+    .I64And => ctx.infix(b, .I64, "&"),
+    .I64Or => ctx.infix(b, .I64, "|"),
+    .I64Xor => ctx.infix(b, .I64, "^"),
+    .I64Shl => ctx.pure_call(b, 2, "TW_SHL64", .I64),
+    .I64ShrS => ctx.pure_call(b, 2, "TW_SHR64_S", .I64),
+    .I64ShrU => ctx.pure_call(b, 2, "TW_SHR64_U", .I64),
+    // Floats
+    .F64Add => ctx.infix(b, .F64, "+"),
+    .F64Sub => ctx.infix(b, .F64, "-"),
+    .F64Mul => ctx.infix(b, .F64, "*"),
+    .F64Div => ctx.infix(b, .F64, "/"),
+    .F64Eq => ctx.infix(b, .I32, "=="),
+    .F64Ne => ctx.infix(b, .I32, "!="),
+    .F64Lt => ctx.infix(b, .I32, "<"),
+    .F64Gt => ctx.infix(b, .I32, ">"),
+    .F64Le => ctx.infix(b, .I32, "<="),
+    .F64Ge => ctx.infix(b, .I32, ">="),
+    .F64Neg => ctx.prefix(b, .F64, "-"),
+    .F64Abs => ctx.pure_call(b, 1, "__builtin_fabs", .F64),
+    .F64Ceil => ctx.pure_call(b, 1, "__builtin_ceil", .F64),
+    .F64Floor => ctx.pure_call(b, 1, "__builtin_floor", .F64),
+    .F64Trunc => ctx.pure_call(b, 1, "__builtin_trunc", .F64),
+    .F64Sqrt => ctx.pure_call(b, 1, "__builtin_sqrt", .F64),
+    .F64Min => ctx.pure_call(b, 2, "tw_min", .F64),
+    .F64Max => ctx.pure_call(b, 2, "tw_max", .F64),
+    .Select => ctx.select(b),
+    // Conversions
+    .I32WrapI64 => ctx.convert(b, .I32, "int32_t"),
+    .I64ExtendI32S => ctx.convert(b, .I64, "int64_t"),
+    .I64ExtendI32U => ctx.unary(
+      b,
+      .I64,
+      fn(x) {
+        .Cast("int64_t", .Cast("uint32_t", x))
+      },
+    ),
+    .F64ConvertI64S => ctx.convert(b, .F64, "double"),
+    .I64TruncF64S => ctx.stored_call(b, 1, "tw_trunc", .I64),
+    .I64ReinterpretF64 => ctx.pure_call(b, 1, "tw_bits", .I64),
+    .F64ReinterpretI64 => ctx.pure_call(b, 1, "tw_from_bits", .F64),
+    .F64ReinterpretI32 => unsupported("f64.reinterpret_i32"),
+    // References
+    .RefNull(ht) => {
+      ty := ValType.Ref(true, ht)
+      b.push(.{ expr: .Cast(ts.c_type(ty), number(0)), ty })
+    },
+    .RefIsNull => ctx.prefix(b, .I32, "!"),
+    .RefAsNonNull => ctx.without_null(b, false, non_null(b.peek(0).ty)),
+    .RefEq => ctx.infix(b, .I32, "=="),
+    .RefI31 => ctx.pure_call(b, 1, "tw_i31", .Ref(false, .I31)),
+    .I31GetS => ctx.stored(b, 1, call("tw_i31_get_s", [ctx.checked(b.peek(0))]), .I32),
+    .I31GetU => ctx.stored(b, 1, call("tw_i31_get_u", [ctx.checked(b.peek(0))]), .I32),
+    .RefCast(nullable, ht) => ctx.cast(b, nullable, ht),
+    .RefTest(nullable, ht) => ctx.test(b, nullable, ht),
+    .RefFunc(sym) => if ctx.imports.has(sym) {
+      // Nobody would see that such a call reaches outside.
+      error("C backend: ${sym} of the host is used as a value")
+    } else {
+      b.push(.{ expr: .Cast("tw_func", .Name(ctx.name_of(sym))), ty: .Ref(false, .Func) })
+    },
+    .AnyConvertExtern => ctx.unary(b, .Anyref, fn(x) { x }),
+    .ExternConvertAny => ctx.unary(b, .Ref(true, .Extern), fn(x) { x }),
+    // Objects
+    .StructNew(sym) => ctx.struct_new(b, sym),
+    .StructGet(sym, i) => ctx.struct_get(b, sym, i, false),
+    .StructGetS(sym, i) => ctx.struct_get(b, sym, i, true),
+    .StructSet(sym, i) => ctx.struct_set(b, sym, i),
+    .ArrayNew(sym) => ctx.array_new(b, sym, 2, "TW_ARRAY_FILLED"),
+    .ArrayNewDefault(sym) => ctx.array_new(b, sym, 1, "TW_ARRAY_ZERO"),
+    .ArrayNewFixed(sym, n) => ctx.array_new_fixed(b, sym, n),
+    .ArrayNewData(sym, data) => ctx.array_new_data(b, sym, data),
+    .ArrayGet(sym) => ctx.array_get(b, sym),
+    .ArrayGetU(sym) => ctx.array_get(b, sym),
+    .ArraySet(sym) => ctx.array_set(b, sym),
+    .ArrayCompareSwap(sym) => ctx.array_compare_swap(b, sym),
+    .StructCompareSwap(sym, i) => ctx.struct_compare_swap(b, sym, i),
+    .ArrayLen => {
+      // An array never changes its length.
+      o := b.peek(0)
+      if is_nullable(o.ty) {
+        ctx.stored(b, 1, call("TW_LENGTH", [ctx.checked(o)]), .I32)
+      } else {
+        ctx.pure_call(b, 1, "TW_LENGTH", .I32)
+      }
+    },
+    .ArrayCopy(to, from) => ctx.array_copy(b, to, from),
+    // Calls
+    .Call(sym) => ctx.direct_call(b, sym),
+    .CallRef(ty) => ctx.value_call(b, ty),
+    .CallIndirect(_, _) => unsupported("call_indirect"),
+    .ReturnCall(sym) => if sym == ctx.name {
+      ctx.call_itself(b)
+    } else {
+      ctx.tail_call(b, ctx.signatures.func_signature(sym), ctx.called(b, sym))
+    },
+    .ReturnCallRef(ty) => ctx.tail_call(
+      b,
+      ctx.signatures.type_signature(ty),
+      ctx.called_value(b, ty),
+    ),
+    // Control flow
+    .Drop => b.drop_operands(1),
+    .Return => ctx.return_operands(b),
+    .Unreachable => b.leave("tw_trap(\"unreachable\");"),
+    .Nop => b,
+    .If(ty, yes, no) => ctx.if_else(b, ty, yes, no),
+    .Block(label, ty, body) => ctx.block(b, label, ty, body),
+    .Loop(label, ty, body) => ctx.loop(b, label, ty, body),
+    .Br(label) => {
+      target := ctx.label_of(label)
+      b.mark_jump(target).leave("goto ${target};")
+    },
+    .BrIf(label) => {
+      target := ctx.label_of(label)
+      b.mark_jump(target).drop_operands(1).line("if (${b.peek(0).expr.text()}) goto ${target};")
+    },
+    .BrTable(labels, default) => ctx.jump_table(b, labels, default),
+    // Linear memory
+    .I32Load8U(_, offset) => ctx.load(b, "uint8_t", offset, .I32),
+    .I32Store8(_, offset) => store(b, "uint8_t", offset),
+    .I32Load(_, offset) => ctx.load(b, "int32_t", offset, .I32),
+    .I32Store(_, offset) => store(b, "int32_t", offset),
+    .I64Load(_, offset) => ctx.load(b, "int64_t", offset, .I64),
+    .I64Store(_, offset) => store(b, "int64_t", offset),
+    .F64Load(_, offset) => ctx.load(b, "double", offset, .F64),
+    .F64Store(_, offset) => store(b, "double", offset),
+    .MemoryGrow => ctx.stored_call(b, 1, "tw_memory_grow", .I32),
+    .MemorySize => b.push_stored(
+      ts,
+      .Cast("int32_t", .Infix(">>", .Name("tw_memory_size"), number(16))),
+      .I32,
+    ),
+    // Without effect on the program
+    .SpanMark(at) => {
+      b.span = at
+      b
+    },
+    .Unlikely => {
+      b.unlikely = true
+      b
+    },
+  }
+}
+
+// `module` has already refused a program with one of these.
+fn unsupported(instr: String) Never {
+  error("C backend: no support for ${instr}")
+}
+
+/// The name of the first instruction in `body` that has no C, if any.
+pub fn unsupported_instr(body: Vector<Instr>) String? {
+  for instr in body {
+    found: String? = case instr {
+      .F64ReinterpretI32 => .Some("f64.reinterpret_i32"),
+      .CallIndirect(_, _) => .Some("call_indirect"),
+      _ => unsupported_instr(inside(instr)),
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+
+/// Starts the body of the function that `ctx` is about, and ends it.
+pub fn function_body(ctx: Context, body: Vector<Instr>) Body {
+  b := ctx.instrs(body, empty_body())
+  if b.live and ctx.signature.results != "" {
+    ctx.return_operands(b)
+  } else {
+    b
+  }
+}
+
+/// The declarations of the locals after the parameters.
+pub fn local_lines(ctx: Context, params: Int) Vector<String> {
+  collect i in params..ctx.locals.len() {
+    "  ${type_of_letter(ctx.types.letter(ctx.locals[i]))} ${local_name(i)} = 0;"
+  }
+}

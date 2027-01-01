@@ -3,32 +3,34 @@
 //! Consumes ResolvedEnv + Module AST, produces TypeMap + diagnostics.
 //! InferCtx is threaded functionally through every call; updates use COW field mutation.
 
-use @std.date
+use @std.time
 
-use lib.source.diagnostics.{DiagKind, error_with_help, has_errors}
+use lib.source.diagnostics.{DiagKind, ErrorDiag, TextProblem, error_with_help, has_errors}
 use lib.source.rewrite
 use lib.source.rewrite.{Rewrite}
+use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
   BinOp, Block, BreakStmt, CaseArm, CaseEnd, CollectExpr, CondArm, ContinueStmt, DeferStmt, Expr,
   ForStmt, FunctionDecl, LetPatternStmt, LetStmt, Module, Param, Pattern, RecordEntry, ReturnStmt,
-  Stmt, StringPart, TypeExpr, UnOp, expr_starts, logical_chain, pattern_leaf_idents,
-  pattern_variables, punned_value, rebinds_of, returns_early,
+  Stmt, StringPart, TypeExpr, UnOp, rebinds_of,
 }
 use .builtin_refs
 use .case_coverage.{CoverageCtx}
+use .check_result.{CheckResult, IterableLoweringInfo, IterableLoweringKind, MethodCallInfo}
 use .contracts.{BuiltinContract, ContractMethodRequirement, ContractType}
 use .dict_keys.{has_unsupported_key, key_errors, written_errors}
 use .equality.{is_eq_signature}
+use .function_id.{FunctionId, builtin_function, builtin_module}
 use .graph_scc.{strongly_connected}
-use .lint.{LintFinding}
-use .mono_type.{MonoType, TypeId, type_key}
-use .needs.{Body, FunctionUse}
+use .lint_finding.{LintFinding}
+use .mono_type.{MonoType, TypeId}
+use .needs.{FunctionUse}
 use .resolver.{
   FunctionSig, ResolvedEnv, ResolvedField, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant,
   inferred_type_param, is_inferred_type_param, is_tuple_type_name, module_display_name,
-  plain_resolved_type_params, resolved_type_param_names, shown_function_name,
+  plain_resolved_type_params, resolved_type_param_names,
 }
 use .type_growth
 use .type_util.{subst_type_params, type_parts}
@@ -47,8 +49,8 @@ type InferCtx = .{
   unreached_proofs: Vector<UnreachedProof>,
   // Such types that are the result of a function.
   unreached_results: Vector<MonoType>,
-  // Interpolated expressions whose type was not known yet.
-  open_interpolations: Dict<Int, Expr>,
+  // Values that become text and whose type was not known yet, by expression. See `check_shown`.
+  open_interpolations: Dict<Int, ShownValue>,
   // Operators whose operand types are not known yet. See `synth_operator`.
   open_operators: Vector<OpenOperator>,
   // How many types were known when all of them were last checked.
@@ -62,7 +64,7 @@ type InferCtx = .{
   short_forms: Vector<ShortForm>,
   // The unknown types of integer literals: each is `Int` or `Byte`. See `await_literal`.
   literal_types: Dict<Int, Bool>,
-  // Functions of this module whose result type its own body does not tell in full.
+  // Functions whose result type their own body does not tell in full, by `open_key`. Those of other modules are in `env.open_results`.
   open_functions: Dict<String, OpenKind>,
   // The uses of such functions.
   open_calls: Vector<OpenCall>,
@@ -82,7 +84,8 @@ type InferCtx = .{
   pub_names: Dict<String, Bool>,
   method_calls: Dict<Int, MethodCallInfo>,
   // How to turn an interpolated expression into a `String`, by its id. The expression can be
-  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
+  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`. For the operand of
+  // a `try` in a test, it is how to turn its error into one.
   interpolations: Dict<Int, MethodCallInfo>,
   // The functions that expressions name, by the id of the expression.
   uses: Dict<Int, FunctionUse>,
@@ -98,6 +101,8 @@ type InferCtx = .{
   dropped: Dict<Int, Bool>,
   // The types of values that are not used, if they were not known at that point.
   dropped_types: Vector<MonoType>,
+  // The places of values, by id, that are not used and are a `Result`, or can turn out to be one.
+  dropped_results: Dict<Int, Span>,
   // Review (twk lint): only populated when lint_mode is on (off for build/check).
   lint_mode: Bool,
   rewrites: Vector<Rewrite>,
@@ -123,9 +128,19 @@ pub type ShortForm = .{
 // The innermost function or `defer` around the expression that is checked. The variables in
 // `locals` before the scope `first` are bound outside of it. It captures their values, so an
 // assignment cannot rebind them.
-pub type Boundary = .{ first: Int, kind: BoundaryKind }
+pub type Boundary = .{ first: Int, kind: BoundaryKind, errors: TryErrors }
 
 pub type BoundaryKind = { Function, Defer }
+
+/// What a `try` does with an error. A function returns it to its caller. A test and the top-level statements
+/// have none, so they end there and the error is shown. A test also fails at `.None`: who reads the report has the
+/// source, and the line shows what was missing. Who runs a program does not, so there `.None` is an error of the compiler.
+pub type TryErrors = { Returned, FailsTest, EndsProgram }
+
+// A value that becomes text, and where: in a string, or in the report about a test.
+type ShownValue = .{ span: Span, ty: MonoType, place: ShownIn }
+
+type ShownIn = { String, Report }
 
 // An operator that is checked, or checked again, once more is known of its operands. One with a
 // single operand has it on both sides.
@@ -164,7 +179,12 @@ pub type OpenKind = {
   Failed,
 }
 
-pub type OpenCall = .{ name: String, type_args: Vector<MonoType>, ret: MonoType, span: Span }
+pub type OpenCall = .{
+  function: FunctionId,
+  type_args: Vector<MonoType>,
+  ret: MonoType,
+  span: Span,
+}
 
 pub type Unreached = .{
   ty: MonoType,
@@ -189,89 +209,11 @@ pub type ValueBounds = .{
   scope: Vector<ResolvedTypeParam>,
 }
 
-pub type MethodCallInfo = .{
-  func_name: String,
-  has_receiver: Bool,
-  contract: BuiltinContract?,
-  method_name: String,
-}
-
-// How a `for`/`collect` iterable should be lowered. The checker already knows
-// the iteration mode after type-checking, so it records that decision once here
-// (keyed by the iterable expression id) instead of leaving lowering to re-derive
-// it from the receiver's `Var(_)` shape and the `method_calls` side channel.
-pub type IterableLoweringKind = {
-  ConcreteIndexed,
-  Dict,
-  Range,
-  Iterator,
-  IndexReadContract,
-  IntoIteratorContract,
-}
-
-/// `index_ty` is the type of the second variable of a loop, if it has one.
-pub type IterableLoweringInfo = .{
-  elem_ty: MonoType,
-  index_ty: MonoType,
-  kind: IterableLoweringKind,
-}
-
 type SynthOut = .{ ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind> }
 
 type CheckOut = .{ ctx: InferCtx, diags: Vector<DiagKind> }
 
 type UnifyOut = .{ ctx: InferCtx, diags: Vector<DiagKind> }
-
-pub type CheckResult = .{
-  type_map: Dict<Int, MonoType>,
-  env: ResolvedEnv,
-  diagnostics: Vector<DiagKind>,
-  // Errors that count only if there is no other one in the module or, for an import cycle, in
-  // any module of it. That can be the reason for an unknown result type of an imported function
-  // or for a type that a `Dict` cannot hash.
-  follow_ups: Vector<DiagKind>,
-  method_calls: Dict<Int, MethodCallInfo>,
-  // How to turn an interpolated expression into a `String`, by its id. The expression can be
-  // a method call of its own, as `c[0]` is for a `c: C` with `C: IndexRead<E>`.
-  interpolations: Dict<Int, MethodCallInfo>,
-  uses: Dict<Int, FunctionUse>,
-  // Added by `body_needs`.
-  bodies: Vector<Body>,
-  pub_values: Dict<String, MonoType>,
-  // For each `:=` or annotated binding at top level, keyed by its value expression:
-  // the declared type of every name it binds, left to right. Two bindings of one name
-  // whose types are equal carry the identical `MonoType` here, however the source
-  // spells them, and so does an imported value the name takes over.
-  top_level_types: Dict<Int, Vector<MonoType>>,
-  iterable_lowering: Dict<Int, IterableLoweringInfo>,
-  // Expressions, by id, that yield a function which never returns, with its own type.
-  // The recorded type of the expression can promise a result instead.
-  never_returning: Dict<Int, MonoType>,
-  unreached_rebinds: Dict<Int, Bool>,
-  // The values, by id, that are evaluated and then dropped, although they are at the end of a
-  // branch, an arm, a block or a body.
-  dropped: Dict<Int, Bool>,
-  rewrites: Vector<Rewrite>,
-  lints: Vector<LintFinding>,
-  // For `twk lint` only: the expressions whose value is not used, some of them more than once.
-  unused_values: Vector<Expr>,
-  timing: CheckTiming,
-}
-
-/// Per-module typecheck sub-phase timing, populated by `check` and aggregated by
-/// the frontend driver on cache misses. Splits the checker's pass structure so a
-/// grown typecheck bucket can be attributed to top-level inference, function-body
-/// inference, or the whole-`type_map` finalize zonk sweep. `subst_size` and
-/// `type_map_entries` snapshot the substitution table and finalize workload as
-/// cheap proxies for substitution / normalization cost.
-pub type CheckTiming = .{
-  setup: Float,
-  toplevel: Float,
-  bodies: Float,
-  finalize: Float,
-  subst_size: Int,
-  type_map_entries: Int,
-}
 
 // ── Context helpers ─────────────────────────────────────────────────
 fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bool) InferCtx {
@@ -281,7 +223,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     env,
     module_aliases,
     locals: [Dict.new()],
-    boundary: .{ first: 0, kind: .Function },
+    boundary: .{ first: 0, kind: .Function, errors: .EndsProgram },
     subst,
     unreached: [],
     unreached_proofs: [],
@@ -314,6 +256,7 @@ fn empty_ctx(env: ResolvedEnv, module_aliases: Dict<String, Bool>, lint_mode: Bo
     unreached_rebinds: Dict.new(),
     dropped: Dict.new(),
     dropped_types: [],
+    dropped_results: Dict.new(),
     lint_mode,
     rewrites: [],
     lints: [],
@@ -333,7 +276,11 @@ fn pop_scope(ctx: InferCtx) InferCtx {
 
 // What is bound from here on is bound inside a function or `defer`, all else outside of it.
 fn enter(ctx: InferCtx, kind: BoundaryKind) InferCtx {
-  ctx.boundary = .{ first: ctx.locals.len(), kind }
+  errors := case kind {
+    .Function => TryErrors.Returned,
+    .Defer => ctx.boundary.errors,
+  }
+  ctx.boundary = .{ first: ctx.locals.len(), kind, errors }
   ctx
 }
 
@@ -528,8 +475,8 @@ fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     fn(ids: Vector<Int>, need) { metas_of(zonk(need.ty, ctx.subst), ids) },
   )
 
-  for id in ctx.open_interpolations.keys() {
-    proved = metas_of(zonk(ctx.type_map[id].unwrap_or(.Never), ctx.subst), proved)
+  for value in ctx.open_interpolations.values() {
+    proved = metas_of(zonk(value.ty, ctx.subst), proved)
   }
 
   for ty in ctx.unreached_results {
@@ -573,7 +520,7 @@ fn settle_unreached(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     case satisfies_contract(need.ty, need.contract, ctx) {
       .Ok(next_ctx) => ctx = next_ctx,
       .Err(reason) => {
-        key := "${need.span.start}:${need.span.end}:${need.contract.name()}"
+        key := "${need.span.start()}:${need.span.end()}:${need.contract.name()}"
 
         if !reported.has(key) {
           reported[key] = true
@@ -808,8 +755,8 @@ fn open_results(ctx: InferCtx) Vector<Int> {
     .keys()
     .fold(
       used,
-      fn(ids: Vector<Int>, name) {
-        case ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+      fn(ids: Vector<Int>, key) {
+        case ctx.result_of_open(key) {
           .Some(ty) => metas_of(zonk(ty, ctx.subst), ids),
           .None => ids,
         }
@@ -838,7 +785,7 @@ fn finish_generic_result(
     r.ctx.open_functions[name] = .Failed
 
     for call in r.ctx.open_calls {
-      if call.name == name {
+      if r.ctx.open_key(call.function) == name {
         r.ctx = .note_unreached(call.ret, call.span)
       }
     }
@@ -881,15 +828,44 @@ fn link_uses(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   .{ ctx, diags }
 }
 
+// What stands for a function in `open_functions`: its name if the module declares it.
+fn open_key(ctx: InferCtx, id: FunctionId) String {
+  if id.module == ctx.env.module_path {
+    id.name
+  } else {
+    id.key()
+  }
+}
+
+fn open_kind(ctx: InferCtx, id: FunctionId) OpenKind? {
+  if ctx.open_functions.len() == 0 {
+    return .None
+  }
+
+  ctx.open_functions[ctx.open_key(id)]
+}
+
+// The result type of the function that `key` stands for in `open_functions`.
+fn result_of_open(ctx: InferCtx, key: String) MonoType? {
+  sig := case ctx.env.functions[key] {
+    .Some(own) => own,
+    .None => {
+      id := try ctx.env.open_results.find(fn(id) { id.key() == key })
+      try ctx.env.signature_of(id)
+    },
+  }
+  sig.ret
+}
+
 // The type of the use `call` if its function has a result type of its own for each use, and
 // that type is known in full.
 fn known_result_at(ctx: InferCtx, call: OpenCall) MonoType? {
-  case try ctx.open_functions[call.name] {
+  case try ctx.open_kind(call.function) {
     .PerUse => {},
     _ => return .None,
   }
 
-  sig := try ctx.env.lookup_function(call.name)
+  sig := try ctx.env.signature_of(call.function)
   ret := zonk(try sig.ret, ctx.subst)
 
   if contains_meta(ret) {
@@ -902,7 +878,7 @@ fn known_result_at(ctx: InferCtx, call: OpenCall) MonoType? {
 // Remember what the body of `name` left open in its result type.
 fn note_open_result(ctx: InferCtx, name: String) InferCtx {
   if ctx.open_functions.has(name) {
-    case ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+    case ctx.result_of_open(name) {
       .Some(ret) => ctx.left_open[name] = metas_of(
         zonk(ret, ctx.subst),
         ctx.left_open[name].unwrap_or([]),
@@ -921,7 +897,7 @@ fn check_open_calls(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   wrong: Dict<String, Bool> = Dict.new()
 
   for call in ctx.open_calls {
-    sig := case ctx.env.lookup_function(call.name) {
+    sig := case ctx.env.signature_of(call.function) {
       .Some(sig) => sig,
       .None => continue,
     }
@@ -929,7 +905,7 @@ fn check_open_calls(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     u := ctx.unify(ty, call.ret, call.span, diags)
 
     if u.diags.len() > diags.len() and vars_of(zonk(ty, ctx.subst), []).len() > 0 {
-      wrong[call.name] = true
+      wrong[ctx.open_key(call.function)] = true
     } else {
       ctx = u.ctx
       diags = u.diags
@@ -937,32 +913,33 @@ fn check_open_calls(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   }
 
   for call in ctx.open_calls {
-    if ctx.open_functions[call.name] == .Some(.Failed) {
+    key := ctx.open_key(call.function)
+
+    if ctx.open_functions[key] == .Some(.Failed) {
       continue
     }
 
-    sig := case ctx.env.lookup_function(call.name) {
+    sig := case ctx.env.signature_of(call.function) {
       .Some(sig) => sig,
       .None => continue,
     }
     from_uses := if sig.type_params.len() == 0 {
       [sig.ret.unwrap_or(.Void)]
     } else {
-      ctx.left_open[call.name].unwrap_or([]).map(fn(id) { MonoType.MetaVar(id) })
+      ctx.left_open[key].unwrap_or([]).map(fn(id) { MonoType.MetaVar(id) })
     }
 
-    if wrong[call.name] == .Some(true)
-      or from_uses.any(fn(ty) { contains_type_var(zonk(ty, ctx.subst)) }) {
-      ctx.open_functions[call.name] = .Failed
-      diags = .append(call.unknown_result())
+    if wrong[key] == .Some(true) or from_uses.any(fn(ty) { contains_type_var(zonk(ty, ctx.subst)) }) {
+      ctx.open_functions[key] = .Failed
+      diags = .append(ctx.unknown_result(call))
     }
   }
 
   .{ ctx, diags }
 }
 
-fn unknown_result(call: OpenCall) DiagKind {
-  name := shown_function_name(call.name)
+fn unknown_result(ctx: InferCtx, call: OpenCall) DiagKind {
+  name := ctx.env.shown_function_name(call.function)
   error_with_help(
     call.span,
     "the body of `${name}` does not tell its result type",
@@ -970,11 +947,11 @@ fn unknown_result(call: OpenCall) DiagKind {
   )
 }
 
-// Errors at the first use of each function in `names`.
-fn first_uses(ctx: InferCtx, names: Vector<String>) Vector<DiagKind> {
-  collect name in names {
-    case ctx.open_calls.find(fn(call) { call.name == name }) {
-      .Some(call) => call.unknown_result(),
+// Errors at the first use of each of the `functions`.
+fn first_uses(ctx: InferCtx, functions: Vector<FunctionId>) Vector<DiagKind> {
+  collect id in functions {
+    case ctx.open_calls.find(fn(call) { call.function == id }) {
+      .Some(call) => ctx.unknown_result(call),
       .None => continue,
     }
   }
@@ -1800,7 +1777,7 @@ fn builtin_contract_satisfied_by_primitive(ty: MonoType, contract: BuiltinContra
 }
 
 fn silent_unify(ctx: InferCtx, a: MonoType, b: MonoType) InferCtx? {
-  u := ctx.unify(a, b, .{ file_id: 0, start: 0, end: 0 }, [])
+  u := ctx.unify(a, b, span.new(0, 0, 0), [])
 
   if u.diags.len() > 0 {
     return .None
@@ -1820,10 +1797,9 @@ fn fit_contract_method(
   ctx: InferCtx,
   elem_hint: MonoType?,
 ) Result<FittingMethod, String> {
-  fn_name := try resolve_method_func_name(ty, req.method_name, ctx.env).ok_or(
-    "missing ${req.requirement_text()}",
-  )
-  sig := try ctx.env.lookup_registered_function(fn_name).ok_or("missing ${req.requirement_text()}")
+  sig := try ctx.env
+    .method_signature(ty, req.method_name)
+    .ok_or("missing ${req.requirement_text()}")
   inst := instantiate_declared(sig, ctx)
 
   if inst.params.len() != req.params.len() {
@@ -1986,12 +1962,7 @@ fn try_auto_derive_eq(ty: MonoType, ctx: InferCtx, active: Dict<String, Bool>) R
 }
 
 fn has_eq_witness(ctx: InferCtx, ty: MonoType) Bool {
-  fn_name := case resolve_method_func_name(ty, "eq", ctx.env) {
-    .Some(name) => name,
-    .None => return false,
-  }
-
-  case ctx.env.lookup_registered_function(fn_name) {
+  case ctx.env.method_signature(ty, "eq") {
     .Some(sig) => is_eq_signature(sig, ty),
     .None => false,
   }
@@ -2045,7 +2016,7 @@ fn prove_contract(
   }
 
   // Types of two modules can have the same name, so the key uses their ids.
-  base_key := "${type_key(zonked)}::${contract.name()}"
+  base_key := "${zonked.type_key()}::${contract.name()}"
 
   // Parameterized contracts (IndexRead<E> / IndexWrite<E> / IntoIterator<E>)
   // must cache per element type: a bare `ty::contract` key cannot tell
@@ -2069,7 +2040,7 @@ fn prove_contract(
     .None => !contains_type_var(zonked),
   }
   cache_key := case elem_zonked {
-    .Some(zh) => "${base_key}::${type_key(zh)}",
+    .Some(zh) => "${base_key}::${zh.type_key()}",
     .None => base_key,
   }
 
@@ -2320,11 +2291,18 @@ fn check_instantiated_bounds(
   ctx: InferCtx,
   diags: Vector<DiagKind>,
 ) CheckOut {
-  check_resolved_type_param_bounds(sig.name, sig.type_params, type_args, error_span, ctx, diags)
+  check_resolved_type_param_bounds(
+    .Function(sig.id),
+    sig.type_params,
+    type_args,
+    error_span,
+    ctx,
+    diags,
+  )
 }
 
 fn note_use(ctx: InferCtx, expr_id: Int, sig: FunctionSig, type_args: Vector<MonoType>) InferCtx {
-  ctx.uses[expr_id] = .{ name: sig.name, type_args }
+  ctx.uses[expr_id] = .{ function: sig.id, type_args }
   ctx
 }
 
@@ -2372,8 +2350,18 @@ fn bound_elem_hint(
   .Some(subst_vars(bound_type_args[0], build_var_map(type_params, type_args)))
 }
 
+// What has the type parameters with the bounds.
+type BoundsOwner = { Function(FunctionId), Type(String) }
+
+fn owner_name(ctx: InferCtx, owner: BoundsOwner) String {
+  case owner {
+    .Function(id) => ctx.env.shown_function_name(id),
+    .Type(name) => name,
+  }
+}
+
 fn check_resolved_type_param_bounds(
-  owner_name: String,
+  owner: BoundsOwner,
   params: Vector<ResolvedTypeParam>,
   type_args: Vector<MonoType>,
   error_span: Span,
@@ -2399,7 +2387,7 @@ fn check_resolved_type_param_bounds(
                 span: error_span,
                 ty: ctx.type_as_written(ty),
                 contract,
-                owner: "${shown_function_name(owner_name)}<${next.param.name}: ${contract}>",
+                owner: "${ctx.owner_name(owner)}<${next.param.name}: ${contract}>",
                 reason,
               },
             ),
@@ -2460,7 +2448,7 @@ fn check_type_instantiation_bounds(
 
       case def {
         .Record(name, type_params, _) => check_resolved_type_param_bounds(
-          name,
+          .Type(name),
           type_params,
           type_args,
           error_span,
@@ -2468,7 +2456,7 @@ fn check_type_instantiation_bounds(
           cur_diags,
         ),
         .Sum(name, type_params, _) => check_resolved_type_param_bounds(
-          name,
+          .Type(name),
           type_params,
           type_args,
           error_span,
@@ -2477,7 +2465,7 @@ fn check_type_instantiation_bounds(
         ),
         .Alias(name, type_params, target) => {
           own_r := check_resolved_type_param_bounds(
-            name,
+            .Type(name),
             type_params,
             type_args,
             error_span,
@@ -2559,7 +2547,7 @@ type InstOut = .{
 fn instantiate(sig: FunctionSig, ctx: InferCtx, span: Span) InstOut {
   inst := instantiate_declared(sig, ctx)
 
-  kind := case ctx.open_functions[sig.name] {
+  kind := case ctx.open_kind(sig.id) {
     .Some(kind) => kind,
     .None => return inst,
   }
@@ -2585,7 +2573,9 @@ fn instantiate(sig: FunctionSig, ctx: InferCtx, span: Span) InstOut {
     .Shared => {},
   }
 
-  inst.ctx.open_calls = .append(.{ name: sig.name, type_args: inst.type_args, ret: inst.ret, span })
+  inst.ctx.open_calls = .append(
+    .{ function: sig.id, type_args: inst.type_args, ret: inst.ret, span },
+  )
   inst
 }
 
@@ -2612,7 +2602,7 @@ fn instantiate_declared(sig: FunctionSig, ctx: InferCtx) InstOut {
     var_map[tp.name] = m.ty
     inst_type_args = .append(m.ty)
 
-    if is_inferred_type_param(tp) {
+    if tp.is_inferred_type_param() {
       cur_ctx.inferred_args = .append(m.ty)
     }
   }
@@ -2800,7 +2790,7 @@ fn open_rebound(ctx: InferCtx, stmt: Stmt, rest: fn() Vector<Stmt>, tail: Expr?)
 fn is_stopping_function(ctx: InferCtx, value: Expr) Bool {
   case value.kind {
     .Closure(_, .Some(ret), _) => resolve_annotation(ret, ctx, []).ty == .Never,
-    .Closure(_, .None, body) => block_diverges(body, ctx) and !returns_early(body),
+    .Closure(_, .None, body) => block_diverges(body, ctx) and !body.returns_early(),
     _ => case ctx.named_type(value) {
       .Some(.Function(_, .Never)) => true,
       _ => false,
@@ -3054,7 +3044,7 @@ fn synth_call(
           bounds_r := check_instantiated_bounds(sig, inst.type_args, s, call_r.ctx, call_r.diags)
           out_ctx := bounds_r.ctx
             .note_use(callee.id, sig, inst.type_args)
-            .maybe_inherent_rewrite(call_span, name, name, inst.params, args)
+            .maybe_inherent_rewrite(call_span, sig, name, inst.params, args)
           .{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags }
         },
         .None => synth_call_general(callee, args, call_id, s, clean_ctx, diags, call_expected),
@@ -3216,30 +3206,34 @@ fn method_owner_name(base_ty: MonoType, env: ResolvedEnv) String? {
   }
 }
 
-/// Rewrite R1: if `ctx.lint_mode` and the free-function call could be written in
-/// receiver-method form resolving to the *same* function, record a rewrite.
+/// Rewrite R1: if `ctx.lint_mode` and the call of a function of another module could be
+/// written in receiver-method form resolving to the *same* function, record a rewrite.
+/// A method needs no import and no name of a module, which is no gain within a module.
+/// Neither does it read better if no argument is more of a receiver than the others: `Int.max(0, n)`.
 /// `params`/`args` are the resolved call's parameters and argument expressions;
 /// `call_span` covers the whole call, without parentheses around it. Fails
-/// closed — no rewrite unless the inherent form provably maps to `fn_name` and
+/// closed — no rewrite unless the inherent form provably maps to `sig` and
 /// the receiver is postfix-atomic.
 fn maybe_inherent_rewrite(
   ctx: InferCtx,
   call_span: Span,
-  method: String,
-  fn_name: String,
+  sig: FunctionSig,
+  called_as: String,
   params: Vector<MonoType>,
   args: Vector<Expr>,
 ) InferCtx {
   if !ctx.lint_mode or args.len() < 1 or params.len() < 1 {
     return ctx
   }
-
-  resolves := case resolve_method_func_name(params[0], method, ctx.env) {
-    .Some(n) => n == fn_name,
-    .None => false,
+  method := case name_elsewhere(ctx.env, sig, called_as) {
+    .Some(n) => n,
+    .None => return ctx,
+  }
+  if makes_a_value(method) or has_equal_arguments(params) {
+    return ctx
   }
 
-  if !resolves {
+  if ctx.env.method_of(params[0], method) != .Some(sig.id) {
     return ctx
   }
 
@@ -3253,30 +3247,55 @@ fn maybe_inherent_rewrite(
   // one call site yields at most one rewrite.
   for existing in ctx.rewrites {
     case existing {
-      .InherentMethodCall(e) => if e.span.start == call_span.start and e.span.end == call_span.end {
+      .InherentMethodCall(e) => if e.span.start() == call_span.start()
+        and e.span.end() == call_span.end() {
         return ctx
       },
     }
   }
   second_start: Int? = if args.len() >= 2 {
-    .Some(args[1].span.start)
+    .Some(args[1].span.start())
   } else {
     .None
   }
   rw := Rewrite.InherentMethodCall(.{
     span: call_span,
     method,
-    arg0_start: arg0.span.start,
-    arg0_end: arg0.span.end,
+    arg0_start: arg0.span.start(),
+    arg0_end: arg0.span.end(),
     second_start,
   })
   ctx.rewrites = .append(rw)
   ctx
 }
 
-/// Lint L2: flag a statement-position expression whose value is a `Result` or
-/// `Option` that is silently dropped (in `lint_mode`). `try`/`case`/binding all
-/// change the type away from Result/Option, so they never reach here.
+// The name of a function in its own module without that of an extern block, if it is another module than this. An import can give it another
+// name here.
+fn name_elsewhere(env: ResolvedEnv, sig: FunctionSig, called_as: String) String? {
+  name := cond {
+    // Builtins are always called with their type: `String.len(s)`.
+    sig.id.module == builtin_module => called_as,
+    sig.id.module != env.module_path => sig.id.name,
+    sig.extern_module.is_some() or !called_as.contains(".") => return .None,
+    _ => called_as,
+  }
+  name.split(".").last()
+}
+
+// Whether a function of this name makes a new value out of its argument, which then is no receiver: `parser.new(limits)`.
+fn makes_a_value(name: String) Bool {
+  name == "new" or name == "from" or name.starts_with("from_")
+}
+
+// Whether a function takes several arguments that are all of one type.
+fn has_equal_arguments(params: Vector<MonoType>) Bool {
+  params.len() > 1 and params.all(fn(p) { p.mono_eq(params[0]) })
+}
+
+/// Lint L2: flag a statement-position expression whose value is an `Option`
+/// that is silently dropped (in `lint_mode`). `try`/`case`/binding all
+/// change the type away from Option, so they never reach here. Neither does the value of
+/// a `defer`. A dropped `Result` is an error: see `errors_of_dropped_results`.
 ///
 /// Other values are only reported if computing them shows no effect: see `unused_values`.
 /// A call can have one, as `registry.add_file(...)` does.
@@ -3286,37 +3305,19 @@ fn maybe_unused_value(ctx: InferCtx, span: Span, ty: MonoType) InferCtx {
   }
 
   message := case zonk(ty, ctx.subst) {
-    .Result(_, _) => "ignored `Result`: a possible error is discarded — handle it (`try`, `case`, `.ok_or`) or bind it",
     .Optional(_) => "ignored `Option`: a possible `None` is discarded — handle it (`try`, `case`) or bind it",
     _ => return ctx,
   }
 
   // Dedup by span across the checker's multiple passes.
   for existing in ctx.lints {
-    if existing.span.start == span.start
-      and existing.span.end == span.end and existing.rule == "unused-must-use" {
+    if existing.span.start() == span.start()
+      and existing.span.end() == span.end() and existing.rule == "unused-must-use" {
       return ctx
     }
   }
   ctx.lints = .append(.{ span, message, rule: "unused-must-use", edits: [] })
   ctx
-}
-
-fn resolve_method_func_name(base_ty: MonoType, method_name: String, env: ResolvedEnv) String? {
-  case base_ty {
-    .Int => env.lookup_method("Int", method_name),
-    .Float => env.lookup_method("Float", method_name),
-    .Bool => env.lookup_method("Bool", method_name),
-    .Byte => env.lookup_method("Byte", method_name),
-    .String => env.lookup_method("String", method_name),
-    .Vector(_) => env.lookup_method("Vector", method_name),
-    .Dict(_, _) => env.lookup_method("Dict", method_name),
-    .Optional(_) => env.lookup_method("Option", method_name),
-    .Result(_, _) => env.lookup_method("Result", method_name),
-    .Named(tid, _) => env.lookup_type_method(tid, method_name),
-    .ExternRef(tid) => env.lookup_type_method(tid, method_name),
-    _ => .None,
-  }
 }
 
 fn builtin_sig(
@@ -3327,7 +3328,7 @@ fn builtin_sig(
   ret: MonoType,
 ) FunctionSig {
   .{
-    name,
+    id: builtin_function(name),
     type_params: plain_resolved_type_params(type_params),
     param_names,
     params,
@@ -3385,11 +3386,7 @@ fn lookup_method_sig(base_ty: MonoType, method_name: String, env: ResolvedEnv) F
     .None => {},
   }
 
-  fn_name := case resolve_method_func_name(base_ty, method_name, env) {
-    .Some(name) => name,
-    .None => return .None,
-  }
-  env.lookup_registered_function(fn_name)
+  env.method_signature(base_ty, method_name)
 }
 
 /// An error if the source names a method that another module keeps to itself.
@@ -3504,13 +3501,13 @@ fn try_synth_module_qualified_value(
   diags: Vector<DiagKind>,
 ) SynthOut? {
   type_name := ctx.env.static_owner(alias)
-  fn_name := case ctx.env.lookup_method(type_name, method_name) {
-    .Some(name) => name,
+  function := case ctx.env.lookup_method(type_name, method_name) {
+    .Some(id) => id,
     .None => {
       qualified := "${type_name}.${method_name}"
 
-      case ctx.env.lookup_function(qualified) {
-        .Some(_) => qualified,
+      case ctx.env.function_bindings[qualified] {
+        .Some(id) => id,
         .None => {
           // Check for an imported module-level value binding.
           case ctx.env.value_bindings[qualified] {
@@ -3523,7 +3520,7 @@ fn try_synth_module_qualified_value(
   }
   sig := case builtin_type_method_sig(type_name, method_name) {
     .Some(found) => found,
-    .None => case ctx.env.lookup_registered_function(fn_name) {
+    .None => case ctx.env.signature_of(function) {
       .Some(found) => found,
       .None => return .None,
     },
@@ -3557,21 +3554,14 @@ fn try_synth_module_qualified_call(
   call_expected: MonoType?,
 ) SynthOut? {
   type_name := ctx.env.static_owner(alias)
-  fn_name := case ctx.env.lookup_method(type_name, method_name) {
-    .Some(name) => name,
-    .None => {
-      // For extern namespaces, look up directly as qualified name
-      qualified := "${type_name}.${method_name}"
 
-      case ctx.env.lookup_function(qualified) {
-        .Some(_) => qualified,
-        .None => return .None,
-      }
-    },
-  }
+  // For extern namespaces, the name with that of the block is bound.
+  function := try ctx.env
+    .lookup_method(type_name, method_name)
+    .or_else(fn() { ctx.env.function_bindings["${type_name}.${method_name}"] })
   sig := case builtin_type_method_sig(type_name, method_name) {
     .Some(s) => s,
-    .None => case ctx.env.lookup_registered_function(fn_name) {
+    .None => case ctx.env.signature_of(function) {
       .Some(s) => s,
       .None => return .None,
     },
@@ -3585,7 +3575,12 @@ fn try_synth_module_qualified_call(
   }
 
   pu := inst.ctx.pre_unify_return(inst.ret, call_expected, callee_span, diags)
-  meta := MethodCallInfo.{ func_name: fn_name, has_receiver: false, contract: .None, method_name }
+  meta := MethodCallInfo.{
+    function: .Some(function),
+    has_receiver: false,
+    contract: .None,
+    method_name,
+  }
   call_r := pu.ctx.check_instantiated_call(
     pu.diags,
     inst.params,
@@ -3598,7 +3593,7 @@ fn try_synth_module_qualified_call(
   bounds_r := check_instantiated_bounds(sig, inst.type_args, callee_span, call_r.ctx, call_r.diags)
   out_ctx := bounds_r.ctx
     .note_use(callee_id, sig, inst.type_args)
-    .maybe_inherent_rewrite(call_span, method_name, fn_name, inst.params, args)
+    .maybe_inherent_rewrite(call_span, sig, "${type_name}.${method_name}", inst.params, args)
   .Some(.{ ty: call_r.ty, ctx: out_ctx, diags: bounds_r.diags })
 }
 
@@ -3626,7 +3621,7 @@ fn try_synth_method_call(
       types := m.required_types(base_ty, br.ctx.env)
       pu := br.ctx.pre_unify_return(types.ret, call_expected, callee_span, br.diags)
       meta := MethodCallInfo.{
-        func_name: "",
+        function: .None,
         has_receiver: true,
         contract: .Some(m.contract),
         method_name,
@@ -3687,12 +3682,8 @@ fn try_synth_method_call(
 
   recv_u := cur_ctx.unify(base_ty, inst.params[0], base.span, cur_diags)
   expected_args := inst.params.slice(1, inst.params.len())
-  resolved_fn := case resolve_method_func_name(base_ty, method_name, recv_u.ctx.env) {
-    .Some(name) => name,
-    .None => method_name,
-  }
   meta := MethodCallInfo.{
-    func_name: resolved_fn,
+    function: .Some(recv_u.ctx.env.method_of(base_ty, method_name).unwrap_or(sig.id)),
     has_receiver: true,
     contract: .None,
     method_name,
@@ -3730,7 +3721,7 @@ fn try_synth_method_value(
     .Some(m) => {
       types := m.required_types(base_ty, ctx.env)
       ctx.method_calls[expr_id] = .{
-        func_name: "",
+        function: .None,
         has_receiver: true,
         contract: .Some(m.contract),
         method_name,
@@ -4288,7 +4279,7 @@ fn check_record_lit(
                 },
                 .None => {
                   // Punning: .{ name } means .{ name: name }
-                  vr := cur_ctx.check_part(punned_value(entry), field_ty, cur_diags)
+                  vr := cur_ctx.check_part(entry.punned_value(), field_ty, cur_diags)
                   cur_ctx = vr.ctx
                   cur_diags = vr.diags
                 },
@@ -4828,23 +4819,27 @@ fn check_closure(
 // A dropped value can have any type, and the arms and branches that give it need not agree on
 // one. So a dropped `if`, `case`, `cond` or block passes that on to its parts. A statement is
 // dropped, and so is the end of a body whose result is `Void`: they follow the same rule.
-type ValueUse = { Kept, Dropped }
+//
+// `Deferred` is the dropped value of a `defer`. It is the same, except that a `defer` cannot hand an error on to
+// anybody. So it may be a `Result`, and `unused-must-use` does not ask for an `Option`.
+type ValueUse = { Kept, Dropped, Deferred }
 
 fn synth_for(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   case value_use {
     .Kept => ctx.synth_part(expr, diags),
-    .Dropped => ctx.synth_dropped(expr, diags),
+    .Dropped => ctx.synth_dropped(expr, value_use, diags),
+    .Deferred => ctx.synth_dropped(expr, value_use, diags),
   }
 }
 
 // Check an expression whose value is not used and which is no statement by itself. The type is
 // `Never` if it does not complete, and `Void` otherwise.
-fn synth_dropped(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+fn synth_dropped(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   if !passes_value_on(expr) {
     ctx.dropped[expr.id] = true
   }
 
-  ctx.synth_statement(expr, diags)
+  ctx.synth_statement(expr, value_use, diags)
 }
 
 // Whether the value of `expr` is the one of a block or an arm in it.
@@ -4858,27 +4853,28 @@ fn passes_value_on(expr: Expr) Bool {
   }
 }
 
-fn synth_statement(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+// `value_use` is not `Kept`.
+fn synth_statement(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   r := case expr.kind {
-    .BlockExpr(block) => synth_block(block, .Dropped, ctx, diags),
+    .BlockExpr(block) => synth_block(block, value_use, ctx, diags),
     .If(cond_e, then_block, else_expr) => synth_if(
       cond_e,
       then_block,
       else_expr,
-      .Dropped,
+      value_use,
       expr.span,
       ctx,
       diags,
     ),
-    .Case(scrut, arms, end) => synth_case(scrut, arms, end, .Dropped, expr.span, ctx, diags),
-    .Cond(arms) => synth_cond(arms, .Dropped, expr.span, ctx, diags),
-    _ => return ctx.synth_unused(expr, diags),
+    .Case(scrut, arms, end) => synth_case(scrut, arms, end, value_use, expr.span, ctx, diags),
+    .Cond(arms) => synth_cond(arms, value_use, expr.span, ctx, diags),
+    _ => return ctx.synth_unused(expr, value_use, diags),
   }
   r.ctx = .set_type_map(expr.id, r.ty)
   r
 }
 
-fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
+fn synth_unused(ctx: InferCtx, expr: Expr, value_use: ValueUse, diags: Vector<DiagKind>) SynthOut {
   case expr.kind {
     .Array(elems) => if elems.len() == 0 {
       return ctx.failed(expr.span, dropped_form("[]", expr.span), diags)
@@ -4904,7 +4900,11 @@ fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
     _ => {},
   }
 
-  if !r.ctx.is_cell_update(expr) {
+  if value_use != .Deferred and can_be_result(ty) {
+    r.ctx.dropped_results[expr.id] = expr.span
+  }
+
+  if value_use != .Deferred and !r.ctx.is_cell_update(expr) {
     r.ctx = .maybe_unused_value(expr.span, ty)
   }
 
@@ -4915,12 +4915,37 @@ fn synth_unused(ctx: InferCtx, expr: Expr, diags: Vector<DiagKind>) SynthOut {
   .{ ty: .Void, ctx: r.ctx, diags: r.diags }
 }
 
-// `Cell.update` gives back what the program has just computed itself, so an `Option` or `Result`
+fn can_be_result(ty: MonoType) Bool {
+  case ty {
+    .Result(_, _) => true,
+    .MetaVar(_) => true,
+    _ => false,
+  }
+}
+
+// An error in a value that nobody looks at is lost. `types` has the type of each expression.
+fn errors_of_dropped_results(ctx: InferCtx, types: Dict<Int, MonoType>) Vector<DiagKind> {
+  collect id, span in ctx.dropped_results {
+    case types[id].unwrap_or(.Void) {
+      .Result(_, _) => error_with_help(
+        span,
+        "this `Result` is dropped, and with it the error that it can have",
+        [
+          "`try` hands the error on, and `case` handles it",
+          "to drop it on purpose, write `_ := ...`",
+        ],
+      ),
+      _ => continue,
+    }
+  }
+}
+
+// `Cell.update` gives back what the program has just computed itself, so an `Option`
 // from it tells nothing that could be missed.
 fn is_cell_update(ctx: InferCtx, expr: Expr) Bool {
   case expr.kind {
     .Call(callee, _) => case ctx.method_calls[callee.id] {
-      .Some(method) => method.func_name == "cell$update",
+      .Some(method) => method.function == .Some(builtin_function("cell$update")),
       .None => false,
     },
     _ => false,
@@ -4951,7 +4976,7 @@ fn synth_if(
   u := cr.ctx.unify(cr.ty, MonoType.Bool, cond_e.span, cr.diags)
 
   // Without an `else` there is no value.
-  if else_expr.is_none() {
+  if else_expr.is_none() and value_use == .Kept {
     value_use = .Dropped
   }
 
@@ -4965,8 +4990,8 @@ fn synth_if(
         return then_r.ctx.synth_for(else_e, value_use, then_r.diags)
       }
 
-      if value_use == .Dropped {
-        else_r := then_r.ctx.synth_dropped(else_e, then_r.diags)
+      if value_use != .Kept {
+        else_r := then_r.ctx.synth_dropped(else_e, value_use, then_r.diags)
         return .{ ty: .Void, ctx: else_r.ctx, diags: else_r.diags }
       }
 
@@ -5087,7 +5112,7 @@ fn synth_cond(
   has_default := has_cond_default(arms)
 
   // Without a last arm that always runs there is no value.
-  if !has_default {
+  if !has_default and value_use == .Kept {
     value_use = .Dropped
   }
 
@@ -5345,7 +5370,7 @@ fn check_case(
 fn check_pattern(pat: Pattern, expected: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   // Nothing is ever matched or bound here, so the pattern may have any shape.
   if expected == .Never {
-    for name in pattern_variables(pat) {
+    for name in pat.pattern_variables() {
       ctx = .bind_local(name, .Never)
     }
 
@@ -5519,7 +5544,7 @@ fn check_variant_pattern(
     },
     .Hidden(err) => {
       for sub in sub_pats {
-        for variable in pattern_variables(sub) {
+        for variable in sub.pattern_variables() {
           m := ctx.fresh_meta()
           ctx = m.ctx.note_failed(m.ty, s).bind_local(variable, m.ty)
         }
@@ -5532,7 +5557,7 @@ fn check_variant_pattern(
       case zonked {
         .MetaVar(_) => {
           for sub in sub_pats {
-            for variable in pattern_variables(sub) {
+            for variable in sub.pattern_variables() {
               m := ctx.fresh_meta()
               ctx = m.ctx.bind_local(variable, m.ty)
             }
@@ -5743,10 +5768,10 @@ fn check_exhaustiveness(
             has_more,
             gives_value: zonk(result, ctx.subst) != .Void,
             has_error: ctx.has_error_function(),
-            start: s.start,
+            start: s.start(),
             open: end.open,
             close: end.brace,
-            arm_starts: arms.map(fn(arm) { arm.span.start }),
+            arm_starts: arms.map(fn(arm) { arm.span.start() }),
             comma_at: end.comma_at,
           },
         },
@@ -6989,7 +7014,7 @@ fn synth_arith_op(op: BinOp, lhs: Expr, rhs: Expr, s: Span, ctx: InferCtx, diags
 // A long condition is one chain, and checking it in a loop keeps the stack flat. Browsers have
 // little of it.
 fn synth_bool_op(op: BinOp, lhs: Expr, rhs: Expr, ctx: InferCtx, diags: Vector<DiagKind>) SynthOut {
-  chain := logical_chain(op, lhs, rhs)
+  chain := op.logical_chain(lhs, rhs)
 
   for operand in chain.operands {
     r := ctx.synth(operand, diags)
@@ -7250,6 +7275,14 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
       r.ctx.synth_operator(.BitNot, r.ty, operand.span, r.ty, operand.span, s, r.diags)
     },
     .Try => {
+      if ctx.boundary.kind == .Defer {
+        return ctx.synth_try_in_defer(operand, s, diags)
+      }
+
+      if ctx.boundary.errors != .Returned {
+        return ctx.synth_try_outside(operand, s, diags)
+      }
+
       // Control-flow operands (if/case/cond/block) can't resolve bare
       // variant/.Ok/.Err literals in their branches under synth — the expected
       // type never reaches them. Check them against the enclosing Result/Option
@@ -7348,6 +7381,47 @@ fn synth_unary(op: UnOp, operand: Expr, s: Span, ctx: InferCtx, diags: Vector<Di
   }
 }
 
+// A `try` in a test or a top-level statement. Nothing is returned there, so the operand has any type of error, and each
+// `try` can have another one. All that the error has to do is become text.
+fn synth_try_outside(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+  r := ctx.synth(operand, diags)
+
+  case zonk(r.ty, r.ctx.subst) {
+    .Optional(inner) => {
+      if ctx.boundary.errors == .EndsProgram {
+        r.diags = .append(.Error(.TryWithoutError(.{ span: s })))
+      }
+
+      .{ ty: inner, ctx: r.ctx, diags: r.diags }
+    },
+    .Result(ok_ty, err_ty) => {
+      out := check_shown(
+        operand.id,
+        .{ span: operand.span, ty: err_ty, place: .Report },
+        r.ctx,
+        r.diags,
+      )
+      .{ ty: ok_ty, ctx: out.ctx, diags: out.diags }
+    },
+    .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
+    ty => r.ctx.failed(s, .Error(.TryOperandError(.{ span: s, ty })), r.diags),
+  }
+}
+
+fn synth_try_in_defer(ctx: InferCtx, operand: Expr, s: Span, diags: Vector<DiagKind>) SynthOut {
+  r := ctx.synth(operand, diags)
+  r.diags = .append(
+    cannot_leave_defer("try", s, "use `case`, or call a function that handles the error"),
+  )
+
+  case zonk(r.ty, r.ctx.subst) {
+    .Optional(inner) => .{ ty: inner, ctx: r.ctx, diags: r.diags },
+    .Result(ok_ty, _) => .{ ty: ok_ty, ctx: r.ctx, diags: r.diags },
+    .Never => .{ ty: .Never, ctx: r.ctx, diags: r.diags },
+    ty => r.ctx.failed(s, .Error(.TryOperandError(.{ span: s, ty })), r.diags),
+  }
+}
+
 // The error that a value of type `ty` cannot be indexed. Indexing a type parameter takes a
 // bound, so the message names the missing one.
 fn not_indexable(ctx: InferCtx, ty: MonoType, contract: BuiltinContract, span: Span) DiagKind {
@@ -7392,10 +7466,7 @@ fn contract_help(
   for contract in contracts {
     // A type often has a `len` for other reasons.
     is_meant := contracts.len() == 1
-      or contract
-        .elem_method()
-        .and_then(fn(name) { resolve_method_func_name(ty, name, ctx.env) })
-        .is_some()
+      or contract.elem_method().and_then(fn(name) { ctx.env.method_of(ty, name) }).is_some()
 
     if is_meant {
       lines = .concat(ctx.contract_problems(ty, contract))
@@ -7415,9 +7486,7 @@ fn contract_problems(ctx: InferCtx, ty: MonoType, contract: BuiltinContract) Vec
 
   for req in contract.syntax_methods() {
     name := req.method_name
-    sig := case resolve_method_func_name(ty, name, ctx.env).and_then(fn(fn_name) { ctx.env.lookup_registered_function(
-      fn_name,
-    ) }) {
+    sig := case ctx.env.method_signature(ty, name) {
       .Some(found) => found,
       .None => {
         missing = .append("`${owner}` has no `${name}`")
@@ -7495,7 +7564,7 @@ fn synth_index(base: Expr, idx: Expr, expr_id: Int, s: Span, ctx: InferCtx, diag
       // `c[i]` calls `at(c, i)`. Lowering goes by the recorded call.
       .Some(read) => {
         read.ctx.method_calls[expr_id] = MethodCallInfo.{
-          func_name: "",
+          function: .None,
           has_receiver: true,
           contract: .Some(.IndexRead),
           method_name: "at",
@@ -7558,66 +7627,56 @@ fn synth_slice(
   }
 }
 
-fn check_interpolation_expr(expr: Expr, expr_ty: MonoType, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  zonked := expand_alias(zonk(expr_ty, ctx.subst), ctx.env, 0)
+// Check that a value can become text, and note how for the expression `id`.
+fn check_shown(id: Int, value: ShownValue, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  zonked := expand_alias(zonk(value.ty, ctx.subst), ctx.env, 0)
 
   case zonked {
     .String => return .{ ctx, diags },
     .Never => return .{ ctx, diags },
     // The type is only settled later, so the check waits until then.
     .MetaVar(_) => {
-      ctx.open_interpolations[expr.id] = expr
+      ctx.open_interpolations[id] = value
       return .{ ctx, diags }
     },
     _ => {},
   }
 
   if ctx.open_interpolations.len() > 0 {
-    ctx.open_interpolations = .remove(expr.id)
+    ctx.open_interpolations = .remove(id)
   }
 
   proof := satisfies_contract(zonked, .Stringify, ctx)
 
   case proof {
-    .Err(reason) => .{
-      ctx,
-      diags: diags.append(
-        .Error(
-          .CannotInterpolate(
-            .{ span: expr.span, ty: ctx.type_as_written(zonked), reason: "to_string ${reason}" },
-          ),
-        ),
-      ),
+    .Err(reason) => {
+      what := TextProblem.{
+        span: value.span,
+        ty: ctx.type_as_written(zonked),
+        reason: "to_string ${reason}",
+      }
+      problem := case value.place {
+        .String => ErrorDiag.CannotInterpolate(what),
+        .Report => ErrorDiag.ErrorWithoutText(what),
+      }
+      .{ ctx, diags: diags.append(.Error(problem)) }
     },
     .Ok(proof_ctx) => {
       info := case zonked {
         .Var(_) => MethodCallInfo.{
-          func_name: "",
+          function: .None,
           has_receiver: true,
           contract: .Some(.Stringify),
           method_name: "to_string",
         },
-        _ => {
-          fn_name := case resolve_method_func_name(zonked, "to_string", proof_ctx.env) {
-            .Some(name) => name,
-            .None => case zonked {
-              .Int => "int$to_string",
-              .Float => "float$to_string",
-              .Bool => "bool$to_string",
-              .Byte => "byte$to_string",
-              .String => "string$to_string",
-              _ => "",
-            },
-          }
-          MethodCallInfo.{
-            func_name: fn_name,
-            has_receiver: true,
-            contract: .None,
-            method_name: "to_string",
-          }
+        _ => MethodCallInfo.{
+          function: proof_ctx.env.method_of(zonked, "to_string"),
+          has_receiver: true,
+          contract: .None,
+          method_name: "to_string",
         },
       }
-      proof_ctx.interpolations[expr.id] = info
+      proof_ctx.interpolations[id] = info
       .{ ctx: proof_ctx, diags }
     },
   }
@@ -7634,7 +7693,8 @@ fn synth_string_interp(parts: Vector<StringPart>, ctx: InferCtx, diags: Vector<D
         r := cur_ctx.synth(expr, cur_diags)
         cur_ctx = r.ctx
         cur_diags = r.diags
-        vr := check_interpolation_expr(expr, r.ty, cur_ctx, cur_diags)
+        shown := ShownValue.{ span: expr.span, ty: r.ty, place: .String }
+        vr := check_shown(expr.id, shown, cur_ctx, cur_diags)
         cur_ctx = vr.ctx
         cur_diags = vr.diags
       },
@@ -7826,7 +7886,7 @@ fn callee_never_returns(callee: Expr, ctx: InferCtx) Bool {
     .Field(base, name) => case base.kind {
       .Ident(alias) => if ctx.is_module_alias(alias) {
         case ctx.env.lookup_method(alias, name) {
-          .Some(target) => ctx.env.lookup_registered_function(target),
+          .Some(target) => ctx.env.signature_of(target),
           .None => ctx.env.lookup_function("${alias}.${name}"),
         }
       } else {
@@ -7864,17 +7924,35 @@ fn invalid_control_flow(span_in: Span, message: String, help_lines: Vector<Strin
   .Error(.InvalidControlFlow(.{ span: span_in, message, help_lines }))
 }
 
+// The error for `what`, which would leave a `defer` in the middle, and with it those that are still to run.
+fn cannot_leave_defer(what: String, span: Span, help: String) DiagKind {
+  invalid_control_flow(
+    span,
+    "`${what}` cannot leave a `defer`",
+    ["the other `defer`s still have to run", help],
+  )
+}
+
+// The same for a statement.
+fn cannot_jump_out(what: String, span: Span) DiagKind {
+  cannot_leave_defer(what, span, "use `if` for what comes after it, or call a function")
+}
+
 fn check_break_stmt(bs: BreakStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   cur_ctx := ctx
   cur_diags := diags
 
   if ctx.loop_depth <= 0 {
     cur_diags = .append(
-      invalid_control_flow(
-        bs.span,
-        "break is only valid inside a loop",
-        ["remove this break or wrap it in a loop"],
-      ),
+      if ctx.boundary.kind == .Defer {
+        cannot_jump_out("break", bs.span)
+      } else {
+        invalid_control_flow(
+          bs.span,
+          "break is only valid inside a loop",
+          ["remove this break or wrap it in a loop"],
+        )
+      },
     )
   }
 
@@ -7900,13 +7978,15 @@ fn check_continue_stmt(cs: ContinueStmt, ctx: InferCtx, diags: Vector<DiagKind>)
   if ctx.loop_depth <= 0 {
     return .{
       ctx,
-      diags: diags.append(
+      diags: diags.append(if ctx.boundary.kind == .Defer {
+        cannot_jump_out("continue", cs.span)
+      } else {
         invalid_control_flow(
           cs.span,
           "continue is only valid inside a loop",
           ["remove this continue or wrap it in a loop"],
-        ),
-      ),
+        )
+      }),
     }
   }
 
@@ -7914,11 +7994,19 @@ fn check_continue_stmt(cs: ContinueStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_defer(ds: DeferStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  r := ctx.enter(.Defer).synth_statement(ds.expr, diags)
+  inside := ctx.enter(.Defer)
+
+  // The loop around it is out of reach.
+  inside.loop_depth = 0
+  r := inside.synth_statement(ds.expr, .Deferred, diags)
   r.ctx.boundary = ctx.boundary
+  r.ctx.loop_depth = ctx.loop_depth
 
   case r.ty {
-    .Never => r.diags = .append(.Error(.DeferDiverge(.{ span: ds.expr.span }))),
+    // Not a second error for one that says already why it does not end.
+    .Never => if r.diags.len() == diags.len() {
+      r.diags = .append(.Error(.DeferDiverge(.{ span: ds.expr.span })))
+    },
     _ => {},
   }
 
@@ -7930,7 +8018,7 @@ fn check_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
     .Let(ls) => check_let(ls, ctx, diags),
     .LetPattern(lp) => check_let_pattern(lp, ctx, diags),
     .Expr(es) => {
-      r := ctx.synth_statement(es.expr, diags)
+      r := ctx.synth_statement(es.expr, .Dropped, diags)
       .{ ctx: r.ctx, diags: r.diags }
     },
     .Return(rs) => check_return(rs, ctx, diags),
@@ -7945,19 +8033,13 @@ fn check_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
 fn check_top_level_stmt(stmt: Stmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   case stmt {
     .Expr(es) => {
-      r := ctx.synth_statement(es.expr, diags)
+      r := ctx.synth_statement(es.expr, .Dropped, diags)
       .{ ctx: r.ctx, diags: r.diags }
     },
     .For(fs) => check_for(fs, ctx, diags),
     .Break(bs) => check_break_stmt(bs, ctx, diags),
     .Continue(cs) => check_continue_stmt(cs, ctx, diags),
-    .Return(rs) => case rs.value {
-      .Some(val) => {
-        r := ctx.synth(val, diags)
-        .{ ctx: r.ctx, diags: r.diags }
-      },
-      .None => .{ ctx, diags },
-    },
+    .Return(rs) => check_return(rs, ctx, diags),
     .Defer(ds) => check_defer(ds, ctx, diags),
     .Let(ls) => check_let(ls, ctx, diags),
     .LetPattern(lp) => check_let_pattern(lp, ctx, diags),
@@ -8043,6 +8125,19 @@ fn check_let_pattern(lp: LetPatternStmt, ctx: InferCtx, diags: Vector<DiagKind>)
 }
 
 fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
+  if ctx.boundary.kind == .Defer {
+    diags = .append(cannot_jump_out("return", rs.span))
+
+    return case (rs.value, ctx.current_ret) {
+      (.Some(val), .Some(ret_ty)) => ctx.check_part(val, ret_ty, diags),
+      (.Some(val), .None) => {
+        r := ctx.synth(val, diags)
+        .{ ctx: r.ctx, diags: r.diags }
+      },
+      (.None, _) => .{ ctx, diags },
+    }
+  }
+
   result: CheckOut = case ctx.current_ret {
     .Some(ret_ty) => case rs.value {
       .Some(val) => {
@@ -8062,7 +8157,21 @@ fn check_return(rs: ReturnStmt, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut
         .{ ctx: u.ctx, diags: u.diags }
       },
     },
-    .None => .{ ctx, diags },
+    .None => {
+      value := rs.value.map(fn(val) { ctx.synth(val, diags) }).unwrap_or(.{ ty: .Void, ctx, diags })
+      .{
+        ctx: value.ctx,
+        diags: value.diags.append(
+          invalid_control_flow(
+            rs.span,
+            "`return` outside of a function",
+            [
+              "the statements of a module have no caller: put them into a function, or end the program with `proc.exit(code)`",
+            ],
+          ),
+        ),
+      }
+    },
   }
   result
 }
@@ -8098,8 +8207,17 @@ fn check_as_return_value(ctx: InferCtx, stmts: Vector<Stmt>, expr: Expr, diags: 
 }
 
 // ── Function checking ───────────────────────────────────────────────
+/// What a `try` in the body does, outside of closures.
+pub fn try_errors(decl: FunctionDecl) TryErrors {
+  if decl.test.is_some() {
+    .FailsTest
+  } else {
+    .Returned
+  }
+}
+
 fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
-  case ctx.env.lookup_function(decl.name) {
+  case ctx.env.functions[decl.name] {
     .Some(sig) => {
       fn_ctx := ctx.enter(.Function).push_scope()
 
@@ -8110,6 +8228,7 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
 
       // Set current_ret and type_var_scope
       fn_ctx.current_ret = sig.ret
+      fn_ctx.boundary.errors = try_errors(decl)
       fn_ctx.type_var_scope = sig.type_params
 
       // Check or synth the body. An explicit annotation checks the body
@@ -8144,20 +8263,15 @@ fn check_function(decl: FunctionDecl, ctx: InferCtx, diags: Vector<DiagKind>) Ch
             finished.ctx.settle_short_forms(outer, finished.diags)
           }
           bound_ctx := settled.ctx
-          updated_fns := collect f in bound_ctx.env.functions {
-            if f.name == decl.name {
-              f.ret = case inferred_ret {
-                // A body that always ends in `return` got its type from those.
-                .Never => f.ret.map(fn(ret_ty) { zonk(ret_ty, bound_ctx.subst) }),
-                // A use can have guessed another type. Then this one is right, and what
-                // depends on it is checked again.
-                _ => .Some(zonk(inferred_ret, bound_ctx.subst)),
-              }
-            }
-
-            f
+          declared := bound_ctx.env.functions[decl.name].unwrap()
+          declared.ret = case inferred_ret {
+            // A body that always ends in `return` got its type from those.
+            .Never => declared.ret.map(fn(ret_ty) { zonk(ret_ty, bound_ctx.subst) }),
+            // A use can have guessed another type. Then this one is right, and what
+            // depends on it is checked again.
+            _ => .Some(zonk(inferred_ret, bound_ctx.subst)),
           }
-          bound_ctx.env = .with_changed_signatures(updated_fns)
+          bound_ctx.env = .with_signature(declared)
           bound_ctx.note_open_result(decl.name).link_uses(settled.diags)
         },
       }
@@ -8212,11 +8326,9 @@ fn settle_results(module: Module, ctx: InferCtx) CheckOut {
   top := ctx.with_unknown_top_level(statements_after(module, -1))
 
   // Imported from a module of the same cycle, with a type that is not known.
-  for sig in ctx.env.functions {
-    case sig.ret {
-      .Some(.MetaVar(id)) => if !open.has(sig.name) {
-        top.metas = .append(id)
-      },
+  for id in ctx.env.open_results {
+    case ctx.env.signature_of(id).and_then(fn(sig) { sig.ret }) {
+      .Some(.MetaVar(meta)) => top.metas = .append(meta),
       _ => {},
     }
   }
@@ -8225,7 +8337,7 @@ fn settle_results(module: Module, ctx: InferCtx) CheckOut {
   ctx.env = st.tops[0].ctx.env
 
   for name in st.open.keys() {
-    sig := case ctx.env.lookup_function(name) {
+    sig := case ctx.env.functions[name] {
       .Some(sig) => sig,
       .None => continue,
     }
@@ -8273,7 +8385,7 @@ fn first_function(group: Vector<OpenFunction>, paths: Vector<String>) OpenFuncti
     fn(first, f) {
       order := paths[f.module].compare(paths[first.module])
 
-      if order == .Lt or order == .Eq and f.decl.span.start < first.decl.span.start {
+      if order == .Lt or order == .Eq and f.decl.span.start() < first.decl.span.start() {
         f
       } else {
         first
@@ -8300,9 +8412,15 @@ type Settling = .{
 // until it is too large.
 type FailedGroup = .{ functions: Vector<OpenFunction>, endless: Bool }
 
-// A function without a result annotation, in the module at index `module`. `uses` are the
-// modules that know it, and its name there.
-type OpenFunction = .{ key: String, module: Int, decl: FunctionDecl, uses: Vector<(Int, String)> }
+// A function without a result annotation, in the module at index `module`. `known_in` are the
+// modules that know it.
+type OpenFunction = .{
+  key: String,
+  id: FunctionId,
+  module: Int,
+  decl: FunctionDecl,
+  known_in: Vector<Int>,
+}
 
 // What is open in one module, with the names of the functions and values as keys.
 fn settling(
@@ -8315,7 +8433,13 @@ fn settling(
 
   for name, decl in open {
     keys[name] = [name]
-    functions[name] = .{ key: name, module: 0, decl, uses: [(0, name)] }
+    functions[name] = .{
+      key: name,
+      id: .{ module: top.ctx.env.module_path, name },
+      module: 0,
+      decl,
+      known_in: [0],
+    }
   }
 
   // Values hide functions, so both can have the same name.
@@ -8379,8 +8503,8 @@ pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
     for item in m.module.items {
       case item {
         .Function(decl) => if decl.return_type.is_none() {
-          key := "${m.path}::${decl.name}"
-          functions[key] = .{ key, module: i, decl, uses: [] }
+          id := FunctionId.{ module: m.path, name: decl.name }
+          functions[id.key()] = .{ key: id.key(), id, module: i, decl, known_in: [] }
         },
         _ => {},
       }
@@ -8396,39 +8520,30 @@ pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
     }
   }
 
+  paths := modules.map(fn(m) { m.path })
   keys: Vector<Dict<String, Vector<String>>> = []
 
   for m, i in modules {
     known: Dict<String, Vector<String>> = Dict.new()
 
-    for sig in m.env.functions {
-      origin := m.env
-        .lookup_function_origin(sig.name)
-        .unwrap_or(.{ module_path: m.path, func_name: sig.name })
-      key := "${origin.module_path}::${origin.func_name}"
+    for key, f in functions {
+      if m.env.signature_of(f.id).is_some() {
+        f.known_in = .append(i)
+        functions[key] = f
 
-      case functions[key] {
-        .Some(f) => {
-          f.uses = .append((i, sig.name))
-          functions[key] = f
-
-          // As a field or method, it is mentioned by the last part of its name.
-          known[f.decl.name] = .unwrap_or([]).append(key)
-        },
-        .None => {},
+        // As a field or method, it is mentioned by the last part of its name.
+        known[f.decl.name] = .unwrap_or([]).append(key)
       }
     }
 
     // An import can bind it to another name.
-    for name, target in m.env.function_bindings {
-      origin := case m.env.lookup_function_origin(target) {
-        .Some(origin) => origin,
-        .None => continue,
-      }
-      key := "${origin.module_path}::${origin.func_name}"
+    for name, id in m.env.function_bindings {
+      if name != id.name and id.module != m.path and paths.contains(id.module) {
+        key := id.key()
 
-      if functions.has(key) {
-        known[name] = .unwrap_or([]).append(key)
+        if functions.has(key) {
+          known[name] = .unwrap_or([]).append(key)
+        }
       }
     }
 
@@ -8459,15 +8574,13 @@ pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
   st := Settling.{ tops, keys, open: functions, values: Dict.new(), failed: [] }.settle_all()
 
   for _, f in st.open {
-    for (i, name) in f.uses {
-      st.tops[i].ctx.env = with_open_result(st.tops[i].ctx.env, name)
+    for i in f.known_in {
+      st.tops[i].ctx.env = with_open_result(st.tops[i].ctx.env, f.id)
     }
   }
 
   diagnostics := collect _, i in modules {
     collect group in st.failed {
-      paths := modules.map(fn(m) { m.path })
-
       if first_function(group.functions, paths).module != i
         or group.functions.all(fn(other) { other.module == i }) {
         continue
@@ -8481,21 +8594,21 @@ pub fn settle_cycle(modules: Vector<CycleModule>) SettledCycle {
 
 // Whether the result type of the function `name` is not known.
 fn has_open_result(env: ResolvedEnv, name: String) Bool {
-  case env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+  case env.functions[name].and_then(fn(sig) { sig.ret }) {
     .Some(.MetaVar(_)) => true,
     _ => false,
   }
 }
 
-fn with_open_result(env: ResolvedEnv, name: String) ResolvedEnv {
-  env.functions = collect sig in env.functions {
-    if sig.name == name {
-      sig.ret = .None
-    }
+fn with_open_result(env: ResolvedEnv, id: FunctionId) ResolvedEnv {
+  sig := env.signature_of(id).unwrap()
+  sig.ret = .None
 
-    sig
+  if id.module != env.module_path {
+    env.open_results = .append(id)
   }
-  env
+
+  env.with_signature(sig)
 }
 
 // The values that a top-level statement binds. `rest` are the statements after it.
@@ -8525,7 +8638,7 @@ fn open_top_level_values(module: Module, start: Int) Dict<String, TopLevelValue>
           .{
             stmt,
             value: lp.value,
-            names: pattern_leaf_idents(lp.pattern),
+            names: lp.pattern.pattern_leaf_idents(),
             rest: fn() { statements_after(module, i) },
           },
         ),
@@ -8650,8 +8763,8 @@ fn settle_group(st: Settling, group: Vector<String>) Settling {
 
   // Other functions that are still open, and used without a name.
   for _, f in st.open {
-    for (i, name) in f.uses {
-      case start[i].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }) {
+    for i in f.known_in {
+      case start[i].ctx.env.signature_of(f.id).and_then(fn(sig) { sig.ret }) {
         // A statement can have found out more about it.
         .Some(ret) => start[i].metas = metas_of(zonk(ret, start[i].ctx.subst), start[i].metas),
         .None => {},
@@ -8766,8 +8879,8 @@ fn settle(st: Settling, f: OpenFunction, result: ResultType) Settling {
 fn with_result(f: OpenFunction, tops: Vector<UnknownTopLevel>, result: ResultType) Vector<
   UnknownTopLevel,
 > {
-  for (i, name) in f.uses {
-    tops[i].ctx.env = with_result_type(tops[i].ctx.env, name, result)
+  for i in f.known_in {
+    tops[i].ctx.env = with_result_type(tops[i].ctx.env, f.id, result)
   }
 
   tops
@@ -8777,7 +8890,7 @@ fn with_result(f: OpenFunction, tops: Vector<UnknownTopLevel>, result: ResultTyp
 fn settle_value(st: Settling, value: TopLevelValue, found: UnknownTopLevel) Settling {
   types := found.value_types(value)
   open_rets := collect name in st.open.keys() {
-    ret := st.tops[0].ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void)
+    ret := st.tops[0].ctx.env.functions[name].and_then(fn(sig) { sig.ret }).unwrap_or(.Void)
     zonk(ret, st.tops[0].ctx.subst)
   }
   waiting := open_rets.fold([], fn(ids: Vector<Int>, ret) { metas_of(ret, ids) })
@@ -8967,8 +9080,8 @@ fn users_in_group(functions: Vector<OpenFunction>, values: Vector<TopLevelValue>
   keys: Dict<String, Vector<String>> = Dict.new()
 
   for f in functions {
-    for (module, name) in f.uses {
-      place := "${module}:${name}"
+    for module in f.known_in {
+      place := "${module}:${f.decl.name}"
       keys[place] = .unwrap_or([]).append(f.key)
     }
   }
@@ -9375,13 +9488,13 @@ fn is_known_result(ret: MonoType) Bool {
 fn infer_body(top: UnknownTopLevel, decl: FunctionDecl, ret: MonoType) CheckOut {
   fn_ctx := top.ctx.enter(.Function).push_scope()
 
-  case top.ctx.env.lookup_function(decl.name) {
+  case top.ctx.env.functions[decl.name] {
     .Some(sig) => {
       for ty, i in sig.params {
         fn_ctx = .bind_local(sig.param_names[i], ty)
       }
 
-      fn_ctx.type_var_scope = sig.type_params.filter(fn(tp) { !is_inferred_type_param(tp) })
+      fn_ctx.type_var_scope = sig.type_params.filter(fn(tp) { !tp.is_inferred_type_param() })
     },
     .None => {},
   }
@@ -9465,16 +9578,11 @@ fn is_guessed(top: UnknownTopLevel, ctx: InferCtx) Bool {
     })
 }
 
-fn with_result_type(env: ResolvedEnv, name: String, result: ResultType) ResolvedEnv {
-  env.functions = collect sig in env.functions {
-    if sig.name == name {
-      sig.ret = .Some(result.ret)
-      sig.type_params = .filter(fn(tp) { !is_inferred_type_param(tp) }).concat(result.type_params)
-    }
-
-    sig
-  }
-  env
+fn with_result_type(env: ResolvedEnv, id: FunctionId, result: ResultType) ResolvedEnv {
+  sig := env.signature_of(id).unwrap()
+  sig.ret = .Some(result.ret)
+  sig.type_params = .filter(fn(tp) { !tp.is_inferred_type_param() }).concat(result.type_params)
+  env.with_signature(sig)
 }
 
 // The names bound at top level as functions see them. The types in `metas` are not known. Those
@@ -9753,7 +9861,7 @@ fn open_values(ctx: InferCtx, before: InferCtx, module: Module, index: Int, ids:
     .filter(fn(call) {
       metas_of(zonk(call.ret, ctx.subst), []).any(fn(id) { ids.contains(id) })
     })
-    .map(fn(call) { call.name })
+    .map(fn(call) { ctx.open_key(call.function) })
   seen: Dict<String, Bool> = Dict.new()
   next := called
 
@@ -9979,7 +10087,7 @@ fn settle_used(ctx: InferCtx, module: Module, index: Int, names: Vector<String>)
 
   for name in open.keys() {
     if !st.open.has(name) {
-      case st.tops[0].ctx.env.lookup_function(name) {
+      case st.tops[0].ctx.env.functions[name] {
         .Some(sig) => ctx = .settle_open(sig),
         .None => {},
       }
@@ -9998,7 +10106,7 @@ fn settle_open(ctx: InferCtx, sig: FunctionSig) InferCtx {
   linked := ctx
 
   for call in ctx.open_calls {
-    if call.name != sig.name {
+    if call.function != sig.id {
       continue
     }
 
@@ -10015,9 +10123,9 @@ fn settle_open(ctx: InferCtx, sig: FunctionSig) InferCtx {
     linked = u.ctx
   }
 
-  linked.open_calls = .filter(fn(call) { call.name != sig.name })
-  linked.open_functions = .remove(sig.name)
-  linked.env = with_result_type(linked.env, sig.name, result)
+  linked.open_calls = .filter(fn(call) { call.function != sig.id })
+  linked.open_functions = .remove(ctx.open_key(sig.id))
+  linked.env = with_result_type(linked.env, sig.id, result)
   linked
 }
 
@@ -10027,7 +10135,7 @@ fn open_type(ctx: InferCtx, name: String) MonoType? {
   found := case ctx.locals[0][name] {
     .Some(ty) => zonk(ty, ctx.subst),
     .None => if ctx.open_functions.has(name) {
-      zonk(ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void), ctx.subst)
+      zonk(ctx.result_of_open(name).unwrap_or(.Void), ctx.subst)
     } else {
       return .None
     },
@@ -10060,7 +10168,7 @@ fn progress(ctx: InferCtx, names: Vector<String>) (Vector<MonoType>, Int) {
 }
 
 fn names_in(stmt: Stmt) Vector<String> {
-  Block.{ stmts: [stmt], tail: .None, span: .{ file_id: 0, start: 0, end: 0 } }.mentioned_names()
+  Block.{ stmts: [stmt], tail: .None, span: span.new(0, 0, 0) }.mentioned_names()
 }
 
 // A function can decide the open type of a top-level value, as of `xs := []`, but not on one
@@ -10075,7 +10183,7 @@ fn check_top_level_vars(ctx: InferCtx, module: Module) Vector<DiagKind> {
       } else {
         [ls.name]
       },
-      .Stmt(.LetPattern(lp)) => pattern_leaf_idents(lp.pattern),
+      .Stmt(.LetPattern(lp)) => lp.pattern.pattern_leaf_idents(),
       _ => [],
     }
     value := case item {
@@ -10165,7 +10273,7 @@ fn same_type(ctx: InferCtx, a: MonoType, b: MonoType) Bool {
     return a == b
   }
 
-  ctx.unify(a, b, .{ file_id: 0, start: 0, end: 0 }, []).diags.len() == 0
+  ctx.unify(a, b, span.new(0, 0, 0), []).diags.len() == 0
 }
 
 // Check what had to wait until all types are known.
@@ -10174,8 +10282,8 @@ fn check_postponed(ctx: InferCtx, diags: Vector<DiagKind>) CheckOut {
   unreached := operators.ctx.settle_unreached(operators.diags)
   out := unreached.ctx.check_known_operators(unreached.diags)
 
-  for id, expr in out.ctx.open_interpolations {
-    out = check_interpolation_expr(expr, out.ctx.type_map[id].unwrap_or(.Never), out.ctx, out.diags)
+  for id, value in out.ctx.open_interpolations {
+    out = check_shown(id, value, out.ctx, out.diags)
   }
 
   out.ctx.check_value_bounds(out.diags)
@@ -10207,6 +10315,7 @@ fn open_type_in(d: DiagKind) (Span, MonoType)? {
     .Error(.TryOperandError(e)) => (e.span, e.ty, false),
     .Error(.InvalidOperand(e)) => (e.span, e.ty, true),
     .Error(.CannotInterpolate(e)) => (e.span, e.ty, true),
+    .Error(.ErrorWithoutText(e)) => (e.span, e.ty, true),
     .Error(.ContractViolation(e)) => (e.span, e.ty, true),
     _ => return .None,
   }
@@ -10225,10 +10334,10 @@ fn open_type_in(d: DiagKind) (Span, MonoType)? {
 /// A statement needs the types that it uses by then, from the statements before it. The bodies
 /// decide what is still open after the last one.
 pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
-  // Pass-boundary timestamps. Always sampled — six date.now() calls per module is
+  // Pass-boundary timestamps. Always sampled — six time.now() calls per module is
   // negligible — and folded into CheckTiming below; the frontend driver only reads
   // it on cache misses when TWINKLE_TIMINGS is set.
-  t0 := date.now()
+  t0 := time.now()
   ctx := empty_ctx(env, collect_module_aliases(module), lint_mode)
 
   // Give every unannotated function a fresh meta-var return type. Its
@@ -10242,50 +10351,36 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   // Extern functions are excluded: they have no body to unify the meta against,
   // so an omitted return type means Void (instantiate defaults `.None` to Void).
   // Assigning a meta would leave it unbound and make every call ambiguous.
-  pass0_fns: Vector<FunctionSig> = []
-  open_names: Vector<String> = []
+  for id in ctx.env.functions.values().map(fn(f) { f.id }).concat(ctx.env.open_results) {
+    f := ctx.env.signature_of(id).unwrap()
 
-  for f in ctx.env.functions {
-    case f.ret {
-      .None => case f.extern_module {
-        .None => {
-          fm := ctx.fresh_meta()
-          ctx = fm.ctx
-          f.ret = .Some(fm.ty)
-          open_names = .append(f.name)
-        },
-        .Some(_) => {},
-      },
-      .Some(_) => {},
+    if f.ret.is_none() and f.extern_module.is_none() {
+      fm := ctx.fresh_meta()
+      ctx = fm.ctx
+      f.ret = .Some(fm.ty)
+      ctx.env = .with_signature(f)
     }
-
-    pass0_fns = .append(f)
   }
-
-  ctx.env = .with_changed_signatures(pass0_fns)
 
   settled := settle_results(module, ctx)
   ctx = settled.ctx
 
   // Other modules of an import cycle define these, and their bodies do not tell the type.
-  unknown_imports := open_names.filter(fn(name) { ctx.env.lookup_function_origin(name).is_some()
-    and has_open_result(ctx.env, name) and !ctx.open_functions.has(name) })
+  unknown_imports := ctx.env.open_results
 
-  for name in unknown_imports {
-    ctx.open_functions[name] = .Shared
+  for id in unknown_imports {
+    key := id.key()
+    ctx.open_functions[key] = .Shared
 
     // Each use is an error, so what depends on the type has none of its own.
-    ctx = .note_unreached(
-      ctx.env.lookup_function(name).and_then(fn(sig) { sig.ret }).unwrap_or(.Void),
-      .{ file_id: 0, start: 0, end: 0 },
-    )
+    ctx = .note_unreached(ctx.result_of_open(key).unwrap_or(.Void), span.new(0, 0, 0))
   }
 
-  t_setup := date.now()
+  t_setup := time.now()
 
   top_level := check_top_level(module, ctx)
   ctx = top_level.ctx
-  t_toplevel := date.now()
+  t_toplevel := time.now()
 
   // The statements are checked with every constraint that is in `ctx`, so their errors stand.
   // A body can need a type that only a later body tells. The bodies are then checked again,
@@ -10322,7 +10417,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
   }
 
   ctx = bodies.ctx
-  t_bodies := date.now()
+  t_bodies := time.now()
 
   // An operator in a function can be what tells the type.
   told := if top_level.unknown.len() > 0 {
@@ -10396,7 +10491,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     if zonked.has_meta {
       starts = .or_else(
         fn() {
-          .Some(expr_starts(module))
+          .Some(module.expr_starts())
         },
       )
 
@@ -10404,7 +10499,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
         .Some(span_start) => if !reported_spans.has(span_start) {
           reported_spans[span_start] = true
           cur_diags = .append(
-            .Error(.AmbiguousType(.{ span: .{ file_id: 0, start: span_start, end: span_start } })),
+            .Error(.AmbiguousType(.{ span: span.new(0, span_start, span_start) })),
           )
         },
         .None => {},
@@ -10448,17 +10543,15 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
 
   // Resolve inferred (meta-var) function return types so lowering reads
   // concrete signatures, consistent with the zonked call-site types above.
-  zonked_fns := collect f in ctx.env.functions {
+  for _, f in ctx.env.functions {
     case f.ret {
       .Some(ret) => if contains_meta(ret) {
         f.ret = .Some(zonk(ret, ctx.subst))
+        ctx.env = .with_signature(f)
       },
       .None => {},
     }
-
-    f
   }
-  ctx.env = .with_changed_signatures(zonked_fns)
 
   if has_errors(cur_diags) {
     // Inferred types can be wrong because of the other errors.
@@ -10470,7 +10563,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
         module,
         type_map: final_map,
         called: fn(id) {
-          ctx.method_calls[id].map(fn(info) { info.func_name })
+          ctx.method_calls[id].and_then(fn(info) { info.function })
         },
       },
       has_bad_key,
@@ -10478,6 +10571,8 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     cur_diags = .concat(found.errors)
     follow_ups = .concat(found.follow_ups)
   }
+
+  cur_diags = .concat(ctx.errors_of_dropped_results(final_map))
 
   // Collect pub value types from module-level scope.
   pub_values: Dict<String, MonoType> = Dict.new()
@@ -10493,7 +10588,7 @@ pub fn check(module: Module, env: ResolvedEnv, lint_mode: Bool) CheckResult {
     }
   }
 
-  t_end := date.now()
+  t_end := time.now()
 
   // Without open types at top level, each of these errors has its own reason.
   if settled.diags.len() > 0 or unknown.len() > 0 {

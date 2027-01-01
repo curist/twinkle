@@ -1,0 +1,1091 @@
+//! `lib/native`: what is compiled again and what is not, and how builds share a store. A script stands for the C
+//! compiler, whose objects are the text that they were made from. So this needs no real one.
+
+use @std.fs
+use @std.path
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use lib.module.core_lib
+use lib.native.build
+use lib.native.command
+use lib.native.declarations
+use lib.native.outside
+use lib.native.request
+use lib.native.request.{OwnC, Request, Source, Traces, Written}
+use lib.native.runtime
+use lib.native.store
+
+compiler :=
+  \\#!/bin/sh
+  \\here=$(dirname "$0") words=$*
+  \\case "$*" in
+  \\  *--version*) touch left_behind.o; cat "$here/version"; exit ;;
+  \\  *-dumpmachine*) cat "$here/system"; exit ;;
+  \\esac
+  \\while [ $# -gt 0 ]; do
+  \\  case "$1" in
+  \\    -c) what=compile file=$2; shift ;;
+  \\    -S) what=translate file=$2; shift ;;
+  \\    -E) what=read file=$2; shift ;;
+  \\    -o) out=$2; shift ;;
+  \\    -target) shift ;;
+  \\    -iquote) project=$2; shift ;;
+  \\    -*) ;;
+  \\    *) files="$files $1" ;;
+  \\  esac
+  \\  shift
+  \\done
+  \\if [ "$what" = compile ]; then
+  \\  echo "$file" >> "$here/log"
+  \\  echo "$words" >> "$here/compiled"
+  \\  echo half > "$out"
+  \\  if grep -q WRONG "$file"; then echo "$(dirname $ZIG_LOCAL_CACHE_DIR)/$file is no C" >&2; exit 1; fi
+  \\  if grep -q UNFITTING "$file"; then echo "main.tw:2:3: error: too few arguments" >&2; exit 1; fi
+  \\  if grep -q ODD "$file"; then echo "warning about $(dirname $ZIG_LOCAL_CACHE_DIR)/$file" >&2; fi
+  \\  if grep -q TOGETHER "$file"; then (cd "$here/.." && exec 3<>arrived 4<>go && echo >&3 && { [ -e opened ] || read _ <&4; }); fi
+  \\  part=$(sed -n 's/.*[.]include ."\([^\\]*\).*/\1/p' "$file")
+  \\  { echo "[$file]"; cat "$file" $part; } > "$out"
+  \\elif [ "$what" = translate ]; then
+  \\  { cat "$here/assembly"; cat "$file"; } > "$out"
+  \\elif [ "$what" = read ]; then
+  \\  if grep -q MISSING "$file"; then echo "main.tw:2:10: fatal error: no such header" >&2; exit 1; fi
+  \\  [ -n "$project" ] || project=$(dirname "$file")
+  \\  cat "$file" "$project"/*.h > "$out"
+  \\else
+  \\  echo "$words" >> "$here/linked"
+  \\  cat $files > "$out"
+  \\fi
+  \\
+
+// Everything that a build sees, in a new folder.
+type Place = .{ root: String, variables: Dict<String, String> }
+
+fn at(p: Place, name: String) String {
+  path.join(p.root, name)
+}
+
+fn write(p: Place, name: String, text: String) Result<Void, String> {
+  file := p.at(name)
+  try fs
+    .mkdirp(path.dirname(file))
+    .map_err(fn(_) {
+      "cannot make the folder of ${file}"
+    })
+  fs
+    .write_text(file, text)
+    .map_err(fn(_) {
+      "cannot write ${file}"
+    })
+}
+
+fn read(p: Place, name: String) String {
+  fs.read_text(p.at(name)).unwrap_or("nothing at ${name}")
+}
+
+fn sh(p: Place, script: String) Result<Void, String> {
+  cmd := proc.command(["sh", "-c", script])
+  cmd.folder = p.root
+  case cmd.run() {
+    .Ok(done) => assert.equal("${done.exit_code} ${done.stderr}", "0 "),
+    .Err(_) => .Err("sh does not start"),
+  }
+}
+
+fn in_new_place(act: fn(Place) Result<Void, String>) Result<Void, String> {
+  root := try fs.make_temp_dir().map_err(fn(_) { "cannot make a folder" })
+  defer fs.remove_all(root)
+  p := Place.{ root, variables: Dict.new() }
+  p.variables["CC"] = p.at("bin/cc")
+  p.variables["TWINKLE_STORE"] = p.at("store")
+  p.variables["TWINKLE_C_RUNTIME"] = p.at("runtime")
+  try p.write("bin/cc", compiler)
+  try p.write("bin/version", "one 1.0")
+  try p.write("bin/system", "x86_64-some-system")
+  try p.write("runtime/twinkle.h", "header")
+  try p.write("runtime/twinkle.c", "runtime")
+  try p.write("runtime/other.c", "WRONG, and nobody takes it")
+  try p.sh("chmod +x bin/cc")
+  act(p)
+}
+
+own := [
+  Written.{ name: "program.c", text: "program" },
+  Written.{ name: "a.c", text: "function a" },
+  Written.{ name: "b.c", text: "function b" },
+]
+
+// Holds each build at a file that says TOGETHER, where half an object is there, until all `builds` have come. One that
+// ends says so with `left`, so that the others never wait for it. Whoever comes later than these goes on at once.
+fn meet(p: Place, builds: Int) Result<Void, String> {
+  p.sh(
+    \\mkfifo arrived go && exec 3<>arrived 4<>go
+    \\{ for i in $(seq ${builds}); do read _ <&3; done; touch opened; for i in $(seq ${builds}); do echo >&4; done; } >/dev/null 2>&1 &
+    ,
+  )
+}
+
+fn left(p: Place) Result<Void, String> {
+  p.sh("exec 3<>arrived && echo >&3")
+}
+
+// Functions around those of a C library.
+fn calls(text: String) Written {
+  .{ name: "calls_lib.c", text: "// ${text}\n#include \"twinkle_strict.h\"\n" }
+}
+
+// A file that a compiler with the version 1 has in itself. `made` counts how often it is asked for.
+fn own_c(name: String, file: String, text: String, made: Cell<Int>) OwnC {
+  .{
+    name,
+    compiler: "1",
+    files: fn() {
+      made.update(fn(old) { old + 1 })
+      [Written.{ name: file, text }]
+    },
+  }
+}
+
+fn ask(p: Place, files: Vector<Written>) Request {
+  req := request.make(.Files(files), .Path(p.at("out")))
+  req.env = fn(name) { p.variables[name] }
+  req
+}
+
+// The names of what was compiled, after looking whether the compiler was asked for exactly these, and
+// whether nothing else stays in the store.
+fn compiled(p: Place, req: Request) Result<Vector<String>, String> {
+  try p.write("bin/log", "")
+  report := try build.build(req)
+  asked := p
+    .read("bin/log")
+    .split("\n")
+    .filter(fn(line) { line != "" })
+    .map(fn(line) {
+      if line.starts_with("renderer/") {
+        line
+      } else {
+        // Assembly comes as `a.s.c`.
+        "${path.basename(line).split(".")[0]}.c"
+      }
+    })
+    .sort()
+  try assert.equal(asked, report.compiled.sort())
+  try assert.is_false(fs.exists("left_behind.o"))
+  for entry in fs.list_dir(p.variables["TWINKLE_STORE"].unwrap()).unwrap_or([]) {
+    try assert.is_true(entry.name.ends_with(".o"))
+  }
+  .Ok(report.compiled)
+}
+
+all := ["a.c", "b.c", "program.c", "twinkle.c"]
+
+whole := "[plain/a.c]\nfunction a[plain/b.c]\nfunction b[plain/program.c]\nprogram[plain/twinkle.c]\nruntime"
+
+// After `change`, everything has to be compiled again, and nothing after that.
+fn makes_all_new(change: fn(Place, Request) Result<(Place, Request), String>) Result<Void, String> {
+  in_new_place(fn(p) {
+    req := p.ask(own)
+    try assert.equal(try p.compiled(req), all)
+    try assert.equal(try p.compiled(req), [])
+    (changed, next) := try change(p, req)
+    next.env = fn(name) { changed.variables[name] }
+    try assert.equal(try changed.compiled(next), all)
+    try assert.equal(try changed.compiled(next), [])
+    .Ok
+  })
+}
+
+fn key_test(name: String, change: fn(Place, Request) Result<(Place, Request), String>) runner.Test {
+  test("another object after ${name}", fn() { makes_all_new(change) })
+}
+
+fn test(name: String, run: fn() Result<Void, String>) runner.Test {
+  .{ name, run }
+}
+
+// The collector is always optimized, so programs with other options share it. But it gets all others.
+fn test_collector_is_optimized() Result<Void, String> {
+  in_new_place(fn(p) {
+    req := p.ask(own.append(.{ name: "collector.c", text: "collector" }))
+    req.c_options = ["-O0", "-DX"]
+    try assert.equal((try p.compiled(req)).len(), all.len() + 1)
+    for line in p.read("bin/compiled").trim().split("\n") {
+      level := if line.contains("collector/collector.c") {
+        "-O2"
+      } else {
+        "-O0"
+      }
+      try assert.equal(line.split(" ").filter(fn(word) { word.starts_with("-O") }), [level])
+      try assert.str_contains(line, " -DX ")
+    }
+    req.c_options = ["-O2", "-DX"]
+    try assert.is_false((try p.compiled(req)).contains("collector.c"))
+    req.c_options = ["-O2"]
+    assert.is_true((try p.compiled(req)).contains("collector.c"))
+  })
+}
+
+// All that is in the store under names that fit no object: lists of files, and their texts. `script` gets each as $f.
+fn with_texts(p: Place, script: String) Result<Void, String> {
+  p.sh("for f in store/*.o; do if ! grep -q '^\\[' $f; then ${script} || true; fi; done")
+}
+
+fn test_texts_in_the_store() Result<Void, String> {
+  in_new_place(fn(p) {
+    made := Cell.new(0)
+    req := p.ask(own)
+    collector := own_c("collector", "collector.c", "frees memory", made)
+    collector.files = fn() {
+      made.update(fn(old) { old + 1 })
+      [
+        Written.{ name: "collector.c", text: "frees memory\n" },
+        Written.{ name: "more.c", text: "and more\n" },
+      ]
+    }
+    req.collector = .Some(collector)
+    _ := try p.compiled(req)
+    try assert.equal(made.get(), 1)
+
+    // With objects nobody reads a text, so a broken one does not matter.
+    try p.with_texts("grep -q '^frees memory$' $f && echo WRONG > $f")
+    try assert.equal(try p.compiled(req), [])
+    try assert.equal(made.get(), 1)
+
+    // It must not be compiled.
+    versions := Cell.new(0)
+    build_all := fn(times: Int, after: String) {
+      try p.write("bin/version", "one 2.${versions.update(fn(n) { n + 1 })}")
+      try assert.equal((try p.compiled(req)).len(), all.len() + 2)
+      try assert.str_contains(
+        p.read("out"),
+        "[collector/collector.c]\nfrees memory\n[collector/more.c]\nand more\n",
+      )
+      if made.get() != times {
+        return .Err("after ${after} the files were made ${made.get()} times, not ${times}")
+      }
+      .Ok
+    }
+    try build_all(2, "another text")
+    try build_all(2, "a text that was made again")
+    is_text := "grep -q '^and more$' $f"
+    try p.with_texts("${is_text} && printf 'and ' > $f")
+    try build_all(3, "half a text")
+    try p.with_texts("${is_text} && rm $f")
+    try build_all(4, "a text that is gone")
+
+    // A list that is broken. The objects of the files are still right.
+    times := 4
+    for change in [
+      "printf '' > $f",
+      "head -n 2 $f > cut && cp cut $f",
+      "sed 's/ more.c/ mare.c/' $f > other && cp other $f",
+      "sed '2s/^./x/' $f > other && cp other $f",
+      "sed '1s/^./x/' $f > other && cp other $f",
+      "rm $f",
+    ] {
+      try p.with_texts("if grep -q ' more.c$' $f; then ${change}; fi")
+      try assert.equal(try p.compiled(req), [])
+      times = .inc()
+      try build_all(times, change)
+    }
+    .Ok
+  })
+}
+
+// The files of a runtime with a hash that is not the one of their text.
+fn wrong_hashes(files: Vector<Source>) Vector<String> {
+  files.filter(fn(f) { store.hash(f.text().unwrap()) != f.hash }).map(fn(f) { f.name })
+}
+
+fn test_hashes_of_the_runtime() Result<Void, String> {
+  req := request.make(.Files([]), .Path("out"))
+  req.env = fn(_) { .None }
+  files := try runtime.files(req)
+  try assert.is_true(files.len() > 10)
+  try assert.equal(wrong_hashes(files), [])
+  changed := files[3]
+  text := try changed.text()
+  changed.text = fn() {
+    .Ok("${text}\n")
+  }
+  files[3] = changed
+  assert.equal(wrong_hashes(files), [changed.name])
+}
+
+// How often something was linked. The compiler of these tests writes that down.
+fn count_links(p: Place) Int {
+  if fs.exists(p.at("bin/linked")) {
+    p.read("bin/linked").trim().split("\n").len()
+  } else {
+    0
+  }
+}
+
+// Builds a program that stays in the store, after `links` were linked. Gives its content.
+fn kept_after(p: Place, req: Request, links: Int) Result<String, String> {
+  req.out = .Kept
+  report := try build.build(req)
+  try assert.equal(p.count_links(), links)
+  try assert.equal(path.dirname(report.program), p.at("store"))
+  fs
+    .read_text(report.program)
+    .map_err(fn(_) {
+      "${report.program} is not there"
+    })
+}
+
+fn test_kept_programs() Result<Void, String> {
+  in_new_place(fn(p) {
+    req := p.ask(own)
+    try assert.equal(try p.kept_after(req, 1), whole)
+    try p.sh("touch -t 200101010000 store/*.program")
+    try assert.equal(try p.kept_after(req, 1), whole)
+    for entry in fs.list_dir(p.at("store")).unwrap_or([]) {
+      info := try fs.info(p.at("store/${entry.name}")).map_err(fn(_) { "gone" })
+      try assert.is_true(info.modified > 1000000000)
+    }
+
+    changed := own
+    changed[1].text = "another function a"
+    try assert.str_contains(try p.kept_after(p.ask(changed), 2), "another function a")
+    try assert.equal(try p.kept_after(req, 2), whole)
+
+    // The files stay the same, but not how they are linked.
+    req.link_options = ["-Lsomewhere"]
+    try assert.equal(try p.kept_after(req, 3), whole)
+
+    // A library can be another one each time, and nobody sees it here.
+    try assert.equal(try p.kept_after(req, 4), whole)
+
+    // And the one with a library is not the one without.
+    try p.sh("rm store/*.program")
+    try assert.equal(try p.kept_after(req, 5), whole)
+    req.link_options = []
+    try assert.equal(try p.kept_after(req, 6), whole)
+
+    // Somebody who names a place gets the program there.
+    _ := try build.build(p.ask(own))
+    try assert.equal(p.count_links(), 7)
+    assert.equal(p.read("out"), whole)
+  })
+}
+
+fn test_old_programs_go() Result<Void, String> {
+  in_new_place(fn(p) {
+    try p.write("store/old.program", "x".repeat(600000))
+    try p.write("store/older.program", "x".repeat(600000))
+    try p.sh("touch -t 200103010000 store/old.program; touch -t 200102010000 store/older.program")
+    p.variables["TWINKLE_STORE_MB"] = "1"
+    try assert.equal(try p.kept_after(p.ask(own), 1), whole)
+    try assert.is_true(fs.exists(p.at("store/old.program")))
+    try assert.is_false(fs.exists(p.at("store/older.program")))
+
+    // Even without room there is the program that somebody wants to start now.
+    p.variables["TWINKLE_STORE_MB"] = "0"
+    changed := own
+    changed[0].text = "other"
+    try assert.str_contains(try p.kept_after(p.ask(changed), 2), "other")
+    assert.equal(p.count_kept(), 1)
+  })
+}
+
+// What `zig env` says, but for lines that nobody reads.
+fn say_env(p: Place, version: String, target: String) Result<Void, String> {
+  p.write(
+    "bin/env",
+    ".{\n    .zig_exe = \"${p.at("bin/real_zig")}\",\n    .version = \"${version}\",\n    .target = \"${target}\",\n    .env = .{\n        .CC = null,\n    },\n}\n",
+  )
+}
+
+// Each start of zig takes long, and it is asked before anybody knows whether there is something to do.
+fn test_zig_is_asked_once() Result<Void, String> {
+  in_new_place(fn(p) {
+    p.variables = .remove("CC")
+    p.variables["PATH"] = p.at("bin")
+    try p.write(
+      "bin/zig",
+      "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$1\" >> \"$here/asked\"\n[ \"$1\" = env ] && exec cat \"$here/env\"\nshift\nexec \"$here/cc\" \"$@\"\n",
+    )
+    try p.write("bin/real_zig", "this one")
+    try p.sh("chmod +x bin/zig")
+    try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+    req := p.ask(own)
+    try assert.equal(try p.compiled(req), all)
+
+    // Another version, another system, and another zig behind the same name.
+    try p.say_env("1.1", "aarch64-macos.1.0...1.0-none")
+    try assert.equal(try p.compiled(req), all)
+    try p.say_env("1.1", "aarch64-macos.1.1...1.1-none")
+    try assert.equal(try p.compiled(req), all)
+    try p.write("bin/real_zig", "another one")
+    try assert.equal(try p.compiled(req), all)
+    try assert.equal(try p.compiled(req), [])
+
+    // It is not even asked to link when there is nothing to do.
+    req.out = .Kept
+    _ := try build.build(req)
+    try p.write("bin/asked", "")
+    _ := try build.build(req)
+    try assert.equal(p.read("bin/asked"), "env\n")
+
+    // Zig of long ago writes JSON.
+    for name in ["version", "target", "zig_exe"] {
+      try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+      try p.sh("sed 's/\\.${name} =/\"${name}\":/' bin/env > other && mv other bin/env")
+      try assert.err_contains(build.build(req), "zig env' does not say its ${name}")
+    }
+    .Ok
+  })
+}
+
+fn count_kept(p: Place) Int {
+  fs.list_dir(p.at("store")).unwrap_or([]).len()
+}
+
+fn test_explain() Result<Void, String> {
+  line_of := fn(file: String, line: Int) {
+    "${file}, line ${line}"
+  }
+  said := [
+    "In file included from calls/calls_lib.c:3:",
+    "things.tw:12:7: error: first [-Wone]",
+    "lib/lib.h:4:5: note: declared here",
+    "things.tw:12:9: note: in generated code",
+    "things.tw:12:20: error: first [-Wone]",
+    "lib/lib.h:4:5: note: said again",
+    "things.tw:3:1: warning: about generated code",
+    "a:b/other.tw:1:1: fatal error: second: with a colon",
+    "lib/lib.h:9:1: error: unknown type",
+    "3 errors generated.",
+  ].join("\n")
+  wanted := [
+    "the declaration does not fit the header: first [-Wone]",
+    "  --> things.tw:12",
+    "   | things.tw, line 12",
+    "   = lib/lib.h:4:5: note: declared here",
+    "error: the declaration does not fit the header: second: with a colon",
+    "  --> a:b/other.tw:1",
+    "   | a:b/other.tw, line 1",
+    "error: lib/lib.h:9:1: unknown type",
+  ].join("\n")
+  try assert.equal(declarations.explain(said, line_of), .Some(wanted))
+  assert.equal(declarations.explain("clang: it crashed\n", line_of), .None)
+}
+
+pub fn suite() runner.Suite {
+  .{
+    name: "native build",
+    tests: [
+      key_test(
+        "another option",
+        fn(p, req) {
+          req.c_options = ["-DX"]
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "another system",
+        fn(p, req) {
+          req.system = "arm64-other"
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "another version of the compiler",
+        fn(p, req) {
+          try p.write("bin/version", "one 1.1")
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "another compiler in the same place with the same version",
+        fn(p, req) {
+          try p.write("bin/cc", "${compiler}# more\n")
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "the same compiler in another place",
+        fn(p, req) {
+          try p.sh("cp -Rp bin other")
+          try p.sh("rm other/log; ln -s ../bin/log other/log")
+          p.variables["CC"] = p.at("other/cc")
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "another machine",
+        fn(p, req) {
+          try p.write("bin/system", "x86_64-some-system2")
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "a changed header",
+        fn(p, req) {
+          try p.write("runtime/twinkle.h", "header 2")
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "a new header",
+        fn(p, req) {
+          try p.write("runtime/twinkle_new.h", "")
+          .Ok((p, req))
+        },
+      ),
+      key_test(
+        "a variable that compilers read",
+        fn(p, req) {
+          p.variables["CPATH"] = "/somewhere"
+          .Ok((p, req))
+        },
+      ),
+      test(
+        "another option in place of one",
+        fn() {
+          in_new_place(fn(p) {
+            for option in ["-DX=1", "-DX=2", "-O1"] {
+              req := p.ask(own)
+              req.c_options = [option]
+              try assert.equal(try p.compiled(req), all)
+              try assert.equal(try p.compiled(req), [])
+            }
+            .Ok
+          })
+        },
+      ),
+      test(
+        "a file that an option names",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("profile", "one")
+            req := p.ask(own)
+            req.c_options = ["-fprofile-use=${p.at("profile")}"]
+            try assert.equal(try p.compiled(req), all)
+            try assert.equal(try p.compiled(req), [])
+            try p.write("profile", "two")
+            assert.equal(try p.compiled(req), all)
+          })
+        },
+      ),
+      test(
+        "only new texts are compiled, and the program is the same as from an empty store",
+        fn() {
+          in_new_place(fn(p) {
+            try assert.equal(try p.compiled(p.ask(own)), all)
+            try assert.equal(p.read("out"), whole)
+            try assert.equal(try p.compiled(p.ask(own)), [])
+            try assert.equal(p.read("out"), whole)
+
+            files := own
+            files[1].text = "function a2"
+            try assert.equal(try p.compiled(p.ask(files)), ["a.c"])
+            changed := p.read("out")
+            p.variables["TWINKLE_STORE"] = p.at("empty")
+            try assert.equal(try p.compiled(p.ask(files)), all)
+            assert.equal(p.read("out"), changed)
+          })
+        },
+      ),
+      test(
+        "files with functions get tables for traces, and the program gets one that shows errors",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write(
+              "bin/assembly",
+              "\t.section\t__TEXT,__text\n_f:\nLfunc_begin0:\n\t.loc\t1 3 1 ; twinkle/f:3:1\n\tbl\t_g\nLfunc_end0:\n",
+            )
+            files := own
+            files[1].text = "#include\n#line 1 \"twinkle/f\"\nfunction a\n"
+            req := p.ask(files)
+            try assert.equal(try p.compiled(req), all)
+            try assert.is_false(p.read("out").contains("tw_calls"))
+
+            made := Cell.new(0)
+            traces := Traces.{
+              version: "1",
+              renderer: own_c("renderer", "program.c", "shows errors", made),
+            }
+            req.traces = .Some(traces)
+            try assert.equal(
+              (try p.compiled(req)).sort(),
+              ["a.c", "b.c", "program.c", "renderer/program.c", "twinkle.c"],
+            )
+            program := p.read("out")
+            try assert.str_contains(program, "[plain/program.c]\nprogram")
+            try assert.str_contains(program, "[renderer/program.c]\nshows errors")
+            try assert.str_contains(program, "[traced/a.s.c]\n")
+            try assert.str_contains(program, "tw_calls_a:")
+            try assert.is_false(program.contains(".loc"))
+            try assert.equal(try p.compiled(req), [])
+
+            // The program that shows errors is the same for all options, and its C comes from the store.
+            req.c_options = ["-DX"]
+            try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
+            try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+
+            // A header may define something. It is in the assembly already, and would be there twice with the C around it.
+            try p.write("own.h", "int own;")
+            for options in [["-include", p.at("own.h")], ["-include${p.at("own.h")}"]] {
+              try p.write("bin/compiled", "")
+              req.c_options = options.append("-DY")
+              _ := try p.compiled(req)
+              for words in p
+                .read("bin/compiled")
+                .split("\n")
+                .filter(fn(line) { line.contains("own.h") or line.contains("a.s.c") }) {
+                try assert.equal(words.contains("own.h"), !words.contains("a.s.c"))
+                try assert.str_contains(words, "-DY")
+              }
+              try assert.str_contains(p.read("bin/compiled"), "a.s.c")
+            }
+            req.c_options = []
+            try assert.equal(made.get(), 1)
+
+            // The version of the tables only concerns the files that have some.
+            traces.version = "2"
+            req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), ["a.c"])
+            traces.renderer.files = fn() {
+              [Written.{ name: "program.c", text: "shows more" }]
+            }
+            req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), [])
+            traces.renderer.compiler = "2"
+            req.traces = .Some(traces)
+            try assert.equal(try p.compiled(req), ["renderer/program.c"])
+
+            // A debugger needs the lines.
+            req.c_options = ["-g"]
+            try assert.equal((try p.compiled(req)).sort(), ["a.c", "b.c", "program.c", "twinkle.c"])
+            try assert.str_contains(p.read("out"), ".loc")
+
+            // Without the lines there is no table, and no program that lacks it.
+            try p.write("bin/assembly", "")
+            try p.write("bin/version", "one 1.1")
+            assert.err_contains(build.build(req), "a.c: the assembly has no lines")
+          })
+        },
+      ),
+      test(
+        "the collector is written once for all programs of a compiler",
+        fn() {
+          in_new_place(fn(p) {
+            made := Cell.new(0)
+            req := p.ask(own)
+            try assert.equal(try p.compiled(req), all)
+            try assert.is_false(p.read("out").contains("frees memory"))
+            own_one := own_c("collector", "collector.c", "frees memory", made)
+            req.collector = .Some(own_one)
+            try assert.equal(try p.compiled(req), ["collector.c"])
+            try assert.str_contains(p.read("out"), "[collector/collector.c]\nfrees memory")
+
+            // Another program takes it from the store, and with other options its C.
+            files := own
+            files[1].text = "another function"
+            other := p.ask(files)
+            other.collector = .Some(own_one)
+            try assert.equal(try p.compiled(other), ["a.c"])
+            other.c_options = ["-DX"]
+            try assert.equal((try p.compiled(other)).len(), all.len() + 1)
+            try assert.equal(made.get(), 1)
+
+            // What shows errors is something else.
+            shown := p.ask(files)
+            shown.collector = .Some(own_one)
+            shown.traces = .Some(
+              .{
+                version: "1",
+                renderer: own_c("renderer", "program.c", "shows errors", Cell.new(0)),
+              },
+            )
+            _ := try p.compiled(shown)
+            try assert.str_contains(p.read("out"), "[collector/collector.c]\nfrees memory")
+            try assert.str_contains(p.read("out"), "[renderer/program.c]\nshows errors")
+
+            // Another compiler writes its own.
+            own_one.compiler = "2"
+            other.collector = .Some(own_one)
+            try assert.equal(try p.compiled(other), [])
+            assert.equal(made.get(), 2)
+          })
+        },
+      ),
+      test(
+        "a name belongs to the object",
+        fn() {
+          in_new_place(fn(p) {
+            try assert.equal(try p.compiled(p.ask(own)), all)
+            files := own
+            files[1].name = "c.c"
+            try assert.equal(try p.compiled(p.ask(files)), ["c.c"])
+            assert.str_contains(p.read("out"), "[plain/c.c]\nfunction a")
+          })
+        },
+      ),
+      test(
+        "C by hand is compiled again when a header of its own changes",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("lib/hand.c", "by hand")
+            try p.write("lib/hand.h", "1")
+            req := p.ask(own)
+            req.more_c = [p.at("lib/hand.c")]
+            try assert.equal((try p.compiled(req)).len(), 5)
+            try assert.equal(try p.compiled(req), [])
+            try p.write("lib/hand.h", "2")
+            try assert.equal(try p.compiled(req), ["by_hand_0_hand.c"])
+            try assert.str_contains(p.read("out"), "by hand2")
+
+            alone := p.ask([])
+            alone.program = .ByHand(p.at("lib/hand.c"))
+            assert.equal(try p.compiled(alone), [])
+          })
+        },
+      ),
+      test(
+        "calls of C are compiled again when a header of the project changes",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("lib/lib.h", "1")
+            req := p.ask(own.append(calls("some")))
+            req.project = p.at("lib")
+            req.link_options = ["-lone", "-ltwo"]
+            try assert.equal((try p.compiled(req)).len(), 5)
+            try assert.equal(try p.compiled(req), [])
+            try p.write("lib/lib.h", "2")
+            try assert.equal(try p.compiled(req), ["calls_lib.c"])
+            assert.str_contains(p.read("bin/linked"), " -lone -ltwo -lm")
+          })
+        },
+      ),
+      test(
+        "what C libraries need concerns no other file",
+        fn() {
+          in_new_place(fn(p) {
+            traces := Traces.{
+              version: "1",
+              renderer: own_c("renderer", "program.c", "shows errors", Cell.new(0)),
+            }
+            try p.write("lib/hand.c", "by hand")
+            try p.write("lib/lib.h", "1")
+            with_c := p.ask(own.append(calls("some")))
+            with_c.traces = .Some(traces)
+            with_c.project = p.at("lib")
+            with_c.more_c = [p.at("lib/hand.c")]
+            with_c.link_options = ["-lone"]
+            _ := try p.compiled(with_c)
+            for word in ["-lone", "-iquote", "lib"] {
+              try assert.is_false(p.read("bin/compiled").contains(" ${word}"))
+            }
+
+            // So a program without any takes the same objects.
+            without := p.ask(own)
+            without.traces = .Some(traces)
+            assert.equal(try p.compiled(without), [])
+          })
+        },
+      ),
+      test(
+        "a mistake in a declaration is shown in the program",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("lib/main.tw", "first\n  second\nthird\n")
+            try p.write("lib/lib.h", "")
+            for (text, message) in [
+              ("MISSING", "no such header"),
+              ("UNFITTING", "too few arguments"),
+            ] {
+              req := p.ask(own.append(calls(text)))
+              req.project = p.at("lib")
+              case build.build(req) {
+                .Ok(_) => return .Err("${text} is accepted"),
+                .Err(said) => try assert.equal(
+                  said,
+                  "the declaration does not fit the header: ${message}\n  --> main.tw:2\n   |   second",
+                ),
+              }
+            }
+            .Ok
+          })
+        },
+      ),
+      test("errors of clang about declarations", test_explain),
+      test("the collector is always optimized", test_collector_is_optimized),
+      test("texts in the store are only used if they are right", test_texts_in_the_store),
+      test("a program that stays in the store is linked once", test_kept_programs),
+      test("zig is asked once for all that a build wants to know", test_zig_is_asked_once),
+      test("programs in the store count for its limit", test_old_programs_go),
+      test("each file of the runtime has its own hash", test_hashes_of_the_runtime),
+      test(
+        "a folder with C says what else belongs to the program",
+        fn() {
+          in_new_place(fn(p) {
+            made := outside.Outside.{
+              project: "/a b/c",
+              files: ["x y.c", "d/z.c"],
+              libraries: ["m"],
+            }
+            try assert.is_true(outside.read(made.write()) == made)
+            try assert.equal(outside.none.write(), "")
+            try assert.is_true(outside.read("") == outside.none)
+            try p.write("c/files.txt", "a.c\n")
+            try p.write("c/a.c", "")
+            try p.write("c/${command.version_NAME}", core_lib.sources)
+            try assert.is_true((try command.read_c(p.at("c"))).outside == outside.none)
+            try p.write("c/outside.txt", made.write())
+            assert.is_true((try command.read_c(p.at("c"))).outside == made)
+          })
+        },
+      ),
+      test(
+        "C from another compiler is refused",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("c/files.txt", "a.c\n")
+            try p.write("c/a.c", "")
+            try assert.err_contains(command.read_c(p.at("c")), "another version of twk")
+            try p.write("c/${command.version_NAME}", "0${core_lib.sources}\n")
+            try assert.err_contains(command.read_c(p.at("c")), "another version of twk")
+            try p.write("c/${command.version_NAME}", "${core_lib.sources}\n")
+            assert.is_true(command.read_c(p.at("c")).is_ok())
+          })
+        },
+      ),
+      test(
+        "what fails is not kept, and neither is half an object",
+        fn() {
+          in_new_place(fn(p) {
+            files := own
+            files[1].text = "WRONG"
+            for _ in 0..2 {
+              try assert.err_contains(
+                build.build(p.ask(files)),
+                "the C compiler does not accept a.c:\nplain/a.c is no C",
+              )
+              try assert.is_false(fs.exists(p.at("out")))
+              for entry in fs.list_dir(p.at("store")).unwrap_or([]) {
+                try assert.is_true(entry.name.ends_with(".o"))
+                try assert.is_false(p.read("store/${entry.name}").contains("half"))
+              }
+            }
+            .Ok
+          })
+        },
+      ),
+      test(
+        "warnings come in the order of the files",
+        fn() {
+          in_new_place(fn(p) {
+            files := own.map(fn(f) { Written.{ name: f.name, text: "ODD" } })
+            report := try build.build(p.ask(files))
+            assert.equal(
+              report.messages,
+              "warning about plain/a.c\nwarning about plain/b.c\nwarning about plain/program.c\n",
+            )
+          })
+        },
+      ),
+      test(
+        "several builds at once make the same program",
+        fn() {
+          in_new_place(fn(p) {
+            files := collect i in 0..12 {
+              Written.{ name: "f${i}.c", text: "text ${i}" }
+            }
+            files[0].text = "TOGETHER"
+            try p.meet(4)
+            builds := collect i in 0..4 {
+              Task.spawn(fn() {
+                req := p.ask(files)
+                req.out = .Path(p.at("out${i}"))
+                built := build.build(req)
+                try p.left()
+                built.map(fn(_) {
+                  p.read("out${i}")
+                })
+              })
+            }
+            programs: Vector<String> = []
+            for b in builds {
+              programs = .append(try b.await())
+            }
+
+            // All were there at once: each has compiled the first file.
+            try assert.equal(p.read("bin/log").split("plain/f0.c").len(), 5)
+            try assert.equal(try p.compiled(p.ask(files)), [])
+            for program in programs {
+              try assert.equal(program, p.read("out"))
+            }
+            assert.str_contains(p.read("out"), "[plain/f11.c]\ntext 11")
+          })
+        },
+      ),
+      test(
+        "a store without room keeps nothing",
+        fn() {
+          in_new_place(fn(p) {
+            p.variables["TWINKLE_STORE_MB"] = "0"
+            for _ in 0..2 {
+              try assert.equal(try p.compiled(p.ask(own)), all)
+              try assert.equal(p.read("out"), whole)
+              try assert.equal(p.count_kept(), 0)
+            }
+            .Ok
+          })
+        },
+      ),
+      test(
+        "what was not used for the longest time goes first",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("store/old.o", "x".repeat(600000))
+            try p.write("store/older.o", "x".repeat(600000))
+            try p.write("store/oldest.o", "x".repeat(600000))
+            try p.sh(
+              "touch -t 200103010000 store/old.o; touch -t 200102010000 store/older.o; touch -t 200101010000 store/oldest.o",
+            )
+            p.variables["TWINKLE_STORE_MB"] = "1"
+            try assert.equal(try p.compiled(p.ask(own)), all)
+            try assert.is_true(fs.exists(p.at("store/old.o")))
+            try assert.is_false(fs.exists(p.at("store/older.o")))
+            try assert.is_false(fs.exists(p.at("store/oldest.o")))
+            assert.equal(p.count_kept(), 5)
+          })
+        },
+      ),
+      test(
+        "using an object makes it a new one",
+        fn() {
+          in_new_place(fn(p) {
+            try assert.equal(try p.compiled(p.ask(own)), all)
+            try p.sh("touch -t 200101010000 store/*.o")
+            try assert.equal(try p.compiled(p.ask(own)), [])
+            for entry in fs.list_dir(p.at("store")).unwrap_or([]) {
+              info := try fs.info(p.at("store/${entry.name}")).map_err(fn(_) { "gone" })
+              try assert.is_true(info.modified > 1000000000)
+            }
+            .Ok
+          })
+        },
+      ),
+      test(
+        "folders of builds that somebody ended go after a day, and what links lead to stays",
+        fn() {
+          in_new_place(fn(p) {
+            try p.write("precious/file", "precious")
+            try p.write("store/building.old/objects/x.o", "")
+            try p.write("store/building.now/objects/x.o", "")
+            try p.sh("ln -s ../../precious store/building.old/link; ln -s nowhere store/gone.o")
+            try p.sh("touch -t 200101010000 store/building.old")
+            _ := try build.build(p.ask(own))
+            try assert.is_false(fs.exists(p.at("store/building.old")))
+            try assert.is_true(fs.exists(p.at("store/building.now/objects/x.o")))
+            assert.equal(p.read("precious/file"), "precious")
+          })
+        },
+      ),
+      test(
+        "zig is taken before clang, except for the sanitizers of addresses and threads",
+        fn() {
+          in_new_place(fn(p) {
+            p.variables = .remove("CC")
+            p.variables["PATH"] = "/no/such/folder::${p.at("bin")}"
+            try assert.err_contains(build.build(p.ask(own)), "there is no C compiler")
+
+            // Each says who it is by failing in its own way.
+            try p.write("bin/clang", "#!/bin/sh\necho this is clang >&2; exit 1\n")
+            try p.sh("chmod +x bin/clang")
+            try assert.err_contains(build.build(p.ask(own)), "this is clang")
+            try p.write(
+              "bin/zig",
+              "#!/bin/sh\n[ \"$*\" = env ] && exec cat ${p.at("bin/env")}\necho \"this is zig $*\" >&2; exit 1\n",
+            )
+            try p.sh("chmod +x bin/zig")
+            try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+            try assert.err_contains(build.build(p.ask(own)), "this is zig cc -mcpu=baseline")
+            req := p.ask(own)
+            req.c_options = ["-fsanitize=undefined"]
+            try assert.err_contains(build.build(req), "this is zig cc")
+            for name in ["address", "address,undefined", "thread"] {
+              req.c_options = ["-fsanitize=${name}"]
+              try assert.err_contains(build.build(req), "this is clang")
+            }
+            req.system = "x86_64-linux-musl"
+            for name in ["undefined", "thread"] {
+              req.c_options = ["-fsanitize=${name}"]
+              try assert.err_contains(build.build(req), "this is zig")
+            }
+            req.c_options = ["-fsanitize=address"]
+            try assert.err_contains(build.build(req), "needs the clang of the system")
+            p.variables["CC"] = "no-such-compiler -x"
+            assert.err_contains(
+              build.build(p.ask(own)),
+              "CC is 'no-such-compiler -x', but there is no program 'no-such-compiler'",
+            )
+          })
+        },
+      ),
+      test(
+        "zig makes programs for Linux that need no library",
+        fn() {
+          in_new_place(fn(p) {
+            p.variables = .remove("CC")
+            p.variables["PATH"] = p.at("bin")
+            try p.write(
+              "bin/zig",
+              "#!/bin/sh\nhere=$(dirname \"$0\")\necho \"$*\" >> \"$here/words\"\n[ \"$1\" = env ] && exec cat \"$here/env\"\nshift\nexec \"$here/cc\" \"$@\"\n",
+            )
+            try p.sh("chmod +x bin/zig")
+            try p.say_env("1.0", "aarch64-linux.6.8...6.8-gnu.2.36")
+            _ := try build.build(p.ask(own))
+            try assert.str_contains(p.read("bin/words"), "-target aarch64-linux-musl")
+            try assert.is_false(p.read("bin/words").contains("-Wl,-S"))
+            try p.write("bin/words", "")
+            try p.say_env("1.0", "aarch64-macos.1.0...1.0-none")
+            _ := try build.build(p.ask(own))
+            try assert.is_false(p.read("bin/words").contains("-target"))
+            assert.str_contains(p.read("bin/words"), "-Wl,-S")
+          })
+        },
+      ),
+      test(
+        "errors that say what to do",
+        fn() {
+          in_new_place(fn(p) {
+            try fs.mkdirp(p.at("out")).map_err(fn(_) { "no folder" })
+            try assert.err_contains(build.build(p.ask(own)), "is a folder")
+            req := p.ask(own)
+            req.out = .Path(p.at("program"))
+            p.variables["TWINKLE_JOBS"] = "many"
+            req.env = fn(name) { p.variables[name] }
+            try assert.err_contains(build.build(req), "TWINKLE_JOBS is 'many', which is no number")
+            p.variables = .remove("TWINKLE_JOBS").remove("TWINKLE_STORE")
+            req.env = fn(name) { p.variables[name] }
+            try assert.err_contains(build.build(req), "set HOME or TWINKLE_STORE")
+            p.variables["HOME"] = p.at("home")
+            p.variables["TWINKLE_C_RUNTIME"] = p.at("nowhere")
+            req.env = fn(name) { p.variables[name] }
+            assert.err_contains(build.build(req), "TWINKLE_C_RUNTIME is")
+          })
+        },
+      ),
+      test(
+        "the runtime comes with the compiler",
+        fn() {
+          in_new_place(fn(p) {
+            p.variables = .remove("TWINKLE_C_RUNTIME").remove("TWINKLE_STORE")
+            p.variables["HOME"] = p.at("home")
+            report := try build.build(p.ask(own))
+            try assert.vec_contains(report.compiled, "twinkle_tasks.c")
+            try assert.is_true(fs.exists(p.at("home/.cache/twinkle/native")))
+            assert.str_contains(p.read("out"), "[plain/twinkle_heap.c]\n// ")
+          })
+        },
+      ),
+    ],
+  }
+}

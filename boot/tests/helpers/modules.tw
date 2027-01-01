@@ -1,0 +1,102 @@
+//! Programs of several small modules, analysed from their sources.
+
+use compiler.query.analyze
+use compiler.query.analyze.{AnalysisState, Keeping, ModuleResult}
+use compiler.query.cache.{Store}
+use compiler.query.diag_render
+use compiler.query.progress.{AnalysisProgress}
+use lib.source.identity
+use lib.source.overlay
+use lib.source.registry
+use lib.source.report
+use tests.helpers.programs
+
+/// Where the modules are said to be.
+pub folder := "/tmp/module_environment"
+
+/// Analyses `main` of modules given by name and source. Only the prelude is known.
+pub fn analyzed(files: Vector<(String, String)>) ModuleResult {
+  analyzed_after(programs.prelude, files, fn(_) {})
+}
+
+/// Goes on with what an earlier analysis has stored, and tells which modules are checked.
+pub fn analyzed_after(store: Store, files: Vector<(String, String)>, checked: fn(String) Void) ModuleResult {
+  analyzed_until(store, files, checked, fn() { false })
+}
+
+/// The same, where nobody waits for the result any more once `is_outdated`.
+pub fn analyzed_until(
+  store: Store,
+  files: Vector<(String, String)>,
+  checked: fn(String) Void,
+  is_outdated: fn() Bool,
+) ModuleResult {
+  state := state_of(store, files)
+    .with_end(is_outdated)
+    .with_progress(fn(ev) {
+      case ev.stage {
+        .Resolving => checked(ev.module),
+        _ => {},
+      }
+    })
+  analyze.analyze_module(main, programs.base_env, state)
+}
+
+/// Analyses all programs that start from `entries`, as the language server does while no file is open. `note` gets each step.
+pub fn analyzed_from(
+  store: Store,
+  entries: Vector<String>,
+  files: Vector<(String, String)>,
+  note: fn(AnalysisProgress) Void,
+) ModuleResult {
+  state := state_of(store, files).with_wanted([]).with_progress(note)
+  analyze.analyze_modules(entries.map(path_of), programs.base_env, state)
+}
+
+/// Checks `main` as `twk check` does.
+pub fn check_only(files: Vector<(String, String)>) ModuleResult {
+  analyze.check_module(main, programs.base_env, state_of(programs.prelude, files))
+}
+
+/// What `keeping` keeps of the units that `main` consists of. `checked` tells which modules are checked.
+pub fn kept_of<T>(files: Vector<(String, String)>, checked: fn(String) Void, keeping: Keeping<T>) Vector<
+  T,
+> {
+  state := state_of(programs.prelude, files).with_progress(fn(ev) {
+    case ev.stage {
+      .Resolving => checked(ev.module),
+      _ => {},
+    }
+  })
+  analyze.analyze_and_keep([main], programs.base_env, state, keeping).kept
+}
+
+fn path_of(name: String) identity.SourceIdentity {
+  identity.from_path("${folder}/${name}.tw")
+}
+
+main := path_of("main")
+
+fn state_of(store: Store, files: Vector<(String, String)>) AnalysisState {
+  documents := collect file in files {
+    overlay.OverlayDocument.{ identity: path_of(file._0), text: file._1, version: .None }
+  }
+  analyze.new_state(programs.base_env, store, overlay.from_documents(documents), folder)
+}
+
+/// Title and labels of each diagnostic, those that depend on the whole program too.
+pub fn messages(r: ModuleResult) Vector<String> {
+  collect d in r.diagnostics.concat(r.program_errors) {
+    found := diag_render.to_report(
+      d.kind,
+      .{
+        registry: registry.empty(),
+        env: .None,
+        module: .None,
+        config: report.default_config(),
+        type_names: .Some(d.type_names),
+      },
+    )
+    "${found.title}: ${found.labels.map(fn(l) { l.label.unwrap_or("") }).join(" ")}"
+  }
+}

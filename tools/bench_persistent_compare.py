@@ -71,19 +71,19 @@ def run(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[
 def render_twinkle(sizes: list[int]) -> str:
     sizes_expr = ", ".join(str(n) for n in sizes)
     return Template(
-        r'''use @std.date
+        r'''use @std.time
 
 fn emit(workload: String, n: Int, ms: Float, sink: Int) {
   println("twinkle\t${workload}\t${n}\t${ms}\t${sink}")
 }
 
 fn vector_append_build(n: Int) {
-  t0 := date.now()
+  t0 := time.now()
   v: Vector<Int> = []
   for i in range(n) {
     v = .append(i)
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("vector_append_build", n, dt, v.len())
 }
 
@@ -97,34 +97,34 @@ fn vector_random_get(n: Int) {
   v := build_vector(n)
   idx := 0
   sum := 0
-  t0 := date.now()
+  t0 := time.now()
   for _ in range(n) {
     idx = (idx + 40503) % n
     sum = sum + v[idx]
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("vector_random_get", n, dt, sum)
 }
 
 fn vector_persistent_set(n: Int) {
   v := build_vector(n)
   idx := 0
-  t0 := date.now()
+  t0 := time.now()
   for i in range(n) {
     idx = (idx + 40503) % n
     v[idx] = i
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("vector_persistent_set", n, dt, v.len())
 }
 
 fn dict_assoc_build(n: Int) {
   d: Dict<Int, Int> = Dict.new()
-  t0 := date.now()
+  t0 := time.now()
   for i in range(n) {
     d[i] = i
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("dict_assoc_build", n, dt, d.len())
 }
 
@@ -140,22 +140,22 @@ fn dict_random_get(n: Int) {
   d := build_dict(n)
   idx := 0
   sum := 0
-  t0 := date.now()
+  t0 := time.now()
   for _ in range(n) {
     idx = (idx + 40503) % n
     sum = sum + case d.get(idx) { .Some(v) => v, .None => 0 }
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("dict_random_get", n, dt, sum)
 }
 
 fn set_insert_build(n: Int) {
   s: Set<Int> = Set.new()
-  t0 := date.now()
+  t0 := time.now()
   for i in range(n) {
     s = s.insert(i)
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("set_insert_build", n, dt, s.len())
 }
 
@@ -171,14 +171,14 @@ fn set_contains(n: Int) {
   s := build_set(n)
   idx := 0
   hits := 0
-  t0 := date.now()
+  t0 := time.now()
   for _ in range(n) {
     idx = (idx + 40503) % n
     if s.contains(idx) {
       hits = hits + 1
     }
   }
-  dt := date.now() - t0
+  dt := time.now() - t0
   emit("set_contains", n, dt, hits)
 }
 

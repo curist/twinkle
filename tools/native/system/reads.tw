@@ -1,0 +1,78 @@
+// Reads its input while other tasks do something, for task_check.py. That sends the next line
+// when it has seen what comes before it.
+use @std.io.stdin
+use @std.proc
+use @std.time
+
+fn next() String {
+  bytes := stdin.read_chunk(1000)
+  if bytes.len() == 0 {
+    if stdin.eof() {
+      "end"
+    } else {
+      "nothing"
+    }
+  } else {
+    String.from_utf8(bytes).unwrap_or("no text").trim()
+  }
+}
+
+case proc.args().get(1).unwrap_or("") {
+  // Others sleep, or never wait, while one reads. This program only shows that real input does the same as the made-up one of waits.c.
+  "others go on" => {
+    ended := Cell.new(false)
+    Task.spawn(fn() {
+      line := next()
+      for line != "end" {
+        println("got ${line}")
+        line = next()
+      }
+      ended.set(true)
+      println("ended")
+    })
+    Task.spawn(fn() {
+      for i in 0..3 {
+        time.sleep(1)
+        println("tick ${i}")
+      }
+    })
+    Task.spawn(fn() {
+      for !ended.get() {
+        Task.yield()
+      }
+    })
+    println("start")
+  },
+  // Who began to wait first gets the first line.
+  "two readers" => {
+    for name in ["first", "second"] {
+      Task.spawn(fn() {
+        println("${name} got ${next()}")
+      })
+    }
+    Task.yield()
+    println("both wait")
+  },
+  "times" => {
+    println(
+      "${stdin.read_timeout(100, 0).len()} ${stdin.read_timeout(100, 2).len()} ${stdin.eof()}",
+    )
+    Task.spawn(fn() {
+      println("late reader got ${next()}")
+    })
+    Task.yield()
+    println("${stdin.read_timeout(100, 2).len()} ${stdin.eof()}")
+    println("both waited")
+  },
+  "small pieces" => {
+    n := 0
+    for !stdin.eof() {
+      n = n + stdin.read_chunk(3).len()
+      if n % 7 == 0 {
+        Task.yield()
+      }
+    }
+    println(n)
+  },
+  _ => println("${next()} ${next()} ${next()}"),
+}

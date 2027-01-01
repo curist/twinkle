@@ -24,7 +24,7 @@ fn run() {
     } else {
       0
     }
-    Int.compare(ma, mb)
+    ma.compare(mb)
   })
   println("first=${sorted[0]} last=${sorted[999]}")
 }

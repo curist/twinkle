@@ -3,7 +3,7 @@
 use compiler.codegen.emit.context.{SplitLocals}
 use compiler.codegen.emit.split_values.{is_variant}
 use compiler.codegen.wasm_ir.{Instr}
-use compiler.codegen.wasm_layout.{WasmSumLayout, WasmVariantLayout, first_part_of, payload_field}
+use compiler.codegen.wasm_layout.{WasmSumLayout, WasmVariantLayout, payload_field}
 
 pub type Scrutinee = {
   // The instructions that give the value. They are emitted for every read.
@@ -37,6 +37,6 @@ pub fn check_tag(s: Scrutinee, sum: WasmSumLayout, vid: Int) Vector<Instr> {
 pub fn load_payload(s: Scrutinee, variant: WasmVariantLayout, i: Int) Vector<Instr> {
   case s {
     .Value(instrs) => instrs.append(.StructGet(variant.struct_sym, payload_field(i))),
-    .Split(split) => [.LocalGet(split.tag + first_part_of(split.sum, variant.variant_id.id) + i)],
+    .Split(split) => [.LocalGet(split.tag + split.sum.first_part_of(variant.variant_id.id) + i)],
   }
 }

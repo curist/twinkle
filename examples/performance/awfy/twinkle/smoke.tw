@@ -8,7 +8,7 @@ pub fn run(size: Int) Int {
   i := 1
   for i <= size {
     sum = sum + i
-    i = i + 1
+    i = .inc()
   }
   sum
 }

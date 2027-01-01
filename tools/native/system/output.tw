@@ -1,0 +1,54 @@
+// Prints in the way that the argument names, for output_check.py, which decides where that goes.
+use @std.fs
+use @std.proc
+use @std.time
+
+fn lines(n: Int) {
+  for i in 0..n {
+    println("line ${i}")
+  }
+}
+
+args := proc.args()
+case args[1] {
+  "little" => println("a line"),
+  // More than is collected before it is written.
+  "much" => {
+    lines(20000)
+    eprintln("nobody gets here")
+  },
+  // Something else that a program does, which has to happen before the output is written, or not at all.
+  "waits" => {
+    println("a line")
+    time.sleep(1)
+    _ := fs.write_text(args[2], "")
+  },
+  "task" => {
+    t := Task.spawn(fn() {
+      lines(20000)
+      1
+    })
+    eprintln("${t.try_await()}")
+  },
+  "fails" => {
+    println("a line")
+    error("on purpose")
+  },
+  "exits" => {
+    println("a line")
+    proc.exit(3)
+  },
+  "message" => {
+    eprint("a message")
+    _ := fs.write_text(args[2], "")
+  },
+  "empty line" => {
+    eprintln("")
+    _ := fs.write_text(args[2], "")
+  },
+  "child" => case proc.command(["sh", "-c", "kill -PIPE \$\$; echo it is ignored"]).run() {
+    .Ok(done) => println("${done.exit_code} ${done.stdout}"),
+    .Err(_) => println("no sh"),
+  },
+  _ => error("no such case"),
+}

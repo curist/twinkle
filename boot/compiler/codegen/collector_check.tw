@@ -1,0 +1,123 @@
+//! The collector must not need the collector.
+//!
+//! It runs when there is no room for another object, and maybe before the variables of files
+//! have their values. A harmless edit of `boot/collector` can break that, for example a record that
+//! an optimization no longer keeps in variables. So the finished program is checked: this
+//! follows the calls from every function of the collector and looks at each instruction.
+
+use compiler.codegen.emit.{function_symbol}
+use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.refs.{fold_refs, functions_in}
+use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use compiler.symbol_names.{collector, declared}
+use lib.debug.demangle.{demangle_frame_name}
+
+// How the names of the functions of the collector start, and how that of the one ends that gives the
+// variables of a file their values.
+in_collector := linked_symbol("user", function_symbol(collector))
+
+prepares_module := declared("", "$init")
+
+type Program = .{ funcs: Dict<String, FuncDef>, mutable_globals: Dict<String, Bool> }
+
+/// The first function that the collector can reach and that does what it must not, with the
+/// instruction and the calls that lead there.
+pub fn check_collector(linked: LinkedModule) Result<Void, String> {
+  queue: Vector<String> = []
+
+  // How each function was found: the one that calls it, or nothing for the collector itself.
+  caller: Dict<String, String?> = Dict.new()
+  for f in linked.funcs {
+    if f.name.starts_with(in_collector) and !f.name.ends_with(prepares_module) {
+      queue = .append(f.name)
+      caller[f.name] = .None
+    }
+  }
+  if queue.len() == 0 {
+    return .Ok
+  }
+
+  program := Program.{ funcs: Dict.new(), mutable_globals: Dict.new() }
+  for f in linked.funcs {
+    program.funcs[f.name] = f
+  }
+  for g in linked.globals {
+    if g.is_variable() {
+      program.mutable_globals[g.name] = true
+    }
+  }
+
+  next := 0
+  for next < queue.len() {
+    name := queue[next]
+    next = .inc()
+    if name.starts_with("${raw_memory.namespace}__") {
+      continue
+    }
+    f := case program.funcs[name] {
+      .Some(f) => f,
+      .None => return .Err("${way(caller, name)} calls the host"),
+    }
+    case program.forbidden(f.body) {
+      .Some(what) => return .Err("${way(caller, name)} ${what}"),
+      .None => {},
+    }
+    for called in functions_in(f.body) {
+      if !caller.has(called) {
+        caller[called] = .Some(name)
+        queue = .append(called)
+      }
+    }
+  }
+  .Ok
+}
+
+// The calls from the collector to `name`.
+fn way(caller: Dict<String, String?>, name: String) String {
+  names := [demangle_frame_name(name)]
+  at := name
+  for true {
+    case caller[at] {
+      .Some(.Some(from)) => {
+        names = [demangle_frame_name(from)].concat(names)
+        at = from
+      },
+      _ => break,
+    }
+  }
+  names.join(" -> ")
+}
+
+fn forbidden(p: Program, body: Vector<Instr>) String? {
+  fold_refs(
+    body,
+    .None,
+    fn(found: String?, r) {
+      found.or_else(fn() {
+        case r {
+          .Makes(sym) => makes(sym),
+          .MakesFromData(sym, _) => makes(sym),
+          .CallsValue(ty, _) => .Some("calls a function value (${ty})"),
+          .Global(sym) => if p.mutable_globals.has(sym) {
+            .Some("uses a variable that is not in raw memory (${sym})")
+          } else {
+            .None
+          },
+          .Nothing => .None,
+          .Bodies(_, _) => .None,
+          .Calls(_, _) => .None,
+          .TakesFunction(_) => .None,
+          .Uses(_) => .None,
+          .Copies(_, _) => .None,
+          .Tests(_) => .None,
+          .NullOf(_) => .None,
+        }
+      })
+    },
+  )
+}
+
+fn makes(sym: String) String? {
+  .Some("makes an object (${sym})")
+}

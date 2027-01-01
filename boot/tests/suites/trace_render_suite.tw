@@ -2,10 +2,11 @@ use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.debug.section.{DebugSection, FileEntry, FuncDebug}
+use lib.debug.section.{DebugSection, FuncDebug, Origin}
 use lib.debug.stack.{Frame}
 use lib.debug.trace
 use lib.source.report.{RenderConfig}
+use tests.helpers.own_folder
 
 fn write_fixture(path: String, content: String) Result<Void, String> {
   case fs.write_text(path, content) {
@@ -14,53 +15,39 @@ fn write_fixture(path: String, content: String) Result<Void, String> {
   }
 }
 
-// Stable `/tmp` root (not the session scratchpad) so the fixture works on any
-// machine/session, matching lsp_definition_suite.tw's precedent. `rel_path`
+// `rel_path`
 // mirrors a real project-relative path (as Task 3's producer now emits),
 // joined under `root` by `render_trace`/`build_disk_registry`.
-root: String = "/tmp/twk_m2_trace_render_root"
-
 rel_path: String = "src/a.tw"
 
+// The tests only read it.
+root: String = written()
+
 // A relative path never written under `root` — proves the file-not-present
-// degradation without needing a filesystem delete API (none exists in
-// `@std.fs`).
+// degradation.
 missing_rel_path: String = "src/missing.tw"
 
-fn ensure_root() Result<Void, String> {
-  case fs.mkdirp("${root}/src") {
-    .Ok(_) => .Ok,
-    .Err(_) => .Err("failed to create fixture root"),
+fn written() String {
+  folder := own_folder.new("trace_render")
+  _ := fs.mkdirp("${folder}/src")
+  case write_fixture("${folder}/${rel_path}", "a := 1\nb := a + 2\n") {
+    .Ok(_) => folder,
+    .Err(message) => error(message),
   }
 }
 
 fn sample_at(path: String) DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path }]
+  origins: Vector<Origin> = [.{ path, function: "" }]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 6,
       body_start: 100,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 0, start: 0, end: 6 },
-          start_line: 1,
-          start_col: 1,
-          end_line: 1,
-          end_col: 7,
-        },
-        .{
-          offset: 8,
-          span: .{ file_id: 0, start: 7, end: 17 },
-          start_line: 2,
-          start_col: 1,
-          end_line: 2,
-          end_col: 11,
-        },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, origin: 0, line: 2, column: 1, width: 10 },
       ],
     },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 fn sample() DebugSection {
@@ -72,46 +59,21 @@ fn sample() DebugSection {
 // frame_at(200,_) -> @std/io.tw:19:3 ; frame_at(110,_) -> src/a.tw:2:1 ;
 // frame_at(100,_) -> src/a.tw:1:1.
 fn sample_mixed() DebugSection {
-  files: Vector<FileEntry> = [.{ file_id: 0, path: rel_path }, .{ file_id: 1, path: "@std/io.tw" }]
+  origins: Vector<Origin> = [
+    .{ path: rel_path, function: "" },
+    .{ path: "@std/io.tw", function: "" },
+  ]
   funcs: Vector<FuncDebug> = [
     .{
-      func_idx: 6,
       body_start: 100,
       lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 0, start: 0, end: 6 },
-          start_line: 1,
-          start_col: 1,
-          end_line: 1,
-          end_col: 7,
-        },
-        .{
-          offset: 8,
-          span: .{ file_id: 0, start: 7, end: 17 },
-          start_line: 2,
-          start_col: 1,
-          end_line: 2,
-          end_col: 11,
-        },
+        .{ offset: 0, origin: 0, line: 1, column: 1, width: 6 },
+        .{ offset: 8, origin: 0, line: 2, column: 1, width: 10 },
       ],
     },
-    .{
-      func_idx: 7,
-      body_start: 200,
-      lines: [
-        .{
-          offset: 0,
-          span: .{ file_id: 1, start: 0, end: 5 },
-          start_line: 19,
-          start_col: 3,
-          end_line: 19,
-          end_col: 8,
-        },
-      ],
-    },
+    .{ body_start: 200, lines: [.{ offset: 0, origin: 1, line: 19, column: 3, width: 5 }] },
   ]
-  .{ files, funcs }
+  .{ origins, funcs }
 }
 
 fn frame_at(offset: Int, name: String) Frame {
@@ -133,9 +95,6 @@ pub fn suite() runner.Suite {
     .test(
       "renders the innermost frame with a snippet and caret when the file is present under source_root",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // frame_at(110) -> body-rel 10 -> `b := a + 2` on line 2.
         out := trace.render_trace(sample(), [frame_at(110, "deeper")], "boom", plain(), root)
         try assert.str_contains(out, "error: boom")
@@ -148,9 +107,6 @@ pub fn suite() runner.Suite {
     .test(
       "appends an ordered backtrace of resolved frames",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         frames: Vector<Frame> = [frame_at(110, "deeper"), frame_at(100, "main")]
         out := trace.render_trace(sample(), frames, "boom", plain(), root)
         try assert.str_contains(out, "at deeper (${rel_path}:2:1)")
@@ -164,14 +120,11 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "demangles mangled frame names in the backtrace",
+      "shows the names of the source in the backtrace",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         frames: Vector<Frame> = [
-          frame_at(110, "user__$f350_cell"),
-          frame_at(100, "user__$f352__init"),
+          frame_at(110, "user__$main::cell"),
+          frame_at(100, "user__$main::$init"),
         ]
         out := trace.render_trace(sample(), frames, "boom", plain(), root)
         try assert.str_contains(out, "at cell (${rel_path}:2:1)")
@@ -180,11 +133,20 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
+      "names the function that a place is in, and not the one that the optimizer put it into",
+      fn() {
+        section := sample()
+        section.origins = .append(.{ path: rel_path, function: "helper" })
+        section.funcs[0].lines[1].origin = 1
+        frames: Vector<Frame> = [frame_at(110, "user__$main::f"), frame_at(100, "user__$main::f")]
+        out := trace.render_trace(section, frames, "boom", plain(), root)
+        try assert.str_contains(out, "at helper (${rel_path}:2:1)")
+        assert.str_contains(out, "at f (${rel_path}:1:1)")
+      },
+    )
+    .test(
       "drops unresolved (prelude/import) frames from the backtrace and caret",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // frame_at(50) is below every body_start -> unresolved; it must not
         // become the primary caret nor appear in the backtrace.
         frames: Vector<Frame> = [frame_at(50, "rt_core__trap"), frame_at(110, "deeper")]
@@ -235,9 +197,6 @@ pub fn suite() runner.Suite {
     .test(
       "degrades to location-only when source_root is empty even though the file exists on disk",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         out := trace.render_trace(sample(), [frame_at(110, "deeper")], "boom", plain(), "")
         try assert.str_contains(out, "error: boom")
         try assert.is_false(out.contains("-->"))
@@ -247,7 +206,7 @@ pub fn suite() runner.Suite {
       },
     )
     .test(
-      "degrades to location-only for an @-logical FileEntry.path regardless of source_root",
+      "degrades to location-only for an @-logical Origin.path regardless of source_root",
       fn() {
         out := trace.render_trace(
           sample_at("@std/vector.tw"),
@@ -266,9 +225,6 @@ pub fn suite() runner.Suite {
     .test(
       "points the primary caret at the first user frame when the innermost frame is @-logical stdlib",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // Innermost frame resolves to @std/io.tw; the next resolves to the user
         // file. Primary + backtrace must prefer the user frame.
         frames: Vector<Frame> = [frame_at(200, "error"), frame_at(110, "deeper")]
@@ -285,9 +241,6 @@ pub fn suite() runner.Suite {
     .test(
       "keeps both user frames and drops an interior @-logical frame from the backtrace",
       fn() {
-        try ensure_root()
-        try write_fixture("${root}/${rel_path}", "a := 1\nb := a + 2\n")
-
         // user(deeper) -> @std(error) -> user(main): both user frames stay, the
         // interior stdlib frame is dropped.
         frames: Vector<Frame> = [

@@ -1,0 +1,1000 @@
+//! Mistakes that somebody could make in the collector, each as a change of its source. The tests
+//! have to notice all of them, on Wasm and natively.
+
+use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
+
+/// A mistake is noticed when a test, called with these arguments, ends with an error about it, or when the compiler rejects the
+/// collector with a message that has these parts. The text for a test is a part of the message of the native program, which is
+/// about addresses of 64 bits. Another error would mean that this one was noticed by chance, or only later.
+pub type Noticed = { ByTest(Vector<String>, String), ByCompiler(Vector<String>) }
+
+pub type Mistake = .{ name: String, edits: Vector<Edit>, noticed: Noticed }
+
+fn edit(file: String, from: String, to: String) Edit {
+  .{ file: "collector/${file}", from, to }
+}
+
+fn in_shapes(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["shapes"], message) }
+}
+
+// For those that need objects of many kinds in many places. The seeds are chosen so that all of
+// these mistakes show.
+fn in_sequences(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["sequences", "1", "2", "2500"], message),
+  }
+}
+
+// For those that need several threads. With these seeds, five take turns.
+fn in_threads(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["sequences", "6", "3", "2500"], message),
+  }
+}
+
+// For those that need a program that nearly uses up its memory. Nearly all of these mistakes show with this seed.
+fn with_little_memory(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["little_memory", "6", "1", "100"], message),
+  }
+}
+
+// For those about objects that move, in heaps where only that gets memory back.
+fn in_moves(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{ name, edits: [edit(file, from, to)], noticed: .ByTest(["moves"], message) }
+}
+
+// The same in random programs. With these seeds, objects of all kinds move.
+fn in_random_moves(name: String, file: String, from: String, to: String, message: String) Mistake {
+  .{
+    name,
+    edits: [edit(file, from, to)],
+    noticed: .ByTest(["sequences", "5", "4", "2500"], message),
+  }
+}
+
+// What several of them say.
+foreign_memory := "touched memory that it does not have"
+
+// The collector stopped itself.
+no_object := "the collector found something that is no object"
+
+// It takes something for an object that is none, and follows what is in there, or uses what is behind its memory. Which of the two comes first depends on
+// where the system puts memory.
+no_object_or_memory := "${no_object}|${foreign_memory}"
+too_much_or_memory := "more is counted than an object can take|${foreign_memory}"
+
+out_of_memory := "out of memory"
+
+// The others are what the model says.
+not_marked := "is alive, but not marked"
+
+two_in_one_place := "where another one ends"
+
+no_place := "no place for an object"
+
+wrong_search := "but found is"
+
+wrong_line := "is used and should not be, or the other way round"
+
+wrong_block := "the entry of block"
+
+wrong_memory := "are counted"
+
+written := "somebody wrote to"
+
+used_without_memory := "are used, but it has no memory"
+
+broken_object := "is not noticed"
+
+has_moved := "has moved, although a word leads to it"
+
+changed := "has changed"
+
+two_moved_to_one_place := "two objects have moved to|${foreign_memory}"
+
+/// Mistakes in what the collector does.
+pub wrong_results: Vector<Mistake> = [
+  // Addresses
+  in_shapes(
+    "load an address cut to 32 bits",
+    "mark.tw",
+    "next := raw.load64(top)",
+    "next := raw.load32(top)",
+    foreign_memory,
+  ),
+  in_shapes(
+    "store an address cut to 32 bits",
+    "mark.tw",
+    "raw.store64(top, reference)",
+    "raw.store32(top, reference)",
+    foreign_memory,
+  ),
+  in_sequences(
+    "take numbers for objects",
+    "object.tw",
+    "reference != 0 and (reference & 1) == 0",
+    "reference != 0",
+    foreign_memory,
+  ),
+  in_shapes(
+    "take null for an object",
+    "object.tw",
+    "reference != 0 and (reference & 1) == 0",
+    "(reference & 1) == 0",
+    foreign_memory,
+  ),
+  // References
+  in_sequences(
+    "miss the last reference of a record",
+    "mark.tw",
+    "for offset < end",
+    "for offset < end - 4",
+    not_marked,
+  ),
+  in_shapes(
+    "miss the last element of an array",
+    "mark.tw",
+    "for slot < end",
+    "for slot < end - 8",
+    not_marked,
+  ),
+  in_shapes(
+    "miss the references in arrays",
+    "mark.tw",
+    "object.references(entry) != 0",
+    "object.references(entry) == 2",
+    not_marked,
+  ),
+  // The queue
+  in_shapes(
+    "stop while objects are in the queue",
+    "mark.tw",
+    "for top > first or left < entered",
+    "for top > first",
+    not_marked,
+  ),
+  in_shapes(
+    "put more into the queue than it has room for",
+    "mark.tw",
+    "entered - left <= places",
+    "entered - left <= places + 1",
+    not_marked,
+  ),
+  // Several markers
+  in_shapes(
+    "forget what is in the queue",
+    "marker.tw",
+    "/ 8 + entered(m) - left(m)",
+    "/ 8",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "hand over one object less than was taken away",
+    "marker.tw",
+    "set_stack(to, bottom, bottom + size)",
+    "set_stack(to, bottom, bottom + size - 8)",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "hand over objects and keep them",
+    "marker.tw",
+    "set_stack(from, first + size, top(from))",
+    "",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "leave a gap in the stack where objects were handed over",
+    "mark.tw",
+    "if top == first {",
+    "if false {",
+    "handing over: expected",
+  ),
+  in_shapes(
+    "write objects to the stack of the one that hands them over",
+    "marker.tw",
+    "bottom := raw.load64(word(to, 0))",
+    "bottom := raw.load64(word(from, 0))",
+    "handing over: expected",
+  ),
+  in_threads(
+    "begin at the bottom of the stack after some were handed over",
+    "mark.tw",
+    "first := marker.first(m)",
+    "first := marker.first(m) - 8",
+    no_object_or_memory,
+  ),
+  // Marks
+  in_sequences("keep old marks", "mark.tw", "bits.clear(h, heap.marks(h))", "", not_marked),
+  in_sequences(
+    "clear the starts before the search",
+    "mark.tw",
+    "bits.clear(h, heap.marks(h))",
+    "bits.clear(h, heap.starts(h))\n  bits.clear(h, heap.marks(h))",
+    wrong_search,
+  ),
+  in_sequences(
+    "search in the wrong table",
+    "find.tw",
+    "bits.last(bits.origin(h, heap.starts(h))",
+    "bits.last(bits.origin(h, heap.marks(h))",
+    wrong_search,
+  ),
+  in_shapes("go on with the old starts", "mark.tw", "heap.swap_tables(h)", "", wrong_line),
+  // Lines
+  in_shapes("keep old lines", "mark.tw", "lines.clear(h, heap.new_lines(h))", "", wrong_line),
+  in_shapes("free the last line of an object", "lines.tw", "2 << more", "1 << more", wrong_line),
+  in_shapes(
+    "use a line behind an object",
+    "lines.tw",
+    "object + size - 1 >> heap.line_bits()",
+    "object + size >> heap.line_bits()",
+    wrong_line,
+  ),
+  in_sequences(
+    "miss the lines in the next word",
+    "lines.tw",
+    "use_each(origin, object, size)",
+    "",
+    wrong_line,
+  ),
+  in_shapes(
+    "count half of the lines of a block",
+    "lines.tw",
+    "for at < block + heap.block_size()",
+    "for at < block + heap.block_size() / 2",
+    wrong_block,
+  ),
+  in_shapes(
+    "take a hole that is too short",
+    "heap.tw",
+    "least_hole() Int {\n  128",
+    "least_hole() Int {\n  64",
+    no_object,
+  ),
+  in_random_moves(
+    "take lines behind a word for free",
+    "lines.tw",
+    "bits >> length & (1 << 64 - length) - 1",
+    "bits >> length",
+    two_in_one_place,
+  ),
+  in_shapes(
+    "miss a hole that begins at the end of a word",
+    "lines.tw",
+    "starts_of_runs(free, behind)",
+    "starts_of_runs(free, 0)",
+    out_of_memory,
+  ),
+  in_shapes(
+    "let a hole go on in the next block",
+    "lines.tw",
+    "if at + reach_of_word() < end {",
+    "if true {",
+    no_place,
+  ),
+  in_sequences(
+    "go on behind the end of a block",
+    "lines.tw",
+    "if at >= end {",
+    "if false {",
+    too_much_or_memory,
+  ),
+  // Ranges for new objects
+  in_sequences(
+    "do not note a range",
+    "allocate.tw",
+    "lines.take_range(h, at)\n  heap.set_range",
+    "heap.set_range",
+    wrong_search,
+  ),
+  in_shapes(
+    "end a range too late",
+    "allocate.tw",
+    "heap.set_range(t, at + size, end)",
+    "heap.set_range(t, at + size, end + 8)",
+    "full: expected",
+  ),
+  in_sequences(
+    "end a range too early",
+    "allocate.tw",
+    "heap.set_range(t, at + size, end)",
+    "heap.set_range(t, at + size, end - 8)",
+    no_object,
+  ),
+  in_sequences(
+    "do not note the end of new objects",
+    "allocate.tw",
+    "raw.store64(next, 0)",
+    "",
+    no_object,
+  ),
+  in_sequences(
+    "leave a medium range without an end",
+    "allocate.tw",
+    "close_range(heap.medium_next(t), heap.medium_limit(t))\n  lines.take_range",
+    "lines.take_range",
+    no_object,
+  ),
+  in_sequences(
+    "leave a small range without an end",
+    "allocate.tw",
+    "close_range(heap.next(t), heap.limit(t))\n  lines.take_range",
+    "lines.take_range",
+    no_object,
+  ),
+  in_shapes("take a block twice", "allocate.tw", "take_block(h, block)", "", no_place),
+  in_sequences(
+    "keep old ranges",
+    "mark.tw",
+    "lines.clear(h, heap.ranges(h))",
+    "",
+    "${no_object}|${wrong_search}",
+  ),
+  in_sequences(
+    "look for a range only in one word",
+    "lines.tw",
+    "for line >= first and",
+    "for line >= (at & -reach_of_word()) and",
+    not_marked,
+  ),
+  // Large objects
+  in_sequences(
+    "free large objects too early",
+    "sweep.tw",
+    "bits.origin(h, heap.starts(h))",
+    "bits.origin(h, heap.marks(h))",
+    wrong_block,
+  ),
+  in_shapes(
+    "never free large objects",
+    "sweep.tw",
+    "blocks.set_empty(h, block, count)",
+    "",
+    wrong_block,
+  ),
+  in_shapes(
+    "forget the last block of a large object",
+    "allocate.tw",
+    "blocks.set_large(h, at, count)",
+    "blocks.set_large(h, at, count - 1)",
+    two_in_one_place,
+  ),
+  in_sequences(
+    "forget where a large object starts",
+    "blocks.tw",
+    "large() + n)",
+    "large())",
+    wrong_search,
+  ),
+  // The search for objects
+  in_sequences(
+    "find an object that ends before the address",
+    "find.tw",
+    "number < at + object.room",
+    "number <= at + object.room",
+    wrong_search,
+  ),
+  in_sequences("skip too much in the table", "bits.tw", "(at & -512) - 8", "at - 512", wrong_search),
+  in_sequences(
+    "forget addresses behind the end",
+    "mark.tw",
+    "find.object_at(h, number - 1)",
+    "find.object_at(h, number)",
+    not_marked,
+  ),
+  in_sequences(
+    "take the size without what is behind it",
+    "find.tw",
+    "room := heap.room_of(h, header)",
+    "room := object.size(object.entry_of(heap.types(h), header), header)",
+    no_object_or_memory,
+  ),
+  // Memory for blocks, and its limit
+  with_little_memory(
+    "give back a block with an object that is alive",
+    "memory.tw",
+    "if !blocks.is_empty(h, block) {",
+    "if !blocks.is_empty(h, block) and !blocks.has_holes(h, block) {",
+    used_without_memory,
+  ),
+  with_little_memory(
+    "give back a row with an object that is alive",
+    "memory.tw",
+    "and blocks.is_empty(h, block - heap.block_size())",
+    "and !blocks.is_large(h, block - heap.block_size())",
+    used_without_memory,
+  ),
+  with_little_memory(
+    "give back what the new object gets",
+    "memory.tw",
+    "if block >= start and block < end {",
+    "if false {",
+    wrong_memory,
+  ),
+  .{
+    name: "give back a row up to the new object and into it",
+    edits: [edit("memory.tw", "block != end", "true")],
+    noticed: .ByTest(["little_memory", "10", "1", "100"], wrong_memory),
+  },
+  with_little_memory(
+    "keep the memory that should be given back",
+    "memory.tw",
+    "raw.give_back(block, end_of_row - block)",
+    "",
+    written,
+  ),
+  with_little_memory(
+    "give back only a part of a row",
+    "memory.tw",
+    "raw.give_back(block, end_of_row - block)",
+    "raw.give_back(block, heap.block_size())",
+    written,
+  ),
+  with_little_memory(
+    "give back more than the limit asks for",
+    "memory.tw",
+    "give_back(h, memory - heap.most_memory(h), at, end)",
+    "give_back(h, memory - heap.most_memory(h) + heap.block_size(), at, end)",
+    "more memory was given back than the limit asks for",
+  ),
+  with_little_memory(
+    "do not count what is given back",
+    "memory.tw",
+    "heap.set_memory(h, heap.memory(h) - (end_of_row - block))",
+    "",
+    wrong_memory,
+  ),
+  with_little_memory(
+    "count only a block of what is given back",
+    "memory.tw",
+    "heap.set_memory(h, heap.memory(h) - (end_of_row - block))",
+    "heap.set_memory(h, heap.memory(h) - heap.block_size())",
+    wrong_memory,
+  ),
+  in_sequences(
+    "do not count new blocks",
+    "memory.tw",
+    "heap.set_memory(h, memory)",
+    "",
+    wrong_memory,
+  ),
+  with_little_memory(
+    "count blocks again that have memory already",
+    "memory.tw",
+    "size - size_with_memory(h, at, end)",
+    "size",
+    wrong_memory,
+  ),
+  with_little_memory(
+    "ignore the limit",
+    "memory.tw",
+    "if memory > heap.most_memory(h) {",
+    "if false {",
+    wrong_memory,
+  ),
+  with_little_memory(
+    "do not see that others can give back enough",
+    "memory.tw",
+    "too_much > 0 and too_much > size_of_empty(h)",
+    "too_much > 0",
+    "a collection without a reason",
+  ),
+  with_little_memory(
+    "take back memory in every collection",
+    "sweep.tw",
+    "if !blocks.has_memory(h, block) {",
+    "if false {",
+    wrong_block,
+  ),
+  in_shapes(
+    "never use addresses again",
+    "memory.tw",
+    "heap.set_first_without_memory(h, heap.first_without_memory(h).min(block))",
+    "",
+    "scattered objects: expected true,",
+  ),
+  with_little_memory(
+    "write over memory that was given back",
+    "check.tw",
+    " or !blocks.has_memory(h, heap.block_of(at))",
+    "",
+    written,
+  ),
+  in_shapes(
+    "end the heap before the last block",
+    "memory.tw",
+    "heap.end(h).max(end)",
+    "heap.end(h).max(end - heap.block_size())",
+    no_place,
+  ),
+  in_shapes(
+    "do not look for long holes",
+    "allocate.tw",
+    "at = next_long_hole(h, size)",
+    "at = 0",
+    out_of_memory,
+  ),
+  in_shapes(
+    "take a hole that is too short for a medium object",
+    "allocate.tw",
+    "if size <= end_of_hole - at {",
+    "if true {",
+    two_in_one_place,
+  ),
+  in_shapes(
+    "take the holes of small objects",
+    "allocate.tw",
+    "at := heap.medium_cursor(h)",
+    "at := heap.cursor(h)",
+    "long holes: expected 1,",
+  ),
+  in_shapes(
+    "never go back to the first long hole",
+    "allocate.tw",
+    "heap.set_medium_cursor(h, heap.start(h))",
+    "",
+    "long holes: expected 3, got 4",
+  ),
+  // Objects that move
+  in_moves("forget a pin", "mark.tw", "blocks.pin(h, heap.block_of(object))", "", has_moved),
+  in_moves("move a block with a pin", "move.tw", " and !blocks.has_pin(h, block)", "", has_moved),
+  in_moves("keep old pins", "mark.tw", "blocks.clear_pins(h)", "", "pins: "),
+  in_moves(
+    "say that all has moved before it has",
+    "mark.tw",
+    "heap.set_moved(h, false)",
+    "heap.set_moved(h, true)",
+    out_of_memory,
+  ),
+  in_moves(
+    "do not say that all has moved",
+    "move.tw",
+    "heap.set_moved(h, is_all)",
+    "",
+    "nobody is told that all has moved",
+  ),
+  in_random_moves(
+    "say that all has moved after a part of it",
+    "move.tw",
+    "heap.set_moved(h, is_all)",
+    "heap.set_moved(h, true)",
+    "somebody is told that all has moved",
+  ),
+  in_random_moves(
+    "miss the last reference of a record that has moved",
+    "move.tw",
+    "for offset < end {\n      change(",
+    "for offset < end - 4 {\n      change(",
+    changed,
+  ),
+  in_random_moves(
+    "miss the last element of an array that has moved",
+    "move.tw",
+    "for slot < end {\n        change(",
+    "for slot < end - 8 {\n        change(",
+    changed,
+  ),
+  in_random_moves(
+    "miss the references in the copies",
+    "move.tw",
+    "change_references(h, raw.load64(at))",
+    "",
+    changed,
+  ),
+  in_random_moves(
+    "miss the last reference of a record to what has moved",
+    "move.tw",
+    "for offset < end {\n      slot :=",
+    "for offset < end - 4 {\n      slot :=",
+    changed,
+  ),
+  in_random_moves(
+    "miss the last element of an array to what has moved",
+    "move.tw",
+    "for slot < end {\n        if",
+    "for slot < end - 8 {\n        if",
+    changed,
+  ),
+  in_random_moves(
+    "miss what a copy has of objects that move later",
+    "move.tw",
+    "  } else {\n    write_down(h, slot)\n  }",
+    "  }",
+    changed,
+  ),
+  in_random_moves(
+    "know only the last place of each part",
+    "move.tw",
+    "raw.store64(entry + 8, raw.load64(last))",
+    "raw.store64(entry + 8, 0)",
+    changed,
+  ),
+  in_moves(
+    "go on with the places of the last move",
+    "move.tw",
+    "raw.store64(next_object(h), heap.start(h))",
+    "",
+    "${changed}|${no_object_or_memory}",
+  ),
+  in_moves("make a part as large as all", "move.tw", "part = part + 1\n", "", "parts: expected"),
+  // What is given up
+  in_random_moves(
+    "forget the new ranges before all is marked",
+    "mark.tw",
+    "lines.clear(h, heap.new_lines(h))",
+    "lines.clear(h, heap.new_lines(h))\n  lines.clear(h, heap.ranges(h))",
+    "${not_marked}|${wrong_search}",
+  ),
+  in_random_moves(
+    "use the lines that were found before all are",
+    "mark.tw",
+    "lines.clear(h, heap.new_lines(h))",
+    "heap.swap_tables(h)\n  heap.swap_tables(h)\n  lines.clear(h, heap.lines(h))",
+    no_place,
+  ),
+  in_random_moves(
+    "keep the objects of a marker that gives up",
+    "mark.tw",
+    "marker.empty(marker.of(h, n))",
+    "",
+    wrong_line,
+  ),
+  in_random_moves(
+    "keep the queue of a marker that gives up",
+    "marker.tw",
+    "  set_queue(m, 0, 0)\n",
+    "",
+    wrong_line,
+  ),
+  in_moves(
+    "give back more than was asked for",
+    "memory.tw",
+    "size_of_empty(h).min(most)",
+    "size_of_empty(h)",
+    "parts: expected",
+  ),
+  in_moves(
+    "move half a block",
+    "move.tw",
+    "put_headers_back(h, block, at)",
+    "",
+    "${changed}|${no_object_or_memory}",
+  ),
+  in_moves(
+    "take a block that stays for one that is left",
+    "move.tw",
+    "blocks.set_part(h, block, 0)",
+    "",
+    no_object_or_memory,
+  ),
+  in_random_moves(
+    "move objects into a block that is left",
+    "move.tw",
+    "has_small(h, block) and blocks.part(h, block) == 0",
+    "has_small(h, block)",
+    "${not_marked}|${foreign_memory}",
+  ),
+  in_random_moves("do not note a new place", "move.tw", "bits.add(starts, new)", "", not_marked),
+  in_random_moves(
+    "do not note the lines of a new place",
+    "move.tw",
+    "lines.use_for(lines_origin, new, object.size(object.entry_of(types, header), header))",
+    "",
+    wrong_line,
+  ),
+  in_random_moves(
+    "keep the old places",
+    "move.tw",
+    "bits.clear_block(starts, end)",
+    "",
+    "are marked, but|${foreign_memory}",
+  ),
+  in_random_moves(
+    "keep the lines of a block that is left",
+    "move.tw",
+    "lines.clear_block(h, end)",
+    "",
+    wrong_line,
+  ),
+  in_moves(
+    "small and medium objects go to the same hole",
+    "move.tw",
+    "if block < first {",
+    "if block < heap.start(h) {",
+    two_moved_to_one_place,
+  ),
+  in_moves(
+    "small objects go where medium ones are",
+    "move.tw",
+    "last := raw.load64(medium_block(h))",
+    "last := heap.end(h)",
+    two_moved_to_one_place,
+  ),
+  // When to collect, and what is used again
+  in_sequences(
+    "collect only without memory",
+    "allocate.tw",
+    "heap.taken(h) >= heap.allowance(h)",
+    "false",
+    "the collection does not come when it is due",
+  ),
+  in_sequences(
+    "collect too often",
+    "allocate.tw",
+    "heap.taken(h) >= heap.allowance(h)",
+    "heap.taken(h) > 0",
+    "a collection without a reason",
+  ),
+  in_shapes(
+    "never go back to the first hole",
+    "allocate.tw",
+    "heap.set_cursor(h, heap.start(h))",
+    "",
+    out_of_memory,
+  ),
+  in_shapes(
+    "use only one hole of a block",
+    "allocate.tw",
+    "heap.set_holes(t, lines.end_of_hole(h, at, end))",
+    "heap.set_holes(t, end)",
+    no_place,
+  ),
+  in_shapes(
+    "never go back to the first empty block",
+    "allocate.tw",
+    "heap.set_first_empty(h, heap.start(h))",
+    "",
+    out_of_memory,
+  ),
+  // Several threads
+  in_sequences(
+    "two threads take the same block",
+    "allocate.tw",
+    "heap.set_cursor(h, block + heap.block_size())\n    if blocks.has_holes(h, block) {\n      take_block(h, block)",
+    "if blocks.has_holes(h, block) {",
+    no_place,
+  ),
+  in_threads(
+    "keep a block over a collection",
+    "allocate.tw",
+    "heap.set_holes(t, 0)\n  add_up(h, t)",
+    "add_up(h, t)",
+    no_place,
+  ),
+  in_threads(
+    "forget what a thread took by itself",
+    "allocate.tw",
+    "add_taken(h, heap.own_taken(t))",
+    "",
+    "what a thread took is forgotten",
+  ),
+  in_threads(
+    "add up twice what a thread took by itself",
+    "allocate.tw",
+    "heap.set_own_taken(t, 0)",
+    "",
+    "are still counted after a collection",
+  ),
+  in_threads(
+    "add up only when a thread wants more",
+    "allocate.tw",
+    "heap.set_holes(t, 0)\n  add_up(h, t)",
+    "heap.set_holes(t, 0)",
+    "are still counted after a collection",
+  ),
+  in_shapes(
+    "let a small program take too much",
+    "allowance.tw",
+    ".min(most_times() * used)",
+    "",
+    "allowance: expected 33554432,",
+  ),
+  in_shapes("collect too early", "allowance.tw", ".max(heap.least_allowance(h))", "", no_place),
+  in_shapes(
+    "forget the stacks",
+    "sweep.tw",
+    " + heap.searched(h)",
+    "",
+    "allowance with stacks: expected 83886080,",
+  ),
+  in_shapes(
+    "add up the stacks of all collections",
+    "mark.tw",
+    "  heap.set_searched(h, 0)\n",
+    "",
+    "allowance with stacks: expected 33554432,",
+  ),
+  in_shapes(
+    "start below the root",
+    "allowance.tw",
+    "65 - zeros_above(n)",
+    "60 - zeros_above(n)",
+    "allowance: expected 41943040,",
+  ),
+  // The search for mistakes
+  in_shapes(
+    "look only at old objects",
+    "check.tw",
+    "find.note_starts(h, at)",
+    "lines.forget_range(h, at)",
+    broken_object,
+  ),
+  in_shapes(
+    "take the inside of an object for its start",
+    "check.tw",
+    "_ => bits.has(bits.origin(h, heap.starts(h)), reference)",
+    "_ => find.object_at(h, reference) != 0",
+    broken_object,
+  ),
+  in_shapes(
+    "search before the place to start",
+    "bits.tw",
+    "raw.load64(word_of(second, at)) & -bit_of(at)",
+    "raw.load64(word_of(second, at))",
+    "only in one table: expected",
+  ),
+  in_shapes(
+    "search behind the end",
+    "bits.tw",
+    "end.min((at & -512) + 8 * raw.zeros_below(bits))",
+    "(at & -512) + 8 * raw.zeros_below(bits)",
+    "only in one table: expected",
+  ),
+  in_shapes(
+    "find what both tables have",
+    "bits.tw",
+    " & ~raw.load64(word_of(second, at))",
+    "",
+    "shared: expected 0,",
+  ),
+  in_shapes(
+    "believe the end of an object",
+    "check.tw",
+    "object.room(types, header) > limit - at",
+    "false",
+    broken_object,
+  ),
+  in_shapes(
+    "write over what is alive",
+    "check.tw",
+    "at = next + size",
+    "at = next + 8",
+    "has changed",
+  ),
+]
+
+// ── What the compiler rejects ──────────────────────────────────────────
+
+// More functions, each with something that a collector must not do.
+helpers :=
+  \\
+  \\type Extent = .{ first: Address, last: Address }
+  \\fn range_of(at: Address, size: Int) Extent {
+  \\  if size > 64 {
+  \\    .{ first: at, last: at + size }
+  \\  } else {
+  \\    .{ first: at, last: at + 8 }
+  \\  }
+  \\}
+  \\fn last_of(e: Extent, steps: Int) Int {
+  \\  if steps > 0 {
+  \\    last_of(e, steps - 1)
+  \\  } else {
+  \\    e.last
+  \\  }
+  \\}
+  \\fn apply(f: fn(Int) Int, x: Int) Int {
+  \\  if x > 5 {
+  \\    f(apply(f, x - 5))
+  \\  } else {
+  \\    f(x)
+  \\  }
+  \\}
+  \\fn step() Int {
+  \\  8
+  \\}
+  \\eight := step()
+  \\
+
+fn rejected(name: String, file: String, from: String, to: String, parts: Vector<String>) Mistake {
+  import := "use .raw.{Address}\n"
+  .{
+    name,
+    edits: [edit(file, from, to), edit(file, import, "${import}${helpers}")],
+    noticed: .ByCompiler(parts),
+  }
+}
+
+// In a loop of `trace`.
+fn in_trace(name: String, to: String, parts: Vector<String>) Mistake {
+  rejected(name, "mark.tw", "slot = slot + 8", to, parts)
+}
+
+// A vector in the function `name` of a file, before `from`.
+fn vector_in(file: String, name: String, from: String) Mistake {
+  vector :=
+    \\steps := [h, 8]
+    \\if steps.fold(0, fn(sum, step) { sum + step }) == 0 {
+    \\  heap.broken()
+    \\}
+    \\
+  .{
+    name: "a vector in ${name}",
+    edits: [edit(file, from, "${vector}${from}")],
+    noticed: .ByCompiler(["${name} makes an object"]),
+  }
+}
+
+/// The collector must not need the collector.
+pub forbidden: Vector<Mistake> = [
+  in_trace(
+    "a record in trace",
+    // Only a function that stays a call needs the record whole.
+    "slot = last_of(range_of(slot, slot & 127), slot & 3)",
+    ["trace_some makes an object (", "Extent"],
+  ),
+  in_trace("a closure", "slot = apply(fn(x) { x + marks }, slot)", ["calls a function value ("]),
+  in_trace(
+    "a message",
+    "if slot == 9 { error(\"nine\") }\nslot = slot + 8",
+    ["trace_some -> ", "uses a variable that is not in raw memory (user__$str~"],
+  ),
+  in_trace(
+    "something printed",
+    "println(slot)\nslot = slot + 8",
+    ["trace_some -> ", "makes an object"],
+  ),
+  in_trace(
+    "a variable of a file",
+    "slot = slot + eight",
+    ["trace_some uses a variable that is not in raw memory"],
+  ),
+  rejected(
+    "a vector in reach",
+    "mark.tw",
+    "raw.store64(top, reference)",
+    "raw.store64(top, reference)\n  steps := [top, 8]\n  top = steps.fold(0, fn(sum, step) { sum + step }) - 8",
+    ["reach makes an object"],
+  ),
+  vector_in("allocate.tw", "allocate", "at := cond {"),
+  vector_in("allocate.tw", "from_own", "at := heap.holes(t)"),
+  vector_in("allocate.tw", "small", "block := next_block(h)"),
+  vector_in("allocate.tw", "medium", "lines.take_range(h, at)\n  heap.set_medium_range"),
+  vector_in("allocate.tw", "large", "blocks.set_large(h, at, count)"),
+  vector_in("allocate.tw", "next_long_hole", "heap.set_medium_cursor(h, end_of_hole)"),
+  vector_in("move.tw", "move_block", "new := find_room(h, size)"),
+  vector_in("move.tw", "change_references", "change(h, at + raw.load32(offset))"),
+  vector_in("move.tw", "find_in", "slot := at + raw.load32(offset)"),
+  vector_in("memory.tw", "new_blocks", "end := at + size"),
+  vector_in("memory.tw", "give_back", "raw.give_back(block"),
+  vector_in("find.tw", "note_starts", "lines.forget_range(h, range)"),
+  vector_in("sweep.tw", "sweep", "blocks.set_empty(h, block, count)"),
+]
+
+/// What is wrong if the compiler does not reject `m`, or not for the right reason.
+pub fn check_rejected(m: Mistake, parts: Vector<String>) Result<Void, String> {
+  linked := try collector_programs
+    .compile_and_link("run", m.edits)
+    .map_err(fn(message) {
+      "${m.name}: ${message}"
+    })
+  message := case collector_programs.check(linked) {
+    .Ok(_) => return .Err("nobody notices ${m.name}"),
+    .Err(message) => message,
+  }
+  for part in parts {
+    if !message.contains(part) {
+      return .Err("${m.name}: `${part}` is not in: ${message}")
+    }
+  }
+  .Ok
+}

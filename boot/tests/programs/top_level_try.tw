@@ -1,0 +1,122 @@
+//! `try` in the statements of a module, where no function returns the error to a caller. What a program with one does is in
+//! tools/js_runtime/top_level_try.test.mjs.
+
+use @std.testing.assert
+
+use commands.common.{format_compile_error}
+use compiler.pipeline
+use tests.helpers.disk_project
+use tests.helpers.programs
+use tests.helpers.quick_fixes
+
+types :=
+  \\type Bad = { Low, High }
+  \\fn to_string(b: Bad) String { "bad" }
+  \\type Mute = { Quiet }
+  \\fn number() Int!Bad { .Ok(1) }
+  \\fn text() String!String { .Ok("a") }
+  \\fn mute() Int!Mute { .Ok(1) }
+  \\fn some() Int? { .Some(1) }
+  \\fn sure() Int!Never { .Ok(1) }
+  \\
+
+fn checks(statements: String, expected: Vector<String>) Void!String {
+  found := quick_fixes.messages([("main.tw", "${types}${statements}\n")])
+  try assert.equal((statements, found.len()), (statements, expected.len()))
+
+  for message, i in expected {
+    try assert.str_contains(found[i], message)
+  }
+
+  .Ok
+}
+
+test "what is allowed" {
+  for statements in [
+    // Each `try` has its own type of error.
+    "x := try number()\ny := try text()\nprintln(\"\${x}\${y}\")",
+    "x: Int = try number()",
+    "(a, b) := (try number(), try text())",
+    "try sure()",
+    "_ := try some().ok_or(\"nothing there\")",
+    "if true { println(try text()) }",
+    "for i in 0..(try number()) { x := try number() println(\"\${x + i}\") }",
+    "case try text() { \"a\" => println(\"\${try number()}\"), _ => {} }",
+    "xs := collect i in 0..2 { i + try number() }",
+    "defer println(\"bye\")\nprintln(\"\${try number()}\")",
+    // A function returns its errors, wherever it is.
+    "f := fn() Int!Mute { .Ok(try mute()) }\ng := fn() Int? { .Some(try some()) }",
+    "f := fn(n: Int) { x := try mute() r: Int!Mute = .Ok(x + n) r }",
+    "f := fn(n: Int) { if n > 1 { return } println(\"\${n}\") }",
+  ] {
+    try checks(statements, [])
+  }
+}
+
+test "mistakes" {
+  no_text := "the error of this `try` has no text: to_string type Mute does not satisfy Stringify"
+  no_error := "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong"
+  no_return := "`return` outside of a function"
+  no_way := "`try` cannot leave a `defer`"
+
+  for (statements, expected) in [
+    ("x := try mute()", [no_text]),
+    ("if true { println(\"\${try mute()}\") }", [no_text]),
+    ("try 5", ["try requires Option or Result"]),
+    ("x := try some()", [no_error]),
+    ("for i in [1] { println(\"\${i + try some()}\") }", [no_error]),
+    ("f := fn() Int { try some() }", ["function must return Option"]),
+    ("f := fn() Int!String { .Ok(try number()) }", ["type mismatch"]),
+    ("return", [no_return]),
+    ("return 5", [no_return]),
+    ("return try mute()", [no_text, no_return]),
+    ("if true { return }", [no_return]),
+    ("for i in [1] { if i == 1 { return } }", [no_return]),
+    ("case 1 { 1 => { return }, _ => {} }", [no_return]),
+    ("x := case 1 { 1 => 2, _ => return }", [no_return]),
+    ("defer println(try text())", [no_way]),
+    ("if true { defer { println(\"\${try number()}\") } }", [no_way]),
+  ] {
+    try checks(statements, expected)
+  }
+}
+
+/// A test says what it was by the line, a program has to say it itself.
+test "`try` on an Option differs from a test" {
+  try checks("test \"a\" { println(\"\${try some()}\") }", [])
+  try checks("test \"a\" { defer println(try text()) }", ["`try` cannot leave a `defer`"])
+}
+
+/// What only a program with such a `try` needs is in no other.
+test "other programs do without it" {
+  for (statements, is_there) in [
+    ("println(try text())", true),
+    ("f := fn() String!String { .Ok(try text()) }\nprintln(\"\${f()}\")", false),
+    ("println(\"a\")", false),
+  ] {
+    artifacts := try programs.compile_source("${types}${statements}\n")
+    wat := programs.emit_wat(artifacts)
+
+    for host in ["try_failed", "end_after_try"] {
+      try assert.equal((statements, host, wat.contains(host)), (statements, host, is_there))
+    }
+  }
+}
+
+/// The type of the error is of another module, whose text a program needs only for this.
+test "the text comes from another module" {
+  root := try disk_project.write_files(
+    "top_level_try",
+    [
+      ("twinkle.toml", "name = \"top_level_try\"\n"),
+      ("main.tw", "use size\nprintln(\"\${size.limit}\")\n"),
+      ("size.tw", "use errors\npub limit := try errors.get(1)\n"),
+      (
+        "errors.tw",
+        "pub type Problem<T> = .{ value: T }\npub fn to_string<T: Stringify>(p: Problem<T>) String { \"no \${p.value}\" }\npub fn get<T>(x: T) T!Problem<T> { .Ok(x) }\n",
+      ),
+    ],
+  )
+  _ := try pipeline.check_entry_path("${root}/main.tw").map_err(format_compile_error)
+  _ := try programs.compile_entry_path("${root}/main.tw").map_err(format_compile_error)
+}

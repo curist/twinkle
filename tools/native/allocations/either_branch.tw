@@ -1,0 +1,24 @@
+// A record that comes from one of two branches.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Int, y: Int }
+
+fn run(n: Int) Int {
+  sum := 0
+  for i in 0..n {
+    p := if i % 3 == 0 {
+      Point.{ x: i, y: 1 }
+    } else {
+      Point.{ x: sum % 5, y: i }
+    }
+    sum = sum + p.x * p.y
+  }
+  sum
+}
+
+println(run(rounds))

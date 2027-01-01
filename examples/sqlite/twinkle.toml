@@ -1,0 +1,7 @@
+[project]
+name = "notes"
+entries = ["main.tw"]
+
+[c]
+libraries = ["sqlite3"]
+files = ["native/bind.c"]

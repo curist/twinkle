@@ -1,0 +1,113 @@
+//! Memory by its address: a pointer in a native program, and an address that is checked in tests
+//! on Wasm (`boot/compiler/codegen/runtime/raw.tw`). Nothing here belongs to an object, and
+//! nothing stops a wrong address from reaching anything. Only the library can use it.
+
+extern twinkle_raw {
+  fn load8(at: Int) Int
+  fn load32(at: Int) Int
+  fn load64(at: Int) Int
+  fn store8(at: Int, value: Int)
+  fn store32(at: Int, value: Int)
+  fn store64(at: Int, value: Int)
+  fn copy(to: Int, from: Int, size: Int)
+  fn clear(at: Int, size: Int)
+  fn fill(at: Int, size: Int, byte: Int)
+  fn load_bits(at: Int) Int
+  fn set_bits(at: Int, bits: Int) Int
+  fn count_ones(number: Int) Int
+  fn zeros_below(number: Int) Int
+  fn fetch(at: Int)
+  fn reserve(size: Int) Int
+  fn give_back(at: Int, size: Int)
+  fn stop(reason: Int) Never
+}
+
+/// All 64 bits count.
+pub type Address = Int
+
+/// A byte, as a number from 0 to 255.
+pub fn load8(at: Address) Int {
+  twinkle_raw.load8(at)
+}
+
+/// 32 bits without a sign.
+pub fn load32(at: Address) Int {
+  twinkle_raw.load32(at)
+}
+
+pub fn load64(at: Address) Int {
+  twinkle_raw.load64(at)
+}
+
+/// The low 8 bits of `value`.
+pub fn store8(at: Address, value: Int) {
+  twinkle_raw.store8(at, value)
+}
+
+/// The low 32 bits of `value`.
+pub fn store32(at: Address, value: Int) {
+  twinkle_raw.store32(at, value)
+}
+
+pub fn store64(at: Address, value: Int) {
+  twinkle_raw.store64(at, value)
+}
+
+/// Copies `size` bytes. The two ranges must have nothing in common.
+pub fn copy(to: Address, from: Address, size: Int) {
+  twinkle_raw.copy(to, from, size)
+}
+
+/// Sets `size` bytes to 0.
+pub fn clear(at: Address, size: Int) {
+  twinkle_raw.clear(at, size)
+}
+
+/// Sets each of `size` bytes to `byte`, a number from 0 to 255.
+pub fn fill(at: Address, size: Int, byte: Int) {
+  twinkle_raw.fill(at, size, byte)
+}
+
+/// The 64 bits at `at`, while other threads may call `set_bits` for the same word.
+pub fn load_bits(at: Address) Int {
+  twinkle_raw.load_bits(at)
+}
+
+/// Sets those of the 64 bits at `at` that are 1 in `bits`, and says what was there before. Several threads can do that with the same word
+/// at the same time, and none of the bits is lost.
+pub fn set_bits(at: Address, bits: Int) Int {
+  twinkle_raw.set_bits(at, bits)
+}
+
+/// How many of the 64 bits are 1.
+pub fn count_ones(number: Int) Int {
+  twinkle_raw.count_ones(number)
+}
+
+/// How many bits of `number` are 0 below the lowest one that is 1. It must not be 0.
+pub fn zeros_below(number: Int) Int {
+  twinkle_raw.zeros_below(number)
+}
+
+/// Tells the processor that this will be needed soon. It changes nothing else, and any number is
+/// fine.
+pub fn fetch(at: Int) {
+  twinkle_raw.fetch(at)
+}
+
+/// A new range of `size` bytes that are 0, for the rest of the program. Native programs pay only
+/// for the parts that they write to, so it can be far larger than what is needed.
+pub fn reserve(size: Int) Address {
+  twinkle_raw.reserve(size)
+}
+
+/// Gives the memory of `size` bytes back to the system. The addresses stay reserved, and the bytes are
+/// 0 from now on, as in a new range. A native program gets memory for them again when it writes there.
+pub fn give_back(at: Address, size: Int) {
+  twinkle_raw.give_back(at, size)
+}
+
+/// Ends the program. A message would be an object, so there is only a number.
+pub fn stop(reason: Int) Never {
+  twinkle_raw.stop(reason)
+}

@@ -1,0 +1,18 @@
+// Runs out of stack, after something was printed.
+// collect every 60013
+fn count(n: Int) Int {
+  if n < 0 {
+    return 0
+  }
+  below := count(n + 1)
+
+  // Not a loop in disguise.
+  if below % 2 == 0 {
+    below * 3 + n
+  } else {
+    below + 1
+  }
+}
+
+println("before")
+println(count(0))

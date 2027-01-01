@@ -60,6 +60,26 @@ pub fn describe(rule: String) RuleInfo? {
         ,
       },
     ),
+    "import-only-for-tests" => .Some(
+      .{
+        brief: "only tests use this import, but loading its module runs statements",
+        detailed:
+          \\A program does not contain test blocks, and does not load a module that only
+          \\they use. If that module runs statements, they run in `twk test` but not in the
+          \\program:
+          \\
+          \\    // Avoid
+          \\    use app.setup          // does something when it is loaded
+          \\
+          \\    test "knows the user" {
+          \\      try assert.equal(setup.user, "ann")
+          \\    }
+          \\
+          \\If the program needs the statement, use the module outside of the tests too.
+          \\If it does not, move what the tests use into a module without statements.
+        ,
+      },
+    ),
     "record-copy-helper" => .Some(
       .{
         brief: "rebuilds a record by copying fields; rebind the changed field directly",
@@ -154,11 +174,17 @@ pub fn describe(rule: String) RuleInfo? {
     ),
     "unused-must-use" => .Some(
       .{
-        brief: "a Result or Option is silently discarded",
+        brief: "an Option is silently discarded",
         detailed:
-          \\A statement-position `Result<_, _>` or `T?` that is neither `try`-ed,
-          \\matched, nor bound drops a possible error or `None`. Handle it with
-          \\`try`, `case`, `.ok_or(...)`, or bind it explicitly.
+          \\A statement-position `T?` that is neither `try`-ed, matched, nor bound
+          \\drops a possible `None`. Handle it with `try`, `case`, `.ok_or(...)`, or
+          \\write `_ := ...` to drop it on purpose. A dropped `Result` is an error of
+          \\the compiler and no finding.
+          \\
+          \\The value of a `defer` is not reported, as in `defer fs.remove_all(dir)`: it
+          \\runs when the block is left, so it cannot hand anything on. In a deferred
+          \\block, `if`, `case` or `cond` this goes for its last value. Other statements
+          \\in it are reported as everywhere.
         ,
       },
     ),
@@ -190,7 +216,7 @@ pub fn describe(rule: String) RuleInfo? {
           \\that can stop the program, nor a comparison or interpolation of a type
           \\that can bring its own function for it. The rule is report-only.
           \\
-          \\A `Result` or `Option` that is only named or written down is reported by
+          \\An `Option` that is only named or written down is reported by
           \\this rule and not by `unused-must-use`.
         ,
       },
@@ -207,11 +233,19 @@ pub fn describe(rule: String) RuleInfo? {
     ),
     "inherent-calls" => .Some(
       .{
-        brief: "a free-function call can use inherent-method syntax",
+        brief: "a call of a function of another module can use inherent-method syntax",
         detailed:
-          \\When `M.f(x, ...)` resolves to the inherent method of `x`'s type, the
-          \\receiver form reads better: `x.f(...)`. Auto-fixable with
+          \\A method needs no import, and no name of a module or type: `x.f(...)` finds `f` by
+          \\the type of `x`. So this reports `M.f(x, ...)`, and `f(x, ...)` with an imported
+          \\`f`, if `f` is a method of that type. Auto-fixable with
           \\`twk lint --fix-inherent-calls`.
+          \\
+          \\A call of a function of the same file is left alone, because both forms are as short.
+          \\So is one whose arguments are all of the same type, as in `Int.max(0, n)`: none of
+          \\them is more of a receiver than the others.
+          \\
+          \\Functions named `new`, `from` or `from_...` make a value out of their argument
+          \\and are left alone.
           \\
           \\    // Avoid            // Prefer
           \\    Vector.map(xs, f)   xs.map(f)
@@ -282,6 +316,58 @@ pub fn describe(rule: String) RuleInfo? {
           \\`Void` when no predicate matches, while a no-default `case` traps
           \\on an unmatched value, so no-default conds are intentionally left
           \\alone to preserve source meaning.
+        ,
+      },
+    ),
+    "lost-update" => .Some(
+      .{
+        brief: "a cell is read and then set; a change of another task in between is lost",
+        detailed:
+          \\Another task can change a cell between its `get` and its `set`, and the
+          \\`set` then puts back a value that knows nothing about it. `update`
+          \\does both in one step:
+          \\
+          \\    // Avoid
+          \\    count.set(count.get() + 1)
+          \\
+          \\    // Prefer
+          \\    count.update(fn(old) { old + 1 })
+          \\
+          \\`update` calls its function again if another task was faster. So
+          \\`twk lint --fix-lost-update` only rewrites values that are made of
+          \\operators and methods of built-in types. Before you rewrite others
+          \\yourself, see that they do nothing else, and do not change the cell.
+          \\
+          \\The rule also finds a value that goes through a variable, and only
+          \\reports it, since the code in between has to move too:
+          \\
+          \\    // Avoid
+          \\    id := next.get()
+          \\    next.set(id + 1)
+          \\
+          \\    // Prefer
+          \\    id := next.update(fn(old) { old + 1 }) - 1
+        ,
+      },
+    ),
+    "changes-own-cell" => .Some(
+      .{
+        brief: "a function given to `update` changes the same cell, which stops the program",
+        detailed:
+          \\`update` stores what its function returns, so another change of the
+          \\cell in there would be lost. The program stops with an error instead:
+          \\
+          \\    // Avoid
+          \\    count.update(fn(old) {
+          \\      if old > 9 { count.set(0) }
+          \\      count.get() + 1
+          \\    })
+          \\
+          \\    // Prefer
+          \\    count.update(fn(old) { if old > 9 { 1 } else { old + 1 } })
+          \\
+          \\The rule reports a `set` or `update` that stands in the function
+          \\itself. It does not see one in a function that this one calls.
         ,
       },
     ),

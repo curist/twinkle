@@ -1,0 +1,108 @@
+// Test blocks that end in every way there is, for twk_blocks.test.mjs.
+use @std.fs
+use @std.proc
+use @std.testing.assert
+
+count := Cell.new(0)
+
+type Problem = { Missing(String) }
+
+fn to_string(p: Problem) String {
+  case p {
+    .Missing(name) => "no ${name}",
+  }
+}
+
+type List = { End, Node(Vector<Int>, List) }
+
+fn grow(l: List, n: Int) List {
+  grow(.Node([n, n + 1, n + 2], l), n + 1)
+}
+
+fn deep(n: Int) Int {
+  1 + deep(n + 1)
+}
+
+fn spin(n: Int) Int {
+  if n < 0 {
+    n
+  } else {
+    spin((n + 1) % 1000)
+  }
+}
+
+test "right" {
+  defer println("cleaned up")
+  count.update(fn(n) { n + 1 })
+  println("count ${count.get()}")
+  try assert.equal(count.get(), 1)
+}
+
+test "right again" {
+  println("count ${count.get()}")
+  try assert.equal(count.get(), 0)
+  return
+}
+
+test "tasks and channels" {
+  c: Channel<Int> = Channel.new()
+  t := Task.spawn(fn() { c.recv() })
+  _ := c.send(4)
+  try assert.equal(try t.await(), 4)
+}
+
+test "an error with a type of its own" {
+  defer println("cleaned up")
+  eprintln("before")
+  found: Int!Problem = .Err(.Missing("name"))
+  println(try found)
+}
+
+test "nothing there" {
+  try [1].get(4)
+}
+
+test "a trap" {
+  none: Vector<Int> = []
+  println(none[count.get()])
+}
+
+test "a full stack" {
+  println(deep(1))
+}
+
+test "a full memory" {
+  println("fills it")
+  case grow(.End, 0) {
+    .End => {},
+    .Node(xs, _) => println(xs),
+  }
+}
+
+test "exit 0" {
+  proc.exit(0)
+}
+
+test "exit 3 in a task" {
+  Task.spawn(fn() Int { proc.exit(3) }).await()
+}
+
+test "a deadlock" {
+  c: Channel<Int> = Channel.new()
+  _ := c.recv()
+}
+
+test "right at the end" {
+  try assert.equal(count.get(), 0)
+}
+
+// Only if somebody asks for it.
+test "without an end" {
+  case proc.env("STARTED") {
+    .Some(file) => {
+      _ := fs.write_text(file, "")
+      println(spin(1))
+    },
+    .None => {},
+  }
+}

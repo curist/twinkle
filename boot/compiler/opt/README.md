@@ -55,12 +55,6 @@ If one function's ANF is nested deeper than `max_stack_safe_opt_depth` (512), th
 module skips the peephole loop (only `eliminate_defers` runs) to avoid deep recursion. Each
 binding nests the rest of its function one level deeper, so a long function counts too.
 
-### Pinned locals
-
-Module-level `$init` functions may bind locals that other functions reference
-(module-scope variables). `compute_pinned` identifies these cross-function locals so
-that dead let elimination and copy propagation never remove or inline them.
-
 ## Passes
 
 ### use_count.tw — Use Counting
@@ -69,7 +63,7 @@ Foundation for dead let elimination and copy propagation. Walks the ANF tree and
 counts how many times each `LocalId` appears in operand/atom position.
 
 - `count_uses(expr)` — counts all references including `AMakeClosure.free_vars`
-- `count_uses_excluding_free_vars(expr)` — excludes closure free var positions
+- `count_uses_and_free_var_flags(expr)` — excludes closure free var positions, and says which locals stand there
   (used by copy propagation, since inlining a literal into a free var slot is invalid)
 - purity is decided via `is_pure` (from `use_count.tw`), so calls stay
   non-eliminable
@@ -106,7 +100,7 @@ Propagation rules:
 - **Module globals** (`AGlobalLocal(g)`): propagated at any use count unless top-level code
   assigns `g` after its definition, because a later read could see the newer value.
 
-Uses `count_uses_excluding_free_vars` so that closure free var positions (which cannot
+Uses `count_uses_and_free_var_flags` so that closure free var positions (which cannot
 accept arbitrary atoms) don't inflate the use count.
 
 Provides `subst_atom(expr, target, replacement)` as a general-purpose atom substitution

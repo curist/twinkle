@@ -1,0 +1,88 @@
+//! The objects of a native program, as `tools/native/twinkle.h` lays them out, and what the
+//! collector has to know about their types.
+//!
+//! An object is at a multiple of 8 and starts with a header of 8 bytes:
+//!
+//!     type id (24 bits) | free (8) | length of an array (32)
+//!
+//! No type has the id 0, so a header is never 0. The fields of a record follow, or the elements
+//! of an array. A reference is 0 for null, or a number of 31 bits with the lowest bit set, or the
+//! address of an object.
+//!
+//! The table of types has an entry of 16 bytes for each type id:
+//!
+//!     size (32) | size of an element (32) | references (32) | offsets (32)
+//!
+//! The size is never 0. An entry with nothing but zeros is for an id that no type has.
+//! An array has a size without its elements, and its references are 1 if the elements are some.
+//! For a record it is the number of fields that hold references, and `offsets` is where in the
+//! table the list starts that says where they are: 32 bits for each, from the start of the object.
+
+use .raw
+use .raw.{Address}
+
+pub fn header_size() Int {
+  8
+}
+
+pub fn header(type_id: Int, length: Int) Int {
+  length << 32 | type_id
+}
+
+pub fn type_id(header: Int) Int {
+  header & 0xFFFFFF
+}
+
+pub fn length(header: Int) Int {
+  header >> 32
+}
+
+/// Whether a reference leads to an object.
+pub fn is_object(reference: Int) Bool {
+  reference != 0 and (reference & 1) == 0
+}
+
+// ── The table of types ─────────────────────────────────────────────────
+pub fn entry_size() Int {
+  16
+}
+
+pub fn entry_of(types: Address, header: Int) Address {
+  types + type_id(header) * entry_size()
+}
+
+/// Whether there is a type with this entry.
+pub fn is_type(entry: Address) Bool {
+  raw.load32(entry) != 0
+}
+
+/// `references` and `offsets` as described above.
+pub fn set_entry(entry: Address, size: Int, element: Int, references: Int, offsets: Int) {
+  raw.store32(entry, size)
+  raw.store32(entry + 4, element)
+  raw.store32(entry + 8, references)
+  raw.store32(entry + 12, offsets)
+}
+
+/// The bytes of the object with this entry and header.
+pub fn size(entry: Address, header: Int) Int {
+  raw.load32(entry) + length(header) * raw.load32(entry + 4)
+}
+
+/// The bytes from an object with this header to the next one.
+pub fn room(types: Address, header: Int) Int {
+  size(entry_of(types, header), header) + 7 & -8
+}
+
+pub fn is_array(entry: Address) Bool {
+  raw.load32(entry + 4) != 0
+}
+
+pub fn references(entry: Address) Int {
+  raw.load32(entry + 8)
+}
+
+/// Where the offsets of a record's references are.
+pub fn offsets(types: Address, entry: Address) Address {
+  types + raw.load32(entry + 12)
+}

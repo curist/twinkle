@@ -49,7 +49,7 @@ pub fn semantic_tokens(snap: SemanticSnapshot) Vector<SemanticToken> {
 
   for occ_idx in order {
     occurrence := index.occurrences[occ_idx]
-    span_key := "${occurrence.span.start}:${occurrence.span.end}"
+    span_key := "${occurrence.span.start()}:${occurrence.span.end()}"
 
     if !seen.has(span_key) {
       seen[span_key] = true
@@ -62,8 +62,8 @@ pub fn semantic_tokens(snap: SemanticSnapshot) Vector<SemanticToken> {
 
 fn token_from_occurrence(occurrence: occ.Occurrence) SemanticToken {
   .{
-    start: occurrence.span.start,
-    length: occurrence.span.end - occurrence.span.start,
+    start: occurrence.span.start(),
+    length: occurrence.span.end() - occurrence.span.start(),
     kind: token_kind(occurrence.kind),
     is_declaration: occurrence.role == .Declaration,
   }

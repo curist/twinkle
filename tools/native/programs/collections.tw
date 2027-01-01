@@ -1,0 +1,101 @@
+// Everything that the runtime builds out of several objects, made again and again while older
+// versions are still in use: vectors of all kinds of elements, dicts, strings, iterators, closures.
+// collect every 5
+
+fn vectors(n: Int) Int {
+  ints: Vector<Int> = []
+  texts: Vector<String> = []
+  flags: Vector<Bool> = []
+  kept: Vector<Vector<String>> = []
+  for i in 0..n {
+    ints = .append(i)
+    texts = .append("t${i}")
+    flags = .append(i % 3 == 0)
+    if i % 100 == 0 {
+      kept = .append(texts)
+    }
+  }
+  texts[n / 2] = "changed"
+  joined := texts.concat(kept[kept.len() - 1]).slice(n / 3, n + 5)
+  joined = .drop_last()
+  ints[0] = joined.len()
+  ints[0]
+    + kept.fold(0, fn(sum, v) { sum + v.len() }) + kept[kept.len() - 1].join("").len()
+    + flags.filter(fn(b) { b }).len() + ints.sort_by(fn(a, b) { b.compare(a) })[1]
+}
+
+fn dicts(n: Int) String {
+  counts: Dict<String, Int> = Dict.new()
+  numbers: Dict<Int, String> = Dict.new()
+  before := counts
+  for i in 0..n {
+    word := "w${i % 97}"
+    counts[word] = counts.get(word).unwrap_or(0) + 1
+    numbers[i * 7919 % 1000] = word
+    if i == n / 2 {
+      before = counts
+    }
+  }
+  for i in 0..n / 3 {
+    numbers = .remove(i * 3)
+  }
+  sum := 0
+  for k, v in before {
+    sum = sum + v * k.len()
+  }
+  "${counts.len()} ${counts["w5"]} ${before["w5"]} ${numbers.len()} ${sum} ${numbers
+    .keys()
+    .sort()
+    .slice(0, 5)}"
+}
+
+fn strings(n: Int) String {
+  text := ""
+  versions: Vector<String> = []
+  for i in 0..n {
+    text = "${text}${i},"
+    if i % 50 == 0 {
+      versions = .append(text)
+    }
+  }
+  parts := text.split(",")
+  "${parts.len()} ${parts[n - 1]} ${versions.map(fn(v) { v.len() })} ${text
+    .to_ascii_upper()
+    .replace("1", "one")
+    .len()}"
+}
+
+fn counter(from: Int) Iterator<String> {
+  Iterator.unfold(
+    from,
+    fn(i) {
+      .Yield("n${i}", i + 1)
+    },
+  )
+}
+
+fn functions(n: Int) String {
+  adders := collect i in 0..n {
+    fn(x: Int) String {
+      "${x + i}"
+    }
+  }
+  out := ""
+  for f, i in adders {
+    out = "${f(i)}${out.slice(0, out.len().min(30))}"
+  }
+  words := counter(5)
+    .map(fn(s) {
+      "${s}!"
+    })
+    .take(n)
+    .to_vector()
+  "${out} ${words.len()} ${words[n - 1]}"
+}
+
+for n in [150, 450] {
+  println(vectors(n))
+  println(dicts(n))
+  println(strings(n))
+  println(functions(n))
+}

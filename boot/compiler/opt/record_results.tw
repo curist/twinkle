@@ -36,11 +36,12 @@ use compiler.anf_analysis.{op_atoms}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.wasm_layout.{passed_types}
 use compiler.core_ir.{LocalId}
-use compiler.mono_type.{MonoType, fields_type_id}
+use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{Step, followed_by}
 use compiler.opt.record_parameters.{Added, next_func_id, returning}
 use compiler.opt.record_shapes.{Results, Version}
 use compiler.opt.records_in_variables.{returning_fields}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use compiler.type_util.{field_types}
 use lib.source.span
@@ -64,8 +65,9 @@ pub fn return_fields(added: Added, env: ResolvedEnv, builtins: BuiltinRegistry) 
     return r
   }
   looks: Dict<Int, Look> = Dict.new()
-  for f in module.functions {
-    k := look_at(f, places)
+  found := parts.map(module.functions, fn(f) { look_at(f, places) })
+  for f, i in module.functions {
+    k := found[i]
     if k.sites.len() > 0 or places.has(f.func_id.id) {
       looks[f.func_id.id] = k
     }
@@ -97,13 +99,15 @@ pub fn return_fields(added: Added, env: ResolvedEnv, builtins: BuiltinRegistry) 
   made: Dict<Int, AnfFunctionDef> = Dict.new()
   for true {
     wrong := false
-    for id in c.chosen.keys() {
-      if !made.has(id) {
+    missing := c.chosen.keys().filter(fn(id) { !made.has(id) })
+    r.walks = r.walks + missing.len()
+    made_now := parts.map(
+      missing,
+      fn(id) {
         source := sources[id].unwrap_or(id)
         f := module.functions[places[source].unwrap()]
         f.body = returning(f.body, source)
-        r.walks = .inc()
-        made_one := returning_fields(
+        returning_fields(
           f,
           r.results.by_id[id].unwrap(),
           versions[id],
@@ -112,13 +116,15 @@ pub fn return_fields(added: Added, env: ResolvedEnv, builtins: BuiltinRegistry) 
           added.versions,
           r.results.by_id,
         )
-        case made_one {
-          .Some(g) => made[id] = g,
-          .None => {
-            c.chosen = .remove(id)
-            wrong = true
-          },
-        }
+      },
+    )
+    for id, i in missing {
+      case made_now[i] {
+        .Some(g) => made[id] = g,
+        .None => {
+          c.chosen = .remove(id)
+          wrong = true
+        },
       }
     }
     if !wrong {
@@ -221,7 +227,7 @@ fn making_the_record(f: AnfFunctionDef, g: AnfFunctionDef, env: ResolvedEnv) Anf
     steps = .append(
       .{
         local,
-        op: .ARecordGet(.ALocal(given), .{ id: i }, fields_type_id(tid)),
+        op: .ARecordGet(.ALocal(given), .{ id: i }, tid.fields_type_id()),
         span: span.unknown(),
       },
     )

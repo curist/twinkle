@@ -1,17 +1,17 @@
 //! WAT command: compile and print the linked WAT, optionally filtered to the
-//! functions whose (mangled) name contains a substring — the everyday "show me
+//! functions whose name contains a substring — the everyday "show me
 //! the codegen for foo" view without hand-rolling awk over a multi-thousand-line
-//! dump. Names in the WAT are mangled (`$user__$f361_sort_by__Int`,
-//! `$rt_arr__gather_i64`), so the match is a plain substring over the emitted
-//! name: `twk wat foo.tw --func sort_by` finds it.
+//! dump. Names in the WAT have more than the function's own name in them
+//! (`$user__$@prelude/vector::sort_by<Int>`, `$rt_arr__gather_i64`), so any part of
+//! them can be given: `twk wat foo.tw --func sort_by` finds it.
 //!
 //! To dump codegen for a module that fails the backend verifier, run with
 //! `TWINKLE_VERIFY_LEVEL=basic` (the same escape hatch used elsewhere).
 
 use @std.proc
 
-use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
-use compiler.pipeline
+use commands.common.{exit_usage_error, get_positional}
+use commands.linked.{linked_for_wasm}
 use lib.argparse.app.{ParseResult}
 
 // Net parenthesis depth change on a WAT line, skipping parens inside "..."
@@ -54,7 +54,7 @@ fn is_func_header(line: String) Bool {
 
 fn emit_func(body: Vector<String>, list_only: Bool, calls_only: Bool) {
   if list_only {
-    // Header line only — the quickest way to discover the mangled name.
+    // Header line only — the quickest way to discover the full name.
     println(body[0])
     return
   }
@@ -86,16 +86,10 @@ pub fn run_wat_command(parsed: ParseResult) {
     .Ok(path) => path,
     .Err(msg) => exit_usage_error(msg),
   }
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => {
-      eprintln(format_compile_error(err))
-      proc.exit(1)
-    },
+  wat := case linked_for_wasm(file) {
+    .Some(program) => program.emit_wat(),
+    .None => proc.exit(1),
   }
-  print_warnings(artifacts.warnings)
-
-  wat := pipeline.emit_wat(artifacts)
   needle := case parsed.get_option("func") {
     .Some(n) => n,
     .None => "",
@@ -139,7 +133,7 @@ pub fn run_wat_command(parsed: ParseResult) {
   }
 
   if matched == 0 {
-    eprintln("wat: no function whose mangled name contains '${needle}'")
+    eprintln("wat: no function whose name contains '${needle}'")
     proc.exit(1)
   }
 }

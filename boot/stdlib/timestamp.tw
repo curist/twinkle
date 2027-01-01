@@ -1,0 +1,194 @@
+//! Moments, which are the same everywhere on earth: when a request came, or until when a session lasts.
+//!
+//! ```tw
+//! use @std.timestamp
+//!
+//! now := timestamp.now()
+//! ends := now.add_ms(30 * 60 * 1000)
+//! println("${now} is on ${now.utc_date()}, and ${ends} is later: ${now < ends}")
+//! ```
+//!
+//! A moment is on different days in different places, so whatever has to do with days says UTC. How long something took is better measured with
+//! `time.now()`, since somebody may set the clock of the machine in the meantime.
+
+use .date.digits
+use .date.weekday
+use .date
+use .date.{Date}
+use .time_of_day
+use .time_of_day.{TimeOfDay}
+
+extern twinkle_runtime fn unix_ms() Int
+
+/// A moment in the years from 1 to 9999, to the millisecond. Moments are compared as they follow each other.
+pub opaque type Timestamp = .{
+  // Since 1970-01-01T00:00:00Z, and always in the range below. No leap seconds count.
+  ms: Int,
+}
+
+// The start of the year 1, and the last millisecond of 9999.
+first_MS := -62135596800000
+last_MS := 253402300799999
+ms_of_DAY := 86400000
+
+not_a_MOMENT := "this is not a moment such as 2026-12-31T07:52:10Z or 2026-12-31T07:52:10.123+02:00"
+months_of_HTTP := "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+
+/// This moment, as the clock of the machine has it. Everything else in this module only computes.
+pub fn now() Timestamp {
+  case from_unix_ms(twinkle_runtime.unix_ms()) {
+    .Ok(t) => t,
+    .Err(e) => error("the clock of this machine is wrong: ${e}"),
+  }
+}
+
+/// So many milliseconds after the start of 1970 in UTC, as `Date.now()` in JavaScript and many files and protocols have it. For seconds, multiply
+/// by 1000.
+pub fn from_unix_ms(ms: Int) Result<Timestamp, String> {
+  if ms < first_MS or ms > last_MS {
+    return .Err("${ms} milliseconds since 1970 are not in the years from 1 to 9999")
+  }
+  .Ok(.{ ms })
+}
+
+/// Milliseconds since the start of 1970 in UTC, negative before.
+pub fn to_unix_ms(t: Timestamp) Int {
+  t.ms
+}
+
+/// The moment when a clock that shows UTC has this day and this time.
+pub fn from_utc(day: Date, time: TimeOfDay) Timestamp {
+  .{ ms: day.to_unix_days() * ms_of_DAY + time.to_ms() }
+}
+
+/// The day that it is in UTC.
+pub fn utc_date(t: Timestamp) Date {
+  // Counted from the start of the range, nothing is negative, so the division rounds down.
+  days := (t.ms - first_MS) / ms_of_DAY + first_MS / ms_of_DAY
+  date.from_unix_days(days).unwrap()
+}
+
+/// What a clock that shows UTC has.
+pub fn utc_time(t: Timestamp) TimeOfDay {
+  time_of_day.from_ms((t.ms - first_MS) % ms_of_DAY).unwrap()
+}
+
+/// Takes what RFC 3339 describes: `2026-12-31T07:52:10Z`, with a fraction or without, and with an offset such as `+02:00` in place of the `Z`. The offset
+/// is only used to find the moment. What is below a millisecond is left out.
+///
+/// An error for anything else, also for the leap second `:60`.
+pub fn parse(text: String) Result<Timestamp, String> {
+  // The text is cut below, which only works between characters.
+  if text.len() < 20 or !is_ascii(text) or !"Tt".contains(text[10..11]) {
+    return .Err(not_a_MOMENT)
+  }
+  (zone, ahead) := if text.ends_with("Z") or text.ends_with("z") {
+    (text.len() - 1, 0)
+  } else {
+    (text.len() - 6, try offset(text[text.len() - 6..text.len()]))
+  }
+  clock := text[11..zone]
+  if clock.len() < 8 {
+    return .Err(not_a_MOMENT)
+  }
+  there := from_utc(try date.parse(text[0..10]), try time_of_day.parse(clock))
+  from_unix_ms(there.ms - ahead)
+}
+
+// How many milliseconds a clock with `+02:00` is ahead of UTC.
+fn offset(text: String) Result<Int, String> {
+  case text[0] {
+    '+' => .Ok((try time_of_day.parse(text[1..6])).to_ms()),
+    '-' => .Ok(-(try time_of_day.parse(text[1..6])).to_ms()),
+    _ => .Err(not_a_MOMENT),
+  }
+}
+
+fn is_ascii(text: String) Bool {
+  for b in text {
+    if b.to_int() > 127 {
+      return false
+    }
+  }
+  true
+}
+
+/// `2026-12-31T07:52:10.123Z`, always in UTC and with three digits at the end. Texts of this form sort as their moments do.
+pub fn to_string(t: Timestamp) String {
+  "${t.utc_date()}T${t.utc_time()}Z"
+}
+
+/// Takes the form of HTTP headers in RFC 9110, `Thu, 31 Dec 2026 07:52:10 GMT`, if the day of the week is right. The two older forms, which no
+/// server should send any more, are errors.
+pub fn parse_http(text: String) Result<Timestamp, String> {
+  wrong := Result.Err("this is not a moment such as Thu, 31 Dec 2026 07:52:10 GMT")
+  case parts_of_http(text) {
+    .None => wrong,
+    .Some(((year, month, day), (hour, minute, second))) => {
+      on := try date.new(year, month, day)
+      t := from_utc(on, try time_of_day.new(hour, minute, second, 0))
+      right := t.to_http()
+      cond {
+        text == right => .Ok(t),
+        // Only the day of the week differs.
+        text[3..29] == right[3..29] and is_day_of_http(text[0..3]) => .Err(
+          "${on} is a ${on.weekday()}",
+        ),
+        _ => wrong,
+      }
+    },
+  }
+}
+
+// Year, month and day, and hour, minute and second.
+fn parts_of_http(text: String) ((Int, Int, Int), (Int, Int, Int))? {
+  if !is_ascii(text) or text.len() != 29 {
+    return .None
+  }
+  month := 1 + try months_of_HTTP.split(" ").position(fn(m) { m == text[8..11] })
+  on := (try digits.read(text, 12, 4), month, try digits.read(text, 5, 2))
+  at := (try digits.read(text, 17, 2), try digits.read(text, 20, 2), try digits.read(text, 23, 2))
+  .Some((on, at))
+}
+
+fn is_day_of_http(name: String) Bool {
+  for n in 1..8 {
+    if short_name(weekday.from_int(n).unwrap()) == name {
+      return true
+    }
+  }
+  false
+}
+
+fn short_name(w: weekday.Weekday) String {
+  w.to_string()[0..3]
+}
+
+/// The form that headers of HTTP have, such as `Last-Modified`: `Thu, 31 Dec 2026 07:52:10 GMT`. It has no fraction of the second, so that is left out.
+pub fn to_http(t: Timestamp) String {
+  on := t.utc_date()
+  month := months_of_HTTP.split(" ")[on.month() - 1]
+  "${short_name(on.weekday())}, ${digits.write(on.day(), 2)} ${month} ${digits.write(on.year(), 4)} ${t
+    .utc_time()
+    .to_string()[0..8]} GMT"
+}
+
+/// So many milliseconds later, or earlier if `n` is negative. Traps outside of the years from 1 to 9999. For a number from outside there is
+/// `timestamp.from_unix_ms(t.to_unix_ms() + n)`, which gives a `Result`.
+pub fn add_ms(t: Timestamp, n: Int) Timestamp {
+  // Even a sum that wraps is far outside of the range.
+  case from_unix_ms(t.ms + n) {
+    .Ok(later) => later,
+    .Err(_) => error("${t} and ${n} milliseconds is not in the years from 1 to 9999"),
+  }
+}
+
+/// How many milliseconds it is from this moment to the other, negative if that one is earlier.
+pub fn ms_until(t: Timestamp, other: Timestamp) Int {
+  other.ms - t.ms
+}
+
+/// Earlier moments are less.
+pub fn compare(a: Timestamp, b: Timestamp) Order {
+  a.ms.compare(b.ms)
+}

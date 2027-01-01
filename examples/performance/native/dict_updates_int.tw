@@ -1,0 +1,8 @@
+use .dict_update_cases
+use .harness
+
+keys := collect i in 0..harness.hidden(1000) {
+  i * 7919
+}
+
+harness.run_all(dict_update_cases.cases(keys))

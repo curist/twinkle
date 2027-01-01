@@ -13,7 +13,7 @@ pub type Rect = .{ lo: Pos, hi: Pos }
 pub type Grid<T> = .{ cells: Vector<Vector<T>> }
 
 pub fn pos(x: Int, y: Int) Pos {
-  Pos.{ x, y }
+  .{ x, y }
 }
 
 pub fn origin() Pos {
@@ -144,7 +144,7 @@ pub fn step_cardinal(p: Pos, dir: Byte) Pos {
 }
 
 pub fn rect(lo: Pos, hi: Pos) Rect {
-  Rect.{ lo, hi }
+  .{ lo, hi }
 }
 
 pub fn rect_from_size(width: Int, height: Int) Rect {
@@ -324,7 +324,7 @@ pub fn count<T: Eq>(g: Grid<T>, needle: T) Int {
 
   for p in g.all_positions() {
     if g.must_get(p) == needle {
-      total = total + 1
+      total = .inc()
     }
   }
 

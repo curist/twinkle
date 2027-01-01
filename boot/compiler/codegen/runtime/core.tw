@@ -68,6 +68,11 @@ pub fn module(records: Vector<WasmRecordLayout>, dicts: Bool) WasmModule {
     })
     .concat(all_families().map(eq_typed_vec_fn))
     .concat(rec_eq_funcs)
+    .concat(if records.len() > 0 {
+      [eq_record_fn(records)]
+    } else {
+      []
+    })
     .append(eq_fn(records, dicts))
   exports := collect f in funcs {
     ExportDef.{ wasm_name: f.name, func_sym: f.name }
@@ -634,6 +639,21 @@ fn gen_record_eq_fn(rec: WasmRecordLayout) FuncDef {
   .{ name: rec_eq_func_name(rec), params: [ref_ty, ref_ty], results: [.I32], locals: [], body }
 }
 
+/// Compares two objects that are not the same one, if both are records of one type. Otherwise they are not
+/// equal. All types of the program are here. So C has a version of its own in the file for the whole
+/// program (see compiler/codegen/c/module.tw), and `eq` does not change with each new type.
+pub eq_record_NAME := "eq_record"
+
+fn eq_record_fn(records: Vector<WasmRecordLayout>) FuncDef {
+  .{
+    name: eq_record_NAME,
+    params: [.Anyref, .Anyref],
+    results: [.I32],
+    locals: [],
+    body: record_eq_dispatch(records).append(.I32Const(0)),
+  }
+}
+
 fn record_eq_dispatch(record_layouts: Vector<WasmRecordLayout>) Vector<Instr> {
   instrs: Vector<Instr> = []
 
@@ -830,13 +850,10 @@ fn eq_fn(records: Vector<WasmRecordLayout>, dicts: Bool) FuncDef {
         []
       })
       .concat(typed_vec_eq_dispatch())
-      .concat(record_eq_dispatch(records))
-      .concat([
-        Instr.LocalGet(0),
-        Instr.RefCast(true, HeapType.Eq),
-        Instr.LocalGet(1),
-        Instr.RefCast(true, HeapType.Eq),
-        Instr.RefEq,
-      ]),
+      .concat(if records.len() > 0 {
+        [Instr.LocalGet(0), Instr.LocalGet(1), Instr.Call(eq_record_NAME)]
+      } else {
+        [Instr.I32Const(0)]
+      }),
   }
 }

@@ -1,0 +1,14 @@
+// The tests of the web server and of connections. They print the same whatever runs at the same time. With `little` nothing in them is
+// large, for programs that look at everything again and again.
+use @std.proc
+use @std.testing as runner
+
+use boot.tests.suites.stdlib_http_connection_suite
+use boot.tests.suites.stdlib_http_server_suite
+use boot.tests.suites.stdlib_net_suite
+
+suites := [stdlib_http_server_suite.suite(), stdlib_net_suite.with_little_data()]
+if proc.args().get(1) != Option.Some("little") {
+  suites = .append(stdlib_http_connection_suite.suite())
+}
+runner.run_all(suites)

@@ -1,0 +1,124 @@
+//! What the language server keeps and does while somebody works on the compiler. cost_check.py builds and runs this in a copy
+//! of `boot`, whose files it opens and never changes.
+//!
+//! Each line of the output is a unit, a number and what it is about.
+
+use @std.fs
+use @std.proc
+
+use compiler.parts
+use lib.source.disk
+use tests.helpers.editor
+use tests.helpers.editor.{Client}
+
+extern "c" measure from "server_costs.h" {
+  fn ask_to_collect() from "tw_ask_to_collect"
+  fn in_use() Int from "tw_in_use"
+  fn instructions() Int
+}
+
+file := "compiler/checker.tw"
+folder := proc.args()[1]
+original := fs.read_text("${folder}/${file}").ok().unwrap()
+
+// The place of a name that starts at the only `text` of the file.
+fn place(text: String) Int {
+  original.index_of(text).unwrap()
+}
+
+fn in_use() Int {
+  measure.ask_to_collect()
+
+  for measure.in_use() == 0 {
+    // This makes objects, and nobody wants them.
+    _ := proc.args()
+  }
+
+  measure.in_use()
+}
+
+fn show(unit: String, number: Int, what: String) {
+  println("${unit}\t${number}\t${what}")
+}
+
+// The middle of several: a collection falls into some of them, and costs as much as they do.
+fn middle(counts: Vector<Int>) Int {
+  counts.sort()[counts.len() / 2]
+}
+
+type Counted = .{ client: Client, count: Int }
+
+fn count(c: Client, step: fn(Client) Client) Counted {
+  before := measure.instructions()
+  c = step(c)
+  .{ client: c, count: measure.instructions() - before }
+}
+
+fn count_middle(c: Client, unit: String, what: String, step: fn(Client, Int) Client) Client {
+  counts: Vector<Int> = []
+
+  for i in 0..7 {
+    counted := count(c, fn(c) { step(c, i) })
+    c = counted.client
+    counts = .append(counted.count)
+  }
+
+  show(unit, middle(counts), what)
+  c
+}
+
+// A file is only trusted once it has looked the same for a while. For a clock that jumps, that is so at the second look, however
+// fast the machine is.
+now := Cell.new(0.0)
+start := editor.in_folder(folder)
+start.server.query_cache.disk = disk.with_clock(fn() {
+  now.update(fn(ms) { ms + 10000.0 })
+  now.get()
+})
+// Everything is done by one task, in the same order each time.
+parts.with_tasks(1, fn(_) {}, fn() { work(start) })
+
+fn work(start: Client) {
+  first := count(start, fn(c) { c.open(file, original).pause() })
+  c := first.client
+  show("instructions", first.count, "the server, first check")
+  show("bytes", in_use(), "the server, in use after the first check")
+
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, check after an edit",
+    fn(c, i) { c.change(file, "${original}\nfn added() Int { ${i} }\n").pause() },
+  )
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, completion after a key",
+    fn(c, i) {
+      c = .change(file, "${original}\nfn added() Int { ${i} }\n ")
+      c.ask("textDocument/completion", file, original.len()).client
+    },
+  )
+  c = .change(file, original).pause()
+  show("bytes", in_use(), "the server, in use after edits")
+
+  name := place("pub fn ") + "pub fn ".len()
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, references",
+    fn(c, _) { c.ask("textDocument/references", file, name).client },
+  )
+  c = count_middle(
+    c,
+    "instructions",
+    "the server, rename",
+    fn(c, _) { c.ask("textDocument/rename", file, name).client },
+  )
+  show("bytes", in_use(), "the server, in use after searches")
+
+  // The collector frees what the program does not need any more, so somebody has to need the server here.
+  if c.ask("textDocument/hover", file, name).result == .Null {
+    error("the server is gone")
+  }
+}

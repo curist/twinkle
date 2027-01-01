@@ -11,9 +11,6 @@
 //! land later once planning/emission migration makes more operations fully
 //! prepared-IR-driven.
 
-use @std.date
-use @std.proc
-
 use compiler.backend.context.{BackendContext}
 use compiler.backend.prepare.{PreparedModule}
 use compiler.backend.prepared_ir.{PreparedFunc}
@@ -21,6 +18,7 @@ use compiler.backend.verify_expr.{verify_prepared_func_expr}
 use compiler.backend.verify_slots.{verify_prepared_func_slots}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 
 pub type VerifyLevel = { Basic, Full }
 
@@ -39,10 +37,6 @@ pub fn verify_prepared_module_with_level(
   level: VerifyLevel,
 ) Void!String {
   env := ctx.env
-  timed := case proc.env("TWINKLE_TIMINGS") {
-    .Some(_) => true,
-    .None => false,
-  }
   funcs_by_id: Dict<Int, PreparedFunc> = Dict.new()
 
   for pf in prepared.funcs {
@@ -56,22 +50,11 @@ pub fn verify_prepared_module_with_level(
   }
 
   module_globals := build_module_globals(prepared)
-  total_slots: Int = 0
-  total_slot_entries: Int = 0
-  t_slots: Float = 0.0
-  t_expr: Float = 0.0
-
-  for pf in prepared.funcs {
-    slot_count := pf.captures.len() + pf.params.len() + pf.locals.len()
-    total_slots = total_slots + slot_count
-    total_slot_entries = total_slot_entries + pf.slots.len()
-    ta := date.now()
+  verify_func := fn(pf: PreparedFunc) Void!String {
     try verify_prepared_func_slots(pf, prepared.closure_captures, env)
-    tb := date.now()
-
     case level {
-      .Basic => {},
-      .Full => try verify_prepared_func_expr(.{
+      .Basic => .Ok,
+      .Full => verify_prepared_func_expr(.{
         pf,
         closure_captures: prepared.closure_captures,
         funcs_by_id,
@@ -81,21 +64,20 @@ pub fn verify_prepared_module_with_level(
         builtins,
       }),
     }
-
-    tc := date.now()
-    t_slots = t_slots + (tb - ta)
-    t_expr = t_expr + (tc - tb)
   }
-
-  if timed {
-    n := prepared.funcs.len()
-    eprintln(
-      "[time:verify] funcs=${n}  total_slots=${total_slots}  total_slot_entries=${total_slot_entries}",
-    )
-    eprintln("[time:verify] slot_checks=${t_slots}ms  expr_walk=${t_expr}ms")
+  fault := parts.first(
+    prepared.funcs,
+    fn(pf) {
+      case verify_func(pf) {
+        .Err(message) => .Some(message),
+        .Ok => .None,
+      }
+    },
+  )
+  case fault {
+    .Some(message) => .Err(message),
+    .None => .Ok,
   }
-
-  .Ok
 }
 
 // Module-global types, keyed by linked GlobalId. This is the authoritative
@@ -103,5 +85,5 @@ pub fn verify_prepared_module_with_level(
 // independent of the slot monos codegen emits from — so a wrong slot mono is
 // caught here rather than rubber-stamped.
 fn build_module_globals(prepared: PreparedModule) Dict<Int, MonoType> {
-  prepared.anf.global_monos
+  prepared.outline.global_monos
 }

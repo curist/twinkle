@@ -1,0 +1,35 @@
+// A small web app with everything around it.
+//
+//   twk run examples/web/main.tw                      then open the address that it prints
+//   ADMIN_TOKEN=secret twk run examples/web/main.tw -- 8080
+//
+// It is no native program yet, because the client is only there on Wasm.
+use @std.http.client
+use @std.http
+use @std.proc
+use @std.time
+
+use app
+use users
+use weather_service
+
+fn serve(handler: http.Handler, port: Int) http.Server {
+  case http.start(handler, http.on_port(port)) {
+    .Ok(server) => server,
+    .Err(e) => error("cannot serve: ${e}"),
+  }
+}
+
+port := proc.args().get(1).and_then(Int.from_string).unwrap_or(8080)
+
+// The other service, at any free port.
+service := serve(weather_service.app, 0)
+services := app.Services.{
+  users: users.in_memory(["Ada", "Grace"]),
+  admin_token: proc.env("ADMIN_TOKEN").unwrap_or(""),
+  pause: time.sleep,
+  weather: .{ url: "http://127.0.0.1:${service.port()}", send: client.send },
+}
+server := serve(app.new(services), port)
+println("http://127.0.0.1:${server.port()}/")
+_ := server.wait()

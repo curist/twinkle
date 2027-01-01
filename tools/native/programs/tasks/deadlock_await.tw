@@ -1,0 +1,17 @@
+to_a: Channel<Task<Int>> = Channel.bounded(1)
+to_b: Channel<Task<Int>> = Channel.bounded(1)
+a := Task.spawn(fn() Int {
+  case to_a.recv() {
+    .Some(t) => t.await(),
+    .None => 0,
+  }
+})
+b := Task.spawn(fn() Int {
+  case to_b.recv() {
+    .Some(t) => t.await(),
+    .None => 0,
+  }
+})
+_ := to_a.send(b)
+_ := to_b.send(a)
+println(a.await())

@@ -1,0 +1,766 @@
+//! A unit of a program is a module, or several that import each other. It is checked in one piece.
+//!
+//! This has what the check of any unit needs. What it finds depends on the `Unit` alone, so units that do not need each other can
+//! be checked in any order, and it changes nothing: what is new comes back in the `UnitResult`. `analyze` puts the results together, in
+//! the order of the units.
+
+use @std.time
+
+use compiler.base_env.{reserved_stdlib_type_origin}
+use compiler.check_result.{CheckResult}
+use compiler.codegen.runtime.library_externs.{is_for_library}
+use compiler.imports
+use compiler.imports.{DependencyPlan}
+use compiler.lint
+use compiler.lint_finding.{LintFinding}
+use compiler.lost_updates.{lost_updates}
+use compiler.lower_core.{LowerResult}
+use compiler.mono_type.{MonoType}
+use compiler.needs.{Failure}
+use compiler.own_cell_changes.{own_cell_changes}
+use compiler.query.analysis_diag.{AnalysisDiag}
+use compiler.query.cache
+use compiler.query.files.{ModuleInput}
+use compiler.query.fingerprint
+use compiler.query.interface.{ModuleInterface, OwnType}
+use compiler.query.occurrence_build
+use compiler.query.progress
+use compiler.query.spent
+use compiler.query.spent.{Spent}
+use compiler.query.stage_runner.{Runner}
+use compiler.query.test_imports
+use compiler.query.uses
+use compiler.resolver.{ModuleExports, OwnMethod, ResolveResult, ResolvedEnv}
+use compiler.signature_needs
+use compiler.test_blocks
+use compiler.unused_imports
+use compiler.unused_values
+use lib.query.keys
+use lib.source.diagnostics as diag
+use lib.source.identity
+use lib.source.overlay
+use lib.source.rewrite as rewrites_mod
+
+/// A unit with all that its result depends on.
+pub type Unit = .{
+  // Canonical paths. The first is the one that others import first.
+  members: Vector<String>,
+  // Whether the members import each other, or the only one itself.
+  is_cycle: Bool,
+  // What the members start from, see `with_prelude`. All else that they know comes with their imports.
+  base_env: ResolvedEnv,
+  // The files of the program.
+  inputs: Dict<String, ModuleInput>,
+  // Those of the modules that the unit imports. It lacks those with errors.
+  interfaces: Dict<String, ModuleInterface>,
+  // What is known from before. It has ids for all types of the program.
+  store: cache.Store,
+  // Whether somebody looks into a member. Then all that is found is kept, also without errors.
+  is_wanted: Bool,
+  // Whether to look for what `twk lint` reports.
+  lint_mode: Bool,
+  timed: Bool,
+  // Tells what is done to a module, by its path.
+  note: fn(progress.AnalysisStage, String) Void,
+}
+
+/// Something to keep in the store, or to forget.
+pub type StoreChange = {
+  Resolved(Runner, ResolveResult),
+  Typed(Runner, cache.ParsedModule, CheckResult),
+  Publish(String, cache.Published),
+  // The same for a module that nobody looks into.
+  PublishOnly(String, cache.Published),
+  Lowered(Runner, LowerResult),
+  // The module is still as it was when it was published.
+  StillPublished(Runner),
+  Hide(String),
+  ForgetResolved(String),
+  ForgetTyped(String),
+  ForgetLowered(String),
+}
+
+/// What the names in a module are found to mean.
+pub type MemberNames = .{
+  path: String,
+  source: overlay.SourceText,
+  env: ResolvedEnv,
+  errors: Vector<diag.DiagKind>,
+  // Methods on types of other modules, and in a circle also those that another member has. Which modules of the program have them
+  // too is found later, see `method_clashes`.
+  methods: Vector<OwnMethod>,
+}
+
+pub type Outcome = {
+  // It was not checked any further after these errors. There are none if an import has some.
+  Rejected(Vector<AnalysisDiag>),
+  // The errors are in `names`.
+  Unresolved,
+  IllTyped(Vector<AnalysisDiag>),
+  Correct(Vector<cache.Published>),
+}
+
+pub type UnitResult = .{
+  outcome: Outcome,
+  names: Vector<MemberNames>,
+  changes: Vector<StoreChange>,
+  // Findings of `twk lint`, for each member.
+  lints: Vector<LintResult>,
+  spent: Spent,
+}
+
+/// A safe rewrite (`twk lint --fix-<rule>`) tagged with its file path. Populated
+/// only in review mode (entry module). Carried alongside diagnostics but never on
+/// the DiagKind stream. The command projects span/message/edits via the `rewrite`
+/// module.
+pub type RewriteHit = .{ path: String, rewrite: rewrites_mod.Rewrite }
+
+/// A report-only structural lint finding tagged with its file path. Same
+/// channel discipline as RewriteHit; populated only in review mode.
+pub type LintHit = .{ path: String, finding: LintFinding }
+
+/// What `twk lint` reports of a module beside its diagnostics.
+pub type LintResult = .{ rewrites: Vector<RewriteHit>, lints: Vector<LintHit> }
+
+/// What was done for a unit so far.
+pub type Progress = .{ changes: Vector<StoreChange>, spent: Spent }
+
+pub fn started() Progress {
+  .{ changes: [], spent: spent.nothing() }
+}
+
+pub fn ends_with(done: Progress, outcome: Outcome, names: Vector<MemberNames>) UnitResult {
+  .{ outcome, names, changes: done.changes, lints: [], spent: done.spent }
+}
+
+pub fn apply(change: StoreChange, store: cache.Store) cache.Store {
+  case change {
+    .Resolved(runner, found) => runner.keep_resolved(store, found),
+    .Typed(runner, parsed, found) => runner.keep_typed(store, parsed, found),
+    .Publish(path, published) => store.put_published(path, published),
+    .Lowered(runner, lowered) => runner.keep_lowered(store, lowered),
+    .PublishOnly(path, published) => store.put_only_published(path, published),
+    .StillPublished(runner) => runner.still_published(store),
+    .Hide(path) => store.hide(path),
+    .ForgetResolved(path) => store.clear_resolved_and_later(path),
+    .ForgetTyped(path) => store.clear_typed_and_later(path),
+    .ForgetLowered(path) => store.clear_lowered_and_hash(path),
+  }
+}
+
+/// Which of `changes` to make for a unit whose names are wrong after all, because of another module.
+pub fn changes_if_unresolved(unit: Unit, changes: Vector<StoreChange>) Vector<StoreChange> {
+  if unit.is_cycle {
+    return unit.members.map(fn(m) { StoreChange.ForgetResolved(m) })
+  }
+
+  changes
+    .filter(fn(c) {
+      case c {
+        .Resolved(_, _) => true,
+        _ => false,
+      }
+    })
+    .append(.ForgetTyped(unit.members[0]))
+}
+
+pub fn discovered(unit: Unit, canonical: String) ModuleInput {
+  case unit.inputs[canonical] {
+    .Some(input) => input,
+    .None => error("internal: module '${canonical}' was not discovered"),
+  }
+}
+
+fn runner_of(unit: Unit, canonical: String, key: Int) Runner {
+  unit.discovered(canonical).runner(canonical, key)
+}
+
+/// Stands for everything that the result depends on: the sources, and the interfaces from outside. There is none if an import has
+/// errors.
+pub fn key(unit: Unit) Int? {
+  key := keys.hash_text("component")
+
+  for canonical in unit.members.sort_by(fn(a, b) { a.compare(b) }) {
+    input := unit.discovered(canonical)
+    key = keys.mix_word(key, keys.hash_text(canonical))
+    key = keys.mix_word(key, input.source_hash)
+
+    for dep in input.dep_plan.dependencies {
+      if !unit.members.contains(dep.canonical_path) {
+        key = keys.mix_word(key, (try unit.interfaces[dep.canonical_path]).fingerprint)
+      }
+    }
+  }
+
+  .Some(key)
+}
+
+/// Whether loading one of the members may run something, also in a module that it imports. What is
+/// not known counts as doing something.
+pub fn may_act_on_load(unit: Unit) Bool {
+  unit.members.any(fn(canonical) {
+    input := unit.discovered(canonical)
+    unused_imports.acts_on_load(input.parsed.module)
+      or input.dep_plan.dependencies.any(fn(dep) { !unit.members.contains(dep.canonical_path)
+        and unit.interfaces[dep.canonical_path].map(fn(i) { i.acts_on_load }).unwrap_or(true) })
+  })
+}
+
+fn reserved_stdlib_type_allowed(name: String, canonical: String) Bool {
+  origin := "${canonical}::${name}"
+  case reserved_stdlib_type_origin(name) {
+    .Some(reserved_origin) => reserved_origin == origin
+      or name == "View" and canonical.ends_with("/stdlib/view.tw"),
+    .None => true,
+  }
+}
+
+// Names that a module may not declare, since they belong to the library.
+pub fn reserved_name_diags(parsed: cache.ParsedModule, canonical: String, is_internal: Bool) Vector<
+  diag.DiagKind,
+> {
+  diags: Vector<diag.DiagKind> = []
+
+  for item in parsed.module.items {
+    case item {
+      .Type(decl) => if !reserved_stdlib_type_allowed(decl.name, canonical) {
+        diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
+      },
+      .ExternType(decl) => if !reserved_stdlib_type_allowed(decl.name, canonical) {
+        diags = .append(.Error(.ReservedTypeName(.{ span: decl.span, name: decl.name })))
+      },
+      .ExternFunction(decl) => if !is_internal and is_for_library(decl.module) {
+        diags = .append(
+          diag.error(decl.span, "`${decl.module}` is only for the library of Twinkle"),
+        )
+      },
+      _ => {},
+    }
+  }
+
+  diags
+}
+
+/// `env` with the prelude, whose modules every module outside of the library depends on. It is the same for all of them, so it is made
+/// once, and what a module imports or declares hides it. Nothing is missing if an interface is: such a module is not checked.
+pub fn with_prelude(
+  env: ResolvedEnv,
+  dep_plan: DependencyPlan,
+  interfaces: Dict<String, ModuleInterface>,
+) ResolvedEnv {
+  for dep in dep_plan.dependencies {
+    case (dep.kind, interfaces[dep.canonical_path]) {
+      (.Prelude, .Some(interface)) => env = .merge_prelude_exports(
+        interface.path,
+        interface.exports,
+      ).with_modules(interface.below),
+      _ => {},
+    }
+  }
+
+  env
+}
+
+/// The environment in which a member is resolved: the base with the interfaces that `dep_plan` imports, in its order. `importer` is the path of
+/// the member, for the times.
+pub fn build_import_env(unit: Unit, done: Progress, dep_plan: DependencyPlan, importer: String) (
+  ResolvedEnv,
+  Progress,
+) {
+  env := unit.base_env
+
+  for dep in dep_plan.dependencies {
+    if dep.kind == .Prelude {
+      continue
+    }
+
+    t_import0 := time.now()
+    t_lookup0 := time.now()
+    interface := case unit.interfaces[dep.canonical_path] {
+      .Some(i) => i,
+      .None => error("internal: no interface for '${dep.canonical_path}'"),
+    }
+
+    if unit.timed {
+      done.spent.timings.import_lookup = done.spent.timings.import_lookup + (time.now() - t_lookup0)
+    }
+
+    export_entries := interface.exports.all_types().len()
+      + interface.exports.functions.len() + interface.exports.values.len() + interface.below.len()
+
+    if unit.timed {
+      done.spent.counts.import_edges = .inc()
+      done.spent.counts.import_export_entries = done.spent.counts.import_export_entries
+      + export_entries
+    }
+
+    t_merge_kind0 := time.now()
+    env = merge_import_interface(env, dep, interface)
+
+    if unit.timed {
+      dt := time.now() - t_merge_kind0
+      kind_name := ""
+
+      case dep.items {
+        .Some(_) => {
+          done.spent.timings.import_selective = done.spent.timings.import_selective + dt
+          done.spent.counts.import_selective_edges = .inc()
+          kind_name = "selective"
+        },
+        .None => {
+          done.spent.timings.import_module = done.spent.timings.import_module + dt
+          done.spent.counts.import_module_edges = .inc()
+          kind_name = "module"
+        },
+      }
+      done.spent.imports = .append(
+        .{ ms: dt, kind: kind_name, importer, dependency: dep.canonical_path, export_entries },
+      )
+      done.spent.timings.import_merge = done.spent.timings.import_merge + (time.now() - t_import0)
+    }
+  }
+
+  (env, done)
+}
+
+pub fn merge_import_interface(env: ResolvedEnv, dep: imports.PlannedDep, interface: ModuleInterface) ResolvedEnv {
+  merged := case dep.items {
+    .Some(items) => env.merge_selective_imports(interface.path, interface.exports, items),
+    .None => env.merge_module_exports(dep.alias, interface.path, interface.exports),
+  }
+  merged.with_modules(interface.below)
+}
+
+/// The errors for names that `use` takes from a module that does not export them, and these
+/// names as the importer would use them.
+pub type MissingImports = .{ diags: Vector<diag.DiagKind>, names: Dict<String, Bool> }
+
+pub fn missing_imports(unit: Unit, dep_plan: DependencyPlan) MissingImports {
+  missing := MissingImports.{ diags: [], names: Dict.new() }
+
+  for dep in dep_plan.dependencies {
+    items := case dep.items {
+      .Some(items) => items,
+      .None => continue,
+    }
+    module := case unit.inputs[dep.canonical_path] {
+      .Some(input) => input.parsed.module,
+      .None => continue,
+    }
+
+    for item in items {
+      (name, alias, span) := item.parts()
+      reason: diag.MissingImportReason = case module.declared(name) {
+        .Exported => continue,
+        .Nowhere => .NotThere,
+        .Private => .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") }),
+        .InExtern(block) => .InExtern(block),
+      }
+      missing.names[alias.unwrap_or(name)] = true
+      missing.diags = .append(
+        .Error(.MissingImport(.{ span, name, module_name: dep.label, reason })),
+      )
+    }
+  }
+
+  missing
+}
+
+/// The errors of a module, where those about a missing member of an imported module say whether
+/// that module declares it without `pub`.
+pub fn with_private_members(unit: Unit, dep_plan: DependencyPlan, diags: Vector<diag.DiagKind>) Vector<
+  diag.DiagKind,
+> {
+  collect d in diags {
+    case d {
+      .Error(.MissingImport(e)) => {
+        dep := dep_plan.dependencies.find(fn(dep) { dep.items.is_none()
+          and dep.alias == e.module_name })
+        module := dep.and_then(fn(dep) { unit.inputs[dep.canonical_path] })
+
+        case (dep, module) {
+          (.Some(dep), .Some(input)) => case input.parsed.module.declared(e.name) {
+            .Private => {
+              e.reason = .Private(.{ in_library: dep.canonical_path.contains("/__twinkle_core/") })
+              .Error(.MissingImport(e))
+            },
+            _ => d,
+          },
+          _ => d,
+        }
+      },
+      _ => d,
+    }
+  }
+}
+
+/// The errors of a module but those that say again that a name is missing.
+pub fn without_follow_ups(missing: MissingImports, diags: Vector<diag.DiagKind>) Vector<
+  diag.DiagKind,
+> {
+  diags.filter(fn(d) {
+    case d {
+      .Error(.UndefinedType(e)) => !missing.names.has(e.name),
+      _ => true,
+    }
+  })
+}
+
+type ImportedName = .{ dep: imports.PlannedDep, name: String, ty: MonoType? }
+
+/// The errors for names that `use` gives to two things, of two modules or of one, or to a value
+/// and a module. `env` knows all types.
+/// The same type can come from two modules, since one can re-export it.
+pub fn duplicate_imports(unit: Unit, dep_plan: DependencyPlan, env: ResolvedEnv) Vector<
+  diag.DiagKind,
+> {
+  diags := imports.duplicate_modules(dep_plan.dependencies)
+
+  // Types start with an uppercase letter, functions and values do not.
+  bound: Dict<String, ImportedName> = Dict.new()
+
+  modules: Dict<String, Bool> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind == .Import and dep.items.is_none() {
+      modules[dep.alias] = true
+    }
+  }
+
+  for dep in dep_plan.dependencies {
+    exports := case unit.interfaces[dep.canonical_path] {
+      .Some(interface) => interface.exports,
+      .None => continue,
+    }
+
+    for item in dep.items.unwrap_or([]) {
+      (name, alias, span) := item.parts()
+      ty := exports.visible_types
+        .find(fn(t) { t.name == name })
+        .map(fn(t) { env.meaning_of(t.entry.id) })
+      is_function := exports.public_function(name).is_some()
+      is_value := !is_function and exports.values.any(fn(v) { v.name == name })
+      exported := ty.is_some() or is_function or is_value
+
+      if !exported {
+        continue
+      }
+
+      binding := alias.unwrap_or(name)
+
+      // `config.size` would mean the module. A function has no fields, so it is no clash.
+      if is_value and modules.has(binding) and !bound.has(binding) {
+        bound[binding] = .{ dep, name, ty }
+        diags = .append(
+          .Error(
+            .DuplicateName(
+              .{
+                span,
+                kind: "import",
+                name: binding,
+                other: .Some("a module is imported as `${binding}` too; name one of them with `as`"),
+              },
+            ),
+          ),
+        )
+        continue
+      }
+
+      first := bound[binding].unwrap_or(.{ dep, name, ty })
+      bound[binding] = first
+
+      same := first.dep.canonical_path == dep.canonical_path and first.name == name
+
+      if same or ty.is_some() and first.ty == ty {
+        continue
+      }
+
+      diags = .append(
+        .Error(
+          .DuplicateName(
+            .{
+              span,
+              kind: "import",
+              name: binding,
+              other: .Some("also imported from `${first.dep.label}`"),
+            },
+          ),
+        ),
+      )
+    }
+  }
+
+  diags
+}
+
+/// What the members offer, once they are checked. The modules below one can be other members, so this is known for all first.
+fn offers_of(unit: Unit, checked: Vector<CheckResult>, settled: Vector<signature_needs.Member>) Dict<
+  String,
+  ModuleExports,
+> {
+  offers: Dict<String, ModuleExports> = Dict.new()
+
+  for m, i in settled {
+    exports := m.env.extract_exports(unit.discovered(m.path).parsed.module, checked[i].pub_values)
+    exports.types_fingerprint = fingerprint.of_types(exports)
+    offers[m.path] = exports
+  }
+
+  offers
+}
+
+/// What importers need of a checked module. `settled` is what `signature_needs` found for it.
+fn to_publish(
+  unit: Unit,
+  key: Int,
+  offers: Dict<String, ModuleExports>,
+  methods: Vector<OwnMethod>,
+  checked: CheckResult,
+  settled: signature_needs.Member,
+  acts_on_load: Bool,
+) cache.Published {
+  canonical := settled.path
+  input := unit.discovered(canonical)
+  exports := offers[canonical].unwrap()
+  known := settled.env.known
+
+  for path, offered in offers {
+    known[path] = offered
+  }
+
+  below := exports.modules_below(canonical, known)
+  .{
+    key,
+    interface: .{
+      path: canonical,
+      exports,
+      below,
+      acts_on_load,
+      failures: settled.failures,
+      top_level: settled.top_level,
+      in_entry: failures_as_entry(settled.env),
+      fingerprint: fingerprint.of_interface(canonical, exports, below, acts_on_load),
+    },
+    own_types: own_types(settled.env),
+    body: if unit.is_wanted {
+      .Open(settled.env)
+    } else {
+      closed(canonical, input.parsed, checked)
+    },
+    methods,
+    unused_imports: unit.unused_imports_of(input),
+    origin: .{
+      members: unit.members,
+      is_cycle: unit.is_cycle,
+      parsed: input.parsed,
+      source_hash: input.source_hash,
+      dep_plan: input.dep_plan,
+      imports: unit.interfaces,
+    },
+  }
+}
+
+// The functions of an entry count as used.
+fn failures_as_entry(env: ResolvedEnv) Vector<Failure> {
+  env.functions.values().flat_map(signature_needs.failures_without_use)
+}
+
+fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
+  uri := identity.from_path(canonical).uri
+  .Closed(
+    uses.from_occurrences(occurrence_build.occurrences(canonical, uri, parsed.module, checked)),
+  )
+}
+
+fn own_types(env: ResolvedEnv) Vector<OwnType> {
+  collect i in env.own_types {
+    entry := env.types[i]
+    .{ entry, name: env.type_names[i], origin: env.type_origins[entry.id.id] }
+  }
+}
+
+fn change_of(unit: Unit, published: cache.Published) StoreChange {
+  if unit.is_wanted {
+    .Publish(published.interface.path, published)
+  } else {
+    .PublishOnly(published.interface.path, published)
+  }
+}
+
+/// Ends the check of a unit without errors.
+pub fn publish_members(
+  unit: Unit,
+  done: Progress,
+  key: Int,
+  names: Vector<MemberNames>,
+  checked: Vector<CheckResult>,
+) UnitResult {
+  t0 := time.now()
+  acts_on_load := unit.may_act_on_load()
+  settled := signature_needs.settle(collect c, i in checked {
+    signature_needs.member(unit.members[i], c)
+  })
+  offers := unit.offers_of(checked, settled)
+  published := collect canonical, i in unit.members {
+    unit.note(.Publishing, canonical)
+    unit.to_publish(key, offers, names[i].methods, checked[i], settled[i], acts_on_load)
+  }
+  lints := if unit.lint_mode {
+    collect canonical, i in unit.members {
+      unit.lint_findings(checked[i], unit.discovered(canonical))
+    }
+  } else {
+    done.changes = (if unit.is_wanted {
+      done.changes
+    } else {
+      []
+    }).concat(published.map(fn(p) { unit.change_of(p) }))
+    []
+  }
+
+  if unit.timed {
+    done.spent.timings.publish = time.now() - t0
+  }
+
+  .{ outcome: .Correct(published), names, changes: done.changes, lints, spent: done.spent }
+}
+
+/// What an earlier check published for the members, if they and their imports are still the same. If somebody looks into
+/// them, all that it found has to be there too.
+pub fn published_before(unit: Unit, key: Int) UnitResult? {
+  if unit.lint_mode {
+    return .None
+  }
+
+  published := collect canonical in unit.members {
+    found := try unit.store.get_published(canonical, key)
+
+    case (found.body, unit.is_wanted) {
+      (.Open(_), _) => {
+        checked := try unit.runner_of(canonical, key).checked_before(unit.store)
+
+        if !unit.is_wanted {
+          found.body = closed(canonical, found.origin.parsed, checked)
+        }
+      },
+      (.Closed(_), true) => return .None,
+      (.Closed(_), false) => {},
+    }
+
+    found
+  }
+  .Some(
+    .{
+      outcome: .Correct(published),
+      names: collect canonical, i in unit.members {
+        .{
+          path: canonical,
+          source: unit.discovered(canonical).source,
+          env: unit.base_env,
+          errors: [],
+          methods: published[i].methods,
+        }
+      },
+      changes: collect canonical, i in unit.members {
+        if unit.is_wanted {
+          .StillPublished(unit.runner_of(canonical, key))
+        } else {
+          .PublishOnly(canonical, published[i])
+        }
+      },
+      lints: [],
+      spent: spent.nothing(),
+    },
+  )
+}
+
+// Whether something may happen because the `use` statement at `use_start` loads its module.
+fn import_acts_on_load(unit: Unit, dep_plan: DependencyPlan, use_start: Int) Bool {
+  loaded := dep_plan.dependencies.filter(fn(dep) { dep.kind == .Import
+    and dep.span.start() == use_start })
+  loaded.len() == 0
+    or loaded.any(fn(dep) { unit.interfaces[dep.canonical_path]
+      .map(fn(i) { i.acts_on_load })
+      .unwrap_or(true) })
+}
+
+// The public extern functions of each module that is imported as a whole, by the start of
+// its `use` statement.
+fn imported_extern_functions(unit: Unit, dep_plan: DependencyPlan) Dict<Int, Vector<String>> {
+  found: Dict<Int, Vector<String>> = Dict.new()
+
+  for dep in dep_plan.dependencies {
+    if dep.kind != .Import or dep.items.is_some() {
+      continue
+    }
+
+    case unit.interfaces[dep.canonical_path] {
+      .Some(interface) => found[dep.span.start()] = collect sig in interface.exports.functions.values() {
+        if sig.extern_module.is_none() or !sig.is_pub {
+          continue
+        }
+
+        sig.id.name
+      },
+      .None => {},
+    }
+  }
+
+  found
+}
+
+// The extern blocks that a whole import brings in, by the same way.
+fn extern_blocks_of(unit: Unit, dep_plan: DependencyPlan) test_blocks.Namespaces {
+  functions := unit.imported_extern_functions(dep_plan)
+  fn(decl) {
+    functions[decl.span.start()].unwrap_or([]).map(fn(name) { name.split(".")[0] })
+  }
+}
+
+fn unused_imports_of(unit: Unit, input: ModuleInput) unused_imports.UnusedImportResult {
+  dep_plan := input.dep_plan
+
+  if dep_plan.is_internal {
+    return .{ items: [] }
+  }
+
+  unused_imports.check_unused_imports(
+    input.parsed.module,
+    unit.imported_extern_functions(dep_plan),
+    fn(use_start) { unit.import_acts_on_load(dep_plan, use_start) },
+  )
+}
+
+/// Findings of `twk lint` only. Internal modules are never linted.
+fn lint_findings(unit: Unit, checked: CheckResult, input: ModuleInput) LintResult {
+  if !unit.lint_mode or input.dep_plan.is_internal {
+    return .{ rewrites: [], lints: [] }
+  }
+
+  path := input.source.identity.path
+
+  // Structural lints (L3/L4) from the AST visitor + type-dependent lints
+  // (L2, …) collected by the checker.
+  text := input.source.text
+  dropped := unused_values.with_unused_values(
+    checked.lints,
+    checked.unused_values,
+    checked.env,
+    checked.type_map,
+    text,
+  )
+  findings := lint
+    .lint_module(input.parsed.module, checked.env, checked.type_map, text)
+    .concat(dropped)
+    .concat(lost_updates(input.parsed.module, checked, text))
+    .concat(own_cell_changes(input.parsed.module, checked))
+    .concat(test_imports.findings(input, unit.inputs, unit.extern_blocks_of(input.dep_plan)))
+  .{
+    rewrites: collect rw in checked.rewrites {
+      .{ path, rewrite: rw }
+    },
+    lints: collect f in findings {
+      .{ path, finding: f }
+    },
+  }
+}

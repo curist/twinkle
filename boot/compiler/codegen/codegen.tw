@@ -9,11 +9,11 @@
 //! migration contract and per-phase plan.
 
 use @std.buffer.{Buffer}
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.always_copy.{always_copies}
-use compiler.anf.{AnfModule}
+use compiler.anf.{AnfModule, Outline, Switches}
 use compiler.artifacts.{DebugFile}
 use compiler.backend.closure_convert.{convert_closures}
 use compiler.backend.context.{BackendContext, backend_context}
@@ -21,10 +21,13 @@ use compiler.backend.prepare.{PreparedModule, prepare_backend}
 use compiler.backend.runtime_ownership
 use compiler.backend.verify.{VerifyLevel, verify_prepared_module_with_level}
 use compiler.builtins.{BuiltinRegistry}
+use compiler.c_functions.{CFunction}
 use compiler.codegen.builder_region
-use compiler.codegen.emit.{emit_module, extern_symbol}
+use compiler.codegen.collector_check.{check_collector}
+use compiler.codegen.emit.c_functions.{import_symbol}
+use compiler.codegen.emit.{emit_module, function_symbol}
 use compiler.codegen.intrinsics as cg_intrinsics
-use compiler.codegen.linker.{LinkedModule, link_reachable}
+use compiler.codegen.linker.{LinkedModule, link_reachable, linked_symbol}
 use compiler.codegen.mutvec_region
 use compiler.codegen.runtime.arr as rt_arr
 use compiler.codegen.runtime.buf as rt_buf
@@ -32,9 +35,14 @@ use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.flat_dict
 use compiler.codegen.runtime.flat_vec
+use compiler.codegen.runtime.locked_memory.{with_locked_memory}
 use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
+use compiler.codegen.runtime.parallelism
+use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.shared_room.{with_shared_room}
 use compiler.codegen.runtime.str as rt_str
+use compiler.codegen.runtime.text as text_search
 use compiler.codegen.runtime.types as rt_types
 use compiler.codegen.share_locals.{share_locals}
 use compiler.codegen.stack_check.{check_stack}
@@ -44,7 +52,7 @@ use compiler.codegen.wasm_layout.{WasmRecordLayout, lib_record_id, record_layout
 use compiler.codegen.wasm_plan.{plan_wasm_types}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wat.{emit_wat}
-use compiler.core_ir.{LibType}
+use compiler.core_ir.{LibExport, LibType}
 use compiler.internal_error.{internal_error_message}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
@@ -82,19 +90,35 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     rt_buf.module(),
     rt_core.module(records, true),
     cg_intrinsics.module(),
+    raw_memory.module(),
+    text_search.module(),
+    parallelism.module(),
   ]
 }
 
 // From optimized ANF to the backend form that verification, planning and emission read.
 pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
+  prepared := without_ownership(anf, env, builtins)
+  t0 := time.now()
+  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
+
+  if timings_enabled() {
+    log_time("insert_ownership", time.now() - t0)
+  }
+
+  prepared
+}
+
+// The versions of the ANF in between end with this function.
+fn without_ownership(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) PreparedModule {
   timed := timings_enabled()
 
   // Both rewrites replace whole regions within one function by growable storage. Vector
   // regions come first, so that the builder pass does not see what they claimed.
   log_phase("begin regions")
-  tbr := date.now()
+  tbr := time.now()
   anf = builder_region.rewrite_module(mutvec_region.rewrite_module(anf, builtins), builtins)
-  t0 := date.now()
+  t0 := time.now()
 
   if timed {
     log_time("regions", t0 - tbr)
@@ -102,7 +126,7 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   log_phase("begin closure_convert")
   closure_conversion := convert_closures(anf, env)
-  t1 := date.now()
+  t1 := time.now()
 
   if timed {
     log_time("closure_convert", t1 - t0)
@@ -110,16 +134,10 @@ pub fn prepare_codegen(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegist
 
   log_phase("begin prepare_backend")
   prepared := prepare_backend(closure_conversion.anf, env, builtins, closure_conversion.captures)
-  t2 := date.now()
+  t2 := time.now()
 
   if timed {
     log_time("prepare_backend", t2 - t1)
-  }
-
-  prepared = runtime_ownership.insert_ownership(prepared, env, builtins)
-
-  if timed {
-    log_time("insert_ownership", date.now() - t2)
   }
 
   prepared
@@ -131,7 +149,7 @@ pub fn link_program(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  runtime().link_program_with(anf, env, builtins, debug_files)
+  runtime_for(anf.switches).link_program_with(anf, env, builtins, debug_files)
 }
 
 /// Like `link_program`, with a runtime that programs share.
@@ -142,19 +160,85 @@ pub fn link_program_with(
   builtins: BuiltinRegistry,
   debug_files: Vector<DebugFile>,
 ) LinkedModule {
-  prepared := prepare_codegen(anf, env, builtins)
-  backend_ctx := backend_context(env)
-  registry := verify_and_plan(prepared, backend_ctx, builtins)
-  user_module := emit_user_module(prepared, registry, builtins, backend_ctx)
-  linked := runtime.link_with_runtime(user_module, registry)
-  result := finalize_linked_module(linked, anf)
+  runtime.link(prepare(anf, env, builtins).instructions().linkable(), debug_files)
+}
+
+/// Like `link_program_with`, for tests of what the last checks find.
+pub fn link_unverified(
+  runtime: Runtime,
+  anf: AnfModule,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  debug_files: Vector<DebugFile>,
+) LinkedModule {
+  runtime.linked(prepare(anf, env, builtins).instructions().linkable(), debug_files)
+}
+
+// ── The forms ───────────────────────────────────────────────────────
+// Each is as large as the program, so a step gives all that later ones read of the form before it, and nothing else can keep that.
+
+/// The form that instructions are made from, the largest of all.
+pub type Prepared = .{ module: PreparedModule, env: ResolvedEnv, builtins: BuiltinRegistry }
+
+/// The code of the program before the linker, and the records that the runtime compares and hashes.
+pub type Instructions = .{ module: WasmModule, records: Vector<WasmRecordLayout>, outline: Outline }
+
+/// What the linker puts together with the runtime.
+pub type Linkable = .{
+  program: WasmModule,
+  // The functions that compare and hash the records of the program.
+  core: WasmModule,
+  has_dicts: Bool,
+  outline: Outline,
+}
+
+pub fn prepare(anf: AnfModule, env: ResolvedEnv, builtins: BuiltinRegistry) Prepared {
+  .{ module: prepare_codegen(anf, env, builtins), env, builtins }
+}
+
+pub fn instructions(p: Prepared) Instructions {
+  backend_ctx := backend_context(p.env)
+  registry := verify_and_plan(p.module, backend_ctx, p.builtins)
+  .{
+    module: emit_user_module(p.module, registry, p.builtins, backend_ctx),
+    records: record_layouts(registry.layout_cache),
+    outline: p.module.outline,
+  }
+}
+
+pub fn linkable(made: Instructions) Linkable {
+  has_dicts := made.module.imports.any(fn(imp) { imp.module == "rt.dict" })
+  own := complete([rt_core.module(made.records, has_dicts), made.module])
+  t0 := time.now()
+  program := share_locals(own[1])
+
+  if timings_enabled() {
+    log_time("share_locals", time.now() - t0)
+  }
+
+  .{ program, core: own[0], has_dicts, outline: made.outline }
+}
+
+pub fn link(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) LinkedModule {
+  linked := runtime.linked(program, debug_files)
+  verify_linked(linked)
+  linked
+}
+
+fn linked(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) LinkedModule {
+  if runtime.switches != program.outline.switches {
+    error("this runtime is not the one for the program")
+  }
+
+  result := finalize_linked_module(runtime.link_with_runtime(program), program.outline)
   result.debug_files = debug_files
+  result.switches = program.outline.switches
   result
 }
 
 fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builtins: BuiltinRegistry) WasmTypeRegistry {
   timed := timings_enabled()
-  t2 := date.now()
+  t2 := time.now()
 
   // Verify prepared backend IR.
   log_phase("begin verify")
@@ -163,7 +247,7 @@ fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builti
     .Err(msg) => error(internal_error_message("backend verifier", msg)),
   }
 
-  t3 := date.now()
+  t3 := time.now()
 
   if timed {
     log_time("verify", t3 - t2)
@@ -172,7 +256,7 @@ fn verify_and_plan(prepared: PreparedModule, backend_ctx: BackendContext, builti
   // Plan Wasm types from prepared backend IR.
   log_phase("begin plan_wasm_types")
   registry := plan_wasm_types(prepared, backend_ctx, builtins)
-  t4 := date.now()
+  t4 := time.now()
 
   if timed {
     log_time("plan_wasm_types", t4 - t3)
@@ -188,11 +272,11 @@ fn emit_user_module(
   backend_ctx: BackendContext,
 ) WasmModule {
   timed := timings_enabled()
-  t4 := date.now()
+  t4 := time.now()
 
   log_phase("begin emit_module")
   user_module := emit_module(prepared, registry, builtins, backend_ctx)
-  t5 := date.now()
+  t5 := time.now()
 
   if timed {
     log_time("emit_module", t5 - t4)
@@ -201,49 +285,51 @@ fn emit_user_module(
   user_module
 }
 
-/// The runtime modules that are the same for all programs, ready for the linker.
-pub type Runtime = .{ modules: Vector<WasmModule>, intrinsics: WasmModule }
+/// The runtime modules that are the same for all programs with these `switches`, ready for the linker.
+pub type Runtime = .{ modules: Vector<WasmModule>, intrinsics: WasmModule, switches: Switches }
+
+/// The runtime for Wasm.
+pub fn runtime() Runtime {
+  runtime_for(.AtWaits)
+}
 
 /// Programs can share it. It has all functions of the runtime, the linker picks from them.
-pub fn runtime() Runtime {
-  t0 := date.now()
+pub fn runtime_for(switches: Switches) Runtime {
+  t0 := time.now()
+  modules := complete([
+    rt_types.module(),
+    rt_str.module(),
+    rt_arr.module(),
+    rt_dict.module(),
+    rt_buf.module(),
+    raw_memory.module(),
+    text_search.module(),
+    parallelism.module(),
+  ])
   made := Runtime.{
-    modules: complete([
-      rt_types.module(),
-      rt_str.module(),
-      rt_arr.module(),
-      rt_dict.module(),
-      rt_buf.module(),
-    ]),
+    modules: case switches {
+      .AtWaits => modules,
+      .Anywhere => with_locked_memory(with_shared_room(modules)),
+    },
     intrinsics: complete([cg_intrinsics.module()])[0],
+    switches,
   }
 
   if timings_enabled() {
-    log_time("runtime", date.now() - t0)
+    log_time("runtime", time.now() - t0)
   }
 
   made
 }
 
 // All modules in the order in which `runtime_modules` has them, then the program.
-fn with_program(runtime: Runtime, program: WasmModule, records: Vector<WasmRecordLayout>) Vector<
-  WasmModule,
-> {
-  dicts := program.imports.any(fn(imp) { imp.module == "rt.dict" })
-  own := complete([rt_core.module(records, dicts), program])
-  t0 := date.now()
-  shared := share_locals(own[1])
-
-  if timings_enabled() {
-    log_time("share_locals", date.now() - t0)
-  }
-
-  modules := if dicts {
+fn with_program(runtime: Runtime, linkable: Linkable) Vector<WasmModule> {
+  modules := if linkable.has_dicts {
     runtime.modules
   } else {
     runtime.modules.map(without_dicts)
   }
-  modules.append(own[0]).append(runtime.intrinsics).append(shared)
+  modules.append(linkable.core).append(runtime.intrinsics).append(linkable.program)
 }
 
 // A program that has no dicts asks its host for no secrets.
@@ -264,13 +350,12 @@ fn complete(modules: Vector<WasmModule>) Vector<WasmModule> {
   flat_dict.with_flat_dicts(vectors, copies)
 }
 
-fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTypeRegistry) LinkedModule {
+fn link_with_runtime(runtime: Runtime, program: Linkable) LinkedModule {
   timed := timings_enabled()
-  t5 := date.now()
+  t5 := time.now()
 
   log_phase("begin link")
-  records := record_layouts(registry.layout_cache)
-  linked := case link_reachable(runtime.with_program(user_module, records), .None) {
+  linked := case link_reachable(runtime.with_program(program), .None) {
     .Ok(l) => l,
     .Err(errors) => {
       msg := "Link errors:"
@@ -280,13 +365,16 @@ fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTy
           .MissingExport(mod, name) => {
             msg = "${msg}\n  missing export: ${mod}.${name}"
           },
+          .DuplicateSymbol(name) => {
+            msg = "${msg}\n  two things have the name ${name}"
+          },
         }
       }
 
       error(msg)
     },
   }
-  t6 := date.now()
+  t6 := time.now()
 
   if timed {
     log_time("link", t6 - t5)
@@ -295,13 +383,14 @@ fn link_with_runtime(runtime: Runtime, user_module: WasmModule, registry: WasmTy
   linked
 }
 
-fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
+fn finalize_linked_module(linked: LinkedModule, outline: Outline) LinkedModule {
   result := linked
 
   // Attach extern FFI metadata for the twinkle.externs custom section,
   // derived from the source extern_imports (MonoTypes), for the live imports.
-  result.extern_meta = collect_extern_meta(anf, result.imports)
-  result.export_meta = collect_export_meta(anf)
+  result.extern_meta = collect_extern_meta(outline, result.imports)
+  result.export_meta = collect_export_meta(outline)
+  result.c_functions = collect_c_functions(outline, result.imports)
 
   // Conditional linear-memory emission: rt.buf's memory + globals survive the
   // linker (which only leaves out funcs), so drop them when no buffer op is live.
@@ -318,8 +407,7 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
     result.memory_exports = [MemoryExportDef.{ wasm_name: "memory", memory_idx: 0 }]
   }
 
-  result.imports = with_host_abi(result)
-  verify_stack(result)
+  result.imports = with_host_forms(result, outline.lib_exports)
   result
 }
 
@@ -327,32 +415,56 @@ fn finalize_linked_module(linked: LinkedModule, anf: AnfModule) LinkedModule {
 // program and a runtime from before and after a change would misread each other's values.
 host_ABI := "abi_2"
 
-// Adds an import that is never called. A runtime that does not know this form says that the
-// program needs a newer one, and a runtime that misses it knows that the program is older. A
+// What a library imports beside that if an export has a record with one field. The runtime has to make and
+// read such a record itself.
+one_field_records := "one_field_records"
+
+// Adds imports that are never called. A runtime that does not know one of these forms says that the
+// program needs a newer one, and a runtime that misses the first knows that the program is older. A
 // module that exchanges nothing but numbers with its host stays without imports.
-fn with_host_abi(linked: LinkedModule) Vector<ImportDef> {
+fn with_host_forms(linked: LinkedModule, lib_exports: Vector<LibExport>) Vector<ImportDef> {
+  imports := linked.imports
   exchanges := linked.imports.len() > 0
     or linked.exports.any(fn(e) { e.wasm_name.starts_with("__lib_") })
-  if !exchanges {
-    return linked.imports
+  if exchanges {
+    imports = .append(host_form(host_ABI))
   }
-  linked.imports.append(.{
-    module: "twinkle_runtime",
-    name: host_ABI,
-    as_sym: "twinkle_runtime__${host_ABI}",
-    params: [],
-    results: [],
-  })
+
+  if lib_exports.any(fn(e) { has_one_field(e.ret) or e.params.any(has_one_field) }) {
+    imports = .append(host_form(one_field_records))
+  }
+
+  imports
+}
+
+fn host_form(name: String) ImportDef {
+  .{ module: "twinkle_runtime", name, as_sym: "twinkle_runtime__${name}", params: [], results: [] }
+}
+
+fn has_one_field(t: LibType) Bool {
+  case t {
+    .OneField(_) => true,
+    .Vec(elem) => has_one_field(elem),
+    .Dct(key, value) => has_one_field(key) or has_one_field(value),
+    .Fn(params, ret) => has_one_field(ret) or params.any(has_one_field),
+    .Rec(_, _, fields) => fields.any(fn(f) { has_one_field(f.ty) }),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .Void => false,
+    .Str => false,
+  }
 }
 
 // Skipped at the basic verify level, so that `twk wat` can show a rejected module.
-fn verify_stack(linked: LinkedModule) Void {
+fn verify_linked(linked: LinkedModule) Void {
   case verify_level_from_env() {
     .Basic => return,
     .Full => {},
   }
 
-  t0 := date.now()
+  t0 := time.now()
 
   case check_stack(linked.types, linked.imports, linked.funcs) {
     .Ok(_) => {},
@@ -360,7 +472,12 @@ fn verify_stack(linked: LinkedModule) Void {
   }
 
   if timings_enabled() {
-    log_time("stack_check", date.now() - t0)
+    log_time("stack_check", time.now() - t0)
+  }
+
+  case check_collector(linked) {
+    .Ok(_) => {},
+    .Err(msg) => error(internal_error_message("check of the collector", msg)),
   }
 }
 
@@ -384,14 +501,34 @@ fn mono_type_kind(ty: MonoType) String {
   }
 }
 
+fn collect_c_functions(outline: Outline, imports: Vector<ImportDef>) Dict<String, CFunction> {
+  by_symbol: Dict<String, CFunction> = Dict.new()
+
+  for _, ext in outline.extern_imports {
+    case ext.c {
+      .Some(c) => by_symbol[linked_symbol("user", import_symbol(function_symbol(ext.name)))] = c,
+      .None => {},
+    }
+  }
+
+  found: Dict<String, CFunction> = Dict.new()
+  for imp in imports {
+    case by_symbol[imp.as_sym] {
+      .Some(c) => found[imp.as_sym] = c,
+      .None => {},
+    }
+  }
+  found
+}
+
 /// Build the FFI metadata of the externs that are among `imports`, from the source MonoTypes.
 /// Modules may declare a host function with different types. Each declaration is an import of its
 /// own, and the runtime tells them apart by the order, which is the one of the imports.
-fn collect_extern_meta(anf: AnfModule, imports: Vector<ImportDef>) Vector<ExternMeta> {
+fn collect_extern_meta(outline: Outline, imports: Vector<ImportDef>) Vector<ExternMeta> {
   result: Vector<ExternMeta> = []
 
-  for fid, ext in anf.extern_imports {
-    sym := extern_symbol(fid, ext)
+  for fid, ext in outline.extern_imports {
+    sym := function_symbol(ext.name)
 
     if !imports.any(fn(imp) { imp.as_sym.ends_with(sym) }) {
       continue
@@ -441,11 +578,12 @@ pub fn export_type_json(t: LibType) String {
         ",",
       )}]}"
     },
+    .OneField(f) => "{\"kind\":\"field\",\"name\":\"${f.name}\",\"of\":${export_type_json(f.ty)}}",
   }
 }
 
-fn collect_export_meta(anf: AnfModule) Vector<ExportMeta> {
-  collect exp in anf.lib_exports {
+fn collect_export_meta(outline: Outline) Vector<ExportMeta> {
+  collect exp in outline.lib_exports {
     kind := case exp.target {
       .Function(_) => "fn",
       .Value(_) => "value",
@@ -471,53 +609,23 @@ pub fn codegen_with(runtime: Runtime, anf: AnfModule, env: ResolvedEnv, builtins
   emit_wat(runtime.link_program_with(anf, env, builtins, []))
 }
 
-pub fn codegen_wasm(
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Vector<Byte> {
-  runtime().codegen_wasm_with(anf, env, builtins, debug_files, strip_debug)
-}
-
-/// Like `codegen_wasm`, with a runtime that programs share.
-pub fn codegen_wasm_with(
-  runtime: Runtime,
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Vector<Byte> {
-  linked := runtime.link_program_with(anf, env, builtins, debug_files)
-  timed := timings_enabled()
-  t0 := date.now()
+pub fn codegen_wasm(linked: LinkedModule, strip_debug: Bool) Vector<Byte> {
+  t0 := time.now()
   bytes := emit_linked_wasm(linked, strip_debug)
-  t1 := date.now()
 
-  if timed {
-    log_time("emit_wasm_binary", t1 - t0)
+  if timings_enabled() {
+    log_time("emit_wasm_binary", time.now() - t0)
   }
 
   bytes
 }
 
-pub fn codegen_wasm_buffer(
-  anf: AnfModule,
-  env: ResolvedEnv,
-  builtins: BuiltinRegistry,
-  debug_files: Vector<DebugFile>,
-  strip_debug: Bool,
-) Buffer {
-  linked := link_program(anf, env, builtins, debug_files)
-  timed := timings_enabled()
-  t0 := date.now()
+pub fn codegen_wasm_buffer(linked: LinkedModule, strip_debug: Bool) Buffer {
+  t0 := time.now()
   bytes := emit_linked_wasm_buffer(linked, strip_debug)
-  t1 := date.now()
 
-  if timed {
-    log_time("emit_wasm_binary", t1 - t0)
+  if timings_enabled() {
+    log_time("emit_wasm_binary", time.now() - t0)
   }
 
   bytes

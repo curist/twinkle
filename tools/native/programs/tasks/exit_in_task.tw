@@ -1,0 +1,11 @@
+// All of the program ends, although nobody waits for the task that calls it, and another one still waits. More of this is in
+// system/exit.tw.
+use @std.proc
+
+nothing: Channel<Int> = Channel.new()
+Task.spawn(fn() {
+  _ := nothing.recv()
+  println("never")
+})
+println("end")
+Task.spawn(fn() { proc.exit(5) })

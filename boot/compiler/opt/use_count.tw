@@ -2,7 +2,7 @@
 //!
 //! Two variants:
 //! - count_uses: counts ALL references (including AMakeClosure.free_vars)
-//! - count_uses_excluding_free_vars: excludes closure free_var positions
+//! - count_uses_and_free_var_flags: excludes them, and says which locals stand there
 //!
 //! A "use" is any ALocal(id) in an operand/atom position.
 //! Let binders and AAssign targets are NOT counted as uses.
@@ -131,12 +131,8 @@ fn count_op(op: AnfOp, uses: Dict<Int, Int>) Dict<Int, Int> {
   u
 }
 
-// ── count_uses_excluding_free_vars ──────────────────────────────────
+// ── count_uses_and_free_var_flags ───────────────────────────────────
 pub type UsesAndFreeVars = .{ uses: Dict<Int, Int>, free_var_uses: Dict<Int, Bool> }
-
-pub fn count_uses_excluding_free_vars(expr: AnfExpr) Dict<Int, Int> {
-  count_uses_and_free_var_flags(expr).uses
-}
 
 pub fn count_uses_and_free_var_flags(expr: AnfExpr) UsesAndFreeVars {
   uses: Dict<Int, Int> = Dict.new()
@@ -249,4 +245,231 @@ pub fn expr_is_pure(expr: AnfExpr) Bool {
   }
 
   true
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.anf.{AnfMatchArm}
+use compiler.core_ir.{FuncId, LocalId, VariantId}
+use compiler.mono_type.{TypeId}
+use lib.source.span
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(id: Int) LocalId {
+  .{ id }
+}
+
+fn fid(id: Int) FuncId {
+  .{ id }
+}
+
+fn uses_for(uses: Dict<Int, Int>, id: Int) Int {
+  uses[id].unwrap_or(0)
+}
+
+test "uses: simple" {
+  // Let(0, AInit(ALocal(1)), Atom(ALocal(0)))
+  // local 1 used once (in AInit), local 0 used once (in tail Atom)
+  expr: AnfExpr = .Let(lid(0), .AInit(.ALocal(lid(1))), span.unknown(), .Atom(.ALocal(lid(0))))
+  uses := count_uses(expr)
+  try assert.equal(uses_for(uses, 0), 1)
+  try assert.equal(uses_for(uses, 1), 1)
+}
+
+test "uses: binder not counted" {
+  // Let(5, AInit(ALitInt(42)), Atom(ALitVoid))
+  // local 5 is only the binder — should have 0 uses
+  expr: AnfExpr = .Let(lid(5), .AInit(.ALitInt(42)), span.unknown(), .Atom(.ALitVoid))
+  uses := count_uses(expr)
+  try assert.equal(uses_for(uses, 5), 0)
+}
+
+test "uses: assign target not counted" {
+  // Let(0, AAssign(7, ALitInt(1)), Atom(ALitVoid))
+  // local 7 is the assign target — not a use
+  expr: AnfExpr = .Let(lid(0), .AAssign(lid(7), .ALitInt(1)), span.unknown(), .Atom(.ALitVoid))
+  uses := count_uses(expr)
+  try assert.equal(uses_for(uses, 7), 0)
+}
+
+test "uses: closure free vars" {
+  // Let(0, AMakeClosure(99, [1, 2]), Atom(ALocal(0)))
+  // locals 1 and 2 each used once (as free vars)
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AMakeClosure(fid(99), [lid(1), lid(2)]),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  uses := count_uses(expr)
+  try assert.equal(uses_for(uses, 1), 1)
+  try assert.equal(uses_for(uses, 2), 1)
+  try assert.equal(uses_for(uses, 0), 1)
+}
+
+test "uses: excluding free vars" {
+  // Let(1, AInit(ALitInt(10)), Let(0, AMakeClosure(99, [1]), Atom(ALocal(0))))
+  // local 1 used only as free var — excluding_free_vars count should be 0
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALitInt(10)),
+    span.unknown(),
+    .Let(lid(0), .AMakeClosure(fid(99), [lid(1)]), span.unknown(), .Atom(.ALocal(lid(0)))),
+  )
+  uses := count_uses_and_free_var_flags(expr).uses
+  try assert.equal(uses_for(uses, 1), 0)
+  try assert.equal(uses_for(uses, 0), 1)
+}
+
+test "uses: excluding free vars in nested control flow" {
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AInit(.ALitInt(10)),
+    span.unknown(),
+    .Let(
+      lid(9),
+      .ALoop(
+        .Let(
+          lid(2),
+          .AIf(
+            .ALitBool(false),
+            .Break(.None),
+            .Let(lid(0), .AMakeClosure(fid(99), [lid(1)]), span.unknown(), .Continue),
+          ),
+          span.unknown(),
+          .Atom(.ALitVoid),
+        ),
+      ),
+      span.unknown(),
+      .Atom(.ALitVoid),
+    ),
+  )
+  uses := count_uses_and_free_var_flags(expr).uses
+  try assert.equal(uses_for(uses, 1), 0)
+}
+
+test "uses: closure free var inside match arm" {
+  expr: AnfExpr = .Let(
+    lid(4),
+    .AMatch(
+      .ALocal(lid(0)),
+      [
+        AnfMatchArm.{
+          pattern: .LitBool(true),
+          body: .Let(
+            lid(1),
+            .AInit(.ALitStr("interp")),
+            span.unknown(),
+            .Let(lid(2), .AMakeClosure(fid(99), [lid(1)]), span.unknown(), .Atom(.ALocal(lid(2)))),
+          ),
+        },
+        AnfMatchArm.{ pattern: .Wildcard, body: .Atom(.ALitVoid) },
+      ],
+    ),
+    span.unknown(),
+    .Atom(.ALocal(lid(4))),
+  )
+  uses := count_uses(expr)
+  try assert.equal(uses_for(uses, 1), 1)
+  try assert.equal(uses_for(uses, 2), 1)
+}
+
+test "uses: multiple refs" {
+  // Let(0, ABinOp(Add, ALocal(1), ALocal(1), Int), Atom(ALocal(0)))
+  // local 1 used twice
+  expr: AnfExpr = .Let(
+    lid(0),
+    .ABinOp(.Add, .ALocal(lid(1)), .ALocal(lid(1)), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  uses := count_uses(expr)
+  try assert.equal(uses_for(uses, 1), 2)
+}
+
+test "pure: init" {
+  try assert.is_true(is_pure(.AInit(.ALitInt(42))))
+}
+
+test "pure: binop add" {
+  try assert.is_true(is_pure(.ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int)))
+}
+
+test "pure: int div impure" {
+  try assert.is_false(is_pure(.ABinOp(.Div, .ALitInt(1), .ALitInt(0), .Int)))
+}
+
+test "pure: int mod impure" {
+  try assert.is_false(is_pure(.ABinOp(.Mod, .ALitInt(1), .ALitInt(0), .Int)))
+}
+
+test "pure: float div pure" {
+  try assert.is_true(is_pure(.ABinOp(.Div, .ALitFloat(1.0), .ALitFloat(0.0), .Float)))
+}
+
+test "pure: call impure" {
+  try assert.is_false(is_pure(.ACall(.AGlobalFunc(fid(1)), [])))
+}
+
+test "pure: assign impure" {
+  try assert.is_false(is_pure(.AAssign(lid(0), .ALitInt(1))))
+}
+
+test "pure: index impure" {
+  try assert.is_false(is_pure(.AIndex(.ALocal(lid(0)), .ALitInt(0), .Array, .Int)))
+}
+
+test "pure: record" {
+  try assert.is_true(is_pure(.ARecord(TypeId.{ id: 7 }, [])))
+}
+
+test "pure: variant" {
+  try assert.is_true(is_pure(.AVariant(TypeId.{ id: 7 }, VariantId.{ id: 0 }, [])))
+}
+
+test "pure: make_closure" {
+  try assert.is_true(is_pure(.AMakeClosure(fid(99), [])))
+}
+
+test "pure: unop" {
+  try assert.is_true(is_pure(.AUnOp(.Neg, .ALitInt(1), .Int)))
+}
+
+test "pure: if pure branches" {
+  // AIf(cond, Atom(ALitInt(1)), Atom(ALitInt(2))) — both branches pure → pure
+  op: AnfOp = .AIf(.ALocal(lid(0)), .Atom(.ALitInt(1)), .Atom(.ALitInt(2)))
+  try assert.is_true(is_pure(op))
+}
+
+test "pure: if impure branch" {
+  // AIf(cond, Let(_, ACall(...), Atom(..)), Atom(..)) — then has call → impure
+  then_e: AnfExpr = .Let(
+    lid(1),
+    .ACall(.AGlobalFunc(fid(99)), []),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  op: AnfOp = .AIf(.ALocal(lid(0)), then_e, .Atom(.ALitInt(2)))
+  try assert.is_false(is_pure(op))
+}
+
+test "pure: match pure arms" {
+  // AMatch with all pure arm bodies → pure
+  arms: Vector<AnfMatchArm> = [AnfMatchArm.{ pattern: .Wildcard, body: .Atom(.ALitInt(1)) }]
+  op: AnfOp = .AMatch(.ALocal(lid(0)), arms)
+  try assert.is_true(is_pure(op))
+}
+
+test "pure: match impure arm" {
+  // AMatch with an impure arm body → impure
+  impure_body: AnfExpr = .Let(
+    lid(1),
+    .ACall(.AGlobalFunc(fid(99)), []),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  arms: Vector<AnfMatchArm> = [AnfMatchArm.{ pattern: .Wildcard, body: impure_body }]
+  op: AnfOp = .AMatch(.ALocal(lid(0)), arms)
+  try assert.is_false(is_pure(op))
 }

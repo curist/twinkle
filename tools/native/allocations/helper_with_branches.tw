@@ -1,0 +1,34 @@
+// A helper with a `case` and an early `return`.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Shape = { Square(Int), Rect(Int, Int), Empty }
+
+type Size = .{ width: Int, height: Int }
+
+fn size(s: Shape, most: Int) Size {
+  if most == 0 {
+    return .{ width: 0, height: 0 }
+  }
+  case s {
+    .Square(a) => .{ width: a, height: a },
+    .Rect(a, b) => .{ width: a, height: b },
+    .Empty => .{ width: 0, height: most },
+  }
+}
+
+fn run(n: Int) Int {
+  shapes := [Shape.Square(3), .Rect(2, 5), .Empty]
+  sum := 0
+  for i in 0..n {
+    s := shapes[i % 3].size(i % 4)
+    sum = sum + s.width * 10 + s.height
+  }
+  sum
+}
+
+println(run(rounds))

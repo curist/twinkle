@@ -8,7 +8,7 @@ use compiler.lower_core.context.{ExprOut, LowerCtx}
 use compiler.lower_core.helpers.{extract_type_name_expr, variant_expr, void_expr}
 use compiler.lower_core.types.{find_variant_index, resolve_type_id, variant_field_types}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver.{ResolvedEnv, ResolvedVariant}
+use compiler.resolver.{ResolvedVariant}
 use lib.source.span.{Span}
 
 /// Extract the canonical PascalCase type name for builtin registry lookup.
@@ -25,24 +25,6 @@ pub fn builtin_type_name(ty: MonoType) String? {
     .Optional(_) => .Some("Option"),
     .Result(_, _) => .Some("Result"),
     _ => .None,
-  }
-}
-
-/// Resolve a non-builtin method target through the resolver method tables.
-/// Builtin methods must be resolved through BuiltinRegistry by canonical
-/// TypeName.method identity before this fallback is used.
-pub fn resolve_user_method_target(
-  env: ResolvedEnv,
-  base_ty: MonoType,
-  method_name: String,
-  fallback: String,
-) String {
-  case builtin_type_name(base_ty) {
-    .Some(name) => env.lookup_method(name, method_name).unwrap_or(fallback),
-    .None => case base_ty {
-      .Named(tid, _) => env.lookup_type_method(tid, method_name).unwrap_or(fallback),
-      _ => fallback,
-    },
   }
 }
 
@@ -218,21 +200,24 @@ pub fn lower_call(
       target_id: FuncId? = case builtin_fid {
         .Some(fid) => .Some(fid),
         .None => {
-          target_name := if info.has_receiver {
-            case callee_expr.kind {
-              .Field(receiver, method_name) => resolve_user_method_target(
-                ctx.env,
-                ctx.expr_type(receiver),
-                method_name,
-                info.func_name,
-              ),
-              _ => info.func_name,
-            }
-          } else {
-            info.func_name
+          method := case callee_expr.kind {
+            .Field(receiver, method_name) => if info.has_receiver {
+              ctx.env.method_of(ctx.expr_type(receiver), method_name)
+            } else {
+              .None
+            },
+            _ => .None,
           }
 
-          ctx.func_table[target_name]
+          // There is none if the callee is `c[i]`, whose record is about reading the element.
+          case method.or_else(fn() { info.function }) {
+            .Some(id) => {
+              found := ctx.find_func(id)
+              ctx = found.ctx
+              found.func_id
+            },
+            .None => .None,
+          }
         },
       }
 

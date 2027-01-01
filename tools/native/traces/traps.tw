@@ -1,0 +1,82 @@
+// One error for each argument, so that every kind of trap has a place of its own.
+use @std.proc
+
+fn divide(a: Int, b: Int) Int {
+  a / b
+}
+
+fn rest(a: Int, b: Int) Int {
+  a % b
+}
+
+fn pick(xs: Vector<Int>, i: Int) Int {
+  xs[i]
+}
+
+fn put(xs: Vector<Int>, i: Int) Vector<Int> {
+  xs[i] = 1
+  xs
+}
+
+fn byte(s: String, i: Int) Byte {
+  s.at(i)
+}
+
+fn check(n: Int) Int {
+  if n > 3 {
+    error("too large: ${n}\nand a second line")
+  }
+  n
+}
+
+fn look_up(d: Dict<String, Int>, key: String) Int {
+  case d[key] {
+    .Some(n) => n,
+    .None => error("no ${key}"),
+  }
+}
+
+fn whole(x: Float) Int {
+  x.to_int()
+}
+
+fn fail_twice(n: Int) Int {
+  if n == 1 {
+    error("the same")
+  }
+  if n == 2 {
+    error("the same")
+  }
+  n
+}
+
+fn numbers(n: Int) Vector<Int> {
+  collect i in 0..n {
+    i * 2
+  }
+}
+
+kind := proc.args()[1]
+println("before ${kind}")
+result := cond {
+  kind == "divide" => divide(7, numbers(1)[0]),
+  kind == "rest" => rest(7, numbers(1)[0]),
+  kind == "pick" => pick(numbers(3), 7),
+  kind == "negative" => pick(numbers(3), -1),
+  kind == "large vector" => pick(numbers(3000), 3000),
+  kind == "put" => put(numbers(3), 3).len(),
+  kind == "byte" => byte("abc", 3).to_int(),
+  kind == "error" => check(5),
+  kind == "missing key" => look_up(Dict.new(), "key"),
+  kind == "not a number" => whole(0.0 / 0.0),
+  kind == "first of two" => fail_twice(1),
+  kind == "second of two" => fail_twice(2),
+  kind == "capacity" => {
+    c: Channel<Int> = Channel.bounded(numbers(1)[0])
+    c.close()
+    0
+  },
+  kind == "letters" => "äöü€".len() + numbers(3)[7],
+  _ => error("no such kind"),
+}
+println(result)

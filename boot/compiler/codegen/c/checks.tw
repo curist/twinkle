@@ -1,0 +1,455 @@
+//! Where a program with tasks can be asked to stop, for example because the turn of a task is over.
+//!
+//! Whatever can run for long has to pass a `tw_check` (`tools/native/twinkle.h`) again and again:
+//! - **A circle of calls,** in at least one of its functions, before any call that goes on in the circle. Often not at the
+//!   start, since many calls are the last ones: half of those of `fib` give back their argument.
+//! - **A loop,** in every round. But if a round is short and the loop only counts, it runs in pieces instead, with the
+//!   check between them, see `counted_loops`. So clang makes the same of the loop as without a check.
+//!
+//! Not in the runtime (`codegen/runtime`). Its loops end after as many rounds as a value is long, and some change
+//! what tasks share, which nobody may see half done.
+//!
+//! A program without tasks does not come here.
+
+use compiler.codegen.c.call_graph.{CallGraph, Circles, circles}
+use compiler.codegen.c.counted_loops.{Around, Counted, Places, set_locals}
+use compiler.codegen.c.versions.{at_most, check, counted, piece}
+use compiler.codegen.linker.{LinkedModule, linked_symbol}
+use compiler.codegen.refs.{inside, refs}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use compiler.parts
+
+// How the names of all functions start that come from a source file, of the program or of the library.
+from_source := linked_symbol("user", "")
+
+fn may_stop(sym: String) Bool {
+  sym.starts_with(from_source)
+}
+
+/// `linked` with calls of those functions of C that `versions` has for this, which are among its functions then, behind all others.
+/// `g` has the calls in `linked`.
+pub fn with_checks(linked: LinkedModule, g: CallGraph) LinkedModule {
+  all := circles(g.edges, Vector.make(g.edges.len(), true))
+  checked := functions_with_check(g, all)
+  works_long := long_ones(g, linked, checked)
+  reads_only: Dict<String, Int> = Dict.new()
+  for f in linked.funcs {
+    // Those of the runtime read a length. One of the program could read what somebody else changes.
+    if !may_stop(f.name) and only_reads(f.body) {
+      reads_only[f.name] = f.params.len()
+    }
+  }
+
+  linked.funcs = parts
+    .map(
+      linked.funcs,
+      fn(f) {
+        if may_stop(f.name) {
+          node := g.of_function[f.name].unwrap()
+          if checked[node] {
+            f.body = Going.{ g, all, node }.with_check(f.body)
+          }
+          Inserting.{ g, works_long, reads_only }.in_function(f)
+        } else {
+          f
+        }
+      },
+    )
+    .concat([check, piece, counted, at_most])
+  linked
+}
+
+// ── Circles of calls ───────────────────────────────────────────────────
+
+// Functions so that each circle of calls has one of them, except for those that are only in the runtime. For each node
+// whether it is one.
+fn functions_with_check(g: CallGraph, all: Circles) Vector<Bool> {
+  chosen := Vector.make(g.edges.len(), false)
+
+  // A function that calls itself has no choice. Of the others in a circle, a function value costs more to call than a
+  // name, so the check is less of the whole there. All of these at once also cut nearly all large circles.
+  for nodes in all.nodes {
+    for node in nodes {
+      for target in g.edges[node] {
+        if (target == node or g.is_type(node))
+          and all.is_inside(node, target) and node_may_stop(g, target) {
+          chosen[target] = true
+        }
+      }
+    }
+  }
+
+  // One after the other in what is left, the one with the most ways through it first.
+  left := chosen.map(fn(is_chosen) { !is_chosen })
+  for true {
+    rest := circles(g.edges, left)
+    if rest.nodes.len() == 0 {
+      break
+    }
+    left = Vector.make(g.edges.len(), false)
+    for node, i in busiest(g, rest) {
+      case node {
+        .Some(node) => {
+          chosen[node] = true
+          for other in rest.nodes[i] {
+            left[other] = other != node
+          }
+        },
+        // Only the runtime.
+        .None => {},
+      }
+    }
+  }
+  chosen
+}
+
+fn node_may_stop(g: CallGraph, node: Int) Bool {
+  case g.name_of(node) {
+    .Some(sym) => may_stop(sym),
+    .None => false,
+  }
+}
+
+// To find the calls that go on in the circle of the function `node`.
+type Going = .{ g: CallGraph, all: Circles, node: Int }
+
+// The body of a function in the circle, with a check on each way that goes on. A function with calls that give up its frame
+// is like a loop, and clang takes the address of the state out of it if the check comes in every round.
+fn with_check(go: Going, body: Vector<Instr>) Vector<Instr> {
+  if body.any(fn(i) { go.goes_on_without_frame(i) }) {
+    begin_with_check(body)
+  } else {
+    go.check_on_the_way(body)
+  }
+}
+
+fn goes_on_without_frame(go: Going, instr: Instr) Bool {
+  case refs(instr) {
+    .Calls(_, .GivenUp) => go.goes_on(instr),
+    .CallsValue(_, .GivenUp) => go.goes_on(instr),
+    _ => inside(instr).any(fn(i) { go.goes_on_without_frame(i) }),
+  }
+}
+
+// `body` with a check on each way that has such a call, before the first of them.
+fn check_on_the_way(go: Going, body: Vector<Instr>) Vector<Instr> {
+  first := case body.position(fn(instr) { go.goes_on(instr) }) {
+    .Some(i) => i,
+    .None => return body,
+  }
+  before := body.slice(0, first)
+  after := body.slice(first + 1, body.len())
+  if go.never_goes_on(after) {
+    case body[first] {
+      // Only worth it if one of the ways has no such call. Else the check would be there twice.
+      .If(ty, yes, no) => if go.never_goes_on(yes) or go.never_goes_on(no) {
+        return before
+          .append(.If(ty, go.check_on_the_way(yes), go.check_on_the_way(no)))
+          .concat(after)
+      },
+      .Block(label, ty, inner) => return before
+        .append(.Block(label, ty, go.check_on_the_way(inner)))
+        .concat(after),
+      _ => {},
+    }
+  }
+  before.concat(begin_with_check(body.slice(first, body.len())))
+}
+
+fn never_goes_on(go: Going, body: Vector<Instr>) Bool {
+  !body.any(fn(i) { go.goes_on(i) })
+}
+
+fn goes_on(go: Going, instr: Instr) Bool {
+  r := refs(instr)
+  case go.g.callee(r) {
+    .Some(node) => go.all.is_inside(go.node, node),
+    .None => inside(instr).any(fn(i) { go.goes_on(i) }),
+  }
+}
+
+// Where most ways lead through in each circle, by the edges that come and go. Of several that are equal, the first by its name.
+fn busiest(g: CallGraph, c: Circles) Vector<Int?> {
+  come := Vector.make(g.edges.len(), 0)
+  go := Vector.make(g.edges.len(), 0)
+  for nodes in c.nodes {
+    for node in nodes {
+      for target in g.edges[node] {
+        if c.is_inside(node, target) {
+          come[target] = come[target] + 1
+          go[node] = go[node] + 1
+        }
+      }
+    }
+  }
+  collect nodes in c.nodes {
+    best: Int? = .None
+    most := 0
+    for node in nodes {
+      ways := come[node] * go[node]
+      if node_may_stop(g, node)
+        and (ways > most
+          or ways == most and most > 0 and g.functions[node] < g.functions[best.unwrap()]) {
+        best = .Some(node)
+        most = ways
+      }
+    }
+    best
+  }
+}
+
+// ── What works for long ────────────────────────────────────────────────
+
+// For each node, whether it can take much longer than its own text says, without having to pass a check.
+fn long_ones(g: CallGraph, linked: LinkedModule, checked: Vector<Bool>) Vector<Bool> {
+  queue: Vector<Int> = []
+  for itself, i in parts.map(linked.funcs, fn(f) { is_long(f.body) }) {
+    if itself {
+      queue = .append(i)
+    }
+  }
+
+  // The host can do anything.
+  for node in linked.funcs.len()..g.first_type {
+    queue = .append(node)
+  }
+  for nodes in circles(g.edges, checked.map(fn(is_checked) { !is_checked })).nodes {
+    queue = .concat(nodes)
+  }
+  callers: Vector<Vector<Int>> = Vector.make(g.edges.len(), [])
+  for targets, node in g.edges {
+    for t in targets {
+      callers[t] = .append(node)
+    }
+  }
+
+  long := Vector.make(g.edges.len(), false)
+  next := 0
+  for next < queue.len() {
+    node := queue[next]
+    next = .inc()
+    if long[node] or checked[node] {
+      continue
+    }
+    long[node] = true
+    queue = .concat(callers[node])
+  }
+  long
+}
+
+// Whether the instructions themselves can take long.
+fn is_long(body: Vector<Instr>) Bool {
+  body.any(fn(instr) { takes_long(instr) or is_long(inside(instr)) })
+}
+
+fn takes_long(instr: Instr) Bool {
+  case instr {
+    .Loop(_, _, _) => true,
+    .ArrayCopy(_, _) => true,
+    .ArrayNew(_) => true,
+    .ArrayNewDefault(_) => true,
+    _ => false,
+  }
+}
+
+// Whether a function only looks at its arguments.
+fn only_reads(body: Vector<Instr>) Bool {
+  body.all(fn(instr) {
+    case instr {
+      .LocalGet(_) => true,
+      .StructGet(_, _) => true,
+      .RefAsNonNull => true,
+      .ArrayLen => true,
+      .SpanMark(_) => true,
+      _ => false,
+    }
+  })
+}
+
+// ── Inserting ──────────────────────────────────────────────────────────
+
+type Inserting = .{ g: CallGraph, works_long: Vector<Bool>, reads_only: Dict<String, Int> }
+
+type LoopCheck = { NotNeeded, InPieces(Counted), EachRound }
+
+type Changed = .{ body: Vector<Instr>, pieces: Bool }
+
+fn in_function(ins: Inserting, f: FuncDef) FuncDef {
+  first := f.params.len() + f.locals.len()
+  changed := ins.in_body(f.body, .{ first, end: first + 1 }, Dict.new())
+  f.body = changed.body
+  if changed.pieces {
+    f.locals = .concat([.I64, .I64])
+  }
+  f
+}
+
+// The check gets the position of what follows.
+fn begin_with_check(body: Vector<Instr>) Vector<Instr> {
+  case body.get(0) {
+    .Some(.SpanMark(at)) => [Instr.SpanMark(at), .Call(check.name)].concat(
+      body.slice(1, body.len()),
+    ),
+    _ => [Instr.Call(check.name)].concat(body),
+  }
+}
+
+// `known` has the numbers that locals have at the start.
+fn in_body(ins: Inserting, body: Vector<Instr>, places: Places, known: Dict<Int, Int>) Changed {
+  pieces := false
+  out: Vector<Instr> = []
+  for instr, i in body {
+    case instr {
+      .If(ty, yes, no) => {
+        a := ins.in_body(yes, places, known)
+        b := ins.in_body(no, places, known)
+        pieces = pieces or a.pieces or b.pieces
+        out = .append(.If(ty, a.body, b.body))
+      },
+      .Block(label, ty, inner) => {
+        a := ins.in_body(inner, places, known)
+        pieces = pieces or a.pieces
+        out = .append(.Block(label, ty, a.body))
+      },
+      .Loop(label, ty, inner) => {
+        around := Around.{ sets: set_locals(inner, Dict.new()), reads_only: ins.reads_only }
+        c := if ty.is_none() and ins.is_short(inner) {
+          around.counted_loop(label, inner)
+        } else {
+          .None
+        }
+        way := case c {
+          .Some(c) => cond {
+            c.is_soon_over(known) => .NotNeeded,
+            c.has_only_end() => .InPieces(c),
+            _ => .EachRound,
+          },
+          .None => LoopCheck.EachRound,
+        }
+        case way {
+          .NotNeeded => out = .append(instr),
+          .InPieces(c) => {
+            pieces = true
+            out = .concat(c.in_pieces(label, places))
+          },
+          .EachRound => {
+            a := ins.in_body(inner, places, Dict.new())
+            pieces = pieces or a.pieces
+
+            // The loops inside of it can be enough.
+            with_check := if always_checks(a.body, label) {
+              a.body
+            } else {
+              begin_with_check(a.body)
+            }
+            out = .append(.Loop(label, ty, with_check))
+          },
+        }
+      },
+      _ => out = .append(instr),
+    }
+    for l in set_locals([instr], Dict.new()).keys() {
+      known = .remove(l)
+    }
+    case instr {
+      .LocalSet(l) => case body.get(i - 1) {
+        .Some(.I64Const(n)) => known[l] = n,
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+  .{ body: out, pieces }
+}
+
+// Whether each way through `body` that starts the loop `label` again passes a check.
+fn always_checks(body: Vector<Instr>, label: String) Bool {
+  passed(body, label, .{ here: false, joins: Dict.new(), again: true }).again
+}
+
+// Whether all ways to a place have passed a check: to where we are, to the ends of blocks, and to the next round.
+type Passed = .{ here: Bool, joins: Dict<String, Bool>, again: Bool }
+
+fn jump(p: Passed, to: String, label: String) Passed {
+  if to == label {
+    p.again = p.again and p.here
+  } else {
+    p.joins[to] = p.here and p.joins.get(to).unwrap_or(true)
+  }
+  p
+}
+
+fn passed(body: Vector<Instr>, label: String, p: Passed) Passed {
+  for instr in body {
+    case instr {
+      .Call(sym) => p.here = p.here or sym == check.name,
+      .If(_, yes, no) => {
+        before := p.here
+        p = passed(yes, label, p)
+        after_yes := p.here
+        p.here = before
+        p = passed(no, label, p)
+        p.here = p.here and after_yes
+      },
+      .Block(to, _, inner) => {
+        p = passed(inner, label, p)
+        p.here = p.here and p.joins.get(to).unwrap_or(true)
+      },
+      .Loop(_, _, inner) => p = passed(inner, label, p),
+      .Br(to) => {
+        p = .jump(to, label)
+
+        // Nobody comes here.
+        p.here = true
+      },
+      .BrIf(to) => p = .jump(to, label),
+      .BrTable(labels, default) => {
+        for to in labels.append(default) {
+          p = .jump(to, label)
+        }
+        p.here = true
+      },
+      .Return => p.here = true,
+      .ReturnCall(_) => p.here = true,
+      .ReturnCallRef(_) => p.here = true,
+      .Unreachable => p.here = true,
+      _ => {},
+    }
+  }
+  p
+}
+
+// Whether many rounds of a loop with this body take less time than a turn.
+fn is_short(ins: Inserting, body: Vector<Instr>) Bool {
+  body.all(fn(instr) { !takes_long(instr)
+    and case refs(instr) {
+      // The checks that are there by now are no part of the graph.
+      .Calls(sym, _) => !ins.g.of_function[sym]
+        .map(fn(node) { ins.works_long[node] })
+        .unwrap_or(false),
+      .CallsValue(_, _) => false,
+      .Bodies(a, b) => ins.is_short_or_last(a) and ins.is_short_or_last(b),
+      _ => true,
+    } })
+}
+
+// Where the program or the function ends for sure, there are no more rounds.
+fn is_short_or_last(ins: Inserting, body: Vector<Instr>) Bool {
+  ends := case body.last() {
+    .Some(.Unreachable) => true,
+    .Some(.Return) => true,
+    _ => false,
+  }
+  ends and !jumps(body) or ins.is_short(body)
+}
+
+fn jumps(body: Vector<Instr>) Bool {
+  body.any(fn(instr) {
+    case instr {
+      .Br(_) => true,
+      .BrIf(_) => true,
+      .BrTable(_, _) => true,
+      _ => jumps(inside(instr)),
+    }
+  })
+}

@@ -6,25 +6,36 @@ use compiler.ast.{
 }
 use compiler.query.occurrence_build
 
+/// The names that an item uses. `names` can be from the module itself, from an import, or built in. Of
+/// `geo.Point` and `Shape.Circle` it is the first part. `behind_dots` are those of fields, methods and
+/// members of modules.
+pub type ItemNames = .{ names: Vector<String>, behind_dots: Vector<String> }
+
 /// The names in an item so far. `locals` has the start of each name that is a local variable, and
 /// `type_params` the type parameters of the item.
-type Used = .{ locals: Dict<Int, Bool>, type_params: Vector<String>, names: Dict<String, Bool> }
+type Used = .{
+  locals: Dict<Int, Bool>,
+  type_params: Vector<String>,
+  names: Dict<String, Bool>,
+  behind_dots: Dict<String, Bool>,
+}
 
-/// The names that the items of the module use, in the order of the items. They can be from the
-/// module itself, from an import, or built in. Of `geo.Point` and `Shape.Circle` it is the first
-/// part. A method or field that is used with a dot is not among them.
-pub fn names_used(module: Module) Vector<Vector<String>> {
+/// The names that the items of the module use, in the order of the items.
+pub fn names_used(module: Module) Vector<ItemNames> {
   locals: Dict<Int, Bool> = Dict.new()
 
   for site in occurrence_build.build_lexical("", "", module).occurrences {
     case site.symbol_key {
-      .Local(_, _) => locals[site.span.start] = true,
+      .Local(_, _) => locals[site.span.start()] = true,
       _ => {},
     }
   }
 
   collect item in module.items {
-    Used.{ locals, type_params: [], names: Dict.new() }.in_item(item).names.keys()
+    used := Used.{ locals, type_params: [], names: Dict.new(), behind_dots: Dict.new() }.in_item(
+      item,
+    )
+    .{ names: used.names.keys(), behind_dots: used.behind_dots.keys() }
   }
 }
 
@@ -111,7 +122,7 @@ fn in_stmt(used: Used, stmt: Stmt) Used {
     .Let(ls) => {
       used = .in_annotation(ls.ty)
 
-      if ls.is_rebind and !used.locals.has(ls.name_span.start) {
+      if ls.is_rebind and !used.locals.has(ls.name_span.start()) {
         used = .note(ls.name)
       }
     },
@@ -124,9 +135,10 @@ fn in_stmt(used: Used, stmt: Stmt) Used {
 
 fn in_expr(used: Used, expr: Expr) Used {
   case expr.kind {
-    .Ident(name) => if !used.locals.has(expr.name_span.start) {
+    .Ident(name) => if !used.locals.has(expr.name_span.start()) {
       used = .note(name)
     },
+    .Field(_, name) => used.behind_dots[name] = true,
     .Record(entries) => used = .in_entries(entries),
     .NamedRecord(name, entries) => used = .in_path(name.split(".")).in_entries(entries),
     .Case(_, arms, _) => used = arms.fold(used, fn(acc, arm) { acc.in_pattern(arm.pattern) }),
@@ -140,7 +152,7 @@ fn in_expr(used: Used, expr: Expr) Used {
 // `.{ name }` uses a value without an expression for it.
 fn in_entries(used: Used, entries: Vector<RecordEntry>) Used {
   for entry in entries {
-    if entry.value.is_none() and !used.locals.has(entry.span.start) {
+    if entry.value.is_none() and !used.locals.has(entry.span.start()) {
       used = .note(entry.name)
     }
   }

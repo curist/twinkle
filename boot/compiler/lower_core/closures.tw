@@ -107,12 +107,14 @@ pub fn lower_closure(
   lower_block_fn: fn(LowerCtx, Block) ExprOut,
 ) ExprOut {
   // 1. Allocate a FuncId for the hoisted lambda
-  fid_out := ctx.alloc_func_id()
+  fid_out := ctx.alloc_unnamed_function()
   ctx = fid_out.ctx
   lambda_func_id := fid_out.func_id
 
   // 2. Save/restore current_fn_return_type
   saved_return_type := ctx.current_fn_return_type
+  saved_is_outside := ctx.is_outside
+  ctx.is_outside = false
 
   // Expand type aliases so Named alias types are treated as Function types
   expanded_ty := expand_alias_for_iter(ty, ctx.env, 0)
@@ -165,6 +167,7 @@ pub fn lower_closure(
 
   // 5. Restore return type
   ctx.current_fn_return_type = saved_return_type
+  ctx.is_outside = saved_is_outside
 
   // 6. Collect free variables from the lowered body
   param_set: Dict<Int, Bool> = Dict.new()
@@ -178,7 +181,7 @@ pub fn lower_closure(
   // 7. Hoist the function definition
   hoisted_def := FunctionDef.{
     func_id: lambda_func_id,
-    name: "__lambda",
+    name: fid_out.name,
     is_init: false,
     type_params: [],
     params: lambda_params,
@@ -196,17 +199,16 @@ pub fn lower_closure(
 pub fn make_function_value(
   ctx: LowerCtx,
   ty: MonoType,
-  name: String,
   captures: Vector<LocalId>,
   s: Span,
   body: fn(Vector<CoreExpr>, MonoType) CoreExpr,
 ) ExprOut {
   signature := case expand_alias_for_iter(ty, ctx.env, 0) {
     .Function(param_tys, ret) => (param_tys, ret),
-    _ => error("make_function_value: ${name} does not have a function type"),
+    _ => error("make_function_value: the value in ${ctx.current_fn} does not have a function type"),
   }
   (param_tys, return_ty) := signature
-  fid := ctx.alloc_func_id()
+  fid := ctx.alloc_unnamed_function()
   ctx = fid.ctx
   params: Vector<Param> = []
 
@@ -222,7 +224,7 @@ pub fn make_function_value(
   ctx.hoisted = .append(
     .{
       func_id: fid.func_id,
-      name,
+      name: fid.name,
       is_init: false,
       type_params: [],
       params,
@@ -253,7 +255,6 @@ pub fn promise_result(func: ExprOut, ty: MonoType) ExprOut {
   closure := make_function_value(
     after.ctx,
     ty,
-    "__lambda",
     [tmp.local],
     s,
     fn(args, _) {
@@ -267,12 +268,5 @@ pub fn promise_result(func: ExprOut, ty: MonoType) ExprOut {
 /// The value of a named function that never returns, as a closure of type `ty`.
 pub fn stopping_function_value(ctx: LowerCtx, func_id: FuncId, ty: MonoType, s: Span) ExprOut {
   callee := CoreExpr.{ kind: .GlobalFunc(func_id), ty: .Void, span: s }
-  make_function_value(
-    ctx,
-    ty,
-    "__lambda",
-    [],
-    s,
-    fn(args, ret) { ctx.call_expr(callee, args, ret, s) },
-  )
+  make_function_value(ctx, ty, [], s, fn(args, ret) { ctx.call_expr(callee, args, ret, s) })
 }

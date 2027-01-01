@@ -4,7 +4,7 @@ use @std.fs
 use @std.proc
 
 use compiler.artifacts.{CompileError}
-use compiler.query.analyze
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.diag_render
 use compiler.resolver.{ResolvedEnv}
 use lib.argparse.app.{ParseResult}
@@ -47,15 +47,6 @@ pub fn exit_usage_error(msg: String) {
   proc.exit(2)
 }
 
-pub fn fs_error_message(err: fs.FsError) String {
-  case err {
-    .NotFound => "file not found",
-    .PermissionDenied => "permission denied",
-    .InvalidUtf8 => "input is not valid UTF-8",
-    .Other(msg) => msg,
-  }
-}
-
 /// Format a CompileError into a human-readable string.
 pub fn format_compile_error(err: CompileError) String {
   case err {
@@ -65,20 +56,17 @@ pub fn format_compile_error(err: CompileError) String {
 }
 
 /// A stable key for deduping diagnostics reached through multiple entries.
-pub fn analysis_diag_key(d: analyze.AnalysisDiag) String {
+pub fn analysis_diag_key(d: AnalysisDiag) String {
   sp := d.kind.span()
-  "${d.identity.path}|${d.stage}|${sp.start}|${sp.end}|${d.kind.message()}"
+  "${d.identity.path}|${d.stage}|${sp.start()}|${sp.end()}|${d.kind.message()}"
 }
 
-pub type UniqueAnalysisDiags = .{
-  diagnostics: Vector<analyze.AnalysisDiag>,
-  seen: Dict<String, Bool>,
-}
+pub type UniqueAnalysisDiags = .{ diagnostics: Vector<AnalysisDiag>, seen: Dict<String, Bool> }
 
 /// Return diagnostics not already present in `seen`, plus the updated seen set.
-pub fn unique_analysis_diags(diags: Vector<analyze.AnalysisDiag>, seen: Dict<String, Bool>) UniqueAnalysisDiags {
+pub fn unique_analysis_diags(diags: Vector<AnalysisDiag>, seen: Dict<String, Bool>) UniqueAnalysisDiags {
   cur := seen
-  out: Vector<analyze.AnalysisDiag> = []
+  out: Vector<AnalysisDiag> = []
 
   for d in diags {
     key := analysis_diag_key(d)
@@ -93,12 +81,12 @@ pub fn unique_analysis_diags(diags: Vector<analyze.AnalysisDiag>, seen: Dict<Str
 }
 
 /// Format analysis diagnostics with source locations when no resolved env is available.
-pub fn format_analysis_diags(diags: Vector<analyze.AnalysisDiag>) String {
+pub fn format_analysis_diags(diags: Vector<AnalysisDiag>) String {
   format_analysis_diags_with_env(.None, diags)
 }
 
 /// Format analysis diagnostics with source locations, grouped by file.
-pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<analyze.AnalysisDiag>) String {
+pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<AnalysisDiag>) String {
   if diags.len() == 0 {
     return "compilation failed"
   }
@@ -126,11 +114,11 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<analyze.A
       type_names: .Some(d.type_names),
     }
     rep := diag_render.to_report(d.kind, ctx)
-    fid := case report.primary_file_id(rep) {
+    fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
     }
-    registry.add_file_with_id(reg, fid, d.identity.path, source)
+    reg.add_file_with_id(fid, d.identity.path, source)
     parts = .append(render.render(rep, reg, config))
   }
 
@@ -140,7 +128,7 @@ pub fn format_analysis_diags_with_env(env: ResolvedEnv?, diags: Vector<analyze.A
 
 /// Print the warnings that are not in `seen`, which several entries can reach. Returns `seen` with
 /// them.
-pub fn print_new_warnings(warnings: Vector<analyze.AnalysisDiag>, seen: Dict<String, Bool>) Dict<
+pub fn print_new_warnings(warnings: Vector<AnalysisDiag>, seen: Dict<String, Bool>) Dict<
   String,
   Bool,
 > {
@@ -150,7 +138,7 @@ pub fn print_new_warnings(warnings: Vector<analyze.AnalysisDiag>, seen: Dict<Str
 }
 
 /// Print structured analysis diagnostics (typically warnings) to stderr.
-pub fn print_warnings(warnings: Vector<analyze.AnalysisDiag>) {
+pub fn print_warnings(warnings: Vector<AnalysisDiag>) {
   config := report.default_config()
 
   for d in warnings {
@@ -167,11 +155,11 @@ pub fn print_warnings(warnings: Vector<analyze.AnalysisDiag>) {
       type_names: .Some(d.type_names),
     }
     rep := diag_render.to_report(d.kind, ctx)
-    fid := case report.primary_file_id(rep) {
+    fid := case rep.primary_file_id() {
       .Some(id) => id,
       .None => 0,
     }
-    registry.add_file_with_id(reg, fid, d.identity.path, source)
+    reg.add_file_with_id(fid, d.identity.path, source)
     eprintln(render.render(rep, reg, config))
     eprintln("")
   }

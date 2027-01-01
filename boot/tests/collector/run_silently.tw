@@ -1,0 +1,10 @@
+// The same as `run.tw`, for tests that are expected to fail: no message, only an exit code.
+use @std.proc
+
+use tests.collector.arguments.{run_test}
+
+task := Task.spawn(fn() { run_test() })
+case Task.try_await(task) {
+  .Ok(.Ok(_)) => {},
+  _ => proc.exit(1),
+}

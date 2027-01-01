@@ -1,0 +1,15 @@
+//! How the tables of a native program name a function. Both `native_positions` and the tables of calls that
+//! `compiler.codegen.c.call_table` writes use it. It is alone here, because the version of the latter
+//! depends on it.
+
+/// The size of a key in bytes. With that, two functions of a large program hardly ever have the same one.
+pub key_size: Int = 6
+
+/// A number that stands for a function in the tables of calls, instead of its long name (FNV-1a).
+pub fn key_of(symbol: String) Int {
+  key := -3750763034362895579
+  for b in symbol.utf8_bytes() {
+    key = (key ^ b.to_int()) * 0x100000001b3
+  }
+  key & 0xffffffffffff
+}

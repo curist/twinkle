@@ -1,101 +1,193 @@
-//! Test command: run a project's configured test entries.
+//! Test command: runs test blocks and test programs, and reports on both together.
 //!
-//! Each `[test].entries` file is a normal Twinkle program that aggregates
-//! suites and calls `testing.run_all([...])`, exiting non-zero on failure.
-//! `twk test` compiles and runs each one and exits non-zero if any failed.
-//! Reporting environment variables (`TWK_TEST_FILTER`, `TWK_TEST_REPORT`,
-//! `NO_COLOR`) are read by the test program itself, so they pass through.
+//! `test_choice` says what is chosen. The test blocks of a project become one program, which runs once for each of them. A test
+//! program is any other file with statements, such as those in `[test].entries`. Usually it calls `testing.run_all([...])`. When all went
+//! well, it runs to its end: `proc.exit(0)` in it is a failure.
+//!
+//! `TWK_TEST_FILTER`, `TWK_TEST_REPORT` and `NO_COLOR` stand for options here and in test programs.
 
-use @std.fs
-use @std.path
 use @std.proc
+use @std.testing
+use @std.testing.{RunStats}
 
-use commands.common.{format_compile_error, print_warnings}
-use compiler.pipeline
+use commands.test_choice
+use commands.test_choice.{Program}
+use commands.test_runs.{of_blocks, of_program}
+use compiler.test_blocks.{Chosen}
 use lib.argparse.app.{ParseResult}
+use lib.argparse.style
 use lib.module.loader
-use lib.project.config
 
 pub fn run_test_command(parsed: ParseResult) {
+  cwd := proc.cwd()
+  options := testing.default_options()
+  name := text_option(parsed, "filter").or_some(options.filter)
+  file := text_option(parsed, "file")
+  is_verbose := parsed.has_flag("verbose") or options.report == .Verbose
+
   // Start from the absolute working directory so the search walks upward;
   // `find_project_root(".")` cannot, since `dirname(".")` stays `"."`.
-  root := loader.find_project_root(proc.cwd())
-
-  cfg := case config.load(root) {
-    .Ok(c) => c,
+  root := loader.find_project_root(cwd)
+  choice := case test_choice.choose(.{ paths: parsed.positional, file, name }, root, cwd) {
+    .Ok(found) => found,
     .Err(err) => {
       eprintln("error: ${err}")
       proc.exit(1)
     },
   }
+  results: Vector<RunStats?> = [.Some(counted(0, 0, choice.left_out))]
 
-  entries := resolve_test_entries(root, cfg)
-  if entries.len() == 0 {
-    eprintln(
-      "error: no test entries configured; add [test].entries to twinkle.toml or create tests/main.tw",
-    )
-    proc.exit(1)
+  for project, chosen in choice.blocks {
+    results = .append(run_blocks(project, chosen, is_verbose, parsed))
   }
 
-  // `--filter`/`--verbose` are forwarded to each test program as arguments; the
-  // @std.testing runner reads them (preferring them over TWK_TEST_* env vars).
-  reporting_args := reporting_args_from(parsed)
-  failed := false
+  // The programs read the options themselves.
+  forwarded := name
+    .map(fn(text) {
+      ["--filter", text]
+    })
+    .unwrap_or([])
 
-  for entry in entries {
-    if !run_test_entry(path.join(root, entry), reporting_args) {
-      failed = true
+  if is_verbose {
+    forwarded = .append("--verbose")
+  }
+
+  for program in choice.programs {
+    results = .append(run_program(program, forwarded, parsed))
+  }
+
+  stats := counted(0, 0, 0)
+  is_compiled := true
+
+  for result in results {
+    case result {
+      .Some(more) => stats = plus(stats, more),
+      .None => is_compiled = false,
     }
   }
 
-  if failed {
+  is_empty := stats.passed + stats.failed == 0
+
+  if is_empty and is_compiled {
+    eprintln(if parsed.positional.is_empty() and name.is_none() and file.is_none() {
+      "error: there are no tests; write `test \"name\" { ... }` into a file, or name a test program in [test].entries of twinkle.toml"
+    } else {
+      "error: no test is chosen"
+    })
+    proc.exit(1)
+  }
+
+  if !is_empty {
+    println(stats.totals(options.color))
+  }
+
+  if stats.failed > 0 or !is_compiled {
     proc.exit(1)
   }
 }
 
-// CLI reporting flags translated into the arguments the test runner reads.
-fn reporting_args_from(parsed: ParseResult) Vector<String> {
-  args: Vector<String> = []
-
-  case parsed.get_option("filter") {
-    .Some(f) => args = .concat(["--filter", f]),
-    .None => {},
-  }
-
-  if parsed.has_flag("verbose") {
-    args = .append("--verbose")
-  }
-
-  args
+fn text_option(parsed: ParseResult, name: String) String? {
+  parsed.get_option(name).filter(fn(text) { text != "" })
 }
 
-// Configured test entries, falling back to a conventional `tests/main.tw`
-// when twinkle.toml lists none.
-fn resolve_test_entries(root: String, cfg: config.Config) Vector<String> {
-  if cfg.test_entries.len() > 0 {
-    return cfg.test_entries
+fn plus(a: RunStats, b: RunStats) RunStats {
+  .{
+    total: a.total + b.total,
+    passed: a.passed + b.passed,
+    failed: a.failed + b.failed,
+    filtered: a.filtered + b.filtered,
   }
-
-  fallback := "tests/main.tw"
-  if fs.exists(path.join(root, fallback)) {
-    return [fallback]
-  }
-
-  []
 }
 
-// Compile and run one test entry. Returns true when the program exits 0.
-// `reporting_args` are forwarded to the test program (e.g. `--filter`).
-fn run_test_entry(file: String, reporting_args: Vector<String>) Bool {
-  artifacts := case pipeline.compile_entry_path(file) {
-    .Ok(result) => result,
-    .Err(err) => {
-      eprintln(format_compile_error(err))
-      return false
+fn counted(passed: Int, failed: Int, left_out: Int) RunStats {
+  .{ total: passed + failed + left_out, passed, failed, filtered: left_out }
+}
+
+// ── Test programs ───────────────────────────────────────────────────
+fn run_program(program: Program, forwarded: Vector<String>, parsed: ParseResult) RunStats? {
+  outcome := try of_program(
+    program.file,
+    [program.file].concat(forwarded),
+    test_choice.shown(program.file, program.root),
+    parsed,
+  )
+
+  if outcome.report != "" {
+    eprintln(outcome.report)
+  }
+
+  has_failed := outcome.code != 0
+  counts := outcome.counts
+
+  if has_failed and counts.is_empty() {
+    // The program ended within a line of marks.
+    println("")
+  }
+
+  .Some(
+    cond {
+      // One that says nothing about its tests counts as one.
+      counts.is_empty() and has_failed => counted(0, 1, 0),
+      counts.is_empty() => counted(1, 0, 0),
+      // It can still fail after its tests.
+      has_failed and counts[1] == 0 => counted(counts[0], 1, counts[2]),
+      _ => counted(counts[0], counts[1], counts[2]),
     },
+  )
+}
+
+// ── Test blocks ─────────────────────────────────────────────────────
+// Runs the tests in the order of the source, and shows the report: a mark for each, or what each one says.
+fn run_blocks(root: String, chosen: Chosen, is_verbose: Bool, parsed: ParseResult) RunStats? {
+  tests := chosen.in_order()
+  labels := collect (path, name) in tests {
+    "${test_choice.shown(path, root)}: test \"${name}\""
+  }
+  outcomes := try of_blocks(root, chosen, labels, parsed)
+
+  // What is shown of the failures, by file.
+  failures: Dict<String, Vector<String>> = Dict.new()
+  failed := 0
+  file := ""
+
+  for outcome, i in outcomes {
+    (path, name) := tests[i]
+    place := test_choice.shown(path, root)
+    has_failed := outcome.code != 0
+
+    if is_verbose and path != file {
+      println(style.bold("── ${place} ──"))
+    }
+
+    if has_failed {
+      failed = .inc()
+    }
+
+    cond {
+      has_failed and is_verbose => println("  ${style.red("✗")} ${name}\n${outcome.details()}"),
+      has_failed => {
+        shown := "  ${style.red("x")} ${name}\n${outcome.details()}"
+        failures[place] = .unwrap_or([]).append(shown)
+        print(style.red("x"))
+      },
+      is_verbose => println("  ${style.green("✓")} ${name}\n${outcome.details()}".trim_end()),
+      _ => print(style.green(".")),
+    }
+
+    file = path
   }
 
-  print_warnings(artifacts.warnings)
-  wasm_bytes := pipeline.emit_wasm(artifacts)
-  proc.run_wasm(wasm_bytes, [file].concat(reporting_args), "") == 0
+  if !is_verbose {
+    println("")
+  }
+
+  if !failures.is_empty() {
+    println("\n${style.bold("Failed tests:")}")
+  }
+
+  for place, shown in failures {
+    println("${style.bold(place)}\n${shown.join("\n")}")
+  }
+
+  .Some(counted(tests.len() - failed, failed, 0))
 }

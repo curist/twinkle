@@ -40,7 +40,7 @@ fn short_secret(i: Int) Instr {
 /// Zero until `choose_secrets` has run.
 pub fn secrets() Vector<GlobalDef> {
   collect i in 0..secret_COUNT {
-    .{ name: secret(i), mutable: true, ty: .I64, init: [.I64Const(0)] }
+    .{ name: secret(i), writes: .BeforeTasks, ty: .I64, init: [.I64Const(0)] }
   }
 }
 

@@ -1,0 +1,8 @@
+// A function for `update` that changes the cell itself is an error, also in a program without tasks.
+c := Cell.new(1)
+println(c.update(fn(n) { n + 1 }))
+c.update(fn(n) {
+  c.set(50)
+  n + 1
+})
+println("not reached")

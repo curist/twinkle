@@ -35,6 +35,9 @@ fn lid(n: Int) LocalId {
   .{ id: n }
 }
 
+// No builtin has this number, whatever builtins come and go. For some of those the backend chooses another representation.
+some_function: Int = 1000000
+
 fn fid(n: Int) FuncId {
   .{ id: n }
 }
@@ -58,7 +61,6 @@ fn empty_registry() WasmTypeRegistry {
     module_globals_order: [],
     string_pool: Dict.new(),
     string_pool_order: [],
-    string_pool_next_offset: 0,
     runtime_imports: [],
     variant_singletons: Dict.new(),
     dense_tables: Dict.new(),
@@ -284,7 +286,9 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
 }
 
@@ -418,7 +422,7 @@ pub fn suite() runner.Suite {
         // fn f(x: Int) Optional<Int> { let t0 = call(fn#99, [x]); t0 }
         body: AnfExpr = .Let(
           lid(10),
-          .ACall(.AGlobalFunc(fid(99)), [.ALocal(lid(0))]),
+          .ACall(.AGlobalFunc(fid(some_function)), [.ALocal(lid(0))]),
           span.unknown(),
           .Atom(.ALocal(lid(10))),
         )
@@ -436,7 +440,7 @@ pub fn suite() runner.Suite {
       fn() {
         body: AnfExpr = .Let(
           lid(10),
-          .ACall(.AGlobalFunc(fid(99)), []),
+          .ACall(.AGlobalFunc(fid(some_function)), []),
           span.unknown(),
           .Atom(.ALitVoid),
         )

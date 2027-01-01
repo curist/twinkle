@@ -20,7 +20,7 @@ why. The caller's only question is presence.
 
 * Primitive parsers and constructors: `Int.from_string`, `Float.from_string`,
   `Byte.from_int`, `String.from_utf8`, `String.from_code_point`,
-  `String.from_char_code`, `String.from_byte`.
+  `String.from_byte`.
 * Safe accessors: `Vector.get`, `String.get`, `Dict.get`, `Vector.first`/`last`.
 
 ### `Result<T, E>` — failure carries actionable detail
@@ -30,6 +30,9 @@ from. `E` is a **domain enum** when callers distinguish causes, or `String` when
 human-readable reason is enough.
 
 * Typed-error domains: `@std.fs` (`FsError`), `@std.regexp` compile (`RegexError`).
+* Each of these types provides `Stringify`, with a text for messages, so that `try` can show it in the statements of a program.
+* An error that is about something the program named holds that too, as `FsError` holds the path. Then the text is a whole message, and
+  nobody has to put the name in front.
 * Codecs with a diagnosable reason: `crypto.hex_decode`, `crypto.base64_decode`
   (`Result<_, String>`).
 

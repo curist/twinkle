@@ -1,0 +1,146 @@
+// Starting other programs, and what happens to tasks in the meantime.
+use @std.fs
+use @std.proc
+use @std.proc.{Command, Finished}
+
+// check.py gives each run an empty folder.
+folder := proc.args()[1]
+
+fn sh(script: String) Command {
+  proc.command(["sh", "-c", script, "sh"])
+}
+
+fn show(name: String, result: Result<Finished, proc.RunError>) {
+  text := case result {
+    .Ok(r) => "exit code ${r.exit_code}, stdout ${r.stdout.replace(folder, "FOLDER")}, stderr ${r.stderr}",
+    .Err(.NotFound) => "not found",
+    .Err(.PermissionDenied) => "denied",
+    .Err(.Other(message)) => message.replace(folder, "FOLDER"),
+  }
+  println("${name}: ${text}")
+}
+
+fn write(name: String, text: String) {
+  if fs.write_text("${folder}/${name}", text).is_err() {
+    println("cannot write ${name}")
+  }
+}
+
+show("output", sh("echo out; echo err >&2; exit 3").run())
+show("no output", sh(":").run())
+show("arguments", proc.command(["printf", "[%s]", "a b", "", "*", "$HOME", "é", "'\"\\"]).run())
+show("input", sh("cat; echo end").run())
+show("signal", sh("kill -TERM $$").run())
+show("exit code 255", sh("exit 255").run())
+show("no command", proc.command([]).run())
+show("missing", proc.command(["no-such-program-here"]).run())
+show("missing path", proc.command(["${folder}/none"]).run())
+show("zero byte", proc.command(["echo", "a\u{0}b"]).run())
+
+write("plain", "no program")
+show("not executable", proc.command(["${folder}/plain"]).run())
+
+// ── Folder and environment ──
+in_folder := sh("pwd -P > where; ls")
+in_folder.folder = folder
+show("folder", in_folder.run())
+no_folder := sh("pwd")
+no_folder.folder = "${folder}/none"
+show("missing folder", no_folder.run())
+
+// A path with a slash starts from the new folder.
+write("tool", "#!/bin/sh\necho tool\n")
+make := sh("chmod +x tool")
+make.folder = folder
+show("chmod", make.run())
+tool := proc.command(["./tool"])
+tool.folder = folder
+show("relative program", tool.run())
+
+variables := sh("echo \"$ONE,$TWO,\${HOME:+home},\${PATH:+path}\"")
+variables.env["ONE"] = "a=b"
+variables.env["TWO"] = "é\n"
+show("environment", variables.run())
+twice := sh("echo \"$HOME\"; env | grep -c '^HOME='")
+twice.env["HOME"] = "changed"
+show("changed variable", twice.run())
+for name in ["", "a=b"] {
+  bad := sh(":")
+  bad.env[name] = "x"
+  show("variable '${name}'", bad.run())
+}
+
+// ── What is no text ──
+bytes := [
+  "\\303\\251 \\377 \\303",
+  "\\360\\237\\230\\200 \\360\\237\\230 \\360\\237x",
+  "\\355\\240\\200 \\340\\200\\200 \\364\\220\\200\\200 \\300\\257",
+  "\\357\\273\\277first",
+  "a\\000b",
+]
+for text in bytes {
+  show(text, proc.command(["printf", text]).run())
+}
+
+// More than a pipe holds, on both at once.
+long := sh(
+  "i=0; while [ $i -lt 4000 ]; do echo 0123456789012345678901234567890123456789; echo abcdefghijabcdefghijabcdefghijabcdefghij >&2; i=$((i+1)); done",
+)
+  .run()
+  .unwrap_or(.{ exit_code: 0, stdout: "", stderr: "" })
+println("long: ${long.exit_code}, ${long.stdout.len()}, ${long.stderr.len()}")
+
+// ── Several at once ──
+// Each waits until the next one opens a pipe that has a name, so they end only if all of them run.
+count := 8
+pipes := (collect i in 1..count {
+  "'${folder}/pipe${i}'"
+}).join(" ")
+show("pipes", sh("mkfifo ${pipes}").run())
+all := collect i in 0..count {
+  Task.spawn(fn() {
+    waits := if i + 1 < count {
+      "read -r _ < '${folder}/pipe${i + 1}'; "
+    } else {
+      ""
+    }
+    tells := if i > 0 {
+      "echo > '${folder}/pipe${i}'; "
+    } else {
+      ""
+    }
+    sh("${waits}${tells}echo ${i}; exit ${i}").run()
+  })
+}
+for t, i in all {
+  show("task ${i}", t.await())
+}
+
+// Other tasks go on while one waits for a program that needs them.
+show("a pipe", sh("mkfifo '${folder}/help'").run())
+helper := Task.spawn(fn() { sh("echo help > '${folder}/help'").run() })
+show("waits for a task", sh("cat '${folder}/help'").run())
+show("helper", helper.await())
+
+// Many, one after the other and several at a time. Each has to be asked for its end exactly once. That one answer of the system
+// can be about several is in tools/native/system/waits.c.
+next := Cell.new(0)
+sums := collect _ in 0..5 {
+  Task.spawn(fn() {
+    sum := 0
+    for true {
+      i := next.update(fn(n) { n + 1 }) - 1
+      if i >= 60 {
+        break
+      }
+      sum = sum
+        + sh("exit ${i}").run().unwrap_or(.{ exit_code: 1000, stdout: "", stderr: "" }).exit_code
+    }
+    sum
+  })
+}
+total := 0
+for t in sums {
+  total = total + t.await()
+}
+println("many: ${total}")

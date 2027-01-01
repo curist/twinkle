@@ -1,7 +1,7 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.client_capabilities
 use lib.lsp.document_store
 use lib.lsp.protocol
@@ -16,6 +16,7 @@ fn state_with_doc(uri: String, text: String) server_core.State {
     should_exit: false,
     documents: docs,
     query_cache: programs.prelude,
+    diagnostics_round: 0,
     diagnostics_pending: true,
     diagnostics_deadline_ms: 0.0,
     last_published: Dict.new(),
@@ -32,18 +33,12 @@ fn state_with_doc(uri: String, text: String) server_core.State {
 
 fn inlay_hint_request(id: Int, uri: String, start_line: Int, end_line: Int) protocol.Message {
   params := json.object([
-    json.kv("textDocument", json.object([json.kv("uri", .Str(uri))])),
-    json.kv(
+    ("textDocument", json.object([("uri", .Str(uri))])),
+    (
       "range",
       json.object([
-        json.kv(
-          "start",
-          json.object([json.kv("line", .Int(start_line)), json.kv("character", .Int(0))]),
-        ),
-        json.kv(
-          "end",
-          json.object([json.kv("line", .Int(end_line)), json.kv("character", .Int(0))]),
-        ),
+        ("start", json.object([("line", .Int(start_line)), ("character", .Int(0))])),
+        ("end", json.object([("line", .Int(end_line)), ("character", .Int(0))])),
       ]),
     ),
   ])
@@ -60,12 +55,12 @@ fn hint_labels(step: server_core.Step) Vector<String>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
-  items := try result.decode(json.raw().list())
+  result := try json.field("result", json.raw()).decode(out)
+  items := try json.raw().list().decode(result)
   labels: Vector<String> = []
 
   for item in items {
-    label := try item.decode(json.field("label", json.string()))
+    label := try json.field("label", json.string()).decode(item)
     labels = .append(label)
   }
 
@@ -78,12 +73,12 @@ fn hint_kinds(step: server_core.Step) Vector<Int>!String {
   }
 
   out := step.outgoing[0]
-  result := try out.decode(json.field("result", json.raw()))
-  items := try result.decode(json.raw().list())
+  result := try json.field("result", json.raw()).decode(out)
+  items := try json.raw().list().decode(result)
   kinds: Vector<Int> = []
 
   for item in items {
-    kind := try item.decode(json.field("kind", json.int()))
+    kind := try json.field("kind", json.int()).decode(item)
     kinds = .append(kind)
   }
 
@@ -249,9 +244,9 @@ pub fn suite() runner.Suite {
         }
 
         out := step.outgoing[0]
-        result := try out.decode(json.field("result", json.raw()))
-        caps := try result.decode(json.field("capabilities", json.raw()))
-        hint_cap := try caps.decode(json.field("inlayHintProvider", json.bool()))
+        result := try json.field("result", json.raw()).decode(out)
+        caps := try json.field("capabilities", json.raw()).decode(result)
+        hint_cap := try json.field("inlayHintProvider", json.bool()).decode(caps)
         try assert.is_true(hint_cap)
         .Ok
       },

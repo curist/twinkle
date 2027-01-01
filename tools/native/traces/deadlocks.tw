@@ -1,0 +1,71 @@
+// Nobody can go on. The trace is the one of whoever stopped last among those that still wait.
+use @std.proc
+use @std.time
+
+fn receive(c: Channel<Int>) Int {
+  case c.recv() {
+    .Some(n) => n,
+    .None => 0,
+  }
+}
+
+fn circle(first: Cell<Task<Int>?>) Int {
+  Task.yield()
+  case first.get() {
+    .Some(t) => t.await(),
+    .None => 0,
+  }
+}
+
+kind := proc.args()[1]
+c: Channel<Int> = Channel.new()
+result := cond {
+  kind == "alone" => receive(c),
+  kind == "a task waits first" => {
+    t := Task.spawn(fn() { receive(c) })
+    Task.yield()
+    receive(c)
+  },
+  kind == "the program waits first" => {
+    t := Task.spawn(fn() { receive(c) })
+    t.await()
+  },
+  kind == "after a yield" => {
+    t := Task.spawn(fn() {
+      Task.yield()
+      Task.yield()
+      receive(c)
+    })
+    receive(c)
+  },
+  kind == "a task ends last" => {
+    t := Task.spawn(fn() {
+      Task.yield()
+      Task.yield()
+      1
+    })
+    receive(c)
+  },
+  kind == "the program has ended" => {
+    t := Task.spawn(fn() {
+      Task.yield()
+      receive(c)
+    })
+    0
+  },
+  kind == "for each other" => {
+    first: Cell<Task<Int>?> = Cell.new(.None)
+    t := Task.spawn(fn() { circle(first) })
+    first.set(.Some(t))
+    t.await()
+  },
+  kind == "after sleeping" => {
+    t := Task.spawn(fn() {
+      time.sleep(1)
+      receive(c)
+    })
+    receive(c)
+  },
+  _ => error("no such kind"),
+}
+println(result)

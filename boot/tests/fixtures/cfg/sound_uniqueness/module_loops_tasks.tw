@@ -5,19 +5,19 @@ failed: Cell<Int> = Cell.new(0)
 fn check(what: String, got: String, want: String) Void {
   if got != want {
     println("${what}: ${got}, want ${want}")
-    failed.set(failed.get() + 1)
+    _ := failed.update(fn(n) { n + 1 })
   }
 }
 
 grid := Vector.make(70, 1)
 line := "a"
-go := Cell.new(false)
+arrived: Channel<Int> = Channel.new()
+go: Channel<Int> = Channel.new()
 
 fn first_and_last(xs: Vector<Int>) Int {
   first := xs[0]
-  for !go.get() {
-    Task.yield()
-  }
+  _ := arrived.send(0)
+  go.recv()
   first * 100 + xs[69]
 }
 
@@ -31,27 +31,29 @@ fn line_len() Int {
 
 // The task has `grid` as an argument when it waits, and the loop does not wait.
 waiter := Task.spawn(waiting)
-Task.yield()
+arrived.recv()
 for i in 0..70 {
   grid[i] = 7
 }
-go.set(true)
+go.close()
 check("argument of a waiting task", "${waiter.await()} ${grid[69]}", "101 7")
 
 // Another task looks while the loop waits.
 lens: Cell<Vector<Int>> = Cell.new([])
-go.set(false)
+look: Channel<Int> = Channel.new()
+looked: Channel<Int> = Channel.new()
 watcher := Task.spawn(fn() Void {
-  for !go.get() {
+  for n in look {
     lens.update(fn(xs) { xs.append(line_len()) })
-    Task.yield()
+    _ := looked.send(n)
   }
 })
 for _ in 0..3 {
   line = .concat("b")
-  Task.yield()
+  _ := look.send(0)
+  looked.recv()
 }
-go.set(true)
+look.close()
 watcher.await()
 check("seen while the loop waits", "${lens.get()}", "[2, 3, 4]")
 

@@ -4,7 +4,7 @@
 //! Keeping JSON decoding at the protocol edge lets document/query code stay
 //! independent from JSON-RPC shapes.
 
-use lib.json
+use @std.json
 
 pub type TextDocumentItem = .{ uri: String, language_id: String, version: Int, text: String }
 
@@ -80,61 +80,61 @@ pub type InlayHintParams = .{
 
 pub fn decode_did_open(params: json.Json?) Result<DidOpenTextDocumentParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_item_decoder()))
+  text_document := try json.field("textDocument", text_document_item_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
 pub fn decode_did_change(params: json.Json?) Result<DidChangeTextDocumentParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(
-    json.field("textDocument", versioned_text_document_identifier_decoder()),
-  )
-  content_changes := try value.decode(json.field("contentChanges", content_change_decoder().list()))
+  text_document := try json
+    .field("textDocument", versioned_text_document_identifier_decoder())
+    .decode(value)
+  content_changes := try json.field("contentChanges", content_change_decoder().list()).decode(value)
   .Ok(.{ text_document, content_changes })
 }
 
 pub fn decode_hover(params: json.Json?) Result<HoverParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  position := try value.decode(json.field("position", position_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  position := try json.field("position", position_decoder()).decode(value)
   .Ok(.{ text_document, position })
 }
 
 pub fn decode_definition(params: json.Json?) Result<DefinitionParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  position := try value.decode(json.field("position", position_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  position := try json.field("position", position_decoder()).decode(value)
   .Ok(.{ text_document, position })
 }
 
 pub fn decode_did_close(params: json.Json?) Result<DidCloseTextDocumentParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
 pub fn decode_did_save(params: json.Json?) Result<DidSaveTextDocumentParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
 pub fn decode_completion(params: json.Json?) Result<CompletionParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  position := try value.decode(json.field("position", position_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  position := try json.field("position", position_decoder()).decode(value)
   .Ok(.{ text_document, position })
 }
 
 pub fn decode_code_action(params: json.Json?) Result<CodeActionParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  range := try value.decode(json.field("range", range_decoder()))
-  context := try value.decode(json.field("context", json.raw()))
-  context_diagnostics := try context.decode(
-    json.field("diagnostics", context_diagnostic_decoder().list()),
-  )
-  only := try context.decode(json.optional_field("only", json.string().list()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  range := try json.field("range", range_decoder()).decode(value)
+  context := try json.field("context", json.raw()).decode(value)
+  context_diagnostics := try json
+    .field("diagnostics", context_diagnostic_decoder().list())
+    .decode(context)
+  only := try json.optional_field("only", json.string().list()).decode(context)
   .Ok(.{ text_document, range, context_diagnostics, only })
 }
 
@@ -149,29 +149,29 @@ pub fn wants_kind(params: CodeActionParams, kind: String) Bool {
 
 pub fn decode_document_symbol(params: json.Json?) Result<DocumentSymbolParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
 pub fn decode_signature_help(params: json.Json?) Result<SignatureHelpParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  position := try value.decode(json.field("position", position_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  position := try json.field("position", position_decoder()).decode(value)
   .Ok(.{ text_document, position })
 }
 
 pub fn decode_workspace_symbol(params: json.Json?) Result<WorkspaceSymbolParams, String> {
   value := try required_params(params)
-  query := try value.decode(json.field("query", json.string()))
+  query := try json.field("query", json.string()).decode(value)
   .Ok(.{ query })
 }
 
 pub fn decode_references(params: json.Json?) Result<ReferenceParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  position := try value.decode(json.field("position", position_decoder()))
-  context := try value.decode(json.field("context", json.raw()))
-  include_declaration := case context.decode(json.field("includeDeclaration", json.bool())) {
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  position := try json.field("position", position_decoder()).decode(value)
+  context := try json.field("context", json.raw()).decode(value)
+  include_declaration := case json.field("includeDeclaration", json.bool()).decode(context) {
     .Ok(b) => b,
     .Err(_) => false,
   }
@@ -180,36 +180,36 @@ pub fn decode_references(params: json.Json?) Result<ReferenceParams, String> {
 
 pub fn decode_rename(params: json.Json?) Result<RenameParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  position := try value.decode(json.field("position", position_decoder()))
-  new_name := try value.decode(json.field("newName", json.string()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  position := try json.field("position", position_decoder()).decode(value)
+  new_name := try json.field("newName", json.string()).decode(value)
   .Ok(.{ text_document, position, new_name })
 }
 
 pub fn decode_inlay_hint(params: json.Json?) Result<InlayHintParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
-  range := try value.decode(json.field("range", json.raw()))
-  range_start := try range.decode(json.field("start", position_decoder()))
-  range_end := try range.decode(json.field("end", position_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
+  range := try json.field("range", json.raw()).decode(value)
+  range_start := try json.field("start", position_decoder()).decode(range)
+  range_end := try json.field("end", position_decoder()).decode(range)
   .Ok(.{ text_document, range_start, range_end })
 }
 
 pub fn decode_semantic_tokens(params: json.Json?) Result<SemanticTokensParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
 pub fn decode_folding_range(params: json.Json?) Result<FoldingRangeParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
 pub fn decode_document_formatting(params: json.Json?) Result<DocumentFormattingParams, String> {
   value := try required_params(params)
-  text_document := try value.decode(json.field("textDocument", text_document_identifier_decoder()))
+  text_document := try json.field("textDocument", text_document_identifier_decoder()).decode(value)
   .Ok(.{ text_document })
 }
 
@@ -222,11 +222,11 @@ fn required_params(params: json.Json?) Result<json.Json, String> {
 
 fn text_document_item_decoder() json.Decoder<TextDocumentItem> {
   .{
-    run: fn(value: json.Json) Result<TextDocumentItem, String> {
-      uri := try value.decode(json.field("uri", json.string()))
-      language_id := try value.decode(json.field("languageId", json.string()))
-      version := try value.decode(json.field("version", json.int()))
-      text := try value.decode(json.field("text", json.string()))
+    decode: fn(value: json.Json) Result<TextDocumentItem, String> {
+      uri := try json.field("uri", json.string()).decode(value)
+      language_id := try json.field("languageId", json.string()).decode(value)
+      version := try json.field("version", json.int()).decode(value)
+      text := try json.field("text", json.string()).decode(value)
       .Ok(.{ uri, language_id, version, text })
     },
   }
@@ -234,9 +234,9 @@ fn text_document_item_decoder() json.Decoder<TextDocumentItem> {
 
 fn versioned_text_document_identifier_decoder() json.Decoder<VersionedTextDocumentIdentifier> {
   .{
-    run: fn(value: json.Json) Result<VersionedTextDocumentIdentifier, String> {
-      uri := try value.decode(json.field("uri", json.string()))
-      version := try value.decode(json.optional_field("version", json.int()))
+    decode: fn(value: json.Json) Result<VersionedTextDocumentIdentifier, String> {
+      uri := try json.field("uri", json.string()).decode(value)
+      version := try json.optional_field("version", json.int()).decode(value)
       .Ok(.{ uri, version })
     },
   }
@@ -244,8 +244,8 @@ fn versioned_text_document_identifier_decoder() json.Decoder<VersionedTextDocume
 
 fn text_document_identifier_decoder() json.Decoder<TextDocumentIdentifier> {
   .{
-    run: fn(value: json.Json) Result<TextDocumentIdentifier, String> {
-      uri := try value.decode(json.field("uri", json.string()))
+    decode: fn(value: json.Json) Result<TextDocumentIdentifier, String> {
+      uri := try json.field("uri", json.string()).decode(value)
       .Ok(.{ uri })
     },
   }
@@ -253,9 +253,9 @@ fn text_document_identifier_decoder() json.Decoder<TextDocumentIdentifier> {
 
 fn position_decoder() json.Decoder<Position> {
   .{
-    run: fn(value: json.Json) Result<Position, String> {
-      line := try value.decode(json.field("line", json.int()))
-      character := try value.decode(json.field("character", json.int()))
+    decode: fn(value: json.Json) Result<Position, String> {
+      line := try json.field("line", json.int()).decode(value)
+      character := try json.field("character", json.int()).decode(value)
       .Ok(.{ line, character })
     },
   }
@@ -263,9 +263,9 @@ fn position_decoder() json.Decoder<Position> {
 
 fn content_change_decoder() json.Decoder<TextDocumentContentChangeEvent> {
   .{
-    run: fn(value: json.Json) Result<TextDocumentContentChangeEvent, String> {
-      text := try value.decode(json.field("text", json.string()))
-      range := try value.decode(json.optional_field("range", range_decoder()))
+    decode: fn(value: json.Json) Result<TextDocumentContentChangeEvent, String> {
+      text := try json.field("text", json.string()).decode(value)
+      range := try json.optional_field("range", range_decoder()).decode(value)
       .Ok(.{ text, range })
     },
   }
@@ -273,9 +273,9 @@ fn content_change_decoder() json.Decoder<TextDocumentContentChangeEvent> {
 
 fn context_diagnostic_decoder() json.Decoder<ContextDiagnostic> {
   .{
-    run: fn(value: json.Json) Result<ContextDiagnostic, String> {
-      range := try value.decode(json.field("range", range_decoder()))
-      message := try value.decode(json.field("message", json.string()))
+    decode: fn(value: json.Json) Result<ContextDiagnostic, String> {
+      range := try json.field("range", range_decoder()).decode(value)
+      message := try json.field("message", json.string()).decode(value)
       .Ok(.{ range, message })
     },
   }
@@ -283,9 +283,9 @@ fn context_diagnostic_decoder() json.Decoder<ContextDiagnostic> {
 
 fn range_decoder() json.Decoder<TextRange> {
   .{
-    run: fn(value: json.Json) Result<TextRange, String> {
-      start := try value.decode(json.field("start", position_decoder()))
-      end := try value.decode(json.field("end", position_decoder()))
+    decode: fn(value: json.Json) Result<TextRange, String> {
+      start := try json.field("start", position_decoder()).decode(value)
+      end := try json.field("end", position_decoder()).decode(value)
       .Ok(.{ start, end })
     },
   }

@@ -1,0 +1,169 @@
+//! Looks for mistakes: of programs that do not keep what they promise in `allocate`, and of the
+//! collector. It takes far longer than a collection, so a program does it only when it is asked to.
+//!
+//! The objects that were alive after the last collection, or are newer, are *known*. Their memory
+//! was not given to anyone else. Whatever a known object refers to was known when the reference was
+//! written, and still is. **So all of them have to be sound, also those that are dead by now.** That
+//! notices more than a look at what is alive after a collection, and before marking goes astray.
+//!
+//! In a collection the order is: `allocate.close_ranges`, `mark.begin`, `know_new_objects`, `broken_object`, the roots,
+//! `mark.trace`, `left_over`, `unknown_object`, `sweep.sweep`, `fill_dead`.
+
+use .bits
+use .blocks
+use .find
+use .heap
+use .heap.{Heap}
+use .lines
+use .marker
+use .object
+use .raw
+use .raw.{Address}
+
+/// Puts all new objects into the table `starts`, and not only those that the stack leads to.
+pub fn know_new_objects(h: Heap) {
+  at := lines.next_range(h, heap.start(h), heap.end(h))
+  for at < heap.end(h) {
+    find.note_starts(h, at)
+    at = lines.next_range(h, at, heap.end(h))
+  }
+}
+
+/// Whether this can be in a place for a reference: null, a number of 31 bits, or the start of a
+/// known object.
+pub fn is_sound_reference(h: Heap, reference: Int) Bool {
+  cond {
+    !object.is_object(reference) => reference >> 32 == 0,
+    reference < heap.start(h) or reference >= heap.end(h) or reference % 8 != 0 => false,
+    blocks.is_large(h, heap.block_of(reference)) => blocks.start_of_large(
+      h,
+      heap.block_of(reference),
+    )
+      == reference,
+    _ => bits.has(bits.origin(h, heap.starts(h)), reference),
+  }
+}
+
+/// The first known object that is not sound, or 0: the table does not have
+/// its type, it goes on where the next object starts, or a reference in it leads to nothing.
+pub fn broken_object(h: Heap) Address {
+  starts := bits.origin(h, heap.starts(h))
+  block := heap.start(h)
+  for block < heap.end(h) {
+    end := block + heap.block_size()
+    if blocks.is_large(h, block) {
+      end = block + blocks.count_of_large(h, block) * heap.block_size()
+      if !is_sound(h, block, end) {
+        return block
+      }
+    } else {
+      at := bits.next(starts, block, end)
+      for at < end {
+        next := bits.next(starts, at + 8, end)
+        if !is_sound(h, at, next) {
+          return at
+        }
+        at = next
+      }
+    }
+    block = end
+  }
+  0
+}
+
+// Whether the object at `at` is one, up to `limit`.
+fn is_sound(h: Heap, at: Address, limit: Address) Bool {
+  header := raw.load64(at)
+  id := object.type_id(header)
+  if id == 0 or id >= heap.type_count(h) or (header >> 24 & 255) != 0 or object.length(header) < 0 {
+    return false
+  }
+  types := heap.types(h)
+  entry := object.entry_of(types, header)
+  if !object.is_type(entry) or object.room(types, header) > limit - at {
+    return false
+  }
+
+  if object.is_array(entry) {
+    slots := if object.references(entry) == 0 {
+      0
+    } else {
+      object.length(header)
+    }
+    slot := at + object.header_size()
+    end := slot + 8 * slots
+    for slot < end {
+      if !is_sound_reference(h, raw.load64(slot)) {
+        return false
+      }
+      slot = slot + 8
+    }
+  } else {
+    offset := object.offsets(types, entry)
+    end := offset + 4 * object.references(entry)
+    for offset < end {
+      if !is_sound_reference(h, raw.load64(at + raw.load32(offset))) {
+        return false
+      }
+      offset = offset + 4
+    }
+  }
+  true
+}
+
+/// How many objects were found that nobody has looked at. After marking there are none.
+pub fn left_over(h: Heap) Int {
+  count := 0
+  n := 0
+  for n < marker.most() {
+    if raw.load64(heap.place_of_marker(h, n)) != 0 {
+      count = count + marker.waiting(marker.of(h, n))
+    }
+    n = n + 1
+  }
+  count
+}
+
+/// The first object that is marked but was not known, or 0. Large ones are not in the table of what
+/// was known, and their blocks say enough about them.
+pub fn unknown_object(h: Heap) Address {
+  // After `trace` the tables have changed places.
+  marked := bits.origin(h, heap.starts(h))
+  known := bits.origin(h, heap.marks(h))
+  at := bits.next_only_in(marked, known, heap.start(h), heap.end(h))
+  for at < heap.end(h) {
+    if !blocks.is_large(h, at) {
+      return at
+    }
+    at = bits.next_only_in(marked, known, at + 8, heap.end(h))
+  }
+  0
+}
+
+// Eight of these as a header have a type that no program has, and as a reference they are no address of an object.
+fn dead_byte() Int {
+  0x5A
+}
+
+/// Writes over all memory that is not alive, so that nobody can go on with a dead object unnoticed.
+pub fn fill_dead(h: Heap) {
+  starts := bits.origin(h, heap.starts(h))
+  at := heap.start(h)
+  for at < heap.end(h) {
+    if blocks.is_large(h, heap.block_of(at)) or !blocks.has_memory(h, heap.block_of(at)) {
+      at = heap.end_of_block(at)
+      continue
+    }
+    end := heap.end_of_block(at)
+    next := bits.next(starts, at, end)
+    raw.fill(at, next - at, dead_byte())
+    at = next
+    if next < end {
+      size := heap.room_of(h, raw.load64(next))
+      if size < object.header_size() or size > end - next {
+        heap.broken()
+      }
+      at = next + size
+    }
+  }
+}

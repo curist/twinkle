@@ -1,0 +1,102 @@
+//! Programs that do things at random: make objects of all sizes, connect them and forget them.
+
+use collector.heap
+use tests.collector.model.{World, random, world}
+use tests.collector.types
+
+// The length of a new array. Some seeds have small objects only.
+fn random_length(seed: Int, step: Int) Int {
+  choice := random(seed, step, 1, 1000)
+  cond {
+    seed % 3 == 0 or choice < 900 => random(seed, step, 2, 20),
+    choice < 970 => random(seed, step, 2, 300),
+    choice < 990 => random(seed, step, 2, 4100),
+    choice < 995 => [14, 15, 16, 4094, 4095, 4096, 8191][random(seed, step, 2, 7)],
+    _ => random(seed, step, 2, 40000),
+  }
+}
+
+fn run(seed: Int, steps: Int) Result<World, String> {
+  w := world(1 << 22, 1 << 16 + seed % 3, seed).with_threads([1, 2, 5][seed / 3 % 3])
+  w.moves_often = true
+  most := 0
+  for step in 0..steps {
+    at_random := fn(k: Int, n: Int) Int { random(seed, step, k, n) }
+
+    // How much the program holds goes up and down.
+    if step % 700 == 0 {
+      most = [2, 50, 400, 1200][at_random(3, 4)]
+    }
+    for w.roots.len() > most {
+      last := w.roots.len() - 1
+      w.roots[random(seed, step, 1000 + last, last + 1)] = w.roots[last]
+      w.roots = .drop_last()
+    }
+
+    type_id := 1 + at_random(0, types.count() - 1)
+    length := if types.is_array(type_id) {
+      random_length(seed, step)
+    } else {
+      0
+    }
+
+    // On average, less than one of the references leads to an object, or nothing would ever die.
+    slots := types.reference_count(type_id, length)
+    roots := w.roots
+    w = try w.make(
+      type_id,
+      length,
+      fn(k) {
+        choice := at_random(2000 + 2 * k, 2 * slots)
+        cond {
+          choice == 0 and roots.len() > 0 => roots[at_random(2001 + 2 * k, roots.len())],
+          choice % 2 == 0 => 2 * at_random(2001 + 2 * k, 1000) + 1,
+          _ => 0,
+        }
+      },
+    )
+    new := w.latest
+    if at_random(4, 3) == 0 {
+      w = .hold(new)
+    }
+
+    // An older one leads to the new one, and what it held before may die.
+    if w.roots.len() > 0 {
+      old := w.roots[at_random(5, w.roots.len())]
+      slots = w.objects[old].unwrap().references.len()
+      if slots > 0 {
+        value := [new, 0, 7][at_random(6, 3)]
+        w = .set_reference(old, at_random(7, slots), value)
+      }
+    }
+    if at_random(9, 400) == 0 {
+      w = .collect_and_give_up(step)
+    }
+    if at_random(8, 1500) == 0 {
+      w = try w.collect_and_check()
+    }
+  }
+  w.collect_and_check()
+}
+
+/// With `count` seeds from `first` on.
+pub fn test(first: Int, count: Int, steps: Int) Result<String, String> {
+  out := ""
+  allocated := 0
+  used := 0
+  for seed in first..first + count {
+    w := try run(seed, steps).map_err(fn(message) {
+      "seed ${seed}, ${steps} steps: ${message}"
+    })
+    out = "${out}seed ${seed}: ${w.describe()}\n"
+    allocated = allocated + w.allocated
+    used = used + heap.end(w.heap) - heap.start(w.heap)
+  }
+
+  // Memory of dead objects was used again. Not often, since a program with little alive may take a
+  // lot before a collection. So fewer programs than these say nothing about it.
+  if count >= 10 and 10 * allocated < 11 * used {
+    return .Err("seeds from ${first}: ${allocated} bytes for objects took ${used} bytes of memory")
+  }
+  .Ok(out)
+}

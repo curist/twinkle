@@ -18,14 +18,15 @@ version of a function takes a parameter by fields if it returns it.
 import sys
 
 sys.dont_write_bytecode = True
-from records_in_variables_mistakes import PASS, FACTS, main
+import compiler_mistakes
+from records_in_variables_mistakes import PASS, FACTS
 
 RESULTS = 'compiler/opt/record_results.tw'
 EMIT = 'compiler/codegen/emit/records.tw'
 LAYOUT = 'compiler/codegen/wasm_layout.tw'
 VERIFIER = 'compiler/backend/verify_slots.tw'
 
-SUITES = ['record_results_suite', 'backend_verify_suite', 'fixture_output_suite']
+SUITES = ['tests/programs/record_results.tw', 'backend_verify', 'fixture_output']
 
 # The look at a function finds that every record it returns is new.
 BLIND = (RESULTS, 'k.fits = k.fits and !k.held.whole.has(i)', 'k.fits = k.fits',
@@ -56,8 +57,8 @@ MISTAKES = [
      '.append(.{ field: .{ id: field_types(env, f.return_ty).unwrap().len() - 1 - i }, value: .ALocal(local) })'),
     # What is returned
     ('a record inside of the result is not made', PASS,
-     '    (w1, v) := w.read(id, i)\n    (w2, value) := w1.made_whole(v)\n    w = w2\n    atoms = .append(.{ field: .{ id: i }, value })\n  }\n  w.hold(.ARecord(fields_type_id',
-     '    (w2, v) := w.read(id, i)\n    value := case v {\n      .Plain(a) => a,\n      _ => Atom.ALitVoid,\n    }\n    w = w2\n    atoms = .append(.{ field: .{ id: i }, value })\n  }\n  w.hold(.ARecord(fields_type_id'),
+     '    (w1, v) := w.read(id, i)\n    (w2, value) := w1.made_whole(v)\n    w = w2\n    atoms = .append(.{ field: .{ id: i }, value })\n  }\n  w.hold(.ARecord(r.tid.fields_type_id',
+     '    (w2, v) := w.read(id, i)\n    value := case v {\n      .Plain(a) => a,\n      _ => Atom.ALitVoid,\n    }\n    w = w2\n    atoms = .append(.{ field: .{ id: i }, value })\n  }\n  w.hold(.ARecord(r.tid.fields_type_id'),
     # The same with a look that does not see it
     ('a record that is made is returned by fields', *BLIND, PASS,
      'if r.made == no and w.given_ids(id).len() == 0 {', 'if w.given_ids(id).len() == 0 {'),
@@ -76,20 +77,20 @@ MISTAKES = [
     ('the result of a call is made at once', PASS, 'base: .None, made: no, whole: .None, body: w.body })\n      w3.state',
      'base: .None, made: yes, whole: .None, body: w.body })\n      w3.state'),
     ('the fields of a result change places', PASS,
-     'get := AnfOp.ARecordGet(given, .{ id: i }, fields_type_id(tid))',
-     'get := AnfOp.ARecordGet(given, .{ id: if field_types(w.ctx.env, ty).unwrap().all(fn(x) { x == t }) { 0 } else { i } }, fields_type_id(tid))'),
+     'get := AnfOp.ARecordGet(given, .{ id: i }, tid.fields_type_id())',
+     'get := AnfOp.ARecordGet(given, .{ id: if field_types(w.ctx.env, ty).unwrap().all(fn(x) { x == t }) { 0 } else { i } }, tid.fields_type_id())'),
     ('a way that fails needs the record', PASS, 'all.filter(fn(way) { !way.fails })', 'all'),
-    ('what is returned is used after it', PASS, 'if !is_end and is_used_after(w.facts, name, local.id) {', 'if is_used_after(w.facts, name, local.id) {'),
+    ('what is returned is used after it', PASS, 'if !is_end and w.facts.is_used_after(name, local.id) {', 'if w.facts.is_used_after(name, local.id) {'),
     ('a result in a loop is no new record', FACTS, '.ACall(.AGlobalFunc(f), _) => if s.results.has(f.id) {', '.ACall(.AGlobalFunc(_), _) => if false {'),
     # The fields as a value
     ('a field is looked for as if all took one value', EMIT, 'first = first + passed_types(types[i], ctx.env).len()', 'first = first + 1'),
-    ('the fields travel in one value', LAYOUT, '.Some(.Record(_, _, _)) => is_fields(ty),', '.Some(.Record(_, _, _)) => false,'),
-    ('the verifier accepts an object for the fields', VERIFIER, '.TypedRef(mono) => if is_fields(mono) {', '.TypedRef(mono) => if false {'),
-    ('the verifier accepts a record by its fields', VERIFIER, '!is_fields(mono) => return', 'false => return'),
+    ('the fields travel in one value', LAYOUT, '.Some(.Record(_, _, _)) => ty.is_fields(),', '.Some(.Record(_, _, _)) => false,'),
+    ('the verifier accepts an object for the fields', VERIFIER, '.TypedRef(mono) => if mono.is_fields() {', '.TypedRef(mono) => if false {'),
+    ('the verifier accepts a record by its fields', VERIFIER, '!mono.is_fields() => return', 'false => return'),
 ]
 
 # What changes nothing, so that all suites have to pass.
 HARMLESS = [('the look takes every record for a new one', *BLIND)]
 
 if __name__ == '__main__':
-    sys.exit(main(__doc__, MISTAKES, SUITES, HARMLESS))
+    sys.exit(compiler_mistakes.main(__doc__, SUITES, MISTAKES, HARMLESS))

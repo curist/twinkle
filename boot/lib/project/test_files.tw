@@ -1,0 +1,96 @@
+//! Files with tests, and what a folder in `[test].entries` stands for.
+
+use @std.path
+
+use compiler.ast.{Module}
+use compiler.parser
+use compiler.test_blocks
+use lib.project.config
+use lib.project.source_files
+use lib.source.diagnostics
+use lib.source.disk.{Disk}
+
+pub type SourceKind = {
+  // The names of the tests, and whether some can be missing because of an error, which the compilation then tells.
+  WithTests(Vector<String>, Bool),
+  // A file with statements, or one that says what is wrong when it is compiled.
+  Program,
+  // Only declarations.
+  Nothing,
+}
+
+/// The files, and the disk that knows which files have tests.
+pub type Found = .{ disk: Disk, files: Vector<String> }
+
+/// The absolute paths of these entries of a project. A folder stands for each file in it that has test blocks.
+pub fn of_entries(entries: Vector<String>, root: String, disk: Disk) Found!String {
+  disk = .next_round()
+  files: Vector<String> = []
+
+  for entry in entries {
+    place := path.normalize(path.join(root, entry))
+
+    if config.is_folder(entry) {
+      for file in try files_in_entry(place, entry) {
+        (now, is_with_tests) := has_tests(disk, file)
+        disk = now
+
+        if is_with_tests {
+          files = .append(file)
+        }
+      }
+    } else {
+      files = .append(place)
+    }
+  }
+
+  .Ok(.{ disk, files: files.unique() })
+}
+
+/// All source files in the folder that an entry of `[test]` names.
+pub fn files_in_entry(folder: String, entry: String) Vector<String>!String {
+  source_files
+    .files_in(folder)
+    .map_err(fn(_) {
+      "cannot read the folder ${entry}, which [test] in twinkle.toml lists"
+    })
+}
+
+fn has_tests(disk: Disk, path: String) (Disk, Bool) {
+  case disk.read(path) {
+    .Ok(file) => {
+      found := file.has_tests.unwrap_or_else(fn() { test_blocks.may_have_tests(file.text)
+        and kind_of(file.text).is_with_tests() })
+      file.has_tests = .Some(found)
+      (disk.keep(path, file), found)
+    },
+    .Err(_) => (disk.forget(path), false),
+  }
+}
+
+pub fn is_with_tests(kind: SourceKind) Bool {
+  case kind {
+    .WithTests(_, _) => true,
+    .Program => false,
+    .Nothing => false,
+  }
+}
+
+pub fn kind_of(source: String) SourceKind {
+  parsed := parser.parse(source, 0)
+  is_broken := diagnostics.has_errors(parsed.diagnostics)
+  names := test_blocks.test_names(parsed.value)
+
+  cond {
+    !names.is_empty() or is_broken and test_blocks.may_have_tests(source) => .WithTests(
+      names,
+      is_broken,
+    ),
+    is_broken or has_statements(parsed.value) => .Program,
+    _ => .Nothing,
+  }
+}
+
+fn has_statements(module: Module) Bool {
+  test_blocks.first_statement(module).is_some()
+}

@@ -4,6 +4,7 @@
 
 - [spec.md](spec.md) — Language specification (canonical reference)
 - [API.md](API.md) — Built-in and standard-library API reference
+- [calling-c.md](calling-c.md) — Guide: how to use a C library in a native program
 - [contracts.md](contracts.md) — Builtin contract reference (`Stringify`, `Eq`, `Ord`)
 - [grammar.ebnf](grammar.ebnf) — Formal grammar
 
@@ -17,12 +18,18 @@ Language design notes, rationale, and open questions.
 - [dict-hash.md](design/dict-hash.md) — How dicts hash their keys, and why nobody can choose keys that make them slow
 - [values-in-parts.md](design/values-in-parts.md) — How `Option` and `Result` are passed without an object
 - [vector-tails.md](design/vector-tails.md) — How versions of a vector share the room behind their last element
+- [native-backend.md](design/native-backend.md) — Exploration of native programs through C: objects, garbage collection, calling C, and in which order
+- [parallel-tasks.md](design/parallel-tasks.md) — How native programs can run tasks on several cores: alternatives, measurements, proposed text for the specification
+- [moving-objects.md](design/moving-objects.md) — Why a native program with free memory could run out of it, how objects move then, who may hold an address, tests
+- [idle-memory.md](design/idle-memory.md) — How a native program that waits collects and gives memory back, when it is worth it, how work that arrives ends it, tests
+- [parallel-marking.md](design/parallel-marking.md) — How the threads that stand still during a collection help to mark: measurements, handing over work, the end, tests
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics
 - [immutability.md](design/immutability.md) — Immutability and explicit state
 - [stdlib.md](design/stdlib.md) — Standard library API design
-- [web.md](design/web.md) — HTTP server and client: the `@std.http` contract, middleware and dependencies, HTML as values (not implemented)
+- [dates.md](design/dates.md) — Moments, days and times of day: `@std.timestamp`, `@std.date` and `@std.time_of_day` (first draft)
+- [web.md](design/web.md) — HTTP server and client: the `@std.http` contract, middleware and dependencies, HTML as values
 - [api-conventions.md](design/api-conventions.md) — Naming and return-type conventions (Option/Result/trap, unwrap/must/_unsafe)
 - [contracts.md](design/contracts.md) — Contract-system design rationale and non-goals
 - [stringify-vector.md](design/stringify-vector.md) — Historical plan for `Vector<T>` stringification under the earlier `Stringify` design

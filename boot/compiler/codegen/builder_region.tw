@@ -21,6 +21,7 @@ use compiler.codegen.builder_region_produce.{BuilderRegionDecision, BuilderRegio
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{bodies}
+use compiler.parts
 use lib.source.span
 
 // ── Region representation (ported from the deleted opt/builder_region.tw) ──
@@ -248,9 +249,9 @@ pub fn rewrite_func_with_decisions(
 
 pub fn rewrite_module(m: AnfModule, b: BuiltinRegistry) AnfModule {
   table := builder_region_produce.produce_builder_region_decisions(m, b)
-  result := m
-  result.functions = collect f in m.functions {
-    rewrite_func_with_decisions(f, decisions_for_func(table, f.func_id), b)
-  }
-  result
+  m.functions = parts.map(
+    m.functions,
+    fn(f) { rewrite_func_with_decisions(f, decisions_for_func(table, f.func_id), b) },
+  )
+  m
 }

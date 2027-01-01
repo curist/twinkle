@@ -1,0 +1,42 @@
+name: Grammar
+
+# The tree-sitter grammar, only when it changes. That tree-sitter-twinkle.wasm belongs to it is not checked here: building it
+# takes a large image. Whoever changes the grammar builds it, see AGENTS.md.
+
+on:
+  push:
+    branches: [main, native-c-backend]
+    paths: ['tree-sitter-twinkle/**', '.github/workflows/grammar.yml']
+  pull_request:
+    paths: ['tree-sitter-twinkle/**', '.github/workflows/grammar.yml']
+
+concurrency:
+  group: grammar-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  grammar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tree-sitter-twinkle
+    steps:
+      - uses: actions/checkout@v7
+
+      # The version that src/ was generated with. Another one writes it differently.
+      - name: Set up tree-sitter
+        uses: tree-sitter/setup-action/cli@v2
+        with:
+          tree-sitter-ref: v0.25.10
+
+      - name: Compare the generated parser with the grammar
+        run: |
+          tree-sitter generate
+          git diff --exit-code --stat -- src
+
+      - name: Test the grammar
+        run: tree-sitter test

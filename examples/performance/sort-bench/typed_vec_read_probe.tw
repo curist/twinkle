@@ -1,4 +1,4 @@
-use @std.date
+use @std.time
 
 // Typed Vector<Int> routing probe (typed-vector representation, S2.0).
 //
@@ -33,7 +33,7 @@ fn boxed_sum(n: Int, m: Int) Int {
 
   if n < 0 {
     ys := xs.append(0)
-    println(ys.len().to_string())
+    println(ys.len())
   }
 
   acc := 0
@@ -50,10 +50,10 @@ n := 1000000
 m := 10000000
 println("match=${typed_sum(n, m) == boxed_sum(n, m)}")
 for r in range(2) {
-  t0 := date.now()
+  t0 := time.now()
   b := boxed_sum(n, m)
-  println("run${r} boxed ${date.now() - t0}ms (${b})")
-  t1 := date.now()
+  println("run${r} boxed ${time.now() - t0}ms (${b})")
+  t1 := time.now()
   t := typed_sum(n, m)
-  println("run${r} typed ${date.now() - t1}ms (${t})")
+  println("run${r} typed ${time.now() - t1}ms (${t})")
 }

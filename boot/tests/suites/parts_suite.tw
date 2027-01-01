@@ -1,0 +1,270 @@
+//! Work that is divided between tasks gives what it gives when one task does all of it, in whatever order they have their turns.
+
+use @std.testing.assert
+use @std.testing as runner
+
+use compiler.parts
+use tests.helpers.in_parts.{backwards, in_parts}
+
+fn squares(n: Int) Vector<Int> {
+  numbers := collect i in 0..n {
+    i
+  }
+  parts.map(numbers, fn(i) { i * i })
+}
+
+// Fewer things than tasks, none, and numbers that no number of parts divides.
+fn test_results_in_order() Result<Void, String> {
+  for n in [0, 1, 2, 6, 100, 1001] {
+    want := collect i in 0..n {
+      i * i
+    }
+    for tasks in [1, 2, 7] {
+      try assert.equal(in_parts(tasks, fn() { squares(n) }), want)
+      try assert.equal(backwards(tasks, fn() { squares(n) }), want)
+    }
+  }
+  .Ok
+}
+
+// A run is what one task does in one go, so that it can keep something from one thing to the next.
+fn test_runs_are_the_whole() Result<Void, String> {
+  words := collect i in 0..50 {
+    "w${i}"
+  }
+  for tasks in [1, 2, 7] {
+    runs := backwards(
+      tasks,
+      fn() {
+        parts.runs(words, fn(run) { run })
+      },
+    )
+    try assert.equal(runs.fold([], fn(all, run) { all.concat(run) }), words)
+    try assert.ok(runs.all(fn(run) { run.len() > 0 }), "an empty run")
+  }
+  .Ok
+}
+
+fn test_one_task_makes_one_run() Result<Void, String> {
+  assert.equal(
+    in_parts(
+      1,
+      fn() {
+        parts.runs([1, 2, 3], fn(run) { run.len() })
+      },
+    ),
+    [3],
+  )
+}
+
+// What each run found, put together as if one run had found it.
+fn test_gathers_in_order() Result<Void, String> {
+  first_seen := fn(run: Vector<Int>) {
+    collect n, _ in run.fold(Dict.new(), fn(seen: Dict<Int, Bool>, n) { seen.set(n % 10, true) }) {
+      n
+    }
+  }
+  joined := fn(a: Vector<Int>, b: Vector<Int>) {
+    a.concat(b.filter(fn(n) { !a.contains(n) }))
+  }
+  numbers := collect i in 3..200 {
+    i
+  }
+  for tasks in [1, 2, 7] {
+    try assert.equal(
+      backwards(tasks, fn() { parts.gather(numbers, first_seen, joined) }),
+      [3, 4, 5, 6, 7, 8, 9, 0, 1, 2],
+    )
+    try assert.equal(
+      in_parts(
+        tasks,
+        fn() {
+          parts.gather([], first_seen, joined)
+        },
+      ),
+      [],
+    )
+  }
+  .Ok
+}
+
+// The first one in order, and not the one that is found first.
+fn test_first_fault() Result<Void, String> {
+  numbers := collect i in 0..100 {
+    i
+  }
+  first := fn() {
+    parts.first(
+      numbers,
+      fn(n) {
+        if n % 30 == 29 {
+          .Some("fault at ${n}")
+        } else {
+          .None
+        }
+      },
+    )
+  }
+  for tasks in [1, 2, 7] {
+    try assert.equal(backwards(tasks, first), .Some("fault at 29"))
+  }
+  nothing: String? = parts.first([1, 2], fn(_) { .None })
+  assert.equal(nothing, .None)
+}
+
+// Each needs some before it: none, one twice, or many.
+fn needs_of(n: Int) Vector<Vector<Int>> {
+  collect i in 0..n {
+    cond {
+      i % 5 == 0 => [],
+      i % 11 == 0 => collect j in 0..i {
+        j
+      },
+      _ => [i - 1, i / 2, i / 2],
+    }
+  }
+}
+
+fn line_of(i: Int, found: Vector<String>) String {
+  "${i}(${found
+    .map(fn(f) {
+      "${f.len()}"
+    })
+    .join(",")})"
+}
+
+fn test_after_what_it_needs() Result<Void, String> {
+  for n in [0, 1, 2, 60] {
+    needs := needs_of(n)
+    line := fn() {
+      parts.after(needs, fn(i, found) { line_of(i, found) })
+    }
+    want: Vector<String> = []
+    for i in 0..n {
+      want = .append(line_of(i, needs[i].map(fn(j) { want[j] })))
+    }
+    for tasks in [1, 2, 7] {
+      try assert.equal(in_parts(tasks, line), want)
+      try assert.equal(backwards(tasks, line), want)
+    }
+  }
+  .Ok
+}
+
+fn test_one_task_goes_in_order() Result<Void, String> {
+  order: Cell<Vector<Int>> = Cell.new([])
+  _ := in_parts(
+    1,
+    fn() {
+      parts.after(
+        needs_of(40),
+        fn(i, _) {
+          order.update(fn(o) { o.append(i) })
+          i
+        },
+      )
+    },
+  )
+  assert.equal(
+    order.get(),
+    collect i in 0..40 {
+      i
+    },
+  )
+}
+
+// With one task, what a rest needs is gone before the next thing starts.
+fn test_rests_in_order() Result<Void, String> {
+  order: Cell<Vector<String>> = Cell.new([])
+  note := fn(what: String) {
+    order.update(fn(o) { o.append(what) })
+  }
+  work := fn() {
+    parts.after_with_rest(
+      needs_of(40),
+      fn(i, _) {
+        note("${i}")
+        (
+          i,
+          fn() {
+            note("rest of ${i}")
+            10 * i
+          },
+        )
+      },
+    )
+  }
+  want := collect i in 0..40 {
+    (i, 10 * i)
+  }
+  try assert.equal(in_parts(1, work), want)
+  try assert.equal(
+    order.get(),
+    want.flat_map(fn(both) {
+      ["${both._0}", "rest of ${both._0}"]
+    }),
+  )
+  for tasks in [2, 7] {
+    try assert.equal(in_parts(tasks, work), want)
+    try assert.equal(backwards(tasks, work), want)
+  }
+  .Ok
+}
+
+// The rest of the first thing waits until the second one has started. If that waited too, the run would stop with a deadlock.
+fn test_nobody_waits_for_a_rest() Result<Void, String> {
+  for tasks in [2, 7] {
+    started: Channel<Int> = Channel.bounded(1)
+    found := in_parts(
+      tasks,
+      fn() {
+        parts.after_with_rest(
+          [[], [0]],
+          fn(i, _) {
+            if i == 1 {
+              _ := started.send(i)
+            }
+            (
+              i,
+              fn() {
+                if i == 0 {
+                  started.recv().unwrap()
+                } else {
+                  i
+                }
+              },
+            )
+          },
+        )
+      },
+    )
+    try assert.equal(found, [(0, 1), (1, 1)])
+  }
+  .Ok
+}
+
+// So a cycle cannot let everybody wait forever.
+fn test_needs_are_before() Result<Void, String> {
+  try assert.equal(parts.misplaced([[], [0], [1, 0]]), .None)
+  try assert.equal(
+    parts.misplaced([[], [2], [1]]),
+    .Some("thing 1 needs 2, which is not before it"),
+  )
+  try assert.equal(parts.misplaced([[0]]), .Some("thing 0 needs 0, which is not before it"))
+  assert.equal(parts.misplaced([[-1]]), .Some("thing 0 needs -1, which is not before it"))
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("parts")
+    .test("the results are in the order of the things", test_results_in_order)
+    .test("the runs together are all things", test_runs_are_the_whole)
+    .test("one task makes one run", test_one_task_makes_one_run)
+    .test("what the runs found is put together in order", test_gathers_in_order)
+    .test("a thing gets the results of those that it needs", test_after_what_it_needs)
+    .test("one task goes from the first to the last", test_one_task_goes_in_order)
+    .test("one task does the rest of a thing before the next one", test_rests_in_order)
+    .test("nobody waits for the rest of a thing", test_nobody_waits_for_a_rest)
+    .test("a thing can only need those before it", test_needs_are_before)
+    .test("the first fault is the one that is reported", test_first_fault)
+}

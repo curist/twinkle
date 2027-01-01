@@ -6,10 +6,8 @@
 //!
 //! Reference: src/module/planner.rs
 
-use @std.fs
 use @std.path
 
-use lib.module.core_lib
 use lib.module.loader
 use lib.source.diagnostics as diag
 use lib.source.span
@@ -36,7 +34,7 @@ pub type ImportError = .{ message: String, span: Span }
 
 pub type DependencyPlan = .{ dependencies: Vector<PlannedDep>, is_internal: Bool }
 
-pub type CanonicalRoots = .{ prelude_root: String, stdlib_root: String }
+pub type CanonicalRoots = .{ prelude_root: String, stdlib_root: String, collector_root: String }
 
 // ── Public API ──────────────────────────────────────────────────────
 /// Scan a module's imports and produce a dependency plan.
@@ -44,18 +42,6 @@ pub type CanonicalRoots = .{ prelude_root: String, stdlib_root: String }
 /// Returns dependencies in source order (explicit imports first),
 /// then auto-injected prelude modules (sorted, deduplicated).
 /// Internal modules (stdlib/prelude) skip prelude injection.
-pub fn plan_dependencies(module: Module, file_path: String, project_root: String) Result<
-  DependencyPlan,
-  ImportError,
-> {
-  plan_dependencies_with_exists(
-    module,
-    file_path,
-    project_root,
-    fn(path_str: String) Bool { core_lib.exists(path_str) or fs.exists(path_str) },
-  )
-}
-
 pub fn plan_dependencies_with_exists(
   module: Module,
   file_path: String,
@@ -108,18 +94,20 @@ pub fn plan_dependencies_with_exists(
 
   deps = with_distinct_aliases(deps)
 
-  // Determine if this file is internal (stdlib or prelude)
+  // Determine if this file is internal (stdlib, prelude or collector)
   norm_file := canonical_module_path(file_path, roots)
   norm_stdlib := canonical_module_path(stdlib_root, roots)
   norm_prelude := canonical_module_path(prelude_root, roots)
   is_prelude := norm_file.starts_with(norm_prelude)
-  is_internal := is_prelude or norm_file.starts_with(norm_stdlib)
+  in_library := is_prelude or norm_file.starts_with(norm_stdlib)
+  is_internal := in_library or norm_file.starts_with(roots.collector_root)
 
   // Auto-inject prelude modules only for user modules. Internal stdlib/prelude
   // implementations already resolve against builtin/prelude signatures; adding
   // source-level prelude edges there creates cycles such as prelude Vector ->
-  // stdlib View -> prelude Vector.
-  if is_internal {
+  // stdlib View -> prelude Vector. Nothing in the library uses the collector, which is
+  // compiled without a user module, so it brings the prelude itself.
+  if in_library {
     return .Ok(DependencyPlan.{ dependencies: deps, is_internal })
   }
 
@@ -205,7 +193,8 @@ pub fn duplicate_modules(deps: Vector<PlannedDep>) Vector<diag.DiagKind> {
 pub fn make_canonical_roots(project_root: String) CanonicalRoots {
   prelude_root := path.normalize(loader.resolve_prelude_root())
   stdlib_root := path.normalize(loader.resolve_stdlib_root())
-  .{ prelude_root, stdlib_root }
+  collector_root := path.normalize(loader.resolve_collector_root())
+  .{ prelude_root, stdlib_root, collector_root }
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -252,4 +241,279 @@ pub fn format_import_path(decl: UseDecl) String {
     decl.is_relative => ".${joined}",
     _ => joined,
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.fs
+use @std.testing.assert
+
+use compiler.ast
+use compiler.parser
+use lib.module.core_lib
+
+fn parse_module(src: String) ast.Module {
+  parser.parse(src, 0).value
+}
+
+fn get_project_root() String {
+  loader.find_project_root("boot")
+}
+
+fn plan(module: Module, path: String, root: String) Result<DependencyPlan, ImportError> {
+  plan_dependencies_with_exists(
+    module,
+    path,
+    root,
+    fn(file) { core_lib.exists(file) or fs.exists(file) },
+  )
+}
+
+fn plan_deps(module: ast.Module, path: String, root: String) Result<DependencyPlan, String> {
+  case plan(module, path, root) {
+    .Ok(p) => .Ok(p),
+    .Err(e) => .Err(e.message),
+  }
+}
+
+test "no imports produces empty plan" {
+  root := get_project_root()
+  module := parse_module("fn main() { }")
+  plan := try plan_deps(module, "${root}/tests/fixtures/empty.tw", root)
+
+  // No explicit imports, but prelude modules should be auto-added
+  // Check that no Import-kind deps exist
+  import_count := 0
+
+  for dep in plan.dependencies {
+    case dep.kind {
+      .Import => {
+        import_count = .inc()
+      },
+      .Prelude => {},
+    }
+  }
+
+  try assert.equal(import_count, 0)
+}
+
+test "single import resolves to file path" {
+  root := get_project_root()
+
+  // Import a module we know exists: stdlib/path.tw
+  module := parse_module("use @std.path\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  found := false
+
+  for dep in plan.dependencies {
+    if dep.alias == "path" {
+      case dep.kind {
+        .Import => {
+          found = true
+        },
+        _ => {},
+      }
+
+      try assert.is_true(dep.canonical_path.ends_with("path.tw"))
+    }
+  }
+
+  try assert.is_true(found)
+}
+
+test "import with alias uses explicit alias" {
+  root := get_project_root()
+  module := parse_module("use @std.path as p\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  found := false
+
+  for dep in plan.dependencies {
+    if dep.alias == "p" {
+      found = true
+    }
+  }
+
+  try assert.is_true(found)
+}
+
+test "missing import file returns error" {
+  root := get_project_root()
+  module := parse_module("use @std.nonexistent_module\nfn main() { }")
+  result := plan(module, "${root}/main.tw", root)
+
+  case result {
+    .Ok(_) => try assert.fail("expected error for missing module"),
+    .Err(err) => try assert.is_true(err.message.contains("Cannot resolve module")),
+  }
+}
+
+test "stdlib import has correct path format" {
+  root := get_project_root()
+  module := parse_module("use @std.fs\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  found := false
+
+  for dep in plan.dependencies {
+    if dep.alias == "fs" {
+      try assert.is_true(dep.canonical_path.ends_with("fs.tw"))
+      try assert.is_true(dep.canonical_path.contains("stdlib"))
+      found = true
+    }
+  }
+
+  try assert.is_true(found)
+}
+
+test "bare import resolves from boot project root" {
+  root := get_project_root()
+
+  // Import compiler.parser which exists as compiler/parser.tw under boot root.
+  module := parse_module("use compiler.parser\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  found := false
+
+  for dep in plan.dependencies {
+    if dep.alias == "parser" {
+      try assert.is_true(dep.canonical_path.ends_with("parser.tw"))
+      found = true
+    }
+  }
+
+  try assert.is_true(found)
+}
+
+test "multiple imports produce multiple dependencies" {
+  root := get_project_root()
+  module := parse_module("use @std.fs\nuse @std.path\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  import_count := 0
+
+  for dep in plan.dependencies {
+    case dep.kind {
+      .Import => {
+        import_count = .inc()
+      },
+      _ => {},
+    }
+  }
+
+  try assert.equal(import_count, 2)
+}
+
+test "prelude modules auto-injected for non-internal files" {
+  root := get_project_root()
+  module := parse_module("fn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  prelude_count := 0
+
+  for dep in plan.dependencies {
+    case dep.kind {
+      .Prelude => {
+        prelude_count = .inc()
+        try assert.is_true(dep.alias.starts_with("__prelude_"))
+      },
+      _ => {},
+    }
+  }
+
+  // Should have at least some prelude modules (vector, string, etc.)
+  try assert.is_true(prelude_count > 0)
+}
+
+test "prelude is not injected for stdlib files but still marked internal" {
+  root := get_project_root()
+  module := parse_module("fn helper() { }")
+  plan := try plan_deps(module, "${loader.resolve_stdlib_root()}/fs.tw", root)
+  try assert.is_true(plan.is_internal)
+  prelude_count := 0
+
+  for dep in plan.dependencies {
+    case dep.kind {
+      .Prelude => {
+        prelude_count = .inc()
+      },
+      _ => {},
+    }
+  }
+
+  try assert.equal(prelude_count, 0)
+}
+
+test "prelude is not injected for prelude files" {
+  root := get_project_root()
+  module := parse_module("fn helper() { }")
+  prelude_file := "${loader.resolve_prelude_root()}/vector.tw"
+  plan := try plan_deps(module, prelude_file, root)
+  try assert.is_true(plan.is_internal)
+  prelude_count := 0
+
+  for dep in plan.dependencies {
+    case dep.kind {
+      .Prelude => {
+        prelude_count = .inc()
+      },
+      _ => {},
+    }
+  }
+
+  try assert.equal(prelude_count, 0)
+}
+
+test "explicit prelude import not duplicated" {
+  root := get_project_root()
+
+  // If user explicitly imports a prelude module, don't auto-add it
+  // We need to test with a prelude module path that matches
+  module := parse_module("fn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+
+  // Count unique canonical paths
+  paths: Dict<String, Bool> = Dict.new()
+
+  for dep in plan.dependencies {
+    if paths.has(dep.canonical_path) {
+      try assert.fail("duplicate dependency: ${dep.canonical_path}")
+    }
+
+    paths[dep.canonical_path] = true
+  }
+}
+
+test "explicit imports come before prelude" {
+  root := get_project_root()
+  module := parse_module("use @std.fs\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+
+  // First dependency should be the explicit import
+  if plan.dependencies.len() > 0 {
+    first := plan.dependencies[0]
+    try assert.equal(first.alias, "fs")
+
+    case first.kind {
+      .Import => {},
+      .Prelude => try assert.fail("first dependency should be Import, not Prelude"),
+    }
+  } else {
+    try assert.fail("expected at least one dependency")
+  }
+}
+
+test "selective import preserves items" {
+  root := get_project_root()
+  module := parse_module("use @std.fs.{read_file, DirEntry}\nfn main() { }")
+  plan := try plan_deps(module, "${root}/main.tw", root)
+  found := false
+
+  for dep in plan.dependencies {
+    if dep.alias == "fs" {
+      case dep.items {
+        .Some(items) => {
+          try assert.equal(items.len(), 2)
+          found = true
+        },
+        .None => try assert.fail("expected selective items"),
+      }
+    }
+  }
+
+  try assert.is_true(found)
 }

@@ -1,0 +1,163 @@
+//! What a native program calls, from `tools/native/twinkle_heap.c`. The compiler writes these
+//! functions and those they need into the C of the program, as `tw_collector_create` and so on. It
+//! compiles them on their own, so nothing of the collector can end up inside of a function of the
+//! program, where `collector_check` would not look.
+
+use .allocate as allocation
+use .check
+use .heap
+use .mark
+use .marker
+use .memory
+use .move as moving
+use .raw.{Address}
+use .sweep as sweeping
+
+pub fn create(
+  addresses: Int,
+  most_memory: Int,
+  types: Address,
+  type_count: Int,
+  least_allowance: Int,
+) Address {
+  heap.create(addresses, most_memory, types, type_count, least_allowance)
+}
+
+pub fn new_thread() Address {
+  heap.new_thread()
+}
+
+/// Several threads can be in this one at the same time, each for itself. All others but `trace_some` are for one thread at a time. `next` and `limit` are where the words of `heap.use_range` are.
+pub fn allocate_own(h: Address, thread: Address, next: Address, limit: Address, size: Int) Address {
+  heap.use_range(thread, next, limit)
+  allocation.from_own(h, thread, size)
+}
+
+pub fn allocate(h: Address, thread: Address, next: Address, limit: Address, size: Int) Address {
+  heap.use_range(thread, next, limit)
+  allocation.allocate(h, thread, size)
+}
+
+pub fn close_ranges(h: Address, thread: Address, next: Address, limit: Address) {
+  heap.use_range(thread, next, limit)
+  allocation.close_ranges(h, thread)
+}
+
+pub fn begin(h: Address) {
+  mark.begin(h)
+}
+
+pub fn add_root(h: Address, reference: Int) {
+  mark.add_root(h, reference)
+}
+
+pub fn add_words(h: Address, from: Address, to: Address) {
+  mark.add_words(h, from, to)
+}
+
+pub fn most_markers() Int {
+  marker.most()
+}
+
+pub fn marker(h: Address, n: Int) Address {
+  marker.of(h, n)
+}
+
+pub fn begin_trace(h: Address) {
+  mark.begin_trace(h)
+}
+
+/// Several threads can be in this one at the same time, each with its own marker.
+pub fn trace_some(h: Address, marker: Address, count: Int) Int {
+  mark.trace_some(h, marker, count)
+}
+
+pub fn hand_over(from: Address, to: Address) {
+  marker.hand_over(from, to)
+}
+
+pub fn end_trace(h: Address) {
+  mark.end_trace(h)
+}
+
+pub fn give_up(h: Address) {
+  mark.give_up(h)
+}
+
+pub fn begin_move(h: Address) {
+  moving.begin(h)
+}
+
+pub fn look_at_blocks(h: Address, count: Int) Bool {
+  moving.look_at_blocks(h, count)
+}
+
+pub fn choose(h: Address, most_at_once: Int) Int {
+  moving.choose(h, most_at_once)
+}
+
+pub fn find_places(h: Address, count: Int) Bool {
+  moving.find_places(h, count)
+}
+
+pub fn next_part(h: Address) Bool {
+  moving.next_part(h)
+}
+
+pub fn move(h: Address) Int {
+  moving.move(h)
+}
+
+pub fn new_place(h: Address, reference: Int) Int {
+  moving.new_place(h, reference)
+}
+
+pub fn end_move(h: Address) {
+  moving.end(h)
+}
+
+/// The bytes of all blocks that have memory.
+pub fn memory(h: Address) Int {
+  heap.memory(h)
+}
+
+pub fn empty_memory(h: Address) Int {
+  memory.size_of_empty(h)
+}
+
+pub fn give_back_some(h: Address, most: Int) Int {
+  memory.give_back_some(h, most)
+}
+
+pub fn avoid_holes(h: Address) {
+  allocation.avoid_holes(h)
+}
+
+pub fn sweep(h: Address) Int {
+  sweeping.sweep(h)
+}
+
+// ── Finding mistakes ───────────────────────────────────────────────────
+pub fn know_new_objects(h: Address) {
+  check.know_new_objects(h)
+}
+
+pub fn is_sound_reference(h: Address, reference: Int) Bool {
+  check.is_sound_reference(h, reference)
+}
+
+pub fn broken_object(h: Address) Address {
+  check.broken_object(h)
+}
+
+pub fn left_over(h: Address) Int {
+  check.left_over(h)
+}
+
+pub fn unknown_object(h: Address) Address {
+  check.unknown_object(h)
+}
+
+pub fn fill_dead(h: Address) {
+  check.fill_dead(h)
+}

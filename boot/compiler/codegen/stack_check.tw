@@ -25,6 +25,7 @@
 use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, TypeDef, ValType}
 use compiler.codegen.wasm_type_util.{val_type_eq}
 use compiler.internal_error.{internal_error_message}
+use compiler.parts
 
 type Arity = .{ params: Int, results: Vector<ValType> }
 
@@ -67,16 +68,19 @@ pub fn check_stack(types: Vector<TypeDef>, imports: Vector<ImportDef>, funcs: Ve
     ctx.funcs[f.name] = .{ params: f.params.len(), results: f.results }
   }
 
-  for f in funcs {
-    ctx.results = f.results
-
-    case ctx.body_fault(f.body, f.results.len()) {
-      .Some(fault) => return .Err("wasm stack check: function ${f.name}: ${fault}"),
-      .None => {},
-    }
+  fault := parts.first(
+    funcs,
+    fn(f) {
+      in_func := ctx
+      in_func.results = f.results
+      fault := try in_func.body_fault(f.body, f.results.len())
+      .Some("wasm stack check: function ${f.name}: ${fault}")
+    },
+  )
+  case fault {
+    .Some(message) => .Err(message),
+    .None => .Ok,
   }
-
-  .Ok
 }
 
 // Checks one body, which starts with an empty stack and must end with `promised`
@@ -312,6 +316,8 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .ArrayGet(_) => .{ pops: 2, pushes: 1 },
     .ArrayGetU(_) => .{ pops: 2, pushes: 1 },
     .ArraySet(_) => .{ pops: 3, pushes: 0 },
+    .ArrayCompareSwap(_) => .{ pops: 4, pushes: 1 },
+    .StructCompareSwap(_, _) => .{ pops: 3, pushes: 1 },
     .ArrayLen => .{ pops: 1, pushes: 1 },
     .ArrayCopy(_, _) => .{ pops: 5, pushes: 0 },
     .Call(sym) => arity_of(ctx.funcs, sym).call_effect(0),
@@ -342,4 +348,118 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .SpanMark(_) => .{ pops: 0, pushes: 0 },
     .Unlikely => .{ pops: 0, pushes: 0 },
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.codegen.wasm_ir.{FieldDef}
+use compiler.internal_error.{unexpected_program_message}
+
+// Hand-written Wasm bodies, valid and invalid, against the operand-stack check.
+
+fn check_body(results: Vector<ValType>, body: Vector<Instr>) Result<Void, String> {
+  types := [
+    TypeDef.FuncType("pair_to_int", [.I64, .I64], [.I64]),
+    TypeDef.Struct(
+      "Pair",
+      [
+        FieldDef.{ name: .None, writes: .Never, ty: .I64 },
+        FieldDef.{ name: .None, writes: .Never, ty: .I64 },
+      ],
+      .None,
+      false,
+    ),
+  ]
+  log := ImportDef.{ module: "host", name: "log", as_sym: "log", params: [.I64], results: [] }
+  f := FuncDef.{ name: "f", params: [.I64], results, locals: [], body }
+  check_stack(types, [log], [f])
+}
+
+fn assert_valid(results: Vector<ValType>, body: Vector<Instr>) Result<Void, String> {
+  check_body(results, body)
+}
+
+fn assert_fault(results: Vector<ValType>, body: Vector<Instr>, message: String) Result<Void, String> {
+  case check_body(results, body) {
+    .Ok(_) => .Err("expected a fault: ${message}"),
+    .Err(msg) => assert.str_contains(msg, message),
+  }
+}
+
+// The callee returns an Int. The types of references are left to the engine.
+test "a tail call has the results of its function" {
+  callee: Vector<Instr> = [.LocalGet(0), .LocalGet(0), .RefFunc("f"), .ReturnCallRef("pair_to_int")]
+  fault := "the tail call of pair_to_int has other results than the function"
+  try assert_valid([.I64], callee)
+  try assert_fault([], callee, fault)
+  try assert_fault([.I32], callee, fault)
+  try assert_fault([.I64, .I64], callee, fault)
+  try assert_fault([.Anyref], callee, fault)
+  own: Vector<Instr> = [.LocalGet(0), .ReturnCall("f")]
+  try assert_valid([.I32, .I64, .Anyref], own)
+  try assert_fault([.I32, .I64], [.LocalGet(0), .ReturnCall("log")], "the tail call of log")
+}
+
+test "function results" {
+  try assert_valid([.I64], [.LocalGet(0)])
+  try assert_valid([.I64], [.LocalGet(0), .Return])
+  try assert_valid([], [.LocalGet(0), .Call("log")])
+  try assert_fault([.I64], [], "ends with 0 values on the stack, its type promises 1")
+  try assert_fault([], [.LocalGet(0)], "ends with 1 values on the stack, its type promises 0")
+  try assert_fault([.I64], [.Return], "needs 1 more values")
+}
+
+test "branches that all return" {
+  returns: Vector<Instr> = [.LocalGet(0), .Return]
+  branches: Vector<Instr> = [.I32Const(1), .If(.None, returns, returns)]
+  try assert_fault([.I64], branches, "ends with 0 values on the stack, its type promises 1")
+  try assert_valid([.I64], branches.append(.Unreachable))
+  try assert_fault(
+    [.I64],
+    [.Block("done", .None, returns)],
+    "ends with 0 values on the stack, its type promises 1",
+  )
+  try assert_valid([], branches)
+}
+
+test "nested bodies" {
+  value: Vector<Instr> = [.LocalGet(0)]
+  try assert_valid([.I64], [.I32Const(1), .If(.Some(.I64), value, value)])
+  try assert_fault([.I64], [.I32Const(1), .If(.Some(.I64), value, [])], "ends with 0 values")
+  try assert_fault([], [.Loop("again", .None, value)], "ends with 1 values")
+
+  // A body cannot use values pushed outside it.
+  try assert_fault([], [.LocalGet(0), .Block("b", .None, [.Drop]), .Drop], "needs 1 more values")
+}
+
+test "code after a jump" {
+  try assert_valid([.I64], [.Unreachable])
+  try assert_valid([.I64], [.Unreachable, .LocalSet(0), .LocalGet(0)])
+  try assert_fault([.I64], [.Unreachable, .LocalGet(0), .LocalGet(0)], "ends with 2 values")
+}
+
+test "operand counts from signatures" {
+  two: Vector<Instr> = [.LocalGet(0), .LocalGet(0)]
+  try assert_valid([.I64], two.concat([.RefFunc("f"), .CallRef("pair_to_int")]))
+  try assert_valid([.I64], two.concat([.RefFunc("f"), .ReturnCallRef("pair_to_int")]))
+  try assert_fault([.I64], two.append(.ReturnCallRef("pair_to_int")), "needs 1 more values")
+  try assert_valid([.I64], [.LocalGet(0), .ReturnCall("f")])
+  try assert_fault([.I64], [.ReturnCall("f")], "needs 1 more values")
+  try assert_valid([.Anyref], two.append(.StructNew("Pair")))
+  try assert_fault([.Anyref], [.LocalGet(0), .StructNew("Pair")], "needs 1 more values")
+}
+
+test "a fault is reported as one of the compiler" {
+  message := internal_error_message("Wasm stack check", "function f: a body ends with 0 values")
+  try assert.ok(message.starts_with("internal compiler error: the Wasm stack check"), message)
+  try assert.str_contains(message, "function f: a body ends with 0 values")
+  try assert.str_contains(message, "not a mistake in your program")
+}
+
+test "message of an unexpected program" {
+  message := unexpected_program_message("monomorphization", "unresolved contract call for P.eq")
+  try assert.ok(message.starts_with("internal compiler error: monomorphization"), message)
+  try assert.str_contains(message, "unresolved contract call for P.eq")
+  try assert.str_contains(message, "not a mistake in your program")
 }

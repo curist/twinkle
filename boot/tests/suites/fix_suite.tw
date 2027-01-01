@@ -1,11 +1,10 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.mono_type.{MonoType}
-use compiler.query.analyze
-use lib.json
+use compiler.query.analysis_diag.{fixes_to_json}
 use lib.lsp.code_action as code_action
-use lib.source.diagnostics as diag
 use lib.source.diagnostics.{DiagKind}
 use lib.source.report as report
 use lib.source.span
@@ -48,7 +47,7 @@ pub fn suite() runner.Suite {
     .test(
       "fixes: missing variants produces one fix with arm-text edits",
       fn() {
-        fixes := diag.fixes(missing_variants_kind(), source)
+        fixes := missing_variants_kind().fixes(source)
         try assert.equal(fixes.len(), 1)
         fix := fixes[0]
         try assert.equal(fix.title, "add missing arms: .Circle, .UnitSquare")
@@ -63,17 +62,17 @@ pub fn suite() runner.Suite {
     .test(
       "fixes_to_json: serializes fixes into the data.fixes shape",
       fn() {
-        data := analyze.fixes_to_json(diag.fixes(missing_variants_kind(), source))
+        data := fixes_to_json(missing_variants_kind().fixes(source))
         json_data := case data {
           .Some(j) => j,
           .None => return assert.fail("expected Some(data)"),
         }
-        fixes := try json.decode(json_data, json.field("fixes", json.list(json.raw())))
+        fixes := try json.field("fixes", json.raw().list()).decode(json_data)
         try assert.equal(fixes.len(), 1)
-        title := try json.decode(fixes[0], json.field("title", json.string()))
+        title := try json.field("title", json.string()).decode(fixes[0])
         try assert.equal(title, "add missing arms: .Circle, .UnitSquare")
-        edits := try json.decode(fixes[0], json.field("edits", json.list(json.raw())))
-        start := try json.decode(edits[0], json.field("start", json.int()))
+        edits := try json.field("edits", json.raw().list()).decode(fixes[0])
+        start := try json.field("start", json.int()).decode(edits[0])
         try assert.equal(start, 21)
         .Ok
       },
@@ -85,13 +84,13 @@ pub fn suite() runner.Suite {
           title: "remove unused import `foo`",
           edits: [report.FixEdit.{ start: 0, end: 15, replacement: "" }],
         }
-        data := case analyze.fixes_to_json([fix]) {
+        data := case fixes_to_json([fix]) {
           .Some(j) => j,
           .None => return assert.fail("expected Some(data)"),
         }
-        fixes := try json.decode(data, json.field("fixes", json.list(json.raw())))
+        fixes := try json.field("fixes", json.raw().list()).decode(data)
         try assert.equal(fixes.len(), 1)
-        title := try json.decode(fixes[0], json.field("title", json.string()))
+        title := try json.field("title", json.string()).decode(fixes[0])
         try assert.equal(title, "remove unused import `foo`")
         .Ok
       },
@@ -100,16 +99,16 @@ pub fn suite() runner.Suite {
       "fix_actions: builds a quickfix from data.fixes",
       fn() {
         index := line_index.new(source)
-        data := case analyze.fixes_to_json(diag.fixes(missing_variants_kind(), source)) {
+        data := case fixes_to_json(missing_variants_kind().fixes(source)) {
           .Some(j) => j,
           .None => return assert.fail("expected data"),
         }
-        diag_json := json.object([json.kv("message", .Str("non-exhaustive match"))])
+        diag_json := json.object([("message", .Str("non-exhaustive match"))])
         actions := code_action.fix_actions("file:///a.tw", index, [.{ shown: diag_json, data }])
         try assert.equal(actions.len(), 1)
-        title := try json.decode(actions[0], json.field("title", json.string()))
+        title := try json.field("title", json.string()).decode(actions[0])
         try assert.equal(title, "add missing arms: .Circle, .UnitSquare")
-        kind := try json.decode(actions[0], json.field("kind", json.string()))
+        kind := try json.field("kind", json.string()).decode(actions[0])
         try assert.equal(kind, "quickfix")
         .Ok
       },

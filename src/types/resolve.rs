@@ -94,7 +94,6 @@ impl Resolver {
         resolver.resolve_type_references();
         resolver.resolve_function_signatures();
         resolver.resolve_extern_function_signatures();
-        resolver.detect_circular_aliases();
 
         if !resolver.errors.is_empty() {
             Err(resolver.errors)
@@ -282,7 +281,13 @@ impl Resolver {
 
         // First: resolve aliases in topological (dependency) order
         let alias_names: HashSet<&str> = alias_decls.iter().map(|d| d.name.as_str()).collect();
-        let sorted_aliases = topo_sort_aliases(&alias_decls, &alias_names);
+        let (sorted_aliases, circular_aliases) = topo_sort_aliases(&alias_decls, &alias_names);
+        for decl in circular_aliases {
+            self.errors.push(TypeError::CircularTypeAlias {
+                name: decl.name.clone(),
+                span: decl.span,
+            });
+        }
         for decl in sorted_aliases {
             if let Some(&type_id) = type_ids.get(&decl.name)
                 && let Ok(def) = self.resolve_type_def(decl)
@@ -742,90 +747,6 @@ impl Resolver {
             _ => self.resolve_type(ty),
         }
     }
-
-    //
-    // Circular Alias Detection
-    //
-
-    fn detect_circular_aliases(&mut self) {
-        // For each type alias, check if it eventually refers back to itself
-        // Use DFS with a visited set to detect cycles
-
-        let type_names: Vec<String> = self.type_decls.keys().cloned().collect();
-
-        for type_name in type_names {
-            let decl = match self.type_decls.get(&type_name) {
-                Some(d) => d,
-                None => continue,
-            };
-
-            // Only check aliases
-            if !matches!(&decl.definition, AstTypeDef::Alias { .. }) {
-                continue;
-            }
-
-            let mut visited = HashSet::new();
-            visited.insert(type_name.clone());
-
-            if self.is_circular_alias(&type_name, &mut visited) {
-                // Stage0 does not preserve qualified type names in aliases such as
-                // `pub type I64View = i64view_mod.I64View`; by the time circular
-                // alias detection runs, the imported target can look like a
-                // self-alias. The self-hosted compiler handles this correctly;
-                // keep stage0 permissive for these stdlib buffer re-exports so
-                // it can bootstrap the boot compiler.
-                //
-                // TODO: this hard-coded allowlist is a bootstrap hack — a user
-                // type named U8View/I64View/F64View would silently bypass
-                // circular-alias detection, and any new stdlib view type must be
-                // added here. The real fix is to preserve qualified names through
-                // stage0 alias resolution so re-exports like `pub type X = mod.X`
-                // aren't mistaken for self-aliases; then this can be deleted.
-                if matches!(type_name.as_str(), "U8View" | "I64View" | "F64View") {
-                    continue;
-                }
-
-                self.errors.push(TypeError::CircularTypeAlias {
-                    name: type_name.clone(),
-                    span: decl.span,
-                });
-            }
-        }
-    }
-
-    fn is_circular_alias(&self, type_name: &str, visited: &mut HashSet<String>) -> bool {
-        let type_id = match self.type_env.lookup_type(type_name) {
-            Some(id) => id,
-            None => return false,
-        };
-
-        let def = match self.type_env.get_def(type_id) {
-            Some(d) => d,
-            None => return false,
-        };
-
-        match def {
-            TypeDef::Alias { target, .. } => {
-                // Check if target refers to a type in the visited set
-                if let MonoType::Named {
-                    type_id: target_id, ..
-                } = target
-                    && let Some(target_def) = self.type_env.get_def(*target_id)
-                {
-                    let target_name = target_def.name();
-                    if visited.contains(target_name) {
-                        return true; // Circular!
-                    }
-
-                    // Recursively check if the target is circular
-                    visited.insert(target_name.to_string());
-                    return self.is_circular_alias(target_name, visited);
-                }
-                false
-            }
-            _ => false, // Not an alias
-        }
-    }
 }
 
 /// Collect all type names referenced by an AST type annotation.
@@ -852,11 +773,13 @@ fn collect_type_refs<'a>(ty: &'a AstType, out: &mut Vec<&'a str>) {
 }
 
 /// Topological sort of alias declarations by their dependencies on other aliases.
-/// Circular aliases are already rejected by `detect_circular_aliases`, so this is a DAG.
+/// The second list has the aliases that are left over, in source order: each of them needs
+/// itself or another one that does, so it has no meaning. A type of another module is a qualified name,
+/// `module.Type`, and so never one of `alias_names`, also if its last part is the same.
 fn topo_sort_aliases<'a>(
     alias_decls: &[&'a TypeDecl],
     alias_names: &HashSet<&str>,
-) -> Vec<&'a TypeDecl> {
+) -> (Vec<&'a TypeDecl>, Vec<&'a TypeDecl>) {
     // Build adjacency: alias name -> set of alias names it depends on
     let mut deps: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut decl_map: HashMap<&str, &'a TypeDecl> = HashMap::new();
@@ -868,7 +791,9 @@ fn topo_sort_aliases<'a>(
             collect_type_refs(ty, &mut refs);
             let alias_deps: Vec<&str> = refs
                 .into_iter()
-                .filter(|r| alias_names.contains(r) && *r != decl.name.as_str())
+                .filter(|r| {
+                    alias_names.contains(r) && !decl.type_params.iter().any(|p| p.name == *r)
+                })
                 .collect();
             deps.insert(decl.name.as_str(), alias_deps);
         }
@@ -924,5 +849,11 @@ fn topo_sort_aliases<'a>(
         }
     }
 
-    result
+    let sorted: HashSet<&str> = result.iter().map(|d| d.name.as_str()).collect();
+    let circular = alias_decls
+        .iter()
+        .filter(|d| !sorted.contains(d.name.as_str()))
+        .copied()
+        .collect();
+    (result, circular)
 }

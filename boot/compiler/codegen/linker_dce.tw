@@ -4,6 +4,7 @@
 //! reached from the final export surface. This catches runtime helpers, codegen intrinsics,
 //! and host imports that the Core IR DCE cannot see because they are introduced by codegen.
 
+use compiler.codegen.refs.{functions_in}
 use compiler.codegen.wasm_ir.{Instr}
 
 /// The symbols found so far. `queue` has them in the order they were found; the caller goes
@@ -24,19 +25,18 @@ pub fn add(state: Reached, sym: String) Reached {
   }
 }
 
+/// Add those of `more`, which were found after these.
+pub fn add_all(state: Reached, more: Reached) Reached {
+  for sym in more.queue {
+    state = .add(sym)
+  }
+  state
+}
+
 /// Add the functions that `instrs` refer to.
 pub fn add_targets(state: Reached, instrs: Vector<Instr>) Reached {
-  for instr in instrs {
-    state = case instr {
-      .Call(sym) => state.add(sym),
-      .ReturnCall(sym) => state.add(sym),
-      .RefFunc(sym) => state.add(sym),
-      .If(_, then_body, else_body) => state.add_targets(then_body).add_targets(else_body),
-      .Block(_, _, body) => state.add_targets(body),
-      .Loop(_, _, body) => state.add_targets(body),
-      _ => state,
-    }
+  for sym in functions_in(instrs) {
+    state = .add(sym)
   }
-
   state
 }

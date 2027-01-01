@@ -1,0 +1,57 @@
+//! Names of the module as C identifiers.
+
+use lib.query.keys.{hash_text}
+
+/// The C identifier for `sym`. Others never matter, so a new function cannot change it. If C does not
+/// allow `sym` itself, the identifier ends with a hash, because `a.b` and `a_b` must not become the
+/// same. If two did all the same, clang would refuse the second one.
+pub fn c_name(sym: String) String {
+  name := identifier(sym)
+  if name == sym {
+    sym
+  } else {
+    "${name}_${(hash_text(sym) & 0xFFFFFFFF).to_hex()}"
+  }
+}
+
+/// `sym` with each character that C does not allow in a name made into `_`.
+pub fn identifier(sym: String) String {
+  out := ""
+  start := 0
+  for b, i in sym.utf8_bytes() {
+    if b.to_int() >= 0x80 and b.to_int() < 0xC0 {
+      // The rest of a character outside of ASCII.
+      start = i + 1
+    } else if !(b.is_alnum() or b == '_') {
+      out = "${out}${sym.slice(start, i)}_"
+      start = i + 1
+    }
+  }
+  if start == 0 {
+    sym
+  } else {
+    "${out}${sym.slice(start, sym.len())}"
+  }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "a name for C" {
+  for (sym, name) in [
+    ("", ""),
+    ("some_name1", "some_name1"),
+    ("a.b", "a_b"),
+    ("a → b", "a___b"),
+    ("→", "_"),
+    ("é!é", "___"),
+    ("x𝄞", "x_"),
+  ] {
+    try assert.equal(identifier(sym), name)
+  }
+}
+
+test "names that differ in what C does not allow stay different" {
+  names := ["a_b", "a.b", "a b", "aéb", "a→b"].map(c_name)
+  try assert.equal(names.unique().len(), names.len())
+}

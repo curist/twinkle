@@ -1,4 +1,5 @@
-//! Programs that stage0 compiled wrongly once, with what they print.
+//! Programs that stage0 compiled wrongly once, or that use what the compiler itself relies on, with
+//! what they print.
 //!
 //! The programs run in the JavaScript runtime of the project (`run_wasm_file.mjs` under `deno`),
 //! since the faults only showed there: the module was valid, and trapped or gave a wrong value.
@@ -687,6 +688,12 @@ job.await()
 }
 
 #[test]
+fn one_task_runs_at_once() {
+    let source = "n := Task.parallelism()\nprintln(\"${n} ${Task.parallelism() + 1}\")";
+    assert_eq!(output_of("parallelism", source), "1 2");
+}
+
+#[test]
 fn a_function_without_a_result_type_can_call_only_itself() {
     let source = r#"
 fn stop(n: Int) {
@@ -1058,6 +1065,18 @@ pub fn shown(s: Second) String { "second ${s.n}" }
     );
 }
 
+/// The generic function is compiled for a closure with its own types, since one is passed to it.
+#[test]
+fn a_builtin_as_a_value_beside_a_closure() {
+    let source = r#"
+fn show_all(xs: Vector<Int>) Vector<String> { xs.map(Int.to_string) }
+fn mark_all(xs: Vector<Int>, s: String) Vector<String> { xs.map(fn(x) { "${s}${x}" }) }
+println(show_all([1, 2]).join(" "))
+println(mark_all([1, 2], "a").join(" "))
+"#;
+    assert_eq!(output_of("builtin-value", source), "1 2\na1 a2");
+}
+
 /// The boot compiler runs the same program in its own tests.
 #[test]
 fn a_void_payload_can_be_left_out() {
@@ -1086,5 +1105,168 @@ fn values_are_dropped_after_they_are_computed() {
 fn statements_end_where_they_cannot_go_on() {
     let source = include_str!("run/lines_and_statements.tw");
     let expected = include_str!("run/lines_and_statements.expected");
-    assert_eq!(output_of("lines-and-statements", source), expected.trim_end());
+    assert_eq!(
+        output_of("lines-and-statements", source),
+        expected.trim_end()
+    );
+}
+
+/// The end of these functions is never reached. What they give back is only known from a `return` before it.
+#[test]
+fn a_function_can_return_before_an_end_that_is_never_reached() {
+    let source = r#"
+fn stop_if(bad: Bool) {
+  if !bad {
+    return
+  }
+  error("stops")
+}
+
+fn half_or_stop(n: Int) {
+  if n % 2 == 0 {
+    return n / 2
+  }
+  error("odd")
+}
+
+stop_if(false)
+println("goes on")
+println("${half_or_stop(8) + 1}")
+"#;
+    assert_eq!(output_of("early-return", source), "goes on\n5");
+}
+
+#[test]
+fn an_arm_can_leave_the_function_or_give_a_variant() {
+    // The type of the first `.None` comes from the arm after it, and of the last one from the arm before.
+    let source = r#"
+fn half(n: Int) Int? { if n % 2 == 0 { .Some(n / 2) } else { .None } }
+fn f(xs: Vector<Int?>) Int? {
+  for x, i in xs {
+    found := case x {
+      .Some(n) => if n > 10 {
+        return .Some(n)
+      } else {
+        .None
+      },
+      _ => half(i),
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+fn g(x: Int?, known: Bool) Int? {
+  found := case x {
+    .Some(n) => if known {
+      half(n)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+  found
+}
+fn h(x: Int?, known: Bool) Int? {
+  found := case x {
+    .Some(n) => cond {
+      known => .None,
+      n > 3 => .Some(n),
+      _ => .None,
+    },
+    _ => half(6),
+  }
+  found
+}
+println("${h(.Some(4), true)} ${h(.Some(4), false)} ${h(.None, true)}")
+println("${g(.Some(4), true)} ${g(.Some(4), false)}")
+println("${f([.Some(3), .Some(12)])} ${f([.Some(3), .Some(4)])} ${f([.Some(3), .None, .None])}")
+"#;
+    assert_eq!(
+        output_of("arm-leaves-or-variant", source),
+        "None Some(4) Some(3)\nSome(2) None\nSome(12) None Some(1)"
+    );
+}
+
+/// Stage0 makes no program with tests. What only they import is not even read, so it may be
+/// something that only the boot compiler knows.
+#[test]
+fn tests_are_left_out_with_their_imports() {
+    let main = r#"
+use shapes
+println("${shapes.area(2)}")
+"#;
+    let shapes = r#"
+use native
+use sizes.{scale, unit}
+
+pub fn area(test: Int) Int { test * scale }
+
+test "the area" {
+  defer println("never")
+  n := try [area(1)].first()
+  try native.check(n, unit)
+}
+"#;
+    let native = "extern \"c\" m from \"math.h\" { fn floor(x: Float) Float }";
+    let sizes = "pub scale := 3\npub unit := 1";
+    let modules = [
+        ("main", main),
+        ("shapes", shapes),
+        ("native", native),
+        ("sizes", sizes),
+    ];
+    assert_eq!(output_of_modules("test-blocks", &modules), "6");
+}
+
+/// Each version of a generic function has its own closures, also if their types name no type parameter.
+#[test]
+fn closures_in_generic_functions() {
+    let source = include_str!("run/closures_in_generic_functions.tw");
+    assert_eq!(
+        output_of("closures-in-generic-functions", source),
+        "4 3 ab\n[1, 2] [true, false] [x, y]\n[7] [z]\none 1 4 2.5\n[5, 5] [t, t]"
+    );
+}
+
+/// The compiler defers calls that give a `Result`, as `defer fs.remove_all(folder)`.
+#[test]
+fn a_defer_drops_a_result_or_option() {
+    let source = r#"
+fn res(name: String) Result<Void, String> {
+  println("deferred ${name}")
+  .Err("lost")
+}
+
+fn opt(name: String) Int? {
+  println("deferred ${name}")
+  .Some(1)
+}
+
+fn work(early: Bool) Result<Int, String> {
+  defer res("a")
+  defer opt("b")
+  defer if early { res("early") } else { res("late") }
+  if early {
+    return .Err("early")
+  }
+  println("body")
+  .Ok(1)
+}
+
+case work(false) {
+  .Ok(n) => println("ok ${n}"),
+  .Err(e) => println("err ${e}"),
+}
+case work(true) {
+  .Ok(n) => println("ok ${n}"),
+  .Err(e) => println("err ${e}"),
+}
+"#;
+    assert_eq!(
+        output_of("deferred-results", source),
+        "body\ndeferred late\ndeferred b\ndeferred a\nok 1\n\
+         deferred early\ndeferred b\ndeferred a\nerr early"
+    );
 }

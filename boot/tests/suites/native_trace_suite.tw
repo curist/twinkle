@@ -1,0 +1,201 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.c.names.{c_name}
+use lib.debug.bytes.{push_uleb}
+use lib.debug.function_key.{key_of}
+use lib.debug.native_calls.{CallTable}
+use lib.debug.native_positions
+use lib.debug.native_trace
+use lib.debug.section.{LineEntry}
+use lib.source.report.{RenderConfig}
+
+fn number(out: Vector<Byte>, n: Int, size: Int) Vector<Byte> {
+  for i in 0..size {
+    out = .append(Byte.from_int(n >> 8 * i & 0xff).unwrap_or('\0'))
+  }
+  out
+}
+
+fn numbers(ns: Vector<Int>) Vector<Byte> {
+  ns.fold([], fn(out, n) { push_uleb(out, n) })
+}
+
+// The table that the assembler makes of the one in `call_table_suite`, for a program with
+// `outer` at 1000 to 1100, which contains `inner`, and `other` at 900 to 1000, before the table.
+fn table() CallTable {
+  // The last two lines are the calls in units of 2 bytes: 10 units and 3 lines on, and
+  // 5 units and 4 lines on in the inlined call 2.
+  outer := numbers(
+    [100, 8, 2]
+      .concat([0, 0, 0, 1, 4, 1])
+      .append(2)
+      .concat([10 * 8 + 3])
+      .concat([5 * 8 + 7, 4 * 4 + 1, 2]),
+  )
+
+  // Its last instruction is a call.
+  other := numbers([100, 0, 1, 0, 0, 2, 1, 50 * 8 + 5])
+  records := 16 + 2 * 4
+  names := records + outer.len() + other.len()
+  out := number([], names + 3 * 6, 4)
+  out = number(out, 2, 4)
+  out = number(out, names, 4)
+  out = number(out, 2, 4)
+  out = number(out, 1000 - 5000, 4)
+  out = number(out, 900 - 5000, 4)
+  out = .concat(outer).concat(other)
+  for name in names_in_order {
+    out = number(out, key(name), 6)
+  }
+  .{ address: 5000, bytes: out }
+}
+
+names_in_order := ["outer", "inner", "other"]
+
+// The key of a function in the module `main`.
+fn key(name: String) Int {
+  key_of(c_name("user__$main::${name}"))
+}
+
+fn at(line: Int, name: String) String {
+  "${key(name)}:${line}"
+}
+
+fn calls(t: CallTable, address: Int) Vector<String> {
+  t
+    .places(address)
+    .map(fn(p) {
+      "${p.function}:${p.line}"
+    })
+}
+
+fn test_places() Result<Void, String> {
+  t := table()
+  try assert.equal(calls(t, 1020), [at(3, "outer")])
+  try assert.equal(calls(t, 1030), [at(7, "inner"), at(4, "outer")])
+
+  // No call returns to these.
+  for address in [1001, 1019, 1021, 1099, 1101, 5000, 0] {
+    try assert.equal(calls(t, address), [])
+  }
+  .Ok
+}
+
+fn test_last_call() Result<Void, String> {
+  // The call at the end of `other` returns to the first instruction of `outer`.
+  assert.equal(calls(table(), 1000), [at(5, "other")])
+}
+
+fn test_frame() Result<Void, String> {
+  t := table()
+  for address in [900, 999, 1000, 1007] {
+    try assert.equal(t.has_frame(address), .Some(false))
+  }
+  for address in [1008, 1099] {
+    try assert.equal(t.has_frame(address), .Some(true))
+  }
+  for address in [899, 1100] {
+    try assert.equal(t.has_frame(address), .None)
+  }
+  .Ok
+}
+
+fn line(offset: Int, line: Int) LineEntry {
+  .{ offset, origin: 0, line, column: 3, width: 2 }
+}
+
+fn in_one_run(things: Vector<Int>, f: fn(Vector<Int>) Vector<Byte>) Vector<Vector<Byte>> {
+  [f(things)]
+}
+
+fn positions() Vector<Byte> {
+  native_positions.encode(
+    "/no/such/folder",
+    [.{ path: "main.tw", function: "" }],
+    [
+      .{ name: "user__$main::outer", lines: [line(2, 2), line(4, 4)] },
+      .{ name: "user__$main::inner", lines: [line(6, 9)] },
+      .{ name: "user__$main::other", lines: [line(2, 6)] },
+    ],
+    in_one_run,
+  )
+}
+
+fn test_positions() Result<Void, String> {
+  p := try native_positions.decode(positions()).ok_or("does not decode")
+  try assert.equal(p.root, "/no/such/folder")
+  try assert.equal(p.origins.len(), 1)
+  found := p.functions_with([key("other"), key("nobody"), key("inner")])
+  try assert.equal(
+    found.map(fn(f) { f.function.name }),
+    ["user__$main::inner", "user__$main::other"],
+  )
+  try assert.equal(found.map(fn(f) { f.key }), [key("inner"), key("other")])
+  assert.is_true(found[0].function.lines == [line(6, 9)])
+}
+
+// Each name shares its start with the one before.
+fn test_names() Result<Void, String> {
+  names := ["user__$b::x", "user__$a::f<Int>", "user__$a::f", "user__$a::f.fn1", "user__$a::g"]
+  functions := names.map(fn(name) {
+    native_positions.FunctionLines.{ name, lines: [] }
+  })
+  bytes := native_positions.encode("", [], functions, in_one_run)
+
+  // Also with the one before in another run.
+  each := native_positions.encode(
+    "",
+    [],
+    functions,
+    fn(things, f) {
+      things.map(fn(i) {
+        f([i])
+      })
+    },
+  )
+  try assert.equal(each, bytes)
+  p := try native_positions.decode(bytes).ok_or("does not decode")
+  for name in names {
+    found := p.functions_with([key_of(c_name(name))])
+    try assert.equal(found.map(fn(f) { f.function.name }), [name])
+  }
+  .Ok
+}
+
+fn shown(overflow: Int, returns: Vector<Int>) Vector<String> {
+  config := RenderConfig.{ color: false }
+  text := native_trace.render(
+    positions(),
+    [table()],
+    .{ message: "stack overflow", overflow, returns },
+    config,
+  )
+  text.lines().filter(fn(l) { l.starts_with("  at ") }).map(fn(l) { l.trim() })
+}
+
+fn test_render() Result<Void, String> {
+  inner := "at inner (main.tw:9:3)"
+  outer := "at outer (main.tw:4:3)"
+  first := "at outer (main.tw:2:3)"
+  try assert.equal(shown(0, [77, 1030, 1020]), [inner, outer, first])
+
+  // `outer` has its frame at 1050, so the first address means nothing, and at 1004 it has not.
+  try assert.equal(shown(1050, [1020, 1030]), [inner, outer])
+  try assert.equal(shown(1004, [1020, 1030]), [first, inner, outer])
+
+  // In a function that is not in the table, with and without a frame.
+  try assert.equal(shown(7000, [1020, 1020, 1030]), [first, inner, outer])
+  assert.equal(shown(7000, [1020, 1030]), [first, inner, outer])
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("native_trace")
+    .test("finds the calls that an address returns to", test_places)
+    .test("finds a call that is the last instruction", test_last_call)
+    .test("knows from where on a function has a frame", test_frame)
+    .test("reads the positions of functions", test_positions)
+    .test("keeps names that share their start", test_names)
+    .test("names the functions, and drops the one without a frame", test_render)
+}

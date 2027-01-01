@@ -1,0 +1,516 @@
+//! Connections of the tests to themselves, with ports that the system chooses. No test needs something to take a certain
+//! time: where a time has to be over, nothing else can happen until then. How times, answers and turns of the system follow each other is in
+//! tools/native/system/waits.c, with a system that is made up.
+
+use @std.net
+use @std.net.{Conn, Listener, NetError}
+use @std.testing.assert as assert
+use @std.testing as runner
+
+// So long that only a mistake gets there.
+far := 600000
+
+// More than any system keeps for a reader that does not read.
+too_MUCH := 64000000
+
+fn text(bytes: Vector<Byte>) String {
+  String.from_utf8(bytes).unwrap()
+}
+
+fn outcome<T>(result: Result<T, NetError>) String {
+  case result {
+    .Ok(_) => "ok",
+    .Err(e) => "${e}",
+  }
+}
+
+fn listener() Listener {
+  net.listen("127.0.0.1", 0).unwrap()
+}
+
+// All programs of the machine get their ports from one row, and it comes round when somebody uses many. Then macOS gives one that is in use here
+// also to a program that listens on "::", and the clients of that one can come to us. Our own connection ends with the listener.
+fn belong_together(a: Conn, b: Conn) Result<Void, String> {
+  sent := a.write("both ends".utf8_bytes(), far)
+  came := b.read(9, far).map(text)
+  if sent.is_err() or came != .Ok("both ends") {
+    return .Err("another program has connected to the port of this test: ${outcome(sent)}, ${came}")
+  }
+  .Ok
+}
+
+// Runs `work` with both sides of a new connection.
+fn with_pair(work: fn(Conn, Conn) Result<Void, String>) Result<Void, String> {
+  l := listener()
+  accepted := Task.spawn(fn() { l.accept().unwrap() })
+  a := net.connect("127.0.0.1", l.port(), far).unwrap()
+  b := accepted.await()
+  l.stop()
+  try belong_together(a, b)
+  result := work(a, b)
+  a.close()
+  b.close()
+  result
+}
+
+fn read_all(c: Conn) Vector<Byte> {
+  all: Vector<Byte> = []
+  for true {
+    more := c.read(65536, far).unwrap()
+    if more.is_empty() {
+      break
+    }
+    all = .concat(more)
+  }
+  all
+}
+
+// Exactly so many bytes, or an error if the end comes before.
+fn read_exactly(c: Conn, n: Int) Vector<Byte> {
+  got: Vector<Byte> = []
+  for got.len() < n {
+    more := c.read(n - got.len(), far).unwrap()
+    if more.is_empty() {
+      error("the end came after ${got.len()} of ${n} bytes")
+    }
+    got = .concat(more)
+  }
+  got
+}
+
+// How many bytes come until the end, with the first and the last one.
+fn count_all(c: Conn) (Int, String) {
+  total := 0
+  first := ""
+  last := ""
+  for true {
+    more := c.read(65536, far).unwrap()
+    case more.last() {
+      .Some(byte) => {
+        if total == 0 {
+          first = text([more[0]])
+        }
+        last = text([byte])
+        total = total + more.len()
+      },
+      .None => break,
+    }
+  }
+  (total, "${first}${last}")
+}
+
+// Starts a task that says when it begins, for `until_they_wait`.
+fn start<T>(begun: Channel<Bool>, work: fn() T) Task<T> {
+  Task.spawn(fn() {
+    _ := begun.send(true)
+    work()
+  })
+}
+
+// Until `count` tasks have begun. Most of them wait then, but the tests must hold for one that comes later as well.
+fn until_they_wait(begun: Channel<Bool>, count: Int) Void {
+  for _ in 0..count {
+    begun.recv().unwrap()
+  }
+  Task.yield()
+}
+
+fn numbered(n: Int) Vector<Byte> {
+  collect i in 0..n {
+    Byte.from_int(i % 251).unwrap()
+  }
+}
+
+pub fn suite() runner.Suite {
+  with_little_data()
+    .test(
+      "each of several writes stays in one piece",
+      fn() {
+        with_pair(fn(a, b) {
+          // So much that no system takes one of them at once: each writer has to wait in the middle.
+          size := 16000000
+          writers := collect n in 0..3 {
+            Task.spawn(fn() { a.write(Vector.make(size, Byte.from_int(n).unwrap()), far) })
+          }
+          closer := Task.spawn(fn() {
+            results := writers.map(fn(w) { outcome(w.await()) })
+            a.close()
+            results
+          })
+
+          // Each byte is the number of its writer. Nobody knows which of them came first.
+          order: Vector<Int> = []
+          total := 0
+          for true {
+            more := b.read(65536, far).unwrap()
+            if more.is_empty() {
+              break
+            }
+
+            // What is read at once is from one writer, or from two where one ends and the next one begins.
+            for at in [0, more.len() - 1] {
+              piece := (total + at) / size
+              if piece == order.len() {
+                order = .append(more[at].to_int())
+              }
+              try assert.equal(more[at].to_int(), order[piece])
+            }
+            total = total + more.len()
+          }
+          try assert.equal(total, 3 * size)
+          try assert.equal(order.sort(), [0, 1, 2])
+          assert.equal(closer.await(), ["ok", "ok", "ok"])
+        })
+      },
+    )
+    .test(
+      "both sides talk at the same time",
+      fn() {
+        with_pair(fn(a, b) {
+          sent := numbered(200000)
+          ways := collect side in [(a, b), (b, a)] {
+            (from, to) := side
+            writer := Task.spawn(fn() { from.write(sent, far) })
+            reader := Task.spawn(fn() { read_exactly(to, sent.len()) == sent })
+            (writer, reader)
+          }
+          for way in ways {
+            (writer, reader) := way
+            try assert.equal(outcome(writer.await()), "ok")
+            try assert.is_true(reader.await())
+          }
+          .Ok
+        })
+      },
+    )
+    .test(
+      "a write waits for a slow reader",
+      fn() {
+        with_pair(fn(a, b) {
+          written := Cell.new(false)
+          begun: Channel<Bool> = Channel.new()
+          writer := start(
+            begun,
+            fn() {
+              result := a.write(
+                "<".utf8_bytes().concat(Vector.make(too_MUCH, 'x')).concat(">".utf8_bytes()),
+                far,
+              )
+              written.set(true)
+              a.close()
+              outcome(result)
+            },
+          )
+          until_they_wait(begun, 1)
+          try assert.is_false(written.get())
+          (total, ends) := count_all(b)
+          try assert.equal(writer.await(), "ok")
+          try assert.equal(total, too_MUCH + 2)
+          assert.equal(ends, "<>")
+        })
+      },
+    )
+    .test(
+      "a write that takes too long closes the connection",
+      fn() {
+        with_pair(fn(a, b) {
+          try assert.equal(outcome(a.write(Vector.make(too_MUCH, 'x'), 1)), "timeout")
+
+          // With the shortest time, because a connection that is still open would let both wait: nobody reads or writes there.
+          try assert.equal(outcome(a.write([1], 1)), "the connection is closed")
+          try assert.equal(outcome(a.read(1, 1)), "the connection is closed")
+
+          // The other side gets a part, and then an end or an error.
+          got := 0
+          for true {
+            case b.read(65536, far) {
+              .Ok(more) => if more.is_empty() {
+                break
+              } else {
+                got = got + more.len()
+              },
+              .Err(e) => {
+                try assert.equal("${e}", "the connection is closed")
+                break
+              },
+            }
+          }
+          assert.is_true(got < too_MUCH)
+        })
+      },
+    )
+    .test(
+      "a peer that closes early ends a write",
+      fn() {
+        with_pair(fn(a, b) {
+          writer := Task.spawn(fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) })
+          try assert.equal(b.read(1, far).map(text), .Ok("x"))
+          b.close()
+          try assert.equal(writer.await(), "the connection is closed")
+          assert.equal(outcome(a.write([1], far)), "the connection is closed")
+        })
+      },
+    )
+    .test(
+      "closing wakes a read, a write and an accept",
+      fn() {
+        l := listener()
+        begun: Channel<Bool> = Channel.new()
+        accepts := collect _ in 0..3 {
+          start(begun, fn() { l.accept().is_none() })
+        }
+        until_they_wait(begun, 3)
+        l.stop()
+        for task in accepts {
+          try assert.is_true(task.await())
+        }
+        try assert.is_true(l.accept().is_none())
+        with_pair(fn(a, b) {
+          waits := [
+            start(begun, fn() { outcome(a.read(1, far)) }),
+            start(begun, fn() { outcome(a.read(1, far)) }),
+            start(begun, fn() { outcome(a.write(Vector.make(too_MUCH, 'x'), far)) }),
+          ]
+          until_they_wait(begun, 3)
+
+          // The large write has begun, and will not end. This one is behind it.
+          try assert.equal(b.read(1, far).map(text), .Ok("x"))
+          waits = .append(
+            start(
+              begun,
+              fn() {
+                outcome(a.write([1], far))
+              },
+            ),
+          )
+          until_they_wait(begun, 1)
+          a.close()
+          for task in waits {
+            try assert.equal(task.await(), "the connection is closed")
+          }
+          .Ok
+        })
+      },
+    )
+}
+
+/// Without the tests that send more than a system takes at once. So a collection at every allocation takes no time here.
+pub fn with_little_data() runner.Suite {
+  runner
+    .suite("stdlib net")
+    .test(
+      "a message cut at every position",
+      fn() {
+        message := "zwölf Bytes!".utf8_bytes()
+        for cut in 0..message.len() + 1 {
+          try with_pair(fn(a, b) {
+            a.write(message[0..cut], far).unwrap()
+
+            // Read before the rest is sent, so that the two parts cannot arrive as one.
+            first := read_exactly(b, cut)
+            a.write(message[cut..message.len()], far).unwrap()
+            a.close()
+            try assert.equal(first, message[0..cut])
+            assert.equal(first.concat(read_all(b)), message)
+          })
+        }
+        .Ok
+      },
+    )
+    .test(
+      "a read gives no more than was asked for, and keeps the rest",
+      fn() {
+        with_pair(fn(a, b) {
+          a.write("abcdef".utf8_bytes(), far).unwrap()
+          a.close()
+          got: Vector<String> = []
+          for true {
+            more := b.read(1, far).unwrap()
+            if more.is_empty() {
+              break
+            }
+            got = .append(text(more))
+          }
+          try assert.equal(got, ["a", "b", "c", "d", "e", "f"])
+
+          // The end stays the end.
+          assert.equal(b.read(1, far), .Ok([]))
+        })
+      },
+    )
+    .test(
+      "a peer that closes ends a read",
+      fn() {
+        with_pair(fn(a, b) {
+          b.close()
+          assert.equal(a.read(10, far), .Ok([]))
+        })
+      },
+    )
+    .test(
+      "a time that is over changes nothing",
+      fn() {
+        with_pair(fn(a, b) {
+          for ms in [0, 1, -1] {
+            try assert.equal(outcome(a.read(10, ms)), "timeout")
+          }
+
+          // One waits behind another one, and its time is over first.
+          longer := Task.spawn(fn() { text(a.read(1, far).unwrap()) })
+          shorter := Task.spawn(fn() { outcome(a.read(1, 1)) })
+          try assert.equal(shorter.await(), "timeout")
+          b.write("xyz".utf8_bytes(), far).unwrap()
+          try assert.equal(longer.await(), "x")
+          assert.equal(a.read(10, far).map(text), .Ok("yz"))
+        })
+      },
+    )
+    .test(
+      "what is there already is no timeout",
+      fn() {
+        with_pair(fn(a, b) {
+          b.write("here".utf8_bytes(), far).unwrap()
+          try assert.equal(a.read(1, far).map(text), .Ok("h"))
+          assert.equal(a.read(10, 0).map(text), .Ok("ere"))
+        })
+      },
+    )
+    .test(
+      "readers at once get what they asked for",
+      fn() {
+        with_pair(fn(a, b) {
+          got: Channel<String> = Channel.bounded(10)
+          begun: Channel<Bool> = Channel.new()
+          for _ in 0..10 {
+            start(begun, fn() { got.send(text(a.read(1, far).unwrap())) })
+          }
+          until_they_wait(begun, 10)
+          b.write("abcdefghij".utf8_bytes(), far).unwrap()
+
+          // Whoever gets nothing because another one got too much learns that this is all.
+          b.close()
+          all := collect _ in 0..10 {
+            got.recv().unwrap()
+          }
+          assert.equal(all.sort().join(""), "abcdefghij")
+        })
+      },
+    )
+    .test(
+      "many connections at once",
+      fn() {
+        l := listener()
+        server := Task.spawn(fn() {
+          for true {
+            case l.accept() {
+              .Some(conn) => Task.spawn(fn() {
+                conn.write(read_exactly(conn, 4), far).unwrap()
+                conn.close()
+              }),
+              .None => break,
+            }
+          }
+        })
+
+        // All are open before the first one says anything.
+        conns := collect _ in 0..200 {
+          net.connect("127.0.0.1", l.port(), far).unwrap()
+        }
+        clients := collect conn, n in conns {
+          Task.spawn(fn() {
+            conn.write("${1000 + n}".utf8_bytes(), far).unwrap()
+            text(read_all(conn))
+          })
+        }
+        for task, n in clients {
+          try assert.equal(task.await(), "${1000 + n}")
+        }
+        for conn in conns {
+          conn.close()
+        }
+        l.stop()
+        server.await()
+        .Ok
+      },
+    )
+    .test(
+      "a connection of before never means a new one",
+      fn() {
+        l := listener()
+        old := net.connect("127.0.0.1", l.port(), far).unwrap()
+        old_other := l.accept().unwrap()
+        old.close()
+        old_other.close()
+        new := net.connect("127.0.0.1", l.port(), far).unwrap()
+        new_other := l.accept().unwrap()
+        old.close()
+        old_other.close()
+        try assert.equal(outcome(old.write([1], far)), "the connection is closed")
+        new.write("new".utf8_bytes(), far).unwrap()
+        got := new_other.read(10, far).map(text)
+        new.close()
+        new_other.close()
+        l.stop()
+        assert.equal(got, .Ok("new"))
+      },
+    )
+    .test(
+      "a port has one listener, and none after it stopped",
+      fn() {
+        l := listener()
+        try assert.is_true(l.port() > 0)
+        try assert.equal(outcome(net.listen("127.0.0.1", l.port())), "the address is in use")
+        port := l.port()
+        l.stop()
+        l.stop()
+        try assert.equal(l.port(), port)
+        try assert.equal(outcome(net.connect("127.0.0.1", port, far)), "connection refused")
+        again := net.listen("127.0.0.1", port)
+        again.unwrap().stop()
+        .Ok
+      },
+    )
+    .test(
+      "a connection that nobody accepted ends with the listener",
+      fn() {
+        l := listener()
+        a := net.connect("127.0.0.1", l.port(), far).unwrap()
+        l.stop()
+        ended := case a.read(1, far) {
+          .Ok(bytes) => bytes.is_empty(),
+          .Err(.Closed) => true,
+          .Err(_) => false,
+        }
+        a.close()
+        assert.is_true(ended)
+      },
+    )
+    .test(
+      "names are looked up",
+      fn() {
+        l := net.listen("localhost", 0).unwrap()
+        a := net.connect("localhost", l.port(), far).unwrap()
+        b := l.accept().unwrap()
+        a.write("found".utf8_bytes(), far).unwrap()
+        got := b.read(10, far).map(text)
+        a.close()
+        b.close()
+        l.stop()
+        try assert.equal(got, .Ok("found"))
+        assert.equal(outcome(net.connect("a".repeat(70), 1, far)), "there is no host of this name")
+      },
+    )
+    .test(
+      "what is no host and no port",
+      fn() {
+        try assert.equal(outcome(net.listen("", 0)), "a host is a name or an address, not ''")
+        try assert.equal(
+          outcome(net.connect("a\0b", 1, 1)),
+          "a host is a name or an address, not 'a\0b'",
+        )
+        try assert.equal(outcome(net.listen("127.0.0.1", -1)), "there is no port -1")
+        try assert.equal(outcome(net.connect("127.0.0.1", 0, 1)), "there is no port 0")
+        assert.equal(outcome(net.connect("127.0.0.1", 65536, 1)), "there is no port 65536")
+      },
+    )
+}

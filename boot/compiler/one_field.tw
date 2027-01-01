@@ -1,0 +1,318 @@
+//! A record with one field is its field.
+//!
+//! `type Address = .{ at: Int }` keeps an address and a size apart while a program is checked. When
+//! it runs, nobody can tell whether there is an object: a record cannot change, and `==` compares it
+//! like its field (see `monomorphize.compared_by_field`). So there is none, anywhere. A value of
+//! such a type is the value of the field in variables, parameters, results, other records, vectors,
+//! enums and closures, for both backends.
+//!
+//! The type alone decides, once for the whole program. Every pass after `replace` sees an `Int`
+//! where the source says `Address`, so none of them needs a rule of its own.
+//!
+//! A type stays a record if replacing it by its field would never end, as for
+//! `type Tree = .{ children: Vector<Tree> }`, also if the way back to it goes through other types
+//! with one field. An enum or a record with more fields ends the way: with
+//! `type Expr = .{ kind: Kind }` and `type Kind = { Number(Int), Negative(Expr) }`, an `Expr` is a
+//! `Kind`, and a `Negative` holds a `Kind`.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Binding, bind_all}
+use compiler.core_ir.{Param}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.opt.analysis.{map_bodies}
+use compiler.resolver.{ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam}
+use compiler.type_util.{subst_type_params, type_parts}
+
+// The field of such a record. `declared` is its type as the program has it, and `ty` what is there
+// instead of the record, without any such record in it. The parameters of the record occur in both.
+type Field = .{ params: Vector<ResolvedTypeParam>, declared: MonoType, ty: MonoType }
+
+/// The records that are their field, by the number of the type.
+pub type OneFieldRecords = .{ fields: Dict<Int, Field> }
+
+/// The records of the program that are their field.
+pub fn one_field_records(env: ResolvedEnv) OneFieldRecords {
+  declared := OneFieldRecords.{ fields: Dict.new() }
+
+  for entry in env.types {
+    case entry.def {
+      .Some(.Record(_, params, fields)) => if fields.len() == 1 {
+        ty := env.expand_aliases(fields[0].ty)
+        declared.fields[entry.id.id] = .{ params, declared: ty, ty }
+      },
+      _ => {},
+    }
+  }
+
+  ending: Dict<Int, Field> = Dict.new()
+
+  for id, field in declared.fields {
+    if !declared.leads_back(id) {
+      ending[id] = field
+    }
+  }
+
+  r := OneFieldRecords.{ fields: ending }
+
+  for id, field in ending {
+    field.ty = r.in_full(field.ty)
+    r.fields[id] = field
+  }
+
+  r
+}
+
+// Whether the record `id` turns up again where it and all others with one field are replaced. This
+// ends, because the checker refuses types that contain themselves with ever larger arguments.
+fn leads_back(declared: OneFieldRecords, id: Int) Bool {
+  seen: Dict<String, Bool> = Dict.new()
+  pending := [declared.fields[id].unwrap().ty]
+
+  for pending.len() > 0 {
+    ty := pending[pending.len() - 1]
+    pending = .drop_last()
+    key := ty.type_key()
+
+    if seen.has(key) {
+      continue
+    }
+
+    seen[key] = true
+
+    case ty {
+      .Named(tid, args) => {
+        if tid.id == id {
+          return true
+        }
+
+        case declared.fields[tid.id] {
+          .Some(field) => pending = .append(subst_type_params(field.ty, field.params, args)),
+          .None => pending = .concat(args),
+        }
+      },
+      _ => pending = .concat(type_parts(ty)),
+    }
+  }
+
+  false
+}
+
+// Like `of`, while the types of the fields may still have such records in them.
+fn in_full(r: OneFieldRecords, ty: MonoType) MonoType {
+  case ty {
+    .Named(tid, args) => case r.fields[tid.id] {
+      .Some(field) => r.in_full(subst_type_params(field.ty, field.params, args)),
+      .None => ty.map_parts(fn(part) { r.in_full(part) }),
+    },
+    _ => ty.map_parts(fn(part) { r.in_full(part) }),
+  }
+}
+
+pub fn has(r: OneFieldRecords, tid: TypeId) Bool {
+  r.fields.has(tid.id)
+}
+
+/// The type that the field of `ty` is declared with, if values of type `ty` are their field.
+pub fn declared_field(r: OneFieldRecords, ty: MonoType) MonoType? {
+  case ty {
+    .Named(tid, args) => {
+      field := try r.fields[tid.id]
+      .Some(subst_type_params(field.declared, field.params, args))
+    },
+    _ => .None,
+  }
+}
+
+fn field_of(r: OneFieldRecords, ty: MonoType) MonoType? {
+  case ty {
+    .Named(tid, args) => {
+      field := try r.fields[tid.id]
+      .Some(subst_type_params(field.ty, field.params, args))
+    },
+    _ => .None,
+  }
+}
+
+/// `ty` as the program has it when it runs.
+pub fn of(r: OneFieldRecords, ty: MonoType) MonoType {
+  if !r.occurs_in(ty) {
+    return ty
+  }
+
+  // The arguments go first, so the result has no such record in it either.
+  inner := ty.map_parts(fn(part) { r.of(part) })
+  r.field_of(inner).unwrap_or(inner)
+}
+
+fn occurs_in(r: OneFieldRecords, ty: MonoType) Bool {
+  case ty {
+    .Named(tid, args) => r.has(tid) or args.len() > 0 and args.any(fn(a) { r.occurs_in(a) }),
+    .Vector(inner) => r.occurs_in(inner),
+    .Dict(k, v) => r.occurs_in(k) or r.occurs_in(v),
+    .Function(params, ret) => r.occurs_in(ret) or params.any(fn(p) { r.occurs_in(p) }),
+    .Optional(inner) => r.occurs_in(inner),
+    .Result(ok, err) => r.occurs_in(ok) or r.occurs_in(err),
+    _ => false,
+  }
+}
+
+/// The types of a program after `replace`. The records that are their field have no definition any
+/// more, so a pass that still meets one stops the compiler.
+pub fn without_records(r: OneFieldRecords, env: ResolvedEnv) ResolvedEnv {
+  for entry, i in env.types {
+    if r.has(entry.id) {
+      env.types[i].def = .None
+      continue
+    }
+
+    def: ResolvedTypeDef = case entry.def {
+      .Some(.Record(name, params, fields)) => .Record(
+        name,
+        params,
+        collect f in fields {
+          f.ty = r.of(f.ty)
+          f
+        },
+      ),
+      .Some(.Sum(name, params, variants)) => .Sum(
+        name,
+        params,
+        collect v in variants {
+          v.fields = .map(fn(ty) { r.of(ty) })
+          v
+        },
+      ),
+      .Some(.Alias(name, params, target)) => .Alias(name, params, r.of(target)),
+      .None => continue,
+    }
+    env.types[i].def = .Some(def)
+  }
+
+  env
+}
+
+/// Use the field in place of the record in the whole program.
+pub fn replace(r: OneFieldRecords, m: AnfModule) AnfModule {
+  m.functions = collect f in m.functions {
+    r.in_function(f)
+  }
+  m.global_monos = r.of_each(m.global_monos)
+
+  for id, ext in m.extern_imports {
+    ext.param_tys = .map(fn(ty) { r.of(ty) })
+    ext.return_ty = .map(fn(ty) { r.of(ty) })
+    m.extern_imports[id] = ext
+  }
+
+  m
+}
+
+fn of_each(r: OneFieldRecords, types: Dict<Int, MonoType>) Dict<Int, MonoType> {
+  out := types
+
+  for id, ty in types {
+    if r.occurs_in(ty) {
+      out[id] = r.of(ty)
+    }
+  }
+
+  out
+}
+
+fn in_function(r: OneFieldRecords, f: AnfFunctionDef) AnfFunctionDef {
+  f.params = collect p in f.params {
+    Param.{ local: p.local, ty: r.of(p.ty) }
+  }
+  f.return_ty = r.of(f.return_ty)
+  f.op_result_mono = r.of_each(f.op_result_mono)
+
+  if r.has_work(f.body) {
+    f.body = r.in_body(f.body)
+  }
+
+  f
+}
+
+// Whether something in `expr` has to change. Most functions have nothing to do with such records,
+// and are not made again.
+fn has_work(r: OneFieldRecords, expr: AnfExpr) Bool {
+  for true {
+    case expr {
+      .Let(_, op, _, rest) => {
+        if r.is_changed(op) {
+          return true
+        }
+
+        expr = rest
+      },
+      _ => return false,
+    }
+  }
+
+  false
+}
+
+fn is_changed(r: OneFieldRecords, op: AnfOp) Bool {
+  case op {
+    .AIf(_, a, b) => r.has_work(a) or r.has_work(b),
+    .AMatch(_, arms) => arms.any(fn(arm) { r.has_work(arm.body) }),
+    .ALoop(body) => r.has_work(body),
+    .ADefer(body) => r.has_work(body),
+    .ARecord(tid, _) => r.has(tid),
+    .ARecordGet(_, _, tid) => r.has(tid),
+    .ARecordUpdate(_, _, _, tid) => r.has(tid),
+    .AIndex(_, _, _, ty) => r.occurs_in(ty),
+    .AWrapAnyref(_, ty) => r.occurs_in(ty),
+    .AUnwrapAnyref(_, ty) => r.occurs_in(ty),
+    .ACall(_, _) => false,
+    .ABinOp(_, _, _, _) => false,
+    .AUnOp(_, _, _) => false,
+    .AMakeClosure(_, _) => false,
+    .AVariant(_, _, _) => false,
+    .AArrayLit(_) => false,
+    .AInit(_) => false,
+    .AAssign(_, _) => false,
+    .AGlobalSet(_, _) => false,
+  }
+}
+
+fn in_body(r: OneFieldRecords, expr: AnfExpr) AnfExpr {
+  done: Vector<Binding> = []
+  rest := expr
+
+  for true {
+    case rest {
+      .Let(local, op, sp, after) => {
+        done = .append(.{ local, op: r.in_op(op), sp })
+        rest = after
+      },
+      _ => break,
+    }
+  }
+
+  bind_all(done, rest)
+}
+
+// The operands are evaluated already, and a record has no other field that would be left out.
+fn in_op(r: OneFieldRecords, op: AnfOp) AnfOp {
+  case op {
+    .ARecord(tid, fields) => if r.has(tid) {
+      .AInit(fields[0].value)
+    } else {
+      op
+    },
+    .ARecordGet(record, _, tid) => if r.has(tid) {
+      .AInit(record)
+    } else {
+      op
+    },
+    .ARecordUpdate(_, _, value, tid) => if r.has(tid) {
+      .AInit(value)
+    } else {
+      op
+    },
+    .AIndex(base, index, kind, ty) => .AIndex(base, index, kind, r.of(ty)),
+    .AWrapAnyref(a, ty) => .AWrapAnyref(a, r.of(ty)),
+    .AUnwrapAnyref(a, ty) => .AUnwrapAnyref(a, r.of(ty)),
+    _ => map_bodies(op, fn(body) { r.in_body(body) }),
+  }
+}

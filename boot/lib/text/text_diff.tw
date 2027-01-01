@@ -72,7 +72,7 @@ fn changed_lines(texts: Texts, whole: Pair, ends: SameEnds) Pair {
   }
 
   // The line break belongs to the line.
-  rest = 0.max(rest - 1)
+  rest = Int.max(0, rest - 1)
   .{
     old_start: start,
     old_end: whole.old_end - rest,
@@ -239,4 +239,112 @@ fn is_same_line(texts: Texts, old_lines: Vector<Int>, new_lines: Vector<Int>, x:
   }
 
   true
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+/// Where the part of `marked` between two `§` was in `old`, as that part and all of `old` that
+/// stands for it.
+fn found(old: String, marked: String) (String, Int)? {
+  parts := marked.split("§")
+  start := parts[0].len()
+  new := parts.join("")
+  same := try same_text_around(old, new, start, start + parts[1].len())
+  text := new.slice(same.start, same.end)
+
+  if old.slice(same.old_start, same.old_start + text.len()) != text {
+    error("`${text}` is not in the old text at ${same.old_start}")
+  }
+
+  .Some((text, same.old_start))
+}
+
+fn numbered(from: Int, to: Int) String {
+  (collect i in from..to {
+    "line ${i}\n"
+  }).join("")
+}
+
+test "one change" {
+  try assert.equal(found("a b c", "a b §c§"), .Some(("a b c", 0)))
+  try assert.equal(found("a b c", "§a§ X c"), .Some(("a ", 0)))
+  try assert.equal(found("a b c", "a X §c§"), .Some((" c", 3)))
+  try assert.equal(found("a b c", "a §X§ c"), .None)
+  try assert.equal(found("", "§X§"), .None)
+}
+
+test "a part that is only in one piece now" {
+  try assert.equal(found("a b", "§ab§"), .None)
+  try assert.equal(found("foo", "§foob§"), .None)
+}
+
+test "lines between two changes" {
+  old := "a\nb\nc\nd\ne\n"
+  try assert.equal(found(old, "X\nb\n§c§\nd\nX\n"), .Some(("b\nc\nd\n", 2)))
+  try assert.equal(found(old, "new\na\nb\n§c§\nd\n"), .Some(("a\nb\nc\nd\n", 0)))
+  try assert.equal(found(old, "X\nc\n§d§\nX\n"), .Some(("c\nd\n", 4)))
+  try assert.equal(found(old, "a1\nb\n§new§\nc\nd1\ne\n"), .None)
+}
+
+test "a changed line between two others" {
+  old := "a\nb\none two three\nc\nd"
+  new := "X\nb\none 2 §three§\nc\nX"
+  try assert.equal(found(old, new), .Some((" three\n", 11)))
+  try assert.equal(found(old, "X\nb\none §2§ three\nc\nX"), .None)
+}
+
+test "a part over the end of the unchanged lines" {
+  try assert.equal(found("a\nb\nc\nd\n", "X\n§b\nX§\nd\nX"), .None)
+}
+
+test "characters that share their first bytes" {
+  try assert.equal(found("é b", "è §b§").map(fn(f) { f._1 }), .Some(2))
+}
+
+test "too many changed lines" {
+  lines := max_changed_lines / 2
+  old := "first\n${numbered(0, lines)}middle\nlast\n"
+  new := "First\n${numbered(1000, 1000 + lines - 4)}§middle§\nLast\n"
+  try assert.is_some(found(old, new))
+  more := "First\n${numbered(1000, 1000 + lines - 3)}§middle§\nLast\n"
+  try assert.is_none(found(old, more))
+
+  // The ends need no search.
+  try assert.is_some(found("start ${old}", "§start§ ${more.replace("§", "")}"))
+}
+
+test "random lines" {
+  random := Cell.new(1)
+  next := fn(below: Int) {
+    random.update(fn(n) { (n * 1103515245 + 12345) % 2147483648 })
+    random.get() / 65536 % below
+  }
+  some := fn() {
+    collect _ in 0..next(12) {
+      "${next(4)}\n"
+    }
+  }
+
+  // `found` compares what it is told with the old text.
+  answers := 0
+
+  for _ in 0..2000 {
+    old := some()
+    new := some().append("2\n")
+    at := next(new.len())
+    marked := collect line, i in new {
+      if i == at {
+        "§${line}§"
+      } else {
+        line
+      }
+    }
+
+    if found(old.join(""), marked.join("")).is_some() {
+      answers = .inc()
+    }
+  }
+
+  try assert.is_true(answers > 500)
 }

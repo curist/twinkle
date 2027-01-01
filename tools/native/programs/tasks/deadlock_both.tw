@@ -1,0 +1,9 @@
+// One waits for a channel and one for a task.
+use @std.time
+
+c: Channel<Int> = Channel.new()
+t := Task.spawn(fn() Int {
+  time.sleep(1)
+  c.recv().unwrap_or(0)
+})
+println(t.await())

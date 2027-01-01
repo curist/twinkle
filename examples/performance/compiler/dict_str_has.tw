@@ -4,7 +4,7 @@
 // generic string equality + HAMT traversal).
 //
 //   target/twk run examples/performance/compiler/dict_str_has.tw
-use @std.date
+use @std.time
 
 fn bench(n: Int) {
   keys: Vector<String> = collect i in range(n) {
@@ -16,7 +16,7 @@ fn bench(n: Int) {
     d = .set(k, 1)
   }
 
-  t0 := date.now()
+  t0 := time.now()
   idx := 0
   hits := 0
 
@@ -24,11 +24,11 @@ fn bench(n: Int) {
     idx = (idx + 40503) % n
 
     if d.has(keys[idx]) {
-      hits = hits + 1
+      hits = .inc()
     }
   }
 
-  dt := date.now() - t0
+  dt := time.now() - t0
   println("${n}\t${dt}\t${hits}")
 }
 

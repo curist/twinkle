@@ -1,0 +1,533 @@
+use @std.testing.assert
+
+// Short forms, as `.Dot` or `.{ x: 1 }`, whose type is given by another part of the same
+// expression. The order of the parts must not matter. Also the arms that are suggested for
+// a `case` that does not cover every variant: they must type check as they are.
+
+use compiler.checker
+use compiler.parser
+use lib.source.diagnostics.{DiagKind}
+use tests.helpers.codegen_harness
+use tests.helpers.programs
+
+header: String =
+  \\use @std.proc
+  \\type Shape = { Circle(Float), Rect(Float, Float), Dot }
+  \\type Point = .{ x: Int, y: Int }
+  \\type Pair<A> = .{ first: A, second: Int }
+  \\type Tree<A> = { Leaf, Node(A, Vector<Tree<A>>) }
+  \\fn inc(n: Int) Int { n + 1 }
+  \\fn same<A>(x: A, y: A) A { if inc(1) == 2 { x } else { y } }
+  \\fn equal<A: Eq>(x: A, y: A) Bool { x == y }
+  \\fn stop() Never { error("stop") }
+  \\fn code(s: Shape) Int { case s { .Circle(r) => if r == 1.0 { 1 } else { 9 }, .Rect(_, _) => 2, .Dot => 3 } }
+  \\yes := inc(1) == 2
+  \\one := inc(0)
+  \\dot := Shape.Dot
+  \\
+
+fn diagnostics(source: String) Vector<DiagKind> {
+  parsed := parser.parse(source, 0)
+
+  if parsed.diagnostics.len() > 0 {
+    return parsed.diagnostics
+  }
+
+  resolved := programs.base_env.resolve(parsed.value)
+  resolved.diagnostics.concat(checker.check(parsed.value, resolved.env, false).diagnostics)
+}
+
+// `body` gives `value`, an `Int`, both at top level and in a function.
+fn assert_gives(body: String, value: String, expected: Int) Result<Void, String> {
+  for program in [
+    "${body}\nproc.exit(${value})\n",
+    "fn run() Int {\n${body}\n${value}\n}\nproc.exit(run())\n",
+  ] {
+    case codegen_harness.run_exit_code(header.concat(program)) {
+      .Ok(got) => if got != expected {
+        return .Err("exit code ${got}, not ${expected}: ${program}")
+      },
+      .Err(message) => return .Err("${message}: ${program}"),
+    }
+  }
+
+  .Ok
+}
+
+// `code` gets the errors `expected`: the source text that each points at, and a part of its
+// message.
+fn assert_errors(code: String, expected: Vector<(String, String)>) Result<Void, String> {
+  source := "type Shape = { Circle(Float), Rect(Float, Float), Dot }\ntype Point = .{ x: Int, y: Int }\nfn id<A>(x: A) A { x }\nyes := 1 < 2\n".concat(
+    code,
+  )
+  found := collect d in diagnostics(source) {
+    span := d.span()
+    (source.slice(span.start(), span.end()), d.message())
+  }
+
+  matches := found.len() == expected.len()
+
+  for (at, message), i in found {
+    if i < expected.len() and (at != expected[i]._0 or !message.contains(expected[i]._1)) {
+      matches = false
+    }
+  }
+
+  if matches {
+    .Ok
+  } else {
+    .Err("${found}, not ${expected}: ${code}")
+  }
+}
+
+unknown_dot: String = "nothing here tells the type of `.Dot`"
+
+// `source` with the first suggested fix applied.
+fn apply_fix(source: String) Result<String, String> {
+  found := diagnostics(source)
+
+  if found.len() != 1 or found[0].fixes(source).len() != 1 {
+    return .Err("expected one error with a fix: ${source}")
+  }
+
+  edits := found[0].fixes(source)[0].edits.sort_by(fn(a, b) { b.start.compare(a.start) })
+
+  for edit in edits {
+    source = .slice(0, edit.start).concat(edit.replacement).concat(
+      source.slice(edit.end, source.len()),
+    )
+  }
+
+  .Ok(source)
+}
+
+// The program ends with the exit code `expected`.
+fn assert_exits(source: String, expected: Int) Result<Void, String> {
+  got := try codegen_harness.run_exit_code("use @std.proc\n".concat(source))
+
+  if got == expected {
+    .Ok
+  } else {
+    .Err("exit code ${got}, not ${expected}: ${source}")
+  }
+}
+
+// `functions` define `make`, a function without a result annotation that gives an `Option` of
+// its first argument. Uses at two types stand before or after them.
+fn assert_generic(functions: String) Result<Void, String> {
+  for uses in [
+    "a: String? = make(\"s\")\nb: Int? = make(4)\nproc.exit(a.unwrap_or(\"\").len() * 10 + b.unwrap_or(0))",
+    "a := make(\"s\")\nb := make(4)\nfn run() Int { a.unwrap_or(\"\").len() * 10 + b.unwrap_or(0) }\nproc.exit(run())",
+    "fn first() String { r: String? = make(\"s\")\n r.unwrap_or(\"\") }\nfn second() Int { r: Int? = make(4)\n r.unwrap_or(0) }\nproc.exit(first().len() * 10 + second())",
+    "fn first<A>(x: A) A? { make(x) }\nfn second<C>(x: C) C? { make(x) }\nproc.exit(first(\"s\").unwrap_or(\"\").len() * 10 + second(4).unwrap_or(0))",
+  ] {
+    try assert_exits("one := 1\n${functions}\n${uses}\n", 14)
+    try assert_exits("one := 1\n${uses}\n${functions}\n", 14)
+  }
+
+  .Ok
+}
+
+test "any element of a vector literal gives the type" {
+  for elems in [
+    "Shape.Circle(1.0), .Rect(2.0, 3.0), .Dot",
+    ".Circle(1.0), Shape.Rect(2.0, 3.0), .Dot",
+    ".Circle(1.0), .Rect(2.0, 3.0), Shape.Dot",
+    ".Circle(1.0), { .Rect(2.0, 3.0) }, dot",
+  ] {
+    try assert_gives("xs := [${elems}]", "code(xs[0]) * 100 + code(xs[1]) * 10 + code(xs[2])", 123)
+  }
+
+  try assert_gives("xs := [Point.{ x: 1, y: 2 }, .{ x: 3, y: 4 }]", "xs[0].y + xs[1].x", 5)
+  try assert_gives("xs := [.{ x: 1, y: 2 }, Point.{ x: 3, y: 4 }]", "xs[0].y + xs[1].x", 5)
+  try assert_gives("xs := [.Some(4), Option.None]", "xs[0].unwrap_or(0)", 4)
+  try assert_gives("xs := [Option.None, .Some(4)]", "xs[1].unwrap_or(0)", 4)
+  try assert_gives(
+    "xs := [.Err(\"no\"), Result.Ok(4)]",
+    "xs[1].unwrap_or(0) + xs[0].unwrap_or(1)",
+    5,
+  )
+  try assert_gives("xs := [.Dot, if yes { .Circle(1.0) } else { .Dot }, dot]", "code(xs[1])", 1)
+}
+
+test "the type can be given for a part inside" {
+  for elems in [
+    "[Shape.Dot], [.Circle(1.0)]",
+    "[.Dot], [Shape.Circle(1.0)]",
+    "[.Dot], [.Circle(1.0)], [], [dot]",
+  ] {
+    try assert_gives("xs := [${elems}]", "code(xs[0][0]) * 10 + code(xs[1][0])", 31)
+  }
+
+  for elems in [
+    ".Some(.Dot), Option.Some(Shape.Circle(1.0))",
+    "Option.Some(.Dot), .Some(Shape.Circle(1.0))",
+    "Option.Some(.Dot), .None, .Some(dot)",
+  ] {
+    try assert_gives("xs := [${elems}]", "code(xs[0].unwrap_or(.Circle(1.0)))", 3)
+  }
+
+  for elems in [
+    ".{ first: .Dot, second: 4 }, Pair.{ first: dot, second: 5 }",
+    "Pair.{ first: .Dot, second: 4 }, .{ first: dot, second: 5 }",
+  ] {
+    try assert_gives("xs := [${elems}]", "code(xs[0].first) + xs[0].second", 7)
+  }
+
+  try assert_gives("xs := [(.Dot, 4), (Shape.Dot, 5)]", "code(xs[0]._0) + xs[0]._1", 7)
+  try assert_gives(
+    "xs := [.Node(.Dot, [.Leaf]), Tree.Node(dot, [])]",
+    "case xs[0] { .Node(s, rest) => code(s) + rest.len(), .Leaf => 0 }",
+    4,
+  )
+}
+
+test "any branch gives the type" {
+  for value in [
+    "if yes { .Dot } else { Shape.Circle(1.0) }",
+    "if yes { Shape.Dot } else { .Circle(1.0) }",
+    "if !yes { .Circle(1.0) } else if yes { .Dot } else { Shape.Circle(1.0) }",
+    "if yes { x := 1.0\n if x > 2.0 { .Circle(x) } else { .Dot } } else { dot }",
+    "case one { 1 => .Dot, 2 => { .Circle(1.0) }, _ => Shape.Circle(1.0) }",
+    "case one { 1 => Shape.Dot, _ => .Circle(1.0) }",
+    "cond { one == 1 => .Dot, yes => .Circle(2.0), _ => Shape.Circle(1.0) }",
+    "cond { one == 1 => Shape.Dot, _ => .Circle(1.0) }",
+    "[if yes { .Dot } else { .Circle(1.0) }, dot][0]",
+    "(collect i in 0..3 { if i == one { .Dot } else { dot } })[1]",
+    "if yes { [.Dot] } else { [dot] }[0]",
+  ] {
+    try assert_gives("s := ${value}", "code(s)", 3)
+  }
+}
+
+test "operands and arguments give each other's type" {
+  for value in [
+    ".Dot == dot",
+    "dot == .Dot",
+    "[.Dot, dot] == [dot, .Dot]",
+    "(.Dot, dot) == (dot, .Dot)",
+    ".Some(.Dot) == Option.Some(dot)",
+    "same(.Dot, dot) == same(dot, .Dot)",
+    "equal(.Dot, dot) and equal(dot, .Dot)",
+    "equal([.Some(.Dot)], [Option.Some(dot)])",
+    "[equal(.Some(1), Option.None)] == [false]",
+  ] {
+    try assert_gives("ok := ${value}", "if ok { 5 } else { 6 }", 5)
+  }
+}
+
+// The results of a function without a result annotation belong together, too.
+test "the results of a function give each other's type" {
+  for body in [
+    "if k > 0 { return .Dot }\n Shape.Circle(1.0)",
+    "if k > 0 { return Shape.Dot }\n .Circle(1.0)",
+    "for i in 0..3 { if i == k { return .Dot } }\n return Shape.Circle(1.0)",
+    "case k { 1 => .Dot, _ => dot }",
+  ] {
+    try assert_gives("f := fn(k: Int) { ${body} }", "code(f(1))", 3)
+    try assert_gives("xs := [1, 2].map(fn(k) { ${body} })", "code(xs[0])", 3)
+    program := "s := f(1)\nproc.exit(code(s))\nfn f(k: Int) { ${body} }\n"
+
+    case codegen_harness.run_exit_code(header.concat(program)) {
+      .Ok(3) => {},
+      .Ok(got) => try assert.fail("exit code ${got}, not 3: ${program}"),
+      .Err(message) => try assert.fail("${message}: ${program}"),
+    }
+  }
+
+  // The function that gives the type is only known after the expression.
+  for caller in [
+    "proc.exit(code([.Dot, late()][0]))\n",
+    "fn early() { xs := [.Dot, late()]\n xs }\nxs: Vector<Shape> = early()\nproc.exit(code(xs[0]))\n",
+  ] {
+    program := "${caller}fn late() { if one > 0 { dot } else { .Circle(1.0) } }\n"
+
+    case codegen_harness.run_exit_code(header.concat(program)) {
+      .Ok(3) => {},
+      .Ok(got) => try assert.fail("exit code ${got}, not 3: ${program}"),
+      .Err(message) => try assert.fail("${message}: ${program}"),
+    }
+  }
+}
+
+test "a part that never completes gives no type" {
+  try assert_gives("s := if yes { .Dot } else if one == 7 { stop() } else { dot }", "code(s)", 3)
+  try assert_gives("s := case one { 7 => stop(), 1 => .Dot, _ => dot }", "code(s)", 3)
+  try assert_gives("f := fn() { [stop(), .Dot, dot] }", "3", 3)
+}
+
+// The parts are evaluated in the order they are written in.
+test "evaluation order" {
+  try assert_gives(
+    \\seen := Cell.new(0)
+    \\note := fn(n: Int) Float { seen.set(seen.get() * 10 + n)
+    \\ 1.0 }
+    \\xs := [.Circle(note(1)), .Rect(note(2), note(3)), Shape.Circle(note(4))]
+    ,
+    "seen.get() - 1230 + xs.len() - 3",
+    4,
+  )
+}
+
+test "a type that nothing gives is reported once" {
+  for code in [
+    "xs := [.Dot]",
+    "xs := [.Dot, .Dot]",
+    "s := if yes { .Dot } else { .Dot }",
+    "s := id(.Dot)",
+    "xs := [Option.Some(.Dot)]",
+    "ok := .Dot == .Dot",
+    "xs := []\nxs = [.Dot]",
+    "f := fn() { return .Dot }",
+    "fn f() { [.Dot] }",
+  ] {
+    try assert_errors(code, [(".Dot", unknown_dot)])
+  }
+
+  try assert_errors(
+    "xs := [.{ x: 1, y: 2 }]",
+    [(".{ x: 1, y: 2 }", "nothing here tells the type of `.{ ... }`")],
+  )
+
+  for (code, help) in [
+    ("xs := [.Dot]", "name the type, as in `Shape.Dot`, or add a type annotation"),
+    ("xs := [.{ y: 1, x: 2 }]", "name the type, as in `Point.{ ... }`, or add a type annotation"),
+    ("xs := [.None]", "name the type, as in `Option.None`, or add a type annotation"),
+    ("xs := [.Other]", "name the type, as in `Type.Other`, or add a type annotation"),
+  ] {
+    found := diagnostics(
+      "type Shape = { Circle(Float), Dot }\ntype Point = .{ x: Int, y: Int }\n${code}",
+    )
+
+    if found.len() != 1 or found[0].help_lines() != [help] {
+      try assert.fail("unexpected help for ${code}")
+    }
+  }
+}
+
+test "errors point at the wrong part" {
+  mismatch := fn(expected: String, found: String) {
+    "type mismatch: expected ${expected}, found ${found}"
+  }
+
+  try assert_errors("xs := [Shape.Dot, 5, .Dot]", [("5", "found Int")])
+  try assert_errors("xs := [.Dot, Shape.Dot, 5]", [("5", "found Int")])
+  try assert_errors("xs := [.Circle(\"a\"), Shape.Dot]", [("\"a\"", mismatch("Float", "String"))])
+  try assert_errors("xs := [Shape.Dot, .Circle(\"a\")]", [("\"a\"", mismatch("Float", "String"))])
+  try assert_errors(
+    "s := if yes { .Circle(2) } else { Shape.Dot }",
+    [("2", mismatch("Float", "Int"))],
+  )
+  try assert_errors(
+    "s := if yes { .Dot } else { 5 }",
+    [(".Dot", "variant .Dot used where Int expected")],
+  )
+  try assert_errors(
+    "fn text<A: Stringify>(x: A) A { x }\ns := [text(.Dot), Shape.Dot]",
+    [(".Dot", "does not satisfy Stringify")],
+  )
+  try assert_errors(
+    "s := [.Circle(missing), Shape.Dot]",
+    [("missing", "undefined variable: missing")],
+  )
+  try assert_errors("xs := [.Oval, Shape.Dot]", [(".Oval", "unknown variant .Oval")])
+}
+
+// Nesting must not repeat the work for the inner parts at every level.
+test "deep nesting" {
+  first := ".Dot"
+  last := "Shape.Dot"
+
+  for _ in 0..40 {
+    first = "[if yes { ${first} } else { error(\"no\") }]"
+    last = "[${last}]"
+  }
+
+  try assert_errors("xs := [${first}, ${last}]\nok := ${first} == ${last}", [])
+}
+
+test "the body of a generic function gives its result type" {
+  try assert_generic("fn make<A>(x: A) { case one { 5 => .None, _ => Option.Some(x) } }")
+  try assert_generic("fn make<A>(x: A) { if one > 0 { Option.Some(x) } else { .None } }")
+  try assert_generic("fn make<A>(x: A) { if one > 0 { return .Some(x) }\n Option.None }")
+  try assert_generic(
+    "fn make<A>(x: A) { again(x, 2) }\nfn again<B>(x: B, n: Int) { if n == 0 { Option.Some(x) } else { again(x, n - 1) } }",
+  )
+  try assert_generic(
+    "fn make<A>(x: A) { ping(x, 3) }\nfn ping<A>(x: A, n: Int) { if n < one { Option.Some(x) } else { pong(x, n - 1) } }\nfn pong<B>(y: B, n: Int) { ping(y, n - 1) }",
+  )
+  try assert_generic(
+    "fn make<A>(x: A) { g := other\n g(x) }\nfn other<B>(x: B) { if one > 0 { Option.Some(x) } else { Option.None } }",
+  )
+}
+
+// The type parameter of a caller is not a type for the result of the function it calls. A
+// short form there has to be told by the body.
+test "a caller does not give a generic function its result type" {
+  some := "fn some<A>(x: A) { if yes { .Some(x) } else { .None } }"
+
+  for caller in [
+    "",
+    "fn wrap<A>(x: A) A? { some(1) }",
+    "fn wrap<A>(x: A) A? { some(Point.{ x: 1, y: 2 }) }",
+    "fn wrap<A>(x: A) A? { some(x) }\na := wrap(\"s\")",
+    "r: String? = some(\"s\")",
+    "a := some(1)\nb: String? = some(\"s\")",
+  ] {
+    expected := [(".Some(x)", "nothing here tells the type of `.Some`")]
+    try assert_errors("${some}\n${caller}", expected)
+    try assert_errors("${caller}\n${some}", expected)
+  }
+
+  try assert_errors(
+    "fn empty<A>(x: A) { .None }\nfn wrap<B>(x: B) B? { empty(x) }",
+    [(".None", "nothing here tells the type of `.None`")],
+  )
+
+  // The functions that use one with an error are not wrong because of it.
+  try assert_errors(
+    "fn wrap<A>(x: A) A? { other(x) }\nfn text() String? { other(\"s\") }\nfn other<B>(x: B) { empty(x) }\nfn empty<C>(x: C) { .None }",
+    [(".None", "nothing here tells the type of `.None`")],
+  )
+
+  try assert_errors(
+    "top := []\nfn wrap<B>(y: B) Vector<B> { top.append(y) }",
+    [("[]", "nothing here tells the type of `top`")],
+  )
+  try assert_exits(
+    "fn none<A>(x: A) { [] }\nfn f() Vector<Int> { none(1) }\nfn g() Vector<Int> { none(\"a\") }\nproc.exit(f().len() * 10 + g().append(1).len())\n",
+    1,
+  )
+  try assert_errors(
+    "fn f() { base }\nbase := \"a\"\ny: Int = f()\nx := f()",
+    [("f()", "type mismatch")],
+  )
+  try assert_errors("fn f<A>(x: A) Int { x }", [("x", "type mismatch")])
+}
+
+// Statements in an arm that ends in a short form can use what the other arms tell.
+test "statements in an arm use the types of other arms" {
+  for (short, named) in [
+    (
+      "for p in seen { n = n + p.x }\n .{ x: 1, y: 2 }",
+      "seen = .append(Point.{ x: 7, y: 8 })\n seen[0]",
+    ),
+    (
+      "n = seen.map(fn(p) { p.x }).len()\n .{ x: 1, y: 2 }",
+      "seen = .append(Point.{ x: 7, y: 8 })\n Point.{ x: 7, y: 8 }",
+    ),
+  ] {
+    for branch in [
+      "case one { 2 => { ${short} }, _ => { ${named} } }",
+      "cond { one == 2 => { ${short} }, _ => { ${named} } }",
+    ] {
+      try assert_gives("seen := []\nn := 0\nr := ${branch}", "r.x + n", 7)
+    }
+  }
+
+  for branch in [
+    "case one { 2 => { ys = .append(1)\n .None }, _ => { ys = .append(b)\n Option.Some(ys[0]) } }",
+    "cond { one == 2 => { ys = .append(1)\n .None }, _ => { ys = .append(b)\n Option.Some(ys[0]) } }",
+  ] {
+    try assert_gives("b: Byte = 5\nys := []\nr := ${branch}", "r.unwrap_or(9).to_int()", 5)
+  }
+}
+
+// Each level must not repeat the levels inside it.
+test "nested comparisons" {
+  code := ".Dot == .Dot"
+
+  for _ in 0..40 {
+    code = "(${code}) == yes"
+  }
+
+  try assert_errors("a := ${code}", [(".Dot", "nothing here tells the type of `.Dot`")])
+}
+
+test "suggested arms type check" {
+  types := "type Shape = { Circle(Float), Rect(Float, Float), Dot }\ntype Point = .{ x: Int, y: Int }\n"
+
+  for code in [
+    "fn f(s: Shape) Float { case s { .Circle(r) => r } }",
+    "fn f(s: Shape) Float { case s { .Circle(r) => (r * 2.0) } }",
+    "fn f(s: Shape) Float { case s { .Circle(r) => r, } }",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r, // note\n  }\n}",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r // note\n  }\n}",
+    "fn f(s: Shape) String { case s { .Circle(_) => \"c\" } }",
+    "fn f(s: Shape) String { \"<\${case s { .Circle(_) => \"c\" }}>\" }",
+    "fn f(s: Shape) Point { case s { .Circle(_) => .{ x: 1, y: 2 } } }",
+    "fn f(s: Shape) Point { case s { } }",
+    "fn f(s: Shape) { case s { .Circle(_) => println(\"c\") } }",
+    "fn f(s: Shape) Void { case s { .Circle(_) => {} } }",
+    "fn f(s: Shape) { a := case s { .Circle(r) => r }\n a }",
+    "fn f(s: Shape) { a := case s { .Circle(_) => [] }\n a.append(1) }",
+    "fn f<T>(s: Shape, x: T) T { case s { .Circle(_) => x } }",
+    "fn f<T>(s: Shape) T { case s { .Circle(_) => error(\"no\") } }",
+    "fn f(s: Shape) Int { case s { .Circle(r) => r }\n 1 }",
+    "fn f(b: Bool) Int { case b { true => 1 } }",
+    "fn f(x: Int?) Int { case x { .Some(v) => v } }",
+    "fn f(s: Shape) Shape { case s { .Dot => .Dot } }",
+    "fn f(s: Shape) { a := case s { .Dot => .Dot, .Circle(_) => s }\n a }",
+    "fn f(s: Shape) Float { (case s { .Circle(r) => (r) }) }",
+    "fn f(s: Shape) Float { ( (case s { .Circle(r) => r, } ) ) }",
+    "fn f(s: Shape) Float { 1.0 + (case s { .Circle(r) => r } // }\n ) }",
+    "fn f(s: Shape) Float { (case s { }) }",
+  ] {
+    fixed := try apply_fix(types.concat(code))
+    left := diagnostics(fixed)
+
+    if left.len() > 0 {
+      try assert.fail("${left[0].message()}: ${fixed}")
+    }
+  }
+
+  void_case := "fn f(s: Shape) Void { case s { .Circle(_) => {}, .Dot => {}, } }"
+
+  case try apply_fix(types.concat(void_case)) {
+    fixed => if !fixed.contains(".Rect(value0, value1) => {},") {
+      try assert.fail("expected an empty arm: ${fixed}")
+    },
+  }
+}
+
+// A line break ends `return`, so a value on the next line is missing there. That is the only
+// error, also if just the result type of the function tells the type of the value.
+test "a value on the line after return" {
+  missing := "expected Int, found Void"
+
+  for (code, message) in [
+    ("fn f(n: Int) Int { if n > 1 { return\n 5 }\n 1 }", missing),
+    ("fn f(n: Int) Int { if n > 1 { return }\n 1 }", missing),
+    ("fn f() Int { return\n 5 }", missing),
+    ("fn f() Int { for true { return\n 5 }\n 1 }", missing),
+    ("fn f(n: Int) Shape { if n > 1 { return\n .Dot }\n .Circle(1.0) }", "found Void"),
+    ("fn f(n: Int) Shape { for n > 1 { return\n .Dot }\n .Circle(1.0) }", "found Void"),
+    ("fn f() Shape { return\n .Dot }", "found Void"),
+    ("fn f(n: Int) Point { if n > 1 { return\n .{ x: 1, y: 2 } }\n .{ x: 1, y: 1 } }", "found Void"),
+    ("g := fn(n: Int) Shape { if n > 1 { return\n .Dot }\n .Circle(1.0) }", "found Void"),
+  ] {
+    try assert_errors(code, [("return", message)])
+
+    for d in diagnostics(
+      "type Shape = { Circle(Float), Dot }\ntype Point = .{ x: Int, y: Int }\n${code}",
+    ) {
+      help := d.help_lines().join("")
+
+      if !help.contains("line break ends") {
+        try assert.fail("no help for ${code}: ${help}")
+      }
+    }
+  }
+
+  // Another mistake there is still an error of its own.
+  try assert_errors(
+    "fn g(n: Int) Int { n }\nfn f(n: Int) Shape { if n > 1 { return\n g(\"a\") }\n .Dot }",
+    [("return", "found Void"), ("\"a\"", "expected Int, found String")],
+  )
+
+  // Without a result there is nothing to write after `return`.
+  try assert_errors(
+    "fn f(n: Int) Void { if n > 1 { return\n .Dot } }",
+    [(".Dot", "`.Dot` is dropped here, so nothing tells its type")],
+  )
+}

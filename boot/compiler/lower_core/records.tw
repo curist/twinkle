@@ -1,12 +1,12 @@
 //! Record construction and field access lowering.
 
 use compiler.ast as ast
-use compiler.ast.{Expr, punned_value}
+use compiler.ast.{Expr}
 use compiler.contracts.{BuiltinContract}
-use compiler.core_ir.{CoreExpr, FieldId, FieldInit, FuncId, GlobalId, MatchArm}
-use compiler.lower_core.calls.{builtin_type_name, resolve_user_method_target, variant_from_tag}
+use compiler.core_ir.{CoreExpr, FieldId, FieldInit, GlobalId, MatchArm}
+use compiler.lower_core.calls.{builtin_type_name, variant_from_tag}
 use compiler.lower_core.closures.{make_function_value}
-use compiler.lower_core.context.{ExprOut, LowerCtx, unexpected}
+use compiler.lower_core.context.{ExprOut, FoundFunc, LowerCtx, unexpected}
 use compiler.lower_core.helpers.{extract_type_name_expr, return_expr, variant_pattern, void_expr}
 use compiler.lower_core.types.{
   find_field_index, find_field_index_in_type, find_variant_index, resolve_type_id, type_id_from_mono,
@@ -81,7 +81,7 @@ pub fn lower_record_fields(
         ctx = r.ctx
       },
       .None => {
-        r := lower_expr_fn(ctx, punned_value(entry))
+        r := lower_expr_fn(ctx, entry.punned_value())
         fields = .append(.{ field, value: r.expr })
         ctx = r.ctx
       },
@@ -134,7 +134,6 @@ pub fn lower_field(
               .Some(.Sum(_, _, variants)) => return make_function_value(
                 ctx,
                 ty,
-                "__from_tag_value",
                 [],
                 s,
                 fn(args, ret) { variant_from_tag(ctx, tid, variants, args[0], ret, s) },
@@ -154,23 +153,18 @@ pub fn lower_field(
         .None => {},
       }
 
-      fn_name: String? = case ctx.env.lookup_method(name, field_name) {
-        .Some(n) => .Some(n),
-        .None => {
-          // For extern namespaces, try direct qualified lookup
-          qualified := "${name}.${field_name}"
+      // For an extern block, the name with that of the block is bound.
+      function := ctx.env
+        .lookup_method(name, field_name)
+        .or_else(fn() { ctx.env.function_bindings["${name}.${field_name}"] })
 
-          case ctx.env.lookup_function(qualified) {
-            .Some(_) => .Some(qualified),
-            .None => .None,
+      case function {
+        .Some(id) => {
+          found := ctx.find_func(id)
+          case found.func_id {
+            .Some(fid) => return .{ expr: .{ kind: .GlobalFunc(fid), ty, span: s }, ctx: found.ctx },
+            .None => {},
           }
-        },
-      }
-
-      case fn_name {
-        .Some(fn_name) => case ctx.func_table[fn_name] {
-          .Some(fid) => return .{ expr: .{ kind: .GlobalFunc(fid), ty, span: s }, ctx },
-          .None => {},
         },
         .None => {
           // Check for an imported module-level value binding.
@@ -238,17 +232,19 @@ fn lower_enum_tag(
   .{ expr: .{ kind: .Match(scrutinee, arms), ty, span: s }, ctx }
 }
 
-fn lookup_method_value_target(ctx: LowerCtx, receiver_ty: MonoType, method_name: String) FuncId? {
+fn lookup_method_value_target(ctx: LowerCtx, receiver_ty: MonoType, method_name: String) FoundFunc {
   case builtin_type_name(receiver_ty) {
     .Some(type_name) => case ctx.builtins.try_method_id(type_name, method_name) {
-      .Some(fid) => return .Some(fid),
+      .Some(fid) => return .{ func_id: .Some(fid), ctx },
       .None => {},
     },
     .None => {},
   }
 
-  target_name := resolve_user_method_target(ctx.env, receiver_ty, method_name, method_name)
-  ctx.func_table[target_name]
+  case ctx.env.method_of(receiver_ty, method_name) {
+    .Some(id) => ctx.find_func(id),
+    .None => .{ func_id: .None, ctx },
+  }
 }
 
 // `contract` is set if the receiver is a type parameter and one of its bounds declares the
@@ -262,7 +258,9 @@ fn lower_method_value(
   ty: MonoType,
   s: Span,
 ) ExprOut {
-  target_fid := lookup_method_value_target(ctx, receiver_ty, method_name)
+  target := lookup_method_value_target(ctx, receiver_ty, method_name)
+  target_fid := target.func_id
+  ctx = target.ctx
 
   if contract.is_none() and target_fid.is_none() {
     unexpected(s, "cannot resolve method value: ${method_name}")
@@ -274,7 +272,6 @@ fn lower_method_value(
   closure := make_function_value(
     receiver_out.ctx,
     ty,
-    "__method_value",
     [receiver_local],
     s,
     fn(args, ret) {

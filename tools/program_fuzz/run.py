@@ -4,6 +4,7 @@ import argparse
 import glob
 import importlib
 import itertools
+import math
 import os
 import re
 import shutil
@@ -20,15 +21,18 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from case import Broken, Program, Ran, Rejected, agrees
 
-GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks',
+sys.path.insert(1, f'{ROOT}/tools/native')
+from check import limited
+
+GENERATORS = ['values', 'closures', 'order', 'exits', 'inference', 'modules', 'equality', 'keys', 'tasks', 'turns',
               'vectors', 'vector_flows', 'large_vectors', 'vector_versions', 'index_writes', 'captures', 'function_values',
               'options', 'iterators', 'patterns', 'records',
-              'dicts', 'small_helpers', 'decided', 'dropped']
+              'dicts', 'small_helpers', 'decided', 'dropped', 'one_field']
 # Errors of the compiler itself, or of the engine, that no program should see.
 INTERNAL = re.compile(r"compiler bug|internal|CompileError|WebAssembly|illegal cast|null pointer|unreachable"
                       r"|unresolved|call stack|stack exhausted|verifier")
 # Warnings and runtime errors: a headline, lines that point into the source, and a trace.
-EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no ).*\n?)+)?', re.M)
+EXPECTED = re.compile(r'^(warning|error): .*\n?(( *-->| *\d* *\|| *=).*\n?)*(\n?(  (at |\(no |\.\.\. ).*\n?)+)?', re.M)
 PHASES = ('parse:', 'resolve:', 'import:', 'check:', 'lower:')
 
 
@@ -54,14 +58,18 @@ def write(program, folder):
 
 
 def outcome(compiler, path, limit):
-    p = subprocess.Popen([compiler, 'run', path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    # The other limit is for programs that wait for something, and far away.
+    p = subprocess.Popen(limited([compiler, 'run', path], math.ceil(limit)), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          text=True, errors='replace', start_new_session=True)
     try:
-        out, err = p.communicate(timeout=limit)
+        out, err = p.communicate(timeout=20 * limit)
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate()
-        return Broken(f'no end after {limit} s')
+        return Broken(f'no end after {20 * limit} s')
+    # A shell in between gives 128 and the signal.
+    if p.returncode in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        return Broken(f'no end after {limit} s of processor time')
     err = re.sub(r'\x1b\[[0-9;]*m', '', err)
     errors = tuple(re.findall(r'^error: (.*)$', err, re.M))
     rest = EXPECTED.sub('', err).strip()
@@ -83,7 +91,8 @@ def formatting(compiler, folder, entry, limit, before):
     texts = lambda: {name: open(name).read() for name in glob.glob(f'{folder}/**/*.tw', recursive=True)}
 
     def run(*command):
-        p = subprocess.run([compiler, *command], capture_output=True, text=True, errors='replace', timeout=limit)
+        p = subprocess.run(limited([compiler, *command], math.ceil(limit)), capture_output=True, text=True, errors='replace',
+                           timeout=20 * limit)
         return p.stdout + p.stderr if p.returncode else None
 
     if said := run('fmt', *texts()):
@@ -141,7 +150,7 @@ def parse():
     p.add_argument('--count', type=int, help='seeds per generator (default: until the time is up)')
     p.add_argument('--seconds', type=float, help='time for all generators together (default: 60 without --count)')
     p.add_argument('--jobs', type=int, default=4, help='programs at a time (default: 4)')
-    p.add_argument('--limit', type=float, default=20, help='seconds one program may take (default: 20)')
+    p.add_argument('--limit', type=float, default=20, help='seconds of processor time that one program may take (default: 20)')
     p.add_argument('--compiler', default=f'{ROOT}/target/twk', help='default: target/twk')
     p.add_argument('--out', default=f'{ROOT}/target/program_fuzz', help='where failing programs are kept')
     p.add_argument('--formatted', action='store_true',

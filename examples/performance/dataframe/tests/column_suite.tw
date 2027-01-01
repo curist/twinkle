@@ -1,94 +1,96 @@
 use @std.testing.assert as assert
+use @std.testing as runner
+
 use frame.cell.{Scalar}
 use frame.column
 use frame.column.{ColData, DType}
-use @std.testing as runner
 
 pub fn suite() {
-  runner.suite("column")
+  runner
+    .suite("column")
     .test(
       "int_col has length and no nulls",
       fn() {
         c := column.int_col([1, 2, 3])
-        ok1 := try assert.equal(column.len(c), 3)
-        assert.is_false(column.is_null(c, 1))
+        ok1 := try assert.equal(c.len(), 3)
+        assert.is_false(c.is_null(1))
       },
     )
     .test(
       "dtype reflects the variant",
       fn() {
         c := column.float_col([1.0, 2.0])
-        assert.equal(column.dtype(c), DType.DFloat)
+        assert.equal(c.dtype(), DType.DFloat)
       },
     )
     .test(
       "as_ints returns the backing vector",
       fn() {
         c := column.int_col([10, 20, 30])
-        assert.equal(column.as_ints(c), [10, 20, 30])
+        assert.equal(c.as_ints(), [10, 20, 30])
       },
     )
     .test(
       "gather reorders data and nulls",
       fn() {
-        c := column.with_nulls(ColData.IntCol([5, 6, 7]), [false, true, false])
-        g := column.gather(c, [2, 1, 0])
-        ok1 := try assert.equal(column.as_ints(g), [7, 6, 5])
-        ok2 := try assert.is_true(column.is_null(g, 1))
-        assert.is_false(column.is_null(g, 0))
+        c := ColData.IntCol([5, 6, 7]).with_nulls([false, true, false])
+        g := c.gather([2, 1, 0])
+        ok1 := try assert.equal(g.as_ints(), [7, 6, 5])
+        ok2 := try assert.is_true(g.is_null(1))
+        assert.is_false(g.is_null(0))
       },
     )
     .test(
       "gather duplicates and reorders, carrying nulls",
       fn() {
-        c := column.with_nulls(ColData.IntCol([5, 6, 7]), [false, true, false])
-        g := column.gather(c, [2, 2, 1, 0])
-        ok1 := try assert.equal(column.as_ints(g), [7, 7, 6, 5])
-        ok2 := try assert.is_true(column.is_null(g, 2))
-        assert.is_false(column.is_null(g, 0))
+        c := ColData.IntCol([5, 6, 7]).with_nulls([false, true, false])
+        g := c.gather([2, 2, 1, 0])
+        ok1 := try assert.equal(g.as_ints(), [7, 7, 6, 5])
+        ok2 := try assert.is_true(g.is_null(2))
+        assert.is_false(g.is_null(0))
       },
     )
     .test(
       "gather_or_null fills -1 indices with null",
       fn() {
         c := column.str_col(["x", "y"])
-        g := column.gather_or_null(c, [1, -1, 0])
-        ok1 := try assert.equal(column.as_strs(g), ["y", "", "x"])
-        ok2 := try assert.is_true(column.is_null(g, 1))
-        ok3 := try assert.is_false(column.is_null(g, 0))
-        assert.is_false(column.is_null(g, 2))
+        g := c.gather_or_null([1, -1, 0])
+        ok1 := try assert.equal(g.as_strs(), ["y", "", "x"])
+        ok2 := try assert.is_true(g.is_null(1))
+        ok3 := try assert.is_false(g.is_null(0))
+        assert.is_false(g.is_null(2))
       },
     )
     .test(
       "cell_at yields CNull for masked rows",
       fn() {
-        c := column.with_nulls(ColData.StrCol(["a", "b"]), [false, true])
-        ok1 := try assert.equal(column.cell_at(c, 0), Scalar.CStr("a"))
-        assert.equal(column.cell_at(c, 1), Scalar.CNull)
+        c := ColData.StrCol(["a", "b"]).with_nulls([false, true])
+        ok1 := try assert.equal(c.cell_at(0), Scalar.CStr("a"))
+        assert.equal(c.cell_at(1), Scalar.CNull)
       },
     )
     .test(
       "compare_at orders ints with nulls last",
       fn() {
-        c := column.with_nulls(ColData.IntCol([3, 1, 0]), [false, false, true])
-        ok1 := try assert.is_true(column.compare_at(c, 1, 0) == Order.Lt)
-        assert.is_true(column.compare_at(c, 0, 2) == Order.Lt)
+        c := ColData.IntCol([3, 1, 0]).with_nulls([false, false, true])
+        ok1 := try assert.is_true(c.compare_at(1, 0) == Order.Lt)
+        assert.is_true(c.compare_at(0, 2) == Order.Lt)
       },
     )
     .test(
       "from_cells infers Int and packs nulls",
       fn() {
         c := try column.from_cells([Scalar.CInt(1), Scalar.CNull, Scalar.CInt(3)])
-        ok1 := try assert.equal(column.dtype(c), DType.DInt)
-        ok2 := try assert.is_true(column.is_null(c, 1))
-        assert.equal(column.as_ints(c), [1, 0, 3])
+        ok1 := try assert.equal(c.dtype(), DType.DInt)
+        ok2 := try assert.is_true(c.is_null(1))
+        assert.equal(c.as_ints(), [1, 0, 3])
       },
     )
     .test(
       "from_cells infers Float",
       fn() {
         c := try column.from_cells([Scalar.CFloat(1.5), Scalar.CFloat(2.5)])
-        assert.equal(column.dtype(c), DType.DFloat)
+        assert.equal(c.dtype(), DType.DFloat)
       },
     )
 }

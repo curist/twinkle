@@ -19,7 +19,7 @@ pub fn emit_dense_table_globals(reg: WasmTypeRegistry) Vector<GlobalDef> {
         globals = .append(
           GlobalDef.{
             name: entry.global_sym,
-            mutable: true,
+            writes: .AtFirstUse,
             ty: .Ref(true, .Named(dense_table_array_type)),
             init: [.RefNull(.Named(dense_table_array_type))],
           },

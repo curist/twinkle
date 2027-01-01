@@ -14,6 +14,8 @@ cosmetic/parity items remain. Each is independent; tackle in priority order.
 | A | `(a,b) :=` / `for` / param destructuring | feature | High | yes |
 | ~~B2~~ | ~~Module-global scrutinee erases to anyref~~ **DONE** | bug | Medium | no |
 | ~~B3~~ | ~~Byte tuple-field cast trap under re-match~~ **DONE** | bug | Low | no |
+| D | Tuple destructuring as the body of a `case` arm | gap | Low | no |
+| P | Tuple patterns in the parameters of functions | gap | Medium | after the C backend is in `main` |
 | C | Cosmetic / parity cleanups (C1/C2/C5 done; C3/C4 deferred) | chore | Low | no |
 
 ---
@@ -188,3 +190,43 @@ unrelated).
    headline ergonomic. Do after B1.
 3. **B2** (global sum scrutinee) — medium, self-contained backend fix.
 4. **B3** + **C** — low priority; batch when touching the relevant files.
+
+---
+
+## D — Tuple destructuring as the body of a `case` arm
+
+`case x { 1 => y = 5, _ => {} }` is allowed, but `1 => (a, b) = pair` is a syntax
+error (``missing `,` after case arm``), and so is `1 => (a, b) := pair`. In braces
+both work. An arm should take the same statements with a tuple on the left as with
+a name.
+
+---
+
+## Proposed: keep the parentheses on the left
+
+`i, n := pair` would be no problem for the parser. But `for x, i in xs` already means
+element and index, and `for (a, b) in pairs` takes a tuple apart. So parentheses always
+mean a tuple. Without them the same spelling would mean two things. This is a proposal to the author, who
+brought up the short form.
+
+---
+
+## P — Tuple patterns in parameters
+
+Asked for by the author on December 31, 2026, to be built after the C backend is in `main`.
+
+```tw fragment
+sums := pairs.map(fn((a, b)) { a + b })
+```
+
+**Today** a parameter is a name. A function that gets a pair takes it apart in its first line, with `(a, b) := c`. `:=`, `for` and `collect` accept the pattern already.
+
+**Rule.** The same as for `:=`: names, `_` and nested tuples, and nothing that can fail to match. `fn((a, b)) { ... }` means the same as `fn(c) { (a, b) := c ... }`. The
+function still has one parameter, so its type is `fn((A, B)) C`, and a function with two parameters does not fit in its place. Nothing is unpacked at a call.
+
+**To settle when it is built:**
+
+- Whether named functions take patterns too, `fn dist((x, y): (Int, Int)) Int`, or only closures. One rule for both is the first choice.
+- What the language server shows as the name of such a parameter, and named arguments, if there are any by then.
+
+**Places:** parser, formatter, both grammars (`docs/grammar.ebnf` and tree-sitter), spec, and stage0 only if `boot/` uses it.

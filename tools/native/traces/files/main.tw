@@ -1,0 +1,11 @@
+// A trace through several files, and one that is there twice with the same names.
+use .deep.shape
+use .shape as flat
+
+fn total(n: Int) Int {
+  a := flat.area(n)
+  a + shape.area(n)
+}
+
+println(total(3))
+println(total(0))

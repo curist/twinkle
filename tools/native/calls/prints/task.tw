@@ -1,0 +1,23 @@
+// The same in a program with tasks, where others go on while a function of C runs.
+use @std.fs
+use @std.proc
+use @std.time
+
+use prints
+
+args := proc.args()
+t := Task.spawn(fn() {
+  if args[1] == "waits in a task" {
+    c.print_lines("a line", 1)
+    time.sleep(1)
+
+    // Before this, somebody has noticed that nobody reads it.
+    _ := fs.write_text(args[2], "")
+  } else {
+    c.print_lines("a line", 20000)
+    println("another line")
+  }
+  1
+})
+println("${t.await()}")
+_ := fs.write_text(args[2], "")

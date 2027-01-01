@@ -28,9 +28,12 @@ pub sym_channel_recv_is_value := "channel_recv_is_value"
 pub sym_channel_recv_value := "channel_recv_value"
 pub sym_channel_close := "channel_close"
 
+// Whether two references are the same object of the host, for `Cell.update`.
+pub sym_is_same_host_object := "is_same_host_object"
+
 // Import declarations for the abstract operations, in their current JSPI
-// binding. All operate on plain scalars / opaque anyref so JS never touches a
-// `Task<T>` GC struct: ids are i32, closures and boxed results are anyref.
+// binding. JS never touches a `Task<T>` GC struct: closures, boxed results and the
+// state of a task or channel are anyref, and only the host knows what that state is.
 // Unused operations are stripped by the linker's dead-import elimination, so
 // non-task programs carry none of these.
 pub fn imports() Vector<ImportDef> {
@@ -40,13 +43,13 @@ pub fn imports() Vector<ImportDef> {
       name: sym_task_create,
       as_sym: sym_task_create,
       params: [.Anyref],
-      results: [.I32],
+      results: [.Anyref],
     },
     ImportDef.{
       module: host_module,
       name: sym_suspend_await,
       as_sym: sym_suspend_await,
-      params: [.I32],
+      params: [.Anyref],
       results: [.Anyref],
     },
     // try_await: suspend for the settle, then split the opaque discriminant into
@@ -56,7 +59,7 @@ pub fn imports() Vector<ImportDef> {
       module: host_module,
       name: sym_suspend_try_await,
       as_sym: sym_suspend_try_await,
-      params: [.I32],
+      params: [.Anyref],
       results: [.Anyref],
     },
     ImportDef.{
@@ -92,27 +95,27 @@ pub fn imports() Vector<ImportDef> {
       name: sym_channel_new,
       as_sym: sym_channel_new,
       params: [],
-      results: [.I32],
+      results: [.Anyref],
     },
     ImportDef.{
       module: host_module,
       name: sym_channel_bounded,
       as_sym: sym_channel_bounded,
       params: [.I32],
-      results: [.I32],
+      results: [.Anyref],
     },
     ImportDef.{
       module: host_module,
       name: sym_channel_send,
       as_sym: sym_channel_send,
-      params: [.I32, .Anyref],
+      params: [.Anyref, .Anyref],
       results: [.I32],
     },
     ImportDef.{
       module: host_module,
       name: sym_channel_recv,
       as_sym: sym_channel_recv,
-      params: [.I32],
+      params: [.Anyref],
       results: [.Anyref],
     },
     ImportDef.{
@@ -133,8 +136,15 @@ pub fn imports() Vector<ImportDef> {
       module: host_module,
       name: sym_channel_close,
       as_sym: sym_channel_close,
-      params: [.I32],
+      params: [.Anyref],
       results: [],
+    },
+    ImportDef.{
+      module: host_module,
+      name: sym_is_same_host_object,
+      as_sym: sym_is_same_host_object,
+      params: [.Anyref, .Anyref],
+      results: [.I32],
     },
   ]
 }

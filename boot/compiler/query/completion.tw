@@ -11,7 +11,7 @@ use @std.fs
 use @std.path
 
 use compiler.ast.{Block, CaseArm, Expr, Item, Stmt}
-use compiler.checker.{CheckResult}
+use compiler.check_result.{CheckResult}
 use compiler.lexer
 use compiler.mono_type.{MonoType}
 use compiler.parser
@@ -22,7 +22,6 @@ use compiler.query.semantic.{SemanticSnapshot}
 use compiler.query.util.{find_map}
 use compiler.resolver.{
   FunctionSig, MethodEntry, ResolvedEnv, ResolvedField, ResolvedTypeParam, ResolvedVariant,
-  lookup_type_methods, ty_to_string_env,
 }
 use compiler.type_util
 use lib.lsp.completion as lsp_completion
@@ -130,10 +129,7 @@ fn member_completions(snap: SemanticSnapshot, dot_offset: Int, source: String) V
   // expressions like `io.` at top level.
   name := cursor_context.extract_ident_before(source, dot_offset)
 
-  fn_items := case typed.env.methods[name] {
-    .Some(entries) => method_entries_to_items(typed.env, entries),
-    .None => [],
-  }
+  fn_items := method_entries_to_items(typed.env, typed.env.methods_of(name))
 
   // Module-level `pub` value bindings (e.g. `math.pi`) live in value_bindings
   // keyed by `module.name`, not in the methods dict; surface them too.
@@ -150,7 +146,7 @@ fn module_value_completions(env: ResolvedEnv, module_name: String) Vector<
     if qualified.starts_with(prefix) {
       member := qualified.slice(prefix.len(), qualified.len())
       detail: String? = case env.value_bindings[qualified] {
-        .Some(ty) => .Some(ty_to_string_env(env, ty)),
+        .Some(ty) => .Some(env.ty_to_string_env(ty)),
         .None => .None,
       }
       result = .append(
@@ -253,7 +249,7 @@ fn resolve_receiver_by_name(items: Vector<Item>, typed: CheckResult, offset: Int
         // Check earlier top-level let-bindings
         for prev_item in items {
           case prev_item {
-            .Stmt(.Let(ls)) => if ls.name == name and ls.span.end <= offset {
+            .Stmt(.Let(ls)) => if ls.name == name and ls.span.end() <= offset {
               return typed.type_map[ls.value.id]
             },
             _ => {},
@@ -275,7 +271,7 @@ fn find_let_type_in_block(block: Block, name: String, type_map: Dict<Int, MonoTy
 
   for stmt in block.stmts {
     case stmt {
-      .Let(ls) => if ls.name == name and ls.span.end <= offset {
+      .Let(ls) => if ls.name == name and ls.span.end() <= offset {
         found = type_map[ls.value.id]
       },
       _ => {},
@@ -315,7 +311,7 @@ fn field_completions(
     lsp_completion.CompletionItem.{
       label: f.name,
       kind: .Field,
-      detail: .Some(ty_to_string_env(env, field_ty)),
+      detail: .Some(env.ty_to_string_env(field_ty)),
       documentation: .None,
     }
   }
@@ -326,7 +322,7 @@ fn method_completions_for_type(env: ResolvedEnv, ty: MonoType) Vector<lsp_comple
 
   // Methods by TypeId
   case ty {
-    .Named(tid, _) => case lookup_type_methods(env, tid) {
+    .Named(tid, _) => case env.lookup_type_methods(tid) {
       .Some(entries) => {
         items = .concat(method_entries_to_items(env, entries))
       },
@@ -368,7 +364,7 @@ fn method_entries_to_items(env: ResolvedEnv, entries: Vector<MethodEntry>) Vecto
   lsp_completion.CompletionItem,
 > {
   collect e in entries {
-    sig := env.lookup_registered_function(e.function_name)
+    sig := env.signature_of(e.function)
 
     if sig.and_then(fn(s) { env.private_elsewhere(s) }).is_some() {
       continue
@@ -403,7 +399,7 @@ fn sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
   }
 
   for i in start..sig.params.len() {
-    ty_text := ty_to_string_env(env, sig.params[i])
+    ty_text := env.ty_to_string_env(sig.params[i])
 
     if i < sig.param_names.len() and sig.param_names[i] != "" {
       parts = .append("${sig.param_names[i]}: ${ty_text}")
@@ -413,7 +409,7 @@ fn sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
   }
 
   ret := case sig.ret {
-    .Some(t) => ty_to_string_env(env, t),
+    .Some(t) => env.ty_to_string_env(t),
     .None => "Void",
   }
   "fn(${parts.join(", ")}) ${ret}"
@@ -446,6 +442,7 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
     "collect",
     "defer",
     "extern",
+    "test",
   ]
 
   for kw in keywords {
@@ -461,13 +458,19 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
     }
   }
 
-  // Functions and types from the resolved env
+  // Functions and types from the resolved env, by name. Their order in it depends on which module of an import
+  // cycle was checked first.
   env := snap.best_env()
 
   case env {
     .Some(e) => {
       // Functions
-      for name in e.function_bindings.keys() {
+      for name in e.function_bindings.keys().sort() {
+        // A test, as `test "name"`, which nobody can call.
+        if name.contains("\"") {
+          continue
+        }
+
         if prefix == "" or name.starts_with(prefix) {
           sig := e.lookup_function(name)
           detail: String? = case sig {
@@ -490,7 +493,7 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
       }
 
       // Types
-      for name in e.type_bindings.keys() {
+      for name in e.type_bindings.keys().sort() {
         if prefix == "" or name.starts_with(prefix) {
           items = .append(
             lsp_completion.CompletionItem.{
@@ -517,7 +520,7 @@ fn general_completions(snap: SemanticSnapshot, prefix: String, offset: Int) Vect
                   lsp_completion.CompletionItem.{
                     label: name,
                     kind: .Variable,
-                    detail: .Some(ty_to_string_env(e, ty)),
+                    detail: .Some(e.ty_to_string_env(ty)),
                     documentation: .None,
                   },
                 )
@@ -575,7 +578,7 @@ fn local_completions(snap: SemanticSnapshot, offset: Int, prefix: String) Vector
                   lsp_completion.CompletionItem.{
                     label: pname,
                     kind: .Variable,
-                    detail: .Some(ty_to_string_env(typed.env, sig.params[i])),
+                    detail: .Some(typed.env.ty_to_string_env(sig.params[i])),
                     documentation: .None,
                   },
                 )
@@ -592,7 +595,7 @@ fn local_completions(snap: SemanticSnapshot, offset: Int, prefix: String) Vector
       },
       .Stmt(.Let(ls)) => {
         // Top-level let-bindings before the cursor
-        if ls.span.end <= offset {
+        if ls.span.end() <= offset {
           if prefix == "" or ls.name.starts_with(prefix) {
             case typed.type_map[ls.value.id] {
               .Some(ty) => {
@@ -600,7 +603,7 @@ fn local_completions(snap: SemanticSnapshot, offset: Int, prefix: String) Vector
                   lsp_completion.CompletionItem.{
                     label: ls.name,
                     kind: .Variable,
-                    detail: .Some(ty_to_string_env(typed.env, ty)),
+                    detail: .Some(typed.env.ty_to_string_env(ty)),
                     documentation: .None,
                   },
                 )
@@ -628,7 +631,7 @@ fn collect_lets_in_block(
 
   for stmt in block.stmts {
     case stmt {
-      .Let(ls) => if ls.span.end <= offset {
+      .Let(ls) => if ls.span.end() <= offset {
         if prefix == "" or ls.name.starts_with(prefix) {
           case type_map[ls.value.id] {
             .Some(ty) => {
@@ -636,7 +639,7 @@ fn collect_lets_in_block(
                 lsp_completion.CompletionItem.{
                   label: ls.name,
                   kind: .Variable,
-                  detail: .Some(ty_to_string_env(env, ty)),
+                  detail: .Some(env.ty_to_string_env(ty)),
                   documentation: .None,
                 },
               )
@@ -657,7 +660,7 @@ fn fn_sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
   parts: Vector<String> = []
 
   for i in 0..sig.params.len() {
-    ty_text := ty_to_string_env(env, sig.params[i])
+    ty_text := env.ty_to_string_env(sig.params[i])
 
     if i < sig.param_names.len() and sig.param_names[i] != "" {
       parts = .append("${sig.param_names[i]}: ${ty_text}")
@@ -667,7 +670,7 @@ fn fn_sig_to_detail(env: ResolvedEnv, sig: FunctionSig) String {
   }
 
   ret := case sig.ret {
-    .Some(t) => ty_to_string_env(env, t),
+    .Some(t) => env.ty_to_string_env(t),
     .None => "Void",
   }
   "fn(${parts.join(", ")}) ${ret}"
@@ -895,17 +898,15 @@ fn all_variant_completions(snap: SemanticSnapshot) Vector<lsp_completion.Complet
   }
   items: Vector<lsp_completion.CompletionItem> = []
 
-  for i in 0..env.types.len() {
-    name := env.type_names[i]
-
-    case env.visible_type_def(env.types[i].id) {
+  for tid in env.types_in_reach() {
+    case env.visible_type_def(tid) {
       .Some(.Sum(_, _, variants)) => {
         for v in variants {
           items = .append(
             lsp_completion.CompletionItem.{
               label: v.name,
               kind: .EnumMember,
-              detail: .Some(name),
+              detail: env.find_type_name(tid),
               documentation: .None,
             },
           )
@@ -1111,7 +1112,7 @@ fn methods_returning(env: ResolvedEnv, ty: MonoType) Vector<lsp_completion.Compl
   items: Vector<lsp_completion.CompletionItem> = []
 
   case ty {
-    .Named(tid, _) => case lookup_type_methods(env, tid) {
+    .Named(tid, _) => case env.lookup_type_methods(tid) {
       .Some(entries) => {
         items = .concat(filter_method_entries(env, entries, ty))
       },
@@ -1139,7 +1140,7 @@ fn filter_method_entries(env: ResolvedEnv, entries: Vector<MethodEntry>, ty: Mon
   result: Vector<lsp_completion.CompletionItem> = []
 
   for e in entries {
-    sig := case env.lookup_registered_function(e.function_name) {
+    sig := case env.signature_of(e.function) {
       .Some(s) => s,
       .None => continue,
     }
@@ -1221,7 +1222,7 @@ fn resolve_rebind_ident_type(items: Vector<Item>, typed: CheckResult, name: Stri
 
   for item in items {
     case item {
-      .Stmt(.Let(ls)) => if ls.name == name and ls.span.end <= cutoff {
+      .Stmt(.Let(ls)) => if ls.name == name and ls.span.end() <= cutoff {
         found = typed.type_map[ls.value.id]
       },
       _ => {},

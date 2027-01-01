@@ -3,15 +3,13 @@
 use compiler.backend.facts as facts
 use compiler.backend.prepared_ir.{PreparedAtom, PreparedFunc, SlotId, SlotInfo}
 use compiler.codegen.emit.anyref.{emit_box_to_anyref, emit_unbox_from_anyref}
-use compiler.codegen.emit.context.{
-  EmitCtx, Expected, LocalEntry, expected, lookup_func_sym, lookup_slot,
-}
+use compiler.codegen.emit.context.{EmitCtx, Expected, LocalEntry, expected, lookup_func_sym}
 use compiler.codegen.emit.layout_helpers.{cached_layout_of, get_sum_layout_ctx}
 use compiler.codegen.emit.split_values.{
   load_parts, load_whole, parts_of_object, split_locals, store_parts, store_whole,
 }
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
-use compiler.codegen.wasm_layout.{part_types, passed_types, result_types, travels_in_parts}
+use compiler.codegen.wasm_layout.{passed_types, result_types, travels_in_parts}
 use compiler.codegen.wasm_plan_types.{FuncSigEntry}
 use compiler.core_ir.{FuncId}
 use compiler.elem_family.{family_by_pvec_name}
@@ -33,7 +31,7 @@ pub fn emit_make_closure(fid: FuncId, free_vars: Vector<SlotId>, ctx: EmitCtx, b
   env_buf: Vector<Instr> = []
 
   for fv in free_vars {
-    entry := lookup_slot(ctx, fv)
+    entry := ctx.lookup_slot(fv)
     env_buf = case entry.split {
       .Some(split) => load_whole(split, ctx.registry, env_buf),
       .None => env_buf.append(.LocalGet(entry.index)),
@@ -57,14 +55,15 @@ pub fn emit_make_closure(fid: FuncId, free_vars: Vector<SlotId>, ctx: EmitCtx, b
 fn emit_materialized_closure(fid: FuncId, env_buf: Vector<Instr>, ctx: EmitCtx, buf: Vector<Instr>) Vector<
   Instr,
 > {
-  tramp_sym := "$tramp_${fid.id}"
+  func_sym := lookup_func_sym(ctx.func_sym_map, fid)
+  tramp_sym := universal_trampoline(func_sym)
 
   // Try to create the concrete 3-field struct with a typed funcref.
   // This enables return_call_ref for tail-position closure calls.
   case typed_closure_mono_for_func(fid, ctx) {
     .Some(cl_mono) => case ctx.backend.layout_of(cl_mono) {
       .Closure(cl) => {
-        typed_tramp_sym := "$typed_tramp_${fid.id}"
+        typed_tramp_sym := typed_trampoline(func_sym)
         buf
           .append(.RefFunc(tramp_sym))
           .concat(env_buf)
@@ -100,7 +99,7 @@ pub fn emit_closure_call(
   buf: Vector<Instr>,
   fns: ClosureEmitFns,
 ) Vector<Instr> {
-  entry := lookup_slot(ctx, lid)
+  entry := ctx.lookup_slot(lid)
 
   case try_emit_typed_closure_call(entry, args, result_idx, result_mono, ctx, buf, fns) {
     .Some(out) => out,
@@ -400,10 +399,24 @@ fn emit_capture_extract(cap: SlotInfo, ctx: EmitCtx, body: Vector<Instr>) Vector
   }
 }
 
+// The symbols of the two trampolines of a function.
+fn universal_trampoline(func_sym: String) String {
+  "$any${func_sym}"
+}
+
+fn typed_trampoline(func_sym: String) String {
+  "$typed${func_sym}"
+}
+
+/// Whether the linked name `sym` is that of a function that only calls the one of a closure.
+pub fn is_trampoline(sym: String) Bool {
+  sym.starts_with("user__$any$") or sym.starts_with("user__$typed$")
+}
+
 fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx) FuncDef {
   // Universal trampoline: (env: anyref, args: anyref) → anyref
-  tramp_sym := "$tramp_${func.func_id.id}"
   func_sym := lookup_func_sym(ctx.func_sym_map, func.func_id)
+  tramp_sym := universal_trampoline(func_sym)
   body: Vector<Instr> = []
   locals: Vector<ValType> = []
 
@@ -444,7 +457,7 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
     ret => if travels_in_parts(ret, ctx.env) {
       sum := get_sum_layout_ctx(ret, ctx)
       split := split_locals(sum, 2 + locals.len())
-      locals = .concat(part_types(sum))
+      locals = .concat(sum.part_types())
       body = load_whole(split, ctx.registry, store_parts(split, body))
     } else {
       body = emit_box_to_anyref(ret, ctx.backend, body)
@@ -457,8 +470,8 @@ fn emit_universal_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx
 fn emit_typed_trampoline(func: PreparedFunc, sig: FuncSigEntry, ctx: EmitCtx) FuncDef {
   // Typed trampoline: (env: ref null ClosureEnv, p1: T1, ...) → R
   // No boxing/unboxing — passes concrete types directly.
-  typed_tramp_sym := "$typed_tramp_${func.func_id.id}"
   func_sym := lookup_func_sym(ctx.func_sym_map, func.func_id)
+  typed_tramp_sym := typed_trampoline(func_sym)
   body: Vector<Instr> = []
 
   // Extract captures from env (param 0)

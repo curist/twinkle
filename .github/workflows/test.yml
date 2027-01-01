@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, native-c-backend]
   pull_request:
 
 concurrency:
@@ -13,7 +13,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -21,14 +21,17 @@ jobs:
           targets: wasm32-wasip1
 
       - name: Cache Cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
+            target/release
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Set up the compiler that builds start from
+        uses: ./.github/actions/seed
 
       - name: Set up Deno
         uses: denoland/setup-deno@v2
@@ -36,11 +39,46 @@ jobs:
           deno-version: v2.x
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # Any version from 22 runs Twinkle. Tasks, channels and `twk lsp` also need
           # WebAssembly JSPI, which 26 has.
           node-version: 26
 
-      - name: Run tests
-        run: make test
+      # The parts of `make test`, one by one: each shows its time, and all of them run even if one fails.
+      - name: Build the compiler
+        id: build
+        run: make bundle-cli
+
+      # That the Rust compiler can still build it, and that the same comes out. Only for what is or will be on main.
+      - name: Build the compiler without the seed, and compare
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
+        run: make check-stage0
+
+      - name: Test how builds start
+        if: ${{ !cancelled() }}
+        run: make seed-test
+
+      - name: Look for mistakes with the linter
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make lint
+
+      - name: Test the compiler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make boot-test
+
+      - name: Test how mistakes are put into the compiler
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make mistakes-test
+
+      - name: Test the npm package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make npm-test
+
+      - name: Compile the examples of the docs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make doc-examples
+
+      - name: Test stage0
+        if: ${{ !cancelled() }}
+        run: make rust-test

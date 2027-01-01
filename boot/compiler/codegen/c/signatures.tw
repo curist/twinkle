@@ -1,0 +1,160 @@
+//! The C signature of each function, chosen so that calls can give up the frame.
+//!
+//! Clang promises that only for a caller and a callee with the same signature. A chain of such
+//! calls can be of any length only if it goes round in a cycle, by name or through function
+//! values. So the functions of a cycle all get the same parameters: enough of each C type for
+//! any of them, and a call fills those that the callee does not have with zeros.
+//!
+//! A function value can lead to any function of its type that is used as a value. All of them
+//! share the signature of the type. Then a call through a function value needs no other form
+//! than one by name, and no trampoline.
+
+use compiler.codegen.c.call_graph.{CallGraph, circles}
+use compiler.codegen.c.values.{Types}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.wasm_ir.{ValType}
+use compiler.parts
+
+/// One letter for each parameter and result, see `values.letter`.
+pub type Signature = .{ params: String, results: String }
+
+pub type Signatures = .{ funcs: Dict<String, Signature>, func_types: Dict<String, Signature> }
+
+// Nodes that must have the same signature. Each leads to another one of its class, or to -1, and the last one stands for all.
+type Classes = .{ next: Vector<Int> }
+
+/// `g` has the calls in `linked`, which may have more functions behind those of `g`. They call nobody, and are no values.
+pub fn signatures(ts: Types, linked: LinkedModule, g: CallGraph) Signatures {
+  own := parts
+    .map(linked.funcs, fn(f) { signature_of(ts, f.params, f.results) })
+    .slice(0, g.functions.len())
+    .concat(linked.imports.map(fn(imp) { signature_of(ts, imp.params, imp.results) }))
+    .concat(Vector.make(g.edges.len() - g.first_type, .{ params: "", results: "" }))
+  for td in linked.types {
+    case td {
+      .FuncType(name, params, results) => own[g.of_type[name].unwrap()] = signature_of(
+        ts,
+        params,
+        results,
+      ),
+      _ => {},
+    }
+  }
+
+  classes := Classes.{ next: Vector.make(own.len(), -1) }
+  for node in g.first_type..own.len() {
+    for value in g.edges[node] {
+      classes = .join(value, node)
+    }
+  }
+
+  // Of calls that give up the frame, in a circle.
+  all := circles(g.last_calls, Vector.make(own.len(), true))
+  for nodes in all.nodes {
+    for node in nodes {
+      for target in g.last_calls[node] {
+        if all.is_inside(node, target) {
+          classes = .join(node, target)
+        }
+      }
+    }
+  }
+
+  chosen := classes.common_signatures(own)
+  out := Signatures.{ funcs: Dict.new(), func_types: Dict.new() }
+  for f, i in linked.funcs {
+    out.funcs[f.name] = if i < g.functions.len() {
+      chosen[classes.class_of(i)]
+    } else {
+      signature_of(ts, f.params, f.results)
+    }
+  }
+  for name, node in g.of_type {
+    out.func_types[name] = chosen[classes.class_of(node)]
+  }
+  for imp in linked.imports {
+    out.funcs[imp.as_sym] = own[g.of_function[imp.as_sym].unwrap()]
+  }
+  out
+}
+
+fn signature_of(ts: Types, params: Vector<ValType>, results: Vector<ValType>) Signature {
+  .{ params: ts.letters(params), results: ts.letters(results) }
+}
+
+fn class_of(cs: Classes, node: Int) Int {
+  for cs.next[node] >= 0 {
+    node = cs.next[node]
+  }
+  node
+}
+
+fn join(cs: Classes, a: Int, b: Int) Classes {
+  from := cs.class_of(a)
+  to := cs.class_of(b)
+  if from != to {
+    cs.next[from] = to
+  }
+  cs
+}
+
+// For the last node of each class, what fits for all of the class.
+fn common_signatures(cs: Classes, own: Vector<Signature>) Vector<Signature> {
+  common := own
+  for sig, node in own {
+    class := cs.class_of(node)
+    common[class] = .{
+      params: common_params(common[class].params, sig.params),
+      results: sig.results,
+    }
+  }
+  common
+}
+
+// Parameters that both `a` and `b` fit in.
+fn common_params(a: String, b: String) String {
+  if a == b {
+    return a
+  }
+  out := ""
+  for letter in ["r", "l", "i", "f", "d"] {
+    in_a := a.count(letter)
+    in_b := b.count(letter)
+    most := if in_a > in_b {
+      in_a
+    } else {
+      in_b
+    }
+    out = "${out}${letter.repeat(most)}"
+  }
+  out
+}
+
+/// Where the parameters `own` of a function are among those of its signature: the n-th of a
+/// C type is the n-th of that type there.
+pub fn places(sig: Signature, own: String) Vector<Int> {
+  next: Dict<String, Int> = Dict.new()
+  collect i in 0..own.len() {
+    letter := own.slice(i, i + 1)
+    at := next.get(letter).unwrap_or(0)
+    for sig.params.slice(at, at + 1) != letter {
+      at = .inc()
+    }
+    next[letter] = at + 1
+    at
+  }
+}
+
+pub fn func_signature(sigs: Signatures, sym: String) Signature {
+  case sigs.funcs[sym] {
+    .Some(sig) => sig,
+    .None => error("C backend: unknown function ${sym}"),
+  }
+}
+
+pub fn type_signature(sigs: Signatures, sym: String) Signature {
+  case sigs.func_types[sym] {
+    .Some(sig) => sig,
+    .None => error("C backend: unknown function type ${sym}"),
+  }
+}

@@ -1,0 +1,33 @@
+// Values that only variables of the file hold, while functions make other objects.
+type Entry = .{ name: String, next: Entry? }
+
+first := Entry.{ name: "first", next: .None }
+names := ["a", "b", "c"].map(fn(s) {
+  "${s}${s}"
+})
+latest := Cell.new(first)
+table: Dict<String, Vector<Int>> = Dict.new()
+
+fn add(n: Int) {
+  latest.set(.{ name: "entry ${n}", next: .Some(latest.get()) })
+}
+
+for i in 0..200 {
+  add(i)
+  table["${i % 7}"] = table.get("${i % 7}").unwrap_or([]).append(i)
+}
+
+fn last(e: Entry) Entry {
+  case e.next {
+    .Some(next) => last(next),
+    .None => e,
+  }
+}
+
+println(last(latest.get()).name)
+println(latest.get().name)
+println(names.join(" "))
+println(first.name)
+for name, numbers in table {
+  println("${name}: ${numbers.fold(0, fn(sum, n) { sum + n })}")
+}

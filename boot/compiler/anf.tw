@@ -87,6 +87,14 @@ pub type AnfFunctionDef = .{
   return_ty: MonoType,
 }
 
+/// Where another task of the program can go on, or what it does can be seen, while this one runs.
+pub type Switches = {
+  /// Only at operations that wait. So it is for Wasm, and for a program that starts no tasks.
+  AtWaits,
+  /// Between any two steps, and at the same time. So it is in a native program with tasks.
+  Anywhere,
+}
+
 pub type AnfModule = .{
   functions: Vector<AnfFunctionDef>,
   init_func_id: FuncId?,
@@ -96,7 +104,31 @@ pub type AnfModule = .{
   // type), so the backend resolves a global's type by its program-wide identity
   // rather than by a per-module, collision-prone source LocalId.
   global_monos: Dict<Int, MonoType>,
+  // Their names, by the same id.
+  global_names: Dict<Int, String>,
   lib_exports: Vector<LibExport>,
+  switches: Switches,
+}
+
+/// What a program says beside its functions. It is all that the backend still needs of the ANF once the functions are prepared.
+pub type Outline = .{
+  init_func_id: FuncId?,
+  extern_imports: Dict<Int, ExternImport>,
+  global_monos: Dict<Int, MonoType>,
+  global_names: Dict<Int, String>,
+  lib_exports: Vector<LibExport>,
+  switches: Switches,
+}
+
+pub fn outline(module: AnfModule) Outline {
+  .{
+    init_func_id: module.init_func_id,
+    extern_imports: module.extern_imports,
+    global_monos: module.global_monos,
+    global_names: module.global_names,
+    lib_exports: module.lib_exports,
+    switches: module.switches,
+  }
 }
 
 // ── Chains of bindings ──────────────────────────────────────────────
@@ -114,4 +146,462 @@ pub fn bind_all(bindings: Vector<Binding>, last: AnfExpr) AnfExpr {
   }
 
   expr
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use lib.source.span
+
+test "atom: local" {
+  a: Atom = .ALocal(LocalId.{ id: 0 })
+
+  case a {
+    .ALocal(id) => try assert.equal(id.id, 0),
+    _ => try assert.fail("expected ALocal"),
+  }
+}
+
+test "atom: global func" {
+  a: Atom = .AGlobalFunc(FuncId.{ id: 42 })
+
+  case a {
+    .AGlobalFunc(id) => try assert.equal(id.id, 42),
+    _ => try assert.fail("expected AGlobalFunc"),
+  }
+}
+
+test "atom: literals" {
+  ai: Atom = .ALitInt(99)
+  af: Atom = .ALitFloat(3.14)
+  ab: Atom = .ALitBool(true)
+  as_: Atom = .ALitStr("hello")
+  av: Atom = .ALitVoid
+
+  case ai {
+    .ALitInt(n) => try assert.equal(n, 99),
+    _ => try assert.fail("expected ALitInt"),
+  }
+
+  case ab {
+    .ALitBool(b) => try assert.equal(b, true),
+    _ => try assert.fail("expected ALitBool"),
+  }
+
+  case as_ {
+    .ALitStr(s) => try assert.equal(s, "hello"),
+    _ => try assert.fail("expected ALitStr"),
+  }
+
+  case av {
+    .ALitVoid => {},
+    _ => try assert.fail("expected ALitVoid"),
+  }
+}
+
+test "expr: atom" {
+  e: AnfExpr = .Atom(.ALitInt(1))
+
+  case e {
+    .Atom(a) => case a {
+      .ALitInt(n) => try assert.equal(n, 1),
+      _ => try assert.fail("expected ALitInt"),
+    },
+    _ => try assert.fail("expected Atom expr"),
+  }
+}
+
+test "expr: let chain" {
+  // let t0 = init(1); let t1 = init(2); t0
+  t0 := LocalId.{ id: 100 }
+  t1 := LocalId.{ id: 101 }
+  inner: AnfExpr = .Let(t1, .AInit(.ALitInt(2)), span.unknown(), .Atom(.ALocal(t0)))
+  outer: AnfExpr = .Let(t0, .AInit(.ALitInt(1)), span.unknown(), inner)
+
+  case outer {
+    .Let(local, op, _, body) => {
+      try assert.equal(local.id, 100)
+
+      case op {
+        .AInit(a) => case a {
+          .ALitInt(n) => try assert.equal(n, 1),
+          _ => try assert.fail("expected ALitInt"),
+        },
+        _ => try assert.fail("expected AInit"),
+      }
+
+      // body is another Let
+      case body {
+        .Let(l2, _, _, tail) => {
+          try assert.equal(l2.id, 101)
+
+          case tail {
+            .Atom(.ALocal(id)) => try assert.equal(id.id, 100),
+            _ => try assert.fail("expected Atom(ALocal) tail"),
+          }
+        },
+        _ => try assert.fail("expected nested Let"),
+      }
+    },
+    _ => try assert.fail("expected Let"),
+  }
+}
+
+test "expr: return/break/continue" {
+  r: AnfExpr = .Return(.Some(.ALitInt(42)))
+  b: AnfExpr = .Break(.None)
+  c: AnfExpr = .Continue
+
+  case r {
+    .Return(.Some(.ALitInt(n))) => try assert.equal(n, 42),
+    _ => try assert.fail("expected Return(Some)"),
+  }
+
+  case b {
+    .Break(.None) => {},
+    _ => try assert.fail("expected Break(None)"),
+  }
+
+  case c {
+    .Continue => {},
+    _ => try assert.fail("expected Continue"),
+  }
+}
+
+test "op: call" {
+  op: AnfOp = .ACall(.AGlobalFunc(FuncId.{ id: 1 }), [.ALitInt(10)])
+
+  case op {
+    .ACall(callee, args) => {
+      case callee {
+        .AGlobalFunc(id) => try assert.equal(id.id, 1),
+        _ => try assert.fail("expected AGlobalFunc"),
+      }
+
+      try assert.equal(args.len(), 1)
+    },
+    _ => try assert.fail("expected ACall"),
+  }
+}
+
+test "op: binop" {
+  op: AnfOp = .ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int)
+
+  case op {
+    .ABinOp(binop, left, right, kind) => {
+      case binop {
+        .Add => {},
+        _ => try assert.fail("expected Add"),
+      }
+
+      case kind {
+        .Int => {},
+        _ => try assert.fail("expected Int kind"),
+      }
+    },
+    _ => try assert.fail("expected ABinOp"),
+  }
+}
+
+test "op: unop" {
+  op: AnfOp = .AUnOp(.Neg, .ALitInt(5), .Int)
+
+  case op {
+    .AUnOp(unop, atom, kind) => {
+      case unop {
+        .Neg => {},
+        _ => try assert.fail("expected Neg"),
+      }
+
+      case atom {
+        .ALitInt(n) => try assert.equal(n, 5),
+        _ => try assert.fail("expected ALitInt"),
+      }
+    },
+    _ => try assert.fail("expected AUnOp"),
+  }
+}
+
+test "op: if" {
+  op: AnfOp = .AIf(.ALitBool(true), .Atom(.ALitInt(1)), .Atom(.ALitInt(2)))
+
+  case op {
+    .AIf(cond_e, then_e, else_e) => {
+      case cond_e {
+        .ALitBool(b) => try assert.equal(b, true),
+        _ => try assert.fail("expected ALitBool"),
+      }
+
+      case then_e {
+        .Atom(.ALitInt(n)) => try assert.equal(n, 1),
+        _ => try assert.fail("expected Atom(1)"),
+      }
+
+      case else_e {
+        .Atom(.ALitInt(n)) => try assert.equal(n, 2),
+        _ => try assert.fail("expected Atom(2)"),
+      }
+    },
+    _ => try assert.fail("expected AIf"),
+  }
+}
+
+test "op: match" {
+  arm := AnfMatchArm.{ pattern: .Wildcard, body: .Atom(.ALitVoid) }
+  op: AnfOp = .AMatch(.ALocal(LocalId.{ id: 0 }), [arm])
+
+  case op {
+    .AMatch(scrut, arms) => {
+      try assert.equal(arms.len(), 1)
+
+      case arms[0].pattern {
+        .Wildcard => {},
+        _ => try assert.fail("expected Wildcard"),
+      }
+    },
+    _ => try assert.fail("expected AMatch"),
+  }
+}
+
+test "op: loop" {
+  op: AnfOp = .ALoop(.Atom(.ALitVoid))
+
+  case op {
+    .ALoop(body) => case body {
+      .Atom(.ALitVoid) => {},
+      _ => try assert.fail("expected Atom(LitVoid)"),
+    },
+    _ => try assert.fail("expected ALoop"),
+  }
+}
+
+test "op: make_closure" {
+  op: AnfOp = .AMakeClosure(FuncId.{ id: 5 }, [LocalId.{ id: 1 }, LocalId.{ id: 2 }])
+
+  case op {
+    .AMakeClosure(fid, fvs) => {
+      try assert.equal(fid.id, 5)
+      try assert.equal(fvs.len(), 2)
+      try assert.equal(fvs[0].id, 1)
+      try assert.equal(fvs[1].id, 2)
+    },
+    _ => try assert.fail("expected AMakeClosure"),
+  }
+}
+
+test "op: record" {
+  tid := TypeId.{ id: 7 }
+  fields := [FieldAtom.{ field: .{ id: 0 }, value: .ALitInt(10) }]
+  op: AnfOp = .ARecord(tid, fields)
+
+  case op {
+    .ARecord(t, fs) => {
+      try assert.equal(t.id, 7)
+      try assert.equal(fs.len(), 1)
+      try assert.equal(fs[0].field.id, 0)
+    },
+    _ => try assert.fail("expected ARecord"),
+  }
+}
+
+test "op: record_get" {
+  op: AnfOp = .ARecordGet(.ALocal(LocalId.{ id: 0 }), FieldId.{ id: 1 }, TypeId.{ id: 7 })
+
+  case op {
+    .ARecordGet(target, fid, tid) => {
+      try assert.equal(fid.id, 1)
+      try assert.equal(tid.id, 7)
+    },
+    _ => try assert.fail("expected ARecordGet"),
+  }
+}
+
+test "op: record_update" {
+  op: AnfOp = .ARecordUpdate(
+    .ALocal(LocalId.{ id: 0 }),
+    FieldId.{ id: 1 },
+    .ALitInt(99),
+    TypeId.{ id: 7 },
+  )
+
+  case op {
+    .ARecordUpdate(base, fid, val, tid) => {
+      try assert.equal(fid.id, 1)
+      try assert.equal(tid.id, 7)
+    },
+    _ => try assert.fail("expected ARecordUpdate"),
+  }
+}
+
+test "op: variant" {
+  op: AnfOp = .AVariant(TypeId.{ id: 0 }, VariantId.{ id: 1 }, [.ALitInt(42)])
+
+  case op {
+    .AVariant(tid, vid, args) => {
+      try assert.equal(tid.id, 0)
+      try assert.equal(vid.id, 1)
+      try assert.equal(args.len(), 1)
+    },
+    _ => try assert.fail("expected AVariant"),
+  }
+}
+
+test "op: array_lit" {
+  op: AnfOp = .AArrayLit([.ALitInt(1), .ALitInt(2)])
+
+  case op {
+    .AArrayLit(elems) => try assert.equal(elems.len(), 2),
+    _ => try assert.fail("expected AArrayLit"),
+  }
+}
+
+test "op: index" {
+  op: AnfOp = .AIndex(.ALocal(LocalId.{ id: 0 }), .ALitInt(0), .Array, .Int)
+
+  case op {
+    .AIndex(base, idx, kind, result_ty) => {
+      case kind {
+        .Array => {},
+        _ => try assert.fail("expected Array kind"),
+      }
+
+      case result_ty {
+        .Int => {},
+        _ => try assert.fail("expected Int result_ty"),
+      }
+    },
+    _ => try assert.fail("expected AIndex"),
+  }
+}
+
+test "op: init/assign" {
+  init_op: AnfOp = .AInit(.ALitInt(42))
+  assign_op: AnfOp = .AAssign(LocalId.{ id: 0 }, .ALitInt(99))
+
+  case init_op {
+    .AInit(a) => case a {
+      .ALitInt(n) => try assert.equal(n, 42),
+      _ => try assert.fail("expected ALitInt"),
+    },
+    _ => try assert.fail("expected AInit"),
+  }
+
+  case assign_op {
+    .AAssign(lid, a) => {
+      try assert.equal(lid.id, 0)
+
+      case a {
+        .ALitInt(n) => try assert.equal(n, 99),
+        _ => try assert.fail("expected ALitInt"),
+      }
+    },
+    _ => try assert.fail("expected AAssign"),
+  }
+}
+
+test "op: defer" {
+  op: AnfOp = .ADefer(.Atom(.ALitVoid))
+
+  case op {
+    .ADefer(inner) => case inner {
+      .Atom(.ALitVoid) => {},
+      _ => try assert.fail("expected Atom(LitVoid)"),
+    },
+    _ => try assert.fail("expected ADefer"),
+  }
+}
+
+test "function def" {
+  fdef := AnfFunctionDef.{
+    func_id: .{ id: 41 },
+    name: "my_func",
+    params: [Param.{ local: .{ id: 0 }, ty: .Int }],
+    op_result_mono: Dict.new(),
+    body: .Atom(.ALocal(LocalId.{ id: 0 })),
+    return_ty: .Int,
+    is_init: false,
+  }
+  try assert.equal(fdef.name, "my_func")
+  try assert.equal(fdef.params.len(), 1)
+  try assert.equal(fdef.func_id.id, 41)
+
+  case fdef.return_ty {
+    .Int => {},
+    _ => try assert.fail("expected Int return_ty"),
+  }
+}
+
+test "module" {
+  fdef := AnfFunctionDef.{
+    func_id: .{ id: 41 },
+    name: "f",
+    params: [],
+    op_result_mono: Dict.new(),
+    body: .Atom(.ALitVoid),
+    return_ty: .Void,
+    is_init: false,
+  }
+  module := AnfModule.{
+    functions: [fdef],
+    init_func_id: .Some(FuncId.{ id: 41 }),
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  try assert.equal(module.functions.len(), 1)
+
+  case module.init_func_id {
+    .Some(id) => try assert.equal(id.id, 41),
+    .None => try assert.fail("expected Some init_func_id"),
+  }
+}
+
+test "op kind" {
+  ki: OpKind = .Int
+  kf: OpKind = .Float
+  kb: OpKind = .Bool
+  ks: OpKind = .Str
+
+  case ki {
+    .Int => {},
+    _ => try assert.fail("expected Int"),
+  }
+
+  case kf {
+    .Float => {},
+    _ => try assert.fail("expected Float"),
+  }
+
+  case kb {
+    .Bool => {},
+    _ => try assert.fail("expected Bool"),
+  }
+
+  case ks {
+    .Str => {},
+    _ => try assert.fail("expected Str"),
+  }
+}
+
+test "index kind" {
+  a: IndexKind = .Array
+  d: IndexKind = .Dict
+  s: IndexKind = .Str
+
+  case a {
+    .Array => {},
+    _ => try assert.fail("expected Array"),
+  }
+
+  case d {
+    .Dict => {},
+    _ => try assert.fail("expected Dict"),
+  }
+
+  case s {
+    .Str => {},
+    _ => try assert.fail("expected Str"),
+  }
 }

@@ -1,11 +1,11 @@
 //! Shared call-site resolution for editor queries (hover, signature help, inlay
 //! hints). Resolves the callee of a `Call` expression to a `FunctionSig` plus the
 //! receiver facts those features need, so each consumer stops re-inspecting
-//! `method_calls` + `lookup_function`/`lookup_registered_function` on its own.
+//! `method_calls` on its own.
 
 use compiler.ast.{Expr}
-use compiler.checker.{CheckResult}
-use compiler.mono_type.{MonoType, contains_meta}
+use compiler.check_result.{CheckResult}
+use compiler.mono_type.{MonoType}
 use compiler.resolver.{FunctionSig}
 use compiler.type_util
 use compiler.type_util.{match_type_against}
@@ -22,14 +22,17 @@ pub type CalleeInfo = .{ sig: FunctionSig, has_receiver: Bool, base: Expr? }
 /// the checker has recorded nothing, as in code with an error: a variable can have such a name.
 pub fn resolve_callee(callee: Expr, typed: CheckResult) CalleeInfo? {
   case typed.method_calls[callee.id] {
-    .Some(meta) => if meta.func_name != "" {
-      sig := try typed.env.lookup_registered_function(meta.func_name)
-      base: Expr? = case callee.kind {
-        .Field(b, _) => .Some(b),
-        _ => .None,
-      }
+    .Some(meta) => case meta.function {
+      .Some(id) => {
+        sig := try typed.env.signature_of(id)
+        base: Expr? = case callee.kind {
+          .Field(b, _) => .Some(b),
+          _ => .None,
+        }
 
-      return .Some(.{ sig, has_receiver: meta.has_receiver, base })
+        return .Some(.{ sig, has_receiver: meta.has_receiver, base })
+      },
+      .None => {},
     },
     .None => {},
   }
@@ -41,7 +44,7 @@ pub fn resolve_callee(callee: Expr, typed: CheckResult) CalleeInfo? {
   }
 
   // The checker gives an undefined name a type that fits the call.
-  if is_undefined(typed, name, callee.span.start) {
+  if is_undefined(typed, name, callee.span.start()) {
     return .None
   }
 
@@ -54,7 +57,7 @@ pub fn resolve_callee(callee: Expr, typed: CheckResult) CalleeInfo? {
 /// The function that the expression `id` names, as the checker resolved it.
 pub fn used_function(id: Int, typed: CheckResult) FunctionSig? {
   used := try typed.uses[id]
-  typed.env.lookup_registered_function(used.name)
+  typed.env.signature_of(used.function)
 }
 
 /// Whether `name` at `offset` is an undefined variable.
@@ -71,7 +74,7 @@ fn value_sig(id: Int, name: String, typed: CheckResult) FunctionSig? {
   case typed.type_map[id] {
     .Some(.Function(params, ret)) => .Some(
       .{
-        name,
+        id: .{ module: typed.env.module_path, name },
         type_params: [],
         param_names: [],
         params,
@@ -109,7 +112,7 @@ pub fn instantiate_receiver_sig(sig: FunctionSig, callee_id: Int, base: Expr, ty
 
   // The parameters and what each stands for: itself, if that is not known.
   args := collect param in sig.type_params {
-    known[param.name].filter(fn(ty) { !contains_meta(ty) }).unwrap_or(.Var(param.name))
+    known[param.name].filter(fn(ty) { !ty.contains_meta() }).unwrap_or(.Var(param.name))
   }
   type_params := sig.type_params
   sig.params = .map(fn(p) { type_util.subst_type_params_lenient(p, type_params, args) })

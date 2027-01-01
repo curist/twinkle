@@ -1,169 +1,180 @@
 //! `twinkle.debug` custom-section format: encode, decode, and PC lookup.
 //!
 //! The section is self-contained modulo source text — a reader needs only the
-//! module bytes to recover file paths, spans, and precomputed line/col. It
-//! carries a file table (id -> path), a per-function table, and a per-function
-//! line program mapping a byte offset within the function body to the `Span`
-//! (plus absolute start/end line/col) the instructions at that offset
-//! originate from. Runtime stack traces decode this to turn a wasm PC into a
-//! source `file:line:col`; reading the actual source snippet is the disk-backed
+//! module bytes to recover file paths and positions. It
+//! carries a table of origins (files, and functions in them), a per-function table, and a per-function
+//! line program mapping a byte offset within the function body to the line and
+//! column that the instructions at that offset originate from.
+//! Runtime stack traces decode this to turn a wasm PC into a source
+//! `file:line:col`; reading the actual source snippet is the disk-backed
 //! renderer's job.
+//!
+//! Native programs carry the same origins and line programs in another frame, see
+//! `native_positions`.
 
-use lib.source.span as span
-use lib.source.span.{Span}
+use lib.debug.bytes.{byte_of, push_str, push_uleb, read_str, read_uleb}
+use lib.debug.steps.{push_step, read_step}
 
 // ── Model ───────────────────────────────────────────────────────────
 // One line-program entry: instructions starting at `offset` (bytes from the
-// function body content's first byte) originate at `span`. `start_line`/
-// `start_col`/`end_line`/`end_col` are precomputed absolute (1-based)
-// positions for `span.start`/`span.end`, so the renderer never needs source
-// text to print a location.
-pub type LineEntry = .{
-  offset: Int,
-  span: Span,
-  start_line: Int,
-  start_col: Int,
-  end_line: Int,
-  end_col: Int,
+// function body content's first byte) originate at `line` and `column`, which count from
+// 1, with `width` characters from there on that line. `origin` is an index in the table of origins, and -1 says that
+// there is no position from here on.
+pub type LineEntry = .{ offset: Int, origin: Int, line: Int, column: Int, width: Int }
+
+pub fn is_known(entry: LineEntry) Bool {
+  entry.origin >= 0
 }
 
 // Per-function debug record. `body_start` is the function body content's first
 // byte as an absolute module offset, so a V8 PC maps in via `pc - body_start`.
-pub type FuncDebug = .{ func_idx: Int, body_start: Int, lines: Vector<LineEntry> }
+pub type FuncDebug = .{ body_start: Int, lines: Vector<LineEntry> }
 
-// A source file referenced by some span, identified by path only — no source
-// text. The trace renderer reads the file from disk when it needs a snippet.
-pub type FileEntry = .{ file_id: Int, path: String }
+// Where code comes from: a source file, by its path only. The trace renderer reads the file from disk when it needs
+// a snippet. The optimizer can put a function in place of a call of it. Then `function` is its name in the source, or
+// `<closure>`. It is empty for code that is in the function that it was written in.
+pub type Origin = .{ path: String, function: String }
 
-pub type DebugSection = .{ files: Vector<FileEntry>, funcs: Vector<FuncDebug> }
+pub type DebugSection = .{ origins: Vector<Origin>, funcs: Vector<FuncDebug> }
 
 pub section_name: String = "twinkle.debug"
 
-version: Int = 3
+version: Int = 6
 
-// ── Byte writing ────────────────────────────────────────────────────
-fn byte_of(n: Int) Byte {
-  case Byte.from_int(n & 0xff) {
-    .Some(b) => b,
-    .None => error("debug.section: byte out of range"),
-  }
-}
+// ── Origins and line program ────────────────────────────────────────
+/// The paths, each once, and then for each origin the number of its path and the name of its function.
+pub fn push_origins(buf: Vector<Byte>, origins: Vector<Origin>) Vector<Byte> {
+  paths: Dict<String, Int> = Dict.new()
 
-// Unsigned LEB128. Inputs here are always non-negative (ids, offsets, lengths).
-fn push_uleb(buf: Vector<Byte>, n: Int) Vector<Byte> {
-  out := buf
-  v := n
-
-  for true {
-    low := v & 0x7f
-    v = v >> 7
-
-    if v == 0 {
-      out = .append(byte_of(low))
-      break
+  for o in origins {
+    if !paths.has(o.path) {
+      paths[o.path] = paths.len()
     }
+  }
 
-    out = .append(byte_of(low | 0x80))
+  out := push_uleb(buf, paths.len())
+
+  for path in paths.keys() {
+    out = push_str(out, path)
+  }
+
+  out = push_uleb(out, origins.len())
+
+  for o in origins {
+    out = push_uleb(out, paths[o.path].unwrap())
+    out = push_str(out, o.function)
   }
 
   out
 }
 
-fn push_str(buf: Vector<Byte>, s: String) Vector<Byte> {
-  bytes := s.utf8_bytes()
-  out := push_uleb(buf, bytes.len())
+pub type OriginsRead = .{ origins: Vector<Origin>, pos: Int }
 
-  for b in bytes {
-    out = .append(b)
+/// Any read that overruns `bytes` gives a `pos` past the end, here and below. A truncated or
+/// corrupt payload is noticed that way instead of trapping, and never loops on a bogus count.
+pub fn read_origins(bytes: Vector<Byte>, start: Int) OriginsRead {
+  path_count := read_uleb(bytes, start)
+  pos := path_count.pos
+  paths: Vector<String> = []
+
+  for paths.len() < path_count.value and pos <= bytes.len() {
+    path := read_str(bytes, pos)
+    pos = path.pos
+    paths = .append(path.value)
+  }
+
+  count := read_uleb(bytes, pos)
+  pos = count.pos
+  origins: Vector<Origin> = []
+
+  for origins.len() < count.value and pos <= bytes.len() {
+    path := read_uleb(bytes, pos)
+    function := read_str(bytes, path.pos)
+    pos = function.pos
+    origins = .append(.{ path: paths.get(path.value).unwrap_or(""), function: function.value })
+  }
+
+  .{ origins, pos }
+}
+
+/// The entries of a line program, which are sorted by offset. Each has the step from the one before, since
+/// neighbours mostly come from neighbouring lines of one function, and then its column and its width.
+pub fn push_lines(buf: Vector<Byte>, lines: Vector<LineEntry>) Vector<Byte> {
+  out := push_uleb(buf, lines.len())
+  offset := 0
+  origin := -1
+  line := 0
+
+  for entry in lines {
+    changed: Int? = if entry.origin != origin {
+      .Some(entry.origin + 1)
+    } else {
+      .None
+    }
+    origin = entry.origin
+    next := if origin < 0 {
+      line
+    } else {
+      entry.line
+    }
+    out = push_step(out, .{ distance: entry.offset - offset, lines: next - line, changed })
+    offset = entry.offset
+    line = next
+
+    if origin >= 0 {
+      out = push_uleb(push_uleb(out, entry.column), entry.width)
+    }
   }
 
   out
 }
 
-// ── Byte reading (position threaded, no cursor state) ────────────────
-type UlebRead = .{ value: Int, pos: Int }
+pub type LinesRead = .{ lines: Vector<LineEntry>, pos: Int }
 
-fn read_uleb(bytes: Vector<Byte>, pos: Int) UlebRead {
-  result := 0
-  shift := 0
-  p := pos
-  n := bytes.len()
+pub fn read_lines(bytes: Vector<Byte>, at: Int) LinesRead {
+  count := read_uleb(bytes, at)
+  pos := count.pos
+  lines: Vector<LineEntry> = []
+  offset := 0
+  origin := -1
+  line := 0
 
-  for p < n {
-    byte := bytes[p].to_int()
-    p = .inc()
-    result = result | (byte & 0x7f) << shift
-
-    if (byte & 0x80) == 0 {
-      return .{ value: result, pos: p }
+  for lines.len() < count.value and pos <= bytes.len() {
+    read := read_step(bytes, pos)
+    pos = read.pos
+    offset = offset + read.step.distance
+    line = line + read.step.lines
+    origin = case read.step.changed {
+      .Some(id) => id - 1,
+      .None => origin,
     }
 
-    shift = shift + 7
+    if origin < 0 {
+      lines = .append(.{ offset, origin: -1, line: 0, column: 0, width: 0 })
+      continue
+    }
+
+    column := read_uleb(bytes, pos)
+    width := read_uleb(bytes, column.pos)
+    pos = width.pos
+    lines = .append(.{ offset, origin, line, column: column.value, width: width.value })
   }
 
-  // Ran off the end without a terminating byte: signal failure with a position
-  // past the end, which callers detect as a corrupt/truncated section.
-  .{ value: 0, pos: n + 1 }
-}
-
-type StrRead = .{ value: String, pos: Int }
-
-fn read_str(bytes: Vector<Byte>, pos: Int) StrRead {
-  lr := read_uleb(bytes, pos)
-  len := lr.value
-  n := bytes.len()
-
-  // Refuse a length header that overruns the buffer rather than reading past the
-  // end (which would trap inside the renderer). Signal failure with pos past end.
-  if lr.pos > n or lr.pos + len > n {
-    return .{ value: "", pos: n + 1 }
-  }
-
-  slice: Vector<Byte> = []
-  i := 0
-
-  for i < len {
-    slice = .append(bytes[lr.pos + i])
-    i = .inc()
-  }
-
-  // Invalid UTF-8 in a corrupt section degrades to failure instead of trapping.
-  case String.from_utf8(slice) {
-    .Some(str) => .{ value: str, pos: lr.pos + len },
-    .None => .{ value: "", pos: n + 1 },
-  }
+  .{ lines, pos }
 }
 
 // ── Encode ──────────────────────────────────────────────────────────
 pub fn encode(section: DebugSection) Vector<Byte> {
-  out: Vector<Byte> = [byte_of(version)]
-
-  out = push_uleb(out, section.files.len())
-
-  for f in section.files {
-    out = push_uleb(out, f.file_id)
-    out = push_str(out, f.path)
-  }
-
+  out := push_origins([byte_of(version)], section.origins)
   out = push_uleb(out, section.funcs.len())
 
-  for fn_dbg in section.funcs {
-    out = push_uleb(out, fn_dbg.func_idx)
-    out = push_uleb(out, fn_dbg.body_start)
-    out = push_uleb(out, fn_dbg.lines.len())
-    prev := 0
+  // They are in the order of their bodies.
+  before := 0
 
-    for entry in fn_dbg.lines {
-      out = push_uleb(out, entry.offset - prev) // delta-encoded, entries are sorted
-      out = push_uleb(out, entry.span.file_id)
-      out = push_uleb(out, entry.span.start)
-      out = push_uleb(out, entry.span.end)
-      out = push_uleb(out, entry.start_line)
-      out = push_uleb(out, entry.start_col)
-      out = push_uleb(out, entry.end_line)
-      out = push_uleb(out, entry.end_col)
-      prev = entry.offset
-    }
+  for fn_dbg in section.funcs {
+    out = push_uleb(out, fn_dbg.body_start - before)
+    before = fn_dbg.body_start
+    out = push_lines(out, fn_dbg.lines)
   }
 
   out
@@ -178,121 +189,25 @@ pub fn decode(bytes: Vector<Byte>) DebugSection? {
     return .None
   }
 
-  // Any read that overruns the buffer sets its `pos` past the end (see
-  // `read_uleb`/`read_str`); a truncated or corrupt payload then degrades to
-  // `.None` rather than trapping inside the renderer or looping on a bogus
-  // count. The per-loop `pos > n` guard also bounds work to the input size.
-  pos := 1
-  fr := read_uleb(bytes, pos)
-  file_count := fr.value
-  pos = fr.pos
-
-  if pos > n {
-    return .None
-  }
-
-  files: Vector<FileEntry> = []
-  fi := 0
-
-  for fi < file_count {
-    if pos > n {
-      return .None
-    }
-
-    idr := read_uleb(bytes, pos)
-    file_id := idr.value
-    pos = idr.pos
-    pr := read_str(bytes, pos)
-    pos = pr.pos
-
-    if pos > n {
-      return .None
-    }
-
-    files = .append(.{ file_id, path: pr.value })
-    fi = .inc()
-  }
-
-  cr := read_uleb(bytes, pos)
-  func_count := cr.value
-  pos = cr.pos
-
-  if pos > n {
-    return .None
-  }
-
+  origins := read_origins(bytes, 1)
+  count := read_uleb(bytes, origins.pos)
+  pos := count.pos
   funcs: Vector<FuncDebug> = []
-  ci := 0
+  body_start := 0
 
-  for ci < func_count {
-    if pos > n {
-      return .None
-    }
-
-    ir := read_uleb(bytes, pos)
-    func_idx := ir.value
-    pos = ir.pos
-    br := read_uleb(bytes, pos)
-    body_start := br.value
-    pos = br.pos
-    lr := read_uleb(bytes, pos)
-    line_count := lr.value
-    pos = lr.pos
-
-    if pos > n {
-      return .None
-    }
-
-    lines: Vector<LineEntry> = []
-    prev := 0
-    li := 0
-
-    for li < line_count {
-      if pos > n {
-        return .None
-      }
-
-      dr := read_uleb(bytes, pos)
-      offset := prev + dr.value
-      pos = dr.pos
-      fidr := read_uleb(bytes, pos)
-      pos = fidr.pos
-      startr := read_uleb(bytes, pos)
-      pos = startr.pos
-      endr := read_uleb(bytes, pos)
-      pos = endr.pos
-      slr := read_uleb(bytes, pos)
-      pos = slr.pos
-      scr := read_uleb(bytes, pos)
-      pos = scr.pos
-      elr := read_uleb(bytes, pos)
-      pos = elr.pos
-      ecr := read_uleb(bytes, pos)
-      pos = ecr.pos
-
-      if pos > n {
-        return .None
-      }
-
-      lines = .append(
-        .{
-          offset,
-          span: span.new(fidr.value, startr.value, endr.value),
-          start_line: slr.value,
-          start_col: scr.value,
-          end_line: elr.value,
-          end_col: ecr.value,
-        },
-      )
-      prev = offset
-      li = .inc()
-    }
-
-    funcs = .append(.{ func_idx, body_start, lines })
-    ci = .inc()
+  for funcs.len() < count.value and pos <= n {
+    body := read_uleb(bytes, pos)
+    body_start = body_start + body.value
+    lines := read_lines(bytes, body.pos)
+    pos = lines.pos
+    funcs = .append(.{ body_start, lines: lines.lines })
   }
 
-  .Some(.{ files, funcs })
+  if pos > n {
+    return .None
+  }
+
+  .Some(.{ origins: origins.origins, funcs })
 }
 
 // Locate the `twinkle.debug` custom section inside a full wasm module and
@@ -355,7 +270,10 @@ pub fn decode_module(module_bytes: Vector<Byte>) DebugSection? {
 // The entry whose instructions enclose `body_rel` (bytes from the function
 // body content start): the last entry with offset <= body_rel.
 pub fn entry_at(fn_dbg: FuncDebug, body_rel: Int) LineEntry? {
-  lines := fn_dbg.lines
+  entry_in(fn_dbg.lines, body_rel)
+}
+
+pub fn entry_in(lines: Vector<LineEntry>, body_rel: Int) LineEntry? {
   n := lines.len()
 
   if n == 0 or body_rel < lines[0].offset {
@@ -396,15 +314,4 @@ pub fn lookup(section: DebugSection, pc: Int) LineEntry? {
 
   chosen := try best
   chosen.entry_at(pc - chosen.body_start)
-}
-
-// Look up a file's path by id.
-pub fn file_path(section: DebugSection, file_id: Int) String? {
-  for f in section.files {
-    if f.file_id == file_id {
-      return .Some(f.path)
-    }
-  }
-
-  .None
 }

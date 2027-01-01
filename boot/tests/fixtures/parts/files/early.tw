@@ -1,0 +1,4 @@
+use .deep
+use .shared
+
+pub x := deep.x + shared.x

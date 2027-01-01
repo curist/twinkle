@@ -74,7 +74,7 @@ pub fn start(n: Int) Int {
   Task.spawn(fn() {
     time.sleep(1)
     other := Task.spawn(fn() { host.get(n + 1) })
-    replies.send(host.get(n) + other.await())
+    _ := replies.send(host.get(n) + other.await())
   })
   Task.spawn(fn() {
     case replies.recv() { .Some(v) => host.log("got \${v}"), .None => {} }
@@ -168,7 +168,7 @@ pub fn await_it() Int { Task.spawn(fn() { host.log("ran") 1 }).await() }
 pub fn try_it() Int { Task.spawn(fn() { host.log("ran") 1 }).try_await().unwrap_or(0) }
 pub fn nap() Void { time.sleep(1) }
 pub fn turn() Void { Task.yield() }
-pub fn start() Void { tasks.send(Task.spawn(fn() { host.log("ran") 7 })) {} }
+pub fn start() Void { _ := tasks.send(Task.spawn(fn() { host.log("ran") 7 })) }
 pub fn finish() Int { case tasks.recv() { .Some(t) => t.await(), .None => 0 } }
 `, { log: (s) => { log.push(s); } });
   assert.throws(() => lib.await_it(), /Task\.await has to wait, but .* export/);
@@ -249,18 +249,18 @@ kept: Channel<Task<String?>> = Channel.bounded(8)
 quiet: Channel<Task<Void>> = Channel.bounded(8)
 failing: Channel<Task<Int>> = Channel.bounded(8)
 pub fn start() Int {
-  kept.send(Task.spawn(fn() String? { .Some("kept") }))
-  kept.send(Task.spawn(fn() String? { .None }))
-  quiet.send(Task.spawn(fn() Void { {} }))
-  failing.send(Task.spawn(fn() Int { error("broken") }))
-  Task.spawn(fn() { case failing.recv() { .Some(t) => { t.try_await() failing.send(t) {} }, .None => {} } })
+  _ := kept.send(Task.spawn(fn() String? { .Some("kept") }))
+  _ := kept.send(Task.spawn(fn() String? { .None }))
+  _ := quiet.send(Task.spawn(fn() Void { {} }))
+  _ := failing.send(Task.spawn(fn() Int { error("broken") }))
+  Task.spawn(fn() { case failing.recv() { .Some(t) => { _ := t.try_await() _ := failing.send(t) }, .None => {} } })
   1
 }
 pub fn more(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) } n }
 pub fn read() String {
   case kept.recv() {
     .Some(t) => {
-      kept.send(t)
+      _ := kept.send(t)
       "\${t.await()} \${t.try_await()}"
     },
     .None => "closed",
@@ -268,14 +268,14 @@ pub fn read() String {
 }
 pub fn quiet_twice() Bool {
   case quiet.recv() {
-    .Some(t) => { quiet.send(t) t.await() t.try_await().is_ok() },
+    .Some(t) => { _ := quiet.send(t) t.await() t.try_await().is_ok() },
     .None => false,
   }
 }
 pub fn failure() String {
   case failing.recv() {
     .Some(t) => {
-      failing.send(t)
+      _ := failing.send(t)
       "\${t.try_await()} \${t.try_await()}"
     },
     .None => "closed",
@@ -298,7 +298,7 @@ test("a closed channel stays closed, and gives what is still in it", async () =>
   const lib = await load(`
 c: Channel<Int> = Channel.bounded(2)
 pub fn state() String { "\${c.send(9).is_ok()} \${c.recv()} \${c.recv()} \${c.recv()}" }
-pub fn fill() Void { c.send(1) c.send(2) c.close() }
+pub fn fill() Void { _ := c.send(1) _ := c.send(2) c.close() }
 pub fn close() Void { c.close() }
 `);
   lib.fill();
@@ -307,15 +307,31 @@ pub fn close() Void { c.close() }
   assert.equal(lib.state(), "false None None None");
 });
 
-// What is left after many tasks and channels, and what they cost later calls.
-const MANY = `extern host fn mark() Void
+// What is left after many tasks and channels.
+const MANY = `extern host fn all_ran() Void
+pub fn tell() Void { Task.spawn(fn() { host.all_ran() }) }
 pub fn tasks(n: Int) Int { for _ in 0..n { Task.spawn(fn() Void { {} }) } n }
 pub fn numbers(n: Int) Int { for i in 0..n { Task.spawn(fn() { i }) } n }
 pub fn channels(n: Int) Int { for _ in 0..n { c: Channel<Int> = Channel.new() c.close() } n }
-pub fn one() Int { Task.spawn(fn() { host.mark() }) 1 }
+fn large(i: Int) Vector<Int> { collect k in 0..100 { i + k } }
+type Link = .{ next: Channel<Link>, value: Vector<Int> }
+pub fn results(n: Int) Int { for i in 0..n { Task.spawn(fn() { large(i) }) } n }
+pub fn open_channels(n: Int) Int {
+  for i in 0..n { c: Channel<Vector<Int>> = Channel.bounded(2) _ := c.send(large(i)) }
+  n
+}
+pub fn circles(n: Int) Int {
+  for i in 0..n {
+    a: Channel<Link> = Channel.bounded(1)
+    b: Channel<Link> = Channel.bounded(1)
+    _ := a.send(.{ next: b, value: large(i) })
+    _ := b.send(.{ next: a, value: large(i) })
+  }
+  n
+}
 `;
 
-test("tasks without a result and closed channels leave nothing behind", async () => {
+test("tasks and channels that nobody can reach leave nothing behind", async () => {
   const { setFlagsFromString } = await import("node:v8");
   const { runInNewContext } = await import("node:vm");
   setFlagsFromString("--expose-gc");
@@ -324,36 +340,105 @@ test("tasks without a result and closed channels leave nothing behind", async ()
     for (let i = 0; i < 4; i++) { await pause(1); collect(); }
     return process.memoryUsage().heapUsed;
   };
-  const lib = await load(MANY, { mark: () => {} });
-  for (const name of ["tasks", "channels"]) {
+  let all_ran;
+  const lib = await load(MANY, { all_ran: () => all_ran() });
+  // Tasks run in the order in which they are started, but the event loop can have turns in between.
+  const run = async (name) => {
     lib[name](1000);
+    lib.tell();
+    await new Promise((resolve) => { all_ran = resolve; });
+  };
+  // Each of the last three has a value of more than 800 bytes.
+  // One entry in a list takes 8 bytes. So nothing is kept that later tasks would have to go through.
+  for (const name of ["tasks", "channels", "numbers", "results", "open_channels", "circles"]) {
+    await run(name);
     const before = await heap();
-    for (let i = 0; i < 50; i++) { lib[name](1000); await pause(0); }
+    for (let i = 0; i < 50; i++) await run(name);
     const each = (await heap() - before) / 50_000;
-    assert.ok(each < 20, `${name}: ${each} bytes each`);
+    assert.ok(each < 4, `${name}: ${each} bytes each`);
   }
 });
 
-test("ended tasks do not slow down the ones after them", async () => {
-  let mark;
-  const lib = await load(MANY, { mark: { sync: true, fn: () => mark() } });
-  const cost = async () => {
-    let best = Infinity;
-    for (let round = 0; round < 5; round++) {
-      const start = performance.now();
-      for (let i = 0; i < 100; i++) {
-        const ran = new Promise((resolve) => { mark = resolve; });
-        lib.one();
-        await ran;
-        await new Promise(setImmediate);
-      }
-      best = Math.min(best, performance.now() - start);
-    }
-    return best;
-  };
-  await cost();
-  const fresh = await cost();
-  for (let i = 0; i < 100; i++) { lib.numbers(1000); await pause(0); }
-  const later = await cost();
-  assert.ok(later < 5 * fresh, `${fresh} ms, and ${later} ms after many tasks`);
+const UPDATES = `${LOG}
+extern host fn call_back(n: Int) Void
+c := Cell.new(0)
+go_on: Channel<Bool> = Channel.new()
+pub fn fail_in_update() Int { c.update(fn(_) { error("no") }) }
+pub fn set(n: Int) Int {
+  c.set(n)
+  c.get()
+}
+pub fn update_and_call_back(n: Int) Int {
+  c.update(fn(old) {
+    host.call_back(n)
+    old + 1
+  })
+}
+pub fn update_later() Void {
+  Task.spawn(fn() {
+    r := c.update(fn(n) {
+      go_on.recv()
+      n + 100
+    })
+    host.log("\${r}")
+  })
+}
+pub fn let_go_on() Void { Task.spawn(fn() { _ := go_on.send(true) }) }
+`;
+
+test("exports change a cell while a task is updating it, and after an export that failed", async () => {
+  const log = [];
+  const lib = await load(UPDATES, { log: (s) => { log.push(s); }, call_back: () => {} });
+  assert.throws(() => lib.fail_in_update(), /no/);
+  assert.equal(lib.set(1), 1n);
+  assert.throws(() => lib.fail_in_update(), /no/);
+  assert.equal(lib.set(2), 2n);
+
+  // The task waits in the middle of its update.
+  lib.update_later();
+  await pause();
+  assert.equal(lib.set(5), 5n);
+  assert.throws(() => lib.fail_in_update(), /no/);
+  lib.let_go_on();
+  await pause();
+  lib.let_go_on();
+  await until(() => log.length === 1);
+  assert.deepEqual(log, ["105"]);
+});
+
+test("an export that the host calls inside of an update must not change that cell", async () => {
+  let lib;
+  let caught = "";
+  lib = await load(UPDATES, {
+    log: () => {},
+    call_back(n) {
+      if (n === 1n || n === 1) lib.set(7);
+      else try { lib.fail_in_update(); } catch (e) { caught = String(e.message); }
+    },
+  });
+  assert.throws(() => lib.update_and_call_back(1), /the function changes the cell/);
+  assert.equal(lib.set(3), 3n);
+
+  // The host may keep the error of an inner export to itself. Then the outer update goes on as before.
+  assert.equal(lib.update_and_call_back(2), 4n);
+  assert.match(caught, /the function changes the cell/);
+  assert.equal(lib.set(9), 9n);
+});
+
+test("how many tasks can run at once is 1, and asking needs no JSPI", async () => {
+  const program = `
+for (const name of ["Suspending", "promising"]) Object.defineProperty(WebAssembly, name, { value: undefined, configurable: true });
+const { compile, loadLib, run } = await import("./tools/js_runtime/index.mjs");
+const asks = "pub fn most() Int { Task.parallelism() }\\nprintln(most())\\n";
+const wasm = await compile({ source: asks });
+console.log(WebAssembly.Module.imports(new WebAssembly.Module(wasm)).filter((i) => i.module === "task").length);
+await run(wasm);
+const lib = await loadLib(await compile({ source: asks }, { lib: true }));
+console.log(lib.most());
+`;
+  const { stdout } = await new Promise((resolve) => {
+    execFile(process.execPath, ["--input-type=module", "-e", program], { cwd: join(here, "../..") },
+      (error, out, err) => resolve({ stdout: out + err }));
+  });
+  assert.equal(stdout, "0\n1\n1\n1n\n");
 });

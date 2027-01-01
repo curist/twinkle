@@ -1,0 +1,2 @@
+// The whole message is printed.
+error("before\u{0}after \u{e9}")

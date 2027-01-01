@@ -1,0 +1,7 @@
+// Runs a test of the collector, see `arguments.tw`. An error ends the program.
+use tests.collector.arguments.{run_test}
+
+case run_test() {
+  .Ok(done) => println(done),
+  .Err(message) => error(message),
+}

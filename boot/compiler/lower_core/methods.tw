@@ -1,0 +1,67 @@
+//! The methods that the linker has to know, because generic code calls them through a contract.
+
+use compiler.core_ir.{MethodOwner, ModuleMethod}
+use compiler.lower_core.context.{LowerCtx}
+use compiler.resolver.{MethodEntry}
+
+pub type MethodsOut = .{ methods: Vector<ModuleMethod>, ctx: LowerCtx }
+
+/// Those that this module declares, and all of builtin types. Any other method comes from the module that declares it.
+pub fn methods_to_link(ctx: LowerCtx) MethodsOut {
+  out := MethodsOut.{ methods: [], ctx }
+
+  for id, entries in ctx.env.methods_by_type {
+    is_builtin := ctx.env.find_type_name(.{ id }).map(is_builtin_method_type).unwrap_or(false)
+    out = .add_methods(.Declared(.{ id }), is_builtin, entries)
+  }
+
+  // All other names in there are those of imported modules.
+  for name, entries in ctx.env.methods {
+    if is_builtin_method_type(name) {
+      out = .add_methods(.Builtin(name), true, entries)
+    }
+  }
+
+  out
+}
+
+fn add_methods(out: MethodsOut, owner: MethodOwner, is_builtin: Bool, entries: Vector<MethodEntry>) MethodsOut {
+  for entry in entries {
+    if !is_builtin and entry.function.module != out.ctx.env.module_path {
+      continue
+    }
+
+    found := out.ctx.find_func(entry.function)
+    out.ctx = found.ctx
+
+    case found.func_id {
+      .Some(func) => out.methods = .append(
+        .{ owner, method_name: entry.method_name, function: entry.function, func },
+      ),
+      .None => eprintln(
+        "[lowering] there is no function '${entry.function.key()}' for the method '${entry.method_name}'",
+      ),
+    }
+  }
+
+  out
+}
+
+fn is_builtin_method_type(type_name: String) Bool {
+  type_name == "Int"
+    or type_name == "Float"
+    or type_name == "Bool"
+    or type_name == "Byte"
+    or type_name == "String"
+    or type_name == "Vector"
+    or type_name == "Dict"
+    or type_name == "Option"
+    or type_name == "Set"
+    or type_name == "Channel"
+    or type_name == "SendError"
+    or type_name == "Result"
+    or type_name == "Order"
+    or type_name == "Tuple2"
+    or type_name == "Tuple3"
+    or type_name == "Tuple4"
+}

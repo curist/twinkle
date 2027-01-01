@@ -27,6 +27,7 @@ use compiler.backend.prepared_ir.{
 }
 use compiler.core_ir.{CorePattern, GlobalId, LocalId}
 use compiler.mono_type.{MonoType}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
 
@@ -38,13 +39,11 @@ pub fn assign_slots_for_module(
   env: ResolvedEnv,
   global_monos: Dict<Int, MonoType>,
 ) Vector<PreparedFunc> {
-  collect f in functions {
-    assign_slots(f, precomputed_captures, env, global_monos)
-  }
+  parts.map(functions, fn(f) { assign_slots(f, precomputed_captures, env, global_monos) })
 }
 
 // assign_slots builds the explicit slot map for a single function.
-pub fn assign_slots(
+fn assign_slots(
   func: AnfFunctionDef,
   precomputed_captures: Dict<Int, Vector<CaptureParam>>,
   env: ResolvedEnv,
@@ -522,4 +521,548 @@ fn mark_pattern_lids(pattern: CorePattern, out: Dict<Int, Bool>) Dict<Int, Bool>
     },
     _ => out,
   }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.anf.{AnfMatchArm}
+use compiler.core_ir.{FuncId, Param, VariantId}
+use compiler.mono_type.{TypeId}
+use compiler.resolver
+use lib.source.span
+
+//! Tests for boot/compiler/backend/slot_assign.tw
+//!
+//! Verifies that assign_slots() correctly classifies function locals into
+//! CaptureParam, Param, Local, PatternLocal, and DeadPlaceholder slots,
+//! with correct ABI ordering and mono type resolution.
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn mk_local(n: Int) LocalId {
+  .{ id: n }
+}
+
+fn mk_func(n: Int) FuncId {
+  .{ id: n }
+}
+
+fn mk_func_def(
+  id: Int,
+  name: String,
+  params: Vector<Param>,
+  return_ty: MonoType,
+  body: AnfExpr,
+  op_result_mono: Dict<Int, MonoType>,
+) AnfFunctionDef {
+  .{ func_id: mk_func(id), name, params, return_ty, body, op_result_mono, is_init: false }
+}
+
+fn no_captures() Dict<Int, Vector<CaptureParam>> {
+  Dict.new()
+}
+
+fn captures_for(fid: Int, caps: Vector<CaptureParam>) Dict<Int, Vector<CaptureParam>> {
+  d: Dict<Int, Vector<CaptureParam>> = Dict.new()
+  d[fid] = caps
+  d
+}
+
+fn slot_for_local(pf: PreparedFunc, lid: Int) SlotInfo? {
+  for sid in pf.slots.keys() {
+    case pf.slots[sid] {
+      .Some(info) => if info.source_local.id == lid {
+        return .Some(info)
+      },
+      .None => {},
+    }
+  }
+
+  .None
+}
+
+// assert_slot_id: check that LocalId lid maps to slot with the given id.
+fn assert_slot_id(pf: PreparedFunc, lid: Int, expected_sid: Int) Result<Void, String> {
+  case slot_for_local(pf, lid) {
+    .Some(info) => assert.equal(info.slot.id, expected_sid),
+    .None => assert.fail("L${lid} has no slot"),
+  }
+}
+
+// assert_role: check that the slot for LocalId lid has the given SlotRole.
+fn assert_role(pf: PreparedFunc, lid: Int, expected: SlotRole) Result<Void, String> {
+  case slot_for_local(pf, lid) {
+    .None => assert.fail("no slot for L${lid}"),
+    .Some(info) => {
+      role_ok := case info.role {
+        .Param => case expected {
+          .Param => true,
+          _ => false,
+        },
+        .CaptureParam => case expected {
+          .CaptureParam => true,
+          _ => false,
+        },
+        .Local => case expected {
+          .Local => true,
+          _ => false,
+        },
+        .PatternLocal => case expected {
+          .PatternLocal => true,
+          _ => false,
+        },
+        .DeadPlaceholder => case expected {
+          .DeadPlaceholder => true,
+          _ => false,
+        },
+      }
+
+      if role_ok {
+        .Ok
+      } else {
+        assert.fail("L${lid}: wrong role")
+      }
+    },
+  }
+}
+
+// assert_mono: check that the slot for LocalId lid has the given MonoType.
+fn assert_mono(pf: PreparedFunc, lid: Int, expected: MonoType) Result<Void, String> {
+  case slot_for_local(pf, lid) {
+    .None => assert.fail("no slot for L${lid}"),
+    .Some(info) => {
+      mono_ok := case info.mono {
+        .Int => case expected {
+          .Int => true,
+          _ => false,
+        },
+        .Float => case expected {
+          .Float => true,
+          _ => false,
+        },
+        .Bool => case expected {
+          .Bool => true,
+          _ => false,
+        },
+        .String => case expected {
+          .String => true,
+          _ => false,
+        },
+        .Void => case expected {
+          .Void => true,
+          _ => false,
+        },
+        .Never => case expected {
+          .Never => true,
+          _ => false,
+        },
+        .Optional(inner) => case expected {
+          .Optional(_) => true,
+          _ => false,
+        },
+        _ => false,
+      }
+
+      if mono_ok {
+        .Ok
+      } else {
+        assert.fail("L${lid}: wrong mono")
+      }
+    },
+  }
+}
+
+// ── Tests ────────────────────────────────────────────────────────────
+// Simple function: no closures, just params and a let-local.
+test "simple params and local" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[2] = MonoType.Int
+  func := mk_func_def(
+    100,
+    "add",
+    [Param.{ local: mk_local(0), ty: MonoType.Int }, Param.{ local: mk_local(1), ty: MonoType.Int }],
+    MonoType.Int,
+    .Let(
+      mk_local(2),
+      .ABinOp(.Add, .ALocal(mk_local(0)), .ALocal(mk_local(1)), .Int),
+      span.unknown(),
+      .Atom(.ALocal(mk_local(2))),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  try assert.equal(pf.captures.len(), 0)
+  try assert.equal(pf.params.len(), 2)
+  try assert.equal(pf.locals.len(), 1)
+
+  // params get Param role in ABI order
+  try assert_role(pf, 0, .Param)
+  try assert_role(pf, 1, .Param)
+
+  // let-local gets Local role with correct mono
+  try assert_role(pf, 2, .Local)
+  try assert_mono(pf, 2, MonoType.Int)
+
+  // slot ids: L0→slot 0, L1→slot 1, L2→slot 2
+  try assert_slot_id(pf, 0, 0)
+  try assert_slot_id(pf, 1, 1)
+  try assert_slot_id(pf, 2, 2)
+}
+
+// Closure function: capture params come first in ABI order.
+test "capture params precede declared params" {
+  // Hoisted fn(Int) Int with one capture (L5: String from outer scope)
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[10] = MonoType.Int
+  func := mk_func_def(
+    200,
+    "adder",
+    [Param.{ local: mk_local(10), ty: MonoType.Int }],
+    MonoType.Int,
+    .Atom(.ALocal(mk_local(10))),
+    mono,
+  )
+  captures := captures_for(
+    200,
+    [CaptureParam.{ local_id: mk_local(5), param_local: mk_local(50), ty: MonoType.String }],
+  )
+  pf := assign_slots(func, captures, resolver.empty_env(), Dict.new())
+  try assert.equal(pf.captures.len(), 1)
+  try assert.equal(pf.params.len(), 1)
+  try assert.equal(pf.locals.len(), 0)
+
+  // rewritten capture param L50 → slot 0; user param L10 → slot 1
+  try assert_slot_id(pf, 50, 0)
+  try assert_role(pf, 50, .CaptureParam)
+  try assert_mono(pf, 50, MonoType.String)
+  try assert_slot_id(pf, 10, 1)
+  try assert_role(pf, 10, .Param)
+}
+
+// Multiple captures, ordering preserved.
+test "multiple captures in order" {
+  func := mk_func_def(300, "use_both", [], MonoType.Int, .Atom(.ALitInt(0)), Dict.new())
+  captures := captures_for(
+    300,
+    [
+      CaptureParam.{ local_id: mk_local(1), param_local: mk_local(21), ty: MonoType.Int },
+      CaptureParam.{ local_id: mk_local(3), param_local: mk_local(23), ty: MonoType.Float },
+      CaptureParam.{ local_id: mk_local(7), param_local: mk_local(27), ty: MonoType.Bool },
+    ],
+  )
+  pf := assign_slots(func, captures, resolver.empty_env(), Dict.new())
+  try assert.equal(pf.captures.len(), 3)
+  try assert_slot_id(pf, 21, 0)
+  try assert_slot_id(pf, 23, 1)
+  try assert_slot_id(pf, 27, 2)
+  try assert_role(pf, 21, .CaptureParam)
+  try assert_role(pf, 23, .CaptureParam)
+  try assert_role(pf, 27, .CaptureParam)
+}
+
+// Never-typed local gets DeadPlaceholder role.
+test "never local is dead placeholder" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[1] = MonoType.Never
+  func := mk_func_def(
+    100,
+    "diverge",
+    [],
+    MonoType.Never,
+    .Let(mk_local(1), .ACall(.AGlobalFunc(mk_func(999)), []), span.unknown(), .Return(.None)),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  try assert_role(pf, 1, .DeadPlaceholder)
+  try assert_mono(pf, 1, MonoType.Never)
+}
+
+// AAssign target and init local both get Local role.
+test "assign target is Local" {
+  // let x = 0; let _v = assign(x = 1); x
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[0] = MonoType.Int
+  mono[1] = MonoType.Void
+  func := mk_func_def(
+    100,
+    "counter",
+    [],
+    MonoType.Int,
+    .Let(
+      mk_local(0),
+      .AInit(.ALitInt(0)),
+      span.unknown(),
+      .Let(
+        mk_local(1),
+        .AAssign(mk_local(0), .ALitInt(1)),
+        span.unknown(),
+        .Atom(.ALocal(mk_local(0))),
+      ),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  try assert_role(pf, 0, .Local)
+  try assert_mono(pf, 0, MonoType.Int)
+  try assert_role(pf, 1, .Local)
+}
+
+// Pattern local in match arm gets PatternLocal role with correct mono
+// derived from the Optional scrutinee type.
+test "pattern local in match arm" {
+  // case x { .Some(v) => v, .None => 0 }
+  // L0: Option<Int> (param), L1: match result (Int), L2: pattern var v (Int)
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[1] = MonoType.Int
+  func := mk_func_def(
+    100,
+    "unwrap",
+    [Param.{ local: mk_local(0), ty: MonoType.Optional(MonoType.Int) }],
+    MonoType.Int,
+    .Let(
+      mk_local(1),
+      .AMatch(
+        .ALocal(mk_local(0)),
+        [
+          AnfMatchArm.{
+            pattern: .Variant(TypeId.{ id: -1 }, VariantId.{ id: 1 }, [.Var(mk_local(2))]),
+            body: .Atom(.ALocal(mk_local(2))),
+          },
+          AnfMatchArm.{
+            pattern: .Variant(TypeId.{ id: -1 }, VariantId.{ id: 0 }, []),
+            body: .Atom(.ALitInt(0)),
+          },
+        ],
+      ),
+      span.unknown(),
+      .Atom(.ALocal(mk_local(1))),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+
+  // L0: Param, L1: Local (let result), L2: PatternLocal with mono=Int
+  try assert_role(pf, 0, .Param)
+  try assert_role(pf, 1, .Local)
+  try assert_role(pf, 2, .PatternLocal)
+  try assert_mono(pf, 2, MonoType.Int)
+}
+
+// Wildcard and literal patterns don't introduce extra locals.
+test "no slots for non-binding patterns" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[1] = MonoType.Void
+  func := mk_func_def(
+    100,
+    "check",
+    [Param.{ local: mk_local(0), ty: MonoType.Int }],
+    MonoType.Void,
+    .Let(
+      mk_local(1),
+      .AMatch(
+        .ALocal(mk_local(0)),
+        [
+          AnfMatchArm.{ pattern: .LitInt(0), body: .Atom(.ALitVoid) },
+          AnfMatchArm.{ pattern: .Wildcard, body: .Atom(.ALitVoid) },
+        ],
+      ),
+      span.unknown(),
+      .Atom(.ALitVoid),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+
+  // Only param L0 and let-result L1 — no phantom pattern locals
+  try assert.equal(pf.captures.len(), 0)
+  try assert.equal(pf.params.len(), 1)
+  try assert.equal(pf.locals.len(), 1)
+}
+
+// source_local uniquely identifies each slot's semantic origin.
+test "source locals are unique" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[2] = MonoType.String
+  mono[3] = MonoType.Bool
+  func := mk_func_def(
+    100,
+    "f",
+    [
+      Param.{ local: mk_local(0), ty: MonoType.Int },
+      Param.{ local: mk_local(1), ty: MonoType.Float },
+    ],
+    MonoType.Void,
+    .Let(
+      mk_local(2),
+      .AInit(.ALitStr("hi")),
+      span.unknown(),
+      .Let(mk_local(3), .AInit(.ALitBool(true)), span.unknown(), .Atom(.ALitVoid)),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  seen: Dict<Int, Int> = Dict.new()
+
+  for k in pf.slots.keys() {
+    case pf.slots[k] {
+      .Some(info) => case seen[info.source_local.id] {
+        .Some(other_sid) => try assert.fail(
+          "L${info.source_local.id} appears in both slot ${other_sid} and slot ${info.slot.id}",
+        ),
+        .None => seen[info.source_local.id] = info.slot.id,
+      },
+      .None => {},
+    }
+  }
+}
+
+// Nested locals under ADefer still need slots because prepare_backend runs
+// after boundary insertion and defer elimination is later.
+test "collects locals inside defer body" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[1] = MonoType.Void
+  mono[2] = MonoType.Int
+  mono[3] = MonoType.Void
+  func := mk_func_def(
+    100,
+    "defer_locals",
+    [],
+    MonoType.Void,
+    .Let(
+      mk_local(1),
+      .ADefer(
+        .Let(
+          mk_local(2),
+          .AInit(.ALitInt(1)),
+          span.unknown(),
+          .Let(mk_local(3), .AAssign(mk_local(2), .ALitInt(2)), span.unknown(), .Atom(.ALitVoid)),
+        ),
+      ),
+      span.unknown(),
+      .Atom(.ALitVoid),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  try assert_role(pf, 1, .Local)
+  try assert_role(pf, 2, .Local)
+  try assert_role(pf, 3, .Local)
+}
+
+// Closure free vars can reference locals declared earlier inside a match arm.
+test "nested pattern scrutinee uses pattern mono" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[1] = MonoType.Int
+  func := mk_func_def(
+    100,
+    "nested_pattern_mono",
+    [Param.{ local: mk_local(0), ty: MonoType.Optional(MonoType.Optional(MonoType.Int)) }],
+    MonoType.Int,
+    .Let(
+      mk_local(1),
+      .AMatch(
+        .ALocal(mk_local(0)),
+        [
+          AnfMatchArm.{
+            pattern: .Variant(TypeId.{ id: 0 }, VariantId.{ id: 1 }, [.Var(mk_local(2))]),
+            body: .Let(
+              mk_local(4),
+              .AMatch(
+                .ALocal(mk_local(2)),
+                [
+                  AnfMatchArm.{
+                    pattern: .Variant(TypeId.{ id: 0 }, VariantId.{ id: 1 }, [.Var(mk_local(3))]),
+                    body: .Atom(.ALocal(mk_local(3))),
+                  },
+                  AnfMatchArm.{
+                    pattern: .Variant(TypeId.{ id: 0 }, VariantId.{ id: 0 }, []),
+                    body: .Atom(.ALitInt(0)),
+                  },
+                ],
+              ),
+              span.unknown(),
+              .Atom(.ALocal(mk_local(4))),
+            ),
+          },
+          AnfMatchArm.{
+            pattern: .Variant(TypeId.{ id: 0 }, VariantId.{ id: 0 }, []),
+            body: .Atom(.ALitInt(0)),
+          },
+        ],
+      ),
+      span.unknown(),
+      .Atom(.ALocal(mk_local(1))),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  try assert_role(pf, 2, .PatternLocal)
+  try assert_role(pf, 3, .PatternLocal)
+  try assert_mono(pf, 2, MonoType.Optional(MonoType.Int))
+  try assert_mono(pf, 3, MonoType.Int)
+}
+
+test "collects arm locals used as closure free vars" {
+  mono: Dict<Int, MonoType> = Dict.new()
+  mono[1] = MonoType.String
+  mono[2] = MonoType.String
+  mono[3] = MonoType.Function([], MonoType.String)
+  mono[4] = MonoType.Function([], MonoType.String)
+  mono[5] = MonoType.String
+  mono[6] = MonoType.Function([], MonoType.String)
+  func := mk_func_def(
+    100,
+    "arm_closure",
+    [Param.{ local: mk_local(0), ty: MonoType.Bool }],
+    MonoType.Function([], MonoType.String),
+    .Let(
+      mk_local(4),
+      .AMatch(
+        .ALocal(mk_local(0)),
+        [
+          AnfMatchArm.{
+            pattern: .LitBool(true),
+            body: .Let(
+              mk_local(1),
+              .AInit(.ALitStr("interp")),
+              span.unknown(),
+              .Let(
+                mk_local(2),
+                .AInit(.ALocal(mk_local(1))),
+                span.unknown(),
+                .Let(
+                  mk_local(3),
+                  .AMakeClosure(mk_func(999), [mk_local(2)]),
+                  span.unknown(),
+                  .Atom(.ALocal(mk_local(3))),
+                ),
+              ),
+            ),
+          },
+          AnfMatchArm.{
+            pattern: .Wildcard,
+            body: .Let(
+              mk_local(5),
+              .AInit(.ALitStr("wasm")),
+              span.unknown(),
+              .Let(
+                mk_local(6),
+                .AMakeClosure(mk_func(999), [mk_local(5)]),
+                span.unknown(),
+                .Atom(.ALocal(mk_local(6))),
+              ),
+            ),
+          },
+        ],
+      ),
+      span.unknown(),
+      .Atom(.ALocal(mk_local(4))),
+    ),
+    mono,
+  )
+  pf := assign_slots(func, no_captures(), resolver.empty_env(), Dict.new())
+  try assert_role(pf, 2, .Local)
+  try assert_role(pf, 3, .Local)
+  try assert_role(pf, 5, .Local)
+  try assert_role(pf, 6, .Local)
 }

@@ -7,7 +7,7 @@
 //!   - Boundaries explicit — AWrapAnyref / AUnwrapAnyref already in IR
 //!   - Pattern match arm chains are delegated to codegen.emit.match
 
-use compiler.anf.{AnfFunctionDef, AnfModule, IndexKind, OpKind}
+use compiler.anf.{IndexKind, OpKind, Outline}
 use compiler.backend.context.{BackendContext}
 use compiler.backend.facts as facts
 use compiler.backend.prepare.{PreparedModule}
@@ -16,7 +16,6 @@ use compiler.backend.prepared_ir.{
   PreparedPattern, ReprKind, SlotId,
 }
 use compiler.backend.repr_assign.{repr_of_mono}
-use compiler.builtins as bi
 use compiler.builtins.{BuiltinRegistry}
 use compiler.codegen.access_runs.{AccessRun, Ahead, find_access_runs, no_access_runs, rest_of}
 use compiler.codegen.emit.anyref.{
@@ -26,12 +25,13 @@ use compiler.codegen.emit.arrays as array_emit
 use compiler.codegen.emit.bridge_funcs.{
   emit_host_read_file_result_helper, emit_host_read_file_string_result_helper,
 }
+use compiler.codegen.emit.c_functions
 use compiler.codegen.emit.calls as call_emit
+use compiler.codegen.emit.cell_update as cell_update
 use compiler.codegen.emit.closures as closure_emit
 use compiler.codegen.emit.coercions.{emit_coerce_stack}
 use compiler.codegen.emit.context.{
-  EmitCtx, Expected, IntrinsicTag, LocalEntry, SplitLocals, current_prepared_func, expected,
-  lookup_func_sym, lookup_slot,
+  EmitCtx, Expected, IntrinsicTag, LocalEntry, SplitLocals, expected, lookup_func_sym,
 }
 use compiler.codegen.emit.control_flow as control_emit
 use compiler.codegen.emit.defaults.{emit_default_value}
@@ -39,7 +39,7 @@ use compiler.codegen.emit.dense_table.{emit_dense_table_getters, emit_dense_tabl
 use compiler.codegen.emit.growing_arrays.{emit_builder_step, locals_of}
 use compiler.codegen.emit.helpers.{
   can_match_variant_pattern, combine_and_checks, find_variant_layout, pattern_is_trivial, repr_name,
-  sanitize_name, variant_field_mono,
+  variant_field_mono,
 }
 use compiler.codegen.emit.iterators.{
   advance_into, advance_sym, iterator_functions, iterator_layout, next_sym, s_seed,
@@ -57,7 +57,7 @@ use compiler.codegen.emit.split_values.{
   store_option, store_parts, store_whole,
 }
 use compiler.codegen.emit.string_pool.{
-  emit_string_data_segment, emit_string_pool_getters, emit_string_pool_globals,
+  emit_string_data_segments, emit_string_pool_getters, emit_string_pool_globals,
 }
 use compiler.codegen.emit.variant_locals.{
   binding_reads, condition_reads, payload_source, reads_of, with_variant_locals,
@@ -68,19 +68,15 @@ use compiler.codegen.loop_arrays.{find_loop_arrays, no_loop_arrays}
 use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH, t_BYTES}
 use compiler.codegen.runtime.task_abi as task_abi
 use compiler.codegen.wasm_ir.{
-  DataSegment, ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType,
-  WasmModule,
+  ExportDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr, TypeDef, ValType, WasmModule,
 }
 use compiler.codegen.wasm_layout.{lib_record_id, mono_to_key, result_types, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.codegen.wasm_type_util.{val_type_eq}
-use compiler.core_ir.{
-  BinOp, ExternImport, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId,
-}
-use compiler.elem_family.{
-  ElemFamily, all_families, elem_family_of, family_byte, host_array_type, pvec_family_of,
-}
+use compiler.core_ir.{BinOp, FieldId, FuncId, LibExport, LibField, LibType, UnOp, VariantId}
+use compiler.elem_family.{ElemFamily, all_families, elem_family_of, family_byte, pvec_family_of}
 use compiler.mono_type.{MonoType, TypeId}
+use compiler.parts
 use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span.{Span}
@@ -106,9 +102,10 @@ fn extern_boundary_val_type(ty: MonoType, env: ResolvedEnv) ValType {
 }
 
 // ── Module emission ────────────────────────────────────────────────────
-/// The symbol of an extern in the module of the program. The linker puts a prefix before it.
-pub fn extern_symbol(fid: Int, ext: ExternImport) String {
-  "$extern_${fid}_${sanitize_name(ext.wasm_module)}_${sanitize_name(ext.wasm_name)}"
+/// The symbol of a function or an extern with the name `name` in the module of the program. The
+/// linker puts a prefix before it.
+pub fn function_symbol(name: String) String {
+  "$${name}"
 }
 
 pub fn emit_module(
@@ -118,24 +115,22 @@ pub fn emit_module(
   backend: BackendContext,
 ) WasmModule {
   env := backend.env
-  anf := prepared.anf
+  outline := prepared.outline
 
   // Build FuncId → symbol map and prepared-function lookup
   func_sym_map: Dict<Int, String> = Dict.new()
   prepared_funcs: Dict<Int, PreparedFunc> = Dict.new()
 
-  for func in anf.functions {
-    sym := "$f${func.func_id.id}_${sanitize_name(func.name)}"
-    func_sym_map[func.func_id.id] = sym
-  }
-
-  for fid, ext in anf.extern_imports {
-    func_sym_map[fid] = extern_symbol(fid, ext)
+  for fid, ext in outline.extern_imports {
+    func_sym_map[fid] = function_symbol(ext.name)
   }
 
   for pf in prepared.funcs {
+    func_sym_map[pf.func_id.id] = function_symbol(pf.name)
     prepared_funcs[pf.func_id.id] = pf
   }
+
+  uses_tasks := program_uses_tasks(prepared_funcs, builtins)
 
   // Base context (per-function state will be reset in emit_func)
   intrinsic_table := build_intrinsic_table(builtins)
@@ -144,6 +139,7 @@ pub fn emit_module(
     builtins,
     env,
     backend,
+    updates_cells: program_updates_cells(prepared_funcs, builtins),
     local_map: Dict.new(),
     split_locals: Dict.new(),
     next_local: 0,
@@ -153,7 +149,7 @@ pub fn emit_module(
     current_pf: .None,
     func_sym_map,
     prepared_funcs,
-    extern_imports: anf.extern_imports,
+    extern_imports: outline.extern_imports,
     loop_depth: 0,
     scratch_anyref_local: -1,
     intrinsic_table,
@@ -172,12 +168,9 @@ pub fn emit_module(
   funcs: Vector<FuncDef> = []
   trampolines: Vector<FuncDef> = []
 
-  for func in anf.functions {
-    pf := case prepared_funcs[func.func_id.id] {
-      .Some(f) => f,
-      .None => error("emit_module: missing PreparedFunc for F${func.func_id.id}"),
-    }
-    result := emit_func(func, pf, base_ctx)
+  emitted := parts.map(prepared.funcs, fn(pf) { emit_func(pf, base_ctx) })
+
+  for result in emitted {
     funcs = .append(result.func_def)
 
     for t in result.trampolines {
@@ -189,21 +182,19 @@ pub fn emit_module(
     funcs = .append(t)
   }
 
-  funcs = .concat(iterator_functions(prepared.funcs, builtins, anf.global_monos, backend))
+  funcs = .concat(iterator_functions(prepared.funcs, builtins, outline.global_monos, backend))
 
   funcs = .append(emit_host_read_file_result_helper(backend)).append(
     emit_host_read_file_string_result_helper(backend),
   )
 
-  // String pool: globals, getter functions, data segment
+  // String pool: globals, getter functions
   str_globals := emit_string_pool_globals(reg)
   str_getters := emit_string_pool_getters(reg)
 
   for g in str_getters {
     funcs = .append(g)
   }
-
-  str_data := emit_string_data_segment(reg)
 
   // Dense lookup tables: globals + lazy getter functions (registered during
   // function emission in emit/match.tw).
@@ -214,7 +205,7 @@ pub fn emit_module(
   }
 
   // Module globals
-  mod_globals := emit_module_globals(reg, anf, env)
+  mod_globals := emit_module_globals(reg, env)
 
   // Shared payload-free variant singletons (one struct.new at init, reused at
   // every use site via global.get).
@@ -232,29 +223,38 @@ pub fn emit_module(
     .concat(singleton_globals)
     .concat(dense_table_globals)
 
-  // Data segments
-  data: Vector<DataSegment> = []
+  type_defs: Vector<TypeDef> = reg.type_defs
+  update_exports: Vector<ExportDef> = []
 
-  case str_data {
-    .Some(d) => {
-      data = .append(d)
-    },
-    .None => {},
+  if base_ctx.updates_cells {
+    others: cell_update.Others = if uses_tasks {
+      case outline.switches {
+        .AtWaits => .AtWaits,
+        .Anywhere => .Anywhere,
+      }
+    } else {
+      .Never
+    }
+    funcs = .concat(
+      cell_update.functions(prepared.funcs, builtins, outline.global_monos, others, backend),
+    )
+    globals = .concat(cell_update.globals())
+    type_defs = .concat(cell_update.types())
+    if uses_tasks or !outline.lib_exports.is_empty() {
+      update_exports = cell_update.exports()
+    }
   }
 
   // Start function
-  start: String? = case anf.init_func_id {
+  start: String? = case outline.init_func_id {
     .Some(fid) => func_sym_map[fid.id],
     .None => .None,
   }
-  type_defs: Vector<TypeDef> = reg.type_defs
 
   // A program that uses any Task.* operation needs the universal task-body
   // entry point and the suspension-intrinsic host imports. Non-task programs
   // carry neither (and the linker's dead-import elimination further trims any
   // task intrinsic the program does not actually call).
-  uses_tasks := program_uses_tasks(prepared_funcs, builtins)
-
   if uses_tasks {
     funcs = .append(emit_task_run_func())
   }
@@ -264,12 +264,27 @@ pub fn emit_module(
   } else {
     []
   }
-  lib_result := emit_lib_exports(anf, reg, func_sym_map, base_ctx)
+  lib_result := emit_lib_exports(outline, reg, func_sym_map, base_ctx)
   funcs = .concat(lib_result.funcs)
-  user_exports := task_exports.concat(lib_result.exports)
+  user_exports := task_exports.concat(update_exports).concat(lib_result.exports)
   extern_imports: Vector<ImportDef> = lib_result.imports
 
-  for fid, ext in anf.extern_imports {
+  for fid, ext in outline.extern_imports {
+    case ext.c {
+      .Some(c) => {
+        adapted := c_functions.adapter(
+          ext,
+          c,
+          lookup_func_sym(func_sym_map, .{ id: fid }),
+          base_ctx,
+        )
+        funcs = .append(adapted.func)
+        extern_imports = .append(adapted.import_def)
+        continue
+      },
+      .None => {},
+    }
+
     params := collect ty in ext.param_tys {
       extern_boundary_val_type(ty, env)
     }
@@ -367,7 +382,7 @@ pub fn emit_module(
     exports: user_exports,
     memory_exports: [],
     memories: [],
-    data,
+    data: emit_string_data_segments(reg),
     start,
   }
 }
@@ -395,8 +410,39 @@ fn lib_dict_imports() Vector<ImportDef> {
   ]
 }
 
+// The host makes and reads a record with one field by itself. Everything here is about what the program
+// has, and that is the field.
+fn as_held(exp: LibExport) LibExport {
+  exp.params = .map(held_type)
+  exp.ret = held_type(exp.ret)
+  exp
+}
+
+fn held_type(t: LibType) LibType {
+  case t {
+    .OneField(f) => held_type(f.ty),
+    .Vec(e) => .Vec(held_type(e)),
+    .Dct(k, v) => .Dct(held_type(k), held_type(v)),
+    .Fn(params, ret) => .Fn(params.map(held_type), held_type(ret)),
+    .Rec(name, sym, fields) => .Rec(
+      name,
+      sym,
+      collect f in fields {
+        f.ty = held_type(f.ty)
+        f
+      },
+    ),
+    .Int => t,
+    .Float => t,
+    .Bool => t,
+    .Byte => t,
+    .Void => t,
+    .Str => t,
+  }
+}
+
 fn emit_lib_exports(
-  anf: AnfModule,
+  outline: Outline,
   reg: WasmTypeRegistry,
   func_sym_map: Dict<Int, String>,
   base_ctx: EmitCtx,
@@ -404,7 +450,9 @@ fn emit_lib_exports(
   funcs: Vector<FuncDef> = []
   exports: Vector<ExportDef> = []
 
-  for exp in anf.lib_exports {
+  lib_exports := outline.lib_exports.map(as_held)
+
+  for exp in lib_exports {
     case exp.target {
       .Function(fid) => {
         sym := lookup_func_sym(func_sym_map, fid)
@@ -461,7 +509,7 @@ fn emit_lib_exports(
   // closure (ref.func is legal guest-side).
   cb_sigs: Dict<String, LibType> = Dict.new()
 
-  for exp in anf.lib_exports {
+  for exp in lib_exports {
     for p in exp.params {
       case p {
         .Fn(_, _) => cb_sigs[cb_sig_key(p)] = p,
@@ -490,7 +538,7 @@ fn emit_lib_exports(
   // element-agnostically, so the host marshals the (boxed) elements per the
   // descriptor. Bytes cross packed, through functions of their own. Emitted once
   // when any export references a Vector anywhere.
-  if any_export_uses_vec(anf.lib_exports) {
+  if any_export_uses_vec(lib_exports) {
     funcs = .append(
       FuncDef.{
         name: "__lib_vec_to_array",
@@ -520,7 +568,7 @@ fn emit_lib_exports(
         funcs = .append(
           .{
             name,
-            params: [.Ref(false, .Named(host_array_type(fam)))],
+            params: [.Ref(false, .Named(fam.host_array_type()))],
             results: [.Ref(false, .Named(fam.pvec_type))],
             locals: [],
             body: [.LocalGet(0), .Call("rt_arr__${op}${fam.suffix}")],
@@ -535,7 +583,7 @@ fn emit_lib_exports(
       .{
         name: "__lib_vec_to_array_byte",
         params: [.Anyref],
-        results: [.Ref(false, .Named(host_array_type(byte)))],
+        results: [.Ref(false, .Named(byte.host_array_type()))],
         locals: [],
         body: [
           .LocalGet(0),
@@ -552,7 +600,7 @@ fn emit_lib_exports(
   // Generic straight-line Dict primitives (keys/get/new/set); the host drives the
   // insertion-order iteration and per-entry marshalling, so no wasm loop is
   // emitted. Keys/values are anyref (boxed), so one set serves every dict.
-  if any_export_uses_dict(anf.lib_exports) {
+  if any_export_uses_dict(lib_exports) {
     imports = .concat(lib_dict_imports())
     funcs = .append(
       FuncDef.{
@@ -615,7 +663,7 @@ fn emit_lib_exports(
   // one-level: read flattens the struct's fields into an array, make rebuilds.
   records: Dict<String, LibType> = Dict.new()
 
-  for exp in anf.lib_exports {
+  for exp in lib_exports {
     records = collect_records(exp.ret, records)
 
     for p in exp.params {
@@ -641,7 +689,7 @@ fn emit_lib_exports(
   // A returned closure is invoked by the host through its universal funcref
   // (field 0), so one generic apply helper (a copy of the universal-call path)
   // serves them all. Emitted when any export returns a fn (recursively).
-  if any_export_ret_uses_fn(anf.lib_exports) {
+  if any_export_ret_uses_fn(lib_exports) {
     funcs = .append(
       FuncDef.{
         name: "__lib_apply",
@@ -718,13 +766,7 @@ fn emit_lib_function_wrapper(
     },
   }
 
-  .{
-    name: "__lib_export_${fid.id}_${sanitize_name(exp.wasm_name)}",
-    params,
-    results,
-    locals: [],
-    body,
-  }
+  .{ name: "__lib_export_${exp.wasm_name}", params, results, locals: [], body }
 }
 
 fn prepared_param_vt(prepared: PreparedFunc, builder_slots: Dict<Int, Bool>, index: Int) ValType {
@@ -781,6 +823,7 @@ fn lib_boundary_val_type(t: LibType) ValType {
     ),
     .Dct(_, _) => .Ref(true, .Named("rt_types__PDict")),
     .Rec(_, sym, _) => .Ref(true, .Named(sym)),
+    .OneField(f) => lib_boundary_val_type(f.ty),
   }
 }
 
@@ -920,6 +963,9 @@ fn emit_unbox_lib_field(ty: LibType, backend: BackendContext, buf: Vector<Instr>
     .Vec(_) => emit_unbox_from_anyref(lib_type_to_mono(ty), backend, buf),
     .Dct(_, _) => buf.append(.RefCast(false, .Named("rt_types__PDict"))),
     .Rec(_, csym, _) => buf.append(.RefCast(false, .Named(csym))),
+
+    // Any reference will do.
+    .Void => buf,
     _ => error("emit_unbox_lib_field: unexpected field type"),
   }
 }
@@ -1098,6 +1144,7 @@ fn lib_type_to_mono(t: LibType) MonoType {
     .Vec(e) => .Vector(lib_type_to_mono(e)),
     .Dct(k, v) => .Dict(lib_type_to_mono(k), lib_type_to_mono(v)),
     .Rec(_, _, _) => .Anyref_,
+    .OneField(f) => lib_type_to_mono(f.ty),
   }
 }
 
@@ -1112,7 +1159,7 @@ fn split_slot(repr: ReprKind, first: Int, ctx: EmitCtx) SplitLocals? {
   }
 }
 
-fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) FuncResult {
+fn emit_func(prepared: PreparedFunc, base_ctx: EmitCtx) FuncResult {
   // Local handling is slot-based. PreparedFunc provides the authoritative
   // ABI/local ordering, so emission does not reconstruct it by scanning ANF.
   builder_slots := collect_vector_builder_slots(prepared.body, base_ctx.builtins)
@@ -1261,12 +1308,13 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     builtins: base_ctx.builtins,
     env: base_ctx.env,
     backend: base_ctx.backend,
+    updates_cells: base_ctx.updates_cells,
     local_map,
     split_locals: splits,
     next_local: idx,
     wasm_locals: extra_locals,
     label_stack: [],
-    current_func_id: .Some(func.func_id),
+    current_func_id: .Some(prepared.func_id),
     current_pf: .Some(prepared),
     func_sym_map: base_ctx.func_sym_map,
     prepared_funcs: base_ctx.prepared_funcs,
@@ -1294,7 +1342,7 @@ fn emit_func(func: AnfFunctionDef, prepared: PreparedFunc, base_ctx: EmitCtx) Fu
     emit_expr(prepared.body, result, ctx, [])
   }
 
-  sym := lookup_func_sym(base_ctx.func_sym_map, func.func_id)
+  sym := lookup_func_sym(base_ctx.func_sym_map, prepared.func_id)
   fd := FuncDef.{
     name: sym,
     params: param_types,
@@ -1319,16 +1367,16 @@ type BuilderSlotIds = .{ creators: Dict<Int, Bool>, consumers: Dict<Int, Bool> }
 fn builder_slot_ids(builtins: BuiltinRegistry) BuilderSlotIds {
   creators: Dict<Int, Bool> = Dict.new()
   consumers: Dict<Int, Bool> = Dict.new()
-  creators[bi.id(builtins, "vector$builder_new").id] = true
-  creators[bi.id(builtins, "vector$builder_from").id] = true
-  consumers[bi.id(builtins, "vector$builder_push").id] = true
-  consumers[bi.id(builtins, "vector$builder_freeze").id] = true
+  creators[builtins.id("vector$builder_new").id] = true
+  creators[builtins.id("vector$builder_from").id] = true
+  consumers[builtins.id("vector$builder_push").id] = true
+  consumers[builtins.id("vector$builder_freeze").id] = true
 
   for fam in all_families() {
-    creators[bi.id(builtins, "vector$builder_new${fam.suffix}").id] = true
-    creators[bi.id(builtins, "vector$builder_from${fam.suffix}").id] = true
-    consumers[bi.id(builtins, "vector$builder_push_raw${fam.suffix}").id] = true
-    consumers[bi.id(builtins, "vector$builder_freeze${fam.suffix}").id] = true
+    creators[builtins.id("vector$builder_new${fam.suffix}").id] = true
+    creators[builtins.id("vector$builder_from${fam.suffix}").id] = true
+    consumers[builtins.id("vector$builder_push_raw${fam.suffix}").id] = true
+    consumers[builtins.id("vector$builder_freeze${fam.suffix}").id] = true
   }
 
   .{ creators, consumers }
@@ -1495,7 +1543,7 @@ fn emit_expr(expr: PreparedExpr, exp: Expected, ctx: EmitCtx, buf: Vector<Instr>
 }
 
 fn current_return_mono(ctx: EmitCtx, fallback: MonoType) MonoType {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => pf.return_mono,
     .None => fallback,
   }
@@ -1525,7 +1573,7 @@ fn emit_atom_for_expected(atom: PreparedAtom, exp: Expected, ctx: EmitCtx, buf: 
 
 fn atom_split(atom: PreparedAtom, ctx: EmitCtx) SplitLocals? {
   case atom {
-    .ASlot(sid) => lookup_slot(ctx, sid).split,
+    .ASlot(sid) => ctx.lookup_slot(sid).split,
     _ => .None,
   }
 }
@@ -1618,7 +1666,7 @@ fn emit_tail_let(
       },
       .None => {},
     }
-    entry := lookup_slot(ctx, cur_local)
+    entry := ctx.lookup_slot(cur_local)
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
 
@@ -1756,7 +1804,7 @@ fn emit_if_prefix(bindings: Vector<IfPrefixBinding>, ctx: EmitCtx, buf: Vector<I
   out := buf
 
   for binding in bindings {
-    entry := lookup_slot(ctx, binding.slot)
+    entry := ctx.lookup_slot(binding.slot)
     result_vt: ValType? = case entry.mono {
       .Never => .None,
       _ => .Some(entry.val_type),
@@ -1857,7 +1905,7 @@ fn try_emit_tail_op(
       // Builtins and externs are left out. No chain of calls through them can grow, so
       // their caller may as well stay in the stack trace of an error. The results of many
       // are converted after the call, too.
-      case bi.entry(ctx.builtins, fid) {
+      case ctx.builtins.entry(fid) {
         .None => if ctx.extern_imports.has(fid.id) {
           .None
         } else {
@@ -1885,7 +1933,7 @@ fn try_emit_tail_op(
       }
     },
     .ACall(.ASlot(sid), args) => {
-      callee := lookup_slot(ctx, sid)
+      callee := ctx.lookup_slot(sid)
       emit_closure_tail_call(
         .LocalGet(callee.index),
         callee.mono,
@@ -2004,7 +2052,7 @@ fn emit_let(
       },
       .None => {},
     }
-    entry := lookup_slot(ctx, cur_local)
+    entry := ctx.lookup_slot(cur_local)
     result_mono := entry.mono
     buf = span_mark(buf, cur_sp)
 
@@ -2063,7 +2111,7 @@ fn emit_ops(expr: PreparedExpr, count: Int, ctx: EmitCtx, buf: Vector<Instr>) Ve
   for _ in 0..count {
     case expr {
       .Let(slot, op, sp, rest) => {
-        entry := lookup_slot(ctx, slot)
+        entry := ctx.lookup_slot(slot)
         buf = emit_op(slot, op, .Some(entry.val_type), entry.mono, ctx, span_mark(buf, sp))
         expr = rest
       },
@@ -2075,7 +2123,7 @@ fn emit_ops(expr: PreparedExpr, count: Int, ctx: EmitCtx, buf: Vector<Instr>) Ve
 
 fn emit_ahead(ahead: Vector<Ahead>, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   for a in ahead {
-    entry := lookup_slot(ctx, a.slot)
+    entry := ctx.lookup_slot(a.slot)
     buf = emit_op(a.slot, a.op, .Some(entry.val_type), entry.mono, ctx, buf)
   }
   buf
@@ -2111,7 +2159,7 @@ fn emit_op(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  entry := lookup_slot(ctx, result_slot)
+  entry := ctx.lookup_slot(result_slot)
   result_idx := entry.index
   case op {
     .AInit(atom) => emit_copy(atom, entry, ctx, buf),
@@ -2123,7 +2171,7 @@ fn emit_op(
 
       // AAssign produces void; the result slot is never inspected, so skip
       // materializing the i31(0) sentinel (dead store in every rebinding).
-      entry := lookup_slot(ctx, target)
+      entry := ctx.lookup_slot(target)
       if atom == .ALitVoid and entry.mono != .Void {
         case entry.val_type {
           .Ref(_, heap) => return buf.append(.RefNull(heap)).append(.LocalSet(entry.index)),
@@ -2292,7 +2340,7 @@ fn emit_atom(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr>
       // Slots are function-local storage. Module globals are represented
       // explicitly as AGlobalLocal atoms; source_local ids can overlap with
       // ordinary function params after linking, so do not reinterpret slots as globals.
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       case entry.split {
         .Some(split) => load_whole(split, ctx.registry, buf),
         .None => buf.append(.LocalGet(entry.index)),
@@ -2307,7 +2355,7 @@ fn emit_atom(atom: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr>
 }
 
 fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => case facts.atom_mono(atom, pf) {
       .Some(mono) => return mono,
       .None => {},
@@ -2323,7 +2371,7 @@ fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
     .ALitStr(_) => .String,
     .ALitVoid => .Void,
     .ASlot(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       entry.mono
     },
     .AGlobalLocal(lid) => case ctx.registry.module_globals[lid.id] {
@@ -2335,7 +2383,7 @@ fn atom_mono(atom: PreparedAtom, ctx: EmitCtx) MonoType {
 }
 
 fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => case facts.atom_repr(atom, pf) {
       .Some(repr) => return repr,
       .None => {},
@@ -2351,7 +2399,7 @@ fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
     .ALitStr(_) => .TypedRef(.String),
     .ALitVoid => .OpaqueAnyref,
     .ASlot(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       entry.repr
     },
     .AGlobalLocal(lid) => case ctx.registry.module_globals[lid.id] {
@@ -2363,7 +2411,7 @@ fn atom_repr(atom: PreparedAtom, ctx: EmitCtx) ReprKind {
 }
 
 fn atom_val_type(atom: PreparedAtom, ctx: EmitCtx) ValType {
-  case current_prepared_func(ctx) {
+  case ctx.current_prepared_func() {
     .Some(pf) => case facts.atom_val_type(atom, pf) {
       .Some(vt) => return vt,
       .None => {},
@@ -2379,7 +2427,7 @@ fn atom_val_type(atom: PreparedAtom, ctx: EmitCtx) ValType {
     .ALitStr(_) => .Ref(true, .Named("rt_types__String")),
     .ALitVoid => .Anyref,
     .ASlot(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       entry.val_type
     },
     .AGlobalLocal(lid) => case ctx.registry.module_globals[lid.id] {
@@ -2668,8 +2716,6 @@ pub fn build_intrinsic_table(b: BuiltinRegistry) Dict<Int, IntrinsicTag> {
   }
   t[b.method_id("String", "get").id] = .StringGet
   t[b.method_id("String", "slice").id] = .StringSlice
-  t[b.method_id("String", "char_code_at").id] = .StringCharCodeAt
-  t[b.method_id("String", "from_char_code").id] = .StringFromCharCode
   t[b.method_id("String", "from_byte").id] = .StringFromByte
   t[b.method_id("String", "from_code_point").id] = .StringFromCodePoint
   t[b.method_id("String", "utf8_bytes").id] = .StringUtf8Bytes
@@ -2728,7 +2774,7 @@ fn emit_intrinsic_call(
   tag := case ctx.intrinsic_table[fid.id] {
     .Some(t) => t,
     .None => {
-      intrinsic_name := case bi.entry(ctx.builtins, fid) {
+      intrinsic_name := case ctx.builtins.entry(fid) {
         .Some(entry) => entry.name,
         .None => "F${fid.id}",
       }
@@ -2764,8 +2810,6 @@ fn emit_intrinsic_call(
     ),
     .StringGet => emit_intrinsic_string_get(args, result_idx, result_mono, ctx, buf),
     .StringSlice => emit_intrinsic_string_slice(args, result_idx, ctx, buf),
-    .StringCharCodeAt => emit_intrinsic_char_code_at(args, result_idx, ctx, buf),
-    .StringFromCharCode => emit_intrinsic_from_char_code(args, result_idx, result_mono, ctx, buf),
     .StringFromByte => emit_intrinsic_from_byte(args, result_idx, result_mono, ctx, buf),
     .StringFromCodePoint => emit_intrinsic_from_code_point(args, result_idx, result_mono, ctx, buf),
     .StringUtf8Bytes => emit_intrinsic_string_utf8_bytes(args, result_idx, ctx, buf),
@@ -2937,32 +2981,6 @@ fn emit_intrinsic_vector_get(
     _ => .Anyref_,
   }
 
-  // Option<ExternRef> → nullable externref, no struct wrapper
-  if variant_emit.is_nullable_extern_option(result_mono) {
-    result_vt := ValType.Ref(true, .Extern)
-    then_instrs: Vector<Instr> = emit_atom(args[0], ctx, [])
-      .concat(emit_checked_i32_narrow(args[1], ctx, []))
-      .concat([.Call("rt_arr__get")])
-      .concat(emit_erased_container_egress(elem_mono, ctx.backend, []))
-    else_instrs: Vector<Instr> = [Instr.RefNull(.Extern)]
-    buf2 := emit_atom(args[1], ctx, buf)
-    buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-    buf4 := emit_atom(args[1], ctx, buf3)
-    buf5 := emit_atom(args[0], ctx, buf4)
-
-    return buf5
-      .append(.RefAsNonNull)
-      .append(.StructGet("rt_types__PVec", 0))
-      .append(.I64ExtendI32U)
-      .append(.I64LtS)
-      .append(.I32And)
-      .append(.If(.Some(result_vt), then_instrs, else_instrs))
-      .append(.LocalSet(result_idx))
-  }
-
-  // Result is Option<T> → typed sum struct
-  sum_layout := get_sum_layout_ctx(result_mono, ctx)
-
   // A typed vector yields the bare element, which is also how the payload is stored.
   typed_family := pvec_family_of(atom_val_type(args[0], ctx))
   vec_type := case typed_family {
@@ -2984,10 +3002,10 @@ fn emit_intrinsic_vector_get(
   buf3 := buf2.append(.I64Const(0)).append(.I64GeS) // index >= 0
   buf4 := emit_atom(args[1], ctx, buf3)
   buf5 := emit_atom(args[0], ctx, buf4)
-  store_option(
+  store_option_if(
     ctx,
     result_idx,
-    sum_layout,
+    result_mono,
     element,
     buf5
       .append(.RefAsNonNull)
@@ -3113,6 +3131,24 @@ fn store_number_option(ctx: EmitCtx, result_idx: Int, option: MonoType, buf: Vec
   }
 }
 
+// Stores the option of `value`. There is one if the condition on the stack holds, and only then
+// it is evaluated. For a value of the host that option is a reference that can be null.
+fn store_option_if(
+  ctx: EmitCtx,
+  result_idx: Int,
+  option: MonoType,
+  value: Vector<Instr>,
+  condition: Vector<Instr>,
+) Vector<Instr> {
+  if variant_emit.is_nullable_extern_option(option) {
+    return condition
+      .append(.If(.Some(.Ref(true, .Extern)), value, [.RefNull(.Extern)]))
+      .append(.LocalSet(result_idx))
+  }
+
+  store_option(ctx, result_idx, get_sum_layout_ctx(option, ctx), value, condition)
+}
+
 // Stores the option of the value on the stack, which the runtime gives erased, or as null for
 // `.None`.
 fn store_option_of_value(ctx: EmitCtx, result_idx: Int, option: MonoType, buf: Vector<Instr>) Vector<
@@ -3123,14 +3159,11 @@ fn store_option_of_value(ctx: EmitCtx, result_idx: Int, option: MonoType, buf: V
     _ => error("store_option_of_value: ${mono_to_key(option)} is not an option"),
   }
 
-  if variant_emit.is_nullable_extern_option(option) {
-    return emit_erased_container_egress(option, ctx.backend, buf).append(.LocalSet(result_idx))
-  }
   raw := ctx.scratch_anyref_local
-  store_option(
+  store_option_if(
     ctx,
     result_idx,
-    get_sum_layout_ctx(option, ctx),
+    option,
     emit_erased_container_egress(value, ctx.backend, [.LocalGet(raw)]),
     buf.concat([.LocalSet(raw), .LocalGet(raw), .RefIsNull, .I32Eqz]),
   )
@@ -3274,55 +3307,6 @@ fn emit_utf8_boundary_check_clamped(
   buf4 := emit_clamped_i32(idx_atom, ctx, buf3)
   buf5 := emit_atom(str_atom, ctx, buf4)
   buf5.append(get_LENGTH).append(.I32LtU).append(.I32And).append(.If(.None, check, []))
-}
-
-// ── char_code_at ───────────────────────────────────────────────────────
-fn emit_intrinsic_char_code_at(
-  args: Vector<PreparedAtom>,
-  result_idx: Int,
-  ctx: EmitCtx,
-  buf: Vector<Instr>,
-) Vector<Instr> {
-  // Trap if out of bounds, then read byte
-  buf2 := emit_atom(args[1], ctx, buf) // index (i64)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-  buf4 := emit_atom(args[1], ctx, buf3)
-  buf5 := emit_atom(args[0], ctx, buf4)
-  buf6 := buf5
-    .append(get_LENGTH)
-    .append(.I64ExtendI32U)
-    .append(.I64LtS)
-    .append(.I32And)
-    .append(.I32Eqz)
-  buf7 := buf6.append(.If(.None, [.Unreachable], []))
-  byte := byte_of(emit_atom(args[0], ctx, buf7), emit_checked_i32_narrow(args[1], ctx, []))
-  byte.append(.I64ExtendI32U).append(.LocalSet(result_idx))
-}
-
-// ── from_char_code: Int → Option<String> ───────────────────────────────
-fn emit_intrinsic_from_char_code(
-  args: Vector<PreparedAtom>,
-  result_idx: Int,
-  result_mono: MonoType,
-  ctx: EmitCtx,
-  buf: Vector<Instr>,
-) Vector<Instr> {
-  sum_layout := get_sum_layout_ctx(result_mono, ctx)
-
-  // Nested sub-bodies must use fresh []
-  converted := emit_atom(args[0], ctx, []).concat([.I32WrapI64, .Call("rt_str__one_byte")])
-
-  // Check 0 <= code < 128
-  buf2 := emit_atom(args[0], ctx, buf)
-  buf3 := buf2.append(.I64Const(0)).append(.I64GeS)
-  buf4 := emit_atom(args[0], ctx, buf3)
-  store_option(
-    ctx,
-    result_idx,
-    sum_layout,
-    converted,
-    buf4.append(.I64Const(128)).append(.I64LtS).append(.I32And),
-  )
 }
 
 // ── from_byte: Byte → Option<String> ───────────────────────────────────
@@ -3515,6 +3499,11 @@ fn emit_intrinsic_cell_set(
   cell_mono := require_typed_record_atom(args[0], ctx, "emit_intrinsic_cell_set")
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
+
+  if ctx.updates_cells {
+    buf = .concat(cell_update.refuse_if_in_update(emit_atom(args[0], ctx, [])))
+  }
+
   buf2 := emit_atom(args[0], ctx, buf) // cell ref
   buf3 := emit_cell_value_arg(args[1], inner_mono, sym, ctx, buf2)
   buf3.append(.StructSet(sym, 0)).append(.I32Const(0)).append(.RefI31).append(.LocalSet(result_idx)) // return void
@@ -3532,26 +3521,15 @@ fn emit_intrinsic_cell_update(
   inner_mono := cell_inner_mono(cell_mono)
   sym := cell_struct_sym(inner_mono, ctx.env)
 
-  // For simplicity, use the universal closure path
-  buf2 := emit_atom(args[0], ctx, buf) // cell ref for struct.set target
-  buf3 := emit_atom(args[1], ctx, buf2)
-  buf4 := buf3.append(.StructGet("rt_types__Closure", 1)) // env (field 1)
-  buf5 := emit_atom(args[0], ctx, buf4)
-  buf6 := buf5.append(.StructGet(sym, 0)) // current cell value
-  buf7 := if sym != "$Cell_anyref" {
-    emit_box_to_anyref(inner_mono, ctx.backend, buf6)
+  stored := emit_atom(args[1], ctx, emit_atom(args[0], ctx, buf)).append(
+    .Call(cell_update.update_function(inner_mono, ctx.env)),
+  )
+  result := if sym == "$Cell_anyref" {
+    emit_unbox_from_anyref(inner_mono, ctx.backend, stored)
   } else {
-    buf6
+    stored
   }
-  buf8 := buf7.append(.ArrayNewFixed("rt_types__Array", 1)) // args array
-  buf9 := emit_atom(args[1], ctx, buf8)
-  buf10 := buf9.append(.StructGet("rt_types__Closure", 0)).append(.CallRef("rt_types__ClosureFunc"))
-  buf11 := if sym != "$Cell_anyref" {
-    emit_unbox_from_anyref(inner_mono, ctx.backend, buf10)
-  } else {
-    buf10
-  }
-  emit_intrinsic_cell_get([args[0]], result_idx, result_mono, ctx, buf11.append(.StructSet(sym, 0)))
+  store_whole(ctx, result_idx, result)
 }
 
 // ── Task intrinsics (stackful, JSPI backend) ─────────────────────────
@@ -3568,11 +3546,11 @@ fn emit_intrinsic_task_spawn(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   // Spawn hands the task closure to `task_create`, which registers it and
-  // returns an i32 id; wrap that id in the `Task<T>` handle struct. No result
+  // returns its state; wrap that in the `Task<T>` handle struct. No result
   // is boxed here — the body has not run yet, so result boxing lives in
   // `__task_run`.
   buf = emit_atom(args[0], ctx, buf) // closure (anyref)
-  buf = .append(.Call(task_abi.sym_task_create)) // -> i32 task id
+  buf = .append(.Call(task_abi.sym_task_create)) // -> state of the task
   buf = .append(.StructNew("rt_types__Task"))
   buf.append(.LocalSet(result_idx))
 }
@@ -3584,12 +3562,12 @@ fn emit_intrinsic_task_await(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Unwrap the task id, suspend through `suspend_await`, and unbox the boxed
+  // Unwrap the state of the task, suspend through `suspend_await`, and unbox the boxed
   // result to the statically known type. The scheduler parks the caller until
   // the target settles (or re-traps on a failed target).
   buf = emit_atom(args[0], ctx, buf)
   buf = .append(.RefCast(false, .Named("rt_types__Task")))
-  buf = .append(.StructGet("rt_types__Task", 0)) // task id
+  buf = .append(.StructGet("rt_types__Task", 0)) // state
   buf = .append(.Call(task_abi.sym_suspend_await)) // -> anyref result
   store_whole(ctx, result_idx, emit_unbox_from_anyref(result_mono, ctx.backend, buf))
 }
@@ -3601,7 +3579,7 @@ fn emit_intrinsic_task_try_await(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  // Unwrap the task id and suspend through `suspend_try_await`, which never
+  // Unwrap the state of the task and suspend through `suspend_try_await`, which never
   // re-traps: it parks the caller until the target settles, then hands back an
   // opaque discriminant. `try_await_is_ok` selects the arm; the Ok arm unboxes
   // the task value, the Err arm pulls the failure message as a String. We build
@@ -3633,7 +3611,7 @@ fn emit_intrinsic_task_try_await(
 
   buf2 := emit_atom(args[0], ctx, buf)
   buf2 = .append(.RefCast(false, .Named("rt_types__Task")))
-  buf2 = .append(.StructGet("rt_types__Task", 0)) // task id
+  buf2 = .append(.StructGet("rt_types__Task", 0)) // state
   result := buf2
     .append(.Call(task_abi.sym_suspend_try_await))
     .append(.LocalSet(raw_local))
@@ -3649,7 +3627,7 @@ fn emit_intrinsic_task_yield(result_idx: Int, buf: Vector<Instr>) Vector<Instr> 
 }
 
 // ── Channel intrinsics (scheduler-backed) ─────────────────────────────
-fn emit_channel_id(arg: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
+fn emit_channel_state(arg: PreparedAtom, ctx: EmitCtx, buf: Vector<Instr>) Vector<Instr> {
   buf2 := emit_atom(arg, ctx, buf)
   buf2
     .append(.RefCast(false, .Named("rt_types__Channel")))
@@ -3699,7 +3677,7 @@ fn emit_intrinsic_channel_send(
   closed := variant_emit.new_variant(send_error_layout, 0, [])
   err_body := variant_emit.new_variant(result_layout, 1, closed)
 
-  buf2 := emit_channel_id(args[0], ctx, buf)
+  buf2 := emit_channel_state(args[0], ctx, buf)
   buf3 := emit_erased_container_ingress(args[1], ctx, buf2)
   result := buf3
     .append(.Call(task_abi.sym_channel_send))
@@ -3718,8 +3696,6 @@ fn emit_intrinsic_channel_recv(
     .Optional(inner) => inner,
     _ => error("Channel.recv: expected Option<T> result"),
   }
-  sum_layout := get_sum_layout_ctx(result_mono, ctx)
-  result_ref := ValType.Ref(false, .Named(sum_layout.sym))
   raw_local := ctx.scratch_anyref_local
 
   received := emit_erased_container_egress(
@@ -3728,13 +3704,13 @@ fn emit_intrinsic_channel_recv(
     [.LocalGet(raw_local), .Call(task_abi.sym_channel_recv_value)],
   )
 
-  buf2 := emit_channel_id(args[0], ctx, buf)
+  buf2 := emit_channel_state(args[0], ctx, buf)
   has_value := buf2
     .append(.Call(task_abi.sym_channel_recv))
     .append(.LocalSet(raw_local))
     .append(.LocalGet(raw_local))
     .append(.Call(task_abi.sym_channel_recv_is_value))
-  store_option(ctx, result_idx, sum_layout, received, has_value.append(.I32Eqz).append(.I32Eqz))
+  store_option_if(ctx, result_idx, result_mono, received, has_value.append(.I32Eqz).append(.I32Eqz))
 }
 
 fn emit_intrinsic_channel_close(
@@ -3743,7 +3719,7 @@ fn emit_intrinsic_channel_close(
   ctx: EmitCtx,
   buf: Vector<Instr>,
 ) Vector<Instr> {
-  buf2 := emit_channel_id(args[0], ctx, buf)
+  buf2 := emit_channel_state(args[0], ctx, buf)
   buf2
     .append(.Call(task_abi.sym_channel_close))
     .append(.I32Const(0))
@@ -3787,6 +3763,14 @@ fn program_uses_tasks(prepared_funcs: Dict<Int, PreparedFunc>, builtins: Builtin
   ids[builtins.method_id("Channel", "send").id] = true
   ids[builtins.method_id("Channel", "recv").id] = true
   ids[builtins.method_id("Channel", "close").id] = true
+  program_calls_any(prepared_funcs, ids)
+}
+
+fn program_updates_cells(prepared_funcs: Dict<Int, PreparedFunc>, builtins: BuiltinRegistry) Bool {
+  program_calls_any(prepared_funcs, Dict.new().set(builtins.method_id("Cell", "update").id, true))
+}
+
+fn program_calls_any(prepared_funcs: Dict<Int, PreparedFunc>, ids: Dict<Int, Bool>) Bool {
   found := false
 
   for k, pf in prepared_funcs {
@@ -3897,7 +3881,10 @@ fn emit_intrinsic_iterator_unfold(
   step_ty := atom_mono(args[1], ctx)
   closure: ValType = .Ref(true, .Named("rt_types__Closure"))
   buf4 := emit_coerce_stack(atom_val_type(args[1], ctx), closure, step_ty, ctx, buf3)
-  buf4.append(.RefFunc(advance_sym(step_ty))).append(.StructNew(sym)).append(.LocalSet(result_idx))
+  buf4
+    .append(.RefFunc(advance_sym(step_ty, ctx.env)))
+    .append(.StructNew(sym))
+    .append(.LocalSet(result_idx))
 }
 
 fn emit_intrinsic_iterator_state(
@@ -3937,7 +3924,7 @@ fn emit_intrinsic_iterator_next(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   buf2 := emit_atom(args[0], ctx, buf)
-  called := buf2.append(.Call(next_sym(result_mono)))
+  called := buf2.append(.Call(next_sym(result_mono, ctx.env)))
   case ctx.split_locals[result_idx] {
     .Some(split) => store_parts(split, called),
     .None => error("iterator_next: the result is not held in parts"),
@@ -4361,7 +4348,7 @@ fn emit_pattern_bindings_at(
     .LitBool(_) => [],
     .LitStr(_) => [],
     .Var(sid) => {
-      entry := lookup_slot(ctx, sid)
+      entry := ctx.lookup_slot(sid)
       case scrutinee {
         .Value(instrs) => store_whole(ctx, entry.index, instrs),
         .Split(from) => case entry.split {
@@ -4426,7 +4413,7 @@ fn emit_pattern_bindings_at(
         // into a single slot, so they extract unchanged.
         case fp {
           .Var(sid) => {
-            entry := lookup_slot(ctx, sid)
+            entry := ctx.lookup_slot(sid)
             from_ty := variant_layout.payload_types.at(i)
             field_instrs = emit_coerce_stack(from_ty, entry.val_type, field_mono, ctx, field_instrs)
           },
@@ -4503,7 +4490,7 @@ fn emit_closure_tail_call(
     load,
     callee_mono,
     args,
-    lookup_slot(ctx, result).index,
+    ctx.lookup_slot(result).index,
     result_mono,
     ctx,
     buf,

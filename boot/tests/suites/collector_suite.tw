@@ -1,0 +1,286 @@
+// The collector for native programs, on Wasm. `tools/native/collector_check.py` runs the same
+// programs natively.
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.collector_check.{check_collector}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.collector_mistakes
+use tests.helpers.collector_programs
+use tests.helpers.collector_programs.{Edit}
+use tests.helpers.programs
+
+// A program that says nothing, with these changes. So it needs no positions for traces either.
+fn compiled(edits: Vector<Edit>) Result<Vector<Byte>, String> {
+  artifacts := try collector_programs.compile("run_silently", edits)
+  artifacts.strip_debug = true
+  .Ok(programs.emit_wasm(artifacts))
+}
+
+// The one without changes. Most tests run it, so the first of them compiles it for all.
+unchanged: Cell<Vector<Byte>?> = Cell.new(.None)
+
+fn run(args: Vector<String>) Result<Int, String> {
+  program := case unchanged.get() {
+    .Some(p) => p,
+    .None => {
+      p := try compiled([])
+      unchanged.set(.Some(p))
+      p
+    },
+  }
+  .Ok(proc.run_wasm(program, ["run_silently"].concat(args), ""))
+}
+
+// The collector as it is.
+fn passes(args: Vector<String>) Result<Void, String> {
+  if try run(args) != 0 {
+    // Once more, now with the message, which has the seed.
+    talking := programs.emit_wasm(try collector_programs.compile("run", []))
+    proc.run_wasm(talking, ["run"].concat(args), "")
+    return .Err("this fails: ${args.join(" ")}")
+  }
+  .Ok
+}
+
+fn test_raw_memory() Result<Void, String> {
+  try passes(["raw_memory", "everything"])
+  for name in [
+    "load an address of 32 bits",
+    "store at an address of 32 bits",
+    "load from null",
+    "copy to itself",
+    "stop",
+  ] {
+    if try run(["raw_memory", name]) == 0 {
+      return .Err("no error: ${name}")
+    }
+  }
+  .Ok
+}
+
+// ── Raw memory is only for the library ─────────────────────────────────
+fn rejected(source: String, reason: String) Result<Void, String> {
+  case programs.compile_source(source) {
+    .Ok(_) => .Err("the program compiles:\n${source}"),
+    .Err(message) => assert.is_true(message.contains(reason)),
+  }
+}
+
+fn test_not_for_programs() Result<Void, String> {
+  reason := "`twinkle_raw` is only for the library"
+  try rejected("extern twinkle_raw fn load64(at: Int) Int\nprintln(twinkle_raw.load64(8))", reason)
+  try rejected("pub extern twinkle_raw {\n  fn store8(at: Int, value: Int)\n}", reason)
+  try rejected("println(twinkle_raw.load64(8))", "twinkle_raw")
+  try rejected(
+    "extern twinkle_text fn order(a: String, b: String) Int",
+    "`twinkle_text` is only for the library",
+  )
+  try rejected("println(twinkle_text.order(\"a\", \"b\"))", "twinkle_text")
+  try rejected("use collector.raw", "Cannot resolve module")
+  try rejected("use @std.collector.raw", "Cannot resolve module")
+  try rejected("use @collector.raw", "Cannot resolve module")
+  rejected("use @std.raw", "Cannot resolve module")
+}
+
+fn test_not_for_programs_with_import_cycles() Result<Void, String> {
+  // The program of a test is at the root of the library here, but is not a part of it.
+  in_program := Edit.{
+    file: "tests/collector/raw_memory.tw",
+    from: "use collector.raw\n",
+    to: "use collector.raw\nextern twinkle_raw fn load8(at: Int) Int\n",
+  }
+  case collector_programs.compile("run", [in_program]) {
+    .Ok(_) => .Err("the program compiles"),
+    .Err(message) => assert.is_true(message.contains("is only for the library")),
+  }
+}
+
+// ── Allocating, marking and sweeping ───────────────────────────────────
+fn test_shapes() Result<Void, String> {
+  passes(["shapes"])
+}
+
+fn test_sequences() Result<Void, String> {
+  passes(["sequences", "1", "6", "2500"])
+}
+
+fn test_moves() Result<Void, String> {
+  passes(["moves"])
+}
+
+fn test_room() Result<Void, String> {
+  passes(["room", "1"])
+}
+
+fn test_little_memory() Result<Void, String> {
+  passes(["little_memory", "1", "3", "300"])
+}
+
+fn test_limit() Result<Void, String> {
+  for name in [
+    "memory",
+    "large",
+    "addresses",
+    "pins",
+    "no size",
+    "no type",
+    "no type in a new object",
+    "no end",
+  ] {
+    if try run(["limit", name]) == 0 {
+      return .Err("no error: ${name}")
+    }
+  }
+  .Ok
+}
+
+fn test_wrong_results() Result<Void, String> {
+  for m in collector_mistakes.wrong_results {
+    case m.noticed {
+      .ByTest(args, _) => if proc.run_wasm(try compiled(m.edits), ["run_silently"].concat(args), "")
+        == 0 {
+        return .Err("nobody notices: ${m.name}")
+      },
+      .ByCompiler(_) => return .Err("${m.name} is not for a test"),
+    }
+  }
+  .Ok
+}
+
+// ── The check against allocation ───────────────────────────────────────
+
+fn test_forbidden() Result<Void, String> {
+  for m in collector_mistakes.forbidden {
+    case m.noticed {
+      .ByCompiler(parts) => try m.check_rejected(parts),
+      .ByTest(_, _) => return .Err("${m.name} is not for the compiler"),
+    }
+  }
+  .Ok
+}
+
+// A program of `a` in the collector, which calls `b`, which has `body`.
+fn check_body(body: Vector<Instr>) Result<Void, String> {
+  func := fn(name: String, body: Vector<Instr>) FuncDef {
+    .{ name, params: [], results: [], locals: [], body }
+  }
+  check_collector(.{
+    types: [],
+    imports: [
+      .{
+        module: "console",
+        name: "log",
+        as_sym: "user__$main::extern:console.log",
+        params: [],
+        results: [],
+      },
+    ],
+    funcs: [
+      func("user__$main::start", [.StructNew("t"), .Call("user__$@collector/x::a")]),
+      func("user__$@collector/x::a", [.Loop("l", .None, [.Call("user__$main::b")])]),
+      func("user__$main::b", body),
+    ],
+    globals: [
+      .{ name: "variable", writes: .ByTopLevel, ty: .I64, init: [.I64Const(0)] },
+      .{ name: "constant", writes: .Never, ty: .I64, init: [.I64Const(0)] },
+    ],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+    extern_meta: [],
+    export_meta: [],
+    c_functions: Dict.new(),
+    switches: .AtWaits,
+    debug_files: [],
+  })
+}
+
+fn test_all_instructions() Result<Void, String> {
+  forbidden: Vector<(Instr, String)> = [
+    (.StructNew("t"), "makes an object (t)"),
+    (.ArrayNew("t"), "makes an object (t)"),
+    (.ArrayNewDefault("t"), "makes an object (t)"),
+    (.ArrayNewFixed("t", 2), "makes an object (t)"),
+    (.ArrayNewData("t", "d"), "makes an object (t)"),
+    (.CallRef("f"), "calls a function value (f)"),
+    (.ReturnCallRef("f"), "calls a function value (f)"),
+    (.CallIndirect("f", 0), "calls a function value (f)"),
+    (.GlobalGet("variable"), "uses a variable that is not in raw memory (variable)"),
+    (.GlobalSet("variable"), "uses a variable that is not in raw memory (variable)"),
+    (.Call("user__$main::extern:console.log"), "-> extern:console.log calls the host"),
+    (.ReturnCall("user__$main::extern:console.log"), "-> extern:console.log calls the host"),
+  ]
+  for (instr, expected) in forbidden {
+    // Wherever it is.
+    for body in [
+      [Instr.Nop, instr],
+      [.Block("b", .None, [instr])],
+      [.Loop("l", .None, [instr])],
+      [.If(.None, [instr], [])],
+      [.If(.None, [], [.Block("b", .None, [instr])])],
+    ] {
+      message := case check_body(body) {
+        .Ok(_) => return .Err("nothing is found: ${expected}"),
+        .Err(message) => message,
+      }
+      if !message.starts_with("a -> b") or !message.ends_with(expected) {
+        return .Err("`${expected}` is not in: ${message}")
+      }
+    }
+  }
+  check_body([.GlobalGet("constant"), .I64Load(0, 0), .Call("user__$main::b"), .Return])
+}
+
+fn test_finds_nothing() Result<Void, String> {
+  linked := try collector_programs.compile_and_link("run", [])
+
+  // The names say what the check looks at, so it must not be empty.
+  marked := linked.funcs.filter(fn(f) { f.name.starts_with("user__$@collector/") })
+  for name in ["allocate", "small", "large", "add_words", "object_at", "trace", "sweep"] {
+    try assert.is_true(
+      marked.any(fn(f) {
+        f.name.ends_with("::${name}")
+      }),
+    )
+  }
+  check_collector(linked)
+}
+
+fn test_edits_that_do_not_fit() Result<Void, String> {
+  for from in ["no such text", "heap"] {
+    edit := Edit.{ file: "collector/mark.tw", from, to: "" }
+    case collector_programs.compile("run", [edit]) {
+      .Ok(_) => return .Err("the edit of `${from}` is accepted"),
+      .Err(message) => try assert.is_true(message.contains("times and not once")),
+    }
+  }
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("collector")
+    .test("raw memory loads, stores, copies and clears", test_raw_memory)
+    .test("programs cannot reach raw memory", test_not_for_programs)
+    .test(
+      "files beside the library cannot declare it either",
+      test_not_for_programs_with_import_cycles,
+    )
+    .test("heaps of special shapes agree with the model", test_shapes)
+    .test("objects move when that is the only way to get memory", test_moves)
+    .test("random programs agree with the model", test_sequences)
+    .test("the memory that a program needs has a limit", test_room)
+    .test("empty blocks give their memory to others", test_little_memory)
+    .test("a program that holds too much ends", test_limit)
+    .test("mistakes in the collector are noticed", test_wrong_results)
+    .test("a change that does not fit is an error", test_edits_that_do_not_fit)
+    .test("the check finds nothing in the collector", test_finds_nothing)
+    .test("the check knows all instructions", test_all_instructions)
+    .test("the check finds what is forbidden", test_forbidden)
+}

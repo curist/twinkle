@@ -3,6 +3,7 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
+use .function_id.{FunctionId}
 use .mono_type.{MonoType}
 
 pub type KeyUse = { DictKey, SetElement }
@@ -26,8 +27,8 @@ pub type Need = {
 /// to the error, since it must not change when the error moves to another line.
 pub type Failure = .{ module: String, index: Int }
 
-/// A function at one of its uses, by the name that the module has for it.
-pub type FunctionUse = .{ name: String, type_args: Vector<MonoType> }
+/// A function at one of its uses.
+pub type FunctionUse = .{ function: FunctionId, type_args: Vector<MonoType> }
 
 pub type BodyUse = {
   Function(FunctionUse, Span),
@@ -43,6 +44,8 @@ pub type BodyUse = {
 /// `failure` is an error in it that counts like `Need.Fails`.
 pub type Body = .{
   name: String,
+  // Whether each program with the module runs it, as the top-level statements and tests.
+  always_runs: Bool,
   uses: Vector<BodyUse>,
   needs: Vector<Need>,
   failure: diag.DiagKind?,

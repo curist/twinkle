@@ -5,7 +5,6 @@ use @std.testing.assert as assert
 
 use compiler.anf.{AnfExpr, AnfModule, AnfOp}
 use compiler.core_ir.{FuncId}
-use compiler.mono_type.{record_type_number}
 use compiler.opt.analysis.{Step, followed_by, map_bodies}
 use lib.source.span
 
@@ -38,14 +37,14 @@ fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
       .Let(local, op, sp, rest) => {
         is_record := case op {
           // The fields of one, which a function returns, are no object.
-          .ARecord(tid, _) => tid.id == record_type_number(tid),
+          .ARecord(tid, _) => tid.id == tid.record_type_number(),
           .ARecordUpdate(_, _, _, _) => true,
           _ => false,
         }
         if is_record {
           call := AnfOp.ACall(.AGlobalFunc(note), [.ALitInt(0)])
           steps = .append(.{ local: .{ id: next }, op: call, span: span.unknown() })
-          next = next + 1
+          next = .inc()
         }
         numbers := Cell.new(next)
         whole := map_bodies(
@@ -67,7 +66,7 @@ fn noted(expr: AnfExpr, note: FuncId, next: Int) (AnfExpr, Int) {
 }
 
 fn with_notes(module: AnfModule) AnfModule {
-  note := module.functions.find(fn(f) { f.name == "note" }).unwrap().func_id
+  note := module.functions.find(fn(f) { f.name == "${programs.module}::note" }).unwrap().func_id
   for f, i in module.functions {
     first := 100000
     (body, next) := noted(f.body, note, first)

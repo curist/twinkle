@@ -1,6 +1,7 @@
-//! Build command: compile to linked WAT or Wasm.
+//! Build command: compile to linked WAT or Wasm, to C, or to a native program.
 //!
-//! Explicit mode builds the named file to `-o` (or a `.wat` beside the source).
+//! Explicit mode builds the named file to `-o` (or a `.wat` beside the source). C is
+//! more than one file, so it goes into the folder of `--c-files`. `--native` makes a program from it.
 //! Project mode (no file argument) builds the configured project entries to
 //! `<root>/target/<name>.wasm`: the sole entry, the one named by `--target`, or
 //! every entry with `--all`.
@@ -9,16 +10,29 @@ use @std.fs
 use @std.path
 use @std.proc
 
+use commands.c_files.{write_c_files}
+use commands.c_libraries.{can_be_wasm, outside_of}
 use commands.common.{
-  format_analysis_diags_with_env, format_compile_error, fs_error_message, print_new_warnings,
-  unique_analysis_diags,
+  format_analysis_diags_with_env, format_compile_error, print_new_warnings, unique_analysis_diags,
 }
-use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.artifacts.{CompileError}
+use compiler.artifacts.{PipelineArtifacts}
+use compiler.codegen.c.module.{CFile, Starts}
+use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
+use compiler.pipeline.{LinkedProgram}
 use lib.argparse.app.{ParseResult}
+use lib.module.core_lib
 use lib.module.loader
+use lib.native.command as native
+use lib.native.outside
+use lib.native.outside.{Outside}
+use lib.native.request.{Out, Written}
 use lib.project.bundle
 use lib.project.context
+
+// Where the result goes, which also says what it is.
+type Output = { File(String), CFiles(String), Program(Out) }
 
 type BuildResult = .{ ok: Bool, seen_diags: Dict<String, Bool> }
 
@@ -51,11 +65,44 @@ pub fn resolve_build_output(parsed: ParseResult, file: String) String!String {
 fn validate_output_ext(out: String) String!String {
   ext := path.extension(out)
 
+  if ext == ".c" {
+    return .Err("error: C is written into a folder: use --c-files DIR in place of -o ${out}")
+  }
   if ext != ".wat" and ext != ".wasm" {
-    return .Err("boot build only supports .wat or .wasm outputs")
+    return .Err("boot build only supports .wat and .wasm outputs")
   }
 
   .Ok(out)
+}
+
+// What the options ask for, if they do.
+fn requested_output(parsed: ParseResult) Result<Output?, String> {
+  if parsed.has_flag("native") {
+    return .Ok(
+      parsed
+        .get_option("output")
+        .map(fn(out) {
+          Output.Program(.Path(out))
+        }),
+    )
+  }
+
+  case (parsed.get_option("output"), parsed.get_option("c-files")) {
+    (.Some(_), .Some(_)) => .Err("error: -o/--output cannot be combined with --c-files"),
+    (_, .Some(folder)) => .Ok(.Some(.CFiles(folder))),
+    (.Some(out), _) => .Ok(.Some(.File(try validate_output_ext(out)))),
+    _ => .Ok(.None),
+  }
+}
+
+fn requested_output_or_exit(parsed: ParseResult) Output? {
+  case requested_output(parsed) {
+    .Ok(output) => output,
+    .Err(msg) => {
+      eprintln(msg)
+      proc.exit(1)
+    },
+  }
 }
 
 pub fn run_build_command(parsed: ParseResult) {
@@ -71,8 +118,29 @@ pub fn run_build_command(parsed: ParseResult) {
     proc.exit(1)
   }
 
+  if lib_build and parsed.get_option("c-files").is_some() {
+    eprintln("error: --c-files cannot be combined with --lib/--node/--web")
+    proc.exit(1)
+  }
+
+  case native_options_problem(parsed, lib_build) {
+    .Some(problem) => {
+      eprintln("error: ${problem}")
+      proc.exit(1)
+    },
+    .None => {},
+  }
+
   if parsed.positional.len() > 0 {
     file := parsed.positional[0]
+
+    if parsed.has_flag("native") and native.is_c(file) {
+      if !build_from_c(file, parsed) {
+        proc.exit(1)
+      }
+
+      return
+    }
 
     if want_node or want_web {
       root := loader.find_project_root(path.dirname(file))
@@ -86,22 +154,15 @@ pub fn run_build_command(parsed: ParseResult) {
       return
     }
 
-    out := case parsed.get_option("output") {
-      .Some(_) => case resolve_build_output(parsed, file) {
-        .Ok(path) => path,
-        .Err(msg) => {
-          eprintln(msg)
-          proc.exit(1)
-        },
+    out := requested_output_or_exit(parsed).unwrap_or(
+      cond {
+        parsed.has_flag("native") => .Program(.Path(native.default_program(file))),
+        lib_build => .File(default_lib_build_output(file)),
+        _ => .File(default_build_output(file)),
       },
-      .None => if lib_build {
-        default_lib_build_output(file)
-      } else {
-        default_build_output(file)
-      },
-    }
+    )
 
-    if !build_to(file, out, Dict.new(), lib_build, parsed.has_flag("strip-debug")).ok {
+    if !build_to(file, out, Dict.new(), lib_build, parsed).ok {
       proc.exit(1)
     }
 
@@ -112,6 +173,44 @@ pub fn run_build_command(parsed: ParseResult) {
     run_build_lib_project(parsed, want_node, want_web)
   } else {
     run_build_project(parsed)
+  }
+}
+
+// Why the options for native programs cannot be used as they are.
+fn native_options_problem(parsed: ParseResult, lib_build: Bool) String? {
+  if !parsed.has_flag("native") {
+    for name in ["system", "c-options"] {
+      if parsed.get_option(name).is_some() {
+        return .Some("--${name} is only for --native")
+      }
+    }
+    return if parsed.has_flag("verbose") {
+      .Some("--verbose is only for --native")
+    } else {
+      .None
+    }
+  }
+
+  cond {
+    lib_build => .Some("--native makes programs, and cannot be combined with --lib/--node/--web"),
+    parsed.get_option("c-files").is_some() => .Some("--native cannot be combined with --c-files"),
+    _ => .None,
+  }
+}
+
+// From C that `--c-files` has written, or that somebody has written by hand.
+fn build_from_c(file: String, parsed: ParseResult) Bool {
+  case (parsed.get_option("output"), native.read_c(file)) {
+    (.None, _) => {
+      eprintln("error: a program from C needs a name: -o NAME")
+      false
+    },
+    (_, .Err(message)) => {
+      eprintln("error: ${message}")
+      false
+    },
+    (.Some(out), .Ok(source)) => ensure_parent(out)
+      and source.build_program(.Path(out), parsed).is_some(),
   }
 }
 
@@ -139,10 +238,10 @@ fn run_build_lib_project(parsed: ParseResult, want_node: Bool, want_web: Bool) {
     proc.exit(1)
   }
 
-  output_opt := parsed.get_option("output")
+  requested := requested_output_or_exit(parsed)
 
   // `-o` names one file, so it cannot fan out across multiple lib targets.
-  if targets.len() > 1 and output_opt.is_some() {
+  if targets.len() > 1 and requested.is_some() {
     eprintln(
       "error: -o cannot be used when building multiple lib targets; pass --target or drop -o",
     )
@@ -165,17 +264,8 @@ fn run_build_lib_project(parsed: ParseResult, want_node: Bool, want_web: Bool) {
         strip_debug,
       )
     } else {
-      out := case output_opt {
-        .Some(o) => case validate_output_ext(o) {
-          .Ok(valid) => valid,
-          .Err(msg) => {
-            eprintln(msg)
-            proc.exit(1)
-          },
-        },
-        .None => ctx.default_lib_output_path(entry),
-      }
-      build_to(entry.abs_path, out, seen_diags, true, strip_debug)
+      out := requested.unwrap_or(.File(ctx.default_lib_output_path(entry)))
+      build_to(entry.abs_path, out, seen_diags, true, parsed)
     }
 
     seen_diags = result.seen_diags
@@ -211,30 +301,23 @@ fn run_build_project(parsed: ParseResult) {
     proc.exit(1)
   }
 
-  output_opt := parsed.get_option("output")
+  requested := requested_output_or_exit(parsed)
 
-  if targets.len() > 1 and output_opt.is_some() {
-    eprintln("error: -o cannot be used when building multiple targets; pass --target or drop -o")
+  if targets.len() > 1 and requested.is_some() {
+    eprintln("error: -o and --c-files cannot be used when building multiple targets; pass --target")
     proc.exit(1)
   }
 
-  strip_debug := parsed.has_flag("strip-debug")
   failed := false
   seen_diags: Dict<String, Bool> = Dict.new()
 
   for t in targets {
-    out := case output_opt {
-      .Some(o) => case validate_output_ext(o) {
-        .Ok(valid) => valid,
-        .Err(msg) => {
-          eprintln(msg)
-          proc.exit(1)
-        },
-      },
-      .None => ctx.default_output_path(t),
-    }
-
-    result := build_to(t.abs_path, out, seen_diags, false, strip_debug)
+    out := requested.unwrap_or(if parsed.has_flag("native") {
+      .Program(.Path(path.join(ctx.root, "target/native/${t.name}")))
+    } else {
+      .File(ctx.default_output_path(t))
+    })
+    result := build_to(t.abs_path, out, seen_diags, false, parsed)
     seen_diags = result.seen_diags
 
     if !result.ok {
@@ -247,56 +330,99 @@ fn run_build_project(parsed: ParseResult) {
   }
 }
 
+// A program that can be written, and what it needs from outside.
+type Buildable = .{ program: LinkedProgram, outside: Outside }
+
+// There is no `buildable` if errors were printed instead.
+type Linked = .{ buildable: Buildable?, seen_diags: Dict<String, Bool> }
+
+// What is known beside the program that is compiled.
+type Besides = .{ outside: Outside, seen_diags: Dict<String, Bool> }
+
 // Compile `file` and write the artifact to `out`, choosing Wasm or WAT by the
-// output extension. Returns whether the build succeeded.
+// extension of a file. Returns whether the build succeeded.
 fn build_to(
   file: String,
-  out: String,
+  out: Output,
   seen_diags: Dict<String, Bool>,
   lib_build: Bool,
-  strip_debug: Bool,
+  parsed: ParseResult,
 ) BuildResult {
-  artifacts := case if lib_build {
-    pipeline.compile_entry_path_lib(file)
-  } else {
-    pipeline.compile_entry_path(file)
-  } {
-    .Ok(result) => result,
-    .Err(err) => {
-      result := print_compile_error(err, seen_diags)
-      return .{ ok: false, seen_diags: result }
+  linked := link(
+    fn() { compile(file, out, lib_build) },
+    out,
+    seen_diags,
+    parsed.has_flag("strip-debug"),
+  )
+  ok := case linked.buildable {
+    .Some(b) => case out {
+      .CFiles(folder) => b.write_c(folder),
+      .Program(out) => b.build_native(out, parsed).is_some(),
+      .File(out) => ensure_parent(out)
+        and if path.extension(out) == ".wasm" {
+          write_wasm(b.program, out)
+        } else {
+          write_wat(b.program, out)
+        },
+    },
+    .None => false,
+  }
+
+  .{ ok, seen_diags: linked.seen_diags }
+}
+
+/// How a program is compiled.
+pub type Compiled = fn() Result<PipelineArtifacts, CompileError>
+
+fn link(compiled: Compiled, out: Output, seen_diags: Dict<String, Bool>, strip_debug: Bool) Linked {
+  case pipeline.link_compiled(fn() { checked(compiled, out, seen_diags, strip_debug) }) {
+    .Ok(done) => .{
+      buildable: .Some(.{ program: done._0, outside: done._1.outside }),
+      seen_diags: done._1.seen_diags,
+    },
+    .Err(seen_diags) => .{ buildable: .None, seen_diags },
+  }
+}
+
+fn compile(file: String, out: Output, lib_build: Bool) Result<PipelineArtifacts, CompileError> {
+  case out {
+    .CFiles(_) => pipeline.compile_entry_path_native(file),
+    .Program(_) => pipeline.compile_entry_path_native(file),
+    .File(_) => if lib_build {
+      pipeline.compile_entry_path_lib(file)
+    } else {
+      pipeline.compile_entry_path(file)
     },
   }
+}
+
+// The error is what was printed until then.
+fn checked(compiled: Compiled, out: Output, seen_diags: Dict<String, Bool>, strip_debug: Bool) Result<
+  (PipelineArtifacts, Besides),
+  Dict<String, Bool>,
+> {
+  artifacts := try compiled().map_err(fn(err) { print_compile_error(err, seen_diags) })
   artifacts.strip_debug = strip_debug
   seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
-
-  parent := path.dirname(out)
-
-  if parent != "." and parent != "" {
-    case fs.mkdirp(parent) {
-      .Ok(_) => {},
-      .Err(err) => {
-        eprintln("error: failed to create '${parent}': ${fs_error_message(err)}")
-        return .{ ok: false, seen_diags }
-      },
-    }
+  needed: Outside? = case out {
+    .CFiles(_) => outside_of(artifacts),
+    .Program(_) => outside_of(artifacts),
+    .File(_) => if can_be_wasm(artifacts) {
+      .Some(outside.none)
+    } else {
+      .None
+    },
   }
-
-  ok := if path.extension(out) == ".wasm" {
-    write_wasm(artifacts, out)
-  } else {
-    write_wat(artifacts, out)
-  }
-
-  .{ ok, seen_diags }
+  outside := try needed.ok_or(seen_diags)
+  .Ok((artifacts, .{ outside, seen_diags }))
 }
 
 // The compiler's own package version, used to pin `@twinkle-lang/twinkle` in
-// generated bundles. `dev` when unset (an unpublished build).
+// generated bundles.
 fn compiler_version() String {
   case proc.env("TWK_VERSION") {
     .Some(v) => v,
-    .None => "dev",
+    .None => core_lib.version,
   }
 }
 
@@ -313,18 +439,15 @@ fn build_lib_bundles(
   seen_diags: Dict<String, Bool>,
   strip_debug: Bool,
 ) BuildResult {
-  artifacts := case pipeline.compile_entry_path_lib(file) {
-    .Ok(result) => result,
-    .Err(err) => {
-      result := print_compile_error(err, seen_diags)
-      return .{ ok: false, seen_diags: result }
-    },
-  }
-  artifacts.strip_debug = strip_debug
-  seen_diags = print_new_warnings(artifacts.warnings, seen_diags)
-
   bundle_root := context.bundle_dir(root, name)
   raw_path := path.join(bundle_root, "${name}.lib.wasm")
+  out := Output.File(raw_path)
+  linked := link(fn() { compile(file, out, true) }, out, seen_diags, strip_debug)
+  seen_diags = linked.seen_diags
+  program := case linked.buildable {
+    .Some(b) => b.program,
+    .None => return .{ ok: false, seen_diags },
+  }
   node_dir := path.join(bundle_root, "node")
   web_dir := path.join(bundle_root, "web")
 
@@ -337,7 +460,7 @@ fn build_lib_bundles(
   if want_web {
     wasm_targets = .append(path.join(web_dir, "${name}.lib.wasm"))
   }
-  if !write_wasm_copies(artifacts, wasm_targets) {
+  if !write_wasm_copies(program, wasm_targets) {
     return .{ ok: false, seen_diags }
   }
 
@@ -375,7 +498,7 @@ fn ensure_parent(out: String) Bool {
     case fs.mkdirp(parent) {
       .Ok(_) => {},
       .Err(err) => {
-        eprintln("error: failed to create '${parent}': ${fs_error_message(err)}")
+        eprintln("error: failed to create ${err}")
         return false
       },
     }
@@ -385,7 +508,7 @@ fn ensure_parent(out: String) Bool {
 }
 
 // Emit the artifact's wasm once and write it to every path in `targets`.
-fn write_wasm_copies(artifacts: PipelineArtifacts, targets: Vector<String>) Bool {
+fn write_wasm_copies(program: LinkedProgram, targets: Vector<String>) Bool {
   for t in targets {
     if !ensure_parent(t) {
       return false
@@ -394,26 +517,26 @@ fn write_wasm_copies(artifacts: PipelineArtifacts, targets: Vector<String>) Bool
 
   case proc.env("TWINKLE_WRITE_BYTES_FALLBACK") {
     .Some(_) => {
-      bytes := pipeline.emit_wasm(artifacts)
+      bytes := program.emit_wasm()
 
       for t in targets {
         case fs.write_bytes(t, bytes) {
           .Ok(_) => {},
           .Err(err) => {
-            eprintln("error: failed to write '${t}': ${fs_error_message(err)}")
+            eprintln("error: failed to write ${err}")
             return false
           },
         }
       }
     },
     .None => {
-      buf := pipeline.emit_wasm_buffer(artifacts)
+      buf := program.emit_wasm_buffer()
 
       for t in targets {
         case fs.write_buffer(t, buf) {
           .Ok(_) => {},
           .Err(err) => {
-            eprintln("error: failed to write '${t}': ${fs_error_message(err)}")
+            eprintln("error: failed to write ${err}")
             buf.free()
             return false
           },
@@ -433,7 +556,7 @@ fn write_bundle_files(dir: String, files: Vector<bundle.BundleFile>) Bool {
   case fs.mkdirp(dir) {
     .Ok(_) => {},
     .Err(err) => {
-      eprintln("error: failed to create '${dir}': ${fs_error_message(err)}")
+      eprintln("error: failed to create ${err}")
       return false
     },
   }
@@ -444,7 +567,7 @@ fn write_bundle_files(dir: String, files: Vector<bundle.BundleFile>) Bool {
     case fs.write_text(p, f.content) {
       .Ok(_) => {},
       .Err(err) => {
-        eprintln("error: failed to write '${p}': ${fs_error_message(err)}")
+        eprintln("error: failed to write ${err}")
         return false
       },
     }
@@ -471,10 +594,10 @@ fn print_compile_error(err: CompileError, seen_diags: Dict<String, Bool>) Dict<S
   }
 }
 
-fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
+fn write_wasm(program: LinkedProgram, out: String) Bool {
   case proc.env("TWINKLE_WRITE_BYTES_FALLBACK") {
     .Some(_) => {
-      bytes := pipeline.emit_wasm(artifacts)
+      bytes := program.emit_wasm()
 
       case fs.write_bytes(out, bytes) {
         .Ok(_) => {
@@ -482,13 +605,13 @@ fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
           true
         },
         .Err(err) => {
-          eprintln("error: failed to write '${out}': ${fs_error_message(err)}")
+          eprintln("error: failed to write ${err}")
           false
         },
       }
     },
     .None => {
-      bytes := pipeline.emit_wasm_buffer(artifacts)
+      bytes := program.emit_wasm_buffer()
 
       written := fs.write_buffer(out, bytes)
       bytes.free()
@@ -499,7 +622,7 @@ fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
           true
         },
         .Err(err) => {
-          eprintln("error: failed to write '${out}': ${fs_error_message(err)}")
+          eprintln("error: failed to write ${err}")
           false
         },
       }
@@ -507,8 +630,8 @@ fn write_wasm(artifacts: PipelineArtifacts, out: String) Bool {
   }
 }
 
-fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
-  wat := pipeline.emit_wat(artifacts)
+fn write_wat(program: LinkedProgram, out: String) Bool {
+  wat := program.emit_wat()
 
   case fs.write_text(out, wat) {
     .Ok(_) => {
@@ -516,8 +639,102 @@ fn write_wat(artifacts: PipelineArtifacts, out: String) Bool {
       true
     },
     .Err(err) => {
-      eprintln("error: failed to write '${out}': ${fs_error_message(err)}")
+      eprintln("error: failed to write ${err}")
       false
     },
+  }
+}
+
+// The C of a program. It has to be a program that needs nothing without a version in C.
+// TWINKLE_C_MISSING_HOSTS_TRAP builds others too, and calls of host functions that do not exist in C end the
+// program.
+fn c_of(program: LinkedProgram) Vector<CFile>? {
+  case program.emit_c(proc.env("TWINKLE_C_MISSING_HOSTS_TRAP").is_some()) {
+    .Ok(files) => .Some(files),
+    .Err(problems) => {
+      for problem in problems {
+        eprintln("error: the C backend has ${problem}")
+      }
+      .None
+    },
+  }
+}
+
+/// Makes a native program that stays in the store, and calls `start` with its path, which gives "" or why it does not start. False if
+/// there is no program that has started, and then this has said why.
+pub fn start_kept(compiled: Compiled, starts: Starts, parsed: ParseResult, start: fn(String) String) Bool {
+  // Another build can remove the program from the store before it starts. A program that has started does not need its
+  // file any more.
+  for _ in 0..most_BUILDS {
+    program := case kept_program(compiled, starts, parsed) {
+      .Some(program) => program,
+      .None => return false,
+    }
+    failure := start(program)
+    if failure == "" {
+      return true
+    }
+    if fs.exists(program) {
+      eprintln("error: cannot start ${program}: ${failure}")
+      return false
+    }
+  }
+  eprintln(
+    "error: other builds remove the program from the store before it can start (TWINKLE_STORE_MB sets another limit for the store)",
+  )
+  false
+}
+
+most_BUILDS := 5
+
+// The path of a native program that stays in the store. None if it cannot be made, and then this has said why.
+fn kept_program(compiled: Compiled, starts: Starts, parsed: ParseResult) String? {
+  linked := link(compiled, .Program(.Kept), Dict.new(), parsed.has_flag("strip-debug"))
+  b := try linked.buildable
+  b.program.starts = starts
+  b.build_native(.Kept, parsed)
+}
+
+fn build_native(b: Buildable, out: Out, parsed: ParseResult) String? {
+  case out {
+    .Path(file) => if !ensure_parent(file) {
+      return .None
+    },
+    .Kept => {},
+  }
+
+  case c_of(b.program) {
+    .Some(files) => {
+      own := files.map(fn(f) { Written.{ name: f.name, text: f.text } })
+      source := native.Source.{
+        program: .Files(own),
+        collector: .Some(native.collector()),
+        traced: !b.program.strip_debug,
+        outside: b.outside,
+      }
+      source.build_program(out, parsed)
+    },
+    .None => .None,
+  }
+}
+
+fn write_c(b: Buildable, folder: String) Bool {
+  case c_of(b.program) {
+    .Some(files) => case write_c_files(
+      files.append(collector_in_c()),
+      b.outside,
+      folder,
+      !b.program.strip_debug,
+    ) {
+      .Ok(_) => {
+        println("C output: ${folder}")
+        true
+      },
+      .Err(message) => {
+        eprintln("error: ${message}")
+        false
+      },
+    },
+    .None => false,
   }
 }

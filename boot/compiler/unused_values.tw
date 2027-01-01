@@ -6,10 +6,10 @@
 //! which `unused-must-use` looks at, but only about expressions that show all they do.
 
 use compiler.ast.{BinOp, Expr, RecordEntry, UnOp}
-use compiler.lint.{LintFinding}
+use compiler.lint_finding.{LintFinding}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
-use lib.source.span.{Span}
+use lib.source.span
 
 rule := "unused-value"
 
@@ -43,14 +43,14 @@ pub fn with_unused_values(
 
     case ctx.finding(expr) {
       .Some(f) => {
-        unused[expr.span.start] = true
+        unused[expr.span.start()] = true
         found = .append(f)
       },
       .None => {},
     }
   }
 
-  lints.filter(fn(l) { l.rule != "unused-must-use" or !unused.has(l.span.start) }).concat(found)
+  lints.filter(fn(l) { l.rule != "unused-must-use" or !unused.has(l.span.start()) }).concat(found)
 }
 
 fn finding(ctx: Ctx, expr: Expr) LintFinding? {
@@ -75,7 +75,7 @@ fn finding(ctx: Ctx, expr: Expr) LintFinding? {
         ""
       }
       (
-        Span.{ file_id: expr.span.file_id, start: start.at, end: start.right.span.end },
+        expr.span.with_range(start.at, start.right.span.end()),
         "a line that starts with `${name}` goes on with the line above, and nothing uses the result${way_out}",
       )
     },
@@ -206,7 +206,7 @@ fn operator_at_line_start(ctx: Ctx, expr: Expr) LineStart? {
       case ctx.operator_at_line_start(left) {
         .Some(found) => .Some(found),
         .None => {
-          at := ctx.next_code(left.span.end)
+          at := ctx.next_code(left.span.end())
 
           if at.after_line_break {
             .Some(.{ at: at.pos, op, right })
@@ -222,7 +222,8 @@ fn operator_at_line_start(ctx: Ctx, expr: Expr) LineStart? {
 
 fn has_parentheses(ctx: Ctx, expr: Expr) Bool {
   case expr.kind {
-    .Binary(_, left, _) => expr.span.start < left.span.start and ctx.source[expr.span.start] == '(',
+    .Binary(_, left, _) => expr.span.start() < left.span.start()
+      and ctx.source[expr.span.start()] == '(',
     _ => false,
   }
 }
@@ -256,7 +257,7 @@ fn next_code(ctx: Ctx, pos: Int) NextCode {
 
 // The text of a short operand, or `x` for a long one.
 fn short_text(ctx: Ctx, expr: Expr) String {
-  text := ctx.source.slice(expr.span.start, expr.span.end)
+  text := ctx.source.slice(expr.span.start(), expr.span.end())
 
   if text.len() > 30 or text.contains("\n") {
     "x"

@@ -1,0 +1,53 @@
+//! The memory for buffers in a native program with tasks: only one task at a time takes a block or gives one back.
+//!
+//! The list of free blocks goes through the blocks themselves, and both functions change several places in it. So they run
+//! under a lock, which is C (`tools/native/twinkle_shared.h`). A task that fails in there gives it back
+//! (`fail` in `twinkle_tasks.c`). What tasks write into a buffer that they share is not protected.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr, WasmModule}
+
+lock_memory := "lock_memory"
+
+unlock_memory := "unlock_memory"
+
+/// The runtime for tasks that run at the same time.
+pub fn with_locked_memory(modules: Vector<WasmModule>) Vector<WasmModule> {
+  modules.map(fn(m) {
+    if m.namespace != "rt.buf" {
+      return m
+    }
+
+    funcs: Vector<FuncDef> = [
+      .{ name: lock_memory, params: [], results: [], locals: [], body: [] },
+      .{ name: unlock_memory, params: [], results: [], locals: [], body: [] },
+    ]
+    for f in m.funcs {
+      if ["buf_alloc", "buf_free"].contains(f.name) {
+        funcs = .append(locked(f))
+        f.name = alone(f.name)
+      }
+      funcs = .append(f)
+    }
+    m.funcs = funcs
+    for name in [lock_memory, unlock_memory] {
+      m.exports = .append(.{ wasm_name: name, func_sym: name })
+    }
+    m
+  })
+}
+
+fn alone(name: String) String {
+  "${name}_alone"
+}
+
+// Calls `f`, which has another name then. The result stays on the stack.
+fn locked(f: FuncDef) FuncDef {
+  arguments := collect _, i in f.params {
+    Instr.LocalGet(i)
+  }
+  f.locals = []
+  f.body = [Instr.Call(lock_memory)]
+    .concat(arguments)
+    .concat([.Call(alone(f.name)), .Call(unlock_memory)])
+  f
+}

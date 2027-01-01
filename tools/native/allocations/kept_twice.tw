@@ -1,0 +1,28 @@
+// A record that every round stores in two places. Both have to get the same one.
+use @std.proc
+
+rounds := case proc.args().get(1) {
+  .Some(n) => Int.from_string(n).unwrap(),
+  .None => 1000,
+}
+
+type Point = .{ x: Float, y: Float }
+
+fn run(n: Int) Int {
+  first: Vector<Point> = []
+  second: Vector<Point> = []
+  for i in 0..n {
+    p := Point.{ x: i.to_float(), y: 0.0 / 0.0 }
+    first = .append(p)
+    second = .append(p)
+  }
+  same := 0
+  for p, i in first {
+    if p == second[i] {
+      same = .inc()
+    }
+  }
+  same
+}
+
+println(run(rounds))

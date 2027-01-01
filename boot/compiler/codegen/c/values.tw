@@ -1,0 +1,178 @@
+//! The C types of values, fields and functions.
+
+use compiler.codegen.c.names.{c_name, identifier}
+use compiler.codegen.c.type_ids.{TypeIds, type_ids}
+use compiler.codegen.type_order.{type_def_name}
+use compiler.codegen.wasm_ir.{FieldDef, HeapType, TypeDef, ValType, enum_tag_field}
+
+pub type Types = .{
+  defs: Dict<String, TypeDef>,
+  // The C struct of each type.
+  structs: Dict<String, String>,
+  ids: TypeIds,
+}
+
+pub fn types_of(defs: Vector<TypeDef>) Types {
+  by_name: Dict<String, TypeDef> = Dict.new()
+  structs: Dict<String, String> = Dict.new()
+  for td in defs {
+    by_name[type_def_name(td)] = td
+    structs[type_def_name(td)] = c_name(type_def_name(td))
+  }
+  .{ defs: by_name, structs, ids: type_ids(defs) }
+}
+
+pub fn struct_name(ts: Types, sym: String) String {
+  case ts.structs[sym] {
+    .Some(name) => name,
+    .None => error("C backend: unknown type ${sym}"),
+  }
+}
+
+pub fn def_of(ts: Types, sym: String) TypeDef {
+  case ts.defs[sym] {
+    .Some(td) => td,
+    .None => error("C backend: unknown type ${sym}"),
+  }
+}
+
+pub fn fields_of(ts: Types, sym: String) Vector<FieldDef> {
+  case ts.def_of(sym) {
+    .Struct(_, fields, _, _) => fields,
+    .EnumBase(_, _) => [enum_tag_field()],
+    _ => error("C backend: ${sym} is not a struct"),
+  }
+}
+
+pub fn element_of(ts: Types, sym: String) FieldDef {
+  case ts.def_of(sym) {
+    .Array(_, field) => field,
+    _ => error("C backend: ${sym} is not an array"),
+  }
+}
+
+pub fn func_type_of(ts: Types, sym: String) (Vector<ValType>, Vector<ValType>) {
+  case ts.def_of(sym) {
+    .FuncType(_, params, results) => (params, results),
+    _ => error("C backend: ${sym} is not a function type"),
+  }
+}
+
+pub fn field_name(f: FieldDef, i: Int) String {
+  case f.name {
+    .Some(name) => "f_${identifier(name)}",
+    .None => "f${i}",
+  }
+}
+
+/// What C tells apart, one letter each: `i` and `l` for integers of 32 and 64 bits, `d` for
+/// floats, `r` for references and `f` for functions. The signatures of functions are written
+/// with them.
+pub fn letter(ts: Types, vt: ValType) String {
+  case vt {
+    .I8 => "i",
+    .I32 => "i",
+    .I64 => "l",
+    .F64 => "d",
+    .Funcref => "f",
+    .Ref(_, .Func) => "f",
+    .Ref(_, .Named(sym)) => case ts.def_of(sym) {
+      .FuncType(_, _, _) => "f",
+      _ => "r",
+    },
+    _ => "r",
+  }
+}
+
+pub fn letters(ts: Types, vts: Vector<ValType>) String {
+  vts.map(fn(vt) { ts.letter(vt) }).join("")
+}
+
+pub fn type_of_letter(l: String) String {
+  case l {
+    "i" => "int32_t",
+    "l" => "int64_t",
+    "d" => "double",
+    "r" => "tw_ref",
+    "f" => "tw_func",
+    _ => error("C backend: no C type for ${l}"),
+  }
+}
+
+pub fn c_type(ts: Types, vt: ValType) String {
+  type_of_letter(ts.letter(vt))
+}
+
+/// In an object, small numbers take less room.
+pub fn stored_type(ts: Types, vt: ValType) String {
+  case vt {
+    .I8 => "uint8_t",
+    _ => ts.c_type(vt),
+  }
+}
+
+/// The type of a value that was read from a field or an element.
+pub fn unpacked(vt: ValType) ValType {
+  case vt {
+    .I8 => .I32,
+    _ => vt,
+  }
+}
+
+pub fn is_nullable(vt: ValType) Bool {
+  case vt {
+    .Ref(nullable, _) => nullable,
+    .Anyref => true,
+    .I31ref => true,
+    .Funcref => true,
+    _ => false,
+  }
+}
+
+/// The same type without null.
+pub fn non_null(vt: ValType) ValType {
+  .Ref(false, heap_type(vt))
+}
+
+pub fn heap_type(vt: ValType) HeapType {
+  case vt {
+    .Ref(_, ht) => ht,
+    .Anyref => .Any,
+    .I31ref => .I31,
+    .Funcref => .Func,
+    _ => error("C backend: a number in place of a reference"),
+  }
+}
+
+/// The C type of the results that `shape` gives.
+pub fn result_type(shape: String) String {
+  case shape.len() {
+    0 => "void",
+    1 => type_of_letter(shape),
+    _ => "tw_results_${shape}",
+  }
+}
+
+/// How functions with several results are called.
+pub fn convention(results: String) String {
+  if results.len() > 1 {
+    "TW_RESULTS "
+  } else {
+    ""
+  }
+}
+
+/// A pointer to functions with this signature.
+pub fn function_type(params: String, results: String) String {
+  "tw_function_${params}_${results}"
+}
+
+pub fn parameter_types(params: String) String {
+  if params == "" {
+    "void"
+  } else {
+    (collect i in 0..params.len() {
+      type_of_letter(params.slice(i, i + 1))
+    }).join(", ")
+  }
+}

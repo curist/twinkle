@@ -1,76 +1,24 @@
 //! Fixed-point optimization pipeline: wire dead_let, copy_prop, const_fold,
-//! branch_simp into a loop, with module-level orchestration and pinned locals.
+//! branch_simp into a loop, with module-level orchestration.
 
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule}
-use compiler.anf_analysis.{
-  collect_free_locals, collect_global_stores, collect_init_binding_locals, set_has,
-}
+use compiler.anf_analysis.{collect_global_stores}
 use compiler.builtins.{BuiltinRegistry}
 use compiler.mono_type.{MonoType}
 use compiler.opt.branch_simp.{branch_simplify}
 use compiler.opt.const_fold.{constant_fold}
-use compiler.opt.copy_prop.{copy_propagate_with_pinned}
-use compiler.opt.dead_let.{dead_let_elim_with_pinned}
+use compiler.opt.copy_prop.{copy_propagate}
+use compiler.opt.dead_let.{dead_let_elim}
 use compiler.opt.defer_elim.{eliminate_defers}
 use compiler.opt.inline.{find_helpers, inline_helpers}
 use compiler.opt.record_parameters.{add_second_versions}
 use compiler.opt.record_results.{return_fields}
 use compiler.opt.records_in_variables.{records_in_variables}
+use compiler.parts
 use compiler.resolver.{ResolvedEnv}
-
-// ── compute_pinned ──────────────────────────────────────────────────
-// Compute the set of locals in $init that are free in other functions.
-// These must not be eliminated or propagated away.
-fn compute_pinned(module: AnfModule) Dict<Int, Bool> {
-  pinned: Dict<Int, Bool> = Dict.new()
-
-  // Collect source-level bindings from all init functions. After module linking
-  // there may be multiple per-module init functions, and `init_func_id` may name
-  // only the synthesized entry init.
-  init_bound: Dict<Int, Bool> = Dict.new()
-  found_init := false
-
-  for f in module.functions {
-    if f.is_init {
-      bindings := collect_init_binding_locals(f.body)
-
-      for k in bindings.keys() {
-        init_bound[k] = true
-      }
-
-      found_init = true
-    }
-  }
-
-  if !found_init {
-    return pinned
-  }
-
-  // Collect free locals of all non-init functions, seeding with their params.
-  for f in module.functions {
-    if !f.is_init {
-      declared: Dict<Int, Bool> = Dict.new()
-
-      for p in f.params {
-        declared[p.local.id] = true
-      }
-
-      free := collect_free_locals(f.body, declared)
-
-      // Intersect with init's source-level bindings.
-      for k in free.keys() {
-        if set_has(init_bound, k) {
-          pinned[k] = true
-        }
-      }
-    }
-  }
-
-  pinned
-}
 
 // Module globals that more than one statement stores to. Only init functions store to
 // globals, and the first store of each comes before anything that reads it there.
@@ -96,7 +44,7 @@ fn compute_written_globals(module: AnfModule) Dict<Int, Bool> {
 // ── pass manager data ───────────────────────────────────────────────
 fixed_point_cap := 10
 
-type OptimizerContext = .{ pinned: Dict<Int, Bool>, written_globals: Dict<Int, Bool> }
+type OptimizerContext = .{ written_globals: Dict<Int, Bool> }
 
 type PassTiming = .{
   dead_let: Float,
@@ -136,7 +84,7 @@ fn add_pass_timing(a: PassTiming, b: PassTiming) PassTiming {
 }
 
 fn optimizer_context(module: AnfModule) OptimizerContext {
-  .{ pinned: compute_pinned(module), written_globals: compute_written_globals(module) }
+  .{ written_globals: compute_written_globals(module) }
 }
 
 // ── optimize_function_with_context ──────────────────────────────────
@@ -163,25 +111,25 @@ fn run_fixed_point_simplifications(expr: AnfExpr, types: Dict<Int, MonoType>, ct
 
   for round < cap {
     round = .inc()
-    ta := date.now()
-    r1 := dead_let_elim_with_pinned(cur, ctx.pinned)
+    ta := time.now()
+    r1 := dead_let_elim(cur)
     cur = r1.expr
-    tb := date.now()
+    tb := time.now()
     timing.dead_let = timing.dead_let + (tb - ta)
-    r2 := copy_propagate_with_pinned(cur, ctx.pinned, ctx.written_globals)
+    r2 := copy_propagate(cur, ctx.written_globals)
     cur = r2.expr
-    tc := date.now()
+    tc := time.now()
     timing.copy_prop = timing.copy_prop + (tc - tb)
     r3 := constant_fold(cur)
     cur = r3.expr
-    td := date.now()
+    td := time.now()
     timing.const_fold = timing.const_fold + (td - tc)
     r4 := branch_simplify(cur, types)
     cur = r4.expr
     for local in r4.never {
       types[local] = .Never
     }
-    te := date.now()
+    te := time.now()
     timing.branch_simp = timing.branch_simp + (te - td)
 
     if !r1.changed and !r2.changed and !r3.changed and !r4.changed {
@@ -202,17 +150,17 @@ pub fn optimize_module(module: AnfModule) AnfModule {
   // Defers go before the peephole passes: branch_simplify would otherwise hoist
   // ADefer nodes out of constant-condition branches, breaking block-scoped defer
   // semantics.
-  ta := date.now()
+  ta := time.now()
   module.functions = eliminate_defers(module.functions)
-  tb := date.now()
+  tb := time.now()
 
   ctx := optimizer_context(module)
   timing := zero_pass_timing()
   timing.defer_elim = tb - ta
   total_rounds: Int = 0
   funcs_at_cap: Int = 0
-  new_funcs: Vector<AnfFunctionDef> = collect f in module.functions {
-    result := optimize_function_with_context(f, ctx)
+  results := parts.map(module.functions, fn(f) { optimize_function_with_context(f, ctx) })
+  new_funcs: Vector<AnfFunctionDef> = collect result in results {
     timing = .add_pass_timing(result.timing)
     total_rounds = total_rounds + result.rounds
 
@@ -236,12 +184,15 @@ pub fn optimize_module(module: AnfModule) AnfModule {
   }
 
   helpers := find_helpers(new_funcs)
-  module.functions = collect f in new_funcs {
-    case inline_helpers(f, helpers) {
-      .Some(g) => optimize_function_with_context(g, ctx).func,
-      .None => f,
-    }
-  }
+  module.functions = parts.map(
+    new_funcs,
+    fn(f) {
+      case inline_helpers(f, helpers) {
+        .Some(g) => optimize_function_with_context(g, ctx).func,
+        .None => f,
+      }
+    },
+  )
   module
 }
 
@@ -270,8 +221,338 @@ pub fn optimize_with_records(module: AnfModule, env: ResolvedEnv, builtins: Buil
     return module
   }
   ctx := optimizer_context(module)
-  for i, f in changed {
-    module.functions[i] = optimize_function_with_context(added.without_frames(f), ctx).func
+  simplified := parts.map(
+    changed.values(),
+    fn(f) { optimize_function_with_context(added.without_frames(f), ctx).func },
+  )
+  for i, at in changed.keys() {
+    module.functions[i] = simplified[at]
   }
   module
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.core_ir.{FuncId, LocalId, Param}
+use lib.source.span
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(id: Int) LocalId {
+  .{ id }
+}
+
+fn fid(id: Int) FuncId {
+  .{ id }
+}
+
+fn make_init_func(id: Int, body: AnfExpr) AnfFunctionDef {
+  .{
+    func_id: fid(id),
+    name: "$init",
+    is_init: true,
+    params: [],
+    op_result_mono: Dict.new(),
+    body,
+    return_ty: .Void,
+  }
+}
+
+fn make_func(id: Int, name: String, body: AnfExpr) AnfFunctionDef {
+  .{
+    func_id: fid(id),
+    name,
+    is_init: false,
+    params: [],
+    op_result_mono: Dict.new(),
+    body,
+    return_ty: .Void,
+  }
+}
+
+fn make_func_with_params(id: Int, name: String, params: Vector<Param>, body: AnfExpr) AnfFunctionDef {
+  .{
+    func_id: fid(id),
+    name,
+    is_init: false,
+    params,
+    op_result_mono: Dict.new(),
+    body,
+    return_ty: .Void,
+  }
+}
+
+// let x = 1; let y = x + 2; y * 3
+// Round 1: copy-prop inlines x→1: let y = 1 + 2; y * 3
+//          const-fold: let y = 3; y * 3
+// Round 2: copy-prop inlines y→3: 3 * 3
+//          const-fold: 9
+test "cross-round const-fold chain" {
+  // let x = AInit(1)
+  // let y = ABinOp(Add, ALocal(x), 2)
+  // let z = ABinOp(Mul, ALocal(y), 3)
+  // Atom(ALocal(z))
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AInit(.ALitInt(1)),
+    span.unknown(),
+    .Let(
+      lid(1),
+      .ABinOp(.Add, .ALocal(lid(0)), .ALitInt(2), .Int),
+      span.unknown(),
+      .Let(
+        lid(2),
+        .ABinOp(.Mul, .ALocal(lid(1)), .ALitInt(3), .Int),
+        span.unknown(),
+        .Atom(.ALocal(lid(2))),
+      ),
+    ),
+  )
+  func := make_func(1, "test", expr)
+  module: AnfModule = .{
+    functions: [func],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  result := optimize_module(module)
+  optimized := result.functions[0].body
+
+  // Fully reduces to Atom(9) after copy-prop inlines the final literal
+  case optimized {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 9),
+    _ => try assert.fail("expected Atom(9)"),
+  }
+}
+
+// let c = true; let r = if c { 5 } else { 10 }; Atom(r)
+// Round 1: copy-prop inlines c→true, branch-simp selects then (5)
+//          dead-let removes unused bindings
+test "branch simp then dead elim" {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AInit(.ALitBool(true)),
+    span.unknown(),
+    .Let(
+      lid(1),
+      .AIf(.ALocal(lid(0)), .Atom(.ALitInt(5)), .Atom(.ALitInt(10))),
+      span.unknown(),
+      .Atom(.ALocal(lid(1))),
+    ),
+  )
+  func := make_func(1, "test", expr)
+  module: AnfModule = .{
+    functions: [func],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  result := optimize_module(module)
+  optimized := result.functions[0].body
+
+  // Fully reduces to Atom(5) after copy-prop + dead-let
+  case optimized {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 5),
+    _ => try assert.fail("expected Atom(5)"),
+  }
+}
+
+// Another function has a variable with the same number, as closures do for their captures.
+test "a local with the same number in another function" {
+  // $init: let x = 42; let y = x; Atom(y)
+  init_body: AnfExpr = .Let(
+    lid(0),
+    .AInit(.ALitInt(42)),
+    span.unknown(),
+    .Let(lid(1), .AInit(.ALocal(lid(0))), span.unknown(), .Atom(.ALocal(lid(1)))),
+  )
+  init_func := make_init_func(100, init_body)
+  other_func := make_func(101, "other", .Atom(.ALocal(lid(0))))
+  module: AnfModule = .{
+    functions: [init_func, other_func],
+    init_func_id: .Some(fid(100)),
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+
+  case optimize_module(module).functions[0].body {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 42),
+    _ => try assert.fail("expected the value without variables"),
+  }
+}
+
+test "multiple functions optimized" {
+  // func1: let x = 1 + 2; Atom(x) → let x = 3; Atom(x)
+  body1: AnfExpr = .Let(
+    lid(0),
+    .ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  func1 := make_func(1, "f1", body1)
+
+  // func2: let y = 10 - 3; Atom(y) → let y = 7; Atom(y)
+  body2: AnfExpr = .Let(
+    lid(0),
+    .ABinOp(.Sub, .ALitInt(10), .ALitInt(3), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  func2 := make_func(2, "f2", body2)
+  module: AnfModule = .{
+    functions: [func1, func2],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  result := optimize_module(module)
+
+  // Check func1: fully reduces to Atom(3)
+  case result.functions[0].body {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 3),
+    _ => try assert.fail("func1: expected Atom(3)"),
+  }
+
+  // Check func2: fully reduces to Atom(7)
+  case result.functions[1].body {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 7),
+    _ => try assert.fail("func2: expected Atom(7)"),
+  }
+}
+
+test "already optimal unchanged" {
+  // let x = ACall(f, []); Atom(x) — cannot optimize
+  body: AnfExpr = .Let(
+    lid(0),
+    .ACall(.AGlobalFunc(fid(99)), []),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  func := make_func(1, "test", body)
+  module: AnfModule = .{
+    functions: [func],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  result := optimize_module(module)
+  optimized := result.functions[0].body
+
+  case optimized {
+    .Let(_, .ACall(_, _), _, .Atom(.ALocal(_))) => try assert.is_true(true),
+    _ => try assert.fail("expected no change for non-optimizable code"),
+  }
+}
+
+// let a = 1; let b = 2; let c = a + b; let d = c + 4; Atom(d)
+// Needs: copy-prop a, copy-prop b, fold a+b=3, copy-prop c, fold 3+4=7
+test "nested multi-round fold" {
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AInit(.ALitInt(1)),
+    span.unknown(),
+    .Let(
+      lid(1),
+      .AInit(.ALitInt(2)),
+      span.unknown(),
+      .Let(
+        lid(2),
+        .ABinOp(.Add, .ALocal(lid(0)), .ALocal(lid(1)), .Int),
+        span.unknown(),
+        .Let(
+          lid(3),
+          .ABinOp(.Add, .ALocal(lid(2)), .ALitInt(4), .Int),
+          span.unknown(),
+          .Atom(.ALocal(lid(3))),
+        ),
+      ),
+    ),
+  )
+  func := make_func(1, "test", expr)
+  module: AnfModule = .{
+    functions: [func],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  result := optimize_module(module)
+  optimized := result.functions[0].body
+
+  // Fully reduces to Atom(7)
+  case optimized {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 7),
+    _ => try assert.fail("expected Atom(7)"),
+  }
+}
+
+// One very long function once kept the optimizer away from all others in the program.
+test "long function" {
+  long: AnfExpr = .Atom(.ALocal(lid(2999)))
+
+  // Each statement uses the one before, and a branch in the middle never runs.
+  for i in 1..3000 {
+    id := 3000 - i
+    long = .Let(
+      lid(id),
+      if id == 1500 {
+        .AIf(.ALitBool(true), .Atom(.ALocal(lid(id - 1))), .Atom(.ALitInt(0)))
+      } else {
+        .ABinOp(.Add, .ALocal(lid(id - 1)), .ALitInt(1), .Int)
+      },
+      span.unknown(),
+      long,
+    )
+  }
+
+  short: AnfExpr = .Let(
+    lid(1),
+    .ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  start := Param.{ local: lid(0), ty: .Int }
+  module: AnfModule = .{
+    functions: [make_func_with_params(1, "long", [start], long), make_func(2, "short", short)],
+    init_func_id: .None,
+    extern_imports: Dict.new(),
+    global_monos: Dict.new(),
+    global_names: Dict.new(),
+    lib_exports: [],
+    switches: .AtWaits,
+  }
+  result := optimize_module(module)
+  rest := result.functions[0].body
+
+  for true {
+    case rest {
+      .Let(_, .AIf(_, _, _), _, _) => try assert.fail(
+        "the branch in the long function is still there",
+      ),
+      .Let(_, _, _, body) => rest = body,
+      _ => break,
+    }
+  }
+
+  case result.functions[1].body {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 3),
+    _ => try assert.fail("expected Atom(3)"),
+  }
 }

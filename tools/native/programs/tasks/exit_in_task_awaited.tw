@@ -1,0 +1,13 @@
+use @std.proc
+
+t := Task.spawn(fn() Int {
+  proc.exit(6)
+  1
+})
+Task.spawn(fn() {
+  for _ in 0..5 {
+    Task.yield()
+  }
+  println("never")
+})
+println(t.await())

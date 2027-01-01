@@ -1,0 +1,585 @@
+// Findings of `twk lint` for whole programs. A suggested fix must leave a program that compiles
+// and does the same.
+use @std.fs
+use @std.testing.assert
+
+use commands.common
+use commands.lint
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use lib.source.report
+use tests.helpers.codegen_harness
+use tests.helpers.own_folder
+use tests.helpers.programs
+
+// The name and the source of each module. The first one is the entry.
+type Program = Vector<(String, String)>
+
+root: String = own_folder.of("lint_fix")
+
+fn path_of(name: String) String {
+  "${root}/${name}.tw"
+}
+
+fn analyzed(program: Program, store: cache.Store) analyze.ModuleResult {
+  docs := collect (name, text) in program {
+    overlay.OverlayDocument.{ identity: identity.from_path(path_of(name)), text, version: .Some(1) }
+  }
+  env := programs.base_env
+  state := analyze.new_state(env, store, overlay.from_documents(docs), root)
+  state.lint_mode = true
+  (entry, _) := program[0]
+  analyze.analyze_module(identity.from_path(path_of(entry)), env, state)
+}
+
+// What `rule` finds in a program that must compile.
+fn found(program: Program, rule: String, store: cache.Store) Result<Vector<lint.Finding>, String> {
+  result := lint.collect_findings(analyzed(program, store))
+
+  if result.diagnostics.len() > 0 {
+    return .Err("${program}: ${common.format_analysis_diags(result.diagnostics)}")
+  }
+
+  .Ok(result.findings.filter(fn(f) { f.rule == rule }))
+}
+
+fn assert_silent(program: Program, rule: String, store: cache.Store) Result<Void, String> {
+  findings := try found(program, rule, store)
+
+  if findings.len() == 0 {
+    .Ok
+  } else {
+    .Err("${findings[0].message} at ${findings[0].start}, not nothing: ${program}")
+  }
+}
+
+// The exit code of the program. The one of a program that fails is 1.
+fn exit_code(program: Program) Result<Int, String> {
+  folder := own_folder.new("lint_fix")
+
+  for (name, source) in program {
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  (entry, _) := program[0]
+  codegen_harness.run_path_exit_code("${folder}/${entry}.tw")
+}
+
+// The rule finds something, and its fixes turn the entry module into `expected`, which compiles,
+// has no more findings of the rule, and ends with the same exit code. That code must be above 1.
+// Both sources can use `proc`.
+fn assert_fixed(program: Program, rule: String, expected: String, store: cache.Store) Result<
+  Void,
+  String,
+> {
+  (entry, source) := program[0]
+  source = "use @std.proc\n${source}"
+  program[0] = (entry, source)
+  before := try exit_code(program)
+
+  for _ in 0..10 {
+    edits := collect f in try found(program, rule, store) {
+      if f.path == path_of(entry) {
+        f
+      } else {
+        continue
+      }
+    }
+
+    if edits.len() == 0 {
+      break
+    }
+
+    // Two unused names of one `use` have the same edit.
+    source = report.apply_edits(source, edits[0].edits)
+    program[0] = (entry, source)
+  }
+
+  try assert.equal(source, "use @std.proc\n${expected}")
+  try assert.is_true(before > 1)
+  assert.equal(try exit_code(program), before)
+}
+
+// ── redundant-record-prefix ─────────────────────────────────────────
+prefix_types := "type Config = .{ a: Int }\ntype Wrap = .{ inner: Config }\ntype Box<T> = .{ value: T }\n"
+
+// The import is reported, but no edit is suggested, and the warning does not advise the fix.
+fn assert_only_reported(program: Program, store: cache.Store) Result<Void, String> {
+  findings := try found(program, "unused-imports", store)
+  warnings := common.format_analysis_diags(analyzed(program, store).diagnostics)
+
+  if findings.len() == 1
+    and findings[0].edits.len() == 0 and warnings.contains("when it is loaded")
+    and !warnings.contains("--fix") {
+    .Ok
+  } else {
+    .Err(
+      "${findings.map(fn(f) {
+        "${f.message}: ${f.edits.len()}"
+      })}, ${warnings}: ${program}",
+    )
+  }
+}
+
+// ── inherent-calls ──────────────────────────────────────────────────
+points := "pub type Point = .{ x: Int }\npub fn new(x: Int) Point { .{ x } }\npub fn from(p: Point) Point { p }\npub fn from_point(p: Point) Point { p }\npub fn newest(p: Point) Point { p }\npub fn left(p: Point) Int { p.x }\npub fn distance(a: Point, b: Point) Int { b.x - a.x + 2 }\npub fn plus(p: Point, n: Int) Int { p.x + n }\n"
+
+test "a record prefix that gives a generic field its type is needed" {
+  store := programs.prelude
+
+  for body in [
+    "b := Box.{ value: Config.{ a: 2 } }\nprintln(b.value.a)\n",
+    "fn g<T>(b: Box<T>) Int { 0 }\nprintln(g(.{ value: Config.{ a: 1 } }))\n",
+    "o := Option.Some(Config.{ a: 1 })\nprintln(o.is_some())\n",
+    // The same with the type in a deeper place.
+    "b := Box.{ value: if true { Config.{ a: 1 } } else { Config.{ a: 2 } } }\nprintln(b.value.a)\n",
+    "b := Box.{ value: Box.{ value: Config.{ a: 1 } } }\nprintln(b.value.value.a)\n",
+    "fn g<T>(b: Box<T>) Int { 0 }\nprintln(g(Box.{ value: Config.{ a: 1 } }))\n",
+    "type P<T> = { V(.{ v: T }), N }\nx := P.V(.{ v: Config.{ a: 1 } })\nprintln(1)\n",
+  ] {
+    try assert_silent([("main", "${prefix_types}${body}")], "redundant-record-prefix", store)
+  }
+
+  // With the generic type from another module.
+  e := ("e", "pub type Box<T> = .{ value: T }\n")
+  own := "type Config = .{ a: Int }\n"
+
+  for uses in ["use e\n${own}b := e.Box", "use e.{Box as B}\n${own}b := B"] {
+    main := ("main", "${uses}.{ value: Config.{ a: 1 } }\nprintln(b.value.a)\n")
+    try assert_silent([main, e], "redundant-record-prefix", store)
+  }
+}
+
+test "a record prefix is redundant where the type is known" {
+  store := programs.prelude
+
+  for (body, expected) in [
+    (
+      "w: Wrap = Wrap.{ inner: Config.{ a: 5 } }\nproc.exit(w.inner.a)\n",
+      "w: Wrap = .{ inner: .{ a: 5 } }\nproc.exit(w.inner.a)\n",
+    ),
+    // The name before the outer braces says which type the field has.
+    (
+      "w := Wrap.{ inner: Config.{ a: 5 } }\nproc.exit(w.inner.a)\n",
+      "w := Wrap.{ inner: .{ a: 5 } }\nproc.exit(w.inner.a)\n",
+    ),
+    // An annotation says it for a generic type too.
+    (
+      "b: Box<Config> = .{ value: Config.{ a: 5 } }\nproc.exit(b.value.a)\n",
+      "b: Box<Config> = .{ value: .{ a: 5 } }\nproc.exit(b.value.a)\n",
+    ),
+    (
+      "type B = Box<Config>\nb := B.{ value: Config.{ a: 5 } }\nproc.exit(b.value.a)\n",
+      "type B = Box<Config>\nb := B.{ value: .{ a: 5 } }\nproc.exit(b.value.a)\n",
+    ),
+    (
+      "fn f() Wrap { .{ inner: Config.{ a: 5 } } }\nproc.exit(f().inner.a)\n",
+      "fn f() Wrap { .{ inner: .{ a: 5 } } }\nproc.exit(f().inner.a)\n",
+    ),
+    (
+      "f := fn() Config { return Config.{ a: 5 } }\nproc.exit(f().a)\n",
+      "f := fn() Config { return .{ a: 5 } }\nproc.exit(f().a)\n",
+    ),
+  ] {
+    try assert_fixed(
+      [("main", "${prefix_types}${body}")],
+      "redundant-record-prefix",
+      "${prefix_types}${expected}",
+      store,
+    )
+  }
+
+  e := ("e", "pub type Config = .{ a: Int }\npub type Wrap = .{ inner: Config }\n")
+  main := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: Config.{ a: 5 } }\nproc.exit(w.inner.a)\n"
+  fixed := "use e\nuse e.{Config}\nw := e.Wrap.{ inner: .{ a: 5 } }\nproc.exit(w.inner.a)\n"
+  try assert_fixed([("main", main), e], "redundant-record-prefix", fixed, store)
+}
+
+// ── unreachable-code ────────────────────────────────────────────────
+test "code after an `error` that returns is reached" {
+  store := programs.prelude
+  m := (
+    "m",
+    "pub fn error(s: String) Void { println(s) }\npub fn log(s: String) Void { println(s) }\n",
+  )
+  body := "fn g() Int {\n  error(\"a\")\n  println(\"b\")\n  1\n}\nprintln(g())\n"
+
+  for before in [
+    "use m.{error}\n",
+    "use m.{log as error}\n",
+    "fn error(s: String) Void { println(s) }\n",
+    "error := fn(s: String) { println(s) }\n",
+  ] {
+    try assert_silent([("main", "${before}${body}"), m], "unreachable-code", store)
+  }
+
+  // A variable of the name, in each place that can declare one.
+  say := "fn(s: String) { println(s) }"
+
+  for g in [
+    "fn g(error: fn(String) Void) Int {\n  error(\"a\")\n  1\n}\nprintln(g(${say}))\n",
+    "fn g() Int {\n  error := ${say}\n  error(\"a\")\n  1\n}\nprintln(g())\n",
+    "fn g() Int {\n  (error, n) := (${say}, 1)\n  error(\"a\")\n  n\n}\nprintln(g())\n",
+    "for error in [${say}] {\n  error(\"a\")\n  println(1)\n}\n",
+    "g := fn(error: fn(String) Void) {\n  error(\"a\")\n  1\n}\nprintln(g(${say}))\n",
+    "case Option.Some(${say}) {\n  .Some(error) => {\n    error(\"a\")\n    println(1)\n  },\n  .None => {},\n}\n",
+  ] {
+    try assert_silent([("main", g)], "unreachable-code", store)
+  }
+}
+
+test "code after an `error` that never returns is unreachable" {
+  store := programs.prelude
+  m := ("m", "use @std.proc\npub fn error(s: String) Never { proc.exit(1) }\n")
+
+  for (main, statement) in [
+    ("fn g() Int {\n  error(\"a\")\n  println(2)\n  1\n}\nprintln(1)\n", "println(2)"),
+    (
+      "fn g(n: Int) Int {\n  if n > 0 {\n    error(n)\n    println(2)\n  }\n  1\n}\nprintln(1)\n",
+      "println(2)",
+    ),
+    (
+      "use m.{error}\nfn g() Int {\n  error(\"a\")\n  println(2)\n  1\n}\nprintln(1)\n",
+      "println(2)",
+    ),
+    ("fn g(println: Int) Int {\n  error(\"a\")\n  7\n}\nprint(1)\n", "7"),
+  ] {
+    findings := try found([("main", main), m], "unreachable-code", store)
+    starts := collect f in findings {
+      f.start
+    }
+    try assert.is_true(starts == [try main.index_of(statement).ok_or("no statement")])
+  }
+}
+
+// ── unused-imports ──────────────────────────────────────────────────
+test "an import that the program needs is used" {
+  store := programs.prelude
+  e := (
+    "e",
+    "pub extern Math { fn abs(x: Float) Float }\npub extern canvas {\n type Ctx\n fn mk() Ctx\n}\npub type Foo = .{ a: Int }\npub foo := 3\n",
+  )
+
+  for main in [
+    // The functions of an extern block have its name before them, not that of the module.
+    "use e\nprintln(Math.abs(-1.5))\n",
+    "use e as x\nprintln(Math.abs(-1.5))\n",
+    "use e\nf := Math.abs\nprintln(f(-1.5))\n",
+    "use e\nfn g() Void { _ := canvas.mk() }\nprintln(1)\n",
+    // Uses outside of the body of a function.
+    "use e.{foo}\ntype R = .{ foo: Int }\nr := R.{ foo }\nprintln(r.foo)\n",
+    "use e.{Foo}\nfn first<C: IndexRead<Foo>>(c: C) Int { c[0].a }\nprintln(first([Foo.{ a: 1 }]))\n",
+    "use e.{Foo}\nfn first<C: IndexRead<Foo>>(c: C) Int { c[0].a }\nprintln(1)\n",
+    "use e.{Ctx}\nextern canvas fn wipe(c: Ctx) Void\nprintln(1)\n",
+    "use e.{Ctx}\nextern canvas fn other() Ctx\nprintln(1)\n",
+  ] {
+    try assert_silent([("main", main), e], "unused-imports", store)
+  }
+
+  // Modules that import each other.
+  a := ("a", "use b\npub fn z(x: Float) Float { Math.abs(x) }\n")
+  b := ("b", "use a\npub extern Math { fn abs(x: Float) Float }\npub fn y() Float { a.z(-1.5) }\n")
+  try assert_silent([("main", "use a\nprintln(a.z(-1.5))\n"), a, b], "unused-imports", store)
+  try assert_silent([("main", "use b\nprintln(b.y())\n"), a, b], "unused-imports", store)
+}
+
+test "an import that the program does not need is unused" {
+  store := programs.prelude
+  e := ("e", "pub extern Math { fn abs(x: Float) Float }\npub foo := 3\n")
+  f := ("f", "pub extern Math { fn sqrt(x: Float) Float }\n")
+  g := (
+    "g",
+    "extern Math { fn floor(x: Float) Float }\npub fn low(x: Float) Float { Math.floor(x) }\n",
+  )
+
+  for (main, expected) in [
+    ("use e\nproc.exit(5)\n", "proc.exit(5)\n"),
+    ("use e as x\nproc.exit(5)\n", "proc.exit(5)\n"),
+    // Another module provides the function that is used.
+    (
+      "use e\nuse f\nproc.exit(Math.sqrt(4.0).to_int())\n",
+      "use f\nproc.exit(Math.sqrt(4.0).to_int())\n",
+    ),
+    (
+      "use e\nuse e.{foo}\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nproc.exit(Math.abs(-3.0).to_int())\n",
+    ),
+    // The program declares it itself.
+    (
+      "use e\nextern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "extern Math fn abs(x: Float) Float\nproc.exit(Math.abs(-3.0).to_int())\n",
+    ),
+    // What the module keeps to itself does not count.
+    (
+      "use e\nuse g\nproc.exit(Math.abs(-3.0).to_int())\n",
+      "use e\nproc.exit(Math.abs(-3.0).to_int())\n",
+    ),
+  ] {
+    try assert_fixed([("main", main), e, f, g], "unused-imports", expected, store)
+  }
+}
+
+// Another module that does something when it is loaded, and the ways to import it for that.
+test "no fix drops an import whose module does something" {
+  store := programs.prelude
+  deep := ("deep", "println(\"loaded\")\npub z := 1\n")
+
+  for reg in [
+    "println(\"registered\")\n",
+    "fn f() Int { 2 }\npub y := f()\n",
+    "fn f() Int { 2 }\npub y := [f()]\n",
+    "fn f() Int { 2 }\npub y := \"\${f()}\"\n",
+    "fn f() Int { 2 }\npub y := if true { f() } else { 1 }\n",
+    "y := 2\ny = 3\n",
+    "for i in 0..2 { print(i) }\n",
+    "defer print(1)\n",
+    "y := Cell.new(1)\n",
+    "y := 1 / 1\n",
+    "use deep\npub y := deep.z\n",
+    "use deep.{z}\npub y := z\n",
+    // Modules that import each other, one of them the one with the effect.
+    "use b\npub fn g() Int { b.h() }\n",
+  ] {
+    for uses in ["use reg", "use reg as r", "use reg.{x}", "use reg.{x as w}"] {
+      program: Program = [
+        ("main", "${uses}\nprintln(1)\n"),
+        ("reg", "${reg}pub fn x() Int { 1 }\n"),
+        ("b", "use reg\nuse deep\npub fn h() Int { deep.z }\npub fn k() Int { reg.g() }\n"),
+        deep,
+      ]
+      try assert_only_reported(program, store)
+    }
+  }
+}
+
+test "a fix drops an import whose module only declares things" {
+  store := programs.prelude
+  plain := "pub type P = .{ n: Int }\npub type S = { A(Int), B }\nextern Math fn abs(x: Float) Float\npub fn f() Int { println(1)\n 2 }\npub n := -1\npub s := \"a\"\npub p := P.{ n: 3 }\npub q: P = .{ n }\npub a := S.A(4)\npub b := S.B\npub o := Option.Some(1)\npub v := [1, n]\n(t, u) := (1, true)\npub g := fn() { f() }\npub h := f\npub m := p.n\n"
+  acts := "println(\"registered\")\npub x := 6\npub y := 2\n"
+
+  for (main, reg, expected) in [
+    ("use reg\nproc.exit(5)\n", plain, "proc.exit(5)\n"),
+    ("use reg.{n, P}\nproc.exit(5)\n", plain, "proc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", "use c\npub x := c.k\n", "proc.exit(5)\n"),
+    ("use reg\nproc.exit(5)\n", "use d\npub fn g() Int { d.h() }\n", "proc.exit(5)\n"),
+    // The import stays, and with it what the module does.
+    ("use reg.{x, y}\nproc.exit(x)\n", acts, "use reg.{x}\nproc.exit(x)\n"),
+  ] {
+    program: Program = [
+      ("main", main),
+      ("reg", reg),
+      ("c", "pub k := 1\n"),
+      ("d", "use reg\npub fn h() Int { 1 }\npub fn i() Int { reg.g() }\n"),
+    ]
+    try assert_fixed(program, "unused-imports", expected, store)
+  }
+}
+
+// ── redundant-print-stringify ───────────────────────────────────────
+test "an own `println` may need a string" {
+  store := programs.prelude
+  m := (
+    "m",
+    "pub fn println(s: String) Void { print(s) }\npub fn log(s: String) Void { print(s) }\n",
+  )
+  call := "println(\"\${3}\")"
+  say := "fn(s: String) { print(s) }"
+
+  for main in [
+    "use m.{println}\n${call}\n",
+    "use m.{log as println}\n${call}\n",
+    "fn println(s: String) Void { print(s) }\n${call}\n",
+    "println := ${say}\n${call}\n",
+    "println := ${say}\nfn g() Void { ${call} }\ng()\n",
+    "(println, _) := (${say}, 1)\n${call}\n",
+    "fn g() Void {\n  (println, _) := (${say}, 1)\n  ${call}\n}\ng()\n",
+    "for println in [${say}] { ${call} }\n",
+    "for (println, _) in [(${say}, 1)] { ${call} }\n",
+    "xs := collect println in [${say}] {\n  ${call}\n  1\n}\nprint(xs.len())\n",
+    "g := fn(println: fn(String) Void) { ${call} }\ng(${say})\n",
+    "case Option.Some(${say}) {\n  .Some(println) => ${call},\n  .None => {},\n}\n",
+  ] {
+    try assert_silent([("main", main), m], "redundant-print-stringify", store)
+  }
+
+  // Elsewhere, the name still stands for the function of the prelude.
+  for (before, after) in [
+    ("", ""),
+    ("fn g(println: Int) Int { println }\n", ""),
+    ("for println in 0..2 { print(println) }\n", ""),
+    ("use m\nm.println(\"a\")\n", ""),
+    ("fn g() Void { ", " }\ng()\n"),
+  ] {
+    try assert_fixed(
+      [("main", "${before}${call}${after}\nproc.exit(5)\n"), m],
+      "redundant-print-stringify",
+      "${before}println(3)${after}\nproc.exit(5)\n",
+      store,
+    )
+  }
+}
+
+// The start of a line is looked for in text that is not ASCII.
+test "a fix after characters that are not ASCII" {
+  store := programs.prelude
+  try assert_fixed(
+    [
+      (
+        "main",
+        "fn f(n: Int) Int {\n  g(\"é\", if n == 1 { 4 } else if n > 2 { 5 } else { 6 })\n}\nfn g(s: String, n: Int) Int { s.len() + n }\nproc.exit(f(3))\n",
+      ),
+    ],
+    "prefer-cond",
+    "fn f(n: Int) Int {\n  g(\"é\", cond {\n    n == 1 => 4,\n    n > 2 => 5,\n    _ => 6,\n  })\n}\nfn g(s: String, n: Int) Int { s.len() + n }\nproc.exit(f(3))\n",
+    store,
+  )
+  try assert_fixed(
+    [("main", "proc.exit(\"日本\".concat(\"a\\n\").concat(\"b\\n\").concat(\"c\\n\").len())\n")],
+    "prefer-multiline-string",
+    "proc.exit(\\\\日本a\n          \\\\b\n          \\\\c\n          \\\\\n          .len())\n",
+    store,
+  )
+}
+
+test "a call in parentheses keeps them" {
+  store := programs.prelude
+  m := ("m", "pub type P = .{ v: Int }\npub fn add(p: P, n: Int) Int { p.v + n }\n")
+  head := "use m.{P, add}\np := P.{ v: 2 }\n"
+
+  for (call, fixed) in [
+    ("(add(p, 3))", "(p.add(3))"),
+    ("((add)(p, (3)))", "(p.add((3)))"),
+    ("(add((p), 3) + 1) - 1", "((p).add(3) + 1) - 1"),
+  ] {
+    try assert_fixed(
+      [("main", "${head}proc.exit(${call})\n"), m],
+      "inherent-calls",
+      "${head}proc.exit(${fixed})\n",
+      store,
+    )
+  }
+}
+
+test "a function of another module reads better as a method" {
+  store := programs.prelude
+
+  for (main, fixed) in [
+    (
+      "xs := [3]\nproc.exit(Vector.map(xs, fn(x) { x })[0])\n",
+      "xs := [3]\nproc.exit(xs.map(fn(x) { x })[0])\n",
+    ),
+    (
+      "s := \"abc\"\nproc.exit(String.slice(s, 0, 2).len())\n",
+      "s := \"abc\"\nproc.exit(s.slice(0, 2).len())\n",
+    ),
+    ("s := \"ab\"\nproc.exit(String.len(s))\n", "s := \"ab\"\nproc.exit(s.len())\n"),
+    ("c := Cell.new(3)\nproc.exit(Cell.get(c))\n", "c := Cell.new(3)\nproc.exit(c.get())\n"),
+    (
+      "use point\np := point.new(3)\nproc.exit(point.plus(p, 2) + point.left(p))\n",
+      "use point\np := point.new(3)\nproc.exit(p.plus(2) + p.left())\n",
+    ),
+    (
+      "use point as at\np := at.new(3)\nproc.exit(at.left(p))\n",
+      "use point as at\np := at.new(3)\nproc.exit(p.left())\n",
+    ),
+    (
+      "use point.{plus, new}\np := new(3)\nproc.exit(plus(p, 2))\n",
+      "use point.{plus, new}\np := new(3)\nproc.exit(p.plus(2))\n",
+    ),
+    // A method has the name that its module gives it.
+    (
+      "use point.{plus as more, new}\np := new(3)\nproc.exit(more(p, 2))\n",
+      "use point.{plus as more, new}\np := new(3)\nproc.exit(p.plus(2))\n",
+    ),
+    (
+      "use point\np := point.new(3)\nproc.exit(point.newest(p).x)\n",
+      "use point\np := point.new(3)\nproc.exit(p.newest().x)\n",
+    ),
+  ] {
+    try assert_fixed([("main", main), ("point", points)], "inherent-calls", fixed, store)
+  }
+}
+
+test "so does one of an extern block of another module" {
+  e := ("e", "pub extern canvas {\n  type Ctx\n  fn width(c: Ctx) Int\n}\n")
+  main := ("main", "use e\nuse e.{Ctx}\npub fn f(c: Ctx) Int { canvas.width(c) }\n")
+  findings := try found([main, e], "inherent-calls", programs.prelude)
+  try assert.equal(findings.len(), 1)
+  (_, source) := main
+  try assert.equal(
+    report.apply_edits(source, findings[0].edits),
+    "use e\nuse e.{Ctx}\npub fn f(c: Ctx) Int { c.width() }\n",
+  )
+}
+
+test "a function of the same file, and one that makes a value, stay" {
+  store := programs.prelude
+  own := "p := new(3)\n"
+
+  for main in [
+    "${points}${own}println(left(p) + distance(p, p) + p.left())\n",
+    // Of the file, although others know them too.
+    "use user\n${points}${own}println(left(p) + user.k)\n",
+    // It makes a value, and has no receiver.
+    "use point\np := point.new(3)\nprintln(point.from(p).x + point.from_point(p).x)\n",
+    "use point.{from_point as same, new}\nprintln(same(new(3)).x)\n",
+    // No argument is more of a receiver than the others.
+    "println(Int.max(0, 3) + Int.min(4, 5))\nprintln(Float.max(0.5, 1.5))\n",
+    "xs := [3]\nprintln(Vector.concat(xs, [4]).len())\nprintln(String.replace(\"ab\", \"b\", \"cd\"))\n",
+    "use point\np := point.new(3)\nprintln(point.distance(p, p))\n",
+    // Of an extern block in the file, which is always called with a name before it.
+    "extern canvas {\n  type Ctx\n  fn width(c: Ctx) Int\n}\npub fn f(c: Ctx) Int { canvas.width(c) }\n",
+    // Also if there is a cycle.
+    "use round.{k}\n${points}pub fn f() Int { left(new(3)) + k() }\n",
+    // Functions with the name of an imported one.
+    "use point\nfn left(p: point.Point) Int { p.x }\nprintln(left(point.new(3)))\n",
+    "use point.{left, new}\nfn f(left: fn(Int) Int) Int { left(1) }\nprintln(f(fn(n) { n }) + new(1).left())\nl := left\nprintln(l(new(2)))\n",
+  ] {
+    try assert_silent(
+      [
+        ("main", main),
+        ("point", points),
+        ("user", "use point\npub k := point.new(3).left()\n"),
+        ("round", "use main\npub fn k() Int { main.new(3).left() }\n"),
+      ],
+      "inherent-calls",
+      store,
+    )
+  }
+}
+
+// `twk lint --fix` goes on until nothing is left, and `--fix-inherent-calls` alone reports the import.
+test "a fix of a call can leave an import that is not needed" {
+  store := programs.prelude
+  point := ("point", points)
+  fixed := "use point.{left, new}\nprintln(new(3).left())\n"
+  findings := try found([("main", fixed), point], "unused-imports", store)
+  try assert.equal(findings.len(), 1)
+  try assert_fixed(
+    [("main", "use point.{left, new}\nproc.exit(new(3).left())\n"), point],
+    "unused-imports",
+    "use point.{new}\nproc.exit(new(3).left())\n",
+    store,
+  )
+}
+
+test "a copied record can have values in parentheses" {
+  store := programs.prelude
+  head := "type P = .{ v: Int, xs: Vector<Int> }\n"
+  tail := "proc.exit(grow(P.{ v: 2, xs: [3] }).xs.len() + 1)\n"
+
+  for (value, fixed) in [
+    ("(p.xs.append(1))", ".append(1)"),
+    ("((p.xs).append(1))", ".append(1)"),
+    ("(p.xs.append)(1)", "(p.xs.append)(1)"),
+  ] {
+    try assert_fixed(
+      [("main", "${head}fn grow(p: P) P {\n  P.{ v: p.v, xs: ${value} }\n}\n${tail}")],
+      "record-copy-helper",
+      "${head}fn grow(p: P) P {\n  p.xs = ${fixed}\n  p\n}\n${tail}",
+      store,
+    )
+  }
+}

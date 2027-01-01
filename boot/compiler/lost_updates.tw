@@ -1,0 +1,272 @@
+//! The lint rule `lost-update`: `c.set(c.get() + 1)`. Another task can change the cell between the two calls, and
+//! nobody sees that change any more. `c.update(fn(old) { old + 1 })` does it in one step.
+//!
+//! It reports a cell that is named in the same way in both calls. It says nothing about a function in the argument
+//! that reads the cell, as that one can run later.
+//!
+//! It also reports `i := c.get()` with `c.set(i + 1)` later in the same block, if that is the next change of the cell
+//! there. It says nothing about `c.set(i)`, which puts back what was there.
+
+use compiler.ast.{Block, Expr, Module, RecordEntry, Stmt}
+use compiler.cell_changes.{changes_of, names_of, receiver_of, uses_of}
+use compiler.check_result.{CheckResult}
+use compiler.lint.{same_path}
+use compiler.lint_finding.{LintFinding}
+use lib.source.report.{FixEdit}
+
+rule := "lost-update"
+
+type Ctx = .{ checked: CheckResult, dropped: Dict<Int, Bool>, source: String }
+
+pub fn lost_updates(module: Module, checked: CheckResult, source: String) Vector<LintFinding> {
+  dropped: Dict<Int, Bool> = Dict.new()
+  for expr in checked.unused_values {
+    dropped[expr.id] = true
+  }
+  ctx := Ctx.{ checked, dropped, source }
+
+  at_top := collect item in module.items {
+    case item {
+      .Stmt(stmt) => stmt,
+      _ => continue,
+    }
+  }
+
+  module.items.fold(
+    ctx.through_variables(at_top, .None),
+    fn(found: Vector<LintFinding>, item) {
+      case item {
+        .Function(decl) => ctx.in_block(found, decl.body),
+        .Stmt(stmt) => stmt.fold_stmt(
+          found,
+          fn(acc, e) { ctx.in_expr(acc, e) },
+          fn(acc, b) { ctx.in_block(acc, b) },
+        ),
+        _ => found,
+      }
+    },
+  )
+}
+
+fn in_block(ctx: Ctx, found: Vector<LintFinding>, block: Block) Vector<LintFinding> {
+  on_expr := fn(acc: Vector<LintFinding>, e: Expr) { ctx.in_expr(acc, e) }
+  block.fold_block(
+    found.concat(ctx.through_variables(block.stmts, block.tail)),
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { ctx.in_block(inner, b) })
+    },
+    on_expr,
+  )
+}
+
+fn in_expr(ctx: Ctx, found: Vector<LintFinding>, expr: Expr) Vector<LintFinding> {
+  case ctx.finding(expr) {
+    .Some(f) => found = .append(f),
+    .None => {},
+  }
+
+  expr.fold_parts(found, fn(acc, e) { ctx.in_expr(acc, e) }, fn(acc, b) { ctx.in_block(acc, b) })
+}
+
+// For each `i := c.get()` in a block, the next change of the cell after it, if that is `c.set(i + 1)`.
+fn through_variables(ctx: Ctx, stmts: Vector<Stmt>, tail: Expr?) Vector<LintFinding> {
+  collect stmt, at in stmts {
+    case ctx.set_after(stmt, stmts.slice(at + 1, stmts.len()), tail) {
+      .Some(f) => f,
+      .None => continue,
+    }
+  }
+}
+
+fn set_after(ctx: Ctx, stmt: Stmt, rest: Vector<Stmt>, tail: Expr?) LintFinding? {
+  (name, value) := case stmt {
+    .Let(ls) => if ls.is_rebind {
+      return .None
+    } else {
+      (ls.name, ls.value)
+    },
+    _ => return .None,
+  }
+  cell := case value.kind {
+    .Call(callee, _) => try receiver_of(ctx.checked, callee, "cell$get"),
+    _ => return .None,
+  }
+
+  // The variable has the name of the cell: `c := c.get()`.
+  if names_of(cell).contains(name) {
+    return .None
+  }
+
+  uses := try uses_of([name], rest, tail)
+  next := try changes_of(ctx.checked, cell, rest, tail).get(0)
+  case next.kind {
+    .Call(callee, args) => {
+      _ := try receiver_of(ctx.checked, callee, "cell$set")
+      arg := try args.get(0)
+      puts_back := case arg.kind {
+        .Ident(_) => true,
+        _ => false,
+      }
+      if puts_back or !uses.is_used_in(arg) or !ctx.reads_of(cell, [], arg).is_empty() {
+        return .None
+      }
+      .Some(
+        .{
+          span: next.span,
+          message: "another task can change this cell after `${name}` was read from it, and that change is lost; use `update`",
+          rule,
+          edits: [],
+        },
+      )
+    },
+    _ => .None,
+  }
+}
+
+fn finding(ctx: Ctx, expr: Expr) LintFinding? {
+  case expr.kind {
+    .Call(callee, args) => {
+      cell := try receiver_of(ctx.checked, callee, "cell$set")
+      arg := try args.get(0)
+      reads := ctx.reads_of(cell, [], arg)
+      if args.len() != 1 or reads.is_empty() {
+        return .None
+      }
+
+      .Some(
+        .{
+          span: expr.span,
+          message: "another task can change this cell between `get` and `set`, and that change is lost; use `update`",
+          rule,
+          edits: if ctx.dropped.has(expr.id) and ctx.can_run_again(arg) {
+            ctx.edits(expr, callee, cell, arg, reads)
+          } else {
+            []
+          },
+        },
+      )
+    },
+    _ => .None,
+  }
+}
+
+// Every `cell.get()` that runs when `expr` is computed.
+fn reads_of(ctx: Ctx, cell: Expr, found: Vector<Expr>, expr: Expr) Vector<Expr> {
+  on_expr := fn(acc: Vector<Expr>, e: Expr) { ctx.reads_of(cell, acc, e) }
+
+  case expr.kind {
+    .Closure(_, _, _) => return found,
+    .Call(callee, _) => case receiver_of(ctx.checked, callee, "cell$get") {
+      .Some(base) => if same_path(base, cell) {
+        return found.append(expr)
+      },
+      .None => {},
+    },
+    _ => {},
+  }
+
+  expr.fold_parts(found, on_expr, fn(acc, b) { ctx.reads_in_block(cell, acc, b) })
+}
+
+fn reads_in_block(ctx: Ctx, cell: Expr, found: Vector<Expr>, block: Block) Vector<Expr> {
+  on_expr := fn(acc: Vector<Expr>, e: Expr) { ctx.reads_of(cell, acc, e) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { ctx.reads_in_block(cell, inner, b) })
+    },
+    on_expr,
+  )
+}
+
+// ── The fix ─────────────────────────────────────────────────────────
+// `update` calls its function again if another task was faster, and the function must not change the cell itself.
+// So the fix is only offered for what shows that it can do neither: the methods here are those of built-in types.
+fn can_run_again(ctx: Ctx, expr: Expr) Bool {
+  again := fn(part: Expr) { ctx.can_run_again(part) }
+
+  case expr.kind {
+    .Ident(_) => true,
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .BoolLit(_) => true,
+    .StringInterp(parts) => parts.all(fn(part) {
+      case part {
+        .Literal(_) => true,
+        .Interpolation(value) => again(value),
+      }
+    }),
+    .Unary(op, operand) => op != .Try and again(operand),
+    .Binary(op, left, right) => op != .Assign and again(left) and again(right),
+    .Field(base, _) => again(base),
+    .Index(base, at) => again(base) and again(at),
+    .Array(parts) => parts.all(again),
+    .Tuple(parts) => parts.all(again),
+    .Variant(_, parts) => parts.all(again),
+    .Record(entries) => ctx.entries_can_run_again(entries),
+    .NamedRecord(_, entries) => ctx.entries_can_run_again(entries),
+    .Call(callee, args) => receiver_of(ctx.checked, callee, "cell$get").is_some()
+      or case callee.kind {
+        .Field(base, _) => ctx.has_built_in_type(base) and again(base) and args.all(again),
+        _ => false,
+      },
+    _ => false,
+  }
+}
+
+fn entries_can_run_again(ctx: Ctx, entries: Vector<RecordEntry>) Bool {
+  entries.all(fn(entry) { entry.value.map(fn(value) { ctx.can_run_again(value) }).unwrap_or(true) })
+}
+
+fn has_built_in_type(ctx: Ctx, expr: Expr) Bool {
+  case ctx.checked.type_map[expr.id] {
+    .Some(ty) => case ctx.checked.env.expand_aliases(ty) {
+      .Int => true,
+      .Float => true,
+      .Bool => true,
+      .Byte => true,
+      .String => true,
+      .Vector(_) => true,
+      .Dict(_, _) => true,
+      .Optional(_) => true,
+      .Result(_, _) => true,
+      _ => false,
+    },
+    .None => false,
+  }
+}
+
+fn edits(ctx: Ctx, call: Expr, callee: Expr, cell: Expr, arg: Expr, reads: Vector<Expr>) Vector<
+  FixEdit,
+> {
+  text := fn(start: Int, end: Int) { ctx.source.slice(start, end) }
+
+  // A comment between the parts would be lost.
+  before := text(callee.span.end(), arg.span.start()).trim()
+  after := text(arg.span.end(), call.span.end()).trim()
+  if before != "(" or ![")", ",)"].contains(after) {
+    return []
+  }
+
+  value := text(arg.span.start(), arg.span.end())
+  name := case ["old", "current", "value"].find(fn(n) { !value.contains(n) }) {
+    .Some(n) => n,
+    .None => return [],
+  }
+
+  changed := ""
+  at := arg.span.start()
+  for read in reads {
+    changed = "${changed}${text(at, read.span.start())}${name}"
+    at = read.span.end()
+  }
+  changed = "${changed}${text(at, arg.span.end())}"
+  [
+    .{
+      start: cell.span.end(),
+      end: call.span.end(),
+      replacement: ".update(fn(${name}) { ${changed} })",
+    },
+  ]
+}

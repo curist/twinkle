@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
+the same time.
+
+    tools/native/run_all.py [--jobs N] [PART ...]
+
+The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
+by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
+
+    tools/native/linux_check.sh                    in a container, for Linux from another system
+    tools/native/benchmark_check.py --every 1009
+    tools/native/self_build.py --every 500000
+    tools/native/collector_check.py --seeds 5000
+    TW_GC_EVERY=1 TW_GC_CHECK=1 NATIVE_BUILD=-O0 \\
+        tools/program_fuzz/run.py --compiler tools/native/twk --seconds 1000 --limit 100
+"""
+import argparse
+import os
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from check import HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
+
+# The longest first, so that none of them is left alone at the end. The same random programs each time,
+# and limits of processor time, so that the outcome does not depend on luck or on what else is running.
+# `make fuzz` and the nightly tests are there for new programs.
+# Seconds after the line before. Only shown, nothing depends on it.
+LATE = 5
+TOGETHER = {
+    'programs': ([f'{HERE}/check.py'], {}),
+    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1')),
+                 '--jobs', str(jobs(4))], {}),
+    'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
+                '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
+               {**often(7), 'NATIVE_BUILD': IN_ORDER}),
+    'collector': ([f'{HERE}/collector_check.py'], {}),
+    'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
+    'tasks': ([f'{HERE}/task_check.py'], {}),
+    'turns': ([f'{HERE}/turn_check.py'], {}),
+    'stacks': ([f'{HERE}/stack_check.py'], {}),
+    'long_calls': ([f'{HERE}/long_call_check.py'], {}),
+    'parallel': ([f'{HERE}/parallel_check.py'], {}),
+    'shared': ([f'{HERE}/shared_check.py'], {}),
+    'parts': ([f'{HERE}/parts_check.py', '--mistakes'], {}),
+    'language_server': ([f'{HERE}/lsp_check.py'], {}),
+    'forms': ([f'{HERE}/forms_check.py'], {}),
+    'shared_heap': ([f'{HERE}/shared_heap_check.py'], {}),
+    'idle': ([f'{HERE}/idle_check.py'], {}),
+    'connection': ([f'{HERE}/connection_check.py'], {}),
+    'allocations': ([f'{HERE}/allocation_check.py'], {}),
+    'one_field': ([f'{HERE}/one_field_check.py'], {}),
+    'traces': ([f'{HERE}/trace_check.py'], {}),
+    'text': ([f'{HERE}/text_check.py'], {}),
+    'agree': ([f'{HERE}/agree_check.py'], {}),
+    'systems': ([f'{HERE}/systems_check.py'], {}),
+    'files': ([f'{HERE}/files_check.py'], {}),
+    'system': ([f'{HERE}/system_check.py'], {}),
+    'temporary': ([f'{HERE}/temporary_check.py'], {}),
+    'output': ([f'{HERE}/output_check.py'], {}),
+    'exit': ([f'{HERE}/exit_check.py'], {}),
+    'run': ([f'{HERE}/run_check.py'], {}),
+    'tests': ([f'{HERE}/tests_check.py'], {}),
+    'net': ([f'{HERE}/net_check.py'], {}),
+    'waits': ([f'{HERE}/wait_check.py'], {}),
+    'wake_model': ([f'{HERE}/wake_model.py'], {}),
+    'outside_model': ([f'{HERE}/outside_model.py'], {}),
+    'places': ([f'{HERE}/places_check.py'], {}),
+    'moving': ([f'{HERE}/moving_check.py'], {}),
+    'no_threads': ([f'{HERE}/no_threads_check.py'], {}),
+    'direct': ([f'{HERE}/direct_check.py'], {}),
+    'limits': ([f'{HERE}/limit_check.py'], {}),
+    'calls': ([f'{HERE}/calls_check.py'], {}),
+    'sqlite': ([f'{HERE}/sqlite_check.py'], {}),
+    'call_stack': ([f'{HERE}/call_stack_check.py'], {}),
+    'costs': ([f'{HERE}/cost_check.py'], {}),
+}
+# On their own: they need much memory, and the first one prints times that should mean something.
+ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),
+         'commands': ([f'{HERE}/twk_check.py'], {}),
+         'suite': ([f'{HERE}/suite_check.py'], {})}
+
+
+def run(command, environment):
+    """The code, the output and the seconds of a part. A line that came late says so: that is where the time went."""
+    start = last = time.time()
+    lines = []
+    with subprocess.Popen([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors='replace', cwd=ROOT, env={**os.environ, **environment}) as p:
+        for line in p.stdout:
+            now = time.time()
+            lines.append(line.rstrip('\n') + (f'  [{now - last:.0f} s]' if now - last >= LATE else ''))
+            last = now
+    return p.returncode, '\n'.join(lines), time.time() - start
+
+
+class Memory(threading.Thread):
+    """The least memory that was free, where Linux says it. It says at once when there is little left: a machine that ends for lack of it
+    tells nobody why."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.least = self.free()
+
+    def free(self):
+        try:
+            with open('/proc/meminfo', encoding='utf-8') as f:
+                return next(int(line.split()[1]) >> 10 for line in f if line.startswith('MemAvailable'))
+        except (OSError, StopIteration):
+            return None
+
+    def run(self):
+        said = 4096
+        while self.least is not None:
+            self.least = min(self.least, self.free() or self.least)
+            if self.least < said:
+                said = self.least // 2
+                print(f'only {self.least} MB of memory are free', flush=True)
+            time.sleep(1)
+
+    def text(self):
+        return '' if self.least is None else f', at least {self.least} MB free so far'
+
+
+def show_on_github(times, total):
+    """A table on the page of the run, if this is one."""
+    page = os.environ.get('GITHUB_STEP_SUMMARY')
+    if not page:
+        return
+    with open(page, 'a', encoding='utf-8') as f:
+        print('| Part | Seconds | |\n| --- | ---: | --- |', file=f)
+        for seconds, name, code in sorted(times, reverse=True):
+            print(f'| {name} | {seconds:.0f} | {"not run" if code == NOT_RUN else "**failed**" if code else "ok"} |', file=f)
+        print(f'| all, some at the same time | {total:.0f} | |\n', file=f)
+
+
+def main():
+    parts = {**TOGETHER, **ALONE}
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
+    p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 2))),
+                   help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets two')
+    args = p.parse_args()
+    for name in args.parts:
+        if name not in parts:
+            p.error(f'no part {name}')
+    chosen = args.parts or list(parts)
+    failed, not_run, times, start = [], [], [], time.time()
+    memory = Memory()
+    memory.start()
+
+    def report(name, result):
+        code, output, seconds = result
+        print(f'── {name}: {"ok" if code == 0 else "NOT RUN" if code == NOT_RUN else "FAILED"}, {seconds:.0f} s{memory.text()}\n{output.rstrip()}\n', flush=True)
+        times.append((seconds, name, code))
+        if code:
+            (not_run if code == NOT_RUN else failed).append(name)
+
+    # Also for the copies of build.sh that some parts make elsewhere.
+    os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', f'{ROOT}/target/zig-cache')
+    os.environ.setdefault('NATIVE_STORE', f'{ROOT}/target/native-store')
+    # Most parts build many small programs, and on V8 the start of the compiler takes longer than its work. The parts
+    # `self_build` and `commands` check that both write the same.
+    if 'TWK_BUILDS' not in os.environ:
+        native = f'{ROOT}/target/twk-native'
+        subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True,
+                       env={k: v for k, v in os.environ.items() if k != 'NATIVE_TARGET'})
+        os.environ['TWK_BUILDS'] = native
+        times.append((time.time() - start, 'the compiler as a native program', 0))
+        print(f'the compiler as a native program: {times[-1][0]:.0f} s\n', flush=True)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
+        for done in as_completed(running):
+            report(running[done], done.result())
+    for name in ALONE:
+        if name in chosen:
+            report(name, run(*ALONE[name]))
+    show_on_github(times, time.time() - start)
+    print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'no part failed' if not_run else 'all parts ok')
+          + (f', NOT RUN: {" ".join(not_run)}' if not_run else ''))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

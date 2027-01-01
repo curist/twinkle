@@ -6,11 +6,13 @@
 
 use @std.buffer as linear_buffer
 use @std.buffer.{Buffer}
-use @std.date
 use @std.proc
+use @std.time
 
 use compiler.artifacts.{DebugFile}
+use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{declared}
 use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, type_def_name}
 use compiler.codegen.wasm_ir.{
   DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
@@ -18,20 +20,13 @@ use compiler.codegen.wasm_ir.{
   enum_tag_field,
 }
 use compiler.codegen.wasm_type_util.{val_type_eq}
+use compiler.parts
 use lib.debug.section
-use lib.source.registry
 use lib.source.span as span
 use lib.source.span.{Span}
 
 // ── Byte buffer primitives ─────────────────────────────────────────────
 type WasmBuf = .{ buf: Buffer, len: Int }
-
-fn byte(n: Int) Byte {
-  case Byte.from_int(n) {
-    .Some(b) => b,
-    .None => error("wasm: byte value out of range: ${n}"),
-  }
-}
 
 fn empty_wasm_buf() WasmBuf {
   wasm_buf_with_capacity(256)
@@ -60,16 +55,23 @@ fn reserve_wasm_buf(buf: WasmBuf, extra: Int) WasmBuf {
   }
 
   next := linear_buffer.new(new_cap)
-  i := 0
-
-  for i < buf.len {
-    next.set_u8(i, buf.buf.get_u8(i))
-    i = .inc()
-  }
-
+  copy(buf.buf, buf.len, next, 0)
   buf.buf.free()
   buf.buf = next
   buf
+}
+
+// The first `count` bytes of `from`, eight at a time as long as there are so many.
+fn copy(from: Buffer, count: Int, to: Buffer, at: Int) {
+  i := 0
+  for i + 8 <= count {
+    to.set_i64(at + i, from.get_i64(i))
+    i = i + 8
+  }
+  for i < count {
+    to.set_u8(at + i, from.get_u8(i))
+    i = .inc()
+  }
 }
 
 fn wasm_buf_to_buffer(buf: WasmBuf) Buffer {
@@ -85,33 +87,21 @@ fn wasm_buf_to_bytes(buf: WasmBuf) Vector<Byte> {
 
 fn emit_u8(buf: WasmBuf, b: Int) WasmBuf {
   out := buf.reserve_wasm_buf(1)
-  out.buf.set_u8(out.len, byte(b))
+  out.buf.set_byte(out.len, b)
   out.len = .inc()
   out
 }
 
 fn emit_bytes(buf: WasmBuf, bytes: Vector<Byte>) WasmBuf {
-  out := buf.reserve_wasm_buf(bytes.len())
-  i := 0
-
-  for b in bytes {
-    out.buf.set_u8(out.len + i, b)
-    i = .inc()
-  }
-
-  out.len = out.len + bytes.len()
+  from := linear_buffer.from_bytes(bytes)
+  out := buf.emit_wasm_buf(.{ buf: from, len: bytes.len() })
+  from.free()
   out
 }
 
 fn emit_wasm_buf(buf: WasmBuf, bytes: WasmBuf) WasmBuf {
   out := buf.reserve_wasm_buf(bytes.len)
-  i := 0
-
-  for i < bytes.len {
-    out.buf.set_u8(out.len + i, bytes.buf.get_u8(i))
-    i = .inc()
-  }
-
+  copy(bytes.buf, bytes.len, out.buf, out.len)
   out.len = out.len + bytes.len
   out
 }
@@ -216,13 +206,12 @@ fn emit_section_into(buf: WasmBuf, id: Int, payload: WasmBuf) WasmBuf {
 // ── Context ────────────────────────────────────────────────────────────
 type FuncSigPair = .{ params: Vector<ValType>, results: Vector<ValType> }
 
-type AnonFtState = .{ anon_ft: Vector<FuncSigPair>, anon_ft_idx: Dict<String, Int> }
-
 type WasmCtx = .{
   type_idx: Dict<String, Int>,
   anon_ft: Vector<FuncSigPair>,
-  anon_ft_idx: Dict<String, Int>,
   anon_ft_base: Int,
+  // The type of each function, imports first.
+  func_type: Vector<Int>,
   func_idx: Dict<String, Int>,
   global_idx: Dict<String, Int>,
   table_idx: Dict<String, Int>,
@@ -261,15 +250,6 @@ fn data_idx_of(ctx: WasmCtx, name: String) Int {
   case ctx.data_idx[name] {
     .Some(i) => i,
     .None => error("wasm: unknown data segment '${name}'"),
-  }
-}
-
-fn anon_ft_idx_of(ctx: WasmCtx, params: Vector<ValType>, results: Vector<ValType>) Int {
-  key := ft_sig_key(params, results)
-
-  case ctx.anon_ft_idx[key] {
-    .Some(i) => i,
-    .None => error("wasm: unknown func sig '${key}'"),
   }
 }
 
@@ -317,23 +297,6 @@ fn ft_sig_key(params: Vector<ValType>, results: Vector<ValType>) String {
   "P(${p.join(",")})R(${r.join(",")})"
 }
 
-fn register_anon_ft(
-  anon_ft: Vector<FuncSigPair>,
-  anon_ft_idx: Dict<String, Int>,
-  base: Int,
-  params: Vector<ValType>,
-  results: Vector<ValType>,
-) AnonFtState {
-  key := ft_sig_key(params, results)
-
-  if anon_ft_idx.has(key) {
-    .{ anon_ft, anon_ft_idx }
-  } else {
-    idx := base + anon_ft.len()
-    .{ anon_ft: anon_ft.append(.{ params, results }), anon_ft_idx: anon_ft_idx.set(key, idx) }
-  }
-}
-
 // ── Context builder ────────────────────────────────────────────────────
 fn build_ctx(
   ordered_sccs: Vector<Vector<String>>,
@@ -356,20 +319,22 @@ fn build_ctx(
 
   anon_ft_base := next_type_idx
 
-  // Anonymous func types (deduplicated) for imports and funcs.
+  // Anonymous func types (deduplicated) for imports and funcs, in the order of the functions.
+  signatures := imports
+    .map(fn(imp) { FuncSigPair.{ params: imp.params, results: imp.results } })
+    .concat(funcs.map(fn(f) { .{ params: f.params, results: f.results } }))
   anon_ft: Vector<FuncSigPair> = []
-  anon_ft_idx: Dict<String, Int> = Dict.new()
-
-  for imp in imports {
-    r := register_anon_ft(anon_ft, anon_ft_idx, anon_ft_base, imp.params, imp.results)
-    anon_ft = r.anon_ft
-    anon_ft_idx = r.anon_ft_idx
-  }
-
-  for f in funcs {
-    r := register_anon_ft(anon_ft, anon_ft_idx, anon_ft_base, f.params, f.results)
-    anon_ft = r.anon_ft
-    anon_ft_idx = r.anon_ft_idx
+  idx_of_key: Dict<String, Int> = Dict.new()
+  func_type := collect key, i in parts.map(signatures, fn(s) { ft_sig_key(s.params, s.results) }) {
+    case idx_of_key[key] {
+      .Some(known) => known,
+      .None => {
+        next := anon_ft_base + anon_ft.len()
+        idx_of_key[key] = next
+        anon_ft = .append(signatures[i])
+        next
+      },
+    }
   }
 
   // Function indices (imports first, then defined funcs).
@@ -407,7 +372,7 @@ fn build_ctx(
     data_idx[d.name] = i
   }
 
-  .{ type_idx, anon_ft, anon_ft_idx, anon_ft_base, func_idx, global_idx, table_idx, data_idx }
+  .{ type_idx, anon_ft, anon_ft_base, func_type, func_idx, global_idx, table_idx, data_idx }
 }
 
 // ── Type encoding ──────────────────────────────────────────────────────
@@ -462,7 +427,7 @@ fn encode_storage_type_into(buf: WasmBuf, vt: ValType, ctx: WasmCtx) WasmBuf {
 fn encode_field_type_into(buf: WasmBuf, f: FieldDef, ctx: WasmCtx) WasmBuf {
   buf
     .encode_storage_type_into(f.ty, ctx)
-    .emit_u8(if f.mutable {
+    .emit_u8(if f.is_mutable() {
       0x01
     } else {
       0x00
@@ -598,21 +563,22 @@ fn encode_type_section_payload(
 fn encode_import_section_payload(imports: Vector<ImportDef>, ctx: WasmCtx) WasmBuf {
   payload := empty_wasm_buf().emit_u32_leb(imports.len())
 
-  for imp in imports {
+  for imp, i in imports {
     payload = .emit_name(imp.module)
     payload = .emit_name(imp.name)
     payload = .emit_u8(0x00) // func import
-    payload = .emit_u32_leb(ctx.anon_ft_idx_of(imp.params, imp.results))
+    payload = .emit_u32_leb(ctx.func_type[i])
   }
 
   payload
 }
 
-fn encode_function_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) WasmBuf {
-  payload := empty_wasm_buf().emit_u32_leb(funcs.len())
+fn encode_function_section_payload(imported: Int, ctx: WasmCtx) WasmBuf {
+  count := ctx.func_type.len() - imported
+  payload := empty_wasm_buf().emit_u32_leb(count)
 
-  for f in funcs {
-    payload = .emit_u32_leb(ctx.anon_ft_idx_of(f.params, f.results))
+  for i in 0..count {
+    payload = .emit_u32_leb(ctx.func_type[imported + i])
   }
 
   payload
@@ -646,7 +612,7 @@ fn encode_global_section_payload(globals: Vector<GlobalDef>, ctx: WasmCtx) WasmB
   for g in globals {
     payload = .encode_val_type_into(g.ty, ctx)
     payload = .emit_u8(
-      if g.mutable {
+      if g.is_variable() {
         0x01
       } else {
         0x00
@@ -705,62 +671,6 @@ fn encode_start_section_payload(start_name: String, ctx: WasmCtx) WasmBuf {
   empty_wasm_buf().emit_u32_leb(ctx.func_idx_of(start_name))
 }
 
-fn collect_ref_func_syms(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<String> {
-  seen: Dict<String, Bool> = Dict.new()
-
-  for f in funcs {
-    for instr in f.body {
-      seen = collect_ref_funcs_instr(instr, seen)
-    }
-  }
-
-  for elem in elems {
-    for s in elem.func_syms {
-      seen = .remove(s)
-    }
-  }
-
-  seen.keys().sort()
-}
-
-fn collect_ref_funcs_instr(instr: Instr, seen: Dict<String, Bool>) Dict<String, Bool> {
-  case instr {
-    .RefFunc(s) => seen.set(s, true),
-    .If(_, then_body, else_body) => {
-      s := seen
-
-      for i in then_body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      for i in else_body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    .Block(_, _, body) => {
-      s := seen
-
-      for i in body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    .Loop(_, _, body) => {
-      s := seen
-
-      for i in body {
-        s = collect_ref_funcs_instr(i, s)
-      }
-
-      s
-    },
-    _ => seen,
-  }
-}
-
 fn encode_elem_section_payload_with_refs(
   elems: Vector<ElemDef>,
   ref_func_syms: Vector<String>,
@@ -803,18 +713,12 @@ fn encode_elem_section_payload_with_refs(
 
 type LocalGroup = .{ count: Int, ty: ValType }
 
-// One captured line-program entry before line/col enrichment: instructions
-// starting at `offset` (bytes from the function body content's first byte)
-// originate at `span`. Enriched into `section.LineEntry` (with precomputed
-// line/col) only at section-emit time, once a registry over the referenced
-// source is available.
-type RawLine = .{ offset: Int, span: Span }
-
 // A function's raw debug info gathered as its body is encoded, before
-// line/col enrichment. `body_start` is payload-relative while captured by
-// `encode_code_section_payload`; the caller translates it to a module-absolute
-// offset once the code section's own module offset is known.
+// line/col enrichment. `body_start` counts from the first function of the run while `encode_funcs`
+// captures it; the caller translates it to a module-absolute offset once the bytes of the run
+// have their place in the module.
 type RawFunc = .{
+  name: String,
   func_idx: Int,
   body_start: Int,
   lines: Vector<RawLine>,
@@ -1001,10 +905,11 @@ fn compress_locals(locals: Vector<ValType>) Vector<LocalGroup> {
   groups
 }
 
-type CodeSectionResult = .{ payload: WasmBuf, funcs: Vector<RawFunc> }
+// The functions of one run. In each `RawFunc` the start of the body counts from the start of these bytes.
+type EncodedFuncs = .{ bytes: WasmBuf, funcs: Vector<RawFunc> }
 
-fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSectionResult {
-  payload := empty_wasm_buf().emit_u32_leb(funcs.len())
+fn encode_funcs(funcs: Vector<FuncDef>, ctx: WasmCtx) EncodedFuncs {
+  payload := empty_wasm_buf()
   cache := empty_code_section_cache()
   captured: Vector<RawFunc> = []
 
@@ -1034,6 +939,7 @@ fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSection
 
     captured = .append(
       .{
+        name: f.name,
         func_idx: ctx.func_idx_of(f.name),
         body_start,
         lines: cache.lines,
@@ -1042,7 +948,7 @@ fn encode_code_section_payload(funcs: Vector<FuncDef>, ctx: WasmCtx) CodeSection
     )
   }
 
-  .{ payload, funcs: captured }
+  .{ bytes: payload, funcs: captured }
 }
 
 fn encode_data_count_section_payload(data: Vector<DataSegment>) WasmBuf {
@@ -1073,15 +979,25 @@ fn encode_data_section_payload(data: Vector<DataSegment>, ctx: WasmCtx) WasmBuf 
 
 // Standard WebAssembly name custom section. Include imported and defined
 // functions because both occupy the module function-index space.
-fn encode_name_section_payload(imports: Vector<ImportDef>, funcs: Vector<FuncDef>, ctx: WasmCtx) WasmBuf {
-  function_names := empty_wasm_buf().emit_u32_leb(imports.len() + funcs.len())
-
-  for imp in imports {
-    function_names = .emit_u32_leb(ctx.func_idx_of(imp.as_sym)).emit_name(imp.as_sym)
+fn encode_name_section_payload(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) WasmBuf {
+  names := imports.map(fn(imp) { imp.as_sym }).concat(funcs.map(fn(f) { f.name }))
+  places := collect i in 0..names.len() {
+    i
   }
-
-  for f in funcs {
-    function_names = .emit_u32_leb(ctx.func_idx_of(f.name)).emit_name(f.name)
+  pieces := parts.runs(
+    places,
+    fn(run) {
+      piece := empty_wasm_buf()
+      for i in run {
+        piece = .emit_u32_leb(i).emit_name(names[i])
+      }
+      piece
+    },
+  )
+  function_names := empty_wasm_buf().emit_u32_leb(names.len())
+  for piece in pieces {
+    function_names = .emit_wasm_buf(piece)
+    piece.buf.free()
   }
 
   named := empty_wasm_buf().emit_name("name")
@@ -1371,6 +1287,8 @@ fn encode_instr_cached(
       result := ctx.cached_type_idx_of(ty, cache)
       .{ buf: buf.emit_u8(0xFB).emit_u32_leb(14).emit_u32_leb(result.idx), cache: result.cache }
     },
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
     .ArrayLen => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(15), cache },
     .ArrayCopy(dst, src) => {
       dst_result := ctx.cached_type_idx_of(dst, cache)
@@ -1647,16 +1565,16 @@ fn emit_wasm_parts(
     .Some(_) => true,
     .None => false,
   }
-  t0 := date.now()
+  t0 := time.now()
   ordered_sccs := compute_type_order(types)
-  t_scc := date.now()
+  t_scc := time.now()
 
   if timed {
     eprintln("[time:wasm] type_order=${Float.to_string(t_scc - t0)}ms")
   }
 
   ctx := build_ctx(ordered_sccs, imports, funcs, globals, tables, data)
-  t1 := date.now()
+  t1 := time.now()
 
   if timed {
     eprintln("[time:wasm] build_ctx=${Float.to_string(t1 - t_scc)}ms")
@@ -1680,7 +1598,7 @@ fn emit_wasm_parts(
     buf = .emit_section_into(1, encode_type_section_payload(ordered_sccs, types, ctx.anon_ft, ctx))
   }
 
-  t2 := date.now()
+  t2 := time.now()
 
   if timed {
     eprintln("[time:wasm] type_section=${Float.to_string(t2 - t1)}ms")
@@ -1693,7 +1611,7 @@ fn emit_wasm_parts(
 
   // 3. Function section (id=3)
   if funcs.len() > 0 {
-    buf = .emit_section_into(3, encode_function_section_payload(funcs, ctx))
+    buf = .emit_section_into(3, encode_function_section_payload(imports.len(), ctx))
   }
 
   // 4. Table section (id=4)
@@ -1725,13 +1643,13 @@ fn emit_wasm_parts(
   }
 
   // 9. Element section (id=9)
-  ref_syms := collect_ref_func_syms(funcs, elems)
+  ref_syms := declared(funcs, elems)
 
   if elems.len() > 0 or ref_syms.len() > 0 {
     buf = .emit_section_into(9, encode_elem_section_payload_with_refs(elems, ref_syms, ctx))
   }
 
-  t3 := date.now()
+  t3 := time.now()
 
   if timed {
     eprintln("[time:wasm] small_sections=${Float.to_string(t3 - t2)}ms")
@@ -1748,27 +1666,30 @@ fn emit_wasm_parts(
   module_debug: Vector<RawFunc> = []
 
   if funcs.len() > 0 {
-    code := encode_code_section_payload(funcs, ctx)
-    hinted := code.funcs.filter(fn(f) { f.unlikely.len() > 0 })
+    pieces := parts.runs(funcs, fn(run) { encode_funcs(run, ctx) })
+    hinted := pieces.flat_map(fn(p) {
+      p.funcs.filter(fn(f) { f.unlikely.len() > 0 })
+    })
     if hinted.len() > 0 {
       buf = .emit_section_into(0x00, encode_branch_hints_payload(hinted))
     }
-    payload_module_offset := buf.len + 1 + uleb_len(code.payload.len)
-    buf = .emit_section_into(10, code.payload)
-
-    for cf in code.funcs {
-      module_debug = .append(
-        .{
-          func_idx: cf.func_idx,
-          body_start: payload_module_offset + cf.body_start,
-          lines: cf.lines,
-          unlikely: cf.unlikely,
-        },
-      )
+    size := uleb_len(funcs.len())
+    for piece in pieces {
+      size = size + piece.bytes.len
+    }
+    buf = .emit_u8(10).emit_u32_leb(size).emit_u32_leb(funcs.len())
+    for piece in pieces {
+      start := buf.len
+      buf = .emit_wasm_buf(piece.bytes)
+      piece.bytes.buf.free()
+      for cf in piece.funcs {
+        cf.body_start = start + cf.body_start
+        module_debug = .append(cf)
+      }
     }
   }
 
-  t4 := date.now()
+  t4 := time.now()
 
   if timed {
     eprintln("[time:wasm] code_section=${Float.to_string(t4 - t3)}ms")
@@ -1780,62 +1701,29 @@ fn emit_wasm_parts(
   }
 
   if !strip_debug and (imports.len() > 0 or funcs.len() > 0) {
-    buf = .emit_section_into(0x00, encode_name_section_payload(imports, funcs, ctx))
+    buf = .emit_section_into(0x00, encode_name_section_payload(imports, funcs))
   }
 
   // twinkle.debug custom section (id=0): source-mapped line program with
-  // precomputed line/col and a source-less file table. Line/col is computed
-  // here, once, from a throwaway registry built over the threaded source —
-  // the emitted section itself never carries source text; the disk-backed
-  // renderer re-reads files by path when it wants a snippet.
+  // precomputed line/col and a source-less table of origins. The emitted section
+  // itself never carries source text; the disk-backed renderer re-reads files
+  // by path when it wants a snippet.
   if !strip_debug and module_debug.len() > 0 {
-    reg := registry.empty()
-
-    for df in debug_files {
-      reg = .add_file_with_id(df.file_id, df.path, df.source)
+    located := locate(
+      debug_files,
+      module_debug.map(fn(f) { Code.{ name: f.name, lines: f.lines } }),
+    )
+    enriched: Vector<section.FuncDebug> = collect rf, i in module_debug {
+      .{ body_start: rf.body_start, lines: located.lines[i] }
     }
-
-    enriched: Vector<section.FuncDebug> = collect rf in module_debug {
-      lines: Vector<section.LineEntry> = collect e in rf.lines {
-        sc := case reg.line_col(span.new(e.span.file_id, e.span.start, e.span.start)) {
-          .Some(lc) => lc,
-          .None => .{ line: 0, column: 0 },
-        }
-        ec := case reg.line_col(span.new(e.span.file_id, e.span.end, e.span.end)) {
-          .Some(lc) => lc,
-          .None => .{ line: 0, column: 0 },
-        }
-        .{
-          offset: e.offset,
-          span: e.span,
-          start_line: sc.line,
-          start_col: sc.column,
-          end_line: ec.line,
-          end_col: ec.column,
-        }
-      }
-      .{ func_idx: rf.func_idx, body_start: rf.body_start, lines }
-    }
-
-    // Only carry files the line program actually references, so a small
-    // program does not embed the whole prelude's file table.
-    referenced: Dict<Int, Bool> = Dict.new()
-
-    for fd in enriched {
-      for entry in fd.lines {
-        referenced[entry.span.file_id] = true
-      }
-    }
-
-    used_files: Vector<section.FileEntry> = collect df in debug_files.filter(fn(d) { referenced.has(
-      d.file_id,
-    ) }) {
-      .{ file_id: df.file_id, path: df.path }
-    }
-    dbg_bytes := section.encode(.{ files: used_files, funcs: enriched })
+    dbg_bytes := section.encode(.{ origins: located.origins, funcs: enriched })
     dbg_payload := empty_wasm_buf().emit_name(section.section_name).emit_bytes(dbg_bytes)
     buf = .emit_section_into(0x00, dbg_payload)
   }
 
   buf
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
 }

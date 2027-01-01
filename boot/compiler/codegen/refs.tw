@@ -1,0 +1,252 @@
+//! What an instruction refers to: the only place that knows it for all of them.
+//!
+//! A pass that looks for functions, types or globals asks `refs` instead of having a list of instructions of its own.
+//! There is no `_` here, so a new instruction does not compile until somebody has said what is in it, and none
+//! in the passes over `Refs`, so they have to answer a new kind of reference. A pass that needs to know more about a few
+//! instructions looks at these first.
+
+use compiler.codegen.wasm_ir.{ElemDef, FuncDef, HeapType, Instr}
+use compiler.parts
+
+/// The names are those of the module. Labels and locals are not here, since they mean nothing outside of the function, and
+/// neither is the type of the result of a block.
+pub type Refs = {
+  Nothing,
+  // Instructions inside, which may be none.
+  Bodies(Vector<Instr>, Vector<Instr>),
+  Calls(String, Frame),
+  // A function value of this type.
+  CallsValue(String, Frame),
+  TakesFunction(String),
+  // Types. Making an object may need the collector.
+  Makes(String),
+  MakesFromData(String, String),
+  Uses(String),
+  Copies(String, String),
+  Tests(HeapType),
+  NullOf(HeapType),
+  Global(String),
+}
+
+/// What a call does with the frame of its caller.
+pub type Frame = { Kept, GivenUp }
+
+pub fn refs(instr: Instr) Refs {
+  case instr {
+    .LocalGet(_) => .Nothing,
+    .LocalSet(_) => .Nothing,
+    .LocalTee(_) => .Nothing,
+    .GlobalGet(sym) => .Global(sym),
+    .GlobalSet(sym) => .Global(sym),
+    .I32Const(_) => .Nothing,
+    .I64Const(_) => .Nothing,
+    .F64Const(_) => .Nothing,
+    .I32Add => .Nothing,
+    .I32Sub => .Nothing,
+    .I32Mul => .Nothing,
+    .I32DivS => .Nothing,
+    .I32RemS => .Nothing,
+    .I32Eqz => .Nothing,
+    .I32Eq => .Nothing,
+    .I32Ne => .Nothing,
+    .I32LtS => .Nothing,
+    .I32GtS => .Nothing,
+    .I32LeS => .Nothing,
+    .I32GeS => .Nothing,
+    .I32LtU => .Nothing,
+    .I32GtU => .Nothing,
+    .I32LeU => .Nothing,
+    .I32GeU => .Nothing,
+    .I32And => .Nothing,
+    .I32Or => .Nothing,
+    .I32Xor => .Nothing,
+    .I32Shl => .Nothing,
+    .I32ShrU => .Nothing,
+    .I32Popcnt => .Nothing,
+    .I64Add => .Nothing,
+    .I64Sub => .Nothing,
+    .I64Mul => .Nothing,
+    .I64DivS => .Nothing,
+    .I64RemS => .Nothing,
+    .I64Eqz => .Nothing,
+    .I64Eq => .Nothing,
+    .I64Ne => .Nothing,
+    .I64LtS => .Nothing,
+    .I64GtS => .Nothing,
+    .I64LeS => .Nothing,
+    .I64GeS => .Nothing,
+    .I64LtU => .Nothing,
+    .I64And => .Nothing,
+    .I64Or => .Nothing,
+    .I64Xor => .Nothing,
+    .I64Shl => .Nothing,
+    .I64ShrS => .Nothing,
+    .I64ShrU => .Nothing,
+    .F64Add => .Nothing,
+    .F64Sub => .Nothing,
+    .F64Mul => .Nothing,
+    .F64Div => .Nothing,
+    .F64Eq => .Nothing,
+    .F64Ne => .Nothing,
+    .F64Lt => .Nothing,
+    .F64Gt => .Nothing,
+    .F64Le => .Nothing,
+    .F64Ge => .Nothing,
+    .F64Neg => .Nothing,
+    .F64Abs => .Nothing,
+    .F64Ceil => .Nothing,
+    .F64Floor => .Nothing,
+    .F64Trunc => .Nothing,
+    .F64Sqrt => .Nothing,
+    .F64Min => .Nothing,
+    .F64Max => .Nothing,
+    .Select => .Nothing,
+    .I32WrapI64 => .Nothing,
+    .I64ExtendI32S => .Nothing,
+    .I64ExtendI32U => .Nothing,
+    .F64ConvertI64S => .Nothing,
+    .I64TruncF64S => .Nothing,
+    .F64ReinterpretI32 => .Nothing,
+    .I64ReinterpretF64 => .Nothing,
+    .F64ReinterpretI64 => .Nothing,
+    .RefNull(ht) => .NullOf(ht),
+    .RefIsNull => .Nothing,
+    .RefAsNonNull => .Nothing,
+    .RefEq => .Nothing,
+    .RefI31 => .Nothing,
+    .I31GetS => .Nothing,
+    .I31GetU => .Nothing,
+    .RefCast(_, ht) => .Tests(ht),
+    .RefTest(_, ht) => .Tests(ht),
+    .RefFunc(sym) => .TakesFunction(sym),
+    .AnyConvertExtern => .Nothing,
+    .ExternConvertAny => .Nothing,
+    .StructNew(sym) => .Makes(sym),
+    .StructGet(sym, _) => .Uses(sym),
+    .StructGetS(sym, _) => .Uses(sym),
+    .StructSet(sym, _) => .Uses(sym),
+    .ArrayNew(sym) => .Makes(sym),
+    .ArrayNewDefault(sym) => .Makes(sym),
+    .ArrayNewFixed(sym, _) => .Makes(sym),
+    .ArrayNewData(sym, data) => .MakesFromData(sym, data),
+    .ArrayGet(sym) => .Uses(sym),
+    .ArrayGetU(sym) => .Uses(sym),
+    .ArraySet(sym) => .Uses(sym),
+    .ArrayCompareSwap(sym) => .Uses(sym),
+    .StructCompareSwap(sym, _) => .Uses(sym),
+    .ArrayLen => .Nothing,
+    .ArrayCopy(to, from) => .Copies(to, from),
+    .Call(sym) => .Calls(sym, .Kept),
+    .CallRef(ty) => .CallsValue(ty, .Kept),
+    .CallIndirect(ty, _) => .CallsValue(ty, .Kept),
+    .ReturnCall(sym) => .Calls(sym, .GivenUp),
+    .ReturnCallRef(ty) => .CallsValue(ty, .GivenUp),
+    .Drop => .Nothing,
+    .Return => .Nothing,
+    .Unreachable => .Nothing,
+    .Nop => .Nothing,
+    .If(_, yes, no) => .Bodies(yes, no),
+    .Block(_, _, body) => .Bodies(body, []),
+    .Loop(_, _, body) => .Bodies(body, []),
+    .Br(_) => .Nothing,
+    .BrIf(_) => .Nothing,
+    .BrTable(_, _) => .Nothing,
+    .I32Load8U(_, _) => .Nothing,
+    .I32Store8(_, _) => .Nothing,
+    .I32Load(_, _) => .Nothing,
+    .I32Store(_, _) => .Nothing,
+    .I64Load(_, _) => .Nothing,
+    .I64Store(_, _) => .Nothing,
+    .F64Load(_, _) => .Nothing,
+    .F64Store(_, _) => .Nothing,
+    .MemoryGrow => .Nothing,
+    .MemorySize => .Nothing,
+    .SpanMark(_) => .Nothing,
+    .Unlikely => .Nothing,
+  }
+}
+
+/// Every reference of `body` and of the instructions inside, in their order.
+pub fn fold_refs<A>(body: Vector<Instr>, acc: A, f: fn(A, Refs) A) A {
+  for instr in body {
+    acc = case refs(instr) {
+      .Bodies(a, b) => fold_refs(b, fold_refs(a, acc, f), f),
+      r => f(acc, r),
+    }
+  }
+  acc
+}
+
+/// The functions that `body` calls or takes as values, in their order.
+pub fn functions_in(body: Vector<Instr>) Vector<String> {
+  fold_refs(
+    body,
+    [],
+    fn(found: Vector<String>, r) {
+      case r {
+        .Calls(sym, _) => found.append(sym),
+        .TakesFunction(sym) => found.append(sym),
+        .Nothing => found,
+        .Bodies(_, _) => found,
+        .CallsValue(_, _) => found,
+        .Makes(_) => found,
+        .MakesFromData(_, _) => found,
+        .Uses(_) => found,
+        .Copies(_, _) => found,
+        .Tests(_) => found,
+        .NullOf(_) => found,
+        .Global(_) => found,
+      }
+    },
+  )
+}
+
+/// `taken` with the functions that `body` takes as values. Wasm wants to know these beforehand.
+pub fn functions_taken(body: Vector<Instr>, taken: Dict<String, Bool>) Dict<String, Bool> {
+  fold_refs(
+    body,
+    taken,
+    fn(taken, r) {
+      case r {
+        .TakesFunction(sym) => taken.set(sym, true),
+        .Nothing => taken,
+        .Bodies(_, _) => taken,
+        .Calls(_, _) => taken,
+        .CallsValue(_, _) => taken,
+        .Makes(_) => taken,
+        .MakesFromData(_, _) => taken,
+        .Uses(_) => taken,
+        .Copies(_, _) => taken,
+        .Tests(_) => taken,
+        .NullOf(_) => taken,
+        .Global(_) => taken,
+      }
+    },
+  )
+}
+
+/// The functions among `functions_taken` of `funcs` that no segment of `elems` has, in the order of their names. Wasm wants
+/// these declared.
+pub fn declared(funcs: Vector<FuncDef>, elems: Vector<ElemDef>) Vector<String> {
+  taken := parts.gather(
+    funcs,
+    fn(run) {
+      run.fold(Dict.new(), fn(taken, f) { functions_taken(f.body, taken) })
+    },
+    fn(all, more) { all.merge(more) },
+  )
+  for elem in elems {
+    for s in elem.func_syms {
+      taken = .remove(s)
+    }
+  }
+  taken.keys().sort()
+}
+
+/// The instructions inside of `instr`.
+pub fn inside(instr: Instr) Vector<Instr> {
+  case refs(instr) {
+    .Bodies(a, b) => a.concat(b),
+    _ => [],
+  }
+}

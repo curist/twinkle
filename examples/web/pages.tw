@@ -1,0 +1,51 @@
+//! The pages of the app. A part of a page is a function, and so is the layout.
+
+use @std.html
+use @std.html.{Html, body, button, form, h1, head, input, label, li, meta, p, title, ul}
+
+use users.{User}
+
+fn layout(name: String, content: Vector<Html>) String {
+  html
+    .html([
+      head([meta().attr("charset", "utf-8"), title([html.text(name)])]),
+      body([h1([html.text(name)]), html.fragment(content)]),
+    ])
+    .lang("en")
+    .render_document()
+}
+
+/// All users, and the form for a new one, with what was wrong with the last one.
+pub fn list(users: Vector<User>, problem: String?) String {
+  message := case problem {
+    .Some(text) => p([html.text(text)]).class("error"),
+    .None => html.fragment([]),
+  }
+  layout(
+    "Users",
+    [
+      ul(
+        users.map(fn(user) {
+          li([html.text(user.name)])
+        }),
+      ),
+      message,
+      form([label([html.text("Name "), input().name("name")]), button([html.text("Add")])])
+        .method("post")
+        .action("/users"),
+    ],
+  )
+}
+
+/// What there is to say about the weather, and the form for another city.
+pub fn weather(text: String) String {
+  layout(
+    "Weather",
+    [
+      p([html.text(text)]),
+      form([label([html.text("City "), input().name("city")]), button([html.text("Show")])]).action(
+        "/weather",
+      ),
+    ],
+  )
+}

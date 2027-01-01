@@ -3,10 +3,11 @@
 use @std.fs
 use @std.path
 
-/// Write the files, given by name and text, below a folder for `name`, and return that folder.
-/// Files of an earlier run stay, so each test needs its own name.
+use tests.helpers.own_folder
+
+/// Write the files, given by name and text, below a new folder for `name`, and return that folder.
 pub fn write_files(name: String, files: Vector<(String, String)>) Result<String, String> {
-  root := "/tmp/twk_disk_project/${name}"
+  root := own_folder.new("projects/${name}")
 
   for (file, text) in files {
     at := path.join(root, file)

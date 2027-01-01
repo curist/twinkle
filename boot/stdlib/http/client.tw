@@ -1,0 +1,354 @@
+//! Calls to other servers, for programs that run as Wasm. Native programs have none yet, because they have no TLS.
+//!
+//! ```tw
+//! use @std.http.client
+//!
+//! res := client.get("https://api.example.com/users/7").with_timeout(2000).send()
+//! ```
+//!
+//! The answer is a `Response`, the same type that handlers return. Only the task that calls waits for it.
+
+use @std.http.headers as headers_mod
+use @std.http.status as status_mod
+use @std.http.{Headers, Method, Response, Status}
+use @std.json.{Json}
+use @std.time
+
+use .encoding
+use .tokens.{is_control, is_token}
+use .writer.{check_header}
+
+extern twinkle_runtime {
+  fn http_open(
+    method: String,
+    url: String,
+    headers: Vector<String>,
+    body: Vector<Byte>,
+    timeout_ms: Int,
+  ) Vector<String>
+  fn http_read(id: Int, timeout_ms: Int) Vector<Byte>!String
+  fn http_close(id: Int) Void
+}
+
+/// What to ask for, where, and how long and how large the answer can be. `get` and the others make one, and `send` sends it.
+pub type Call = .{
+  method: Method,
+  url: String,
+  headers: Headers,
+  body: Vector<Byte>,
+  /// For everything until the last byte is there. With `open` for the head, and then for each piece.
+  timeout_ms: Int,
+  /// The longest body in bytes that `send` takes.
+  max_body: Int,
+}
+
+/// Why there is no answer. `BadCall` is a mistake in the call, so that nothing was sent.
+pub type ClientError = { BadCall(String), Timeout, TooLarge, Other(String) }
+
+/// What sends a call: `send`, or a function in its place for a test.
+pub type Send = fn(Call) Response!ClientError
+
+/// An answer whose body is read in pieces.
+pub type Reply = .{
+  status: Status,
+  headers: Headers,
+  /// The next piece. No bytes are the end.
+  read: fn() Vector<Byte>!ClientError,
+  /// Ends the connection. A second time does nothing.
+  close: fn() Void,
+}
+
+/// What the client needs from outside. The tests have one without connections and without time.
+pub type Host = .{
+  /// Sends the call, follows redirects, and returns when the head of the answer is there.
+  open: fn(Call) Answer!ClientError,
+  /// Milliseconds since some point.
+  now: fn() Float,
+}
+
+/// `read` gets the milliseconds that it can take. After an error there are no more pieces.
+pub type Answer = .{
+  status: Status,
+  headers: Vector<(String, String)>,
+  read: fn(Int) Vector<Byte>!ClientError,
+  close: fn() Void,
+}
+
+/// A text for messages.
+pub fn to_string(e: ClientError) String {
+  case e {
+    .BadCall(text) => text,
+    .Timeout => "timeout",
+    .TooLarge => "the answer is longer than allowed",
+    .Other(text) => text,
+  }
+}
+
+pub fn get(url: String) Call {
+  call(.Get, url)
+}
+
+pub fn post(url: String) Call {
+  call(.Post, url)
+}
+
+pub fn put(url: String) Call {
+  call(.Put, url)
+}
+
+pub fn patch(url: String) Call {
+  call(.Patch, url)
+}
+
+pub fn delete(url: String) Call {
+  call(.Delete, url)
+}
+
+/// A call with any method, 30 seconds of time, and at most 10 MiB for the answer.
+pub fn call(method: Method, url: String) Call {
+  .{ method, url, headers: headers_mod.from([]), body: [], timeout_ms: 30000, max_body: 10485760 }
+}
+
+/// Set a header. It replaces all of that name.
+pub fn with_header(c: Call, name: String, value: String) Call {
+  c.headers = .set(name, value)
+  c
+}
+
+/// Add a header, and keep others of that name.
+pub fn add_header(c: Call, name: String, value: String) Call {
+  c.headers = .add(name, value)
+  c
+}
+
+/// Add a name and a value to the query. They are encoded here: `with_param("q", "a b")` is `?q=a+b`.
+pub fn with_param(c: Call, name: String, value: String) Call {
+  (before, part) := case c.url.index_of("#") {
+    .Some(i) => (c.url[0..i], c.url[i..c.url.len()]),
+    .None => (c.url, ""),
+  }
+  between := case before.index_of("?") {
+    .None => "?",
+    .Some(i) => if i + 1 == before.len() or before.ends_with("&") {
+      ""
+    } else {
+      "&"
+    },
+  }
+  c.url = "${before}${between}${encoding.encode_pairs([(name, value)])}${part}"
+  c
+}
+
+/// Replace the body. The headers stay as they are.
+pub fn with_body(c: Call, body: Vector<Byte>) Call {
+  c.body = body
+  c
+}
+
+/// The body and the type for JSON.
+pub fn with_json(c: Call, value: Json) Call {
+  c.with_header("Content-Type", "application/json").with_body(value.to_string().utf8_bytes())
+}
+
+/// The body and the type of a form with these names and values.
+pub fn with_form(c: Call, pairs: Vector<(String, String)>) Call {
+  c
+    .with_header("Content-Type", "application/x-www-form-urlencoded")
+    .with_body(encoding.encode_pairs(pairs).utf8_bytes())
+}
+
+/// How many milliseconds the call can take.
+pub fn with_timeout(c: Call, ms: Int) Call {
+  c.timeout_ms = ms
+  c
+}
+
+/// How many bytes the body of the answer can have.
+pub fn with_max_body(c: Call, bytes: Int) Call {
+  c.max_body = bytes
+  c
+}
+
+/// Send the call and wait for all of the answer. A 404 or a 500 is `.Ok` too: `.Err` means that there is no complete answer.
+pub fn send(c: Call) Response!ClientError {
+  c.send_on(outside())
+}
+
+/// Send the call and wait only for the head of the answer. The program reads the body in pieces, and closes the reply.
+pub fn open(c: Call) Reply!ClientError {
+  c.open_on(outside())
+}
+
+/// `send` with another host.
+pub fn send_on(c: Call, host: Host) Response!ClientError {
+  start := host.now()
+  answer := try c.answer_on(host)
+  defer answer.close()
+  body: Vector<Byte> = []
+  for true {
+    left := c.timeout_ms - (host.now() - start).to_int()
+    if left <= 0 {
+      return .Err(.Timeout)
+    }
+    piece := try answer.read(left)
+    if piece.is_empty() {
+      break
+    }
+    if body.len() + piece.len() > c.max_body {
+      return .Err(.TooLarge)
+    }
+    body = .concat(piece)
+  }
+  .Ok(
+    .{
+      status: answer.status,
+      headers: headers_mod.from(answer.headers),
+      body: if body.is_empty() {
+        .Empty
+      } else {
+        .Bytes(body)
+      },
+    },
+  )
+}
+
+/// `open` with another host.
+pub fn open_on(c: Call, host: Host) Reply!ClientError {
+  answer := try c.answer_on(host)
+
+  // What every read gives when nothing more can come.
+  last: Cell<Result<Vector<Byte>, ClientError>?> = Cell.new(.None)
+  end := fn(result: Vector<Byte>!ClientError) {
+    if last.get().is_none() {
+      last.set(.Some(result))
+      answer.close()
+    }
+  }
+  .Ok(
+    .{
+      status: answer.status,
+      headers: headers_mod.from(answer.headers),
+      read: fn() {
+        case last.get() {
+          .Some(result) => result,
+          .None => {
+            got := answer.read(c.timeout_ms.max(0))
+            case got {
+              .Ok(piece) => if piece.is_empty() {
+                end(got)
+              },
+              .Err(_) => end(got),
+            }
+
+            // It may have been closed in the meantime.
+            last.get().unwrap_or(got)
+          },
+        }
+      },
+      close: fn() {
+        end(.Err(.Other("the reply is closed")))
+      },
+    },
+  )
+}
+
+fn answer_on(c: Call, host: Host) Answer!ClientError {
+  try c.check().map_err(fn(text) { ClientError.BadCall(text) })
+  c.headers = headers_of_the_connection.fold(c.headers, headers_mod.remove)
+  host.open(c)
+}
+
+// The client knows them better, and `fetch` refuses some or lets them contradict the body.
+headers_of_the_connection := [
+  "Host",
+  "Content-Length",
+  "Transfer-Encoding",
+  "Connection",
+  "Keep-Alive",
+  "Accept-Encoding",
+]
+
+// What `fetch` would refuse, or understand in another way than the program. None of these messages has the address in it, because there can
+// be a secret in it.
+fn check(c: Call) Void!String {
+  try check_url(c.url)
+  method := c.method.to_string()
+  if !is_token(method) or ["CONNECT", "TRACE", "TRACK"].contains(method.to_ascii_upper()) {
+    return .Err("a call cannot have the method '${method}'")
+  }
+  if !c.body.is_empty() and ["GET", "HEAD"].contains(method.to_ascii_upper()) {
+    return .Err("a call with ${method} cannot have a body")
+  }
+  for (name, value) in c.headers.to_vector() {
+    try check_header(name, value)
+  }
+  .Ok
+}
+
+fn check_url(url: String) Void!String {
+  // A `\` is a `/` for `fetch`, so that the host would be another one than it seems.
+  if url.contains("\\") or url.utf8_bytes().any(fn(b) { is_control(b) or b == '\t' }) {
+    return .Err("the address has a control character or a `\\` in it")
+  }
+  after_scheme := case ["http://", "https://"].find(fn(scheme) { url[0..scheme.len().min(url.len())].to_ascii_lower()
+    == scheme }) {
+    .Some(scheme) => url[scheme.len()..url.len()],
+    .None => return .Err("an address has to begin with http:// or https://"),
+  }
+  host := ["/", "?", "#"].fold(after_scheme, fn(rest, end) { rest.split(end)[0] })
+  cond {
+    host.contains("@") => .Err(
+      "an address cannot have a name or a password in it, use the header `Authorization`",
+    ),
+    host == "" or host.starts_with(":") => .Err("the address has no host"),
+    _ => .Ok,
+  }
+}
+
+fn outside() Host {
+  .{
+    now: time.now,
+    open: fn(c) {
+      said := twinkle_runtime.http_open(
+        c.method.to_string(),
+        c.url,
+        c.headers
+          .to_vector()
+          .flat_map(fn(h) {
+            [h._0, h._1]
+          }),
+        c.body,
+        c.timeout_ms.max(0),
+      )
+      case said[0] {
+        "answer" => .Ok(answer_of(said)),
+        "wrong" => .Err(.BadCall(said[1])),
+        "timeout" => .Err(.Timeout),
+        _ => .Err(.Other(said[1])),
+      }
+    },
+  }
+}
+
+// "answer", its number, the status, and names and values of the headers in turn.
+fn answer_of(said: Vector<String>) Answer {
+  id := Int.from_string(said[1]).unwrap()
+  .{
+    status: status_mod.from_int(Int.from_string(said[2]).unwrap()),
+    headers: collect i in 0..(said.len() - 3) / 2 {
+      (said[3 + 2 * i], said[4 + 2 * i])
+    },
+    read: fn(ms) {
+      twinkle_runtime
+        .http_read(id, ms)
+        .map_err(fn(word) {
+          if word == "timeout" {
+            ClientError.Timeout
+          } else {
+            .Other(word)
+          }
+        })
+    },
+    close: fn() { twinkle_runtime.http_close(id) },
+  }
+}

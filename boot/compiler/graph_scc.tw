@@ -1,113 +1,116 @@
-//! Generic string-keyed strongly-connected-components (Tarjan).
+//! Strongly connected components (Tarjan) of a graph whose nodes have names.
 //!
-//! Components are returned in reverse-topological order: a component appears
-//! before any component that depends on it. A single node with no self-edge is
-//! its own singleton component.
+//! A component comes before any that depends on it. A node that is in no cycle is a component of its own.
+//!
+//! The nodes get numbers first, so that each name is looked up once for each place where it is, and not in each step.
+
+type Graph = .{ names: Vector<String>, number_of: Dict<String, Int> }
+
+fn number(g: Graph, name: String) (Graph, Int) {
+  case g.number_of[name] {
+    .Some(n) => (g, n),
+    .None => {
+      n := g.names.len()
+      g.number_of[name] = n
+      g.names = .append(name)
+      (g, n)
+    },
+  }
+}
 
 type State = .{
   next_index: Int,
-  indices: Dict<String, Int>,
-  lowlinks: Dict<String, Int>,
-  on_stack: Dict<String, Bool>,
-  stack: Vector<String>,
-  components: Vector<Vector<String>>,
+  // By the number of a node. The order in which they were found, or -1.
+  indices: Vector<Int>,
+  lowlinks: Vector<Int>,
+  on_stack: Vector<Bool>,
+  stack: Vector<Int>,
+  components: Vector<Vector<Int>>,
 }
 
-fn dict_int(d: Dict<String, Int>, key: String, msg: String) Int {
-  case d[key] {
-    .Some(v) => v,
-    .None => error("graph_scc: ${msg}: missing '${key}'"),
-  }
-}
+fn visit(st: State, node: Int, edges: Vector<Vector<Int>>) State {
+  index := st.next_index
+  low := index
+  st.indices[node] = index
+  st.next_index = .inc()
+  st.stack = .append(node)
+  st.on_stack[node] = true
 
-fn visit(st: State, node: String, edges: Dict<String, Vector<String>>) State {
-  cur := st
-  idx := cur.next_index
-  cur.indices[node] = idx
-  cur.lowlinks[node] = idx
-  cur.next_index = idx + 1
-  cur.stack = .append(node)
-  cur.on_stack[node] = true
-
-  deps := case edges[node] {
-    .Some(ds) => ds,
-    .None => [],
-  }
-
-  for dep in deps {
-    if !cur.indices.has(dep) {
-      cur = .visit(dep, edges)
-      dep_low := dict_int(cur.lowlinks, dep, "lowlink")
-      self_low := dict_int(cur.lowlinks, node, "lowlink")
-
-      if dep_low < self_low {
-        cur.lowlinks[node] = dep_low
-      }
-    } else {
-      is_on := case cur.on_stack[dep] {
-        .Some(b) => b,
-        .None => false,
-      }
-
-      if is_on {
-        dep_idx := dict_int(cur.indices, dep, "index")
-        self_low := dict_int(cur.lowlinks, node, "lowlink")
-
-        if dep_idx < self_low {
-          cur.lowlinks[node] = dep_idx
-        }
-      }
+  for dep in edges[node] {
+    if st.indices[dep] < 0 {
+      st = .visit(dep, edges)
+      low = .min(st.lowlinks[dep])
+    } else if st.on_stack[dep] {
+      low = .min(st.indices[dep])
     }
   }
+  st.lowlinks[node] = low
 
-  name_low := dict_int(cur.lowlinks, node, "lowlink")
-  name_idx := dict_int(cur.indices, node, "index")
-
-  if name_low == name_idx {
-    component: Vector<String> = []
-    done := false
-
-    for !done {
-      top := cur.stack[cur.stack.len() - 1]
-      cur.stack = .drop_last()
-      cur.on_stack[top] = false
-      component = .append(top)
-
-      if top == node {
-        done = true
-      }
+  if low == index {
+    first := st.stack.len() - 1
+    for st.stack[first] != node {
+      first = .dec()
     }
-
-    // Reverse to get root-first intra-component order (stack is LIFO)
-    component = .reverse()
-
-    cur.components = .append(component)
+    component := st.stack.slice(first, st.stack.len())
+    for member in component {
+      st.on_stack[member] = false
+    }
+    st.stack = .slice(0, first)
+    st.components = .append(component)
   }
-
-  cur
+  st
 }
 
-/// Return all strongly-connected components of a string-labelled directed graph.
-/// `nodes` is the set of vertices; `edges` maps each node to its direct
-/// successors (dependencies). Components are in dependency-before-dependent
-/// order (a component appears before any that depends on it).
-pub fn strongly_connected(nodes: Vector<String>, edges: Dict<String, Vector<String>>) Vector<
-  Vector<String>,
-> {
+/// The components of a graph whose nodes are numbers from 0 on, and `edges` has for each those that it depends on. Only the
+/// nodes for which `there` has true are in the graph.
+pub fn components(edges: Vector<Vector<Int>>, there: Vector<Bool>) Vector<Vector<Int>> {
   st := State.{
     next_index: 0,
-    indices: Dict.new(),
-    lowlinks: Dict.new(),
-    on_stack: Dict.new(),
+    // Whoever is not in the graph counts as done.
+    indices: collect is_there in there {
+      if is_there {
+        -1
+      } else {
+        0
+      }
+    },
+    lowlinks: Vector.make(edges.len(), 0),
+    on_stack: Vector.make(edges.len(), false),
     stack: [],
     components: [],
   }
-
-  for node in nodes {
-    if !st.indices.has(node) {
+  for node in 0..edges.len() {
+    if st.indices[node] < 0 {
       st = .visit(node, edges)
     }
   }
-
   st.components
+}
+
+/// The components of the graph with `nodes` and all that `edges` lead to. `edges` has for each node those that it depends
+/// on. In a component, the node that was found first is the first one.
+pub fn strongly_connected(nodes: Vector<String>, edges: Dict<String, Vector<String>>) Vector<
+  Vector<String>,
+> {
+  g := Graph.{ names: [], number_of: Dict.new() }
+  for node in nodes {
+    g = .number(node)._0
+  }
+
+  // More nodes are found on the way.
+  numbered: Vector<Vector<Int>> = []
+  for numbered.len() < g.names.len() {
+    targets: Vector<Int> = []
+    for target in edges.get(g.names[numbered.len()]).unwrap_or([]) {
+      (more, n) := g.number(target)
+      g = more
+      targets = .append(n)
+    }
+    numbered = .append(targets)
+  }
+
+  names := g.names
+  components(numbered, Vector.make(names.len(), true)).map(fn(c) {
+    c.map(fn(n) { names[n] })
+  })
 }

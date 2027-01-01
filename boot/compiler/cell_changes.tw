@@ -1,0 +1,162 @@
+//! Calls that change a cell, for the lint rules about cells. A cell is known by the way it is named, `c` or `p.count`,
+//! as long as the names in there mean the same variables.
+
+use compiler.ast.{Block, Expr, Stmt, rebinds_of}
+use compiler.check_result.{CheckResult}
+use compiler.function_id.{builtin_function}
+use compiler.lint.{same_path}
+
+/// `x` in `x.f`, if this calls the function that the compiler knows as `name`.
+pub fn receiver_of(checked: CheckResult, callee: Expr, name: String) Expr? {
+  method := try checked.method_calls[callee.id]
+
+  case callee.kind {
+    .Field(base, _) => if method.has_receiver and method.function == .Some(builtin_function(name)) {
+      .Some(base)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+/// The places where an expression means a variable from before some statements.
+pub type Uses = .{ names: Vector<String>, places: Dict<Int, Bool> }
+
+/// Where `names` still mean the same variables in `stmts` and the `tail` after them. There is no answer if one of
+/// them is given another value there.
+pub fn uses_of(names: Vector<String>, stmts: Vector<Stmt>, tail: Expr?) Uses? {
+  places: Dict<Int, Bool> = Dict.new()
+  for name in names {
+    rebinds := rebinds_of(stmts, tail, name)
+    if !rebinds.values.is_empty() {
+      return .None
+    }
+    for id in rebinds.uses {
+      places[id] = true
+    }
+  }
+  .Some(.{ names, places })
+}
+
+// Whether the variables in `expr` are all those from before.
+fn keeps(uses: Uses, expr: Expr) Bool {
+  variables_of(expr).all(fn(v) { uses.places.has(v.id) })
+}
+
+/// Whether one of the variables stands somewhere in `expr`, but not in a function there.
+pub fn is_used_in(uses: Uses, expr: Expr) Bool {
+  uses.used_in(false, expr)
+}
+
+fn used_in(uses: Uses, found: Bool, expr: Expr) Bool {
+  case expr.kind {
+    .Ident(_) => found or uses.places.has(expr.id),
+    .Closure(_, _, _) => found,
+    _ => expr.fold_parts(
+      found,
+      fn(acc, e) { uses.used_in(acc, e) },
+      fn(acc, b) { uses.used_in_block(acc, b) },
+    ),
+  }
+}
+
+fn used_in_block(uses: Uses, found: Bool, block: Block) Bool {
+  on_expr := fn(acc: Bool, e: Expr) { uses.used_in(acc, e) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { uses.used_in_block(inner, b) })
+    },
+    on_expr,
+  )
+}
+
+/// The variables in a path such as `p.cells[i]`.
+pub fn variables_of(path: Expr) Vector<Expr> {
+  case path.kind {
+    .Ident(_) => [path],
+    .Field(base, _) => variables_of(base),
+    .Index(base, at) => variables_of(base).concat(variables_of(at)),
+    _ => [],
+  }
+}
+
+pub fn names_of(path: Expr) Vector<String> {
+  collect v in variables_of(path) {
+    case v.kind {
+      .Ident(name) => name,
+      _ => continue,
+    }
+  }
+}
+
+/// The calls of `set` and `update` for the cell `cell` in some statements, in the order in which they run. Those in
+/// a function are not among them, as that can run at another time. There are none if the names in `cell` may mean
+/// something else in between.
+pub fn changes_of(checked: CheckResult, cell: Expr, stmts: Vector<Stmt>, tail: Expr?) Vector<Expr> {
+  // Only a path is the same as itself.
+  if !same_path(cell, cell) {
+    return []
+  }
+  uses := case uses_of(names_of(cell), stmts, tail) {
+    .Some(u) => u,
+    .None => return [],
+  }
+  walk := Walk.{ checked, cell, uses }
+  found := walk.in_block(.{ calls: [], sure: true }, .{ stmts, tail, span: cell.span })
+  if found.sure {
+    found.calls
+  } else {
+    []
+  }
+}
+
+type Walk = .{ checked: CheckResult, cell: Expr, uses: Uses }
+
+type Found = .{ calls: Vector<Expr>, sure: Bool }
+
+fn in_block(walk: Walk, found: Found, block: Block) Found {
+  on_expr := fn(acc: Found, e: Expr) { walk.in_expr(acc, e) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { walk.in_block(inner, b) })
+    },
+    on_expr,
+  )
+}
+
+fn in_expr(walk: Walk, found: Found, expr: Expr) Found {
+  case expr.kind {
+    .Closure(_, _, _) => return found,
+    // `p.count = d` gives `p` another value.
+    .Binary(.Assign, target, _) => if names_of(target).any(fn(n) { walk.uses.names.contains(n) }) {
+      found.sure = false
+    },
+    _ => {},
+  }
+
+  found = expr.fold_parts(
+    found,
+    fn(acc, e) { walk.in_expr(acc, e) },
+    fn(acc, b) { walk.in_block(acc, b) },
+  )
+
+  case expr.kind {
+    .Call(callee, _) => if walk.changes(callee) {
+      found.calls = .append(expr)
+    },
+    _ => {},
+  }
+  found
+}
+
+fn changes(walk: Walk, callee: Expr) Bool {
+  ["cell$set", "cell$update"].any(fn(name) {
+    case receiver_of(walk.checked, callee, name) {
+      .Some(base) => same_path(base, walk.cell) and walk.uses.keeps(base),
+      .None => false,
+    }
+  })
+}

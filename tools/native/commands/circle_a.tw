@@ -1,0 +1,3 @@
+use missing_module
+use circle_b
+pub fn a(n: Int) Int { if n == 0 { 0 } else { circle_b.b(n - 1) } }

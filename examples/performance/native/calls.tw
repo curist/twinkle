@@ -1,0 +1,122 @@
+// Plain calls: by name, of closures, and through functions that take functions.
+use .harness
+use .harness.{Benchmark}
+
+fn fib(n: Int) Int {
+  if n < 2 {
+    n
+  } else {
+    fib(n - 1) + fib(n - 2)
+  }
+}
+
+fn tak(x: Int, y: Int, z: Int) Int {
+  if y >= x {
+    z
+  } else {
+    tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+  }
+}
+
+/// Four numbers go in and an `Option` comes out.
+fn first_factor(n: Int, from: Int, to: Int, step: Int) Int? {
+  if from >= to {
+    return .None
+  }
+  if n % from == 0 {
+    return .Some(from)
+  }
+  middle := from + (to - from) / (2 * step) * step
+  if middle == from {
+    return first_factor(n, from + step, to, step)
+  }
+  case first_factor(n, from, middle, step) {
+    .Some(factor) => .Some(factor),
+    .None => first_factor(n, middle, to, step),
+  }
+}
+
+fn factors(count: Int) Int {
+  sum := 0
+  for i in 0..count {
+    sum = harness.mix(sum, first_factor(1000003 + 2 * i, 3, 65, 2).unwrap_or(1))
+  }
+  sum
+}
+
+fn compose(f: fn(Int) Int, g: fn(Int) Int) fn(Int) Int {
+  fn(x) { g(f(x)) }
+}
+
+/// Call one of several closures, each with a value of its own.
+fn call_closures(functions: Vector<fn(Int) Int>, count: Int) Int {
+  x := 1
+  for i in 0..count {
+    f := functions[i % functions.len()]
+    x = f(x)
+  }
+  x
+}
+
+fn map_filter_fold(xs: Vector<Int>, times: Int) Int {
+  sum := 0
+  for r in 0..times {
+    sum = harness.mix(
+      sum,
+      xs.map(fn(x) { x * 3 + r }).filter(fn(x) { x % 4 != 0 }).fold(0, fn(total, x) { total + x }),
+    )
+  }
+  sum
+}
+
+fn iterate(count: Int) Int {
+  numbers := Iterator.unfold(
+    1,
+    fn(seed) {
+      next := harness.next_random(seed)
+      .Yield(next, next)
+    },
+  )
+  sum := 0
+  for x in numbers.filter(Int.is_odd).map(fn(x) { x % 1000 }).take(count) {
+    sum = harness.mix(sum, x)
+  }
+  sum
+}
+
+fn numbers_from(start: Int, count: Int) Vector<Int> {
+  collect i in start..start + count {
+    i
+  }
+}
+
+functions: Vector<fn(Int) Int> = collect i in 0..harness.hidden(8) {
+  add := fn(x: Int) Int { x + i * 7 }
+  if i.is_even() {
+    add
+  } else {
+    compose(add, fn(x) { (x ^ i) & 0xffffff })
+  }
+}
+
+numbers := numbers_from(harness.hidden(1), 2000)
+
+harness.run_all([
+  // `ops` is the number of calls: 2 * fib(n + 1) - 1 for fib, counted beforehand for tak.
+  Benchmark.{ name: "fib", size: 28, ops: 2 * fib(29) - 1, run: fib },
+  Benchmark.{ name: "tak", size: 21, ops: 395757, run: fn(n) { tak(n, 14, 7) } },
+  Benchmark.{ name: "option_result", size: 50000, ops: 50000, run: factors },
+  Benchmark.{
+    name: "closures",
+    size: 500000,
+    ops: 500000,
+    run: fn(n) { call_closures(functions, n) },
+  },
+  Benchmark.{
+    name: "map_filter_fold",
+    size: 200,
+    ops: 200 * 2000,
+    run: fn(n) { map_filter_fold(numbers, n) },
+  },
+  Benchmark.{ name: "iterators", size: 50000, ops: 50000, run: iterate },
+])

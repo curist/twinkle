@@ -1,0 +1,61 @@
+//! All of native/things.h.
+
+use @std.buffer.{Buffer}
+
+pub extern "c" c from "native/things.h" {
+  type Counter from "counter"
+  type Named from "struct named"
+  type Text from "char"
+  fn next_int8(x: CInt8) Int
+  fn next_uint8(x: CUInt8) Int
+  fn next_short(x: CShort) Int
+  fn next_ushort(x: CUShort) Int
+  fn next_int(x: CInt) Int
+  fn next_uint(x: CUInt) Int
+  fn next_long(x: CLong) Int
+  fn next_ulong(x: CULong) Int
+  fn next_long_long(x: CLongLong) Int
+  fn next_ulong_long(x: CULongLong) Int
+  fn next_int64(x: Int) Int
+  fn next_uint64(x: CUInt64) Int
+  fn next_size(x: CSize) Int
+  fn half_float(x: CFloat) Float
+  fn half(x: Float) Float
+  fn not_bool(x: Bool) Bool
+  fn flag_as_int(x: CInt) Bool
+  fn twice(x: CInt) Int from "TWICE"
+  fn length_of(text: String) Int
+  fn length_or_null(text: String?) Int from "length_of"
+  fn unsigned_length_of(text: String) Int
+  fn greeting() String
+  fn unsigned_greeting() String
+  fn after_first(text: String) String?
+  fn after_first_always(text: String) String from "after_first"
+  fn longer(a: String, b: String) String
+  fn not_utf8() String
+  fn nothing() String?
+  fn never_nothing() String from "nothing"
+  fn new_text(text: String) Text
+  fn free_text(text: Text)
+  fn text_of(text: Text) String from "after_first"
+  fn counter_new(start: CInt) Counter
+  fn counter_none() Counter?
+  fn counter_must() Counter from "counter_none"
+  fn add(c: Counter, n: CInt) Int from "counter_add"
+  fn value(c: Counter) Int from "counter_value"
+  fn counter_free(c: Counter)
+  fn is_null(c: Counter?) Bool
+  fn named_one() Named
+  fn named_value(n: Named) Int
+  fn open_counter(name: String, out c: Counter?) Int
+  fn open_counter_always(name: String, out c: Counter) Int from "open_counter"
+  fn divide(a: CInt, b: CInt, out quotient: CInt, out rest: CUInt)
+  fn all_out(name: String, out text: String, out number: Float, out yes: Bool) Int
+  fn maybe_text(some: Bool, out text: String?)
+  fn last_out(out n: CSize, x: CInt)
+  fn sum(numbers: Buffer, count: CSize, out total: Int)
+  fn fill(memory: Buffer, value: CUInt8, count: CSize)
+  fn leave(code: CInt) Never
+  fn peak_kilobytes() Int
+  fn do_nothing()
+}

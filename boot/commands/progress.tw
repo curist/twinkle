@@ -3,13 +3,13 @@
 //! The meter writes to stderr using carriage-return + clear-line escape codes,
 //! and only enables itself when stderr is attached to an interactive terminal.
 
-use @std.io.{is_terminal}
+use @std.io.stderr
 use @std.proc
 
 pub opaque type Meter = .{ active: Bool, label: String, total: Int }
 
 fn terminal_progress_enabled() Bool {
-  if !is_terminal(.Stderr) {
+  if !stderr.is_terminal() {
     return false
   }
 

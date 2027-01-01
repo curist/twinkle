@@ -1,0 +1,3 @@
+use .cycle_a
+
+pub fn b() Int { cycle_a.x }

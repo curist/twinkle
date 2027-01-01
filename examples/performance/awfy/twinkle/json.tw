@@ -21,7 +21,7 @@ fn bat(s: String, i: Int) Int {
 fn skip_ws(s: String, pos: Int) Int {
   i := pos
   for i < s.len() and (bat(s, i) == 32 or bat(s, i) == 10 or bat(s, i) == 9 or bat(s, i) == 13) {
-    i = i + 1
+    i = .inc()
   }
   i
 }
@@ -30,9 +30,9 @@ fn parse_str(s: String, pos: Int) SResult {
   i := pos + 1
   start := i
   for bat(s, i) != 34 {
-    i = i + 1
+    i = .inc()
   }
-  .{ str: s.substring(start, i), pos: i + 1 }
+  .{ str: s.slice(start, i), pos: i + 1 }
 }
 
 fn parse_num(s: String, pos: Int) NResult {
@@ -40,12 +40,12 @@ fn parse_num(s: String, pos: Int) NResult {
   neg := false
   if bat(s, i) == 45 {
     neg = true
-    i = i + 1
+    i = .inc()
   }
   n := 0
   for i < s.len() and bat(s, i) >= 48 and bat(s, i) <= 57 {
     n = n * 10 + (bat(s, i) - 48)
-    i = i + 1
+    i = .inc()
   }
   val := if neg {
     0 - n
@@ -68,9 +68,9 @@ fn parse_arr(s: String, pos: Int) PResult {
     items = .append(r.value)
     i = skip_ws(s, r.pos)
     if bat(s, i) == 44 {
-      i = i + 1
+      i = .inc()
     } else {
-      i = i + 1
+      i = .inc()
       done = true
     }
   }
@@ -90,14 +90,14 @@ fn parse_obj(s: String, pos: Int) PResult {
     sr := parse_str(s, i)
     key := sr.str
     i = skip_ws(s, sr.pos)
-    i = i + 1
+    i = .inc()
     r := parse_value(s, i)
     entries = .append(Entry.{ key, value: r.value })
     i = skip_ws(s, r.pos)
     if bat(s, i) == 44 {
-      i = i + 1
+      i = .inc()
     } else {
-      i = i + 1
+      i = .inc()
       done = true
     }
   }
@@ -160,7 +160,7 @@ pub fn run(size: Int) Int {
     tree := parse_value(input, 0)
     acc := tree.value.fold(FoldAcc.{ sum: 0, count: 0 })
     checksum = acc.sum * 31 + acc.count
-    r = r + 1
+    r = .inc()
   }
   checksum
 }

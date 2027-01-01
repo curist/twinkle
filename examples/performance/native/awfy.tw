@@ -1,0 +1,50 @@
+// The programs of ../awfy that use neither `@std.buffer` nor a variant of another one, with this harness.
+use examples.performance.awfy.twinkle.bounce
+use examples.performance.awfy.twinkle.bubble
+use examples.performance.awfy.twinkle.json
+use examples.performance.awfy.twinkle.list
+use examples.performance.awfy.twinkle.mandelbrot
+use examples.performance.awfy.twinkle.nbody
+use examples.performance.awfy.twinkle.permute
+use examples.performance.awfy.twinkle.queens
+use examples.performance.awfy.twinkle.sieve
+use examples.performance.awfy.twinkle.storage
+use examples.performance.awfy.twinkle.towers
+
+use .harness
+use .harness.{Benchmark}
+
+/// `size` says how often the work is done. The time is for doing it once.
+fn repeated(name: String, size: Int, run: fn(Int) Int) Benchmark {
+  .{ name, size, ops: size, run }
+}
+
+/// `size` is the size of the problem, which is solved `times` times.
+fn sized(name: String, size: Int, times: Int, run: fn(Int) Int) Benchmark {
+  .{
+    name,
+    size,
+    ops: times,
+    run: fn(n) {
+      sum := 0
+      for _ in 0..times {
+        sum = harness.mix(sum, run(n))
+      }
+      sum
+    },
+  }
+}
+
+harness.run_all([
+  sized("bubble", 2000, 1, bubble.run),
+  sized("mandelbrot", 250, 1, mandelbrot.run),
+  sized("sieve", 5000, 100, sieve.run),
+  sized("list", 1000, 200, list.run),
+  repeated("queens", 200, queens.run),
+  repeated("permute", 20, permute.run),
+  repeated("towers", 4, towers.run),
+  repeated("bounce", 30, bounce.run),
+  repeated("storage", 3, storage.run),
+  repeated("nbody", 5000, nbody.run),
+  repeated("json", 1000, json.run),
+])

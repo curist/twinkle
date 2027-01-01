@@ -1,7 +1,7 @@
+use @std.json
 use @std.testing.assert as assert
 use @std.testing as runner
 
-use lib.json
 use lib.lsp.document_store
 
 use .lsp_rename_suite.{
@@ -26,10 +26,11 @@ fn assert_refused(files: Marked, new_name: String, message: String) Void!String 
       state := state_with_docs(docs)
       step := state.handle_message(rename_request(1, uri_of(from), line, character, new_name))
       out := step.outgoing[0]
-      problem := try out
-        .decode(json.field("error", json.field("message", json.string())))
+      problem := try json
+        .field("error", json.field("message", json.string()))
+        .decode(out)
         .map_err(fn(_) {
-          "${from}:${line}:${character} is not refused: ${out.stringify()}"
+          "${from}:${line}:${character} is not refused: ${out.to_string()}"
         })
       try assert.equal(problem, message)
     }

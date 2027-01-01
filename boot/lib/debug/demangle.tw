@@ -1,109 +1,146 @@
-//! Demangle Wasm function names into readable backtrace labels.
+//! Turn the names of Wasm functions into readable backtrace labels.
 //!
-//! Codegen mangles every user function into `<ns>__$f<id>_<sanitized_name>`
-//! (see `codegen/emit.tw` and `codegen/linker.tw`): a namespace prefix
-//! (`user`, `std_view`, …), a `$f<func-id>_` marker, then the source name with
-//! every non-`[A-Za-z0-9_]` byte mapped to `_`. This turns that back into a
-//! name a human recognizes in a trap backtrace — dropping the prefix and id,
-//! naming the synthetic top-level body (`$init` → `<script>`) and hoisted
-//! lambdas (`__lambda` → `<closure>`), and stripping monomorphization suffixes
-//! (`sort_by__Int` → `sort_by`).
+//! The compiler names a function of the program `user__$<module>::<name>`, followed by
+//! `.fn<number>` if it is a function without a name in that one, by the types in `<...>` if it is
+//! a copy of a generic function for them, and by `.<word>` if it is another version that the
+//! compiler made (see `compiler/symbol_names.tw`). A backtrace
+//! line has the file anyway, so its label is only the name: without module and types,
+//! `<script>` for the top-level statements and `<closure>` for a function without a name.
 
-fn is_digit(c: Int) Bool {
-  c >= 48 and c <= 57
-}
+//! A test is called `test "<name>"`, and only there can anything stand in a name.
 
-// True when `seg` begins a monomorphization type key as produced by
-// `mono_type.tw`'s `type_key`: a primitive (`Int`, `Float`, …) at a token
-// boundary, a composite prefix (`Vec_`, `Dict_`, `Opt_`, `Res_`), or a
-// key with a number (`T<n>`, `M<n>`, `Fn<n>`, `Ext<n>`). Emitted functions are fully
-// monomorphized, so a real suffix always starts with one of these — letting a
-// user identifier that merely contains `__Upper` (e.g. `parse__Http`) survive.
-fn is_mono_key_start(seg: String) Bool {
-  if seg.starts_with("Vec_")
-    or seg.starts_with("Dict_")
-    or seg.starts_with("Opt_")
-    or seg.starts_with("Res_") {
-    return true
-  }
-
-  for name in ["Int", "Float", "Bool", "Byte", "String", "Void", "Anyref", "Never", "Error"] {
-    if seg == name or seg.starts_with("${name}_") {
-      return true
-    }
-  }
-
-  bytes := seg.utf8_bytes()
-
-  // `T<digit>` / `M<digit>` (user-type and metavar ids).
-  if bytes.len() >= 2
-    and (bytes[0].to_int() == 84 or bytes[0].to_int() == 77) and is_digit(bytes[1].to_int()) {
-    return true
-  }
-
-  // `Fn<digit>` (functions, with their number of parameters).
-  if seg.starts_with("Fn") and bytes.len() >= 3 and is_digit(bytes[2].to_int()) {
-    return true
-  }
-
-  // `Ext<digit>` (extern type ids).
-  seg.starts_with("Ext") and bytes.len() >= 4 and is_digit(bytes[3].to_int())
-}
-
-// Strip a monomorphization suffix from a base name. Suffixes come from
-// `monomorphize.tw` type keys, joined onto the base with `__` (`sort_by__Int`,
-// `first__Vec_Int`, `g__T7_Int`). We cut at the first `__` that begins a
-// recognized type key; a `__` inside the name itself (`my__thing`,
-// `parse__Http`) is left intact.
-fn strip_mono_suffix(tail: String) String {
-  bytes := tail.utf8_bytes()
-  i := 0
-
-  for i + 2 < bytes.len() {
-    if bytes[i].to_int() == 95
-      and bytes[i + 1].to_int() == 95 and is_mono_key_start(tail.slice(i + 2, tail.len())) {
-      return tail.slice(0, i)
-    }
-
-    i = .inc()
-  }
-
-  tail
-}
-
-fn demangle_tail(tail: String) String {
-  cond {
-    tail == "_init" => "<script>",
-    tail.starts_with("__lambda") => "<closure>",
-    _ => strip_mono_suffix(tail),
-  }
-}
-
-/// Turn a mangled Wasm function name into a readable backtrace label. A name
-/// without the `$f<digits>_` marker (externs, `rt_*` helpers, raw exports) is
-/// returned unchanged.
+/// The label for a Wasm function name. That of a host function has its module too. One that is not from the program (`rt_*` helpers, raw
+/// exports) is returned unchanged.
 pub fn demangle_frame_name(raw: String) String {
-  case raw.index_of("$f") {
-    .None => raw,
-    .Some(marker) => {
-      bytes := raw.utf8_bytes()
-      digit_start := marker + 2
-      i := digit_start
-
-      for i < bytes.len() {
-        if !is_digit(bytes[i].to_int()) {
-          break
-        }
-
-        i = .inc()
-      }
-
-      // Require at least one digit after `$f` and a following `_` separator.
-      if i == digit_start or i >= bytes.len() or bytes[i].to_int() != 95 {
-        raw
-      } else {
-        demangle_tail(raw.slice(i + 1, raw.len()))
-      }
-    },
+  marker := "__$"
+  start := case raw.index_of(marker) {
+    .Some(at) => at + marker.len(),
+    .None => return raw,
   }
+  whole := raw.slice(start, raw.len())
+
+  case test_label(whole) {
+    .Some(label) => return label,
+    .None => {},
+  }
+
+  untyped := whole.split("<")[0]
+  in_module := untyped.split("::")
+
+  name := in_module[in_module.len() - 1]
+
+  if name.starts_with("extern:") {
+    return name
+  }
+
+  // No name in a program has a dot.
+  parts := name.split(".")
+
+  cond {
+    parts.len() > 1 and is_unnamed(parts[1]) => "<closure>",
+    parts[0] == "$init" => "<script>",
+    _ => parts[0],
+  }
+}
+
+// The label for a function in a test, or for the test itself.
+fn test_label(name: String) String? {
+  opening := "::test \""
+  at := try name.index_of(opening)
+
+  // The last quote ends the name. What the compiler puts behind it has none.
+  parts := name.slice(at + 2, name.len()).split("\"")
+  behind := parts[parts.len() - 1].split(".")
+
+  if behind.len() > 1 and is_unnamed(behind[1]) {
+    .Some("<closure>")
+  } else {
+    .Some("${parts.drop_last().join("\"")}\"")
+  }
+}
+
+fn is_unnamed(part: String) Bool {
+  // The other words behind a dot have no digits.
+  part.len() > 2 and part.starts_with("fn") and part.at(2).is_digit()
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+test "drops the namespace and the module of a function" {
+  try assert.equal(demangle_frame_name("user__$app/cells::cell"), "cell")
+}
+
+test "a module of the standard library has a name of its own" {
+  try assert.equal(demangle_frame_name("user__$@std/view::from"), "from")
+  try assert.equal(demangle_frame_name("user__$main::extern:console.log"), "extern:console.log")
+}
+
+test "maps the top-level statements to <script>" {
+  try assert.equal(demangle_frame_name("user__$main::$init"), "<script>")
+}
+
+test "a test keeps its name, whatever is in it" {
+  for name in ["adds", "a < b.fn2::c", "\"quoted\" text"] {
+    raw := "user__$app/cells::test \"${name}\""
+    try assert.equal(demangle_frame_name(raw), "test \"${name}\"")
+    try assert.equal(demangle_frame_name("${raw}.owned"), "test \"${name}\"")
+    try assert.equal(demangle_frame_name("${raw}.fn1"), "<closure>")
+  }
+}
+
+test "maps a function without a name to <closure>" {
+  try assert.equal(demangle_frame_name("user__$main::run.fn2"), "<closure>")
+}
+
+test "maps a copy of a function without a name to <closure>" {
+  try assert.equal(demangle_frame_name("user__$main::run.fn2<Int>"), "<closure>")
+}
+
+test "maps a function without a name in the top-level statements to <closure>" {
+  try assert.equal(demangle_frame_name("user__$main::$init.fn1"), "<closure>")
+}
+
+test "drops what the compiler adds for another version" {
+  try assert.equal(demangle_frame_name("user__$main::area.parts"), "area")
+  try assert.equal(demangle_frame_name("user__$main::run.fn1.in<Int>.2"), "<closure>")
+}
+
+test "drops the types of a copy" {
+  try assert.equal(demangle_frame_name("user__$@prelude/vector::sort_by<Int>"), "sort_by")
+}
+
+test "drops types that have a module" {
+  try assert.equal(
+    demangle_frame_name("user__$main::wrap<Vector<app/shapes::Shape>|Fn<Int|app/shapes::Box<Int>>>"),
+    "wrap",
+  )
+}
+
+test "keeps a double underscore in a name" {
+  try assert.equal(demangle_frame_name("user__$main::my__thing"), "my__thing")
+}
+
+test "keeps the name of a generated function" {
+  try assert.equal(demangle_frame_name("user__$eq<main::Point>"), "eq")
+}
+
+test "does not take a function called fn1 for one without a name" {
+  try assert.equal(demangle_frame_name("user__$main::fn1"), "fn1")
+}
+
+test "does not take a function called init for the top-level statements" {
+  try assert.equal(demangle_frame_name("user__$main::init"), "init")
+}
+
+test "drops another namespace too" {
+  try assert.equal(demangle_frame_name("std_view__$@std/view::from"), "from")
+}
+
+test "leaves the name of a function of the runtime unchanged" {
+  try assert.equal(demangle_frame_name("rt_arr__get"), "rt_arr__get")
+}
+
+test "leaves an empty string unchanged" {
+  try assert.equal(demangle_frame_name(""), "")
 }

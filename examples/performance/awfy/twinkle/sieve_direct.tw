@@ -12,14 +12,14 @@ pub fn run(size: Int) Int {
   i := 2
   for i <= size {
     if flags[i] {
-      count = count + 1
+      count = .inc()
       k := i + i
       for k <= size {
         flags[k] = false
         k = k + i
       }
     }
-    i = i + 1
+    i = .inc()
   }
   count
 }

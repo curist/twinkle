@@ -4,7 +4,6 @@ use compiler.codegen.wasm_ir.{WasmModule}
 use compiler.codegen.wat.{emit_wat, emit_wat_unlinked_for_test}
 use compiler.core_ir.{BinOp, CoreExpr, CoreModule, CorePattern, FieldId, Param, UnOp, VariantId}
 use compiler.mono_type.{MonoType, TypeId}
-use compiler.resolver
 use compiler.resolver.{ResolvedEnv, ResolvedTypeDef}
 
 fn pad(indent: Int) String {
@@ -73,7 +72,7 @@ fn variant_name(env: ResolvedEnv, tid: TypeId, vid: VariantId) String {
 }
 
 fn mono(ty_env: ResolvedEnv, ty: MonoType) String {
-  resolver.ty_to_string_env(ty_env, ty)
+  ty_env.ty_to_string_env(ty)
 }
 
 fn param_strings(ty_env: ResolvedEnv, params: Vector<Param>) Vector<String> {

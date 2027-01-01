@@ -1,0 +1,173 @@
+// Takes memory in different ways, for tools/native/limit_check.py, which gives the program little of it.
+use @std.fs
+use @std.proc
+
+type List = { Nil, Cons(Int, List) }
+
+fn list(n: Int) List {
+  out := List.Nil
+  for i in 0..n {
+    out = .Cons(i, out)
+  }
+  out
+}
+
+fn length(l: List) Int {
+  case l {
+    .Nil => 0,
+    .Cons(_, rest) => 1 + length(rest),
+  }
+}
+
+fn deep(n: Int, before: List) Int {
+  if n == 0 {
+    return 0
+  }
+  l := list(100)
+  sum := deep(n - 1, l)
+  if sum % 2 == 0 {
+    sum + length(l)
+  } else {
+    sum * 3 + length(before)
+  }
+}
+
+// A few small objects are alive wherever small ones were, and then a string needs several megabytes in
+// one piece. The rest is enough for that, but not in a row. There is also room for the string of the round
+// before, which stays alive if its address is still somewhere in the frame. That depends on the processor.
+fn scattered() Int {
+  held: Vector<List> = []
+  sum := 0
+  for round in 0..6 {
+    for i in 0..120 {
+      sum = sum + length(list(16000 + i + round))
+      held = .append(list(1))
+    }
+    text := "0123456789"
+    for _ in 0..19 {
+      text = "${text}${text}"
+    }
+    sum = sum + text.len()
+  }
+  sum + held.len()
+}
+
+// Fills nearly all memory, but only one short list for each few kilobytes stays alive. The others are in frames that are gone
+// afterwards, so that no old address of them is left.
+fn one_of_many(n: Int, lives: Int, held: Vector<List>) Vector<List> {
+  if n == 0 {
+    return held
+  }
+  dies := list(200)
+  held = one_of_many(n - 1, lives, held.append(list(lives)))
+  if length(dies) != 200 {
+    error("a list has another length")
+  }
+  held
+}
+
+// What is alive then is less than 1 MB, but there is some of it in every block. Each of the strings after that needs three blocks in
+// a row, and all of them together a third of the memory.
+fn gaps() Int {
+  held := one_of_many(8000, 1, [])
+  text := "0123456789abcdef"
+  for _ in 0..12 {
+    text = "${text}${text}"
+  }
+  texts := collect i in 0..200 {
+    "${text}${i}"
+  }
+  held.map(length).fold(0, fn(a, b) { a + b })
+    + texts.map(fn(t) { t.len() }).fold(0, fn(a, b) { a + b })
+}
+
+// Holds about half of the memory, and then dicts grow. The arrays of one with more than 2048 keys are a little larger than one or two blocks, so they
+// need one more in a row. The language server ended like this with 477 of 1200 MB in use.
+fn dicts() Int {
+  held := one_of_many(6500, 100, [])
+  all := collect i in 0..20 {
+    d: Dict<Int, Int> = Dict.new()
+    for k in 0..4000 {
+      d[k] = i
+    }
+    d
+  }
+  held.map(length).fold(0, fn(a, b) { a + b })
+    + all.map(fn(d) { d.len() }).fold(0, fn(a, b) { a + b })
+}
+
+// Holds about 45 MB during a collection, and nothing afterwards. An old address of a cell in some frame leads to an empty one.
+fn much() Int {
+  cells := collect _ in 0..100 {
+    Cell.new(list(15000))
+  }
+  sum := 0
+  for i in 0..20 {
+    sum = sum + length(list(100000 + i))
+  }
+  for c in cells {
+    sum = sum + length(c.get())
+    c.set(.Nil)
+  }
+  sum
+}
+
+case proc.args()[1] {
+  // More and more small objects.
+  "small" => println(length(list(1 << 40))),
+  // Larger ones, which get ranges of their own.
+  "medium" => {
+    held: Vector<Vector<Int>> = []
+    for i in 0..1 << 40 {
+      held = .append(Vector.make(100, i))
+    }
+    println(held.len())
+  },
+  // A string that doubles until it is larger than all memory.
+  "large" => {
+    text := "0123456789"
+    for _ in 0..40 {
+      text = "${text}${text}"
+    }
+    println(text.len())
+  },
+  // Only frames lead to the objects.
+  "deep" => println(deep(1 << 40, .Nil)),
+  // Makes far more than there is room for, but holds little.
+  "garbage" => {
+    sum := 0
+    for i in 0..400 {
+      sum = sum + length(list(10000 + i))
+    }
+    println(sum)
+  },
+  // Holds a third of the memory, and replaces it all the time. The first vector stays alive as well,
+  // because its address is still in the frame, in a place that nobody uses again.
+  "a third" => {
+    held := collect _ in 0..13 {
+      list(50000)
+    }
+    for i in 0..200 {
+      held[i % 13] = list(50000 + i)
+    }
+    println(held.map(length).fold(0, fn(a, b) { a + b }))
+  },
+  "dicts" => println(dicts()),
+  // Holds much, drops it, and then wants a string for which there is never room. So less is in use at the end than before.
+  "much, then a large one" => {
+    n := much()
+    text := "01234567890"
+    for _ in 0..40 {
+      text = "${text}${text}"
+    }
+    println(n + text.len())
+  },
+  "gaps" => println(gaps()),
+  "scattered" => println(scattered()),
+  // The same, and then what Linux says about the memory of the program.
+  "scattered, with its memory" => {
+    println(scattered())
+    println(fs.read_text("/proc/self/status").unwrap_or("nothing"))
+  },
+  other => error("no such case: ${other}"),
+}

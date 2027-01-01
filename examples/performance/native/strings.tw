@@ -1,0 +1,149 @@
+// Strings: build them from pieces, and look through their bytes.
+use .harness
+use .harness.{Benchmark}
+
+fn checksum(s: String) Int {
+  sum := s.len()
+  for b in s {
+    sum = harness.mix(sum, b.to_int())
+  }
+  sum
+}
+
+/// Append one short piece after the other.
+fn append(pieces: Vector<String>, count: Int) String {
+  s := ""
+  for i in 0..count {
+    s = .concat(pieces[i % pieces.len()])
+  }
+  s
+}
+
+fn write_lines(count: Int) String {
+  s := ""
+  for i in 0..count {
+    s = "${s}line ${i}: ${i * i % 1000} of ${i % 7 == 0}\n"
+  }
+  s
+}
+
+/// Encode the bytes as text with two digits for each.
+fn to_hex(s: String) String {
+  digits := "0123456789abcdef"
+  out := ""
+  for b in s {
+    n := b.to_int()
+    out = .concat(digits[n / 16..n / 16 + 1]).concat(digits[n % 16..n % 16 + 1])
+  }
+  out
+}
+
+fn count_words(s: String, start: Int) Int {
+  words := start
+  inside := false
+  for b in s {
+    if b.is_alnum() {
+      if !inside {
+        words = .inc()
+      }
+      inside = true
+    } else {
+      inside = false
+    }
+  }
+  words
+}
+
+fn sum_numbers(s: String, start: Int) Int {
+  sum := start
+  i := 0
+  for i < s.len() {
+    n := 0
+    for i < s.len() and s[i].is_digit() {
+      n = n * 10 + s[i].to_int() - 48
+      i = .inc()
+    }
+    sum = harness.mix(sum, n)
+    i = .inc()
+  }
+  sum
+}
+
+fn split_and_join(s: String) Int {
+  lines := s.lines().map(fn(line) { line.split(" ").reverse().join(" ") })
+  checksum(lines.join("\n"))
+}
+
+fn sort_out(names: Vector<String>, wanted: Vector<String>, start: Int) Int {
+  sum := start
+  for name in names {
+    for w, i in wanted {
+      if name == w {
+        sum = harness.mix(sum, i)
+      }
+    }
+  }
+  sum
+}
+
+pieces := harness.random_ints(harness.hidden(13), 50, 9).map(fn(n) { "abcdefghi"[0..n + 1] })
+
+text := write_lines(harness.hidden(2000))
+
+names := harness
+  .random_ints(harness.hidden(14), 2000, 40)
+  .map(fn(n) {
+    "some_name_${n}"
+  })
+
+wanted := collect i in 0..10 {
+  "some_name_${i * 3}"
+}
+
+/// The time is for one byte of the text. `run` gets the number of the round.
+fn case_of(name: String, times: Int, run: fn(Int) Int) Benchmark {
+  .{
+    name,
+    size: times,
+    ops: times * text.len(),
+    run: fn(n) {
+      sum := 0
+      for r in 0..n {
+        sum = harness.mix(sum, run(r))
+      }
+      sum
+    },
+  }
+}
+
+harness.run_all([
+  Benchmark.{
+    name: "append_pieces",
+    size: 40000,
+    ops: 40000,
+    run: fn(n) { checksum(append(pieces, n)) },
+  },
+  Benchmark.{
+    name: "interpolate_lines",
+    size: 2000,
+    ops: 2000,
+    run: fn(n) { checksum(write_lines(n)) },
+  },
+  case_of("to_hex", 1, fn(_) { checksum(to_hex(text)) }),
+  case_of("count_words", 40, fn(r) { count_words(text, r) }),
+  case_of("sum_numbers", 40, fn(r) { sum_numbers(text, r) }),
+  case_of("find", 30, fn(r) { text.index_of("line ${1970 + r}:").unwrap() }),
+  case_of("split_and_join", 1, fn(_) { split_and_join(text) }),
+  Benchmark.{
+    name: "compare_equal",
+    size: 20,
+    ops: 20 * 2000 * 10,
+    run: fn(n) {
+      sum := 0
+      for r in 0..n {
+        sum = harness.mix(sum, sort_out(names, wanted, r))
+      }
+      sum
+    },
+  },
+])

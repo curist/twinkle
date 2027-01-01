@@ -7,28 +7,29 @@ from language import Code, program
 
 TASK = '''moving := 0
 moving_too := 0
-asked := Cell.new(false)
-finished := Cell.new(false)
+asked: Channel<Int> = Channel.new()
+changed: Channel<Int> = Channel.new()
 fn wait(n: Int) Int {
-asked.set(true)
-for asked.get() { Task.yield() }
+_ := asked.send(n)
+changed.recv()
 n
 }
 fn run() Void {
 BODY
-finished.set(true)
 }
 job := Task.spawn(fn() {
 run()
 0
 })
-for !finished.get() {
-if asked.get() {
+// Also when the job fails, nobody asks any more.
+Task.spawn(fn() {
+_ := job.try_await()
+asked.close()
+})
+for n in asked {
 moving = (moving + 1) % 3
 moving_too = (moving_too + 1) % 3
-asked.set(false)
-}
-Task.yield()
+_ := changed.send(n)
 }
 println("${job.await()}")'''
 
@@ -78,9 +79,7 @@ class Order(Code):
 def make(seed, waits):
     code = Order(seed)
     code.waits, code.moving = waits, 0
-    if waits:
-        code.ZERO = 0      # the program would wait forever for a task that has failed
-    else:
+    if not waits:
         for _ in range(code.r.randrange(2)):
             code.function(2)
         return code, code.main(code.r.randrange(4, 9))

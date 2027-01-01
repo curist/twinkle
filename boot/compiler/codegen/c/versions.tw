@@ -1,0 +1,134 @@
+//! The functions of the shared runtime that have a version of their own in C.
+//!
+//! The emitter leaves out the shared version of each of these and calls the one in
+//! `tools/native/twinkle.h` or `twinkle_text.h`, which has the same name. It only declares them, so
+//! clang rejects a program if a version in C has other parameters, and cannot link it if there is
+//! none. That the runtime still has all of them is for `boot/tests/suites/c_backend_suite.tw`.
+
+use compiler.codegen.linker.{linked_symbol, name_in_module}
+use compiler.codegen.runtime.parallelism
+use compiler.codegen.runtime.raw as raw_memory
+use compiler.codegen.runtime.text as text_search
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef}
+
+/// `helpers` are functions that only the shared versions of the others call. A program in C has
+/// no use for them. A C file includes `header` if it uses one of the functions.
+pub type InC = .{
+  namespace: String,
+  functions: Vector<String>,
+  helpers: Vector<String>,
+  header: String?,
+}
+
+pub fn versions_in_c() Vector<InC> {
+  [
+    // `memcmp` and similar functions look at many bytes at once, which Wasm cannot do with the bytes of
+    // a string.
+    .{ namespace: "rt.str", functions: ["eq", "cmp"], helpers: [], header: .Some("twinkle_text.h") },
+    .{
+      namespace: text_search.namespace,
+      functions: ["find", "same_at"],
+      helpers: [],
+      header: .Some("twinkle_text.h"),
+    },
+    // The shared versions are for tests on Wasm and would not find real addresses.
+    .{
+      namespace: raw_memory.namespace,
+      functions: [
+        "load8",
+        "load32",
+        "load64",
+        "store8",
+        "store32",
+        "store64",
+        "copy",
+        "clear",
+        "fill",
+        "load_bits",
+        "set_bits",
+        "count_ones",
+        "zeros_below",
+        "fetch",
+        "reserve",
+        "give_back",
+        "stop",
+      ],
+      helpers: ["offset"],
+      // All files have `twinkle.h`.
+      header: .None,
+    },
+    .{ namespace: parallelism.namespace, functions: ["parallelism"], helpers: [], header: .None },
+    // Only in programs with tasks, see `runtime/locked_memory.tw`.
+    .{
+      namespace: "rt.buf",
+      functions: ["lock_memory", "unlock_memory"],
+      helpers: [],
+      header: .None,
+    },
+  ]
+}
+
+/// What only C has, for programs with tasks: see `checks`. They are in `twinkle.h`.
+pub check: FuncDef = .{ name: "tw_check", params: [], results: [], locals: [], body: [] }
+
+pub piece: FuncDef = .{
+  name: "tw_piece",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+pub counted: FuncDef = .{
+  name: "tw_counted",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+pub at_most: FuncDef = .{
+  name: "tw_at_most",
+  params: [.I64, .I64],
+  results: [.I64],
+  locals: [],
+  body: [],
+}
+
+// The headers, by the names that the functions have in a linked module.
+headers := symbols()
+
+fn symbols() Dict<String, String?> {
+  found: Dict<String, String?> = Dict.new()
+  for f in [check, piece, counted, at_most] {
+    found[f.name] = .None
+  }
+  for v in versions_in_c() {
+    for name in v.functions.concat(v.helpers) {
+      found[linked_symbol(v.namespace, name)] = v.header
+    }
+  }
+  found
+}
+
+/// Whether the function `sym` of a linked module is not written, because C has its own version.
+pub fn is_in_c(sym: String) Bool {
+  headers.has(sym)
+}
+
+/// The header with the function `sym`, if it is not in the one that all files include.
+pub fn header_of(sym: String) String? {
+  headers.get(sym).unwrap_or(.None)
+}
+
+/// What C has in place of `global`, if it does not have a variable. Several threads would share one.
+pub fn place_in_state(global: GlobalDef) String? {
+  case global.writes {
+    .ByItsTask => .Some("TW_STATE->${name_in_module(global.name)}"),
+    .Never => .None,
+    .BeforeTasks => .None,
+    .ByTopLevel => .None,
+    .AtFirstUse => .None,
+    .UnderLock => .None,
+  }
+}

@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::intrinsics::registry;
-use crate::ir::core::{CoreExpr, CoreExprKind, CoreModule, FuncId, FunctionDef, MatchArm};
+use crate::ir::core::{CoreExpr, CoreExprKind, CoreModule, FuncId, FunctionDef, LocalId, MatchArm};
 use crate::ir::equality::EqualityFunctions;
 use crate::types::ty::{MonoType, method_receiver_type_id};
 
@@ -113,6 +113,50 @@ pub fn apply_mono_subst(ty: &MonoType, subst: &HashMap<String, MonoType>) -> Mon
 
 fn is_generic(func: &FunctionDef) -> bool {
     func.param_tys.iter().any(contains_var) || contains_var(&func.return_ty)
+}
+
+/// The type parameters of the generic function around each closure, by the id of the closure.
+///
+/// A closure can use them without a trace in its own type: `fn() { cell.update(f) }` is a
+/// `fn() Void`, whatever is in `cell`. So it gets a version for each version of that function.
+fn type_params_around(functions: &[FunctionDef]) -> HashMap<FuncId, Vec<String>> {
+    let mut inside: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
+    let mut is_closure = HashSet::new();
+    for func in functions {
+        let mut found = Vec::new();
+        closures_in(&func.body, &mut found);
+        is_closure.extend(found.iter().copied());
+        inside.insert(func.func_id, found);
+    }
+
+    let mut around = HashMap::new();
+    for func in functions {
+        if !is_generic(func) || is_closure.contains(&func.func_id) {
+            continue;
+        }
+        let type_params = collect_type_params(&func.param_tys, &func.return_ty);
+        let mut left = inside[&func.func_id].clone();
+        while let Some(closure) = left.pop() {
+            left.extend(&inside[&closure]);
+            around.insert(closure, type_params.clone());
+        }
+    }
+    around
+}
+
+fn closures_in(expr: &CoreExpr, found: &mut Vec<FuncId>) {
+    if let CoreExprKind::MakeClosure { func_id, .. } = &expr.kind {
+        found.push(*func_id);
+    }
+    expr.for_each_child(&mut |child| closures_in(child, found));
+}
+
+/// Has every closure in `expr`, which is part of a version of a generic function, made by `version`.
+fn choose_closures(expr: &mut CoreExpr, version: &mut dyn FnMut(FuncId) -> FuncId) {
+    if let CoreExprKind::MakeClosure { func_id, .. } = &mut expr.kind {
+        *func_id = version(*func_id);
+    }
+    expr.for_each_child_mut(&mut |child| choose_closures(child, version));
 }
 
 /// Collect type-variable names in left-to-right, first-appearance order across
@@ -1152,11 +1196,14 @@ fn rewrite_calls_in_kind(
 ///
 /// Comparisons with `==` get their concrete meaning on the way, see [`EqualityFunctions`].
 pub fn monomorphize(mut module: CoreModule) -> CoreModule {
+    let params_around = type_params_around(&module.functions);
+    let has_versions = |f: &FunctionDef| is_generic(f) || params_around.contains_key(&f.func_id);
+
     // Clone generic FunctionDefs so we can later consume module.functions freely.
     let generic_owned: Vec<FunctionDef> = module
         .functions
         .iter()
-        .filter(|f| is_generic(f))
+        .filter(|f| has_versions(f))
         .cloned()
         .collect();
 
@@ -1192,7 +1239,12 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
 
     // Seed: collect instantiations from all non-generic functions.
     let mut concrete: Vec<FunctionDef> = Vec::new();
-    for mut func in module.functions.iter().filter(|f| !is_generic(f)).cloned() {
+    for mut func in module
+        .functions
+        .iter()
+        .filter(|f| !has_versions(f))
+        .cloned()
+    {
         equality.resolve(&mut func.body, &module, &mut fresh_func_id);
         concrete.push(func);
     }
@@ -1208,7 +1260,10 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
             None => continue,
         };
 
-        let type_params = collect_type_params(&gf.param_tys, &gf.return_ty);
+        let type_params = match params_around.get(&orig_fid) {
+            Some(type_params) => type_params.clone(),
+            None => collect_type_params(&gf.param_tys, &gf.return_ty),
+        };
         let type_args: Vec<MonoType> = type_params
             .iter()
             .map(|p| subst.get(p).cloned().unwrap_or(MonoType::Void))
@@ -1229,8 +1284,8 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
         }
         processed.insert(key.clone());
 
-        let new_fid = fresh_func_id();
-        spec_map.insert(key, new_fid);
+        // A closure has its id already, from the function around it.
+        let new_fid = *spec_map.entry(key).or_insert_with(&mut fresh_func_id);
 
         // Clone and substitute all type annotations.
         let suffix = type_args.iter().map(type_key).collect::<Vec<_>>().join("_");
@@ -1247,6 +1302,16 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
             return_ty: apply_mono_subst(&gf.return_ty, &subst),
             eq_method_of: None,
         };
+
+        choose_closures(&mut specialised.body, &mut |closure| {
+            if !params_around.contains_key(&closure) {
+                return closure;
+            }
+            queue.push_back((closure, subst.clone()));
+            *spec_map
+                .entry((closure, type_args.clone()))
+                .or_insert_with(&mut fresh_func_id)
+        });
 
         // Collect transitive instantiations from the now-concrete body.
         equality.resolve(&mut specialised.body, &module, &mut fresh_func_id);
@@ -1289,7 +1354,97 @@ pub fn monomorphize(mut module: CoreModule) -> CoreModule {
 
     module.functions = rewritten;
     module.functions.extend(rewritten_new);
+    let defined = module.functions.iter().map(|f| f.func_id).collect();
+    let mut values = BodilessValues::default();
+    for func in &mut module.functions {
+        values.replace(&mut func.body, &defined, &mut fresh_func_id);
+    }
+    module.functions.extend(values.written);
     module
+}
+
+/// Builtins and extern functions that are used as values.
+///
+/// A closure needs a compiled function to call, with the types of the place where it is used.
+/// These functions have none, so one that calls them is written for each type.
+#[derive(Default)]
+struct BodilessValues {
+    by_type: HashMap<(FuncId, MonoType), FuncId>,
+    written: Vec<FunctionDef>,
+}
+
+impl BodilessValues {
+    fn replace(
+        &mut self,
+        expr: &mut CoreExpr,
+        defined: &HashSet<FuncId>,
+        fresh_id: &mut dyn FnMut() -> FuncId,
+    ) {
+        // What is called directly is no value.
+        if let CoreExprKind::Call { callee, args } = &mut expr.kind
+            && matches!(callee.kind, CoreExprKind::GlobalFunc(_))
+        {
+            for arg in args {
+                self.replace(arg, defined, fresh_id);
+            }
+            return;
+        }
+        if let CoreExprKind::GlobalFunc(id) = &mut expr.kind {
+            if let MonoType::Function { params, ret } = &expr.ty
+                && !defined.contains(id)
+                && !has_unresolved_type_vars(&expr.ty)
+            {
+                let key = (*id, expr.ty.clone());
+                let written = &mut self.written;
+                *id = *self.by_type.entry(key).or_insert_with(|| {
+                    let func_id = fresh_id();
+                    written.push(calling(func_id, *id, params, ret, &expr.ty, expr.span));
+                    func_id
+                });
+            }
+            return;
+        }
+        expr.for_each_child_mut(&mut |child| self.replace(child, defined, fresh_id));
+    }
+}
+
+/// The function `func_id`, which calls `target` with its own arguments.
+fn calling(
+    func_id: FuncId,
+    target: FuncId,
+    params: &[MonoType],
+    ret: &MonoType,
+    ty: &MonoType,
+    span: crate::syntax::span::Span,
+) -> FunctionDef {
+    let locals: Vec<LocalId> = (0..params.len() as u32).map(LocalId).collect();
+    let args = locals
+        .iter()
+        .zip(params)
+        .map(|(local, ty)| CoreExpr {
+            kind: CoreExprKind::Local(*local),
+            ty: ty.clone(),
+            span,
+        })
+        .collect();
+    let callee = Box::new(CoreExpr {
+        kind: CoreExprKind::GlobalFunc(target),
+        ty: ty.clone(),
+        span,
+    });
+    FunctionDef {
+        func_id,
+        name: format!("value_of_{}__{}", target.0, type_key(ty)),
+        params: locals,
+        param_tys: params.to_vec(),
+        body: CoreExpr {
+            kind: CoreExprKind::Call { callee, args },
+            ty: ret.clone(),
+            span,
+        },
+        return_ty: ret.clone(),
+        eq_method_of: None,
+    }
 }
 
 // ─── Unit tests ───────────────────────────────────────────────────────────────

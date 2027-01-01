@@ -1,0 +1,185 @@
+//! Files are only read again if they can have changed. No test here needs that a file is written in a certain second.
+
+use @std.fs
+use @std.json
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.query.diagnostics
+use lib.source.disk
+use lib.source.disk.{Disk}
+use tests.helpers.editor
+use tests.helpers.editor.{Client}
+use tests.helpers.programs
+
+fn in_new_folder(test: fn(String) Void!String) Void!String {
+  folder := fs.make_temp_dir().ok().unwrap()
+  defer fs.remove_all(folder).ok().unwrap()
+  test(folder)
+}
+
+fn write(path: String, text: String) {
+  fs.write_text(path, text).ok().unwrap()
+}
+
+// The disk after a round in which somebody asks for `path`, and the text that they get.
+fn asked(files: Disk, path: String) (Disk, String)!String {
+  files = .next_round()
+  file := try files.read(path)
+  .Ok((files.keep(path, file), file.text))
+}
+
+// Whether the next round trusts what is known of the file. If so, it gives a text that was never on the disk.
+fn is_trusted(files: Disk, path: String) Bool!String {
+  known := files.files[path].unwrap()
+  known.text = "from memory"
+  (_, text) := try asked(files.keep(path, known), path)
+  .Ok(text == "from memory")
+}
+
+fn test_settles(folder: String) Void!String {
+  path := "${folder}/a.tw"
+  write(path, "x := 1\n")
+  clock := Cell.new(0.0)
+  files := disk.with_clock(fn() { clock.get() })
+
+  (first, text) := try asked(files, path)
+  try assert.equal(text, "x := 1\n")
+  try assert.is_false(try is_trusted(first, path))
+
+  // It looks as before, but may have changed in the second in which it was read.
+  clock.set(1000.0)
+  (second, _) := try asked(first, path)
+  try assert.is_false(try is_trusted(second, path))
+
+  clock.set(5000.0)
+  (third, _) := try asked(second, path)
+  try assert.is_true(try is_trusted(third, path))
+
+  write(path, "x := 12\n")
+  (fourth, changed) := try asked(third, path)
+  try assert.equal(changed, "x := 12\n")
+  try assert.is_false(try is_trusted(fourth, path))
+  .Ok
+}
+
+fn test_same_size(folder: String) Void!String {
+  path := "${folder}/a.tw"
+  files := disk.with_clock(fn() { 0.0 })
+
+  for text in ["x := 1\n", "x := 2\n", "x := 3\n"] {
+    write(path, text)
+    (next, found) := try asked(files, path)
+    files = next
+    try assert.equal(found, text)
+  }
+
+  .Ok
+}
+
+fn test_one_round(folder: String) Void!String {
+  path := "${folder}/a.tw"
+  write(path, "x := 1\n")
+  (files, _) := try asked(disk.empty(), path)
+  write(path, "x := 200\n")
+  try assert.equal((try files.read(path)).text, "x := 1\n")
+  try assert.equal((try asked(files, path))._1, "x := 200\n")
+
+  try fs.remove(path).map_err(fs.to_string)
+  try assert.is_true(files.exists(path))
+  try assert.is_false(files.next_round().exists(path))
+  try assert.is_true(files.next_round().read(path).is_err())
+  .Ok
+}
+
+fn test_forgets(folder: String) Void!String {
+  (one, two) := ("${folder}/a.tw", "${folder}/b.tw")
+  write(one, "x := 1\n")
+  write(two, "x := 1\n")
+  (files, _) := try asked(disk.empty(), one)
+  before := files.round
+  (files, _) = try asked(files, two)
+  try assert.equal(files.keep_asked_after(before).files.keys(), [two])
+  .Ok
+}
+
+// Whoever keeps a store and analyzes again must not need to know of rounds.
+fn test_each_analysis(folder: String) Void!String {
+  path := "${folder}/main.tw"
+  store := programs.prelude
+
+  for (text, errors) in [("x: Int = 1\n", 0), ("x: Int = \"a\"\n", 1), ("x: Int = 2\n", 0)] {
+    write(path, text)
+    result := diagnostics.analyze_workspace(
+      store,
+      .{ entry_uri: "file://${path}", project_root: folder, open_documents: [] },
+    )
+    store = result.cache
+    try assert.equal(result.diagnostics.len(), errors)
+  }
+
+  .Ok
+}
+
+// How many places the server finds for the function that `lib.tw` declares, once it has checked an edit there.
+fn uses_after_edit(c: Client, comment: String) (Client, Int) {
+  source := "pub fn twice(n: Int) Int { 2 * n }\n// ${comment}\n"
+  c = .change("lib.tw", source).pause()
+  answer := c.ask("textDocument/references", "lib.tw", source.index_of("twice").unwrap())
+  places := json.field("result", json.raw().list()).decode(answer.result).ok().unwrap()
+  (answer.client, places.len())
+}
+
+// Only files with tests are parts of the program, so the number of uses tells which ones the server knows.
+fn test_test_files(folder: String) Void!String {
+  write(
+    "${folder}/twinkle.toml",
+    "[project]\nname = \"p\"\nentries = [\"main.tw\"]\n\n[test]\nentries = [\"tests/\"]\n",
+  )
+  write("${folder}/lib.tw", "pub fn twice(n: Int) Int { 2 * n }\n")
+  write("${folder}/main.tw", "use lib\nx := lib.twice(1)\n")
+  try fs.mkdirp("${folder}/tests").map_err(fs.to_string)
+  helper := "use lib\npub fn four() Int { lib.twice(2) }\n"
+  write("${folder}/tests/a.tw", helper)
+
+  c := editor.in_folder(folder).open("lib.tw", "pub fn twice(n: Int) Int { 2 * n }\n").pause()
+  (c, count) := uses_after_edit(c, "no tests")
+  try assert.equal(count, 2)
+
+  write("${folder}/tests/a.tw", helper.concat("test \"four\" {\n  x := four()\n}\n"))
+  (c, count) = uses_after_edit(c, "a test")
+  try assert.equal(count, 3)
+
+  write("${folder}/tests/b.tw", "use lib\ntest \"b\" {\n  x := lib.twice(3)\n}\n")
+  (c, count) = uses_after_edit(c, "one more file")
+  try assert.equal(count, 4)
+
+  write("${folder}/tests/a.tw", helper)
+  (c, count) = uses_after_edit(c, "no test in the first")
+  try assert.equal(count, 3)
+
+  try fs.remove("${folder}/tests/b.tw").map_err(fs.to_string)
+  (_, count) = uses_after_edit(c, "the other is gone")
+  try assert.equal(count, 2)
+  .Ok
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("disk")
+    .test(
+      "a text is trusted once the file looks the same for long enough",
+      fn() { in_new_folder(test_settles) },
+    )
+    .test("a change of the same size is seen", fn() { in_new_folder(test_same_size) })
+    .test("all who ask in a round get the same", fn() { in_new_folder(test_one_round) })
+    .test(
+      "each analysis sees what has changed since the last one",
+      fn() { in_new_folder(test_each_analysis) },
+    )
+    .test("what nobody asked for is forgotten", fn() { in_new_folder(test_forgets) })
+    .test(
+      "the server sees new, changed and removed test files",
+      fn() { in_new_folder(test_test_files) },
+    )
+}

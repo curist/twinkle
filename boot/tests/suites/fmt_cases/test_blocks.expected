@@ -1,0 +1,36 @@
+use x.{a}
+
+//! doc
+
+/// About a.
+test "a" {
+  // first
+  x := 1 // after
+  println("${x}")
+
+  // last
+}
+
+test r"b\d" {} // behind
+
+test "c" {
+  a()
+}
+
+// before d
+test "d" {
+  return
+}
+
+fn f() {
+  1
+}
+
+test // odd
+"x"
+
+test "e" {
+  // odd
+  // in
+  a()
+}

@@ -1,0 +1,42 @@
+// A library of C prints as well, for output_check.py. The program has no tasks. The argument says what happens around that.
+use @std.fs
+use @std.proc
+use @std.time
+
+use prints
+
+args := proc.args()
+case args[1] {
+  // All of it stays in order.
+  "in order" => {
+    println("first")
+    c.print_lines("second", 1)
+    println("third")
+    c.print_lines("fourth", 20000)
+    println("fifth")
+  },
+  "at once" => {
+    c.print_at_once("a line", 20000)
+    println("another line")
+    _ := fs.write_text(args[2], "")
+  },
+  // What the library printed has to be there before the program waits.
+  "waits" => {
+    c.print_lines("a line", 1)
+    time.sleep(1)
+    _ := fs.write_text(args[2], "")
+  },
+  "ends" => c.print_lines("a line", 20000),
+  "goes on" => {
+    c.print_lines("a line", 20000)
+    println("another line")
+    _ := fs.write_text(args[2], "")
+  },
+  // Shows what was kept back until then, since that is lost.
+  "leaves" => {
+    print("no end of line, ")
+    c.print_lines("a line", 1)
+    c.leave()
+  },
+  _ => error("no such case"),
+}

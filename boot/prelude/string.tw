@@ -1,3 +1,14 @@
+// The part of the runtime that goes through the bytes of strings. A native program does this with
+// many bytes at a time.
+extern twinkle_text {
+  // The first position from `from` on where `part` begins in `s`, or -1.
+  fn find(s: String, part: String, from: Int) Int
+  // Whether `part` is in `s` at the position `at`. False where it does not fit, or for a wrong `at`.
+  fn same_at(s: String, at: Int, part: String) Bool
+  // -1, 0 or 1.
+  fn order(a: String, b: String) Int
+}
+
 /// Return true when the string has no bytes.
 pub fn is_empty(s: String) Bool {
   s.len() == 0
@@ -12,33 +23,11 @@ pub fn at(s: String, index: Int) Byte {
 
 /// Lexicographic byte-order comparison.
 pub fn compare(a: String, b: String) Order {
-  la := a.len()
-  lb := b.len()
-  min_len := if la < lb {
-    la
-  } else {
-    lb
-  }
-  i := 0
+  order := twinkle_text.order(a, b)
 
-  for i < min_len {
-    ba := Byte.to_int(a[i])
-    bb := Byte.to_int(b[i])
-
-    if ba < bb {
-      return .Lt
-    }
-
-    if ba > bb {
-      return .Gt
-    }
-
-    i = i + 1
-  }
-
-  if la < lb {
+  if order < 0 {
     .Lt
-  } else if la > lb {
+  } else if order > 0 {
     .Gt
   } else {
     .Eq
@@ -333,58 +322,14 @@ pub fn code_point_at(s: String, i: Int) Int? {
   .None
 }
 
-// The byte position `count` characters after `from`, at most the end of the string. Most text is
-// ASCII. The inner loop goes over that without the length of a character in the way: a compiler may
-// compute that without branches, and then every step waits for the byte that the step before has read.
-fn skip_chars(s: String, from: Int, count: Int) Int {
-  len := s.len()
-  pos := from
-  left := count
-
-  for left > 0 and pos < len {
-    lead := s[pos]
-
-    if lead < 0x80 {
-      pos = pos + 1
-      left = left - 1
-
-      for left > 0 and pos < len and s[pos] < 0x80 {
-        pos = pos + 1
-        left = left - 1
-      }
-    } else {
-      pos = pos + cp_len(lead)
-      left = left - 1
-    }
-  }
-
-  pos
-}
-
-/// Return a substring by character (Unicode scalar) indices [start, end).
-/// Indices are clamped to [0, char_len]; start > end yields "".
-pub fn substring(s: String, start: Int, end: Int) String {
-  start := if start < 0 {
-    0
-  } else {
-    start
-  }
-
-  if start >= end {
-    return ""
-  }
-
-  byte_start := skip_chars(s, 0, start)
-  s.slice(byte_start, skip_chars(s, byte_start, end - start))
-}
-
 /// Return the number of Unicode scalars.
 pub fn char_len(s: String) Int {
   len := s.len()
   count := 0
   pos := 0
 
-  // The inner loop is there for the same reason as in `skip_chars`.
+  // Most text is ASCII. The inner loop goes over that without the length of a character in the way: a compiler may
+  // compute that without branches, and then every step waits for the byte that the step before has read.
   for pos < len {
     lead := s[pos]
 
@@ -405,95 +350,34 @@ pub fn char_len(s: String) Int {
   count
 }
 
-fn is_ascii_space(code: Int) Bool {
-  code == 32 or code == 9 or code == 10 or code == 11 or code == 12 or code == 13
+fn is_ascii_space(b: Byte) Bool {
+  b == 32 or b >= 9 and b <= 13
 }
 
 /// Return the first byte offset of needle.
 pub fn index_of(s: String, needle: String) Int? {
-  n := s.len()
-  m := needle.len()
+  at := twinkle_text.find(s, needle, 0)
 
-  if m == 0 {
-    return .Some(0)
+  if at < 0 {
+    .None
+  } else {
+    .Some(at)
   }
-
-  if m > n {
-    return .None
-  }
-
-  i := 0
-  last := n - m
-
-  for i <= last {
-    found := true
-    j := 0
-
-    for j < m {
-      if s[i + j] != needle[j] {
-        found = false
-        break
-      }
-
-      j = j + 1
-    }
-
-    if found {
-      return .Some(i)
-    }
-
-    i = i + 1
-  }
-
-  .None
 }
 
 /// Return true if s contains needle.
 pub fn contains(s: String, needle: String) Bool {
-  case s.index_of(needle) {
-    .Some(_) => true,
-    .None => false,
-  }
-}
-
-/// Compare s[start ..< start + other.len()] against `other` byte-by-byte
-/// without allocating a substring. Caller guarantees the region is in bounds.
-fn region_eq(s: String, start: Int, other: String) Bool {
-  m := other.len()
-  i := 0
-
-  for i < m {
-    if s[start + i] != other[i] {
-      return false
-    }
-
-    i = i + 1
-  }
-
-  true
+  twinkle_text.find(s, needle, 0) >= 0
 }
 
 /// Return true if s starts with prefix.
 pub fn starts_with(s: String, prefix: String) Bool {
-  m := prefix.len()
-
-  if m > s.len() {
-    return false
-  }
-
-  region_eq(s, 0, prefix)
+  twinkle_text.same_at(s, 0, prefix)
 }
 
 /// Return true if s ends with suffix.
 pub fn ends_with(s: String, suffix: String) Bool {
-  n := s.len()
-  m := suffix.len()
-
-  if m > n {
-    return false
-  }
-
-  region_eq(s, n - m, suffix)
+  twinkle_text.same_at(s, s.len() - suffix.len(), suffix)
 }
 
 /// Split s by sep into a vector of strings.
@@ -502,82 +386,52 @@ pub fn split(s: String, sep: String) Vector<String> {
     return [s]
   }
 
-  n := s.len()
-  m := sep.len()
   parts: Vector<String> = []
   start := 0
-  i := 0
+  at := twinkle_text.find(s, sep, 0)
 
-  for i <= n - m {
-    found := true
-    j := 0
-
-    for j < m {
-      if s[i + j] != sep[j] {
-        found = false
-        break
-      }
-
-      j = j + 1
-    }
-
-    if found {
-      parts = .append(s.slice(start, i))
-      i = i + m
-      start = i
-    } else {
-      i = i + 1
-    }
+  for at >= 0 {
+    parts = .append(s.slice(start, at))
+    start = at + sep.len()
+    at = twinkle_text.find(s, sep, start)
   }
 
-  parts.append(s.slice(start, n))
+  parts.append(s.slice(start, s.len()))
 }
 
 /// Split on newlines, handling both \n and \r\n.
 pub fn lines(s: String) Vector<String> {
-  n := s.len()
-
-  if n == 0 {
+  if s == "" {
     return []
   }
 
   parts: Vector<String> = []
   start := 0
-  i := 0
+  newline := "\n"
+  at := twinkle_text.find(s, newline, 0)
 
-  for i < n {
-    if s[i] == 10 {
-      end := if i > start and s[i - 1] == 13 {
-        i - 1
-      } else {
-        i
-      }
-      parts = .append(s.slice(start, end))
-      start = i + 1
-    }
-
-    i = i + 1
+  for at >= 0 {
+    parts = .append(line_from(s, start, at))
+    start = at + 1
+    at = twinkle_text.find(s, newline, start)
   }
 
-  // trailing segment (strip final \r if present)
-  end := if n > start and s[n - 1] == 13 {
-    n - 1
+  parts.append(line_from(s, start, s.len()))
+}
+
+// The line from `start` to `end`, without a \r at its end.
+fn line_from(s: String, start: Int, end: Int) String {
+  if end > start and s[end - 1] == 13 {
+    s.slice(start, end - 1)
   } else {
-    n
+    s.slice(start, end)
   }
-  parts.append(s.slice(start, end))
 }
 
 /// Remove prefix and return the remainder, or .None if s doesn't start with prefix.
 pub fn strip_prefix(s: String, prefix: String) String? {
-  m := prefix.len()
-
-  if m > s.len() {
-    return .None
-  }
-
-  if region_eq(s, 0, prefix) {
-    .Some(s.slice(m, s.len()))
+  if s.starts_with(prefix) {
+    .Some(s.slice(prefix.len(), s.len()))
   } else {
     .None
   }
@@ -585,15 +439,8 @@ pub fn strip_prefix(s: String, prefix: String) String? {
 
 /// Remove suffix and return the remainder, or .None if s doesn't end with suffix.
 pub fn strip_suffix(s: String, suffix: String) String? {
-  n := s.len()
-  m := suffix.len()
-
-  if m > n {
-    return .None
-  }
-
-  if region_eq(s, n - m, suffix) {
-    .Some(s.slice(0, n - m))
+  if s.ends_with(suffix) {
+    .Some(s.slice(0, s.len() - suffix.len()))
   } else {
     .None
   }
@@ -601,41 +448,16 @@ pub fn strip_suffix(s: String, suffix: String) String? {
 
 /// Count non-overlapping occurrences of needle in s.
 pub fn count(s: String, needle: String) Int {
-  m := needle.len()
-
-  if m == 0 {
-    return 0
-  }
-
-  n := s.len()
-
-  if m > n {
+  if needle == "" {
     return 0
   }
 
   c := 0
-  i := 0
-  last := n - m
+  at := twinkle_text.find(s, needle, 0)
 
-  for i <= last {
-    found := true
-    j := 0
-
-    for j < m {
-      if s[i + j] != needle[j] {
-        found = false
-        break
-      }
-
-      j = j + 1
-    }
-
-    if found {
-      c = c + 1
-      i = i + m
-    } else {
-      i = i + 1
-    }
+  for at >= 0 {
+    c = c + 1
+    at = twinkle_text.find(s, needle, at + needle.len())
   }
 
   c
@@ -660,7 +482,7 @@ pub fn trim(s: String) String {
 
   start := 0
 
-  for start < n and is_ascii_space(s.char_code_at(start)) {
+  for start < n and is_ascii_space(s[start]) {
     start = start + 1
   }
 
@@ -670,7 +492,7 @@ pub fn trim(s: String) String {
 
   end := n - 1
 
-  for end >= start and is_ascii_space(s.char_code_at(end)) {
+  for end >= start and is_ascii_space(s[end]) {
     end = end - 1
   }
 
@@ -682,7 +504,7 @@ pub fn trim_start(s: String) String {
   n := s.len()
   start := 0
 
-  for start < n and is_ascii_space(s.char_code_at(start)) {
+  for start < n and is_ascii_space(s[start]) {
     start = start + 1
   }
 
@@ -694,7 +516,7 @@ pub fn trim_end(s: String) String {
   n := s.len()
   end := n
 
-  for end > 0 and is_ascii_space(s.char_code_at(end - 1)) {
+  for end > 0 and is_ascii_space(s[end - 1]) {
     end = end - 1
   }
 

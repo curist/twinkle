@@ -1,0 +1,37 @@
+//! The method of a request.
+
+/// `Other` is for the rest, since programs may use methods of their own. `from_string` never puts one there that has a name.
+pub type Method = { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
+
+/// "GET" is `.Get`. Upper and lower case differ, so "get" is `.Other("get")`.
+pub fn from_string(name: String) Method {
+  case name {
+    "GET" => .Get,
+    "HEAD" => .Head,
+    "POST" => .Post,
+    "PUT" => .Put,
+    "PATCH" => .Patch,
+    "DELETE" => .Delete,
+    "OPTIONS" => .Options,
+    _ => .Other(name),
+  }
+}
+
+/// `.Get` is "GET".
+pub fn to_string(m: Method) String {
+  case m {
+    .Get => "GET",
+    .Head => "HEAD",
+    .Post => "POST",
+    .Put => "PUT",
+    .Patch => "PATCH",
+    .Delete => "DELETE",
+    .Options => "OPTIONS",
+    .Other(name) => name,
+  }
+}
+
+/// By the name, so `Method.Other("GET") == .Get`.
+pub fn eq(a: Method, b: Method) Bool {
+  a.to_string() == b.to_string()
+}

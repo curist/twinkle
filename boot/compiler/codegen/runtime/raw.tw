@@ -1,0 +1,277 @@
+//! twinkle_raw: memory by its address, for `boot/collector` and other code of the library.
+//!
+//! A program reaches these functions as externs of the module `twinkle_raw`, which only the
+//! library may declare. In a native program an address is a pointer, and C has a version of each
+//! function that is one instruction (`tools/native/twinkle.h`). The versions here are for tests:
+//! the memory is a block of `rt.buf`, and every address is larger by 2^40 than its offset there.
+//! Each access checks that and takes it off again, so code that loses the upper half of an
+//! address fails at once.
+
+use compiler.codegen.wasm_ir.{ExportDef, FuncDef, ImportDef, Instr, ValType, WasmModule}
+
+pub namespace := "twinkle_raw"
+
+// The upper half of 2^40.
+upper_HALF := 256
+
+pub fn module() WasmModule {
+  funcs := [
+    load_fn("load8", [.I32Load8U(0, 0), .I64ExtendI32U]),
+    load_fn("load32", [.I32Load(0, 0), .I64ExtendI32U]),
+    load_fn("load64", [.I64Load(0, 0)]),
+    store_fn("store8", [.I32WrapI64, .I32Store8(0, 0)]),
+    store_fn("store32", [.I32WrapI64, .I32Store(0, 0)]),
+    store_fn("store64", [.I64Store(0, 0)]),
+    copy_fn(),
+    clear_fn(),
+    fill_fn(),
+    load_fn("load_bits", [.I64Load(0, 0)]),
+    set_bits_fn(),
+    count_ones_fn(),
+    zeros_below_fn(),
+    fetch_fn(),
+    reserve_fn(),
+    give_back_fn(),
+    stop_fn(),
+  ]
+  .{
+    namespace,
+    types: [],
+    imports: [
+      ImportDef.{
+        module: "rt.buf",
+        name: "buf_alloc",
+        as_sym: "buf_alloc",
+        params: [.I32],
+        results: [.I32],
+      },
+    ],
+    funcs: funcs.append(offset_fn()),
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: funcs.map(fn(f) { ExportDef.{ wasm_name: f.name, func_sym: f.name } }),
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+}
+
+fn func(
+  name: String,
+  params: Vector<ValType>,
+  results: Vector<ValType>,
+  locals: Vector<ValType>,
+  body: Vector<Instr>,
+) FuncDef {
+  .{ name, params, results, locals, body }
+}
+
+// The offset in the memory that belongs to an address.
+fn offset_fn() FuncDef {
+  func(
+    "offset",
+    [.I64],
+    [.I32],
+    [],
+    [
+      .LocalGet(0),
+      .I64Const(32),
+      .I64ShrU,
+      .I64Const(upper_HALF),
+      .I64Ne,
+      .If(.None, [.Unreachable], []),
+      .LocalGet(0),
+      .I32WrapI64,
+    ],
+  )
+}
+
+// load(at): the bits above those that are read are 0.
+fn load_fn(name: String, load: Vector<Instr>) FuncDef {
+  func(name, [.I64], [.I64], [], [Instr.LocalGet(0), .Call("offset")].concat(load))
+}
+
+// store(at, value): the bits above those that are written do not matter.
+fn store_fn(name: String, store: Vector<Instr>) FuncDef {
+  func(name, [.I64, .I64], [], [], [Instr.LocalGet(0), .Call("offset"), .LocalGet(1)].concat(store))
+}
+
+// Runs `body` with the local `i` from 0 to the local `n`.
+fn count_up(i: Int, n: Int, body: Vector<Instr>) Instr {
+  next: Vector<Instr> = [.LocalGet(i), .I64Const(1), .I64Add, .LocalSet(i), .Br("next")]
+  .Block(
+    "end",
+    .None,
+    [
+      .Loop(
+        "next",
+        .None,
+        [Instr.LocalGet(i), .LocalGet(n), .I64GeS, .BrIf("end")].concat(body).concat(next),
+      ),
+    ],
+  )
+}
+
+// The address `base + i`.
+fn plus(base: Int, i: Int) Vector<Instr> {
+  [.LocalGet(base), .LocalGet(i), .I64Add]
+}
+
+// copy(to, from, n): the two ranges have nothing in common.
+fn copy_fn() FuncDef {
+  // L3=i
+  before := fn(a: Int, b: Int) Vector<Instr> {
+    plus(a, 2).concat([.LocalGet(b), .I64LeS])
+  }
+  apart := before(0, 1).concat(before(1, 0)).append(.I32Or)
+  func(
+    "copy",
+    [.I64, .I64, .I64],
+    [],
+    [.I64],
+    apart
+      .concat([.If(.None, [], [.Unreachable])])
+      .append(
+        count_up(3, 2, plus(0, 3).concat(plus(1, 3)).concat([.Call("load8"), .Call("store8")])),
+      ),
+  )
+}
+
+// fill(at, n, byte)
+fn fill_fn() FuncDef {
+  // L3=i
+  func(
+    "fill",
+    [.I64, .I64, .I64],
+    [],
+    [.I64],
+    [count_up(3, 1, plus(0, 3).concat([.LocalGet(2), .Call("store8")]))],
+  )
+}
+
+// clear(at, n)
+fn clear_fn() FuncDef {
+  // L2=i
+  func(
+    "clear",
+    [.I64, .I64],
+    [],
+    [.I64],
+    [count_up(2, 1, plus(0, 2).concat([.I64Const(0), .Call("store8")]))],
+  )
+}
+
+// set_bits(at, bits) -> what was there. Wasm has only one thread here.
+fn set_bits_fn() FuncDef {
+  // L2=before
+  func(
+    "set_bits",
+    [.I64, .I64],
+    [.I64],
+    [.I64],
+    [
+      .LocalGet(0),
+      .Call("load64"),
+      .LocalSet(2),
+      .LocalGet(0),
+      .LocalGet(2),
+      .LocalGet(1),
+      .I64Or,
+      .Call("store64"),
+      .LocalGet(2),
+    ],
+  )
+}
+
+// count_ones(n)
+fn count_ones_fn() FuncDef {
+  func(
+    "count_ones",
+    [.I64],
+    [.I64],
+    [],
+    [
+      .LocalGet(0),
+      .I32WrapI64,
+      .I32Popcnt,
+      .LocalGet(0),
+      .I64Const(32),
+      .I64ShrU,
+      .I32WrapI64,
+      .I32Popcnt,
+      .I32Add,
+      .I64ExtendI32U,
+    ],
+  )
+}
+
+// zeros_below(n): these are the ones of `!n & n - 1`. 0 has no answer in C.
+fn zeros_below_fn() FuncDef {
+  func(
+    "zeros_below",
+    [.I64],
+    [.I64],
+    [],
+    [
+      .LocalGet(0),
+      .I64Eqz,
+      .If(.None, [.Unreachable], []),
+      .LocalGet(0),
+      .I64Const(-1),
+      .I64Xor,
+      .LocalGet(0),
+      .I64Const(1),
+      .I64Sub,
+      .I64And,
+      .Call("count_ones"),
+    ],
+  )
+}
+
+// fetch(at): only a hint for the processor. Any number is fine.
+fn fetch_fn() FuncDef {
+  func("fetch", [.I64], [], [], [])
+}
+
+// reserve(n) -> the address of `n` bytes that are 0
+fn reserve_fn() FuncDef {
+  // L1=at
+  func(
+    "reserve",
+    [.I64],
+    [.I64],
+    [.I64],
+    [
+      .LocalGet(0),
+      .I64Const(31),
+      .I64ShrU,
+      .I64Eqz,
+      .If(.None, [], [.Unreachable]),
+      .LocalGet(0),
+      .I32WrapI64,
+      .Call("buf_alloc"),
+      .I64ExtendI32U,
+      .I64Const(upper_HALF),
+      .I64Const(32),
+      .I64Shl,
+      .I64Or,
+      .LocalSet(1),
+      .LocalGet(1),
+      .LocalGet(0),
+      .Call("clear"),
+      .LocalGet(1),
+    ],
+  )
+}
+
+// give_back(at, n): linear memory never gets smaller, so only the bytes change.
+fn give_back_fn() FuncDef {
+  func("give_back", [.I64, .I64], [], [], [.LocalGet(0), .LocalGet(1), .Call("clear")])
+}
+
+// stop(reason): never returns.
+fn stop_fn() FuncDef {
+  func("stop", [.I64], [], [], [.Unreachable])
+}

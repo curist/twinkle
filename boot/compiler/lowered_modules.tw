@@ -1,0 +1,122 @@
+//! The modules of a program as Core IR, each by itself. `core_linker` puts them together.
+//!
+//! A module is lowered as soon as it is checked, and nothing else is kept of it. Its syntax tree, its types and its environment
+//! take several times the memory of its Core IR.
+
+use compiler.builtins.{BuiltinRegistry}
+use compiler.check_result.{CheckResult}
+use compiler.codegen.enclosing_function
+use compiler.codegen.enclosing_function.{Part}
+use compiler.core_ir.{CompiledModule, ExternalRef}
+use compiler.lower_core
+use compiler.lower_core.{LowerResult}
+use compiler.query.analyze.{Keeping}
+use compiler.query.cache
+use compiler.query.unit.{StoreChange, Unit, UnitResult}
+
+/// How modules are lowered.
+pub type Lowering = .{
+  builtins: BuiltinRegistry,
+  // The name of a module in the names of the output, by its path.
+  name_of: fn(String) String,
+  // The module whose exports a host wants, if one does.
+  library: String?,
+}
+
+pub type LoweredModule = .{
+  compiled: CompiledModule,
+  // Which function each place of the file is in.
+  functions: Vector<Part>,
+  // Only for the module whose exports a host wants. They can depend on types of any module, so they are chosen later.
+  library: LibraryModule?,
+}
+
+pub type LibraryModule = .{ parsed: cache.ParsedModule, typed: CheckResult, lowered: LowerResult }
+
+/// `changes` has all that the check found too.
+pub type LoweredUnit = .{ modules: Vector<LoweredModule>, changes: Vector<StoreChange> }
+
+/// For a program that nobody asks about again.
+pub fn keep_modules(l: Lowering) Keeping<Vector<LoweredModule>> {
+  .{
+    keep: fn(unit, found) { l.lower_unit(unit, found).modules },
+    changes: fn(_) {
+      []
+    },
+  }
+}
+
+/// For the next compilation, which can use what this one finds.
+pub fn keep_all(l: Lowering) Keeping<LoweredUnit> {
+  .{ keep: fn(unit, found) { l.lower_unit(unit, found) }, changes: fn(lowered) { lowered.changes } }
+}
+
+// A module needs nothing of what others become. One with errors has no Core IR.
+fn lower_unit(l: Lowering, unit: Unit, found: UnitResult) LoweredUnit {
+  published := case found.outcome {
+    .Correct(published) => published,
+    .Rejected(_) => [],
+    .Unresolved => [],
+    .IllTyped(_) => [],
+  }
+  changes := found.changes
+  store := changes.fold(unit.store, fn(store, change) { change.apply(store) })
+  modules := collect p in published {
+    path := p.interface.path
+    input := unit.discovered(path)
+    typed := store.latest_typed(path).unwrap()
+    runner := input.runner(path, p.key)
+    lowered := runner.lowered_before(store).value.unwrap_or_else(fn() { lower_core.lower_module(
+      input.parsed.module,
+      typed,
+      l.builtins,
+    ) })
+    changes = .append(.Lowered(runner, lowered))
+    LoweredModule.{
+      compiled: l.to_link(path, lowered),
+      functions: enclosing_function.parts(input.parsed.module),
+      library: if l.library == .Some(path) {
+        .Some(.{ parsed: input.parsed, typed, lowered })
+      } else {
+        .None
+      },
+    }
+  }
+  .{ modules, changes }
+}
+
+// What the linker needs of the module.
+fn to_link(l: Lowering, path: String, lowered: LowerResult) CompiledModule {
+  env := lowered.module.type_env
+  functions := lowered.module.functions
+  value_exports: Dict<String, Int> = Dict.new()
+
+  for value, lid in lowered.pub_value_globals {
+    value_exports[value] = lid.id
+  }
+
+  external_refs: Dict<Int, ExternalRef> = Dict.new()
+
+  for id, f in lowered.imported_functions {
+    external_refs[id] = .{ module_path: f.module, func_name: f.name }
+  }
+
+  name_of := l.name_of
+  .{
+    path,
+    name: name_of(path),
+    functions,
+    init_func_id: lowered.module.init_func_id,
+    methods: lowered.methods,
+    types: collect entry, i in env.types {
+      .{ id: entry.id, name: env.type_names[i] }
+    },
+    external_refs,
+    extern_imports: lowered.module.extern_imports,
+    builtin_count: l.builtins.next_id,
+    value_exports,
+    value_refs: lowered.imported_value_origins,
+    global_names: lowered.global_names,
+    lib_exports: [],
+  }
+}

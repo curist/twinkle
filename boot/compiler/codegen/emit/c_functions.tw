@@ -1,0 +1,140 @@
+//! The way from a call in Twinkle to a function of C.
+//!
+//! The function that the C backend writes takes and gives plain values: numbers, strings and
+//! pointers, where null means that there is none, and several results at once. Options, tuples
+//! and buffers have a layout that only the program knows. So each C function gets an adapter, which
+//! has the signature of an ordinary function, and is all that calls see.
+
+use compiler.c_functions.{CFunction, CValue}
+use compiler.codegen.emit.coercions.{emit_coerce_stack}
+use compiler.codegen.emit.context.{EmitCtx}
+use compiler.codegen.emit.layout_helpers.{get_sum_layout_ctx, record_layout_of_ctx}
+use compiler.codegen.emit.split_values.{parts_of_object}
+use compiler.codegen.emit.variants.{new_variant, shared_variant}
+use compiler.codegen.wasm_ir.{FuncDef, ImportDef, Instr, ValType}
+use compiler.codegen.wasm_layout.{val_type_of_mono}
+use compiler.core_ir.{ExternImport}
+use compiler.mono_type.{MonoType}
+
+/// The module that imports of C functions are from. The C backend knows them by their symbol.
+pub c_module := "c"
+
+string := ValType.Ref(true, .Named("rt_types__String"))
+
+pub type Adapter = .{ func: FuncDef, import_def: ImportDef }
+
+/// The symbol of the import, if the adapter is called `adapter`.
+pub fn import_symbol(adapter: String) String {
+  "${adapter}.c"
+}
+
+pub fn adapter(ext: ExternImport, c: CFunction, name: String, ctx: EmitCtx) Adapter {
+  import_sym := import_symbol(name)
+  given := c.params.filter(fn(p) { !p.is_out })
+  come_back := c.results()
+  result_types := collect r in come_back {
+    boundary_type(r.value)
+  }
+
+  // Behind the parameters: the results, and one place for the text of an option.
+  first_result := given.len()
+  text := first_result + come_back.len()
+  body: Vector<Instr> = []
+  for p, i in given {
+    body = give(body, p.value, ext.param_tys[i], i, text, ctx)
+  }
+  body = .append(.Call(import_sym))
+  for i in 0..come_back.len() {
+    body = .append(.LocalSet(text - 1 - i))
+  }
+
+  ret := ext.return_ty.filter(fn(ty) { ty != .Void and ty != .Never })
+  case ret {
+    .None => {},
+    .Some(ty) => if come_back.len() == 1 {
+      body = take(body, come_back[0].value, ty, first_result, ctx)
+    } else {
+      parts := case ty {
+        .Named(_, parts) => parts,
+        _ => error("adapter: several results of ${c.name} are no tuple"),
+      }
+      tuple := record_layout_of_ctx(ty, ctx)
+      for part, i in parts {
+        body = take(body, come_back[i].value, part, first_result + i, ctx)
+        from := val_type_of_mono(part, ctx.env)
+        body = emit_coerce_stack(from, tuple.fields[i].val_type, part, ctx, body)
+      }
+      body = .append(.StructNew(tuple.sym))
+    },
+  }
+
+  .{
+    func: .{
+      name,
+      params: ext.param_tys.map(fn(ty) { val_type_of_mono(ty, ctx.env) }),
+      results: case ret {
+        .Some(ty) => [val_type_of_mono(ty, ctx.env)],
+        .None => [],
+      },
+      locals: result_types.append(string),
+      body,
+    },
+    import_def: .{
+      module: c_module,
+      name: c.c_name,
+      as_sym: import_sym,
+      params: given.map(fn(p) { boundary_type(p.value) }),
+      results: result_types,
+    },
+  }
+}
+
+fn boundary_type(value: CValue) ValType {
+  case value {
+    .Integer(_) => .I64,
+    .Decimal(_) => .F64,
+    .Truth => .I32,
+    .Text(_) => string,
+    .Pointer(_, _) => .Ref(true, .Extern),
+    .Memory => .I32,
+  }
+}
+
+// Puts the parameter `i` of type `ty` on the stack, as C gets it.
+fn give(buf: Vector<Instr>, value: CValue, ty: MonoType, i: Int, text: Int, ctx: EmitCtx) Vector<
+  Instr,
+> {
+  case value {
+    .Text(true) => parts_of_object(get_sum_layout_ctx(ty, ctx), [.LocalGet(i)], buf).concat([
+      // The object, the text and the tag.
+      .Drop,
+      .LocalSet(text),
+      .If(.Some(string), [.LocalGet(text)], [.RefNull(.Named("rt_types__String"))]),
+    ]),
+    .Memory => {
+      buffer := record_layout_of_ctx(ty, ctx)
+      at := buffer.fields.position(fn(f) { f.name == "ptr" }).unwrap()
+      buf.concat([.LocalGet(i), .StructGet(buffer.sym, at), .I32WrapI64])
+    },
+    _ => buf.append(.LocalGet(i)),
+  }
+}
+
+// Puts the result in the local `i` on the stack, as the program has values of type `ty`.
+fn take(buf: Vector<Instr>, value: CValue, ty: MonoType, i: Int, ctx: EmitCtx) Vector<Instr> {
+  case value {
+    .Text(true) => {
+      option := get_sum_layout_ctx(ty, ctx)
+      buf.concat([
+        .LocalGet(i),
+        .RefIsNull,
+        .If(
+          .Some(.Ref(false, .Named(option.sym))),
+          shared_variant(option, 0, ctx.registry),
+          new_variant(option, 1, [.LocalGet(i)]),
+        ),
+      ])
+    },
+    _ => buf.append(.LocalGet(i)),
+  }
+}

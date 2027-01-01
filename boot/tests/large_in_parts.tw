@@ -1,0 +1,55 @@
+//! Compiles a large program with several numbers of tasks, for Wasm and for C. The output has to be the same each time. Without an
+//! argument the program is the compiler itself. tools/native/parts_check.py runs this as well.
+//!
+//!     target/twk run boot/tests/large_in_parts.tw [FILE]
+
+use @std.proc
+
+use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.pipeline
+use tests.helpers.in_parts.{backwards, in_parts}
+
+path := proc.args().get(1).unwrap_or("boot/main.tw")
+
+fn made(result: Result<PipelineArtifacts, CompileError>) PipelineArtifacts {
+  case result {
+    .Ok(artifacts) => artifacts,
+    .Err(.Internal(message)) => error(message),
+    .Err(.Diagnostics(_)) => error("${path} does not compile"),
+  }
+}
+
+fn wasm() Vector<Byte> {
+  pipeline.emit_wasm(pipeline.link(made(pipeline.compile_entry_path(path))))
+}
+
+fn c() Vector<Byte> {
+  case pipeline.emit_c(pipeline.link(made(pipeline.compile_entry_path_native(path))), false) {
+    .Ok(files) => files
+      .map(fn(f) {
+        "${f.name}\n${f.text}"
+      })
+      .join("\n")
+      .utf8_bytes(),
+    .Err(problems) => error(problems.join("\n")),
+  }
+}
+
+wrong := 0
+for (name, make) in [("Wasm", wasm), ("C", c)] {
+  want := in_parts(1, make)
+  println("${name}: ${want.len()} bytes")
+  for (order, got) in [
+    ("2 tasks", in_parts(2, make)),
+    ("7 tasks", in_parts(7, make)),
+    ("7 tasks that finish backwards", backwards(7, make)),
+  ] {
+    if got == want {
+      println("  the same with ${order}")
+    } else {
+      println("  OTHER bytes with ${order}")
+      wrong = wrong + 1
+    }
+  }
+}
+proc.exit(wrong.min(1))

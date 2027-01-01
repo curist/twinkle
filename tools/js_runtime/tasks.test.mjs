@@ -62,7 +62,7 @@ function failsWith(name, source, message, stdout = "") {
 
 prints("a task received from a bounded channel can be awaited", `
 c: Channel<Task<Int>> = Channel.bounded(2)
-c.send(Task.spawn(fn() { 3 }))
+_ := c.send(Task.spawn(fn() { 3 }))
 case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 println("end")
 `, "3\nend\n");
@@ -75,7 +75,7 @@ case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 
 prints("several tasks in a bounded channel are awaited in order", `
 c: Channel<Task<Int>> = Channel.bounded(4)
-for i in 0..4 { c.send(Task.spawn(fn() { i * 10 })) }
+for i in 0..4 { _ := c.send(Task.spawn(fn() { i * 10 })) }
 c.close()
 for t in c { println("\${t.await()}") }
 `, "0\n10\n20\n30\n");
@@ -84,14 +84,14 @@ prints("a task that finished before it was sent can be awaited", `
 c: Channel<Task<Int>> = Channel.bounded(1)
 t := Task.spawn(fn() { 3 })
 t.await()
-c.send(t)
+_ := c.send(t)
 case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 `, "3\n");
 
 prints("a task that is still working when it is received can be awaited", `
 use @std.time
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() {
+_ := c.send(Task.spawn(fn() {
   for _ in 0..5 { Task.yield() }
   time.sleep(10)
   3
@@ -101,7 +101,7 @@ case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 
 prints("a received task is awaited by another task", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() { 3 }))
+_ := c.send(Task.spawn(fn() { 3 }))
 reader := Task.spawn(fn() {
   case c.recv() { .Some(t) => t.await() + 1, .None => 0 }
 })
@@ -110,7 +110,7 @@ println("\${reader.await()}")
 
 prints("a received task is awaited twice and by two tasks", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() { 3 }))
+_ := c.send(Task.spawn(fn() { 3 }))
 case c.recv() {
   .Some(t) => {
     other := Task.spawn(fn() { t.await() + 1 })
@@ -122,7 +122,7 @@ case c.recv() {
 
 prints("a received task that nobody awaits still runs", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() { println("work") 3 }))
+_ := c.send(Task.spawn(fn() { println("work") 3 }))
 c.recv()
 println("end")
 `, "end\nwork\n");
@@ -130,7 +130,7 @@ println("end")
 prints("a task from a cell, a vector, a record, a closure or another task can be awaited", `
 type Job = .{ task: Task<Int> }
 ready: Channel<Int> = Channel.bounded(1)
-ready.send(0)
+_ := ready.send(0)
 cell := Cell.new(Task.spawn(fn() { 1 }))
 println("\${cell.get().await()}")
 ready.recv()
@@ -149,13 +149,13 @@ println("\${nested.await().await()}")
 
 failsWith("the failure of a received task reaches the awaiter", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() Int { error("boom") }))
+_ := c.send(Task.spawn(fn() Int { error("boom") }))
 case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 `, /boom/);
 
 prints("the failure of a received task can be recovered", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() Int { error("boom") }))
+_ := c.send(Task.spawn(fn() Int { error("boom") }))
 case c.recv() {
   .Some(t) => case t.try_await() {
     .Ok(v) => println("ok \${v}"),
@@ -167,7 +167,7 @@ case c.recv() {
 
 failsWith("the failure of a received task that nobody awaits ends the program", `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() Int { error("boom") }))
+_ := c.send(Task.spawn(fn() Int { error("boom") }))
 c.recv()
 println("end")
 `, /boom/, "end\n");
@@ -176,7 +176,7 @@ test("an error at top level is printed after a channel operation", async () => {
   const result = await runProgram(`
 c: Channel<Int> = Channel.bounded(1)
 Task.spawn(fn() { 3 })
-c.send(1)
+_ := c.send(1)
 error("top level failed")
 `);
   assert.notEqual(result.error, null);
@@ -190,13 +190,13 @@ Task.spawn(fn() {
   c: Channel<Int> = Channel.bounded(1)
   sum := 0
   for i in 0..100 {
-    c.send(i)
+    _ := c.send(i)
     case c.recv() { .Some(v) => { sum = sum + v }, .None => {} }
   }
   println("\${sum}")
 })
 c: Channel<Int> = Channel.bounded(1)
-c.send(0)
+_ := c.send(0)
 println("end")
 `, "end\n4950\n");
 
@@ -220,7 +220,7 @@ worker := Task.spawn(fn() {
 })
 sum := 0
 for i in 0..200 {
-  c.send(i)
+  _ := c.send(i)
   case c.recv() { .Some(v) => { sum = sum + v }, .None => {} }
 }
 println("\${sum} \${worker.await()}")
@@ -229,7 +229,7 @@ println("\${sum} \${worker.await()}")
 test("a library may await a received task while it loads", async () => {
   const wasm = await compile({ source: `
 c: Channel<Task<Int>> = Channel.bounded(1)
-c.send(Task.spawn(fn() { 3 }))
+_ := c.send(Task.spawn(fn() { 3 }))
 got := case c.recv() { .Some(t) => t.await(), .None => 0 }
 pub fn value() Int { got }
 ` }, { lib: true });
@@ -244,7 +244,7 @@ self: Channel<Task<Int>> = Channel.bounded(1)
 t := Task.spawn(fn() Int {
   case self.recv() { .Some(me) => me.await(), .None => 0 }
 })
-self.send(t)
+_ := self.send(t)
 println("start")
 `;
 
@@ -255,8 +255,8 @@ to_a: Channel<Task<Int>> = Channel.bounded(1)
 to_b: Channel<Task<Int>> = Channel.bounded(1)
 a := Task.spawn(fn() Int { case to_a.recv() { .Some(t) => t.await(), .None => 0 } })
 b := Task.spawn(fn() Int { case to_b.recv() { .Some(t) => t.await(), .None => 0 } })
-to_a.send(b)
-to_b.send(a)
+_ := to_a.send(b)
+_ := to_b.send(a)
 println("\${a.await()}")
 `, DEADLOCK);
 
@@ -269,7 +269,7 @@ println("unreachable")
 failsWith("a receive that nobody answers is a deadlock after other work", `
 use @std.time
 c: Channel<Int> = Channel.bounded(1)
-c.send(1)
+_ := c.send(1)
 c.recv()
 Task.yield()
 time.sleep(5)
@@ -279,7 +279,7 @@ println("unreachable")
 
 failsWith("a send that nobody receives is a deadlock", `
 c: Channel<Int> = Channel.bounded(1)
-Task.spawn(fn() { c.send(1) c.send(2) })
+Task.spawn(fn() { _ := c.send(1) c.send(2) })
 println("end")
 `, DEADLOCK, "end\n");
 
@@ -299,7 +299,7 @@ test("the CLI exits with a failure code on a deadlock and with zero without one"
     assert.match(blocked.stderr, DEADLOCK);
     const fine = twk("fine.tw", `
 c: Channel<Task<Int>> = Channel.bounded(2)
-c.send(Task.spawn(fn() { 3 }))
+_ := c.send(Task.spawn(fn() { 3 }))
 case c.recv() { .Some(t) => println("\${t.await()}"), .None => {} }
 `);
     assert.equal(fine.stderr, "");
@@ -315,6 +315,55 @@ use @std.time
 Task.spawn(fn() { time.sleep(5) error("first") })
 Task.spawn(fn() { error("second") })
 t := Task.spawn(fn() Int { error("handled") })
-t.try_await()
+_ := t.try_await()
 println("end")
 `, /first/, "end\n");
+
+test("a program of an older compiler ends with a clear error when it makes a task or channel", async () => {
+  // (import "task" "channel_new" (func $new (result i32)))
+  // (import "task" "task_create" (func (param anyref) (result i32)))
+  // (import "task" "channel_send" (func $send (param i32 anyref) (result i32)))
+  // (func (export "__twinkle_start") (drop (call $send (call $new) (ref.null any))))
+  // (func (export "__task_run") (param anyref) (result anyref) (local.get 0))
+  const wasm = Buffer.from(
+    "AGFzbQEAAAABGAVgAAF/YAFuAX9gAn9uAX9gAABgAW4BbgI7AwR0YXNrC2NoYW5uZWxfbmV3AAAEdGFzawt0YXNrX2NyZWF0ZQABBHRhc2sMY2hhbm5lbF9zZW5kAAIDAwIDBAcgAg9fX3R3aW5rbGVfc3RhcnQAAwpfX3Rhc2tfcnVuAAQKEAIJABAA0G4QAhoLBAAgAAs=",
+    "base64",
+  );
+  await assert.rejects(withinTimeLimit(run(wasm)), /compiled by an older version of Twinkle.* Compile it again/);
+});
+
+test("a cell of host objects loses no update either", async () => {
+  const nodes = ["a", "b", "c"].map((name) => ({ name }));
+  const { stdout, error } = await runProgram(
+    `
+extern host {
+  type Node
+  fn node(n: Int) Node
+  fn after(node: Node) Node
+  fn name(node: Node) String
+}
+c := Cell.new(host.node(0))
+started: Channel<Bool> = Channel.new()
+go_on: Channel<Bool> = Channel.new()
+calls := Cell.new(0)
+t := Task.spawn(fn() {
+  c.update(fn(node) {
+    if calls.update(fn(n) { n + 1 }) == 1 {
+      _ := started.send(true)
+      _ := go_on.recv()
+    }
+    host.after(node)
+  })
+})
+_ := started.recv()
+c.set(host.node(1))
+_ := go_on.send(true)
+println("\${host.name(t.await())} \${host.name(c.get())} \${calls.get()}")
+same := c.update(fn(node) { node })
+println(host.name(same))
+`,
+    { host: { node: (n) => nodes[n], after: (x) => nodes[nodes.indexOf(x) + 1], name: (x) => x.name } },
+  );
+  assert.equal(error, null);
+  assert.equal(stdout, "c c 2\nc\n");
+});

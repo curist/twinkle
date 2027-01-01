@@ -14,7 +14,7 @@ use compiler.builtins.{BuiltinRegistry, make_builtin_registry}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
 use compiler.core_ir.{FieldId, FuncId, LocalId, Param}
-use compiler.mono_type.{MonoType, TypeId, is_fields}
+use compiler.mono_type.{MonoType, TypeId}
 use compiler.resolver
 use compiler.resolver.{ResolvedEnv}
 use lib.source.span
@@ -47,7 +47,6 @@ fn empty_registry() WasmTypeRegistry {
     module_globals_order: [],
     string_pool: Dict.new(),
     string_pool_order: [],
-    string_pool_next_offset: 0,
     runtime_imports: [],
     variant_singletons: Dict.new(),
     dense_tables: Dict.new(),
@@ -97,7 +96,9 @@ fn mk_module(funcs: Vector<AnfFunctionDef>) AnfModule {
     init_func_id: .None,
     extern_imports: Dict.new(),
     global_monos: Dict.new(),
+    global_names: Dict.new(),
     lib_exports: [],
+    switches: .AtWaits,
   }
 }
 
@@ -117,7 +118,7 @@ fn first_func(prepared: PreparedModule) PreparedFunc {
 }
 
 fn replace_func(prepared: PreparedModule, pf: PreparedFunc) PreparedModule {
-  .{ anf: prepared.anf, closure_captures: prepared.closure_captures, funcs: [pf] }
+  .{ outline: prepared.outline, closure_captures: prepared.closure_captures, funcs: [pf] }
 }
 
 fn rewrite_func(pf: PreparedFunc, slots: Dict<Int, SlotInfo>) PreparedFunc {
@@ -244,7 +245,7 @@ fn reject_slots(
   picked := false
 
   prepared.funcs = collect pf in prepared.funcs {
-    if pf.name == "f" {
+    if pf.name == "${programs.module}::f" {
       for sid, info in pf.slots {
         may_change := case info.mono {
           .Vector(.Int) => true,
@@ -545,7 +546,7 @@ pub fn suite() runner.Suite {
         bad_caps: Dict<Int, Vector<CaptureParam>> = Dict.new()
         bad_caps[99] = [CaptureParam.{ local_id: lid(1), param_local: lid(100), ty: .Int }]
         broken := PreparedModule.{
-          anf: prepared.anf,
+          outline: prepared.outline,
           closure_captures: bad_caps,
           funcs: prepared.funcs,
         }
@@ -847,7 +848,7 @@ pub fn suite() runner.Suite {
 
         try reject_slots(
           src,
-          fn(info) { is_fields(info.mono) },
+          fn(info) { info.mono.is_fields() },
           fn(ty) {
             .TypedRef(ty)
           },
@@ -855,7 +856,7 @@ pub fn suite() runner.Suite {
         )
         reject_slots(
           src,
-          fn(info) { !is_fields(info.mono) },
+          fn(info) { !info.mono.is_fields() },
           fn(ty) {
             .SplitFields(ty)
           },

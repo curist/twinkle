@@ -1,0 +1,177 @@
+// How a program ends while its tasks run on other threads, for parallel_check.py. Most of the tasks would never end by themselves.
+//
+//   ends CASE FOLDER
+use @std.fs
+use @std.proc
+use @std.time
+
+args := proc.args()
+
+// Prints lines with its number and theirs, and says when it has begun.
+fn print_lines(k: Int, begun: Channel<Int>) Int {
+  i := 0
+  for true {
+    println("${k} ${i}")
+    i = .inc()
+    if i == 10 {
+      _ := begun.send(k)
+    }
+  }
+  i
+}
+
+fn calculate(begun: Channel<Int>) Int {
+  _ := begun.send(0)
+  a := 1
+  for true {
+    a = (a * 31 + 7) % 1000003
+  }
+  a
+}
+
+fn make_objects(begun: Channel<Int>) Int {
+  _ := begun.send(0)
+  n := 0
+  for true {
+    n = n + "${n}".len()
+  }
+  n
+}
+
+fn wait_for_system(begun: Channel<Int>) Int {
+  _ := begun.send(0)
+  n := 0
+  for true {
+    if n % 2 == 0 {
+      _ := proc.command(["true"]).run()
+    }
+    _ := fs.write_text("${args[2]}", "${n}")
+    time.sleep(1)
+    n = .inc()
+  }
+  n
+}
+
+fn begin_all() {
+  begun: Channel<Int> = Channel.new()
+  for k in 0..3 {
+    Task.spawn(fn() { print_lines(k, begun) })
+  }
+  Task.spawn(fn() { calculate(begun) })
+  Task.spawn(fn() { make_objects(begun) })
+  Task.spawn(fn() { wait_for_system(begun) })
+  for _ in 0..6 {
+    _ := begun.recv()
+  }
+}
+
+fn too_deep(n: Int) Int {
+  if n < 0 {
+    0
+  } else {
+    1 + too_deep(n + 1)
+  }
+}
+
+fn grow(k: Int) Int {
+  all: Vector<String> = []
+  for true {
+    all = .append("${k} ${all.len()}")
+  }
+  all.len()
+}
+
+fn fails_here(what: String) Int {
+  error(what)
+}
+
+case args[1] {
+  "error" => {
+    begin_all()
+    _ := fails_here("at the top")
+  },
+  "exit" => {
+    begin_all()
+    proc.exit(3)
+  },
+  "exit in a task" => {
+    begin_all()
+    t := Task.spawn(fn() Int { proc.exit(4) })
+    _ := t.await()
+  },
+  "error in a task" => {
+    begin_all()
+    t := Task.spawn(fn() { fails_here("in a task") })
+    _ := t.await()
+  },
+  "overflow" => {
+    begin_all()
+    println(too_deep(0))
+  },
+  // Each of them has an overflow, maybe at the same time.
+  "overflows" => {
+    all := collect _ in 0..12 {
+      Task.spawn(fn() { too_deep(0) })
+    }
+    for t in all {
+      println(case t.try_await() {
+        .Ok(_) => "no error",
+        .Err(message) => message,
+      })
+    }
+  },
+  // All of them notice it.
+  "memory" => {
+    all := collect k in 0..8 {
+      Task.spawn(fn() { grow(k) })
+    }
+    for t in all {
+      _ := t.await()
+    }
+  },
+  "deadlock" => {
+    c: Channel<Int> = Channel.new()
+    for k in 0..8 {
+      Task.spawn(fn() {
+        sum := 0
+        for i in 0..1000 * k {
+          sum = sum + i
+        }
+        if sum >= 0 {
+          c.recv()
+        } else {
+          .None
+        }
+      })
+    }
+    _ := Task.spawn(fn() { fails_here("nobody asks for this one") })
+    println("the end of the top level")
+  },
+  // The first one that was started counts, whoever fails first.
+  "nobody asked" => {
+    first: Channel<Int> = Channel.new()
+    Task.spawn(fn() {
+      _ := first.recv()
+      fails_here("the first one")
+    })
+    for k in 0..8 {
+      Task.spawn(fn() {
+        if k == 7 {
+          _ := first.send(1)
+        }
+        fails_here("number ${k}")
+      })
+    }
+  },
+  // The others run to their end.
+  "the top level ends" => {
+    for k in 0..8 {
+      Task.spawn(fn() {
+        for i in 0..100 {
+          println("${k} ${i}")
+        }
+      })
+    }
+  },
+  _ => error("no such case"),
+}

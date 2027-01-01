@@ -1,8 +1,10 @@
 extern twinkle_runtime {
   fn cwd() String
   fn exit(code: Int) Never
+  fn run_process(words: Vector<String>, folder: String, env: Vector<String>) Vector<String>
   fn args() Vector<String>
   fn env(name: String) Vector<String>
+  fn runs_wasm() Bool
   fn run_wasm(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int
 }
 
@@ -11,12 +13,19 @@ pub fn args() Vector<String> {
   twinkle_runtime.args()
 }
 
+/// Whether this program can run Wasm. A native program cannot.
+pub fn runs_wasm() Bool {
+  twinkle_runtime.runs_wasm()
+}
+
 /// Run a compiled Wasm module with the provided argv vector.
 ///
 /// `argv[0]` should be the logical program path presented to the guest.
 ///
 /// `source_root` is the absolute project root the host uses to resolve
 /// source-mapped trap snippets; pass `""` to render location-only traces.
+///
+/// Traps if `runs_wasm()` is false.
 pub fn run_wasm(bytes: Vector<Byte>, argv: Vector<String>, source_root: String) Int {
   twinkle_runtime.run_wasm(bytes, argv, source_root)
 }
@@ -37,7 +46,80 @@ pub fn cwd() String {
   twinkle_runtime.cwd()
 }
 
-/// Exit the current process with status code.
+/// End the whole program with this exit code, also when a task calls it. All that was printed before is written. Other
+/// tasks do not get to finish, whoever waits for this one gets no answer, and no `defer` runs. A task that only wants
+/// to end itself returns.
 pub fn exit(code: Int) Never {
   twinkle_runtime.exit(code)
+}
+
+/// Another program to run: its name or path, and its arguments. No shell looks at them.
+pub type Command = .{
+  words: Vector<String>,
+  /// The working directory. "" is that of this process.
+  folder: String,
+  /// Variables beside those of this process, or in place of them.
+  env: Dict<String, String>,
+}
+
+/// A program that has ended.
+pub type Finished = .{
+  /// 128 and the number of the signal, if one ended it.
+  exit_code: Int,
+  /// What it wrote. Bytes that are not UTF-8 become U+FFFD.
+  stdout: String,
+  stderr: String,
+}
+
+/// Why a program was not started.
+pub type RunError = {
+  /// There is no such program or folder.
+  NotFound,
+  PermissionDenied,
+  Other(String),
+}
+
+/// A text for messages.
+pub fn to_string(e: RunError) String {
+  case e {
+    .NotFound => "no such program or folder",
+    .PermissionDenied => "permission denied",
+    .Other(message) => message,
+  }
+}
+
+/// A command with the environment and working directory of this process.
+pub fn command(words: Vector<String>) Command {
+  .{ words, folder: "", env: Dict.new() }
+}
+
+/// Start the program and wait for its end. It gets an empty input. A name without `/` is looked
+/// up in `PATH`. Other tasks go on in the meantime, so several tasks can run a program each.
+pub fn run(cmd: Command) Finished!RunError {
+  if cmd.words.len() == 0 {
+    return .Err(.Other("no program to run"))
+  }
+
+  env: Vector<String> = []
+  for name, value in cmd.env {
+    if name == "" or name.contains("=") {
+      return .Err(.Other("'${name}' cannot be the name of a variable"))
+    }
+    env = .append(name).append(value)
+  }
+
+  if cmd.words.concat(env).append(cmd.folder).any(fn(text) { text.contains("\u{0}") }) {
+    return .Err(.Other("a command cannot contain a zero byte"))
+  }
+
+  found := twinkle_runtime.run_process(cmd.words, cmd.folder, env)
+
+  case found[0] {
+    "" => .Ok(
+      .{ exit_code: Int.from_string(found[1]).unwrap(), stdout: found[2], stderr: found[3] },
+    ),
+    "not-found" => .Err(.NotFound),
+    "permission-denied" => .Err(.PermissionDenied),
+    message => .Err(.Other(message)),
+  }
 }

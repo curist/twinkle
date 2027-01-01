@@ -1,0 +1,49 @@
+//! Waking everybody who waits for something, once, when that is no longer worth it: when a server stops. For the server of `@std.http`.
+
+/// Who has to be woken. All tasks of a server share one.
+pub opaque type Wakes = .{ state: Cell<State> }
+
+type State = .{ has_fired: Bool, next: Int, waiting: Dict<Int, fn() Void> }
+
+pub fn new() Wakes {
+  .{ state: Cell.new(State.{ has_fired: false, next: 0, waiting: Dict.new() }) }
+}
+
+/// Do `work`, and call `wake` if the end comes in that time, or has come before. `wake` should make `work` end soon, and do no harm if
+/// `work` has ended just before.
+pub fn wake_during<T>(w: Wakes, wake: fn() Void, work: fn() T) T {
+  state := w.state.update(fn(s) {
+    s.next = .inc()
+    s.waiting = .set(s.next, wake)
+    s
+  })
+  if state.has_fired {
+    wake()
+  }
+  result := work()
+  _ := w.state.update(fn(s) {
+    s.waiting = .remove(state.next)
+    s
+  })
+  result
+}
+
+/// Wake everybody who waits, and from now on everybody who begins to.
+pub fn fire(w: Wakes) Void {
+  // The first call takes over all of them, and a second one finds none.
+  state := w.state.update(fn(s) {
+    if s.has_fired {
+      s.waiting = Dict.new()
+    }
+    s.has_fired = true
+    s
+  })
+  for _, wake in state.waiting {
+    wake()
+  }
+}
+
+/// Whether the end has come.
+pub fn has_fired(w: Wakes) Bool {
+  w.state.get().has_fired
+}

@@ -1,0 +1,70 @@
+//! A loop over an iterator holds the state of the iterator in a variable. These tests look at
+//! what the code for a step makes; `fixtures/iterators` tests what loops do.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+fn count(text: String, part: String) Int {
+  text.split(part).len() - 1
+}
+
+start :=
+  \\type Holder = .{ it: Iterator<Int>, all: Vector<Iterator<Int>> }
+  \\
+  \\fn count_to(n: Int) Iterator<Int> {
+  \\  Iterator.unfold(0, fn(i) {
+  \\    if i < n { UnfoldStep.Yield(i, i + 1) } else { UnfoldStep.Done }
+  \\  })
+  \\}
+  \\
+
+// The functions of a program and their code, without those for calls that erase types.
+fn typed_functions(wat: String) Vector<String> {
+  parts := wat.split("\n  (func ")
+  parts.slice(1, parts.len()).filter(fn(f) { !f.starts_with("$user__$any$") })
+}
+
+// The loop is the same wherever its iterator comes from.
+test "no objects in loops over iterators" {
+  sources := [
+    ("it: Iterator<Int>", "it", "count_to(3)"),
+    ("h: Holder", "h.it", "Holder.{ it: count_to(3), all: [] }"),
+    ("h: Holder", "h.all[0]", "Holder.{ it: count_to(3), all: [count_to(2)] }"),
+    ("n: Int", "count_to(n)", "4"),
+    ("it: Iterator<Int>", "it.drop(1).take(2)", "count_to(5)"),
+  ]
+  for (param, iterator, argument) in sources {
+    wat := try codegen_harness.user_func_wat(
+      "${start}fn subject(${param}) Int {\n  sum := 0\n  for x, i in ${iterator} {\n    if x == 2 { continue }\n    if x == 7 { break }\n    if x == 9 { return i }\n    sum = sum + x * i\n  }\n  sum\n}\nprintln(subject(${argument}))\n",
+      "subject",
+    )
+    try assert.equal(count(wat, "struct.new"), 0)
+    try assert.equal(count(wat, "call_ref $user__$advance_i64"), 1)
+  }
+}
+
+test "no iterators, items or steps in chains" {
+  wat := try codegen_harness.codegen_src(
+    "${start}for x in count_to(9).map(fn(x) { x + 1 }).filter(fn(x) { x > 2 }).take_while(fn(x) { x < 8 }) {\n  println(x)\n}\n",
+  )
+  functions := typed_functions(wat)
+
+  // Each of the four functions that make an iterator does so once.
+  try assert.equal(
+    functions.map(fn(f) { count(f, "struct.new $user__$Iterator_") }).filter(fn(n) { n > 0 }),
+    [1, 1, 1, 1],
+  )
+  for f in functions {
+    try assert.equal(count(f, "struct.new $user__$IterItem<"), 0)
+    try assert.equal(count(f, "struct.new $user__$UnfoldStep<"), 0)
+  }
+}
+
+test "only the library sees the state of an iterator" {
+  source := "for x in [1] {\n  println(__iterator_state(x))\n}\n"
+  case codegen_harness.codegen_src(source) {
+    .Ok(_) => try assert.fail("a program can call a builtin of the library"),
+    .Err(message) => try assert.str_contains(message, "__iterator_state"),
+  }
+}

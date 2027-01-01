@@ -196,12 +196,13 @@ class Code:
         else:
             forms = dict(let=5, update=6, call=20, leave=.4, branch=4, match=2, take=3, chosen=.4, say=2, stop=.1,
                          keep=3 if s.loop else 0, loop=3 if s.depth < 2 else 0, jump=1 if s.loop else 0)
+        if s.depth > 2:
+            del forms['branch'], forms['match'], forms['take']
         while True:
             form = self.r.choices(list(forms), list(forms.values()))[0]
-            if s.depth > 2 and form in ('branch', 'match', 'take'):
-                continue
             if done := getattr(self, f'do_{form}')(s, ind):
                 return done
+            del forms[form]        # `let` is always possible, so this comes to an end
 
     def named(self, t, s, prefix, a, ind):
         x = self.new(prefix)

@@ -1,0 +1,488 @@
+// A dict that nothing else holds is updated in place. These tests hold a dict in a second place,
+// update it, and look at both.
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+type Ints = Dict<Int, Int>
+
+type Pair = .{ a: Ints, b: Ints, n: Int }
+
+type Nested = .{ pair: Pair, own: Ints }
+
+type Held = { Nothing, One(Ints), WithPair(Pair, Ints) }
+
+shared_by_functions: Ints = numbers(20)
+
+// Small dicts, those that are copied, and those that become a tree when they are shared.
+sizes: Vector<Int> = [0, 1, 7, 8, 9, 16, 17, 100, 1500]
+
+fn numbers(n: Int) Ints {
+  d: Ints = Dict.new()
+  for i in 0..n {
+    d[i * 7] = i
+  }
+  d
+}
+
+fn entries(d: Ints) Vector<(Int, Int)> {
+  collect k, v in d {
+    (k, v)
+  }
+}
+
+fn put(d: Ints, k: Int, v: Int) Ints {
+  d[k] = v
+  d
+}
+
+fn unread(d: Ints) Ints {
+  d[-9] = 9
+  Dict.new()
+}
+
+fn pass(d: Ints) Ints {
+  d
+}
+
+fn put_in_pair(p: Pair, k: Int) Pair {
+  p.a[k] = k
+  p.n = .inc()
+  p
+}
+
+// The same entries as in `numbers`, in a tree whose nodes were changed in place since an older
+// version was dropped.
+fn tree(n: Int) Ints {
+  d := numbers(n)
+  older: Vector<Ints> = []
+  for i in 0..6 {
+    older = [d]
+    d[0] = older.len() + i
+  }
+  for i in 0..n / 3 {
+    d[i * 21] = i * 3
+    d[-1 - i] = i
+    d = .remove(-1 - i)
+  }
+  if n == 0 {
+    d = .remove(0)
+  } else {
+    d[0] = 0
+  }
+  d
+}
+
+// Runs `store`, which keeps the dict that it is given and returns how to get it back. Then
+// changes the dict in each way, and expects that what was kept is still the same.
+fn keeps(store: fn(Ints) fn() Ints) Result<Void, String> {
+  for n in sizes {
+    for start in [numbers, tree] {
+      d := start(n)
+      wanted := entries(d)
+      try assert.equal(wanted, entries(numbers(n)))
+      kept := store(d)
+      d[-1] = 1
+      d[0] = 50
+      d = .remove(7)
+      for i in 0..40 {
+        d[1000003 + i] = i
+      }
+      try assert.equal(entries(kept()), wanted)
+
+      // And the other way around.
+      now := entries(d)
+      again := kept()
+      again[-1] = 2
+      again = .remove(0)
+      try assert.equal(entries(d), now)
+      try assert.equal(entries(kept()), wanted)
+    }
+  }
+  .Ok
+}
+
+// ── What the compiler makes of it ───────────────────────────────────
+fn calls(src: String, runtime_function: String) Result<Bool, String> {
+  wat := try codegen_harness.user_func_wat(src, "f")
+  .Ok(wat.lines().any(fn(line) { line.trim() == "call $rt_dict__${runtime_function}" }))
+}
+
+test "another name" {
+  for n in sizes {
+    a := numbers(n)
+    b := a
+    c := b
+    a[-1] = 1
+    b[-2] = 2
+    try assert.equal(entries(c), entries(numbers(n)))
+    try assert.equal(a.len(), n + 1)
+    try assert.equal(a.has(-2), false)
+    try assert.equal(b.has(-1), false)
+  }
+}
+
+test "records" {
+  try keeps(fn(d) {
+    p := Pair.{ a: d, b: d, n: 0 }
+    fn() { p.b }
+  })
+  for n in sizes {
+    d := numbers(n)
+    p := Pair.{ a: d, b: d, n: 0 }
+    q := p
+    p.a[-1] = 1
+    p = .put_in_pair(-2)
+    try assert.equal(entries(p.b), entries(numbers(n)))
+    try assert.equal(entries(q.a), entries(numbers(n)))
+    try assert.equal(entries(d), entries(numbers(n)))
+    try assert.equal(p.a.len(), n + 2)
+
+    m := Nested.{ pair: q, own: q.a }
+    m.pair.a[-3] = 3
+    m.own[-4] = 4
+    try assert.equal(entries(m.pair.b), entries(numbers(n)))
+    try assert.equal(m.pair.a.has(-4), false)
+    try assert.equal(m.own.has(-3), false)
+    m = .{ pair: .{ a: m.own, b: m.pair.a, n: 1 }, own: m.pair.b }
+    m.own[-5] = 5
+    try assert.equal(m.pair.a.len(), n + 1)
+    try assert.equal(entries(q.b), entries(numbers(n)))
+  }
+}
+
+test "vectors, dicts, tuples and enums" {
+  try keeps(fn(d) {
+    v := [d, d]
+    fn() { v[1] }
+  })
+  try keeps(fn(d) {
+    v: Vector<Ints> = []
+    v = .append(d)
+    fn() { v[0] }
+  })
+  try keeps(fn(d) {
+    outer: Dict<Int, Ints> = Dict.new()
+    outer[1] = d
+    fn() { outer[1].unwrap() }
+  })
+  try keeps(fn(d) {
+    t := (d, 1)
+    fn() { t._0 }
+  })
+  try keeps(fn(d) {
+    e: Held = .WithPair(.{ a: d, b: d, n: 0 }, d)
+    fn() {
+      case e {
+        .Nothing => Dict.new(),
+        .One(x) => x,
+        .WithPair(p, x) => if x.len() % 2 == 0 {
+          p.b
+        } else {
+          x
+        },
+      }
+    }
+  })
+}
+
+test "cells" {
+  try keeps(fn(d) {
+    c := Cell.new(d)
+    fn() { c.get() }
+  })
+  c := Cell.new(numbers(30))
+  before := c.get()
+  c.update(fn(d) { d.set(-1, 1) })
+  c.update(fn(d) { d.set(-2, 1) })
+  try assert.equal(entries(before), entries(numbers(30)))
+  try assert.equal(c.get().len(), 32)
+}
+
+test "closures" {
+  try keeps(fn(d) {
+    fn() { d }
+  })
+  d := numbers(30)
+  grown := fn(k: Int) Int {
+    mine := d
+    mine[k] = k
+    mine.len()
+  }
+  try assert.equal(grown(-1), 31)
+  try assert.equal(grown(-2), 31)
+  try assert.equal(entries(d), entries(numbers(30)))
+}
+
+test "variables of modules" {
+  for i in 0..3 {
+    d := shared_by_functions
+    d[-1] = i
+    d = .remove(0)
+    try assert.equal(entries(shared_by_functions), entries(numbers(20)))
+  }
+}
+
+test "tasks and channels" {
+  try keeps(fn(d) {
+    t := Task.spawn(fn() { d })
+    fn() { t.await() }
+  })
+  for n in sizes {
+    c: Channel<Ints> = Channel.bounded(1)
+    d := numbers(n)
+    try assert.is_true(c.send(d).is_ok())
+    d[-1] = 1
+    got := c.recv().unwrap()
+    got[-2] = 2
+    try assert.equal(got.has(-1), false)
+    try assert.equal(d.has(-2), false)
+
+    // Another task has the dict while this one goes on.
+    t := Task.spawn(fn() {
+      mine := d
+      Task.yield()
+      mine[-3] = 3
+      mine.len()
+    })
+    d[-4] = 4
+    d[-5] = 5
+    try assert.equal(t.await(), n + 2)
+    try assert.equal(d.len(), n + 3)
+  }
+}
+
+test "parameters and results" {
+  for n in sizes {
+    d := numbers(n)
+    try assert.equal(put(d, -1, 1).len(), n + 1)
+    try assert.equal(unread(d).len(), 0)
+    e := pass(d)
+    e[-1] = 1
+    try assert.equal(entries(d), entries(numbers(n)))
+
+    // Twice in one call.
+    both := fn(a: Ints, b: Ints) Int {
+      a[-1] = 1
+      b[-2] = 2
+      a.len() * 10000 + b.len()
+    }
+    try assert.equal(both(d, d), (n + 1) * 10001)
+    try assert.equal(entries(d), entries(numbers(n)))
+    f := put
+    try assert.equal(f(d, -7, 1).len() + f(d, -7, 1).len(), 2 * n + 2)
+    try assert.equal(entries(d), entries(numbers(n)))
+  }
+}
+
+test "a loop goes on over the dict it started with" {
+  for n in sizes {
+    d := numbers(n)
+    seen := 0
+    for k, v in d {
+      d[-1 - k] = v
+      d = .remove(k)
+      seen = .inc()
+    }
+    try assert.equal(seen, n)
+    try assert.equal(
+      entries(d),
+      collect i in 0..n {
+        (-1 - i * 7, i)
+      },
+    )
+  }
+}
+
+test "the keys do not follow the dict" {
+  for n in sizes {
+    d := numbers(n)
+    keys := d.keys()
+    d[-1] = 1
+    d = .remove(0)
+    try assert.equal(
+      keys,
+      collect i in 0..n {
+        i * 7
+      },
+    )
+    keys = .append(3)
+    try assert.equal(d.has(3), false)
+  }
+}
+
+test "entries stay in the order in which they were added" {
+  for n in sizes {
+    // Alone, and with an older version kept at each step.
+    for keep in [false, true] {
+      d := numbers(n)
+      older: Vector<Ints> = []
+      for i in 0..n {
+        if keep and i % 9 == 0 {
+          older = .append(d)
+        }
+        if i % 2 == 0 {
+          d = .remove(i * 7)
+        }
+      }
+      if n > 0 {
+        d[0] = 100
+        d[7] = 200
+      }
+      wanted: Vector<Int> = []
+      for i in 0..n {
+        if i % 2 == 1 {
+          wanted = .append(i * 7)
+        }
+      }
+      if n > 0 {
+        wanted = .append(0)
+        if n == 1 {
+          wanted = .append(7)
+        }
+      }
+      try assert.equal(d.keys(), wanted)
+      try assert.equal(d.len(), wanted.len())
+      for o, i in older {
+        try assert.equal(o.len(), n - (i * 9 + 1) / 2)
+      }
+    }
+  }
+}
+
+test "dicts with another history are equal" {
+  for n in sizes {
+    // Built in place, as a tree, and with removed entries.
+    a := numbers(n)
+    b := numbers(n)
+    old := b
+    b[-1] = 1
+    b = .remove(-1)
+    try assert.is_true(a == b)
+    try assert.is_true(b == old)
+    b[-1] = 1
+    try assert.is_false(a == b)
+  }
+}
+
+test "a dict that was shared once" {
+  d := numbers(3000)
+  old := d
+  d[-1] = 1
+
+  // Long enough for the dict to get back to where it is updated in place.
+  for i in 0..9000 {
+    d[i % 4000 * 7] = -i
+    if i % 5 == 0 {
+      d = .remove(i * 7)
+    }
+  }
+  try assert.equal(entries(old), entries(numbers(3000)))
+  model := numbers(3000)
+  model[-1] = 1
+  for i in 0..9000 {
+    model[i % 4000 * 7] = -i
+    if i % 5 == 0 {
+      model = .remove(i * 7)
+    }
+  }
+  try assert.equal(entries(d), entries(model))
+}
+
+test "growing and shrinking" {
+  d: Dict<String, Int> = Dict.new()
+  for round in 0..3 {
+    for i in 0..500 {
+      d["${i}"] = i + round
+    }
+    for i in 0..500 {
+      if i % 100 != round {
+        d = .remove("${i}")
+      }
+    }
+  }
+  try assert.equal(d.keys(), ["2", "102", "202", "302", "402"])
+  for i in 0..5000 {
+    d["q${i}"] = i
+    d = .remove("q${i - 3}")
+  }
+  try assert.equal(d.keys().len(), 8)
+
+  // The same key comes and goes.
+  n := numbers(1500)
+  for i in 0..20000 {
+    n[-1] = i
+    try assert.equal(n[-1], .Some(i))
+    n = .remove(-1)
+  }
+  try assert.equal(entries(n), entries(numbers(1500)))
+}
+
+test "sets" {
+  a := Set.from_vector([1, 2, 3])
+  b := a
+  a = .insert(4)
+  b = .remove(1)
+  try assert.equal(a.to_vector(), [1, 2, 3, 4])
+  try assert.equal(b.to_vector(), [2, 3])
+  c := a.union(b)
+  a = .remove(2).insert(2)
+  try assert.equal(c.to_vector(), [1, 2, 3, 4])
+  try assert.equal(a.to_vector(), [1, 3, 4, 2])
+}
+
+test "only a dict that is still in use is given up" {
+  alone :=
+    \\fn f(n: Int) Dict<Int, Int> {
+    \\  d: Dict<Int, Int> = Dict.new()
+    \\  for i in 0..n { d[i] = d[i / 2].unwrap_or(0) + 1 }
+    \\  d
+    \\}
+    \\println(f(3).len())
+    \\
+  try assert.is_true(try calls(alone, "set_owned_i64"))
+  try assert.is_false(try calls(alone, "retire"))
+
+  in_record :=
+    \\type R = .{ d: Dict<String, Int>, e: Dict<String, Int>, n: Int }
+    \\fn f(r: R, k: String) R {
+    \\  r.d[k] = r.n
+    \\  r.e = .remove(k)
+    \\  r.n = r.n + 1
+    \\  r
+    \\}
+    \\println(f(.{ d: Dict.new(), e: Dict.new(), n: 1 }, "a").d.len())
+    \\
+  try assert.is_true(try calls(in_record, "set_owned"))
+  try assert.is_true(try calls(in_record, "remove_owned"))
+  try assert.is_false(try calls(in_record, "retire"))
+
+  two_names :=
+    \\fn f(d: Dict<Int, Int>) Int {
+    \\  e := d
+    \\  e[1] = 2
+    \\  d.len() * 10 + e.len()
+    \\}
+    \\println(f(Dict.new()))
+    \\
+  try assert.is_true(try calls(two_names, "retire"))
+}
+
+test "the fields of a record are given up by one call" {
+  src :=
+    \\type R = .{ a: Dict<Int, Int>, b: Dict<Int, Int>, c: Vector<Int>, d: Dict<Int, Int>, e: Vector<Int> }
+    \\fn change(r: R) R {
+    \\  r.a[1] = 1
+    \\  r.b[1] = 1
+    \\  r.c[0] = 1
+    \\  r.d[1] = 1
+    \\  r.e[0] = 1
+    \\  r
+    \\}
+    \\fn f(r: R) Int { change(r).a.len() + change(r).b.len() + r.a.len() + r.b.len() + r.c[0] + r.d.len() + r.e[0] }
+    \\println(f(.{ a: Dict.new(), b: Dict.new(), c: [0], d: Dict.new(), e: [0] }))
+    \\
+  try assert.is_false(try calls(src, "retire"))
+  wat := try codegen_harness.user_func_wat(src, "f")
+  try assert.is_true(wat.contains("call $user__$retire~"))
+}

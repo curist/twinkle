@@ -1,0 +1,3 @@
+println("before")
+xs := [1 << 63, -1]
+println(xs[0] / xs[1])

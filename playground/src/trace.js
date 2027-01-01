@@ -12,7 +12,7 @@ const SOURCE_ROOT = '/input'
 export function toV8Stack(stack) {
   if (/^\s*at .*wasm-function\[/m.test(stack)) return stack
   const lines = stack.split('\n').map((line) => {
-    const m = /^([^@]*)@.*:wasm-function\[(\d+)\]:(0x[0-9a-f]+)$/.exec(line)
+    const m = /^(.*)@.*:wasm-function\[(\d+)\]:(0x[0-9a-f]+)$/.exec(line)
     return m ? `    at ${m[1]} (wasm://wasm/program:wasm-function[${m[2]}]:${m[3]})` : '    at host'
   })
   return ['Error', ...lines].join('\n')
@@ -20,8 +20,9 @@ export function toV8Stack(stack) {
 
 // Safari only gives the names of functions, as the compiler wrote them.
 export function functionNames(stack) {
-  return [...stack.matchAll(/^user__\$f\d+_(\w+?)(?:__\w*)?@/gm)] // without the types a generic function is for
-    .map(([, name]) => (name === '_init' ? '<script>' : name))
+  // `user__$<module>::<name>`, and then `.fn2` for a function without a name or `<Int>` for a copy.
+  return [...stack.matchAll(/^user__\$\S*?::(\$?\w+)(\.fn\d+)?(?:[.<]\S*)?@/gm)]
+    .map(([, name, unnamed]) => (unnamed ? '<closure>' : name === '$init' ? '<script>' : name))
     .filter((name) => name !== 'error')
 }
 

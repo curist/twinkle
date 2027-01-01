@@ -44,7 +44,7 @@ fn calculate(s: String) Result<Int, String> {
   // One extra step with a '+' sentinel flushes the trailing number.
   for i <= n {
     code := if i < n {
-      s.char_code_at(i)
+      s[i].to_int()
     } else {
       '+'
     }
@@ -62,7 +62,7 @@ fn calculate(s: String) Result<Int, String> {
       _ => return .Err("unexpected character"),
     }
 
-    i = i + 1
+    i = .inc()
   }
 
   sum := 0

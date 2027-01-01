@@ -395,6 +395,11 @@ impl TypeChecker {
                             // Only calls of itself give the result, so it never returns one.
                             body_ty = MonoType::Never;
                             self.meta_subst.insert(id, MonoType::Never);
+                        } else if body_ty == MonoType::Never
+                            && self.zonk(&MonoType::MetaVar(id)) != MonoType::MetaVar(id)
+                        {
+                            // The end is never reached, but a `return` before it said what comes back.
+                            body_ty = self.zonk(&MonoType::MetaVar(id));
                         } else {
                             let _ = self.solve_meta(id, body_ty.clone(), decl.body.span);
                         }
@@ -557,9 +562,11 @@ impl TypeChecker {
                 if let Some(val) = value {
                     let _ = self.synth_expr(val);
                 }
-                // Return at top-level is technically invalid but we'll let the
-                // lowerer handle it (it becomes part of __init__)
-                let _ = span;
+                self.errors.push(TypeError::UnsupportedFeature {
+                    feature: "return outside function",
+                    span: *span,
+                    note: "Return statements are only allowed inside functions".to_string(),
+                });
             }
             Stmt::Defer { expr, span } => {
                 let deferred_ty = self.synth_statement(expr).unwrap_or(MonoType::Void);
@@ -892,6 +899,16 @@ impl TypeChecker {
             }
 
             ExprKind::Try { expr: inner } => {
+                if self.current_function_ret.is_none() && !self.in_function {
+                    self.errors.push(TypeError::UnsupportedFeature {
+                        feature: "try outside function",
+                        span: expr.span,
+                        note: "Only the compiler written in Twinkle can end a program at a \
+                               `try`; stage0 needs it inside a function"
+                            .to_string(),
+                    });
+                    return Err(());
+                }
                 // Derive expected inner type from the enclosing function's return type
                 // so that generic MetaVars in the inner call get solved earlier.
                 // e.g. function returns Result<X, ParseError> → inner expected is
@@ -4026,8 +4043,17 @@ impl TypeChecker {
         // mode to surface the existing "needs context" diagnostics.
         let mut had_error = false;
         for arm in deferred_arms {
-            if self.synth_case_arm(arm, &scrut_ty, value_use).is_err() {
+            let Ok(arm_ty) = self.synth_case_arm(arm, &scrut_ty, value_use) else {
                 had_error = true;
+                continue;
+            };
+            let arm_ty = self.zonk(&arm_ty);
+            if arm_ty == MonoType::Never {
+                continue;
+            }
+            match &result_ty {
+                Some(current) => self.unify(&arm_ty, current, arm.span)?,
+                None => result_ty = Some(arm_ty),
             }
         }
 
@@ -4045,6 +4071,36 @@ impl TypeChecker {
             ExprKind::VariantLit { .. } => true,
             ExprKind::RecordLit { name: None, .. } => true,
             ExprKind::Block(block) => Self::block_needs_expected_type(block),
+            // The first branch gives the type to the second one, unless it goes elsewhere.
+            ExprKind::If {
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            } => {
+                Self::case_arm_needs_expected_type(then_branch)
+                    || Self::ends_with_jump(then_branch)
+                        && Self::case_arm_needs_expected_type(else_branch)
+            }
+            ExprKind::Cond { arms } => arms
+                .iter()
+                .find(|arm| !Self::ends_with_jump(&arm.body))
+                .is_some_and(|arm| Self::case_arm_needs_expected_type(&arm.body)),
+            // Its arms can be looked at in any order.
+            ExprKind::Case { arms, .. } => {
+                let mut stay = arms.iter().filter(|arm| !Self::ends_with_jump(&arm.body));
+                stay.clone().next().is_some()
+                    && stay.all(|arm| Self::case_arm_needs_expected_type(&arm.body))
+            }
+            _ => false,
+        }
+    }
+
+    fn ends_with_jump(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Block(block) => matches!(
+                block.stmts.last(),
+                Some(Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. })
+            ),
             _ => false,
         }
     }

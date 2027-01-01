@@ -5,6 +5,7 @@ pub mod lexer;
 pub mod parser;
 pub mod pretty;
 pub mod span;
+mod test_blocks;
 pub mod tokens;
 
 use anyhow::Result;
@@ -263,6 +264,12 @@ fn format_parse_error(registry: &FileRegistry, error: parser::ParseError) -> any
                 format!(
                     "{}:{}:{}: {} '{}' must start with {} letter",
                     file_name, line, col, kind, name, expected
+                )
+            }
+            parser::ParseErrorKind::ExternC => {
+                format!(
+                    "{}:{}:{}: stage0 has no `extern \"c\"`, only the compiler in boot/ does",
+                    file_name, line, col
                 )
             }
             parser::ParseErrorKind::EmptyImportList => {

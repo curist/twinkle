@@ -14,16 +14,31 @@
 //   listDir(path)       -> string[]     (throws on missing)
 //   entryKind(path)     -> "f" | "d" | "o"   (file, directory, anything else)
 //   mkdirp(path)
+//   rename(from, to), remove(path), touch(path)   (optional)
+//   makeTempDir(above), makeTempFile(above) -> string   (optional; the path of a new one in the folder `above`)
+//   removeAll(path)     (optional; also a folder that is not empty, and never what a link leads to)
+//   info(path)          -> { kind: "f" | "d" | "o", size, modified }   (modified in seconds since 1970; the compiler
+//                            needs it to see which files have changed)
+//   runProcess(command, args, { cwd, env })
+//                       -> Promise<{ code, stdout: Uint8Array, stderr: Uint8Array }>
+//                          (optional; rejects if it cannot be started)
 //   readStdin(maxBytes, timeoutMs, runtime)      -> Uint8Array   (sync)
 //   readStdinAsync(maxBytes, timeoutMs, runtime) -> Promise<Uint8Array>
 //   isTerminal(fd, runtime) -> boolean            (fd 0/1/2)
 //   randomI64() -> bigint   (optional: 64 random bits, fit for secrets; without it the
 //                            runtime takes them from globalThis.crypto)
+//   openNet() -> Promise<Net>  (optional: TCP connections, see node_net.mjs; without it
+//                            @std.net fails with an error that says so)
+//   openTests() -> Promise<{ TestProgram }>   (optional, only for `twk test`: see test_process.mjs)
 //
 // The stdin helpers set runtime.stdinEof when the stream reaches EOF.
 
 import { setFlagsFromString } from "node:v8";
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync } from "node:fs";
+import {
+  readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, readSync, statSync, lstatSync, renameSync, rmdirSync,
+  unlinkSync, utimesSync, mkdtempSync, openSync, closeSync,
+} from "node:fs";
+import { constants } from "node:os";
 import { resolve } from "node:path";
 
 // ---------------------------------------------------------------------------
@@ -84,7 +99,17 @@ function isTerminal(fd) {
   return false;
 }
 
+// After a read the system is still asked for more input, which would keep this process from ending after the program.
+function stopStdin() {
+  // Node notices only a little later that a listener is gone.
+  setImmediate(() => {
+    const readers = process.stdin.listenerCount("readable") + process.stdin.listenerCount("data");
+    if (readers === 0) process.stdin.pause();
+  });
+}
+
 function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
+  runtime.stopsStdin ??= runtime.end.onEnd(stopStdin);
   const n = Number(maxBytes);
   const timeout = Number(timeoutMs);
   if (n <= 0) return Promise.resolve(Buffer.alloc(0));
@@ -96,11 +121,17 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     const finish = (chunk) => {
       if (settled) return;
       settled = true;
+      stopWaiting();
+      isOver();
+      resolve(chunk);
+    };
+
+    const stopWaiting = () => {
       if (timer !== null) { clearTimeout(timer); timer = null; }
       process.stdin.removeListener("readable", onReadable);
       process.stdin.removeListener("end", onEnd);
-      resolve(chunk);
     };
+    let isOver = () => {};
 
     const tryRead = () => {
       // read() with no argument returns whatever is buffered (1..any bytes),
@@ -135,8 +166,110 @@ function readStdinTimeoutAsync(maxBytes, timeoutMs, runtime) {
     }
 
     timer = setTimeout(() => finish(Buffer.alloc(0)), Math.max(0, timeout));
-    process.stdin.once("readable", onReadable);
+    // More than once: another task that reads at the same time may have been faster.
+    process.stdin.on("readable", onReadable);
     process.stdin.once("end", onEnd);
+    isOver = runtime.end.onEnd(stopWaiting);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Files and processes
+// ---------------------------------------------------------------------------
+
+const kindOf = (stat) => stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
+
+const temporaryName = (above) => resolve(above, "twinkle_");
+
+function makeTempDir(above) {
+  return mkdtempSync(temporaryName(above));
+}
+
+function makeTempFile(above) {
+  for (;;) {
+    // Somebody may guess the name. That is no use to him, as the file must not be there, not even as a link.
+    const path = temporaryName(above) + Math.random().toString(36).slice(2);
+    try {
+      closeSync(openSync(path, "wx", 0o600));
+      return path;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+}
+
+// Removes what it can, and throws the first error. Its `entry` is what it is about, as a path from `path` on, if that is not `path`
+// itself. The folders that are not empty yet are in a list and not on the stack.
+//
+// JavaScript has no calls that start from an open folder. So somebody who can write in there, and puts a link in place of a folder
+// at the right moment, could lead this elsewhere. Native programs do not have this weakness (tools/native/twinkle_host_temporary.h).
+function removeAll(path) {
+  let first;
+  // What is gone in the meantime is no error, except for `path` itself before anything happened.
+  const attempt = (entry, act) => {
+    try {
+      return act(entry ? `${path}/${entry}` : path);
+    } catch (e) {
+      if (e.code === "ENOENT" || first) return;
+      first = Object.assign(e, { entry });
+    }
+  };
+  // True for a folder that has to be emptied first.
+  const isFull = (at) => {
+    if (!lstatSync(at).isDirectory()) {
+      unlinkSync(at);
+      return false;
+    }
+    try {
+      rmdirSync(at);
+      return false;
+    } catch (e) {
+      if (e.code === "ENOTEMPTY" || e.code === "EEXIST") return true;
+      throw e;
+    }
+  };
+  const folders = [];
+  const enter = (entry) => folders.push({ entry, names: attempt(entry, (at) => readdirSync(at)) ?? [] });
+
+  lstatSync(path);
+  if (attempt("", isFull)) enter("");
+  while (folders.length) {
+    const { entry, names } = folders.at(-1);
+    if (names.length) {
+      const next = entry ? `${entry}/${names.pop()}` : names.pop();
+      if (attempt(next, isFull)) enter(next);
+    } else {
+      attempt(entry, (at) => rmdirSync(at));
+      folders.pop();
+    }
+  }
+  if (first) throw first;
+}
+
+async function runProcess(command, args, options, end) {
+  // Only now, since hardly any program needs it, and loading it takes a while.
+  const { spawn } = await import("node:child_process");
+  return new Promise((resolve, reject) => {
+    if (end.reached) return;
+    const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    const stdout = [], stderr = [];
+    child.stdout?.on("data", (chunk) => stdout.push(chunk));
+    child.stderr?.on("data", (chunk) => stderr.push(chunk));
+    child.on("error", reject);
+    // The other program goes on without this one, as after any other program that started it and ended.
+    const isOver = end.onEnd(() => {
+      child.unref();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    });
+    child.on("close", (code, signal) => {
+      isOver();
+      resolve({
+        code: signal ? 128 + constants.signals[signal] : code,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr),
+      });
+    });
   });
 }
 
@@ -151,15 +284,33 @@ export const nodeHost = {
   writeBytes(path, bytes) { writeFileSync(path, bytes); },
   exists(path) { return existsSync(path); },
   listDir(path) { return readdirSync(path); },
-  entryKind(path) {
-    const stat = statSync(path, { throwIfNoEntry: false });
-    return stat?.isFile() ? "f" : stat?.isDirectory() ? "d" : "o";
-  },
+  entryKind(path) { return kindOf(statSync(path, { throwIfNoEntry: false })); },
   mkdirp(path) { mkdirSync(path, { recursive: true }); },
+  rename(from, to) { renameSync(from, to); },
+  remove(path) { (lstatSync(path).isDirectory() ? rmdirSync : unlinkSync)(path); },
+  makeTempDir,
+  makeTempFile,
+  removeAll,
+  touch(path) {
+    const now = new Date();
+    utimesSync(path, now, now);
+  },
+  info(path) {
+    const stat = statSync(path);
+    return { kind: kindOf(stat), size: stat.size, modified: Math.floor(stat.mtimeMs / 1000) };
+  },
+  runProcess,
   readStdin: readStdinTimeout,
   readStdinAsync: readStdinTimeoutAsync,
   isTerminal,
+  // Loaded only for programs that use it, since each start of twk would take longer otherwise.
+  async openNet() { return (await import("./node_net.mjs")).openNet(); },
+  // The same, for `twk test`.
+  async openTests() { return await import("./test_process.mjs"); },
 };
+
+/** Tells a `twk` that `twk test` started that it is there to run tests, see test_process.mjs. */
+export const TEST_PROCESS_VARIABLE = "TWK_TEST_PROCESS";
 
 // 128 MB, the size tools/deno_v8_flags gives the Deno builds.
 const WASM_STACK_KB = 131072;

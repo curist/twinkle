@@ -8,11 +8,15 @@
 //! used by module_compiler for builds. Single-document analysis (no imports)
 //! remains self-contained here.
 
+use @std.json.{Json}
+
+use compiler.imports
+use compiler.query.analysis_diag.{AnalysisDiag}
 use compiler.query.analyze
 use compiler.query.cache
+use compiler.query.files
 use compiler.query.progress.{ProgressSink}
 use compiler.query.stage_runner
-use lib.json.{Json}
 use lib.query.keys
 use lib.source.diagnostics.{
   DiagKind, Severity, captured_rebind_title, has_errors, imported_rebind_title, missing_import_title,
@@ -44,10 +48,18 @@ pub type WorkspaceAnalysisResult = .{
   cache: cache.Store,
   diagnostics: Vector<Diagnostic>,
   diagnostics_by_uri: Vector<DiagnosticGroup>,
-  // The modules of the program, if all of them could be read and parsed.
+  // The modules of the programs, if all of them could be read and parsed.
   modules: Vector<String>?,
 }
 
+/// `entries` are the files that programs start from.
+pub type Workspace = .{
+  entries: Vector<String>,
+  project_root: String,
+  open_documents: Vector<DocumentInput>,
+}
+
+/// One file of a workspace.
 pub type WorkspaceInput = .{
   entry_uri: String,
   project_root: String,
@@ -58,7 +70,7 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
   source_hash := keys.hash_text(input.text)
   runner := stage_runner.new(input.uri, source_hash, 0, 0, false)
   base := analyze.with_base_env(store)
-  parsed_out := stage_runner.parse(runner, base.store, input.text, 0)
+  parsed_out := runner.parse(base.store, input.text, 0)
   cur_cache := parsed_out.store
   parsed := parsed_out.value
   parse_diags := input.convert_diagnostics("parse", parsed.diagnostics)
@@ -67,7 +79,8 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
     return .{ cache: cur_cache, diagnostics: parse_diags }
   }
 
-  resolved_out := stage_runner.resolve(runner, cur_cache, parsed, base.env)
+  numbered := runner.give_ids(cur_cache, parsed, base.env)
+  resolved_out := runner.resolve(numbered, parsed, base.env)
   cur_cache = resolved_out.store
   resolved := resolved_out.value
 
@@ -78,7 +91,7 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
     }
   }
 
-  checked_out := stage_runner.typecheck(runner, cur_cache, parsed, resolved, false)
+  checked_out := runner.typecheck(cur_cache, parsed, resolved, false)
   cur_cache = checked_out.store
   checked := checked_out.value
 
@@ -89,52 +102,63 @@ pub fn analyze_document(store: cache.Store, input: DocumentInput) AnalysisResult
     }
   }
 
-  cur_cache = cache.set_module_hash(cur_cache, input.uri, keys.module_hash(source_hash, 0))
+  cur_cache = .set_module_hash(input.uri, keys.module_hash(source_hash, 0))
   .{ cache: cur_cache, diagnostics: parse_diags }
 }
 
-/// Parse-only single-document analysis. Unlike `analyze_document` this stops
-/// after parsing, so it never emits the false resolve/typecheck diagnostics that
-/// single-file analysis produces for any document with `use` imports. Used by the
-/// LSP edit tier, where only syntactic errors are reliably correct without the
-/// import closure.
-pub fn analyze_parse(store: cache.Store, input: DocumentInput) AnalysisResult {
-  source_hash := keys.hash_text(input.text)
-  runner := stage_runner.new(input.uri, source_hash, 0, 0, false)
-  parsed_out := stage_runner.parse(runner, store, input.text, 0)
-  parsed := parsed_out.value
-  .{ cache: parsed_out.store, diagnostics: input.convert_diagnostics("parse", parsed.diagnostics) }
+/// The errors of the syntax of an open file. It stops after parsing, so it never tells of names or types that only the imports
+/// explain. The tree goes into the store, where the analysis of the program finds it.
+pub fn analyze_parse(store: cache.Store, input: DocumentInput, project_root: String) AnalysisResult {
+  id := case identity.from_file_uri(input.uri) {
+    .Ok(found) => found,
+    .Err(_) => identity.from_path(input.uri),
+  }
+  canonical := imports.canonical_module_path(id.path, imports.make_canonical_roots(project_root))
+
+  case files.parse_one(store, canonical, input.text) {
+    .Ok((store, parsed)) => .{
+      cache: store,
+      diagnostics: input.convert_diagnostics("parse", parsed.diagnostics),
+    },
+    // The analysis of the program tells it.
+    .Err(_) => .{ cache: store, diagnostics: [] },
+  }
+}
+
+/// The workspace that starts from the file alone.
+fn alone(input: WorkspaceInput) Workspace {
+  .{
+    entries: [input.entry_uri],
+    project_root: input.project_root,
+    open_documents: input.open_documents,
+  }
 }
 
 pub fn analyze_workspace(store: cache.Store, input: WorkspaceInput) WorkspaceAnalysisResult {
-  analyze_workspace_with_progress(store, input, .None, fn() { false })
+  analyze_programs(store, input.alone(), .None, fn() { false })
 }
 
-/// Progress-aware variant of `analyze_workspace`. When `progress` is `.Some`,
-/// each analyzed module emits coarse stage events through the sink. The plain
-/// `analyze_workspace` delegates here with `.None`.
+/// The errors of all programs that start from the entries. Their modules are found once and checked once, so the number of
+/// entries makes hardly a difference. When `progress` is `.Some`, each module emits coarse stage events through the sink.
 ///
 /// When `is_outdated` turns true, the analysis ends early. Its diagnostics are then incomplete, but
 /// its cache lets the next analysis go on from there.
-pub fn analyze_workspace_with_progress(
+pub fn analyze_programs(
   store: cache.Store,
-  input: WorkspaceInput,
+  input: Workspace,
   progress: ProgressSink?,
   is_outdated: fn() Bool,
 ) WorkspaceAnalysisResult {
-  entry_id := case identity.from_file_uri(input.entry_uri) {
-    .Ok(id) => id,
-    .Err(err) => {
-      diags := [synthetic_diagnostic(input.entry_uri, .None, "source", err)]
+  nowhere: Vector<Diagnostic> = []
+  entries: Vector<identity.SourceIdentity> = []
 
-      return .{
-        cache: store,
-        diagnostics: diags,
-        diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-        modules: .None,
-      }
-    },
+  for uri in input.entries {
+    case identity.from_file_uri(uri) {
+      .Ok(id) => entries = .append(id),
+      .Err(err) => nowhere = .append(synthetic_diagnostic(uri, .None, "source", err)),
+    }
   }
+
   docs: Vector<overlay.OverlayDocument> = []
 
   for doc in input.open_documents {
@@ -150,19 +174,22 @@ pub fn analyze_workspace_with_progress(
   state_base := analyze
     .new_state(base.env, base.store, ov, input.project_root)
     .with_end(is_outdated)
+  state_base = .with_wanted(
+    docs.map(fn(d) { imports.canonical_module_path(d.identity.path, state_base.canonical_roots) }),
+  )
   state := case progress {
     .Some(sink) => state_base.with_progress(sink),
     .None => state_base,
   }
-  result := analyze.analyze_module(entry_id, base.env, state)
+  result := analyze.analyze_modules(entries, base.env, state)
   diags := dedupe_diagnostics(
-    convert_analysis_diags(result.diagnostics.concat(result.program_errors)),
+    nowhere.concat(convert_analysis_diags(result.diagnostics.concat(result.program_errors))),
   )
   .{
     cache: result.state.cache,
     diagnostics: diags,
     diagnostics_by_uri: group_diagnostics(diags, input.open_documents),
-    modules: if result.state.is_discovered {
+    modules: if result.state.is_discovered and nowhere.len() == 0 {
       .Some(result.state.inputs.keys())
     } else {
       .None
@@ -191,13 +218,13 @@ fn dedupe_diagnostics(diags: Vector<Diagnostic>) Vector<Diagnostic> {
 
 pub fn diagnostic_key(d: Diagnostic) String {
   span_key := case d.span {
-    .Some(s) => "${s.start}:${s.end}",
+    .Some(s) => "${s.start()}:${s.end()}",
     .None => "none",
   }
   "${d.uri}|${d.stage}|${span_key}|${d.message}"
 }
 
-fn convert_analysis_diags(diags: Vector<analyze.AnalysisDiag>) Vector<Diagnostic> {
+fn convert_analysis_diags(diags: Vector<AnalysisDiag>) Vector<Diagnostic> {
   collect d in diags {
     Diagnostic.{
       uri: d.identity.uri,
@@ -263,8 +290,10 @@ fn kind_to_message(kind: DiagKind) String {
       .StringConcatOperator(_) => "cannot concatenate strings with `+`",
       .TryOperandError(_) => "try requires Option or Result",
       .TryReturnMismatch(d) => "try on ${d.expected_kind}: function must return ${d.expected_kind}",
+      .TryWithoutError(_) => "try on Option at the top level: use `.ok_or(\"...\")` to say what is wrong",
       .CannotInterpolate(d) => "cannot interpolate: ${d.reason}",
-      .DeferDiverge(_) => "defer body cannot diverge",
+      .ErrorWithoutText(d) => "the error of this `try` has no text: ${d.reason}",
+      .DeferDiverge(_) => "a `defer` has to end, and this one never does",
       .InvalidControlFlow(d) => d.message,
       .CompilerBug(d) => "compiler bug: ${d.message}",
       .ReservedTypeName(d) => "type name '${d.name}' is reserved",

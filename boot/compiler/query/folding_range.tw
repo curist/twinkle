@@ -38,10 +38,10 @@ fn import_ranges(items: Vector<ast.Item>) Vector<FoldingRange> {
     case item {
       .Use(decl) => case run_start {
         .None => {
-          run_start = .Some(decl.span.start)
-          run_end = .Some(decl.span.end)
+          run_start = .Some(decl.span.start())
+          run_end = .Some(decl.span.end())
         },
-        .Some(_) => run_end = .Some(decl.span.end),
+        .Some(_) => run_end = .Some(decl.span.end()),
       },
       _ => case run_start {
         .Some(s) => {
@@ -77,12 +77,12 @@ fn ranges_from_item(item: ast.Item) Vector<FoldingRange> {
   case item {
     .Function(decl) => {
       result: Vector<FoldingRange> = [
-        .{ start: decl.span.start, end: decl.span.end, kind: .Region },
+        .{ start: decl.span.start(), end: decl.span.end(), kind: .Region },
       ]
       result.concat(ranges_from_block(decl.body))
     },
-    .Type(decl) => [.{ start: decl.span.start, end: decl.span.end, kind: .Region }],
-    .ExternFunction(decl) => [.{ start: decl.span.start, end: decl.span.end, kind: .Region }],
+    .Type(decl) => [.{ start: decl.span.start(), end: decl.span.end(), kind: .Region }],
+    .ExternFunction(decl) => [.{ start: decl.span.start(), end: decl.span.end(), kind: .Region }],
     .ExternType(_) => [],
     .Use(_) => [],
     .Stmt(stmt) => ranges_from_stmt(stmt),
@@ -108,7 +108,7 @@ fn ranges_from_stmt(stmt: ast.Stmt) Vector<FoldingRange> {
     .Let(s) => ranges_from_expr(s.value),
     .LetPattern(s) => ranges_from_expr(s.value),
     .For(s) => {
-      result: Vector<FoldingRange> = [.{ start: s.span.start, end: s.span.end, kind: .Region }]
+      result: Vector<FoldingRange> = [.{ start: s.span.start(), end: s.span.end(), kind: .Region }]
       result.concat(ranges_from_block(s.body))
     },
     .Return(s) => case s.value {
@@ -130,13 +130,13 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
   case expr.kind {
     .BlockExpr(block) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
       result.concat(ranges_from_block(block))
     },
     .If(condition, then_block, else_expr) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
       result = .concat(ranges_from_expr(condition))
       result = .concat(ranges_from_block(then_block))
@@ -148,7 +148,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
     },
     .Case(scrutinee, arms, _) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
       result = .concat(ranges_from_expr(scrutinee))
 
@@ -160,7 +160,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
     },
     .Cond(arms) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
 
       for arm in arms {
@@ -171,19 +171,19 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
     },
     .Closure(_, _, body) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
       result.concat(ranges_from_block(body))
     },
     .Collect(c) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
       result.concat(ranges_from_block(c.body))
     },
     .Array(elems) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
 
       for elem in elems {
@@ -194,7 +194,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
     },
     .Tuple(elems) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
 
       for elem in elems {
@@ -205,7 +205,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
     },
     .Record(entries) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
 
       for entry in entries {
@@ -219,7 +219,7 @@ fn ranges_from_expr(expr: ast.Expr) Vector<FoldingRange> {
     },
     .NamedRecord(_, entries) => {
       result: Vector<FoldingRange> = [
-        .{ start: expr.span.start, end: expr.span.end, kind: .Region },
+        .{ start: expr.span.start(), end: expr.span.end(), kind: .Region },
       ]
 
       for entry in entries {

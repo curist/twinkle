@@ -73,7 +73,7 @@ fn strip_newline(s: String) String {
   line := s.split("\n")[0]
 
   if line.ends_with("\r") {
-    line.substring(0, line.char_len() - 1)
+    line.slice(0, line.len() - 1)
   } else {
     line
   }
@@ -140,17 +140,72 @@ fn underline_len(reg: registry.FileRegistry, s: Span) Int {
   }
 }
 
+// ── Parts of a report ─────────────────────────────────────────────────
+
+/// The first line, such as `error: message`.
+pub fn headline(config: RenderConfig, severity: ReportSeverity, title: String) String {
+  word := severity_label(severity)
+  colored := case severity {
+    .Error => bold_red(config, word),
+    .Warning => bold_yellow(config, word),
+  }
+  "${colored}: ${bold(config, title)}"
+}
+
+/// A part of a line of source: `width` characters from `column` on.
+pub type Excerpt = .{ text: String, line: Int, column: Int, width: Int }
+
+// The name of the file above the source, one position left of the gutter.
+fn place_lines(config: RenderConfig, pad: String, file: String, line: Int, column: Int) Vector<
+  String,
+> {
+  ["${pad}--> ${file}:${line}:${column}", cyan(config, "${pad} |")]
+}
+
+// The line of source and what underlines it.
+fn underlined(config: RenderConfig, pad: String, at: Excerpt, label: String?, is_primary: Bool) Vector<
+  String,
+> {
+  number := pad_left(at.line.to_string(), pad.len())
+  carets := repeat_str(
+    if is_primary {
+      "^"
+    } else {
+      "-"
+    },
+    at.width,
+  )
+  text := case label {
+    .Some(l) => "${carets} ${l}",
+    .None => carets,
+  }
+  styled := if is_primary {
+    bold_red(config, text)
+  } else {
+    text
+  }
+  [
+    "${cyan(config, "${number} |")} ${strip_newline(at.text)}",
+    "${cyan(config, "${pad} |")} ${repeat_str(" ", at.column - 1)}${styled}",
+  ]
+}
+
+/// One place in the source, in the same form as in a report.
+pub fn excerpt(config: RenderConfig, file: String, at: Excerpt) Vector<String> {
+  pad := repeat_str(" ", digit_count(at.line))
+  lines := place_lines(config, pad, file, at.line, at.column)
+  for line in underlined(config, pad, at, .None, true) {
+    lines = .append(line)
+  }
+  lines
+}
+
 // ── Public render API ─────────────────────────────────────────────────
 pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) String {
   lines: Vector<String> = []
 
   // ── 1. Severity header ────────────────────────────────────────────
-  sev_str := severity_label(report.severity)
-  sev_colored := case report.severity {
-    .Error => bold_red(config, sev_str),
-    .Warning => bold_yellow(config, sev_str),
-  }
-  lines = .append("${sev_colored}: ${bold(config, report.title)}")
+  lines = .append(headline(config, report.severity, report.title))
 
   // ── 2. Source context (only when labels are present) ─────────────
   case find_primary(report.labels) {
@@ -158,7 +213,7 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
     .Some(pl) => case reg.line_col(pl.span) {
       .None => {},
       .Some(primary_lc) => {
-        fname := case reg.file_name(pl.span.file_id) {
+        fname := case reg.file_name(pl.span.file_id()) {
           .Some(n) => n,
           .None => "<unknown>",
         }
@@ -166,11 +221,7 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
         gutter_w := digit_count(max_line)
         pad := repeat_str(" ", gutter_w)
 
-        // Location line: one position left of the gutter `|`
-        lines = .append("${pad}--> ${fname}:${primary_lc.line}:${primary_lc.column}")
-
-        // Opening gutter separator
-        lines = .append(cyan(config, "${pad} |"))
+        lines = .concat(place_lines(config, pad, fname, primary_lc.line, primary_lc.column))
 
         // Each label: source line + underline
         prev_line := 0
@@ -187,31 +238,13 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
                 }
 
                 prev_line = lc.line
-                line_str := strip_newline(line_raw)
-                num_str := pad_left(lc.line.to_string(), gutter_w)
-                lines = .append("${cyan(config, "${num_str} |")} ${line_str}")
-
-                // Underline below the source line
-                col_zero := lc.column - 1
-                ulen := underline_len(reg, l.span)
-                underline_char := if l.is_primary {
-                  "^"
-                } else {
-                  "-"
+                at := Excerpt.{
+                  text: line_raw,
+                  line: lc.line,
+                  column: lc.column,
+                  width: underline_len(reg, l.span),
                 }
-                carets := repeat_str(underline_char, ulen)
-                label_suffix := case l.label {
-                  .Some(lbl) => " ${lbl}",
-                  .None => "",
-                }
-                caret_str := "${carets}${label_suffix}"
-                styled_caret := if l.is_primary {
-                  bold_red(config, caret_str)
-                } else {
-                  caret_str
-                }
-                spacing := repeat_str(" ", col_zero)
-                lines = .append("${cyan(config, "${pad} |")} ${spacing}${styled_caret}")
+                lines = .concat(underlined(config, pad, at, l.label, l.is_primary))
               },
             },
           }
@@ -232,4 +265,269 @@ pub fn render(report: Report, reg: registry.FileRegistry, config: RenderConfig) 
   }
 
   lines.join("\n")
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use lib.source.span
+
+fn no_color() RenderConfig {
+  .{ color: false }
+}
+
+fn with_color() RenderConfig {
+  .{ color: true }
+}
+
+fn make_reg(name: String, source: String) registry.FileRegistry {
+  reg := registry.empty()
+  reg.add_file(name, source)
+  reg
+}
+
+fn primary(s: span.Span, lbl: String?) SpanLabel {
+  .{ span: s, label: lbl, is_primary: true }
+}
+
+fn secondary(s: span.Span, lbl: String?) SpanLabel {
+  .{ span: s, label: lbl, is_primary: false }
+}
+
+fn sp(start: Int, end: Int) span.Span {
+  span.new(0, start, end)
+}
+
+fn lines(parts: Vector<String>) String {
+  parts.join("\n")
+}
+
+test "error header only, no labels" {
+  reg := registry.empty()
+  report := Report.{ severity: .Error, title: "something went wrong", labels: [], help_lines: [] }
+  out := render(report, reg, no_color())
+  try assert.equal(out, "error: something went wrong")
+}
+
+test "warning header only, no labels" {
+  reg := registry.empty()
+  report := Report.{ severity: .Warning, title: "unused value", labels: [], help_lines: [] }
+  out := render(report, reg, no_color())
+  try assert.equal(out, "warning: unused value")
+}
+
+test "error with primary span, no color" {
+  // "foo" is at bytes 8..11 in "let x = foo"
+  source := "let x = foo"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Error,
+    title: "undefined variable `foo`",
+    labels: [primary(sp(8, 11), .None)],
+    help_lines: [],
+  }
+  out := render(report, reg, no_color())
+  expected := lines([
+    "error: undefined variable `foo`",
+    " --> test.tw:1:9",
+    "  |",
+    "1 | let x = foo",
+    "  |         ^^^",
+  ])
+  try assert.equal(out, expected)
+}
+
+test "primary span with inline label, no color" {
+  source := "let x = foo"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Error,
+    title: "undefined variable",
+    labels: [primary(sp(8, 11), .Some("not found"))],
+    help_lines: [],
+  }
+  out := render(report, reg, no_color())
+  expected := lines([
+    "error: undefined variable",
+    " --> test.tw:1:9",
+    "  |",
+    "1 | let x = foo",
+    "  |         ^^^ not found",
+  ])
+  try assert.equal(out, expected)
+}
+
+test "warning with primary span and help line, no color" {
+  // "bar" is at bytes 8..11 in "use lib.bar"
+  source := "use lib.bar"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Warning,
+    title: "unused import `bar`",
+    labels: [primary(sp(8, 11), .None)],
+    help_lines: ["run `twk lint --fix-unused-imports` to remove automatically"],
+  }
+  out := render(report, reg, no_color())
+  expected := lines([
+    "warning: unused import `bar`",
+    " --> test.tw:1:9",
+    "  |",
+    "1 | use lib.bar",
+    "  |         ^^^",
+    "  = help: run `twk lint --fix-unused-imports` to remove automatically",
+  ])
+  try assert.equal(out, expected)
+}
+
+test "help line without labels" {
+  reg := registry.empty()
+  report := Report.{
+    severity: .Error,
+    title: "some error",
+    labels: [],
+    help_lines: ["try something else"],
+  }
+  out := render(report, reg, no_color())
+  expected := lines(["error: some error", "  = help: try something else"])
+  try assert.equal(out, expected)
+}
+
+test "primary and secondary span, no color" {
+  // "let x = 1\nlet x = 2"
+  //  0123456789 0123456789
+  // first x at byte 4, second x at byte 14 (after '\n' at byte 9)
+  source := "let x = 1\nlet x = 2"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Error,
+    title: "duplicate binding `x`",
+    labels: [
+      primary(sp(14, 15), .Some("duplicate")),
+      secondary(sp(4, 5), .Some("first defined here")),
+    ],
+    help_lines: [],
+  }
+  out := render(report, reg, no_color())
+  expected := lines([
+    "error: duplicate binding `x`",
+    " --> test.tw:2:5",
+    "  |",
+    "2 | let x = 2",
+    "  |     ^ duplicate",
+    "1 | let x = 1",
+    "  |     - first defined here",
+  ])
+  try assert.equal(out, expected)
+}
+
+test "gutter widens for two-digit line numbers" {
+  // Build a 10-line source; each "line N\n" is 7 bytes (N=1..9), last is 7 chars.
+  source := "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10"
+  reg := make_reg("test.tw", source)
+
+  // "line" on line 10 starts at byte 63, ends at byte 67
+  report := Report.{
+    severity: .Error,
+    title: "error on last line",
+    labels: [primary(sp(63, 67), .None)],
+    help_lines: [],
+  }
+  out := render(report, reg, no_color())
+
+  // Two-digit gutter: pad = "  " (two spaces)
+  try assert.is_true(out.contains("  --> test.tw:10:1"))
+  try assert.is_true(out.contains("10 | line 10"))
+  try assert.is_true(out.contains("   | ^^^^"))
+}
+
+test "error header contains bold-red ANSI code when color enabled" {
+  reg := registry.empty()
+  report := Report.{ severity: .Error, title: "something", labels: [], help_lines: [] }
+  out := render(report, reg, with_color())
+
+  // Bold-red escape for severity label
+  try assert.is_true(out.contains("\e[31;1merror\e[0m"))
+
+  // Bold escape for title
+  try assert.is_true(out.contains("\e[1msomething\e[0m"))
+}
+
+test "warning header contains bold-yellow ANSI code when color enabled" {
+  reg := registry.empty()
+  report := Report.{ severity: .Warning, title: "heads up", labels: [], help_lines: [] }
+  out := render(report, reg, with_color())
+  try assert.is_true(out.contains("\e[33;1mwarning\e[0m"))
+}
+
+test "gutter uses cyan ANSI code when color enabled" {
+  source := "let x = 1"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Error,
+    title: "err",
+    labels: [primary(sp(0, 3), .None)],
+    help_lines: [],
+  }
+  out := render(report, reg, with_color())
+
+  // Gutter lines (separator | and source |) should use cyan
+  try assert.is_true(out.contains("\e[36m"))
+}
+
+test "primary underline uses bold-red ANSI when color enabled" {
+  source := "let x = 1"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Error,
+    title: "err",
+    labels: [primary(sp(0, 3), .None)],
+    help_lines: [],
+  }
+  out := render(report, reg, with_color())
+  try assert.is_true(out.contains("\e[31;1m^^^"))
+}
+
+test "no ANSI codes when color disabled" {
+  source := "let x = 1"
+  reg := make_reg("test.tw", source)
+  report := Report.{
+    severity: .Error,
+    title: "err",
+    labels: [primary(sp(0, 3), .None)],
+    help_lines: ["check this"],
+  }
+  out := render(report, reg, no_color())
+  try assert.is_false(out.contains("\e["))
+}
+
+test "CRLF line endings do not leak \\r into rendered output" {
+  // Source with Windows-style line endings
+  source := "let x = 1\r\nlet y = 2"
+  reg := make_reg("test.tw", source)
+
+  // Span covers "let" on line 1 (bytes 0..3)
+  report := Report.{
+    severity: .Error,
+    title: "err",
+    labels: [primary(sp(0, 3), .None)],
+    help_lines: [],
+  }
+  out := render(report, reg, no_color())
+  try assert.is_false(out.contains("\r"))
+  try assert.is_true(out.contains("let x = 1"))
+}
+
+test "zero-width span renders at least one caret" {
+  source := "foo()"
+  reg := make_reg("test.tw", source)
+
+  // Empty span at byte 3 (the opening paren position)
+  report := Report.{
+    severity: .Error,
+    title: "err",
+    labels: [primary(sp(3, 3), .None)],
+    help_lines: [],
+  }
+  out := render(report, reg, no_color())
+  try assert.is_true(out.contains("^"))
 }
