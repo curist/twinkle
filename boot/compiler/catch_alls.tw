@@ -333,10 +333,14 @@ fn taken_within(ctx: Ctx, pattern: Pattern, left: Vector<MissingPattern>, ty: Mo
   constructor := try constructors.find(fn(c) { c.kind == .Variant(name) })
   within := collect p in left {
     case p {
-      .Variant(v) => if v.name == name and v.payloads.len() == 1 {
-        v.payloads[0]
-      } else {
-        continue
+      // None is listed if it is `Void`.
+      .Variant(v) => case v.payloads.first() {
+        .Some(payload) => if v.name == name {
+          payload
+        } else {
+          continue
+        },
+        .None => continue,
       },
       _ => continue,
     }

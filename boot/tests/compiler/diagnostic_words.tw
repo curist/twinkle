@@ -36,8 +36,8 @@ fn samples(decls: Vector<TypeDecl>, name: String, ty: TypeExpr) Vector<String>!S
         }),
       ),
     ),
-    .Applied(path, _) => if path.segments == ["Vector"] {
-      .Ok(["[]", "[\"some ${name}\"]"])
+    .Applied(path, args) => if path.segments == ["Vector"] {
+      .Ok(["[]", "[${(try samples(decls, name, args[0]))[0]}]"])
     } else {
       .Err("no sample for the generic type of `${name}`")
     },
@@ -52,10 +52,17 @@ fn samples(decls: Vector<TypeDecl>, name: String, ty: TypeExpr) Vector<String>!S
         ["shape", ".Vector(shape)", ".Void", ".Bool", ".MetaVar(5)", ".ExternRef(.{ id: 7 })"],
       ),
       "MissingArms" => .Ok(["missing"]),
+      "BitsOfBools" => .Ok(["bits([\"|\"])", "bits([\"&\", \"^\"])"]),
       other => case decls.find(fn(d) { d.name == other }) {
         .Some(decl) => samples_of_type(decls, decl),
         .None => .Err("no sample for the type `${other}` of `${name}`"),
       },
+    },
+    .Tuple(parts) => {
+      written := collect part in parts {
+        (try samples(decls, name, part))[0]
+      }
+      .Ok(["(${written.join(", ")})"])
     },
     _ => .Err("no sample for the type of `${name}`"),
   }
@@ -149,6 +156,7 @@ test "every diagnostic has the same words in an editor and on the command line" 
   exit_code := try run_in_compiler(
     \\use @std.proc
     \\use compiler.mono_type.{MonoType}
+    \\use lib.source.bits_of_bools.{BitOperator, BitsOfBools}
     \\use lib.source.diagnostics.{DiagKind}
     \\use lib.source.missing_arms.{MissingArms}
     \\use tests.helpers.wording
@@ -158,6 +166,9 @@ test "every diagnostic has the same words in an editor and on the command line" 
     \\missing := MissingArms.{
     \\  patterns: [.Bool(true), .Any], has_more: false, gives_value: false, has_error: true,
     \\  start: 0, open: 1, close: 2, arm_starts: [], comma_at: .None,
+    \\}
+    \\fn bits(operators: Vector<String>) BitsOfBools {
+    \\  .{ span: next_place(), is_in_and: false, operators: operators.map(fn(text) { BitOperator.{ text, after: 0, before: 1 } }) }
     \\}
     \\kinds: Vector<DiagKind> = [
     \\  ${made.join(",\n  ")},

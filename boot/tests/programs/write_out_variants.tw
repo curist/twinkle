@@ -111,6 +111,24 @@ test "inside of the only payload" {
   )
 }
 
+test "a payload that other arms look into" {
+  text := fn(pattern: String) {
+    "${types}fn f(c: Code?) Int {\n  case c {\n    .Some(.Add) => 1,\n    ${pattern} => 0,\n  }\n}\n"
+  }
+  try assert.equal(try after(text("§_")), text(".Some(_) | .None"))
+}
+
+test "not while another file is not checked" {
+  kinds := "pub type Kind = { A, B }\n"
+  text := "use kinds.{Kind}\n\nfn f(k: Kind) Int {\n  case k {\n    .A => 1,\n    _ => 0,\n  }\n}\n"
+  state := quick_fixes.server_with([("kinds.tw", kinds), ("main.tw", text)])
+  try assert.equal((try quick_fixes.offered(state, "main.tw", text, "_ =>")).len(), 1)
+  state = quick_fixes.change(state, "kinds.tw", "pub type Kind = { A, B, C }\n")
+  try assert.equal((try quick_fixes.offered(state, "main.tw", text, "_ =>")).len(), 0)
+  found := try quick_fixes.offered(quick_fixes.settle(state), "main.tw", text, "_ =>")
+  try assert.str_contains(found[0].text, ".B | .C => 0")
+}
+
 test "as the other arms write the names, and with the built-in enums" {
   try assert_arms(
     ["Code.Add => 1", "§_ => 0"],
