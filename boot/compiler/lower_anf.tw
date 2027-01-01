@@ -1229,7 +1229,7 @@ test "binop add" {
 }
 
 test "unop neg" {
-  body := try anf_body("fn f() Int { -5 }")
+  body := try anf_body("fn f(n: Int) Int { -n }")
   try assert.equal(count_lets(body), 1)
   op := try nth_op(body, 0).ok_or("no op")
 
