@@ -34,13 +34,13 @@ pub fn is_empty<C>(v: View<C>) Bool {
 
 /// Element at the window-relative index, trapping on out-of-bounds. Reads
 /// directly through the backing's `IndexRead`. Backs the `IndexRead` contract.
-pub fn at<C: IndexRead<E>, E>(v: View<C>, i: Int) E {
+pub fn at<C: IndexRead<E>, E>(v: View<C>, index: Int) E {
   // The backing goes on outside of the window, so it cannot be left to check this.
-  if i < 0 or i >= v.count {
-    error("index ${i} out of bounds for length ${v.count}")
+  if index < 0 or index >= v.count {
+    error("index ${index} out of bounds for length ${v.count}")
   }
 
-  v.source.at(v.start + i)
+  v.source.at(v.start + index)
 }
 
 /// First element, or .None if the window is empty.
@@ -92,9 +92,9 @@ pub fn drop_last<C>(v: View<C>) View<C> {
 /// forgiving `drop_first` / `drop_last` behavior. For example `v.slice(-5, 3)`
 /// becomes `v.slice(0, 3)`, `v.slice(2, 999)` becomes `v.slice(2, v.len())`, and a
 /// reversed range like `v.slice(8, 3)` becomes an empty window.
-pub fn slice<C>(v: View<C>, a: Int, b: Int) View<C> {
-  start := a.clamp(0, v.count)
-  end := b.clamp(start, v.count)
+pub fn slice<C>(v: View<C>, start: Int, end: Int) View<C> {
+  start = .clamp(0, v.count)
+  end = .clamp(start, v.count)
   v.start = v.start + start
   v.count = end - start
   v

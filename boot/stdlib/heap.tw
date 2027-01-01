@@ -13,10 +13,10 @@ type Tree<T> = { Empty, Node(T, Vector<Tree<T>>) }
 
 pub type Pop<T> = .{ value: T, rest: Heap<T> }
 
-/// Empty heap ordered by `cmp`. The element for which `cmp` returns `.Lt`
+/// Empty heap ordered by `compare`. The element for which `compare` returns `.Lt`
 /// against all others is dequeued first.
-pub fn new<T>(cmp: fn(T, T) Order) Heap<T> {
-  Heap.{ root: .Empty, cmp, size: 0 }
+pub fn new<T>(compare: fn(T, T) Order) Heap<T> {
+  Heap.{ root: .Empty, cmp: compare, size: 0 }
 }
 
 /// Empty min-heap ordered by the `Ord` contract (`a.compare(b)`). For a
@@ -27,8 +27,8 @@ pub fn new_ord<T: Ord>() Heap<T> {
 
 /// Build a heap from a vector by inserting each element (O(n), since each
 /// pairing-heap insert is amortized O(1)).
-pub fn from_vector<T>(xs: Vector<T>, cmp: fn(T, T) Order) Heap<T> {
-  h := new(cmp)
+pub fn from_vector<T>(xs: Vector<T>, compare: fn(T, T) Order) Heap<T> {
+  h := new(compare)
   for x in xs {
     h = .push(x)
   }
@@ -137,8 +137,8 @@ pub fn pop<T>(h: Heap<T>) Pop<T>? {
 
 /// Combine two heaps into one (amortized O(1)). Uses the left heap's
 /// comparator; pass heaps built with the same ordering.
-pub fn merge<T>(a: Heap<T>, b: Heap<T>) Heap<T> {
-  a.root = meld(a.cmp, a.root, b.root)
-  a.size = a.size + b.size
+pub fn merge<T>(a: Heap<T>, other: Heap<T>) Heap<T> {
+  a.root = meld(a.cmp, a.root, other.root)
+  a.size = a.size + other.size
   a
 }

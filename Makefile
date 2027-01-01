@@ -84,9 +84,10 @@ seed-test:
 mistakes-test: target/twk
 	python3 tools/compiler_mistakes_test.py
 
-# The examples of the documentation compile, with the target/twk that exists.
+# The examples of the documentation compile, with the target/twk that exists, and its tables have the names of the library.
 doc-examples:
 	python3 tools/check_doc_examples.py
+	python3 tools/check_api_names.py
 
 # Random programs with a known outcome (tools/program_fuzz/README.md), for the target/twk that
 # exists. Example: make fuzz FUZZ_FLAGS="--seconds 600"

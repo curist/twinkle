@@ -1,7 +1,7 @@
 # Names of arguments, and default values of fields
 
 **Status:** built: both parts in the compiler, the formatter, the linter, the editor, the grammars and stage0. Our own code does not use them yet: the seed does not know them. What is
-left are a new seed, [better names in the library](#names-in-the-library), and the lint `unnamed-bool`, which exists and is off.
+left are a new seed, and the lint `unnamed-bool`, which exists and is off.
 
 **Decided** by the author:
 
@@ -123,8 +123,7 @@ anybody noticing. We do not need it much: the compiler names every call that bro
 function or a field. Fields of records have been part of an interface all along, and nobody declares two names for those.
 
 What A costs is that the names of the library become part of it. About one in ten of its public functions has a parameter with a name of one letter, mostly because there is
-nothing to say (`a.min(b)`). A few should get better names first: `new_s` in `String.replace`, `k` and `v` in `Dict.set`, `a` and `b` in
-`View.slice`, which are `start` and `end` for `Vector`.
+nothing to say (`a.min(b)`). Others [got better names](#names-in-the-library) before programs could use the old ones.
 
 C can come later and breaks nothing. If a name for the caller reads badly inside, `old := each` in the first line does it until then.
 
@@ -403,7 +402,7 @@ They are independent of each other, and names are the larger gain: they help in 
 ## Names in the library
 
 Names of parameters are now part of the interface of the library. The author agrees to change them where that is better in the long run, and to learn
-from other languages which short names are conventions. The conventions and the table are **proposed**.
+from other languages which short names are conventions. The rules and the table follow from that, and the library has these names now.
 
 ### What others do
 
@@ -429,13 +428,10 @@ So a short name is common for what a function does to every kind of value, and w
 
 ### Our conventions
 
-1. **The same thing has the same name everywhere.** This counts more than the other rules.
-2. **A short name stays if several other languages have it and there is nothing to confuse:** `f`, `pred`, `n` for how many, `a` and `b` for two of the same kind, `x` and `y` for
-   numbers, `s` for a text, `sep`, `init`, and `xs` for a receiver. `err` belongs to them, since the variant is called `Err`.
-3. **A word where arguments can be confused at the call,** or where it tells a unit: `old` and `new`, `start` and `end`, `min` and `max`, `key` and `value`, `max_bytes`.
-4. **No short form of our own:** not `new_s`, `da`, `repl`, `cond_e`.
+They are in [library-style.md](../library-style.md), for everybody who writes a library. In short: the same thing has the same name everywhere. A short name stays if it is a convention in
+several languages. There is a word where arguments can be confused, and no short form of our own. The rows below have the numbers of its rules.
 
-### What changes
+### What changed
 
 | Function | Old | New | Rule |
 | --- | --- | --- | --- |
@@ -475,7 +471,7 @@ Each one can be merged alone.
    in both orders, each message. One deliberate mistake for each: an order that is not kept, a name that is ignored.
 2. (done) **Names in the tools:** tree-sitter (the author runs its tests), signature help, completion, rename over files, hints.
 3. **stage0** reads names (done). Then a new seed (`make pin-seed`), and after that `boot/` can use them.
-4. **Names of the library:** the [table above](#names-in-the-library), before programs use the old ones.
+4. (done) **Names of the library:** the [table above](#names-in-the-library), before programs use the old ones.
 5. **`unnamed-bool`** in the linter (done, off), and its fix over `boot/`. After that it is on.
 6. (done) **Defaults in the compiler:** declaration, hidden functions, literals, cycles, fingerprint, hover, formatter, tree-sitter, spec. Tests: effects and their order, `Cell.new` apart for each record, generic records, private functions in defaults from another module, a
    change of a default without checking other modules again.
@@ -488,8 +484,7 @@ In the order of importance, each with a proposed answer.
 1. **Should names fill the fields of a last record?** Proposed: no, `.{ }` stays.
 2. **Is a default only for options?** Proposed: as advice in the documentation, and not as a rule. The compiler cannot know it.
 3. **Should `unnamed-bool` be on from the start?** Proposed: yes, once our code follows it, which its fix does.
-4. **Which names of the library change?** Proposed: those in the [table](#names-in-the-library).
-5. **Can the receiver be named in `String.replace(s: text, ..)`?** Proposed: yes, since it is a parameter like the others there.
+4. **Can the receiver be named in `String.replace(s: text, ..)`?** Proposed: yes, since it is a parameter like the others there.
 
 ## Sources
 

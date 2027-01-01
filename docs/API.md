@@ -34,16 +34,16 @@ Shorthand: `T?` is equivalent to `Option<T>`.
 | `.is_none()` | `fn<T>(opt: Option<T>) Bool` | True when `opt` is `None` |
 | `.unwrap()` | `fn<T>(opt: Option<T>) T` | Extract `Some(v)`; traps if `opt` is `None` |
 | `.unwrap_or(default)` | `fn<T>(opt: Option<T>, default: T) T` | Extract `Some(v)` or return `default` |
-| `.unwrap_or_else(f)` | `fn<T>(opt: Option<T>, f: fn() T) T` | Extract `Some(v)` or lazily compute a default |
+| `.unwrap_or_else(default)` | `fn<T>(opt: Option<T>, default: fn() T) T` | Extract `Some(v)` or lazily compute a default |
 | `.map(f)` | `fn<T, U>(opt: Option<T>, f: fn(T) U) Option<U>` | Transform `Some(v)` into `Some(f(v))`; leaves `None` unchanged |
 | `.and_then(f)` | `fn<T, U>(opt: Option<T>, f: fn(T) Option<U>) Option<U>` | Chain Option-producing steps without nesting |
 | `.flatten()` | `fn<T>(opt: Option<Option<T>>) Option<T>` | Remove one level of nested `Option` |
 | `.filter(pred)` | `fn<T>(opt: Option<T>, pred: fn(T) Bool) Option<T>` | Keep `Some(v)` only when `pred(v)` is true |
 | `.or_some(other)` | `fn<T>(opt: Option<T>, other: Option<T>) Option<T>` | Return `opt` if it is `Some`, otherwise return `other` |
-| `.or_else(f)` | `fn<T>(opt: Option<T>, f: fn() Option<T>) Option<T>` | Return `opt` if it is `Some`, otherwise lazily compute another option |
+| `.or_else(other)` | `fn<T>(opt: Option<T>, other: fn() Option<T>) Option<T>` | Return `opt` if it is `Some`, otherwise lazily compute another option |
 | `.inspect(f)` | `fn<T>(opt: Option<T>, f: fn(T) Void) Option<T>` | Run `f(v)` for `Some(v)` and return the original option |
 | `.ok_or(err)` | `fn<T, E>(opt: T?, err: E) Result<T, E>` | Convert to Result: `Some(v)` → `Ok(v)`, `None` → `Err(err)` |
-| `.ok_or_else(f)` | `fn<T, E>(opt: T?, f: fn() E) Result<T, E>` | Lazy variant — `f()` is only called when `opt` is `None` |
+| `.ok_or_else(err)` | `fn<T, E>(opt: T?, err: fn() E) Result<T, E>` | Lazy variant — `err()` is only called when `opt` is `None` |
 | `.transpose()` | `fn<T, E>(opt: Option<Result<T, E>>) Result<Option<T>, E>` | Convert `Option<Result<T,E>>` into `Result<Option<T>,E>` |
 | `.to_string()` | `fn<T: Stringify>(opt: Option<T>) String` | Witnesses `Stringify`: `Some(v)` → `Some(<v>)`, `None` → `None`; enables `${opt}` interpolation |
 
@@ -72,7 +72,7 @@ Supports `try` sugar — `v := try expr` extracts the `Ok` value or propagates t
 | `.is_err()` | `fn<T, E>(res: Result<T, E>) Bool` | True when `res` is `Err` |
 | `.unwrap()` | `fn<T, E: Stringify>(res: Result<T, E>) T` | Extract `Ok(v)`; traps with the error value if `res` is `Err(e)` |
 | `.unwrap_or(default)` | `fn<T, E>(res: Result<T, E>, default: T) T` | Extract `Ok(v)` or return `default` |
-| `.unwrap_or_else(f)` | `fn<T, E>(res: Result<T, E>, f: fn(E) T) T` | Extract `Ok(v)` or map the error to a fallback value |
+| `.unwrap_or_else(default)` | `fn<T, E>(res: Result<T, E>, default: fn(E) T) T` | Extract `Ok(v)` or map the error to a fallback value |
 | `.map(f)` | `fn<T, U, E>(res: Result<T, E>, f: fn(T) U) Result<U, E>` | Transform `Ok(v)` into `Ok(f(v))`; leaves `Err(e)` unchanged |
 | `.map_err(f)` | `fn<T, E, F>(res: Result<T, E>, f: fn(E) F) Result<T, F>` | Transform `Err(e)` into `Err(f(e))`; leaves `Ok(v)` unchanged |
 | `.and_then(f)` | `fn<T, U, E>(res: Result<T, E>, f: fn(T) Result<U, E>) Result<U, E>` | Chain Result-producing steps without nested Results |
@@ -87,10 +87,10 @@ Mutable reference cell for imperative state.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `Cell.new` | `fn<T>(v: T) Cell<T>` | Create a cell containing `v` |
-| `.get()` | `fn<T>(c: Cell<T>) T` | Read current value |
-| `.set(v)` | `fn<T>(c: Cell<T>, v: T) Void` | Overwrite value |
-| `.update(f)` | `fn<T>(c: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate, and be short: where others change the cell all the time, a slow `f` can be too late again and again. It is a runtime error if `f` changes `c` itself, also through another function |
+| `Cell.new` | `fn<T>(value: T) Cell<T>` | Create a cell containing `value` |
+| `.get()` | `fn<T>(cell: Cell<T>) T` | Read current value |
+| `.set(value)` | `fn<T>(cell: Cell<T>, value: T) Void` | Overwrite value |
+| `.update(f)` | `fn<T>(cell: Cell<T>, f: fn(T) T) T` | Replace the value by `f(value)` in one step, and return the new one: `id := next.update(fn(n) { n + 1 })`. If another task changes the cell meanwhile, `f` runs again, so it should only calculate, and be short: where others change the cell all the time, a slow `f` can be too late again and again. It is a runtime error if `f` changes `cell` itself, also through another function |
 
 ### `Task<T>`
 
@@ -137,7 +137,7 @@ Typed channel for passing values between tasks. A send or a receive that has to 
 |----------|-----------|-------------|
 | `Channel.new` | `fn<T>() Channel<T>` | Unbuffered rendezvous channel (a send and a receive hand off directly) |
 | `Channel.bounded` | `fn<T>(capacity: Int) Channel<T>` | Buffered channel with a fixed capacity; `capacity >= 1` (0 or negative traps — use `Channel.new()` for unbuffered) |
-| `.send(v)` | `fn<T>(ch: Channel<T>, value: T) Result<Void, SendError>` | Send `value`, suspending under backpressure; returns `.Err(.Closed)` if the channel closes before delivery |
+| `.send(value)` | `fn<T>(ch: Channel<T>, value: T) Result<Void, SendError>` | Send `value`, suspending under backpressure; returns `.Err(.Closed)` if the channel closes before delivery |
 | `.recv()` | `fn<T>(ch: Channel<T>) T?` | Receive the next value, or `.None` once the channel is closed and drained |
 | `.close()` | `fn<T>(ch: Channel<T>) Void` | Close the channel; closing an already-closed channel is a no-op |
 
@@ -151,7 +151,7 @@ Record with fields `{ start: Int, end: Int, step: Int }`. Iterable in `for` loop
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `range` | `fn(n: Int) Range` | Range `[0, n)` with step 1 |
+| `range` | `fn(end: Int) Range` | Range `[0, end)` with step 1 |
 | `range_from` | `fn(start: Int, end: Int) Range` | Range `[start, end)` with step 1 |
 | `range_step` | `fn(start: Int, end: Int, step: Int) Range` | Range with custom step |
 
@@ -205,7 +205,7 @@ names.sort_by(String.compare)
 |----------|-----------|-------------|
 | `Int.min` | `fn(a: Int, b: Int) Int` | The smaller of two integers |
 | `Int.max` | `fn(a: Int, b: Int) Int` | The larger of two integers |
-| `Int.clamp` | `fn(n: Int, lo: Int, hi: Int) Int` | Clamp `n` into the inclusive range `[lo, hi]` (assumes `lo <= hi`) |
+| `Int.clamp` | `fn(n: Int, min: Int, max: Int) Int` | Clamp `n` into the inclusive range `[min, max]` (assumes `min <= max`) |
 | `Int.inc` | `fn(n: Int) Int` | Add one to an integer |
 | `Int.dec` | `fn(n: Int) Int` | Subtract one from an integer |
 | `Int.abs` | `fn(n: Int) Int` | Absolute value (`abs(min_i64)` overflows, matching two's-complement) |
@@ -267,7 +267,7 @@ else gives the same result everywhere: arithmetic, `sqrt`, rounding, and how a `
 | `Float.to_string` | `fn(f: Float) String` | Shortest digits that read back as the same value, as in JavaScript: `1e21`, `NaN`, `Infinity`. Negative zero gives `0` |
 | `Float.to_fixed` | `fn(f: Float, digits: Int) String` | Format with exactly `digits` decimal places, rounded to nearest, with halves toward +∞. What is rounded is the number that `to_string` prints, so `1.45.to_fixed(1)` is `1.5`. Negative `digits` clamp to 0; NaN and the infinities give `NaN`, `Infinity` and `-Infinity` |
 | `Bool.to_string` | `fn(b: Bool) String` | Convert `Bool` to `String` |
-| `Void.to_string` | `fn(v: Void) String` | `{}`, so the text of `.Ok` for a `Result<Void, E>` is `Ok({})` |
+| `Void.to_string` | `fn(_v: Void) String` | `{}`, so the text of `.Ok` for a `Result<Void, E>` is `Ok({})` |
 | `String.to_string` | `fn(s: String) String` | Identity (returns input) |
 | `Int.from_string` | `fn(s: String) Option<Int>` | Parse decimal digits with an optional `+` or `-`; `None` for anything else, also for spaces and for a number that does not fit in `Int` |
 | `Float.from_string` | `fn(s: String) Option<Float>` | Parse a whole string as a decimal number. Spaces around it and `Infinity` are accepted. `.None` if it is empty or not a number, `NaN` included |
@@ -283,8 +283,8 @@ else gives the same result everywhere: arithmetic, `sqrt`, rounding, and how a `
 | `Float.min` | `fn(a: Float, b: Float) Float` | Lesser float, lowered to native `f64.min` |
 | `Float.max` | `fn(a: Float, b: Float) Float` | Greater float, lowered to native `f64.max` |
 | `Float.round` | `fn(f: Float) Float` | Round to nearest integer with halves toward +∞, matching JS `Math.round` |
-| `Float.is_nan` | `fn(f: Float) Bool` | Whether `f` is NaN |
-| `Float.is_finite` | `fn(f: Float) Bool` | Whether `f` is finite (neither NaN nor an infinity) |
+| `Float.is_nan` | `fn(x: Float) Bool` | Whether `x` is NaN |
+| `Float.is_finite` | `fn(x: Float) Bool` | Whether `x` is finite (neither NaN nor an infinity) |
 | `Float.sin` / `cos` / `tan` | `fn(x: Float) Float` | Trigonometric functions, radians (host `Math.*`) |
 | `Float.asin` / `acos` / `atan` | `fn(x: Float) Float` | Inverse trigonometric functions, radians (host `Math.*`) |
 | `Float.atan2` | `fn(y: Float, x: Float) Float` | Quadrant-aware arc-tangent (host `Math.atan2`) |
@@ -298,8 +298,8 @@ else gives the same result everywhere: arithmetic, `sqrt`, rounding, and how a `
 | `Float.pow` | `fn(base: Float, exp: Float) Float` | Exponentiation (host `Math.pow`) |
 | `Float.sign` | `fn(x: Float) Float` | Floating-point sign: -1.0, 0.0, -0.0, 1.0, or NaN (host `Math.sign`) |
 | `Float.fround` | `fn(x: Float) Float` | Round to nearest 32-bit float value (host `Math.fround`) |
-| `String.from_byte` | `fn(b: Byte) Option<String>` | Single-char string from byte value (ASCII range) |
-| `String.from_code_point` | `fn(n: Int) Option<String>` | String from Unicode code point (full range) |
+| `String.from_byte` | `fn(byte: Byte) Option<String>` | Single-char string from byte value (ASCII range) |
+| `String.from_code_point` | `fn(code: Int) Option<String>` | String from Unicode code point (full range) |
 
 Conversion functions can be used as first-class function references (e.g. `nums.map(Int.to_string)`). The dot-call form `.to_string()` also works on values directly.
 
@@ -317,7 +317,7 @@ Primitive type representing a single byte (0–255). Returned by string indexing
 | `Byte.from_int` | `fn(n: Int) Option<Byte>` | Convert integer in range 0..255 to `Byte` |
 | `Byte.to_string` | `fn(b: Byte) String` | Convert byte to string representation |
 | `Byte.compare` | `fn(a: Byte, b: Byte) Order` | Compare two bytes by numeric value |
-| `.in_range(lo, hi)` | `fn(b: Byte, lo: Int, hi: Int) Bool` | Whether byte is in the inclusive ASCII range `[lo, hi]` |
+| `.in_range(min, max)` | `fn(b: Byte, min: Int, max: Int) Bool` | Whether byte is in the inclusive ASCII range `[min, max]` |
 | `.is_upper()` | `fn(b: Byte) Bool` | Whether byte is an ASCII uppercase letter |
 | `.is_lower()` | `fn(b: Byte) Bool` | Whether byte is an ASCII lowercase letter |
 | `.is_digit()` | `fn(b: Byte) Bool` | Whether byte is an ASCII decimal digit |
@@ -340,12 +340,12 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.len()` | `fn(s: String) Int` | Length in **bytes** |
 | `.is_empty()` | `fn(s: String) Bool` | Whether the string has no bytes |
 | `s[i]` | — | Byte at byte offset `i` (returns `Byte`, traps on OOB) |
-| `.get(i)` | `fn(s: String, i: Int) Option<Byte>` | Safe byte lookup at byte offset |
+| `.get(index)` | `fn(s: String, index: Int) Option<Byte>` | Safe byte lookup at byte offset |
 | `.slice(start, end)` | `fn(s: String, start: Int, end: Int) String` | Substring by **byte offsets** `[start, end)`. Out-of-range indices are clamped to `[0, len]`. Traps if a clamped index falls mid-codepoint. Also written `s[start..end]` (the `Sliceable` contract) |
-| `.concat(other)` | `fn(s: String, other: String) String` | Concatenate two strings |
+| `.concat(b)` | `fn(a: String, b: String) String` | Concatenate two strings |
 | `.utf8_bytes()` | `fn(s: String) Vector<Byte>` | Copy string bytes into a vector |
 | `String.from_utf8` | `fn(bytes: Vector<Byte>) Option<String>` | Validate UTF-8 and create string |
-| `String.from_byte` | `fn(b: Byte) Option<String>` | Create a one-character string from an ASCII byte; returns `None` for non-ASCII bytes |
+| `String.from_byte` | `fn(byte: Byte) Option<String>` | Create a one-character string from an ASCII byte; returns `None` for non-ASCII bytes |
 
 ### Prelude (auto-imported, no import needed)
 
@@ -365,7 +365,7 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 | `.strip_prefix(prefix)` | `fn(s: String, prefix: String) Option<String>` | Remove prefix and return remainder, or `None` |
 | `.strip_suffix(suffix)` | `fn(s: String, suffix: String) Option<String>` | Remove suffix and return remainder, or `None` |
 | `.count(needle)` | `fn(s: String, needle: String) Int` | Count non-overlapping occurrences of `needle` |
-| `.replace(old, new)` | `fn(s: String, old: String, new_s: String) String` | Replace all non-overlapping occurrences |
+| `.replace(old, new)` | `fn(s: String, old: String, new: String) String` | Replace all non-overlapping occurrences |
 | `.repeat(n)` | `fn(s: String, n: Int) String` | Concatenate `n` copies (`n <= 0` yields `""`) |
 | `.pad_start(width, fill)` | `fn(s: String, width: Int, fill: String) String` | Left-pad to `width` characters with single-character `fill`; unchanged when already wide enough or `fill` is empty |
 | `.pad_end(width, fill)` | `fn(s: String, width: Int, fill: String) String` | Right-pad to `width` characters with single-character `fill`; unchanged when already wide enough or `fill` is empty |
@@ -378,7 +378,7 @@ Strings are immutable, UTF-8 encoded, and GC-managed. String interpolation: `"he
 |--------|-----------|-------------|
 | `.chars()` | `fn(s: String) Iterator<String>` | Iterate Unicode scalars (each as a 1–4 byte `String`) |
 | `.char_len()` | `fn(s: String) Int` | Number of Unicode scalars |
-| `.code_point_at(i)` | `fn(s: String, i: Int) Option<Int>` | Code point at **scalar index** `i` (O(n)) |
+| `.code_point_at(index)` | `fn(s: String, index: Int) Option<Int>` | Code point at **scalar index** `index` (O(n)) |
 | `.graphemes()` | `fn(s: String) Iterator<String>` | Iterate extended grapheme clusters (user-perceived characters). Handles combining marks, ZWJ emoji sequences, and regional indicator flags via a simplified UAX #29 implementation. |
 
 **Iteration:** `for b in s { ... }` iterates **bytes** (`b: Byte`). Use `for ch in s.chars() { ... }` to iterate Unicode scalars, or `for g in s.graphemes() { ... }` for user-perceived characters (grapheme clusters).
@@ -391,16 +391,16 @@ Persistent vector with structural sharing. Literal syntax: `[1, 2, 3]`.
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `.len()` | `fn<T>(v: Vector<T>) Int` | Number of elements |
-| `.is_empty()` | `fn<T>(v: Vector<T>) Bool` | Whether the vector has no elements |
-| `.append(elem)` | `fn<T>(v: Vector<T>, elem: T) Vector<T>` | Append element, return new vector. O(log n) amortized, effectively constant with the tail buffer |
-| `.get(i)` | `fn<T>(v: Vector<T>, i: Int) Option<T>` | Safe index lookup. O(log n) |
-| `.set(i, val)` | `fn<T>(v: Vector<T>, i: Int, val: T) Option<Vector<T>>` | Safe update at index. O(log n) |
-| `.concat(other)` | `fn<T>(v: Vector<T>, other: Vector<T>) Vector<T>` | Concatenate two vectors structurally. O(log n), sharing both operands' trees |
-| `.slice(start, end)` | `fn<T>(v: Vector<T>, start: Int, end: Int) Vector<T>` | Subvector `[start, end)`. O(log n), sharing the source tree except boundary spines. Traps unless `0 <= start <= end <= len`; `String.slice` clamps instead. Also written `v[start..end]` (the `Sliceable` contract) |
-| `.gather(idx)` | `fn<T>(xs: Vector<T>, idx: Vector<Int>) Vector<T>` | Bulk index: `result[k] = xs[idx[k]]`, length `idx.len()`. Traps on OOB index. Permute/select/duplicate in one op |
+| `.len()` | `fn<T>(xs: Vector<T>) Int` | Number of elements |
+| `.is_empty()` | `fn<T>(xs: Vector<T>) Bool` | Whether the vector has no elements |
+| `.append(value)` | `fn<T>(xs: Vector<T>, value: T) Vector<T>` | Append element, return new vector. O(log n) amortized, effectively constant with the tail buffer |
+| `.get(index)` | `fn<T>(xs: Vector<T>, index: Int) Option<T>` | Safe index lookup. O(log n) |
+| `.set(index, value)` | `fn<T>(xs: Vector<T>, index: Int, value: T) Option<Vector<T>>` | Safe update at index. O(log n) |
+| `.concat(b)` | `fn<T>(a: Vector<T>, b: Vector<T>) Vector<T>` | Concatenate two vectors structurally. O(log n), sharing both operands' trees |
+| `.slice(start, end)` | `fn<T>(xs: Vector<T>, start: Int, end: Int) Vector<T>` | Subvector `[start, end)`. O(log n), sharing the source tree except boundary spines. Traps unless `0 <= start <= end <= len`; `String.slice` clamps instead. Also written `xs[start..end]` (the `Sliceable` contract) |
+| `.gather(indices)` | `fn<T>(xs: Vector<T>, indices: Vector<Int>) Vector<T>` | Bulk index: `result[k] = xs[indices[k]]`, length `indices.len()`. Traps on OOB index. Permute/select/duplicate in one op |
 | `.map(f)` | `fn<A,B>(xs: Vector<A>, f: fn(A) B) Vector<B>` | Transform each element |
-| `.filter(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Vector<A>` | Keep elements where `f` returns true |
+| `.filter(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Vector<A>` | Keep elements where `pred` returns true |
 | `.fold(init, f)` | `fn<A,B>(xs: Vector<A>, init: B, f: fn(B,A) B) B` | Left fold |
 | `.first()` | `fn<A>(xs: Vector<A>) Option<A>` | First element, or `.None` if empty |
 | `.last()` | `fn<A>(xs: Vector<A>) Option<A>` | Last element, or `.None` if empty |
@@ -409,18 +409,18 @@ Persistent vector with structural sharing. Literal syntax: `[1, 2, 3]`.
 | `.pop()` | `fn<T>(xs: Vector<T>) (T, Vector<T>)?` | `.Some((last, rest))`, or `.None` when empty — the last element together with the vector without it |
 | `.take(n)` | `fn<A>(xs: Vector<A>, n: Int) Vector<A>` | First `n` elements; clamps negative counts to zero and too-large counts to length |
 | `.drop(n)` | `fn<A>(xs: Vector<A>, n: Int) Vector<A>` | Skip first `n` elements; clamps negative counts to zero and too-large counts to length |
-| `.take_while(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Vector<A>` | Longest prefix whose elements satisfy `f` |
-| `.drop_while(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Vector<A>` | Suffix after the prefix whose elements satisfy `f` |
+| `.take_while(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Vector<A>` | Longest prefix whose elements satisfy `pred` |
+| `.drop_while(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Vector<A>` | Suffix after the prefix whose elements satisfy `pred` |
 | `.find_map(f)` | `fn<A,B>(xs: Vector<A>, f: fn(A) Option<B>) Option<B>` | First `.Some` produced by `f`, short-circuiting |
-| `.count_where(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Int` | Count elements satisfying `f` |
-| `.zip_with(other, f)` | `fn<A,B,C>(a: Vector<A>, b: Vector<B>, f: fn(A,B) C) Vector<C>` | Combine elementwise, stopping at the shorter input |
+| `.count_where(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Int` | Count elements satisfying `pred` |
+| `.zip_with(b, f)` | `fn<A,B,C>(a: Vector<A>, b: Vector<B>, f: fn(A,B) C) Vector<C>` | Combine elementwise, stopping at the shorter input |
 | `.chunks(size)` | `fn<T>(xs: Vector<T>, size: Int) Vector<View<Vector<T>>>` | Non-overlapping zero-copy windows over the vector; invalid sizes return empty |
 | `.windows(size)` | `fn<T>(xs: Vector<T>, size: Int) Vector<View<Vector<T>>>` | Sliding zero-copy windows over the vector; invalid or too-large sizes return empty |
-| `.find(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Option<A>` | First element matching predicate |
-| `.any(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Bool` | True if any element matches |
-| `.all(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Bool` | True if all elements match |
-| `.contains(elem)` | `fn<A>(xs: Vector<A>, elem: A) Bool` | True if `elem` is in the vector |
-| `.position(f)` | `fn<A>(xs: Vector<A>, f: fn(A) Bool) Option<Int>` | Index of first element matching predicate |
+| `.find(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Option<A>` | First element matching predicate |
+| `.any(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Bool` | True if any element matches |
+| `.all(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Bool` | True if all elements match |
+| `.contains(value)` | `fn<A>(xs: Vector<A>, value: A) Bool` | True if `value` is in the vector |
+| `.position(pred)` | `fn<A>(xs: Vector<A>, pred: fn(A) Bool) Option<Int>` | Index of first element matching predicate |
 | `.flat_map(f)` | `fn<A,B>(xs: Vector<A>, f: fn(A) Vector<B>) Vector<B>` | Map each element to a vector and flatten |
 | `.compact()` | `fn<A>(xs: Vector<Option<A>>) Vector<A>` | Drop `.None` entries and unwrap `.Some` values |
 | `.dedup()` | `fn<A: Eq>(xs: Vector<A>) Vector<A>` | Remove adjacent duplicate elements |
@@ -428,15 +428,15 @@ Persistent vector with structural sharing. Literal syntax: `[1, 2, 3]`.
 | `.intersperse(sep)` | `fn<A>(xs: Vector<A>, sep: A) Vector<A>` | Insert `sep` between elements |
 | `.reverse()` | `fn<A>(xs: Vector<A>) Vector<A>` | Reverse order |
 | `.sort()` | `fn<T: Ord>(xs: Vector<T>) Vector<T>` | Return a new sorted vector using the `Ord` contract (e.g. `nums.sort()`) |
-| `.sort_by(cmp)` | `fn<T>(xs: Vector<T>, cmp: fn(T,T) Order) Vector<T>` | Return a new sorted vector using comparator (e.g. `xs.sort_by(Int.compare)`) |
+| `.sort_by(compare)` | `fn<T>(xs: Vector<T>, compare: fn(T,T) Order) Vector<T>` | Return a new sorted vector using comparator (e.g. `xs.sort_by(Int.compare)`) |
 | `.join(sep)` | `fn(xs: Vector<String>, sep: String) String` | Join strings with separator |
-| `Vector.make` | `fn<T>(size: Int, fill: T) Vector<T>` | Create vector of `size` filled with `fill` |
+| `Vector.make` | `fn<T>(len: Int, value: T) Vector<T>` | Create vector of `len` filled with `value` |
 | `.sum()` | `fn(xs: Vector<Int>) Int` | Sum of elements; `0` for an empty vector |
 | `.product()` | `fn(xs: Vector<Int>) Int` | Product of elements; `1` for an empty vector |
 | `.min()` | `fn<T: Ord>(xs: Vector<T>) Option<T>` | Least element by the `Ord` contract; `.None` when empty |
 | `.max()` | `fn<T: Ord>(xs: Vector<T>) Option<T>` | Greatest element by the `Ord` contract; `.None` when empty |
-| `.min_by(cmp)` | `fn<T>(xs: Vector<T>, cmp: fn(T,T) Order) Option<T>` | Least element by comparator; `.None` when empty |
-| `.max_by(cmp)` | `fn<T>(xs: Vector<T>, cmp: fn(T,T) Order) Option<T>` | Greatest element by comparator; `.None` when empty |
+| `.min_by(compare)` | `fn<T>(xs: Vector<T>, compare: fn(T,T) Order) Option<T>` | Least element by comparator; `.None` when empty |
+| `.max_by(compare)` | `fn<T>(xs: Vector<T>, compare: fn(T,T) Order) Option<T>` | Greatest element by comparator; `.None` when empty |
 | `.min_by_key(f)` | `fn<T,K: Ord>(xs: Vector<T>, f: fn(T) K) Option<T>` | Element with the least projected key; `.None` when empty |
 | `.max_by_key(f)` | `fn<T,K: Ord>(xs: Vector<T>, f: fn(T) K) Option<T>` | Element with the greatest projected key; `.None` when empty |
 
@@ -514,16 +514,16 @@ pub type Pop<T> = .{ value: T, rest: Heap<T> }
 
 | Function / Method | Signature | Description |
 |-------------------|-----------|-------------|
-| `heap.new(cmp)` | `fn<T>(cmp: fn(T, T) Order) Heap<T>` | Empty heap ordered by `cmp` |
+| `heap.new(compare)` | `fn<T>(compare: fn(T, T) Order) Heap<T>` | Empty heap ordered by `compare` |
 | `heap.new_ord()` | `fn<T: Ord>() Heap<T>` | Empty min-heap using the `Ord` contract |
-| `heap.from_vector(xs, cmp)` | `fn<T>(xs: Vector<T>, cmp: fn(T, T) Order) Heap<T>` | Build a heap from a vector |
+| `heap.from_vector(xs, compare)` | `fn<T>(xs: Vector<T>, compare: fn(T, T) Order) Heap<T>` | Build a heap from a vector |
 | `.to_vector()` | `fn<T>(h: Heap<T>) Vector<T>` | Drain into a vector in priority order |
 | `.len()` | `fn<T>(h: Heap<T>) Int` | Number of values |
 | `.is_empty()` | `fn<T>(h: Heap<T>) Bool` | Whether the heap has no values |
 | `.push(value)` | `fn<T>(h: Heap<T>, value: T) Heap<T>` | Return a heap with `value` inserted |
 | `.peek()` | `fn<T>(h: Heap<T>) Option<T>` | Highest-priority value without removing it |
 | `.pop()` | `fn<T>(h: Heap<T>) Option<Pop<T>>` | Remove the highest-priority value, returning `{ value, rest }` |
-| `.merge(other)` | `fn<T>(a: Heap<T>, b: Heap<T>) Heap<T>` | Combine two heaps (uses the left comparator) |
+| `.merge(other)` | `fn<T>(a: Heap<T>, other: Heap<T>) Heap<T>` | Combine two heaps (uses the left comparator) |
 
 Qualified forms (`heap.push(h, x)`) and method-call forms (`h.push(x)`) both
 work.
@@ -570,18 +570,18 @@ preserved, so `to_vector` and iteration are deterministic. No import needed.
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `Set.new()` | `fn<K>() Set<K>` | Create an empty set |
-| `.insert(k)` | `fn<K>(s: Set<K>, k: K) Set<K>` | Return a new set with `k` added (no-op if present) |
-| `.remove(k)` | `fn<K>(s: Set<K>, k: K) Set<K>` | Return a new set with `k` removed |
-| `.contains(k)` | `fn<K>(s: Set<K>, k: K) Bool` | Whether `k` is a member |
+| `.insert(value)` | `fn<K>(s: Set<K>, value: K) Set<K>` | Return a new set with `value` added (no-op if present) |
+| `.remove(value)` | `fn<K>(s: Set<K>, value: K) Set<K>` | Return a new set with `value` removed |
+| `.contains(value)` | `fn<K>(s: Set<K>, value: K) Bool` | Whether `value` is a member |
 | `.len()` | `fn<K>(s: Set<K>) Int` | Number of elements |
 | `.is_empty()` | `fn<K>(s: Set<K>) Bool` | Whether the set has no elements |
 | `.to_vector()` | `fn<K>(s: Set<K>) Vector<K>` | Elements as a vector, in insertion order |
 | `.iter()` | `fn<K>(s: Set<K>) Iterator<K>` | Iterate elements in insertion order |
 | `Set.from_vector(xs)` | `fn<K>(xs: Vector<K>) Set<K>` | Build a set from a vector, deduplicating |
-| `.union(other)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in either set (order: `a` then new from `b`) |
-| `.intersection(other)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in both sets (order from `a`) |
-| `.difference(other)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in `a` but not `b` (order from `a`) |
-| `.is_subset(other)` | `fn<K>(a: Set<K>, b: Set<K>) Bool` | Whether every element of `a` is in `b` |
+| `.union(b)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in either set (order: `a` then new from `b`) |
+| `.intersection(b)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in both sets (order from `a`) |
+| `.difference(b)` | `fn<K>(a: Set<K>, b: Set<K>) Set<K>` | Elements in `a` but not `b` (order from `a`) |
+| `.is_subset(b)` | `fn<K>(a: Set<K>, b: Set<K>) Bool` | Whether every element of `a` is in `b` |
 | `.to_string()` | `fn<K: Stringify>(s: Set<K>) String` | Witnesses `Stringify`: `{"a", "b"}`, in the order of iteration; enables `${s}` interpolation |
 
 Sets support `==`/`!=` using membership equality, so insertion order does not
@@ -745,15 +745,15 @@ input.
 | `CompileOptions` | `.{ ignore_case: Bool, multiline: Bool, dotall: Bool }` | Global flags; also expressible inline (`(?i)`/`(?m)`/`(?s)`) |
 | `Match` | `.{ start: Int, end: Int, groups: Vector<String?>, group_names: ... }` | Successful match with pre-materialized capture text |
 | `regexp.compile(pattern)` | `fn(pattern: String) Result<Regexp, RegexError>` | Compile a pattern (all flags off) |
-| `regexp.compile_with(pattern, opts)` | `fn(pattern: String, opts: CompileOptions) Result<Regexp, RegexError>` | Compile with global flags |
+| `regexp.compile_with(pattern, options)` | `fn(pattern: String, options: CompileOptions) Result<Regexp, RegexError>` | Compile with global flags |
 | `regexp.must(pattern)` | `fn(pattern: String) Regexp` | Compile or trap with `regexp:${pos}: ...` |
-| `regexp.must_with(pattern, opts)` | `fn(pattern: String, opts: CompileOptions) Regexp` | Compile with flags or trap |
+| `regexp.must_with(pattern, options)` | `fn(pattern: String, options: CompileOptions) Regexp` | Compile with flags or trap |
 | `.test(s)` | `fn(re: Regexp, s: String) Bool` | True if the pattern matches anywhere |
 | `.find(s)` | `fn(re: Regexp, s: String) Match?` | Leftmost match, if any |
 | `.find_all(s)` | `fn(re: Regexp, s: String) Iterator<Match>` | Non-overlapping matches. After an empty match the search goes on one character later, as in JavaScript |
-| `.replace(s, repl)` | `fn(re: Regexp, s: String, repl: String) String` | Replace the first match |
-| `.replace_all(s, repl)` | `fn(re: Regexp, s: String, repl: String) String` | Replace every match |
-| `Match.group(i)` | `fn(m: Match, i: Int) String?` | Capture text by index, or `.None` if absent/unmatched |
+| `.replace(s, replacement)` | `fn(re: Regexp, s: String, replacement: String) String` | Replace the first match |
+| `.replace_all(s, replacement)` | `fn(re: Regexp, s: String, replacement: String) String` | Replace every match |
+| `Match.group(index)` | `fn(m: Match, index: Int) String?` | Capture text by index, or `.None` if absent/unmatched |
 | `Match.group_named(name)` | `fn(m: Match, name: String) String?` | Capture text by group name, or `.None` |
 | `Match.text()` | `fn(m: Match) String` | Whole-match text |
 
@@ -1125,7 +1125,7 @@ tasks go on, so a server has one task for each connection. For HTTP there is [`@
 | `.stop()` | `fn(l: Listener) Void` | Take no more connections, and wake every task in `accept`. Accepted connections stay open |
 | `.port()` | `fn(l: Listener) Int` | The port that it has, also after `stop` |
 | `connect` | `fn(host: String, port: Int, timeout_ms: Int) Result<Conn, NetError>` | Connect to a port of a machine, by name or address |
-| `.read(max, timeout_ms)` | `fn(c: Conn, max: Int, timeout_ms: Int) Result<Vector<Byte>, NetError>` | The next bytes, from 1 to `max` and at most 64 KB, as soon as there are any. An empty vector means that the other side sends no more. `max` must be at least 1 |
+| `.read(max_bytes, timeout_ms)` | `fn(c: Conn, max_bytes: Int, timeout_ms: Int) Result<Vector<Byte>, NetError>` | The next bytes, from 1 to `max_bytes` and at most 64 KB, as soon as there are any. An empty vector means that the other side sends no more. `max_bytes` must be at least 1 |
 | `.write(bytes, timeout_ms)` | `fn(c: Conn, bytes: Vector<Byte>, timeout_ms: Int) Result<Void, NetError>` | Send all bytes. Returns when the system has taken them, which does not mean that the other side has them |
 | `.close()` | `fn(c: Conn) Void` | Close the connection, and wake every task that waits for it with `.Err(.Closed)` |
 
@@ -1178,7 +1178,7 @@ pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `json.parse(text)` | `fn(input: String) Result<Json, String>` | The value that a text stands for, or what is wrong and at which byte |
+| `json.parse(input)` | `fn(input: String) Result<Json, String>` | The value that a text stands for, or what is wrong and at which byte |
 | `.get(key)` | `fn(json: Json, key: String) Json?` | What an object has at this key, also if it is `null`. `.None` for a missing key, and for a value that is no object |
 | `.to_string()` | `fn(json: Json) String` | JSON in one line, without spaces. Infinite numbers and NaN become `null` |
 | `json.object(fields)` | `fn(fields: Vector<(String, Json)>) Json` | An object of its keys and values. Of equal keys, the last one counts |
@@ -1187,14 +1187,14 @@ pub type Decoder<A> = .{ decode: fn(Json) Result<A, String> }
 | `json.float()` | `fn() Decoder<Float>` | Takes any number |
 | `json.bool()` | `fn() Decoder<Bool>` | Takes `true` and `false` |
 | `json.raw()` | `fn() Decoder<Json>` | Takes any value, as it is |
-| `json.field(key, decoder)` | `fn<A>(key: String, da: Decoder<A>) Decoder<A>` | Takes an object, and decodes the value of a key that has to be there |
-| `json.optional_field(key, decoder)` | `fn<A>(key: String, da: Decoder<A>) Decoder<A?>` | The same, with `.None` for `null` or if the key is missing |
-| `json.index(i, decoder)` | `fn<A>(i: Int, da: Decoder<A>) Decoder<A>` | Takes an array, and decodes the item at this position |
-| `.list()` | `fn<A>(da: Decoder<A>) Decoder<Vector<A>>` | Takes an array, and decodes each item: `json.int().list()` |
-| `.dict()` | `fn<A>(da: Decoder<A>) Decoder<Dict<String, A>>` | Takes an object with any keys, and decodes each value |
-| `.nullable()` | `fn<A>(da: Decoder<A>) Decoder<A?>` | `.None` for `null` |
-| `.map(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) B) Decoder<B>` | Change the result |
-| `.and_then(f)` | `fn<A, B>(da: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B>` | Choose with the result what decodes the same value again |
+| `json.field(key, decoder)` | `fn<A>(key: String, decoder: Decoder<A>) Decoder<A>` | Takes an object, and decodes the value of a key that has to be there |
+| `json.optional_field(key, decoder)` | `fn<A>(key: String, decoder: Decoder<A>) Decoder<A?>` | The same, with `.None` for `null` or if the key is missing |
+| `json.index(index, decoder)` | `fn<A>(index: Int, decoder: Decoder<A>) Decoder<A>` | Takes an array, and decodes the item at this position |
+| `.list()` | `fn<A>(decoder: Decoder<A>) Decoder<Vector<A>>` | Takes an array, and decodes each item: `json.int().list()` |
+| `.dict()` | `fn<A>(decoder: Decoder<A>) Decoder<Dict<String, A>>` | Takes an object with any keys, and decodes each value |
+| `.nullable()` | `fn<A>(decoder: Decoder<A>) Decoder<A?>` | `.None` for `null` |
+| `.map(f)` | `fn<A, B>(decoder: Decoder<A>, f: fn(A) B) Decoder<B>` | Change the result |
+| `.and_then(f)` | `fn<A, B>(decoder: Decoder<A>, f: fn(A) Decoder<B>) Decoder<B>` | Choose with the result what decodes the same value again |
 | `json.one_of(decoders)` | `fn<A>(decoders: Vector<Decoder<A>>) Decoder<A>` | The first decoder that takes the value gives the result |
 | `json.succeed(value)` | `fn<A>(value: A) Decoder<A>` | This result for any value |
 | `json.fail(message)` | `fn<A>(message: String) Decoder<A>` | An error for any value, for rules of a program: `json.int().and_then(fn(n) { ... })` |
@@ -1400,7 +1400,7 @@ pub type Reply = .{ status: Status, headers: Headers, read: fn() Vector<Byte>!Cl
 |----------|-----------|-------------|
 | `request.new(method, target)` | `fn(method: Method, target: String) Request` | A request without headers and body, for tests: `request.new(.Get, "/users?page=2")` |
 | `.with_header(name, value)` / `.add_header(name, value)` | `fn(req: Request, name: String, value: String) Request` | Replace every header of that name, or add one beside them |
-| `.with_body(bytes)` | `fn(req: Request, body: Vector<Byte>) Request` | Replace the body |
+| `.with_body(body)` | `fn(req: Request, body: Vector<Byte>) Request` | Replace the body |
 | `.with_json(value)` | `fn(req: Request, value: Json) Request` | The body and the `Content-Type` of a client that sends JSON |
 | `.with_form(pairs)` | `fn(req: Request, pairs: Vector<(String, String)>) Request` | The same for a page that sends a form: `.with_form([("name", "Ada")])` |
 | `.segments()` | `fn(req: Request) Vector<String>?` | The path, split at `/` and then decoded. `/` is `[]`, and `/a/` is `["a", ""]`. `.None` if it cannot be decoded. A segment can be `..` or contain a `/` |
@@ -1537,27 +1537,27 @@ materializer `to_vector` and the structural windowers `chunks` / `windows`
 | `view.from(c)` | `fn<C: IndexRead<E>, E>(c: C) View<C>` | Wrap a whole backing in a window (O(1)) |
 | `.len()` | `fn<C>(v: View<C>) Int` | Number of elements in the window |
 | `.is_empty()` | `fn<C>(v: View<C>) Bool` | True when the window has no elements |
-| `.at(i)` | `fn<C: IndexRead<E>, E>(v: View<C>, i: Int) E` | Element at window-relative index (traps OOB); backs `IndexRead` |
+| `.at(index)` | `fn<C: IndexRead<E>, E>(v: View<C>, index: Int) E` | Element at window-relative index (traps OOB); backs `IndexRead` |
 | `.first()` | `fn<C: IndexRead<E>, E>(v: View<C>) Option<E>` | First element, or `.None` if empty |
 | `.last()` | `fn<C: IndexRead<E>, E>(v: View<C>) Option<E>` | Last element, or `.None` if empty |
 | `.drop_first()` | `fn<C>(v: View<C>) View<C>` | Drop the first element (O(1), shares backing; total) |
 | `.drop_last()` | `fn<C>(v: View<C>) View<C>` | Drop the last element (O(1), shares backing; total) |
-| `.slice(a, b)` | `fn<C>(v: View<C>, a: Int, b: Int) View<C>` | Relative sub-window `[a, b)`, the same as `v[a..b]` (O(1), shares backing). Endpoints clamp into `[0, len()]`, so out-of-range or reversed ones give a smaller or an empty window |
+| `.slice(start, end)` | `fn<C>(v: View<C>, start: Int, end: Int) View<C>` | Relative sub-window `[start, end)`, the same as `v[start..end]` (O(1), shares backing). Endpoints clamp into `[0, len()]`, so out-of-range or reversed ones give a smaller or an empty window |
 | `.to_vector()` | `fn<C: IndexRead<E>, E>(v: View<C>) Vector<E>` | Materialize the window into an owned `Vector` |
 | `.iter()` | `fn<C: IndexRead<E>, E>(v: View<C>) Iterator<E>` | Zero-copy iterator over the window, for lazy `iter()`-driven transformation chains |
 | `.fold(init, f)` | `fn<C: IndexRead<E>, E, B>(v: View<C>, init: B, f: fn(B, E) B) B` | Left-fold over the window |
 | `.take(n)` | `fn<C>(v: View<C>, n: Int) View<C>` | First `n` elements (O(1), shares backing; clamps like `sub`) |
 | `.drop(n)` | `fn<C>(v: View<C>, n: Int) View<C>` | Skip first `n` elements (O(1), shares backing; clamps like `sub`) |
-| `.take_while(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) View<C>` | Prefix whose elements satisfy `f` (O(1) result, shares backing) |
-| `.drop_while(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) View<C>` | Suffix after the prefix whose elements satisfy `f` (O(1) result, shares backing) |
+| `.take_while(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) View<C>` | Prefix whose elements satisfy `pred` (O(1) result, shares backing) |
+| `.drop_while(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) View<C>` | Suffix after the prefix whose elements satisfy `pred` (O(1) result, shares backing) |
 | `.find_map(f)` | `fn<C: IndexRead<E>, E, U>(v: View<C>, f: fn(E) Option<U>) Option<U>` | First `.Some` produced by `f`, short-circuiting |
-| `.count_where(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) Int` | Count elements satisfying `f` |
+| `.count_where(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) Int` | Count elements satisfying `pred` |
 | `.chunks(size)` | `fn<C>(v: View<C>, size: Int) Vector<View<C>>` | Non-overlapping contiguous windows; invalid sizes return empty |
 | `.windows(size)` | `fn<C>(v: View<C>, size: Int) Vector<View<C>>` | Sliding contiguous windows; invalid or too-large sizes return empty |
-| `.find(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) Option<E>` | First element matching predicate |
-| `.any(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) Bool` | True if any element matches |
-| `.all(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) Bool` | True if all elements match |
-| `.position(f)` | `fn<C: IndexRead<E>, E>(v: View<C>, f: fn(E) Bool) Option<Int>` | Index of first matching element |
+| `.find(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) Option<E>` | First element matching predicate |
+| `.any(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) Bool` | True if any element matches |
+| `.all(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) Bool` | True if all elements match |
+| `.position(pred)` | `fn<C: IndexRead<E>, E>(v: View<C>, pred: fn(E) Bool) Option<Int>` | Index of first matching element |
 
 ### Tuples
 
@@ -1634,45 +1634,45 @@ memory starts and how many bytes it has. Its views are `opaque U8View`,
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `buffer.new(nbytes)` | `fn(nbytes: Int) Buffer` | Allocate an uninitialized region. Traps on a negative or oversized request (linear-memory pointers are 32-bit) |
+| `buffer.new(size)` | `fn(size: Int) Buffer` | Allocate an uninitialized region. Traps on a negative or oversized request (linear-memory pointers are 32-bit) |
 | `buffer.from_bytes(bytes)` | `fn(bytes: Vector<Byte>) Buffer` | Allocate and copy a byte vector into linear memory |
 | `buf.free()` | `fn(b: Buffer) Void` | Release the region. Only the first call does it, for all copies and every `truncate` of the buffer together, also if two tasks call it at the same time. Later calls do nothing |
 | `buf.len()` | `fn(b: Buffer) Int` | Byte length of the region |
 | `buf.address()` | `fn(b: Buffer) Int` | Where the region starts in linear memory, to give it to a host function |
 | `buf.truncate(n)` | `fn(b: Buffer, n: Int) Buffer` | The first `n` bytes of the same region, without a copy. Both share the memory, and freeing either of them frees all of it. Traps if `n` is negative or more than `len` |
 | `buf.to_bytes()` | `fn(b: Buffer) Vector<Byte>` | Copy the bytes back out into an owned `Vector<Byte>` |
-| `buf.to_string(off, len)` | `fn(b: Buffer, off: Int, len: Int) String` | Decode `len` bytes at `off` directly into a `String`, skipping the per-byte `Vector<Byte>`/builder round-trip and UTF-8 validation. **Caller guarantees the range is in-bounds and holds valid UTF-8** |
+| `buf.to_string(offset, len)` | `fn(b: Buffer, offset: Int, len: Int) String` | Decode `len` bytes at `offset` directly into a `String`, skipping the per-byte `Vector<Byte>`/builder round-trip and UTF-8 validation. **Caller guarantees the range is in-bounds and holds valid UTF-8** |
 
-**Raw byte-addressed accessors** (byte `off`, little-endian, unaligned OK, **unchecked against `len`** — only the whole-memory bound traps):
+**Raw byte-addressed accessors** (`offset` in bytes, little-endian, unaligned OK, **unchecked against `len`** — only the whole-memory bound traps):
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `buf.get_u8(off)` | `fn(b: Buffer, off: Int) Byte` | Read one byte at byte offset `off` |
-| `buf.set_u8(off, v)` | `fn(b: Buffer, off: Int, v: Byte) Void` | Write one byte |
-| `buf.set_byte(off, v)` | `fn(b: Buffer, off: Int, v: Int) Void` | Write the low 8 bits of an `Int` directly, skipping the `Byte` wrapper — for hot codec loops that already hold the value as an `Int` |
-| `buf.get_u32(off)` | `fn(b: Buffer, off: Int) Int` | Read 4 bytes as an unsigned little-endian word, zero-extended to `Int` |
-| `buf.set_u32(off, v)` | `fn(b: Buffer, off: Int, v: Int) Void` | Write the low 32 bits of `v` as a little-endian word |
-| `buf.get_i64(off)` | `fn(b: Buffer, off: Int) Int` | Read 8 bytes as a little-endian i64 |
-| `buf.set_i64(off, v)` | `fn(b: Buffer, off: Int, v: Int) Void` | Write 8 bytes as a little-endian i64 |
-| `buf.get_f64(off)` | `fn(b: Buffer, off: Int) Float` | Read 8 bytes as a little-endian f64 |
-| `buf.set_f64(off, v)` | `fn(b: Buffer, off: Int, v: Float) Void` | Write 8 bytes as a little-endian f64 |
+| `buf.get_u8(offset)` | `fn(b: Buffer, offset: Int) Byte` | Read one byte at byte offset `offset` |
+| `buf.set_u8(offset, value)` | `fn(b: Buffer, offset: Int, value: Byte) Void` | Write one byte |
+| `buf.set_byte(offset, value)` | `fn(b: Buffer, offset: Int, value: Int) Void` | Write the low 8 bits of an `Int` directly, skipping the `Byte` wrapper — for hot codec loops that already hold the value as an `Int` |
+| `buf.get_u32(offset)` | `fn(b: Buffer, offset: Int) Int` | Read 4 bytes as an unsigned little-endian word, zero-extended to `Int` |
+| `buf.set_u32(offset, value)` | `fn(b: Buffer, offset: Int, value: Int) Void` | Write the low 32 bits of `value` as a little-endian word |
+| `buf.get_i64(offset)` | `fn(b: Buffer, offset: Int) Int` | Read 8 bytes as a little-endian i64 |
+| `buf.set_i64(offset, value)` | `fn(b: Buffer, offset: Int, value: Int) Void` | Write 8 bytes as a little-endian i64 |
+| `buf.get_f64(offset)` | `fn(b: Buffer, offset: Int) Float` | Read 8 bytes as a little-endian f64 |
+| `buf.set_f64(offset, value)` | `fn(b: Buffer, offset: Int, value: Float) Void` | Write 8 bytes as a little-endian f64 |
 
 **Element-indexed views** (handles over a slice of the buffer; O(1) construction, no extra allocation; element index `i`, **unchecked against `count`**):
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `buf.view_u8(byte_off, count)` | `fn(b: Buffer, byte_off: Int, count: Int) U8View` | Byte-element view over `[byte_off, byte_off + count)` |
-| `buf.view_i64(byte_off, count)` | `fn(b: Buffer, byte_off: Int, count: Int) I64View` | i64-element view; `count` is in elements, `byte_off` in bytes |
-| `buf.view_f64(byte_off, count)` | `fn(b: Buffer, byte_off: Int, count: Int) F64View` | f64-element view; `count` is in elements, `byte_off` in bytes |
+| `buf.view_u8(byte_offset, count)` | `fn(b: Buffer, byte_offset: Int, count: Int) U8View` | Byte-element view over `[byte_offset, byte_offset + count)` |
+| `buf.view_i64(byte_offset, count)` | `fn(b: Buffer, byte_offset: Int, count: Int) I64View` | i64-element view; `count` is in elements, `byte_offset` in bytes |
+| `buf.view_f64(byte_offset, count)` | `fn(b: Buffer, byte_offset: Int, count: Int) F64View` | f64-element view; `count` is in elements, `byte_offset` in bytes |
 
 Each view type (`U8View`, `I64View`, `F64View`) exposes the same interface:
 
 | Method | Element type | Description |
 |--------|-------------|-------------|
 | `v.len()` | — | Element count |
-| `v.at(i)` | `Int` / `Int` / `Float` | Element at index `i` (unchecked) |
-| `v.set(i, x)` | — | Write element at index `i` in place (unchecked) |
-| `v.slice(lo, hi)` | same view type | Sub-window `[lo, hi)` — O(1), shares backing, endpoints clamped |
+| `v.at(index)` | `Int` / `Int` / `Float` | Element at this index (unchecked) |
+| `v.set(index, value)` | — | Write element at this index in place (unchecked) |
+| `v.slice(start, end)` | same view type | Sub-window `[start, end)` — O(1), shares backing, endpoints clamped |
 | `v.iter()` | `Iterator<Int>` / `Iterator<Int>` / `Iterator<Float>` | Iterate elements; `for x in v` works without it |
 
 `U8View` elements are raw byte values in the `Int` domain (0–255), avoiding the
