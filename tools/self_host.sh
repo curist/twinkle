@@ -12,6 +12,11 @@
 # Ends with 3 if the first compiler could not build the source, and with 1 for everything else.
 set -euo pipefail
 
+# Without this it would look as if the first compiler were too old.
+if ! command -v node >/dev/null; then
+  echo 'error: there is no Node.js, which runs the compiler while it is built. Version 26 is the right one (https://nodejs.org)' >&2
+  exit 1
+fi
 : "${TWK_CLI:?}"
 first="$1"
 output="$2"

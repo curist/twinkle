@@ -4,7 +4,7 @@
     tools/seed_test.py [NAME ...]     the tests, or some of them
     tools/seed_test.py --mistakes     puts mistakes into copies of these files, each of which the tests have to notice
 
-The files are the real ones, in a small repository with stand-ins for cargo, Deno and Node. A compiler is a file
+The files are the real ones, in a small repository with stand-ins for cargo and Node. A compiler is a file
 there that says what source it is from and which compiler wrote it, so it takes as many rounds as a real one until
 nothing changes. The source is a file with these lines:
 
@@ -75,9 +75,9 @@ def stand_in(name, words):
         rust = {'knows': Path('src/knows.rs').read_text().split(), 'generator': 'rust', 'round': 0,
                 'rust': Path('src/main.rs').read_text()}
         Path(words[-1]).write_text(json.dumps(compiled(rust)))
-    elif name == 'deno':
+    elif name == 'node' and words[0] == 'tools/js_runtime/node_main.mjs':
         by = json.loads(Path(os.environ['BOOT_WASM']).read_text())
-        words = words[words.index('tools/js_runtime/deno_main.mjs') + 1:]
+        words = words[1:]
         note(f'{words[0]} {os.getcwd()}')
         result = compiled(by, {'run': 'bridge', 'build': 'uses'}[words[0]])
         if words[0] == 'build':
@@ -92,18 +92,18 @@ class Place:
         self.repo, self.seeds, self.log = self.folder / 'repo', self.folder / 'seeds', self.folder / 'log'
         programs = self.folder / 'programs'
         programs.mkdir()
-        for name in ('cargo', 'deno', 'node'):
+        for name in ('cargo', 'node'):
             shutil.copy(__file__, programs / name)
             (programs / name).chmod(0o755)
         self.log.touch()
         self.environment = {
             **{n: v for n, v in os.environ.items()
-               if not n.startswith(('MAKE', 'MFLAGS', 'TWINKLE_', 'TWK_', 'GIT_', 'BOOT_WASM', 'STAGE2_WASM', 'DENO_BIN'))},
+               if not n.startswith(('MAKE', 'MFLAGS', 'TWINKLE_', 'TWK_', 'GIT_', 'BOOT_WASM', 'STAGE2_WASM'))},
             'PATH': f'{programs}{os.pathsep}{os.environ["PATH"]}', 'TWINKLE_SEEDS': str(self.seeds),
             'STAND_IN_LOG': str(self.log), 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_SYSTEM': os.devnull,
             **{f'GIT_{who}_{what}': 'test' for who in ('AUTHOR', 'COMMITTER') for what in ('NAME', 'EMAIL')},
         }
-        for name in [*CHECKED, 'tools/deno_v8_flags']:
+        for name in CHECKED:
             self.write(name, (ROOT / name).read_text())
         for name in ('seed.py', 'self_host.sh'):
             (self.repo / 'tools' / name).chmod(0o755)
@@ -402,7 +402,7 @@ def test_two_at_once_make_one_seed(p):
 
 def test_a_build_that_is_killed_leaves_nothing_to_the_next(p):
     go, writer = stopping(p)
-    first = p.start('tools/seed.py', 'build', 'target/boot.wasm', DENO_BIN='deno', TWK_CLI='none', STAND_IN_GO=str(go))
+    first = p.start('tools/seed.py', 'build', 'target/boot.wasm', TWK_CLI='none', STAND_IN_GO=str(go))
     until(first, 'cargo has started')
     first.send_signal(signal.SIGKILL)
     first.wait()
@@ -433,6 +433,13 @@ def test_a_build_that_fails_later_keeps_the_last_compiler(p):
         expect(p.run('make', 'stage2'), 1, text, without=['pin-seed'])
         same((p.repo / 'target/boot.wasm').read_text(), 'the last one')
         p.nothing_left()
+
+
+def test_a_machine_without_node_hears_that(p):
+    nothing = p.folder / 'nothing'
+    nothing.mkdir()
+    expect(p.run(shutil.which('bash'), 'tools/self_host.sh', 'first.wasm', 'target/boot.wasm', PATH=str(nothing), TWK_CLI='none'),
+           1, 'there is no Node.js')
 
 
 def test_a_source_that_the_seed_does_not_know_needs_a_new_pin(p):
@@ -483,7 +490,7 @@ def test_a_pin_after_a_conflict_is_an_error(p):
 
 def test_settings_of_the_build_do_not_reach_the_seed(p):
     p.forget_seeds()
-    expect(p.run('make', 'stage2', 'FROM_STAGE0=elsewhere', TWINKLE_ALWAYS_COPY='1', TWK_CLI='deno none'), 1)
+    expect(p.run('make', 'stage2', 'FROM_STAGE0=elsewhere', TWINKLE_ALWAYS_COPY='1', TWK_CLI='node none'), 1)
     # The build here got a wrong command. The seed was made all the same.
     same(p.seed().exists(), True)
     same([line.endswith(' []') for line in p.calls('cargo')], [True])
@@ -558,6 +565,9 @@ MISTAKES = [
     (test_a_build_ends_with_a_compiler_that_reproduces_itself,
      'tools/self_host.sh', 'if cmp -s "$prev" "$next"; then',
      'if [ "$n" = 2 ]; then'),
+    (test_a_machine_without_node_hears_that,
+     'tools/self_host.sh', 'if ! command -v node >/dev/null; then',
+     'if false; then'),
     (test_a_source_that_the_seed_does_not_know_needs_a_new_pin,
      'tools/self_host.sh', '[ "$n" != 1 ] || exit 3',
      ''),
@@ -651,7 +661,7 @@ def main():
 
 if __name__ == '__main__':
     me = os.path.basename(sys.argv[0])
-    if me in ('cargo', 'deno', 'node', 'twk'):
+    if me in ('cargo', 'node', 'twk'):
         stand_in(me, sys.argv[1:])
     else:
         main()

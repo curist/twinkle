@@ -9,7 +9,6 @@
 //
 // Usage (run on each target runtime for the cross-runtime step):
 //   node examples/performance/compiler/jspi/run.mjs
-//   deno run -A examples/performance/compiler/jspi/run.mjs
 
 import { readFileSync } from "node:fs";
 import { runWasmBytesAsync, hasJspi } from "../../../../tools/js_runtime/runtime.mjs";
@@ -69,10 +68,7 @@ const median = (xs) => {
 };
 const usPerIter = (ms) => (ms * 1000) / N; // ms-total -> us-per-iteration
 
-const runtimeName =
-  typeof globalThis.Deno !== "undefined"
-    ? `Deno ${globalThis.Deno.version.deno}`
-    : `Node ${globalThis.process?.versions?.node}`;
+const runtimeName = `Node ${process.versions.node}`;
 
 for (let i = 0; i < WARMUP; i++) await oneRun();
 const samples = [];

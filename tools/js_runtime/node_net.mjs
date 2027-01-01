@@ -1,4 +1,4 @@
-// TCP connections for programs that Node or Deno runs: the part of the host adapter that @std.net uses.
+// TCP connections for programs that Node runs: the part of the host adapter that @std.net uses.
 // node_host.mjs loads this when a program first wants a connection.
 //
 // What it does has to look the same as tools/native/twinkle_net.c. A listener or a connection is

@@ -9,13 +9,12 @@
 //! WAT-shape assertions.
 //!
 //! Execution goes through the project's own JS<->Wasm-GC runtime
-//! (`tools/js_runtime/run_wasm_file.mjs`, invoked with `deno`), the same
+//! (`tools/js_runtime/run_wasm_file.mjs`, with Node), the same
 //! `runWasmBytesAsync` path the boot CLI and boot test suite use. It provides
 //! the full host-import surface a stage0-emitted module links
 //! (`twinkle_runtime` console I/O + `f64_to_string`, and the `Math.*`
 //! intrinsics pulled in by the auto-imported `@std.math` prelude), so no
-//! stub modules are needed. `deno` is already a test dependency (see the boot
-//! suite); no external Wasm engine is required.
+//! stub modules are needed. No external Wasm engine is required.
 //!
 //! Each test program computes a value via a tuple pattern match and calls
 //! `error("mismatch")` if it disagrees with the expected constant. A clean
@@ -59,13 +58,13 @@ fn compile_to_wasm(src: &str, wasm_path: &std::path::Path) {
     result.unwrap_or_else(|e| panic!("compile failed:\n{e}\n\nsource:\n{src}"));
 }
 
-/// Path to the Deno wasm runner shipped with the JS runtime.
+/// Path to the Wasm runner shipped with the JS runtime.
 fn wasm_runner_script() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/js_runtime/run_wasm_file.mjs")
 }
 
 /// Compile `src` and run it through the project's own JS<->Wasm-GC runtime
-/// (`run_wasm_file.mjs` under `deno`), which invokes the module's
+/// (`run_wasm_file.mjs`, with Node), which invokes the module's
 /// `__twinkle_start` export. Returns the process exit code: 0 means the
 /// module ran to completion without trapping; a Wasm trap (e.g. our own
 /// `error("mismatch")` calls) exits nonzero.
@@ -73,18 +72,17 @@ fn compile_and_run(src: &str) -> std::process::ExitStatus {
     let wasm_path = unique_path("mod", "wasm");
     compile_to_wasm(src, &wasm_path);
 
-    let output = Command::new("deno")
-        .args(["run", "--allow-read", "--allow-env", "--allow-write"])
+    let output = Command::new("node")
         .arg(wasm_runner_script())
         .arg(&wasm_path)
         .output()
-        .expect("failed to spawn `deno` — it must be on PATH to run this test");
+        .expect("failed to spawn `node` — it must be on PATH to run this test");
 
     let _ = fs::remove_file(&wasm_path);
 
     if !output.status.success() {
         eprintln!(
-            "deno runner stderr for source:\n{src}\n---\n{}",
+            "runner stderr for source:\n{src}\n---\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
     }

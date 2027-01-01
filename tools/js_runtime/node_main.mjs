@@ -1,41 +1,23 @@
 #!/usr/bin/env node
 // Node.js entry wrapper for the Twinkle CLI (twk).
 //
-// Mirrors tools/js_runtime/deno_main.mjs using Node APIs. The full self-hosted
+// It is what `twk` from npm starts. The full self-hosted
 // compiler (boot.wasm) handles every subcommand (build/run/ir/fmt/check/lsp);
 // this wrapper only loads the embedded payloads, adapts stdio, and forwards
 // process.argv into the shared runtime.
 
-import { readFileSync, writeSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeAll } from "./write_all.mjs";
+import { nodeStream, writeAllFd } from "./write_all.mjs";
 
-const textEncoder = new TextEncoder();
 const here = dirname(fileURLToPath(import.meta.url));
-
-function writeAllFd(fd, bytes) {
-  writeAll((rest) => writeSync(fd, rest), bytes);
-}
-
-function nodeStream(fd) {
-  return {
-    fd,
-    write(chunk) {
-      const bytes = typeof chunk === "string"
-        ? textEncoder.encode(chunk)
-        : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      writeAllFd(fd, bytes);
-      return true;
-    },
-  };
-}
 
 // What `console.error` says can get lost, since `process.exit` does not wait for a slow reader. This is the last word, so nobody can hear that
 // it failed.
 function complain(text) {
   try {
-    writeAllFd(2, textEncoder.encode(`${text}\n`));
+    nodeStream(2).write(`${text}\n`);
   } catch {}
 }
 
@@ -106,8 +88,7 @@ async function main() {
   }
   // Loaded only now, so that an older Node.js gets the message above and not a stack trace.
   const { runWasmBytesAsync } = await import("./runtime.mjs");
-  const { TEST_PROCESS_VARIABLE, enlargeWasmStacks } = await import("./node_host.mjs");
-  const { nodeOnlyHost } = await import("./node_only_host.mjs");
+  const { TEST_PROCESS_VARIABLE, enlargeWasmStacks, nodeHost } = await import("./node_host.mjs");
   enlargeWasmStacks();
   if (process.env[TEST_PROCESS_VARIABLE]) {
     const { serveTests } = await import("./test_process.mjs");
@@ -126,7 +107,7 @@ async function main() {
     env,
     stdout: nodeStream(1),
     stderr: nodeStream(2),
-    host: nodeOnlyHost,
+    host: nodeHost,
     rendererWasm: loadRendererWasm(),
     ownCommand: [process.execPath, ...process.execArgv, fileURLToPath(import.meta.url)],
   });
