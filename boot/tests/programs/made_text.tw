@@ -1,0 +1,372 @@
+//! The text that the compiler makes for records and enums without a `to_string`.
+
+use @std.fs
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+use tests.helpers.own_folder
+
+header: String =
+  \\use @std.proc
+  \\type User = .{ name: String, age: Int }
+  \\type Empty = .{}
+  \\type Alone = .{ name: String }
+  \\type Shape = { Dot, Circle(Float), Rect(Int, Int), Named(String), Moved(.{ x: Int, y: Int }) }
+  \\type Team = .{ lead: User, shape: Shape, tags: Vector<String>, note: String?, ages: Dict<String, Int> }
+  \\type Box<T> = .{ value: T }
+  \\type Tree<T> = { Leaf, Node(T, Vector<Tree<T>>) }
+  \\type Name = String
+  \\type Aliased = .{ name: Name, user: Person }
+  \\type Person = User
+  \\type Mixed = .{ f: Float, b: Bool, y: Byte, v: Void, t: (Int, String), r: Int!String, o: Order }
+  \\user := User.{ name: "Ada", age: 36 }
+  \\fn show<T: Stringify>(x: T) String { x.to_string() }
+  \\fn show_box<T: Stringify>(x: Box<T>) String { "${"$"}{x}" }
+  \\
+
+// Each value, and its text, both in a string and by way of a type parameter.
+fn assert_texts(start: String, cases: Vector<(String, String)>) Result<Void, String> {
+  checks := collect (value, text), i in cases {
+    \\{
+    \\  value := ${value}
+    \\  want := ${literal(text)}
+    \\  if "${"$"}{value}" != want or show(value) != want { println(value)
+    \\ proc.exit(${i + 1}) }
+    \\}
+  }
+  source := "${header}${start}\n${checks.join("\n")}\nproc.exit(0)"
+
+  case codegen_harness.run_exit_code(source) {
+    .Ok(0) => .Ok,
+    .Ok(n) => .Err("wrong text for ${cases[n - 1]}"),
+    .Err(message) => .Err("${message}: ${source}"),
+  }
+}
+
+fn literal(text: String) String {
+  "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\$", "\\\$")}\""
+}
+
+fn assert_rejected(code: String, messages: Vector<String>) Result<Void, String> {
+  for message in messages {
+    try assert.err_contains(codegen_harness.codegen_src(header.concat(code)), message)
+  }
+
+  .Ok
+}
+
+test "records and enums" {
+  try assert_texts(
+    "",
+    [
+      ("user", "User { name: \"Ada\", age: 36 }"),
+      ("Empty.{}", "Empty {}"),
+      ("Alone.{ name: \"a\" }", "Alone { name: \"a\" }"),
+      ("Shape.Dot", "Dot"),
+      ("Shape.Circle(1.5)", "Circle(1.5)"),
+      ("Shape.Rect(1, 2)", "Rect(1, 2)"),
+      ("Shape.Named(\"a\")", "Named(\"a\")"),
+      ("Shape.Moved(.{ x: 1, y: 2 })", "Moved({ x: 1, y: 2 })"),
+      (
+        "Aliased.{ name: \"a\", user }",
+        "Aliased { name: \"a\", user: User { name: \"Ada\", age: 36 } }",
+      ),
+      (
+        "Mixed.{ f: 1.0, b: true, y: 'a', v: {}, t: (1, \"x\"), r: .Err(\"no\"), o: .Lt }",
+        "Mixed { f: 1, b: true, y: 97, v: {}, t: (1, x), r: Err(no), o: Lt }",
+      ),
+    ],
+  )
+}
+
+test "inside containers and containers inside" {
+  try assert_texts(
+    "team := Team.{ lead: user, shape: .Named(\"s\"), tags: [\"a\", \"b c\"], note: .Some(\"hi\"), ages: [(\"a\", 1)].to_dict() }".replace(
+      "[(\"a\", 1)].to_dict()",
+      "{\n d: Dict<String, Int> = Dict.new()\n d[\"a\"] = 1\n d\n}",
+    ),
+    [
+      ("[user]", "[User { name: \"Ada\", age: 36 }]"),
+      ("Option.Some(Shape.Dot)", "Some(Dot)"),
+      ("(Shape.Dot, user)", "(Dot, User { name: \"Ada\", age: 36 })"),
+      (
+        "team",
+        "Team { lead: User { name: \"Ada\", age: 36 }, shape: Named(\"s\"), tags: [a, b c], note: Some(hi), ages: {a: 1} }",
+      ),
+    ],
+  )
+}
+
+test "a string is written as in source code" {
+  try assert_texts(
+    "",
+    [
+      ("Alone.{ name: \"\" }", "Alone { name: \"\" }"),
+      ("Alone.{ name: \"a\\\"b\\\\\" }", "Alone { name: \"a\\\"b\\\\\" }"),
+      ("Alone.{ name: \"a\\nb\\tc\\r\" }", "Alone { name: \"a\\nb\\tc\\r\" }"),
+      ("Alone.{ name: \"\\0\\e\\x7f\" }", "Alone { name: \"\\x00\\x1b\\x7f\" }"),
+      ("Alone.{ name: \"\\\${x} \$5 \$\" }", "Alone { name: \"\\\${x} \$5 \$\" }"),
+      ("Alone.{ name: \"é 世\" }", "Alone { name: \"é 世\" }"),
+    ],
+  )
+}
+
+test "generic types" {
+  try assert_texts(
+    "",
+    [
+      ("Box.{ value: 1 }", "Box { value: 1 }"),
+      ("Box.{ value: \"a\" }", "Box { value: \"a\" }"),
+      ("Box.{ value: Box.{ value: user.name } }", "Box { value: Box { value: \"Ada\" } }"),
+      ("Box.{ value: [\"a\"] }", "Box { value: [a] }"),
+      ("Tree.Node(1, [Tree.Leaf, .Node(2, [])])", "Node(1, [Leaf, Node(2, [])])"),
+      ("show_box(Box.{ value: \"a\" })", "Box { value: \"a\" }"),
+    ],
+  )
+  try assert_rejected(
+    "fn f<T>(x: Box<T>) String { \"\${x}\" }",
+    [
+      "cannot interpolate `Box<T>`",
+      "the field `value` of `Box<T>` has type `T`, which needs the bound `Stringify`",
+    ],
+  )
+}
+
+test "a type's own function is its text everywhere" {
+  own :=
+    \\type Point = .{ x: Int, y: Int }
+    \\fn to_string(p: Point) String { "<${"$"}{p.x}>" }
+    \\point := Point.{ x: 1, y: 2 }
+    \\type Line = .{ from: Point, to: Point? }
+    \\
+  try assert_texts(
+    own,
+    [
+      ("point", "<1>"),
+      ("[point]", "[<1>]"),
+      ("Box.{ value: point }", "Box { value: <1> }"),
+      ("Line.{ from: point, to: .Some(point) }", "Line { from: <1>, to: Some(<1>) }"),
+    ],
+  )
+
+  // Also with a type for the result that is another name, or that is left out.
+  for declared in ["Name", ""] {
+    try assert_texts(
+      "type Point = .{ x: Int }\nfn to_string(p: Point) ${declared} { \"<\${p.x}>\" }\npoint := Point.{ x: 1 }",
+      [("point", "<1>"), ("Box.{ value: point }", "Box { value: <1> }")],
+    )
+  }
+}
+
+test "other names of types, also from before their declaration" {
+  try assert_texts(
+    \\type Early = .{ word: Word, words: Words, who: Who, same: Same<String>, call: Say<Word> }
+    \\type Say<T> = .{ said: T }
+    \\type Same<T> = T
+    \\type Word = String
+    \\type Words = Vector<Word>
+    \\type Who = User
+    \\early := Early.{ word: "a", words: ["b"], who: user, same: "c", call: .{ said: "d" } }
+    ,
+    [
+      (
+        "early",
+        "Early { word: \"a\", words: [b], who: User { name: \"Ada\", age: 36 }, same: \"c\", call: Say { said: \"d\" } }",
+      ),
+      ("Box.{ value: early.word }", "Box { value: \"a\" }"),
+    ],
+  )
+}
+
+// As with `eq`.
+test "a method of the same name with another shape has no effect" {
+  try assert_texts(
+    "type Point = .{ x: Int }\nfn to_string(p: Point, digits: Int) String { \"no\" }",
+    [("Point.{ x: 1 }", "Point { x: 1 }")],
+  )
+}
+
+test "an own function whose bounds do not hold gives no text" {
+  try assert_rejected(
+    "type Held<T> = .{ value: T }\nfn to_string<T: Ord>(h: Held<T>) String { \"held\" }\nprintln(Held.{ value: true })",
+    ["`Held<Bool>` does not satisfy `Stringify`"],
+  )
+}
+
+test "recursive types" {
+  try assert_texts(
+    \\type Node = .{ value: Int, next: Node? }
+    \\type Expr = { Num(Int), Add(Expr, Expr), Call(String, Vector<Arg>) }
+    \\type Arg = .{ name: String?, value: Expr }
+    ,
+    [
+      (
+        "Node.{ value: 1, next: .Some(.{ value: 2, next: .None }) }",
+        "Node { value: 1, next: Some(Node { value: 2, next: None }) }",
+      ),
+      (
+        "Expr.Add(.Num(1), .Call(\"f\", [.{ name: .None, value: .Num(2) }]))",
+        "Add(Num(1), Call(\"f\", [Arg { name: None, value: Num(2) }]))",
+      ),
+    ],
+  )
+}
+
+// Each value is one call, as in a function written by hand.
+test "a deep value" {
+  for own in ["", "fn to_string(n: Deep) String { \"Deep { next: \${n.next} }\" }\n"] {
+    source :=
+      \\type Deep = .{ next: Deep? }
+      \\${own}deep: Deep = .{ next: .None }
+      \\for _ in 0..4000 { deep = .{ next: .Some(deep) } }
+      \\proc.exit(if "${"$"}{deep}".len() == 4001 * 15 + 4000 * 6 + 4 { 0 } else { 1 })
+    try assert.equal(try codegen_harness.run_exit_code(header.concat(source)), 0)
+  }
+}
+
+test "a part without a text is named" {
+  for (code, messages) in [
+    (
+      "type Button = .{ label: String, on_click: fn() Void }\nprintln(Button.{ label: \"a\", on_click: fn() {} })",
+      ["the field `on_click` of `Button` has type `fn() Void`, which has no text"],
+    ),
+    (
+      "type Counter = .{ count: Cell<Int> }\nx := Counter.{ count: Cell.new(1) }\nprintln(\"\${x}\")",
+      ["the field `count` of `Counter` has type `Cell<Int>`, which has no text"],
+    ),
+    (
+      "use @std.buffer\ntype Held = .{ memory: buffer.Buffer }\nfn f(h: Held) String { \"\${h}\" }",
+      ["the field `memory` of `Held` has type `Buffer`, which is opaque and has no `to_string`"],
+    ),
+    (
+      "type Inner = { Empty, Run(Vector<fn(Int) Int>) }\ntype Outer = .{ inner: Inner?, next: Outer? }\nfn f(x: Outer) String { \"\${x}\" }",
+      ["the value in `Run` of `Inner` has type `Vector<fn(Int) Int>`, which has no text"],
+    ),
+    (
+      "type Run = .{ next: Run?, f: fn() Int }\nfn f(x: Vector<Run>) String { \"\${x}\" }",
+      ["the field `f` of `Run` has type `fn() Int`, which has no text"],
+    ),
+    ("c := Cell.new(1)\nprintln(c)", ["`Cell<Int>` does not satisfy `Stringify`"]),
+  ] {
+    try assert_rejected(code, messages)
+  }
+}
+
+// The functions of one type with many parts are as long as what somebody would write by hand.
+test "large types" {
+  fields := collect i in 0..300 {
+    "f${i}: Int"
+  }
+  values := collect i in 0..300 {
+    "f${i}: ${i}"
+  }
+  variants := collect i in 0..300 {
+    "V${i}(Int, String)"
+  }
+  try assert_texts(
+    "type Wide = .{ ${fields.join(", ")} }\ntype Many = { ${variants.join(", ")} }",
+    [
+      ("Wide.{ ${values.join(", ")} }", "Wide { ${values.join(", ")} }"),
+      ("Many.V0(1, \"a\")", "V0(1, \"a\")"),
+      ("Many.V299(1, \"a\")", "V299(1, \"a\")"),
+    ],
+  )
+}
+
+test "opaque types are shown only by their own function" {
+  try assert_rejected(
+    "pub opaque type Lock = .{ key: fn() Int }\nfn f(l: Lock) String { \"\${l}\" }",
+    ["cannot interpolate `Lock`", "it is opaque, so only a `to_string` in its module can show it"],
+  )
+  try assert_texts(
+    "pub opaque type Lock = .{ key: Int }\nfn to_string(l: Lock) String { \"Lock\" }\nlock := Lock.{ key: 1 }",
+    [("lock", "Lock"), ("Box.{ value: lock }", "Box { value: Lock }")],
+  )
+}
+
+test "objects of the host have no text" {
+  try assert_rejected(
+    "extern host {\n  type Handle\n}\ntype Held = .{ handle: Handle }\nfn f(h: Held) String { \"\${h}\" }",
+    ["the field `handle` of `Held` has type `Handle`, which has no text"],
+  )
+}
+
+test "what the function of a part needs is asked for" {
+  source :=
+    \\type Few<T> = .{ xs: Vector<T> }
+    \\fn to_string<T>(f: Few<T>) String { "${"$"}{Set.from_vector(f.xs).len()}" }
+    \\type Held<T> = { Held(Few<T>) }
+    \\
+  try assert.is_ok(codegen_harness.codegen_src(source.concat("println(Held.Held(.{ xs: [1] }))")))
+  try assert.err_contains(
+    codegen_harness.codegen_src(source.concat("println(Held.Held(.{ xs: [1.5] }))")),
+    "`Float` cannot be an element of a `Set`",
+  )
+}
+
+test "a function is made only for what is shown" {
+  for (shown, count) in [("user.name", 0), ("user", 1), ("[user, user]", 1)] {
+    wat := try codegen_harness.codegen_src("${header}println(${shown})\nprintln(${shown})")
+    made := wat
+      .lines()
+      .filter(fn(line) { line.trim().starts_with("(func")
+        and line.contains("to_string<") and line.contains("User") })
+    shown_users := made.filter(fn(line) { !line.contains("Vector") })
+    try assert.equal(shown_users.len(), count)
+  }
+}
+
+test "a failed comparison shows both values" {
+  source :=
+    \\other := user
+    \\other.age = 7
+    \\case assert.equal(user, other) {
+    \\  .Err(m) => proc.exit(if m == "expected User { name: \"Ada\", age: 7 }, got User { name: \"Ada\", age: 36 }" { 0 } else { 1 }),
+    \\  .Ok => proc.exit(2),
+    \\}
+  try assert.equal(
+    try codegen_harness.run_exit_code("use @std.testing.assert\n${header}${source}"),
+    0,
+  )
+}
+
+// The modules import each other, and use names of types before these are known.
+test "types of other modules" {
+  folder := own_folder.new("made_text")
+
+  for (name, source) in [
+    (
+      "a",
+      \\use .b
+      \\pub type Line = .{ name: b.Word, words: b.Words, lock: b.Lock, mark: b.Mark, shape: b.Shape }
+      \\pub type Number = Int
+      ,
+    ),
+    (
+      "b",
+      \\use .a
+      \\pub type Word = String
+      \\pub type Words = Vector<Word>
+      \\pub opaque type Lock = .{ key: a.Number }
+      \\fn to_string(l: Lock) String { "Lock" }
+      \\pub fn lock() Lock { .{ key: 1 } }
+      \\pub type Mark = .{ n: a.Number }
+      \\pub type Shape = { Dot, Line(a.Number) }
+      ,
+    ),
+    (
+      "main",
+      \\use @std.proc
+      \\use .a
+      \\use .b
+      \\line := a.Line.{ name: "x", words: ["y"], lock: b.lock(), mark: .{ n: 1 }, shape: .Line(2) }
+      \\want := "Line { name: \"x\", words: [y], lock: Lock, mark: Mark { n: 1 }, shape: Line(2) }"
+      \\proc.exit(if "${"$"}{line}" == want { 0 } else { 1 })
+      ,
+    ),
+  ] {
+    try fs.write_text("${folder}/${name}.tw", source).map_err(fn(_) { "cannot write a module" })
+  }
+
+  try assert.equal(try codegen_harness.run_path_exit_code("${folder}/main.tw"), 0)
+}

@@ -18,6 +18,7 @@ use .equality.{
   types_with_generated_eq,
 }
 use .internal_error.{unexpected_program_message}
+use .made_text.{TextOps, is_text_signature, quoting, text_function}
 use .mono_type.{MonoType, TypeId, stored_type}
 use .one_field.{OneFieldRecords}
 use .parts
@@ -302,9 +303,9 @@ type InstQueue = .{
   items: Vector<InstItem>,
   // Functions without a body in the module that are used as values, by `value_key`.
   bodiless_values: Dict<String, BodilessValue>,
-  // Generated comparisons of types that have a part with its own `eq`, by `parts_eq_key`.
-  // The function ids are assigned at the end.
-  parts_eqs: Dict<String, FunctionDef>,
+  // Functions that the compiler makes for a type, by `generated_key`: the comparisons of types that
+  // have a part with its own `eq`, and the texts of those without a `to_string`. The function ids are assigned at the end.
+  generated: Dict<String, FunctionDef>,
 }
 
 type BodilessValue = .{ func_id: FuncId, ty: MonoType, span: Span }
@@ -788,6 +789,8 @@ type ContractOp = {
   ComparePrimitive,
   // Compare part by part, in a generated function. See `needs_generated_eq`.
   CompareParts,
+  // Make the text from its parts, in a generated function. See `made_text`.
+  ShowParts,
   // Read an element of a builtin collection.
   ReadElement,
   Unresolved,
@@ -810,6 +813,18 @@ fn contract_op(ctx: MonoCtx, contract: BuiltinContract, method_name: String, ty:
         // The runtime compares the parts of any other type.
         _ => .Function(ctx.builtins.id("core_eq")),
       }
+    },
+    .Stringify => case ty {
+      .Named(_, _) => {
+        own := ctx.own_method_id(ty, method_name, is_text_signature)
+
+        if own.is_none() {
+          return .ShowParts
+        }
+
+        own
+      },
+      _ => resolve_contract_target_id(ty, method_name, ctx),
     },
     .IndexRead => if method_name == "at" and has_builtin_index(ty) {
       return .ReadElement
@@ -867,18 +882,28 @@ fn has_builtin_index(ty: MonoType) Bool {
 }
 
 fn eq_method_id(ctx: MonoCtx, ty: MonoType) FuncId? {
-  fid := try resolve_contract_target_id(ty, "eq", ctx)
-  sig := try ctx.lookup_method_sig(ty, "eq")
+  ctx.own_method_id(ty, "eq", is_eq_signature)
+}
 
-  if is_eq_signature(sig, ty) {
+// The method of the type itself for a contract, whose signature `fits` tells.
+fn own_method_id(
+  ctx: MonoCtx,
+  ty: MonoType,
+  method_name: String,
+  fits: fn(FunctionSig, MonoType) Bool,
+) FuncId? {
+  fid := try resolve_contract_target_id(ty, method_name, ctx)
+  sig := try ctx.lookup_method_sig(ty, method_name)
+
+  if fits(sig, ty) {
     .Some(fid)
   } else {
     .None
   }
 }
 
-// `method_name` is that of an `EqualityFunction`.
-fn parts_eq_key(ty: MonoType, method_name: String) String {
+// `method_name` is that of an `EqualityFunction`, or "to_string".
+fn generated_key(ty: MonoType, method_name: String) String {
   "${method_name}|${ty.type_key()}"
 }
 
@@ -894,7 +919,7 @@ fn equality_ops(ctx: MonoCtx) EqualityOps {
 
 // Generate the comparison of a type part by part, and those of its parts.
 fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQueue {
-  if queue.parts_eqs.has(parts_eq_key(ty, "eq")) {
+  if queue.generated.has(generated_key(ty, "eq")) {
     return queue
   }
 
@@ -909,7 +934,7 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
   }
 
   for part in parts {
-    queue.parts_eqs[parts_eq_key(ty, part.method)] = .{
+    queue.generated[generated_key(ty, part.method)] = .{
       func_id: .{ id: -1 },
       name: applied(part.method.replace(" ", "."), [ty], ctx.env),
       is_init: false,
@@ -921,6 +946,39 @@ fn collect_parts_eq(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) In
   }
 
   parts.fold(queue, fn(q, part) { collect_instantiations(part.body, ctx, q) })
+}
+
+// Generate the text of a type, and those of its parts.
+fn collect_text(ctx: MonoCtx, ty: MonoType, span: Span, queue: InstQueue) InstQueue {
+  key := generated_key(ty, "to_string")
+
+  if queue.generated.has(key) {
+    return queue
+  }
+
+  ops := TextOps.{
+    concat: ctx.builtins.method_id("String", "concat"),
+    quoted: ctx.method_table["String::${quoting}"].unwrap(),
+  }
+  made := case text_function(ctx.env, ops, ty, span) {
+    .Some(found) => found,
+    .None => error(
+      unexpected_program_message(
+        "monomorphization",
+        "${ctx.env.ty_to_string_env(ty)} has no parts to show",
+      ),
+    ),
+  }
+  queue.generated[key] = .{
+    func_id: .{ id: -1 },
+    name: applied("to_string", [ty], ctx.env),
+    is_init: false,
+    type_params: [],
+    params: made.params,
+    body: made.body,
+    return_ty: .String,
+  }
+  collect_instantiations(made.body, ctx, queue)
 }
 
 // The concrete operation behind a contract call.
@@ -936,7 +994,8 @@ fn lower_resolved_contract_call(
   target := case ctx.contract_op(contract, method_name, receiver.ty) {
     .Function(fid) => .Some(fid),
     .ComparePrimitive => return .BinOp(.Eq, receiver, args[0]),
-    .CompareParts => spec_map[parts_eq_key(receiver.ty, method_name)],
+    .CompareParts => spec_map[generated_key(receiver.ty, method_name)],
+    .ShowParts => spec_map[generated_key(receiver.ty, method_name)],
     .ReadElement => return .Index(receiver, args[0]),
     .Unresolved => .None,
   }
@@ -1008,6 +1067,7 @@ fn collect_instantiations(expr: CoreExpr, ctx: MonoCtx, queue: InstQueue) InstQu
           }
         },
         .CompareParts => queue = ctx.collect_parts_eq(receiver.ty, expr.span, queue),
+        .ShowParts => queue = ctx.collect_text(receiver.ty, expr.span, queue),
         _ => {},
       }
 
@@ -1708,7 +1768,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: On
 
   // Seed: collect instantiations from non-generic functions.
   concrete := module.functions.filter(fn(func) { !ctx.type_params.has(func.func_id.id) })
-  nothing := InstQueue.{ items: [], bodiless_values: Dict.new(), parts_eqs: Dict.new() }
+  nothing := InstQueue.{ items: [], bodiless_values: Dict.new(), generated: Dict.new() }
   queue := parts.gather(
     concrete,
     fn(run) {
@@ -1792,7 +1852,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: On
   }
 
   wrappers: Vector<FunctionDef> = []
-  parts_eqs := collect key, func in queue.parts_eqs {
+  generated := collect key, func in queue.generated {
     func.func_id = .{ id: next_func_id }
     next_func_id = .inc()
     spec_map[key] = func.func_id
@@ -1806,7 +1866,7 @@ pub fn monomorphize(module: CoreModule, builtins: BuiltinRegistry, one_field: On
     wrappers = .append(ctx.bodiless_value_wrapper(value, wrapper_id))
   }
 
-  unchanged := parts_eqs
+  unchanged := generated
     .concat(concrete)
     .map(fn(func) { Specialization.{ func, subst: ctx.subst } })
   module.functions = wrappers.concat(
@@ -1837,9 +1897,9 @@ fn join(queue: InstQueue, more: InstQueue) InstQueue {
     }
   }
 
-  for key, func in more.parts_eqs {
-    if !queue.parts_eqs.has(key) {
-      queue.parts_eqs[key] = func
+  for key, func in more.generated {
+    if !queue.generated.has(key) {
+      queue.generated[key] = func
     }
   }
 

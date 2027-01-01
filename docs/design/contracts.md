@@ -224,6 +224,16 @@ fn show<T>(x: T) String {
 
 The explicit bound keeps generic APIs honest and exportable.
 
+### Contracts that go by the parts
+
+A record or an enum without a method of its own satisfies `Eq` and `Stringify` if all its parts do. Both work the same way:
+the checker proves the contract for each part, a proof that leads back to the same type holds, and a function is
+made during monomorphization only for a type that is compared or shown. The type's own method replaces the made one wherever a
+value of the type occurs.
+
+They differ for opaque types. `==` tells only whether two values are the same, but a text would show outside of the module what
+is in the value. So there is none, in the module itself too: whether a type satisfies a contract never depends on the place.
+
 ---
 
 ## Contract Catalog
@@ -231,7 +241,7 @@ The explicit bound keeps generic APIs honest and exportable.
 The current builtin contract reference lives in [../contracts.md](../contracts.md).
 
 The language should add new contracts only when they correspond to canonical,
-widely useful behavior. Next to the value contracts `Stringify`, `Eq` and `Ord`, the access
+widely useful behavior. Next to the value contracts `Stringify`, `Eq`, `Ord` and `Concat`, the access
 contracts give a single general access pattern over `Vector`, `String`, `View` and
 user-defined collections:
 
@@ -246,7 +256,7 @@ The ones with an `<E>` are parameterized, as described below.
 
 ## Parameterized Contracts
 
-`Stringify`, `Eq`, `Ord` and `Sliceable` are **Self-only**: their required methods
+`Stringify`, `Eq`, `Ord`, `Concat` and `Sliceable` are **Self-only**: their required methods
 mention only `Self`, `Int`, `Bool`, etc. That is why they need no notion of an
 associated element type.
 
@@ -275,7 +285,7 @@ Full design and the contract definitions live in
 
 Contracts may also back selected language surface forms.
 
-String interpolation, comparison operators, indexing, slicing and loops are
+String interpolation, comparison operators, `+`, indexing, slicing and loops are
 typechecked through contracts. The current mapping is listed in
 [../contracts.md](../contracts.md).
 

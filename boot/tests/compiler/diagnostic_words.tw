@@ -178,7 +178,7 @@ fn shown(files: Vector<(String, String)>) Vector<String> {
 
 shapes := (
   "shapes.tw",
-  "pub type Shape = .{ n: Int }\npub type Box<T> = .{ v: T, f: fn(T) T }\npub fn make() Shape { .{ n: 1 } }\npub fn box<T>(v: T) Box<T> { .{ v, f: fn(x) { x } } }\n",
+  "pub type Shape = .{ n: Int }\npub type Pen = .{ draw: fn(Shape) Void }\npub fn pen() Pen { .{ draw: fn(_) {} } }\npub type Box<T> = .{ v: T, f: fn(T) T }\npub fn make() Shape { .{ n: 1 } }\npub fn box<T>(v: T) Box<T> { .{ v, f: fn(x) { x } } }\n",
 )
 
 test "an editor gets the types, the reason and the help" {
@@ -196,8 +196,8 @@ test "an editor gets the types, the reason and the help" {
       "`==` does not work on `Box<Int>`, which does not satisfy `Eq`: type fn(Int) Int does not satisfy Eq",
     ),
     (
-      "x := \"${"$"}{shapes.make()}\"",
-      "cannot interpolate `Shape`: type Shape does not satisfy Stringify\nhelp: a type says how it is shown with a function in its file: `pub fn to_string(value: Shape) String`",
+      "x := \"${"$"}{shapes.pen()}\"",
+      "cannot interpolate `Pen`: the field `draw` of `Pen` has type `fn(Shape) Void`, which has no text\nhelp: a type says how it is shown with a function in its file: `pub fn to_string(value: Pen) String`",
     ),
     (
       "x := Dict.new().set(1.5, 1)",
