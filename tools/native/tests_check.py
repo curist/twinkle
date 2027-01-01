@@ -114,7 +114,7 @@ def harmless(name):
 # A name, the file, what is changed in it, and what is noticed.
 MISTAKES = [
     ('tests share their memory', 'twinkle.c', r'(void \*p = mmap\(0, size, PROT_READ \| PROT_WRITE, )MAP_PRIVATE', r'\1MAP_SHARED', 'sees the value from before: |meets another: |is met: |prints'),
-    ('a crash ends the others too', T, r'(static void tell_result\(struct running \*r, int status\) \{\n)', r'\1  if (WIFSIGNALED(status)) kill_all(), _exit(128);\n', 'ended with code 128 before this test did'),
+    ('a crash ends the others too', T, r'(static void tell_result\(struct running \*r, int status, .*\) \{\n)', r'\1  if (WIFSIGNALED(status)) kill_all(), _exit(128);\n', 'ended with code 128 before this test did'),
     ('tests print into the same file', T, r'\.output = new_output\(\)', '.output = r == running ? new_output() : dup(running->output)',
      'prints much: |prints as well: |the last one: '),
     ('a result has the number of another test', T, r'\.test = r->test,\n', '.test = blocks - 1 - r->test,\n', 'the last one: '),
