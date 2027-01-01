@@ -571,7 +571,10 @@ fn failures_as_entry(env: ResolvedEnv) Vector<Failure> {
 fn closed(canonical: String, parsed: cache.ParsedModule, checked: CheckResult) cache.Body {
   uri := identity.from_path(canonical).uri
   .Closed(
-    uses.from_occurrences(occurrence_build.occurrences(canonical, uri, parsed.module, checked)),
+    uses.from_occurrences(
+      occurrence_build.occurrences(canonical, uri, parsed.module, checked),
+      occurrence_build.catch_alls_of(canonical, parsed.module, checked),
+    ),
   )
 }
 
