@@ -15,6 +15,13 @@ def wrap(n):
     return (n - MIN) % 2**64 + MIN
 
 
+def exact(n):
+    """A result of `+`, `-` or `*`, which stops the program if it does not fit."""
+    if not MIN <= n <= MAX:
+        raise Trap()
+    return n
+
+
 def bits(x):
     return struct.unpack('<q', struct.pack('<d', x))[0]
 

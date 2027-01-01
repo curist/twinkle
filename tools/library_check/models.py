@@ -206,30 +206,30 @@ def checked(n):
 
 def power(a, n):
     need(n >= 0)
-    return wrap(pow(a, n, 2**64))
+    return exact(pow(a, n))
 
 
-for code, model in [('a + b', lambda a, b: wrap(a + b)), ('a - b', lambda a, b: wrap(a - b)), ('a * b', lambda a, b: wrap(a * b)),
+for code, model in [('a + b', lambda a, b: exact(a + b)), ('a - b', lambda a, b: exact(a - b)), ('a * b', lambda a, b: exact(a * b)),
                     ('a / b', quotient), ('a % b', remainder), ('a & b', int.__and__), ('a | b', int.__or__), ('a ^ b', int.__xor__),
                     ('a << b', lambda a, b: wrap(a << (b & 63))), ('a >> b', lambda a, b: a >> (b & 63)),
-                    ('-a', lambda a, b: wrap(-a)), ('~a', lambda a, b: ~a)]:
+                    ('-a', lambda a, b: exact(-a)), ('~a', lambda a, b: ~a)]:
     F('Operators.Int', code, [Int, Int], Int, model)
 for name, code, args, result, model in [
     ('min', 'a.min(b)', [Int, Int], Int, min),
     ('max', 'a.max(b)', [Int, Int], Int, max),
     ('clamp', 'a.clamp(b.min(c), b.max(c))', [Int, Int, Int], Int, lambda n, b, c: sorted([n, b, c])[1]),
-    ('inc', 'a.inc()', [Int], Int, lambda a: wrap(a + 1)),
-    ('dec', 'a.dec()', [Int], Int, lambda a: wrap(a - 1)),
-    ('abs', 'a.abs()', [Int], Int, lambda a: wrap(abs(a))),
+    ('inc', 'a.inc()', [Int], Int, lambda a: exact(a + 1)),
+    ('dec', 'a.dec()', [Int], Int, lambda a: exact(a - 1)),
+    ('abs', 'a.abs()', [Int], Int, lambda a: exact(abs(a))),
     ('is_even', 'a.is_even()', [Int], Bool, lambda a: a % 2 == 0),
     ('is_odd', 'a.is_odd()', [Int], Bool, lambda a: a % 2 == 1),
     ('is_zero', 'a.is_zero()', [Small], Bool, lambda a: a == 0),
     ('is_positive', 'a.is_positive()', [Int], Bool, lambda a: a > 0),
     ('is_negative', 'a.is_negative()', [Int], Bool, lambda a: a < 0),
     ('sign', 'a.sign()', [Int], Int, lambda a: cmp(a, 0)),
-    ('gcd', 'a.gcd(b)', [Int, Int], Int, lambda a, b: wrap(math.gcd(a, b))),
+    ('gcd', 'a.gcd(b)', [Int, Int], Int, lambda a, b: exact(math.gcd(a, b))),
     ('gcd', 'a.gcd(b)', [Small, Small], Int, math.gcd),
-    ('lcm', 'a.lcm(b)', [Int, Int], Int, lambda a, b: wrap(math.lcm(a, b))),
+    ('lcm', 'a.lcm(b)', [Int, Int], Int, lambda a, b: exact(math.lcm(a, b))),
     ('lcm', 'a.lcm(b)', [Small, Small], Int, math.lcm),
     ('pow', 'a.pow(b)', [Int, variant(Int, lambda r, e: r.choice([-1, 0, 1, 2, 3, 5, 10, 62, 63, 64]))], Int, power),
     ('wrapping_add', 'a.wrapping_add(b)', [Int, Int], Int, lambda a, b: wrap(a + b)),
@@ -609,7 +609,7 @@ for name, code, args, result, model in [
     ('is_empty', 'a.is_empty()', [Ints], Bool, lambda a: not a),
     ('map', 'a.map(fn(x) { "${x}" })', [Smalls], Vec(Text), lambda a: list(map(str, a))),
     ('filter', f'a.filter({LOW})', [Smalls], Smalls, lambda a: list(filter(low, a))),
-    ('fold', 'a.fold(b, fn(acc, x) { acc * 3 + x })', [Ints, Int], Int, lambda a, b: wrap(functools.reduce(lambda p, x: p * 3 + x, a, b))),
+    ('fold', 'a.fold(b, fn(acc, x) { acc * 3 + x })', [Ints, Int], Int, lambda a, b: functools.reduce(lambda p, x: exact(exact(p * 3) + x), a, b)),
     ('take_while', f'a.take_while({LOW})', [Smalls], Smalls, lambda a: take_while(a, low)),
     ('drop_while', f'a.drop_while({LOW})', [Smalls], Smalls, lambda a: drop_while(a, low)),
     ('find_map', 'a.find_map(fn(x) { if x > 5 { .Some(x * 2) } else { .None } })', [Smalls], OI, lambda a: first(x * 2 for x in a if x > 5)),
@@ -630,8 +630,8 @@ for name, code, args, result, model in [
     ('sort_by', 'a.sort_by(fn(x, y) { x._0.compare(y._0) })', [PAIRS], PAIRS, lambda a: sorted(a, key=lambda p: p[0])),
     ('sort_by', 'a.sort_by(fn(x, y) { y.compare(x) })', [Ints], Ints, lambda a: sorted(a, reverse=True)),
     ('join', 'a.join(b)', [Texts, Text], Text, lambda a, s: s.join(a)),
-    ('sum', 'a.sum()', [Ints], Int, lambda a: wrap(sum(a))),
-    ('product', 'a.product()', [Ints], Int, lambda a: wrap(math.prod(a))),
+    ('sum', 'a.sum()', [Ints], Int, lambda a: functools.reduce(lambda p, x: exact(p + x), a, 0)),
+    ('product', 'a.product()', [Ints], Int, lambda a: functools.reduce(lambda p, x: exact(p * x), a, 1)),
     ('min_by', 'a.min_by(fn(x, y) { (x % 4).compare(y % 4) }).map(fn(x) { x % 4 })', [Smalls], OI,
      lambda a: first(sorted(remainder(x, 4) for x in a))),
     ('max_by', 'a.max_by(fn(x, y) { (x % 4).compare(y % 4) }).map(fn(x) { x % 4 })', [Smalls], OI,
@@ -860,7 +860,7 @@ for name, code, args, result, model in [
     ('drop_first', '.drop_first()' + TV, [], Smalls, lambda a: a[1:]), ('drop_last', '.drop_last()' + TV, [], Smalls, lambda a: a[:-1]),
     ('slice', '.slice(c, d)' + TV, [Index, Index], Smalls, clamped),
     ('to_vector', TV, [], Smalls, lambda a: a), ('iter', '.iter()' + TV, [], Smalls, lambda a: a),
-    ('fold', '.fold(1, fn(acc, x) { acc * 3 + x })', [], Int, lambda a: wrap(functools.reduce(lambda p, x: p * 3 + x, a, 1))),
+    ('fold', '.fold(1, fn(acc, x) { acc * 3 + x })', [], Int, lambda a: functools.reduce(lambda p, x: exact(exact(p * 3) + x), a, 1)),
     ('take', '.take(c)' + TV, [Index], Smalls, lambda a, n: a[:max(n, 0)]), ('drop', '.drop(c)' + TV, [Index], Smalls, lambda a, n: a[max(n, 0):]),
     ('take_while', f'.take_while({LOW})' + TV, [], Smalls, lambda a: take_while(a, low)),
     ('drop_while', f'.drop_while({LOW})' + TV, [], Smalls, lambda a: drop_while(a, low)),
@@ -882,7 +882,7 @@ F('Tuples.compare', '(a.compare(b), a == b)', [T2, T2], Tup(Order, Bool),
   lambda a, b: (cmp((a[0], a[1].encode()), (b[0], b[1].encode())), a == b))
 F('Tuples.compare', '(a.compare(b), a == b)', [T3, T3], Tup(Order, Bool), lambda a, b: (cmp(a, b), a == b))
 F('Tuples.to_string', '"${a}"', [T3], Text, lambda a: str(a))
-F('Tuples.elements', 'case a { (x, y, z) => z ^ y ^ x + a._0 + a._1 }', [T3], Int, lambda a: a[2] ^ a[1] ^ wrap(a[0] + a[0] + a[1]))
+F('Tuples.elements', 'case a { (x, y, z) => z ^ y ^ x + a._0 + a._1 }', [T3], Int, lambda a: a[2] ^ a[1] ^ exact(exact(a[0] + a[0]) + a[1]))
 
 # ── @std.buffer ─────────────────────────────────────────────────────────────
 Room = variant(Bytes, lambda r, e: [r.randrange(256) for _ in range(r.choice([8, 9, 16, 33, 64]))])

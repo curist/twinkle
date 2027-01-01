@@ -8,6 +8,7 @@ the compiler forgot to make shows as a difference.
 A generator is a subclass of `Code` that sets how often each form occurs and adds its own.
 """
 import contextlib
+import functools
 import random
 import re
 import sys
@@ -99,12 +100,20 @@ def int64(n):
     return (n + 2**63) % 2**64 - 2**63
 
 
+def exact(op, x, y):
+    """`+`, `-` or `*`, which stops the program if the result does not fit."""
+    n = {'+': int.__add__, '-': int.__sub__, '*': int.__mul__}[op](x, y)
+    if n != int64(n):
+        raise Stop(f'{x} {op} {y} does not fit an `Int`')
+    return n
+
+
 def quotient(x, y):
     """Rounds toward zero, unlike Python."""
     if y == 0:
         raise Stop('divide by zero')
     if (x, y) == (-2**63, -1):
-        raise Stop('divide result unrepresentable')
+        raise Stop(f'{x} / {y} does not fit an `Int`')
     return abs(x) // abs(y) * (1 if (x < 0) == (y < 0) else -1)
 
 
@@ -116,11 +125,15 @@ def remainder(x, y):
 
 
 OPERATORS = {
-    '+': int.__add__, '-': int.__sub__, '*': int.__mul__, '/': quotient, '%': remainder,
+    **{op: functools.partial(exact, op) for op in '+-*'}, '/': quotient, '%': remainder,
     '&': int.__and__, '|': int.__or__, '^': int.__xor__,
     # Only the low six bits of the count matter, also of a negative one.
-    '<<': lambda x, y: x << (y & 63), '>>': lambda x, y: x >> (y & 63),
+    '<<': lambda x, y: int64(x << (y & 63)), '>>': lambda x, y: x >> (y & 63),
 }
+
+
+# The methods that wrap around.
+WRAPPING = {'wrapping_add': int.__add__, 'wrapping_sub': int.__sub__, 'wrapping_mul': int.__mul__}
 
 
 def replaced(v, i, x):
@@ -140,7 +153,11 @@ def str_rec(r):
 
 
 def make(n, k):
-    return tuple(i * k for i in range(n))
+    return tuple(exact('*', i, k) for i in range(n))
+
+
+def total(v):
+    return functools.reduce(functools.partial(exact, '+'), v, 0)
 
 
 def rec(n):
@@ -396,7 +413,7 @@ class Code:
             return ('none', lambda e: None) if n < 3 else (f'Option.Some({n})', lambda e: (n,))
         if t == 'Fun':
             q = self.new('q')
-            return f'fn({q}: Int) Int {{ {q} * {n} }}', lambda e: lambda x: int64(x * n)
+            return f'fn({q}: Int) Int {{ {q} * {n} }}', lambda e: lambda x: exact('*', x, n)
         if t == 'Vec':
             return str(small), lambda e: tuple(small)
         name, do = MADE[t]
@@ -421,8 +438,11 @@ class Code:
             if op in '/%':
                 return self.divided(op, s)
             (a, b), run = self.exprs(['Int', 'Int'], s)
+            if op in '+-*' and self.r.random() < .15:
+                name, do = self.r.choice(list(WRAPPING.items()))
+                return f'{self.receiver(a)}.{name}({b})', lambda e: int64(do(*run(e)))
             do = OPERATORS[op]
-            return f'({a} {op} {b})', lambda e: int64(do(*run(e)))
+            return f'({a} {op} {b})', lambda e: do(*run(e))
         if k == 2:
             n = self.new('')
             (a,), run = self.exprs(['Int'], s)
@@ -437,19 +457,19 @@ class Code:
 
             def three(e):
                 x, y, z = run(e)
-                return int64(x * 100 + y * 10 + z)
+                return exact('+', exact('+', exact('*', x, 100), exact('*', y, 10)), z)
             return f'three({a}, {b}, {c})', three
         if k == 4:
             (a, b), run = self.exprs(['Vec', 'Vec'], s)
 
             def mix(e):
                 x, y = run(e)
-                return int64(x[0] * 7 + y[1] * 3 + len(y))
+                return exact('+', exact('+', exact('*', x[0], 7), exact('*', y[1], 3)), len(y))
             return f'mix({a}, {b})', mix
         if k == 5:
             (a,), run = self.exprs(['Vec'], s)
-            name, do = self.r.choice([('sum({})', sum), ('{}.len()', len)])
-            return name.format(self.receiver(a)), lambda e: int64(do(run(e)[0]))
+            name, do = self.r.choice([('sum({})', total), ('{}.len()', len)])
+            return name.format(self.receiver(a)), lambda e: do(run(e)[0])
         if k == 6:
             (a,), run = self.exprs(['Vec'], s)
             i, key = self.index(s)
@@ -482,7 +502,7 @@ class Code:
             return f'({a} {op} {n})', lambda e: OPERATORS[op](value(e), n)
         b, divisor = self.expr('Int', s)
         # An odd number, and not -1.
-        return f'({a} {op} ({b} * 4 + 1))', lambda e: OPERATORS[op](value(e), int64(divisor(e) * 4 + 1))
+        return f'({a} {op} ({b} * 4 + 1))', lambda e: OPERATORS[op](value(e), exact('+', exact('*', divisor(e), 4), 1))
 
     def receiver(self, text):
         """An expression in front of `.`, `[` or `(`."""
