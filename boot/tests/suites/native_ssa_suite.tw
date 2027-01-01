@@ -184,6 +184,28 @@ fn test_instructions_by_hand() Result<Void, String> {
   .Ok
 }
 
+fn test_what_does_not_fit_is_named() Result<Void, String> {
+  compiled := try native_programs.compiled("", [])
+  program := native_programs.program(compiled.functions)
+  for sample in [
+    ("+ in registers, 10", run_ssa.largest, "9223372036854775807 + 10"),
+    ("- in registers, 1", run_ssa.smallest, "-9223372036854775808 - 1"),
+    ("- to a known number, 0", run_ssa.smallest, "0 - -9223372036854775808"),
+    ("* in registers, 4096", 1 << 60, "1152921504606846976 * 4096"),
+  ] {
+    (function, value, what) := sample
+    (_, outcome) := native_programs
+      .started(compiled, program)
+      .run_in(program, function, [.I(value)])
+    said := case outcome {
+      .Stopped(message) => message,
+      _ => "something else",
+    }
+    try assert.equal(said, "${what} does not fit an `Int`")
+  }
+  .Ok
+}
+
 fn test_traps() Result<Void, String> {
   program := native_programs.program(
     (try native_programs.compiled(numbers.source, numbers.cases)).functions,
@@ -751,6 +773,7 @@ pub fn suite() runner.Suite {
       test_the_first_of_two_questions_about_a_number_counts,
     )
     .test("instructions by hand", test_instructions_by_hand)
+    .test("what does not fit is named", test_what_does_not_fit_is_named)
     .test("traps", test_traps)
     .test("known divisors", test_known_divisors)
     .test("a known condition is not asked for", test_a_known_condition_is_not_asked_for)

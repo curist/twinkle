@@ -164,6 +164,7 @@ fn op(o: Op) String {
     .CalculateFloat(how, a, b) => "calc ${float_arithmetic_name(how)} ${v(a)} ${v(b)}",
     .Convert(how, a) => "convert ${one_operand_name(how)} ${v(a)}",
     .Compare(how, a, b) => "compare ${comparison_name(how)} ${v(a)} ${v(b)}",
+    .Overflows(how, a, b) => "overflows ${arithmetic_name(how)} ${v(a)} ${v(b)}",
     .Either(c, a, b) => "either ${v(c)} ${v(a)} ${v(b)}",
     .Read(at, w, changes, _) => "read ${address(at)} ${width(w)} ${changes_name(changes)}",
     .Write(at, w, x) => "write ${address(at)} ${width(w)} ${v(x)}",

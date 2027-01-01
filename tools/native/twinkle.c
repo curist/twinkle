@@ -190,6 +190,18 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   tw_exit(1);
 }
 
+// What the collector does in place of boot/compiler/codegen/runtime/int_overflow.tw, which needs the heap. As there, the first two
+// get the result and the right operand.
+#define STOPS_COLLECTOR(name, operator, left)                                                  \
+  _Noreturn void tw_collector_##name##_does_not_fit(int64_t a, int64_t b) {                    \
+    tw_flush_output();                                                                         \
+    tw_say("internal: the collector calculated %" PRId64 " " operator " %" PRId64 ", which does not fit 64 bits\n", left, b); \
+    tw_exit(1);                                                                                \
+  }
+STOPS_COLLECTOR(add, "+", TW_SUB64(a, b))
+STOPS_COLLECTOR(sub, "-", TW_ADD64(a, b))
+STOPS_COLLECTOR(mul, "*", a)
+
 struct tw_program tw_program;
 
 static void prepare(void) {

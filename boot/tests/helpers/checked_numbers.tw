@@ -1,0 +1,228 @@
+//! Sums, differences and products of 64 bits that stop if the result does not fit, at the ends of what fits, in the instructions of `LinkedModule`. The
+//! code generator has several ways to write them: for two registers, for numbers that have a place in the instruction, and for a result that nobody needs.
+
+use compiler.codegen.native.ssa.{Arithmetic}
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.casts.{Expected}
+use tests.helpers.run_ssa.{fits, largest, smallest}
+
+// `name` and `instruction` are of `of`.
+type Operator = .{ of: Arithmetic, name: String, instruction: Instr }
+
+add := Operator.{ of: .Add, name: "+", instruction: .I64AddChecked }
+
+subtract := Operator.{ of: .Sub, name: "-", instruction: .I64SubChecked }
+
+multiply := Operator.{ of: .Mul, name: "*", instruction: .I64MulChecked }
+
+/// How it is written down, for a number that is given and one that the function has.
+type Form = .{
+  name: String,
+  body: fn(Instr, Int) Vector<Instr>,
+  // What it gives if nothing stops, and the pairs of operands that have to fit, one after the other.
+  gives: fn(Operator, Int, Int) Int?,
+}
+
+// A call, so that it is not known which number it is.
+fn hidden(n: Int) Vector<Instr> {
+  [.I64Const(n), .Call("the same number")]
+}
+
+helpers: Vector<FuncDef> = [
+  .{ name: "the same number", params: [.I64], results: [.I64], locals: [], body: [.LocalGet(0)] },
+]
+
+fn result(op: Operator, a: Int, b: Int) Int? {
+  if !fits(op.of, a, b) {
+    return .None
+  }
+  .Some(
+    case op.of {
+      .Add => a + b,
+      .Sub => a - b,
+      .Mul => a * b,
+      _ => error("not one of the operators"),
+    },
+  )
+}
+
+in_registers := Form.{
+  name: "in registers",
+  body: fn(i, b) { [Instr.LocalGet(0)].concat(hidden(b)).append(i) },
+  gives: result,
+}
+
+known_right := Form.{
+  name: "with a known number",
+  body: fn(i, b) {
+    [.LocalGet(0), .I64Const(b), i]
+  },
+  gives: result,
+}
+
+known_left := Form.{
+  name: "to a known number",
+  body: fn(i, a) {
+    [.I64Const(a), .LocalGet(0), i]
+  },
+  gives: fn(op, n, a) { result(op, a, n) },
+}
+
+not_used := Form.{
+  name: "without the result",
+  body: fn(i, b) {
+    [Instr.LocalGet(0)].concat(hidden(b)).concat([i, .Drop, .I64Const(7)])
+  },
+  gives: fn(op, a, b) {
+    result(op, a, b).map(fn(_) { 7 })
+  },
+}
+
+// The second one is known to fit if the first one did.
+twice_the_same := Form.{
+  name: "twice the same",
+  body: fn(i, b) {
+    hidden(b).concat([
+      .LocalSet(1),
+      .LocalGet(0),
+      .LocalGet(1),
+      i,
+      .LocalGet(0),
+      .LocalGet(1),
+      i,
+      .I64Xor,
+    ])
+  },
+  gives: fn(op, a, b) {
+    result(op, a, b).map(fn(_) { 0 })
+  },
+}
+
+// Only one of the two is the last of its block, and the operands of both stay.
+both_ways := Form.{
+  name: "both ways around",
+  body: fn(i, b) {
+    hidden(b).concat([
+      .LocalSet(1),
+      .LocalGet(0),
+      .LocalGet(1),
+      i,
+      .LocalGet(1),
+      .LocalGet(0),
+      i,
+      .I64Xor,
+    ])
+  },
+  gives: fn(op, a, b) {
+    first := try result(op, a, b)
+    second := try result(op, b, a)
+    .Some(first ^ second)
+  },
+}
+
+// That the first one fits says nothing of the second.
+after_a_sum := Form.{
+  name: "after a sum",
+  body: fn(i, b) {
+    hidden(b).concat([
+      .LocalSet(1),
+      .LocalGet(0),
+      .LocalGet(1),
+      .I64AddChecked,
+      .LocalGet(0),
+      .LocalGet(1),
+      i,
+      .I64Xor,
+    ])
+  },
+  gives: fn(op, a, b) {
+    first := try result(add, a, b)
+    second := try result(op, a, b)
+    .Some(first ^ second)
+  },
+}
+
+type Sample = .{ op: Operator, form: Form, number: Int, values: Vector<Int> }
+
+fn known_by_name(s: Sample) String {
+  "${s.op.name} ${s.form.name}, ${s.number}"
+}
+
+/// The numbers around the ends of what fits with `b` on the right, and some others.
+fn around_ends(op: Operator, b: Int) Vector<Int> {
+  near := fn(end: Int) {
+    [end - 1, end, end + 1]
+  }
+  ends := case op.of {
+    .Add => cond {
+      b > 0 => near(largest - b),
+      b < 0 => near(smallest - b),
+      _ => [largest, smallest],
+    },
+    .Sub => cond {
+      b > 0 => near(smallest + b),
+      b == smallest => [-1, 0, 1],
+      b < 0 => near(largest + b),
+      _ => [largest, smallest],
+    },
+    _ => cond {
+      b == 0 or b == 1 => [largest, smallest],
+      b == -1 => [largest, smallest, smallest + 1],
+      _ => near(largest / b).concat(near(smallest / b)),
+    },
+  }
+  ends.append(5)
+}
+
+// With and without a place in an instruction, as they are and with the other sign.
+numbers: Vector<Int> = [
+  0,
+  1,
+  -1,
+  2,
+  10,
+  4095,
+  -4095,
+  4096,
+  -4096,
+  4097,
+  1 << 32,
+  3037000500,
+  -0x123456789ABC,
+  1 << 62,
+  largest,
+  smallest,
+]
+
+samples: Vector<Sample> = (collect op in [add, subtract, multiply] {
+  by_number := numbers.flat_map(fn(number) {
+    values := around_ends(op, number)
+    [Sample.{ op, form: in_registers, number, values }, .{ op, form: known_right, number, values }]
+  })
+  others := collect form in [known_left, not_used, twice_the_same, both_ways, after_a_sum] {
+    collect number in [0, 1, -1, 10, largest, smallest] {
+      Sample.{ op, form, number, values: [0, 1, -1, 10, largest, smallest] }
+    }
+  }
+  by_number.concat(others.flat_map(fn(s) { s }))
+}).flat_map(fn(s) { s })
+
+pub functions: Vector<FuncDef> = helpers.concat(
+  samples.map(fn(s) {
+    .{
+      name: s.known_by_name(),
+      params: [.I64],
+      results: [.I64],
+      locals: [.I64],
+      body: s.form.body(s.op.instruction, s.number),
+    }
+  }),
+)
+
+pub calls: Vector<Expected> = samples.flat_map(fn(s) {
+  s.values.map(fn(value) { .{
+    function: s.known_by_name(),
+    value,
+    gives: s.form.gives(s.op, value, s.number),
+  } })
+})

@@ -66,6 +66,11 @@ pub type BinOp = {
   Mul,
   Div,
   Mod,
+  // Keep the lowest 64 bits of a result that does not fit an `Int`. For the methods of `Int` with these
+  // names, and where the compiler itself counts.
+  WrappingAdd,
+  WrappingSub,
+  WrappingMul,
   Eq,
   Ne,
   Lt,

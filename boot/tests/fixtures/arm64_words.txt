@@ -214,3 +214,16 @@ b900021f str wzr, [x16]
 d4200020 brk #1
 d4200040 brk #2
 d4200060 brk #3
+9b437c41 smulh x1, x2, x3
+ab030041 adds x1, x2, x3
+eb0600a4 subs x4, x5, x6
+eb0803e7 subs x7, xzr, x8
+ab0b0d49 adds x9, x10, x11, lsl #3
+eb8dfd9f subs xzr, x12, x13, asr #63
+b13ffdee adds x14, x15, #4095
+f100043f subs xzr, x1, #1
+1a9f77ed cset w13, vs
+1a9f67ee cset w14, vc
+fa427021 ccmp x1, x2, #1, vc
+fa426020 ccmp x1, x2, #0, vs
+540000e7 b.vc #28

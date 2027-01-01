@@ -1334,15 +1334,21 @@ impl Parser {
 
     fn parse_int_value(token: &Token) -> ParseResult<i64> {
         if let Some(hex) = token.text.strip_prefix("0x") {
-            i64::from_str_radix(hex, 16).map_err(|_| {
-                ParseError::new(
-                    ParseErrorKind::UnexpectedToken {
-                        expected: vec!["valid hexadecimal literal".to_string()],
-                        found: format!("hexadecimal literal out of range for Int: {}", token.text),
-                    },
-                    token.span,
-                )
-            })
+            // It names bits, so sixteen digits may also set the sign.
+            u64::from_str_radix(hex, 16)
+                .map(|bits| bits as i64)
+                .map_err(|_| {
+                    ParseError::new(
+                        ParseErrorKind::UnexpectedToken {
+                            expected: vec!["valid hexadecimal literal".to_string()],
+                            found: format!(
+                                "hexadecimal literal out of range for Int: {}",
+                                token.text
+                            ),
+                        },
+                        token.span,
+                    )
+                })
         } else {
             token.text.parse::<i64>().map_err(|_| {
                 ParseError::new(

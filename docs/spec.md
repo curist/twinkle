@@ -1411,6 +1411,10 @@ With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 * `Int.sign() Int` — -1, 0, or 1
 * `Int.gcd(m: Int) Int`, `Int.lcm(m: Int) Int`
 * `Int.pow(exp: Int) Int` — exponentiation by squaring; traps on negative `exp`
+* `Int.wrapping_add(m: Int) Int`, `Int.wrapping_sub(m: Int) Int`, `Int.wrapping_mul(m: Int) Int` — the lowest 64 bits of the
+  result, for hashes, random numbers and checksums
+* `Int.checked_add(m: Int) Int?`, `Int.checked_sub(m: Int) Int?`, `Int.checked_mul(m: Int) Int?` — `.None` if the result
+  does not fit an `Int`
 * `Int.isqrt() Int` — floored integer square root (for an exact float root, use `n.to_float().sqrt()`)
 
 **Float math:** trigonometric (`sin`/`cos`/`tan`, `asin`/`acos`/`atan`, `atan2`),

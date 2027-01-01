@@ -20,6 +20,7 @@ CHOICES = f'{NATIVE}/choices.tw'
 FAILURES = f'{NATIVE}/failures.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
+KNOWN_KEYS = f'{NATIVE}/known.tw'
 PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
@@ -42,6 +43,11 @@ MISTAKES = [
     ('the largest float that is no integer does not trap', SSA, '.ConstFloat(limit)).compare(.Less)', '.ConstFloat(limit)).compare(.LessEqual)'),
     ('a value that is only handed over counts as unused', UNUSED, 'waiting = .append(jump.args[i])', '_ := jump.args[i]'),
     ('an outer block does not know what was set in one inside', MAKING, 'b.set = .take(parted.set).concat(since)', 'b.set = .take(parted.set)'),
+    ('a sum that does not fit tells its left operand as the result', SSA, 'if op == .Mul {\n    x\n  } else {\n    result\n  }', 'x'),
+    ('a product that does not fit tells the result as its left operand', SSA, 'if op == .Mul {\n    x\n  } else {\n    result\n  }', 'result'),
+    ('a result that does not fit goes on', SSA, '.Branch(overflows, fails, fits)', '.Branch(overflows, fits, fails)'),
+    ('a sum that fits says that the product does', KNOWN_KEYS, 'about := overflows + kind_of_arithmetic(how)', 'about := overflows'),
+    ('a result that fits is the same the other way around', KNOWN_KEYS, 'about := overflows + kind_of_arithmetic(how)\n  if can_be_exchanged(how)', 'about := overflows + kind_of_arithmetic(how)\n  if about >= 0'),
     # References
     ('what one branch knows of a reference is used in the other', MAKING, '  b.refs = parted.refs\n  (after_no', '  (after_no'),
     ('a null reference is not noticed', REFERENCES, 'b = is_null(b, v).trap_if_top(.NullReference)', 'b = b'),

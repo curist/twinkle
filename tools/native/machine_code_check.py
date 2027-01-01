@@ -214,6 +214,12 @@ WRONG = [
     ('a shift by more than all is not known', [(SELECT, '& last_bit(size_of(ctx.f.kind_of(v)))', '& 127')]),
     ('the other operand of a subtraction is shifted', [(SELECT, '  if op == .Sub {\n    return .None\n  }\n', '')]),
     ('the sign is not kept', [(SELECT, '.ShiftRight => .Some((a, .RightWithSign(n)))', '.ShiftRight => .Some((a, .Right(n)))')]),
+    # Results that do not fit
+    ('a sum stops if it does not fit without a sign', [(SELECT, '(c, code, .Vs)', '(c, code, .Hs)')]),
+    ('a product that does not fit goes on', [(SELECT, '      .Ne,\n    )', '      .Vs,\n    )')]),
+    ('a product below 0 stops', [(SELECT, 'upper, lower, .RightWithSign(63)', 'upper, lower, .Right(63)')]),
+    ('0 minus a number is the number', [(SELECT, '.Three(.Sub, size, d, .Fixed(zero), of(b))', '.Three(.Add, size, d, .Fixed(zero), of(b))')]),
+    ('a function that never returns gets no arguments', [(SELECT, '.Some(c.write([.CallForGood(sym, real_ones(to))]).hand_over(args, to))', '.Some(c.need(args).write([.CallForGood(sym, real_ones(to))]))')]),
 ]
 
 
@@ -266,9 +272,9 @@ def wrong_results(twk, run, mistakes):
         with tempfile.TemporaryDirectory() as folder:
             changed_compiler(folder, changes)
             generate(twk, f'{folder}/boot', folder, 1, 1)
-            # The evaluator knows nothing of the instructions of the processor, so it is still right.
-            right = [e for e in lines(f'{folder}/expected.txt') if not e.startswith('trap ')]
-            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/all.image', f'{folder}/all.calls', 'all'],
+            # The evaluator knows nothing of the instructions of the processor, so it is still right. Each call is in a task, so those that stop count too.
+            right = lines(f'{folder}/expected.txt')
+            p = subprocess.run(['/bin/sh', '-c', 'ulimit -t 20; exec "$0" "$@"', run, f'{folder}/all.image', f'{folder}/all.calls', 'tasks'],
                                capture_output=True, text=True, errors='replace')
         noticed = p.returncode not in (-signal.SIGXCPU, -signal.SIGKILL) and any(
             e not in ('?', got) for e, got in itertools.zip_longest(right, p.stdout.splitlines()))

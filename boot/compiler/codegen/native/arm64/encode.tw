@@ -386,7 +386,7 @@ fn words_in(i: Instruction, frame: Frame) Int {
   case i {
     .TailCall(_, _, handed, got) => leave_for(frame, handed, got).len() + 1,
     .Return(_, got) => leave(frame, got).len() + 1,
-    .CallForGood(_) => frame_to_be_seen(frame).len() + 1,
+    .CallForGood(_, _) => frame_to_be_seen(frame).len() + 1,
     .Call(_, _, _, handed) => 1 + change_stack_pointer(0, handed).len(),
     .Address(_, _) => 2,
     .JumpTo(_, _, blocks) => jump_to(0, .W, blocks.len()).len() + blocks.len(),
@@ -655,7 +655,7 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
       }
     },
     .Return(_, got) => w.add(leave(frame, got)).add([0xD65F03C0]),
-    .CallForGood(sym) => {
+    .CallForGood(sym, _) => {
       w = .add(frame_to_be_seen(frame))
       w.fixups = .append(.{ at: 4 * w.words.len(), kind: .CallTo, symbol: sym, plus: 0 })
       w.add([0x94000000]).called()
@@ -719,6 +719,7 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .Number(op, size, d, a, n) => wide(size) | with_number(op, size, n) | no(a) << 5 | no(d),
     .Msub(size, d, a, b, c) => wide(size)
       | 0x1B008000 | no(b) << 16 | no(c) << 10 | no(a) << 5 | no(d),
+    .WithFlags(same) => word(same, distance) | 1 << 29,
     .Floats(op, d, a, b) => floats(op) | no(b) << 16 | no(a) << 5 | no(d),
     .Two(op, d, a) => two(op, no(a)) | no(d),
     .Cmp(size, a, b) => wide(size) | 0x6B00001F | no(b) << 16 | no(a) << 5,
@@ -764,7 +765,7 @@ pub fn word(i: Instruction, distance: fn(BlockId) Int) Int {
     .StoreArgument(_, _) => error("internal: a place on the stack depends on the frame"),
     .LoadParameter(_, _) => error("internal: a place on the stack depends on the frame"),
     .Return(_, _) => error("internal: a return is no single word"),
-    .CallForGood(_) => error("internal: a call is no single word"),
+    .CallForGood(_, _) => error("internal: a call is no single word"),
     .Address(_, _) => error("internal: an address is no single word"),
     .LoadNamed(_, _, _) => error("internal: an address is no single word"),
     .StoreNamed(_, _, _) => error("internal: an address is no single word"),
@@ -816,6 +817,8 @@ fn code(c: Condition) Int {
     .Lo => 3,
     .Mi => 4,
     .Pl => 5,
+    .Vs => 6,
+    .Vc => 7,
     .Hi => 8,
     .Ls => 9,
     .Ge => 10,
@@ -834,6 +837,8 @@ fn flags_for(c: Condition) Int {
     .Lo => 0,
     .Mi => 8,
     .Pl => 0,
+    .Vs => 1,
+    .Vc => 0,
     .Hi => 2,
     .Ls => 0,
     .Ge => 0,
@@ -851,6 +856,7 @@ fn three(op: ThreeRegisters) Int {
     .Orr => 0x2A000000,
     .Eor => 0x4A000000,
     .Mul => 0x1B007C00,
+    .Smulh => 0x1B407C00,
     .Sdiv => 0x1AC00C00,
     .Lsl => 0x1AC02000,
     .Lsr => 0x1AC02400,

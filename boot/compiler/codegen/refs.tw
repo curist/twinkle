@@ -5,6 +5,7 @@
 //! in the passes over `Refs`, so they have to answer a new kind of reference. A pass that needs to know more about a few
 //! instructions looks at these first.
 
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{ElemDef, FuncDef, HeapType, Instr}
 use compiler.parts
 
@@ -17,6 +18,8 @@ pub type Refs = {
   Calls(String, Frame),
   // A function value of this type.
   CallsValue(String, Frame),
+  // A function that is called only if something is wrong, and never returns. Its name is the same in all modules.
+  Stops(String),
   TakesFunction(String),
   // Types. Making an object may need the collector.
   Makes(String),
@@ -68,6 +71,9 @@ pub fn refs(instr: Instr) Refs {
     .I64Mul => .Nothing,
     .I64DivS => .Nothing,
     .I64RemS => .Nothing,
+    .I64AddChecked => .Stops(int_overflow.add_does_not_fit),
+    .I64SubChecked => .Stops(int_overflow.sub_does_not_fit),
+    .I64MulChecked => .Stops(int_overflow.mul_does_not_fit),
     .I64Eqz => .Nothing,
     .I64Eq => .Nothing,
     .I64Ne => .Nothing,
@@ -185,6 +191,7 @@ pub fn functions_in(body: Vector<Instr>) Vector<String> {
     fn(found: Vector<String>, r) {
       case r {
         .Calls(sym, _) => found.append(sym),
+        .Stops(sym) => found.append(sym),
         .TakesFunction(sym) => found.append(sym),
         .Nothing => found,
         .Bodies(_, _) => found,
@@ -212,6 +219,7 @@ pub fn functions_taken(body: Vector<Instr>, taken: Dict<String, Bool>) Dict<Stri
         .Nothing => taken,
         .Bodies(_, _) => taken,
         .Calls(_, _) => taken,
+        .Stops(_) => taken,
         .CallsValue(_, _) => taken,
         .Makes(_) => taken,
         .MakesFromData(_, _) => taken,

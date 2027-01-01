@@ -199,6 +199,7 @@ pub fn key(w: Walk, op: Op) Int? {
       }
     },
     .CalculateFloat(how, a, b) => pack(kind_of_floats(how), w.names[a.id], w.names[b.id]),
+    .Overflows(how, a, b) => key_of_overflow(how, w.names[a.id], w.names[b.id]),
     .Convert(.WithSign, a) => if w.is_length(w.names[a.id]) {
       w.key_with_zeros(a)
     } else {
@@ -211,6 +212,16 @@ pub fn key(w: Walk, op: Op) Int? {
       .None
     },
     _ => .None,
+  }
+}
+
+/// Of the answer whether the result of these two fits.
+pub fn key_of_overflow(how: Arithmetic, x: Int, y: Int) Int? {
+  about := overflows + kind_of_arithmetic(how)
+  if can_be_exchanged(how) {
+    pack(about, x.min(y), x.max(y))
+  } else {
+    pack(about, x, y)
   }
 }
 
@@ -281,6 +292,9 @@ fn can_be_exchanged(op: Arithmetic) Bool {
     .ShiftRightUnsigned => false,
   }
 }
+
+// The numbers of `kind_of_arithmetic` are added to this one.
+overflows := 38
 
 // Each of them another number.
 fn kind_of_read(width: Width) Int {

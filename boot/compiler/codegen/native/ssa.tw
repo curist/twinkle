@@ -118,6 +118,9 @@ pub type Op = {
   CalculateFloat(FloatArithmetic, Value, Value),
   Convert(OneOperand, Value),
   Compare(Comparison, Value, Value),
+  // 1 if the result of `Add`, `Sub` or `Mul` for these numbers of 64 bits, each with its sign, does not fit 64 bits, and else 0. The result itself is that
+  // of `Calculate` in a step before, so each is there without the other if only one of them is needed.
+  Overflows(Arithmetic, Value, Value),
   // The second value if the first one is not 0, else the third one. Both are calculated.
   Either(Value, Value, Value),
   Read(Address, Width, Changes, Holds),
@@ -201,6 +204,7 @@ pub fn used(op: Op) Vector<Value> {
     .CalculateFloat(_, a, b) => [a, b],
     .Convert(_, a) => [a],
     .Compare(_, a, b) => [a, b],
+    .Overflows(_, a, b) => [a, b],
     .Either(c, a, b) => [c, a, b],
     .Read(at, _, _, _) => used_by_address(at),
     .Write(at, _, v) => used_by_address(at).append(v),
@@ -239,6 +243,7 @@ pub fn with_values(op: Op, new: Vector<Value>) Op {
     .CalculateFloat(how, a, b) => .CalculateFloat(how, new[a.id], new[b.id]),
     .Convert(how, a) => .Convert(how, new[a.id]),
     .Compare(how, a, b) => .Compare(how, new[a.id], new[b.id]),
+    .Overflows(how, a, b) => .Overflows(how, new[a.id], new[b.id]),
     .Either(c, a, b) => .Either(new[c.id], new[a.id], new[b.id]),
     .Read(at, width, changes, holds) => .Read(address_with(at, new), width, changes, holds),
     .Write(at, width, v) => .Write(address_with(at, new), width, new[v.id]),

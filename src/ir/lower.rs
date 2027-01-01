@@ -144,6 +144,9 @@ pub mod prelude {
     pub const INT_TO_FLOAT: FuncId = FuncId(1048); // Int.to_float(n: Int) -> Float  (f64.convert_i64_s)
     pub const FLOAT_TO_INT: FuncId = FuncId(1049); // Float.to_int(f: Float) -> Int  (i64.trunc_f64_s)
     pub const FLOAT_MAX: FuncId = FuncId(1050); // Float.max(a: Float, b: Float) -> Float  (f64.max)
+    pub const INT_WRAPPING_ADD: FuncId = FuncId(1051); // Int.wrapping_add(a: Int, b: Int) -> Int  (i64.add)
+    pub const INT_WRAPPING_SUB: FuncId = FuncId(1052); // Int.wrapping_sub(a: Int, b: Int) -> Int  (i64.sub)
+    pub const INT_WRAPPING_MUL: FuncId = FuncId(1053); // Int.wrapping_mul(a: Int, b: Int) -> Int  (i64.mul)
 
     pub const INT_FROM_STRING: FuncId = FuncId(1019); // (s: String) -> Option<Int>
     pub const FLOAT_FROM_STRING: FuncId = FuncId(1020); // (s: String) -> Option<Float>

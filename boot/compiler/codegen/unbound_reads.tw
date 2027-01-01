@@ -121,6 +121,8 @@ fn mentions(body: Vector<Instr>, variables: Dict<String, Bool>) Mentions {
       case r {
         .Calls(sym, _) => m.functions = .append(sym),
         .TakesFunction(sym) => m.functions = .append(sym),
+        // It reads no variable.
+        .Stops(_) => {},
         .Global(sym) => if variables.has(sym) {
           m.variables = .append(sym)
         },

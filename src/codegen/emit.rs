@@ -4976,6 +4976,9 @@ fn emit_prelude_call(
         LoweringKind::IntToFloat => emit_int_to_float_intrinsic(args, ctx),
         LoweringKind::FloatToInt => emit_float_to_int_intrinsic(args, ctx),
         LoweringKind::FloatMax => emit_float_max_intrinsic(args, ctx),
+        LoweringKind::IntWrappingAdd => emit_int_wrapping_intrinsic(args, Instr::I64Add, ctx),
+        LoweringKind::IntWrappingSub => emit_int_wrapping_intrinsic(args, Instr::I64Sub, ctx),
+        LoweringKind::IntWrappingMul => emit_int_wrapping_intrinsic(args, Instr::I64Mul, ctx),
         LoweringKind::IntCompare => emit_int_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::FloatCompare => emit_float_compare_intrinsic(args, bind_ty, ctx),
         LoweringKind::StringCompare => emit_string_compare_intrinsic(args, bind_ty, ctx),
@@ -7874,6 +7877,14 @@ fn emit_float_to_int_intrinsic(args: &[Atom], ctx: &mut EmitCtx<'_>) -> Vec<Inst
     // Float is f64, Int is i64 — truncate toward zero
     let mut instrs = emit_atom(&args[0], Some(&ValType::F64), ctx);
     instrs.push(Instr::I64TruncF64S);
+    instrs
+}
+
+/// `Int.wrapping_add` and the others: the instruction itself, which keeps the lowest 64 bits.
+fn emit_int_wrapping_intrinsic(args: &[Atom], instr: Instr, ctx: &mut EmitCtx<'_>) -> Vec<Instr> {
+    let mut instrs = emit_atom(&args[0], Some(&ValType::I64), ctx);
+    instrs.extend(emit_atom(&args[1], Some(&ValType::I64), ctx));
+    instrs.push(instr);
     instrs
 }
 

@@ -18,9 +18,10 @@ use compiler.codegen.native.memory
 use compiler.codegen.native.objects.{objects_of}
 use compiler.codegen.native.references
 use compiler.codegen.native.references.{Program}
-use compiler.codegen.native.ssa.{Arithmetic, Function, Kind, Signature, TrapReason, Value}
+use compiler.codegen.native.ssa.{Arithmetic, BlockId, Function, Kind, Signature, TrapReason, Value}
 use compiler.codegen.native.unused.{without_unused}
 use compiler.codegen.refs.{inside}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, ImportDef, Instr, ValType}
 
 pub type Signatures = Dict<String, Signature>
@@ -150,6 +151,28 @@ fn check_division(b: Making, kind: Kind, smallest: Int, quotient: Bool) Making {
   b
 }
 
+/// The result of two numbers of 64 bits, if it fits. `stop` never returns. It gets the result of a sum or a difference in place of the left operand,
+/// so that a loop that counts does not have to keep the number before.
+fn calculate_or_stop(b: Making, op: Arithmetic, stop: String) Making {
+  (x, y) := (b.peek(1), b.peek(0))
+  b = .calculate(.Int64, op)
+  result := b.peek(0)
+  left := if op == .Mul {
+    x
+  } else {
+    result
+  }
+  (after, overflows) := b.made(.Int32, .Overflows(op, x, y))
+  fails := after.next()
+  fits := BlockId.{ id: fails.id + 1 }
+  after
+    .end_with(.Branch(overflows, fails, fits))
+    .begin([])
+    .add_step([], .Call(.Known(stop), [left, y]))
+    .end_with(.Never)
+    .begin([])
+}
+
 fn divide(b: Making, kind: Kind, op: Arithmetic) Making {
   smallest := case kind {
     .Int32 => -2147483648,
@@ -275,6 +298,9 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .I64Mul => .Ok(b.calculate(.Int64, .Mul)),
     .I64DivS => .Ok(divide(b, .Int64, .DivSigned)),
     .I64RemS => .Ok(divide(b, .Int64, .RemSigned)),
+    .I64AddChecked => .Ok(calculate_or_stop(b, .Add, int_overflow.add_does_not_fit)),
+    .I64SubChecked => .Ok(calculate_or_stop(b, .Sub, int_overflow.sub_does_not_fit)),
+    .I64MulChecked => .Ok(calculate_or_stop(b, .Mul, int_overflow.mul_does_not_fit)),
     .I64And => .Ok(b.calculate(.Int64, .And)),
     .I64Or => .Ok(b.calculate(.Int64, .Or)),
     .I64Xor => .Ok(b.calculate(.Int64, .Xor)),

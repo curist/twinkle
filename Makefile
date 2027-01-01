@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes
+.PHONY: help test boot-test lint mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test records-in-variables-mistakes boxed-tails-mistakes small-helpers-mistakes index-checks-mistakes checked-arithmetic-mistakes one-field-mistakes record-parameters-mistakes record-results-mistakes symbol-names-mistakes c-files-mistakes void-payload-mistakes value-discarding-mistakes semicolon-mistakes test-blocks-mistakes task-checks-mistakes dates-mistakes file-errors-mistakes parts-mistakes inlining-mistakes exports-mistakes workspace-mistakes machine-code-mistakes vector-trees-mistakes changed-files-mistakes unbound-reads-mistakes
 
 STAGE2_WASM ?= target/boot.wasm
 DENO_BIN    ?= deno
@@ -31,6 +31,7 @@ help:
 	@printf '  make one-field-mistakes  Check that the tests of records with one field notice mistakes in it\n'
 	@printf '  make small-helpers-mistakes  Check that the tests of helpers put in place of their calls notice mistakes in it\n'
 	@printf '  make index-checks-mistakes  Check that the tests of indices out of range notice mistakes in their check\n'
+	@printf '  make checked-arithmetic-mistakes  Check that the tests notice mistakes in how Wasm checks sums and products\n'
 	@printf '  make machine-code-mistakes  Check that the tests of machine code without C notice mistakes in it\n'
 	@printf '  make void-payload-mistakes  Check that the tests of variants without their Void payload notice mistakes in it\n'
 	@printf '  make unbound-reads-mistakes  Check that the tests of reads of variables that have no value yet notice mistakes\n'
@@ -157,6 +158,11 @@ small-helpers-mistakes:
 # Mistakes in how an index is compared with a length, each of which the tests have to notice, for the target/twk that exists.
 index-checks-mistakes:
 	python3 tools/index_checks_mistakes.py
+
+# Mistakes in how Wasm finds out that a sum or a product does not fit, each of which the tests have to notice, for the target/twk
+# that exists.
+checked-arithmetic-mistakes:
+	python3 tools/checked_arithmetic_mistakes.py
 
 # Mistakes in the generator of machine code, each of which the tests have to notice, for the target/twk that exists.
 machine-code-mistakes:

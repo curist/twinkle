@@ -86,6 +86,11 @@ pub type Instr = {
   I64Mul,
   I64DivS,
   I64RemS,
+  // Only inside of the compiler: the result, or a call of a function of `runtime/int_overflow.tw` if it does not fit. C and our
+  // machine code have something for it. Wasm does not, and `checked_arithmetic.tw` calculates it.
+  I64AddChecked,
+  I64SubChecked,
+  I64MulChecked,
   I64Eqz,
   I64Eq,
   I64Ne,

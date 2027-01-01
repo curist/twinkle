@@ -10,6 +10,7 @@ use @std.proc
 use @std.time
 
 use compiler.artifacts.{DebugFile}
+use compiler.codegen.checked_arithmetic.{not_spelled_out, spell_out}
 use compiler.codegen.debug_lines.{Code, RawLine, locate}
 use compiler.codegen.linker.{LinkedModule}
 use compiler.codegen.refs.{declared}
@@ -1154,6 +1155,9 @@ fn encode_instr_cached(
     .I64Mul => .{ buf: buf.emit_u8(0x7E), cache },
     .I64DivS => .{ buf: buf.emit_u8(0x7F), cache },
     .I64RemS => .{ buf: buf.emit_u8(0x81), cache },
+    .I64AddChecked => not_spelled_out(),
+    .I64SubChecked => not_spelled_out(),
+    .I64MulChecked => not_spelled_out(),
     .I64Eqz => .{ buf: buf.emit_u8(0x50), cache },
     .I64Eq => .{ buf: buf.emit_u8(0x51), cache },
     .I64Ne => .{ buf: buf.emit_u8(0x52), cache },
@@ -1566,6 +1570,7 @@ fn emit_wasm_parts(
     .None => false,
   }
   t0 := time.now()
+  funcs = spell_out(funcs)
   ordered_sccs := compute_type_order(types)
   t_scc := time.now()
 
