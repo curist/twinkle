@@ -80,6 +80,10 @@ pub type Walk = .{
 pub fn with_step(w: Walk, kind: Kind, v: Value, op: Op) Walk {
   case op {
     .ConstInt(n) => {
+      // The same 32 bits are the same number, with or without a sign.
+      if kind == .Int32 {
+        n = n << 32 >> 32
+      }
       w.constants[v.id] = .Some(n)
       case kind {
         .Int32 => case w.first32[n] {

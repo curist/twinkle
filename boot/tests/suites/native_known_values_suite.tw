@@ -36,11 +36,12 @@ fn check_programs(source: String, cases: Vector<Case>) Result<Void, String> {
   for f in again.functions {
     try check_ssa(f, again.signatures)
   }
-  got := collect c in cases {
-    native_programs.run(compiled, program, c)
-  }
+  // First the one that stops at a wrong answer. The other one could go on for long.
   expected := collect c in cases {
     native_programs.run(again, program_again, c)
+  }
+  got := collect c in cases {
+    native_programs.run(compiled, program, c)
   }
   for outcome, i in expected {
     try assert.ok(agree(outcome, got[i]), cases[i].call_source())
@@ -161,6 +162,11 @@ fn element(i: Int) Vector<Instr> {
 
 fn sum(parts: Vector<Vector<Instr>>) Vector<Instr> {
   parts.drop(1).fold(parts[0], fn(all, part) { all.concat(part).append(.I64Add) })
+}
+
+/// The lower half of a parameter, without its sign.
+fn half(i: Int) Vector<Instr> {
+  [.LocalGet(i), .I32WrapI64, .I32Const(2147483647), .I32And]
 }
 
 samples: Vector<Sample> = [
@@ -335,6 +341,37 @@ samples: Vector<Sample> = [
     left_out: 1,
     blocks: 0,
     gives: [(2, 3, 10), (-1, 3, 0), (3, 2, 0)],
+  },
+  .{
+    // 10 and what is two less than it: a sum that is below 10 can be negative.
+    name: "a sum below another number without a sign",
+    body: [b, n(1023), .I64And, .LocalSet(1)]
+      .concat(
+        ask(
+          [a, b, n(1), .I64Sub, .I64LtS],
+          digit([a, n(1), .I64Add, b, .I64LtS], 1).concat(digit([a, n(1), .I64Add, b, .I64LtU], 10)),
+          [],
+        ),
+      )
+      .append(.LocalGet(2)),
+    left_out: 3,
+    blocks: 0,
+    gives: [(3, 10, 11), (-5, 10, 1), (9, 10, 0)],
+  },
+  .{
+    // With 0 and the largest number, 5 less than the difference does not fit into 32 bits.
+    name: "less than a difference of 32 bits",
+    body: digit(
+      half(0)
+        .concat(half(1))
+        .concat([.I32Sub, .I32Const(5), .I32Sub])
+        .concat(half(0))
+        .append(.I32LtS),
+      1,
+    ).append(.LocalGet(2)),
+    left_out: 3,
+    blocks: 0,
+    gives: [(3, 2, 1), (0, 2147483647, 0)],
   },
   .{
     name: "a question that was turned around",

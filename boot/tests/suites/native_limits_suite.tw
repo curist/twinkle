@@ -57,9 +57,11 @@ fn test_indexes() Result<Void, String> {
     if left != s.checks {
       problems = .append("${s.function}: ${left} checks are left")
     }
+
+    // The one that asks again comes first: it stops at a wrong answer, and the other one could go on for long.
     for got in [
-      native_programs.run(compiled, program, cases[i]),
       native_programs.run(again, program_again, cases[i]),
+      native_programs.run(compiled, program, cases[i]),
     ] {
       if !as_expected(got, s.gives) {
         problems = .append("${cases[i].call_source()} gives ${got.text()}, and not ${s.gives}")
@@ -151,6 +153,14 @@ fn test_room_in_arrays() Result<Void, String> {
 /// The evaluator stops if an answer that was left out is not the one that the question gives.
 fn test_random_questions() Result<Void, String> {
   funcs := random_limits.random_functions(1, 300)
+  try check_questions(funcs, random_limits.arguments)
+  check_questions(
+    funcs.map(random_limits.with_32_bits),
+    random_limits.arguments.map(random_limits.in_32_bits),
+  )
+}
+
+fn check_questions(funcs: Vector<FuncDef>, arguments: Vector<Int>) Result<Void, String> {
   linked := machine_code.linked(funcs)
   linked.types = types
   known := program_of(linked)
@@ -171,8 +181,8 @@ fn test_random_questions() Result<Void, String> {
     )
     program := native_programs.program([try make_ssa(f, known)])
     again := native_programs.program([try make_with_left_out(f, known)])
-    for i in 0..random_limits.arguments.len() / 3 {
-      args := random_limits.arguments.slice(i * 3, i * 3 + 3).map(fn(n) { Number.I(n) })
+    for i in 0..arguments.len() / 3 {
+      args := arguments.slice(i * 3, i * 3 + 3).map(fn(n) { Number.I(n) })
       try assert.ok(
         agree(run_ssa.run(program, f.name, args), run_ssa.run(again, f.name, args)),
         "${f.name} with ${i}",
