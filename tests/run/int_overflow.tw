@@ -1,0 +1,264 @@
+// collect every 997
+// `+`, `-`, `*` and unary `-` of `Int`, whose result may not fit (docs/spec.md, section 14): each gives the exact number, or stops the
+// program with both operands in the message. Which one is right comes from `checked_add` and the others, which
+// wrapping_ints.tw compares with Python. boot/tests/programs/int_overflow.tw has the operators with constants.
+use @std.proc
+
+// The ends of `Int`, of 32 and of 31 bits, half and a tenth of the range, and the square root of the largest.
+ends: Vector<Int> = [
+  0,
+  1,
+  -1,
+  2,
+  -2,
+  3,
+  10,
+  -7,
+  (1 << 31) - 1,
+  1 << 31,
+  -(1 << 31),
+  -(1 << 31) - 1,
+  (1 << 32) - 1,
+  1 << 32,
+  -(1 << 32),
+  3037000499,
+  3037000500,
+  -3037000500,
+  922337203685477580,
+  922337203685477581,
+  -922337203685477581,
+  (1 << 62) - 1,
+  1 << 62,
+  -(1 << 62),
+  -(1 << 62) - 1,
+  9223372036854775806,
+  9223372036854775807,
+  -9223372036854775808,
+  -9223372036854775807,
+]
+
+// With any number of bits, always the same ones.
+fn random_pairs(count: Int) Vector<(Int, Int)> {
+  state := 20270101
+  next := fn(s: Int) Int { s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) }
+  out: Vector<(Int, Int)> = []
+  for _ in 0..count {
+    a := next(state)
+    b := next(a)
+    state = next(b)
+    out = .append((a >> (state >> 40 & 63), b >> (state >> 50 & 63)))
+  }
+  out
+}
+
+fn text(result: Int?, a: Int, operator: String, b: Int) String {
+  case result {
+    .Some(n) => "${n}",
+    .None => "${a} ${operator} ${b} does not fit an `Int`",
+  }
+}
+
+// What `f` gives, or what stops it.
+fn outcome(f: fn() Int) String {
+  case Task.spawn(f).try_await() {
+    .Ok(n) => "${n}",
+    .Err(e) => "${e}",
+  }
+}
+
+checked: Cell<Int> = Cell.new(0)
+
+fn expect(what: String, found: String, expected: String) Void {
+  checked.update(fn(n) { n + 1 })
+  if found != expected {
+    eprintln("${what}: found \"${found}\", not \"${expected}\"")
+    proc.exit(3)
+  }
+}
+
+fn plus(a: Int, b: Int) Int {
+  a + b
+}
+
+fn minus(a: Int, b: Int) Int {
+  a - b
+}
+
+fn times(a: Int, b: Int) Int {
+  a * b
+}
+
+fn check(a: Int, b: Int) Void {
+  (sum, difference, product) := (
+    text(a.checked_add(b), a, "+", b),
+    text(a.checked_sub(b), a, "-", b),
+    text(a.checked_mul(b), a, "*", b),
+  )
+  expect("${a} + ${b}", outcome(fn() { plus(a, b) }), sum)
+  expect("${a} - ${b}", outcome(fn() { minus(a, b) }), difference)
+  expect("${a} * ${b}", outcome(fn() { times(a, b) }), product)
+}
+
+type Point = .{ x: Int, y: Int }
+
+// The same in all other places where an operator can be.
+fn check_forms(a: Int, b: Int) Void {
+  sum := text(a.checked_add(b), a, "+", b)
+  difference := text(a.checked_sub(b), a, "-", b)
+  product := text(a.checked_mul(b), a, "*", b)
+  expect("negated ${b}", outcome(fn() { -b }), text(0.checked_sub(b), 0, "-", b))
+
+  // Both variables are from outside of the closure.
+  expect("captured sum", outcome(fn() { a + b }), sum)
+  expect("captured product", outcome(fn() { a * b }), product)
+  expect(
+    "assigned to the left one",
+    outcome(fn() {
+      x := a
+      x = x - b
+      x
+    }),
+    difference,
+  )
+  expect(
+    "assigned to the right one",
+    outcome(fn() {
+      x := b
+      x = a + x
+      x
+    }),
+    sum,
+  )
+  expect(
+    "a field",
+    outcome(fn() {
+      p := Point.{ x: a, y: 1 }
+      p.x = p.x * b
+      p.x
+    }),
+    product,
+  )
+  expect(
+    "an element",
+    outcome(fn() {
+      xs := [1, a]
+      xs[1] = xs[1] + b
+      xs[1]
+    }),
+    sum,
+  )
+
+  // Nobody uses the result.
+  expect("unused sum", outcome(fn() { unused_sum(a, b) }), unused(sum))
+  expect("unused difference", outcome(fn() { unused_difference(a, b) }), unused(difference))
+  expect("unused product", outcome(fn() { unused_product(a, b) }), unused(product))
+  expect(
+    "unused negation",
+    outcome(fn() { unused_negation(b) }),
+    unused(text(0.checked_sub(b), 0, "-", b)),
+  )
+
+  // One inside of another one: what the first gives, or why it stops.
+  twice := case a.checked_add(b) {
+    .Some(n) => text(n.checked_mul(b), n, "*", b),
+    .None => sum,
+  }
+  expect("(${a} + ${b}) * ${b}", outcome(fn() { (a + b) * b }), twice)
+  right := case a.checked_mul(b) {
+    .Some(n) => text(a.checked_sub(n), a, "-", n),
+    .None => product,
+  }
+  expect("${a} - ${a} * ${b}", outcome(fn() { a - a * b }), right)
+}
+
+fn unused(result: String) String {
+  if result.contains("fit") {
+    result
+  } else {
+    "7"
+  }
+}
+
+fn unused_sum(a: Int, b: Int) Int {
+  _ := a + b
+  7
+}
+
+fn unused_difference(a: Int, b: Int) Int {
+  _ := a - b
+  7
+}
+
+fn unused_product(a: Int, b: Int) Int {
+  _ := a * b
+  7
+}
+
+fn unused_negation(a: Int) Int {
+  _ := -a
+  7
+}
+
+// Methods that are made of the operators.
+fn check_methods() Void {
+  most := ends[26]
+  least := ends[27]
+  expect("inc", outcome(fn() { most.inc() }), "${most} + 1 does not fit an `Int`")
+  expect("dec", outcome(fn() { least.dec() }), "${least} - 1 does not fit an `Int`")
+  expect("abs", outcome(fn() { least.abs() }), "0 - ${least} does not fit an `Int`")
+  expect("pow", outcome(fn() { 2.pow(63) }), "2147483648 * 4294967296 does not fit an `Int`")
+  expect("lcm", outcome(fn() { most.lcm(2) }), "${most} * 2 does not fit an `Int`")
+  expect("sum", outcome(fn() { [most, 5, -5].sum() }), "${most} + 5 does not fit an `Int`")
+  expect("divided", outcome(fn() { least / [-1, 1][0] }), "${least} / -1 does not fit an `Int`")
+}
+
+// A loop that counts stops in the round where the number gets too large, and not in one after it.
+fn check_loops() Void {
+  for start in [ends[25], ends[26] - 10000] {
+    rounds := Cell.new(0)
+    found := outcome(fn() {
+      i := start
+      for i > 0 {
+        rounds.update(fn(n) { n + 1 })
+        i = i + 1
+      }
+      i
+    })
+    expect("a loop from ${start}", found, "${ends[26]} + 1 does not fit an `Int`")
+    expect("its rounds", "${rounds.get()}", "${ends[26] - start + 1}")
+  }
+
+  // The last numbers that there are. The loop itself does not stop the program.
+  seen: Vector<Int> = []
+  for i in ends[25]..ends[26] {
+    seen = .append(i)
+  }
+  for i in range_step(ends[26] - 5, ends[26], 4) {
+    seen = .append(i)
+  }
+  for i in range_step(ends[27] + 5, ends[27], -4) {
+    seen = .append(i)
+  }
+  expect(
+    "ranges up to the ends",
+    "${seen}",
+    "[9223372036854775806, 9223372036854775802, 9223372036854775806, -9223372036854775803, -9223372036854775807]",
+  )
+}
+
+for a in ends {
+  for b in ends {
+    check(a, b)
+    check_forms(a, b)
+  }
+}
+for (a, b) in random_pairs(300) {
+  check(a, b)
+  check_forms(a, b)
+}
+check_methods()
+check_loops()
+if checked.get() < 10000 {
+  error("only ${checked.get()} results were looked at")
+}
+println("ok")

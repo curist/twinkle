@@ -2101,11 +2101,14 @@ function provideLibraryWaits(library, hostImports, jspi, scheduler, b, runtime) 
 // Public API — synchronous
 // ---------------------------------------------------------------------------
 
-// What an error says to the program, or to who runs it. Engines have their own words for a full stack, and
-// a program is the same on all of them, and as a native one.
+// What an error says to the program, or to who runs it. Engines have their own words for a full stack and for a quotient that is too
+// large, and a program is the same on all of them, and as a native one.
 function messageOfFailure(e) {
-  if (e && e.twinkleMessage === undefined && /^(Maximum call stack size exceeded|too much recursion)/.test(e.message ?? "")) {
-    return "stack overflow";
+  if (e && e.twinkleMessage === undefined) {
+    const said = e.message ?? "";
+    if (/^(Maximum call stack size exceeded|too much recursion)/.test(said)) return "stack overflow";
+    // There is only one such division.
+    if (/^(divide result unrepresentable|integer overflow)/i.test(said)) return "-9223372036854775808 / -1 does not fit an `Int`";
   }
   return (e && (e.twinkleMessage ?? e.message)) ?? "runtime error";
 }

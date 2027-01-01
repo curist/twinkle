@@ -36,7 +36,8 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROGRAMS = [f'{HERE}/programs', f'{ROOT}/boot/tests/fixtures/one_field', f'{ROOT}/boot/tests/fixtures/syntax',
-            f'{ROOT}/tests/run/exponents.tw', f'{ROOT}/tests/run/wrapping_ints.tw']
+            f'{ROOT}/tests/run/exponents.tw', f'{ROOT}/tests/run/wrapping_ints.tw',
+            f'{ROOT}/tests/run/number_rules.tw', f'{ROOT}/tests/run/int_overflow.tw']
 # Tasks take turns in the order of Wasm, and no turn ends by the clock. turn_check.py is about such turns.
 IN_ORDER = '-DTW_TASK_SEED'
 # Seconds of processor time after which a program is ended, for a check that does not need less. No program that works comes

@@ -3896,9 +3896,15 @@ fn emit_binop(
     instrs.extend(emit_atom(right, Some(&operand_vt), ctx));
 
     match (operand_ty, op) {
-        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Add) => instrs.push(Instr::I64Add),
-        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Sub) => instrs.push(Instr::I64Sub),
-        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Mul) => instrs.push(Instr::I64Mul),
+        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Add) => {
+            instrs.push(checked_arithmetic(ctx, "add"))
+        }
+        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Sub) => {
+            instrs.push(checked_arithmetic(ctx, "sub"))
+        }
+        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Mul) => {
+            instrs.push(checked_arithmetic(ctx, "mul"))
+        }
         (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Div) => {
             instrs.push(Instr::I64DivS)
         }
@@ -8202,7 +8208,7 @@ fn emit_unop(
             crate::ir::anf::OpKind::Int => {
                 let mut instrs = vec![Instr::I64Const(0)];
                 instrs.extend(emit_atom(expr, Some(&ValType::I64), ctx));
-                instrs.push(Instr::I64Sub);
+                instrs.push(checked_arithmetic(ctx, "sub"));
                 instrs
             }
             crate::ir::anf::OpKind::Float => {
@@ -8390,6 +8396,19 @@ fn ensure_rt_core_f64_rem_import(ctx: &mut EmitCtx<'_>) {
         params: vec![ValType::F64, ValType::F64],
         results: vec![ValType::F64],
     });
+}
+
+/// The operators of Int are functions here, which stop the program if the result does not fit.
+fn checked_arithmetic(ctx: &mut EmitCtx<'_>, name: &str) -> Instr {
+    let sym = format!("rt_core__int_{name}");
+    ctx.add_import(ImportDef {
+        module: "rt.core".to_string(),
+        name: format!("int_{name}"),
+        as_sym: sym.clone(),
+        params: vec![ValType::I64, ValType::I64],
+        results: vec![ValType::I64],
+    });
+    Instr::Call(sym)
 }
 
 fn ensure_rt_core_trap_import(ctx: &mut EmitCtx<'_>) {
@@ -9531,7 +9550,7 @@ mod tests {
     }
 
     #[test]
-    fn emit_binop_int_add_lowers_to_i64_add() {
+    fn emit_binop_int_add_calls_what_checks_the_sum() {
         let type_env = TypeEnv::new();
         let prelude = build_prelude_map();
         let user_funcs = HashMap::new();
@@ -9549,7 +9568,11 @@ mod tests {
 
         assert_eq!(
             instrs,
-            vec![Instr::LocalGet(0), Instr::LocalGet(1), Instr::I64Add]
+            vec![
+                Instr::LocalGet(0),
+                Instr::LocalGet(1),
+                Instr::Call("rt_core__int_add".into())
+            ]
         );
     }
 

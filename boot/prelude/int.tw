@@ -43,7 +43,7 @@ pub fn dec(n: Int) Int {
   n - 1
 }
 
-/// Absolute value of `n`. `abs(min_i64)` overflows, matching two's-complement.
+/// Absolute value of `n`. That of the smallest Int does not fit, and traps.
 pub fn abs(n: Int) Int {
   if n < 0 {
     -n
@@ -129,7 +129,7 @@ pub fn sign(n: Int) Int {
 
 /// Greatest common divisor of `a` and `b` (Euclid's algorithm). Result is
 /// non-negative; `gcd(0, 0)` is 0. Only 2^63, the divisor of the smallest Int and itself or 0,
-/// does not fit and wraps to the smallest Int.
+/// does not fit, and traps.
 pub fn gcd(a: Int, b: Int) Int {
   // The sign is dropped at the end: the smallest Int has no absolute value.
   x := a
@@ -144,8 +144,8 @@ pub fn gcd(a: Int, b: Int) Int {
   x.abs()
 }
 
-/// Least common multiple of `a` and `b`. Returns 0 when either is 0. One that does
-/// not fit wraps, so no sign may be dropped after the multiplication.
+/// Least common multiple of `a` and `b`. Returns 0 when either is 0. Traps if it does
+/// not fit an Int.
 pub fn lcm(a: Int, b: Int) Int {
   if a == 0 or b == 0 {
     return 0

@@ -71,9 +71,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make mistakes-test
 
-      - name: Test that mistakes in the check of indices are noticed
+      - name: Test that mistakes in the checks of indices and of results that do not fit are noticed
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make index-checks-mistakes
+        run: make index-checks-mistakes checked-arithmetic-mistakes int-overflow-mistakes
 
       - name: Test the npm package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

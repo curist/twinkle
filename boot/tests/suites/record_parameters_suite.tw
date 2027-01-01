@@ -322,7 +322,7 @@ as_before: Vector<Case> = [
 
 fn test_large_functions() Result<Void, String> {
   lines := (collect i in 0..500 {
-    "  s = (s ^ p.x) * ${i + 3}\n"
+    "  s = (s ^ p.x) + ${i + 3}\n"
   }).join("")
   large :=
     \\fn g(n: Int, p: P) Int {

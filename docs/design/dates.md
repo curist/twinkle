@@ -53,7 +53,8 @@ count from 1, and a week begins on Monday.
 - What makes a value from outside data gives a `Result` with a message: `new`, `parse`, `from_unix_ms`, `from_unix_days`.
 - Arithmetic that leaves the range stops the program with a message: `add_days`, `add_months`, `add_years`, `add_ms`. It never wraps. As with
   dividing by zero, that is a mistake in the program ([api-conventions.md](api-conventions.md)), and a `Result` for the year 10000 would be in the way
-  of every sum. If the number to add comes from outside, `date.from_unix_days(d.to_unix_days() + n)` gives a `Result`.
+  of every sum. If the number to add comes from outside, `d.to_unix_days().checked_add(n)` gives an `Option`, and `date.from_unix_days`
+  a `Result`.
 
 ### Adding months
 

@@ -37,6 +37,7 @@ TOGETHER = {
     'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
                 '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
                {**often(7), 'NATIVE_BUILD': IN_ORDER}),
+    'int_overflow': ([f'{HERE}/int_overflow_check.py'], {}),
     'collector': ([f'{HERE}/collector_check.py'], {}),
     'stop_in_collector': ([f'{HERE}/stop_in_collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),

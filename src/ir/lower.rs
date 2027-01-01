@@ -2421,15 +2421,7 @@ impl Lowerer {
         self.local_allocator.pop_scope();
 
         // cur = cur + step, then Continue
-        let cur_plus_step = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Add,
-                left: Box::new(cur_expr.clone()),
-                right: Box::new(step_expr),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
+        let cur_plus_step = range_goes_on(&cur_expr, &end_expr, &step_expr);
         let continue_expr = CoreExpr {
             kind: CoreExprKind::Continue,
             ty: MonoType::Void,
@@ -4058,146 +4050,7 @@ impl Lowerer {
 
         let done_cond = range_is_done(&cur_expr, &end_expr, &step_expr);
 
-        // len =
-        //   if step > 0 {
-        //     if cur >= end { 0 } else { (end - cur + (step - 1)) / step }
-        //   } else if step < 0 {
-        //     abs = 0 - step
-        //     if cur <= end { 0 } else { (cur - end + (abs - 1)) / abs }
-        //   } else { 0 }
-        let pos_len = CoreExpr {
-            kind: CoreExprKind::If {
-                cond: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Ge,
-                        left: Box::new(cur_expr.clone()),
-                        right: Box::new(end_expr.clone()),
-                    },
-                    ty: MonoType::Bool,
-                    span: iter_span,
-                }),
-                then_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-                else_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Div,
-                        left: Box::new(CoreExpr {
-                            kind: CoreExprKind::BinOp {
-                                op: BinOp::Add,
-                                left: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(end_expr.clone()),
-                                        right: Box::new(cur_expr.clone()),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                                right: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(step_expr.clone()),
-                                        right: Box::new(CoreExpr {
-                                            kind: CoreExprKind::LitInt(1),
-                                            ty: MonoType::Int,
-                                            span: iter_span,
-                                        }),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                            },
-                            ty: MonoType::Int,
-                            span: iter_span,
-                        }),
-                        right: Box::new(step_expr.clone()),
-                    },
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let abs_step = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Sub,
-                left: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-                right: Box::new(step_expr.clone()),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let neg_len = CoreExpr {
-            kind: CoreExprKind::If {
-                cond: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Le,
-                        left: Box::new(cur_expr.clone()),
-                        right: Box::new(end_expr.clone()),
-                    },
-                    ty: MonoType::Bool,
-                    span: iter_span,
-                }),
-                then_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-                else_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Div,
-                        left: Box::new(CoreExpr {
-                            kind: CoreExprKind::BinOp {
-                                op: BinOp::Add,
-                                left: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(cur_expr.clone()),
-                                        right: Box::new(end_expr.clone()),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                                right: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(abs_step.clone()),
-                                        right: Box::new(CoreExpr {
-                                            kind: CoreExprKind::LitInt(1),
-                                            ty: MonoType::Int,
-                                            span: iter_span,
-                                        }),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                            },
-                            ty: MonoType::Int,
-                            span: iter_span,
-                        }),
-                        right: Box::new(abs_step.clone()),
-                    },
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let no_len = CoreExpr {
-            kind: CoreExprKind::LitInt(0),
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let len_expr = by_step_sign(&step_expr, pos_len, neg_len, no_len);
+        let len_expr = range_length(&cur_expr, &end_expr, &step_expr);
 
         self.local_allocator.push_scope();
 
@@ -4217,15 +4070,7 @@ impl Lowerer {
         self.local_allocator.pop_scope();
 
         // cur = cur + step
-        let cur_plus_step = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Add,
-                left: Box::new(cur_expr.clone()),
-                right: Box::new(step_expr),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
+        let cur_plus_step = range_goes_on(&cur_expr, &end_expr, &step_expr);
         let cur_inc = CoreExpr {
             kind: CoreExprKind::Assign {
                 local: cur_tmp,
@@ -6204,6 +6049,88 @@ fn range_is_done(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
         span: step.span,
     };
     by_step_sign(step, compare(BinOp::Ge), compare(BinOp::Le), always)
+}
+
+/// The next value of a loop over a range. Where it would not fit an Int, it is `end`, so that the
+/// loop is over.
+fn range_goes_on(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
+    let wrapping_add = CoreExpr {
+        kind: CoreExprKind::GlobalFunc(prelude::INT_WRAPPING_ADD),
+        ty: MonoType::Function {
+            params: vec![MonoType::Int, MonoType::Int],
+            ret: Box::new(MonoType::Int),
+        },
+        span: step.span,
+    };
+    let next = CoreExpr {
+        kind: CoreExprKind::Call {
+            callee: Box::new(wrapping_add),
+            args: vec![cur.clone(), step.clone()],
+        },
+        ty: MonoType::Int,
+        span: step.span,
+    };
+    let unless_wrapped =
+        |op: BinOp| int_if(int_binop(op, next.clone(), cur), end.clone(), next.clone());
+    by_step_sign(
+        step,
+        unless_wrapped(BinOp::Lt),
+        unless_wrapped(BinOp::Gt),
+        end.clone(),
+    )
+}
+
+/// How many values a loop over a range gives: the steps that stay in front of the last possible
+/// one, `end - 1` or `end + 1`, and the start.
+fn range_length(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
+    let number = |n: i64| CoreExpr {
+        kind: CoreExprKind::LitInt(n),
+        ty: MonoType::Int,
+        span: step.span,
+    };
+    let length = |empty: BinOp, to_last: BinOp| {
+        let last = int_binop(to_last, end.clone(), &number(1));
+        let steps = int_binop(BinOp::Div, int_binop(BinOp::Sub, last, cur), step);
+        int_if(
+            int_binop(empty, cur.clone(), end),
+            number(0),
+            int_binop(BinOp::Add, steps, &number(1)),
+        )
+    };
+    by_step_sign(
+        step,
+        length(BinOp::Ge, BinOp::Sub),
+        length(BinOp::Le, BinOp::Add),
+        number(0),
+    )
+}
+
+/// An operator with two Ints. Comparisons give a Bool.
+fn int_binop(op: BinOp, left: CoreExpr, right: &CoreExpr) -> CoreExpr {
+    let span = left.span;
+    let ty = match op {
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => MonoType::Bool,
+        _ => MonoType::Int,
+    };
+    let (left, right) = (Box::new(left), Box::new(right.clone()));
+    CoreExpr {
+        kind: CoreExprKind::BinOp { op, left, right },
+        ty,
+        span,
+    }
+}
+
+fn int_if(cond: CoreExpr, then_branch: CoreExpr, else_branch: CoreExpr) -> CoreExpr {
+    let span = cond.span;
+    CoreExpr {
+        kind: CoreExprKind::If {
+            cond: Box::new(cond),
+            then_branch: Box::new(then_branch),
+            else_branch: Box::new(else_branch),
+        },
+        ty: MonoType::Int,
+        span,
+    }
 }
 
 /// Walk a Core IR expression tree and collect all `Local(id)` references

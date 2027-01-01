@@ -2521,9 +2521,9 @@ fn emit_int_binop(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   instr: Instr = case bop {
-    .Add => .I64Add,
-    .Sub => .I64Sub,
-    .Mul => .I64Mul,
+    .Add => .I64AddChecked,
+    .Sub => .I64SubChecked,
+    .Mul => .I64MulChecked,
     .Div => .I64DivS,
     .Mod => .I64RemS,
     .WrappingAdd => .I64Add,
@@ -2642,7 +2642,7 @@ fn emit_unop(uop: UnOp, operand: PreparedAtom, kind: OpKind, ctx: EmitCtx, buf: 
       .Int => {
         buf2 := buf.append(.I64Const(0))
         buf3 := emit_atom_as_i64(operand, ctx, buf2)
-        buf3.append(.I64Sub)
+        buf3.append(.I64SubChecked)
       },
       .Float => {
         buf2 := emit_atom(operand, ctx, buf)

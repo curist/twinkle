@@ -186,7 +186,7 @@ pub fn last_of_month(d: Date) Date {
 }
 
 /// So many days later, or earlier if `n` is negative. Traps outside of the years from 1 to 9999. For a number from outside there is
-/// `date.from_unix_days(d.to_unix_days() + n)`, which gives a `Result`.
+/// `d.to_unix_days().checked_add(n)` and then `date.from_unix_days`, which gives a `Result`.
 pub fn add_days(d: Date, n: Int) Date {
   case d.days.checked_add(n) {
     .Some(days) => case from_unix_days(days) {
