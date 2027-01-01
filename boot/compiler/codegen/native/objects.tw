@@ -6,7 +6,8 @@
 use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.values.{Types, types_of}
 use compiler.codegen.linker.{name_in_module}
-use compiler.codegen.native.ssa.{Width}
+use compiler.codegen.native.ssa.{Elements, Holds, Width}
+use compiler.codegen.runtime.lengths.{counted_arrays}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, TypeDef, ValType}
 
@@ -19,7 +20,7 @@ pub size_of_header := 8
 
 pub type_mask := 0xFFFFFF
 
-pub type Field = .{ offset: Int, width: Width, def: FieldDef }
+pub type Field = .{ offset: Int, width: Width, def: FieldDef, holds: Holds }
 
 /// A type of objects, with the ids of its subtypes up to `last`. An array has only the part that comes before its elements.
 pub type Shape = .{
@@ -50,7 +51,7 @@ fn shape_of(ts: Types, td: TypeDef) Shape {
   last := first_type_of_program + ts.ids.last_id(name)
   case td {
     .Array(_, def) => {
-      element := Field.{ offset: size_of_header, width: width_of(def.ty), def }
+      element := Field.{ offset: size_of_header, width: width_of(def.ty), def, holds: .Anything }
       .{ id, last, size: size_of_header, fields: [], element: .Some(element) }
     },
     _ => {
@@ -59,11 +60,40 @@ fn shape_of(ts: Types, td: TypeDef) Shape {
         width := width_of(def.ty)
         offset := round_up(at, bytes_of(width))
         at = offset + bytes_of(width)
-        Field.{ offset, width, def }
+        Field.{ offset, width, def, holds: .Anything }
       }
+      fields = with_what_holds(name, fields)
       .{ id, last, size: round_up(at, 8), fields, element: .None }
     },
   }
+}
+
+counted := counted_arrays()
+
+fn with_what_holds(name: String, fields: Vector<Field>) Vector<Field> {
+  case counted[name] {
+    .Some(c) => {
+      for field in c.all_lengths {
+        fields[field].holds = .Length
+      }
+      fields[c.array].holds = .Elements(
+        Elements.{
+          length: fields[c.length].offset,
+          flat: collect one in c.flat {
+            (field, number) := one
+
+            // Without owners there is no such field.
+            if field >= fields.len() {
+              continue
+            }
+            (fields[field].offset, number)
+          },
+        },
+      )
+    },
+    .None => {},
+  }
+  fields
 }
 
 pub fn width_of(ty: ValType) Width {

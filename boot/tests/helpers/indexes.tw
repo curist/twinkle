@@ -1,0 +1,178 @@
+//! Loops and questions around the elements of vectors, strings and arrays, for the checks that the native code generator leaves out.
+//!
+//! Most of them come twice: once where no index can be wrong, and once a little further, where one is. The second ones have to end at the same element as
+//! before, so each gives a number that says how far it came.
+
+use tests.helpers.native_programs.{Case}
+
+/// `checks` are left in the function: each is a way that ends with an error about an index. An index outside of a loop has none, since a function of the
+/// runtime does what is not usual.
+pub type Sample = .{ function: String, args: Vector<Int>, checks: Int, gives: Int? }
+
+pub fn case_of(s: Sample) Case {
+  .{
+    function: s.function,
+    args: s.args.map(fn(n) {
+      .I(n)
+    }),
+  }
+}
+
+pub source: String =
+  \\fn up_to(n: Int) Vector<Int> { collect i in 0..n { i + 1 } }
+  \\fn names(n: Int) Vector<String> { collect i in 0..n { i.to_string() } }
+  \\
+  \\fn each(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s + xs[i] } s }
+  \\fn one_too_far(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() + 1 { s = s + xs[i] } s }
+  \\fn from_any(n: Int, k: Int) Int { xs := up_to(n) s := 0 for i in k..xs.len() { s = s + xs[i] } s }
+  \\fn from_checked(n: Int, k: Int) Int { xs := up_to(n) s := 0 if k >= 0 { i := k if i < xs.len() { s = xs[i] } } s }
+  \\fn pairs(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() - 1 { s = s + xs[i] * xs[i + 1] } s }
+  \\fn pairs_too_far(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s + xs[i] * xs[i + 1] } s }
+  \\fn pairs_behind(n: Int) Int { xs := up_to(n) s := 0 for i in 1..xs.len() { s = s + xs[i - 1] * xs[i] } s }
+  \\fn pairs_before(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s + xs[i - 1] * xs[i] } s }
+  \\fn by_three(n: Int) Int { xs := up_to(n) s := 0 i := 0 for i < xs.len() { s = s + xs[i] i = i + 3 } s }
+  \\fn by_very_much(n: Int) Int { xs := up_to(n) s := 0 i := 0 for i < xs.len() { s = s + xs[i] i = i + 4611686018427387904 } s }
+  \\fn from_the_largest(n: Int) Int {
+  \\  xs := up_to(n) s := 0 i := 9223372036854775805
+  \\  for k in 0..5 { if i < xs.len() { s = s + xs[i] } i = i + 1 }
+  \\  s
+  \\}
+  \\fn from_the_end(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s * 2 + xs[xs.len() - 1 - i] } s }
+  \\fn from_behind_the_end(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s * 2 + xs[xs.len() - i] } s }
+  \\fn down(n: Int) Int { xs := up_to(n) s := 0 i := xs.len() - 1 for i >= 0 { s = s * 2 + xs[i] i = i - 1 } s }
+  \\fn in_range(n: Int, i: Int) Int { xs := up_to(n) if 0 <= i and i < xs.len() { xs[i] } else { -1 } }
+  \\fn in_range_or_at_the_end(n: Int, i: Int) Int { xs := up_to(n) if 0 <= i and i <= xs.len() { xs[i] } else { -1 } }
+  \\fn below_the_end(n: Int, i: Int) Int { xs := up_to(n) if i < xs.len() { xs[i] } else { -1 } }
+  \\fn not_outside(n: Int, i: Int) Int { xs := up_to(n) if i < 0 or i >= xs.len() { -1 } else { xs[i] } }
+  \\fn first(n: Int) Int { xs := up_to(n) if xs.len() > 0 { xs[0] } else { -1 } }
+  \\fn third(n: Int) Int { xs := up_to(n) if xs.len() > 2 { xs[2] } else { -1 } }
+  \\fn fourth(n: Int) Int { xs := up_to(n) if xs.len() > 2 { xs[3] } else { -1 } }
+  \\fn twice(n: Int, i: Int) Int { xs := up_to(n) xs[i] * xs[i] }
+  \\fn one_less(n: Int, i: Int) Int { xs := up_to(n) xs[i] * xs[i - 1] }
+  \\fn in_triangle(n: Int) Int {
+  \\  xs := up_to(n) s := 0
+  \\  for i in 0..xs.len() { for j in 0..xs.len() - i - 1 { if xs[j] < xs[j + 1] { s = s + 1 } } }
+  \\  s
+  \\}
+  \\fn outside_of_triangle(n: Int) Int {
+  \\  xs := up_to(n) s := 0
+  \\  for i in 0..xs.len() { for j in 0..xs.len() - i { if xs[j] < xs[j + 1] { s = s + 1 } } }
+  \\  s
+  \\}
+  \\fn by_other(n: Int, m: Int) Int { xs := up_to(n) ys := up_to(m) s := 0 for i in 0..xs.len() { s = s + ys[i] } s }
+  \\fn written(n: Int) Int { xs := up_to(n) for i in 0..xs.len() { xs[i] = xs[i] * 2 } xs[n / 2] }
+  \\fn while_shorter(n: Int) Int { xs := up_to(n) s := 0 m := xs.len() for i in 0..m { s = s + xs[i] xs = .drop_last() } s }
+  \\fn while_longer(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { xs = .append(i) s = s + xs[i] } s }
+  \\fn replaced(n: Int) Int { xs := up_to(n) m := xs.len() s := 0 for i in 0..m { if i == m / 2 { xs = [7] } s = s + xs[i] } s }
+  \\fn of_old_version(n: Int) Int {
+  \\  xs := up_to(n) ys := xs ys[n / 2] = 0
+  \\  s := 0
+  \\  for i in 0..xs.len() { s = s + xs[i] - ys[i] }
+  \\  s
+  \\}
+  \\fn letters(n: Int) Int { t := names(n).join("") s := 0 for i in 0..t.len() { s = s * 3 + t[i].to_int() } s }
+  \\fn letters_too_far(n: Int) Int { t := names(n).join("") s := 0 for i in 0..t.len() + 1 { s = s * 3 + t[i].to_int() } s }
+  \\fn of_names(n: Int) Int { xs := names(n) s := 0 for i in 0..xs.len() { s = s + xs[i].len() } s }
+  \\fn until_found(n: Int) Int { xs := up_to(n) i := 0 for xs[i] < 5 { i = i + 1 } i }
+  \\fn with_jumps(n: Int) Int {
+  \\  xs := up_to(n) s := 0 i := 0
+  \\  for i < xs.len() {
+  \\    if xs[i] % 2 == 0 { i = i + 2 continue }
+  \\    if xs[i] % 3 == 0 { i = i + 1 }
+  \\    s = s + i
+  \\    i = i + 1
+  \\  }
+  \\  s
+  \\}
+  \\fn and_back(n: Int) Int {
+  \\  xs := up_to(n) s := 0 i := 0
+  \\  for i < xs.len() { s = s * 2 + xs[i] if i == 2 { i = i - 4 } else { i = i + 1 } }
+  \\  s
+  \\}
+  \\
+
+pub samples: Vector<Sample> = [
+  .{ function: "each", args: [0], checks: 0, gives: .Some(0) },
+  .{ function: "each", args: [5], checks: 0, gives: .Some(15) },
+  .{ function: "each", args: [40], checks: 0, gives: .Some(820) },
+  .{ function: "one_too_far", args: [0], checks: 1, gives: .None },
+  .{ function: "one_too_far", args: [5], checks: 1, gives: .None },
+  .{ function: "from_any", args: [5, 0], checks: 1, gives: .Some(15) },
+  .{ function: "from_any", args: [5, 3], checks: 1, gives: .Some(9) },
+  .{ function: "from_any", args: [5, 9], checks: 1, gives: .Some(0) },
+  .{ function: "from_any", args: [5, -1], checks: 1, gives: .None },
+  .{ function: "from_checked", args: [5, 4], checks: 0, gives: .Some(5) },
+  .{ function: "from_checked", args: [5, 5], checks: 0, gives: .Some(0) },
+  .{ function: "from_checked", args: [5, -1], checks: 0, gives: .Some(0) },
+  .{ function: "pairs", args: [0], checks: 0, gives: .Some(0) },
+  .{ function: "pairs", args: [1], checks: 0, gives: .Some(0) },
+  .{ function: "pairs", args: [5], checks: 0, gives: .Some(40) },
+  .{ function: "pairs_too_far", args: [0], checks: 1, gives: .Some(0) },
+  .{ function: "pairs_too_far", args: [5], checks: 1, gives: .None },
+  .{ function: "pairs_behind", args: [0], checks: 0, gives: .Some(0) },
+  .{ function: "pairs_behind", args: [5], checks: 0, gives: .Some(40) },
+  .{ function: "pairs_before", args: [0], checks: 1, gives: .Some(0) },
+  .{ function: "pairs_before", args: [5], checks: 1, gives: .None },
+  .{ function: "by_three", args: [7], checks: 0, gives: .Some(12) },
+  .{ function: "by_very_much", args: [5], checks: 1, gives: .Some(1) },
+  .{ function: "by_very_much", args: [0], checks: 1, gives: .Some(0) },
+  .{ function: "from_the_largest", args: [5], checks: 1, gives: .None },
+  .{ function: "from_the_end", args: [5], checks: 0, gives: .Some(129) },
+  .{ function: "from_the_end", args: [0], checks: 0, gives: .Some(0) },
+  .{ function: "from_behind_the_end", args: [5], checks: 1, gives: .None },
+  .{ function: "from_behind_the_end", args: [0], checks: 1, gives: .Some(0) },
+  .{ function: "down", args: [5], checks: 1, gives: .Some(129) },
+  .{ function: "down", args: [0], checks: 1, gives: .Some(0) },
+  .{ function: "in_range", args: [5, 0], checks: 0, gives: .Some(1) },
+  .{ function: "in_range", args: [5, 4], checks: 0, gives: .Some(5) },
+  .{ function: "in_range", args: [5, 5], checks: 0, gives: .Some(-1) },
+  .{ function: "in_range", args: [5, -1], checks: 0, gives: .Some(-1) },
+  .{ function: "in_range_or_at_the_end", args: [5, 4], checks: 0, gives: .Some(5) },
+  .{ function: "in_range_or_at_the_end", args: [5, 5], checks: 0, gives: .None },
+  .{ function: "in_range_or_at_the_end", args: [5, -1], checks: 0, gives: .Some(-1) },
+  .{ function: "below_the_end", args: [5, 4], checks: 0, gives: .Some(5) },
+  .{ function: "below_the_end", args: [5, 5], checks: 0, gives: .Some(-1) },
+  .{ function: "below_the_end", args: [5, -1], checks: 0, gives: .None },
+  .{ function: "not_outside", args: [5, 4], checks: 0, gives: .Some(5) },
+  .{ function: "not_outside", args: [5, 5], checks: 0, gives: .Some(-1) },
+  .{ function: "not_outside", args: [5, -1], checks: 0, gives: .Some(-1) },
+  .{ function: "first", args: [0], checks: 0, gives: .Some(-1) },
+  .{ function: "first", args: [5], checks: 0, gives: .Some(1) },
+  .{ function: "third", args: [2], checks: 0, gives: .Some(-1) },
+  .{ function: "third", args: [3], checks: 0, gives: .Some(3) },
+  .{ function: "fourth", args: [2], checks: 0, gives: .Some(-1) },
+  .{ function: "fourth", args: [3], checks: 0, gives: .None },
+  .{ function: "fourth", args: [4], checks: 0, gives: .Some(4) },
+  .{ function: "twice", args: [5, 4], checks: 0, gives: .Some(25) },
+  .{ function: "twice", args: [5, 5], checks: 0, gives: .None },
+  .{ function: "twice", args: [5, -1], checks: 0, gives: .None },
+  .{ function: "one_less", args: [5, 4], checks: 0, gives: .Some(20) },
+  .{ function: "one_less", args: [5, 0], checks: 0, gives: .None },
+  .{ function: "in_triangle", args: [6], checks: 0, gives: .Some(15) },
+  .{ function: "in_triangle", args: [1], checks: 0, gives: .Some(0) },
+  .{ function: "outside_of_triangle", args: [3], checks: 1, gives: .None },
+  .{ function: "by_other", args: [3, 5], checks: 1, gives: .Some(6) },
+  .{ function: "by_other", args: [5, 3], checks: 1, gives: .None },
+  .{ function: "written", args: [5], checks: 0, gives: .Some(6) },
+  .{ function: "written", args: [0], checks: 0, gives: .None },
+  .{ function: "while_shorter", args: [5], checks: 0, gives: .None },
+  .{ function: "while_shorter", args: [1], checks: 0, gives: .Some(1) },
+  .{ function: "while_longer", args: [5], checks: 1, gives: .Some(15) },
+  .{ function: "while_longer", args: [40], checks: 1, gives: .Some(820) },
+  .{ function: "replaced", args: [1], checks: 0, gives: .Some(7) },
+  .{ function: "replaced", args: [2], checks: 0, gives: .None },
+  .{ function: "replaced", args: [5], checks: 0, gives: .None },
+  .{ function: "of_old_version", args: [5], checks: 1, gives: .Some(3) },
+  .{ function: "of_old_version", args: [3000], checks: 1, gives: .Some(1501) },
+  .{ function: "of_old_version", args: [0], checks: 1, gives: .None },
+  .{ function: "letters", args: [12], checks: 0, gives: .Some(115986580) },
+  .{ function: "letters", args: [0], checks: 0, gives: .Some(0) },
+  .{ function: "letters_too_far", args: [3], checks: 1, gives: .None },
+  .{ function: "of_names", args: [40], checks: 0, gives: .Some(70) },
+  .{ function: "of_names", args: [0], checks: 0, gives: .Some(0) },
+  .{ function: "until_found", args: [9], checks: 1, gives: .Some(4) },
+  .{ function: "until_found", args: [3], checks: 1, gives: .None },
+  .{ function: "with_jumps", args: [20], checks: 0, gives: .Some(0) },
+  .{ function: "and_back", args: [2], checks: 1, gives: .Some(4) },
+  .{ function: "and_back", args: [5], checks: 1, gives: .None },
+]

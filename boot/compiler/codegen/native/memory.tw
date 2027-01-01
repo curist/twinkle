@@ -10,8 +10,11 @@ use compiler.codegen.native.symbols.{variable_of_c}
 /// A variable of the runtime with 8 bytes. The code only knows where its address is.
 fn variable(b: Making, name: String) (Making, Value) {
   (after_place, place) := b.made(.Int64, .AddressOf(variable_of_c(name)))
-  (after_address, address) := after_place.made(.Int64, .Read(at(place, 0), .Bytes8, .Never))
-  after_address.made(.Int64, .Read(at(address, 0), .Bytes8, .Sometimes))
+  (after_address, address) := after_place.made(
+    .Int64,
+    .Read(at(place, 0), .Bytes8, .Never, .Anything),
+  )
+  after_address.made(.Int64, .Read(at(address, 0), .Bytes8, .Sometimes, .Anything))
 }
 
 /// Where the bytes are that start `offset` behind the address, which is a number of 32 bits. Traps if some of them are behind the end. Another task can
@@ -36,7 +39,7 @@ fn place_of(b: Making, address: Value, offset: Int, width: Width) (Making, Value
 pub fn load(b: Making, kind: Kind, width: Width, offset: Int) Making {
   address := b.peek(0)
   (after, place) := place_of(b.drop_operands(1), address, offset, width)
-  after.push_op(kind, .Read(at(place, 0), width, .Sometimes))
+  after.push_op(kind, .Read(at(place, 0), width, .AnyTime, .Anything))
 }
 
 pub fn store(b: Making, width: Width, offset: Int) Making {

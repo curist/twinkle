@@ -60,7 +60,7 @@ fn is_small_number(b: Making, v: Value) Making {
 
 /// Whether an object is of the type with this shape, or of one of its subtypes.
 fn is_object_of(b: Making, v: Value, s: Shape) Making {
-  b = .push_op(.Int32, .Read(at(v, 0), .Bytes4, .Never))
+  b = .push_op(.Int32, .Read(at(v, 0), .Bytes4, .Never, .Anything))
   b = .push_op(.Int32, .ConstInt(objects.type_mask)).calculate(.Int32, .And)
   b = .push_op(.Int32, .ConstInt(s.id))
   if s.last == s.id {
@@ -278,10 +278,13 @@ fn in_state(last: Value, what: InState) Address {
 /// is made. Like `tw_allocate`: objects lie one after the other in the room that the thread has, and only when that is full does it take a call. The size is a multiple of 8.
 pub fn allocate(b: Making, size: Int, header: Int) Result<Making, String> {
   (b1, last) := b.made(.Int64, .LastOfStack)
-  (b2, object) := b1.made(.Int64, .Read(in_state(last, .NextObject), .Bytes8, .Sometimes))
+  (b2, object) := b1.made(
+    .Int64,
+    .Read(in_state(last, .NextObject), .Bytes8, .Sometimes, .Anything),
+  )
   b = b2.push(object).push_op(.Int64, .ConstInt(size)).calculate(.Int64, .Add)
   behind := b.peek(0)
-  b = .push_op(.Int64, .Read(in_state(last, .EndOfRoom), .Bytes8, .Sometimes))
+  b = .push_op(.Int64, .Read(in_state(last, .EndOfRoom), .Bytes8, .Sometimes, .Anything))
   made := try b
     .compare(.LessEqualUnsigned)
     .fork(
@@ -323,7 +326,12 @@ pub fn struct_get(p: Program, b: Making, sym: String, field: Int) Result<Making,
   object := b.peek(0)
   b = check_null(b, object).drop_operands(1)
   how := shared.reading_field(f.def, p.switches)
-  .Ok(b.push_typed(unpacked(f.def.ty), how.read(at(object, f.offset), f.width, changes(f.def))))
+  .Ok(
+    b.push_typed(
+      unpacked(f.def.ty),
+      how.read(at(object, f.offset), f.width, changes(f.def), f.holds),
+    ),
+  )
 }
 
 /// Of a number that was a byte.
@@ -395,7 +403,7 @@ pub fn global_get(p: Program, b: Making, sym: String) Result<Making, String> {
     _ => .Sometimes,
   }
   (after, place) := try place_of_global(b, g)
-  .Ok(after.push_typed(g.ty, .Read(place, objects.width_of(g.ty), how)))
+  .Ok(after.push_typed(g.ty, .Read(place, objects.width_of(g.ty), how, .Anything)))
 }
 
 pub fn global_set(p: Program, b: Making, sym: String) Result<Making, String> {

@@ -39,7 +39,7 @@ fn width_of_element(s: Shape) Width {
 }
 
 fn length_of(b: Making, array: Value) Making {
-  b.push_op(.Int32, .Read(at(array, place_of_length), .Bytes4, .Never))
+  b.push_op(.Int32, .Read(at(array, place_of_length), .Bytes4, .Never, .Length))
 }
 
 pub fn length(b: Making) Making {
@@ -75,7 +75,7 @@ pub fn get(p: Program, b: Making, sym: String) Result<Making, String> {
       .drop_operands(2)
       .push_typed(
         unpacked(element.def.ty),
-        .Read(at(place, size_of_header), element.width, changes(element.def)),
+        .Read(at(place, size_of_header), element.width, changes(element.def), .Anything),
       ),
   )
 }

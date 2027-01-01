@@ -85,8 +85,21 @@ pub type Comparison = {
 // How much of memory is read or written.
 pub type Width = { Byte1, Bytes4, Bytes8, Float8 }
 
-// `Never` is what makes a second read of the same field unnecessary, and lets a value be read again instead of being saved.
-pub type Changes = { Never, Sometimes }
+// `Never` lets a value be read again at any place instead of being saved. What changes `Sometimes` is only written by a step of this function, or behind a
+// call or a `Check`. `AnyTime` is for memory that C can have, also in a thread of its own: each read is done, and where it is.
+pub type Changes = { Never, Sometimes, AnyTime }
+
+/// What is known of something that is read, whatever the program does.
+pub type Holds = {
+  Anything,
+  // How many elements something has: an `Int32` that is never negative.
+  Length,
+  // An array with at least as many elements as the object says from which it is read.
+  Elements(Elements),
+}
+
+/// The number is at `length` in the same object. If `flat` is not empty, all this only holds while there is one of these numbers at its place.
+pub type Elements = .{ length: Int, flat: Vector<(Int, Int)> }
 
 pub type Address = .{ base: Value, index: Value?, scale: Int, offset: Int }
 
@@ -107,7 +120,7 @@ pub type Op = {
   Compare(Comparison, Value, Value),
   // The second value if the first one is not 0, else the third one. Both are calculated.
   Either(Value, Value, Value),
-  Read(Address, Width, Changes),
+  Read(Address, Width, Changes, Holds),
   Write(Address, Width, Value),
   // For what other tasks read or write at the same time, see `shared`. `Read` and `Write` promise them no order.
   //
@@ -187,7 +200,7 @@ pub fn used(op: Op) Vector<Value> {
     .Convert(_, a) => [a],
     .Compare(_, a, b) => [a, b],
     .Either(c, a, b) => [c, a, b],
-    .Read(at, _, _) => used_by_address(at),
+    .Read(at, _, _, _) => used_by_address(at),
     .Write(at, _, v) => used_by_address(at).append(v),
     .Publish(at, _, v) => used_by_address(at).append(v),
     .ReadCell(at, _) => used_by_address(at),
@@ -225,7 +238,7 @@ pub fn with_values(op: Op, new: Vector<Value>) Op {
     .Convert(how, a) => .Convert(how, new[a.id]),
     .Compare(how, a, b) => .Compare(how, new[a.id], new[b.id]),
     .Either(c, a, b) => .Either(new[c.id], new[a.id], new[b.id]),
-    .Read(at, width, changes) => .Read(address_with(at, new), width, changes),
+    .Read(at, width, changes, holds) => .Read(address_with(at, new), width, changes, holds),
     .Write(at, width, v) => .Write(address_with(at, new), width, new[v.id]),
     .Publish(at, width, v) => .Publish(address_with(at, new), width, new[v.id]),
     .ReadCell(at, width) => .ReadCell(address_with(at, new), width),

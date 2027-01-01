@@ -56,7 +56,7 @@ Instructions from the source to the code, with one thread and without the collec
 | `awfy` | 1,323 M | 1,380 M, +4% |
 | The compiler, with the collector and all threads | 121,700 M | 140,300 M, +15% |
 
-**Only the smallest programs cost no more than before.** One with about 300 functions costs 4% to 5% more. More than half of that is for what goes in place, and the rest for the order and for the questions about each function. The next tables show what each part costs and brings, so that one can choose otherwise.
+**The condition that making the code of a small program costs no more than today was not met.** It is 4% to 5% more, and 15% for the compiler. That was accepted for what the programs gain. Only the smallest programs cost no more than before. One with about 300 functions costs 4% to 5% more. More than half of that is for what goes in place, and the rest for the order and for the questions about each function. The next tables show what each part costs and brings, so that one can choose otherwise.
 
 ### The limits
 

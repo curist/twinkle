@@ -1,0 +1,68 @@
+// Which checks of an index are left out, and that each wrong index still ends the program at its place.
+//
+// tools/native_limits_mistakes.py has the mistakes.
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.native.inline_choice.{chosen}
+use compiler.codegen.native.ssa.{Function}
+use tests.helpers.indexes
+use tests.helpers.indexes.{case_of}
+use tests.helpers.native_programs
+use tests.helpers.run_ssa.{Outcome}
+
+// A wrong index in the source is an error with a text, and one in the runtime is a trap.
+fn checks_in(f: Function) Int {
+  f.blocks
+    .filter(fn(b) {
+      case b.end {
+        .Trap(.IndexOutOfBounds) => true,
+        _ => b.steps.any(fn(s) {
+          case s.op {
+            .Call(.Known(name), _) => name.contains("panic_oob"),
+            _ => false,
+          }
+        }),
+      }
+    })
+    .len()
+}
+
+fn as_expected(got: Outcome, gives: Int?) Bool {
+  case gives {
+    .Some(n) => got == .Gives([.I(n)]),
+    .None => case got {
+      .Stopped(text) => text.contains("out of bounds"),
+      .Trapped(.IndexOutOfBounds) => true,
+      _ => false,
+    },
+  }
+}
+
+fn test_indexes() Result<Void, String> {
+  cases := indexes.samples.map(case_of)
+  compiled := try native_programs.compiled_in_place_for(.AtWaits, indexes.source, cases, chosen)
+  again := try native_programs.compiled_with_left_out(indexes.source, cases)
+  program := native_programs.program(compiled.functions)
+  program_again := native_programs.program(again.functions)
+  problems: Vector<String> = []
+  for s, i in indexes.samples {
+    left := checks_in(program[native_programs.symbol(s.function)].unwrap())
+    if left != s.checks {
+      problems = .append("${s.function}: ${left} checks are left")
+    }
+    for got in [
+      native_programs.run(compiled, program, cases[i]),
+      native_programs.run(again, program_again, cases[i]),
+    ] {
+      if !as_expected(got, s.gives) {
+        problems = .append("${cases[i].call_source()} gives ${got.text()}, and not ${s.gives}")
+      }
+    }
+  }
+  assert.equal(problems.unique(), [])
+}
+
+pub fn suite() runner.Suite {
+  runner.suite("native limits").test("checks of an index", test_indexes)
+}

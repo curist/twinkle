@@ -1,6 +1,6 @@
 # What the language knows, for the native code generator
 
-**Agreed with the author. Counted, nothing is built.** "What the count says" has the numbers and proposes another order. It is the next work on speed after [inlining](inlining.md).
+**Agreed with the author.** "What the count says" has the numbers, and "Steps" the order. It is the next work on speed after [inlining](inlining.md).
 
 The SSA of the [native code generator](machine-code.md) is made from the linked program. There a value is a number or "some reference", and most of what the type checker and the language know is gone. One fact is kept: a read of something that never changes (`Changes.Never`). This is about more of them.
 
@@ -92,11 +92,12 @@ What the searches cost, in percent of all instructions: `parser` 23.3, `dicts` 7
 
 ## Steps
 
-The order from before the count. The proposal above is not decided.
+The author agreed to this order on January 1, 2027. Each step has its own tests, mistakes and measurement, and is removed again if its gain is lost in the noise.
 
-1. Count all rows after inlining, and put them into a new order if the numbers say so. **Done, see above.**
-2. Ranges, first without loops: from constants, lengths and the questions that were answered on the way.
-3. Ranges in loops, for a variable that goes up by a fixed step to a limit.
-4. Pure functions, worked out once for the whole program, and equal calls.
-5. Types, null and variants, as far as the count shows that checks are left.
-6. Objects that do not leave, after a design of their own.
+1. Count all rows after inlining. **Done.**
+2. Regular trees for vectors of references, and count again. **Done, and in `main`:** the order stayed the same.
+3. Checks of an index that cannot fail, without looking at loops as a whole: the array of a vector, what was asked on the way, constants, and equal reads without a call between.
+4. Types and null that the type checker has settled, above all behind `get`.
+5. One check before a loop.
+
+Using the result of an equal pure call again is dropped as an idea for speed. Literals of strings as finished objects, `retire` once, and objects that stay in their function come later.

@@ -111,7 +111,7 @@ fn n(x: Int) Instr {
   .I64Const(x)
 }
 
-/// A decimal digit for the way that was taken.
+/// A decimal digit for the way that was taken. The first one is added to 0, which is left out.
 fn digit(condition: Vector<Instr>, digit: Int) Vector<Instr> {
   condition.concat([.If(.None, [.LocalGet(2), n(digit), .I64Add, .LocalSet(2)], [])])
 }
@@ -169,9 +169,9 @@ samples: Vector<Sample> = [
     gives: [(2, 3, 4)],
   },
   .{
-    name: "a field that can change",
+    name: "a field that can change, without a write",
     body: sum([new_pair.concat(changing), changing]),
-    left_out: 0,
+    left_out: 1,
     blocks: 0,
     gives: [(2, 3, 6)],
   },
@@ -204,15 +204,16 @@ samples: Vector<Sample> = [
   .{
     name: "an element twice",
     body: sum([new_numbers.concat(element(1)), element(1)]),
-    // Its place: the length, the check, the index with 64 bits, how far that is, the address of the array, and both together.
-    left_out: 6,
+    // Its place: the length, the check, the index with 64 bits, how far that is, the address of the array, and both together. And what is there.
+    left_out: 7,
     blocks: 0,
     gives: [(2, 3, 6)],
   },
   .{
+    // The length is another value there, but the same number, so the check is not done again.
     name: "an element behind a call",
     body: sum([new_numbers.concat(element(1)), call.concat(element(1))]),
-    left_out: 0,
+    left_out: 1,
     blocks: 0,
     gives: [(2, 3, 6)],
   },
@@ -261,7 +262,7 @@ samples: Vector<Sample> = [
   .{
     name: "an answer behind a call",
     body: ask([a, b, .I64LtS], call.concat(digit([a, b, .I64LtS], 1)), []).append(.LocalGet(2)),
-    left_out: 1,
+    left_out: 2,
     blocks: 0,
     gives: [(2, 3, 1), (3, 2, 0)],
   },
@@ -299,7 +300,7 @@ samples: Vector<Sample> = [
     body: ask([a, b, .I64LtS], digit([a, b, .I64LtS], 1), digit([a, b, .I64LtS], 10)).concat([
       .LocalGet(2),
     ]),
-    left_out: 2,
+    left_out: 3,
     blocks: 0,
     gives: [(2, 3, 1), (3, 3, 0)],
   },
@@ -312,7 +313,7 @@ samples: Vector<Sample> = [
         .concat(digit([b, a, .I64LeS], 100)),
       digit([a, b, .I64GeS], 1000),
     ).concat([.LocalGet(2)]),
-    left_out: 4,
+    left_out: 6,
     blocks: 0,
     gives: [(2, 3, 1), (3, 3, 1000)],
   },
@@ -321,7 +322,7 @@ samples: Vector<Sample> = [
     body: ask([a, b, .I64LtS], digit([b, a, .I64LtS], 1).concat(digit([a, b, .I64LtU], 10)), []).concat([
       .LocalGet(2),
     ]),
-    left_out: 0,
+    left_out: 1,
     blocks: 0,
     gives: [(2, 3, 10), (-1, 3, 0), (3, 2, 0)],
   },
@@ -330,7 +331,7 @@ samples: Vector<Sample> = [
     body: ask([a, b, .I64Eq, .I32Eqz], digit([a, b, .I64Eq], 1), digit([a, b, .I64Eq], 10)).concat([
       .LocalGet(2),
     ]),
-    left_out: 2,
+    left_out: 3,
     blocks: 0,
     gives: [(2, 3, 0), (3, 3, 10)],
   },
@@ -343,7 +344,7 @@ samples: Vector<Sample> = [
         .concat(digit([a, n(4), .I64Eq], 100)),
       digit([a, n(5), .I64Eq], 1000),
     ).concat([.LocalGet(2)]),
-    left_out: 3,
+    left_out: 4,
     blocks: 0,
     gives: [(4, 0, 100), (5, 0, 1000), (0, 0, 0)],
   },
@@ -352,7 +353,7 @@ samples: Vector<Sample> = [
     body: ask([a, b, .I64LtS], digit([a, .I64Eqz], 1), [])
       .concat(digit([a, b, .I64LtS], 10))
       .concat([.LocalGet(2)]),
-    left_out: 0,
+    left_out: 1,
     blocks: 0,
     gives: [(2, 3, 10), (0, 3, 11), (3, 3, 0)],
   },
@@ -363,7 +364,7 @@ samples: Vector<Sample> = [
       [],
       digit([a, .F64ConvertI64S, b, .F64ReinterpretI64, .F64Ge], 1),
     ).concat([.LocalGet(2)]),
-    left_out: 2,
+    left_out: 3,
     blocks: 0,
     // The bits of 1, of 9, and of something that is no number.
     gives: [(4, 4607182418800017408, 1), (4, 4621256167635550208, 0), (4, 9221120237041090560, 0)],
@@ -371,7 +372,7 @@ samples: Vector<Sample> = [
   .{
     name: "an element behind a call on one of two ways",
     body: sum([new_numbers.concat(element(1)), ask([a, .I64Eqz], call, []).concat(element(1))]),
-    left_out: 0,
+    left_out: 1,
     blocks: 0,
     gives: [(2, 3, 6), (0, 3, 6)],
   },
@@ -392,7 +393,7 @@ samples: Vector<Sample> = [
         ),
         .LocalGet(2),
       ]),
-    left_out: 0,
+    left_out: 1,
     blocks: 0,
     gives: [(2, 3, 12)],
   },
@@ -420,6 +421,80 @@ samples: Vector<Sample> = [
     left_out: 1,
     blocks: 0,
     gives: [(2, 3, 30)],
+  },
+  .{
+    name: "a field that can change, around a write of the other one",
+    body: sum([
+      new_pair.concat(changing),
+      [Instr.LocalGet(3), n(70), .StructSet("pair", 1)].concat(changing),
+    ]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 73)],
+  },
+  .{
+    name: "a field that can change, around a write to an array",
+    body: sum([
+      new_pair.concat(new_numbers).concat(changing),
+      [Instr.LocalGet(4), .I32Const(0), n(70), .ArraySet("numbers")].concat(changing),
+    ]),
+    left_out: 1,
+    blocks: 0,
+    gives: [(2, 3, 6)],
+  },
+  .{
+    name: "an element around a write to the same one",
+    body: sum([
+      new_numbers.concat(element(1)),
+      [Instr.LocalGet(4), .I32Const(1), n(70), .ArraySet("numbers")].concat(element(1)),
+    ]),
+    left_out: 12,
+    blocks: 0,
+    gives: [(2, 3, 73)],
+  },
+  .{
+    name: "a field that is written in a loop behind the read",
+    body: new_pair
+      .concat(changing)
+      .append(.LocalSet(2))
+      .concat([
+        .Loop(
+          "again",
+          .None,
+          [Instr.LocalGet(2)]
+            .concat(changing)
+            .concat([.I64Add, .LocalSet(2), .LocalGet(3), .LocalGet(2), .StructSet("pair", 1)])
+            .concat([.LocalGet(2), n(20), .I64LtS, .BrIf("again")]),
+        ),
+        .LocalGet(2),
+      ]),
+    left_out: 0,
+    blocks: 0,
+    gives: [(2, 3, 24)],
+  },
+  .{
+    name: "a part of an and is 0",
+    body: ask([a, .I64Eqz], digit([a, .I64Eqz, .I32Eqz, b, .I64Eqz, .I32And], 1), []).append(
+      .LocalGet(2),
+    ),
+    left_out: 3,
+    blocks: 0,
+    gives: [(0, 0, 0), (1, 0, 0)],
+  },
+  .{
+    name: "both parts of an and, and of an or",
+    body: ask(
+      [a, .I64Eqz, b, .I64Eqz, .I32And],
+      digit([a, .I64Eqz], 1).concat(digit([b, .I64Eqz], 10)),
+      digit([a, .I64Eqz], 100),
+    )
+      .concat(
+        ask([a, .I64Eqz, b, .I64Eqz, .I32Or], digit([a, .I64Eqz], 1000), digit([b, .I64Eqz], 10000)),
+      )
+      .append(.LocalGet(2)),
+    left_out: 5,
+    blocks: 0,
+    gives: [(0, 0, 1011), (0, 1, 1100), (1, 0, 0), (1, 1, 0)],
   },
 ]
 

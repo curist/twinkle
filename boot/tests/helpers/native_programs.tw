@@ -2,6 +2,7 @@
 //!
 //! The suites follow them through all steps without running machine code. `tools/native/machine_code_check.py` runs them, and compares with Wasm and C.
 
+use compiler.anf.{Switches}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.native.calls
@@ -52,7 +53,7 @@ pub fn call_source(c: Case) String {
 
 /// The functions of the program that the cases call, and all that these call, and those of `by_hand`.
 pub fn compiled(source: String, cases: Vector<Case>) Result<WholeProgram<Function>, String> {
-  compiled_by(make_ssa, source, cases)
+  compiled_by(make_ssa, .Anywhere, source, cases)
 }
 
 /// The same, and what `make_ssa` leaves out is done as well, and compared.
@@ -60,7 +61,7 @@ pub fn compiled_with_left_out(source: String, cases: Vector<Case>) Result<
   WholeProgram<Function>,
   String,
 > {
-  compiled_by(make_with_left_out, source, cases)
+  compiled_by(make_with_left_out, .Anywhere, source, cases)
 }
 
 /// The same, with functions in place of calls.
@@ -68,6 +69,16 @@ pub fn compiled_in_place(source: String, cases: Vector<Case>, limits: Limits) Re
   WholeProgram<Function>,
   String,
 > {
+  compiled_in_place_for(.Anywhere, source, cases, limits)
+}
+
+/// `AtWaits` is for a program without tasks, where loops need not ask whether the task has to stop.
+pub fn compiled_in_place_for(
+  switches: Switches,
+  source: String,
+  cases: Vector<Case>,
+  limits: Limits,
+) Result<WholeProgram<Function>, String> {
   compiled_all(
     fn(functions, program) {
       kept := cases
@@ -78,6 +89,7 @@ pub fn compiled_in_place(source: String, cases: Vector<Case>, limits: Limits) Re
         .append(start)
       in_place(functions, kept, program, limits)
     },
+    switches,
     source,
     cases,
   )
@@ -114,7 +126,7 @@ type Make = fn(FuncDef, references.Program) Result<Function, String>
 
 type MakeAll = fn(Vector<FuncDef>, references.Program) Result<Vector<Function>, String>
 
-fn compiled_by(make: Make, source: String, cases: Vector<Case>) Result<
+fn compiled_by(make: Make, switches: Switches, source: String, cases: Vector<Case>) Result<
   WholeProgram<Function>,
   String,
 > {
@@ -126,12 +138,13 @@ fn compiled_by(make: Make, source: String, cases: Vector<Case>) Result<
         },
       )
     },
+    switches,
     source,
     cases,
   )
 }
 
-fn compiled_all(make: MakeAll, source: String, cases: Vector<Case>) Result<
+fn compiled_all(make: MakeAll, switches: Switches, source: String, cases: Vector<Case>) Result<
   WholeProgram<Function>,
   String,
 > {
@@ -143,11 +156,14 @@ fn compiled_all(make: MakeAll, source: String, cases: Vector<Case>) Result<
   linked.funcs = .concat(by_hand.functions)
   linked.data = .concat(by_hand.constants)
 
-  // Has all that programs without tasks have, and more.
-  linked.switches = .Anywhere
+  // With tasks it has all that programs without them have, and more.
+  linked.switches = switches
   linked = checked(linked)
-  linked.funcs = .concat(by_hand.with_checks)
-  hand := by_hand.functions.concat(by_hand.with_checks)
+  hand := case switches {
+    .Anywhere => by_hand.functions.concat(by_hand.with_checks),
+    .AtWaits => by_hand.functions,
+  }
+  linked.funcs = .concat(hand.drop(by_hand.functions.len()))
   from(make, linked, cases.map(fn(c) { symbol(c.function) }).concat(hand.map(fn(f) { f.name })))
 }
 

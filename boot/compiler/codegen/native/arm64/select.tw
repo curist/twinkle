@@ -432,7 +432,7 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
     },
     .AddressOf(sym) => .Ok(c.write([.Address(d, sym)])),
     .LastOfStack => .Ok(c.write([.LastOfStack(d)])),
-    .Read(at, width, _) => {
+    .Read(at, width, _, _) => {
       access := access_of(width)
       case ctx.name_of(c, at) {
         .Some(sym) => return .Ok(c.write([.LoadNamed(access, d, sym)])),
