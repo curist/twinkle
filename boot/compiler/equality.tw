@@ -591,7 +591,10 @@ fn compare_counted(
   void_ty := MonoType.Void
   i := b.local(index, .Int)
   count := LocalId.{ id: first_free_local + 3 }
-  step := b.expr(.Assign(index, b.expr(.BinOp(.Add, i, b.expr(.LitInt(1), .Int)), .Int)), void_ty)
+  step := b.expr(
+    .Assign(index, b.expr(.BinOp(.WrappingAdd, i, b.expr(.LitInt(1), .Int)), .Int)),
+    void_ty,
+  )
   differs := b.expr(.Return(.Some(b.bool_lit(false))), void_ty)
   body := b.expr(
     .If(

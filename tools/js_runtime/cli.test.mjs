@@ -115,6 +115,34 @@ test("twk run renders a full source snippet for a trap in user code (file presen
   }
 });
 
+test("a result that does not fit an Int shows its operands and its place", () => {
+  const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
+  try {
+    const rendererPath = buildRenderer(root);
+    for (const [code, numbers, message] of [
+      ["a + b", "9223372036854775807, 1", "9223372036854775807 + 1"],
+      ["a - b", "-9223372036854775808, 1", "-9223372036854775808 - 1"],
+      ["a * b", "4294967296, -4294967296", "4294967296 * -4294967296"],
+      ["a / b", "-9223372036854775808, -1", "-9223372036854775808 / -1"],
+      ["-a + b", "-9223372036854775808, 1", "0 - -9223372036854775808"],
+    ]) {
+      const path = join(root, "trap.tw");
+      writeFileSync(path, `fn f(a: Int, b: Int) Int {\n  ${code}\n}\n\nn := f(${numbers})\nprintln("never \${n}")\n`);
+      const { status, stderr } = spawnSync("node", [entry, "run", path], {
+        encoding: "utf8",
+        env: { ...process.env, RENDERER_WASM: rendererPath, NO_COLOR: "1" },
+      });
+      assert.equal(status, 1);
+      assert.ok(stderr.includes(`error: ${message} does not fit an \`Int\`\n`), stderr);
+      assert.match(stderr, /-->.*trap\.tw:2:3/);
+      assert.ok(stderr.includes(code), stderr);
+      assert.match(stderr, /at f \(.*trap\.tw:2:3\)\n  at <script>/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a trace shows the caller of a plain call, not of a returned one", () => {
   // `return f(x)` gives up the frame of the function it is in. A plain call as the last
   // expression keeps it, just so that the function shows up here.

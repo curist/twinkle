@@ -132,12 +132,19 @@ pub fn is_pure(op: &AnfOp) -> bool {
         AnfOp::ABinOp { op, operand_ty, .. } => !matches!(
             (op, operand_ty),
             (
-                crate::syntax::ast::BinOp::Div | crate::syntax::ast::BinOp::Mod,
+                crate::syntax::ast::BinOp::Add
+                    | crate::syntax::ast::BinOp::Sub
+                    | crate::syntax::ast::BinOp::Mul
+                    | crate::syntax::ast::BinOp::Div
+                    | crate::syntax::ast::BinOp::Mod,
                 crate::ir::anf::OpKind::Int
             )
         ),
+        AnfOp::AUnOp { op, operand_ty, .. } => !matches!(
+            (op, operand_ty),
+            (crate::syntax::ast::UnOp::Neg, crate::ir::anf::OpKind::Int)
+        ),
         AnfOp::AInit { .. }
-        | AnfOp::AUnOp { .. }
         | AnfOp::ARecord { .. }
         | AnfOp::ARecordGet { .. }
         | AnfOp::ARecordUpdate { .. }
@@ -203,39 +210,24 @@ mod tests {
     use crate::ir::anf::{AnfOp, Atom, OpKind};
     use crate::syntax::ast::BinOp;
 
-    #[test]
-    fn is_pure_marks_integer_div_mod_impure() {
-        let int_div = AnfOp::ABinOp {
-            op: BinOp::Div,
-            left: Atom::ALitInt(1),
-            right: Atom::ALitInt(0),
-            operand_ty: OpKind::Int,
-        };
-        let int_mod = AnfOp::ABinOp {
-            op: BinOp::Mod,
-            left: Atom::ALitInt(1),
-            right: Atom::ALitInt(0),
-            operand_ty: OpKind::Int,
-        };
-        assert!(!is_pure(&int_div));
-        assert!(!is_pure(&int_mod));
+    fn binop(op: BinOp, operand_ty: OpKind) -> AnfOp {
+        let (left, right) = (Atom::ALitInt(1), Atom::ALitInt(0));
+        AnfOp::ABinOp {
+            op,
+            left,
+            right,
+            operand_ty,
+        }
     }
 
     #[test]
-    fn is_pure_keeps_non_trapping_binops_pure() {
-        let int_add = AnfOp::ABinOp {
-            op: BinOp::Add,
-            left: Atom::ALitInt(1),
-            right: Atom::ALitInt(2),
-            operand_ty: OpKind::Int,
-        };
-        let float_div = AnfOp::ABinOp {
-            op: BinOp::Div,
-            left: Atom::ALitFloat(1.0),
-            right: Atom::ALitFloat(0.0),
-            operand_ty: OpKind::Float,
-        };
-        assert!(is_pure(&int_add));
-        assert!(is_pure(&float_div));
+    fn operators_that_can_stop_the_program_are_impure() {
+        for op in [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::Mod] {
+            assert!(!is_pure(&binop(op, OpKind::Int)), "{op:?}");
+            assert!(is_pure(&binop(op, OpKind::Float)), "{op:?}");
+        }
+        for op in [BinOp::BitAnd, BinOp::Shl, BinOp::Lt] {
+            assert!(is_pure(&binop(op, OpKind::Int)), "{op:?}");
+        }
     }
 }

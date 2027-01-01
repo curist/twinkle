@@ -8,7 +8,7 @@ use .ast.{
   Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
   ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
   PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr,
-  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag,
+  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag, negated_literal,
 }
 use .cursor
 use .cursor.{Cursor}
@@ -800,7 +800,7 @@ fn parse_sum_variants(c: Cursor) SumVariantsParse {
         diagnostics_out = .concat(int_literal_errors(lit, negative))
         tag = .Some(
           if negative {
-            .{ value: 0 - magnitude, text: "-${lit.text()}" }
+            .{ value: negated_literal(magnitude), text: "-${lit.text()}" }
           } else {
             .{ value: magnitude, text: lit.text() }
           },
@@ -2460,8 +2460,14 @@ fn parse_unary_op(c: Cursor, op: UnOp) ExprParse {
 
   // `-9223372036854775808` is an `Int`, although the literal after the sign is not.
   case parsed_rhs.value.kind {
-    .IntLit(_) => if op == .Neg and c.at(1).kind() == .IntLit {
-      parsed_rhs.diagnostics = int_literal_errors(c.advance(), true)
+    .IntLit(n) => cond {
+      op != .Neg => {},
+      c.at(1).kind() == .IntLit => parsed_rhs.diagnostics = int_literal_errors(c.advance(), true),
+      // `-(0x8000000000000000)`
+      n == 1 << 63 and parsed_rhs.diagnostics.len() == 0 => parsed_rhs.diagnostics = [
+        does_not_fit(parsed_rhs.value.span),
+      ],
+      _ => {},
     },
     _ => {},
   }
@@ -2476,13 +2482,15 @@ fn int_literal_errors(c: Cursor, negated: Bool) Vector<DiagKind> {
     return []
   }
 
-  [
-    diag.error_with_help(
-      c.span(),
-      "integer literal does not fit in `Int`",
-      ["an `Int` is between -9223372036854775808 and 9223372036854775807"],
-    ),
-  ]
+  [does_not_fit(c.span())]
+}
+
+fn does_not_fit(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "integer literal does not fit in `Int`",
+    ["an `Int` is between -9223372036854775808 and 9223372036854775807"],
+  )
 }
 
 // Reports the literal at the cursor if no `Float` is near it. There is no way to write infinity as a

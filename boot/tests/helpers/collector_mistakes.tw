@@ -126,6 +126,13 @@ pub wrong_results: Vector<Mistake> = [
     foreign_memory,
   ),
   in_shapes(
+    "look in front of the smallest number",
+    "mark.tw",
+    "if number > 0 {",
+    "if number != 0 {",
+    "-9223372036854775808 - 1 does not fit",
+  ),
+  in_shapes(
     "take null for an object",
     "object.tw",
     "reference != 0 and (reference & 1) == 0",
@@ -231,7 +238,7 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes("go on with the old starts", "mark.tw", "heap.swap_tables(h)", "", wrong_line),
   // Lines
   in_shapes("keep old lines", "mark.tw", "lines.clear(h, heap.new_lines(h))", "", wrong_line),
-  in_shapes("free the last line of an object", "lines.tw", "2 << more", "1 << more", wrong_line),
+  in_shapes("free the last line of an object", "lines.tw", "-2 << more", "-1 << more", wrong_line),
   in_shapes(
     "use a line behind an object",
     "lines.tw",
@@ -263,7 +270,7 @@ pub wrong_results: Vector<Mistake> = [
   in_random_moves(
     "take lines behind a word for free",
     "lines.tw",
-    "bits >> length & (1 << 64 - length) - 1",
+    "bits >> length & ~(-1 << 64 - length)",
     "bits >> length",
     two_in_one_place,
   ),
@@ -838,7 +845,7 @@ pub wrong_results: Vector<Mistake> = [
   in_shapes(
     "search before the place to start",
     "bits.tw",
-    "raw.load64(word_of(second, at)) & -bit_of(at)",
+    "raw.load64(word_of(second, at)) & from_bit_of(at)",
     "raw.load64(word_of(second, at))",
     "only in one table: expected",
   ),

@@ -111,11 +111,11 @@ fn fid(id: Int) FuncId {
 }
 
 test "dead_let: drops unused pure" {
-  // Let(0, ABinOp(Add, 1, 2, Int), Atom(ALitInt(42)))
+  // Let(0, ABinOp(Lt, 1, 2, Int), Atom(ALitInt(42)))
   // local 0 is unused, op is pure → should be eliminated
   expr: AnfExpr = .Let(
     lid(0),
-    .ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int),
+    .ABinOp(.Lt, .ALitInt(1), .ALitInt(2), .Int),
     span.unknown(),
     .Atom(.ALitInt(42)),
   )

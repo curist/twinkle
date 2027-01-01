@@ -1,0 +1,58 @@
+// Collections without an end, for stop_in_collector_check.py, which lets the collector stop in one of them.
+//
+//   stops top      the top level makes objects, and there are no tasks
+//   stops task     a task does, while the top level waits
+//   stops others   as `task`, and other tasks calculate meanwhile, which have to stand still
+//   stops all      all tasks make objects
+
+use @std.proc
+
+type Tree = { Leaf, Node(Tree, Tree) }
+
+// With enough in it that several threads mark it.
+fn grow(depth: Int) Tree {
+  if depth == 0 {
+    .Leaf
+  } else {
+    .Node(grow(depth - 1), grow(depth - 1))
+  }
+}
+
+fn is_grown(tree: Tree) Bool {
+  case tree {
+    .Leaf => false,
+    .Node(_, _) => true,
+  }
+}
+
+fn make_objects() {
+  for is_grown(grow(12)) {}
+}
+
+fn calculate() Int {
+  a := 1
+  for a != 0 {
+    a = (a * 31 + 7) % 1000003 + 1
+  }
+  a
+}
+
+println("before")
+
+case proc.args().get(1) {
+  .Some("top") => make_objects(),
+  .Some("task") => Task.spawn(make_objects).await(),
+  .Some("others") => {
+    for _ in 0..3 {
+      _ := Task.spawn(calculate)
+    }
+    Task.spawn(make_objects).await()
+  },
+  .Some("all") => {
+    for _ in 0..3 {
+      _ := Task.spawn(make_objects)
+    }
+    make_objects()
+  },
+  _ => error("no such case"),
+}

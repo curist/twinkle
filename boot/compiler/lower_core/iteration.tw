@@ -145,6 +145,8 @@ fn set_as_dict(e: CoreExpr, elem_ty: MonoType, ctx: LowerCtx, s: Span) CoreExpr?
   }
 }
 
+// Everything here that counts does so with the operators that wrap: what it counts fits, or, in `build_range_loop`, a wrap is looked for.
+
 // Whether the expression is a range written in place whose step is one.
 fn has_unit_step(range: CoreExpr, ctx: LowerCtx) Bool {
   case range.kind {
@@ -171,11 +173,11 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   range_local := local_expr(setup.arr_local, setup.iter_core.ty, s)
   current_value := CoreExpr.{
     kind: .BinOp(
-      .Add,
+      .WrappingAdd,
       record_get_expr(range_local, start_fid, int_ty, s),
       CoreExpr.{
         kind: .BinOp(
-          .Mul,
+          .WrappingMul,
           local_expr(setup.idx_local, int_ty, s),
           record_get_expr(range_local, step_fid, int_ty, s),
         ),
@@ -191,7 +193,7 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
       setup.idx_local,
       CoreExpr.{
         kind: .BinOp(
-          .Add,
+          .WrappingAdd,
           local_expr(setup.idx_local, int_ty, s),
           CoreExpr.{ kind: .LitInt(1), ty: int_ty, span: s },
         ),
@@ -262,7 +264,11 @@ fn build_range_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   // meeting `end`. The value is then on the wrong side of the one before it. A loop over
   // `a..b` cannot do that, and does without the check: it would double the code.
   unit_step := has_unit_step(setup.iter_core, ctx)
-  previous_value := CoreExpr.{ kind: .BinOp(.Sub, current_value, step_value), ty: int_ty, span: s }
+  previous_value := CoreExpr.{
+    kind: .BinOp(.WrappingSub, current_value, step_value),
+    ty: int_ty,
+    span: s,
+  }
   is_done := fn(reached: BinOp, long_step: BinOp, unit: Int, wrapped: BinOp) CoreExpr {
     at_end := bool_op(reached, current_value, end_value)
 
@@ -370,7 +376,7 @@ fn build_iterator_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOu
             ctr,
             .{
               kind: .BinOp(
-                .Add,
+                .WrappingAdd,
                 .{ kind: .Local(ctr), ty: int_ty, span: s },
                 .{ kind: .LitInt(1), ty: int_ty, span: s },
               ),
@@ -494,7 +500,7 @@ fn build_dict_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
           counter = .Some(counter_lo.local)
           count := local_expr(counter_lo.local, .Int, s)
           count_on := CoreExpr.{
-            kind: .Assign(counter_lo.local, binop(.Add, count, int_expr(1, s), .Int)),
+            kind: .Assign(counter_lo.local, binop(.WrappingAdd, count, int_expr(1, s), .Int)),
             ty: .Void,
             span: s,
           }
@@ -529,7 +535,7 @@ fn build_dict_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
   ctx = distance_lo.ctx
   distance := local_expr(distance_lo.local, .Int, s)
   step := CoreExpr.{
-    kind: .Assign(setup.idx_local, binop(.Add, place, distance, .Int)),
+    kind: .Assign(setup.idx_local, binop(.WrappingAdd, place, distance, .Int)),
     ty: .Void,
     span: s,
   }
@@ -538,9 +544,9 @@ fn build_dict_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut {
     .Some(local) => let_in(local, int_expr(0, s), loop),
     .None => loop,
   }
-  before_first := binop(.Sub, int_expr(0, s), distance, .Int)
+  before_first := binop(.WrappingSub, int_expr(0, s), distance, .Int)
   from_start := let_in(setup.idx_local, before_first, loop)
-  end := binop(.Mul, call("dict$entry_count", [dict], .Int), distance, .Int)
+  end := binop(.WrappingMul, call("dict$entry_count", [dict], .Int), distance, .Int)
   with_end := let_in(setup.len_local, end, from_start)
   entries_of := call(
     "dict$entries",
@@ -592,7 +598,7 @@ fn build_indexed_loop(setup: IterSetup, inner_action: CoreExpr, s: Span) ExprOut
       setup.idx_local,
       .{
         kind: .BinOp(
-          .Add,
+          .WrappingAdd,
           .{ kind: .Local(setup.idx_local), ty: int_ty, span: s },
           .{ kind: .LitInt(1), ty: int_ty, span: s },
         ),

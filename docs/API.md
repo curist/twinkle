@@ -205,15 +205,15 @@ names.sort_by(String.compare)
 | `Int.clamp` | `fn(n: Int, lo: Int, hi: Int) Int` | Clamp `n` into the inclusive range `[lo, hi]` (assumes `lo <= hi`) |
 | `Int.inc` | `fn(n: Int) Int` | Add one to an integer |
 | `Int.dec` | `fn(n: Int) Int` | Subtract one from an integer |
-| `Int.abs` | `fn(n: Int) Int` | Absolute value (`abs(min_i64)` overflows, matching two's-complement) |
+| `Int.abs` | `fn(n: Int) Int` | Absolute value. Traps for the smallest `Int`, whose does not fit |
 | `Int.is_even` | `fn(n: Int) Bool` | True when `n` is even |
 | `Int.is_odd` | `fn(n: Int) Bool` | True when `n` is odd |
 | `Int.is_zero` | `fn(n: Int) Bool` | True when `n` is zero |
 | `Int.is_positive` | `fn(n: Int) Bool` | True when `n > 0` |
 | `Int.is_negative` | `fn(n: Int) Bool` | True when `n < 0` |
 | `Int.sign` | `fn(n: Int) Int` | `-1`, `0`, or `1` by sign |
-| `Int.gcd` | `fn(a: Int, b: Int) Int` | Greatest common divisor (non-negative; `gcd(0,0)=0`). Only 2^63, the divisor of the smallest `Int` and itself or 0, does not fit and wraps |
-| `Int.lcm` | `fn(a: Int, b: Int) Int` | Least common multiple (`0` when either is `0`). One that does not fit in an `Int` wraps |
+| `Int.gcd` | `fn(a: Int, b: Int) Int` | Greatest common divisor (non-negative; `gcd(0,0)=0`). Only 2^63, the divisor of the smallest `Int` and itself or 0, does not fit, and traps |
+| `Int.lcm` | `fn(a: Int, b: Int) Int` | Least common multiple (`0` when either is `0`). Traps if it does not fit an `Int` |
 | `Int.pow` | `fn(base: Int, exp: Int) Int` | Integer exponentiation; traps on negative `exp`; `pow(0,0)=1` |
 | `Int.wrapping_add` | `fn(a: Int, b: Int) Int` | The lowest 64 bits of `a + b`, for hashes, random numbers and checksums |
 | `Int.wrapping_sub` | `fn(a: Int, b: Int) Int` | The lowest 64 bits of `a - b` |
@@ -603,8 +603,8 @@ for k in seen { println(k) }       // iterate directly
 ### Arithmetic (`Int` and `Float`)
 `+`, `-`, `*`, `/`, `%`, unary `-`
 
-`Int` arithmetic wraps on overflow, `/` truncates toward zero and `%` has the sign of the
-left operand. `Int` division by zero traps, and so does the smallest `Int` divided by `-1`.
+A result that does not fit an `Int` traps (`wrapping_add` and the others wrap around), `/` truncates toward
+zero and `%` has the sign of the left operand. `Int` division by zero traps, and so does the smallest `Int` divided by `-1`.
 `Float` arithmetic never traps, and `%` is the exact remainder, like C's `fmod`. A `Byte`
 operand counts as an `Int`. See `docs/spec.md`, section 14.
 

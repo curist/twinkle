@@ -292,7 +292,7 @@ test "a record that is needed whole is made once" {
 // Both loops only count, there is nothing left of the range.
 test "the range of a loop is not made" {
   wat := try codegen_harness.user_func_wat(
-    "fn f(n: Int) Int {\n  s := 0\n  r := 2..n\n  for i in r { s = s + i }\n  for i in 0..n { s = s + i }\n  s\n}\nprintln(f(5))\n",
+    "fn f(n: Int) Int {\n  s := 0\n  r := 2..n\n  for i in r { s = s ^ i }\n  for i in 0..n { s = s ^ i }\n  s\n}\nprintln(f(5))\n",
     "f",
   )
   try assert.is_false(wat.contains("call "))

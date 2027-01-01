@@ -36,6 +36,31 @@ fn look_up(d: Dict<String, Int>, key: String) Int {
   }
 }
 
+fn sum(a: Int, b: Int) Int {
+  a + b
+}
+
+fn difference(a: Int, b: Int) Int {
+  a - b
+}
+
+fn product(a: Int, b: Int) Int {
+  a * b
+}
+
+fn negated(a: Int) Int {
+  -a
+}
+
+// A loop that counts, in whose last round the sum no longer fits.
+fn counted(n: Int) Int {
+  sum := 9223372036854775800
+  for i in 0..n {
+    sum = sum + i
+  }
+  sum
+}
+
 fn whole(x: Float) Int {
   x.to_int()
 }
@@ -66,6 +91,12 @@ result := cond {
   kind == "large vector" => pick(numbers(3000), 3000),
   kind == "put" => put(numbers(3), 3).len(),
   kind == "byte" => byte("abc", 3).to_int(),
+  kind == "sum" => sum(9223372036854775807, numbers(2)[1]),
+  kind == "difference" => difference(-9223372036854775807, numbers(2)[1]),
+  kind == "product" => product(numbers(2)[1], 1 << 62),
+  kind == "negated" => negated(-9223372036854775808 + numbers(1)[0]),
+  kind == "quotient" => divide(-9223372036854775808, numbers(1)[0] - 1),
+  kind == "counted" => counted(numbers(20).len()),
   kind == "error" => check(5),
   kind == "missing key" => look_up(Dict.new(), "key"),
   kind == "not a number" => whole(0.0 / 0.0),

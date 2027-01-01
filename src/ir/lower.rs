@@ -805,25 +805,27 @@ impl Lowerer {
 
     /// Recursively pre-bind the leaf identifiers of a tuple pattern into the
     /// current local-allocator scope, WITHOUT producing any Core IR. Must run
-    /// *before* lowering whatever body/continuation references these names,
-    /// so that name resolution during that lowering finds the same LocalIds
-    /// that `lower_tuple_pattern_bindings` will later wrap the body with.
+    /// *before* lowering whatever body/continuation references these names.
+    ///
+    /// Adds the locals to `leaves`, in the order of the pattern. What
+    /// `lower_tuple_pattern_bindings` binds later are these, and not what the
+    /// names stand for then: the body can have bound a name again.
     ///
     /// `is_let` says that the pattern is that of a `let`, whose names are module variables at
     /// the top level. Those of a loop never are.
-    fn predeclare_tuple_pattern(&mut self, pat: &Pattern, is_let: bool) {
+    fn predeclare_tuple_pattern(&mut self, pat: &Pattern, is_let: bool, leaves: &mut Vec<LocalId>) {
         match pat {
             Pattern::Wildcard(_) => {}
             Pattern::Ident(name, _) => {
-                if is_let {
-                    self.bind_let_name(name);
+                leaves.push(if is_let {
+                    self.bind_let_name(name)
                 } else {
-                    self.local_allocator.alloc_and_bind(name.clone());
-                }
+                    self.local_allocator.alloc_and_bind(name.clone())
+                });
             }
             Pattern::Tuple(sub_pats, _) => {
                 for sub in sub_pats {
-                    self.predeclare_tuple_pattern(sub, is_let);
+                    self.predeclare_tuple_pattern(sub, is_let, leaves);
                 }
             }
             _ => {}
@@ -839,16 +841,14 @@ impl Lowerer {
     /// bind an intermediate temp local to the `RecordGet` and recurse
     /// against it.
     ///
-    /// Leaf idents must already be bound in scope (via
-    /// `predeclare_tuple_pattern`, called before lowering `body`) — this
-    /// looks up their LocalIds rather than allocating fresh ones, so
-    /// references inside the already-lowered `body` resolve to the same
-    /// locals we bind here.
+    /// `leaves` is what `predeclare_tuple_pattern` gave for the pattern. This
+    /// goes through it from the end, and takes the locals away that it binds.
     fn lower_tuple_pattern_bindings(
         &mut self,
         base_local: LocalId,
         base_ty: &MonoType,
         pat: &Pattern,
+        leaves: &mut Vec<LocalId>,
         body: CoreExpr,
     ) -> CoreExpr {
         let sub_pats = match pat {
@@ -895,11 +895,8 @@ impl Lowerer {
 
             acc = match sub {
                 Pattern::Wildcard(_) => acc,
-                Pattern::Ident(name, _) => {
-                    let local = self
-                        .local_allocator
-                        .lookup(name)
-                        .unwrap_or_else(|| self.local_allocator.alloc_and_bind(name.clone()));
+                Pattern::Ident(..) => {
+                    let local = leaves.pop().expect("a local for each name of the pattern");
                     CoreExpr {
                         kind: CoreExprKind::Let {
                             local,
@@ -912,7 +909,8 @@ impl Lowerer {
                 }
                 Pattern::Tuple(..) => {
                     let temp = self.local_allocator.alloc();
-                    let inner = self.lower_tuple_pattern_bindings(temp, &field_ty, sub, acc);
+                    let inner =
+                        self.lower_tuple_pattern_bindings(temp, &field_ty, sub, leaves, acc);
                     CoreExpr {
                         kind: CoreExprKind::Let {
                             local: temp,
@@ -1068,11 +1066,17 @@ impl Lowerer {
                         // references to them resolve to the LocalIds (or
                         // pre-assigned GlobalLocal ids, at module level) that
                         // `lower_tuple_pattern_bindings` wraps around below.
-                        self.predeclare_tuple_pattern(pattern, true);
+                        let mut leaves = Vec::new();
+                        self.predeclare_tuple_pattern(pattern, true, &mut leaves);
                         let rest_body = self.lower_stmts(rest, span)?;
                         let ty = rest_body.ty.clone();
-                        let wrapped =
-                            self.lower_tuple_pattern_bindings(temp, &value_ty, pattern, rest_body);
+                        let wrapped = self.lower_tuple_pattern_bindings(
+                            temp,
+                            &value_ty,
+                            pattern,
+                            &mut leaves,
+                            rest_body,
+                        );
                         Some(CoreExpr {
                             kind: CoreExprKind::Let {
                                 local: temp,
@@ -1399,8 +1403,9 @@ impl Lowerer {
                     Pattern::Ident(name, _) => self.local_allocator.alloc_and_bind(name.clone()),
                     _ => self.local_allocator.alloc(),
                 };
+                let mut leaves = Vec::new();
                 if let Pattern::Tuple(..) = pattern {
-                    self.predeclare_tuple_pattern(pattern, false);
+                    self.predeclare_tuple_pattern(pattern, false, &mut leaves);
                 }
 
                 // Optionally bind index variable
@@ -1427,8 +1432,13 @@ impl Lowerer {
 
                 let mut body_expr = self.lower_block(body)?;
                 if let Pattern::Tuple(..) = pattern {
-                    body_expr =
-                        self.lower_tuple_pattern_bindings(elem_local, &elem_ty, pattern, body_expr);
+                    body_expr = self.lower_tuple_pattern_bindings(
+                        elem_local,
+                        &elem_ty,
+                        pattern,
+                        &mut leaves,
+                        body_expr,
+                    );
                 }
                 self.local_allocator.pop_scope();
 
@@ -1711,8 +1721,9 @@ impl Lowerer {
         // `Pattern::Tuple` in a well-typed program. Kept for symmetry with
         // the generic/iterator for-loop paths and in case that key-type
         // restriction is ever lifted; do not assume this is exercised.
+        let mut leaves = Vec::new();
         if let Pattern::Tuple(..) = pattern {
-            self.predeclare_tuple_pattern(pattern, false);
+            self.predeclare_tuple_pattern(pattern, false, &mut leaves);
         }
         let val_local = val_pattern.map(|vp| match vp {
             Pattern::Ident(name, _) => self.local_allocator.alloc_and_bind(name.clone()),
@@ -1724,17 +1735,29 @@ impl Lowerer {
         // simply never bound (no error, no binding), so `val_pattern` can
         // never actually be `Some(Pattern::Tuple(..))` for a name that's
         // referenced in `body`. Kept for symmetry/future-proofing only.
+        let mut val_leaves = Vec::new();
         if let Some(Pattern::Tuple(..)) = val_pattern {
-            self.predeclare_tuple_pattern(val_pattern.unwrap(), false);
+            self.predeclare_tuple_pattern(val_pattern.unwrap(), false, &mut val_leaves);
         }
 
         let mut body_expr = self.lower_block(body)?;
         if let Pattern::Tuple(..) = pattern {
-            body_expr = self.lower_tuple_pattern_bindings(key_local, &key_ty, pattern, body_expr);
+            body_expr = self.lower_tuple_pattern_bindings(
+                key_local,
+                &key_ty,
+                pattern,
+                &mut leaves,
+                body_expr,
+            );
         }
         if let (Some(Pattern::Tuple(..)), Some(vl)) = (val_pattern, val_local) {
-            body_expr =
-                self.lower_tuple_pattern_bindings(vl, &val_ty, val_pattern.unwrap(), body_expr);
+            body_expr = self.lower_tuple_pattern_bindings(
+                vl,
+                &val_ty,
+                val_pattern.unwrap(),
+                &mut val_leaves,
+                body_expr,
+            );
         }
         self.local_allocator.pop_scope();
 
@@ -2001,8 +2024,9 @@ impl Lowerer {
             Pattern::Ident(name, _) => self.local_allocator.alloc_and_bind(name.clone()),
             _ => self.local_allocator.alloc(),
         };
+        let mut leaves = Vec::new();
         if let Pattern::Tuple(..) = pattern {
-            self.predeclare_tuple_pattern(pattern, false);
+            self.predeclare_tuple_pattern(pattern, false, &mut leaves);
         }
 
         let idx_user = index_pattern.and_then(|ip| {
@@ -2015,7 +2039,13 @@ impl Lowerer {
 
         let mut body_expr = self.lower_block(body)?;
         if let Pattern::Tuple(..) = pattern {
-            body_expr = self.lower_tuple_pattern_bindings(elem_local, &elem_ty, pattern, body_expr);
+            body_expr = self.lower_tuple_pattern_bindings(
+                elem_local,
+                &elem_ty,
+                pattern,
+                &mut leaves,
+                body_expr,
+            );
         }
         self.local_allocator.pop_scope();
 
@@ -2391,15 +2421,7 @@ impl Lowerer {
         self.local_allocator.pop_scope();
 
         // cur = cur + step, then Continue
-        let cur_plus_step = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Add,
-                left: Box::new(cur_expr.clone()),
-                right: Box::new(step_expr),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
+        let cur_plus_step = range_goes_on(&cur_expr, &end_expr, &step_expr);
         let continue_expr = CoreExpr {
             kind: CoreExprKind::Continue,
             ty: MonoType::Void,
@@ -4028,146 +4050,7 @@ impl Lowerer {
 
         let done_cond = range_is_done(&cur_expr, &end_expr, &step_expr);
 
-        // len =
-        //   if step > 0 {
-        //     if cur >= end { 0 } else { (end - cur + (step - 1)) / step }
-        //   } else if step < 0 {
-        //     abs = 0 - step
-        //     if cur <= end { 0 } else { (cur - end + (abs - 1)) / abs }
-        //   } else { 0 }
-        let pos_len = CoreExpr {
-            kind: CoreExprKind::If {
-                cond: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Ge,
-                        left: Box::new(cur_expr.clone()),
-                        right: Box::new(end_expr.clone()),
-                    },
-                    ty: MonoType::Bool,
-                    span: iter_span,
-                }),
-                then_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-                else_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Div,
-                        left: Box::new(CoreExpr {
-                            kind: CoreExprKind::BinOp {
-                                op: BinOp::Add,
-                                left: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(end_expr.clone()),
-                                        right: Box::new(cur_expr.clone()),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                                right: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(step_expr.clone()),
-                                        right: Box::new(CoreExpr {
-                                            kind: CoreExprKind::LitInt(1),
-                                            ty: MonoType::Int,
-                                            span: iter_span,
-                                        }),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                            },
-                            ty: MonoType::Int,
-                            span: iter_span,
-                        }),
-                        right: Box::new(step_expr.clone()),
-                    },
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let abs_step = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Sub,
-                left: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-                right: Box::new(step_expr.clone()),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let neg_len = CoreExpr {
-            kind: CoreExprKind::If {
-                cond: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Le,
-                        left: Box::new(cur_expr.clone()),
-                        right: Box::new(end_expr.clone()),
-                    },
-                    ty: MonoType::Bool,
-                    span: iter_span,
-                }),
-                then_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::LitInt(0),
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-                else_branch: Box::new(CoreExpr {
-                    kind: CoreExprKind::BinOp {
-                        op: BinOp::Div,
-                        left: Box::new(CoreExpr {
-                            kind: CoreExprKind::BinOp {
-                                op: BinOp::Add,
-                                left: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(cur_expr.clone()),
-                                        right: Box::new(end_expr.clone()),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                                right: Box::new(CoreExpr {
-                                    kind: CoreExprKind::BinOp {
-                                        op: BinOp::Sub,
-                                        left: Box::new(abs_step.clone()),
-                                        right: Box::new(CoreExpr {
-                                            kind: CoreExprKind::LitInt(1),
-                                            ty: MonoType::Int,
-                                            span: iter_span,
-                                        }),
-                                    },
-                                    ty: MonoType::Int,
-                                    span: iter_span,
-                                }),
-                            },
-                            ty: MonoType::Int,
-                            span: iter_span,
-                        }),
-                        right: Box::new(abs_step.clone()),
-                    },
-                    ty: MonoType::Int,
-                    span: iter_span,
-                }),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let no_len = CoreExpr {
-            kind: CoreExprKind::LitInt(0),
-            ty: MonoType::Int,
-            span: iter_span,
-        };
-        let len_expr = by_step_sign(&step_expr, pos_len, neg_len, no_len);
+        let len_expr = range_length(&cur_expr, &end_expr, &step_expr);
 
         self.local_allocator.push_scope();
 
@@ -4187,15 +4070,7 @@ impl Lowerer {
         self.local_allocator.pop_scope();
 
         // cur = cur + step
-        let cur_plus_step = CoreExpr {
-            kind: CoreExprKind::BinOp {
-                op: BinOp::Add,
-                left: Box::new(cur_expr.clone()),
-                right: Box::new(step_expr),
-            },
-            ty: MonoType::Int,
-            span: iter_span,
-        };
+        let cur_plus_step = range_goes_on(&cur_expr, &end_expr, &step_expr);
         let cur_inc = CoreExpr {
             kind: CoreExprKind::Assign {
                 local: cur_tmp,
@@ -4594,8 +4469,9 @@ impl Lowerer {
             Pattern::Ident(name, _) => self.local_allocator.alloc_and_bind(name.clone()),
             _ => self.local_allocator.alloc(),
         };
+        let mut leaves = Vec::new();
         if let Pattern::Tuple(..) = pattern {
-            self.predeclare_tuple_pattern(pattern, false);
+            self.predeclare_tuple_pattern(pattern, false, &mut leaves);
         }
         let idx_user = index_pattern.and_then(|ip| {
             if let Pattern::Ident(name, _) = ip {
@@ -4608,7 +4484,13 @@ impl Lowerer {
 
         let mut body_expr = self.lower_expr(body)?;
         if let Pattern::Tuple(..) = pattern {
-            body_expr = self.lower_tuple_pattern_bindings(elem_local, &elem_ty, pattern, body_expr);
+            body_expr = self.lower_tuple_pattern_bindings(
+                elem_local,
+                &elem_ty,
+                pattern,
+                &mut leaves,
+                body_expr,
+            );
         }
         let body_ty = body_expr.ty.clone();
         self.local_allocator.pop_scope();
@@ -5518,8 +5400,9 @@ impl Lowerer {
             Pattern::Ident(name, _) => self.local_allocator.alloc_and_bind(name.clone()),
             _ => self.local_allocator.alloc(),
         };
+        let mut leaves = Vec::new();
         if let Pattern::Tuple(..) = pattern {
-            self.predeclare_tuple_pattern(pattern, false);
+            self.predeclare_tuple_pattern(pattern, false, &mut leaves);
         }
         let idx_user = index_pattern.and_then(|ip| match ip {
             Pattern::Ident(name, _) => Some(self.local_allocator.alloc_and_bind(name.clone())),
@@ -5533,8 +5416,13 @@ impl Lowerer {
         let body_val_local = self.local_allocator.alloc_and_bind("__c_val".to_string());
         let mut body_expr = self.lower_expr(body)?;
         if let Pattern::Tuple(..) = pattern {
-            body_expr =
-                self.lower_tuple_pattern_bindings(elem_local, &elem_ty_for_pat, pattern, body_expr);
+            body_expr = self.lower_tuple_pattern_bindings(
+                elem_local,
+                &elem_ty_for_pat,
+                pattern,
+                &mut leaves,
+                body_expr,
+            );
         }
         let body_ty = body_expr.ty.clone();
 
@@ -6161,6 +6049,88 @@ fn range_is_done(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
         span: step.span,
     };
     by_step_sign(step, compare(BinOp::Ge), compare(BinOp::Le), always)
+}
+
+/// The next value of a loop over a range. Where it would not fit an Int, it is `end`, so that the
+/// loop is over.
+fn range_goes_on(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
+    let wrapping_add = CoreExpr {
+        kind: CoreExprKind::GlobalFunc(prelude::INT_WRAPPING_ADD),
+        ty: MonoType::Function {
+            params: vec![MonoType::Int, MonoType::Int],
+            ret: Box::new(MonoType::Int),
+        },
+        span: step.span,
+    };
+    let next = CoreExpr {
+        kind: CoreExprKind::Call {
+            callee: Box::new(wrapping_add),
+            args: vec![cur.clone(), step.clone()],
+        },
+        ty: MonoType::Int,
+        span: step.span,
+    };
+    let unless_wrapped =
+        |op: BinOp| int_if(int_binop(op, next.clone(), cur), end.clone(), next.clone());
+    by_step_sign(
+        step,
+        unless_wrapped(BinOp::Lt),
+        unless_wrapped(BinOp::Gt),
+        end.clone(),
+    )
+}
+
+/// How many values a loop over a range gives: the steps that stay in front of the last possible
+/// one, `end - 1` or `end + 1`, and the start.
+fn range_length(cur: &CoreExpr, end: &CoreExpr, step: &CoreExpr) -> CoreExpr {
+    let number = |n: i64| CoreExpr {
+        kind: CoreExprKind::LitInt(n),
+        ty: MonoType::Int,
+        span: step.span,
+    };
+    let length = |empty: BinOp, to_last: BinOp| {
+        let last = int_binop(to_last, end.clone(), &number(1));
+        let steps = int_binop(BinOp::Div, int_binop(BinOp::Sub, last, cur), step);
+        int_if(
+            int_binop(empty, cur.clone(), end),
+            number(0),
+            int_binop(BinOp::Add, steps, &number(1)),
+        )
+    };
+    by_step_sign(
+        step,
+        length(BinOp::Ge, BinOp::Sub),
+        length(BinOp::Le, BinOp::Add),
+        number(0),
+    )
+}
+
+/// An operator with two Ints. Comparisons give a Bool.
+fn int_binop(op: BinOp, left: CoreExpr, right: &CoreExpr) -> CoreExpr {
+    let span = left.span;
+    let ty = match op {
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => MonoType::Bool,
+        _ => MonoType::Int,
+    };
+    let (left, right) = (Box::new(left), Box::new(right.clone()));
+    CoreExpr {
+        kind: CoreExprKind::BinOp { op, left, right },
+        ty,
+        span,
+    }
+}
+
+fn int_if(cond: CoreExpr, then_branch: CoreExpr, else_branch: CoreExpr) -> CoreExpr {
+    let span = cond.span;
+    CoreExpr {
+        kind: CoreExprKind::If {
+            cond: Box::new(cond),
+            then_branch: Box::new(then_branch),
+            else_branch: Box::new(else_branch),
+        },
+        ty: MonoType::Int,
+        span,
+    }
 }
 
 /// Walk a Core IR expression tree and collect all `Local(id)` references

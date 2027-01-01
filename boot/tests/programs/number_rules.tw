@@ -148,6 +148,13 @@ test "literals and tags out of range" {
     ("x := 1 - 9223372036854775808", too_large),
     ("x := -(9223372036854775808)", too_large),
     ("x := 0x1FFFFFFFFFFFFFFFF", too_large),
+    ("x := 99999999999999999999999999999999", too_large),
+    ("x := -99999999999999999999999999999999", too_large),
+    // These bits are the smallest one already.
+    ("x := 0x8000000000000000", ""),
+    ("x := -0x8000000000000000", too_large),
+    ("x := -(0x8000000000000000)", too_large),
+    ("x := -0x8000000000000001", ""),
     ("x := case 1 { 18446744073709551617 => 1, _ => 2 }", too_large),
     ("type E = { A = -9223372036854775808, B }", ""),
     ("type E = { A = 9223372036854775808 }", too_large),

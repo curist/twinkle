@@ -246,9 +246,13 @@ fn operands_of(op: PreparedOp) Vector<PreparedAtom> {
   }
 }
 
+// The operation, to be computed ahead. There it must not stop the program if its result does not fit, since something may come before it.
+// It is computed again in its place, and stops there.
 fn with_operands(op: PreparedOp, list: Vector<PreparedAtom>) PreparedOp {
   case op {
+    .ABinOp(b, _, _, .Int) => .ABinOp(b.wrapping(), list[0], list[1], .Int),
     .ABinOp(b, _, _, kind) => .ABinOp(b, list[0], list[1], kind),
+    .AUnOp(.Neg, _, .Int) => .ABinOp(.WrappingSub, .ALitInt(0), list[0], .Int),
     .AUnOp(u, _, kind) => .AUnOp(u, list[0], kind),
     .ARecordGet(_, field, tid) => .ARecordGet(list[0], field, tid),
     .ACall(callee, _) => .ACall(callee, list),

@@ -223,7 +223,7 @@ test "arithmetic that leaves the years 1 to 9999 stops, and never wraps" {
     fn() { first.add_months(-most - 1) },
     fn() { last.add_years(1) },
     fn() { first.add_years(-1) },
-    // Twelve times this wraps to 0.
+    // Twelve times this does not fit an `Int`.
     fn() { last.add_years(1 << 62) },
     fn() { first.add_years(-most - 1) },
   ] {

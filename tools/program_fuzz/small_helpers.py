@@ -46,11 +46,17 @@ class Model(records.Model):
     def __init__(self):
         super().__init__({'P': ['a', 'b', 'x']}, {})
         self.env.update(P=lambda **f: records.Rec('P', f), Err=Err, fail=self.fail,
-                        total=lambda d: wrapped(sum(k * 3 + v for k, v in d.items())), at=lambda n, size: n % size, say=self.say)
+                        total=self.total, at=lambda n, size: n % size, say=self.say)
 
     def fail(self, text):
         self.error = text
         raise Stop(text)
+
+    def total(self, d):
+        t = 0
+        for k, v in d.items():
+            t = self.exact('+', self.exact('+', t, self.exact('*', k, 3)), v)
+        return t
 
     def say(self, text, n):
         self.out(text, str(n))
@@ -58,10 +64,6 @@ class Model(records.Model):
 
     def show(self, x):
         return f'Err({x.e})' if isinstance(x, Err) else super().show(x)
-
-
-def wrapped(n):
-    return records.wrap(n)
 
 
 class Scope(dict):
@@ -127,7 +129,7 @@ class Code:
             return f'(if {c[0]} {{ {a[0]} }} else {{ {b[0]} }})', f'({a[1]} if {c[1]} else {b[1]})'
         op = self.r.choice('+-*' if self.chance(.3) else '+-')
         a, b = self.expr('Int', s, d + 1), self.expr('Int', s, d + 1)
-        return f'({a[0]} {op} {b[0]})', f'wrap({a[1]} {op} {b[1]})'
+        return f'({a[0]} {op} {b[0]})', f'exact("{op}", {a[1]}, {b[1]})'
 
     def a_bool(self, t, s, d):
         k = self.r.randrange(8)
@@ -400,7 +402,7 @@ class Code:
         count = self.r.randrange(2, 5) if back else self.r.randrange(3, 12)
         return ([f'for {i} in 0..{count} {{', *a, '}', f'println("end {" ".join(x for x, _ in texts)}")', f'{v}[0] + {p}.b'],
                 [f'{ind}for {i} in range({count}):', f'{ind} tick()', *b,
-                 f'{ind}out("end", {", ".join(x for _, x in texts)})', f'{ind}return wrap({v}[0] + {p}.b)'])
+                 f'{ind}out("end", {", ".join(x for _, x in texts)})', f'{ind}return exact("+", {v}[0], {p}.b)'])
 
     def lead_back(self, name, to):
         """A small function that calls the one that calls it, after one of its ways has returned."""

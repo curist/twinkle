@@ -185,18 +185,20 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   if (reason == 1) tw_out_of_memory();
   if (reason == 2) tw_die("internal: the collector found something that is no object");
   if (reason == 3) tw_die("no place for a large object between the others, although there is memory (TW_HEAP_MB sets another limit)");
-  tw_flush_output();
-  tw_say("error: the collector stopped, reason %" PRId64 "\n", reason);
-  tw_exit(1);
+  char message[80];
+  snprintf(message, sizeof message, "the collector stopped, reason %" PRId64, reason);
+  tw_die(message);
 }
 
 // What the collector does in place of boot/compiler/codegen/runtime/int_overflow.tw, which needs the heap. As there, the first two
-// get the result and the right operand.
+// get the result and the right operand. Like all that stops the collector they end the program with `tw_die`, which needs none of the locks
+// that this thread may have.
 #define STOPS_COLLECTOR(name, operator, left)                                                  \
   _Noreturn void tw_collector_##name##_does_not_fit(int64_t a, int64_t b) {                    \
-    tw_flush_output();                                                                         \
-    tw_say("internal: the collector calculated %" PRId64 " " operator " %" PRId64 ", which does not fit 64 bits\n", left, b); \
-    tw_exit(1);                                                                                \
+    char message[120];                                                                         \
+    snprintf(message, sizeof message, "internal: the collector calculated %" PRId64 " " operator " %" PRId64 ", which does not fit 64 bits", \
+             left, b);                                                                         \
+    tw_die(message);                                                                           \
   }
 STOPS_COLLECTOR(add, "+", TW_SUB64(a, b))
 STOPS_COLLECTOR(sub, "-", TW_ADD64(a, b))

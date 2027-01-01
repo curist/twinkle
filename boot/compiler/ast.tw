@@ -287,8 +287,21 @@ pub fn pattern_leaf_idents(pat: Pattern) Vector<String> {
 pub fn whole_number(expr: Expr) Int? {
   case expr.kind {
     .IntLit(n) => .Some(n),
-    .Unary(.Neg, inner) => inner.whole_number().map(fn(n) { -n }),
+    .Unary(.Neg, inner) => case inner.kind {
+      .IntLit(n) => .Some(negated_literal(n)),
+      _ => .None,
+    },
     _ => .None,
+  }
+}
+
+/// What a minus sign in front of the literal `n` stands for. The smallest `Int` is not a literal without the sign, so the parser has it
+/// already with the sign, and reports all others that would give this `n`.
+pub fn negated_literal(n: Int) Int {
+  if n == 1 << 63 {
+    n
+  } else {
+    -n
   }
 }
 

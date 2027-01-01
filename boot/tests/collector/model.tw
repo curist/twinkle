@@ -62,13 +62,15 @@ pub type World = .{
 
 /// A number from 0 to `n - 1` that depends on nothing but the arguments.
 pub fn random(seed: Int, a: Int, b: Int, n: Int) Int {
-  x := (seed * 31 + a) * 1000003 + b
-  x = (x ^ x >> 30) * 0x3F58476D1CE4E5B9
-  x = (x ^ x >> 27) * 0x14D049BB133111EB
+  x := (seed * 31 + a).wrapping_mul(1000003).wrapping_add(b)
+  x = (x ^ x >> 30).wrapping_mul(0x3F58476D1CE4E5B9)
+  x = (x ^ x >> 27).wrapping_mul(0x14D049BB133111EB)
   ((x ^ x >> 31) & 0xFFFFFFFF) % n
 }
 
 most_words := 1000
+
+smallest := 1 << 63
 
 /// A heap for `size` bytes, with a collection after `allowance` bytes or more. It has as many addresses,
 /// so its blocks always lie next to each other.
@@ -527,11 +529,15 @@ pub fn collect_and_check(w: World) Result<World, String> {
     for k in 0..count {
       on_stack = .append(numbers[at_random(100 + k, numbers.len())])
     }
+    on_stack = .append(smallest).append(~smallest)
   }
   w.known_to_words = []
   for number, i in on_stack {
     raw.store64(w.words + 8 * i, number)
-    w.known_to_words = .append(p.object_at(number)).append(p.object_at(number - 1))
+    w.known_to_words = .append(p.object_at(number))
+    if number != smallest {
+      w.known_to_words = .append(p.object_at(number - 1))
+    }
   }
   known = .concat(w.known_to_words)
   mark.add_words(h, w.words, w.words + 8 * on_stack.len())
@@ -811,7 +817,7 @@ fn lines_used_from(p: Places, alive: Vector<Bool>, place: Int, block: Address) U
         ones := if count == 64 {
           -1
         } else {
-          (1 << count) - 1
+          ~(-1 << count)
         }
         words[line / 64] = words[line / 64] | ones << line % 64
         line = line + count

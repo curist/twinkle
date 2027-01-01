@@ -691,9 +691,9 @@ fn arithmetic(op: Arithmetic, kind: Kind, a: Int, b: Int) Int {
     63
   }
   case op {
-    .Add => a + b,
-    .Sub => a - b,
-    .Mul => a * b,
+    .Add => a.wrapping_add(b),
+    .Sub => a.wrapping_sub(b),
+    .Mul => a.wrapping_mul(b),
     .DivSigned => a / b,
     .RemSigned => a % b,
     .And => a & b,
@@ -707,7 +707,7 @@ fn arithmetic(op: Arithmetic, kind: Kind, a: Int, b: Int) Int {
         kind == .Int32 => (a & 0xFFFFFFFF) >> n,
         n == 0 => a,
         // Without the copies of the sign.
-        _ => a >> n & (1 << 64 - n) - 1,
+        _ => a >> n & ~(-1 << 64 - n),
       }
     },
   }

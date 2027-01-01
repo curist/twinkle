@@ -24,7 +24,7 @@ fn mask(first: Int, end: Int, w: Int) Int {
   cond {
     low >= high => 0,
     high - low == bits => -1,
-    _ => (1 << high - low) - 1 << low,
+    _ => ~(-1 << high - low) << low,
   }
 }
 
@@ -99,7 +99,9 @@ test "runs of numbers" {
   for (first, end) in [
     (0, 0),
     (0, 1),
+    (0, 63),
     (0, 64),
+    (1, 64),
     (3, 64),
     (63, 65),
     (64, 128),

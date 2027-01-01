@@ -70,11 +70,19 @@ fn fold_binop(op: BinOp, left: Atom, right: Atom) Atom? {
   }
 }
 
+fn int_atom(n: Int) Atom {
+  .ALitInt(n)
+}
+
 fn fold_int_binop(op: BinOp, a: Int, b: Int) Atom? {
   case op {
-    .Add => .Some(.ALitInt(a + b)),
-    .Sub => .Some(.ALitInt(a - b)),
-    .Mul => .Some(.ALitInt(a * b)),
+    // What does not fit is left for the program to stop at.
+    .Add => a.checked_add(b).map(int_atom),
+    .Sub => a.checked_sub(b).map(int_atom),
+    .Mul => a.checked_mul(b).map(int_atom),
+    .WrappingAdd => .Some(.ALitInt(a.wrapping_add(b))),
+    .WrappingSub => .Some(.ALitInt(a.wrapping_sub(b))),
+    .WrappingMul => .Some(.ALitInt(a.wrapping_mul(b))),
     // The smallest `Int` divided by -1 does not fit an `Int`.
     .Div => if b == 0 or b == -1 and a == -9223372036854775807 - 1 {
       .None
@@ -130,7 +138,7 @@ fn fold_bool_binop(op: BinOp, a: Bool, b: Bool) Atom? {
 fn fold_unop(op: UnOp, inner: Atom) Atom? {
   case op {
     .Neg => case inner {
-      .ALitInt(n) => .Some(.ALitInt(-n)),
+      .ALitInt(n) => 0.checked_sub(n).map(int_atom),
       .ALitFloat(f) => .Some(.ALitFloat(-f)),
       _ => .None,
     },
@@ -413,4 +421,17 @@ test "fold: non-literal unchanged" {
   )
   r := constant_fold(expr)
   try assert.is_false(r.changed)
+}
+
+test "what does not fit an `Int` is left for the program to stop at" {
+  least := -9223372036854775808
+  ops: Vector<AnfOp> = [
+    .ABinOp(.Add, .ALitInt(least), .ALitInt(-1), .Int),
+    .ABinOp(.Sub, .ALitInt(least), .ALitInt(1), .Int),
+    .ABinOp(.Mul, .ALitInt(least), .ALitInt(-1), .Int),
+    .AUnOp(.Neg, .ALitInt(least), .Int),
+  ]
+  for op in ops {
+    try assert.is_true(try_fold_op(op).is_none())
+  }
 }

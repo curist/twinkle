@@ -203,7 +203,7 @@ pub(crate) fn emit_named_module_from_plan(
         let abi_results = ctx
             .user_func_abi(func_id)
             .map(|abi| abi.results)
-            .unwrap_or_else(|| panic!("missing ABI for closure func FuncId({})", func_id.0));
+            .unwrap_or_else(|| missing_abi(func_id));
         module.types.push(emit_typed_closurefunc_def(
             params,
             ret,
@@ -617,7 +617,7 @@ fn emit_func_stub(
     let locals = ctx.setup_locals_with_extra(func, &extra_params);
     let abi = ctx
         .user_func_abi(func.func_id)
-        .unwrap_or_else(|| panic!("missing ABI for function FuncId({})", func.func_id.0));
+        .unwrap_or_else(|| missing_abi(func.func_id));
     let body = emit_expr(&func.body, abi.results.first(), ctx);
 
     FuncDef {
@@ -2749,7 +2749,7 @@ fn emit_tail_direct_user_call(
 
     let abi = ctx
         .user_func_abi(func_id)
-        .unwrap_or_else(|| panic!("missing ABI for function FuncId({})", func_id.0));
+        .unwrap_or_else(|| missing_abi(func_id));
     if !tail_user_result_compatible(abi.results.first(), return_ty) {
         return None;
     }
@@ -3896,9 +3896,15 @@ fn emit_binop(
     instrs.extend(emit_atom(right, Some(&operand_vt), ctx));
 
     match (operand_ty, op) {
-        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Add) => instrs.push(Instr::I64Add),
-        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Sub) => instrs.push(Instr::I64Sub),
-        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Mul) => instrs.push(Instr::I64Mul),
+        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Add) => {
+            instrs.push(checked_arithmetic(ctx, "add"))
+        }
+        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Sub) => {
+            instrs.push(checked_arithmetic(ctx, "sub"))
+        }
+        (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Mul) => {
+            instrs.push(checked_arithmetic(ctx, "mul"))
+        }
         (crate::ir::anf::OpKind::Int, crate::syntax::ast::BinOp::Div) => {
             instrs.push(Instr::I64DivS)
         }
@@ -4657,6 +4663,21 @@ fn emit_closure_call(
     instrs
 }
 
+/// A function that is called, or made a closure of, but that is neither compiled nor lowered as a
+/// builtin.
+fn missing_abi(func_id: FuncId) -> ! {
+    match registry::spec(func_id) {
+        Some(spec) => panic!(
+            "internal error: nothing says how to call the builtin `{}`",
+            spec.twinkle_name
+        ),
+        None => panic!(
+            "internal error: the program uses FuncId({}), which is not one of its functions",
+            func_id.0
+        ),
+    }
+}
+
 fn emit_direct_user_call(
     func_id: FuncId,
     args: &[Atom],
@@ -4670,7 +4691,7 @@ fn emit_direct_user_call(
 
     let abi = ctx
         .user_func_abi(func_id)
-        .unwrap_or_else(|| panic!("missing ABI for function FuncId({})", func_id.0));
+        .unwrap_or_else(|| missing_abi(func_id));
 
     if abi.params.len() != args.len() {
         panic!(
@@ -4864,7 +4885,7 @@ fn emit_user_closure_trampoline(
     let func_id = func.func_id;
     let abi = ctx
         .user_func_abi(func_id)
-        .unwrap_or_else(|| panic!("missing ABI for trampoline FuncId({})", func_id.0));
+        .unwrap_or_else(|| missing_abi(func_id));
     let mut body = Vec::new();
     for (idx, param_ty) in abi.params.iter().take(func.param_tys.len()).enumerate() {
         body.push(Instr::LocalGet(1));
@@ -8187,7 +8208,7 @@ fn emit_unop(
             crate::ir::anf::OpKind::Int => {
                 let mut instrs = vec![Instr::I64Const(0)];
                 instrs.extend(emit_atom(expr, Some(&ValType::I64), ctx));
-                instrs.push(Instr::I64Sub);
+                instrs.push(checked_arithmetic(ctx, "sub"));
                 instrs
             }
             crate::ir::anf::OpKind::Float => {
@@ -8375,6 +8396,19 @@ fn ensure_rt_core_f64_rem_import(ctx: &mut EmitCtx<'_>) {
         params: vec![ValType::F64, ValType::F64],
         results: vec![ValType::F64],
     });
+}
+
+/// The operators of Int are functions here, which stop the program if the result does not fit.
+fn checked_arithmetic(ctx: &mut EmitCtx<'_>, name: &str) -> Instr {
+    let sym = format!("rt_core__int_{name}");
+    ctx.add_import(ImportDef {
+        module: "rt.core".to_string(),
+        name: format!("int_{name}"),
+        as_sym: sym.clone(),
+        params: vec![ValType::I64, ValType::I64],
+        results: vec![ValType::I64],
+    });
+    Instr::Call(sym)
 }
 
 fn ensure_rt_core_trap_import(ctx: &mut EmitCtx<'_>) {
@@ -9114,12 +9148,7 @@ fn emit_typed_closure_trampoline(
     let results = ctx
         .user_func_abi(func.func_id)
         .map(|abi| abi.results)
-        .unwrap_or_else(|| {
-            panic!(
-                "missing ABI for typed trampoline FuncId({})",
-                func.func_id.0
-            )
-        });
+        .unwrap_or_else(|| missing_abi(func.func_id));
 
     FuncDef {
         name: typed_closure_trampoline_sym(func.func_id),
@@ -9521,7 +9550,7 @@ mod tests {
     }
 
     #[test]
-    fn emit_binop_int_add_lowers_to_i64_add() {
+    fn emit_binop_int_add_calls_what_checks_the_sum() {
         let type_env = TypeEnv::new();
         let prelude = build_prelude_map();
         let user_funcs = HashMap::new();
@@ -9539,7 +9568,11 @@ mod tests {
 
         assert_eq!(
             instrs,
-            vec![Instr::LocalGet(0), Instr::LocalGet(1), Instr::I64Add]
+            vec![
+                Instr::LocalGet(0),
+                Instr::LocalGet(1),
+                Instr::Call("rt_core__int_add".into())
+            ]
         );
     }
 

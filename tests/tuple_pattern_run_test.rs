@@ -409,6 +409,60 @@ if a * 10 + b != 21 { error("mismatch") }
     assert!(status.success());
 }
 
+/// Each pattern binds new variables, also when they have the names of others in the same block.
+/// Code in between uses those before it, and a closure keeps the ones it was made with.
+#[test]
+fn a_name_that_two_patterns_bind() {
+    let status = compile_and_run(
+        r#"
+fn next(state: Int) (Int, Int) { (state + 1, state * 10) }
+
+fn twice(state: Int) Int {
+  (state, a) := next(state)
+  (state, b) := next(state)
+  state * 1000 + a * 100 + b
+}
+
+fn with_closure(state: Int) Int {
+  (state, a) := next(state)
+  first := fn() { state + a }
+  (state, a) := next(state)
+  first() * 1000 + state * 100 + a
+}
+
+fn nested() Int {
+  (a, (b, c)) := (1, (2, 3))
+  ((c, a), b) := ((a, b), c)
+  a * 100 + b * 10 + c
+}
+
+fn in_loops() Int {
+  sum := 0
+  for (a, b) in [(1, 2), (3, 4)] {
+    (b, a) := (a, b)
+    (b, a) := (a, b)
+    sum = sum + a * 10 + b
+  }
+  more := collect (a, b) in [(1, 2)] {
+    (b, a) := (a, b)
+    a * 10 + b
+  }
+  sum * 100 + more[0]
+}
+
+(x, y) := next(1)
+(x, y) := next(x)
+
+if twice(1) != 4020 { error("twice ${twice(1)}") }
+if with_closure(1) != 12320 { error("with_closure ${with_closure(1)}") }
+if nested() != 231 { error("nested ${nested()}") }
+if in_loops() != 4621 { error("in_loops ${in_loops()}") }
+if x * 100 + y != 320 { error("x and y ${x} ${y}") }
+"#,
+    );
+    assert!(status.success());
+}
+
 /// Sanity check on the harness itself: a program whose `if` branch condition
 /// is deliberately wrong must actually trap (nonzero exit), proving the
 /// convention distinguishes "computed value matched" from "computed value

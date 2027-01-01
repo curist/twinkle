@@ -1,3 +1,3 @@
 # The compiler that builds start from, see docs/design/compiler-architecture.md. `make pin-seed` writes this file.
-commit e8dee795003d46adb8eeb6941a4de850e4dc8736
-sha256 2026fe1fe0e6df732494bbe9e1184c8e4c797309e14e9d25e12ebc310eab5527
+commit 39196c9e8a7fb36f7bc05b0d84d3b3e32bcbc612
+sha256 3eeca3466ef7268479adce46a23e3afe7a0d374267da93c0dc037314082763bb

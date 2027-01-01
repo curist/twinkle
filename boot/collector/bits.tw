@@ -22,6 +22,12 @@ fn bit_of(at: Address) Int {
   1 << (at >> 3 & 63)
 }
 
+// The bits for `at` and for all addresses behind it in the word. A minus in front of the bit would not do: the last bit alone is the smallest
+// `Int`.
+fn from_bit_of(at: Address) Int {
+  -1 << (at >> 3 & 63)
+}
+
 pub fn has(origin: Address, at: Address) Bool {
   (raw.load64(word_of(origin, at)) & bit_of(at)) != 0
 }
@@ -61,7 +67,7 @@ fn address_of_first(bits: Int, at: Address, end: Address) Address {
 /// The first address with a bit from `at` on, or `end`. Both are multiples of 8.
 pub fn next(origin: Address, at: Address, end: Address) Address {
   for at < end {
-    bits := raw.load64(word_of(origin, at)) & -bit_of(at)
+    bits := raw.load64(word_of(origin, at)) & from_bit_of(at)
     if bits != 0 {
       return address_of_first(bits, at, end)
     }
@@ -74,7 +80,7 @@ pub fn next(origin: Address, at: Address, end: Address) Address {
 /// 8. It looks at 64 of them at once.
 pub fn next_only_in(first: Address, second: Address, at: Address, end: Address) Address {
   for at < end {
-    bits := raw.load64(word_of(first, at)) & ~raw.load64(word_of(second, at)) & -bit_of(at)
+    bits := raw.load64(word_of(first, at)) & ~raw.load64(word_of(second, at)) & from_bit_of(at)
     if bits != 0 {
       return address_of_first(bits, at, end)
     }

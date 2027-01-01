@@ -37,7 +37,7 @@ fn dget(m: Dict<Int, Int>, k: Int) Int {
 }
 
 fn next_lcg(s: Int) Int {
-  s * 6364136223846793005 + 1442695040888963407 & 0x7fffffffffffffff
+  s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) & 0x7fffffffffffffff
 }
 
 fn next_cap(n: Int) Int {
@@ -49,7 +49,7 @@ fn next_cap(n: Int) Int {
 }
 
 fn ht_hash(k: Int, cap: Int) Int {
-  h := k * kmult & 0x7fffffffffffffff
+  h := k.wrapping_mul(kmult) & 0x7fffffffffffffff
   h = h ^ h >> 32
   h = h ^ h >> 16
   h & cap - 1

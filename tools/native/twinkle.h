@@ -468,10 +468,12 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
   })
 
 // These checks are part of what the operation means, so TW_NO_CHECKS leaves them in.
+// The only division of an Int whose result does not fit. The runtime, which has the one of 32 bits, never divides by -1.
+#define TW_QUOTIENT_TOO_LARGE "-9223372036854775808 / -1 does not fit an `Int`"
 #define TW_DIVISION(bits)                                                                      \
   TW_INLINE int##bits##_t tw_div##bits(int##bits##_t a, int##bits##_t b) {                     \
     if (TW_UNLIKELY(b == 0)) tw_trap("divide by zero");                                        \
-    if (TW_UNLIKELY(b == -1 && a == INT##bits##_MIN)) tw_trap("divide result unrepresentable"); \
+    if (TW_UNLIKELY(b == -1 && a == INT##bits##_MIN)) tw_trap(TW_QUOTIENT_TOO_LARGE); \
     return a / b;                                                                              \
   }                                                                                            \
   TW_INLINE int##bits##_t tw_rem##bits(int##bits##_t a, int##bits##_t b) {                     \

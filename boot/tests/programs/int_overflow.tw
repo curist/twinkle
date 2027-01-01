@@ -1,0 +1,154 @@
+//! `+`, `-`, `*` and unary `-` of `Int`, which stop the program if the result does not fit. tests/run/int_overflow.tw has most of it. Here
+//! are operators with constants, which the compiler computes itself or checks in a shorter way, and those in test blocks.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+fn ends_with_0(result: Result<Int, String>) Result<Void, String> {
+  case result {
+    .Ok(0) => .Ok,
+    .Ok(code) => .Err("exit code ${code}"),
+    .Err(message) => .Err(message),
+  }
+}
+
+test "the exact number, or an error" {
+  try ends_with_0(codegen_harness.run_path_exit_code("tests/run/int_overflow.tw"))
+}
+
+smallest := -9223372036854775808
+largest := 9223372036854775807
+
+fn text(result: Int?, a: Int, operator: String, b: Int) String {
+  case result {
+    .Some(n) => "${n}",
+    .None => "${a} ${operator} ${b} does not fit an `Int`",
+  }
+}
+
+// With a constant on the left, on the right and on both sides. What is not one comes from a vector.
+fn with_constants(a: Int, b: Int) Vector<String> {
+  results := [("+", a.checked_add(b)), ("-", a.checked_sub(b)), ("*", a.checked_mul(b))]
+  results.flat_map(fn(r) {
+    (operator, result) := r
+    ["(${a}) ${operator} (${b})", "xs[0] ${operator} (${b})", "(${a}) ${operator} xs[1]"].map(fn(
+      code,
+    ) {
+      "expect(\"${code}\", fn() { xs := [${a}, ${b}]\n${code} }, \"${text(result, a, operator, b)}\")"
+    })
+  })
+}
+
+test "operators with constants" {
+  constants := [
+    0,
+    1,
+    -1,
+    2,
+    -2,
+    3,
+    1 << 31,
+    1 << 32,
+    -(1 << 32),
+    3037000500,
+    1 << 62,
+    -(1 << 62),
+    largest,
+    smallest,
+  ]
+  calls := constants.flat_map(fn(a) {
+    constants.flat_map(fn(b) { with_constants(a, b) })
+  })
+
+  // Of several functions, since one with all calls would be very large.
+  count := 40
+  parts := collect i in 0..(calls.len() + count - 1) / count {
+    "fn part${i}() Void {\n${calls.drop(i * count).take(count).join("\n")}\n}\npart${i}()"
+  }
+  start :=
+    \\use @std.proc
+    \\fn expect(what: String, f: fn() Int, want: String) Void {
+    \\  found := case Task.spawn(f).try_await() {
+    \\    .Ok(n) => n.to_string(),
+    \\    .Err(e) => e.to_string(),
+    \\  }
+    \\  if found != want {
+    \\    eprintln(what.concat(": found ").concat(found).concat(", not ").concat(want))
+    \\    proc.exit(3)
+    \\  }
+    \\}
+    \\
+  try ends_with_0(codegen_harness.run_exit_code("${start}${parts.join("\n")}\nproc.exit(0)"))
+}
+
+// The program itself ends with an error, also where its result is a constant that nobody reads.
+test "constants that nobody reads" {
+  for code in [
+    "_ := 9223372036854775807 + 1",
+    "_ := -9223372036854775808 - 1",
+    "_ := 4294967296 * 4294967296",
+    "n := -9223372036854775808\n_ := -n",
+  ] {
+    // In a function the compiler knows what `n` is.
+    for program in [code, "fn f() Void {\n${code}\n}\nf()"] {
+      found := try codegen_harness.run_exit_code("use @std.proc\n${program}\nproc.exit(0)")
+      try assert.equal(found, 1)
+    }
+  }
+}
+
+// What a test block calls is compiled with it.
+fn failure(f: fn() Int) String {
+  case Task.spawn(f).try_await() {
+    .Ok(n) => "${n}",
+    .Err(e) => "${e}",
+  }
+}
+
+test "in a test block" {
+  numbers := [largest, smallest]
+  try assert.equal(failure(fn() { numbers[0] + 1 }), "${largest} + 1 does not fit an `Int`")
+  try assert.equal(failure(fn() { -numbers[1] }), "0 - ${smallest} does not fit an `Int`")
+  total := 1
+  for _ in 0..62 {
+    total = total * 2
+  }
+  try assert.equal(failure(fn() { total * 2 }), "${1 << 62} * 2 does not fit an `Int`")
+}
+
+// An index ahead of its access is computed a second time. That one must not stop the program before what comes first. The function only
+// reads, since writes need a vector that nobody else has for the code that computes ahead.
+test "nothing stops before its turn" {
+  for (index, j, message) in [
+    ("j + 9223372036854775807", "1", "1 + 9223372036854775807"),
+    ("j - 2", "-9223372036854775807", "-9223372036854775807 - 2"),
+    ("j * 3", "9223372036854775807", "9223372036854775807 * 3"),
+    ("-j", "-9223372036854775808", "0 - -9223372036854775808"),
+  ] {
+    src :=
+      \\use @std.proc
+      \\said := Cell.new("")
+      \\fn say(s: String) Void { said.update(fn(old) { old.concat(s) }) }
+      \\fn f(v: Vector<Int>, i: Int, j: Int) Int {
+      \\  a := v[i]
+      \\  say("first ".concat(a.to_string()).concat(";"))
+      \\  b := v[INDEX]
+      \\  say("second;")
+      \\  a + b
+      \\}
+      \\got := case Task.spawn(fn() { f([1, 2, 3], 0, J) }).try_await() {
+      \\  .Ok(_) => "nothing",
+      \\  .Err(e) => e.to_string(),
+      \\}
+      \\all := said.get().concat(got)
+      \\if all != "first 1;MESSAGE does not fit an `Int`" {
+      \\  eprintln(all)
+      \\  proc.exit(3)
+      \\}
+      \\proc.exit(0)
+      \\
+    program := src.replace("INDEX", index).replace("J)", "${j})").replace("MESSAGE", message)
+    try ends_with_0(codegen_harness.run_exit_code(program))
+  }
+}

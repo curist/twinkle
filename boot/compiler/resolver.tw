@@ -1901,12 +1901,13 @@ fn resolve_variant_tags(type_name: String, variants: Vector<VariantDecl>) Varian
 
   tags: Vector<Int> = []
   next := 0
+  largest := 9223372036854775807
 
   for v in variants {
     resolved := case v.tag {
       .Some(tag) => tag.value,
       .None => {
-        if tags.len() > 0 and next < tags[tags.len() - 1] {
+        if tags.len() > 0 and tags[tags.len() - 1] == largest {
           diags = .append(
             diag.error_with_help(
               v.span,
@@ -1920,7 +1921,11 @@ fn resolve_variant_tags(type_name: String, variants: Vector<VariantDecl>) Varian
       },
     }
     tags = .append(resolved)
-    next = resolved + 1
+    next = if resolved == largest {
+      -largest - 1
+    } else {
+      resolved + 1
+    }
   }
 
   // Locate the first explicit tag and the first payload-carrying variant.

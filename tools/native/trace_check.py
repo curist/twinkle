@@ -28,7 +28,8 @@ SMALL_STACKS = ['-DTW_STACK_SIZE=67108864'] if os.environ.get('NATIVE_TARGET') e
 OPTIONS = {**{name: [*BUILDS[name], *SMALL_STACKS] for name in ('O0', 'O2')}, 'check': ['--check', IN_ORDER]}
 # The arguments of each program, which choose an error.
 CASES = {
-    'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'error', 'missing key', 'not a number',
+    'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'sum', 'difference', 'product',
+                 'negated', 'quotient', 'counted', 'error', 'missing key', 'not a number',
                  'first of two', 'second of two', 'capacity', 'letters'],
     'callers.tw': ['map', 'sort', 'fold', 'iterator', 'closure', 'generic', 'generic numbers', 'defer', 'in defer', 'tail calls',
                    'last calls', 'other shape', 'loop of calls', 'each other', 'recursion', 'question of a loop', 'deep', 'deep in turns',

@@ -487,7 +487,7 @@ ints(
         if i < 0 {
           UnfoldStep.Done
         } else {
-          UnfoldStep.Yield(i % 1000, i * 4096)
+          UnfoldStep.Yield(i % 1000, i.wrapping_mul(4096))
         }
       },
     )

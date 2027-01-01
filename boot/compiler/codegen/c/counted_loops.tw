@@ -262,6 +262,31 @@ fn only_jump(body: Vector<Instr>) String? {
 
 // ── The head ───────────────────────────────────────────────────────────
 
+fn sum(a: Operand, b: Operand) Operand {
+  cond {
+    b.is_fixed() => a.plus(b),
+    a.is_fixed() => b.plus(a),
+    _ => .Other,
+  }
+}
+
+fn difference(a: Operand, b: Operand) Operand {
+  if b.is_fixed() {
+    a.plus(b)
+  } else {
+    .Other
+  }
+}
+
+// A range has a step, which is 1 most of the time.
+fn product(a: Operand, b: Operand) Operand {
+  cond {
+    a.is_number(1) => b,
+    b.is_number(1) => a,
+    _ => fixed_if(a.is_fixed() and b.is_fixed()),
+  }
+}
+
 // One of the instructions before the jump. Nothing for those that do more than to compute.
 fn step(around: Around, h: Head, instr: Instr) Head? {
   case instr {
@@ -295,28 +320,13 @@ fn step(around: Around, h: Head, instr: Instr) Head? {
     .Drop => h.pop(1),
     .I64Const(n) => .Some(h.push(.Number(n))),
     .I32Const(n) => .Some(h.push(.Number(n))),
-    .I64Add => h.combine(fn(a, b) {
-      cond {
-        b.is_fixed() => a.plus(b),
-        a.is_fixed() => b.plus(a),
-        _ => .Other,
-      }
-    }),
-    .I64Sub => h.combine(fn(a, b) {
-      if b.is_fixed() {
-        a.plus(b)
-      } else {
-        .Other
-      }
-    }),
-    // A range has a step.
-    .I64Mul => h.combine(fn(a, b) {
-      cond {
-        a.is_number(1) => b,
-        b.is_number(1) => a,
-        _ => fixed_if(a.is_fixed() and b.is_fixed()),
-      }
-    }),
+    .I64Add => h.combine(sum),
+    // If these stop the program, they do so again when they run again.
+    .I64AddChecked => h.combine(sum),
+    .I64Sub => h.combine(difference),
+    .I64SubChecked => h.combine(difference),
+    .I64Mul => h.combine(product),
+    .I64MulChecked => h.combine(product),
     .I64GeS => h.compare(fn(l) {
       .Ends(l)
     }),
@@ -561,6 +571,7 @@ fn counts_at_start(body: Vector<Instr>, label: String) Int? {
       .LocalGet(_) => {},
       .I64Const(_) => {},
       .I64Add => {},
+      .I64AddChecked => {},
       .SpanMark(_) => {},
       _ => return .None,
     }
@@ -768,6 +779,7 @@ fn adds(body: Vector<Instr>, i: Int, local: Int) Int? {
   }
   is_sum := case before[n - 1] {
     .I64Add => true,
+    .I64AddChecked => true,
     _ => false,
   }
   case before[n - 2] {

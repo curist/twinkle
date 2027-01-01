@@ -423,8 +423,8 @@ A function or closure that is called there has its own result.
 ### Traps (unrecoverable)
 
 Unrecoverable errors trap and cannot be caught: out-of-bounds access, `Int` division
-by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, a recursion that
-uses up the stack (`stack overflow`), and explicit `error("msg")`.
+by zero (`/` and `%`), a result of `+`, `-`, `*`, `/` or unary `-` that does not fit an `Int`
+(§14), a recursion that uses up the stack (`stack overflow`), and explicit `error("msg")`.
 
 On `twk run`, and in a native program, an unrecoverable trap prints a source-mapped trace: a severity
 headline with the trap message, the `file:line:col` of the failing expression,
@@ -1399,7 +1399,7 @@ With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 
 * `Int.inc() Int` — equivalent to adding one
 * `Int.dec() Int` — equivalent to subtracting one
-* `Int.abs() Int` — absolute value (`abs(min_i64)` overflows, matching two's-complement)
+* `Int.abs() Int` — absolute value (traps for the smallest `Int`, whose does not fit)
 
 **Integer predicates:**
 
@@ -2262,9 +2262,14 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`):
 * `Float × Float -> Float`
 * unary `-`: `Int -> Int`, `Byte -> Int`, `Float -> Float`
 
-An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
-unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`
-is itself. `Int` division truncates toward zero, and `%` gives the remainder of that
+An `Int` has 64 bits. A result of `+`, `-`, `*` or unary `-` that does not fit **traps**, and the
+message has both operands: ``9223372036854775807 + 1 does not fit an `Int` ``. Negating the smallest
+`Int` is `0` minus it. This is so in every build, for constants, and if nobody uses the result.
+Nothing that the program does before it is left out. A program that wants only the lowest 64 bits says
+so, with `wrapping_add`, `wrapping_sub` and `wrapping_mul`, and one that wants to know whether
+a result fits asks with `checked_add`, `checked_sub` and `checked_mul`.
+
+`Int` division truncates toward zero, and `%` gives the remainder of that
 division, which has the sign of the left operand: `-7 / 2 == -3` and `-7 % 2 == -1`. Both
 trap if the right operand is `0`. The smallest `Int` divided by `-1` does not fit an `Int`,
 so `/` traps, and `%` gives `0`. The same rules hold for constants.
@@ -2277,6 +2282,7 @@ NaN if the left operand is infinite, the right one is zero, or either is NaN.
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
 result is always `Int`. Example: for `Byte` `b == 255`, `~b == ~255 == -256`.
+They work on the 64 bits and never trap: what `<<` moves out of them is lost.
 Shifts use 64-bit masked counts — the effective count is the low 6 bits of the
 right operand (`right & 63`), including when negative; `>>` is arithmetic
 (sign-preserving).

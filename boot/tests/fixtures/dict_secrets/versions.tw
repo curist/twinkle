@@ -18,7 +18,7 @@ type Box<K> = .{ version: Version<K>, changes: Int }
 state := Cell.new(12345)
 
 fn random(n: Int) Int {
-  x := state.get() * 1103515245 + 12345 & (1 << 40) - 1
+  x := state.get().wrapping_mul(1103515245).wrapping_add(12345) & (1 << 40) - 1
   state.set(x)
   (x >> 12) % n
 }

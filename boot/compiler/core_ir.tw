@@ -66,7 +66,7 @@ pub type BinOp = {
   Mul,
   Div,
   Mod,
-  // Keep the lowest 64 bits of a result that does not fit an `Int`. For the methods of `Int` with these
+  // Keep the lowest 64 bits of a result that does not fit an `Int`, where the three above stop the program. For the methods of `Int` with these
   // names, and where the compiler itself counts.
   WrappingAdd,
   WrappingSub,
@@ -84,6 +84,16 @@ pub type BinOp = {
   BitXor,
   Shl,
   Shr,
+}
+
+/// The operator of `Int` that gives the same wherever `op` gives something, and never stops the program for a result that does not fit.
+pub fn wrapping(op: BinOp) BinOp {
+  case op {
+    .Add => .WrappingAdd,
+    .Sub => .WrappingSub,
+    .Mul => .WrappingMul,
+    _ => op,
+  }
 }
 
 pub type UnOp = { Neg, Not }

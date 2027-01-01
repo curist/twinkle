@@ -149,7 +149,7 @@ pub fn suite() runner.Suite {
         found := try changes(
           "fn size_of(all: Vector<Shape>) Size {",
           \\fn twice(n: Int) Int {
-          \\  if n > 100 { twice(n - 100) } else { n * 2 }
+          \\  if n > 100 { twice(n / 2) } else { n * 2 }
           \\}
           \\
           \\fn size_of(all: Vector<Shape>) Size {
