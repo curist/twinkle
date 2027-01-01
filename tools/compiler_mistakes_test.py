@@ -44,7 +44,7 @@ class Mistakes(unittest.TestCase):
 
     def test_all_scripts_find_what_they_change(self):
         names = [f.stem for f in Path(__file__).parent.glob('*_mistakes.py') if re.search('^(from|import) compiler_mistakes', f.read_text(), re.M)]
-        self.assertLess({'parts_mistakes', 'native_codegen_mistakes'}, set(names))
+        self.assertLess({'parts_mistakes', 'native_codegen_mistakes', 'record_results_mistakes'}, set(names))
         for name in names:
             with self.subTest(name):
                 script = importlib.import_module(name)

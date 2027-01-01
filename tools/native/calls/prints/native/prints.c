@@ -20,3 +20,5 @@ void print_at_once(const char *text, int count) {
   fwrite(all, 1, (size_t)(at - all), stdout);
   free(all);
 }
+
+void leave(void) { _Exit(0); }
