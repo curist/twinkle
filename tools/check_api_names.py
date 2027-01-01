@@ -68,7 +68,7 @@ def shape(params):
 
 
 def check(line, functions):
-    """The line as it should be, or None if it is not about a function of the library."""
+    """The line as it should be, None if it is not about a function, or '' if the library does not have it."""
     row = ROW.match(line)
     if not row or not row['sig'].startswith(('(', '<')):
         return None
@@ -77,7 +77,7 @@ def check(line, functions):
     same = [p for p in functions.get(name, []) if len(p) == len(shown)]
     fits = [p for p in same if shape(p) == shape(shown)] or same
     if not fits or any(n is None for n, _ in shown):
-        return None
+        return ''
     names = [n for n, _ in shown]
     right = names if any([n for n, _ in p] == names for p in fits) else [n for n, _ in fits[0]]
     sig = row['sig'][:start] + ', '.join(f'{n}: {line_kind}' for n, line_kind in zip(right, kinds(row['sig'][start:end]))) + row['sig'][end:]
@@ -114,6 +114,8 @@ def main():
         if right is None or right == line:
             continue
         wrong += 1
+        if not right:
+            sys.exit(f'docs/API.md:{i + 1}: no such function in the library: {line[:110]}')
         if not fix:
             print(f'docs/API.md:{i + 1}: {line[:110]}\n  should be: {right[:110]}')
         lines[i] = right
