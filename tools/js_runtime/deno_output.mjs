@@ -4,6 +4,9 @@
 //
 // - Without the end of a line, and not too long: all of it is in the buffer. A call with nothing tries to empty that again.
 // - With the end of a line, and so short that the system takes all or nothing: nothing was taken.
+//
+// A file of its own for the same place, `Deno.openSync("/dev/fd/1")`, has no such buffer and is faster. But Deno allows that only with --allow-all, which
+// `twk` does not ask for. And Linux opens nothing for a socket, or for the pipe of another user (after `su`), so these would need the pieces anyway.
 
 import { fstatSync } from "node:fs";
 import { writeAll } from "./write_all.mjs";
