@@ -131,6 +131,7 @@ module.exports = grammar({
       field('name', $.identifier),
       ':',
       field('type', $.type),
+      optional(seq('=', field('default', $._expression))),
     ),
 
     sum_type_def: $ => seq(
@@ -473,9 +474,18 @@ module.exports = grammar({
       ')',
     ),
 
+    _argument: $ => choice($._expression, $.named_argument),
+
+    // `name:` alone stands for `name: name`.
+    named_argument: $ => seq(
+      field('name', $.identifier),
+      ':',
+      optional(field('value', $._expression)),
+    ),
+
     arguments: $ => seq(
-      $._expression,
-      repeat(seq(',', $._expression)),
+      $._argument,
+      repeat(seq(',', $._argument)),
       optional(','),
     ),
 
