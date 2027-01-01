@@ -296,7 +296,6 @@ fn effect_of(ctx: StackCheck, instr: Instr) Effect {
     .RefNull(_) => .{ pops: 0, pushes: 1 },
     .RefIsNull => .{ pops: 1, pushes: 1 },
     .RefAsNonNull => .{ pops: 1, pushes: 1 },
-    .CheckBound => .{ pops: 1, pushes: 1 },
     .RefEq => .{ pops: 2, pushes: 1 },
     .RefI31 => .{ pops: 1, pushes: 1 },
     .I31GetS => .{ pops: 1, pushes: 1 },

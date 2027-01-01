@@ -39,7 +39,7 @@ CASES = {
                     'the last call of a function in place', 'in a function value', 'in a task', 'in a task of a task'],
     'indexes.tw': ['behind the end', 'before the start', 'of a shorter vector', 'getting shorter', 'the next one', 'the same twice', 'letters'],
     'unbound.tw': ['a text', 'its length', 'a longer text', 'a vector', 'an argument', 'a field', 'kept', 'an option', 'an enum', 'a function',
-                   'a dict', 'a cell', 'a tuple', 'a part of a record', 'the same', 'nothing', 'no use', 'behind a check',
+                   'a dict', 'a cell', 'a tuple', 'a part of a record', 'the same', 'nothing', 'no use', 'a number', 'a float', 'a flag', 'a byte', 'behind a check',
                    'by a function value', 'in a closure', 'in a task'],
     'tasks.tw': ['awaited', 'awaited twice', 'awaited late', 'not awaited', 'caught', 'in the program', 'overflow',
                  'caught overflow', 'closed channel', 'nobody left'],

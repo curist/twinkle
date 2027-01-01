@@ -119,7 +119,20 @@ The code is 1.5% smaller in the compiler and 3.7% in `awfy`. Making it costs 1% 
 
 **Built.** The type checker has settled the type of each reference, and that there is an object where the program uses one. So our machine code does not ask again: a cast and a check for null are no instructions any more. They would only find a mistake of the compiler.
 
-**One null is real:** a function can run before the statement that binds a variable that it reads. `codegen/unbound_reads.tw` finds these reads. The start of the program is a list of statements, and a function that nothing before a binding leads to cannot run before it. A function leads to those that it calls, and to those that it takes as a value, as somebody may call these from there on, also in another task. The compiler has no such read. Each one is followed by an instruction of its own, `CheckBound`, which is made for all backends from the linked program. So Wasm, C and our machine code stop at the same place with the same message. **This changed what Wasm does:** before, it stopped where the value was used first, which could be in another function, and a text or a variable of which nothing was asked did not stop it at all. A number without a value is still 0.
+**One null is real:** a function can run before the statement that binds a variable that it reads. `codegen/unbound_reads.tw` finds these reads. The start of the program is a list of statements, and a function that nothing before a binding leads to cannot run before it. A function leads to those that it calls, and to those that it takes as a value, as somebody may call these from there on, also in another task. The compiler has no such read.
+
+**Such a read stops the program, in the words of Twinkle,** for numbers too, which were 0 in silence before:
+
+```text
+error: `count` has no value yet
+ --> app.tw:4:27
+  |
+4 |   for i in 0..n { s = s + count * i }
+  |                           ^^^^^^^^^
+  = help: it gets its value in line 11, and `size` runs before that
+```
+
+A variable that can be read too early has a second one, which says whether it has its value, and the read asks that one first. All others cost nothing. The check is made before the program is linked, from usual instructions, so Wasm, C and our machine code need to know nothing about it. One thing is special: if tasks run at the same time, who sees the sign also has to see the value, so it is written with release and read with acquire.
 
 **Everything else that is null is asked for by the program itself:** `None` where it is null, strings and tables that are made when they are first needed, and keys that were removed. A function of C that returns null without an option in its type is stopped by the code around the call.
 
@@ -157,7 +170,7 @@ The code of the compiler is 11.9% smaller, and that of `awfy` 9.6%.
 
 **Why `towers` needs 2.1% more.** What puts functions in place of calls sees their real size now, and most are smaller. So it decides otherwise in some places. In `towers` the slow way of `drop_last` was in place inside `move_top`, and is a call now, which saves and restores registers each time. Other limits were tried again with `inlining_limits.py`: 20 is still right. 26 makes programs 0.4% faster and the work to compile 1.4% more, 32 makes them 1.0% faster, and the work 7% and the code 10% more.
 
-**How mistakes are noticed:** `tools/unbound_reads_mistakes.py` has the mistakes in which reads are checked, `machine_code_traces.py --mistakes` leaves out the check itself, and `native_codegen_mistakes.py` the ones of tests that do not ask any more. `traces/unbound.tw` compares message, place and trace of all kinds of values with Wasm, for C and for our machine code.
+**How mistakes are noticed:** `tools/unbound_reads_mistakes.py` has the mistakes in which reads are checked and what is said, and `native_codegen_mistakes.py` the ones of tests that do not ask any more. `traces/unbound.tw` compares message, place and trace of all kinds of values with Wasm, for C and for our machine code.
 
 ### The count after it
 
@@ -188,6 +201,6 @@ The author agreed to this order on January 1, 2027. Each step has its own tests,
 2. Regular trees for vectors of references, and count again. **Done, and in `main`:** the order stayed the same.
 3. Checks of an index that cannot fail, without looking at loops as a whole: the array of a vector, what was asked on the way, constants, and equal reads without a call between. **Done,** see [above](#index-checks-that-cannot-fail).
 4. Types and null that the type checker has settled, above all behind `get`. **Done,** see [above](#types-and-null).
-5. One check before a loop. **Waits** for a decision about [what only the runtime asks](#the-count-after-it), which would make most of it needless.
+5. One check before a loop. **Left out.** It needs each such loop twice, one without checks and one with them for when the question before it says no. That is more code and more work to compile, in every program. After the steps before it, only `sorting` would gain much, 7.6% of its instructions, the dicts 2% to 3%, and all others next to nothing. Most of it is checks that [only the runtime asks](#the-count-after-it) as well.
 
 Using the result of an equal pure call again is dropped as an idea for speed. Literals of strings as finished objects, `retire` once, and objects that stay in their function come later.

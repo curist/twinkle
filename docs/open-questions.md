@@ -146,19 +146,6 @@ This overlaps with both FFI design and the broader ownership question.
 
 ## 6. Small proposals
 
-**The error for a top-level value that is read too early.** A function can read a
-top-level value, and run before the statement that sets it:
-
-```tw
-fn first() { names[0] }
-println(first())
-names := ["a"]
-```
-
-The program stops and shows the place where it is read, but says "dereferencing a null
-pointer". It should say that `names` has no value yet, and where it is set. The native generator leaves out
-checks for null where it can prove them, so the name has to reach those that stay.
-
 **`Vector.flatten`.** `Option` has `flatten`, and `Vector` has not. Today it is written
 `xss.flat_map(fn(xs) { xs })`. It would be a method of `Vector<Vector<T>>` only, which
 the library can already say, as `Option.flatten` shows.

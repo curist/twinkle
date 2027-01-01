@@ -324,7 +324,6 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .RefNull(ht) => .Ok(b.push_typed(.Ref(true, ht), .ConstInt(0))),
     .RefIsNull => .Ok(b.push_op(.Reference, .ConstInt(0)).compare(.Equal)),
     .RefAsNonNull => .Ok(ctx.program.check_null(b, b.peek(0))),
-    .CheckBound => .Ok(references.trap_if_null(b, b.peek(0))),
     .RefEq => .Ok(b.compare(.Equal)),
     .RefCast(nullable, ht) => ctx.program.cast(b, nullable, ht),
     .RefTest(nullable, ht) => ctx.program.test(b, nullable, ht),

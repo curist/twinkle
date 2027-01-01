@@ -231,8 +231,8 @@ fn linked(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) L
     error("this runtime is not the one for the program")
   }
 
+  program.program = with_checked_reads(program.program, debug_files)
   result := finalize_linked_module(runtime.link_with_runtime(program), program.outline)
-  result = with_checked_reads(result)
   result.debug_files = debug_files
   result.switches = program.outline.switches
   result

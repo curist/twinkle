@@ -24,9 +24,12 @@ MISTAKES = [
     ('what is in a branch does not run', READS, 'w = .reach(m.functions)', 'w = .reach([])'),
     ('the files are not followed', READS, 'w.binds(f)\n    or', 'false and w.binds(f)\n    or'),
     ('the one that calls the files is not followed', READS, 'w.functions[sym].map(fn(callee) { w.binds(callee) }).unwrap_or(false)', 'false'),
-    ('null of the host is no value', READS, '.Ref(_, .Extern) => false', '.Ref(_, .Extern) => true'),
-    ('reads in loops and branches stay without a check', READS, '.Loop(label, ty, inner) => out = .append(.Loop(label, ty, checked(inner, early)))',
-     '.Loop(label, ty, inner) => out = .append(.Loop(label, ty, inner))'),
+    ('reads in loops stay without a check', READS, 'out = .append(.Loop(label, ty, checked))', 'out = .append(.Loop(label, ty, inner))'),
+    ('a variable never counts as bound', READS, 'out = .append(.I32Const(1))', 'out = .append(.I32Const(0))'),
+    ('a variable is bound from the start', READS, 'ty: .I32, init: [.I32Const(0)]', 'ty: .I32, init: [.I32Const(1)]'),
+    ('the next statement is where a variable gets its value', READS, 'w.places[sym] = place', 'w.places[sym] = w.places.values().get(0).unwrap_or(place)'),
+    ('all readers have one message', READS, 'key := "${sym} ${message}"', 'key := sym'),
+    ('what records another type counts as a variable', READS, '!is_stale_flag(g.name)', 'true'),
 ]
 
 if __name__ == '__main__':

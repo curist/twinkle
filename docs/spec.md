@@ -1053,9 +1053,8 @@ If top-level code binds the same name at several types, functions are checked ag
 the last one. Reading the variable from a function while it holds a value of another
 type is a runtime error.
 
-A function called before the top-level value it reads is bound does not see a useful value:
-currently a number reads as 0 and most other types stop the program. Programs must not rely on
-this.
+A function can run before the statement that binds a top-level variable that it reads. The program
+stops at that read with a runtime error, whatever the type of the variable is: there is no value yet.
 
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression

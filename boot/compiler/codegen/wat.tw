@@ -478,7 +478,6 @@ fn emit_instr(instr: Instr, indent: Int) Vector<String> {
     .RefNull(ht) => ["${pad}ref.null ${emit_heap_type(ht)}"],
     .RefIsNull => ["${pad}ref.is_null"],
     .RefAsNonNull => ["${pad}ref.as_non_null"],
-    .CheckBound => ["${pad}ref.as_non_null ;; may have no value yet"],
     .RefEq => ["${pad}ref.eq"],
     .RefI31 => ["${pad}ref.i31"],
     .I31GetS => ["${pad}i31.get_s"],

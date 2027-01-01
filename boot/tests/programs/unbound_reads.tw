@@ -5,28 +5,38 @@ use @std.testing.assert
 
 use commands.common.{format_compile_error}
 use compiler.codegen.linker.{LinkedModule, name_in_module}
-use compiler.codegen.refs.{inside}
-use compiler.codegen.wasm_ir.{Instr}
+use compiler.codegen.wasm_ir.{FuncDef}
 use tests.helpers.codegen_harness
 use tests.helpers.programs
 
-/// The variables whose reads are checked.
-fn checked_in(body: Vector<Instr>) Vector<String> {
-  found: Vector<String> = []
-  for instr, i in body {
-    case instr {
-      .CheckBound => case body[i - 1] {
-        .GlobalGet(sym) => found = .append(name_in_module(sym).split("::").last().unwrap()),
-        _ => found = .append("something else"),
-      },
-      _ => found = .concat(checked_in(inside(instr))),
-    }
-  }
-  found
+/// The functions that say that a variable has no value yet.
+fn refusals(linked: LinkedModule) Vector<FuncDef> {
+  linked.funcs.filter(fn(f) { f.name.contains(".unbound") })
 }
 
+/// The variables whose reads are checked.
 fn checked(linked: LinkedModule) Vector<String> {
-  linked.funcs.flat_map(fn(f) { checked_in(f.body) }).unique().sort()
+  refusals(linked)
+    .map(fn(f) { name_in_module(f.name).split("::").last().unwrap().split(".")[0] })
+    .unique()
+    .sort()
+}
+
+/// What they say. The runtime makes a text from its bytes.
+fn messages(linked: LinkedModule) Vector<String> {
+  refusals(linked)
+    .map(fn(f) {
+      bytes: Vector<Byte> = []
+      for instr in f.body {
+        case instr {
+          .I32Const(b) => bytes = .append(Byte.from_int(b).unwrap()),
+          _ => break,
+        }
+      }
+
+      String.from_utf8(bytes).unwrap()
+    })
+    .sort()
 }
 
 fn check(source: String, expected: Vector<String>) Void!String {
@@ -163,6 +173,53 @@ test "a file that runs before" {
   try assert.equal(checked(programs.link(artifacts)), ["numbers"])
 }
 
+test "the message says where the variable gets its value, and who reads it too early" {
+  source :=
+    \\fn total(rounds: Int) Int {
+    \\  sum := 0
+    \\  for i in 0..rounds {
+    \\    sum = sum + count * i
+    \\  }
+    \\  sum
+    \\}
+    \\fn double(n: Int) Int {
+    \\  n * 2
+    \\}
+    \\fn adds() fn(Int) Int {
+    \\  fn(n) { n + count }
+    \\}
+    \\kept := [adds()]
+    \\println(total(2) + kept[0](1))
+    \\count := double(
+    \\  total(0),
+    \\)
+    \\println(total(2))
+  try assert.equal(
+    messages(programs.link(try programs.compile_source(source))),
+    [
+      "`count` has no value yet\nhelp: it gets its value in line 16, and `total` runs before that",
+      "`count` has no value yet\nhelp: it gets its value in line 16, and this function runs before that",
+    ],
+  )
+}
+
+test "a name that gets a value of another type later" {
+  source :=
+    \\fn shown(rounds: Int) Void {
+    \\  for _ in 0..rounds {
+    \\    println(size)
+    \\  }
+    \\}
+    \\shown(1)
+    \\size := 1
+    \\size := "large"
+    \\shown(2)
+  try assert.equal(
+    messages(programs.link(try programs.compile_source(source))),
+    ["`size` has no value yet\nhelp: it gets its value in line 8, and `shown` runs before that"],
+  )
+}
+
 test "a variable whose value is another one" {
   try check(
     \\${functions}xs := [1]
@@ -174,7 +231,7 @@ test "a variable whose value is another one" {
   )
 }
 
-test "numbers and values of the host need none" {
+test "numbers and values of the host" {
   try check(
     \\use @std.proc
     \\extern Object {
@@ -197,7 +254,7 @@ test "numbers and values of the host need none" {
     \\o := Object.create(.None)
     \\show(3)
     ,
-    [],
+    ["b", "n", "o", "x"],
   )
 }
 
@@ -214,6 +271,10 @@ fn stops(read: String) Void!String {
     \\show(1)
     \\text := "a".concat("b")
     \\numbers := [1, 2]
+    \\number := numbers.len()
+    \\float := number.to_float()
+    \\flag := number > 1
+    \\byte := text.at(0)
     \\point := Point.{ x: 1, y: 2 }
     \\maybe: Int? = .Some(numbers.len())
     \\show(2)
@@ -234,6 +295,10 @@ test "a program stops at the read, whatever it does with the value" {
     "println(point.x)",
     "println(maybe.unwrap_or(0))",
     "println(maybe.is_none())",
+    "println(number)",
+    "println(float * 2.0)",
+    "println(!flag)",
+    "println(byte)",
   ] {
     try stops(read)
   }

@@ -50,16 +50,10 @@ fn is_null(b: Making, v: Value) Making {
 
 /// `v` is the address of an object from here on. Only a mistake of the compiler can make it null.
 pub fn check_null(p: Program, b: Making, v: Value) Making {
-  if p.checks_references {
-    trap_if_null(b, v)
-  } else {
-    b.learn(v, non_null(b.type_of(v)))
-  }
-}
-
-/// Traps if `v` is null, unless the type already says that it is not.
-pub fn trap_if_null(b: Making, v: Value) Making {
   ty := b.type_of(v)
+  if !p.checks_references {
+    return b.learn(v, non_null(ty))
+  }
   if !is_nullable(ty) {
     return b
   }
@@ -424,7 +418,12 @@ pub fn global_get(p: Program, b: Making, sym: String) Result<Making, String> {
     _ => .Sometimes,
   }
   (after, place) := try place_of_global(b, g)
-  .Ok(after.push_typed(g.ty, .Read(place, objects.width_of(g.ty), how, .Anything)))
+  .Ok(
+    after.push_typed(
+      g.ty,
+      shared.reading_global(g, p.switches).read(place, objects.width_of(g.ty), how, .Anything),
+    ),
+  )
 }
 
 pub fn global_set(p: Program, b: Making, sym: String) Result<Making, String> {
