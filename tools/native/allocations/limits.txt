@@ -1,4 +1,5 @@
 appends_to_strings 12011
+buffers 3000
 carried 0
 cell_updates 3000
 change_beside_append 14872

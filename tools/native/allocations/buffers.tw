@@ -1,0 +1,13 @@
+// A small buffer that is made and freed in each round: the buffer, the mark that it is freed, and the function that sets it.
+use @std.buffer
+use @std.proc
+
+rounds := Int.from_string(proc.args()[1]).unwrap()
+sum := 0
+for i in 0..rounds {
+  b := buffer.new(16)
+  b.set_i64(0, i)
+  sum = sum + b.get_i64(0)
+  b.free()
+}
+println(sum)

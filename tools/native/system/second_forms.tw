@@ -186,6 +186,28 @@ fn use_buffers(times: Int) Int {
   wrong
 }
 
+// All threads free this one. Afterwards two new ones must not have the same memory.
+of_all := buffer.new(16)
+
+fn free_of_all() Int {
+  of_all.free()
+  0
+}
+
+// 1 if all is well.
+fn freed_once() Int {
+  a := buffer.new(16)
+  b := buffer.new(16)
+  fine := a.address() == of_all.address() and b.address() != a.address()
+  a.free()
+  b.free()
+  if fine {
+    1
+  } else {
+    0
+  }
+}
+
 // ── Module variables ──────────────────────────────────────────────────
 // The top level stores new ones below, while others look.
 shown := names(3)
@@ -215,7 +237,7 @@ with_names := [change_names]
 with_entries := [change_entries]
 with_text := [change_text]
 others := [first_use, count, use_buffers]
-checks := [counted, look]
+checks := [counted, look, free_of_all, freed_once]
 starts := [start_a_task]
 longer_names := [append_name]
 longer_texts := [append_text]
