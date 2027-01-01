@@ -431,6 +431,7 @@ Persistent vector with structural sharing. Literal syntax: `[1, 2, 3]`.
 | `.sort_by(compare)` | `fn<T>(xs: Vector<T>, compare: fn(T,T) Order) Vector<T>` | Return a new sorted vector using comparator (e.g. `xs.sort_by(Int.compare)`) |
 | `.join(sep)` | `fn(xs: Vector<String>, sep: String) String` | Join strings with separator |
 | `Vector.make` | `fn<T>(len: Int, value: T) Vector<T>` | Create vector of `len` filled with `value` |
+| `.to_string()` | `fn<T: Stringify>(xs: Vector<T>) String` | Witnesses `Stringify`: `["a", "b"]`; enables `${xs}` interpolation |
 | `.sum()` | `fn(xs: Vector<Int>) Int` | Sum of elements; `0` for an empty vector |
 | `.product()` | `fn(xs: Vector<Int>) Int` | Product of elements; `1` for an empty vector |
 | `.min()` | `fn<T: Ord>(xs: Vector<T>) Option<T>` | Least element by the `Ord` contract; `.None` when empty |

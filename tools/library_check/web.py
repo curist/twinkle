@@ -160,7 +160,7 @@ def json_rules(F, js_number):
         ('.nullable', 'json.int().nullable()', Opt(Int), lambda v: None if v is None else (an_int(v),)),
         ('.list', 'json.int().list()', Ints, lambda v: [an_int(x) for x in when(lambda v: isinstance(v, list))(v)]),
         ('.dict', 'json.int().dict().map(fn(d) { d.to_string() })', Text,
-         lambda v: '{' + ', '.join(f'{k}: {an_int(x)}' for k, x in when(lambda v: isinstance(v, dict))(v).items()) + '}'),
+         lambda v: '{' + ', '.join(f'{quoted(k)}: {an_int(x)}' for k, x in when(lambda v: isinstance(v, dict))(v).items()) + '}'),
     ]:
         def model(s, take=take):
             value = json_read(s)
@@ -426,7 +426,7 @@ def routed(routes, method, path):
     for wanted in [method] + ['GET'] * (method == 'HEAD'):
         for i, m, params in fitting:
             if m == wanted:
-                x, y = (f'Some({params[k]})' if k in params else 'None' for k in 'xy')
+                x, y = (f'Some({quoted(params[k])})' if k in params else 'None' for k in 'xy')
                 return 200, f'{i} {x} {y} {method}', None
     if not fitting:
         return 404, '404 Not Found', None
@@ -577,7 +577,7 @@ def parsed(text, _):
             stays = 'close' not in wishes and (new or 'keep-alive' in wishes)
             shown = utf8(content)
             path, _, query = target.partition('?')
-            out.append('|'.join([method, path, query, ','.join(f'{k}={v}' for k, v in headers), 'None' if shown is None else f'Some({shown[0]})', str(stays).lower(), str(new).lower()]))
+            out.append('|'.join([method, path, query, ','.join(f'{k}={v}' for k, v in headers), 'None' if shown is None else f'Some({quoted(shown[0])})', str(stays).lower(), str(new).lower()]))
     except More:
         return out + [str(begun == len(data)).lower()]
     except Refused as e:
