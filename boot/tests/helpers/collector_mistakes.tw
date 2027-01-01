@@ -126,6 +126,13 @@ pub wrong_results: Vector<Mistake> = [
     foreign_memory,
   ),
   in_shapes(
+    "look in front of the smallest number",
+    "mark.tw",
+    "if number > 0 {",
+    "if number != 0 {",
+    "-9223372036854775808 - 1 does not fit",
+  ),
+  in_shapes(
     "take null for an object",
     "object.tw",
     "reference != 0 and (reference & 1) == 0",

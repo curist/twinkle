@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, jobs, limited, natively, not_killed
+from check import BUILDS, HERE, ROOT, included, jobs, limited, natively, not_killed
 
 # What has to end with an error, and a part of the message. The sanitizer has a message of its own
 # for a bad address.
@@ -39,6 +39,9 @@ ERRORS = [
     ('limit', 'no end', 'the collector found something that is no object'),
 ]
 SEEDS_IN_ONE_RUN = 10
+# These programs have one thread, and wait for nothing outside. One that waits all the same says so and ends, since a limit of processor time
+# never does.
+NEVER_WAITS = [*included('never_waits.h'), '-DTW_IS_ALONE']
 
 
 def run(command, limit):
@@ -67,7 +70,7 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n{problem}' if problem else ''), flush=True)
 
     def build(source, exe, options):
-        subprocess.run([f'{HERE}/build.sh', source, '-o', exe, *options], check=True)
+        subprocess.run([f'{HERE}/build.sh', source, '-o', exe, *options, *NEVER_WAITS], check=True)
         return exe
 
     # `room` needs 5 GB with the sanitizers, where nothing is ever freed. Five of them at a time brought down a machine with 16 GB.

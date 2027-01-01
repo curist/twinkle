@@ -70,6 +70,8 @@ pub fn random(seed: Int, a: Int, b: Int, n: Int) Int {
 
 most_words := 1000
 
+smallest := 1 << 63
+
 /// A heap for `size` bytes, with a collection after `allowance` bytes or more. It has as many addresses,
 /// so its blocks always lie next to each other.
 pub fn world(size: Int, allowance: Int, seed: Int) World {
@@ -527,11 +529,15 @@ pub fn collect_and_check(w: World) Result<World, String> {
     for k in 0..count {
       on_stack = .append(numbers[at_random(100 + k, numbers.len())])
     }
+    on_stack = .append(smallest).append(~smallest)
   }
   w.known_to_words = []
   for number, i in on_stack {
     raw.store64(w.words + 8 * i, number)
-    w.known_to_words = .append(p.object_at(number)).append(p.object_at(number - 1))
+    w.known_to_words = .append(p.object_at(number))
+    if number != smallest {
+      w.known_to_words = .append(p.object_at(number - 1))
+    }
   }
   known = .concat(w.known_to_words)
   mark.add_words(h, w.words, w.words + 8 * on_stack.len())

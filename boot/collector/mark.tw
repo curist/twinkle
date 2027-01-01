@@ -38,12 +38,15 @@ pub fn add_root(h: Heap, reference: Int) {
 /// Between `from` and `to` are words that may be references, as on the stack of the program. Any
 /// address in an object keeps it alive, and also the one just behind its end, where a loop
 /// may have stopped. It cannot be told from a number, so nobody can change it, and the object must not move.
+/// An address is above 0, and there is nothing in front of the smallest `Int`, which the program may have there as well.
 pub fn add_words(h: Heap, from: Address, to: Address) {
   heap.set_searched(h, heap.searched(h) + to - from)
   for from < to {
     number := raw.load64(from)
-    keep(h, find.object_at(h, number))
-    keep(h, find.object_at(h, number - 1))
+    if number > 0 {
+      keep(h, find.object_at(h, number))
+      keep(h, find.object_at(h, number - 1))
+    }
     from = from + 8
   }
 }

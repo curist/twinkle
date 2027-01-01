@@ -38,6 +38,7 @@ TOGETHER = {
                 '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
                {**often(7), 'NATIVE_BUILD': IN_ORDER}),
     'collector': ([f'{HERE}/collector_check.py'], {}),
+    'stop_in_collector': ([f'{HERE}/stop_in_collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
     'turns': ([f'{HERE}/turn_check.py'], {}),
