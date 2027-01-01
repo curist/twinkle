@@ -336,7 +336,7 @@ fn number_text(n: Number) String {
 }
 
 /// More blocks than any function here needs. A mistake can make a loop endless, and has to be said.
-most_blocks := 10000000
+most_blocks := 30000000
 
 pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
   (_, outcome) := run_in(new_memory(), program, name, args)

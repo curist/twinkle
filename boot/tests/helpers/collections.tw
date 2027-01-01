@@ -37,7 +37,7 @@ pub source: String =
   \\  ys := xs.concat(numbers_in(n / 2)).slice(1, n)
   \\  ys = .append(3)
   \\  h := ys.len()
-  \\  for y in ys { h = h * 17 + y }
+  \\  for y in ys { h = h.wrapping_mul(17).wrapping_add(y) }
   \\  h
   \\}
   \\fn at_index(n: Int, i: Int) Int { numbers_in(n)[i] }
@@ -57,14 +57,14 @@ pub source: String =
   \\  all := collect i in 0..n { Item.{ name: joined(i % 7), count: i } }
   \\  for i in 0..n { all[i].count = all[i].count * 2 + all[n - 1 - i].name.len() }
   \\  h := 0
-  \\  for item in all { h = h * 13 + item.count + item.name.len() }
+  \\  for item in all { h = h.wrapping_mul(13).wrapping_add(item.count).wrapping_add(item.name.len()) }
   \\  h
   \\}
   \\fn grid(n: Int) Int {
   \\  rows := collect y in 0..n { collect x in 0..n { x * y } }
   \\  for y in 0..n { rows[y][n - 1 - y] = -y }
   \\  h := 0
-  \\  for row in rows { for x in row { h = h * 3 + x } }
+  \\  for row in rows { for x in row { h = h.wrapping_mul(3).wrapping_add(x) } }
   \\  h
   \\}
   \\
@@ -93,8 +93,8 @@ pub source: String =
   \\  for i in 0..n { names[joined(i % 9)] = i }
   \\  d = .remove(7)
   \\  h := d.len() * 100 + names.len()
-  \\  for k, v in d { h = h * 11 + k * v }
-  \\  for k, v in names { h = h * 5 + k.len() * v }
+  \\  for k, v in d { h = h.wrapping_mul(11).wrapping_add(k.wrapping_mul(v)) }
+  \\  for k, v in names { h = h.wrapping_mul(5).wrapping_add(k.len().wrapping_mul(v)) }
   \\  h + d.get(3).unwrap_or(-1)
   \\}
   \\
