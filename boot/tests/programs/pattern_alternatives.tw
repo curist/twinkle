@@ -1,10 +1,15 @@
 //! Arms with several patterns: what is accepted, what is an error, and what tools make of them. What programs with
 //! them do is in fixtures/syntax/pattern_alternatives.tw.
 
+use @std.json
 use @std.testing.assert
 
+use compiler.query.semantic_tokens
+use lib.text.line_index
 use tests.helpers.codegen_harness
 use tests.helpers.editor
+use tests.helpers.editor.{marks}
+use tests.helpers.lint_findings
 use tests.helpers.quick_fixes
 use tests.suites.lsp_rename_suite.{assert_renames}
 
@@ -84,7 +89,7 @@ test "mistakes" {
     ("Int", "1 | 0x1 => 1, _ => 2", ["unreachable case arm"]),
     ("Color?", ".Some(Color.Red | .Red) => 1, _ => 2", ["unreachable case arm"]),
     ("Color?", ".Some(.Red | Color.Red) => 1, _ => 2", ["unreachable case arm"]),
-    ("Color", ".Red | .Green => 1", ["does not handle `.Blue`"]),
+    ("Color", ".Red | .Green => 1", ["does not handle every `Color`: missing .Blue"]),
     ("(Color, Bool)", "(.Red | .Green, true) => 1, (.Blue, _) => 2", ["does not handle"]),
     ("Int", "1 | 2 => 1", ["does not handle every `Int`"]),
     // Errors of one alternative are no errors of the others.
@@ -259,4 +264,120 @@ test "a rename changes a name in all patterns of the arm and in the arm" {
     ],
     "Round",
   )
+}
+
+// The places that an answer names, as offsets.
+fn starts(answer: json.Json, text: String) Vector<Int>!String {
+  index := line_index.new(text)
+  place := json.field(
+    "range",
+    json.field(
+      "start",
+      json.Decoder.{
+        decode: fn(at: json.Json) {
+          line := try json.field("line", json.int()).decode(at)
+          character := try json.field("character", json.int()).decode(at)
+          .Ok(index.position_to_byte_offset(.{ line, character }, .Utf16).unwrap())
+        },
+      },
+    ),
+  )
+  place.list().decode(answer).map(Vector.sort)
+}
+
+test "a name is the same one in all patterns of the arm" {
+  text := program.replace("§", "")
+  c := editor.in_folder("/pattern_alternatives").open("main.tw", text).pause()
+
+  // Without the names of the variants.
+  places := marks(program).filter(fn((_, part)) { part == "r" }).map(fn((offset, _)) { offset })
+  try assert.equal(places.len(), 4)
+
+  for offset in places {
+    ask := fn(method: String) { json
+      .field("result", json.raw())
+      .decode(c.ask(method, "main.tw", offset).result) }
+    try assert.equal(starts(try ask("textDocument/references"), text), .Ok(places))
+    try assert.equal(starts(try ask("textDocument/documentHighlight"), text), .Ok(places))
+  }
+
+  // From the arm, the first pattern is the one to go to.
+  definition := c.ask("textDocument/definition", "main.tw", places[3]).result
+  start := json.field(
+    "result",
+    json.field("range", json.field("start", json.field("character", json.int()))),
+  )
+  at := line_index.new(text).byte_offset_to_position(places[0], .Utf16)
+  try assert.equal(start.decode(definition), .Ok(at.character))
+}
+
+test "the names are variables and variants for the colours of an editor" {
+  text := program.replace("§", "")
+  c := editor.in_folder("/pattern_alternatives").open("main.tw", text).pause()
+  result := json.field("result", json.field("data", json.int().list()))
+  data := try result.decode(c.ask("textDocument/semanticTokens/full", "main.tw", 0).result)
+  index := line_index.new(text)
+  kinds: Dict<Int, Int> = Dict.new()
+  line := 0
+  character := 0
+
+  // Five numbers for each token: its line and column after the one before it, length, type and marks.
+  for token in 0..data.len() / 5 {
+    i := token * 5
+    character = if data[i] == 0 {
+      character + data[i + 1]
+    } else {
+      data[i + 1]
+    }
+    line = line + data[i]
+    kinds[index.position_to_byte_offset(.{ line, character }, .Utf16).unwrap()] = data[i + 3]
+  }
+
+  for (offset, part) in marks(program) {
+    wanted := if part == "r" {
+      semantic_tokens.id(.Variable)
+    } else {
+      semantic_tokens.id(.EnumMember)
+    }
+    try assert.equal(
+      ("${part} at ${offset}", kinds.get(offset)),
+      ("${part} at ${offset}", .Some(wanted)),
+    )
+  }
+}
+
+test "completion after `|` offers the variants that are left" {
+  source := "type Color = { Red, Green, Blue, Grey }\nfn f(c: Color) Int {\n  case c {\n    .Red => 1,\n    .Green | . => 2,\n  }\n}\n"
+  c := editor
+    .in_folder("/pattern_alternatives")
+    .open("main.tw", source.replace(" | .", ""))
+    .pause()
+    .change("main.tw", source)
+  offset := source.index_of("| .").unwrap() + 3
+  labels := json.field("result", json.field("label", json.string()).list())
+  found := try labels.decode(c.ask("textDocument/completion", "main.tw", offset).result)
+  try assert.equal(found.sort(), ["Blue", "Grey"])
+}
+
+test "an import that only a later alternative uses is used" {
+  for (arm, unused) in [
+    (".Red | Color.Green => 1, _ => 2", false),
+    (".Red | .Green => 1, _ => 2", true),
+  ] {
+    found := quick_fixes.messages([
+      ("main.tw", "use dep\nuse dep.{Color}\nprintln(case dep.one { ${arm} })\n"),
+      ("dep.tw", "pub type Color = { Red, Green, Blue }\npub one := Color.Red\n"),
+    ])
+    try assert.equal(found.any(fn(m) { m.contains("unused import") }), unused)
+  }
+}
+
+test "the linter knows that the names are variables" {
+  for (pattern, expected) in [("(println, 1 | 2) | (println, _)", 0), ("(_, 1 | 2) | (_, _)", 1)] {
+    source := "fn f(p: (fn(String) Void, Int), x: Int) { case p { ${pattern} => println(\"\${x}\") } }"
+    try assert.equal(
+      (try lint_findings.findings_of("redundant-print-stringify", source)).len(),
+      expected,
+    )
+  }
 }

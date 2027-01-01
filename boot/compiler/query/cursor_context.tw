@@ -75,6 +75,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
       if before_dot.kind == .LBrace
         or before_dot.kind == .FatArrow
         or before_dot.kind == .Comma
+        or before_dot.kind == .Pipe
         or before_dot.kind == .ColonEq {
         return .Variant
       }
