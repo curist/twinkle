@@ -242,6 +242,9 @@ The steps were done by the script in a copy of the repository, in which the Rust
 - **Old and new mistakes:** `concat`, `dates`, `file_errors` and a part of `record_results` were run with the old scripts and the new engine. Both
   notice the same mistakes. `texts` ran only with the new engine, which notices all of them.
 
+- **One check failed on a newer commit:** `run_from_memory_check.py` had got a new call that takes the folder of the runtime. The script has a rule
+  for it now and lists such calls, but the check did not run again after that.
+
 **Not tried:** a complete `make native-test`, Linux and its container, the workflows, the playground, most areas of mistakes (only whether their texts and tests
 are there), and most measurements. A new commit brings new files. The script stops if one of its exact changes does not fit, and it names files and
 sentences that it cannot decide. So the day of the move needs one complete run of everything.
