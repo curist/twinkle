@@ -88,3 +88,51 @@ fn exercise(fail: Bool) {
 
 exercise(false)
 exercise(true)
+
+// Model failed handshakes after acquisition. The byte is an independent reply.
+fn negotiate(events: Cell<String>, together: Bool) Int {
+  if together {
+    return pool.scoped(
+      events,
+      fn(g) {
+        for attempt in 1..4 {
+          h := g.add(attempt).unwrap()
+          if attempt == 3 {
+            events.update(fn(s) { s + "use " })
+            return h.first().unwrap()
+          }
+        }
+        error("no winner")
+      },
+    )
+  }
+  for attempt in 1..4 {
+    reply := pool.scoped(
+      events,
+      fn(g) Int? {
+        h := g.add(attempt).unwrap()
+        if attempt < 3 {
+          return .None
+        }
+        events.update(fn(s) { s + "use " })
+        h.first()
+      },
+    )
+    if reply.is_some() {
+      return reply.unwrap()
+    }
+  }
+  error("no winner")
+}
+
+for together in [true, false] {
+  events := Cell.new("")
+  check(negotiate(events, together) == 3, "reply")
+  expected := if together {
+    "+1 +2 +3 use -3 -2 -1 "
+  } else {
+    "+1 -1 +2 -2 +3 use -3 "
+  }
+  check(events.get() == expected, events.get())
+  println(events.get())
+}
