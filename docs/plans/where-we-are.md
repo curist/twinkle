@@ -45,7 +45,6 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 
 ## Known and small
 
-- A bound that itself has arguments refuses every use.
 - `store.clean` looks at the whole store, and the keys of the store do not know the SDK or the settings of clang.
 - Waking 50,000 tasks takes longer than in Go.
 - Threads wait for the lock of the heap for a good part of a long run, since each visit gives only one small block. Larger ones were not measured yet.
