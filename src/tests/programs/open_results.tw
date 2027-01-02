@@ -118,13 +118,23 @@ fn chain(count: Int) String {
   functions.join("\n")
 }
 
-fn each_use_has_its_own_type(functions: Vector<String>, call: String) Result<Void, String> {
+// Each combination runs in several declaration orders. Give the explicit
+// and inferred result types separate test blocks to bound the work of each.
+fn annotated_results(functions: Vector<String>, call: String) Result<Void, String> {
+  for uses in [
+    "fn all<A>(x: A) Vector<A> { ${call} }\nfn result() Int { all(1).append(7)[0] + all(\"s\").append(\"ab\")[0].len() }",
+    "fn all<C>(x: C) Vector<C> { s := ${call}\n s = .append(x)\n s }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
+  ] {
+    try assert_everywhere(functions, uses, 9)
+  }
+  .Ok
+}
+
+fn inferred_results(functions: Vector<String>, call: String) Result<Void, String> {
   at_int := call.replace("(x", "(4")
   at_string := call.replace("(x", "(\"s\"")
 
   for uses in [
-    "fn all<A>(x: A) Vector<A> { ${call} }\nfn result() Int { all(1).append(7)[0] + all(\"s\").append(\"ab\")[0].len() }",
-    "fn all<C>(x: C) Vector<C> { s := ${call}\n s = .append(x)\n s }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
     "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
     "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }",
   ] {
@@ -140,39 +150,74 @@ fn each_use_has_its_own_type(functions: Vector<String>, call: String) Result<Voi
   .Ok
 }
 
-test "each use has its own type: a helper that makes an empty vector" {
+test "annotated results: a helper that makes an empty vector" {
   pair := stacks()[0]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
 }
 
-test "each use has its own type: a helper that takes a value" {
+test "annotated results: a helper that takes a value" {
   pair := stacks()[1]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
 }
 
-test "each use has its own type: a helper with a statement and a value" {
+test "annotated results: a helper with a statement and a value" {
   pair := stacks()[2]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
 }
 
-test "each use has its own type: a helper that reads a value" {
+test "annotated results: a helper that reads a value" {
   pair := stacks()[3]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
 }
 
-test "each use has its own type: a helper that calls itself" {
+test "annotated results: a helper that calls itself" {
   pair := stacks()[4]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
 }
 
-test "each use has its own type: helpers that call each other" {
+test "annotated results: helpers that call each other" {
   pair := stacks()[5]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
 }
 
-test "each use has its own type: helpers that call another helper last" {
+test "annotated results: helpers that call another helper last" {
   pair := stacks()[6]
-  try each_use_has_its_own_type(pair._0, pair._1)
+  try annotated_results(pair._0, pair._1)
+}
+
+test "inferred results: a helper that makes an empty vector" {
+  pair := stacks()[0]
+  try inferred_results(pair._0, pair._1)
+}
+
+test "inferred results: a helper that takes a value" {
+  pair := stacks()[1]
+  try inferred_results(pair._0, pair._1)
+}
+
+test "inferred results: a helper with a statement and a value" {
+  pair := stacks()[2]
+  try inferred_results(pair._0, pair._1)
+}
+
+test "inferred results: a helper that reads a value" {
+  pair := stacks()[3]
+  try inferred_results(pair._0, pair._1)
+}
+
+test "inferred results: a helper that calls itself" {
+  pair := stacks()[4]
+  try inferred_results(pair._0, pair._1)
+}
+
+test "inferred results: helpers that call each other" {
+  pair := stacks()[5]
+  try inferred_results(pair._0, pair._1)
+}
+
+test "inferred results: helpers that call another helper last" {
+  pair := stacks()[6]
+  try inferred_results(pair._0, pair._1)
 }
 
 test "any part of a result can be open" {
@@ -189,6 +234,13 @@ test "any part of a result can be open" {
       ["fn same() { fn(x) { x } }"],
       "fn apply<@>(x: @) @ { same()(x) }\nfn result() Int { apply(7) + apply(\"ab\").len() }",
     ),
+  ] {
+    try assert_everywhere(functions, uses, 9)
+  }
+}
+
+test "open results in records, cells and pairs" {
+  for (functions, uses) in [
     (
       [
         "type Held<T> = .{ v: T?, f: fn(T) T }",
@@ -234,23 +286,31 @@ test "a part that nothing depends on" {
 }
 
 // A result that comes only from the calls among some functions is none at all.
-test "functions that never return" {
+test "recursive functions that never return" {
   for functions in [
     ["fn fail(n: Int) { if n == 0 { error(\"x\") } else { fail(n - 1) } }"],
     ["fn fail(n: Int) { fail(n + 1) }"],
-    [
-      "fn fail(n: Int) { fail_with(\"x\", n) }",
-      "fn fail_with<@>(x: @, n: Int) { if one.len() > n { error(\"x\") } else { fail(n - 1) } }",
-    ],
   ] {
-    for uses in [
-      "fn first<T>(xs: Vector<T>) T { if xs.len() == 0 { fail(2) } else { xs[0] } }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
-      "fn first<@>(xs: Vector<@>) @ { if xs.len() == 0 { return fail(2) }\n xs[0] }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
-      "fn a(n: Int) Int { if n == 7 { n } else { fail(2) } }\nfn b(s: String) String { if s == \"ab\" { s } else { fail(2) } }\nfn result() Int { a(7) + b(\"ab\").len() }",
-    ] {
-      try assert_everywhere(functions, uses, 9)
-    }
+    try never_returns(functions)
   }
+}
+
+test "mutually recursive functions that never return" {
+  try never_returns([
+    "fn fail(n: Int) { fail_with(\"x\", n) }",
+    "fn fail_with<@>(x: @, n: Int) { if one.len() > n { error(\"x\") } else { fail(n - 1) } }",
+  ])
+}
+
+fn never_returns(functions: Vector<String>) Result<Void, String> {
+  for uses in [
+    "fn first<T>(xs: Vector<T>) T { if xs.len() == 0 { fail(2) } else { xs[0] } }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
+    "fn first<@>(xs: Vector<@>) @ { if xs.len() == 0 { return fail(2) }\n xs[0] }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
+    "fn a(n: Int) Int { if n == 7 { n } else { fail(2) } }\nfn b(s: String) String { if s == \"ab\" { s } else { fail(2) } }\nfn result() Int { a(7) + b(\"ab\").len() }",
+  ] {
+    try assert_everywhere(functions, uses, 9)
+  }
+  .Ok
 }
 
 test "errors" {
@@ -424,7 +484,19 @@ test "large types" {
 
 // Each call moves the types on by one place. It takes as many rounds to know them all, but
 // they fit a type that all calls share.
-test "types that take many rounds" {
+test "types that take many rounds in a single function" {
+  try many_rounds(1)
+}
+
+test "types that take many rounds between two functions" {
+  try many_rounds(2)
+}
+
+test "types that take many rounds between three functions" {
+  try many_rounds(3)
+}
+
+fn many_rounds(count: Int) Result<Void, String> {
   size := 12
   places := collect i in 0..size {
     i
@@ -450,17 +522,16 @@ test "types that take many rounds" {
     ", ",
   )}>) R<${moved.join(", ")}> { R.{ ${move.join(", ")} } }"
 
-  for count in [1, 2, 3] {
-    functions := collect i in 0..count {
-      "fn f${i}<@>(x: @, n: Int) { if n == 0 { R.{ ${first.join(", ")} } } else { move(f${(i + 1)
-        % count}(x, n - 1)) } }"
-    }
-    try assert_everywhere(
-      functions.append(types),
-      "fn result() Int { f0(7, 1).f1[0] + f0(\"ab\", 2).f2[0].len() }",
-      9,
-    )
+  functions := collect i in 0..count {
+    "fn f${i}<@>(x: @, n: Int) { if n == 0 { R.{ ${first.join(", ")} } } else { move(f${(i + 1)
+      % count}(x, n - 1)) } }"
   }
+  try assert_everywhere(
+    functions.append(types),
+    "fn result() Int { f0(7, 1).f1[0] + f0(\"ab\", 2).f2[0].len() }",
+    9,
+  )
+  .Ok
 }
 
 // Each place gets its type from the next one, and the last one is used at two types. So the
