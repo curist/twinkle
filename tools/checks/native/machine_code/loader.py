@@ -40,8 +40,9 @@ def build_loader(twk, folder, *options, source='program.c', build=BUILD):
     for name in os.listdir(c):
         if name.endswith('.c') and name != 'collector.c':
             os.remove(f'{c}/{name}')
-    for name in (source, 'count_blocks.c'):
-        shutil.copy(f'{HERE}/{name}', c)
+    shutil.copy(f'{HERE}/{source}', c)
+    if any(o == '-DTW_COUNT_BLOCKS' for o in options):
+        shutil.copy(f'{ROOT}/tools/bench/native/count_blocks.c', c)
     wrong = runtime_types([twk, 'run', f'{BOOT}/tests/make_runtime_types.tw'], c)
     if wrong:
         sys.exit(wrong)
