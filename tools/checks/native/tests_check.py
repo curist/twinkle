@@ -35,7 +35,7 @@ from check import C_RUNTIME, HERE, ROOT, change_file, copy_of_runtime, limited, 
 LIMIT = 100
 # The tests of own.tw that must not pass, with what they say.
 WRONG = {'a signal': r'error: the process of the test was ended by signal 9 \(.*\)\n', 'an abort in C': r'error: the process of the test was ended by signal 6 ', 'an end in C': r'error: the process of the test ended with code 0, before the end of the test\n'}
-PIPES = ['changed', 'one', 'two', 'gate', 'said', 'there', 'never', 'news']
+PIPES = ['changed', 'one', 'two', 'gate', 'said', 'there', 'never', 'news', 'waiting_one', 'waiting_two']
 
 # Modules with one value that reaches outside, and tests that print it. What the program says about where it splits, and whether all tests print the same:
 # None if that is up to the machine.
@@ -57,19 +57,18 @@ if sys.platform == 'linux':
     FIRST['a file below /proc'] = 'use @std.fs\nvalue := fs.read_text("/proc/sys/kernel/random/uuid").unwrap()', 'a special file', False
 WAITS = '''use @std.fs
 
-fn wait() {
-  fs.write_text("there", "x").unwrap()
-  _ := fs.read_text("never")
+fn wait(on: String) {
+  _ := fs.read_text(on)
   // So that this is not the last call, for which the C compiler leaves no trace.
   println("never")
 }
 
 test "waits" {
-  wait()
+  wait("waiting_one")
 }
 
 test "waits too" {
-  wait()
+  wait("waiting_two")
 }
 '''
 SLEEPS = {'times.tw': 'use @std.time\n\ntest "waits" {\n  time.sleep(400)\n}\n',
@@ -288,13 +287,12 @@ def main():
             is_open, all_have = os.pipe()
             p = project.start('waits.tw', pass_fds=[all_have], start_new_session=True)
             os.close(all_have)
-            # Each of them writes one byte. For writing as well, so that it has no end between the two.
-            there = os.open(f'{project.folder}/there', os.O_RDWR)
-            for _ in range(2):
-                os.read(there, 1)
-            os.close(there)
+            # Opening each pipe for writing waits until its test has opened it for reading, inside `fs.read_text`.
+            writers = [os.open(f'{project.folder}/{name}', os.O_WRONLY) for name in ('waiting_one', 'waiting_two')]
             end(p)
             _, err = p.communicate()
+            for writer in writers:
+                os.close(writer)
             while os.read(is_open, 100):
                 pass
             os.close(is_open)
@@ -303,8 +301,8 @@ def main():
         def interrupted(project, end, code):
             """Each test that was running has its name there, and below it where it was."""
             got = ended(project, end)
-            want = code, ''.join(f'interrupted while this was running: waits.tw: test "{name}"\n    the test is in a call of C or of the system\n      at wait (waits.tw:5:8)\n'
-                                 f'      at test "{name}" (waits.tw:{line}:3)\n' for name, line in (('waits', 11), ('waits too', 15)))
+            want = code, ''.join(f'interrupted while this was running: waits.tw: test "{name}"\n    the test is in a call of C or of the system\n      at wait (waits.tw:4:8)\n'
+                                 f'      at test "{name}" (waits.tw:{line}:3)\n' for name, line in (('waits', 10), ('waits too', 14)))
             return '' if (got[0], got[1].lstrip('\n')) == want else f'nobody says which tests were running: {got}'
 
         def one_way(right):
