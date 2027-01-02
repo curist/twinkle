@@ -152,6 +152,24 @@ compare with round zero. Keep the two kinds of counts separate.
   The whole AWFY process weights cases by work. A per-case timing geometric
   mean weights them equally. Check individual cases when the two disagree.
 
+### Interpreting measurements under load
+
+Run one timed process at a time. Alternate which version runs first and
+rotate the starting version when comparing several compilers. Keep the
+same source, launcher, runtime settings and thread count for each native
+comparison. Report single-threaded and default-thread results separately.
+
+Save each sample with its order, input, checksum, elapsed time, cycles and
+retired instructions. At a milestone show the median and range alongside
+the static counts. If the unchanged parent varies more than the apparent
+gain, repeat in a different order and mark the speed result inconclusive
+when it does not reproduce. Preserve both sets of observations.
+
+Scheduling and frequency changes can shift elapsed time and cycles.
+Parallel execution, GC and JIT compilation can also change retired work.
+When timing is unstable, use instruction counts to guide the next
+experiment and reserve speed claims for repeatable time improvements.
+
 ### Inspect one native program
 
 Choose the task first. `twk ir --help` lists the tasks and `twk ir TASK --help`
