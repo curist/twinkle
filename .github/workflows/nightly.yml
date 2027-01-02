@@ -25,7 +25,7 @@ jobs:
             target/boot.wasm
             target/renderer.wasm
             target/twk
-          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('boot/**/*.tw', 'tools/native/twinkle*', 'tools/npm/package.json', 'tools/seed.pin', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/generate_bridge_bytes.mjs', 'tools/js_runtime/*.mjs') }}
+          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('boot/twinkle.toml', 'boot/main.tw', 'boot/*trace_renderer.tw', 'boot/compiler/**/*.tw', 'boot/lib/**/*.tw', 'boot/commands/**/*.tw', 'boot/bench/**/*.tw', 'boot/prelude/**/*.tw', 'boot/stdlib/**/*.tw', 'boot/collector/**/*.tw', 'boot/tests/gen_bridge_wasm.tw', 'tools/native/twinkle*', 'tools/npm/package.json', 'tools/seed.pin', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/generate_bridge_bytes.mjs', 'tools/js_runtime/runtime.mjs', 'tools/js_runtime/node_main.mjs', 'tools/js_runtime/node_host.mjs', 'tools/js_runtime/write_all.mjs', 'tools/js_runtime/bridge_bytes.mjs') }}
 
       - name: Set up the compiler that builds start from
         if: steps.compiler-cache.outputs.cache-hit != 'true'
