@@ -12,6 +12,12 @@ adding reference counting. Start with `Buffer` to test the mechanics.
 as the required design stress test before proposing language rules.** It
 exercises ownership transfer, replacement and aliasing in the same code.
 
+Use the [companion stress tests](resource-scenarios.md) to check how far
+one rule goes. An acquisition registers one cleanup action, copying leaves
+it in place, and a handoff moves responsibility for it. Try this across
+ordinary programs and tricky failure paths before adding another language
+feature. Some cases may be best handled by a library or a clear diagnostic.
+
 ## What should become easier
 
 In [cffi.bytes](../../boot/stdlib/cffi.tw), it should be safe to leave out
@@ -349,7 +355,9 @@ numbers on views against copying. Keep unreviewed C calls outside the guarantee.
 ## Trial and decision
 
 Keep today's manual code working while the trial runs in isolated fixtures.
-Use these experiments to decide how far to take the proposal.
+Use these experiments to decide how far to take the proposal. Record
+[how each candidate handles the scenarios](resource-scenarios.md#how-to-use-the-results)
+so a more elaborate design has to show what it buys.
 
 1. **Validity.** Try sharing the existing buffer release state with views
    and slices. Measure tight loops, including a loop with a call that could

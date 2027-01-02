@@ -29,6 +29,7 @@ Language design notes, rationale, and open questions.
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics
 - [resources.md](design/resources.md) — Draft for scoped cleanup and ownership, with the Wasm encoder’s `WasmBuf` as the design stress test
+- [resource-scenarios.md](design/resource-scenarios.md) — Stress tests for ownership, borrowing and cleanup on failure
 - [immutability.md](design/immutability.md) — Immutability and explicit state
 - [stdlib.md](design/stdlib.md) — Standard library API design
 - [dates.md](design/dates.md) — Moments, days and times of day: `@std.timestamp`, `@std.date` and `@std.time_of_day` (first draft)
