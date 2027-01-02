@@ -28,6 +28,7 @@ A provisional parent can seed another worktree without a merge to `main`.
 
 1. **Start.** Record the parent commit, the evaluation conditions and what work
    the CPU budget allows. Give a fresh session a worktree at that commit.
+   [Seed its compiler from the selected parent](#carry-the-compiler-forward).
 2. **Explore.** The agent can try, measure, discard and combine ideas within
    the session. It may build its own tools. It returns a candidate commit and
    evidence, or a finding that explains why it kept the parent.
@@ -49,6 +50,43 @@ whether to copy it into its callers. A second walk can reuse expressions in
 the functions left after inlining. Reversing those walks also changes the
 inliner's input. To attribute a difference to rule order alone, hold the
 inlining decisions fixed or compare the same saved SSA after inlining.
+
+## Carry the compiler forward
+
+Use the newly built compiler from the selected round to start the next
+worktree. If several candidates share a parent, start them from that same
+compiler. A rejected branch supplies evidence only. Retain the last confirmed
+compiler as a fallback.
+
+On macOS arm64, run [seed_round.sh](../../tools/bench/native/seed_round.sh)
+in the fresh child worktree before its first build. Supply the clean parent
+worktree whose `target/twk` passed `make iterate`. The script can also be
+invoked by absolute path from the tooling worktree.
+
+```sh
+tools/bench/native/seed_round.sh ../native-trial-12
+target/twk check src/main.tw
+make iterate
+```
+
+The ordinary `make iterate` produces a standalone compiler through the C
+backend. To exercise the selected direct generator during the handoff,
+the parent runs the image generator on its own compiler source. A matching
+runtime starts that image as the child's initial `target/twk`. Before
+installing it, the script checks the child compiler source and compares
+its Wasm output byte for byte with the parent's standalone compiler on
+the same source path. An existing child compiler is left intact.
+
+The child's first `make iterate` uses this image to build its standalone
+candidate. After the checks pass, the standalone candidate takes over.
+The parent image, launcher, revision, hashes and verification outputs
+remain under `target/round-parent.*` for replay. Preserve these with the
+evidence before retiring the worktree. When the child is selected,
+repeat the handoff using its new compiler and source.
+
+Keep the measurement reference fixed. Compare both code generators on
+the same frozen inputs with the same evaluator. Record improvements to
+iteration time separately from changes to generated program performance.
 
 ## What survives a session
 
@@ -258,6 +296,7 @@ filled in at handoff.
 ```text
 Generation       [name]
 Started from     [commit]
+Parent compiler  [revision, image and runtime hashes, verification and fallback]
 Candidates       [commits and their relationships]
 Pipeline         [when varied, rule sets in order, shared walks, analysis reuse and configuration commands]
 Comparison       [evaluator revision, inputs, target and commands]

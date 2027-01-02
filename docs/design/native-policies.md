@@ -17,6 +17,8 @@ running into the same limitation.
 Use a separate branch and worktree for each experiment. Run builds and
 `make iterate` there. Keep all trial and tooling commits off `main` during
 exploration. Only a confirmed winner can proceed to integration on `main`.
+[Carry the selected compiler forward](native-generations.md#carry-the-compiler-forward)
+for development while keeping the comparison reference fixed.
 Use as little CPU as practical. Explore offline by
 default. Return the best candidate you can justify, the evidence for it, what it
 costs, and what you tried and discarded. If nothing earns its place, explain what
