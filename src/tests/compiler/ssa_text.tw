@@ -1,0 +1,25 @@
+use @std.testing.assert
+
+use compiler.codegen.native.sites.{nowhere}
+use compiler.codegen.native.ssa.{Function}
+use compiler.codegen.native.ssa_text
+
+test "the loop view shows entering blocks and backedges, including a self-loop" {
+  f := Function.{
+    name: "repeat",
+    kinds: [],
+    results: [],
+    blocks: [
+      .{ params: [], steps: [], end: .Go(.{ to: .{ id: 1 }, args: [] }), span: nowhere },
+      .{ params: [], steps: [], end: .Go(.{ to: .{ id: 2 }, args: [] }), span: nowhere },
+      .{ params: [], steps: [], end: .Go(.{ to: .{ id: 2 }, args: [] }), span: nowhere },
+    ],
+    sites: [],
+  }
+  text := ssa_text.loop_headers(f)
+  try assert.str_contains(text, "block 1()  // enters loop 2")
+  try assert.str_contains(text, "block 2()  // loop header, backedges from 2")
+  try assert.ok(!text.contains("block 0"), "included unrelated block")
+  f.blocks[2].end = .Return([])
+  try assert.equal(ssa_text.loop_headers(f), "")
+}

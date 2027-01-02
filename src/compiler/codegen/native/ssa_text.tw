@@ -177,10 +177,53 @@ fn typed(f: Function, values: Vector<Value>) String {
 }
 
 pub fn render(f: Function, calls_only: Bool) String {
+  render_blocks(f, calls_only, .None)
+}
+
+// The native SSA order puts loop bodies after their headers. A backward
+// edge therefore identifies a header even when it is a self-loop.
+pub fn loop_headers(f: Function) String {
+  back: Vector<Vector<String>> = Vector.make(f.blocks.len(), [])
+  for b, i in f.blocks {
+    for to in b.end.targets() {
+      if to.id <= i {
+        back[to.id] = .append("${i}")
+      }
+    }
+  }
+  notes: Dict<Int, String> = Dict.new()
+  for b, i in f.blocks {
+    labels: Vector<String> = []
+    if back[i].len() > 0 {
+      labels = .append("loop header, backedges from ${back[i].join(", ")}")
+    }
+    for to in b.end.targets() {
+      if to.id > i and back[to.id].len() > 0 {
+        labels = .append("enters loop ${to.id}")
+      }
+    }
+    if labels.len() > 0 {
+      notes[i] = labels.join(", ")
+    }
+  }
+  if notes.len() == 0 {
+    return ""
+  }
+  render_blocks(f, false, .Some(notes))
+}
+
+fn render_blocks(f: Function, calls_only: Bool, notes: Dict<Int, String>?) String {
   lines := ["fn ${f.name}(${typed(f, f.blocks[0].params)}) -> (${f.results.map(kind).join(", ")})"]
   for b, i in f.blocks {
+    label := case notes {
+      .None => "",
+      .Some(by_block) => case by_block[i] {
+        .Some(note) => "  // ${note}",
+        .None => continue,
+      },
+    }
     if !calls_only {
-      lines = .append("  block ${i}(${typed(f, b.params)})")
+      lines = .append("  block ${i}(${typed(f, b.params)})${label}")
     }
     for s in b.steps {
       if calls_only {

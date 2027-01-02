@@ -21,6 +21,7 @@ pub type ParseError = {
   MissingValue(String),
   MissingRequired(String),
   UnknownCommand(String),
+  UnexpectedArgument(String),
   HelpRequested(String),
 }
 
@@ -59,6 +60,7 @@ pub fn error_message(e: ParseError) String {
     .UnknownFlag(f) => "${label} unknown flag '${f}'",
     .MissingValue(f) => "${label} missing value for '${f}'",
     .MissingRequired(name) => "${label} missing required argument '${style.bold(name)}'",
+    .UnexpectedArgument(value) => "${label} unexpected argument '${value}'",
     .UnknownCommand(name) => "${label} unknown command '${style.bold(name)}'",
     .HelpRequested(msg) => msg,
   }
