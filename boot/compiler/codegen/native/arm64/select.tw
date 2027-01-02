@@ -99,26 +99,22 @@ fn without_return_joins(f: Function) Function {
       _ => {},
     }
   }
+  ways: Vector<Int> = Vector.make(n, 0)
+  go_only: Vector<Bool> = Vector.make(n, true)
+  for b in f.blocks {
+    for to in b.end.targets() {
+      ways[to.id] = .inc()
+      case b.end {
+        .Go(_) => {},
+        _ => go_only[to.id] = false,
+      }
+    }
+  }
   gone := Vector.make(n, false)
   for r in 1..n {
     case returns[r] {
-      .Some(_) => if f.blocks[r].params.len() > 0 {
-        can := true
-        ways := 0
-        for b in f.blocks {
-          for to in b.end.targets() {
-            if to.id == r {
-              ways = .inc()
-              case b.end {
-                .Go(_) => {},
-                _ => can = false,
-              }
-            }
-          }
-        }
-        if can and ways > 0 and ways <= 2 {
-          gone[r] = true
-        }
+      .Some(_) => if f.blocks[r].params.len() > 0 and go_only[r] and ways[r] > 0 and ways[r] <= 2 {
+        gone[r] = true
       },
       .None => {},
     }
@@ -172,6 +168,7 @@ fn constants_out_of_loops(f: Function) Function {
       loop: Vector<Bool> = Vector.make(n, false)
       stack: Vector<Int> = [last]
       loop[header] = true
+      inside: Vector<Int> = [header]
       for stack.len() > 0 {
         x := stack[stack.len() - 1]
         stack = .drop_last()
@@ -179,6 +176,7 @@ fn constants_out_of_loops(f: Function) Function {
           continue
         }
         loop[x] = true
+        inside = .append(x)
         if x != header {
           for p in before[x] {
             if !loop[p] {
@@ -192,12 +190,9 @@ fn constants_out_of_loops(f: Function) Function {
         continue
       }
       moved: Vector<Step> = []
-      for b, at in f.blocks {
-        if !loop[at] {
-          continue
-        }
+      for at in inside {
         kept: Vector<Step> = []
-        for s in b.steps {
+        for s in f.blocks[at].steps {
           if s.results.len() == 1 and is_constant(s.op) {
             moved = .append(s)
           } else {
