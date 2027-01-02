@@ -970,6 +970,7 @@ function makeHostImports(b, runtime) {
       throw new Error("only a native program can start one from memory");
     },
     runs_images: () => 0,
+    linux_images: () => 0,
     x64_images: () => 0,
     run_wasm: (...refs) => {
       const [bytes, opts] = childProgram(b, runtime, refs);

@@ -1,12 +1,18 @@
 # `twk run` and `twk test` without a C compiler
 
-The native `twk run` and `twk test` use [our own machine code](../plans/machine-code.md) on macOS arm64 and Linux x86-64.
+The native `twk run` and `twk test` use [our own machine code](../plans/machine-code.md) on macOS arm64 and Linux (x86-64 and arm64).
 
 ## Linux x86-64
 
 The x86-64 encoder takes the same SSA functions as the arm64 backend. Each value has a slot relative to the frame pointer. The runtime can find live references there when a call or a scheduler check stops a task. This first implementation trades stack space for a simple calling convention.
 
 Arguments follow the System V integer and floating-point register sequences. Generated callees remove stack arguments on return so a tail call can replace the argument area with a larger or smaller one. Calls into C use normal caller cleanup. Calls and references to data use signed 32-bit displacements relative to the next instruction.
+
+## Linux arm64
+
+Linux uses the same arm64 encoder and register allocator as macOS. The assembly wrapper at a collector check calls the ELF symbol `tw_stop_here`. After writing the instructions, the loader synchronizes the data and instruction caches before running the program.
+
+## Linux image loading
 
 The loader copies the validated image into a writable mapping, fills the runtime addresses and changes the code pages to read-only and executable with `mprotect`. Mutable globals and runtime addresses start on their own writable pages. The process handover uses the sealed Linux memory file described below.
 

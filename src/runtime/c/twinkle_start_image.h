@@ -8,7 +8,7 @@
 // In front of the number of the open file, as the first argument behind the name of the program.
 #define TW_IMAGE_WORD "(image "
 
-#if (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && defined(__x86_64__))
+#if (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)))
 #define TW_RUNS_IMAGES 1
 #else
 #define TW_RUNS_IMAGES 0

@@ -74,7 +74,7 @@ def included(name):
 
 def runs_images():
     """Systems where the CLI can start a program without the C compiler."""
-    return (platform.system(), platform.machine()) in {('Darwin', 'arm64'), ('Linux', 'x86_64')}
+    return (platform.system(), platform.machine()) in {('Darwin', 'arm64'), ('Linux', 'x86_64'), ('Linux', 'aarch64')}
 
 
 def no_machine_code():

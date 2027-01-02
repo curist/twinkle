@@ -5,10 +5,15 @@ use compiler.codegen.native.make_image.{make_image}
 use compiler.codegen.native.target.{Target}
 use compiler.program_steps.{timed}
 
-extern twinkle_runtime fn x64_images() Bool
+extern twinkle_runtime {
+  fn linux_images() Bool
+  fn x64_images() Bool
+}
 
 pub this_machine := if twinkle_runtime.x64_images() {
   Target.{ cpu: .X64, system: .Linux }
+} else if twinkle_runtime.linux_images() {
+  Target.{ cpu: .Arm64, system: .Linux }
 } else {
   Target.{ cpu: .Arm64, system: .MacOs }
 }
