@@ -28,6 +28,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -201,18 +203,26 @@ def every(path):
     return int(found[1]) if found else 1
 
 
-def judge(path, args, folder):
+def judge(path, args, folder, times=None):
     """What is wrong with the native programs."""
+    def timed(phase, run, *args, **kwargs):
+        start = time.monotonic()
+        result = run(*args, **kwargs)
+        if times is not None:
+            times[phase] += time.monotonic() - start
+        return result
+
     base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
-    p = subprocess.run([args.twk, 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
-                       env={**os.environ, 'NO_COLOR': '1'})
+    p = timed('emit C', subprocess.run, [args.twk, 'build', path, '--c-files', f'{base}_c'],
+              capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
         return [f'does not compile\n{p.stderr.strip()[:3000]}']
-    want = outcome([*WITH_FOLDER, ON_NODE, 'run', path, '--'])
+    want = timed('Wasm reference', outcome, [*WITH_FOLDER, ON_NODE, 'run', path, '--'])
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
-        p = subprocess.run([f'{C_RUNTIME}/build.sh', f'{base}_c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
+        p = timed(f'build {build}', subprocess.run, [f'{C_RUNTIME}/build.sh', f'{base}_c', '-o', exe, *BUILDS[build]],
+                  capture_output=True, text=True)
         if p.returncode:
             problems.append(f'{build}: clang fails\n{p.stderr[:3000]}')
             continue
@@ -221,7 +231,7 @@ def judge(path, args, folder):
             modes[' with collections'] = often(every(path))
             modes[' with objects that move'] = moving(every(path))
         for mode, environment in modes.items():
-            got = outcome([*WITH_FOLDER, exe], environment)
+            got = timed(f'run {build}', outcome, [*WITH_FOLDER, exe], environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
                 if a != b:
                     problems.append(f'{build}{mode}: {difference(name, a, b)}')
@@ -245,10 +255,19 @@ def main():
             files.append(path)
     failed = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
-        for path, problems in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
+        def measure(path):
+            times = Counter()
+            return path, judge(path, args, folder, times), times
+
+        total = Counter()
+        for path, problems, times in pool.map(measure, files):
+            total.update(times)
             if problems:
                 failed += 1
                 print(f'FAILED   {os.path.relpath(path, ROOT)}\n  ' + '\n  '.join(problems), flush=True)
+    print('Elapsed time summed over programs (workers overlap):')
+    for phase, seconds in total.most_common():
+        print(f'  {seconds:7.2f} s  {phase}')
     print(f'\n{len(files)} programs, {failed} failed')
     return 1 if failed else 0
 
