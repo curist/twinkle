@@ -3,6 +3,11 @@
 [Recommendation](resources.md) · [Scenario decisions](resource-scenarios.md) ·
 [Historical experiments](resource-experiment.md)
 
+**Follow-up.** The [explicit destination experiment](resource-destinations.md)
+tested the validated winner and dependent disposal questions below. It
+reopens the decision to privilege factory calls. The rest of this report
+records the earlier comparison.
+
 ## Independent positions
 
 * [Strict lexical ownership](resource-strict.md) removes the ability to

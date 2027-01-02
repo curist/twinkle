@@ -11,6 +11,23 @@ is optional. Adapt the encoder to the candidate rules, change its API
 or keep low-level management manual. Use the result to assess clarity
 and practicality. Preserving the existing growth idiom is not a goal.
 
+## Explicit destination follow-up
+
+These [measured outcomes](resource-destinations.md) refine the earlier
+provider column. The library used today's Twinkle and private provider
+cleanup. No new automatic language rule was tested here.
+
+| Scenario | Classification | What changed |
+| --- | --- | --- |
+| Factory as an ordinary function, return a pair | Library-managed | Add directly to a supplied scope. The pair carries no action. |
+| Retry while keeping only the successful batch | Explicit handoff inside the library | Attach sealed child actions together on success. Failed attempts drain before retry. |
+| Defer between additions | Library-managed | A hook interleaves with releases. A source defer runs before the callback returns. |
+| Register in parent while building child | Library-managed | Parent actions survive child failure. A successful batch occupies the position of commit. |
+| Add to a draining or expired scope | Deliberately rejected for safety | Registration fails even while some earlier handles are still live. |
+| Prepare a statement in a different scope | Deliberately rejected, sometimes inconvenient | Identity also rejects safe younger scopes. The private query callback works after a successful batch transfer. |
+| Copy or retain SQLite bind input | Library-managed over manual C | A copied input can be freed before step. A retained one must survive finalization in this binding. |
+| Close a busy connection, or finalize after step error | Explicitly manual control | Busy leaves the database open. A failing finalize still destroys the statement. |
+
 ## Decisions after the restricted trials
 
 Read the [recommendation](resources.md) and the [evidence and counterexamples](resource-comparison.md)

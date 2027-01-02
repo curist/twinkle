@@ -1,22 +1,33 @@
 # Scoped resources
 
-**Recommendation for the next trial. Scopes own resources. Values provide access.**
+**Scopes own resources. Values provide access.**
 Today [Buffer](buffer.md) remains manual. Only [defer](../spec.md#defer)
 and the ordinary Twinkle examples linked below work without an experiment.
 This branch leaves production behavior unchanged.
 
+## Where the investigation stands
+
+Keep lexical cleanup and ordinary borrowing. The [destination experiment](resource-destinations.md)
+changes which part is worth compiler support. Ordinary Twinkle factories
+can already add cleanup to a caller-supplied scope without taking or
+returning ownership. This worked with buffers and real native SQLite.
+The open question is whether Twinkle can give that scope the same order
+as lexical `defer` without special rules for factory calls. Keep the
+direct-opener model below as a comparison until that is tested.
+
 ## For a Twinkle programmer
 
-A successful call to a scoped opener puts cleanup in the block where you
-called it. On the way out, the block works backwards through openings and
-`defer`s. Copy a handle, put it in a record, pass it to a helper, or
-rebind the variable as often as you like. None of that changes the list.
+In the lexical proposal a successful opening puts cleanup in the chosen
+block. A direct opener chooses the current block. An explicit API
+like `files.open(s, path)` uses the destination you pass. On the way out,
+the block works backwards through openings and `defer`s. Copy a handle, put it in a record, pass it to a helper, or
+rebind the variable as often as you like. Copies never move a cleanup.
 An ordinary call cannot close a live handle you gave it. It can keep a
-copy, change shared bytes or advance a cursor. A copy kept past the block
-expires. A checked read then fails. Return independent data when you need
+copy, change shared bytes or advance a cursor. A helper with access to a scope can add new work to it. A copy
+kept past its owning block expires. A checked read then fails. Return independent data when you need
 it later. Use a smaller block when you want earlier cleanup.
 
-Here `scoped` is an **illustrative dedicated provider module**. Only its
+Here `scoped` illustrates the **direct opener alternative**. Only its
 openers acquire for the caller. Its handles have no public `free`.
 
 ```tw
@@ -111,6 +122,23 @@ corruption elsewhere in the process.
 
 ## How a call acquires
 
+### Explicit destination
+
+The [library prototype](resource-destinations.md#how-it-feels) has
+`scope.run(fn(s) { ... })`. Helpers can accept `s` as an ordinary value.
+They may add actions but cannot close the scope. Unlike a general
+transfer operation this never selects an existing duty by handle.
+A successful batch can be attached to a parent as a unit. Use this
+only where prompt cleanup of failed attempts matters.
+
+The price is visible in two places. A captured scope can grow the
+caller's cleanup list without a scope argument at the call site. A
+library scope's actions interleave with its own hooks, while ordinary
+defers still run at their own block exits. This makes it a useful group
+API today and leaves the unified lexical ordering question open.
+
+### Direct opener alternative
+
 Reserve **direct calls to a closed set of reviewed definitions**. Publish
 that set in the visible API, grouped in an acquisition-only module. For
 the first trial require qualified direct calls, disallow renaming or
@@ -162,6 +190,8 @@ success still costs storage. Assigning `stored` again leaves the original
 registration in place.
 
 ## One scope-exit mechanism
+
+This is the target for language support. The library group alone cannot provide it.
 
 Use source blocks, including a bare block, function body, module
 initialization, each branch or match arm (even an expression arm), each
@@ -241,7 +271,7 @@ promised public view.
 
 ## Language, provider and manual code
 
-* **Language** supplies lexical order, the closed set of deliveries,
+* **Language** supplies lexical order, a recognizable destination,
   the restriction on ordinary calls and ordinary copying. There is no
   destruction by reachability, assignment or structural recursion.
 * **Compiler** can emit a private snapshot and `defer finish(result)`
@@ -295,13 +325,16 @@ failure recovery. No sequential result establishes those properties.
 
 ## Next decision
 
-Read the [comparison and review](resource-comparison.md) and
-[scenario catalogue](resource-scenarios.md). Next test a source-aware
-closed opener for a real fallible file read against a callback-only API.
-Preserve arm and loop scopes without overlay text edits. Check indirect
-erasure through imports and generics, actual diagnostics with spans,
-unchanged acceptance across optimization and release order on both
-backends. If callbacks suffice, the closed registry itself may be
-unnecessary. If independent user factories repeatedly need to select
-a negotiated winner, test a visible factory interface against a provider
-that publishes only on success before considering general transfer.
+Compare a [block registrar](resource-destinations.md#what-this-changes-for-twinkle)
+with the direct-opener trial and callback providers. The proposed
+`scope.here()` would make the **destination** special and leave
+factories ordinary. No spelling has been chosen. Test a real fallible
+file read, conditional opening, loop control and a helper that captures
+the registrar. Require source-order interleaving with defer on both
+backends. Measure the cost of dynamic registrations against direct
+snapshots. If groups and callbacks suffice, keep this library-only.
+
+For native code, prefer private localized protocols. The [SQLite tests](resource-destinations.md#which-c-patterns-fit)
+explain why merely choosing the right scope cannot settle pointer
+retention and dependent disposal. See also the [earlier comparison](resource-comparison.md)
+and [scenario catalogue](resource-scenarios.md).
