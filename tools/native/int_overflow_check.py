@@ -13,7 +13,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import ROOT, builder, copy_of_runtime, jobs, natively, outcome
+from check import ROOT, copy_of_runtime, jobs, natively, outcome
 
 SOURCE = f'{ROOT}/boot/tests/fixtures/language/int_overflow.tw'
 # Name, what to change in twinkle.h, and what it becomes.
@@ -37,7 +37,7 @@ def main():
     args = p.parse_args()
     chosen = [m for m in MISTAKES if m is MISTAKES[0] or not args.names or any(n in m[0] for n in args.names)]
     with tempfile.TemporaryDirectory() as folder:
-        subprocess.run([builder(args.twk), 'build', SOURCE, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([args.twk, 'build', SOURCE, '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
 
         def problem(mistake):
             name, pattern, replacement = mistake

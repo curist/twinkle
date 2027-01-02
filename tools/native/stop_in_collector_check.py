@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, SHARE_SOON, builder, change_file, copy_of_runtime, included, jobs, limited, natively, not_killed, often
+from check import HERE, ROOT, SHARE_SOON, change_file, copy_of_runtime, included, jobs, limited, natively, not_killed, often
 
 WAYS = {
     'reason': 'the collector stopped, reason 7',
@@ -59,7 +59,7 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n    {problem}' if problem else ''), flush=True)
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
-        subprocess.run([builder(args.twk), 'build', f'{HERE}/parallel/stops.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([args.twk, 'build', f'{HERE}/parallel/stops.tw', '--c-files', f'{folder}/c'], check=True, stdout=subprocess.DEVNULL)
 
         def build(name, options, change=None):
             """The program, and a reason if it cannot be built."""
