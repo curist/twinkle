@@ -167,3 +167,11 @@ discarded success 4 stayed live through the later call. Once that call
 succeeded, 5 was released first. This is simpler than the baseline's
 stored resize case because neither outcome can change an existing duty.
 An Option opener is a prediction by analogy. No Option opener was compiled.
+
+The `branch` control chose the outer size before opening and used a
+separate allocation in each arm. Early return gave `+1 +3 read -3 -1`.
+Fallthrough gave `+2 +4 read -4 read -2`. Editing the imported prefix
+helper to `if n > 0 { provider.acquire(n) } else { r }` failed at
+`strict_helpers::policy` with the same dying-local diagnostic as an
+unconditional direct acquisition. No implicit promotion out of an arm
+was needed.

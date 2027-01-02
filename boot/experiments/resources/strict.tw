@@ -265,6 +265,11 @@ fn run() Result<Void, String> {
     ),
     (
       "r.prefix(n)",
+      "if n > 0 { provider.acquire(n) } else { r }",
+      "strict_helpers::policy local acquisition expires at exit",
+    ),
+    (
+      "r.prefix(n)",
       "provider.acquire(n)",
       "strict_helpers::policy local acquisition expires at exit",
     ),
