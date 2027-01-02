@@ -103,3 +103,55 @@ test "arm64 disassembly preserves branch destinations and ignores padding" {
   try assert.err_contains(instructions([(8, bytes)], text), "0x8")
   try assert.err_contains(arm64([(1, bytes)]), "aligned")
 }
+
+/// Count overlapping pairs in disassembly order, restarting at each function.
+pub fn pairs(lines: Vector<String>, lengths: Vector<Int>, top: Int?) String {
+  counts: Dict<String, Int> = Dict.new()
+  next := 0
+  total := 0
+  for length in lengths {
+    previous := ""
+    for i in 0..length {
+      line := lines[next]
+      next = .inc()
+      mnemonic := case line.index_of(" ") {
+        .Some(end) => line.slice(0, end),
+        .None => line,
+      }
+      if i > 0 {
+        pair := "${previous}  ${mnemonic}"
+        counts[pair] = counts[pair].unwrap_or(0) + 1
+        total = .inc()
+      }
+      previous = mnemonic
+    }
+  }
+  ranked := counts
+    .keys()
+    .sort_by(fn(a, b) {
+      case counts[b].unwrap().compare(counts[a].unwrap()) {
+        .Eq => a.compare(b),
+        other => other,
+      }
+    })
+  out := ["       Count  First  Second"]
+  for pair in ranked.take(top.unwrap_or(ranked.len())) {
+    count := counts[pair].unwrap()
+    number := "${count}".pad_start(12, " ")
+    out = .append("${number}  ${pair}")
+  }
+  number := "${total}".pad_start(12, " ")
+  out.append("${number}  Total").join("\n")
+}
+
+test "arm64 mnemonic pairs overlap and stop at function boundaries" {
+  lines := ["ldr x1, [x0]", "ldr w3, [x2]", "ldr w5, [x4]", "ret", "ret", "add x0, x1, x2", "ret"]
+  lengths := [4, 0, 1, 2]
+  full := pairs(lines, lengths, .None).lines().map(fn(line) { line.trim() })
+  try assert.equal(
+    full,
+    ["Count  First  Second", "2  ldr  ldr", "1  add  ret", "1  ldr  ret", "4  Total"],
+  )
+  limited := pairs(lines, lengths, .Some(1)).lines().map(fn(line) { line.trim() })
+  try assert.equal(limited, ["Count  First  Second", "2  ldr  ldr", "4  Total"])
+}

@@ -6,6 +6,7 @@ use commands.common.{exit_usage_error, get_positional}
 use commands.fix.{run_fix_command}
 use commands.fmt.{run_fmt_command}
 use commands.ir.{run_ir_command}
+use commands.ir_cli
 use commands.lint.{run_lint_command}
 use commands.lsp.{run_lsp_command}
 use commands.parse.{run_parse_command}
@@ -64,25 +65,6 @@ fix_cmd := command
     "Make the change that an editor offers at a place, such as the missing arms of a `case`",
   )
   .add_required_positional("place", "FILE:LINE or FILE:LINE:COLUMN")
-
-ir_cmd := file_command("ir", "Compile and print compiler IR")
-  .add_flag("core", "Print lowered Core IR")
-  .add_flag("mono", "Print monomorphized Core IR")
-  .add_flag("anf", "Print unoptimized ANF IR")
-  .add_flag("opt", "Print optimized ANF IR")
-  .add_flag("wat", "Print final linked WAT")
-  .add_flag("ssa", "Print optimized native SSA before instruction selection")
-  .add_flag("asm", "Print macOS arm64 assembly using clang and objdump")
-  .add_option("func", "Filter native functions by name substring")
-  .add_flag("summary", "Summarize native SSA and arm64 counts with a filtered total")
-  .add_flag("counts", "Print per-function native counts as tab-separated values")
-  .add_flag("layout", "Show arm64 function offsets, alignment, padding and body lengths")
-  .add_option("compare", "Compare current counts with a parent --counts TSV file")
-  .add_option("top", "Show the N largest functions or absolute changes, keeping full totals")
-  .add_flag("list", "With --ssa or --asm, list matching functions")
-  .add_flag("calls", "With --ssa or --asm, show only calls and tail calls")
-  .add_flag("all", "Print Core through linked WAT (native stages are explicit)")
-  .add_flag("regions", "Print the loops and vectors that use growable storage")
 
 run_cmd := command
   .make("run", "Run program; arguments after `--` are passed to it")
@@ -167,7 +149,7 @@ cli := app
     lint_cmd,
     fix_cmd,
     build_cmd,
-    ir_cmd,
+    ir_cli.file_first,
     parse_cmd,
     fmt_cmd,
     wat_cmd,
@@ -202,7 +184,11 @@ fn run_help_command(parsed: ParseResult) {
     .None
   }
 
-  println(cli.format_help(cmd))
+  if cmd == .Some("ir") {
+    println(ir_cli.help(parsed.positional.get(1)))
+  } else {
+    println(cli.format_help(cmd))
+  }
 }
 
 fn not_implemented(cmd: String, detail: String) {
@@ -291,10 +277,21 @@ fn run_command(parsed: ParseResult) {
 
 // The path of the program comes first, whatever its name is.
 argv := ["twk"].concat(proc.args().drop_first())
-case cli.parse(argv) {
+result := if argv.get(1) == .Some("ir") {
+  ir_cli.parse(argv)
+} else {
+  cli.parse(argv)
+}
+case result {
   .Ok(parsed) => run_command(parsed),
   .Err(err) => case err {
     .HelpRequested(msg) => println(msg),
-    _ => exit_usage_error(err.error_message()),
+    _ => if argv.get(1) == .Some("ir") {
+      eprintln(err.error_message())
+      eprintln(ir_cli.hint(argv))
+      proc.exit(2)
+    } else {
+      exit_usage_error(err.error_message())
+    },
   },
 }

@@ -17,7 +17,7 @@ use compiler.codegen.native.ssa_text
 use compiler.codegen.native.traces
 use compiler.pipeline.{LinkedProgram}
 
-pub type Display = { Body, List, Calls, Counts, Summary, Layout }
+pub type Display = { Body, List, Calls, Counts, Summary, Layout, Loops, Pairs }
 
 pub type Options = .{
   ssa: Bool,
@@ -35,14 +35,14 @@ type Row = .{ name: String, counts: Counts, text: String, piece: Piece? }
 fn inspect(f: Function, opts: Options) Result<Row, String> {
   selected := f.name.contains(opts.needle)
   body := opts.view == .Body or opts.view == .Calls
-  text := if selected and opts.ssa and body {
-    ssa_text.render(f, opts.view == .Calls)
-  } else {
-    ""
+  text := cond {
+    selected and opts.view == .Loops => ssa_text.loop_headers(f),
+    selected and opts.ssa and body => ssa_text.render(f, opts.view == .Calls),
+    _ => "",
   }
   piece: Piece? = .None
   instructions := 0
-  placed := body or opts.view == .Layout
+  placed := body or opts.view == .Layout or opts.view == .Pairs
   if opts.asm and (selected and opts.view != .List or placed) {
     code := try compile(f, this_machine)
     instructions = code.bytes.len() / arm64.unit
@@ -153,13 +153,19 @@ fn layout_line(start: Int, gap: Int, length: Int, name: String) String {
   "${where}  ${field(gap, 9)}  ${field(length, 10)}  ${field(length / arm64.unit, 7)}  ${name}"
 }
 
-fn assembly(placed: Placed, selected: Vector<Row>, calls: Bool) Result<String, String> {
+fn assembly(placed: Placed, selected: Vector<Row>, opts: Options) Result<String, String> {
   regions := collect row in selected {
     p := row.piece.unwrap()
     at := placed.starts[p.symbol].unwrap()
     (at, placed.bytes.slice(at, at + p.bytes.len()))
   }
   instructions := try disassemble.arm64(regions)
+
+  if opts.view == .Pairs {
+    return .Ok(
+      disassemble.pairs(instructions, selected.map(fn(row) { row.counts.instructions }), opts.top),
+    )
+  }
 
   // Indirect tail calls use the closure register. A jump table also ends in br.
   tail := "br x${address_of_call.number}"
@@ -177,7 +183,7 @@ fn assembly(placed: Placed, selected: Vector<Row>, calls: Bool) Result<String, S
       at := n * arm64.unit
       instruction := instructions[next]
       next = .inc()
-      if calls
+      if opts.view == .Calls
         and !(instruction.starts_with("bl ")
           or instruction.starts_with("blr ")
           or instruction == tail
@@ -217,6 +223,16 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     return .Err("no function whose name contains '${opts.needle}'")
   }
   case opts.view {
+    .Loops => {
+      headers := selected.map(fn(row) { row.text }).filter(fn(text) { text != "" })
+      return .Ok(
+        if headers.len() == 0 {
+          "No native SSA loops."
+        } else {
+          headers.join("\n\n")
+        },
+      )
+    },
     .List => return .Ok(selected.map(fn(row) { row.name }).join("\n")),
     .Summary => return .Ok(table(opts, selected)),
     .Counts => return .Ok(table(opts, selected)),
@@ -234,7 +250,7 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     if opts.view == .Layout {
       return .Ok(layout(placed, pieces, opts.needle))
     }
-    code := try assembly(placed, selected, opts.view == .Calls)
+    code := try assembly(placed, selected, opts)
     parts = .append("// arm64 assembly (macOS)\n${code}")
   }
   .Ok(parts.join("\n\n"))
