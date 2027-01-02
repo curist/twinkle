@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import C_RUNTIME, HERE, ROOT, copy_of_runtime, jobs, often, outcome, read_c, write_c
+from check import C_RUNTIME, ROOT, copy_of_runtime, jobs, often, outcome, read_c, write_c
 
 # A program that takes so long has failed, and no mistake counts as noticed that way.
 FAR_AWAY = 600
@@ -83,7 +83,7 @@ def main():
 
         def mistake(n):
             name, file, pattern, replacement = MISTAKES[n]
-            c, runtime = f'{folder}/c', HERE
+            c, runtime = f'{folder}/c', C_RUNTIME
             if file == PROGRAM:
                 changed = {f: re.sub(pattern, replacement, t) for f, t in texts.items()}
                 if changed == texts:

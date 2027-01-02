@@ -12,13 +12,12 @@ version that is not what the compiler expects.
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import C_RUNTIME, BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, jobs, limited, not_killed, outcome, read_c, write_c
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, jobs, limited, not_killed, outcome, read_c, write_c
 
 # Who notices a mistake, and with which message: the function that gives another answer than a simple loop, or the sanitizer of
 # `check`, where it exists. A read outside of a string changes no answer, or only by chance.
@@ -98,13 +97,8 @@ def main():
                     return None, f'the text to change is there {text.count(old)} times'
                 with open(f'{here}/twinkle_text.h', 'w') as f:
                     f.write(text.replace(old, new))
+            # The build script selects its own directory as the runtime include path.
             tool = f'{here}/build.sh'
-            if source.endswith('.c'):
-                # It finds the changed file where it finds the others. Nothing else has it, so the runtime is the real one, and
-                # only this file is compiled for each mistake.
-                os.makedirs(f'{here}/system')
-                shutil.copy(source, f'{here}/system')
-                source, tool = f'{here}/system/{os.path.basename(source)}', f'{C_RUNTIME}/build.sh'
             built = subprocess.run([tool, source, '-o', f'{here}/program', *options], capture_output=True, text=True)
             return (None, built.stderr[:2000]) if built.returncode else (f'{here}/program', None)
 
