@@ -1,0 +1,105 @@
+//! Disassemble the placed arm64 code selected by twk ir. Keep original offsets so
+//! branches and page-relative operands still refer to the rest of the image.
+
+use @std.fs
+use @std.proc
+use @std.testing.assert
+
+fn output(folder: String, words: Vector<String>) Result<String, String> {
+  cmd := proc.command(words)
+  cmd.folder = folder
+  cmd.env["LC_ALL"] = "C"
+  done := try cmd
+    .run()
+    .map_err(fn(why) {
+      "twk ir --asm requires clang and objdump with arm64 support. Cannot start ${words[0]}: ${why}"
+    })
+  if done.exit_code != 0 {
+    return .Err("${words[0]} failed while disassembling arm64 code: ${done.stderr.trim()}")
+  }
+  .Ok(done.stdout)
+}
+
+fn word(bytes: Vector<Byte>, i: Int) Int {
+  bytes[i].to_int()
+    | bytes[i + 1].to_int() << 8 | bytes[i + 2].to_int() << 16 | bytes[i + 3].to_int() << 24
+}
+
+// objdump skips long runs of zero bytes and may print short gaps as instructions.
+// Match by address so that neither changes the number of rows in a selected function.
+fn instructions(regions: Vector<(Int, Vector<Byte>)>, text: String) Result<Vector<String>, String> {
+  lines := text.lines()
+  next := 0
+  out: Vector<String> = []
+  for region in regions {
+    (start, bytes) := region
+    for i in 0..bytes.len() / 4 {
+      if word(bytes, i * 4) == 0 {
+        out = .append("udf #0x0")
+        continue
+      }
+      at := (start + 4 * i).to_hex()
+      prefix := "${at}:"
+      for next < lines.len() and !lines[next].trim_start().starts_with(prefix) {
+        next = .inc()
+      }
+      if next == lines.len() {
+        return .Err("objdump did not report the arm64 instruction at 0x${at}")
+      }
+      line := lines[next].trim_start().strip_prefix(prefix).unwrap().trim().replace("\t", " ")
+      next = .inc()
+
+      // The only symbol in the temporary object is the assembler's section label.
+      case line.index_of(" <ltmp") {
+        .Some(end) => line = .slice(0, end),
+        .None => {},
+      }
+      out = .append(line)
+    }
+  }
+  .Ok(out)
+}
+
+/// One line per word in the selected functions, in increasing address order.
+pub fn arm64(regions: Vector<(Int, Vector<Byte>)>) Result<Vector<String>, String> {
+  if regions.len() == 0 {
+    return .Ok([])
+  }
+  source := [".text"]
+  for region in regions {
+    (at, bytes) := region
+    if at % 4 != 0 or bytes.len() % 4 != 0 {
+      return .Err("arm64 instructions must be aligned to four bytes")
+    }
+    source = .append(".org ${at}")
+    for i in 0..bytes.len() / 4 {
+      source = .append(".inst ${word(bytes, i * 4)}")
+    }
+  }
+  folder := try fs
+    .make_temp_dir()
+    .map_err(fn(e) {
+      "${e}"
+    })
+  defer fs.remove_all(folder)
+  try fs
+    .write_text("${folder}/code.s", source.join("\n") + "\n")
+    .map_err(fn(e) {
+      "${e}"
+    })
+  _ := try output(
+    folder,
+    ["clang", "-target", "arm64-apple-macos", "-march=armv8.5-a", "-c", "code.s", "-o", "code.o"],
+  )
+  text := try output(folder, ["objdump", "-d", "--mattr=+v8.5a", "--no-show-raw-insn", "code.o"])
+  instructions(regions, text)
+}
+
+test "arm64 disassembly preserves branch destinations and ignores padding" {
+  bytes := "abcd".utf8_bytes()
+  text := "00000000 <ltmp0>:\n  0: udf #0x0\n  4: bl\t0x10 <ltmp0+0x10>\n  ...\n  10: ret\n"
+  lines := try instructions([(4, bytes), (16, bytes)], text)
+  try assert.equal(lines, ["bl 0x10", "ret"])
+  try assert.err_contains(instructions([(8, bytes)], text), "0x8")
+  try assert.err_contains(arm64([(1, bytes)]), "aligned")
+}

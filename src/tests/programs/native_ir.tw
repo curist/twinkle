@@ -1,0 +1,43 @@
+use @std.testing.assert
+
+use commands.native_ir
+use commands.native_ir.{Options}
+use compiler.pipeline
+use tests.helpers.programs
+
+test "native IR filters the same functions for SSA, instruction counts and totals" {
+  program := pipeline.link(try programs.compile_native("println(42)"))
+  opts := Options.{ ssa: true, asm: true, needle: "start of the program", view: .Counts }
+  counts := try native_ir.render(program, opts)
+  try assert.str_contains(counts, "SSA ops\tarm64 insns\tFunction")
+  rows := counts.lines().drop(1)
+  try assert.ok(rows.len() > 0, "missing entry function")
+  ssa := 0
+  arm := 0
+  for line in rows {
+    fields := line.split("\t")
+    try assert.str_contains(fields[2], opts.needle)
+    ssa = ssa + Int.from_string(fields[0]).unwrap()
+    arm = arm + Int.from_string(fields[1]).unwrap()
+  }
+  try assert.ok(ssa > 0 and arm > 0, "missing generated instructions")
+  opts.view = .Summary
+  summary := try native_ir.render(program, opts)
+  total := summary.lines().last().unwrap().split(" ").filter(fn(s) { s != "" })
+  try assert.equal(total[2], "${ssa}")
+  try assert.equal(total[3], "${arm}")
+  try assert.equal(total[4], "Total")
+  opts.asm = false
+  opts.view = .Body
+  text := try native_ir.render(program, opts)
+  try assert.str_contains(text, "fn start of the program")
+  try assert.str_contains(text, "block 0(")
+  try assert.equal(text.lines().filter(fn(line) { line.starts_with("    ") }).len(), ssa)
+  opts.view = .Calls
+  calls := try native_ir.render(program, opts)
+  try assert.ok(!calls.contains("block 0("), "unexpected block in calls")
+  opts.view = .List
+  try assert.equal((try native_ir.render(program, opts)).lines().len(), rows.len())
+  opts.needle = "no_such_function"
+  try assert.err_contains(native_ir.render(program, opts), "no function")
+}

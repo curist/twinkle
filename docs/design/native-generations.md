@@ -105,6 +105,37 @@ compare with round zero. Keep the two kinds of counts separate.
   The whole AWFY process weights cases by work. A per-case timing geometric
   mean weights them equally. Check individual cases when the two disagree.
 
+### Inspect one native program
+
+Use `twk ir` to inspect a candidate without running the program. For example,
+start with the AWFY table, then narrow both views to the same function.
+
+```sh
+file=examples/performance/native/awfy.tw
+target/twk ir "$file" --summary
+target/twk ir "$file" --summary --func bubble::
+target/twk ir "$file" --ssa --asm --func bubble::bubble
+target/twk ir "$file" --asm --calls --func bubble::bubble
+target/twk ir "$file" --counts > awfy.tsv
+```
+
+`--summary` totals the matching functions. `--counts` prints tab-separated
+rows without a total for scripts. Both show SSA operations and arm64
+instructions by default. Add `--ssa` or `--asm` to select one stage.
+Each SSA block has one terminator, so SSA operations equal steps plus
+blocks. The arm64 column counts words in the encoded function, including
+its prologue and epilogue. It excludes C stubs and data.
+
+Use `--ssa --list` to find names after inlining. The substring filter
+applies to native functions only. SSA shows the input to instruction
+selection. Assembly uses the original addresses after placement, with
+symbolic annotations for references. Printing assembly, including
+`--asm --calls`, uses Clang and LLVM objdump with macOS arm64 support.
+Counting and listing need neither tool. Native stages are explicit even
+with `--all`. The default `twk ir` view remains optimized ANF.
+
+### Compare saved images
+
 Use [machine_code_cycles.py](../../tools/bench/native/machine_code_cycles.py)
 with a fresh shared directory per series. Run each `--keep` in its own
 worktree with the corresponding compiler. The first snapshot freezes the

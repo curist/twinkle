@@ -3,6 +3,7 @@
 use @std.proc
 
 use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
+use commands.native_ir
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
 use compiler.builder_region_fact as region_fact
@@ -205,10 +206,68 @@ pub fn render_regions(artifacts: PipelineArtifacts) String {
   )
 }
 
+fn native_options(parsed: ParseResult) native_ir.Options? {
+  formats := ["counts", "summary", "calls", "list"].filter(fn(name) { parsed.has_flag(name) })
+  if formats.len() > 1 {
+    exit_usage_error("ir: choose only one of --counts, --summary, --calls and --list")
+  }
+  ssa := parsed.has_flag("ssa")
+  asm := parsed.has_flag("asm")
+  both := (parsed.has_flag("summary") or parsed.has_flag("counts")) and !ssa and !asm
+  if !ssa and !asm and !both {
+    if formats.len() > 0 or parsed.get_option("func").is_some() {
+      exit_usage_error("ir: use --ssa, --asm, --counts or --summary to inspect native functions")
+    }
+    return .None
+  }
+  if parsed.has_flag("regions") {
+    exit_usage_error("ir: --regions cannot be combined with native inspection")
+  }
+  .Some(
+    .{
+      ssa: ssa or both,
+      asm: asm or both,
+      needle: parsed.get_option("func").unwrap_or(""),
+      view: case formats.first().unwrap_or("") {
+        "counts" => .Counts,
+        "summary" => .Summary,
+        "list" => .List,
+        "calls" => .Calls,
+        _ => .Body,
+      },
+    },
+  )
+}
+
+fn print_native(file: String, options: native_ir.Options, warnings: Bool) {
+  artifacts := case pipeline.compile_entry_path_native(file) {
+    .Ok(done) => done,
+    .Err(err) => {
+      eprintln(format_compile_error(err))
+      proc.exit(1)
+    },
+  }
+  if warnings {
+    print_warnings(artifacts.warnings)
+  }
+  case native_ir.render(pipeline.link(artifacts), options) {
+    .Ok(text) => println(text),
+    .Err(problem) => {
+      eprintln("ir: ${problem}")
+      proc.exit(1)
+    },
+  }
+}
+
 pub fn run_ir_command(parsed: ParseResult) {
   file := case get_positional(parsed, 0, "file") {
     .Ok(path) => path,
     .Err(msg) => exit_usage_error(msg),
+  }
+  native := native_options(parsed)
+  if native.is_some() and !has_any_ir_flag(parsed) {
+    print_native(file, native.unwrap(), true)
+    return
   }
   forms := case pipeline.compile_entry_path_forms(file) {
     .Ok(result) => result,
@@ -249,5 +308,9 @@ pub fn run_ir_command(parsed: ParseResult) {
 
   if should_show_ir(parsed, "wat") {
     first = print_ir_stage("Linked WAT", pipeline.link(artifacts).emit_wat(), first)
+  }
+  case native {
+    .Some(options) => print_native(file, options, false),
+    .None => {},
   }
 }
