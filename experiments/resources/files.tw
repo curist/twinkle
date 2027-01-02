@@ -1,0 +1,70 @@
+// Hand expansion of a registration at each fallible acquisition.
+// This file is trusted code because today's Buffer still exposes free.
+use @std.buffer.{Buffer}
+use @std.fs
+use @std.fs.{FsError}
+
+type Read = Result<Buffer, FsError>
+
+fn finish(r: Read, trace: Cell<String>) {
+  case r {
+    .Ok(b) => {
+      b.free()
+      _ := trace.update(fn(s) { s + "-${b.len()} " })
+    },
+    .Err(_) => {},
+  }
+}
+
+fn copy(src: String, other: String, dst: String, trace: Cell<String>) Result<Vector<Byte>, FsError> {
+  result := fs.read_buffer(src)
+  defer finish(result, trace)
+  b := try result
+  defer trace.update(fn(s) { s + "read${b.get_u8(0).to_int()} " })
+  second := fs.read_buffer(other)
+  defer finish(second, trace)
+  _ := try second
+  _ := try second
+  try fs.write_buffer(dst, b)
+  .Ok(b.to_bytes())
+}
+
+fn run() Void!FsError {
+  dir := try fs.make_temp_dir()
+  defer fs.remove_all(dir)
+  a := "${dir}/a"
+  b := "${dir}/b"
+  out := "${dir}/out"
+  missing := "${dir}/missing"
+  try fs.write_text(a, "A")
+  try fs.write_text(b, "BC")
+  trace := Cell.new("")
+  for (src, other, dst, expected) in [
+    (missing, b, out, ""),
+    (a, missing, out, "read65 -1 "),
+    (a, b, "${missing}/out", "-2 read65 -1 "),
+    (a, b, out, "-2 read65 -1 "),
+  ] {
+    result := copy(src, other, dst, trace)
+    if trace.get() != expected {
+      error("cleanup: ${trace.get()}")
+    }
+    case result {
+      .Err(_) => if fs.exists(out) or src == a and other == b and dst == out {
+        error("unexpected failure")
+      },
+      .Ok(bytes) => if src != a
+        or other != b
+        or dst != out
+        or bytes != try fs.read_bytes(out)
+        or bytes != try fs.read_bytes(a) {
+        error("copy")
+      },
+    }
+    println("exit [${trace.get()}]")
+    trace.set("")
+  }
+  .Ok
+}
+
+try run()
