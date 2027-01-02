@@ -116,6 +116,11 @@ broad suite, including the boot compiler and JS tests.
 The fast set in `make iterate` is `boot/tests/library`, `boot/compiler`, `boot/lib`,
 `boot/tests/language`, `boot/tests/compiler`, and `boot/tests/programs/open_results.tw`.
 
+Linux is verified in GitHub Actions, not here: a branch named `ci/*` or a pull request
+runs the native checks on `ubuntu-26.04` and `ubuntu-26.04-arm`. There is no local
+container or emulated Linux run, and none should be added. Only the macOS arm64
+machine-code checks need this machine.
+
 ### Implementation focus
 - The boot compiler in `boot/` is the implementation; put new compiler features, optimizations, and CLI behavior there.
 - `target/twk` is the normal compiler for day-to-day work; `tools/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
