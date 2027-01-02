@@ -126,7 +126,27 @@ fn retry(mode: Mode, t: Trace) {
   }
 }
 
+// Negative control. Even a fresh, occupied slot can be the wrong one.
+// Confine the damage to these test allocations and close both on exit.
+fn wrong_slot(mode: Mode, t: Trace) {
+  first := mode.slot()
+  defer first.close()
+  a := make(mode, first, t)
+  second := mode.slot()
+  defer second.close()
+  b := make(mode, second, t)
+  next := a.reserve(9, second, mode, t, false).unwrap()
+  if b.buf.write(0, 0) or !a.buf.write(0, 0) or !next.buf.write(0, 0) {
+    error("expected misdirected release")
+  }
+}
+
 pub fn exercise(mode: Mode) {
+  negative := region.trace()
+  wrong_slot(mode, negative)
+  if negative.live.get() != 0 {
+    error("negative control leaked")
+  }
   rollback := region.trace()
   retry(mode, rollback)
   if rollback.events.get() != "+8 +64 -64 +64 -8 -64 " {

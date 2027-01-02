@@ -9,20 +9,26 @@ fn check(ok: Bool, why: String) {
   }
 }
 
-fn aliases(t: region.Trace) {
-  dest := cleanup.empty()
+fn across_callback(view: region.Window, callback: fn() Bool) {
+  check(view.read(0).unwrap() == 42, "borrow across handoff")
+  check(callback(), "callback close")
+  check(view.read(0).is_none(), "must recheck after callback")
+}
+
+fn aliases(mode: cleanup.Mode, t: region.Trace) {
+  dest := mode.slot()
   defer dest.close()
-  src := cleanup.empty()
+  src := mode.slot()
   defer src.close()
   a := region.acquire(src, 16, t)
   alias := a.prefix(8)
   view := alias.window().sub(2, 5)
   check(a.write(2, 42), "write")
   check(src.transfer(dest) and !src.transfer(dest) and !src.release(), "handoff")
-  check(view.read(0).unwrap() == 42, "borrow across handoff")
   close := fn() { dest.release() }
-  check(close() and !close(), "callback close")
-  other := cleanup.empty()
+  across_callback(view, close)
+  check(!close(), "second close")
+  other := mode.slot()
   defer other.close()
   b := region.acquire(other, 16, t)
   println("address reused: ${a.same_address(b)}")
@@ -32,10 +38,10 @@ fn aliases(t: region.Trace) {
 
 cleanup.entries(.Armed)
 cleanup.entries(.Generation)
-t := region.trace()
-aliases(t)
-check(t.events.get() == "+16 -16 +16 -16 ", "alias trace")
 for mode in [cleanup.Mode.Direct, .Armed, .Generation] {
+  t := region.trace()
+  aliases(mode, t)
+  check(t.events.get() == "+16 -16 +16 -16 ", "alias trace")
   scenarios.run(mode)
   encoder.exercise(mode)
 }

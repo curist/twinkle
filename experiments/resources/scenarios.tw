@@ -59,6 +59,8 @@ fn call(mode: Mode, t: Trace, fail: Bool) Int? {
   consume(mode, src, t, try prepare(fail))
 }
 
+type Pair = .{ left: Region, right: Region }
+
 fn pair(mode: Mode, t: Trace, first: Slot, second: Slot, fail: Bool) (Region, Region)? {
   a := mode.slot()
   defer a.close()
@@ -68,9 +70,11 @@ fn pair(mode: Mode, t: Trace, first: Slot, second: Slot, fail: Bool) (Region, Re
   defer b.close()
   y := region.acquire(b, 5, t)
 
+  record := Pair.{ left: x, right: y }
+
   // Distinct empty destinations by construction at the call site.
   check(a.transfer(first) and b.transfer(second), "pair")
-  .Some((x, y))
+  .Some((record.left, record.right))
 }
 
 fn swapped(mode: Mode, t: Trace, fail: Bool) {
