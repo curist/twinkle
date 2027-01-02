@@ -2,8 +2,9 @@
 
 ## Brief for the agent
 
-Improve Twinkle's [direct native code generator](../plans/machine-code.md) on arm64
-macOS. **Aim to beat LLVM `-O2` on execution time while keeping `twk run` fast.**
+**Prioritize the time it takes the compiler to rebuild itself.** On arm64
+macOS, investigate both the [direct native generator](../plans/machine-code.md)
+and the work the compiler does when building a program. Keep `twk run` fast.
 Preserve the behavior of Twinkle programs.
 
 Choose where to start and how to work. The [compiler architecture itself](#experimenting-with-the-pipeline)
@@ -101,6 +102,32 @@ alone says little about execution time. A switch in an experiment driver
 is enough to compare alternatives without adding a production CLI option.
 
 ## Performance goal
+
+Select a parent by repeatable wall time for the native compiler rebuild
+used by `make iterate`. Measure the Wasm self-build separately. Use AWFY,
+typechecking, startup and independent programs to catch regressions. An
+AWFY improvement alone cannot establish a faster compiler rebuild.
+
+Consider three ways to shorten the build. Identify which one the experiment
+targets and which measurements could disprove the explanation.
+
+| Approach | Example | Evidence to check |
+|---|---|---|
+| Eliminate work | Share analysis between passes or skip unused output | Work avoided, retired instructions and elapsed time |
+| Parallelize independent work | Prepare generated files concurrently | Elapsed time, total cycles, worker count and single-worker behavior |
+| Improve generated code | Combine adjacent memory operations | Emitted instructions, retired instructions, cycles and elapsed time |
+
+In round 27, [preparing generated C files](../../src/lib/native/build.tw)
+in parallel cut the median paired warm rebuild time by 14.8% on an Apple
+M4. All twelve pairs improved. Retired instructions rose 0.05% and cycles
+rose 1.81%. Overlapping independent work shortened the wait even with
+slightly higher aggregate CPU cost. The measurement covered a warm object
+cache. It says little about a cold build or a machine with no idle cores.
+
+Follow the [self-build protocol](native-generations.md#measure-self-compilation)
+before promoting a change.
+
+### Broader comparison with LLVM
 
 Use the same Twinkle sources through the direct generator and through Twinkle's
 C backend with Clang at `-O2`, including normal inlining. Pin the source revision,

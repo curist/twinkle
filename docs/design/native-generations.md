@@ -90,6 +90,38 @@ baseline occasionally to catch gradual regressions. A new upstream compiler
 revision starts a new comparison. Replay the candidate on it and compare with
 that revision unchanged before attributing any gain.
 
+## Measure self-compilation
+
+Start each trial in its own worktree with the latest selected compiler.
+Retain a copy of the parent for comparison. Build both versions with the
+same toolchain and point them at one frozen compiler source tree. For
+each pair, run the following commands with each compiler in turn. Use
+the same output paths for both, outside the source tree.
+
+```sh
+"$compiler" build "$source/src/main.tw" --native --verbose -o "$out/twk"
+"$compiler" build "$source/src/main.tw" -o "$out/compiler.wasm"
+```
+
+Warm the native object cache before timing. Check the verbose report on
+every run and separate cache misses from warm samples. A warm rebuild
+still emits C, looks up objects and links the executable. Track cold
+builds separately. Verify outputs against a reference outside the timed
+interval. Use identical filenames because executable metadata can depend
+on the path. Record the compiler revision, target, worker and job limits,
+cache state and the exact commands.
+
+Run one timed process at a time and alternate which compiler runs first.
+Save each elapsed time, cycle count and retired instruction count alongside
+its launch order. Report each version's median and range, the median of
+the paired percentage changes and how often the candidate won. If the
+same binary varies more than the gain, repeat in a different order.
+Use phase timings to investigate the cause outside the scored runs.
+
+For parallel changes, check output order, diagnostics and serial execution.
+A lower wall time can justify higher aggregate CPU use. State the tradeoff
+and check whether it is worthwhile for the [performance goal](native-policies.md#performance-goal).
+
 ## Count instructions between rounds
 
 Use the same AWFY harness and compiler source throughout a series. Record
@@ -103,7 +135,7 @@ compare with round zero. Keep the two kinds of counts separate.
   A loop body counts once, even if it never runs.
 - **Retired instructions** measure work done on a fixed input. With live runs
   enabled, record them alongside cycles for AWFY, typechecking the compiler
-  and building it to Wasm. Include the launcher, runtime, GC and warmup.
+  and rebuilding it as a native executable and as Wasm. Include the launcher, runtime, GC and warmup.
   The whole AWFY process weights cases by work. A per-case timing geometric
   mean weights them equally. Check individual cases when the two disagree.
 
