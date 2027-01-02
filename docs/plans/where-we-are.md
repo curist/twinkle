@@ -13,8 +13,9 @@ Its complete run was stopped before the end. The linter, the examples in the doc
 | What | State |
 | --- | --- |
 | Random programs, and the mistake "an error of the library has no text" | The tests were wrong. Fixed on `no-deno`, and these two were tried again |
-| `costs` | 10 rows are above their limits, and one more passed narrowly. The causes are known: the source grew, and round-7 features cost more for each unit of source, above all the arguments of calls that the compiler and the language server keep, the scans of a completion, and other work on each node. The rows of the language server also move with the length of the temporary path of the check. Fix the regressions first, then raise the limits for what is growth |
 | Not run | `suite`, `make check-stage0`, `make seed-test`, Linux |
+
+The cost check is back within its limits: the fixes in `compiler-cost` and `completion-cost` recovered per-node work, completion scans and the server's memory, and `cost-limits` raised the remaining limits for source and feature growth: two runtime files, the larger compiler, and the larger file that the server edits.
 
 ## Next, in this order
 
