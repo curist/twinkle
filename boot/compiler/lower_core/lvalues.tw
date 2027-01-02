@@ -141,7 +141,7 @@ fn starts_from_target(value: Expr, target: Expr) Bool {
 
   for true {
     case cur.kind {
-      .Call(callee, _) => cur = callee,
+      .Call(callee, _, _) => cur = callee,
       .Field(base, _) => cur = base,
       .Index(base, index) => {
         if index.id == target_index {

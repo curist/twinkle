@@ -511,7 +511,7 @@ pub fn suite() runner.Suite {
         case mod.items[1] {
           .Function(f) => case f.body.tail {
             .Some(call_expr) => case call_expr.kind {
-              .Call(callee, args) => assert.ok(
+              .Call(callee, _, _) => assert.ok(
                 call_expr.id != callee.id,
                 "call expr and callee should have different ids",
               ),
@@ -884,7 +884,7 @@ pub fn suite() runner.Suite {
         case parsed.value.items[1] {
           .Function(f) => case f.body.tail {
             .Some(call_expr) => case call_expr.kind {
-              .Call(callee, _) => {
+              .Call(callee, _, _) => {
                 call_has := result.type_map.has(call_expr.id)
                 callee_has := result.type_map.has(callee.id)
                 try assert.ok(call_has, "call expr type not found in type_map")

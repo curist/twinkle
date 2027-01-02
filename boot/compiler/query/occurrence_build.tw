@@ -14,8 +14,9 @@
 //! checker type map are a later refinement (Phase 3b).
 
 use compiler.ast.{
-  Argument, Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module,
-  Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
+  Block, CollectExpr, Expr, ExternFunctionDecl, ForStmt, FunctionDecl, ImportItem, Module,
+  NamedArgument, Pattern, RecordEntry, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl,
+  named_argument_at,
 }
 use compiler.catch_alls.{catch_alls}
 use compiler.check_result.{CheckResult, MethodCallInfo}
@@ -430,11 +431,11 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
     .Unary(_, e) => ctx.walk_expr(b, env, e),
     .Binary(.Assign, target, value) => ctx.walk_expr(ctx.walk_target(b, env, target), env, value),
     .Binary(_, l, r) => ctx.walk_expr(ctx.walk_expr(b, env, l), env, r),
-    .Call(callee, args) => {
+    .Call(callee, args, names) => {
       b = ctx.walk_expr(b, env, callee)
 
-      for a in args {
-        b = ctx.walk_argument(b, env, callee, a)
+      for value, at in args {
+        b = ctx.walk_argument(b, env, callee, value, named_argument_at(names, at))
       }
 
       b
@@ -535,10 +536,10 @@ fn walk_expr(ctx: Ctx, b: Builder, env: Env, expr: Expr) Builder {
 }
 
 // The name is a use of the parameter. One that stands for the value too is a use of both.
-fn walk_argument(ctx: Ctx, b: Builder, env: Env, callee: Expr, arg: Argument) Builder {
-  name := case arg.name {
+fn walk_argument(ctx: Ctx, b: Builder, env: Env, callee: Expr, value: Expr, named: NamedArgument?) Builder {
+  name := case named {
     .Some(name) => name,
-    .None => return ctx.walk_expr(b, env, arg.value),
+    .None => return ctx.walk_expr(b, env, value),
   }
 
   case ctx.parameter_key(callee, name.text) {
@@ -548,15 +549,15 @@ fn walk_argument(ctx: Ctx, b: Builder, env: Env, callee: Expr, arg: Argument) Bu
       } else {
         .Reference
       }
-      b = ctx.add_occ(b, key, name.text, .Parameter, role, name.span, .None)
+      b = ctx.add_occ(b, key, name.text, .Parameter, role, name.name_span, .None)
     },
     .None => {},
   }
 
   if name.is_short {
-    ctx.ref_value(b, env, name.text, .Shorthand, name.span, .Some(arg.value.id))
+    ctx.ref_value(b, env, name.text, .Shorthand, name.name_span, .Some(value.id))
   } else {
-    ctx.walk_expr(b, env, arg.value)
+    ctx.walk_expr(b, env, value)
   }
 }
 

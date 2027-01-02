@@ -59,7 +59,10 @@ fn fields_at(snap: SemanticSnapshot, offset: Int, source: String) Vector<OpenFie
 pub fn default_text(snap: SemanticSnapshot, function: FunctionId) String? {
   checked := try snap.cache.last_checked(snap.canonical_path)
   docs := try checked.docs[function.module]
-  docs.defaults[function.name]
+  case docs.defaults {
+    .Some(found) => found[function.name],
+    .None => .None,
+  }
 }
 
 // ── The innermost literal around a place ────────────────────────────

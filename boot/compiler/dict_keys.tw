@@ -7,9 +7,7 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{
-  Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, argument_values, type_param_names,
-}
+use .ast.{Block, Expr, Item, Module, Param, RecordEntry, Stmt, TypeExpr, type_param_names}
 use .field_defaults.{all_functions}
 use .function_id.{FunctionId}
 use .mono_type.{MonoType, TypeId}
@@ -440,8 +438,7 @@ fn keys_in_expr(typed: TypedModule, found: Inferred, expr: Expr) Inferred {
 
   case expr.kind {
     // The type of a function shows what the call makes of it, so the call counts instead.
-    .Call(callee, arguments) => {
-      args := argument_values(arguments)
+    .Call(callee, args, _) => {
       is_source = typed.names_generic(callee)
       operands := case callee.kind {
         .Field(base, _) => [base].concat(args),

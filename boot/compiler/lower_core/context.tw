@@ -46,7 +46,7 @@ pub type LowerCtx = .{
   current_fn: String,
   unnamed_functions: Int,
   method_calls: Dict<Int, MethodCallInfo>,
-  argument_orders: Dict<Int, Vector<Int>>,
+  argument_orders: Dict<Int, Vector<Int>>?,
   interpolations: Dict<Int, MethodCallInfo>,
   iterable_lowering: Dict<Int, IterableLoweringInfo>,
   never_returning: Dict<Int, MonoType>,

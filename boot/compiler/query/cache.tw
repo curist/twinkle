@@ -16,7 +16,7 @@
 
 use compiler.ast
 use compiler.check_result.{CheckResult}
-use compiler.field_defaults.{field_defaults}
+use compiler.field_defaults.{field_defaults, has_field_default}
 use compiler.imports.{DependencyPlan}
 use compiler.lower_core
 use compiler.query.interface.{ModuleInterface, OwnType}
@@ -42,8 +42,8 @@ pub type Checked = .{ parsed: ParsedModule, typed: CheckResult, docs: Dict<Strin
 /// The comment on a module, and those on its types. Functions have theirs in the signature.
 pub type ModuleDocs = .{
   module: String?,
-  types: Dict<String, String>,
-  defaults: Dict<String, String>,
+  types: Dict<String, String>?,
+  defaults: Dict<String, String>?,
 }
 
 pub type StageKind = { Parsed, Resolved, Typed, Lowered }
@@ -495,23 +495,29 @@ pub fn put_parsed(store: Store, module: String, key: Int, value: ParsedModule) S
 
 fn docs_of(parsed: ParsedModule) ModuleDocs {
   module := parsed.module
-  types: Dict<String, String> = Dict.new()
-  defaults: Dict<String, String> = Dict.new()
+  types: Dict<String, String>? = .None
+  defaults: Dict<String, String>? = .None
 
   for item in module.items {
     case item {
       .Type(decl) => {
         case decl.doc {
-          .Some(doc) => types[decl.name] = doc,
+          .Some(doc) => types = match_types(types, decl.name, doc),
           .None => {},
         }
 
-        for d in field_defaults(decl) {
-          text := parsed.source.slice(d.body.span.start(), d.body.span.end())
-          defaults[d.function] = if text.contains("\n") {
-            ".."
-          } else {
-            text
+        if has_field_default(decl) {
+          for d in field_defaults(decl) {
+            text := parsed.source.slice(d.body.span.start(), d.body.span.end())
+            defaults = match_defaults(
+              defaults,
+              d.function,
+              if text.contains("\n") {
+                ".."
+              } else {
+                text
+              },
+            )
           }
         }
       },
@@ -520,6 +526,34 @@ fn docs_of(parsed: ParsedModule) ModuleDocs {
   }
 
   .{ module: module.doc, types, defaults }
+}
+
+fn match_types(types: Dict<String, String>?, name: String, doc: String) Dict<String, String>? {
+  case types {
+    .Some(found) => {
+      found[name] = doc
+      .Some(found)
+    },
+    .None => {
+      found: Dict<String, String> = Dict.new()
+      found[name] = doc
+      .Some(found)
+    },
+  }
+}
+
+fn match_defaults(defaults: Dict<String, String>?, name: String, text: String) Dict<String, String>? {
+  case defaults {
+    .Some(found) => {
+      found[name] = text
+      .Some(found)
+    },
+    .None => {
+      found: Dict<String, String> = Dict.new()
+      found[name] = text
+      .Some(found)
+    },
+  }
 }
 
 pub fn get_resolved(store: Store, module: String, key: Int) Lookup<resolver.ResolveResult> {

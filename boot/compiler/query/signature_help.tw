@@ -89,7 +89,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) Expr? {
     )
     .or_else(fn() {
       case expr.kind {
-        .Call(callee, _) => if offset > callee.span.end() {
+        .Call(callee, _, _) => if offset > callee.span.end() {
           .Some(callee)
         } else {
           .None

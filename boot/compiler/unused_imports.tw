@@ -9,7 +9,7 @@ use lib.source.span.{Span}
 
 use .ast.{
   Block, Expr, FunctionDecl, ImportItem, Module, Param, Pattern, RecordEntry, Stmt, TypeDecl,
-  TypeExpr, TypeParam, TypePath, UseDecl, argument_values,
+  TypeExpr, TypeParam, TypePath, UseDecl,
 }
 
 // ── Edit types ─────────────────────────────────────────────────────
@@ -178,7 +178,7 @@ fn is_plain_value(expr: Expr) Bool {
     .Variant(_, args) => args.all(is_plain_value),
     .Record(entries) => are_plain_entries(entries),
     .NamedRecord(_, entries) => are_plain_entries(entries),
-    .Call(callee, args) => is_variant_name(callee) and argument_values(args).all(is_plain_value),
+    .Call(callee, args, _) => is_variant_name(callee) and args.all(is_plain_value),
     _ => false,
   }
 }
@@ -475,11 +475,11 @@ fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
       collect_used_names_expr(r, used)
       collect_used_names_expr(l, used)
     },
-    .Call(callee, args) => {
+    .Call(callee, args, _) => {
       collect_used_names_expr(callee, used)
 
-      for a in args {
-        collect_used_names_expr(a.value, used)
+      for arg in args {
+        collect_used_names_expr(arg, used)
       }
     },
     .Field(base, name) => {
@@ -744,10 +744,7 @@ test "check_unused_imports: field access through module alias does not suppress 
     span: span.new(0, 0, 20),
   }
   call_expr := dummy_expr(
-    .Call(
-      dummy_expr(.Field(dummy_expr(.Ident("bar")), "remove")),
-      [dummy_expr(.Ident("x")).unnamed_argument()],
-    ),
+    .Call(dummy_expr(.Field(dummy_expr(.Ident("bar")), "remove")), [dummy_expr(.Ident("x"))], .None),
   )
   module := Module.{
     doc: .None,
@@ -781,7 +778,8 @@ test "check_unused_imports: inherent method call does not suppress unused select
   call_expr := dummy_expr(
     .Call(
       dummy_expr(.Field(dummy_expr(.Ident("p")), "translate")),
-      [dummy_expr(.IntLit(1)).unnamed_argument(), dummy_expr(.IntLit(2)).unnamed_argument()],
+      [dummy_expr(.IntLit(1)), dummy_expr(.IntLit(2))],
+      .None,
     ),
   )
   module := Module.{
@@ -814,8 +812,9 @@ test "check_unused_imports: inherent method on complex expr does not suppress un
   // get_items().transform()
   call_expr := dummy_expr(
     .Call(
-      dummy_expr(.Field(dummy_expr(.Call(dummy_expr(.Ident("get_items")), [])), "transform")),
+      dummy_expr(.Field(dummy_expr(.Call(dummy_expr(.Ident("get_items")), [], .None)), "transform")),
       [],
+      .None,
     ),
   )
   module := Module.{
@@ -842,9 +841,7 @@ test "check_unused_imports: bare call to imported function is not flagged" {
     items: .Some([make_value_item("translate")]),
     span: span.new(0, 0, 30),
   }
-  call_expr := dummy_expr(
-    .Call(dummy_expr(.Ident("translate")), [dummy_expr(.Ident("p")).unnamed_argument()]),
-  )
+  call_expr := dummy_expr(.Call(dummy_expr(.Ident("translate")), [dummy_expr(.Ident("p"))], .None))
   module := Module.{
     doc: .None,
     items: [
@@ -884,7 +881,7 @@ test "check_unused_imports: unused selective item returns edit info" {
   }
 
   // Module that uses `used_fn` but not `unused_fn`
-  call_expr := dummy_expr(.Call(dummy_expr(.Ident("used_fn")), []))
+  call_expr := dummy_expr(.Call(dummy_expr(.Ident("used_fn")), [], .None))
   module := Module.{
     doc: .None,
     items: [Item.Use(decl), Item.Stmt(Stmt.Expr(ExprStmt.{ expr: call_expr, span: dummy_span() }))],

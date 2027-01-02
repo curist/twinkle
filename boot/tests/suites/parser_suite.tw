@@ -1030,7 +1030,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() Int { foo(1, 2) }")
 
         case expr.kind {
-          .Call(callee, args) => {
+          .Call(callee, args, _) => {
             try assert_expr_kind(callee, "Ident")
             assert.equal(args.len(), 2)
           },
@@ -1072,7 +1072,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() Int { a.foo(1).bar(2) }")
 
         case expr.kind {
-          .Call(callee, args) => {
+          .Call(callee, args, _) => {
             try assert.equal(args.len(), 1)
 
             // callee should be Field(Call(Field(a, foo), [1]), bar)
@@ -1967,7 +1967,7 @@ pub fn suite() runner.Suite {
         expr := try parse_body_tail("fn f() { foo\n.bar() }")
 
         case expr.kind {
-          .Call(callee, args) => {
+          .Call(callee, args, _) => {
             try assert.equal(args.len(), 0)
 
             case callee.kind {

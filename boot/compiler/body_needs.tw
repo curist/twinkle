@@ -7,7 +7,7 @@
 use lib.source.diagnostics as diag
 use lib.source.span.{Span}
 
-use .ast.{BinOp, Block, Expr, Module, RecordEntry, Stmt, argument_values}
+use .ast.{BinOp, Block, Expr, Module, RecordEntry, Stmt}
 use .check_result.{CheckResult}
 use .dict_keys.{hashed_vars}
 use .equality.{has_primitive_eq}
@@ -76,7 +76,7 @@ pub fn with_bodies(module: Module, checked: CheckResult) CheckResult {
 
 fn nothing_found(name: String, always_runs: Bool) Found {
   .{
-    body: .{ name, always_runs, uses: [], defaults: [], needs: [], failure: .None },
+    body: .{ name, always_runs, uses: [], defaults: .None, needs: [], failure: .None },
     errors: [],
     too_deep: false,
     is_generic: false,
@@ -245,10 +245,7 @@ fn in_expr(r: Reader, found: Found, expr: Expr, depth: Int) Found {
   block := fn(acc: Found, b: Block) { r.in_block(acc.enter(depth, expr.span), b, depth + 1) }
 
   case expr.kind {
-    .Call(callee, args) => argument_values(args).fold(
-      r.in_used(found, callee, expr.span, depth),
-      part,
-    ),
+    .Call(callee, args, _) => args.fold(r.in_used(found, callee, expr.span, depth), part),
     .Ident(_) => r.in_used(found, expr, expr.span, depth),
     .Field(_, _) => r.in_used(found, expr, expr.span, depth),
     .Binary(op, lhs, rhs) => case op {
@@ -346,7 +343,12 @@ fn in_record(r: Reader, found: Found, record: Expr, entries: Vector<RecordEntry>
         found.body.uses = .append(.Function(left_out.default, record.span))
 
         if !r.in_closure {
-          found.body.defaults = .append(.{ function: left_out.default.function, span: record.span })
+          found.body.defaults = case found.body.defaults {
+            .Some(defaults) => .Some(
+              defaults.append(.{ function: left_out.default.function, span: record.span }),
+            ),
+            .None => .Some([.{ function: left_out.default.function, span: record.span }]),
+          }
         }
       }
     },
@@ -368,7 +370,7 @@ fn in_function(r: Reader, found: Found, closure: Expr, body: Block) Found {
     name: found.body.name,
     always_runs: false,
     uses: [],
-    defaults: [],
+    defaults: .None,
     needs: [],
     failure: .None,
   }

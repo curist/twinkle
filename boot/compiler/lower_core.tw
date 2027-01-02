@@ -186,7 +186,7 @@ fn lower_expr(ctx: LowerCtx, expr: Expr) ExprOut {
 fn yields_value(expr: Expr) Bool {
   case expr.kind {
     .Ident(_) => true,
-    .Call(_, _) => true,
+    .Call(_, _, _) => true,
     .Field(_, _) => true,
     .Index(_, _) => true,
     .Unary(_, _) => true,
@@ -218,7 +218,7 @@ fn lower_operation(ctx: LowerCtx, expr: Expr, ty: MonoType) ExprOut {
         },
       },
     },
-    .Call(callee_expr, args) => lower_call(ctx, callee_expr, args, ty, s, lower_expr),
+    .Call(callee_expr, args, _) => lower_call(ctx, callee_expr, args, ty, s, lower_expr),
     .NamedRecord(type_name, entries) => lower_named_record(
       ctx,
       type_name,

@@ -1,6 +1,6 @@
 //! Call and method-name helpers for Core lowering.
 
-use compiler.ast.{Argument, Expr}
+use compiler.ast.{Expr}
 use compiler.builtin_refs
 use compiler.contracts.{BuiltinContract}
 use compiler.core_ir.{CoreExpr, FuncId, LocalId, MatchArm}
@@ -104,12 +104,15 @@ pub fn variant_from_tag(
 pub fn lower_call(
   ctx: LowerCtx,
   callee_expr: Expr,
-  args: Vector<Argument>,
+  args: Vector<Expr>,
   ty: MonoType,
   s: Span,
   lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
 ) ExprOut {
-  order := ctx.argument_orders[callee_expr.id]
+  order := case ctx.argument_orders {
+    .Some(orders) => orders[callee_expr.id],
+    .None => .None,
+  }
   call := lower_ordered_call(
     ctx,
     callee_expr,

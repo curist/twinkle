@@ -6,7 +6,7 @@
 use lib.source.diagnostics.{ArgumentProblem, DiagKind}
 use lib.source.span.{Span}
 
-use .ast.{Argument, Expr, argument_values}
+use .ast.{Expr, NamedArgument, argument_span, named_argument_at}
 use .mono_type.{MonoType}
 use .similar_names
 
@@ -22,17 +22,20 @@ pub type Parameters = .{
 /// For each parameter without a receiver, the place of its argument in the call.
 pub type Placed = .{ order: Vector<Int>, diags: Vector<DiagKind> }
 
-pub fn has_names(args: Vector<Argument>) Bool {
-  args.any(fn(arg) { arg.name.is_some() })
+pub fn has_names(names: Vector<NamedArgument>?) Bool {
+  case names {
+    .Some(_) => true,
+    .None => false,
+  }
 }
 
 /// The values in the order of the parameters. `order` is that of `place`, or nothing if it is the one of the source.
-pub fn in_order(args: Vector<Argument>, order: Vector<Int>?) Vector<Expr> {
+pub fn in_order(args: Vector<Expr>, order: Vector<Int>?) Vector<Expr> {
   case order {
     .Some(places) => collect at in places {
-      args[at].value
+      args[at]
     },
-    .None => argument_values(args),
+    .None => args,
   }
 }
 
@@ -51,24 +54,31 @@ fn problem(span: Span, problem: ArgumentProblem) DiagKind {
 }
 
 /// The errors for a call that can have no names, one for each.
-pub fn refused(args: Vector<Argument>, reason: ArgumentProblem) Vector<DiagKind> {
-  collect arg in args {
-    case arg.name {
-      .Some(name) => problem(name.span, reason),
-      .None => continue,
-    }
+pub fn refused(names: Vector<NamedArgument>?, reason: ArgumentProblem) Vector<DiagKind> {
+  case names {
+    .Some(found) => collect name in found {
+      problem(name.name_span, reason)
+    },
+    .None => [],
   }
 }
 
 // The parameters that the call says nothing about.
-fn open_names(args: Vector<Argument>, names: Vector<String>) Vector<String> {
-  without_name := args.take_while(fn(arg) { arg.name.is_none() }).len()
-  written: Vector<String> = collect arg in args {
-    case arg.name {
-      .Some(name) => name.text,
-      .None => continue,
-    }
+fn open_names(args_len: Int, named: Vector<NamedArgument>?, names: Vector<String>) Vector<String> {
+  without_name := args_len
+  written: Vector<String> = []
+
+  case named {
+    .Some(found) => if found.len() > 0 {
+      without_name = found[0].at
+
+      for name in found {
+        written = .append(name.text)
+      }
+    },
+    .None => {},
   }
+
   names.drop(without_name).filter(fn(name) { !written.contains(name) })
 }
 
@@ -82,7 +92,7 @@ fn meant(name: String, open: Vector<String>) String? {
 
 /// For a call with names. `call` is the place for the error that an argument is missing. If there are errors, the order
 /// says nothing.
-pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
+pub fn place(args: Vector<Expr>, named: Vector<NamedArgument>?, params: Parameters, call: Span) Placed {
   first := if params.has_receiver {
     1
   } else {
@@ -90,7 +100,7 @@ pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
   }
   names := params.names.drop(first)
 
-  open := open_names(args, names)
+  open := open_names(args.len(), named, names)
 
   // Of each parameter, or -1.
   places := collect _ in names {
@@ -102,8 +112,10 @@ pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
   // So that an argument with a wrong name does not count as missing.
   has_wrong_name := false
 
-  for arg, at in args {
-    name := case arg.name {
+  for value, at in args {
+    arg := named_argument_at(named, at)
+
+    name := case arg {
       .Some(name) => {
         is_named = true
         name
@@ -111,7 +123,7 @@ pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
       .None => {
         cond {
           is_named => {
-            diags = .append(problem(arg.span, .Unnamed))
+            diags = .append(problem(value.span, .Unnamed))
             has_wrong_name = true
           },
           at < names.len() => places[at] = at,
@@ -130,14 +142,14 @@ pub fn place(args: Vector<Argument>, params: Parameters, call: Span) Placed {
       .Some(i) => if places[i] < 0 {
         places[i] = at
       } else {
-        first_value := args[places[i]].span
-        diags = .append(problem(arg.span, .Twice(.{ name: name.text, first: first_value })))
+        first_value := argument_span(args, named, places[i])
+        diags = .append(problem(name.span, .Twice(.{ name: name.text, first: first_value })))
       },
       .None => {
         has_wrong_name = true
         diags = .append(
           problem(
-            name.span,
+            name.name_span,
             if params.has_receiver and params.names[0] == name.text {
               .OfReceiver(.{ name: name.text })
             } else {

@@ -4,11 +4,11 @@ use lib.source.span
 use lib.source.span.{Span}
 
 use .ast.{
-  Argument, BinOp, Block, BreakStmt, CDecl, CName, CaseArm, CollectExpr, CondArm, ContinueStmt,
-  DeferStmt, Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl,
-  ImportItem, ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, Param, Pattern,
-  PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef, TypeExpr,
-  TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag, argument_values,
+  BinOp, Block, BreakStmt, CDecl, CName, CaseArm, CollectExpr, CondArm, ContinueStmt, DeferStmt,
+  Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
+  ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, NamedArgument, Param,
+  Pattern, PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef,
+  TypeExpr, TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag,
 }
 use .cursor
 use .cursor.{Cursor}
@@ -38,6 +38,10 @@ type BlockParse = Parse<Block>
 type PatternParse = Parse<Pattern>
 
 type TypeListParse = Parse<Vector<TypeExpr>>
+
+type ParsedArgument = .{ value: Expr, named: NamedArgument? }
+
+type ParsedArguments = .{ values: Vector<Expr>, names: Vector<NamedArgument>? }
 
 type TypeParamsParse = Parse<Vector<TypeParam>>
 
@@ -544,9 +548,11 @@ fn parse_expr_list_ctx(c: Cursor, end_kind: TokenKind, error_msg: String, contex
 }
 
 // The arguments of a call up to the closing parenthesis. The values of a variant have no names.
-fn parse_arguments(c: Cursor, of_variant: Bool) Parse<Vector<Argument>> {
+fn parse_arguments(c: Cursor, of_variant: Bool) Parse<ParsedArguments> {
   diagnostics_out: Vector<DiagKind> = []
-  args: Vector<Argument> = []
+  values: Vector<Expr> = []
+  names: Vector<NamedArgument>? = .None
+  at := 0
 
   for c.pos < c.tokens.len() and c.kind() != .RParen {
     if c.kind() == .CursorHole {
@@ -554,17 +560,26 @@ fn parse_arguments(c: Cursor, of_variant: Bool) Parse<Vector<Argument>> {
       break
     }
 
-    parsed := parse_argument(c)
+    parsed := parse_argument(c, at)
     diagnostics_out = .concat(parsed.diagnostics)
-    args = .append(parsed.value)
+    arg := parsed.value
+    values = .append(arg.value)
     c = parsed.cursor
 
-    case parsed.value.name {
-      .Some(name) => if of_variant {
-        diagnostics_out = .append(.Error(.ArgumentNames(.{ span: name.span, problem: .OfVariant })))
+    case arg.named {
+      .Some(named) => if of_variant {
+        diagnostics_out = .append(
+          .Error(.ArgumentNames(.{ span: named.name_span, problem: .OfVariant })),
+        )
+      } else {
+        names = case names {
+          .Some(found) => .Some(found.append(named)),
+          .None => .Some([named]),
+        }
       },
       .None => {},
     }
+    at = .inc()
 
     if c.kind() == .Comma {
       c = .advance()
@@ -579,15 +594,15 @@ fn parse_arguments(c: Cursor, of_variant: Bool) Parse<Vector<Argument>> {
     }
   }
 
-  .{ value: args, cursor: c, diagnostics: diagnostics_out }
+  .{ value: .{ values, names }, cursor: c, diagnostics: diagnostics_out }
 }
 
 // `value`, `name: value` or `name:`
-fn parse_argument(c: Cursor) Parse<Argument> {
+fn parse_argument(c: Cursor, at: Int) Parse<ParsedArgument> {
   if c.kind() != .Ident or c.at(1).kind() != .Colon {
     parsed := parse_expr_in(c, "call argument")
     return .{
-      value: .{ name: .None, value: parsed.value, span: parsed.value.span },
+      value: .{ value: parsed.value, named: .None },
       cursor: parsed.cursor,
       diagnostics: parsed.diagnostics,
     }
@@ -595,7 +610,7 @@ fn parse_argument(c: Cursor) Parse<Argument> {
 
   start := c.pos
   text := c.text()
-  span := c.span()
+  name_span := c.span()
   c = .at(2)
 
   case c.kind() {
@@ -604,24 +619,24 @@ fn parse_argument(c: Cursor) Parse<Argument> {
     .Eof => {},
     _ => {
       parsed := parse_expr_in(c, "call argument")
+      named := NamedArgument.{
+        at,
+        text,
+        is_short: false,
+        name_span,
+        span: parsed.cursor.span_from(start),
+      }
       return .{
-        value: .{
-          name: .Some(.{ text, span, is_short: false }),
-          value: parsed.value,
-          span: parsed.cursor.span_from(start),
-        },
+        value: .{ value: parsed.value, named: .Some(named) },
         cursor: parsed.cursor,
         diagnostics: parsed.diagnostics,
       }
     },
   }
 
+  named := NamedArgument.{ at, text, is_short: true, name_span, span: c.span_from(start) }
   .{
-    value: .{
-      name: .Some(.{ text, span, is_short: true }),
-      value: new_expr(c, .Ident(text), span),
-      span: c.span_from(start),
-    },
+    value: .{ value: new_expr(c, .Ident(text), name_span), named: .Some(named) },
     cursor: c,
     diagnostics: [],
   }
@@ -2769,7 +2784,7 @@ fn parse_prefix(c: Cursor) ExprParse {
 
         if c.opens_payload() {
           parsed_args := parse_arguments(c.advance(), true)
-          args = argument_values(parsed_args.value)
+          args = parsed_args.value.values
           diagnostics_out = .concat(parsed_args.diagnostics)
           c = parsed_args.cursor
 
@@ -3179,7 +3194,7 @@ fn parse_postfix(c: Cursor, base: Expr) ExprParse {
 
       if c.kind() == .RParen {
         new_span := expr.span.merge(c.span())
-        expr = new_expr(c, .Call(expr, args), new_span)
+        expr = new_expr(c, .Call(expr, args.values, args.names), new_span)
         c = .advance()
         continue
       }

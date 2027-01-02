@@ -1,8 +1,8 @@
 use compiler.ast.{
-  Argument, BinOp, Block, BreakStmt, CDecl, CaseArm, CollectExpr, CondArm, DeferStmt, Expr,
-  ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt,
-  LetStmt, Module, Param, Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl,
-  TypeExpr, TypeParam, TypePath, UnOp, UseDecl, VariantDecl, argument_values,
+  BinOp, Block, BreakStmt, CDecl, CaseArm, CollectExpr, CondArm, DeferStmt, Expr, ExternFunctionDecl,
+  ExternTypeDecl, ForStmt, FunctionDecl, ImportItem, Item, LetPatternStmt, LetStmt, Module,
+  NamedArgument, Param, Pattern, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl,
+  TypeExpr, TypeParam, TypePath, UnOp, UseDecl, VariantDecl, argument_span, named_argument_at,
 }
 use compiler.fmt.doc
 use compiler.fmt.doc.{Doc}
@@ -1408,7 +1408,7 @@ fn first_operand(expr: Expr) Expr {
         first_operand(lhs)
       }
     },
-    .Call(callee, _) => if callee_needs_parens(callee) {
+    .Call(callee, _, _) => if callee_needs_parens(callee) {
       expr
     } else {
       first_operand(callee)
@@ -1571,7 +1571,7 @@ fn place_expr_eq(a: Expr, b: Expr) Bool {
 fn has_elided_receiver(target: Expr, value: Expr) Bool {
   value.span == target.span
     or case value.kind {
-      .Call(callee, _) => has_elided_receiver(target, callee),
+      .Call(callee, _, _) => has_elided_receiver(target, callee),
       .Field(obj, _) => has_elided_receiver(target, obj),
       .Index(obj, _) => has_elided_receiver(target, obj),
       _ => false,
@@ -1597,7 +1597,7 @@ fn format_receiver_shorthand(target: Expr, value: Expr, tm: TriviaMap) Doc? {
 
 fn is_method_chain_on(value: Expr, is_receiver: fn(Expr) Bool) Bool {
   case value.kind {
-    .Call(callee, _) => case callee.kind {
+    .Call(callee, _, _) => case callee.kind {
       .Field(obj, _) => is_receiver(obj) or is_method_chain_on(obj, is_receiver),
       _ => false,
     },
@@ -1611,9 +1611,9 @@ fn format_after_receiver(value: Expr, is_receiver: fn(Expr) Bool, tm: TriviaMap)
   }
 
   case value.kind {
-    .Call(callee, args) => doc.concat([
+    .Call(callee, values, names) => doc.concat([
       format_after_receiver(callee, is_receiver, tm),
-      format_chain_args(args, tm),
+      format_chain_args(.{ values, names }, tm),
     ]),
     .Field(obj, name) => doc.concat([
       format_after_receiver(obj, is_receiver, tm),
@@ -1723,10 +1723,10 @@ fn format_expr(expr: Expr, tm: TriviaMap) Doc {
     }),
     .Unary(op, inner) => format_unary(op, inner, tm),
     .Binary(op, lhs, rhs) => format_binary(op, lhs, rhs, tm),
-    .Call(callee, args) => if tm.can_leave_out_payload(expr) {
+    .Call(callee, values, names) => if tm.can_leave_out_payload(expr) {
       format_expr(callee, tm)
     } else {
-      format_call(callee, args, expr.span, tm)
+      format_call(callee, .{ values, names }, expr.span, tm)
     },
     .Field(obj, name) => {
       recv := format_receiver(obj, tm)
@@ -1796,8 +1796,8 @@ fn can_leave_out_payload(tm: TriviaMap, expr: Expr) Bool {
     } else {
       return false
     },
-    .Call(callee, args) => if names_variant(callee) {
-      (argument_values(args), callee.span.end())
+    .Call(callee, args, _) => if names_variant(callee) {
+      (args, callee.span.end())
     } else {
       return false
     },
@@ -2136,7 +2136,9 @@ fn binop_prec(op: BinOp) Int {
 // excluding the argument list. Interior comments in that gap are threaded onto
 // their own line ahead of the segment instead of being dropped when the chain
 // collapses.
-type ChainSegment = .{ name: String, args: Vector<Argument>, gap_start: Int, gap_end: Int }
+type CallArgs = .{ values: Vector<Expr>, names: Vector<NamedArgument>? }
+
+type ChainSegment = .{ name: String, args: CallArgs, gap_start: Int, gap_end: Int }
 
 type ChainResult = .{ base: Expr, segments: Vector<ChainSegment> }
 
@@ -2156,7 +2158,7 @@ fn finish_method_chain(base: Expr, segments: Vector<ChainSegment>) ChainResult? 
   .Some(.{ base, segments: reversed })
 }
 
-fn collect_method_chain(callee: Expr, args: Vector<Argument>) ChainResult? {
+fn collect_method_chain(callee: Expr, args: CallArgs) ChainResult? {
   // Walk a Call(Field(obj, name), args) chain and collect segments.
   // Returns .None if this isn't a method chain (fewer than 2 segments).
   // A name like `Option.Some` cannot have a line break in it, so it is not a segment.
@@ -2176,14 +2178,14 @@ fn collect_method_chain(callee: Expr, args: Vector<Argument>) ChainResult? {
         )
 
         case obj.kind {
-          .Call(inner_callee, inner_args) => case inner_callee.kind {
+          .Call(inner_callee, inner_values, inner_names) => case inner_callee.kind {
             .Field(_, inner_name) => {
               if is_upper_name(inner_name) {
                 return finish_method_chain(obj, segments)
               }
 
               cur_callee = inner_callee
-              cur_args = inner_args
+              cur_args = .{ values: inner_values, names: inner_names }
             },
             _ => return finish_method_chain(obj, segments),
           },
@@ -2205,31 +2207,32 @@ fn is_upper_name(name: String) Bool {
   name.len() > 0 and name[0] >= 'A' and name[0] <= 'Z'
 }
 
-// Whether `arg`, the only argument of a call, stands right inside the parentheses.
-fn hugs_parens(arg: Argument, tm: TriviaMap) Bool {
-  is_self_breaking_arg(arg.value)
-    and !has_comment_in_trivia(tm.get_trivia(arg.span.start()))
-    and !has_comment_in_trivia(tm.item_trailing_trivia(arg.span.end()))
-    and !has_comment_in_trivia(tm.closing_token(arg.span.end()).leading_trivia)
+// Whether the only argument of a call stands right inside the parentheses.
+fn hugs_parens(args: CallArgs, tm: TriviaMap) Bool {
+  span := argument_span(args.values, args.names, 0)
+  is_self_breaking_arg(args.values[0])
+    and !has_comment_in_trivia(tm.get_trivia(span.start()))
+    and !has_comment_in_trivia(tm.item_trailing_trivia(span.end()))
+    and !has_comment_in_trivia(tm.closing_token(span.end()).leading_trivia)
 }
 
-fn format_chain_args(args: Vector<Argument>, tm: TriviaMap) Doc {
-  arg_docs := collect a in args {
-    format_argument(a, tm)
+fn format_chain_args(args: CallArgs, tm: TriviaMap) Doc {
+  arg_docs := collect _, i in args.values {
+    format_argument(args, i, tm)
   }
   format_plain_items("(", ")", .Tight, arg_docs, argument_spans(args), tm)
 }
 
 fn format_chain_segment(seg: ChainSegment, tm: TriviaMap) Doc {
-  args := if seg.args.len() == 1 and hugs_parens(seg.args[0], tm) {
-    doc.concat([doc.text("("), format_argument(seg.args[0], tm), doc.text(")")])
+  args := if seg.args.values.len() == 1 and hugs_parens(seg.args, tm) {
+    doc.concat([doc.text("("), format_argument(seg.args, 0, tm), doc.text(")")])
   } else {
     format_chain_args(seg.args, tm)
   }
   doc.concat([doc.text(".${seg.name}"), args])
 }
 
-fn format_call(callee: Expr, args: Vector<Argument>, container: Span, tm: TriviaMap) Doc {
+fn format_call(callee: Expr, args: CallArgs, container: Span, tm: TriviaMap) Doc {
   // Check for method chain: Call(Field(obj, name), args) with 2+ segments.
   // Treat the chain as one layout unit: either all segments stay flat after the
   // receiver, or every segment moves to its own continuation line. This avoids
@@ -2298,11 +2301,11 @@ fn format_call(callee: Expr, args: Vector<Argument>, container: Span, tm: Trivia
     .None => {},
   }
 
-  if args.len() == 1 and hugs_parens(args[0], tm) {
+  if args.values.len() == 1 and hugs_parens(args, tm) {
     return doc.concat([
       format_callee(callee, tm),
       doc.text("("),
-      format_argument(args[0], tm),
+      format_argument(args, 0, tm),
       doc.text(")"),
     ])
   }
@@ -2714,30 +2717,31 @@ fn format_expr_items(open: String, close: String, elems: Vector<Expr>, tm: Trivi
   format_bracketed_items(open, close, .Tight, elem_docs, is_multiline, expr_spans(elems), tm)
 }
 
-fn format_arguments(args: Vector<Argument>, tm: TriviaMap) Doc {
-  arg_docs := collect arg in args {
-    case arg.name {
-      .Some(_) => format_argument(arg, tm),
-      .None => format_list_element(arg.value, tm),
+fn format_arguments(args: CallArgs, tm: TriviaMap) Doc {
+  arg_docs := collect value, i in args.values {
+    case named_argument_at(args.names, i) {
+      .Some(_) => format_argument(args, i, tm),
+      .None => format_list_element(value, tm),
     }
   }
-  is_multiline := collect arg in args {
-    expr_is_multiline(arg.value, tm)
+  is_multiline := collect value, _ in args.values {
+    expr_is_multiline(value, tm)
   }
   format_bracketed_items("(", ")", .Tight, arg_docs, is_multiline, argument_spans(args), tm)
 }
 
 // `name: name` gets its short form, as an entry of a record does.
-fn format_argument(arg: Argument, tm: TriviaMap) Doc {
-  name := case arg.name {
-    .Some(name) => name.text,
-    .None => return format_expr(arg.value, tm),
+fn format_argument(args: CallArgs, at: Int, tm: TriviaMap) Doc {
+  value := args.values[at]
+  name := case named_argument_at(args.names, at) {
+    .Some(named) => named.text,
+    .None => return format_expr(value, tm),
   }
 
-  if arg.value.kind == .Ident(name) {
+  if value.kind == .Ident(name) {
     doc.text("${name}:")
   } else {
-    named_value(name, arg.value, tm)
+    named_value(name, value, tm)
   }
 }
 
@@ -2754,9 +2758,9 @@ fn format_record_entries(entries: Vector<RecordEntry>, tm: TriviaMap) Doc {
   format_bracketed_items(".{", "}", .Spaced, entry_docs, is_multiline, spans, tm)
 }
 
-fn argument_spans(args: Vector<Argument>) Vector<Span> {
-  collect arg in args {
-    arg.span
+fn argument_spans(args: CallArgs) Vector<Span> {
+  collect _, i in args.values {
+    argument_span(args.values, args.names, i)
   }
 }
 
@@ -3227,13 +3231,13 @@ fn is_simple_expr(expr: Expr, tm: TriviaMap) Bool {
     .Variant(_, fields) => fields.len() == 0 or tm.can_leave_out_payload(expr),
     .Unary(_, _) => true,
     .Binary(_, _, _) => true,
-    .Call(_, args) => {
+    .Call(_, args, _) => {
       if tm.can_leave_out_payload(expr) {
         return true
       }
 
       for arg in args {
-        if !is_simple_expr(arg.value, tm) {
+        if !is_simple_expr(arg, tm) {
           return false
         }
       }
@@ -3259,7 +3263,7 @@ fn needs_receiver_parens(expr: Expr) Bool {
     .StringLit(_) => false,
     .StringInterp(_) => false,
     .BoolLit(_) => false,
-    .Call(_, _) => false,
+    .Call(_, _, _) => false,
     .Field(_, _) => false,
     .Index(_, _) => false,
     .Array(_) => false,

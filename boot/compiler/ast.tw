@@ -202,7 +202,7 @@ pub type ExprKind = {
   BoolLit(Bool),
   Unary(UnOp, Expr),
   Binary(BinOp, Expr, Expr),
-  Call(Expr, Vector<Argument>),
+  Call(Expr, Vector<Expr>, Vector<NamedArgument>?),
   Field(Expr, String),
   Index(Expr, Expr),
   BlockExpr(Block),
@@ -219,23 +219,40 @@ pub type ExprKind = {
   ErrorExpr,
 }
 
-/// What a call gives to a parameter. `name` is there if the call says which one, as in `f(width: 2)`. Without a name, `span` is
-/// that of the value.
-pub type Argument = .{ name: ArgumentName?, value: Expr, span: Span }
+/// An argument that names its parameter, as in `f(width: 2)`. `at` is its place among the values of the
+/// call: `f(1, width: 2)` has it at 1. `span` is that of the whole argument, and `name_span` that of the
+/// name. Without a name, the value in the call says all there is.
+pub type NamedArgument = .{
+  at: Int,
+  text: String,
+  // `f(width:)` stands for `f(width: width)`.
+  is_short: Bool,
+  name_span: Span,
+  span: Span,
+}
 
-/// `is_short` is set for `f(width:)`. The value is then the variable of this name, and its place is that of the name.
-pub type ArgumentName = .{ text: String, span: Span, is_short: Bool }
+/// The named argument at `at`, if the call names it.
+pub fn named_argument_at(names: Vector<NamedArgument>?, at: Int) NamedArgument? {
+  case names {
+    .Some(found) => {
+      for name in found {
+        if name.at == at {
+          return .Some(name)
+        }
+      }
 
-/// The values of the arguments of a call, in the order in which they are written and computed. It is not that of the
-/// parameters if some have a name, see `argument_names`.
-pub fn argument_values(args: Vector<Argument>) Vector<Expr> {
-  collect arg in args {
-    arg.value
+      .None
+    },
+    .None => .None,
   }
 }
 
-pub fn unnamed_argument(value: Expr) Argument {
-  .{ name: .None, value, span: value.span }
+/// The place of the argument at `at`: that of its value, or the whole of one that has a name.
+pub fn argument_span(values: Vector<Expr>, names: Vector<NamedArgument>?, at: Int) Span {
+  case named_argument_at(names, at) {
+    .Some(name) => name.span,
+    .None => values[at].span,
+  }
 }
 
 pub type CollectExpr = .{
@@ -971,7 +988,7 @@ pub fn fold_parts<A>(expr: Expr, acc: A, on_expr: fn(A, Expr) A, on_block: fn(A,
     ),
     .Unary(_, operand) => on_expr(acc, operand),
     .Binary(_, lhs, rhs) => on_expr(on_expr(acc, lhs), rhs),
-    .Call(callee, args) => args.fold(on_expr(acc, callee), fn(cur, arg) { on_expr(cur, arg.value) }),
+    .Call(callee, args, _) => args.fold(on_expr(acc, callee), on_expr),
     .Field(base, _) => on_expr(acc, base),
     .Index(base, idx) => on_expr(on_expr(acc, base), idx),
     .BlockExpr(block) => on_block(acc, block),
@@ -1041,7 +1058,7 @@ fn add_entry_starts(acc: Dict<Int, Int>, entries: Vector<RecordEntry>) Dict<Int,
 /// The operand that decides how an operation is lowered. It is also evaluated first.
 pub fn first_operand(expr: Expr) Expr? {
   case expr.kind {
-    .Call(callee, _) => .Some(callee),
+    .Call(callee, _, _) => .Some(callee),
     .Field(base, _) => .Some(base),
     .Index(base, _) => .Some(base),
     .Case(scrut, _, _) => .Some(scrut),
@@ -1118,7 +1135,7 @@ pub fn name(kind: ExprKind) String {
     .BoolLit(_) => "BoolLit",
     .Unary(_, _) => "Unary",
     .Binary(_, _, _) => "Binary",
-    .Call(_, _) => "Call",
+    .Call(_, _, _) => "Call",
     .Field(_, _) => "Field",
     .Index(_, _) => "Index",
     .BlockExpr(_) => "BlockExpr",

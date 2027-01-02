@@ -27,7 +27,7 @@ pub fn is_postfix_atomic(kind: ExprKind) Bool {
   case kind {
     .Ident(_) => true,
     .Field(_, _) => true,
-    .Call(_, _) => true,
+    .Call(_, _, _) => true,
     .Index(_, _) => true,
     .IntLit(_) => true,
     .FloatLit(_) => true,
@@ -156,7 +156,7 @@ test "postfix-atomic: Ident / Field / Call / Index / literals are atomic" {
   a := expr(.Ident("a"))
   try assert.is_true(is_postfix_atomic(.Ident("x")))
   try assert.is_true(is_postfix_atomic(.Field(a, "f")))
-  try assert.is_true(is_postfix_atomic(.Call(a, [])))
+  try assert.is_true(is_postfix_atomic(.Call(a, [], .None)))
   try assert.is_true(is_postfix_atomic(.Index(a, a)))
   try assert.is_true(is_postfix_atomic(.IntLit(3)))
   try assert.is_true(is_postfix_atomic(.StringLit("s")))
