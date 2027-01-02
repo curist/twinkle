@@ -1,6 +1,6 @@
 # When an `Int` does not fit
 
-**Status:** built for Wasm, C and our own machine code, and merged into `no-deno`; always on, no flag. The table of what it costs with everything merged is still to come. Checks that are proved unnecessary are still there, see "What could be left out later".
+**Status:** built for Wasm, C and our own machine code, and merged into `no-deno`; always on, no flag. Checks that are proved unnecessary are still there, see "What could be left out later".
 
 **Decided** by the author: `+`, `-`, `*` and unary `-` stop the program if the result does not fit, always. There is no switch. Code that wraps says so with methods.
 
@@ -246,6 +246,16 @@ What this loses: each checked addition ends a block, and there are many of them.
 the generator makes for addresses are not concerned.
 
 ### What it costs
+
+With everything merged, the compiler checking and building its own source, as instructions retired by the whole process. The compiler without checks is the same source built by a compiler that emits wrapping operations; the least of three runs on arm64:
+
+| The compiler | Check, no checks | Check, with checks | | Build, no checks | Build, with checks | |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V8 | 21,395 M | 21,687 M | +1.4% | 112,678 M | 113,832 M | +1.0% |
+| clang `-O2` | 7,082 M | 7,133 M | +0.7% | 49,407 M | 49,513 M | +0.2% |
+| Our own machine code | 7,331 M | 7,372 M | +0.6% | 51,834 M | 51,696 M | in the noise |
+
+What our machine code leaves out makes no measurable difference for the compiler itself: with every check present it needs 7,340 M instructions to check its source, against 7,347 M with what is left out (the same run, one thread).
 
 Measured by the main session in the worst loop that we could think of, two checked additions in a round and nothing else (`h = (h + i) ^ (i + 7)`), on an Apple processor:
 
