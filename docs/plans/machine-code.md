@@ -793,6 +793,7 @@ January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was 
 | No saved registers in a function that never gives them back | 16.0 | -0.0% | +0.1% | +0.3% | +0.0% |
 | Float constants moved out of loops | 16.0 | -0.2% | -0.8% | -0.4% | -4.3% |
 | Saved registers take the whole frame with one pair | 14.0 | -0.6% | -2.5% | -0.4% | -1.2% |
+| One saved register takes the frame the same way | 14.0 | -0.0% | -0.3% | -0.1% | -0.0% |
 
 What was not kept:
 - Saving a value at its definition only when its stack slot is read anywhere: every value that the allocator puts on the stack is read back from it on some path, so no code changed. The price is on the ways that never take the register away, which would need the save moved to where the register is given up, not removed.

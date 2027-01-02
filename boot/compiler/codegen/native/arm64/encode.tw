@@ -67,12 +67,10 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     fixups: w.fixups,
     calls: w.calls,
     // Behind the instruction that changes the frame pointer. A function that only ends the program can begin with a frame for that.
-    frame: if frame.packed {
-      12
-    } else if frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame {
-      8
-    } else {
-      0
+    frame: cond {
+      frame.packed => 12,
+      frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame => 8,
+      _ => 0,
     },
     sites: [],
   }
@@ -476,9 +474,13 @@ fn frame_of(f: Allocated<Instruction>) Frame {
   }
   size := outgoing + 8 * (f.slots + saved.len() + 1) / 16 * 16
 
-  // A pair of registers can take the frame off the stack in one instruction, if the frame is close enough.
+  // Saved registers can take the frame with one store, if the frame is close enough.
   packed := outgoing == 0
-    and saved.len() >= 2 and saved[0].class == saved[1].class and size + 16 <= 496
+    and cond {
+      saved.len() == 1 => size + 16 <= 240,
+      saved.len() >= 2 and saved[0].class == saved[1].class => size + 16 <= 496,
+      _ => false,
+    }
   .{
     name: f.name,
     outgoing,
@@ -513,12 +515,17 @@ fn enter(frame: Frame) Vector<Int> {
     return []
   }
   if frame.packed {
-    slots := (frame.size() + 16) / 8
+    total := frame.size() + 16
     pair := frame.size() / 8
+    first := if frame.saved.len() == 1 {
+      [store_single_before(frame.saved[0], total)]
+    } else {
+      // stp saved0, saved1, [sp, #-total]!
+      [store_pair_before(frame.saved[0], frame.saved[1], total / 8)].concat(save_packed_rest(frame))
+    }
 
-    // stp saved0, saved1, [sp, #-total]! ; rest ; stp x29, x30, [sp, #pair] ; add x29, sp, #pair
-    return [store_pair_before(frame.saved[0], frame.saved[1], slots)]
-      .concat(save_packed_rest(frame))
+    // stp x29, x30, [sp, #pair] ; add x29, sp, #pair
+    return first
       .append(store_pair(general(29), general(30), pair))
       .append(add_frame_pointer(pair * 8))
   }
@@ -605,14 +612,16 @@ fn leave(frame: Frame, got: Int) Vector<Int> {
     return change_stack_pointer(add_to_stack_pointer, got)
   }
   if frame.packed {
-    slots := (frame.size() + 16) / 8
+    total := frame.size() + 16
     pair := frame.size() / 8
-
-    // rest ; ldp x29, x30, [sp, #pair] ; ldp saved0, saved1, [sp], #total
-    return load_packed_rest(frame)
-      .append(load_pair(pair, general(29), general(30)))
-      .append(load_pair_after(slots, frame.saved[0], frame.saved[1]))
-      .concat(change_stack_pointer(add_to_stack_pointer, got))
+    out := if frame.saved.len() == 1 {
+      [load_pair(pair, general(29), general(30)), load_single_after(total, frame.saved[0])]
+    } else {
+      load_packed_rest(frame)
+        .append(load_pair(pair, general(29), general(30)))
+        .append(load_pair_after(total / 8, frame.saved[0], frame.saved[1]))
+    }
+    return out.concat(change_stack_pointer(add_to_stack_pointer, got))
   }
   load_saved(frame)
     .concat(change_stack_pointer(add_to_stack_pointer, frame.size()))
@@ -779,6 +788,30 @@ fn load_pair_after(slots: Int, a: Real, b: Real) Int {
     .Floating => 0x6CC00000,
   }
   base | slots << 15 | b.number << 10 | 31 << 5 | a.number
+}
+
+/// Stores one register below the stack pointer and moves it down by `bytes`.
+fn store_single_before(r: Real, bytes: Int) Int {
+  if bytes < 1 or bytes > 256 {
+    error("internal: no register before ${bytes} bytes")
+  }
+  base := case r.class {
+    .General => 0xF8000C00,
+    .Floating => 0xFC000C00,
+  }
+  base | (512 - bytes & 0x1FF) << 12 | 31 << 5 | r.number
+}
+
+/// Loads one register at the stack pointer and moves it up by `bytes`.
+fn load_single_after(bytes: Int, r: Real) Int {
+  if bytes < 1 or bytes > 255 {
+    error("internal: no register after ${bytes} bytes")
+  }
+  base := case r.class {
+    .General => 0xF8400400,
+    .Floating => 0xFC400400,
+  }
+  base | (bytes & 0x1FF) << 12 | 31 << 5 | r.number
 }
 
 pub fn copy(from: Real, to: Real) Int {

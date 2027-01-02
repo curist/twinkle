@@ -250,3 +250,7 @@ a9417bfd ldp x29, x30, [sp, #16]
 910043fd add x29, sp, #16
 6dbe27e8 stp d8, d9, [sp, #-32]!
 6cc227e8 ldp d8, d9, [sp], #32
+f81e0ff3 str x19, [sp, #-32]!
+f84207f3 ldr x19, [sp], #32
+fc1e0fe8 str d8, [sp, #-32]!
+fc4207e8 ldr d8, [sp], #32
