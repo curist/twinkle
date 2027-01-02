@@ -209,11 +209,13 @@ pub fn render_regions(artifacts: PipelineArtifacts) String {
 }
 
 fn native_options(parsed: ParseResult) native_ir.Options? {
-  formats := ["counts", "summary", "calls", "list", "layout"].filter(fn(name) { parsed.has_flag(
+  formats := ["counts", "summary", "calls", "list", "layout", "loops"].filter(fn(name) { parsed.has_flag(
     name,
   ) })
   if formats.len() > 1 {
-    exit_usage_error("ir: choose only one of --counts, --summary, --calls, --list and --layout")
+    exit_usage_error(
+      "ir: choose only one of --counts, --summary, --calls, --list, --layout and --loops",
+    )
   }
   path := parsed.get_option("compare")
   limit := parsed.get_option("top")
@@ -250,6 +252,9 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
   })
   ssa := parsed.has_flag("ssa")
   asm := parsed.has_flag("asm") or parsed.has_flag("layout")
+  if parsed.has_flag("loops") and (!ssa or asm) {
+    exit_usage_error("ir: use twk ir ssa FILE --loops to inspect native loops")
+  }
   if parsed.has_flag("layout") and ssa {
     exit_usage_error("ir: --layout shows arm64 placement only")
   }
@@ -286,6 +291,7 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
         "summary" => .Summary,
         "list" => .List,
         "layout" => .Layout,
+        "loops" => .Loops,
         "calls" => .Calls,
         _ => .Body,
       },

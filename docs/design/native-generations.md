@@ -162,7 +162,7 @@ narrow both views to the same function.
 file=examples/performance/native/awfy.tw
 target/twk ir summary "$file" --top 10
 target/twk ir summary "$file" --func bubble::
-target/twk ir ssa "$file" --func bubble::bubble
+target/twk ir ssa "$file" --func bubble::bubble --loops
 target/twk ir asm "$file" --func bubble::bubble --calls
 target/twk ir layout "$file" --func bubble::
 ```
@@ -171,7 +171,8 @@ target/twk ir layout "$file" --func bubble::
 | --- | --- | --- |
 | `show` | Compiler stages, defaulting to optimized ANF | `--core`, `--mono`, `--anf`, `--opt`, `--wat`, `--all` |
 | `regions` | Loops and vectors using growable storage | |
-| `ssa`, `asm` | Input to instruction selection or placed macOS arm64 assembly | `--func`, `--list`, `--calls` |
+| `ssa` | Input to instruction selection | `--func`, `--list`, `--calls`, `--loops` |
+| `asm` | Placed macOS arm64 assembly | `--func`, `--list`, `--calls` |
 | `layout` | Byte offsets, alignment, gaps and body sizes | `--func` |
 | `summary` | Per-function counts and a filtered total | `--func`, `--top`, `--ssa`, `--asm` |
 | `counts` | Tab-separated snapshot without a total | `--func`, `--ssa`, `--asm` |
@@ -188,6 +189,11 @@ views default to both stages. Each SSA block has one terminator, so SSA
 operations equal steps plus blocks. The arm64 column counts words in the
 encoded function, including its prologue and epilogue. It excludes C stubs
 and data. Assembly retains the original addresses and symbolic references.
+
+Use `ssa --loops` to see each loop header and the blocks that enter it.
+The header lists its backedges. Compare the same function before and after
+a change to see which steps moved outside the repeated test. This view
+uses native SSA block order and does not measure execution frequency.
 
 Use `layout` when a function moves without changing size. It shows the byte
 offset from the start of the placed code, the remainders modulo 16 and 64,

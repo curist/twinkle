@@ -17,7 +17,7 @@ use compiler.codegen.native.ssa_text
 use compiler.codegen.native.traces
 use compiler.pipeline.{LinkedProgram}
 
-pub type Display = { Body, List, Calls, Counts, Summary, Layout }
+pub type Display = { Body, List, Calls, Counts, Summary, Layout, Loops }
 
 pub type Options = .{
   ssa: Bool,
@@ -35,10 +35,10 @@ type Row = .{ name: String, counts: Counts, text: String, piece: Piece? }
 fn inspect(f: Function, opts: Options) Result<Row, String> {
   selected := f.name.contains(opts.needle)
   body := opts.view == .Body or opts.view == .Calls
-  text := if selected and opts.ssa and body {
-    ssa_text.render(f, opts.view == .Calls)
-  } else {
-    ""
+  text := cond {
+    selected and opts.view == .Loops => ssa_text.loop_headers(f),
+    selected and opts.ssa and body => ssa_text.render(f, opts.view == .Calls),
+    _ => "",
   }
   piece: Piece? = .None
   instructions := 0
@@ -217,6 +217,16 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     return .Err("no function whose name contains '${opts.needle}'")
   }
   case opts.view {
+    .Loops => {
+      headers := selected.map(fn(row) { row.text }).filter(fn(text) { text != "" })
+      return .Ok(
+        if headers.len() == 0 {
+          "No native SSA loops."
+        } else {
+          headers.join("\n\n")
+        },
+      )
+    },
     .List => return .Ok(selected.map(fn(row) { row.name }).join("\n")),
     .Summary => return .Ok(table(opts, selected)),
     .Counts => return .Ok(table(opts, selected)),

@@ -40,3 +40,10 @@ test "IR task help and validation are scoped to the selected view" {
   try assert.ok(!asm.contains("--top"), "ranking belongs to summary and compare")
   try assert.str_contains(ir_cli.help(.Some("compare")), "parent.tsv")
 }
+
+test "only SSA accepts the loop view" {
+  opts := try parsed(["ssa", "demo.tw", "--loops", "--func", "inner"])
+  try assert.ok(opts.has_flag("loops"), "missing loop filter")
+  try assert.equal(opts.get_option("func"), .Some("inner"))
+  try assert.err_contains(parsed(["asm", "demo.tw", "--loops"]), "--loops")
+}

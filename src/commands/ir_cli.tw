@@ -19,6 +19,7 @@ pub file_first := command
   .add_option("func", "Filter native functions by name substring")
   .add_flag("summary", "Summarize native SSA and arm64 counts with a filtered total")
   .add_flag("counts", "Print per-function native counts as tab-separated values")
+  .add_flag("loops", "Show native SSA loop headers, entering blocks and backedges")
   .add_flag("layout", "Show arm64 function offsets, alignment, padding and body lengths")
   .add_option("compare", "Compare current counts with a parent --counts TSV file")
   .add_option("top", "Show the N largest functions or absolute changes, keeping full totals")
@@ -45,7 +46,7 @@ tasks := [
     ["core", "mono", "anf", "opt", "wat", "all"],
   ),
   task("regions", "Inspect loops and growable vectors", []),
-  task("ssa", "Inspect optimized native SSA", inspect),
+  task("ssa", "Inspect optimized native SSA", inspect.append("loops")),
   task("asm", "Disassemble macOS arm64 code using clang and objdump", inspect),
   task("layout", "Inspect arm64 offsets and padding", ["func"]),
   task("summary", "Summarize static counts and totals", ["func", "top"]).add_args(stages),
