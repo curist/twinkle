@@ -435,7 +435,7 @@ cross-referenced to its [worked-examples.md](worked-examples.md) case:
   to `.Update` with a well-formed `cow_base_arg`.
 
 Registered in `boot/tests/main.tw`. The CLI flag is verified with
-`make bundle-cli` and a byte-identical `twk ir --cfg` smoke check, as in
+`make build` and a byte-identical `twk ir --cfg` smoke check, as in
 Phase 1.
 
 **Fixture caveat (as in Phase 1).** The analysis runs on `artifacts.opt`, so the

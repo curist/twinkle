@@ -27,7 +27,7 @@ jobs:
         uses: ./.github/actions/c-compiler
 
       - name: Build the compiler
-        run: make bundle-cli
+        run: make build
 
       - name: Compare the library with its models
         run: make library-check LIBRARY_CHECK_FLAGS="--cases 150"
@@ -76,7 +76,7 @@ jobs:
         uses: ./.github/actions/c-compiler
 
       - name: Build the compiler
-        run: make bundle-cli
+        run: make build
 
       - name: Put mistakes into the code generator
         run: make mistakes

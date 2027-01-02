@@ -136,7 +136,7 @@ representation may be the right trade over a scalar-only ~1.05× one.
 ## Phases
 
 Each phase is gated by: the reproduction's depth is raised and the overflow wall
-confirmed to move; **self-host fixed point** (`make bundle-cli` stage3==stage4); the
+confirmed to move; **self-host fixed point** (`make build` stage3==stage4); the
 **full boot suite** green; and **byte-identical WAT for modules with no transformed
 SCC** (capture `shasum` before, compare after).
 

@@ -904,7 +904,7 @@ Correctness gates:
 
 ```bash
 target/twk test
-make stage2
+make bootstrap
 target/twk run boot/tests/main.tw
 ```
 

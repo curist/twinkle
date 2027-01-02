@@ -1,4 +1,4 @@
-.PHONY: help test boot-test iterate lint mistakes mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
+.PHONY: help test boot-test iterate lint mistakes mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 bootstrap boot-from-stage0 check-stage0 pin-seed seed-test build playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
 
 STAGE2_WASM ?= target/boot.wasm
 # Runs the compiler in $$BOOT_WASM.
@@ -20,9 +20,8 @@ help:
 	@printf '  make fuzz              Run random programs against models for a minute\n'
 	@printf '  make library-check     Compare the library with models in Python (tools/library_check)\n'
 	@printf '  make mistakes          Put mistakes into the code generator, which the tests have to notice (NAME=inlining ...)\n'
-	@printf '  make stage2            Rebuild target/twk and target/boot.wasm, starting with the seed\n'
-	@printf '  make bundle-cli        The same, and target/renderer.wasm for the compiler on Node\n'
-	@printf '  make cli               Alias for bundle-cli\n'
+	@printf '  make build             Rebuild target/twk, target/boot.wasm and target/renderer.wasm, starting with the seed\n'
+	@printf '  make bootstrap         Rebuild target/twk and target/boot.wasm, without target/renderer.wasm\n'
 	@printf '  make check-stage0      Build through the Rust compiler too, and compare (before merging)\n'
 	@printf '  make pin-seed          Let builds start from the compiler of the current commit\n'
 	@printf '  make seed-test         Check how the seed is made, kept and used\n'
@@ -42,7 +41,7 @@ boot-test: target/boot.wasm target/renderer.wasm
 	tools/twk_for_suites.sh test
 
 # Build the compiler with the native target/twk that is here, lint and test the candidate, and
-# promote it to target/twk when all pass. If anything fails, target/twk stays, and `make bundle-cli`
+# promote it to target/twk when all pass. If anything fails, target/twk stays, and `make build`
 # builds it again from the seed.
 iterate: boot/lib/module/core_lib.tw
 	tools/iterate_twk.sh
@@ -108,7 +107,7 @@ target/release/twk: $(RUST_SRCS)
 # target/twk and target/boot.wasm from the current boot sources, starting with the seed: a compiler that was built
 # through stage0 once on this machine, from the commit in tools/seed.pin. It ends with a compiler that
 # reproduces itself, so with which one it started makes no difference to the result.
-stage2: $(STAGE2_WASM)
+bootstrap: $(STAGE2_WASM)
 
 $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
 	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
@@ -160,17 +159,7 @@ target/twk: $(STAGE2_WASM)
 	@if [ ! -x $@ ] || [ $< -nt $@ ]; then echo '$(BUILD_TWK)'; $(BUILD_TWK); fi
 
 # The native twk, target/boot.wasm, and what shows errors of programs that run as Wasm.
-bundle-cli: stage2 target/twk target/renderer.wasm
-
-cli: bundle-cli
-
-# Rebuild the native twk from the existing target/boot.wasm without rebuilding
-# the self-hosted payload. This is only correct when target/boot.wasm is already fresh.
-# The renderer has to fit the compiler, so it is built again too. Not through its rule, which would
-# build that again if a source is newer than target/boot.wasm.
-quick-bundle-cli:
-	$(BUILD_TWK)
-	$(BUILD_RENDERER)
+build: bootstrap target/twk target/renderer.wasm
 
 # ---------------------------------------------------------------------------
 # Playground

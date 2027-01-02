@@ -4,7 +4,7 @@
 #
 #   tools/iterate_twk.sh
 #
-# If anything fails, target/twk stays as it was, and `make bundle-cli` builds it again from the seed.
+# If anything fails, target/twk stays as it was, and `make build` builds it again from the seed.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,12 +12,12 @@ cd "$root"
 candidate="target/twk.next"
 
 if [ ! -x target/twk ]; then
-  echo 'error: there is no target/twk; run `make bundle-cli` to build it from the seed' >&2
+  echo 'error: there is no target/twk; run `make build` to build it from the seed' >&2
   exit 1
 fi
 
 left_unchanged() {
-  echo "error: $1; target/twk is unchanged. Run \`make bundle-cli\` to build from the seed." >&2
+  echo "error: $1; target/twk is unchanged. Run \`make build\` to build from the seed." >&2
   exit 1
 }
 

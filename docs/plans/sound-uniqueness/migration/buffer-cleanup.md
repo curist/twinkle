@@ -107,7 +107,7 @@ Before deprecating or removing any Buffer-facing API or benchmark variant, run:
 
 ```bash
 target/twk test
-make stage2
+make bootstrap
 examples/performance/awfy/run.sh
 ```
 

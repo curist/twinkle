@@ -14,7 +14,7 @@ users and what is left.
 - The boot compiler in `boot/` is primary. Change Rust stage0 in `src/` only when
   bootstrap or correctness parity requires it.
 - A value that anyone else can still see must never change. Soundness beats speed.
-- Run heavy verification one command at a time: `make bundle-cli` (must reach the
+- Run heavy verification one command at a time: `make build` (must reach the
   stage3 == stage4 fixed point), `make boot-test`, then `cargo test --release` for
   tasks that touch stage0 or emitted code.
 - Run `target/twk fmt` on each edited `.tw` file and `target/twk lint` on its entry.

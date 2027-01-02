@@ -264,7 +264,7 @@ catches regressions).
 
 - Large, cross-cutting; touches the whole pass infrastructure. High blast radius
   (every program's codegen). Each change must preserve exact behavior, validated
-  by `make bundle-cli` self-host fixed point + the full boot suite.
+  by `make build` self-host fixed point + the full boot suite.
 - Best done from a clean baseline in a dedicated session, incrementally, with
   the reproductions above as the moving acceptance test.
 

@@ -1779,7 +1779,7 @@ in normal and always-copy mode.
 | Check | `a2f3283f`, tests | `43a3a498`, the change | `d52ac39d`, the end |
 | --- | --- | --- | --- |
 | The compiler builds itself identically | yes | yes | yes |
-| `make bundle-cli`, from stage0 on | not run | fails, see below | **passes**, stage3 == stage4 |
+| `make build`, from stage0 on | not run | fails, see below | **passes**, stage3 == stage4 |
 | Test suite, normal and `TWINKLE_ALWAYS_COPY=1` | 3,854 pass | 3,855 pass | 3,855 pass |
 | Tests of the JavaScript side | 87 pass | 87 pass | 87 pass |
 | Share, resize, containers: 200 programs each | no difference | no difference | no difference |
@@ -1792,7 +1792,7 @@ in normal and always-copy mode.
 `ae10316c` was not checked alone, only as part of `d52ac39d`. The first run of the suite on the change failed two tests of generated code: the
 new one expected too much, and the other is described under "Tests changed". The compiler was not changed for them.
 
-**A fault of the sixth step, found here.** `make bundle-cli` failed on this branch since `b353bea4`: the compiler built by stage0
+**A fault of the sixth step, found here.** `make build` failed on this branch since `b353bea4`: the compiler built by stage0
 stopped with an illegal cast as soon as it put a helper in place. A constant passed directly to `Cell.new` gets a
 wrong type from stage0. The sixth step only had that compiler build the next one, never run a program, and so missed it.
 `d52ac39d` worked around it. Stage0 did not know the types of module variables outside of the code that sets them. It does now, and
@@ -2109,7 +2109,7 @@ All of this ran on `8c6995e9`, before loops could append anywhere. The checks of
 
 | Check | Result |
 | --- | --- |
-| `make bundle-cli`, from stage0 on | passes, and gives the same compiler as building it from `baseline3` |
+| `make build`, from stage0 on | passes, and gives the same compiler as building it from `baseline3` |
 | `make boot-test`, normal and `TWINKLE_ALWAYS_COPY=1` | 3,979 pass each |
 | `cargo test --release`, `make npm-test` | 664 and 92 pass |
 | `tools/program_fuzz/run.py`, 600 s normal and 300 s always-copy | 222 and 112 seeds of each kind, none fails |
@@ -2132,7 +2132,7 @@ Two more changes were not caught, rightly. Not cutting the room leaves a valid v
 changes nothing, since the compiler makes no such use today: the check only guards against a later change. A second finish counts as such a use,
 and a test builds one by hand.
 
-**The final compiler**, `3b80f34b`: `make bundle-cli` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
+**The final compiler**, `3b80f34b`: `make build` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
 as does `make npm-test`. `collecting.py`, `growing.py`, the random programs over vectors with room in both modes, and
 `tools/program_fuzz/run.py`, 200 s normal and 150 s always-copy, found nothing. The other vector fuzzers last ran on `0d9f1b68`. `cargo test` was not repeated, since nothing in `src/` changed.
 `collecting.py` now needs the new compiler as its reference too, since `baseline3` fails on loops that are left from within. It checks against its own model in any case.
@@ -2412,7 +2412,7 @@ no longer holds, see "Principle".
 
 ### Correctness
 
-On the final code: `make bundle-cli` reaches the fixed point, `make boot-test` passes, also with `TWINKLE_ALWAYS_COPY=1`, and so does `make npm-test`. No problems in 1,800 programs of
+On the final code: `make build` reaches the fixed point, `make boot-test` passes, also with `TWINKLE_ALWAYS_COPY=1`, and so does `make npm-test`. No problems in 1,800 programs of
 `tools/vector_fuzz` (400 of them from the new `strings.py`), in 200 of the generator for vectors with spare room in both modes, and in `tools/program_fuzz` with 86 seeds per kind of program, and 31 with copying forced.
 
 New are the fixture `string_loops`, tests of the detector for each form and each place, `tools/vector_fuzz/strings.py`, and a test that notices quadratic time without a clock: it compiles 23 loops in 7 places each, and 6 that return the string, and looks for

@@ -27,7 +27,7 @@ Do **not** read the absolute ratio as "language X is faster".
 examples/performance/compiler/racket/run.fish      # side-by-side table: N | twk ms | racket ms | racket/twk
 ```
 
-Needs `target/twk` (run `make bundle-cli` first) and `racket` on PATH. Each
+Needs `target/twk` (run `make build` first) and `racket` on PATH. Each
 workload runs one discarded warmup pass + 5 timed passes per side, keeping the
 **min** ms per N (both V8 and Racket CS need warmup, so this is the fair
 protocol). The `racket/twk` column is `racket_ms / twk_ms`: `< 1.0` means Racket

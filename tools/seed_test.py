@@ -235,12 +235,12 @@ def expect(result, code, *texts, without=()):
 
 def test_a_missing_seed_is_made_once_for_all_worktrees(p):
     p.forget_seeds()
-    expect(p.run('make', 'stage2'), 0, 'once for this machine')
+    expect(p.run('make', 'bootstrap'), 0, 'once for this machine')
     same(len(p.calls('cargo')), 1)
     p.nothing_left()
     other = p.folder / 'other'
     p.git('worktree', 'add', '-q', other)
-    expect(p.run('make', 'stage2', folder=other), 0)
+    expect(p.run('make', 'bootstrap', folder=other), 0)
     same(len(p.calls('cargo')), 1)
     same(p.built(other), p.built())
     same(p.git('status', '--porcelain'), '')
@@ -249,7 +249,7 @@ def test_a_missing_seed_is_made_once_for_all_worktrees(p):
 def test_a_build_ends_with_a_compiler_that_reproduces_itself(p):
     p.source(PLAIN.replace('generator 1', 'generator 2'))
     p.log.write_text('')
-    expect(p.run('make', 'stage2', 'target/twk'), 0)
+    expect(p.run('make', 'bootstrap', 'target/twk'), 0)
     same((p.built()['generator'], p.built()['written by']), (['2'], ['2']))
     # The seed and the new compiler build on Node, then the native one, and at last boot.wasm on Node.
     same((len(p.calls('cargo')), len(p.calls('build')), len(p.calls('native'))), (0, 3, 1))
@@ -276,19 +276,19 @@ def test_the_native_compiler_is_as_new_as_boot_wasm(p):
 
 
 def test_nothing_is_built_if_nothing_changed(p):
-    expect(p.run('make', 'stage2', 'target/twk'), 0)
+    expect(p.run('make', 'bootstrap', 'target/twk'), 0)
     p.log.write_text('')
     p.all_built_long_ago()
-    expect(p.run('make', 'stage2', 'target/twk'), 0)
+    expect(p.run('make', 'bootstrap', 'target/twk'), 0)
     same(p.log.read_text(), '')
 
 
 def test_a_library_file_that_is_gone_is_gone_from_the_compiler(p):
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
     before = p.built()
     (p.repo / 'boot/stdlib/a.tw').unlink()
     p.all_built_long_ago()
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
     if p.built() == before:
         raise AssertionError('it still has the file')
 
@@ -393,7 +393,7 @@ def test_a_damaged_seed_is_made_again(p):
     p.seeds.mkdir()
     wrong = json.dumps({'knows': ['a'], 'generator': 'bad', 'round': 0, 'rust': ''})
     p.seed().write_text(wrong)
-    expect(p.run('make', 'stage2'), 0, 'is damaged')
+    expect(p.run('make', 'bootstrap'), 0, 'is damaged')
     same(len(p.calls('cargo')), 1)
     p.nothing_left()
 
@@ -402,7 +402,7 @@ def test_a_seed_that_differs_from_the_pin_is_not_used(p):
     p.forget_seeds()
     right = p.pin()['sha256']
     p.write('tools/seed.pin', f'commit {p.pin()["commit"]}\nsha256 {"1" * 64}\n')
-    expect(p.run('make', 'stage2'), 1, right, '1' * 64, 'It is not used')
+    expect(p.run('make', 'bootstrap'), 1, right, '1' * 64, 'It is not used')
     same([f.name for f in p.seeds.iterdir()], ['lock'])
     same(p.calls('build ' + str(p.repo)), [])
     same((p.repo / 'target/boot.wasm').exists(), False)
@@ -420,9 +420,9 @@ def test_two_at_once_make_one_seed(p):
     go, writer = stopping(p)
     other = p.folder / 'other'
     p.git('worktree', 'add', '-q', other)
-    first = p.start('make', 'stage2', STAND_IN_GO=str(go))
+    first = p.start('make', 'bootstrap', STAND_IN_GO=str(go))
     until(first, 'cargo has started')
-    second = p.start('make', 'stage2', folder=other, STAND_IN_GO=str(go))
+    second = p.start('make', 'bootstrap', folder=other, STAND_IN_GO=str(go))
     try:
         until(second, 'waiting for another build')
     finally:
@@ -441,7 +441,7 @@ def test_a_build_that_is_killed_leaves_nothing_to_the_next(p):
     until(first, 'cargo has started')
     first.send_signal(signal.SIGKILL)
     first.wait()
-    second = p.start('make', 'stage2', STAND_IN_GO=str(go))
+    second = p.start('make', 'bootstrap', STAND_IN_GO=str(go))
     try:
         until(second, 'waiting for another build')
     finally:
@@ -454,7 +454,7 @@ def test_a_build_that_is_killed_leaves_nothing_to_the_next(p):
 
 def test_a_seed_that_cannot_be_made_leaves_nothing(p):
     p.forget_seeds()
-    expect(p.run('make', 'stage2', STAND_IN_CARGO_FAILS='1'), 1, 'could not be built through the Rust compiler')
+    expect(p.run('make', 'bootstrap', STAND_IN_CARGO_FAILS='1'), 1, 'could not be built through the Rust compiler')
     p.nothing_left()
     same(list(p.seeds.glob('*.wasm')), [])
     same((p.repo / 'target/boot.wasm').exists(), False)
@@ -465,7 +465,7 @@ def test_a_build_that_fails_later_keeps_the_last_compiler(p):
         p.source(f'{PLAIN}{line}\n')
         p.write('target/boot.wasm', 'the last one')
         os.utime(p.repo / 'target/boot.wasm', (1e9, 1e9))
-        expect(p.run('make', 'stage2'), 1, text, without=['pin-seed'])
+        expect(p.run('make', 'bootstrap'), 1, text, without=['pin-seed'])
         same((p.repo / 'target/boot.wasm').read_text(), 'the last one')
         same((p.repo / 'target/twk').exists(), False)
         p.nothing_left()
@@ -473,13 +473,13 @@ def test_a_build_that_fails_later_keeps_the_last_compiler(p):
 
 def test_a_machine_without_a_C_compiler_hears_that(p):
     p.source(PLAIN)
-    expect(p.run('make', 'stage2', STAND_IN_NO_C='1'), 1, 'no C today', 'as a native program', without=['pin-seed'])
+    expect(p.run('make', 'bootstrap', STAND_IN_NO_C='1'), 1, 'no C today', 'as a native program', without=['pin-seed'])
     same((p.repo / 'target/boot.wasm').exists(), False)
 
 
 def test_a_machine_with_an_old_node_hears_that(p):
     p.source(PLAIN)
-    expect(p.run('make', 'stage2', STAND_IN_OLD_NODE='1'), 1, 'Node.js v1.2.3 is too old', without=['pin-seed'])
+    expect(p.run('make', 'bootstrap', STAND_IN_OLD_NODE='1'), 1, 'Node.js v1.2.3 is too old', without=['pin-seed'])
 
 
 def test_a_machine_without_node_hears_that(p):
@@ -492,7 +492,7 @@ def test_a_machine_without_node_hears_that(p):
 def test_a_source_that_the_seed_does_not_know_needs_a_new_pin(p):
     for part in 'bridge', 'uses':
         p.source(f'knows a b\n{part} a b\ngenerator 1\n')
-        expect(p.run('make', 'stage2'), 1, 'the seed cannot build this source', p.pin()['commit'], 'make pin-seed',
+        expect(p.run('make', 'bootstrap'), 1, 'the seed cannot build this source', p.pin()['commit'], 'make pin-seed',
                'git commit tools/seed.pin')
         p.nothing_left()
     commit = p.commit()
@@ -500,7 +500,7 @@ def test_a_source_that_the_seed_does_not_know_needs_a_new_pin(p):
     expect(p.run('make', 'pin-seed'), 0, 'Commit tools/seed.pin')
     same(p.pin()['commit'], commit)
     same(old.exists() and p.seed() != old, True)
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
     p.nothing_left()
 
 
@@ -525,19 +525,19 @@ def test_a_pin_stays_if_the_commit_cannot_be_built(p):
 def test_a_commit_that_is_not_here_can_be_fetched(p):
     p.forget_seeds()
     p.write('tools/seed.pin', f'commit {"2" * 40}\nsha256 {"1" * 64}\n')
-    expect(p.run('make', 'stage2'), 1, f'git fetch origin {"2" * 40}')
+    expect(p.run('make', 'bootstrap'), 1, f'git fetch origin {"2" * 40}')
     p.nothing_left()
 
 
 def test_a_pin_after_a_conflict_is_an_error(p):
     pin = (p.repo / 'tools/seed.pin').read_text()
     p.write('tools/seed.pin', f'<<<<<<< one\n{pin}=======\n{pin}>>>>>>> other\n')
-    expect(p.run('make', 'stage2'), 1, 'If two branches moved the pin')
+    expect(p.run('make', 'bootstrap'), 1, 'If two branches moved the pin')
 
 
 def test_settings_of_the_build_do_not_reach_the_seed(p):
     p.forget_seeds()
-    expect(p.run('make', 'stage2', 'FROM_STAGE0=elsewhere', TWINKLE_ALWAYS_COPY='1', TWK_CLI='node none'), 1)
+    expect(p.run('make', 'bootstrap', 'FROM_STAGE0=elsewhere', TWINKLE_ALWAYS_COPY='1', TWK_CLI='node none'), 1)
     # The build here got a wrong command. The seed was made all the same.
     same(p.seed().exists(), True)
     same([line.endswith(' []') for line in p.calls('cargo')], [True])

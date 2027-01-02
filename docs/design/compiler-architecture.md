@@ -127,8 +127,8 @@ to preserve a useful reference implementation.
 The Makefile is the source of truth for bootstrap orchestration:
 
 ```text
-make stage2       # rebuild target/twk and target/boot.wasm, starting with the seed
-make bundle-cli   # the same, and target/renderer.wasm for programs that run as Wasm
+make bootstrap    # rebuild target/twk and target/boot.wasm, starting with the seed
+make build        # the same, and target/renderer.wasm for programs that run as Wasm
 make check-stage0 # build it through the Rust stage0 too, and compare
 make pin-seed     # let builds start from the compiler of the current commit
 make playground   # build the playground assets using the boot payload

@@ -17,7 +17,7 @@ cd $repo
 
 set -l twk $repo/target/twk
 if not test -x $twk
-    echo "error: $twk not found — run `make bundle-cli` first" >&2
+    echo "error: $twk not found — run `make build` first" >&2
     exit 1
 end
 

@@ -593,8 +593,7 @@ For retained Twinkle runtime changes in later tasks:
 ```bash
 target/twk fmt <changed-.tw-files>
 target/twk lint boot/main.tw
-make stage2
-make quick-bundle-cli
+make build
 target/twk test
 ```
 

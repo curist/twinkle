@@ -88,7 +88,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not TWK.exists():
-        raise SystemExit("target/twk not found; run `make bundle-cli` first")
+        raise SystemExit("target/twk not found; run `make build` first")
 
     failed = False
     for spec in SPECS:

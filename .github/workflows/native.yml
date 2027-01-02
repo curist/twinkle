@@ -36,7 +36,7 @@ jobs:
         uses: ./.github/actions/c-compiler
 
       - name: Build the compiler
-        run: make bundle-cli
+        run: make build
 
       - uses: actions/upload-artifact@v7
         with:
@@ -82,7 +82,7 @@ jobs:
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
 
       - name: Build the command line tool
-        run: make quick-bundle-cli
+        run: make build
 
       - name: Run the tests of native programs
         run: make native-test

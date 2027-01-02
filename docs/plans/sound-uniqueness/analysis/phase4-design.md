@@ -407,7 +407,7 @@ Concrete gates for the execution plan (all via the boot suite unless noted):
    builds.
 9. **No regression to in-place** — `twk ir --census` still shows **0 in-place**
    (Phase 4 changes no codegen).
-10. **Full verification** — `make boot-test` green and `make stage2` reaches the
+10. **Full verification** — `make boot-test` green and `make bootstrap` reaches the
     self-host fixed point (Phase 4 is boot-only and adds no stage0-parity
     construct).
 

@@ -46,7 +46,7 @@ jobs:
 
       - name: Build the compiler
         id: build
-        run: make bundle-cli
+        run: make build
 
       # That the Rust compiler can still build it, and that the same comes out. Only for what is or will be on main.
       - name: Build the compiler without the seed, and compare

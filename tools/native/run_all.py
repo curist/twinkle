@@ -210,7 +210,7 @@ def main():
     os.environ.setdefault('NATIVE_STORE', f'{ROOT}/target/native-store')
     for file in os.environ['TWK'], f'{ROOT}/target/boot.wasm':
         if not os.path.exists(file):
-            p.error(f'there is no {file}. `make bundle-cli` builds target/twk, and target/boot.wasm, which says what programs have to print')
+            p.error(f'there is no {file}. `make build` builds target/twk, and target/boot.wasm, which says what programs have to print')
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):

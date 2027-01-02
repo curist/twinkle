@@ -26,10 +26,10 @@ native CLI built from it. `target/twk` runs programs natively, so an `extern` fo
 `target/boot.wasm` on Node, for builds and tests where a program has to run as Wasm.
 
 For routine compiler changes, run `make iterate`. It needs an existing `target/twk`; if there is
-none, run `make bundle-cli` first. `make iterate` builds a candidate with that compiler, lints
+none, run `make build` first. `make iterate` builds a candidate with that compiler, lints
 `boot/main.tw` with the candidate, runs the fast test set with it, and promotes the candidate to
 `target/twk` only when all pass. If a step fails, `target/twk` stays as it was, and the script
-points to `make bundle-cli` for a rebuild from the seed.
+points to `make build` for a rebuild from the seed.
 ```bash
 make iterate
 
@@ -60,7 +60,7 @@ Prefix with `TWINKLE_VERIFY_LEVEL=basic` to dump codegen even when the backend
 verifier rejects the module.
 
 ### Build from the seed
-`make bundle-cli` is the full seed bootstrap and remains the fallback when iteration cannot produce
+`make build` is the full seed bootstrap and remains the fallback when iteration cannot produce
 `target/twk`. It rebuilds the compiler as a native program (`target/twk`) and as Wasm
 (`target/boot.wasm`), plus `target/renderer.wasm` for the compiler on Node. While the Rust stage0
 retirement is in progress, full seed bootstraps are still needed for merging, releases, and seed
@@ -68,9 +68,8 @@ changes. It needs Python, Node with JSPI (26), and a C compiler: on macOS the cl
 `xcode-select --install`, elsewhere clang 21 or later, or zig 0.17 (which
 `tools/native/install_zig.sh` installs).
 ```bash
-make bundle-cli        # full seed bootstrap: target/twk, target/boot.wasm, and target/renderer.wasm
-make quick-bundle-cli  # rebuild target/twk and target/renderer.wasm from an already-fresh target/boot.wasm
-make stage2            # seed bootstrap of target/twk and target/boot.wasm, without target/renderer.wasm
+make build             # full seed bootstrap: target/twk, target/boot.wasm, and target/renderer.wasm
+make bootstrap         # seed bootstrap of target/twk and target/boot.wasm, without target/renderer.wasm
 make check-stage0      # build through the Rust stage0 too, and compare (CI and pre-merge while stage0 remains)
 make pin-seed          # let builds start from the compiler of the current commit
 make seed-test         # check how builds start, with stand-ins for the compilers

@@ -421,7 +421,7 @@ Concrete gates for the execution plan (all via the boot suite unless noted):
 10. **Optimizer audit** — a documented grep/reasoning check that no `opt/` pass has
     an independent liveness/ownership/legality path; `opt/README.md` updated and
     consistent with the current pass set.
-11. **Full verification** — `make boot-test` green and `make stage2` reaches the
+11. **Full verification** — `make boot-test` green and `make bootstrap` reaches the
     self-host fixed point (Phase 3 is boot-only and adds no stage0-parity
     construct).
 

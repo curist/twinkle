@@ -20,7 +20,7 @@ make bench-guard                         # fail if concat/slice scaling or bulk 
 ```
 
 These are standalone programs read from disk — editing them needs **no**
-`make bundle-cli`/`make stage2` rebuild (unlike `boot/compiler/*` changes).
+`make build` rebuild (unlike `boot/compiler/*` changes).
 
 ## What each one measures
 

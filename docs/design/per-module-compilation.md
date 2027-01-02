@@ -322,7 +322,7 @@ they get numbers.
 - The same for programs from the random tests, with random edits and a fixed seed.
 - Generate functions in another order, compare the bytes.
 - A mode that reuses nothing but compares each stored result with a new one, and names the first function that differs. This finds what is missing in a key.
-- `make stage2` already compares a compiler with the one it builds.
+- `make bootstrap` already compares a compiler with the one it builds.
 
 ### What goes wrong elsewhere
 
