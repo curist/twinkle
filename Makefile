@@ -1,11 +1,11 @@
-.PHONY: help test bench iterate build bootstrap pin-seed fmt clean playground playground-dev npm-pack npm-publish
+.PHONY: help test bench ci iterate build bootstrap pin-seed fmt clean playground playground-dev npm-pack npm-publish
 
 STAGE2_WASM ?= target/boot.wasm
 # Runs the compiler in $$BOOT_WASM.
 TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 
 # Test part options; defaults live in tools/test.py.
-export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS
+export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS CI_NATIVE
 
 # Source file sets — used for dependency tracking.
 BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
@@ -16,6 +16,7 @@ help:
 	@printf 'Twinkle development targets:\n'
 	@printf '  make test              Run the default tests (TEST=list for parts, TEST="boot npm" for some, TEST=all)\n'
 	@printf '  make bench             Run the vector benchmarks (BENCH=list for parts, BENCH="guard awfy", BENCH name, BENCH=all)\n'
+	@printf '  make ci                Push the branch and poll GitHub CI (CI_NATIVE=full for the full native suite)\n'
 	@printf '  make build             Rebuild target/twk, target/boot.wasm and target/renderer.wasm, starting with the seed\n'
 	@printf '  make bootstrap         Rebuild target/twk and target/boot.wasm, without target/renderer.wasm\n'
 	@printf '  make iterate           Build a candidate twk with target/twk, lint and test it, then promote it\n'
@@ -35,6 +36,9 @@ test:
 
 bench:
 	python3 tools/bench.py $(BENCH)
+
+ci:
+	python3 tools/ci.py
 
 # target/twk and target/boot.wasm from the current boot sources, starting with the seed: the released compiler that
 # tools/seed.pin names. It ends with a compiler that reproduces itself, so with which one it started makes no difference to the result.
