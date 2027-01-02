@@ -403,3 +403,226 @@ fn wrong_record() {
   other := helpers.Writer.{ len: 0, buf: acquire(1) }
   w = other.grow(1)
 }
+
+fn propagate(fail: Bool) Result<Int, Int> {
+  r := acquire(1)
+  r.put(0)
+  defer note("exit ")
+  next := try helpers.resize_policy(r, 2, fail)
+  next.probe()
+  .Ok(1)
+}
+
+fn matched(fail: Bool) {
+  r := acquire(1)
+  r.put(0)
+  defer note("exit ")
+  case helpers.preserving(r, 2, fail) {
+    .Ok(next) => next.inspect(),
+    .Err(_) => r.inspect(),
+  }
+}
+
+fn dropped(fail: Bool) {
+  r := acquire(1)
+  r.put(0)
+  defer note("exit ")
+  _ := helpers.resize_policy(r, 2, fail)
+  note("done ")
+}
+
+fn explicit(fail: Bool) {
+  r := acquire(1)
+  r.put(0)
+  defer note("exit ")
+  case helpers.resize_policy(r, 2, fail) {
+    .Err(_) => r.probe(),
+    .Ok(next) => next.probe(),
+  }
+}
+
+fn retry_error() {
+  r := acquire(1)
+  r.put(0)
+  defer note("exit ")
+  case helpers.preserving(r, 2, true) {
+    .Ok(_) => note("unexpected "),
+    .Err(_) => {
+      r.inspect()
+      case helpers.preserving(r, 2, false) {
+        .Ok(next) => next.probe(),
+        .Err(_) => note("unexpected "),
+      }
+    },
+  }
+}
+
+fn wildcard() {
+  r := acquire(1)
+  r.put(0)
+  case helpers.consuming(r, 2, false) {
+    .Ok(_) => note("ok "),
+    .Err(_) => note("unexpected "),
+  }
+}
+
+if propagate(false) != .Ok(1) {
+  error("success")
+}
+expect("+1 +2 -1 live exit -2 ")
+if propagate(true) != .Err(7) {
+  error("propagated error")
+}
+changed := proc.args().contains("consuming")
+expect(if changed {
+  "+1 -1 exit "
+} else {
+  "+1 exit -1 "
+})
+explicit(false)
+expect("+1 +2 -1 live exit -2 ")
+explicit(true)
+expect(if changed {
+  "+1 -1 expired exit "
+} else {
+  "+1 live exit -1 "
+})
+dropped(false)
+expect("+1 +2 -1 done exit -2 ")
+dropped(true)
+expect(if changed {
+  "+1 -1 done exit "
+} else {
+  "+1 done exit -1 "
+})
+matched(true)
+expect("+1 read exit -1 ")
+matched(false)
+expect("+1 +2 -1 read exit -2 ")
+retry_error()
+expect("+1 read +2 -1 live exit -2 ")
+wildcard()
+expect("+1 +2 -1 ok -2 ")
+
+// Compile-only probes.
+fn depends_on_failure() {
+  r := acquire(1)
+  case helpers.resize_policy(r, 2, true) {
+    .Ok(next) => next.inspect(),
+    .Err(_) => r.inspect(),
+  }
+}
+
+fn stale_success() {
+  r := acquire(1)
+  case helpers.preserving(r, 2, false) {
+    .Ok(_) => r.inspect(),
+    .Err(_) => r.inspect(),
+  }
+}
+
+fn stale_error() {
+  r := acquire(1)
+  case helpers.consuming(r, 2, true) {
+    .Ok(next) => next.inspect(),
+    .Err(_) => r.inspect(),
+  }
+}
+
+fn unresolved() {
+  r := acquire(1)
+  _ := helpers.inconsistent(r, 2, true, true)
+}
+
+fn stored() {
+  r := acquire(1)
+  saved := helpers.preserving(r, 2, false)
+  case saved {
+    .Ok(next) => next.inspect(),
+    .Err(_) => r.inspect(),
+  }
+  case saved {
+    .Ok(next) => next.inspect(),
+    .Err(_) => r.inspect(),
+  }
+}
+
+fn after_discard() {
+  r := acquire(1)
+  _ := helpers.preserving(r, 2, false)
+  r.inspect()
+}
+
+// Only the updated name is current on both paths.
+fn rebound(fail: Bool, needed: Int) {
+  r := acquire(1)
+  r.put(0)
+  alias := r
+  answer := helpers.preserving(r, needed, fail)
+  case answer {
+    .Ok(next) => {
+      r = next
+    },
+    .Err(_) => {},
+  }
+  r.inspect()
+  alias.probe()
+}
+
+rebound(false, 2)
+expect("+1 +2 -1 read expired -2 ")
+rebound(true, 2)
+expect("+1 read live -1 ")
+rebound(false, 1)
+expect("+1 read live -1 ")
+
+fn stale_after_try() Result<Int, Int> {
+  r := acquire(1)
+  _ := try helpers.preserving(r, 2, false)
+  r.inspect()
+  .Ok(0)
+}
+
+fn stale_after_join(fail: Bool) {
+  r := acquire(1)
+  alias := r
+  case helpers.preserving(r, 2, fail) {
+    .Ok(next) => {
+      r = next
+    },
+    .Err(_) => {},
+  }
+  alias.inspect()
+}
+
+// Run through reuse and growth, then optionally fail the next growth.
+// A failed try leaves the function before the field can be rebound.
+fn fallible_encode(fail: Bool) Result<Vector<Byte>, Int> {
+  w := WasmBuf.{ buf: acquire(1), len: 0 }
+  defer note("exit ")
+  for w.len < 3 {
+    w.buf = try helpers.resize_policy(w.buf, w.len + 1, fail and w.len == 2)
+    w.buf.put(w.len)
+    w.len = .inc()
+  }
+  .Ok(w.buf.prefix(w.len).bytes())
+}
+
+case fallible_encode(false) {
+  .Ok(data) => if data.len() != 3
+    or data[0].to_int() != 0
+    or data[1].to_int() != 1
+    or data[2].to_int() != 2 {
+    error("fallible encoder changed bytes")
+  },
+  .Err(_) => error("unexpected encode failure"),
+}
+expect("+1 +2 -1 +4 -2 exit -4 ")
+if fallible_encode(true) != .Err(7) {
+  error("expected encode failure")
+}
+expect(if changed {
+  "+1 +2 -1 -2 exit "
+} else {
+  "+1 +2 -1 exit -2 "
+})

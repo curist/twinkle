@@ -16,8 +16,9 @@ use tests.helpers.programs
 
 use .scopes
 use .trial
+use .trial.{Edit}
 
-fn build(known: cache.Store, edited: Bool) Result<cache.Store, String> {
+fn build(known: cache.Store, edit: Edit) Result<cache.Store, String> {
   root := "/resource_trial"
   ov := overlay.empty()
   for name in ["fixture", "provider", "helpers"] {
@@ -26,12 +27,16 @@ fn build(known: cache.Store, edited: Bool) Result<cache.Store, String> {
       .map_err(fn(_) {
         "missing ${name}"
       })
-    if edited and name == "helpers" {
-      changed := text.replace("shorter(r, n)", "resized(r, 3)")
-      if changed == text {
+    if edit != .Base and name == "helpers" {
+      original := text
+      text = case edit {
+        .Growth => text.replace("shorter(r, n)", "resized(r, 3)"),
+        .Consumption => text.replace("preserving(r, n, fail)", "consuming(r, n, fail)"),
+        .Base => text,
+      }
+      if text == original {
         return .Err("missing policy edit")
       }
-      text = changed
     }
     module := if name == "fixture" {
       "input"
@@ -57,11 +62,11 @@ fn build(known: cache.Store, edited: Bool) Result<cache.Store, String> {
     .map_err(fn(_) { "fixture compilation failed" })
   forms := lowered.modules.compile_forms()
   a := forms.artifacts
-  checked := try trial.lower(forms.anf, a.builtins, edited)
-  args := if edited {
-    ["probe", "edited"]
-  } else {
-    ["probe"]
+  checked := try trial.lower(forms.anf, a.builtins, a.env, edit)
+  args := case edit {
+    .Base => ["probe"],
+    .Growth => ["probe", "edited"],
+    .Consumption => ["probe", "consuming"],
   }
   held := module_vars.hold_module_variables(checked, a.builtins)
   for optimize in [false, true] {
@@ -80,8 +85,9 @@ fn build(known: cache.Store, edited: Bool) Result<cache.Store, String> {
 }
 
 fn run() Result<Void, String> {
-  store := try build(programs.prelude, false)
-  _ := try build(store, true)
+  store := try build(programs.prelude, .Base)
+  _ := try build(store, .Growth)
+  _ := try build(store, .Consumption)
   .Ok
 }
 

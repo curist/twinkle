@@ -86,3 +86,42 @@ pub fn lost_update(w: Writer, needed: Int) Writer {
   _ := resized(w.buf, needed)
   w
 }
+
+// Same signature, different responsibility on error.
+pub fn preserving(r: provider.Region, n: Int, fail: Bool) Result<provider.Region, Int> {
+  if fail {
+    .Err(7)
+  } else {
+    .Ok(resized(r, n))
+  }
+}
+
+pub fn consuming(r: provider.Region, n: Int, fail: Bool) Result<provider.Region, Int> {
+  if fail {
+    r.dispose()
+    .Err(7)
+  } else {
+    .Ok(resized(r, n))
+  }
+}
+
+pub fn resize_policy(r: provider.Region, n: Int, fail: Bool) Result<provider.Region, Int> {
+  preserving(r, n, fail)
+}
+
+// Failure does not say whether the caller still owes cleanup.
+pub fn inconsistent(r: provider.Region, n: Int, fail: Bool, close: Bool) Result<
+  provider.Region,
+  Int,
+> {
+  if fail {
+    if close {
+      r.dispose()
+      .Err(7)
+    } else {
+      .Err(7)
+    }
+  } else {
+    .Ok(resized(r, n))
+  }
+}
