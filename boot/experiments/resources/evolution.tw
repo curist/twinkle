@@ -1,0 +1,95 @@
+// Compile-only extension of the permissive trial. The original driver runs
+// the guest assertions. Here even a successful edit may change the trace.
+use @std.fs
+
+use compiler.module_compiler
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+use .scopes
+use .trial
+
+type Change = .{ name: String, pick: String, visit: String, expected: String }
+
+fn check(known: cache.Store, change: Change, reuse: Bool) cache.Store {
+  root := "/resource_evolution"
+  ov := overlay.empty()
+  for name in ["fixture", "provider", "helpers"] {
+    text := fs.read_text("experiments/resources/boot/${name}.tw").unwrap()
+    module := name
+    if name == "fixture" {
+      // Reuse the trial's compile-only client. Leave all other checks intact.
+      module = "input"
+      anchor := "fn borrowed() {"
+      if !text.contains(anchor) {
+        error("missing compile-only client")
+      }
+      last := if reuse {
+        "source.inspect()"
+      } else {
+        ""
+      }
+      text = scopes.preserve(
+        text.replace(
+          anchor,
+          "${anchor}\n  source := acquire(2)\n  alias := helpers.pick(source)\n  helpers.visit(alias)\n  ${last}\n",
+        ),
+      )
+    }
+    if name == "helpers" {
+      text = text
+        + "\nsaved := Cell.new(fn() {})\npub fn pick(r: provider.Region) provider.Region { ${change.pick} }\npub fn visit(r: provider.Region) { ${change.visit} }\n"
+    }
+    ov = .put(.{ identity: identity.from_path("${root}/${module}.tw"), text, version: .None })
+  }
+  base := analyze.with_base_env(known)
+  state := analyze.new_state(base.env, base.store, ov, root).with_tests(.LeftOut)
+  lowered := module_compiler
+    .lower_and_keep(identity.from_path("${root}/input.tw"), state, .Wasm)
+    .map_err(fn(_) { "fixture compilation failed" })
+    .unwrap()
+  forms := lowered.modules.compile_forms()
+  a := forms.artifacts
+  observed := case trial.lower(forms.anf, a.builtins, a.env, .Base) {
+    .Ok(_) => "accepted",
+    .Err(reason) => reason,
+  }
+  if observed != change.expected {
+    error("${change.name} got ${observed}, expected ${change.expected}")
+  }
+  println("${change.name} => ${observed}")
+  lowered.store
+}
+
+base := check(
+  programs.prelude,
+  .{ name: "read", pick: "r", visit: "r.inspect()", expected: "accepted" },
+  true,
+)
+edits: Vector<Change> = [
+  .{ name: "read through alias", pick: "r", visit: "identity(r).inspect()", expected: "accepted" },
+  .{ name: "release", pick: "r", visit: "r.dispose()", expected: "borrowed: stale alias" },
+  .{
+    name: "fresh",
+    pick: "provider.acquire(2)",
+    visit: "r.inspect()",
+    expected: "borrowed: unknown call",
+  },
+  .{
+    name: "save callback",
+    pick: "r",
+    visit: "saved.set(fn() { _ := provider.inspect(r) })",
+    expected: "borrowed: unknown call",
+  },
+]
+for edit in edits {
+  _ := check(base, edit, true)
+}
+_ := check(
+  base,
+  .{ name: "release after last use", pick: "r", visit: "r.dispose()", expected: "accepted" },
+  false,
+)
