@@ -426,7 +426,8 @@ one_field_records := "one_field_records"
 
 // Adds imports that are never called. A runtime that does not know one of these forms says that the
 // program needs a newer one, and a runtime that misses the first knows that the program is older. A
-// module that exchanges nothing but numbers with its host stays without imports.
+// module without host imports stays without these forms; checked arithmetic traps through `error`,
+// so it imports the form too.
 fn with_host_forms(linked: LinkedModule, lib_exports: Vector<LibExport>) Vector<ImportDef> {
   imports := linked.imports
   exchanges := linked.imports.len() > 0
