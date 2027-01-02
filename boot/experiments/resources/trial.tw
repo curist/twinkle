@@ -12,7 +12,7 @@ use lib.source.span.{Span}
 
 type Access = { Full, BorrowedPrefix, OwnedPrefix }
 
-type Effect = { Plain, Acquire(Access), Borrow, Read, Replace, Release }
+type Effect = { Plain, Acquire(Access), Borrow, Read, CheckedRead, Replace, Release }
 
 type Registry = .{
   calls: Dict<Int, Effect>,
@@ -103,6 +103,14 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
             _ => {},
           }
           if f.stale {
+            // A retained alias can be safe to probe even when it no longer
+            // identifies the current allocation. Never grant it authority.
+            case op {
+              .ACall(.AGlobalFunc(id), _) => if reg.calls.get(id.id) == .Some(.CheckedRead) {
+                continue
+              },
+              _ => {},
+            }
             return .Err("stale alias")
           }
         }
@@ -136,6 +144,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                   value = .Some(f)
                 },
                 .Read => {},
+                .CheckedRead => {},
                 _ => {
                   if deferred or s.pending.has(f.slot.id) {
                     return .Err("pending deferred access")
@@ -360,6 +369,7 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> 
   calls[ids.get("input::prefix").unwrap().id] = .Borrow
   calls[ids.get("input::put").unwrap().id] = .Read
   calls[ids.get("input::inspect").unwrap().id] = .Read
+  calls[ids.get("input::probe").unwrap().id] = .CheckedRead
   calls[ids.get("input::bytes").unwrap().id] = .Read
   calls[ids.get("input::reserve").unwrap().id] = .Replace
   calls[ids.get("input::dispose").unwrap().id] = .Release
@@ -379,6 +389,7 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> 
     ("wrong_slot", "wrong slot"),
     ("ambiguous", "wrong slot"),
     ("stale_copy", "stale alias"),
+    ("stale_authority", "stale alias"),
     ("loop_alias", "stale alias"),
     ("double_release", "stale alias"),
     ("pinned", "pending deferred access"),

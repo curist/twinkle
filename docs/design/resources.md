@@ -1,12 +1,13 @@
 # Scoped resources
 
-**Decision for the next experiment.** Start with one private lexical cleanup
+**Current recommendation.** Start with one private lexical cleanup
 entry per acquisition and a separate validity token shared by aliases.
 Transfer the cleanup action only when responsibility changes. In the Wasm
 encoder, keep the caller's entry across updates and replace its contents
 only on growth.
 
-This is a design for a confined boot compiler trial. Today
+The [isolated boot trial](resource-experiment.md#boot-compiler-trial)
+supports this protocol for a single resource field in a local record. Today
 [`Buffer`](buffer.md) still requires manual cleanup and the
 [specification](../spec.md#defer) defines the exits covered by `defer`.
 The [experiment report](resource-experiment.md) records what ran and how
@@ -18,7 +19,7 @@ cases beyond the tested subset.
 The [ordinary Twinkle prototype](../../experiments/resources/cleanup.tw)
 models a position in the cleanup order, called a **slot** below. Each slot
 can hold one action. The harness passes slots explicitly so it can test
-misuse. The proposed compiler trial would hide them from user code.
+misuse. The boot trial generates hidden locals for the tested client functions.
 
 | Decision | Evidence and limit |
 | --- | --- |
@@ -26,7 +27,7 @@ misuse. The proposed compiler trial would hide them from user code.
 | Keep slots hidden | A copied slot can close its replacement. Supplying another live slot can close the wrong allocation. Both errors survived every guard tested. |
 | Keep validity separate | An existing slice survived transfer and refused access after release, even when the allocator reused the address. |
 | Defer the representation choice | The guarded variants added flags or stamps to the same slots. This did not compare costs against a compiler emitting direct calls or local flags. |
-| Leave syntax and provider opt-in open | The harness names each handoff explicitly. It gives no evidence that callers can infer one from a function signature or a type named in a contract. |
+| Leave syntax and provider opt-in open | The boot trial needs different summaries for `prefix` and `reserve` despite identical signatures. |
 
 The leading design is a rule about **who owes cleanup**. A slot describes
 where that duty sits in the exit order. It need not become a heap object,
@@ -112,8 +113,9 @@ from assignment alone.
 * **Owned result.** Reserve the selected action on the outgoing edge,
   run remaining defers, then publish it to the recipient. A deferred read
   can still see live storage. Reject a deferred release of that result.
-  The prototype moves early into a caller slot and relies on nobody
-  touching it until return. The compiler trial must enforce this isolation.
+  The library prototype moves early into a caller slot. The boot
+  trial detaches on the outgoing edge and registers in the caller only
+  after return. It rejects deferred consumption.
 * **Conditional result.** Only the selected arm transfers. When selecting
   between two existing acquisitions the loser cleans up locally. For
   `Result` and `Option`, identify the payload carrying the duty. A discarded
@@ -150,7 +152,7 @@ one backing resource.
 | Finish with bytes | Copy the written prefix before release. The vector survives independently. |
 | Write to multiple targets | Keep the result live through the final write or first error. Clean up on both exits. |
 
-**The association check is the unresolved part.** In the negative control,
+**Association is the limit on replacement.** In the negative control,
 growing A with B's slot freed B and left A's old allocation live. Both
 slots were occupied and both tokens were live. A generation validated
 the current entry in B's slot perfectly well. The helper must receive
@@ -210,22 +212,34 @@ and give the native recipient the release duty. Keep conditional transfers,
 retained callbacks and independently expiring views in manual wrappers.
 The trial has not tested a C ownership declaration.
 
-## What would settle the next decision?
+## How far the compiler trial gets
 
-Run the [boot experiment](resource-experiment.md#next-experiment-in-the-boot-compiler)
-before proposing a language rule.
+The [pass](../../boot/experiments/resources/trial.tw) associates the
+result of each registered acquisition with a fresh hidden local. Copying
+a record preserves that association. Replacing its resource field requires
+the same slot on both sides. The same rule handled `WasmBuf.buf` and
+`Packet.payload`, which occupy different field positions. It rejects
+putting B's resource in A's field even if the programmer meant to swap
+them. The library experiment can swap ordinary values, but this trial
+cannot follow a change of association through assignment.
 
-1. Preserve lexical blocks before flattening and feed implicit actions
-   through [defer elimination](../../boot/compiler/opt/defer_elim.tw).
-   Start with explicit provider summaries. A captured Boolean snapshots
-   its initial value, so use shared state or emit cleanup per exit edge.
-2. Demonstrate the same replacement protocol on the encoder and an
-   unrelated wrapper without special knowledge of either type. Reject
-   wrong-slot replacement, duplicate handoff, invalid deferred access,
-   escaping local views and unknown calls. If the association cannot be
-   established, keep replacement inside trusted wrappers.
-3. Replay the [scenario catalogue](resource-scenarios.md) with and without
-   optimization. Compare generated calls, check costs and retained memory
-   against manual cleanup. Revisit generations only if independent entry
-   snapshots must survive transfer. Consider inference only once explicit
-   summaries explain responsibility on every exit.
+After a possible replacement the old aliases lose authority. An explicitly
+checked reader can still test the old token. The saved alias in the packet
+fixture remained live on reuse and expired on growth. Calling the reader
+did not restore permission to dispose. This is the clearest benefit of
+separating access from responsibility.
+
+The prototype refreshes the slot after **every** reserve, including reuse.
+It also allocates a slot for straight-line cleanup. These are implementation
+costs to investigate. See the [boot results](resource-experiment.md#boot-compiler-trial)
+for scope preservation, negative controls and the limits of this check.
+
+## Next decision
+
+Try passing the same record through a separately compiled helper. Keep the
+operation summary explicit. Require the caller to distinguish a borrowed
+result, a replacement of the same field and an independent acquisition.
+Check both retryable and consuming errors. If a summary cannot establish
+which obligation remains on an exit, reject the call or keep it inside a
+trusted wrapper. Compare generated code and retention before extending
+inference or proposing surface syntax.

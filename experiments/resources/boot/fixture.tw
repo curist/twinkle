@@ -89,6 +89,19 @@ fn inspect(r: Region) {
   note("read ")
 }
 
+// This reader accepts a possibly expired alias. Its result describes
+// the original allocation, even after the owner has moved on.
+fn probe(r: Region) {
+  if !r.live.get() {
+    note("expired ")
+  } else {
+    if r.extent < 1 or r.raw.get_u8(0).to_int() != 0 {
+      error("probe")
+    }
+    note("live ")
+  }
+}
+
 fn bytes(r: Region) Vector<Byte> {
   if !r.live.get() {
     error("stale copy")
@@ -115,9 +128,13 @@ fn exercise() Vector<Byte> {
 
 fn packet() {
   p := Packet.{ tag: 1, payload: acquire(1) }
-  p.payload = reserve(p.payload, 1)
   put(p.payload, 0)
+  saved := p.payload
+  p.payload = reserve(p.payload, 1)
+  probe(saved)
   p.payload = reserve(p.payload, 2)
+  probe(saved)
+  probe(p.payload)
   p.tag = 3
   inspect(p.payload)
 }
@@ -174,7 +191,7 @@ for x, i in xs {
 }
 expect("+8 +16 -8 +32 -16 +64 -32 +128 -64 +256 -128 +512 -256 read -512 ")
 packet()
-expect("+1 +2 -1 read -2 ")
+expect("+1 live +2 -1 expired live read -2 ")
 if exits(true).is_some() {
   error("expected failure")
 }
@@ -322,3 +339,12 @@ selection(true)
 expect("+11 +12 -12 read -11 +13 -13 ")
 selection(false)
 expect("+11 +12 -11 read -12 +13 -13 ")
+
+fn stale_authority() {
+  a := acquire(1)
+  put(a, 0)
+  saved := a
+  a = reserve(a, 2)
+  probe(saved)
+  dispose(saved)
+}

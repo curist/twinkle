@@ -1,9 +1,10 @@
 # Transferring cleanup without moving values
 
 See [Scoped resources](resources.md) for the current design. This report
-records the evidence and limitations of the ordinary Twinkle experiments.
+covers the ordinary Twinkle experiments and the subsequent
+[boot compiler trial](#boot-compiler-trial).
 
-**Recommendation for the next trial.** Give a confined acquisition one
+**Starting hypothesis.** Give a confined acquisition one
 lexically registered cleanup action. Let trusted code transfer that action
 into an empty, active position. Keep the position private. Ordinary copies
 carry access to the allocation and no means to select a cleanup action.
@@ -244,26 +245,125 @@ decides when work ends. A lexical fallback alone cannot describe the
 protocol. Keep commits, rollbacks, retained callbacks and failing disposers
 explicit.
 
-## Next experiment in the boot compiler
+## Boot compiler trial
 
-1. In an opt-in fixture harness identify acquisition, borrow, transfer and
-   release sites by resolved function identity. Include two helpers with
-   identical signatures and opposite ownership behavior. Keep provider
-   summaries explicit and inspectable. No new surface syntax yet.
-2. Preserve the lexical block before ANF flattening, including bare blocks
-   that otherwise have no defer. Emit implicit entries in registration
-   order with explicit defers. Use the existing
-   [defer elimination](../../boot/compiler/opt/defer_elim.tw) for exit
-   order. Start with cells for conditional paths so snapshotting cannot
-   freeze the initial flag. Compare edge-specific omission later.
-3. Track a source acquisition through direct aliases, a known field and
-   truncation. Give a successful return an inaccessible destination.
-   Reject the wrong-slot control, duplicate moves, escaping raw views,
-   deferred invalidation and unknown calls. Require explicit trusted
-   replacement for the encoder loop. Test the same operation on an
-   unrelated wrapper. If provenance is ambiguous, retain the manual API.
-4. Replay byte, error and ordering traces with optimization on and off.
-   Compare uninstrumented check costs, GC retention and full sequential
-   encoder output before widening the trial. Test supervisor publication
-   separately before claiming parallel support. Consider inference only
-   after the explicit baseline can diagnose the negative controls.
+Run the [driver](../../boot/experiments/resources/main.tw) from the
+repository root.
+
+```sh
+target/twk run boot/experiments/resources/main.tw
+```
+
+The [fixture](../../experiments/resources/boot/fixture.tw) is input to
+the driver. Running it directly bypasses the transformation. The driver
+uses the existing parser, compiler, optimizer and Wasm backend. No
+production compiler path enables these rules.
+
+### What changed between the experiments
+
+The first experiment explicitly passed a slot and a region to a helper.
+The boot pass derives a private slot from the acquisition site. In the
+fixture the caller writes ordinary field rebinding.
+
+```tw
+w := WasmBuf.{ buf: acquire(8), len: 0 }
+for w.len < 257 {
+  w.buf = reserve(w.buf, w.len + 1)
+  put(w.buf, w.len)
+  w.len = .inc()
+}
+defer inspect(w.buf)
+prefix(w.buf, w.len)
+```
+
+The [pass](../../boot/experiments/resources/trial.tw) works on unoptimized
+ANF from the boot compiler. It resolves an explicit table of fixture
+functions to function IDs and checks selected client bodies. Provider
+bodies, signatures, summaries and the fixture's top-level assertions are
+trusted. The pass does not recognize record names. The registry distinguishes
+`prefix` from `reserve` even though both have type `fn(Region, Int) Region`.
+
+* Acquisition inserts a hidden `Cell<Region?>` and an `ADefer` calling
+  `close` on that cell. Existing defer elimination handles snapshotting
+  and exit order. A simple acquired result still pays for a cell.
+* Copying a local, constructing a record with one tracked field, projecting
+  the field or editing other fields propagates its origin. A replacement
+  refreshes the same cell and marks previous aliases as possibly stale.
+  The trusted provider releases old storage on growth. This implementation
+  writes the cell even on reuse. It assumes non-reentrant replacement
+  with no recoverable failure inside the commit.
+* A consuming call detaches immediately before the call, after ANF has
+  evaluated its arguments. An approved return detaches on the selected
+  exit. Remaining defers can read the resource. A fresh caller registration
+  uses the returned handle. No callback can reach the generated local.
+  This works for a fixed disposer and an original handle recoverable from
+  the result. It does not transport an arbitrary cleanup closure.
+* The analysis requires stable slot and field identities on assignment.
+  Branches merge possible invalidations conservatively. Loops repeat the
+  analysis until the back edge adds none. A deferred capture prevents
+  consumption or replacement while the deferred read is pending.
+
+There is one pre-ANF step. The frontend normally flattens bare blocks
+without defers. [scopes.tw](../../boot/experiments/resources/scopes.tw)
+finds block expressions with the parser and inserts an empty defer in
+the in-memory source before compiling. That invokes existing block
+preservation. This shifts source offsets. A production experiment should
+preserve the block in lowering and keep the original spans.
+
+### Observed results
+
+The driver checks the same transformed program with defer elimination
+alone and with the normal ANF optimizer including record passes. Both
+variants run through the Wasm backend. Both passed the byte and order
+assertions. This comparison does not disable backend transformations or
+the host engine's own optimization. Native runs earlier in this report
+cover the ordinary Twinkle prototype only.
+
+| Fixture | Observed behavior |
+| --- | --- |
+| `encode` and `exercise` | The written bytes survived cleanup. The trace ended `+512 -256 read -512`. The deferred inspection saw live data before the caller copied and released it. |
+| `packet` | The resource occupies a different field position. The trace was `+1 live +2 -1 expired live read -2`. The old alias remained readable without growth. After growth only the new handle permitted the checked read. |
+| `selected` and `selection` | An early return and an implicit tail transferred different acquisitions. The loser closed before the caller's read. A deferred acquisition whose result was discarded closed in its own block. |
+| `exits` | Bare-block cleanup preceded the following marker. Failed `try`, loop exits and nested deferred acquisition preserved the expected interleaving. |
+| `later` | A failed later argument gave `+9 caller -9`. A callee that consumed and returned failure gave `+9 call -9 caller`. |
+
+The first prefix implementation reported `-257` for a backing of capacity
+512. The underlying free still used the right address, but reconstructing
+the cleanup from a truncated buffer had lost the full disposal value.
+The provider now keeps the full handle and a visible extent, truncating
+only when it copies bytes. An owned prefix carries a release duty and
+cannot be resized. A borrowed prefix cannot consume.
+
+### Rejections and limitations
+
+The driver requires each negative fixture to fail for the expected
+reason before emitting the positive program. The closest equivalent to
+passing the wrong slot is assigning the result of reserving B to A's
+tracked field. That and branch-dependent reassignment are rejected.
+Other controls cover duplicate release, captured resources, unapproved
+returns, deferred invalidation, stale records and attempted consumption
+after a checked read. Diagnostics here are internal reasons without
+source locations.
+
+Independent review found an indirect call to an allocator could bypass
+registration. The driver now rejects indirect and unregistered calls,
+including a factory taking no tracked arguments. Review also exposed the
+lost prefix restriction across a factory return and the discarded result
+of a deferred acquisition. Both cases have regression fixtures.
+
+The analysis rejects some safe programs. In `loop_alias`, capacity is
+sufficient on every iteration. The ordinary inspector is rejected on the
+back edge because the pass cannot prove reuse. The reviewed `probe`
+operation accepts a possibly stale handle and checks the token before a
+load. It returns no authority. That distinction lets aliases remain useful
+without making every call safe by default.
+
+### Next experiment
+
+Move the replacement helper across a module boundary. Preserve explicit
+summaries through specialization and check that a changed provider cannot
+silently change the caller's cleanup on failure. Compare retryable resize
+with unconditional consumption. Measure how often the compiler can skip
+slot allocation or refresh while keeping the same exit traces. Broader
+inference, native lowering, full encoder migration and worker publication
+remain open.

@@ -24,9 +24,9 @@ For example, compare two ways to return a prefix of a buffer.
 
 Both can call `truncate`. The [miniature encoder](../../experiments/resources/encoder.tw)
 returns the prefix while handing off the action for the full allocation.
-The caller must have authority over that same allocation. The next trial
-must show how the compiler checks this association and where a provider
-must enforce it. Worker publication remains a separate open problem.
+The caller must have authority over that same allocation. The [boot trial](resource-experiment.md#boot-compiler-trial)
+checks this association for a single local field. It trusts the provider
+to preserve the original disposal handle. Worker publication remains a separate open problem.
 
 ## Everyday programs to support
 
@@ -90,8 +90,10 @@ and which safety claims still hold.
 
 See the [experiment report](resource-experiment.md) for the guarantee under
 test. **Automatic** below means ordinary value semantics or existing block
-exit after explicit registration. **Rejected** means the proposed trial
-would refuse the program. Today's checker has no such rule. **Unsafe**
+exit after explicit registration. These classifications describe the
+library experiment and the intended policy. The isolated boot pass covers
+a subset and rejects some safe programs, including swaps between slots.
+Today's production checker has no such rule. **Unsafe**
 marks an actual hole if trusted code violates the protocol.
 
 | Scenario | Classification | What to observe |
@@ -99,7 +101,7 @@ marks an actual hole if trusted code violates the protocol.
 | Acquire both `x` and `y`, return either | Explicit handoff | Move the chosen entry into the caller's empty destination. Release the loser before the caller writes the winner. |
 | Swap `x` and `y` through a temporary | Automatic | The first acquisition still closes through its original entry. After the swap that invalidates `y`. A later consuming operation needs the corresponding entry. |
 | Prepare `Pair.left`, fail before `Pair.right` | Automatic | Register each successful field acquisition locally. On failure release only the left. Construct the immutable record after both succeed. |
-| Return both fields as a tuple | Explicit handoff | Use distinct, empty caller destinations in a known order. A repeated destination is rejected in the proposed trial. Sequential moves do not provide atomic rollback. |
+| Return both fields as a tuple | Explicit handoff | Use distinct, empty caller destinations in a known order. A repeated destination would need rejection before either move. Sequential moves do not provide atomic rollback. |
 | Invoke a closing callback between reads | Library-managed | Recheck a slice on resumption. The second read fails before loading. Holding a raw pointer across the callback is unsafe. |
 | Forward an owned result through recursion | Explicit handoff | Each returning frame empties its local entry into its caller's. No frame closes the winner early. Pending defers can retain frames. |
 | Rebind repeatedly in a long-lived scope | Explicit handoff | Ordinary rebinding leaves old entries pending. For prompt replacement, release the old value and transfer into its vacated position. Test a marker deferred between acquisitions. |
