@@ -91,6 +91,12 @@ jobs:
 
   test:
     needs: build
+    # Keep the full Wasm suite. Linux cannot run all of its programs natively.
+    name: ${{ matrix.part == 'boot' && 'Wasm suites' || 'test' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.build.outputs.docs_only == 'true' && '["docs"]' || '["boot","without-boot"]') }}
     runs-on: ubuntu-26.04
     env:
       TEST_NO_BUILD: "1"
@@ -116,13 +122,8 @@ jobs:
           touch target/boot.wasm
           touch target/twk target/renderer.wasm
 
-      - name: Check documentation
-        if: needs.build.outputs.docs_only == 'true'
-        run: make test TEST=docs
-
-      - name: Run the default tests
-        if: needs.build.outputs.docs_only != 'true'
-        run: make test
+      - name: Run the selected tests
+        run: make test TEST=${{ matrix.part }}
 
   native:
     needs: build
