@@ -1,8 +1,10 @@
 //! IR command: compile and print IR stages.
 
+use @std.fs
 use @std.proc
 
 use commands.common.{exit_usage_error, format_compile_error, get_positional, print_warnings}
+use commands.ir_counts
 use commands.native_ir
 use compiler.artifacts.{PipelineArtifacts}
 use compiler.builder_region_detect as detect
@@ -211,9 +213,53 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
   if formats.len() > 1 {
     exit_usage_error("ir: choose only one of --counts, --summary, --calls and --list")
   }
+  path := parsed.get_option("compare")
+  limit := parsed.get_option("top")
+  if path.is_some() or limit.is_some() {
+    if formats.len() == 0 {
+      formats = ["summary"]
+    }
+    if formats != ["summary"] {
+      exit_usage_error("ir: --compare and --top require the summary view")
+    }
+  }
+  top := limit.map(fn(text) {
+    n := Int.from_string(text).unwrap_or(0)
+    if n <= 0 {
+      exit_usage_error("ir: --top expects a positive integer")
+    }
+    n
+  })
+  parent := path.map(fn(file) {
+    text := case fs.read_text(file) {
+      .Ok(content) => content,
+      .Err(err) => {
+        eprintln("ir: cannot read ${file}: ${err}")
+        proc.exit(1)
+      },
+    }
+    case ir_counts.parse(text) {
+      .Ok(snapshot) => snapshot,
+      .Err(problem) => {
+        eprintln("ir: ${file}: ${problem}")
+        proc.exit(1)
+      },
+    }
+  })
   ssa := parsed.has_flag("ssa")
   asm := parsed.has_flag("asm")
-  both := (parsed.has_flag("summary") or parsed.has_flag("counts")) and !ssa and !asm
+  case parent {
+    .Some(snapshot) => {
+      if (ssa or asm) and (ssa != snapshot.ssa or asm != snapshot.asm) {
+        exit_usage_error("ir: selected stages must match the --counts snapshot")
+      }
+      ssa = snapshot.ssa
+      asm = snapshot.asm
+    },
+    .None => {},
+  }
+  both := formats.len() > 0
+    and (formats[0] == "summary" or formats[0] == "counts") and !ssa and !asm
   if !ssa and !asm and !both {
     if formats.len() > 0 or parsed.get_option("func").is_some() {
       exit_usage_error("ir: use --ssa, --asm, --counts or --summary to inspect native functions")
@@ -225,6 +271,8 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
   }
   .Some(
     .{
+      top,
+      parent,
       ssa: ssa or both,
       asm: asm or both,
       needle: parsed.get_option("func").unwrap_or(""),

@@ -120,7 +120,7 @@ target/twk ir "$file" --counts > awfy.tsv
 ```
 
 `--summary` totals the matching functions. `--counts` prints tab-separated
-rows without a total for scripts. Both show SSA operations and arm64
+rows without a total for later comparison. Both show SSA operations and arm64
 instructions by default. Add `--ssa` or `--asm` to select one stage.
 Each SSA block has one terminator, so SSA operations equal steps plus
 blocks. The arm64 column counts words in the encoded function, including
@@ -133,6 +133,35 @@ symbolic annotations for references. Printing assembly, including
 `--asm --calls`, uses Clang and LLVM objdump with macOS arm64 support.
 Counting and listing need neither tool. Native stages are explicit even
 with `--all`. The default `twk ir` view remains optimized ANF.
+
+### Compare function counts
+
+Save the parent's complete table before changing the generator. Use the
+same input file, project root and build settings in both runs. For a
+self-build comparison, point both compilers at the same frozen source tree.
+
+```sh
+file=examples/performance/native/awfy.tw
+target/twk ir "$file" --counts > parent.tsv
+# After building the candidate
+target/twk ir "$file" --compare parent.tsv --top 10
+target/twk ir "$file" --compare parent.tsv --func bubble::
+target/twk ir "$file" --top 10
+```
+
+`--compare` reads the stages from the snapshot and matches full function
+names. It reports current minus parent, hides unchanged rows and marks
+additions and removals. A rename appears as a removal and an addition.
+Save all functions and apply `--func` at comparison time. A filtered snapshot
+cannot distinguish an omitted function from a new one.
+
+`--top N` shows the largest absolute changes, or the largest functions in a
+standalone summary. Ranking uses arm64 instructions first, then SSA operations
+when available. Totals always include every match. These counts describe
+generated code. They cannot identify which functions run most often.
+
+When a round needs further IR analysis, [teach the tool to do it](native-policies.md#improve-the-inspection-tools-as-you-go)
+and record the invocation alongside the result.
 
 ### Compare saved images
 
@@ -208,6 +237,7 @@ Started from     [commit]
 Candidates       [commits and their relationships]
 Pipeline         [when varied, rule sets in order, shared walks, analysis reuse and configuration commands]
 Comparison       [evaluator revision, inputs, target and commands]
+IR inspection    [replayable twk ir commands, saved parent counts and tool revision]
 Instructions     [emitted and retired by workload, parent deltas, cycles, raw samples or reason unavailable]
 Evidence         [location, estimated and measured results kept separate]
 Correctness      [checks run, failures, reproducers and checks still pending]

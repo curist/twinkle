@@ -1,5 +1,6 @@
 use @std.testing.assert
 
+use commands.ir_counts
 use commands.native_ir
 use commands.native_ir.{Options}
 use compiler.pipeline
@@ -7,7 +8,14 @@ use tests.helpers.programs
 
 test "native IR filters the same functions for SSA, instruction counts and totals" {
   program := pipeline.link(try programs.compile_native("println(42)"))
-  opts := Options.{ ssa: true, asm: true, needle: "start of the program", view: .Counts }
+  opts := Options.{
+    ssa: true,
+    asm: true,
+    needle: "start of the program",
+    view: .Counts,
+    top: .None,
+    parent: .None,
+  }
   counts := try native_ir.render(program, opts)
   try assert.str_contains(counts, "SSA ops\tarm64 insns\tFunction")
   rows := counts.lines().drop(1)
@@ -40,4 +48,43 @@ test "native IR filters the same functions for SSA, instruction counts and total
   try assert.equal((try native_ir.render(program, opts)).lines().len(), rows.len())
   opts.needle = "no_such_function"
   try assert.err_contains(native_ir.render(program, opts), "no function")
+}
+
+test "native count comparisons include additions and removals and preserve filtered totals" {
+  parent := try ir_counts.parse(
+    "SSA ops\tarm64 insns\tFunction\n8\t10\tmod::old\n1\t2\tmod::same\n3\t4\tmod::changed\n2\t99\tother\n",
+  )
+  now := try ir_counts.parse(
+    "SSA ops\tarm64 insns\tFunction\n5\t8\tmod::changed\n1\t2\tmod::same\n4\t7\tmod::new\n",
+  )
+  report := try parent.compare(now.functions, "mod::", .None)
+  try assert.str_contains(report.lines()[1], "removed mod::old")
+  try assert.str_contains(report.lines()[2], "added mod::new")
+  try assert.str_contains(report.lines()[3], "mod::changed")
+  try assert.str_contains(report, "+4")
+  try assert.str_contains(report, "-10")
+  try assert.equal(report.lines().len(), 5)
+  short := try parent.compare(now.functions, "mod::", .Some(1))
+  try assert.equal(short.lines().len(), 3)
+  try assert.equal(short.lines().last(), report.lines().last())
+  total := short.lines().last().unwrap().split(" ").filter(fn(s) { s != "" })
+  try assert.equal(total.take(6), ["12", "10", "-2", "16", "17", "+1"])
+  try assert.str_contains(short, "3 of 4 changed")
+  try assert.str_contains(try parent.compare(Dict.new(), "mod::old", .None), "removed mod::old")
+  try assert.err_contains(parent.compare(Dict.new(), "absent", .None), "no function")
+}
+
+test "native count snapshots preserve stage selection and reject ambiguous input" {
+  for stage in ["SSA ops", "arm64 insns"] {
+    header := "${stage}\tFunction\n"
+    text := "${header}17\ta function\n"
+    parent := try ir_counts.parse(text)
+    try assert.equal(parent.ssa, stage == "SSA ops")
+    try assert.equal(parent.asm, stage == "arm64 insns")
+    try assert.str_contains(try parent.compare(parent.functions, "", .None), "0 of 1 changed")
+    try assert.err_contains(ir_counts.parse("${text}1\ta function\n"), "duplicate")
+    try assert.err_contains(ir_counts.parse("${header}-1\tfoo"), "invalid count")
+    try assert.err_contains(ir_counts.parse(header), "empty")
+  }
+  try assert.err_contains(ir_counts.parse("Function\nfoo"), "--counts")
 }

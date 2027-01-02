@@ -1,0 +1,145 @@
+//! Compare emitted counts by full function name, independent of placement and row order.
+
+pub type Size = .{ ssa: Int, asm: Int }
+
+pub type Snapshot = .{ ssa: Bool, asm: Bool, functions: Dict<String, Size> }
+
+pub fn titles(ssa: Bool, asm: Bool) Vector<String> {
+  cells: Vector<String> = []
+  if ssa {
+    cells = .append("SSA ops")
+  }
+  if asm {
+    cells = .append("arm64 insns")
+  }
+  cells.append("Function")
+}
+
+fn number(s: String, line: Int) Result<Int, String> {
+  n := Int.from_string(s).unwrap_or(-1)
+  if n < 0 or "${n}" != s {
+    return .Err("invalid count on line ${line}")
+  }
+  .Ok(n)
+}
+
+pub fn parse(text: String) Result<Snapshot, String> {
+  lines := text.strip_suffix("\n").unwrap_or(text).lines()
+  header := lines.first().unwrap_or("").split("\t")
+  ssa := header.contains("SSA ops")
+  asm := header.contains("arm64 insns")
+  if !ssa and !asm or header != titles(ssa, asm) {
+    return .Err("expected a TSV file from twk ir --counts")
+  }
+  functions: Dict<String, Size> = Dict.new()
+  for line, i in lines.drop(1) {
+    fields := line.split("\t")
+    name := fields.last().unwrap_or("")
+    if fields.len() != header.len() or name == "" or functions.has(name) {
+      return .Err("malformed or duplicate function on line ${i + 2}")
+    }
+    functions[name] = .{
+      ssa: if ssa {
+        try number(fields[0], i + 2)
+      } else {
+        0
+      },
+      asm: if asm {
+        try number(fields[fields.len() - 2], i + 2)
+      } else {
+        0
+      },
+    }
+  }
+  if functions.len() == 0 {
+    return .Err("empty --counts snapshot")
+  }
+  .Ok(.{ ssa, asm, functions })
+}
+
+pub fn larger(a: Size, b: Size) Order {
+  case b.asm.abs().compare(a.asm.abs()) {
+    .Eq => b.ssa.abs().compare(a.ssa.abs()),
+    order => order,
+  }
+}
+
+type Change = .{ name: String, before: Size, after: Size, delta: Size }
+
+fn change(name: String, before: Size, after: Size) Change {
+  .{ name, before, after, delta: .{ ssa: after.ssa - before.ssa, asm: after.asm - before.asm } }
+}
+
+fn signed(n: Int) String {
+  if n > 0 {
+    "+${n}"
+  } else {
+    "${n}"
+  }
+}
+
+fn line(c: Change, ssa: Bool, asm: Bool) String {
+  cells: Vector<String> = []
+  if ssa {
+    cells = .concat(["${c.before.ssa}", "${c.after.ssa}", signed(c.delta.ssa)])
+  }
+  if asm {
+    cells = .concat(["${c.before.asm}", "${c.after.asm}", signed(c.delta.asm)])
+  }
+  cells.map(fn(s) { s.pad_start(12, " ") }).append(c.name).join("  ")
+}
+
+/// Both maps must cover the same filter. An inlined function can disappear entirely.
+pub fn compare(parent: Snapshot, current: Dict<String, Size>, needle: String, top: Int?) Result<
+  String,
+  String,
+> {
+  names := parent.functions.keys().filter(fn(n) { n.contains(needle) })
+  names = .concat(current.keys().filter(fn(n) { n.contains(needle) and !parent.functions.has(n) }))
+  if names.len() == 0 {
+    return .Err("no function whose name contains '${needle}'")
+  }
+  zero := Size.{ ssa: 0, asm: 0 }
+  before := zero
+  after := zero
+  changed: Vector<Change> = []
+  for name in names {
+    old := parent.functions[name].unwrap_or(zero)
+    new := current[name].unwrap_or(zero)
+    before.ssa = before.ssa + old.ssa
+    before.asm = before.asm + old.asm
+    after.ssa = after.ssa + new.ssa
+    after.asm = after.asm + new.asm
+    if old.ssa == new.ssa
+      and old.asm == new.asm and current.has(name) and parent.functions.has(name) {
+      continue
+    }
+    label := cond {
+      !current.has(name) => "removed ${name}",
+      !parent.functions.has(name) => "added ${name}",
+      _ => name,
+    }
+    changed = .append(change(label, old, new))
+  }
+  changed = .sort_by(
+    fn(a, b) {
+      case larger(a.delta, b.delta) {
+        .Eq => a.name.compare(b.name),
+        order => order,
+      }
+    },
+  )
+  header: Vector<String> = []
+  if parent.ssa {
+    header = .concat(["Parent SSA", "SSA ops", "SSA change"])
+  }
+  if parent.asm {
+    header = .concat(["Parent arm64", "arm64 insns", "arm64 change"])
+  }
+  lines := [header.map(fn(s) { s.pad_start(12, " ") }).append("Function").join("  ")]
+  for c in changed.take(top.unwrap_or(changed.len())) {
+    lines = .append(line(c, parent.ssa, parent.asm))
+  }
+  total := change("Total (${changed.len()} of ${names.len()} changed)", before, after)
+  .Ok(lines.append(line(total, parent.ssa, parent.asm)).join("\n"))
+}

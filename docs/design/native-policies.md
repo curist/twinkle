@@ -42,6 +42,22 @@ and compare competing candidates on the same basis. Avoid rebuilding or running
 the suite for each idea. Live profiling and benchmark runs are opt-in. When only
 estimates are available, label the result experimental and say what remains untested.
 
+## Improve the inspection tools as you go
+
+When an experiment needs a pipe or a script to analyze IR output, implement
+that analysis in `twk ir` during the round. Work from structured compiler
+data, test the result on the motivating example and put the command in the
+handoff. A fresh worktree should be able to answer the same question directly.
+See [comparing function counts](native-generations.md#compare-function-counts).
+
+Revisit the interface when a new question is awkward to express. Keep the
+stage, the functions selected and the presentation independent where possible.
+Document how an existing command translates if its spelling changes. Keep
+tool changes in a separate commit so they survive a rejected optimization.
+Use the same workload source and evaluator on both sides, especially when
+the compiler itself is the workload. Keep execution, hardware counters and
+correctness checks in the independent benchmark harness.
+
 ## Experimenting with the pipeline
 
 Which facts does a rewrite need, and when is it cheapest to use them? An

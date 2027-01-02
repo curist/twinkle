@@ -3,6 +3,7 @@
 
 use commands.disassemble
 use commands.from_memory.{this_machine}
+use commands.ir_counts
 use compiler.codegen.native.arm64.instructions.{address_of_call}
 use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile, place_for}
@@ -18,7 +19,14 @@ use compiler.pipeline.{LinkedProgram}
 
 pub type Display = { Body, List, Calls, Counts, Summary }
 
-pub type Options = .{ ssa: Bool, asm: Bool, needle: String, view: Display }
+pub type Options = .{
+  ssa: Bool,
+  asm: Bool,
+  needle: String,
+  view: Display,
+  top: Int?,
+  parent: ir_counts.Snapshot?,
+}
 
 type Counts = .{ blocks: Int, steps: Int, instructions: Int }
 
@@ -45,6 +53,17 @@ fn inspect(f: Function, opts: Options) Result<Row, String> {
   .Ok(.{ name: f.name, counts: .{ blocks: f.blocks.len(), steps, instructions }, text, piece })
 }
 
+fn size(opts: Options, row: Row) ir_counts.Size {
+  .{
+    ssa: if opts.ssa {
+      row.counts.steps + row.counts.blocks
+    } else {
+      0
+    },
+    asm: row.counts.instructions,
+  }
+}
+
 fn columns(opts: Options, name: String, counts: Counts) String {
   cells: Vector<String> = []
   if opts.ssa {
@@ -63,28 +82,34 @@ fn columns(opts: Options, name: String, counts: Counts) String {
 }
 
 fn table(opts: Options, rows: Vector<Row>) String {
-  titles: Vector<String> = []
-  if opts.ssa {
-    if opts.view == .Summary {
-      titles = ["Blocks/ends", "Steps"]
-    }
-    titles = .append("SSA ops")
-  }
-  if opts.asm {
-    titles = .append("arm64 insns")
-  }
   summary := opts.view == .Summary
+  titles := ir_counts.titles(opts.ssa, opts.asm)
+  if summary and opts.ssa {
+    titles = ["Blocks/ends", "Steps"].concat(titles)
+  }
   lines := if summary {
-    [titles.map(fn(s) { s.pad_start(12, " ") }).append("Function").join("  ")]
+    [titles.drop_last().map(fn(s) { s.pad_start(12, " ") }).append("Function").join("  ")]
   } else {
-    [titles.append("Function").join("\t")]
+    [titles.join("\t")]
+  }
+  if opts.top.is_some() {
+    rows = .sort_by(
+      fn(a, b) {
+        case ir_counts.larger(size(opts, a), size(opts, b)) {
+          .Eq => a.name.compare(b.name),
+          other => other,
+        }
+      },
+    )
   }
   total := Counts.{ blocks: 0, steps: 0, instructions: 0 }
-  for row in rows {
+  for row, i in rows {
     total.blocks = total.blocks + row.counts.blocks
     total.steps = total.steps + row.counts.steps
     total.instructions = total.instructions + row.counts.instructions
-    lines = .append(columns(opts, row.name, row.counts))
+    if i < opts.top.unwrap_or(rows.len()) {
+      lines = .append(columns(opts, row.name, row.counts))
+    }
   }
   if summary {
     noun := if rows.len() == 1 {
@@ -152,6 +177,16 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     chosen,
   ).map_err(fn(errors) { errors.join("\n") })
   selected := all.functions.filter(fn(row) { row.name.contains(opts.needle) })
+  case opts.parent {
+    .Some(parent) => {
+      sizes: Dict<String, ir_counts.Size> = Dict.new()
+      for row in selected {
+        sizes[row.name] = size(opts, row)
+      }
+      return parent.compare(sizes, opts.needle, opts.top)
+    },
+    .None => {},
+  }
   if selected.len() == 0 {
     return .Err("no function whose name contains '${opts.needle}'")
   }
