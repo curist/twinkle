@@ -11,10 +11,9 @@ the type decide the storage, for `Int` and `Bool`, then `Float` and `Byte`. The 
 small local optimizations, the seventh gave flat vectors room to grow, the eighth fills new vectors without a builder, and the ninth builds
 strings in the same way.
 
-What comes next:
-
-- Small records as fields, see the last section. Not built. `Option` and `Result` do travel as their parts, see
-  [values-in-parts.md](../design/values-in-parts.md).
+Open work: #27 (small records as fields, see the last section), #28 (`v[i] = x` on a module variable),
+#29 (record reuse on `towers`/`bounce`), #74 (more string forms in a loop). `Option` and `Result` do travel as
+their parts, see [values-in-parts.md](../design/values-in-parts.md).
 
 ## Goal
 
@@ -2383,15 +2382,8 @@ Two forms are faster than before but not as fast as in a function: vectors with 
 reads the variable, and vectors that a function reads in a program that spawns tasks. A suspended task may still have the
 vector from before the loop, so the module variable is not emptied and the first write copies.
 
-A possible next step is to write `v[i] = x` in place on the module variable itself, for loops that call a function which
-reads it.
-
-What it would take, none of it was built:
-
-- **Any use just before a `return`**, such as `println(s)` or a closure: almost nothing. The string is finished there anyway, and the check of what stands between would only have to look for ways back into the loop.
-- **`s == "abc"` and `s.starts_with("abc")`**: a small runtime function for each that reads both parts. No copy.
-- **The branch as a value**: turning it into a statement.
-- **`println(s)`, closures and other uses of the whole string in each round**: they need the string, which is a copy per round. Quadratic by nature.
+Open: #28 (writing `v[i] = x` in place on the module variable), and #74 (the forms of strings that could still stop
+being quadratic).
 
 ### Criteria
 

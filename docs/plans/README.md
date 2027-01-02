@@ -23,7 +23,7 @@ says which of it comes first, and what each document explains.
 | [known-facts.md](known-facts.md) | What the compiler knows about values in SSA: ranges, pure calls, types, objects nobody else has |
 | [lighter-tasks.md](lighter-tasks.md) | Lighter waiting tasks: stack addresses shared beyond 1024 and copied aside when in use |
 | [live-bugs-and-awfy-patterns.md](live-bugs-and-awfy-patterns.md) | Live bugs, then the remaining AWFY speed patterns |
-| [machine-code.md](machine-code.md) | Machine code of our own: what is built, the roadmap, what is still missing |
+| [machine-code.md](machine-code.md) | Machine code of our own: what it is for, the roadmap, what is built and the measurements |
 | [mutdict-dense-freeze-input.md](mutdict-dense-freeze-input.md) | The dormant `MutDict` re-entry point, hard-gated on an update-dense region appearing |
 | [native-boundaries.md](native-boundaries.md) | What the remaining parts of the native backend promise each other, and which files each may change |
 | [native-collector.md](native-collector.md) | The collector written in Twinkle, and how the compiler builds itself with it |

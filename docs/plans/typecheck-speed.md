@@ -3,9 +3,9 @@
 **Status:** Stages 0 and 1 are on `main`: `twk check boot/main.tw` went from 118 G instructions to 40 G
 and no longer lowers the program. Stage 2 is on `main` too: an edit in `span.tw` went from 6.9 G to 1.2 G.
 **The rewrite stops here** (decided 2026-12-25): stages 3 to 5 will not be done. Doing less work gave nearly
-all of the gain, and the rest does not pay for a rewrite. Storing a one-field record as its field stays
-open as an idea of its own, for after `spike/runtime-uniqueness`. The prototypes are only on
-`spike/typecheck-speed`.
+all of the gain, and the rest does not pay for a rewrite. Storing a one-field record as its field has since
+been built, see [native-speed.md](native-speed.md#a-record-with-one-field-is-its-field). The prototypes are
+only on `spike/typecheck-speed`.
 
 ## Goal
 

@@ -136,7 +136,4 @@ Most of these were wrong or lost silently in 0.20.0.
 
 ## Left to look into
 
-- The JS runtime keeps the result of every ended task, and every channel that is not closed, because the
-  program holds them only as numbers. If the compiler passed the `Task` struct itself to `task_create`, and
-  `__task_run` stored the result in it, nothing would have to be kept for a task that has ended.
-- The held tasks and "Noted for later" in the plan.
+Open: #38.

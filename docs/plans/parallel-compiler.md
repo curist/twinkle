@@ -253,17 +253,6 @@ Dividing ends here. Nothing large is undivided any more, except for the chain of
 names when Core is linked, ids of types and the graph of calls in C, and positions, which are found in tasks, but numbered again and written by one. More comes from less work, and from
 [results that are used again](per-module-compilation.md).
 
-## Steps
-
-- [x] 1. The map, and one place that divides work
-- [x] 2. Optimize, prepare and write functions, for Wasm, WAT and C
-- [x] 3. Read and parse files, in waves
-- [x] 4. Checked modules to Core, linking them, and versions of generic functions
-- [x] 5. Check types, by module
-- [x] 5a. Types apart from the code, for a shorter longest chain
-- [x] 5b. What is left, by weight
-- [x] 6. The number of tasks from the library: `Task.parallelism()`
-
 ## Tests
 
 - `parts_suite`: dividing itself. `parts_turns_suite`: that several tasks really share the work, and that runs can finish in another order.

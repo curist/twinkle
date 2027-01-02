@@ -130,11 +130,6 @@ Until the stack runs out, three of four functions that call themselves get as de
 
 **Not checked:** x86-64, which has no code generator yet.
 
-### What is next
-
-- **`parser` wins 5% where clang wins 12%.** What is missing is reading an element of a vector: 13% of its time is in `get`, and as much in the search through the tree behind it. [What the language knows](known-facts.md#get-of-a-vector-in-parser) has a count of it: most of that search should not be there.
-- **Calls of closures that are known** could become calls of their functions on SSA. Then a function in place could take in the one that it gets, as in `map`.
-
 ## The rule
 
 **1. Callees first.** A function is finished before its callers look at it. So `in_range` is already part of `is_upper` when `is_alpha` looks at `is_upper`, and there is no limit on how deep it goes. Of functions that call each other in a circle, one is never inlined. That breaks the circle, and the rest need no special case.

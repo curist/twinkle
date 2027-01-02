@@ -81,8 +81,6 @@ Measured on December 31, 2026, with the benchmarks of `examples/performance/nati
 
 Sizes are relative to each other. Each stage is of use or tells us something.
 
-**Where we are:** stages 2 to 4 are done, and the author has decided to go on. Of stage 5, `twk run` and `twk test` are done, program files and C libraries are not. Inlining and other steps of stage 7 came earlier, as did some facts about values that stage 1 is about.
-
 | | Stage | Size | Gives or tells us | Stop if |
 | --- | --- | --- | --- | --- |
 | 1 | **SSA in our optimizer.** `assign` becomes parameters of loops and branches, for all backends | M | A simpler optimizer that merges equal reads, for Wasm and C too | Wasm or C get slower, or the optimizer does not get simpler |
@@ -364,10 +362,6 @@ The code of `fib` shows a simple step that is left for later: a result is copied
 - **The runtime in C can stay.** `twk` would carry it compiled. Parts can move to Twinkle later, as the collector did.
 - **C libraries** in source form still need a C compiler. Installed ones only have to be linked.
 
-## Open
-
-- The names of the flags for Wasm and clang, see [the commands in the end](../design/running-from-memory.md#the-commands-in-the-end).
-
 ## Name, and where processors and systems belong
 
 It is called the **native code generator**. "Native backend" would not say which one is meant, since the C backend makes native programs too.
@@ -562,18 +556,6 @@ An error prints the same text as on Wasm and through C. `boot/compiler/codegen/n
 For the compiler the tables are 1.0 MB behind 11.9 MB of code. Making them costs nothing that can be seen among all else.
 
 `tools/native/machine_code_traces.py` compares all errors of `trace_check.py` with Wasm: in closures, tasks, the prelude, at the top level, in functions that call each other at their end, when the stack or the memory runs out, and without the source.
-
-### To fix in the C backend
-
-Found on the way. After the present round is merged:
-
-- **`tw_cast_none` lets null through** also where the cast does not allow null, and Wasm traps there. `cast` in `boot/compiler/codegen/c/instructions.tw` does not pass on `nullable`. The compiler never makes such a cast today.
-- **A field `WhileRead` with the type `Anyref` is not published,** since `writing` in `boot/compiler/codegen/c/instructions.tw` only looks for `.Ref`. No type of the compiler has such a field today. Our code publishes it.
-
-### Still missing
-
-Calls of C libraries, `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
-A program that calls C never comes here: `twk run` and `twk test` [take the way through C](../design/running-from-memory.md#what-still-goes-through-c) for it.
 
 ## Later: code that is added to a running program
 

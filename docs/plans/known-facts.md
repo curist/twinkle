@@ -231,14 +231,8 @@ Making the code of the compiler costs 2.4% more instructions with all of this, a
 - **A pure call can still fail or never end.** It can be made once in place of twice, but not earlier than the program makes it.
 - **The work to compile counts.** `twk run` does it each time.
 
-## Steps
+## Left out
 
-The author agreed to this order on January 1, 2027. Each step has its own tests, mistakes and measurement, and is removed again if its gain is lost in the noise.
+One check before a loop is left out. It needs each such loop twice, one without checks and one with them for when the question before it says no. That is more code and more work to compile, in every program. After the checks above, only `sorting` would gain much, 7.6% of its instructions, the dicts 2% to 3%, and all others next to nothing. Most of it is checks that [only the runtime asks](#the-count-after-it) as well.
 
-1. Count all rows after inlining. **Done.**
-2. Regular trees for vectors of references, and count again. **Done, and in `main`:** the order stayed the same.
-3. Checks of an index that cannot fail, without looking at loops as a whole: the array of a vector, what was asked on the way, constants, and equal reads without a call between. **Done,** see [above](#index-checks-that-cannot-fail).
-4. Types and null that the type checker has settled, above all behind `get`. **Done,** see [above](#types-and-null).
-5. One check before a loop. **Left out.** It needs each such loop twice, one without checks and one with them for when the question before it says no. That is more code and more work to compile, in every program. After the steps before it, only `sorting` would gain much, 7.6% of its instructions, the dicts 2% to 3%, and all others next to nothing. Most of it is checks that [only the runtime asks](#the-count-after-it) as well.
-
-Using the result of an equal pure call again is dropped as an idea for speed. Literals of strings as finished objects, `retire` once, and objects that stay in their function come later.
+Using the result of an equal pure call again is dropped as an idea for speed.
