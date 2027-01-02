@@ -81,5 +81,9 @@ fn gathering(src: String) String {
     \\}
     \\
 
-  "${start}${src.replace("println(", "say(").replace("print(", "say_part(")}${end}"
+  "${start}${src
+    .replace("eprintln(", "say(")
+    .replace("eprint(", "say_part(")
+    .replace("println(", "say(")
+    .replace("print(", "say_part(")}${end}"
 }

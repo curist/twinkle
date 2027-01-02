@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mistakes in how C checks additions, subtractions and multiplications of `Int` (twinkle.h), which tests/run/int_overflow.tw has to notice.
+"""Mistakes in how C checks additions, subtractions and multiplications of `Int` (twinkle.h), which boot/tests/fixtures/language/int_overflow.tw has to notice.
 That it passes without one is for check.py.
 
     tools/native/int_overflow_check.py [NAME ...]
@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from check import ROOT, builder, copy_of_runtime, jobs, natively, outcome
 
-SOURCE = f'{ROOT}/tests/run/int_overflow.tw'
+SOURCE = f'{ROOT}/boot/tests/fixtures/language/int_overflow.tw'
 # Name, what to change in twinkle.h, and what it becomes.
 MISTAKES = [
     ('no mistake', '', ''),

@@ -13,7 +13,7 @@ test "overflow, division and remainders" {
 
 // The same for the methods that wrap around, and those that say whether a result fits.
 test "wrapping and checked methods" {
-  case codegen_harness.run_path_exit_code("tests/run/wrapping_ints.tw") {
+  case codegen_harness.run_path_exit_code("boot/tests/fixtures/language/wrapping_ints.tw") {
     .Ok(0) => {},
     .Ok(code) => try assert.fail("exit code ${code}"),
     .Err(message) => try assert.fail(message),

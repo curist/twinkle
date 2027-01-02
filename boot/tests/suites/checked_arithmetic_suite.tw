@@ -1,6 +1,6 @@
 // What Wasm files have in place of the checked instructions, run with numbers around the ends of every range that matters: each
 // has to give the exact result, or to stop with the right numbers. Which results are exact comes from `checked_add` and the others,
-// which tests/run/wrapping_ints.tw compares with Python.
+// which fixtures/language/wrapping_ints.tw compares with Python.
 use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner

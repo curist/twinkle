@@ -2573,6 +2573,10 @@ before
 hello
 99
 hello
+== language/int_overflow.tw
+ok
+== language/wrapping_ints.tw
+ok
 == language/number_rules.tw
 ok
 == language/numeric_parsing.tw

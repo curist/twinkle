@@ -1,4 +1,4 @@
-//! `+`, `-`, `*` and unary `-` of `Int`, which stop the program if the result does not fit. tests/run/int_overflow.tw has most of it. Here
+//! `+`, `-`, `*` and unary `-` of `Int`, which stop the program if the result does not fit. fixtures/language/int_overflow.tw has most of it. Here
 //! are operators with constants, which the compiler computes itself or checks in a shorter way, and those in test blocks.
 
 use @std.testing.assert
@@ -14,7 +14,9 @@ fn ends_with_0(result: Result<Int, String>) Result<Void, String> {
 }
 
 test "the exact number, or an error" {
-  try ends_with_0(codegen_harness.run_path_exit_code("tests/run/int_overflow.tw"))
+  try ends_with_0(
+    codegen_harness.run_path_exit_code("boot/tests/fixtures/language/int_overflow.tw"),
+  )
 }
 
 smallest := -9223372036854775808
