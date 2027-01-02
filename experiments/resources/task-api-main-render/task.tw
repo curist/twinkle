@@ -1,0 +1,50 @@
+// Stand-in for runtime Task lifecycle: the context is supplied explicitly
+// because today's Twinkle has no Task.current() or synchronous recovery boundary.
+// Calls register serially in this fixture; no concurrent structured group support.
+pub opaque type TaskContext = .{ releases: Cell<Vector<fn() Void>?> }
+
+pub fn on_release(ctx: TaskContext, action: fn() Void) Void!String {
+  actions := try ctx.releases.get().ok_or("sealed task")
+  ctx.releases.set(.Some(actions.append(action)))
+  .Ok
+}
+
+// The actual returned completion handle is Task<T>, not a context, and its
+// completion is signalled only after the body and all registered releases.
+pub fn start<T>(body: fn(TaskContext) T) Task<T> {
+  Task.spawn(fn() {
+    ctx := TaskContext.{ releases: Cell.new(.Some([])) }
+    result := Task.spawn(fn() { body(ctx) }).try_await()
+    actions := ctx.releases.get().unwrap()
+    ctx.releases.set(.None)
+
+    // A supervisor survives cleanup traps and continues the remaining hooks.
+    cleanup_error: Cell<String?> = Cell.new(.None)
+    i := actions.len()
+    for i > 0 {
+      i = .dec()
+      action := actions[i]
+      case Task.spawn(action).try_await() {
+        .Err(e) => if cleanup_error.get().is_none() {
+          cleanup_error.set(.Some(e))
+        },
+        .Ok(_) => {},
+      }
+    }
+    case result {
+      .Err(e) => error(e),
+      .Ok(value) => case cleanup_error.get() {
+        .Some(e) => error(e),
+        .None => value,
+      },
+    }
+  })
+}
+
+pub fn try_run<T>(body: fn(TaskContext) T) T!String {
+  start(body).try_await()
+}
+
+pub fn run<T>(body: fn(TaskContext) T) T {
+  start(body).await()
+}

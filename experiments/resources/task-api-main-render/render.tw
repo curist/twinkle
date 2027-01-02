@@ -1,0 +1,174 @@
+use .task.{TaskContext}
+
+extern "c" c from "native/main_executor.h" {
+  fn main_executor_available() Int
+  fn main_render_open(context: Int) Int
+  fn main_render_close(context: Int) Int
+  fn main_render_acquire(context: Int, key: Int, kind: CInt, shade: CInt) Int
+  fn main_render_replace(context: Int, key: Int, shade: CInt) Int
+  fn main_render_drop(context: Int, key: Int) Int
+  fn main_render_live(context: Int) Int
+  fn main_render_valid(context: Int, key: Int, gen: CInt) Int
+  fn main_render_frame(context: Int, a: Int, ga: CInt, b: Int, gb: CInt, t: Int, gt: CInt) Int
+  fn main_render_stat(which: CInt) Int
+}
+
+// This capability selects the executor, not a lifetime or completion handle.
+pub opaque type Executor = .{ marker: Int }
+
+pub opaque type Context = .{ executor: Executor, id: Int }
+
+pub opaque type Asset = .{ context: Context, key: Int, generation: Int }
+
+pub opaque type Slot = .{ context: Context, key: Int, active: Cell<Bool> }
+
+next := Cell.new(0)
+
+fn fresh() Int {
+  // Serial test clients. A production provider uses atomic unique IDs.
+  n := next.get() + 1
+  next.set(n)
+  n
+}
+
+pub fn main_executor() Executor!String {
+  if c.main_executor_available() != 1 {
+    return .Err("no main executor")
+  }
+  .Ok(Executor.{ marker: 1 })
+}
+
+fn reserve_context(owner: TaskContext) Int!String {
+  id := fresh()
+
+  // Register the token before any C-side window allocation.
+  try owner.on_release(fn() {
+    if c.main_render_close(id) != 0 {
+      error("context still has assets")
+    }
+  })
+  .Ok(id)
+}
+
+pub fn open(e: Executor, owner: TaskContext) Context!String {
+  id := try reserve_context(owner)
+  if c.main_render_open(id) != 1 {
+    return .Err("window failed")
+  }
+  .Ok(Context.{ executor: e, id })
+}
+
+pub fn trap_window_before_publication(e: Executor, owner: TaskContext) Int {
+  id := reserve_context(owner).unwrap()
+  if e.marker != 1 or c.main_render_open(id) != 1 {
+    error("window failed")
+  }
+  error("trap before window publication")
+}
+
+fn reserve(ctx: Context, owner: TaskContext) Int!String {
+  key := fresh()
+
+  // The native registry publishes the resource before its FFI returns.
+  // A trap between native return and Twinkle handle publication is safe.
+  try owner.on_release(fn() {
+    _ := c.main_render_drop(ctx.id, key)
+  })
+  .Ok(key)
+}
+
+fn load(ctx: Context, owner: TaskContext, kind: Int, shade: Int) Asset!String {
+  key := try ctx.reserve(owner)
+  gen := c.main_render_acquire(ctx.id, key, kind, shade)
+  if gen <= 0 {
+    // Partial allocated-output failure while the task is still running:
+    // release eagerly; the task's eventual release is an idempotent no-op.
+    _ := c.main_render_drop(ctx.id, key)
+    return .Err("asset failed")
+  }
+  .Ok(Asset.{ context: ctx, key, generation: gen })
+}
+
+pub fn texture(ctx: Context, owner: TaskContext, shade: Int) Asset!String {
+  ctx.load(owner, 1, shade)
+}
+
+pub fn target(ctx: Context, owner: TaskContext) Asset!String {
+  ctx.load(owner, 2, 0)
+}
+
+pub fn trap_before_publication(ctx: Context, owner: TaskContext) Int {
+  key := ctx.reserve(owner).unwrap()
+  check_acquired := c.main_render_acquire(ctx.id, key, 1, 0)
+  if check_acquired != 1 {
+    error("unexpected acquisition failure")
+  }
+  error("trap before publication")
+}
+
+pub fn live(ctx: Context) Int {
+  c.main_render_live(ctx.id)
+}
+
+pub fn alive(a: Asset) Bool {
+  c.main_render_valid(a.context.id, a.key, a.generation) == 1
+}
+
+pub fn frame(ctx: Context, a: Asset, b: Asset, t: Asset) Void!String {
+  if a.context.id != ctx.id or b.context.id != ctx.id or t.context.id != ctx.id {
+    return .Err("wrong context")
+  }
+  result := c.main_render_frame(
+    ctx.id,
+    a.key,
+    a.generation,
+    b.key,
+    b.generation,
+    t.key,
+    t.generation,
+  )
+  case result {
+    1 => .Ok,
+    -1 => .Err("expired asset"),
+    _ => .Err("wrong pixels"),
+  }
+}
+
+pub fn slot(ctx: Context, owner: TaskContext) Slot!String {
+  key := fresh()
+  s := Slot.{ context: ctx, key, active: Cell.new(true) }
+  try owner.on_release(fn() {
+    s.active.set(false)
+    _ := c.main_render_drop(ctx.id, key)
+  })
+  .Ok(s)
+}
+
+pub fn replace(s: Slot, shade: Int) Asset!String {
+  if !s.active.get() {
+    return .Err("expired slot")
+  }
+  gen := c.main_render_replace(s.context.id, s.key, shade)
+  if gen <= 0 {
+    return .Err("asset failed")
+  }
+
+  // Native generation validation makes old aliases expire even if this
+  // task traps after C commits replacement but before this value is made.
+  .Ok(Asset.{ context: s.context, key: s.key, generation: gen })
+}
+
+pub fn trap_after_replace(s: Slot) Int {
+  if c.main_render_replace(s.context.id, s.key, 0) <= 0 {
+    error("replace failed")
+  }
+  error("trap after replace")
+}
+
+pub fn busy_close_refused(ctx: Context) Bool {
+  ctx.live() > 0 and c.main_render_close(ctx.id) == 1
+}
+
+pub fn stat(which: Int) Int {
+  c.main_render_stat(which)
+}
