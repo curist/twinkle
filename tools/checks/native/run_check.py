@@ -40,7 +40,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import C_RUNTIME, HERE, ON_NODE, ROOT, limited, no_machine_code, not_killed
+from check import C_RUNTIME, HERE, ON_NODE, ROOT, limited, runs_images, not_killed
 
 LIMIT = 100
 UNCALLED = ('nothing calls `main`, so it does not run: a program runs the statements at its top level; '
@@ -172,7 +172,7 @@ def main():
             def __init__(self, name, twk, needs_c=False, **environment):
                 self.folder, self.twk = f'{work}/{name}', twk
                 self.needs_c = needs_c
-                self.through_c = needs_c or bool(no_machine_code())
+                self.through_c = needs_c or not runs_images()
                 shutil.rmtree(self.folder, ignore_errors=True)
                 for file, text in (WITH_C if needs_c else PROGRAMS).items():
                     self.write(file, text)
@@ -325,7 +325,7 @@ def main():
             left = [f for f in os.listdir(p.store) if f.startswith('building.')]
             yield 'nothing is left of builds', f'{left}' if left else ''
             yield 'no C compiler', differs(p.run('run', 'says.tw', PATH='/no/such/folder', CC=''), prints='', ends_with=1,
-                                           writes_to_stderr=re.compile('^error: there is no C compiler: install zig.*`twk run` and `twk test` need none only', re.S))
+                                           writes_to_stderr=re.compile('^error: there is no C compiler: install zig.*`twk run` and `twk test` can run without one', re.S))
 
         def while_it_compiles(p, then):
             """What a program says if `then` happens while `twk` waits for its source."""
@@ -365,9 +365,14 @@ def main():
                                   env={'PATH': '/no/such/folder', 'TMPDIR': closed})
             yield 'no C compiler, no HOME and nowhere to write', '' if done.stdout == '[../says.tw]\n[a]\ninput <>\n' and done.returncode == 7 else f'{done}'
             yield 'the source comes late', differs(while_it_compiles(p, lambda twk, path: None), prints='here\n', writes_to_stderr='', ends_with=0)
-            yield 'twk is deleted while it compiles', differs(
-                while_it_compiles(p, lambda twk, path: os.remove(path)), prints='', ends_with=1,
-                writes_to_stderr='error: this program does not start again: no such file or directory\n')
+            # Linux reopens /proc/self/exe even after unlink. macOS needs the path.
+            deleted = while_it_compiles(p, lambda twk, path: os.remove(path))
+            if sys.platform == 'linux':
+                yield 'twk is deleted while it compiles', differs(deleted, prints='here\n', writes_to_stderr='', ends_with=0)
+            else:
+                yield 'twk is deleted while it compiles', differs(
+                    deleted, prints='', ends_with=1,
+                    writes_to_stderr='error: this program does not start again: no such file or directory\n')
 
             def kill(twk, path):
                 twk.send_signal(signal.SIGINT)
@@ -394,7 +399,7 @@ def main():
             fails[needs_c] = subprocess.run([f'{p.folder}/fails'], cwd=p.folder, env=p.environment, capture_output=True, text=True)
             report(f'a program to compare with{", with C" if needs_c else ""}', '' if 'fails.tw:1:38' in fails[needs_c].stderr else f'{made.stderr}{fails[needs_c].stderr}')
 
-        if not no_machine_code():
+        if runs_images():
             print('── from memory')
             right = Place('native', native)
             for checks in cases, errors_and_projects, without_files:
@@ -413,7 +418,7 @@ def main():
         for file in 'says.tw', 'fails.tw', 'waits.tw', 'changes.tw':
             filled.run('run', file)
         os.rename(filled.store, first)
-        notice((IN_EACH_WAY if no_machine_code() else []) + THROUGH_C, True)
+        notice((IN_EACH_WAY if not runs_images() else []) + THROUGH_C, True)
     print(f'{failed} failed')
     return 1 if failed else 0
 

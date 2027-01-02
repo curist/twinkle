@@ -1058,7 +1058,7 @@ pub fn suite() runner.Suite {
             kept.out = .Kept
             try assert.err_contains(
               build.build(kept),
-              "`twk run` and `twk test` need none only on a Mac",
+              "`twk run` and `twk test` can run without one on Linux x86-64 and macOS arm64",
             )
 
             // Each says who it is by failing in its own way.

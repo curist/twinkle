@@ -15,6 +15,7 @@ use compiler.codegen.native.program.{WholeProgram, checked, values_of}
 use compiler.codegen.native.references
 use compiler.codegen.native.ssa.{Function, Kind}
 use compiler.codegen.native.symbols.{of_data, of_global}
+use compiler.codegen.native.target.{Target}
 use compiler.codegen.refs.{fold_refs}
 use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
@@ -336,8 +337,15 @@ fn kind_text(kind: Kind) String {
 
 /// The program for `tools/checks/native/machine_code/program.c`, which also has functions for tests.
 pub fn image_for_tests<F>(c: WholeProgram<F>, placed: Placed) Result<Vector<Byte>, String> {
+  image_for_target(c, placed, .{ cpu: .Arm64, system: .MacOs })
+}
+
+pub fn image_for_target<F>(c: WholeProgram<F>, placed: Placed, target: Target) Result<
+  Vector<Byte>,
+  String,
+> {
   names := agreed.all().concat(functions_for_tests()).map(fn(a) { a.name() })
-  image.image(c, placed, .{ cpu: .Arm64, system: .MacOs }, names, agreed.fingerprint())
+  image.image(c, placed, target, names, agreed.fingerprint())
 }
 
 /// The calls that it makes, one on each line.

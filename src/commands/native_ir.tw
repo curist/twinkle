@@ -2,7 +2,6 @@
 //! A name filter changes only what is shown. Placement still sees the whole program.
 
 use commands.disassemble
-use commands.from_memory.{this_machine}
 use commands.ir_counts
 use compiler.codegen.native.arm64.instructions.{address_of_call}
 use compiler.codegen.native.arm64.processor.{arm64}
@@ -14,8 +13,12 @@ use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.ssa_text
+use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
 use compiler.pipeline.{LinkedProgram}
+
+// The disassembler and instruction counts are for ARM64 on every host.
+disassembly_target := Target.{ cpu: .Arm64, system: .MacOs }
 
 pub type Display = { Body, List, Calls, Counts, Summary, Layout }
 
@@ -44,7 +47,7 @@ fn inspect(f: Function, opts: Options) Result<Row, String> {
   instructions := 0
   placed := body or opts.view == .Layout
   if opts.asm and (selected and opts.view != .List or placed) {
-    code := try compile(f, this_machine)
+    code := try compile(f, disassembly_target)
     instructions = code.bytes.len() / arm64.unit
     if placed {
       piece = .Some(code)
@@ -230,7 +233,7 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     pieces := all.functions.map(fn(row) { row.piece.unwrap() })
     data := all.data()
     data.positions = traces.positions(program.project_root, program.code.debug_files, pieces)
-    placed := try place_for(pieces, data, this_machine)
+    placed := try place_for(pieces, data, disassembly_target)
     if opts.view == .Layout {
       return .Ok(layout(placed, pieces, opts.needle))
     }

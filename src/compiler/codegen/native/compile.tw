@@ -6,24 +6,23 @@ use compiler.codegen.native.processor.{Piece, Processor}
 use compiler.codegen.native.registers.{allocate}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.target.{Target}
+use compiler.codegen.native.x64.encode as x64
 use compiler.parts
 
 /// The code of one function. Nothing here looks at another function.
 pub fn compile(f: Function, target: Target) Result<Piece, String> {
   case target.cpu {
     .Arm64 => compile_for(arm64, f),
-    .X64 => .Err(no_x64),
+    .X64 => x64.encode(f),
   }
 }
 
 pub fn place_for(pieces: Vector<Piece>, data: Data, target: Target) Result<Placed, String> {
   case target.cpu {
     .Arm64 => place(arm64, pieces, data),
-    .X64 => .Err(no_x64),
+    .X64 => x64.layout.place_with(pieces, data),
   }
 }
-
-no_x64 := "no support for x86-64 yet"
 
 /// Only here is `I` known. All that comes behind is about bytes.
 pub fn compile_for<I>(p: Processor<I>, f: Function) Result<Piece, String> {

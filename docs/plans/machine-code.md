@@ -1,14 +1,13 @@
 # A native code generator: outline and roadmap
 
-**Status: built for macOS with arm64, as far as `twk run` and `twk test` need it.** A native `twk` there runs programs and tests [from memory](../design/running-from-memory.md) with it. Calls of C libraries,
-program files, Linux and x86-64 are still to do, see the [roadmap](#roadmap).
+The native `twk` runs programs and tests [from memory](../design/running-from-memory.md) on macOS arm64 and Linux x86-64. Programs that use C and standalone native builds still go through the C compiler.
 
 **Decided by the author on January 1, 2027: the native `twk` is the canonical one, and `twk build` uses our own generator by default** once it covers macOS and Linux. Wasm and clang are then behind flags. Until then `twk build` stays as it is.
 
 ## What it is for
 
 The whole way from source to a running program would be ours: no clang, no zig, no library in another language. `twk` runs programs and tests natively on a
-machine without a C compiler ([on macOS it does](../design/running-from-memory.md)), and will build in much less time. Most of the time of a complete native build is spent inside
+machine without a C compiler ([how this works](../design/running-from-memory.md)), and will build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
 **Original forecast for the trial**
@@ -89,7 +88,7 @@ Sizes are relative to each other. Each stage is of use or tells us something.
 | | **The author decides:** go on, or stay with clang | | | |
 | 4 | **The whole language,** arm64 on macOS. All native tests and random programs, compared with C and Wasm. Tasks, traps, stack overflow | L | The same results as the C backend | |
 | 5 | **`twk run` from memory, then program files for macOS.** The compiled runtime inside of `twk`, stack traces, installed C libraries. Then Mach-O with its signature for `twk build`. The compiler builds itself, with identical output | M | **`twk run`, `twk test` and `twk build` without a C compiler** | |
-| 6 | **Linux, then x86-64.** ELF for arm64 first, so that only one thing is new at a time | L | One `twk` for each system that needs nothing else. Programs for Linux from a Mac | |
+| 6 | **Linux.** In-memory execution on x86-64 first, then arm64 and standalone ELF files | L | One `twk` for each system that needs nothing else. Programs for Linux from a Mac | |
 | 7 | **Speed.** Better registers, more patterns, functions of the runtime in Twinkle | L | Each part measured alone, and dropped if it does not pay | |
 | 8 | **Our generator becomes the default of `twk build`,** when it can do on macOS and Linux all that a program may need. Wasm and clang each get a flag. Clang stays for the fastest and smallest programs, and for C files of a project | S | `run`, `test` and `build` by one generator | |
 

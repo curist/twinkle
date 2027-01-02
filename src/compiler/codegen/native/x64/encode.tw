@@ -1,0 +1,613 @@
+//! Linux x86-64. Give each SSA value a home in the frame. Only scratch values
+//! live in registers across instructions, so calls and checks expose every root
+//! to the collector. Frame pointers also let the runtime walk interrupted tasks.
+
+use compiler.codegen.native.agreed
+use compiler.codegen.native.objects.{place_in_state}
+use compiler.codegen.native.place.{Layout}
+use compiler.codegen.native.processor.{Fixup, FixupKind, Piece}
+use compiler.codegen.native.sites.{At}
+use compiler.codegen.native.ssa.{
+  Address, Arithmetic, BlockId, Callee, Comparison, End, FloatArithmetic, Function, Kind, OneOperand,
+  Step, Value, Width,
+}
+use compiler.codegen.native.symbols.{of_c, trap_function}
+
+pub layout := Layout.{ fill, jump_through, unit: 1 }
+
+type Code = .{
+  bytes: Vector<Byte>,
+  fixups: Vector<Fixup>,
+  jumps: Vector<(Int, BlockId)>,
+  calls: Vector<(Int, At)>,
+}
+
+fn byte(n: Int) Byte {
+  Byte.from_int(n & 255).unwrap()
+}
+
+fn add(c: Code, bytes: Vector<Int>) Code {
+  for n in bytes {
+    c.bytes = .append(byte(n))
+  }
+  c
+}
+
+fn word(c: Code, n: Int) Code {
+  c.add([n, n >> 8, n >> 16, n >> 24])
+}
+
+// Every reference ends with a signed displacement relative to the next instruction.
+fn displacement(here: Int, there: Int) Vector<Byte>!String {
+  n := there - (here + 4)
+  if n < -2147483648 or n > 2147483647 {
+    return .Err("x86-64 relative address out of range")
+  }
+  .Ok([byte(n), byte(n >> 8), byte(n >> 16), byte(n >> 24)])
+}
+
+fn fill(kind: FixupKind, before: Vector<Byte>, here: Int, there: Int) Vector<Byte>!String {
+  if kind != .CallTo {
+    return .Err("unknown x86-64 relocation")
+  }
+  displacement(here, there)
+}
+
+fn relative(c: Code, name: String) Code {
+  c.fixups = .append(.{ at: c.bytes.len(), kind: .CallTo, symbol: name, plus: 0 })
+  c.word(0)
+}
+
+fn jump_through(symbol: String, address: String) Piece {
+  // jmp *disp32(%rip)
+  .{
+    symbol,
+    bytes: [byte(255), byte(37), byte(0), byte(0), byte(0), byte(0)],
+    fixups: [.{ at: 2, kind: .CallTo, symbol: address, plus: 0 }],
+    calls: [],
+    frame: 0,
+    sites: [],
+  }
+}
+
+fn jump(c: Code, to: BlockId) Code {
+  c.jumps = .append((c.bytes.len(), to))
+  c.word(0)
+}
+
+fn called(c: Code, span: At) Code {
+  c.calls = .append((c.bytes.len(), span))
+  c
+}
+
+fn slot(v: Value) Int {
+  -8 * (v.id + 1)
+}
+
+// ModRM with rbp as base. The register number occupies bits 3..5.
+fn frame(c: Code, reg: Int, offset: Int) Code {
+  bits := (reg & 7) << 3
+  if offset >= -128 and offset <= 127 {
+    c.add([0x45 | bits, offset])
+  } else {
+    c.add([0x85 | bits]).word(offset)
+  }
+}
+
+fn load(c: Code, reg: Int, v: Value) Code {
+  c.add([0x48 | reg >> 3 << 2, 0x8B]).frame(reg, slot(v))
+}
+
+fn save(c: Code, reg: Int, v: Value) Code {
+  c.add([0x48 | reg >> 3 << 2, 0x89]).frame(reg, slot(v))
+}
+
+fn load_float(c: Code, reg: Int, v: Value) Code {
+  c.add([0xF2, 0x0F, 0x10]).frame(reg, slot(v))
+}
+
+fn save_float(c: Code, reg: Int, v: Value) Code {
+  c.add([0xF2, 0x0F, 0x11]).frame(reg, slot(v))
+}
+
+fn wide(c: Code, kind: Kind) Code {
+  if kind == .Int32 {
+    c
+  } else {
+    c.add([0x48])
+  }
+}
+
+fn constant(c: Code, n: Int) Code {
+  if n >= 0 and n <= 0xFFFFFFFF {
+    c.add([0xB8]).word(n)
+  } else {
+    c.add([0x48, 0xB8]).word(n).word(n >> 32)
+  }
+}
+
+fn truth(c: Code, condition: Int) Code {
+  // setcc al; movzx eax, al
+  c.add([0x0F, 0x90 | condition, 0xC0, 0x0F, 0xB6, 0xC0])
+}
+
+// eax or rax holds the left operand, ecx or rcx the right one.
+fn calculate(c: Code, k: Kind, op: Arithmetic) Code {
+  case op {
+    .Add => c.wide(k).add([0x01, 0xC8]),
+    .Sub => c.wide(k).add([0x29, 0xC8]),
+    .Mul => c.wide(k).add([0x0F, 0xAF, 0xC1]),
+    .And => c.wide(k).add([0x21, 0xC8]),
+    .Or => c.wide(k).add([0x09, 0xC8]),
+    .Xor => c.wide(k).add([0x31, 0xC8]),
+    .ShiftLeft => c.wide(k).add([0xD3, 0xE0]),
+    .ShiftRight => c.wide(k).add([0xD3, 0xF8]),
+    .ShiftRightUnsigned => c.wide(k).add([0xD3, 0xE8]),
+    .DivSigned => c.wide(k).add([0x99]).wide(k).add([0xF7, 0xF9]),
+    .RemSigned => {
+      // idiv traps on MIN / -1, but MIN % -1 is zero.
+      c = .add([0x31, 0xD2]).wide(k).add(
+        [
+          0x83,
+          0xF9,
+          0xFF,
+          0x74,
+          if k == .Int32 {
+            3
+          } else {
+            5
+          },
+        ],
+      )
+      c.calculate(k, .DivSigned).add([0x48, 0x89, 0xD0])
+    },
+  }
+}
+
+fn compare(c: Code, op: Comparison, a: Value, b: Value, k: Kind) Code {
+  if k == .Float64 {
+    // cmpsd implements ordered equality and inequalities, and unordered !=.
+    (left, right, predicate) := case op {
+      .Equal => (a, b, 0),
+      .NotEqual => (a, b, 4),
+      .Less => (a, b, 1),
+      .LessEqual => (a, b, 2),
+      .Greater => (b, a, 1),
+      .GreaterEqual => (b, a, 2),
+      _ => error("unsigned comparison of floats"),
+    }
+    return c
+      .load_float(0, left)
+      .add([0xF2, 0x0F, 0xC2])
+      .frame(0, slot(right))
+      .add([predicate, 0x66, 0x0F, 0x7E, 0xC0, 0x83, 0xE0, 1])
+  }
+  condition := case op {
+    .Equal => 4,
+    .NotEqual => 5,
+    .Less => 12,
+    .LessEqual => 14,
+    .Greater => 15,
+    .GreaterEqual => 13,
+    .LessUnsigned => 2,
+    .LessEqualUnsigned => 6,
+    .GreaterUnsigned => 7,
+    .GreaterEqualUnsigned => 3,
+  }
+  c.load(0, a).wide(k).add([0x3B]).frame(0, slot(b)).truth(condition)
+}
+
+fn floats(c: Code, op: FloatArithmetic, a: Value, b: Value) Code {
+  c = .load_float(0, a).load_float(1, b)
+  case op {
+    .AddFloat => c.add([0xF2, 0x0F, 0x58, 0xC1]),
+    .SubFloat => c.add([0xF2, 0x0F, 0x5C, 0xC1]),
+    .MulFloat => c.add([0xF2, 0x0F, 0x59, 0xC1]),
+    .DivFloat => c.add([0xF2, 0x0F, 0x5E, 0xC1]),
+    _ => {
+      // Unordered: add to propagate NaN. Equal: combine signs for +0/-0.
+      (combine, ordinary) := if op == .MinFloat {
+        (0x56, 0x5D)
+      } else {
+        (0x54, 0x5F)
+      }
+      c.add([
+        0x66,
+        0x0F,
+        0x2E,
+        0xC1,
+        0x7A,
+        14,
+        0x75,
+        6,
+        0x66,
+        0x0F,
+        combine,
+        0xC1,
+        0xEB,
+        10,
+        0xF2,
+        0x0F,
+        ordinary,
+        0xC1,
+        0xEB,
+        4,
+        0xF2,
+        0x0F,
+        0x58,
+        0xC1,
+      ])
+    },
+  }
+}
+
+// Round without requiring SSE4.1. Save the x87 control word in the SysV
+// red zone and restore it before leaving this straight-line sequence.
+fn round_float(c: Code, a: Value, mode: Int) Code {
+  c
+    .add([
+      0xD9,
+      0x7C,
+      0x24,
+      0xF8,
+      0x0F,
+      0xB7,
+      0x44,
+      0x24,
+      0xF8,
+      0x80,
+      0xE4,
+      0xF3,
+      0x80,
+      0xCC,
+      mode << 2,
+      0x89,
+      0x44,
+      0x24,
+      0xF0,
+      0xD9,
+      0x6C,
+      0x24,
+      0xF0,
+      0xDD,
+    ])
+    .frame(0, slot(a))
+    .add([0xD9, 0xFC, 0xDD, 0x5C, 0x24, 0xF0, 0xD9, 0x6C, 0x24, 0xF8, 0x48, 0x8B, 0x44, 0x24, 0xF0])
+}
+
+fn convert(c: Code, op: OneOperand, a: Value) Code {
+  case op {
+    .Negate => c.load(0, a).add([0x48, 0x0F, 0xBA, 0xF8, 63]),
+    .Absolute => c.load(0, a).add([0x48, 0x0F, 0xBA, 0xF0, 63]),
+    .RoundUp => c.round_float(a, 2),
+    .RoundDown => c.round_float(a, 1),
+    .RoundToZero => c.round_float(a, 3),
+    .SquareRoot => c.add([0xF2, 0x0F, 0x51]).frame(0, slot(a)).add([0x66, 0x48, 0x0F, 0x7E, 0xC0]),
+    .CountOnes => {
+      // Clear the lowest set bit each time. POPCNT is optional on x86-64.
+      c
+        .load(1, a)
+        .add([0x31, 0xC0, 0x85, 0xC9, 0x74, 9, 0xFF, 0xC0, 0x8D, 0x51, 0xFF, 0x21, 0xD1, 0x75, -9])
+    },
+    .WithSign => c.add([0x48, 0x63]).frame(0, slot(a)),
+    .WithZeros => c.add([0x8B]).frame(0, slot(a)),
+    .LowerHalf => c.add([0x8B]).frame(0, slot(a)),
+    .InReference => c.add([0x8B]).frame(0, slot(a)),
+    .ToFloat => c
+      .add([0xF2, 0x48, 0x0F, 0x2A])
+      .frame(0, slot(a))
+      .add([0x66, 0x48, 0x0F, 0x7E, 0xC0]),
+    .ToInt => c.add([0xF2, 0x48, 0x0F, 0x2C]).frame(0, slot(a)),
+    .Bits => c.load(0, a),
+    .FromBits => c.load(0, a),
+    .AsAddress => c.load(0, a),
+    .AsReference => c.load(0, a),
+  }
+}
+
+// Form the effective address in rdx, leaving rax and rcx for the values.
+fn address(c: Code, at: Address) Code {
+  c = .load(2, at.base)
+  case at.index {
+    .Some(index) => {
+      c = .load(1, index).add([0x48, 0x69, 0xC9]).word(at.scale).add([0x48, 0x01, 0xCA])
+    },
+    .None => {},
+  }
+  if at.offset == 0 {
+    c
+  } else {
+    c.add([0x48, 0x81, 0xC2]).word(at.offset)
+  }
+}
+
+fn read(c: Code, at: Address, width: Width) Code {
+  c
+    .address(at)
+    .add(case width {
+      .Byte1 => [0x0F, 0xB6, 0x02],
+      .Bytes4 => [0x8B, 0x02],
+      _ => [0x48, 0x8B, 0x02],
+    })
+}
+
+// Ordinary stores already provide release ordering on x86. A sequentially
+// consistent cell store uses xchg, which also orders a subsequent load.
+fn write(c: Code, at: Address, width: Width, v: Value, cell: Bool) Code {
+  c = .address(at).load(0, v)
+  opcode := if cell {
+    0x87
+  } else {
+    0x89
+  }
+  c.add(case width {
+    .Byte1 => [opcode - 1, 2],
+    .Bytes4 => [opcode, 2],
+    _ => [0x48, opcode, 2],
+  })
+}
+
+fn swap(c: Code, at: Address, width: Width, old: Value, new: Value) Code {
+  c = .address(at).load(0, old).load(1, new)
+  c
+    .add(case width {
+      .Byte1 => [0xF0, 0x0F, 0xB0, 0x0A],
+      .Bytes4 => [0xF0, 0x0F, 0xB1, 0x0A],
+      _ => [0xF0, 0x48, 0x0F, 0xB1, 0x0A],
+    })
+    .truth(4)
+}
+
+// The same aligned stack range and guard as twinkle_processor.h.
+fn stack_end(c: Code) Code {
+  c.add([0x48, 0x89, 0xE0, 0x48, 0x0D]).word((1 << 30) - 1).add([0x48, 0x2D]).word(1 << 20)
+}
+
+// Integer and floating arguments have independent SysV register sequences.
+// Multiple results extend rax, rdx and xmm0 with more caller-saved registers.
+arguments := [7, 6, 2, 1, 8, 9]
+returns := [0, 2, 1, 8, 9, 10, 7, 6]
+
+type Location = { General(Int), Floating(Int), Stack(Int) }
+
+type Passing = .{ locations: Vector<Location>, bytes: Int }
+
+fn convention(f: Function, values: Vector<Value>, general: Vector<Int>) Passing {
+  g := 0
+  x := 0
+  stack := 0
+  locations: Vector<Location> = []
+  for v in values {
+    if f.kind_of(v) == .Float64 {
+      if x < 8 {
+        locations = .append(.Floating(x))
+        x = .inc()
+        continue
+      }
+    } else if g < general.len() {
+      locations = .append(.General(general[g]))
+      g = .inc()
+      continue
+    }
+    locations = .append(.Stack(stack))
+    stack = stack + 8
+  }
+  .{ locations, bytes: stack + 15 & -16 }
+}
+
+fn receive(c: Code, values: Vector<Value>, passing: Passing) Code {
+  for loc, i in passing.locations {
+    v := values[i]
+    c = case loc {
+      .General(r) => c.save(r, v),
+      .Floating(r) => c.save_float(r, v),
+      .Stack(offset) => c.add([0x48, 0x8B]).frame(0, 16 + offset).save(0, v),
+    }
+  }
+  c
+}
+
+fn send(c: Code, values: Vector<Value>, passing: Passing) Code {
+  if passing.bytes > 0 {
+    c = .add([0x48, 0x81, 0xEC]).word(passing.bytes)
+  }
+  for loc, i in passing.locations {
+    v := values[i]
+    c = case loc {
+      .General(r) => c.load(r, v),
+      .Floating(r) => c.load_float(r, v),
+      .Stack(offset) => c.load(0, v).add([0x48, 0x89, 0x84, 0x24]).word(offset),
+    }
+  }
+  c
+}
+
+fn finish(c: Code, incoming: Int) Code {
+  if incoming == 0 {
+    c.add([0xC9, 0xC3])
+  } else {
+    c.add([0xC9, 0xC2, incoming, incoming >> 8])
+  }
+}
+
+fn call(
+  c: Code,
+  f: Function,
+  span: At,
+  callee: Callee,
+  args: Vector<Value>,
+  tail: Bool,
+  incoming: Int,
+) Code {
+  passing := convention(f, args, arguments)
+  c = .send(args, passing)
+  host := case callee {
+    .OfC(_) => true,
+    _ => false,
+  }
+  jump := tail and !(host and passing.bytes > 0)
+  case callee {
+    .Closure(v) => c = .load(11, v),
+    _ => {},
+  }
+  if jump {
+    if incoming == 0 and passing.bytes == 0 {
+      c = .add([0xC9])
+    } else {
+      // Replace our incoming stack arguments with the staged outgoing ones.
+      // Save the frame link and return PC before overwriting either of them.
+      offset := 8 + incoming - passing.bytes
+      c = .add([0x4C, 0x8B, 0x55, 0, 0x48, 0x8B, 0x45, 8])
+
+      // The destination is higher and can overlap when an argument is
+      // repeated many times. Copy from the high end, using push/pop so
+      // the argument registers and the closure address stay intact.
+      for i in 0..passing.bytes / 8 {
+        at := passing.bytes - 8 * (i + 1)
+        c = .add([0xFF, 0xB4, 0x24]).word(at).add([0x8F]).frame(0, offset + 8 + at)
+      }
+      c = .add([0x48, 0x8D]).frame(4, offset).add([0x48, 0x89, 0x04, 0x24, 0x4C, 0x89, 0xD5])
+    }
+  }
+  opcode := if jump {
+    0xE9
+  } else {
+    0xE8
+  }
+  c = case callee {
+    .Known(name) => c.add([opcode]).relative(name),
+    .OfC(name) => c.add([opcode]).relative(of_c(name)),
+    .Closure(_) => c.add([
+      0x41,
+      0xFF,
+      if jump {
+        0xE3
+      } else {
+        0xD3
+      },
+    ]),
+  }
+  if jump {
+    return c
+  }
+  c = .called(span)
+
+  // Generated functions remove their stack arguments. C leaves them to us.
+  if host and passing.bytes > 0 {
+    c = .add([0x48, 0x81, 0xC4]).word(passing.bytes)
+  }
+  if tail {
+    c.finish(incoming)
+  } else {
+    c
+  }
+}
+
+fn step(c: Code, f: Function, s: Step) Code!String {
+  c = case s.op {
+    .ConstInt(n) => c.constant(n),
+    .ConstFloat(x) => c.constant(x.bits()),
+    .AddressOf(name) => c.add([0x48, 0x8D, 0x05]).relative(name),
+    .LastOfStack => c.stack_end(),
+    .Calculate(op, a, b) => c.load(0, a).load(1, b).calculate(f.kind_of(a), op),
+    .CalculateFloat(op, a, b) => return .Ok(c.floats(op, a, b).save_float(0, s.results[0])),
+    .Convert(op, a) => c.convert(op, a),
+    .Compare(op, a, b) => c.compare(op, a, b, f.kind_of(a)),
+    .Overflows(op, a, b) => c.load(0, a).load(1, b).calculate(.Int64, op).truth(0),
+    .Either(cond_value, a, b) => c
+      .load(0, b)
+      .load(1, cond_value)
+      .add([0x85, 0xC9, 0x48, 0x0F, 0x45])
+      .frame(0, slot(a)),
+    .Read(at, width, _, _) => c.read(at, width),
+    .ReadCell(at, width) => c.read(at, width),
+    .Write(at, width, v) => return .Ok(c.write(at, width, v, false)),
+    .Publish(at, width, v) => return .Ok(c.write(at, width, v, false)),
+    .WriteCell(at, width, v) => return .Ok(c.write(at, width, v, true)),
+    .Swap(at, width, old, new) => c.swap(at, width, old, new),
+    .Check => {
+      // Skip the call unless the scheduler requested a stop.
+      c = .stack_end().add([0x83, 0x78, place_in_state(.Asked), 0, 0x74, 5, 0xE8])
+      return .Ok(c.relative(of_c(agreed.stop_here)).called(s.span))
+    },
+    .Call(callee, args) => {
+      result := convention(f, s.results, returns)
+      if result.bytes != 0 {
+        return .Err("too many x86-64 call results")
+      }
+      return .Ok(c.call(f, s.span, callee, args, false, 0).receive(s.results, result))
+    },
+  }
+  .Ok(c.save(0, s.results[0]))
+}
+
+fn end_block(c: Code, f: Function, end: End, span: At, incoming: Int) Code!String {
+  case end {
+    .Go(edge) => {
+      // Parallel copies, including loop-carried cycles.
+      for v in edge.args {
+        c = .add([0xFF]).frame(6, slot(v))
+      }
+      for v in f.blocks[edge.to.id].params.reverse() {
+        c = .add([0x8F]).frame(0, slot(v))
+      }
+      .Ok(c.add([0xE9]).jump(edge.to))
+    },
+    .Branch(v, yes, no) => .Ok(
+      c.load(0, v).add([0x85, 0xC0, 0x0F, 0x85]).jump(yes).add([0xE9]).jump(no),
+    ),
+    .Choose(v, blocks, other) => {
+      c = .load(0, v)
+      for block, i in blocks {
+        c = .add([0x3D]).word(i).add([0x0F, 0x84]).jump(block)
+      }
+      .Ok(c.add([0xE9]).jump(other))
+    },
+    .Return(values) => {
+      result := convention(f, values, returns)
+      if result.bytes != 0 {
+        return .Err("too many x86-64 return values")
+      }
+      .Ok(c.send(values, result).finish(incoming))
+    },
+    .TailCall(callee, args) => .Ok(c.call(f, span, callee, args, true, incoming)),
+    .Trap(reason) => .Ok(
+      c.add([0xE8]).relative(of_c(trap_function(reason))).called(span).add([0x0F, 0x0B]),
+    ),
+    .Never => .Ok(c.add([0x0F, 0x0B])),
+  }
+}
+
+pub fn encode(f: Function) Piece!String {
+  params := f.blocks[0].params
+  incoming := convention(f, params, arguments)
+  if incoming.bytes > 65535 {
+    return .Err("too many x86-64 stack parameters")
+  }
+  size := f.kinds.len() * 8 + 15 & -16
+  c := Code.{ bytes: [], fixups: [], jumps: [], calls: [] }
+  c = .add([0x55, 0x48, 0x89, 0xE5])
+  if size > 0 {
+    c = .add([0x48, 0x81, 0xEC]).word(size)
+  }
+  c = .receive(params, incoming)
+  starts: Vector<Int> = []
+  for b in f.blocks {
+    starts = .append(c.bytes.len())
+    for s in b.steps {
+      c = try c.step(f, s)
+    }
+    c = try c.end_block(f, b.end, b.span, incoming.bytes)
+  }
+  for (at, to) in c.jumps {
+    for value, i in try displacement(at, starts[to.id]) {
+      c.bytes[at + i] = value
+    }
+  }
+  for _ in 0..-c.bytes.len() & 3 {
+    c = .add([0x90])
+  }
+  .Ok(
+    .{ symbol: f.name, bytes: c.bytes, fixups: c.fixups, calls: c.calls, frame: 4, sites: f.sites },
+  )
+}

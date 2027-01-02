@@ -130,6 +130,9 @@ twk fix program.tw:12         # make the change that an editor offers on line 12
 
 ### Native programs
 
+The native `twk run` and `twk test` compile programs directly into memory on Linux x86-64 and macOS arm64.
+Programs using C bindings still need a C compiler.
+
 Twinkle programs are WebAssembly by default. `twk build --native` makes a program for the machine instead, which needs
 neither Node.js nor a browser. Its tasks run on all processors.
 
