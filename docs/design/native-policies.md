@@ -78,10 +78,11 @@ which steps the checking evaluator can still verify.
 Measure the compiler and its output separately. For the same source, record
 backend time, total generation time, peak memory and time to first output.
 Then run the generated programs and compare checksums, per-case times and
-code size. Identical images give a useful estimate of timing noise. A smaller
-image alone says little about execution time. A switch in an experiment
-driver is enough to compare alternatives without adding a production CLI
-option.
+code size. [Count instructions between rounds](native-generations.md#count-instructions-between-rounds).
+Separate the work of generating an image from the work of running it.
+Identical images give a useful estimate of timing noise. A smaller image
+alone says little about execution time. A switch in an experiment driver
+is enough to compare alternatives without adding a production CLI option.
 
 ## Performance goal
 

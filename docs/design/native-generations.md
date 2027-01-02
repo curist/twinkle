@@ -25,7 +25,8 @@ Git and a journal. It needs no service or parallel runners.
    the session. It may build its own tools. It returns a candidate commit and
    evidence, or a finding that explains why it kept the parent.
 3. **Compare.** The coordinator checks the candidate against the unchanged
-   parent on the same inputs. The parent is always an option.
+   parent on the same inputs. [Count instructions](#count-instructions-between-rounds)
+   for each candidate, including the ones set aside. The parent is always an option.
 4. **Hand off.** Record the decision and the next parent, preserve the relevant
    commits and start a fresh session when another experiment is worthwhile.
 
@@ -89,6 +90,42 @@ baseline occasionally to catch gradual regressions. A new upstream compiler
 revision starts a new comparison. Replay the candidate on it and compare with
 that revision unchanged before attributing any gain.
 
+## Count instructions between rounds
+
+Use the same AWFY harness and compiler source throughout a series. Record
+absolute counts and changes from the actual parent. At a milestone also
+compare with round zero. Keep the two kinds of counts separate.
+
+- **Emitted instructions** measure the size of the generated functions.
+  Count arm64 words up to the first C stub or data symbol in each image.
+  A loop body counts once, even if it never runs.
+- **Retired instructions** measure work done on a fixed input. With live runs
+  enabled, record them alongside cycles for AWFY, typechecking the compiler
+  and building it to Wasm. Include the launcher, runtime, GC and warmup.
+  The whole AWFY process weights cases by work. A per-case timing geometric
+  mean weights them equally. Check individual cases when the two disagree.
+
+Use [machine_code_cycles.py](../../tools/bench/native/machine_code_cycles.py)
+with a fresh shared directory per series. Run each `--keep` in its own
+worktree with the corresponding compiler. The first snapshot freezes the
+input sources. Use unique names for different configurations.
+
+```sh
+export TW_CYCLES_DIR=/absolute/path/to/series
+python3 tools/bench/native/machine_code_cycles.py --keep parent
+python3 tools/bench/native/machine_code_cycles.py --keep candidate
+python3 tools/bench/native/machine_code_cycles.py --static parent candidate
+# With live measurements enabled on macOS arm64
+python3 tools/bench/native/machine_code_cycles.py --json round.json parent candidate
+```
+
+The live comparison alternates order on one thread, checks benchmark
+checksums and Wasm hashes against the first run, and reports the minimum
+of each counter. Keep the raw samples and verify the parent against an
+independent reference. Repeat an identical image to gauge noise. For an
+offline round or a missing image, mark unavailable counts and give the
+reason. A reduction in either count alone cannot establish a speedup.
+
 ## Spend CPU where it changes a decision
 
 Default to offline exploration. Reuse matching evidence and let agents devise
@@ -140,6 +177,7 @@ Started from     [commit]
 Candidates       [commits and their relationships]
 Pipeline         [when varied, rule sets in order, shared walks, analysis reuse and configuration commands]
 Comparison       [evaluator revision, inputs, target and commands]
+Instructions     [emitted and retired by workload, parent deltas, cycles, raw samples or reason unavailable]
 Evidence         [location, estimated and measured results kept separate]
 Correctness      [checks run, failures, reproducers and checks still pending]
 Decision         [what survived, why, and what would change the decision]
