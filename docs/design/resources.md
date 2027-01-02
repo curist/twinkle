@@ -7,8 +7,10 @@ their views. The [specification](../spec.md#defer) still describes the language.
 **Recommendation.** Give each acquisition a lexical cleanup entry. Allow
 local aliases. Reject known escapes at compile time and check liveness
 before a managed access when the compiler cannot prove it. Try this before
-adding reference counting. The first decision is whether this works for
-`Buffer` without making callers write lifetime annotations.
+adding reference counting. Start with `Buffer` to test the mechanics.
+**Use the compiler's [`WasmBuf` implementation](#wasmbuf-as-the-design-stress-test)
+as the required design stress test before proposing language rules.** It
+exercises ownership transfer, replacement and aliasing in the same code.
 
 ## What should become easier
 
@@ -37,6 +39,61 @@ b.to_bytes()
 Both calls return a `Buffer`. Only `new` acquires memory. Closing the prefix at
 the inner brace would break the last read. An acquisition creates one duty to
 clean up, called an **obligation** below. Copying a value never duplicates it.
+
+## WasmBuf as the design stress test
+
+Use the actual [Wasm encoder](../../boot/compiler/codegen/wasm.tw). A scratch
+buffer that dies in the block that allocated it is only the starting point.
+The encoder passes this record through a chain of functions and loops.
+
+```tw
+type WasmBuf = .{ buf: Buffer, len: Int }
+```
+
+The hard case is `reserve_wasm_buf`. With room left it returns its argument.
+When it grows, it allocates a replacement, copies the written prefix, frees
+the old region, rebinds the field and returns the updated record. Callers
+need the same guarantee on both paths.
+
+**Try treating reserve as consuming one owner and returning one owner.**
+The caller gives up responsibility when the call starts. The callee can
+forward the incoming obligation or discharge it and return a new one. Either
+way the caller receives exactly one obligation on success. This avoids
+exposing a choice between a borrow and an owner to every caller. The open
+question is how to express or infer consumption for a Twinkle function
+whose signature today looks like an ordinary record transformation.
+
+| Exercise in the encoder | What the design must demonstrate |
+| --- | --- |
+| `wasm_buf_with_capacity` | The record carries the fresh allocation out of the factory. Copying the record never duplicates cleanup. |
+| `reserve_wasm_buf` with and without growth | Preserve the written prefix. Release the old allocation exactly once on replacement. A saved copy of the record cannot access released memory or dispose the replacement. |
+| Repeated `emit_u8` calls in a loop | Pass the updated owner back to the next iteration. Keep the final buffer alive beyond the loop and release superseded regions promptly. |
+| `wasm_buf_to_buffer` | Transfer responsibility with the truncated result. The recipient sees only the written length and can release the entire allocation. |
+| `wasm_buf_to_bytes` | The independent vector survives release of the backing allocation. |
+| [Writing output](../../boot/commands/build.tw) | Retain the result across writes and release it on both success and the first failed write. |
+
+The initial rules below deliberately fail parts of this test. They forbid
+owners in records, transfer through a truncated alias and carrying a fresh
+owner out of a loop by rebinding. Try a checked replacement of an existing
+owner on every loop path before permitting arbitrary escapes. For truncation,
+test whether transferring the original cleanup entry alongside the shorter
+view suffices. A borrowed prefix must never acquire the right to release.
+
+Also trace `EncodedFuncs.bytes` through [`parts.runs`](../../boot/compiler/parts.tw).
+Workers return pieces through closures and a shared collection. The encoder
+copies each piece into the output and frees its buffer. The single-task
+trial must identify this boundary. Document any manual handoff and the
+rule that prevents the worker from freeing the piece too early. Passing
+the local tests alone cannot establish that the full encoder is safe.
+
+Run the existing encoder and the prototype on the same input. Compare
+emitted bytes under identical settings, peak live buffer memory, allocation
+and release traces, and build time. Force both reserve paths and inject a
+write failure. Record source changes and every required annotation or
+unchecked operation. Before proposing the design for the spec, demonstrate
+the sequential cases above without special compiler knowledge of `WasmBuf`
+and account for the parallel path. If the encoder still needs manual
+management, explain precisely where the model stops and revisit its scope.
 
 ## Who does what
 
@@ -132,6 +189,14 @@ just like a named binding in the same block.
 
 ## What the checker needs to know
 
+Separate two questions. **Who will release this allocation?** Every path
+must account for the obligation. A validity check cannot recover a lost
+obligation. **May this operation still access it?** Reject a known stale
+use. Omit the check when validity is proven. Otherwise check the shared
+token before access, provided the operation stays within the checked
+subset. An unknown escape that could bypass the token or race with release
+remains an error.
+
 Summarize functions before optimization. Preserve the summaries across
 module boundaries. Start with these cases.
 
@@ -174,12 +239,15 @@ entry would run. Initially keep [manual buffer tests](../../boot/tests/library/b
 including repeated and concurrent free in manual mode. Never pass managed
 values to unchecked code without a reviewed boundary.
 
-## Two different bits
+## Two independent decisions
+
+The following bits describe logical state. Their physical representation
+is an experiment.
 
 A **live bit** says whether Twinkle may still access this acquisition.
 Today's `Buffer.frees` already shares state across truncations. Extend that
-idea to views and slices, which can otherwise retain only an address. Each allocation gets
-a fresh GC-managed token, even when the allocator reuses an address. Check
+idea to views and slices, which can otherwise retain only an address.
+Each allocation gets a fresh GC-managed token even on address reuse. Check
 it before touching memory. A stale access traps before the load or store.
 The token holds no right to dispose. The provider needs a private release
 path that can use the handle while invalidating it.
@@ -209,6 +277,23 @@ hidden result bit could tell the caller whether to register cleanup. It
 cannot say which owner the borrowed branch depends on. Reject mixed results
 in the trial. Later, compare passing that bit plus dependency information
 with requiring separate functions.
+
+### Alternative to an armed bit
+
+Compare the local flag with an ownership generation on the shared token.
+An entry records the current generation. An authorized transfer advances
+it and gives the recipient the new generation. At exit, only a live token
+with a matching generation permits release. Old entries become inert.
+Ordinary aliases never get a cleanup entry. The generation identifies
+cleanup authority, so advancing it alone must leave valid borrows usable.
+
+Measure the extra token reads and writes against the cost of carrying local
+flags through branches. Test repeated handoffs in the encoder loop. A
+generation scheme must prevent reuse while an old entry can still run and
+must still establish who may initiate a transfer. Prefer local flags unless
+the alternative simplifies real handoffs enough to justify that cost.
+
+### Concurrency
 
 A live check followed by a load races with concurrent release. Restrict
 the trial to resources confined to one task, with no reentrant release
@@ -263,10 +348,31 @@ numbers on views against copying. Keep unreviewed C calls outside the guarantee.
 
 ## Trial and decision
 
-Begin with diagnostics on existing explicit cleanup. Then enable automatic
-cleanup only in isolated fixtures. Reuse [defer elimination](../../boot/compiler/opt/defer_elim.tw)
-after inserting cleanup and resolving transfers. Compare optimized and
-unoptimized execution on Wasm GC and native builds.
+Keep today's manual code working while the trial runs in isolated fixtures.
+Use these experiments to decide how far to take the proposal.
+
+1. **Validity.** Try sharing the existing buffer release state with views
+   and slices. Measure tight loops, including a loop with a call that could
+   invalidate a view. Check that any hoisted validity check remains sound.
+2. **Cleanup.** Start by diagnosing missed or repeated manual cleanup.
+   As a baseline, explicitly mark acquisitions in the trial harness and
+   lower them with `defer`. This isolates cleanup costs from inference and
+   requires no decision about new syntax.
+3. **Transfer.** Exercise direct, conditional and wrapped returns. Compare
+   local flags and generations where path-specific cleanup is needed.
+4. **Composition.** Run the [WasmBuf stress test](#wasmbuf-as-the-design-stress-test)
+   before settling ownership inference or rules for records.
+5. **Inference.** Replace explicit marks with inferred function summaries.
+   Compare the diagnostics and annotations still needed with the baseline.
+   If two identical signatures have different ownership behavior, show how
+   a caller can discover that difference and detect a change across modules.
+6. **C bindings.** Try reviewed ownership declarations on SQLite. Identify
+   protocols that must remain inside manual wrappers.
+
+### Checks across experiments
+
+Compare optimized and unoptimized execution on Wasm GC and native builds
+where supported. Run C bindings on native builds.
 
 - Record the order of acquisitions, deferred reads and releases across
   nested blocks, rebinding, loops, early returns and failed `try`.
