@@ -44,7 +44,8 @@ pub fn encode(f: Allocated<Instruction>) Piece {
   f = order.without_detours(order.with_copied_ends(f, frame))
   f = order.with_far_jumps(f, frame)
   starts := order.block_starts(f, frame)
-  w := Writing.{ words: enter(frame), fixups: [], calls: [], span: nowhere }
+  prologue := enter(frame)
+  w := Writing.{ words: prologue, fixups: [], calls: [], span: nowhere }
   for b, i in f.blocks {
     for item in b.code {
       (step, at) := item
@@ -66,9 +67,9 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     bytes: bytes_of(w.words),
     fixups: w.fixups,
     calls: w.calls,
-    // Behind the instruction that changes the frame pointer. A function that only ends the program can begin with a frame for that.
+    // Behind the instruction that changes the frame pointer, the last of a packed prologue. A function that only ends the program can begin with a frame for that.
     frame: cond {
-      frame.packed => 12,
+      frame.packed => 4 * prologue.len(),
       frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame => 8,
       _ => 0,
     },

@@ -97,6 +97,33 @@ fn is_call(word: Int) Bool {
   word >> 26 == 0x25 or (word & 0xFFFFFC1F) == 0xD63F0000
 }
 
+/// Whether the word reserves stack at the start of a frame, with a pre-indexed store of one or two registers.
+fn reserves_stack(word: Int) Bool {
+  (word & 0xFFC003E0) == 0xA98003E0
+    or (word & 0xFFC003E0) == 0x6D8003E0
+    or (word & 0xFFE00FE0) == 0xF8000FE0
+    or (word & 0xFFE00FE0) == 0xFC000FE0
+}
+
+/// `add x29, sp, #imm`, which is also `mov x29, sp` with 0.
+fn sets_frame_pointer(word: Int) Bool {
+  (word & 0xFFC003FF) == 0x910003FD
+}
+
+/// Where the frame begins, read from the instructions: behind the one that sets the frame pointer.
+fn frame_at(piece: Piece) Int {
+  words := piece.bytes.len() / 4
+  if words == 0 or !reserves_stack(word(piece, 0)) {
+    return 0
+  }
+  for i in 0..words {
+    if sets_frame_pointer(word(piece, i)) {
+      return 4 * (i + 1)
+    }
+  }
+  0
+}
+
 // Read from the instructions again, so that none is forgotten.
 fn test_calls_are_noted() Result<Void, String> {
   m := try made()
@@ -110,13 +137,7 @@ fn test_calls_are_noted() Result<Void, String> {
     }
     try assert.equal((piece.symbol, piece.calls.map(fn(c) { c._0 })), (piece.symbol, calls))
 
-    // mov x29, sp
-    frame := if words > 1 and word(piece, 1) == 0x910003FD {
-      8
-    } else {
-      0
-    }
-    try assert.equal((piece.symbol, piece.frame), (piece.symbol, frame))
+    try assert.equal((piece.symbol, piece.frame), (piece.symbol, frame_at(piece)))
   }
   .Ok
 }
@@ -137,8 +158,19 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
     start := base + m.placed.starts[piece.symbol].unwrap()
     frames := m.tables.map(fn(t) { t.has_frame(start) }).filter(fn(f) { f.is_some() })
     try assert.equal((piece.symbol, frames), (piece.symbol, [.Some(false)]))
-    frames = m.tables.map(fn(t) { t.has_frame(start + 8) }).filter(fn(f) { f.is_some() })
-    try assert.equal((piece.symbol, frames.contains(.Some(true))), (piece.symbol, piece.frame > 0))
+    offsets := if piece.frame > 0 {
+      [piece.frame - 4, piece.frame]
+    } else {
+      [8]
+    }
+    for offset in offsets {
+      frames = m.tables.map(fn(t) { t.has_frame(start + offset) }).filter(fn(f) { f.is_some() })
+      has := frames.contains(.Some(true))
+      try assert.equal(
+        (piece.symbol, offset, has),
+        (piece.symbol, offset, piece.frame > 0 and offset >= piece.frame),
+      )
+    }
     for call in piece.calls {
       (at, site) := call
       places := m.tables.flat_map(fn(t) { t.places(start + at) })
