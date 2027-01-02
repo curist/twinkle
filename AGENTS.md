@@ -138,6 +138,32 @@ rule that fired.
 - No `main` function — top-level statements execute directly.
 - Project roots are discovered by walking up to `twinkle.toml`.
 
+## Issue Tracking
+
+GitHub issues on `curist/twinkle` are the tracker and the ledger of open work
+(`gh issue list --state open`). `docs/plans/README.md` is the short list of what
+is next, in order, and the index of the documents that explain it.
+
+- A bug, a missing feature, a single task, an open decision, or an idea that has
+  no document yet is an issue. One issue is one finishable change, titled so that
+  "done" can be checked.
+- Designs, measurements, rejected approaches and a plan's narrative stay in
+  `docs/design/` and `docs/plans/`; the issue links the section that explains it.
+  An issue never carries the reasoning itself.
+- An issue body says what, the one-line reason it matters, the pointer
+  (`docs/plans/x.md`), and the decision it waits on if any. Labels stay few:
+  `bug`, `enhancement`, `documentation`, `question`, plus `blocked`. Open or
+  closed is the state; no status labels, no milestones.
+- The commit that finishes an item carries its number (`Fixes #12`). That is how
+  a doc or a commit is found later: `git log --grep "#12"`. It is also why
+  documents that are finished are deleted rather than archived: history is in
+  git, and a stale copy that nobody reads is worse than a lookup.
+- A session reads `gh issue list --state open` and
+  `docs/plans/README.md` first, files an issue for a target it finds, and closes
+  the one it finished, as part of ordinary work.
+- An issue is public on GitHub the moment it exists: ordinary tracking, not a
+  release.
+
 ## Communication Guidelines
 
 **Focus on substance, not metrics:**

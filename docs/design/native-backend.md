@@ -868,7 +868,7 @@ less time.
 
 | Optimization | Benchmark programs | The compiler building itself | Decision |
 |---|---|---|---|
-| Records in variables ([plan](../plans/short-lived-records.md)) | Small records on V8 0.78, `storage` 0.93. Natively 0.32 to 0.79 for most | On V8 1.03 to 1.05 alone, as the pass takes time | Stays |
+| Records in variables ([plan](short-lived-records.md)) | Small records on V8 0.78, `storage` 0.93. Natively 0.32 to 0.79 for most | On V8 1.03 to 1.05 alone, as the pass takes time | Stays |
 | Append and drop the last element of owned boxed vectors in place ([vector tails](vector-tails.md)) | A stack takes 0.37 of the time on V8, `pop` alone 1.13 | On V8 0.97 | Stays |
 | `memcmp` and `memchr` for strings | Natively 0.05 to 0.6 where strings are compared or searched | Not visible | Stays |
 | Repeated reads, casts and checks | Alone, small records on V8 0.88. On top of records in variables 0.95 to 1.06, average 1.00 on both sides | 1.04 on V8, 1.00 for the native code | Dropped. Branch `repeated-reads` |
@@ -966,7 +966,7 @@ From compilers of languages close to ours:
 - **MoonBit**, the part for Wasm GC (`moonbit-compiler`): small passes for objects that are never made. A record that is only read field by field becomes variables (`pass_stackalloc.ml`), and so does a record that a loop carries from round to round, if its fields never change (`pass_unbox_loop_params.ml`). A local function that is only called at the end becomes a jump (`pass_contification.ml`). Together a cheap first version of our own pass. The licence asks that works based on the code use the same licence, so we take ideas and no code. The native backend is not in the public source.
 - **Koka** (Apache licence) compiles to C. `ParcReuse.hs` finds a dead object whose memory the next one can take, and `ParcReuseSpec.hs` writes only the fields that differ. Both rest on exact counts, which we decided against. `CTail.hs` turns recursion into a loop when the result goes straight into a new object, without being asked, unlike OCaml.
 
-Not in the collection, and more important for us: the papers on Immix, and those on objects that are never made. [Our design](../plans/short-lived-records.md) for these starts from the papers, not from the code of another compiler:
+Not in the collection, and more important for us: the papers on Immix, and those on objects that are never made. [Our design](short-lived-records.md) for these starts from the papers, not from the code of another compiler:
 
 - [Partial escape analysis and scalar replacement for Java](https://doi.org/10.1145/2544137.2544157) (Stadler and others, 2014): an object is only made on the paths where it is needed as one. Before it, [Escape analysis for Java](https://doi.org/10.1145/320384.320386) (Choi and others, 1999).
 - [Call-pattern specialisation for Haskell programs](https://doi.org/10.1145/1291151.1291200) (Peyton Jones, 2007): a loop or recursive function gets the fields in place of the record.
