@@ -16,9 +16,15 @@ and practicality. Preserving the existing growth idiom is not a goal.
 The [request experiments](resource-requests.md) move the trigger for
 opening from a call to a binding. Read the older matrices below with
 their original rules. These outcomes apply to the new candidate.
+The [frontend trial](resource-frontend.md) checks the binding against
+the actual embedded declaration.
 
 | Scenario | Classification | Result |
 | --- | --- | --- |
+| Import the standard type under an alias or use a type alias | Automatic | The checker follows the declaration through aliases. |
+| Supply a local opaque lookalike with public start | Deliberately rejected | Matching names grant no access to the hook. |
+| Save the private start method for a callback | Deliberately rejected | Clients cannot separate opening from registration. |
+| Propagate None from a binding | Automatic | Register before propagation, even when the output never reaches a name. |
 | Pass a factory as a value and select a request in a branch | Automatic | The surrounding binding starts it. No caller duty at construction. |
 | Discard a plan versus bind to `_` | Automatic | Only the latter runs the request. A discarded plan may merit a warning. |
 | Execute a request twice versus inspect its Result twice | Automatic | Separate starts require separate lifetimes. Repeated extraction leaves one registration. |

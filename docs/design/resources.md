@@ -30,7 +30,7 @@ fn copy(src: String, dst: String) Void!IoError {
 ```
 
 These are illustrative managed APIs. The proposed `with` and its
-`try` shorthand are only [experimental expansions](resource-requests.md).
+`try` shorthand work in an [isolated compiler trial](resource-frontend.md).
 If output creation fails, report on the input then close it. If both
 open, close the output first, even if pumping fails. Use a smaller block
 for earlier release. Keep explicit operations for a fallible finish.
@@ -42,7 +42,9 @@ for later use. A request depending on a handle can itself go stale.
 
 ## Where the investigation stands
 
-**Test one opaque `Acquisition<R>` before adding another contract.**
+**Prefer one opaque `Acquisition<R>` and a lexical binding.**
+The [compiler trial](resource-frontend.md) checks the standard type,
+rejects lookalikes and keeps the start operation private.
 The [binding experiment](resource-requests.md) also tested a nominal
 description with private `acquire` and `release` methods. Both gave
 the intended cleanup order. The shared type supports different providers
@@ -162,8 +164,9 @@ reissued a live page and inner cleanup expired the outer handle.
 
 The nominal alternative avoids requiring an action closure in source.
 The shared type keeps the disposal value entirely private and lets a
-library combine requests with a single cleanup. Compare generated code
-before inferring a performance advantage. No production implementation
+library combine requests with a single cleanup. The [Wasm comparison](resource-frontend.md#cost-and-next-decision)
+shows indirect cleanup in the shared version. The runtime cost remains
+unmeasured. No production implementation
 of either alternative exists.
 
 ### Explicit destination

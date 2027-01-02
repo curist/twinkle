@@ -254,3 +254,7 @@ resolve the standard type, reject a lookalike, keep the private start
 operation inaccessible even as a function value, and compare the
 generated code with direct calls. Trace equality does not answer these
 questions.
+
+The [subsequent compiler trial](resource-frontend.md) exercised that
+private entry point in boot and inspected Wasm calls. It preserves this
+experiment as the comparison between provider representations.
