@@ -783,6 +783,29 @@ fn asked(condition: Vector<Instr>) Result<Vector<Instruction>, String> {
   )
 }
 
+// A constant is on the right of a comparison, where an instruction can take it, and zero with a number is a jump without a comparison.
+fn test_constants_on_the_right() Result<Void, String> {
+  x := Register.Wanted(0)
+  equals_zero: Vector<Instr> = [.LocalGet(0), .I64Eqz]
+  zero_less: Vector<Instr> = [.I64Const(0), .LocalGet(0), .I64LtS]
+  zero_ne: Vector<Instr> = [.I64Const(0), .LocalGet(0), .I64Ne]
+  zero_eq: Vector<Instr> = [.I64Const(0), .LocalGet(0), .I64Eq]
+  cases: Vector<(Vector<Instr>, Vector<Instruction>)> = [
+    // `x == 0` is what `I64Eqz` asks.
+    (equals_zero, [.JumpIfNotZero(.X, x, to(2))]),
+    // Zero on the left of a comparison is the same question turned around.
+    (zero_less, [.CmpNumber(.X, x, 0), .JumpIf(.Le, to(2))]),
+    (zero_ne, [.JumpIfZero(.X, x, to(2))]),
+    (zero_eq, [.JumpIfNotZero(.X, x, to(2))]),
+  ]
+  for sample, i in cases {
+    (condition, instructions) := sample
+    found := try asked(condition)
+    try assert.ok(found == instructions, "sample ${i}: ${found.len()}")
+  }
+  .Ok
+}
+
 // One jump for two comparisons. The number of a value is its place among all that the function makes.
 fn test_two_conditions_need_one_jump() Result<Void, String> {
   x := Register.Wanted(0)
@@ -1121,6 +1144,7 @@ pub fn suite() runner.Suite {
     .test("no jump over a jump", test_no_jump_over_a_jump)
     .test("a loop asks at its end", test_a_loop_asks_at_its_end)
     .test("jumps of any length", test_jumps_of_any_length)
+    .test("constants on the right of a comparison", test_constants_on_the_right)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)
     .test(
