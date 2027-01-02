@@ -24,9 +24,12 @@ pub type RebindInfo = .{ dot_offset: Int, lhs_offset: Int, target: RebindTarget 
 
 type LhsClassification = .{ target: RebindTarget, lhs_offset: Int }
 
+/// Where a general completion stands: its prefix, and whether a call parenthesis encloses it.
+pub type GeneralContext = .{ prefix: String, in_parens: Bool }
+
 pub type CompletionContext = {
   Member(MemberContext),
-  General(String),
+  General(GeneralContext),
   Import(ImportPrefix),
   Variant,
   RebindContinuation(RebindInfo),
@@ -39,15 +42,12 @@ pub type CallContext = .{ name: String, paren_offset: Int }
 /// construct being completed.
 pub fn classify_completion(source: String, offset: Int) CompletionContext {
   lexed := lexer.lex_with_cursor(source, 0, offset)
-  tokens := lexed.value
+  scope := lexed.value
+  tokens := scope.tokens
   cursor_idx := find_cursor_hole(tokens)
 
-  if cursor_idx < 0 {
-    return .General("")
-  }
-
-  if cursor_idx == 0 {
-    return .General("")
+  if cursor_idx <= 0 {
+    return .General(.{ prefix: "", in_parens: false })
   }
 
   prev := tokens[cursor_idx - 1]
@@ -104,11 +104,11 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
     if offset >= prev.span.start() and offset <= prev.span.end() {
       prefix := source.slice(prev.span.start(), offset)
 
-      return .General(prefix)
+      return .General(.{ prefix, in_parens: scope.in_parens })
     }
   }
 
-  .General("")
+  .General(.{ prefix: "", in_parens: scope.in_parens })
 }
 
 /// Find the innermost open call containing `offset` by scanning backward from
@@ -116,8 +116,7 @@ pub fn classify_completion(source: String, offset: Int) CompletionContext {
 /// editor text where the parser may not have a Call node yet, such as `foo(` or
 /// `foo(a,`.
 pub fn call_at(source: String, offset: Int) CallContext? {
-  bytes := source.utf8_bytes()
-  scan := try scan_back_to_call(bytes, offset)
+  scan := try scan_back_to_call(source, offset)
   .Some(.{ name: scan.name, paren_offset: scan.paren_pos })
 }
 
@@ -276,28 +275,27 @@ fn classify_rebind_lhs(tokens: Vector<Token>, eq_idx: Int, source: String) LhsCl
   }
 }
 
-fn scan_back_to_call(bytes: Vector<Byte>, offset: Int) ScanResult? {
+fn scan_back_to_call(source: String, offset: Int) ScanResult? {
   // Walk backward from cursor to find the matching open paren.
   pos := offset - 1
   depth := 0
 
   for pos >= 0 {
-    b := bytes[pos].to_int()
+    b := source[pos]
 
-    if b == 41 or b == 93 or b == 125 {
+    if b == ')' or b == ']' or b == '}' {
       // ) ] } — increase depth while going backward.
       depth = .inc()
-    } else if b == 91 or b == 123 {
+    } else if b == '[' or b == '{' {
       // [ { — decrease depth; if negative, the cursor is not in a call.
       depth = .dec()
 
       if depth < 0 {
         return .None
       }
-    } else if b == 40 {
-      // (
+    } else if b == '(' {
       if depth == 0 {
-        name := try extract_name_before(bytes, pos)
+        name := try extract_name_before(source, pos)
 
         return .Some(.{ name, paren_pos: pos })
       }
@@ -311,12 +309,12 @@ fn scan_back_to_call(bytes: Vector<Byte>, offset: Int) ScanResult? {
   .None
 }
 
-fn extract_name_before(bytes: Vector<Byte>, paren_pos: Int) String? {
+fn extract_name_before(source: String, paren_pos: Int) String? {
   // Walk backward from just before `(`, skipping whitespace, then collect
   // identifier characters. Dots are included so module-qualified names survive.
   pos := paren_pos - 1
 
-  for pos >= 0 and is_whitespace(bytes[pos].to_int()) {
+  for pos >= 0 and is_whitespace(source[pos].to_int()) {
     pos = .dec()
   }
 
@@ -326,7 +324,7 @@ fn extract_name_before(bytes: Vector<Byte>, paren_pos: Int) String? {
 
   end := pos + 1
 
-  for pos >= 0 and is_ident_or_dot(bytes[pos].to_int()) {
+  for pos >= 0 and is_ident_or_dot(source[pos].to_int()) {
     pos = .dec()
   }
 
@@ -336,13 +334,7 @@ fn extract_name_before(bytes: Vector<Byte>, paren_pos: Int) String? {
     return .None
   }
 
-  name_bytes: Vector<Byte> = []
-
-  for i in start..end {
-    name_bytes = .append(bytes[i])
-  }
-
-  name := String.from_utf8(name_bytes).unwrap_or("")
+  name := source.slice(start, end)
 
   if name == "" {
     return .None
@@ -351,10 +343,47 @@ fn extract_name_before(bytes: Vector<Byte>, paren_pos: Int) String? {
   .Some(name)
 }
 
+/// The ASCII whitespace that `String.trim` takes off, for scans of source bytes.
+pub fn is_ascii_space(b: Byte) Bool {
+  b == 32 or b >= 9 and b <= 13
+}
+
 fn is_whitespace(b: Int) Bool {
   b == 32 or b == 9 or b == 10 or b == 13
 }
 
 fn is_ident_or_dot(b: Int) Bool {
   b >= 97 and b <= 122 or b >= 65 and b <= 90 or b >= 48 and b <= 57 or b == 95 or b == 46
+}
+
+use @std.testing.assert
+
+fn general_of(marked: String) Result<GeneralContext, String> {
+  at := marked.index_of("|").unwrap_or(marked.len())
+  source := marked.replace("|", "")
+
+  case classify_completion(source, at) {
+    .General(found) => .Ok(found),
+    _ => .Err("expected a general completion context in ${marked}"),
+  }
+}
+
+test "a general completion knows whether a call parenthesis encloses the cursor" {
+  cases := [
+    ("x := area(1, |)", "", true),
+    ("x := area(wi|)", "wi", true),
+    ("x := Options.{ | }", "", false),
+    ("x := start(.{ | }, 2)", "", true),
+    ("fn f() { | }", "", false),
+    ("x := 1\n\n|", "", false),
+    ("x := \"\${area(1, |)}\"", "", true),
+    ("x := \"area(|\"", "", false),
+    (")\nx := |", "", false),
+  ]
+
+  for (marked, prefix, in_parens) in cases {
+    found := try general_of(marked)
+    try assert.equal(found.prefix, prefix)
+    try assert.equal(found.in_parens, in_parens)
+  }
 }

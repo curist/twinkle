@@ -690,6 +690,7 @@ fn find_type_ref_in_expr(expr: Expr, offset: Int) Ref? {
 fn find_pattern_variant_ref(items: Vector<Item>, offset: Int) Ref? {
   find_inside.in_code(
     items,
+    offset,
     fn(block) { find_pattern_variant_in_block(block, offset) },
     fn(stmt) { find_pattern_variant_in_stmt(stmt, offset) },
     fn(e) { find_pattern_variant_in_expr(e, offset) },
