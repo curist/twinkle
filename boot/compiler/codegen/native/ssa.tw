@@ -82,6 +82,22 @@ pub type Comparison = {
   GreaterEqualUnsigned,
 }
 
+/// The same comparison with its operands in the other order.
+pub fn swapped(c: Comparison) Comparison {
+  case c {
+    .Equal => .Equal,
+    .NotEqual => .NotEqual,
+    .Less => .Greater,
+    .LessEqual => .GreaterEqual,
+    .Greater => .Less,
+    .GreaterEqual => .LessEqual,
+    .LessUnsigned => .GreaterUnsigned,
+    .LessEqualUnsigned => .GreaterEqualUnsigned,
+    .GreaterUnsigned => .LessUnsigned,
+    .GreaterEqualUnsigned => .LessEqualUnsigned,
+  }
+}
+
 // How much of memory is read or written.
 pub type Width = { Byte1, Bytes4, Bytes8, Float8 }
 

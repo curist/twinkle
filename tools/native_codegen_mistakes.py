@@ -201,7 +201,7 @@ MISTAKES = [
     ('two operands are exchanged', ENCODE, 'no(b) << 16 | no(c) << 10', 'no(c) << 16 | no(b) << 10'),
     ('an empty block is written', ENCODE, 'i == 0 or o.leads_to[i] == i', 'i >= 0 or o.leads_to[i] == i'),
     ('a loop that does nothing is taken for an end', ENCODE, 'leads_to[at] == on_the_way or ', ''),
-    ('a saved register is not loaded', ENCODE, 'fn load_saved(frame: Frame) Vector<Int> {\n  collect r, i in frame.saved {', 'fn load_saved(frame: Frame) Vector<Int> {\n  collect r, i in frame.saved.drop(1) {'),
+    ('a saved register is not loaded', ENCODE, 'fn load_saved(frame: Frame) Vector<Int> {\n  out: Vector<Int> = []\n  at := 0', 'fn load_saved(frame: Frame) Vector<Int> {\n  out: Vector<Int> = []\n  at := 1'),
     ('a field is written into its neighbour', ENCODE, '1 << 24 | offset / size << 10', '1 << 24 | offset / size + 1 << 10'),
     ('an address in a page lacks its last part', ENCODE, '(there & 0xFFF) << 10', '(there & 0xFF0) << 10'),
     ('the upper part of a large frame is forgotten', ENCODE, 'change | 1 << 22 | high << 10', 'change | high << 10'),

@@ -786,6 +786,31 @@ To find out which ones are too far, distances are measured as if all of them wer
 
 **Open:** which ordinary blocks are unlikely? [Which way a branch goes](branch-layout.md) explores one possible offline estimate.
 
+## Plain things that were missing
+
+January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was made and counted alone. `fib` is the `fib` case of `examples/performance/native/calls.tw`, in instructions for one call through `machine_code_gap.py`. The cycles and instructions of the compiler and `awfy` are the whole process on one thread, the least of seven runs with the versions taking turns, through `machine_code_cycles.py`.
+
+| Step | `fib` instructions | Compiler cycles | Compiler instructions | `awfy` cycles | `awfy` instructions |
+| --- | --- | --- | --- | --- | --- |
+| Before | 18.0 | 18,735 M | 54,686 M | 2,584 M | 10,227 M |
+| Registers saved and loaded in pairs | 16.0 | 18,579 M (-0.8%) | 52,651 M (-3.7%) | 2,537 M (-1.8%) | 9,932 M (-2.9%) |
+| A constant on the right of a comparison, also `cbz` for zero on the left | 16.0 | -2.6% | -0.0% | +0.4% | +0.0% |
+| A shift for a product with a power of two | 16.0 | -0.3% | -0.3% | +0.2% | -0.0% |
+| A call of the function itself at its end | 16.0 | +0.2% | -0.1% | +0.1% | -0.1% |
+| No saved registers in a function that never gives them back | 16.0 | -0.0% | +0.1% | +0.3% | +0.0% |
+| Float constants moved out of loops | 16.0 | -0.2% | -0.8% | -0.4% | -4.3% |
+| Saved registers take the whole frame with one pair | 14.0 | -0.6% | -2.5% | -0.4% | -1.2% |
+| One saved register takes the frame the same way | 14.0 | -0.0% | -0.3% | -0.1% | -0.0% |
+| A return copied into each way in | 13.5 | -0.6% | -0.2% | -0.6% | -0.2% |
+
+What was not kept:
+- Saving a value at its definition only when its stack slot is read anywhere: every value that the allocator puts on the stack is read back from it on some path, so no code changed. The price is on the ways that never take the register away, which would need the save moved to where the register is given up, not removed.
+- Trying fixed registers before wanted registers for moves: `fib` stayed at 16.0 instructions, compiler instructions rose 0.2% and cycles fell 0.2%, awfy instructions fell 0.2% and cycles rose 0.2%, within noise.
+- Making pure constants and calculations before a call they follow: `fib` fell from 13.5 to 13.0 instructions by moving `n - 2` before the first call, but compiler cycles rose 0.2% and awfy cycles rose 1.5% with 0.8% more instructions.
+- Duplicating every block that only returns into every way in: it raised the compiler's code by 170 KB and awfy cycles by 0.8%, though instructions fell 0.5% in the compiler and 0.2% in awfy. Only return blocks with parameters and at most two ways in stay, which shrank code growth to 35 KB in the compiler and 1 KB in awfy and lowered cycles in both.
+- Moving every constant out of loops: register pressure added 1.8% instructions to the compiler and 3.4% cycles to awfy. Moving only numbers that take more than one instruction also raised cycles (compiler +0.3%, awfy +0.9%). Float constants alone helped, so only those stay.
+- Functions that never give back saved registers are 136 bytes shorter in the compiler's code and 48 bytes shorter in `awfy`; their cycles and instructions do not change, since they only run on the ways out.
+
 ## Merging small functions into their callers
 
 **Built on SSA, see [Inlining for our own machine code](inlining.md)** for how it chooses, what it brings and what it costs. This section is from before, and says what clang wins. All "ours" in it are without it.
