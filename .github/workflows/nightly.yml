@@ -53,6 +53,9 @@ jobs:
           name: compiler
           path: target
 
+      - name: Generate the core library
+        run: python3 tools/generate_core_lib.py
+
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -107,6 +110,9 @@ jobs:
           name: compiler
           path: target
 
+      - name: Generate the core library
+        run: python3 tools/generate_core_lib.py
+
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -142,6 +148,9 @@ jobs:
         with:
           name: compiler
           path: target
+
+      - name: Generate the core library
+        run: python3 tools/generate_core_lib.py
 
       - name: Set up Node
         uses: actions/setup-node@v7
