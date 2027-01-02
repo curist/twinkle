@@ -49,7 +49,6 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 
 ## Known and small
 
-- `AGENTS.md` still describes the Rust compiler. Rewrite it for the native-first workflow.
 - A `case` with a missing variant should stop proposing `_ => ...` for the program's own types.
 - Measure thread counts for small programs and the language server; use fewer only if measured.
 - A bound that itself has arguments refuses every use.
@@ -58,7 +57,6 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 - Waking 50,000 tasks takes longer than in Go.
 - Threads wait for the lock of the heap for a good part of a long run, since each visit gives only one small block. Larger ones were not measured yet.
 - Functions of `extern Math` that a program declares itself do not exist natively.
-- `tools/native/linux_check.sh suite` runs out of memory unless `NATIVE_MEMORY` and `TW_HEAP_MB` are set. The script should do that.
 - `==` of strings on V8 with the loop of `<`: faster from 8 bytes on, slower for shorter ones and for those that differ at once. Not taken over. [native-speed.md](native-speed.md) has the numbers.
 - Adding pieces to a string is 5% to 8% slower on V8 than in 0.23.0, since V8 no longer puts one function in place. Left as it is: a fix would depend on limits inside of V8.
 - A lint for a `Bool` argument without its name could follow, once our own code uses names.
