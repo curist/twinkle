@@ -98,6 +98,8 @@ d10043ff sub sp, sp, #16
 910043ff add sp, sp, #16
 a9437bfd ldp x29, x30, [sp, #48]
 b4000153 cbz x19, #40
+f90003f3 str x19, [sp]
+17ffffff b #-4
 a90053f3 stp x19, x20, [sp]
 a900d3f3 stp x19, x20, [sp, #8]
 6d00a7e8 stp d8, d9, [sp, #8]

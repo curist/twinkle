@@ -484,6 +484,30 @@ on_the_stack_text: Vector<String> = [
   "ret",
 ]
 
+// A call of the function itself at its end goes back behind the entry, where the frame and its registers are saved.
+self_tail: Allocated<Instruction> = .{
+  name: "f",
+  slots: 0,
+  blocks: [
+    .{
+      code: [
+        (.Runs(.Movz(.X, .Fixed(general(19)), 1, 0)), nowhere),
+        (.Runs(.TailCall(.Named("f"), [], 0, 0)), nowhere),
+      ],
+      next: .None,
+    },
+  ],
+}
+
+self_tail_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "sub sp, sp, #16",
+  "str x19, [sp]",
+  "movz x19, #1",
+  "b #-4",
+]
+
 large_frame: Allocated<Instruction> = .{
   name: "f",
   slots: 4001,
@@ -598,6 +622,7 @@ fn test_functions() Result<Void, String> {
     (by_name, by_name_text, "x 0, x 4, y 8, y 12, x 16, x 20, z 24, z 28"),
     (large_frame, large_frame_text, ""),
     (paired_saves, paired_saves_text, ""),
+    (self_tail, self_tail_text, ""),
     (choice([to(2), to(1), to(2), to(3)]), choice_text, ""),
     (by_value, by_value_text, ""),
     (checked, checked_text, "c stop_here 28"),

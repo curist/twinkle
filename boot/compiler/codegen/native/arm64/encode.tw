@@ -6,8 +6,8 @@
 //! a function can go on with one that needs more room for arguments than itself.
 
 use compiler.codegen.native.arm64.instructions.{
-  Access, Bent, Condition, Instruction, Size, ThreeFloats, ThreeRegisters, TwoRegisters, WithNumber,
-  general, kept_by_calls,
+  Access, Bent, Condition, Instruction, Size, Target, ThreeFloats, ThreeRegisters, TwoRegisters,
+  WithNumber, general, kept_by_calls,
 }
 use compiler.codegen.native.arm64.masks.{code_of_mask}
 use compiler.codegen.native.objects.{place_in_state}
@@ -21,7 +21,7 @@ use compiler.codegen.native.ssa.{BlockId}
 type Writing = .{ words: Vector<Int>, fixups: Vector<Fixup>, calls: Vector<(Int, At)>, span: At }
 
 /// `outgoing` is how many bytes the arguments for others need. The places of the allocator are behind them.
-type Frame = .{ outgoing: Int, slots: Int, saved: Vector<Real>, exists: Bool }
+type Frame = .{ name: String, outgoing: Int, slots: Int, saved: Vector<Real>, exists: Bool }
 
 pub fn encode(f: Allocated<Instruction>) Piece {
   frame := frame_of(f)
@@ -384,7 +384,11 @@ fn words_of(step: AllocatedStep<Instruction>, frame: Frame) Int {
 
 fn words_in(i: Instruction, frame: Frame) Int {
   case i {
-    .TailCall(_, _, handed, got) => leave_for(frame, handed, got).len() + 1,
+    .TailCall(to, _, handed, got) => if is_self(to, handed, got, frame) {
+      1
+    } else {
+      leave_for(frame, handed, got).len() + 1
+    },
     .Return(_, got) => leave(frame, got).len() + 1,
     .CallForGood(_, _) => frame_to_be_seen(frame).len() + 1,
     .Call(_, _, _, handed) => 1 + change_stack_pointer(0, handed).len(),
@@ -446,6 +450,7 @@ fn frame_of(f: Allocated<Instruction>) Frame {
   }
   saved := kept_by_calls.filter(fn(r) { used[r.index()] })
   .{
+    name: f.name,
     outgoing,
     slots: f.slots,
     saved,
@@ -563,6 +568,17 @@ fn frame_to_be_seen(frame: Frame) Vector<Int> {
 fn last_of_stack(d: Int) Vector<Int> {
   // mov d, sp ; orr d, d, #(1 << 30) - 1 ; sub d, d, #1 << 20
   [0x910003E0 | d, 0xB2407400 | d << 5 | d, 0xD1440000 | d << 5 | d]
+}
+
+/// A call of the function itself at its end, with no arguments or results on the stack, is a jump to the start of its code.
+fn is_self(to: Target, handed: Int, got: Int, frame: Frame) Bool {
+  if handed != 0 or got != 0 {
+    return false
+  }
+  case to {
+    .Named(sym) => sym == frame.name,
+    .In(_) => false,
+  }
 }
 
 fn jump_word(words: Int) Int {
@@ -700,7 +716,10 @@ fn instruction(w: Writing, i: Instruction, frame: Frame, starts: Vector<Int>) Wr
     .StoreArgument(a, bytes) => w.add([store(real(a), bytes / 8)]),
     // From the frame pointer, behind it and the return address.
     .LoadParameter(d, bytes) => w.add([load_from(29, bytes / 8 + 2, real(d))]),
-    .TailCall(to, _, handed, got) => {
+    .TailCall(to, _, handed, got) => if is_self(to, handed, got, frame) {
+      // Back to the start, behind the place where the frame and its registers are saved.
+      w.add([jump_word(starts[0] - here)])
+    } else {
       w = .add(leave_for(frame, handed, got))
       case to {
         .Named(sym) => {
