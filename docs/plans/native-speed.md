@@ -428,7 +428,7 @@ So clang is nine tenths of a native build. In the build to Wasm no step is long 
 
 - [x] An object from assembly without a process for clang's assembler: 0.15 s of processor time less for a large file, with the same object. For the whole compiler 192 s in place of 201, once
   each on a busy machine
-- [x] As many files at once as there are processors. It was always 8. `tools/native/fresh_build_time.py` measures it on a quiet machine
+- [x] As many files at once as there are processors. It was always 8. It was measured on a quiet machine.
 - [x] `cost_check.py` counts the instructions of clang for the code of the benchmark `parser`
 - [ ] Larger files: half as many would save about 8% of the processor time, by the number of processes. But then a small change compiles twice as much, so this is a choice
 - [ ] No assembly at all, since a table of calls could also come from an object. Printing it, reading it again and the two processes are 10 to 15%. Needs readers for the debug data of Mach-O and ELF

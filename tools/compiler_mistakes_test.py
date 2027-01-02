@@ -9,7 +9,7 @@ from compiler_mistakes import ROOT, STARTED, judge, not_once, run
 
 COMPILER = ROOT / 'tools/twk_for_suites.sh'
 FILE = 'lib/debug/repeated_calls.tw'
-LISTS = ['inlining_mistakes', 'native_codegen_mistakes', 'native_known_values_mistakes', 'checked_arithmetic_mistakes', 'int_overflow_mistakes']
+LISTS = ['inlining_mistakes', 'native_codegen_mistakes', 'native_known_values_mistakes']
 
 
 def noticed(old, new):

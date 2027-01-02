@@ -380,11 +380,9 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 
 ## Trials
 
-- `tools/native/trials/hand_over.c`: `exec` and `fork` with their times, the three ways for the image, limits, code after `fork`, and what is left.
-- `tools/native/trials/image_in_memory.c`: the handover as decided, on macOS and Linux.
 - `tools/native/trials/program_file/`: a program file without compiler, linker and `codesign`.
-- `tools/native/trials/open_library.c`: which libraries can be opened, with which signature.
-- `tools/native/trials/code_in_memory.c`: `MAP_JIT`, with and without the entitlement.
+
+The other trials that decided the steps above were removed once their answers were here: `hand_over.c` tried `exec` and `fork` with their times, the three ways for the image, limits, code after `fork`, and what is left; `image_in_memory.c` tried the handover on macOS and Linux; `open_library.c` asked which libraries can be opened, with which signature; `code_in_memory.c` tried `MAP_JIT`, with and without the entitlement.
 
 By hand, and to become tests with the steps above: `ps` and the arguments, `twk` replaced and deleted, a sandbox, a file without permission to be read, a debugger.
 

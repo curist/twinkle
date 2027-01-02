@@ -1,4 +1,4 @@
-// Hands a program in memory to a new start of this one, see twinkle_start_image.h. tools/native/trials/image_in_memory.c has tried the steps.
+// Hands a program in memory to a new start of this one, see twinkle_start_image.h. A trial before this work tried the steps.
 #include "twinkle.h"
 #include "twinkle_start_image.h"
 #include "twinkle_files.h"

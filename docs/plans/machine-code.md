@@ -103,7 +103,7 @@ Sizes are relative to each other. Each stage is of use or tells us something.
   - **One code generator.** Only the last step differs: put the pieces and addresses into memory, or into a file. The native tests run both ways, so that they cannot drift apart.
   - **The program needs memory of its own,** since the collector and the scheduler of the compiler are already at work in theirs. So `twk` starts itself again in the same process, with the finished code as an open file. The first proposal was to split at the
     start and let one half compile. [Running from memory](../design/running-from-memory.md) compares the two, and has the whole design: what `twk` carries, what goes through C meanwhile, and in which steps.
-  - **macOS allows it, and it starts much faster than a file** (trial of 2026-12-31, `tools/native/trials/code_in_memory.c`, macOS 27 on arm64, a busy machine):
+  - **macOS allows it, and it starts much faster than a file** (trial of 2026-12-31, since removed, macOS 27 on arm64, a busy machine):
     - Memory with `MAP_JIT` works in a plain program, on several threads, and in the process that waited while the other half made the code.
     - A release with Apple's hardened runtime needs the entitlement `com.apple.security.cs.allow-jit`. Without it `mmap` refuses. With it all works, signed on this machine. A notarized release was not tried.
     - Writing first and `mprotect` afterwards works only without the hardened runtime, so it is no way for us.

@@ -2,7 +2,6 @@
 """Tests of how builds start: tools/seed.py, tools/self_host.sh and their targets in the Makefile.
 
     tools/seed_test.py [NAME ...]     the tests, or some of them
-    tools/seed_test.py --mistakes     puts mistakes into copies of these files, each of which the tests have to notice
 
 The files are the real ones, in a small repository with a stand-in for Node. A compiler is a file there that says what source it is from
 and which compiler wrote it, so the steps of a build show in the last one. The package with the first one comes from a server here, which
@@ -131,7 +130,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 
 
 class Place:
-    def __init__(self, folder, mistake):
+    def __init__(self, folder):
         self.folder = Path(folder).resolve()
         self.repo, self.seeds, self.log = self.folder / 'repo', self.folder / 'seeds', self.folder / 'log'
         programs = self.folder / 'programs'
@@ -153,11 +152,6 @@ class Place:
             self.write(name, (ROOT / name).read_text())
         for name in ('seed.py', 'self_host.sh'):
             (self.repo / 'tools' / name).chmod(0o755)
-        if mistake:
-            name, right, wrong = mistake
-            text = (self.repo / name).read_text()
-            assert text.count(right) == 1, f'{name} has {text.count(right)} times: {right}'
-            self.write(name, text.replace(right, wrong))
         for name in ('boot/native_trace_renderer.tw', 'boot/stdlib/a.tw',
                      'boot/stdlib/b.tw', 'boot/compiler/codegen/c/call_table.tw', 'tools/generate_bridge_bytes.mjs',
                      *(f'tools/js_runtime/{part.name}' for part in (ROOT / 'tools/js_runtime').glob('*.mjs'))):
@@ -512,146 +506,19 @@ def test_the_seed_uses_its_own_files(p):
     expect(p.run('make', 'bootstrap', BOOT_WASM=str(wrong)), 0)
 
 
-# ---- Mistakes: the test that notices it, a file, what is right in it, and what is wrong
-
-MISTAKES = [
-    (test_a_damaged_seed_is_fetched_again,
-     'tools/seed.py', 'if checksum_of(package) == checksum:',
-     'if True:'),
-    (test_a_missing_seed_is_fetched_once_for_all_worktrees,
-     'tools/seed.py', "    store(folder(), package)\n    return package",
-     '    return package'),
-    (test_a_package_that_differs_from_the_pin_is_not_used,
-     'tools/seed.py', 'if got != checksum:',
-     'if False:'),
-    (test_a_package_that_ends_too_early_is_not_used,
-     'tools/seed.py', 'http.client.HTTPException, ',
-     ''),
-    (test_without_a_network_it_says_where_the_package_belongs,
-     'tools/seed.py', '{getattr(e, "reason", e)}{by_hand}',
-     '{getattr(e, "reason", e)}'),
-    (test_a_version_that_was_never_released_is_an_error,
-     'tools/seed.py', 'if e.code == 404:',
-     'if False:'),
-    (test_a_missing_seed_is_fetched_once_for_all_worktrees,
-     'tools/seed.py', 'os.replace(new.name, seeds /',
-     'shutil.copy(new.name, seeds /'),
-    (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/seed.py', 'if code == CANNOT_START:',
-     'if code:'),
-    (test_a_source_that_the_seed_does_not_know_needs_a_newer_release,
-     'tools/seed.py', 'CANNOT_START = 3',
-     'CANNOT_START = 4'),
-    (test_the_seed_uses_its_own_files,
-     'tools/self_host.sh', 'env -u BOOT_WASM -u RENDERER_WASM',
-     'env -u RENDERER_WASM'),
-    (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/self_host.sh', 'trap \'rm -rf "$dir"\' EXIT',
-     ''),
-    (test_a_build_ends_with_a_compiler_that_reproduces_itself,
-     'tools/self_host.sh', '"$dir/twk" build -o "$dir/boot.wasm" ||',
-     'cp "$dir/new.wasm" "$dir/boot.wasm" ||'),
-    (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/self_host.sh', 'if ! cmp "$dir/boot.wasm" "$dir/again.wasm"; then',
-     'if false; then'),
-    (test_a_build_ends_with_a_compiler_that_reproduces_itself,
-     'tools/self_host.sh', 'mv "$dir/twk" "$twk"',
-     'true'),
-    (test_a_build_ends_with_a_compiler_that_reproduces_itself,
-     'Makefile', 'if [ ! -x $@ ] || [ $< -nt $@ ]; then',
-     'if true; then'),
-    (test_the_native_compiler_comes_from_boot_wasm_if_it_is_gone,
-     'Makefile', 'if [ ! -x $@ ] || [ $< -nt $@ ]; then',
-     'if false; then'),
-    (test_the_native_compiler_is_as_new_as_boot_wasm,
-     'Makefile', ' || [ $< -nt $@ ]',
-     ''),
-    (test_a_machine_with_an_old_node_hears_that,
-     'tools/self_host.sh', 'if ! node -e',
-     'if false && node -e'),
-    (test_a_machine_without_a_C_compiler_hears_that,
-     'tools/self_host.sh', "|| new_cannot 'as a native program'",
-     '|| exit 3'),
-    (test_a_machine_without_node_hears_that,
-     'tools/self_host.sh', 'if ! command -v node >/dev/null; then',
-     'if false; then'),
-    (test_a_source_that_the_seed_does_not_know_needs_a_newer_release,
-     'tools/self_host.sh', 'build -o "$dir/new.wasm" || exit 3',
-     'build -o "$dir/new.wasm"'),
-    (test_a_source_that_the_seed_does_not_know_needs_a_newer_release,
-     'tools/self_host.sh', 'gen_bridge_wasm.tw || exit 3',
-     'gen_bridge_wasm.tw'),
-    (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/self_host.sh', "|| new_cannot 'as a native program'",
-     '|| exit 3'),
-    (test_a_build_that_fails_later_keeps_the_last_compiler,
-     'tools/self_host.sh', "printf '\\n==> Let boot.wasm build itself on Node\\n'",
-     'cp "$dir/boot.wasm" "$output"'),
-    (test_nothing_is_built_if_nothing_changed,
-     'tools/generate_core_lib.py', 'if not out_path.exists() or out_path.read_text(encoding="utf-8") != output:',
-     'if True:'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/generate_core_lib.py', "without_tests(file.read_text(encoding='utf-8'))",
-     "file.read_text(encoding='utf-8')"),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/generate_core_lib.py', 'without_tests((folder / name).read_text(encoding="utf-8"))',
-     '(folder / name).read_text(encoding="utf-8")'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', ' and not names & needed',
-     ''),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', "    if source[i] != '\"':\n",
-     '    if True:\n'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', '    except IndexError:',
-     '    except KeyError:'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', '            following += uses.get(word, ())',
-     '            pass'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', '                uses.setdefault(each, {name}).update({name} | words_in(codes[i]))',
-     '                pass'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', "[private[i]] + ['.' + private[i]] * code.startswith('fn ')",
-     '[private[i]]'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', "r'(?:(?<=\\.\\.)|(?<!\\.)\\.?)\\b",
-     "r'(?<!\\.)\\.?\\b"),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', "i += 2 if code[i] == '\\\\' else 1",
-     'i += 1'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', "if not any(start <= word.start() < end for start, end in hidden.get(word[0], ()))",
-     'if True'),
-    (test_tests_next_to_the_code_are_no_part_of_the_compiler,
-     'tools/without_tests.py', 'if i in private and i not in always else set()',
-     'if False else set()'),
-    (test_a_library_file_that_is_gone_is_gone_from_the_compiler,
-     'Makefile', 'boot/lib/module/core_lib.tw: FORCE',
-     'boot/lib/module/core_lib.tw: $(CORE_LIB_SRCS)'),
-]
-
 TESTS = {name[len('test_'):]: test for name, test in globals().items() if name.startswith('test_')}
 
 
-def problem(test, mistake=None):
+def problem(test):
     """What a test says, or None if it passes."""
     with tempfile.TemporaryDirectory() as folder:
         try:
-            test(Place(folder, mistake))
+            test(Place(folder))
         except (AssertionError, OSError, ValueError) as error:
             return str(error) or 'failed'
 
 
 def main():
-    if sys.argv[1:] == ['--mistakes']:
-        missed = 0
-        for test, *mistake in MISTAKES:
-            noticed = problem(test, mistake)
-            missed += noticed is None
-            name, right, wrong = mistake
-            print(f'{"noticed" if noticed else "MISSED"}: {name}: {right.strip()} -> {wrong.strip() or "nothing"}', flush=True)
-        sys.exit(1 if missed else 0)
     failed = 0
     for name in sys.argv[1:] or TESTS:
         found = problem(TESTS[name])

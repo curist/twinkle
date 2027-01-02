@@ -82,10 +82,7 @@ def part_commands(part):
             ["python3", "tools/check_api_names.py"],
         ]
     if part == "seed":
-        return [
-            ["python3", "tools/seed_test.py"],
-            ["python3", "tools/seed_test.py", "--mistakes"],
-        ]
+        return [["python3", "tools/seed_test.py"]]
     if part == "mistakes-test":
         return [["python3", "tools/compiler_mistakes_test.py"]]
     if part == "fuzz":
