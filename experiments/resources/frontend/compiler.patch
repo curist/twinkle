@@ -1,0 +1,155 @@
+--- a/compiler/parser.tw
++++ b/compiler/parser.tw
+@@ -3585,6 +3585,65 @@
+   .Some(.{ value: stmt, cursor: c2, diagnostics: diagnostics_out })
+ }
+
++// Contextual keyword. Ordinary bindings and calls named with still work.
++fn starts_managed(c: Cursor) Bool {
++  c.kind() == .Ident
++    and c.text() == "with" and c.at(1).kind() == .Ident and !c.at(1).preceded_by_newline()
++    and c.at(2).kind() == .ColonEq
++}
++
++// Construct the tuple binding and defer before the user's visible binding.
++// The hidden names and method marker cannot be spelled as source identifiers.
++fn managed(c: Cursor) Parse<Vector<Stmt>> {
++  name := c.at(1)
++  rhs := c.at(3)
++  propagate := rhs.kind() == .Try
++  parsed := parse_expr_bp(
++    if propagate {
++      rhs.advance()
++    } else {
++      rhs
++    },
++    0,
++  )
++  request := parsed.value
++  place := request.span
++  full := parsed.cursor.span_from(c.pos)
++  result := "#outcome_${request.id}"
++  finish := "#finish_${request.id}"
++  callee := new_expr(c, .Field(request, "#start"), place)
++  pair := new_expr(c, .Call(callee, []), place)
++  pattern := new_pattern(
++    .Tuple([new_pattern(.Ident(result), place), new_pattern(.Ident(finish), place)]),
++    place,
++  )
++  action := new_expr(c, .Call(new_expr(c, .Ident(finish), place), []), place)
++  value := new_expr(c, .Ident(result), place)
++  if propagate {
++    value = new_expr(c, .Unary(.Try, value), rhs.span().merge(place))
++  }
++  stmts: Vector<Stmt> = [
++    .LetPattern(.{ pattern, ty: .None, value: pair, span: full }),
++    .Defer(.{ expr: action, span: full }),
++    .Let(
++      .{
++        name: name.text(),
++        ty: .None,
++        value,
++        is_rebind: false,
++        is_pub: false,
++        name_span: name.span(),
++        span: full,
++      },
++    ),
++  ]
++  .{
++    value: stmts,
++    cursor: parsed.cursor,
++    diagnostics: spelling_errors(.Variable, name.text(), name.span()).concat(parsed.diagnostics),
++  }
++}
++
+ fn parse_block(c: Cursor) BlockParse {
+   diagnostics_out: Vector<DiagKind> = []
+   stmts: Vector<Stmt> = []
+@@ -3612,6 +3671,14 @@
+       break
+     }
+
++    if starts_managed(c) {
++      group := managed(c)
++      stmts = .concat(group.value)
++      diagnostics_out = .concat(group.diagnostics)
++      c = group.cursor
++      continue
++    }
++
+     if is_stmt_leader(c) {
+       parsed_stmt := parse_stmt(c)
+       diagnostics_out = .concat(parsed_stmt.diagnostics)
+@@ -3787,7 +3854,17 @@
+       cursor: next_cursor,
+       items: self.items.concat(parsed_items.value),
+       diagnostics: self.diagnostics.concat(parsed_items.diagnostics),
++    }
++  }
++
++  if starts_managed(self.cursor) {
++    group := managed(self.cursor)
++    for stmt in group.value {
++      self.items = .append(.Stmt(stmt))
+     }
++    self.diagnostics = .concat(group.diagnostics)
++    self.cursor = group.cursor
++    return self
+   }
+
+   parsed_item := parse_item_at(self.cursor)
+--- a/compiler/checker.tw
++++ b/compiler/checker.tw
+@@ -3892,13 +3892,39 @@
+   diags: Vector<DiagKind>,
+   call_expected: MonoType?,
+ ) SynthOut? {
++  managed := method_name == "#start"
++
+   // Reported where the callee is checked by itself, which also checks the arguments.
+-  if ctx.missing_member(base, method_name, callee_span).is_some() {
++  if !managed and ctx.missing_member(base, method_name, callee_span).is_some() {
+     return .None
+   }
+
+   br := ctx.synth_needed(base, diags)
+   base_ty := expand_alias(zonk(br.ty, br.ctx.subst), br.ctx.env, 0)
++  if managed {
++    is_request := case base_ty {
++      .Named(id, _) => br.ctx.env.type_origins[id.id]
++        == .Some("/__twinkle_core/stdlib/acquisition.tw::Acquisition"),
++      _ => false,
++    }
++    if !is_request {
++      if br.ctx.is_from_failed(base_ty) {
++        return .Some(br)
++      }
++      return .Some(
++        br.ctx.failed(
++          callee_span,
++          error_with_help(
++            callee_span,
++            "with expects an Acquisition",
++            ["bind an existing handle with :=, or supply a request from @std.acquisition"],
++          ),
++          br.diags,
++        ),
++      )
++    }
++    method_name = "start"
++  }
+   contract_match := lookup_scoped_contract_method(base_ty, method_name, br.ctx.type_var_scope)
+
+   case contract_match {
+@@ -3929,7 +3955,9 @@
+
+   sig := case lookup_method_sig(base_ty, method_name, br.ctx.env) {
+     .Some(s) => {
+-      br.diags = report_private(br.ctx.env, br.diags, s, method_name, callee_span)
++      if !managed {
++        br.diags = report_private(br.ctx.env, br.diags, s, method_name, callee_span)
++      }
+       s
+     },
+     .None => {

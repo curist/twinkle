@@ -1,0 +1,28 @@
+// Exercise the contextual spelling, an import alias and a type alias.
+type Plan = Acquisition<Int>
+
+fn with(t: Cell<String>) Plan {
+  ticket.new(t).shared()
+}
+
+fn compare(t: Cell<String>, f: fn(Cell<String>) Int) {
+  check(f(t) == 42, "wrong ticket")
+  expect(t, "enter leave42 ")
+}
+
+compare(t, ticket.direct)
+compare(t, ticket.bound)
+
+fn optional(t: Cell<String>) Int? {
+  with n := try requests.new(fn() (Int?, fn() Void) {
+    (.None, fn() { log(t, "finished") })
+  })
+  .Some(n)
+}
+
+check(optional(t).is_none(), "expected None")
+expect(t, "finished ")
+defer expect(t, "enter marker leave42 ")
+with n := with(t)
+check(n == 42, "top-level binding")
+defer log(t, "marker")

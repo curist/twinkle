@@ -1,0 +1,12 @@
+// Appended inside ticket so the direct version can use private methods.
+pub fn direct(t: Cell<String>) Int {
+  req := new(t)
+  n := req.acquire()
+  defer req.release(n)
+  n
+}
+
+pub fn bound(t: Cell<String>) Int {
+  with n := new(t).shared()
+  n
+}
