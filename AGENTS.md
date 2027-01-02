@@ -157,11 +157,15 @@ first, and what each document explains.
   once it is a lasting rule.
 - A body says what to do or decide, the one-line reason it matters, what done
   looks like, and the document section that explains it. Repo files are linked as
-  `blob/main` URLs. Labels stay few: `bug`, `enhancement`, `documentation`,
-  `question`, `blocked`; open or closed is the state, and there are no status
-  labels or milestones. When one item waits on another, set `blocked-by` on the
-  issue rather than writing the order in prose; a part of a larger job is a
-  sub-issue.
+  `blob/main` URLs.
+- Labels are for filtering (`gh issue list --label optimization --label runtime`).
+  One kind: `bug`, `feature`, `optimization`, `cleanup`, `testing`, `docs`,
+  `decision` (an open question for the author), `task`. An area or two when it
+  helps: `language`, `compiler`, `runtime`, `native`, `lsp`, `stdlib`, `tooling`.
+  `blocked` when the item waits on another. Open or closed is the state; there
+  are no status labels and no milestones.
+- When one item waits on another, set `blocked-by` on the issue rather than
+  writing the order in prose; a part of a larger job is a sub-issue.
 - The commit that finishes an item carries its number (`Fixes #12`). That is how
   the change, its issue and the document behind it are found again
   (`git log --grep "#12"`). A finished document is deleted, not archived:
