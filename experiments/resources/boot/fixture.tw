@@ -1,0 +1,185 @@
+use @std.buffer
+use @std.buffer.{Buffer}
+
+// Trusted provider. The pass inserts calls to watch, close, detach and refresh.
+type Region = .{ raw: Buffer, extent: Int, live: Cell<Bool> }
+
+type Slot = Cell<Region?>
+
+type WasmBuf = .{ buf: Region, len: Int }
+
+type Packet = .{ tag: Int, payload: Region }
+
+events := Cell.new("")
+
+fn note(s: String) {
+  events.update(fn(old) { old + s })
+}
+
+fn acquire(n: Int) Region {
+  note("+${n} ")
+  .{ raw: buffer.new(n), extent: n, live: Cell.new(true) }
+}
+
+fn dispose(r: Region) {
+  if !r.live.get() {
+    error("double release")
+  }
+  r.live.set(false)
+  note("-${r.raw.len()} ")
+  r.raw.free()
+}
+
+fn watch(r: Region) Slot {
+  Cell.new(.Some(r))
+}
+
+fn close(slot: Slot) {
+  case slot.get() {
+    .Some(r) => {
+      slot.set(.None)
+      dispose(r)
+    },
+    .None => {},
+  }
+}
+
+fn detach(slot: Slot) {
+  slot.set(.None)
+}
+
+fn refresh(slot: Slot, r: Region) {
+  slot.set(.Some(r))
+}
+
+fn reserve(r: Region, n: Int) Region {
+  if !r.live.get() {
+    error("stale reserve")
+  }
+  if n <= r.raw.len() {
+    return r
+  }
+  next := acquire(n.max(r.raw.len() * 2))
+  for i in 0..r.raw.len() {
+    next.raw.set_u8(i, r.raw.get_u8(i))
+  }
+  dispose(r)
+  next
+}
+
+fn prefix(r: Region, n: Int) Region {
+  if n < 0 or n > r.extent {
+    error("prefix length")
+  }
+  r.extent = n
+  r
+}
+
+fn put(r: Region, i: Int) {
+  if !r.live.get() or i < 0 or i >= r.extent {
+    error("bad write")
+  }
+  r.raw.set_byte(i, i % 256)
+}
+
+fn inspect(r: Region) {
+  if !r.live.get() {
+    error("stale inspection")
+  }
+  note("read ")
+}
+
+fn bytes(r: Region) Vector<Byte> {
+  if !r.live.get() {
+    error("stale copy")
+  }
+  r.raw.truncate(r.extent).to_bytes()
+}
+
+// The driver registers these functions by resolved identity.
+fn encode() Region {
+  w := WasmBuf.{ buf: acquire(8), len: 0 }
+  for w.len < 257 {
+    w.buf = reserve(w.buf, w.len + 1)
+    put(w.buf, w.len)
+    w.len = .inc()
+  }
+  defer inspect(w.buf)
+  prefix(w.buf, w.len)
+}
+
+fn exercise() Vector<Byte> {
+  b := encode()
+  bytes(b)
+}
+
+fn packet() {
+  p := Packet.{ tag: 1, payload: acquire(1) }
+  p.payload = reserve(p.payload, 1)
+  put(p.payload, 0)
+  p.payload = reserve(p.payload, 2)
+  p.tag = 3
+  inspect(p.payload)
+}
+
+fn prepare(fail: Bool) Int? {
+  if fail {
+    .None
+  } else {
+    .Some(0)
+  }
+}
+
+fn exits(fail: Bool) Int? {
+  defer note("outer ")
+  a := acquire(3)
+  defer inspect(a)
+  {
+    b := acquire(4)
+    inspect(b)
+  }
+  note("after ")
+  try prepare(fail)
+  for i in 0..4 {
+    acquire(i + 5)
+    if i == 0 {
+      continue
+    }
+    if i == 1 {
+      break
+    }
+  }
+  defer {
+    acquire(7)
+    note("nested ")
+  }
+  .Some(0)
+}
+
+fn expect(s: String) {
+  if events.get() != s {
+    error("unexpected trace ${events.get()}")
+  }
+  events.set("")
+}
+
+xs := exercise()
+if xs.len() != 257 {
+  error("length")
+}
+for x, i in xs {
+  if x.to_int() != i % 256 {
+    error("byte")
+  }
+}
+expect("+8 +16 -8 +32 -16 +64 -32 +128 -64 +256 -128 +512 -256 read -512 ")
+packet()
+expect("+1 +2 -1 read -2 ")
+if exits(true).is_some() {
+  error("expected failure")
+}
+expect("+3 +4 read -4 after read -3 outer ")
+if exits(false).is_none() {
+  error("expected success")
+}
+expect("+3 +4 read -4 after +5 -5 +6 -6 +7 nested -7 read -3 outer ")

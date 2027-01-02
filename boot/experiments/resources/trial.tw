@@ -1,0 +1,360 @@
+// Fixture-only ANF pass. The registry is trusted. No compiler switches or
+// dispatch on record names. Each tracked value has one direct resource field
+// or is the resource itself. A slot local never appears in the input.
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, Binding, bind_all}
+use compiler.anf_analysis.{collect_free_locals, op_atoms}
+use compiler.core_ir.{FuncId, LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{next_local_id}
+use lib.source.span
+use lib.source.span.{Span}
+
+type Effect = { Fresh, Borrow, Read, Replace, Release }
+
+type Registry = .{
+  calls: Dict<Int, Effect>,
+  watch: FuncId,
+  close: FuncId,
+  detach: FuncId,
+  refresh: FuncId,
+  slot_type: MonoType,
+}
+
+type Fact = .{ slot: LocalId, field: Int?, stale: Bool, short: Bool }
+
+type Flow = .{ values: Dict<Int, Fact>, pending: Dict<Int, Bool> }
+
+type Walk = .{ registry: Registry, owned_result: Bool }
+
+type Build = .{ next: Int, types: Dict<Int, MonoType> }
+
+type Block = .{ body: AnfExpr, flow: Flow, build: Build }
+
+fn fresh(b: Build, ty: MonoType) (LocalId, Build) {
+  id := b.next
+  b.next = .inc()
+  b.types[id] = ty
+  (LocalId.{ id }, b)
+}
+
+fn fact(s: Flow, a: Atom) Fact? {
+  case a {
+    .ALocal(x) => s.values.get(x.id),
+    _ => .None,
+  }
+}
+
+fn invalidate(s: Flow, slot: LocalId) Flow {
+  for id in s.values.keys() {
+    f := s.values.get(id).unwrap()
+    if f.slot == slot {
+      f.stale = true
+      s.values[id] = f
+    }
+  }
+  s
+}
+
+// Assignments must preserve slot and field. Only staleness can change
+// across an edge. Keep the union, including on paths that may terminate.
+fn merge(s: Flow, branch: Flow) Flow {
+  for id in s.values.keys() {
+    if branch.values.get(id).unwrap().stale {
+      f := s.values.get(id).unwrap()
+      f.stale = true
+      s.values[id] = f
+    }
+  }
+  s
+}
+
+fn effect(id: FuncId, args: Vector<Atom>) AnfOp {
+  .ACall(.AGlobalFunc(id), args)
+}
+
+fn action(id: FuncId, slot: LocalId, result: LocalId, sp: Span) AnfExpr {
+  .Let(result, effect(id, [.ALocal(slot)]), sp, .Atom(.ALitVoid))
+}
+
+fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool) Result<
+  Block,
+  String,
+> {
+  bindings: Vector<Binding> = []
+  reg := ctx.registry
+  for true {
+    case body {
+      .Let(x, op, sp, rest) => {
+        body = rest
+        after: Vector<Binding> = []
+        value: Fact? = .None
+        tracked := op_atoms(op).filter(fn(a) { s.fact(a).is_some() })
+        for a in tracked {
+          f := s.fact(a).unwrap()
+
+          // Rebuilding a record can replace its just-invalidated field.
+          case op {
+            .ARecordUpdate(base, field, _, _) => if a == base and f.field == .Some(field.id) {
+              continue
+            },
+            _ => {},
+          }
+          if f.stale {
+            return .Err("stale alias")
+          }
+        }
+        case op {
+          .ACall(.AGlobalFunc(id), args) => case reg.calls.get(id.id) {
+            .Some(.Fresh) => {
+              if tracked.len() != 0 {
+                return .Err("unexpected resource argument")
+              }
+              (slot, b1) := b.fresh(reg.slot_type)
+              (call, b2) := b1.fresh(.Void)
+              (registration, b3) := b2.fresh(.Void)
+              b = b3
+              after = [
+                .{ local: slot, op: effect(reg.watch, [.ALocal(x)]), sp },
+                .{ local: registration, op: .ADefer(action(reg.close, slot, call, sp)), sp },
+              ]
+              value = .Some(.{ slot, field: .None, stale: false, short: false })
+            },
+            .Some(kind) => {
+              f := try s.fact(args[0]).ok_or("missing acquisition")
+              if f.field.is_some() or tracked.len() != 1 {
+                return .Err("ambiguous argument")
+              }
+              case kind {
+                .Borrow => {
+                  f.short = true
+                  value = .Some(f)
+                },
+                .Read => {},
+                _ => {
+                  if deferred or s.pending.has(f.slot.id) {
+                    return .Err("pending deferred access")
+                  }
+                  if f.short {
+                    return .Err("borrow cannot consume")
+                  }
+                  s = .invalidate(f.slot)
+                  (call, b1) := b.fresh(.Void)
+                  b = b1
+                  if kind == .Replace {
+                    value = .Some(f)
+                    after = [
+                      .{ local: call, op: effect(reg.refresh, [.ALocal(f.slot), .ALocal(x)]), sp },
+                    ]
+                  } else {
+                    after = [.{ local: call, op: effect(reg.detach, [.ALocal(f.slot)]), sp }]
+                  }
+                },
+              }
+            },
+            .None => if tracked.len() > 0 {
+              return .Err("unknown resource call")
+            },
+          },
+          .AInit(a) => value = s.fact(a),
+          .ARecord(_, fields) => {
+            for field in fields {
+              case s.fact(field.value) {
+                .Some(f) => {
+                  if f.field.is_some() or value.is_some() {
+                    return .Err("compound owner")
+                  }
+                  f.field = .Some(field.field.id)
+                  value = .Some(f)
+                },
+                .None => {},
+              }
+            }
+          },
+          .ARecordGet(a, field, _) => case s.fact(a) {
+            .Some(f) => {
+              if f.field.is_none() {
+                return .Err("provider internals")
+              }
+              if f.field == .Some(field.id) {
+                f.field = .None
+                value = .Some(f)
+              }
+            },
+            .None => {},
+          },
+          .ARecordUpdate(a, field, v, _) => {
+            value = s.fact(a)
+            case value {
+              .Some(f) => {
+                if f.field.is_none() {
+                  return .Err("provider internals")
+                }
+                if f.field == .Some(field.id) {
+                  next := try s.fact(v).ok_or("lost resource field")
+                  if next.slot != f.slot
+                    or next.field.is_some()
+                    or next.short != f.short
+                    or next.stale {
+                    return .Err("wrong slot")
+                  }
+                  f.stale = false
+                  value = .Some(f)
+                } else if s.fact(v).is_some() {
+                  return .Err("compound owner")
+                }
+              },
+              .None => if s.fact(v).is_some() {
+                return .Err("untracked field")
+              },
+            }
+          },
+          .AAssign(dest, a) => if s.values.has(dest.id) or s.fact(a).is_some() {
+            old := try s.values.get(dest.id).ok_or("escape by assignment")
+            next := try s.fact(a).ok_or("lost resource")
+            if old.slot != next.slot or old.field != next.field or old.short != next.short {
+              return .Err("wrong slot")
+            }
+            s.values[dest.id] = next
+          },
+          .ADefer(inner) => {
+            for id in collect_free_locals(inner, Dict.new()).keys() {
+              case s.values.get(id) {
+                .Some(f) => s.pending[f.slot.id] = true,
+                .None => {},
+              }
+            }
+            r := try ctx.walk(inner, s, b, false, true)
+            op = .ADefer(r.body)
+            b = r.build
+          },
+          .AIf(cond_value, yes, no) => {
+            left := try ctx.walk(yes, s, b, false, deferred)
+            right := try ctx.walk(no, s, left.build, false, deferred)
+            s = .merge(left.flow).merge(right.flow)
+            b = right.build
+            op = .AIf(cond_value, left.body, right.body)
+          },
+          .ALoop(inner) => {
+            // Recheck the body until the back edge adds no stale aliases.
+            for true {
+              r := try ctx.walk(inner, s, b, false, deferred)
+              joined := s.merge(r.flow)
+              if !s.values
+                .keys()
+                .any(fn(id) { s.values.get(id).unwrap().stale
+                  != joined.values.get(id).unwrap().stale }) {
+                b = r.build
+                op = .ALoop(r.body)
+                break
+              }
+              s = joined
+            }
+          },
+          .AMatch(subject, arms) => {
+            if tracked.len() > 0 {
+              return .Err("resource pattern")
+            }
+            joined := s
+            for arm, i in arms {
+              r := try ctx.walk(arm.body, s, b, false, deferred)
+              b = r.build
+              joined = .merge(r.flow)
+              arm.body = r.body
+              arms[i] = arm
+            }
+            s = joined
+            op = .AMatch(subject, arms)
+          },
+          _ => if tracked.len() > 0 {
+            return .Err("resource escape")
+          },
+        }
+        case value {
+          .Some(f) => s.values[x.id] = f,
+          .None => {},
+        }
+        bindings = .append(.{ local: x, op, sp }).concat(after)
+      },
+      _ => break,
+    }
+  }
+  result := case body {
+    .Atom(a) => s.fact(a),
+    .Return(.Some(a)) => s.fact(a),
+    .Break(.Some(a)) => s.fact(a),
+    _ => .None,
+  }
+  outgoing := case body {
+    .Return(_) => true,
+    .Atom(_) => tail,
+    _ => false,
+  }
+  case result {
+    .Some(f) => {
+      if f.stale {
+        return .Err("stale alias")
+      }
+      if !outgoing or !ctx.owned_result or f.field.is_some() {
+        return .Err("unapproved return")
+      }
+      (call, b1) := b.fresh(.Void)
+      b = b1
+      body = .Let(call, effect(reg.detach, [.ALocal(f.slot)]), span.unknown(), body)
+    },
+    .None => if outgoing and ctx.owned_result {
+      return .Err("missing owned result")
+    },
+  }
+  .Ok(.{ body: bind_all(bindings, body), flow: s, build: b })
+}
+
+fn rewrite(reg: Registry, f: AnfFunctionDef, owned: Bool) Result<AnfFunctionDef, String> {
+  ctx := Walk.{ registry: reg, owned_result: owned }
+  r := try ctx.walk(
+    f.body,
+    .{ values: Dict.new(), pending: Dict.new() },
+    .{ next: next_local_id(f), types: f.op_result_mono },
+    true,
+    false,
+  )
+  f.body = r.body
+  f.op_result_mono = r.build.types
+  .Ok(f)
+}
+
+pub fn lower(m: AnfModule) Result<AnfModule, String> {
+  ids: Dict<String, FuncId> = Dict.new()
+  slot_type: MonoType = .Void
+  for f in m.functions {
+    ids[f.name] = f.func_id
+    if f.name == "input::watch" {
+      slot_type = f.return_ty
+    }
+  }
+  calls: Dict<Int, Effect> = Dict.new()
+  calls[ids.get("input::acquire").unwrap().id] = .Fresh
+  calls[ids.get("input::encode").unwrap().id] = .Fresh
+  calls[ids.get("input::prefix").unwrap().id] = .Borrow
+  calls[ids.get("input::put").unwrap().id] = .Read
+  calls[ids.get("input::inspect").unwrap().id] = .Read
+  calls[ids.get("input::bytes").unwrap().id] = .Read
+  calls[ids.get("input::reserve").unwrap().id] = .Replace
+  calls[ids.get("input::dispose").unwrap().id] = .Release
+  reg := Registry.{
+    calls,
+    slot_type,
+    watch: ids.get("input::watch").unwrap(),
+    close: ids.get("input::close").unwrap(),
+    detach: ids.get("input::detach").unwrap(),
+    refresh: ids.get("input::refresh").unwrap(),
+  }
+  for f, i in m.functions {
+    if f.name == "input::encode"
+      or f.name == "input::exercise"
+      or f.name == "input::packet"
+      or f.name == "input::exits" {
+      m.functions[i] = try reg.rewrite(f, f.name == "input::encode")
+    }
+  }
+  .Ok(m)
+}

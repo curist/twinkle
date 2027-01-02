@@ -1,0 +1,37 @@
+// Bare block boundaries disappear before ANF. In this isolated driver,
+// ask lower_block_expr to preserve them using an empty defer in the overlay.
+use compiler.ast.{Block, Expr, Stmt}
+use compiler.parser
+
+fn block_starts(offsets: Vector<Int>, b: Block) Vector<Int> {
+  b.fold_block(offsets, statement, expression)
+}
+
+fn statement(offsets: Vector<Int>, stmt: Stmt) Vector<Int> {
+  stmt.fold_stmt(offsets, expression, block_starts)
+}
+
+fn expression(offsets: Vector<Int>, e: Expr) Vector<Int> {
+  case e.kind {
+    .BlockExpr(b) => offsets = .append(b.span.start() + 1),
+    _ => {},
+  }
+  e.fold_parts(offsets, expression, block_starts)
+}
+
+pub fn preserve(source: String) String {
+  offsets: Vector<Int> = []
+  for item in parser.parse(source, 0).value.items {
+    case item {
+      .Function(decl) => offsets = block_starts(offsets, decl.body),
+      _ => {},
+    }
+  }
+  out := ""
+  start := 0
+  for offset in offsets.sort() {
+    out = out + source.slice(start, offset) + "\ndefer {}\n"
+    start = offset
+  }
+  out + source.slice(start, source.len())
+}
