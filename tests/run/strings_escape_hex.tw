@@ -10,6 +10,8 @@
 //   27
 //   true
 //   true
+//   127
+//   127
 
 ansi_hex := "\x1b[31mred\x1b[0m"
 ansi_alias := "\e[31mred\e[0m"
@@ -26,3 +28,7 @@ println("${ansi_hex[10].to_int()}")
 println("${ansi_alias[0].to_int()}")
 println("${ansi_hex == ansi_alias}")
 println("${ansi_hex.len() == 12}")
+
+// The ASCII boundary is inclusive in both strings and character literals.
+println("${"\x7f"[0].to_int()}")
+println("${'\x7f'}")

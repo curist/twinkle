@@ -106,6 +106,13 @@ fn test_unicode_escape_formatting() Result<Void, String> {
   assert.equal(formatted, "fn f() String {\n  \"\\u{0065}\"\n}\n")
 }
 
+fn test_control_escape_formatting() Result<Void, String> {
+  src := "x :=\n  \\\\a\u{8}\u{c}\u{b}\u{7}\u{0}\u{1}\u{1b}\u{7f}\r\r\n  \\\\b\n"
+  expected := "x := \"a\\b\\f\\v\\a\\0\\x01\\e\\x7f\\r\\nb\"\n"
+  try assert.equal(try format_ok(src), expected)
+  assert.equal(try format_ok(expected), expected)
+}
+
 fn test_tuple_formatting() Result<Void, String> {
   formatted := try format_ok("fn f() (Int, String) { (1, \"a\") }")
   try assert.equal(formatted, "fn f() (Int, String) {\n  (1, \"a\")\n}\n")
@@ -199,6 +206,7 @@ pub fn suite() runner.Suite {
     .test("formats declarations and top-level spacing", assert_fmt_case("declarations"))
     .test("formats test blocks", assert_fmt_case("test_blocks"))
     .test("keeps unicode escapes as written", test_unicode_escape_formatting)
+    .test("writes control characters as canonical escapes", test_control_escape_formatting)
     .test(
       "keeps comments in an import list that is not in order",
       formats_to(

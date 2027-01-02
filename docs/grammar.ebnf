@@ -743,7 +743,13 @@ SimpleEscape =
       "n"
     | "t"
     | "r"
+    | "b"
+    | "f"
+    | "v"
+    | "a"
+    | "0"
     | '"'
+    | "'"
     | "\\"
     | "$"
     | "e" ;
@@ -758,8 +764,10 @@ UnicodeEscape =
      string segments + `${` Expr `}` + string segments.
    - `\$` emits a literal `$` instead of starting interpolation.
    - `\e` is ASCII ESC (`0x1B`), equivalent to `\x1b`.
+   - `\b`, `\f`, `\v`, and `\a` are the other C-style control escapes.
    - `\xNN` requires exactly 2 hex digits and is ASCII-only (`00..7F`).
    - `\u{...}` accepts 1..6 hex digits and must be a valid Unicode scalar.
+   - Malformed escapes are errors, not literal text.
    - Type checker restricts `${Expr}` to primitive types or explicit conversions. *)
 
 BoolLiteral =
@@ -771,7 +779,8 @@ BoolLiteral =
    - It is an integer-literal form: it lexes to the same token as IntLiteral,
      defaults to `Int`, and in a position expecting `Byte` narrows to `Byte`
      when the value is in `0..255` (same rule as a decimal integer literal).
-   - Escapes mirror string escapes, plus `\'`; `\"` is also accepted. *)
+   - Escapes mirror string escapes, including `\'` and `\"`; `\xNN` is
+     ASCII-only and malformed escapes are errors. *)
 
 (* Implementation note (numeric literals & negation):
    - `-1` and `-3.14` are parsed as UnaryExpr: `-` applied to IntLiteral/FloatLiteral.

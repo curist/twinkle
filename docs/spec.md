@@ -1631,16 +1631,21 @@ discarding (§7.10): it drops a value at the end of a body and converts none.
 
 Cooked string literals support:
 
-* `\n` newline, `\t` tab, `\r` carriage return
-* `\"` double quote, `\\` backslash
+* `\n` newline (`U+000A`), `\t` tab (`U+0009`), `\r` carriage return (`U+000D`)
+* `\b` backspace (`U+0008`), `\f` form feed (`U+000C`), `\v` vertical tab (`U+000B`), `\a` bell (`U+0007`)
+* `\0` NUL (`U+0000`), `\e` escape character (`U+001B`, i.e. `\x1b`)
+* `\"` double quote, `\'` single quote, `\\` backslash
 * `\$` literal `$` (suppresses interpolation)
 * `\xNN` exactly two hex digits, ASCII-only (`00..7F`)
-* `\e` escape character (`U+001B`, i.e. `\x1b`)
 * `\u{...}` Unicode scalar, 1–6 hex digits
 
-`\u{...}` must decode to a valid Unicode scalar value: surrogate range
-(`D800..DFFF`) and values above `10FFFF` are rejected. `"\x1b[31mred\x1b[0m"` and
-`"\u{1F44D}"` (👍) are valid.
+`\xNN` values from `80` to `FF` are rejected. `\u{...}` must decode to a valid
+Unicode scalar value: surrogate range (`D800..DFFF`) and values above `10FFFF`
+are rejected. `"\x1b[31mred\x1b[0m"` and `"\u{1F44D}"` (👍) are valid.
+
+Malformed escapes are errors rather than literal text: unknown escapes,
+incomplete `\x`/`\u` sequences, bad hex digits, malformed Unicode escapes,
+surrogates, and out-of-range code points are all rejected with a diagnostic.
 
 A cooked string cannot span a line, also not with a `\` at the end of the line.
 
@@ -1684,8 +1689,10 @@ character:
 
 It is an *integer-literal form*: it defaults to `Int`, narrows to `Byte` where a
 `Byte` is expected and the value is in `0..255`, and may be used as a `case`
-pattern. Supported escapes mirror string escapes plus `\'`:
-`\n \t \r \\ \' \" \0 \e \xNN \u{...}`.
+pattern. Supported escapes mirror string escapes:
+`\n \t \r \b \f \v \a \\ \' \" \0 \e \xNN \u{...}`.
+`\xNN` is ASCII-only here too, and malformed escapes are rejected just as in
+cooked strings.
 
 ```tw fragment
 op: Byte = '+'

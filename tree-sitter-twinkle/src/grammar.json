@@ -4193,22 +4193,6 @@
                 "name": "escape_sequence"
               },
               {
-                "type": "ALIAS",
-                "content": {
-                  "type": "IMMEDIATE_TOKEN",
-                  "content": {
-                    "type": "PREC",
-                    "value": -1,
-                    "content": {
-                      "type": "PATTERN",
-                      "value": "\\\\[^\\n]"
-                    }
-                  }
-                },
-                "named": true,
-                "value": "string_content"
-              },
-              {
                 "type": "SYMBOL",
                 "name": "interpolation"
               },
@@ -4285,11 +4269,27 @@
               },
               {
                 "type": "STRING",
+                "value": "b"
+              },
+              {
+                "type": "STRING",
+                "value": "f"
+              },
+              {
+                "type": "STRING",
+                "value": "v"
+              },
+              {
+                "type": "STRING",
+                "value": "a"
+              },
+              {
+                "type": "STRING",
                 "value": "e"
               },
               {
                 "type": "PATTERN",
-                "value": "x[0-9a-fA-F]{2}"
+                "value": "x[0-7][0-9a-fA-F]"
               },
               {
                 "type": "PATTERN",
@@ -4452,7 +4452,7 @@
       "type": "TOKEN",
       "content": {
         "type": "PATTERN",
-        "value": "'(\\\\(x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]{1,6}\\}|[ntr'\"\\\\0e$])|[ -&(-\\[\\]-~])'"
+        "value": "'(\\\\(x[0-7][0-9a-fA-F]|u\\{[0-9a-fA-F]{1,6}\\}|[ntrbfva'\"\\\\0e$])|[ -&(-\\[\\]-~])'"
       }
     },
     "float_literal": {

@@ -5,6 +5,7 @@
 //   back\slash
 //   say "hi"
 //   price: $10
+//   control codes: 8 12 11 7
 
 // \n embeds a newline inside a string — print (not println) to verify
 print("line1\nline2\n")
@@ -20,3 +21,8 @@ println("say \"hi\"")
 
 // \$ produces a literal dollar sign, suppressing interpolation
 println("price: \$10")
+
+// \b, \f, \v and \a produce their control characters
+println(
+  "control codes: ${"\b"[0].to_int()} ${"\f"[0].to_int()} ${"\v"[0].to_int()} ${"\a"[0].to_int()}",
+)

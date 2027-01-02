@@ -425,6 +425,22 @@ impl Lexer {
                     self.advance();
                     '\r' as u32
                 }
+                'b' => {
+                    self.advance();
+                    0x08
+                }
+                'f' => {
+                    self.advance();
+                    0x0c
+                }
+                'v' => {
+                    self.advance();
+                    0x0b
+                }
+                'a' => {
+                    self.advance();
+                    0x07
+                }
                 '\\' => {
                     self.advance();
                     '\\' as u32
@@ -764,6 +780,12 @@ impl Lexer {
             'n' => Ok('\n'),
             't' => Ok('\t'),
             'r' => Ok('\r'),
+            'b' => Ok('\u{0008}'),
+            'f' => Ok('\u{000c}'),
+            'v' => Ok('\u{000b}'),
+            'a' => Ok('\u{0007}'),
+            '0' => Ok('\0'),
+            '\'' => Ok('\''),
             '"' => Ok('"'),
             '\\' => Ok('\\'),
             '$' => Ok('$'),
@@ -1029,7 +1051,9 @@ mod tests {
 
     #[test]
     fn test_lex_char_literal_escapes() {
-        let tokens = lex_simple(r"'\n' '\t' '\\' '\'' '\$' '\0' '\e' '\x41' '\u{1F600}'");
+        let tokens = lex_simple(
+            r"'\n' '\t' '\r' '\b' '\f' '\v' '\a' '\\' '\'' '\$' '\0' '\e' '\x41' '\u{1F600}'",
+        );
         let codes: Vec<&str> = tokens
             .iter()
             .filter(|t| t.kind == TokenKind::IntLit)
@@ -1037,7 +1061,10 @@ mod tests {
             .collect();
         assert_eq!(
             codes,
-            vec!["10", "9", "92", "39", "36", "0", "27", "65", "128512"]
+            vec![
+                "10", "9", "13", "8", "12", "11", "7", "92", "39", "36", "0", "27", "65",
+                "128512"
+            ]
         );
     }
 
@@ -1089,6 +1116,13 @@ mod tests {
         let tokens = lex_simple(r#""hello\nworld\t""#);
         assert_eq!(tokens[0].kind, TokenKind::StringLit);
         assert_eq!(tokens[0].text, "hello\nworld\t");
+    }
+
+    #[test]
+    fn test_lex_string_control_escapes() {
+        let tokens = lex_simple(r#""\b\f\v\a\0\'""#);
+        assert_eq!(tokens[0].kind, TokenKind::StringLit);
+        assert_eq!(tokens[0].text, "\u{0008}\u{000c}\u{000b}\u{0007}\0'");
     }
 
     #[test]

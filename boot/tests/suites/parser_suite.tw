@@ -246,8 +246,10 @@ pub fn suite() runner.Suite {
           try assert.ok(parser.parse(src, 0).diagnostics.len() > 0, "no error for ${src}")
         }
 
-        // An unknown escape stays as it is written.
-        assert.equal(lexer.lex("\"\\é\"", 0).value[0].text, "\\é")
+        // A malformed escape is diagnosed instead of kept as written.
+        found_escape := lexer.lex("\"\\é\"", 0).diagnostics
+        try assert.equal(found_escape.len(), 1)
+        assert.str_contains(diag_render.summary(found_escape[0]), "unknown character escape")
       },
     )
     .test(
@@ -710,6 +712,46 @@ pub fn suite() runner.Suite {
           .StringLit(s) => assert.equal(s, "e"),
           _ => assert.fail("expected StringLit"),
         }
+      },
+    )
+    .test(
+      "expr: backspace, form feed, vertical tab, and bell escapes",
+      fn() {
+        expr := try parse_body_tail("fn f() String { \"\\b\\f\\v\\a\" }")
+
+        case expr.kind {
+          .StringLit(s) => try assert.equal(s, "\x08\x0c\x0b\x07"),
+          _ => try assert.fail("expected StringLit"),
+        }
+
+        for (esc, code) in [("\\b", 8), ("\\f", 12), ("\\v", 11), ("\\a", 7)] {
+          ch := try parse_body_tail("fn f() Int { '${esc}' }")
+
+          case ch.kind {
+            .IntLit(n) => try assert.equal(n, code),
+            _ => try assert.fail("expected IntLit"),
+          }
+        }
+
+        .Ok
+      },
+    )
+    .test(
+      "rejects malformed string escapes and non-ASCII hex escapes",
+      fn() {
+        for src in [
+          "fn f() String { \"\\q\" }",
+          "fn f() String { \"\\x1\" }",
+          "fn f() String { \"\\x80\" }",
+          "fn f() String { \"\\u{D800}\" }",
+          "fn f() Int { '\\x80' }",
+        ] {
+          parsed := parser.parse(src, 0)
+          try assert.ok(parsed.diagnostics.len() > 0, "no error for ${src}")
+        }
+
+        ascii := parser.parse("fn f() String { \"\\x80\" }", 0)
+        assert.str_contains(diag_render.summary(ascii.diagnostics[0]), "ASCII")
       },
     )
     .test(
