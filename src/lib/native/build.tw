@@ -688,7 +688,29 @@ fn link(b: Build, req: Request, units: Vector<Unit>) Result<String, String> {
     .Kept => b.in_folder(linked_program),
   }
 
-  words := units.map(fn(u) { object_of(u.name) }).concat(["-o", out]).concat(b.last_words(req))
+  objects := units.map(fn(u) { object_of(u.name) })
+
+  // Link the standalone program runtime once, while building the compiler.
+  // It shares the collector, trace renderer and image ABI with this twk.
+  if units.any(fn(u) { u.name == "plain/build_image.c" }) {
+    runtime_objects := units
+      .filter(fn(u) { u.kind == .Collector
+        or u.kind == .Renderer
+        or u.name.starts_with("plain/twinkle")
+        or u.name == "plain/build_image.c" })
+      .map(fn(u) { object_of(u.name) })
+    try b.write("entry.c", "#include \"twinkle_launcher.h\"\n")
+    launcher := try b.run_compiler(
+      b.tools.options,
+      runtime_objects.concat(["entry.c", "-o", "launcher"]).concat(b.last_words(req)),
+    )
+    if launcher.exit_code != 0 {
+      return .Err(b.failure(.Link("launcher"), launcher))
+    }
+    try b.write("embed.c", "#include \"twinkle_embed.h\"\n")
+    objects = .append("embed.c")
+  }
+  words := objects.concat(["-o", out]).concat(b.last_words(req))
   done := try b.run_compiler(b.tools.options, words)
   if done.exit_code != 0 {
     shown := case req.out {

@@ -390,14 +390,29 @@ fn every<T: Stringify>(name: String, mk: fn(Int) Vector<T>, v: T) {
   }
 }
 
-every("ints", ints, 7000)
-every("bits", bits, true)
-every("floats", floats, 0.25)
-every("floats to zero", floats, -0.0)
-every("bytes", bytes, byte(200))
-every("bytes to the largest", bytes, byte(255))
-every("bytes to the smallest", bytes, byte(0))
-every("texts", texts, "new")
+pub fn check_integers() {
+  every("ints", ints, 7000)
+  every("bits", bits, true)
+}
+
+pub fn check_floats() {
+  every("floats", floats, 0.25)
+  every("floats to zero", floats, -0.0)
+}
+
+pub fn check_bytes_and_strings() {
+  every("bytes", bytes, byte(200))
+  every("bytes to the largest", bytes, byte(255))
+  every("bytes to the smallest", bytes, byte(0))
+  every("texts", texts, "new")
+}
+
+pub fn finish() {
+  if failed.get() > 0 {
+    error("${failed.get()} cases are wrong")
+  }
+  println("done")
+}
 
 // ── Every bit of an element is kept ─────────────────────────────────
 type Measured = .{ values: Vector<Float>, raw: Vector<Byte> }
@@ -450,11 +465,6 @@ fn special_values(n: Int) {
   check("numbers ${n}", numbers == numbers.map(identity) and numbers.len() < n)
 }
 
-for n in [7, 31, 32, 33, 64, 65, 1056, 1100] {
-  special_values(n)
-}
-println("${special} ${[special]} ${[1.5, -0.0, nan].sort()} ${[-0.0, 0.0] == [0.0, -0.0]}")
-
 // ── Types known without generic code ────────────────────────────────
 type Grid = Vector<Vector<Int>>
 
@@ -499,9 +509,11 @@ fn plain() {
   println("${ints(5) == [-1, 2, 5, 8, 11]} ${[ints(2), ints(3)].contains([-1, 2])}")
 }
 
-plain()
+pub fn check_bits() {
+  for n in [7, 31, 32, 33, 64, 65, 1056, 1100] {
+    special_values(n)
+  }
+  println("${special} ${[special]} ${[1.5, -0.0, nan].sort()} ${[-0.0, 0.0] == [0.0, -0.0]}")
 
-if failed.get() > 0 {
-  error("${failed.get()} cases are wrong")
+  plain()
 }
-println("done")

@@ -47,7 +47,7 @@ MISTAKES = [
      'work never comes during step'),
     ('it keeps what is empty', 'once', HEAP, r'(?s)  // Last, because.*?\n  \}\n', '', 'are kept'),
     ('it does not move', 'once', HEAP, r'won = INT64_MAX;', 'won = 0;', 'are kept'),
-    ('it marks all at once', 'once', 'twinkle_marking.c', r'marker, TW_IN_ONE_STEP\)', 'marker, INT64_MAX)', 'it marks for too long'),
+    ('it marks all at once', 'once', 'twinkle_marking.c', r'marker, TW_IN_ONE_STEP\)', 'marker, INT64_MAX / 2)', 'it marks for too long'),
     ('it looks at all blocks at once', 'once', HEAP, r'tw_collector_look_at_blocks\(heap, TW_LOOKED_AT_AT_ONCE\)', 'tw_collector_look_at_blocks(heap, INT32_MAX)', 'it chooses for too long'),
     ('it finds all places at once', 'once', HEAP, r'tw_collector_find_places\(heap, TW_IN_ONE_STEP\)', 'tw_collector_find_places(heap, INT64_MAX)', 'it finds places for too long'),
     ('it moves all at once', 'once', HEAP, r'tw_collector_choose\(heap, TW_MOVED_AT_ONCE\)', 'tw_collector_choose(heap, INT64_MAX)', 'it moves for too long'),

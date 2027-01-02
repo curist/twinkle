@@ -139,7 +139,9 @@ def read(path):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--write', action='store_true')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--write', action='store_true')
+    mode.add_argument('--only', choices=['blocks', 'checked-blocks', 'suites'])
     args = p.parse_args()
     judge_is_right()
     # The tests read some variables themselves.
@@ -153,9 +155,18 @@ def main():
         return 1
     failed = 0
     images = runs_images()
+    blocks = {}
+    for checked, more in CHECKED.items():
+        group = 'checked-blocks' if more else 'blocks'
+        if args.only and args.only != group:
+            continue
+        mode = f' in blocks{checked}'
+        found = blocks_that_failed(args.twk, {**clean, **more})
+        if args.only:
+            return int(bool(judge(mode, *found, [name for name in listed() if is_block(name)], images)))
+        blocks[mode] = found
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
-        blocks = {f' in blocks{checked}': blocks_that_failed(args.twk, {**clean, **more}) for checked, more in CHECKED.items()}
         subprocess.run([args.twk, 'build', f'{ROOT}/src/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
                        stdout=subprocess.DEVNULL, env=environment)
         for name, options in BUILDS.items():

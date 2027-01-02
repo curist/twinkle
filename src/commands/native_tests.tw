@@ -2,8 +2,7 @@
 //! once and splits into a process for each test, as many at a time as there are processors (`src/runtime/c/twinkle_tests.h`).
 //! Their results come as they end, and leave here in the order of the tests.
 
-use commands.build.{Compiled, native_program}
-use commands.from_memory.{image_of}
+use commands.build.{Compiled, native_program, start_kept}
 use commands.test_outcome.{Event, Interruption, Outcome, lost, outcome}
 use commands.way_to_run.{way_of}
 use compiler.codegen.starts.{Starts}
@@ -66,13 +65,13 @@ fn start(compiled: Compiled, starts: Starts, argv: Vector<String>, parsed: Parse
   b := try native_program(compiled, starts, parsed)
   is_started := case way_of(b) {
     .FromMemory => {
-      problem := twinkle_runtime.start_tests_from_memory(try image_of(b), argv)
+      problem := twinkle_runtime.start_tests_from_memory(try b.image_of(), argv)
       if problem != "" {
         eprintln("error: ${problem}")
       }
       problem == ""
     },
-    .ThroughC => b.start_kept(parsed, fn(program) { twinkle_runtime.start_tests(program, argv) }),
+    .ThroughC => start_kept(b, parsed, fn(program) { twinkle_runtime.start_tests(program, argv) }),
   }
   if is_started {
     .Some(.Started)

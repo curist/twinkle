@@ -76,7 +76,11 @@ pub fn codegen_linked(src: String) Result<LinkedModule, String> {
 // The WAT of the user function called `name` in the program `src`, or of the first version of it
 // that takes or returns the fields of a record.
 pub fn user_func_wat(src: String, name: String) Result<String, String> {
-  wat := try codegen_src(src)
+  user_func_in(try codegen_src(src), name)
+}
+
+/// Inspect several functions in a single compilation.
+pub fn user_func_in(wat: String, name: String) Result<String, String> {
   out := ""
   found := false
   in_func := false

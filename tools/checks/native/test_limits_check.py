@@ -121,7 +121,8 @@ def main():
 
     with tempfile.TemporaryDirectory() as work:
         work = os.path.realpath(work)
-        environment = {**os.environ, 'NO_COLOR': '1', 'TWK_TEST_FILTER': '', 'TWK_TEST_REPORT': '', 'TWINKLE_STORE': f'{work}/store'}
+        store = os.environ.get('NATIVE_STORE', f'{work}/store')
+        environment = {**os.environ, 'NO_COLOR': '1', 'TWK_TEST_FILTER': '', 'TWK_TEST_REPORT': '', 'TWINKLE_STORE': store}
         # So that a program which a test has left behind can be found, and is one of ours.
         long = random.randrange(10 ** 8, 10 ** 9)
 
@@ -173,10 +174,10 @@ def main():
         # ── From memory ──
 
         def start(runtime, limits, *options):
-            exe = f'{runtime}/start' if runtime != HERE else f'{work}/start_{len(os.listdir(work))}'
+            exe = f'{work}/start'
             flags = [f'-DTW_TEST_{name}={value}' for name, value in limits.items()]
-            built = subprocess.run([f'{runtime}/build.sh', f'{HERE}/machine_code/start_tests.tw', '-o', exe, *flags, *options], capture_output=True, text=True,
-                                   env={**os.environ, 'TWK': args.twk, 'NATIVE_STORE': f'{work}/store'})
+            built = subprocess.run([f'{runtime}/build.sh', f'{work}/start_c', '-o', exe, *flags, *options], capture_output=True, text=True,
+                                   env={**os.environ, 'TWK': args.twk, 'NATIVE_STORE': store})
             if built.returncode:
                 raise RuntimeError(f'does not build: {built.stderr[:3000]}')
             return exe
@@ -219,6 +220,9 @@ def main():
         by_hand = runs_images()
         if by_hand:
             print('── from memory')
+            # Only the runtime and its limits change between these builds.
+            subprocess.run([args.twk, 'build', f'{HERE}/machine_code/start_tests.tw', '--c-files', f'{work}/start_c'],
+                           check=True, stdout=subprocess.DEVNULL)
             for file in ('works.tw', 'waits.tw'):
                 made = subprocess.run([args.twk, 'run', f'{ROOT}/src/tests/make_whole_program.tw', '--', file, f'{work}/{file}', 'tests'], cwd=folder, capture_output=True, text=True)
                 if made.returncode:

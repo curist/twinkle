@@ -73,6 +73,10 @@ fn check_position(src: String, at: Int, form: CommentForm) Result<Void, String> 
 }
 
 fn check_program(name: String) Result<Void, String> {
+  check_forms(name, [0, 1, 2, 3])
+}
+
+fn check_forms(name: String, selected: Vector<Int>) Result<Void, String> {
   path := "src/tests/suites/fmt_cases/comment_positions/${name}.tw"
   src := try fs
     .read_text(path)
@@ -83,7 +87,10 @@ fn check_program(name: String) Result<Void, String> {
   forms := [CommentForm.OwnLine, .EndOfLine, .Doc, .DocAtEndOfLine]
 
   for tok, i in lexer.lex(src, 0).value {
-    try check_position(src, tok.span.end(), forms[i % forms.len()])
+    index := i % forms.len()
+    if selected.contains(index) {
+      try check_position(src, tok.span.end(), forms[index])
+    }
   }
 
   .Ok
@@ -105,8 +112,12 @@ test "in statements" {
   try check_program("statements")
 }
 
-test "in expressions" {
-  try check_program("expressions")
+test "ordinary comments in expressions" {
+  try check_forms("expressions", [0, 1])
+}
+
+test "doc comments in expressions" {
+  try check_forms("expressions", [2, 3])
 }
 
 test "in patterns" {

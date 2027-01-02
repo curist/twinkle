@@ -18,7 +18,6 @@ import argparse
 import glob
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -130,7 +129,7 @@ def main():
 
         def build_driver(name, runtime=C_RUNTIME):
             exe = f'{folder}/{name}'
-            subprocess.run([f'{runtime}/build.sh', f'{runtime}/system/ranges.c', '-o', exe, *DRIVER], check=True, env={**os.environ, 'TWK': args.twk})
+            subprocess.run([f'{runtime}/build.sh', f'{HERE}/system/ranges.c', '-o', exe, *DRIVER], check=True, env={**os.environ, 'TWK': args.twk})
             return exe
 
         def at_moment(exe, case):
@@ -144,8 +143,6 @@ def main():
             here = f'{folder}/moment_{n}'
             problem = copy_of_runtime(here, file, pattern, replacement)
             if not problem:
-                os.makedirs(f'{here}/system')
-                shutil.copy(f'{HERE}/system/ranges.c', f'{here}/system')
                 # The watcher asks for the end of a turn too, but only after 10 ms. On a busy machine that can come first.
                 exe = build_driver(f'ranges_{n}', here)
                 found = next(filter(None, (at_moment(exe, case) for _ in range(10))), None)

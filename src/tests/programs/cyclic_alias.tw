@@ -92,15 +92,29 @@ fn assert_alias(target: String, made: String, used: String) Result<Void, String>
   .Ok
 }
 
-test "an alias stands for any type" {
+test "aliases of primitive and optional types" {
   for (target, made, used) in [
     ("T = Int", "7", "x + 0"),
     ("T = String", "\"sevenup\"", "x.len()"),
     ("T = Vector<Int>", "[7]", "x[0]"),
     ("T = Int?", ".Some(7)", "x.unwrap_or(0)"),
+  ] {
+    try assert_alias(target, made, used)
+  }
+}
+
+test "aliases of pairs, functions and cells" {
+  for (target, made, used) in [
     ("T = (Int, String)", "(7, \"a\")", "x._0"),
     ("T = fn(Int) Int", "fn(n) { n + 6 }", "x(1)"),
     ("T = Cell<Int>", "Cell.new(7)", "x.get()"),
+  ] {
+    try assert_alias(target, made, used)
+  }
+}
+
+test "aliases of collections" {
+  for (target, made, used) in [
     ("T = Set<Int>", "Set.from_vector([1, 2, 3, 4, 5, 6, 7])", "x.len()"),
     (
       "T = Dict<String, Int>",
@@ -108,6 +122,13 @@ test "an alias stands for any type" {
       "x[\"a\"].unwrap_or(0)",
     ),
     ("T = Vector<Cell<Int>>", "[Cell.new(7)]", "x[0].get()"),
+  ] {
+    try assert_alias(target, made, used)
+  }
+}
+
+test "aliases of generic types and other aliases" {
+  for (target, made, used) in [
     // Generic, and an alias of an alias.
     ("T<A> = Vector<A>", "[7]", "x[0]"),
     ("T<A> = Cell<(A, String)>", "Cell.new((7, \"a\"))", "x.get()._0"),

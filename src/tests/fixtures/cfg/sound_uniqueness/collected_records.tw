@@ -1,0 +1,64 @@
+use .collected_elements.{Elems, finish, main_for}
+
+type Point = .{ x: Int, name: String }
+
+type Shape = { Empty, Circle(Int), Label(String, Int) }
+
+type Color = { Red, Green, Blue }
+
+main_for(Elems.{
+  name: "String",
+  make: fn(i: Int) String {
+    "${i}"
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: String) String { x },
+})
+main_for(Elems.{
+  name: "Point",
+  make: fn(i: Int) Point {
+    .{ x: i, name: "p${i}" }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Point) String {
+    "${x.x} ${x.name}"
+  },
+})
+main_for(Elems.{
+  name: "Shape",
+  make: fn(i: Int) Shape {
+    cond {
+      i % 3 == 0 => .Empty,
+      i % 3 == 1 => .Circle(i),
+      _ => .Label("l", i),
+    }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Shape) String {
+    case x {
+      .Empty => "empty",
+      .Circle(r) => "circle ${r}",
+      .Label(s, k) => "${s} ${k}",
+    }
+  },
+})
+main_for(Elems.{
+  name: "Color",
+  make: fn(i: Int) Color {
+    cond {
+      i % 3 == 0 => .Red,
+      i % 3 == 1 => .Green,
+      _ => .Blue,
+    }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Color) String {
+    case x {
+      .Red => "red",
+      .Green => "green",
+      .Blue => "blue",
+    }
+  },
+})
+
+finish()

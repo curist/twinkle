@@ -4,7 +4,9 @@
 #include "twinkle_turns.h"
 
 #include <signal.h>
+#ifdef TW_TSAN
 #include <sys/syscall.h>
+#endif
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 #include <unistd.h>

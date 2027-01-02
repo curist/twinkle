@@ -25,13 +25,14 @@ fn entries(n: Int) Dict<Int, Int> {
   d
 }
 
+// Checksums keep the low bits when they overflow.
 fn sum_of_numbers(xs: Vector<Int>) Int {
   sum := 0
   for x in xs {
     sum = sum + x
   }
   for i in 0..xs.len() {
-    sum = sum * 3 + xs[xs.len() - 1 - i]
+    sum = .wrapping_mul(3).wrapping_add(xs[xs.len() - 1 - i])
   }
   sum
 }
@@ -39,7 +40,7 @@ fn sum_of_numbers(xs: Vector<Int>) Int {
 fn sum_of_names(xs: Vector<String>) Int {
   sum := 0
   for x, i in xs {
-    sum = sum * 3 + x.len() + xs[i].len()
+    sum = .wrapping_mul(3).wrapping_add(x.len() + xs[i].len())
   }
   sum
 }
@@ -47,9 +48,9 @@ fn sum_of_names(xs: Vector<String>) Int {
 fn sum_of_entries(d: Dict<Int, Int>) Int {
   sum := 0
   for k, v in d {
-    sum = sum * 3 + k + v + d.get(k).unwrap_or(0)
+    sum = .wrapping_mul(3).wrapping_add(k + v + d.get(k).unwrap_or(0))
   }
-  sum + d.keys().len()
+  sum.wrapping_add(d.keys().len())
 }
 
 // Each changes what it was given `times` times, so all of them start with the same version.
@@ -57,10 +58,11 @@ fn change_numbers(xs: Vector<Int>, times: Int) Int {
   long := numbers(300)
   sum := 0
   for i in 1..times {
-    sum = sum
-      + sum_of_numbers(xs.set_at(i, 0)) + sum_of_numbers(xs.append(i))
-      + sum_of_numbers(xs.concat(long)) + sum_of_numbers(long.concat(xs))
-      + sum_of_numbers(xs.slice(1, xs.len()))
+    sum = .wrapping_add(sum_of_numbers(xs.set_at(i, 0))).wrapping_add(sum_of_numbers(xs.append(i))).wrapping_add(
+      sum_of_numbers(xs.concat(long)),
+    ).wrapping_add(sum_of_numbers(long.concat(xs))).wrapping_add(
+      sum_of_numbers(xs.slice(1, xs.len())),
+    )
   }
   sum
 }
@@ -69,9 +71,11 @@ fn change_names(xs: Vector<String>, times: Int) Int {
   long := names(300)
   sum := 0
   for i in 1..times {
-    sum = sum
-      + sum_of_names(xs.set_at(i, "other")) + sum_of_names(xs.concat(long))
-      + sum_of_names(long.concat(xs)) + sum_of_names(xs.append("last").append("${i}"))
+    sum = .wrapping_add(sum_of_names(xs.set_at(i, "other"))).wrapping_add(
+      sum_of_names(xs.concat(long)),
+    ).wrapping_add(sum_of_names(long.concat(xs))).wrapping_add(
+      sum_of_names(xs.append("last").append("${i}")),
+    )
   }
   sum
 }
@@ -88,9 +92,9 @@ fn append_text(s: String, n: Int) String {
 fn change_entries(d: Dict<Int, Int>, times: Int) Int {
   sum := 0
   for i in 1..times {
-    sum = sum
-      + sum_of_entries(d.set(i, 0)) + sum_of_entries(d.remove(i))
-      + sum_of_entries(d.set(100000 + i, 5))
+    sum = .wrapping_add(sum_of_entries(d.set(i, 0))).wrapping_add(sum_of_entries(d.remove(i))).wrapping_add(
+      sum_of_entries(d.set(100000 + i, 5)),
+    )
   }
   sum
 }
@@ -107,7 +111,7 @@ fn text(n: Int) String {
 fn sum_of_text(s: String) Int {
   sum := s.len()
   for b in s {
-    sum = sum * 3 + b.to_int()
+    sum = .wrapping_mul(3).wrapping_add(b.to_int())
   }
   sum
 }
@@ -117,7 +121,9 @@ fn change_text(s: String, times: Int) Int {
   sum := 0
   for i in 1..times {
     longer := s.concat("and ${i}")
-    sum = sum + sum_of_text(longer) + sum_of_text(longer.concat("${i}")) + sum_of_text(s.concat(s))
+    sum = .wrapping_add(sum_of_text(longer)).wrapping_add(sum_of_text(longer.concat("${i}"))).wrapping_add(
+      sum_of_text(s.concat(s)),
+    )
   }
   sum
 }
@@ -144,7 +150,7 @@ fn first_use(n: Int) Int {
   for i in 0..letters.len() {
     table = table + sum_of_text(letters.slice(i, i + 1))
   }
-  table + sum_of_text(words)
+  table.wrapping_add(sum_of_text(words))
 }
 
 // ── Cells ─────────────────────────────────────────────────────────────
@@ -242,10 +248,10 @@ starts := [start_a_task]
 longer_names := [append_name]
 longer_texts := [append_text]
 for n in [20, 1000] {
-  println(sum_of_numbers(numbers(n)) + with_numbers[0](numbers(n), 4))
-  println(sum_of_names(names(n)) + with_names[0](names(n), 4))
-  println(sum_of_entries(entries(n)) + with_entries[0](entries(n), 4))
-  println(sum_of_text(text(n)) + with_text[0](text(n), 4))
+  println(sum_of_numbers(numbers(n)).wrapping_add(with_numbers[0](numbers(n), 4)))
+  println(sum_of_names(names(n)).wrapping_add(with_names[0](names(n), 4)))
+  println(sum_of_entries(entries(n)).wrapping_add(with_entries[0](entries(n), 4)))
+  println(sum_of_text(text(n)).wrapping_add(with_text[0](text(n), 4)))
 }
 for i in 3..60 {
   shown = names(i)

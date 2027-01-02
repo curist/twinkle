@@ -131,15 +131,20 @@ fn annotated_results(functions: Vector<String>, call: String) Result<Void, Strin
 }
 
 fn inferred_results(functions: Vector<String>, call: String) Result<Void, String> {
+  try inferred_generic(functions, call)
+  inferred_concrete(functions, call)
+}
+
+fn inferred_generic(functions: Vector<String>, call: String) Result<Void, String> {
+  uses := "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }"
+  assert_everywhere(functions, uses, 9)
+}
+
+fn inferred_concrete(functions: Vector<String>, call: String) Result<Void, String> {
   at_int := call.replace("(x", "(4")
   at_string := call.replace("(x", "(\"s\"")
-
-  for uses in [
-    "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
-    "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }",
-  ] {
-    try assert_everywhere(functions, uses, 9)
-  }
+  uses := "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }"
+  try assert_everywhere(functions, uses, 9)
 
   // These run at once, so the value that a helper reads has to come first.
   helpers := functions.join("\n").replace("@", "A")
@@ -210,14 +215,24 @@ test "inferred results: a helper that calls itself" {
   try inferred_results(pair._0, pair._1)
 }
 
-test "inferred results: helpers that call each other" {
+test "inferred results: mutually recursive helpers in a generic function" {
   pair := stacks()[5]
-  try inferred_results(pair._0, pair._1)
+  try inferred_generic(pair._0, pair._1)
+}
+
+test "inferred results: mutually recursive helpers at concrete types" {
+  pair := stacks()[5]
+  try inferred_concrete(pair._0, pair._1)
 }
 
 test "inferred results: helpers that call another helper last" {
   pair := stacks()[6]
-  try inferred_results(pair._0, pair._1)
+  try inferred_generic(pair._0, pair._1)
+}
+
+test "inferred concrete results: helpers that call another helper last" {
+  pair := stacks()[6]
+  try inferred_concrete(pair._0, pair._1)
 }
 
 test "any part of a result can be open" {
@@ -295,19 +310,28 @@ test "recursive functions that never return" {
   }
 }
 
-test "mutually recursive functions that never return" {
-  try never_returns([
-    "fn fail(n: Int) { fail_with(\"x\", n) }",
-    "fn fail_with<@>(x: @, n: Int) { if one.len() > n { error(\"x\") } else { fail(n - 1) } }",
-  ])
+mutual := [
+  "fn fail(n: Int) { fail_with(\"x\", n) }",
+  "fn fail_with<@>(x: @, n: Int) { if one.len() > n { error(\"x\") } else { fail(n - 1) } }",
+]
+
+test "mutual recursion that never returns in a generic function" {
+  try assert_everywhere(mutual, never_uses[0], 9)
+  try assert_everywhere(mutual, never_uses[1], 9)
 }
 
+test "mutual recursion that never returns at concrete types" {
+  try assert_everywhere(mutual, never_uses[2], 9)
+}
+
+never_uses := [
+  "fn first<T>(xs: Vector<T>) T { if xs.len() == 0 { fail(2) } else { xs[0] } }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
+  "fn first<@>(xs: Vector<@>) @ { if xs.len() == 0 { return fail(2) }\n xs[0] }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
+  "fn a(n: Int) Int { if n == 7 { n } else { fail(2) } }\nfn b(s: String) String { if s == \"ab\" { s } else { fail(2) } }\nfn result() Int { a(7) + b(\"ab\").len() }",
+]
+
 fn never_returns(functions: Vector<String>) Result<Void, String> {
-  for uses in [
-    "fn first<T>(xs: Vector<T>) T { if xs.len() == 0 { fail(2) } else { xs[0] } }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
-    "fn first<@>(xs: Vector<@>) @ { if xs.len() == 0 { return fail(2) }\n xs[0] }\nfn result() Int { first([7]) + first([\"ab\"]).len() }",
-    "fn a(n: Int) Int { if n == 7 { n } else { fail(2) } }\nfn b(s: String) String { if s == \"ab\" { s } else { fail(2) } }\nfn result() Int { a(7) + b(\"ab\").len() }",
-  ] {
+  for uses in never_uses {
     try assert_everywhere(functions, uses, 9)
   }
   .Ok
@@ -358,14 +382,21 @@ test "top-level values" {
 }
 
 // Types that would have to contain themselves. In each round of inference they can double.
+test "pairs that contain themselves" {
+  try check_recursive_types(["(@, @)"])
+}
+
 test "types that contain themselves" {
-  for part in [
-    "(@, @)",
+  try check_recursive_types([
     "[@]",
     "Two.{ x: @, y: @ }",
     "fn() { (@, @) }",
     "{ d := Dict.new()\n d[1] = (@, @)\n d }",
-  ] {
+  ])
+}
+
+fn check_recursive_types(parts: Vector<String>) Result<Void, String> {
+  for part in parts {
     counts := if part == "(@, @)" {
       [1, 2, 3, 24]
     } else {
@@ -390,6 +421,7 @@ test "types that contain themselves" {
       }
     }
   }
+  .Ok
 }
 
 // Only a small part of the type grows, by one step in each round. The rest is large.
@@ -435,7 +467,15 @@ test "a large type with a small part that grows" {
 }
 
 // The circle goes through a top-level value.
-test "a value whose type contains itself" {
+test "a value whose type contains itself after its functions" {
+  try recursive_value(false)
+}
+
+test "a value whose type contains itself before its functions" {
+  try recursive_value(true)
+}
+
+fn recursive_value(first: Bool) Result<Void, String> {
   for count in [2, 3, 24] {
     functions := collect i in 0..count {
       part := if i == count - 1 {
@@ -446,14 +486,17 @@ test "a value whose type contains itself" {
       "fn f${i}(n: Int) { if n < 0 { error(\"x\") } else { (${part}, ${part}) } }"
     }
 
-    for order in [functions.append("top := f0(1)"), ["top := f0(1)"].concat(functions)] {
-      found := messages(order.join("\n"))
-
-      if found.len() != 1 or !found[0].contains("infinite type") {
-        try assert.fail("${found}: ${order}")
-      }
+    order := if first {
+      ["top := f0(1)"].concat(functions)
+    } else {
+      functions.append("top := f0(1)")
+    }
+    found := messages(order.join("\n"))
+    if found.len() != 1 or !found[0].contains("infinite type") {
+      try assert.fail("${found}: ${order}")
     }
   }
+  .Ok
 }
 
 // A type can be large without containing itself.

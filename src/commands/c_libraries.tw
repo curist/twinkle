@@ -87,7 +87,7 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
     return true
   }
 
-  help := "`twk build FILE --native` makes one. Other builds make Wasm, and so do `run` and `test` on Node"
+  help := "`twk build FILE --native` makes one. Wasm builds and `run` and `test` on Node cannot call C"
   own := of_the_project(artifacts, functions)
   if own.len() > 0 {
     // These places tell where to look, and those in the library would not.
@@ -117,9 +117,6 @@ pub fn can_be_wasm(artifacts: PipelineArtifacts) Bool {
 /// What the program needs from outside. None if this has printed an error.
 pub fn outside_of(artifacts: PipelineArtifacts) Outside? {
   functions := of_the_project(artifacts, declared(artifacts))
-  if functions.len() == 0 {
-    return .Some(outside.none)
-  }
   c := case config.load(artifacts.project_root) {
     .Ok(cfg) => cfg.c,
     .Err(message) => {
@@ -145,6 +142,9 @@ pub fn outside_of(artifacts: PipelineArtifacts) Outside? {
       )
     },
     .None => {
+      if functions.len() == 0 {
+        return .Some(outside.none)
+      }
       report(
         artifacts,
         functions,

@@ -1,26 +1,43 @@
 //! The image of a program for the machine of this `twk`, which runs it from memory.
 
-use commands.build.{Buildable, print_missing}
 use compiler.codegen.native.make_image.{make_image}
 use compiler.codegen.native.target.{Target}
+use compiler.pipeline.{LinkedProgram}
 use compiler.program_steps.{timed}
+use lib.native.outside.{Outside}
 
-extern twinkle_runtime fn x64_images() Bool
+extern twinkle_runtime {
+  fn linux_images() Bool
+  fn x64_images() Bool
+}
 
-pub this_machine := if twinkle_runtime.x64_images() {
-  Target.{ cpu: .X64, system: .Linux }
-} else {
-  Target.{ cpu: .Arm64, system: .MacOs }
+pub this_machine := cond {
+  twinkle_runtime.x64_images() => Target.{ cpu: .X64, system: .Linux },
+  twinkle_runtime.linux_images() => Target.{ cpu: .Arm64, system: .Linux },
+  _ => Target.{ cpu: .Arm64, system: .MacOs },
 }
 
 /// None if the program has something that no native program can have, and then this has said what.
 pub fn image_of(b: Buildable) Vector<Byte>? {
   p := b.program
-  case timed("machine code", fn() { make_image(p.code, p.starts, p.project_root, this_machine) }) {
+  case timed(
+    "machine code",
+    fn() { make_image(p.code, p.starts, p.project_root, this_machine, p.strip_debug) },
+  ) {
     .Ok(image) => .Some(image),
     .Err(problems) => {
       print_missing(problems)
       .None
     },
+  }
+}
+
+/// A program that can be written, and what it needs from outside.
+pub type Buildable = .{ program: LinkedProgram, outside: Outside }
+
+/// What a native program lacks. The same words for each way to make one.
+pub fn print_missing(problems: Vector<String>) {
+  for problem in problems {
+    eprintln("error: a native program has ${problem}")
   }
 }

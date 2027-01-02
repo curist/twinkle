@@ -501,7 +501,11 @@ def parsed(text, _):
         if end < 0:
             raise More
         at = end + 1
-        return found[:-2].decode()
+        # A byte-counted body can split a UTF-8 character before the next line.
+        try:
+            return found[:-2].decode()
+        except UnicodeDecodeError:
+            raise Refused(400) from None
 
     def take(n):
         nonlocal at

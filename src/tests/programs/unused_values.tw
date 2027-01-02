@@ -104,32 +104,36 @@ kinds := [
 ]
 
 test "reports values without an effect wherever they are dropped" {
+  // A bare expression can continue the previous line, so check those separately.
   try assert.all(collect kind in kinds {
-    assert.all(collect (place, times) in [
-      ("@", 1),
-      ("fn h() Void { @ }", 1),
-      ("fn h() Int {\n  @\n  1\n}", 1),
-      ("fn h() Int { @ return 1 }", 1),
-      ("h := fn() Void { @ }", 1),
-      ("h: fn() Void = fn() { @ }", 1),
-      ("for i in 0..2 { @ }", 1),
-      ("for yes {\n  @\n  break\n}", 1),
-      ("if yes { @ }", 1),
-      ("if yes { @ } else { g(1) }", 1),
-      ("if yes { g(1) } else { @ }", 1),
-      ("case a { 1 => @, _ => { @ } }", 2),
-      ("cond { yes => @, _ => {} }", 1),
-      ("{ @ }", 1),
-      ("defer @", 1),
-      ("defer {\n  g(1)\n  @\n}", 1),
-      ("defer if yes { @ } else { @ }", 2),
-      ("h := collect i in 0..2 {\n  @\n  i\n}", 1),
-    ] {
-      expected := collect _ in 0..times {
-        kind
-      }
-      finds(place.replace("@", kind), expected)
-    })
+    finds(kind, [kind])
+  })
+
+  // Other contexts can share a module if the declarations have distinct names.
+  try assert.all(collect (place, times) in [
+    ("fn h#() Void { @ }", 1),
+    ("fn h#() Int {\n  @\n  1\n}", 1),
+    ("fn h#() Int { @ return 1 }", 1),
+    ("h# := fn() Void { @ }", 1),
+    ("h#: fn() Void = fn() { @ }", 1),
+    ("for i in 0..2 { @ }", 1),
+    ("for yes {\n  @\n  break\n}", 1),
+    ("if yes { @ }", 1),
+    ("if yes { @ } else { g(1) }", 1),
+    ("if yes { g(1) } else { @ }", 1),
+    ("case a { 1 => @, _ => { @ } }", 2),
+    ("cond { yes => @, _ => {} }", 1),
+    ("{ @ }", 1),
+    ("defer @", 1),
+    ("defer {\n  g(1)\n  @\n}", 1),
+    ("defer if yes { @ } else { @ }", 2),
+    ("h# := collect i in 0..2 {\n  @\n  i\n}", 1),
+  ] {
+    examples := collect kind, i in kinds {
+      place.replace("#", "${i}").replace("@", kind)
+    }
+    expected := kinds.flat_map(fn(kind) { Vector.make(times, kind) })
+    finds(examples.join("\n"), expected)
   })
 }
 

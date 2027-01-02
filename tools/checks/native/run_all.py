@@ -14,6 +14,7 @@ by collecting far more often than usual (src/runtime/c/twinkle_heap.c). Longer v
         tools/fuzz/programs/run.py --compiler tools/checks/native/twk --seconds 1000 --limit 100
 """
 import argparse
+import json
 import os
 import resource
 import shlex
@@ -32,7 +33,8 @@ from check import BUILDS, HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
 LATE = 5
 TOGETHER = {
     'programs': ([f'{HERE}/check.py'], {}),
-    'library': ([f'{HERE}/library_check.py', *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1')),
+    'library': ([f'{HERE}/library_check.py', '--compiler', os.environ['TWK'],
+                 *shlex.split(os.environ.get('LIBRARY_CHECK_FLAGS', '--cases 15 --seed 1')),
                  '--jobs', str(jobs(4))], {}),
     'random': ([f'{ROOT}/tools/fuzz/programs/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
                 '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
@@ -97,6 +99,22 @@ TOGETHER = {
 ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('SELF_BUILD_FLAGS', ''))], {}),
          'commands': ([f'{HERE}/twk_check.py'], {}),
          'suite': ([f'{HERE}/suite_check.py'], {})}
+
+
+# Each full CI run covers all parts on each architecture. Keep memory-heavy
+# parts on their own and separate the two ways the suite runs tests.
+GROUPS = {
+    'programs': ['programs'],
+    'generated': ['library', 'random'],
+    'tasks': ['tasks', 'turns', 'stacks', 'long_calls', 'parallel', 'shared', 'parts', 'forms'],
+    'cli': ['files', 'temporary', 'output', 'exit', 'run', 'tests', 'test_limits', 'net'],
+    'compiler': [name for name in ALONE if name != 'suite'],
+    'blocks': ['suite'],
+    'checked-blocks': ['suite'],
+    'suites': ['suite'],
+}
+# Pick up new checks automatically.
+GROUPS['runtime'] = [name for name in TOGETHER if not any(name in group for group in GROUPS.values())]
 
 
 def run(command, environment):
@@ -190,7 +208,19 @@ def main():
     p.add_argument('--core-programs', action='store_true', help='use native twk for Wasm and core collection intervals in programs')
     p.add_argument('--program-builds', nargs='+', choices=BUILDS,
                    help='builds for programs only (default: all). Put this option after the parts.')
+    p.add_argument('--list-groups', action='store_true', help='print the full CI matrix as JSON')
+    p.add_argument('--group', choices=GROUPS, help='run one part of the full CI matrix')
     args = p.parse_args()
+    if args.list_groups:
+        print(json.dumps(["runtime", *(name for name in GROUPS if name != "runtime")]))
+        return 0
+    if args.group:
+        if args.parts:
+            p.error('choose either a group or individual parts')
+        args.parts = GROUPS[args.group]
+        if args.parts == ['suite']:
+            command, env = parts['suite']
+            parts['suite'] = ([*command, '--only', args.group], env)
     command, env = parts['programs']
     if args.core_programs:
         command = [*command, '--core-programs']
@@ -225,7 +255,8 @@ def main():
             report(running[done], done.result())
     for name in ALONE:
         if name in chosen:
-            report(name, run(*ALONE[name]))
+            print(f'Starting {name}', flush=True)
+            report(name, run(*parts[name]))
     print(''.join(f'{line}\n' for line in standing_out(times, time.time() - start)), end='')
     show_on_github(times, time.time() - start)
     print(f'{time.time() - start:.0f} s, ' + (f'FAILED: {" ".join(failed)}' if failed else 'no part failed' if not_run else 'all parts ok')

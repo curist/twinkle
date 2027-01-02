@@ -1,8 +1,8 @@
 # A native code generator: outline and roadmap
 
-The native `twk` runs programs and tests [from memory](../design/running-from-memory.md) on macOS arm64 and Linux x86-64. Programs that use C and standalone native builds still go through the C compiler.
+The native `twk` runs programs and tests [from memory](../design/running-from-memory.md) on macOS arm64 and Linux (x86-64 and arm64). The native `twk build` packages the same code with the runtime by default. Programs using C still go through the C compiler.
 
-**Decided by the author on January 1, 2027: the native `twk` is the canonical one, and `twk build` uses our own generator by default** once it covers macOS and Linux. Wasm and clang are then behind flags. Until then `twk build` stays as it is.
+**Decided by the author on January 1, 2027: the native `twk` is the canonical one, and `twk build` uses our own generator by default** once it covers macOS and Linux. Wasm and clang are then behind flags.
 
 ## What it is for
 

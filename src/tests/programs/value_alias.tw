@@ -76,8 +76,24 @@ test "a collected vector has the elements of its loop, however the loop ends" {
   try assert_fixture_runs("vector_collect")
 }
 
-test "a collected vector of any type of element can be changed, cut and joined" {
-  try assert_fixture_runs("collected_elements")
+test "changing, cutting and joining collected vectors of primitive values" {
+  try assert_fixture_runs("collected_primitives")
+}
+
+test "changing, cutting and joining collected vectors of strings, records and enums" {
+  try assert_fixture_runs("collected_records")
+}
+
+test "changing, cutting and joining collected vectors of options, results and pairs" {
+  try assert_fixture_runs("collected_options")
+}
+
+test "changing, cutting and joining collected vectors of nested collections" {
+  try assert_fixture_runs("collected_collections")
+}
+
+test "changing, cutting and joining collected vectors of functions, void and cells" {
+  try assert_fixture_runs("collected_references")
 }
 
 test "a vector that only loops append to is still not changed for its other names" {
@@ -101,7 +117,7 @@ test "a vector grows in a loop without a builder" {
     new := "ys: Vector<${ty}> = []"
     old := "ys := from"
     inner := "zs: Vector<${ty}> = []  for i in 0..n { if i % 3 == 0 { zs = .append(${x}) } }  ys = zs"
-    for body in [
+    bodies := [
       "ys: Vector<${ty}> = collect i in 0..n { ${x} }",
       "ys: Vector<${ty}> = collect i in 0..n { if i == 3 { break }  if i == 2 { continue }\n  ${x} }",
       "ys := collect i in 0..n { zs: Vector<${ty}> = collect k in 0..i { ${x} }  zs[i / 2] }",
@@ -133,10 +149,14 @@ test "a vector grows in a loop without a builder" {
       "${new}  case n { 1 => { ${inner} }, _ => { ${inner} } }",
       "${new}  for r in 0..3 { for q in 0..r { ${inner} } }",
       "${new}  for r in 0..3 { if r > 1 { ${inner} } else { case r { 1 => { ${inner} }, _ => {} } } }",
-    ] {
-      head := "type R = .{ xs: Vector<${ty}> }\nfn g(n: Int) Vector<${ty}> { [] }\n"
-      src := "${head}fn f(n: Int, b: Byte, from: Vector<${ty}>, r: R) Int {\n  ${body}\n  ys.len()\n}\nprintln(f(3, 65, [], .{ xs: [] }))\n"
-      code := try codegen_harness.user_func_wat(src, "f")
+    ]
+    head := "type R = .{ xs: Vector<${ty}> }\nfn g(n: Int) Vector<${ty}> { [] }\n"
+    functions := collect body, i in bodies {
+      "fn f${i}(n: Int, b: Byte, from: Vector<${ty}>, r: R) Int {\n  ${body}\n  ys.len()\n}\nprintln(f${i}(3, 65, [], .{ xs: [] }))\n"
+    }
+    wat := try codegen_harness.codegen_src(head.concat(functions.join("\n")))
+    for i in 0..bodies.len() {
+      code := try codegen_harness.user_func_in(wat, "f${i}")
       try assert.is_true(code.contains("call $rt_arr__${finish}"))
       try assert.is_false(code.contains("call $rt_arr__builder"))
     }
@@ -272,8 +292,20 @@ test "the same for a vector of references" {
   try assert.is_false(only_grows.contains("_owned") or only_grows.contains("retire"))
 }
 
-test "a vector kept in another value keeps its content and its versions" {
-  try assert_fixture_runs("vector_containers")
+test "integer and boolean vectors keep their versions in containers" {
+  try assert_fixture_runs("container_integers")
+}
+
+test "float vectors keep their versions in containers" {
+  try assert_fixture_runs("container_floats")
+}
+
+test "byte and string vectors keep their versions in containers" {
+  try assert_fixture_runs("container_bytes_and_strings")
+}
+
+test "vector containers preserve float bits and shared rows" {
+  try assert_fixture_runs("container_bits")
 }
 
 test "bytes survive the way into strings, files and digests and back" {

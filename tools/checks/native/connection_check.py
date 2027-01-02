@@ -39,7 +39,7 @@ MISTAKES = [
     ('a global is left out', 'collections', 'c',
      r'(tw_globals\[\] = \{\n)  &\w+,', r'\1'),
     ('a global of the program is left out', 'globals', 'c',
-     r'(tw_globals\[\] = \{[^}]*?)  &global_user___tools_native_programs_globals__first_\w+,', r'\1'),
+     r'(tw_globals\[\] = \{[^}]*?)  &global_user___tools_checks_native_programs_globals__first_\w+,', r'\1'),
     ('an offset in the table of types is wrong', 'collections', 'c',
      r'TW_REFERENCE\(rt_types__PVec, f_tail\)', 'TW_REFERENCE(rt_types__PVec, f_root)'),
     ('an offset leads to a number', 'collections', 'c',

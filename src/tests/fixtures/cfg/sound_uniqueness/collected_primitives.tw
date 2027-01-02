@@ -1,0 +1,62 @@
+use .collected_elements.{Elems, finish, main_for}
+
+main_for(Elems.{
+  name: "Int",
+  make: fn(i: Int) Int { i },
+  same: fn(a, b) { a == b },
+  text: fn(x: Int) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Float",
+  make: fn(i: Int) Float { i.to_float() / 4.0 },
+  same: fn(a, b) { a == b },
+  text: fn(x: Float) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Bool",
+  make: fn(i: Int) Bool { i % 3 == 0 },
+  same: fn(a, b) { a == b },
+  text: fn(x: Bool) String {
+    "${x}"
+  },
+})
+main_for(Elems.{
+  name: "Byte",
+  make: fn(i: Int) Byte { Byte.from_int(i % 256).unwrap() },
+  same: fn(a, b) { a == b },
+  text: fn(x: Byte) String {
+    "${x.to_int()}"
+  },
+})
+
+// Vectors that live as long as the program.
+some_ints := [0, 1, 2, 3, 4]
+some_names := ["0", "1", "2"]
+
+fn from_constants(n: Int) Int {
+  ints := some_ints
+  names := some_names
+  for i in 0..n {
+    if i % 2 == 0 {
+      ints = .append(i)
+    } else {
+      names = .append("${i}")
+    }
+  }
+  ints[0] = 9
+  names[0] = "9"
+  ints.len() + names.len()
+}
+
+for n in 0..80 {
+  if from_constants(n) != n + 8 or some_ints != [0, 1, 2, 3, 4] or some_names != ["0", "1", "2"] {
+    println("constants ${n}")
+    error("changed a constant vector")
+  }
+}
+
+finish()

@@ -10,15 +10,17 @@ on:
   workflow_dispatch:
     inputs:
       native:
-        description: Native checks to run
+        description: Native checks (macos adds Apple silicon to core, full runs everything)
         type: choice
         default: core
         options:
           - core
+          - macos
           - full
 
 concurrency:
-  group: ci-${{ github.head_ref || github.ref_name }}
+  # A quick push check should not cancel an explicitly requested full run.
+  group: ci-${{ github.head_ref || github.ref_name }}-${{ inputs.native || 'core' }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +30,7 @@ jobs:
   build:
     runs-on: ubuntu-26.04
     outputs:
+      groups: ${{ steps.groups.outputs.groups }}
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
@@ -49,6 +52,10 @@ jobs:
                ':(exclude)tools/build/npm/README.md' ':(exclude).superpowers/*.md'; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: List full native test groups
+        id: groups
+        run: echo "groups=$(python3 tools/checks/native/run_all.py --list-groups)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the built compiler
         id: compiler-cache
@@ -131,58 +138,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep optimized builds on both. Split the other modes for ordinary
-        # runs. Nightly and manual full runs use every mode on both machines.
         include:
           - system: ubuntu-26.04
             builds: O2 check
           - system: ubuntu-26.04-arm
             builds: O2 O0 types
-    runs-on: ${{ matrix.system }}
-    timeout-minutes: 90
-    env:
-      TEST_NO_BUILD: "1"
-      # What one program may use. Several run at the same time.
-      TW_HEAP_MB: 3000
+    uses: ./.github/workflows/native-linux.yml
+    with:
+      system: ${{ matrix.system }}
+      groups: ${{ inputs.native == 'full' && needs.build.outputs.groups || '["core"]' }}
+      builds: ${{ inputs.native != 'full' && matrix.builds || '' }}
+
+  standalone-macos:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && (inputs.native == 'macos' || inputs.native == 'full')
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/download-artifact@v8
         with:
           name: compiler
           path: target
-
-      - name: Generate the core library
-        run: python3 tools/build/generate_core_lib.py
-
-      - name: Set up Node
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
-
-      - name: Set up the C compiler
-        uses: ./.github/actions/c-compiler
-        with:
-          checks: true
-
-      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
-      # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
-      - name: Set up clang
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-
+      - run: python3 tools/build/generate_core_lib.py
+      - uses: ./.github/actions/c-compiler
       - uses: ./.github/actions/native-twk
-
-      - name: Check native IR commands
-        if: runner.arch == 'X64'
-        run: python3 tools/checks/native/ir_check.py
-
-      - name: Run the core native checks
-        if: github.event_name != 'workflow_dispatch' || inputs.native != 'full'
-        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --core-programs --program-builds ${{ matrix.builds }}"
-
-      - name: Run all the native checks
-        if: github.event_name == 'workflow_dispatch' && inputs.native == 'full'
-        run: make test TEST=native
+      - name: Verify and run standalone Mach-O programs
+        run: python3 tools/checks/native/standalone_check.py

@@ -1,10 +1,4 @@
-//! Build command: compile to linked WAT or Wasm, to C, or to a native program.
-//!
-//! Explicit mode builds the named file to `-o` (or a `.wat` beside the source). C is
-//! more than one file, so it goes into the folder of `--c-files`. `--native` makes a program from it.
-//! Project mode (no file argument) builds the configured project entries to
-//! `<root>/target/<name>.wasm`: the sole entry, the one named by `--target`, or
-//! every entry with `--all`.
+//! Build a program for this host, or emit an explicit Wasm, WAT or C target.
 
 use @std.fs
 use @std.path
@@ -15,9 +9,11 @@ use commands.c_libraries.{can_be_wasm, outside_of}
 use commands.common.{
   format_analysis_diags, format_compile_error, print_new_warnings, unique_analysis_diags,
 }
+use commands.from_memory.{Buildable, print_missing}
+use commands.way_to_run.{way_of}
 use compiler.artifacts.{CompileError}
 use compiler.artifacts.{PipelineArtifacts}
-use compiler.codegen.c.module.{CFile}
+use compiler.codegen.c.module.{CFile, starts_images}
 use compiler.codegen.starts.{Starts}
 use compiler.native_collector.{collector_in_c}
 use compiler.pipeline
@@ -29,22 +25,55 @@ use lib.native.command as native
 use lib.native.outside
 use lib.native.outside.{Outside}
 use lib.native.request.{Out, Written}
+use lib.native.toolchain
 use lib.project.bundle
 use lib.project.context
+
+extern twinkle_runtime {
+  fn runs_images() Bool
+  fn write_program(path: String, image: Vector<Byte>, starts_images: Bool) String
+}
+
+fn through_c(parsed: ParseResult) Bool {
+  parsed.has_flag("native") or parsed.has_flag("clang")
+}
+
+fn program_output(parsed: ParseResult) Bool {
+  if through_c(parsed) {
+    return true
+  }
+  if !twinkle_runtime.runs_images()
+    or parsed.has_flag("wasm")
+    or parsed.has_flag("lib")
+    or parsed.has_flag("web")
+    or parsed.has_flag("node")
+    or parsed.get_option("c-files").is_some() {
+    return false
+  }
+  case parsed.get_option("output") {
+    .Some(out) => ![".c", ".wasm", ".wat", ".tw"].contains(path.extension(out)),
+    .None => true,
+  }
+}
 
 // Where the result goes, which also says what it is.
 type Output = { File(String), CFiles(String), Program(Out) }
 
 type BuildResult = .{ ok: Bool, seen_diags: Dict<String, Bool> }
 
-fn default_build_output(file: String) String {
+fn default_build_output(file: String, parsed: ParseResult) String {
   dir := path.dirname(file)
   stem := path.stem(file)
+  ext := if parsed.has_flag("wasm") {
+    "wasm"
+  } else {
+    "wat"
+  }
 
   if dir == "." {
-    "${stem}.wat"
+    "${stem}.${ext}"
   } else {
-    path.join(dir, "${stem}.wat")
+    path.join(dir, "${stem}.${ext}")
   }
 }
 
@@ -55,9 +84,12 @@ fn default_lib_build_output(file: String) String {
 }
 
 pub fn resolve_build_output(parsed: ParseResult, file: String) String!String {
+  if program_output(parsed) {
+    return .Ok(parsed.get_option("output").unwrap_or(native.default_program(file)))
+  }
   out := case parsed.get_option("output") {
     .Some(path) => path,
-    .None => default_build_output(file),
+    .None => default_build_output(file, parsed),
   }
 
   validate_output_ext(out)
@@ -78,7 +110,7 @@ fn validate_output_ext(out: String) String!String {
 
 // What the options ask for, if they do.
 fn requested_output(parsed: ParseResult) Result<Output?, String> {
-  if parsed.has_flag("native") {
+  if program_output(parsed) {
     return .Ok(
       parsed
         .get_option("output")
@@ -135,7 +167,7 @@ pub fn run_build_command(parsed: ParseResult) {
   if parsed.positional.len() > 0 {
     file := parsed.positional[0]
 
-    if parsed.has_flag("native") and native.is_c(file) {
+    if through_c(parsed) and native.is_c(file) {
       if !build_from_c(file, parsed) {
         proc.exit(1)
       }
@@ -157,12 +189,19 @@ pub fn run_build_command(parsed: ParseResult) {
 
     out := requested_output_or_exit(parsed).unwrap_or(
       cond {
-        parsed.has_flag("native") => .Program(.Path(native.default_program(file))),
+        program_output(parsed) => .Program(.Path(native.default_program(file))),
         lib_build => .File(default_lib_build_output(file)),
-        _ => .File(default_build_output(file)),
+        _ => .File(default_build_output(file, parsed)),
       },
     )
 
+    if case out {
+      .Program(.Path(name)) => toolchain.absolute(name) == toolchain.absolute(file),
+      _ => false,
+    } {
+      eprintln("error: the output would replace the source file")
+      proc.exit(1)
+    }
     if !build_to(file, out, Dict.new(), lib_build, parsed).ok {
       proc.exit(1)
     }
@@ -179,7 +218,13 @@ pub fn run_build_command(parsed: ParseResult) {
 
 // Why the options for native programs cannot be used as they are.
 fn native_options_problem(parsed: ParseResult, lib_build: Bool) String? {
-  if !parsed.has_flag("native") {
+  if parsed.has_flag("wasm")
+    and (through_c(parsed)
+      or parsed.get_option("c-files").is_some()
+      or path.extension(parsed.get_option("output").unwrap_or("out.wasm")) != ".wasm") {
+    return .Some("--wasm requires a Wasm output and cannot be combined with a native or C build")
+  }
+  if !through_c(parsed) {
     for name in ["system", "c-options"] {
       if parsed.get_option(name).is_some() {
         return .Some("--${name} is only for --native")
@@ -313,7 +358,7 @@ fn run_build_project(parsed: ParseResult) {
   seen_diags: Dict<String, Bool> = Dict.new()
 
   for t in targets {
-    out := requested.unwrap_or(if parsed.has_flag("native") {
+    out := requested.unwrap_or(if program_output(parsed) {
       .Program(.Path(path.join(ctx.root, "target/native/${t.name}")))
     } else {
       .File(ctx.default_output_path(t))
@@ -330,9 +375,6 @@ fn run_build_project(parsed: ParseResult) {
     proc.exit(1)
   }
 }
-
-/// A program that can be written, and what it needs from outside.
-pub type Buildable = .{ program: LinkedProgram, outside: Outside }
 
 // There is no `buildable` if errors were printed instead.
 type Linked = .{ buildable: Buildable?, seen_diags: Dict<String, Bool> }
@@ -357,8 +399,8 @@ fn build_to(
   )
   ok := case linked.buildable {
     .Some(b) => case out {
-      .CFiles(folder) => b.write_c(folder),
-      .Program(out) => b.build_native(out, parsed).is_some(),
+      .CFiles(folder) => write_c(b, folder),
+      .Program(out) => write_program(b, out, parsed),
       .File(out) => ensure_parent(out)
         and if path.extension(out) == ".wasm" {
           write_wasm(b.program, out)
@@ -666,20 +708,13 @@ pub fn native_program(compiled: Compiled, starts: Starts, parsed: ParseResult) B
   .Some(b)
 }
 
-/// What a native program lacks. The same words for each way to make one.
-pub fn print_missing(problems: Vector<String>) {
-  for problem in problems {
-    eprintln("error: a native program has ${problem}")
-  }
-}
-
 /// Lets the C compiler make a program that stays in the store, and calls `start` with its path, which gives "" or why it does not start. False if
 /// there is no program that has started, and then this has said why.
 pub fn start_kept(b: Buildable, parsed: ParseResult, start: fn(String) String) Bool {
   // Another build can remove the program from the store before it starts. A program that has started does not need its
   // file any more.
   for _ in 0..most_BUILDS {
-    program := case b.build_native(.Kept, parsed) {
+    program := case build_native(b, .Kept, parsed) {
       .Some(program) => program,
       .None => return false,
     }
@@ -699,6 +734,30 @@ pub fn start_kept(b: Buildable, parsed: ParseResult, start: fn(String) String) B
 }
 
 most_BUILDS := 5
+
+fn write_program(b: Buildable, out: Out, parsed: ParseResult) Bool {
+  if through_c(parsed) or way_of(b) == .ThroughC {
+    return build_native(b, out, parsed).is_some()
+  }
+  file := case out {
+    .Path(file) => file,
+    .Kept => return false,
+  }
+  if !ensure_parent(file) {
+    return false
+  }
+  image := case b.image_of() {
+    .Some(image) => image,
+    .None => return false,
+  }
+  failure := twinkle_runtime.write_program(file, image, starts_images(b.program.code))
+  if failure != "" {
+    eprintln("error: cannot write ${file}: ${failure}")
+    return false
+  }
+  println("Native output: ${file}")
+  true
+}
 
 fn build_native(b: Buildable, out: Out, parsed: ParseResult) String? {
   case out {

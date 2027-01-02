@@ -68,7 +68,11 @@ __asm__(".p2align 2\ntw_stop_here_for_code:\n"
         "stp d0, d1, [sp, #160]\n stp d2, d3, [sp, #176]\n stp d4, d5, [sp, #192]\n stp d6, d7, [sp, #208]\n"
         "stp d16, d17, [sp, #224]\n stp d18, d19, [sp, #240]\n stp d20, d21, [sp, #256]\n stp d22, d23, [sp, #272]\n"
         "stp d24, d25, [sp, #288]\n stp d26, d27, [sp, #304]\n stp d28, d29, [sp, #320]\n stp d30, d31, [sp, #336]\n"
+#ifdef __APPLE__
         "bl _tw_stop_here\n"
+#else
+        "bl tw_stop_here\n"
+#endif
         "ldp x0, x1, [sp, #16]\n ldp x2, x3, [sp, #32]\n ldp x4, x5, [sp, #48]\n ldp x6, x7, [sp, #64]\n"
         "ldp x8, x9, [sp, #80]\n ldp x10, x11, [sp, #96]\n ldp x12, x13, [sp, #112]\n ldp x14, x15, [sp, #128]\n"
         "ldp x16, x17, [sp, #144]\n"
@@ -363,7 +367,8 @@ static void tw_seal_code(const struct tw_loaded *loaded) {
   tw_close_code();
   sys_icache_invalidate(loaded->code, loaded->code_size);
 #else
-  // Variables start on a separate page and stay writable. x86 has coherent instruction and data caches.
+  // Variables start on a separate page and stay writable. Flush instructions written through the data cache on arm64.
+  __builtin___clear_cache(loaded->code, (char *)loaded->code + loaded->code_size);
   if (mprotect(loaded->code, loaded->code_size, PROT_READ | PROT_EXEC)) tw_refuse_image("the system cannot make the code executable");
 #endif
 }

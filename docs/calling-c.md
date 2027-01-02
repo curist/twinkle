@@ -254,7 +254,7 @@ compiler or the linker wrote, and the lines with `help` say what you can do.
 
 `twk check` and the editor need no C compiler and no library.
 
-**Wasm cannot call C.** A build without `--native` gives an error at the declaration, if the program uses it. So do `twk run` and `twk test` of the `twk` from npm. A module that has
+**Wasm cannot call C.** A build with `--wasm` gives an error at the declaration if the program uses it. So do `twk run` and `twk test` of the `twk` from npm. A module that has
 declarations nobody calls does no harm.
 
 **What does not work yet:** callbacks into Twinkle, structs by value, constants, functions with more than four results, and declarations made from a header.

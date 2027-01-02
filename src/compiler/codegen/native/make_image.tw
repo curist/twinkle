@@ -12,13 +12,18 @@ use compiler.codegen.native.traces
 use compiler.codegen.starts.{Starts}
 
 /// The image, or what the code generator has no support for yet. `project_root` is for the places in stack traces.
-pub fn make_image(linked: LinkedModule, starts: Starts, project_root: String, target: Target) Result<
-  Vector<Byte>,
-  Vector<String>,
-> {
+pub fn make_image(
+  linked: LinkedModule,
+  starts: Starts,
+  project_root: String,
+  target: Target,
+  strip_debug: Bool,
+) Result<Vector<Byte>, Vector<String>> {
   program := try whole_program(linked, starts, fn(w) { compile(finished(w), target) }, chosen)
   data := program.data()
-  data.positions = traces.positions(project_root, linked.debug_files, program.functions)
+  if !strip_debug {
+    data.positions = traces.positions(project_root, linked.debug_files, program.functions)
+  }
   one := fn(message: String) {
     [message]
   }
