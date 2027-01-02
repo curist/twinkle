@@ -1,0 +1,96 @@
+use @std.buffer
+use @std.buffer.{Buffer, U8View}
+
+use .cleanup.{Slot}
+
+pub type Trace = .{ events: Cell<String>, live: Cell<Int>, peak: Cell<Int> }
+
+pub fn trace() Trace {
+  .{ events: Cell.new(""), live: Cell.new(0), peak: Cell.new(0) }
+}
+
+pub fn log(t: Trace, event: String) {
+  t.events.update(fn(old) { old + event })
+}
+
+pub opaque type Region = .{ raw: Buffer, live: Cell<Bool> }
+
+pub opaque type Window = .{ raw: U8View, live: Cell<Bool> }
+
+pub fn acquire(owner: Slot, n: Int, t: Trace) Region {
+  b := buffer.new(n)
+  live := Cell.new(true)
+  t.live.update(fn(old) { old + n })
+  t.peak.update(fn(old) { old.max(t.live.get()) })
+  t.log("+${n} ")
+  owner.install(fn() {
+    if !live.get() {
+      error("duplicate disposal")
+    }
+    live.set(false)
+    b.free()
+    t.live.update(fn(old) { old - n })
+    t.log("-${n} ")
+  })
+  .{ raw: b, live }
+}
+
+pub fn capacity(r: Region) Int {
+  r.raw.len()
+}
+
+pub fn prefix(r: Region, n: Int) Region {
+  r.raw = .truncate(n)
+  r
+}
+
+pub fn window(r: Region) Window {
+  .{ raw: r.raw.view_u8(0, r.capacity()), live: r.live }
+}
+
+pub fn sub(w: Window, lo: Int, hi: Int) Window {
+  w.raw = .slice(lo, hi)
+  w
+}
+
+pub fn read(w: Window, i: Int) Int? {
+  if !w.live.get() or i < 0 or i >= w.raw.len() {
+    return .None
+  }
+  .Some(w.raw.at(i))
+}
+
+pub fn write(r: Region, i: Int, x: Int) Bool {
+  if !r.live.get() or i < 0 or i >= r.capacity() {
+    return false
+  }
+  r.raw.set_byte(i, x)
+  true
+}
+
+pub fn bytes(r: Region) Vector<Byte> {
+  if !r.live.get() {
+    error("stale copy")
+  }
+  r.raw.to_bytes()
+}
+
+pub fn copy_prefix(r: Region, dest: Region, n: Int) {
+  if !r.live.get() or !dest.live.get() or n < 0 or n > r.capacity() or n > dest.capacity() {
+    error("invalid copy")
+  }
+  i := 0
+  for i + 8 <= n {
+    dest.raw.set_i64(i, r.raw.get_i64(i))
+    i = i + 8
+  }
+  for i < n {
+    dest.raw.set_u8(i, r.raw.get_u8(i))
+    i = .inc()
+  }
+}
+
+// Test probe only. Never convert the address back into a handle.
+pub fn same_address(a: Region, b: Region) Bool {
+  a.raw.address() == b.raw.address()
+}

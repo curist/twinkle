@@ -1,0 +1,36 @@
+use .cleanup
+use .region
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn aliases(t: region.Trace) {
+  dest := cleanup.empty()
+  defer dest.release()
+  src := cleanup.empty()
+  defer src.release()
+  a := region.acquire(src, 16, t)
+  alias := a.prefix(8)
+  view := alias.window().sub(2, 5)
+  check(a.write(2, 42), "write")
+  check(src.transfer(dest) and !src.transfer(dest) and !src.release(), "handoff")
+  check(view.read(0).unwrap() == 42, "borrow across handoff")
+  close := fn() { dest.release() }
+  check(close() and !close(), "callback close")
+  other := cleanup.empty()
+  defer other.release()
+  b := region.acquire(other, 16, t)
+  println("address reused: ${a.same_address(b)}")
+  check(b.write(2, 99) and !alias.write(2, 0), "stale write")
+  check(view.read(0).is_none() and b.window().read(2).unwrap() == 99, "stale read")
+}
+
+cleanup.entries(.Armed)
+cleanup.entries(.Generation)
+t := region.trace()
+aliases(t)
+check(t.events.get() == "+16 -16 +16 -16 ", "alias trace")
+println("resources passed")

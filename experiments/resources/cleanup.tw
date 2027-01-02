@@ -1,0 +1,127 @@
+// Single task only. Register defer on the slot before filling it.
+// Only trusted code should hold slots. Data aliases never contain them.
+pub type Action = fn() Void
+
+pub opaque type Slot = .{ mode: Mode, current: Cell<Entry?> }
+
+pub fn empty() Slot {
+  Mode.Direct.slot()
+}
+
+pub fn slot(mode: Mode) Slot {
+  .{ mode, current: Cell.new(.None) }
+}
+
+pub fn install(s: Slot, action: Action) {
+  if s.current.get().is_some() {
+    error("occupied cleanup slot")
+  }
+  s.current.set(.Some(s.mode.start(action)))
+}
+
+pub fn transfer(s: Slot, dest: Slot) Bool {
+  case s.current.get() {
+    .None => false,
+    .Some(entry) => {
+      if dest.current.get().is_some() {
+        return false
+      }
+      next := entry.forward().unwrap()
+      s.current.set(.None)
+      dest.current.set(.Some(next))
+      true
+    },
+  }
+}
+
+pub fn release(s: Slot) Bool {
+  case s.current.get() {
+    .None => false,
+    .Some(entry) => {
+      s.current.set(.None)
+      entry.finish()
+    },
+  }
+}
+
+// Two alternatives for independently captured, immutable cleanup entries.
+pub type Mode = { Direct, Armed, Generation }
+
+type Guard = { Plain, Flag(Cell<Bool>), Stamp(Cell<Int>, Int) }
+
+type Entry = .{ guard: Guard, action: Action }
+
+fn start(mode: Mode, action: Action) Entry {
+  guard: Guard = case mode {
+    .Direct => .Plain,
+    .Armed => .Flag(Cell.new(true)),
+    .Generation => .Stamp(Cell.new(0), 0),
+  }
+  .{ guard, action }
+}
+
+fn forward(e: Entry) Entry? {
+  case e.guard {
+    .Plain => .Some(e),
+    .Flag(bit) => {
+      if !bit.get() {
+        return .None
+      }
+      bit.set(false)
+      .Some(start(.Armed, e.action))
+    },
+    .Stamp(clock, stamp) => {
+      if clock.get() != stamp or stamp == 9223372036854775807 {
+        return .None
+      }
+      clock.set(stamp + 1)
+      .Some(.{ guard: .Stamp(clock, stamp + 1), action: e.action })
+    },
+  }
+}
+
+fn finish(e: Entry) Bool {
+  case e.guard {
+    .Plain => {},
+    .Flag(bit) => {
+      if !bit.get() {
+        return false
+      }
+      bit.set(false)
+    },
+    .Stamp(clock, stamp) => {
+      if clock.get() != stamp {
+        return false
+      }
+      clock.set(-1)
+    },
+  }
+  e.action()
+  true
+}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+pub fn entries(mode: Mode) {
+  if mode == .Direct {
+    error("plain entries require a slot")
+  }
+  events := Cell.new("")
+  first := mode.start(fn() {
+    events.update(fn(old) { old + "closed" })
+  })
+  defer first.finish()
+  current := first
+  for _ in 0..1000 {
+    old := current
+    current = old.forward().unwrap()
+    check(!old.finish() and old.forward().is_none(), "spent entry")
+  }
+  check(events.get() == "", "premature release")
+  check(current.finish() and !current.finish(), "release once")
+  check(events.get() == "closed", "missing release")
+}
