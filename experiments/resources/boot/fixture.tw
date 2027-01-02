@@ -626,3 +626,36 @@ expect(if changed {
 } else {
   "+1 +2 -1 exit -2 "
 })
+
+// The expression result always denotes the current backing of the same slot.
+fn fallback(fail: Bool) {
+  r := acquire(1)
+  r.put(0)
+  r = case helpers.preserving(r, 2, fail) {
+    .Err(_) => r,
+    .Ok(next) => next,
+  }
+  r.probe()
+}
+
+fallback(false)
+expect("+1 +2 -1 live -2 ")
+fallback(true)
+expect("+1 live -1 ")
+
+fn wrong_fallback(fail: Bool) {
+  a := acquire(1)
+  b := acquire(1)
+  a = case helpers.preserving(a, 2, fail) {
+    .Ok(next) => next,
+    .Err(_) => b,
+  }
+}
+
+fn spent_fallback(fail: Bool) {
+  a := acquire(1)
+  a = case helpers.consuming(a, 2, fail) {
+    .Ok(next) => next,
+    .Err(_) => a,
+  }
+}

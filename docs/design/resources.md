@@ -255,11 +255,46 @@ justifies them. The trial recomputes them from linked specialized functions.
 It cannot yet infer ownership through arbitrary collections, swaps or
 recursion, or verify an independently distributed summary.
 
+## Fallible replacement
+
+**Keep the same cleanup position. Describe what happens on error.**
+The [fallible resize trial](resource-experiment.md#fallible-resize)
+tested imported helpers with identical signatures and error values.
+Success always returns the current backing. The remaining question for
+the caller is whether failure leaves the original obligation intact.
+
+| Outcome | What happens to the caller's entry | What the caller may use |
+| --- | --- | --- |
+| `.Ok(next)` | Refresh the entry with `next`, including on reuse | The returned handle. Old aliases require a checked access. |
+| Preserving `.Err(e)` | Leave the entry alone | The original input, including for retry |
+| Consuming `.Err(e)` | Detach the entry because the callee disposed the input | No unchecked access to the old storage |
+
+This lets the compiler accept a useful expression without asking the
+programmer to manipulate cleanup state.
+
+```tw
+r = case helpers.preserving(r, 2, fail) {
+  .Ok(next) => next,
+  .Err(_) => r,
+}
+```
+
+Both arms produce the current value for the same obligation. Replacing
+the helper with its consuming counterpart makes the error arm invalid.
+Substituting another allocation there would change the association and
+is also outside the trial.
+
+Use the existing result tag to choose the cleanup action before the
+arm runs. With `try`, settle the error path before unwinding defers. A
+discarded result still needs this decision. The prototype inserts a match
+in that case. The distinction between preserving and consuming is part
+of the compiler's summary. No ownership bit travels alongside the result.
+
 ## Next decision
 
-Test whether fallible replacement needs a separate summary for each
-outcome. The current trial can join a forwarded input and a successful
-replacement when both return the current backing. It can also recognize
-unconditional consumption on failure. It cannot express a caller that
-retains the old obligation only on `.Err`. Compare that case with an
-otherwise identical consuming API before proposing annotations.
+The trial accepts a direct match or a binding matched once immediately.
+Test whether keeping the new backing in the slot at call completion can
+also support inspecting a stored result later. Try an intervening release,
+a second extraction and a delayed read through a copy. A saved success
+must never reinstall a spent obligation. Keep delayed extraction outside
+the checked subset until those cases have a clear answer.

@@ -165,6 +165,7 @@ fn resolve(ctx: Walk, outcome: Outcome, arms: Vector<AnfMatchArm>, sp: Span, s: 
   found_ok := false
   found_err := false
   err_exits := false
+  err_forwards := false
   for arm, i in arms {
     case arm.pattern {
       .Variant(ty, tag, fields) => {
@@ -184,8 +185,7 @@ fn resolve(ctx: Walk, outcome: Outcome, arms: Vector<AnfMatchArm>, sp: Span, s: 
             _ => return .Err("unsupported success pattern"),
           }
           if arm.body == .Atom(.ALocal(payload)) {
-            // try forwards the payload to its continuation. Only valid
-            // when the other arm exits.
+            // The other arm must exit (try) or forward the same slot.
             joined = .merge(retired)
             value = .Some(owner)
           } else {
@@ -212,10 +212,27 @@ fn resolve(ctx: Walk, outcome: Outcome, arms: Vector<AnfMatchArm>, sp: Span, s: 
           } else {
             retired
           }
-          r := try ctx.walk(arm.body, branch, b, false, false)
-          joined = .merge(r.flow)
-          b = r.build
-          arm.body = r.body
+          fallback := case arm.body {
+            .Atom(a) => branch.fact(a),
+            _ => .None,
+          }
+          case fallback {
+            .Some(current) => {
+              if current.stale {
+                return .Err("stale alias")
+              }
+              if current != owner {
+                return .Err("wrong slot")
+              }
+              err_forwards = true
+            },
+            .None => {
+              r := try ctx.walk(arm.body, branch, b, false, false)
+              joined = .merge(r.flow)
+              b = r.build
+              arm.body = r.body
+            },
+          }
           if outcome.failure == .Consume {
             (call, next) := b.fresh(.Void)
             b = next
@@ -229,7 +246,7 @@ fn resolve(ctx: Walk, outcome: Outcome, arms: Vector<AnfMatchArm>, sp: Span, s: 
     }
     arms[i] = arm
   }
-  if !found_ok or !found_err or value.is_some() and !err_exits {
+  if !found_ok or !found_err or !err_exits and value.is_some() != err_forwards {
     return .Err("ambiguous result join")
   }
   .Ok(.{ arms, flow: joined, build: b, value })
@@ -239,7 +256,6 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
   Block,
   String,
 > {
-  outcome: Outcome? = .None
   bindings: Vector<Binding> = []
   reg := ctx.registry
   for true {
@@ -320,11 +336,26 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                   case kind {
                     .Resize(failure) => {
                       (next, build) := try reg.prepare_match(x, body, sp, b)
-                      body = next
-                      b = build
-                      outcome = .Some(.{ owner: f, failure })
-                      bindings = .append(.{ local: x, op, sp })
-                      continue
+                      case next {
+                        .Let(out, .AMatch(subject, arms), at, tail_body) => {
+                          if uses(tail_body, x) or arms.any(fn(a) { uses(a.body, x) }) {
+                            return .Err("stored resize result")
+                          }
+                          r := try ctx.resolve(.{ owner: f, failure }, arms, at, s, build)
+                          s = r.flow
+                          b = r.build
+                          case r.value {
+                            .Some(current) => s.values[out.id] = current,
+                            .None => {},
+                          }
+                          bindings = .append(.{ local: x, op, sp }).append(
+                            .{ local: out, op: .AMatch(subject, r.arms), sp: at },
+                          )
+                          body = tail_body
+                          continue
+                        },
+                        _ => return .Err("missing result match"),
+                      }
                     },
                     _ => {},
                   }
@@ -457,27 +488,6 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
             }
           },
           .AMatch(subject, arms) => {
-            case outcome {
-              .Some(pending) => {
-                case subject {
-                  .ALocal(id) => if uses(body, id) or arms.any(fn(a) { uses(a.body, id) }) {
-                    return .Err("stored resize result")
-                  },
-                  _ => return .Err("unexpected result subject"),
-                }
-                r := try ctx.resolve(pending, arms, sp, s, b)
-                s = r.flow
-                b = r.build
-                case r.value {
-                  .Some(f) => s.values[x.id] = f,
-                  .None => {},
-                }
-                bindings = .append(.{ local: x, op: .AMatch(subject, r.arms), sp })
-                outcome = .None
-                continue
-              },
-              .None => {},
-            }
             if tracked.len() > 0 {
               return .Err("resource pattern")
             }
@@ -610,6 +620,7 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry, env: ResolvedEnv, edit: Ed
     "wildcard",
     "depends_on_failure",
     "fallible_encode",
+    "fallback",
     "rebound",
     "propagate",
     "matched",
@@ -666,6 +677,8 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry, env: ResolvedEnv, edit: Ed
   rejected := [
     ("stale_after_try", "stale alias"),
     ("stale_after_join", "stale alias"),
+    ("wrong_fallback", "wrong slot"),
+    ("spent_fallback", "stale alias"),
     ("stale_success", "stale alias"),
     ("stale_error", "stale alias"),
     ("unresolved", "unknown call"),

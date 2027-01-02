@@ -124,7 +124,21 @@ compares the same callers with and without inferred helper summaries.
 | Move reserve into a record method | Accept a returned update of the original field. Reject losing the replacement or switching slots. |
 | Change an imported helper from prefix to growth without changing its signature | Reject an unconditional read of the old input. Allow probing it and using the returned backing. |
 | Hide an acquisition in a helper that discards it | Reject the caller until the helper itself has a cleanup plan. |
-| Return the current backing on both success and simulated failure | Keep one responsibility. Repeat with a real error payload in the next trial. |
+| Return the current backing on both success and simulated failure | Keep one responsibility. Compare with the outcome-specific cases below. |
+
+## Fallible replacement controls
+
+The [boot experiment](resource-experiment.md#fallible-resize) checks
+these cases with the same result type and error code.
+
+| Scenario | Expected outcome |
+| --- | --- |
+| Switch an imported helper from preserving to consuming on failure | Invalidate any caller that uses the original unconditionally on error. Check ordering against an intervening defer. |
+| Use `try` inside the encoder loop | Update the slot on success. On error settle the original obligation before leaving the loop and function. |
+| Ignore success or match `.Ok(_)` | Keep the new allocation registered for cleanup, even without a payload name. |
+| Rebind only on success, or return the original as fallback | Accept when failure preserves the same obligation. An older alias remains potentially stale. |
+| Retry after an error | Permit retry only with the preserved input. Reject a helper whose identical error can mean either state. |
+| Match a named result once immediately, then try matching twice | Accept the first program. Reject repeated extraction in the trial. |
 
 ## How to use the results
 
