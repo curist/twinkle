@@ -3,7 +3,8 @@
 ## Brief for the agent
 
 Improve Twinkle's [direct native code generator](../plans/machine-code.md) on arm64
-macOS. **Aim to beat LLVM `-O2` on execution time while keeping `twk run` fast.**
+macOS. **Prioritize the time it takes the generated compiler to build itself.**
+Keep `twk run` fast and track progress against LLVM `-O2` on other programs.
 Preserve the behavior of Twinkle programs.
 
 Choose where to start and how to work. The [compiler architecture itself](#experimenting-with-the-pipeline)
@@ -106,6 +107,21 @@ alone says little about execution time. A switch in an experiment driver
 is enough to compare alternatives without adding a production CLI option.
 
 ## Performance goal
+
+Select parents by repeatable self-compilation time on the same compiler source.
+Measure the native rebuild used by `make iterate` with a warm object cache
+and the build to Wasm separately. Report the target, thread count, cache
+state and output validation for each. Native builds include C emission and
+linking even when every object is cached. Use `--verbose` to check how many
+files were compiled. Measure cold builds separately if relevant.
+
+Use typechecking and phase timings to explain where time goes. Counts of
+retired instructions and cycles help diagnose a change under varying load.
+If parent timings overlap heavily, keep the result provisional. AWFY and
+other workloads guard against regressions. An AWFY win alone does not
+justify a new parent.
+
+### Broader comparison with LLVM
 
 Use the same Twinkle sources through the direct generator and through Twinkle's
 C backend with Clang at `-O2`, including normal inlining. Pin the source revision,

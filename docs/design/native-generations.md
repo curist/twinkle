@@ -137,7 +137,8 @@ that revision unchanged before attributing any gain.
 
 ## Count instructions between rounds
 
-Use the same AWFY harness and compiler source throughout a series. Record
+Lead each round with the [self-build comparison](native-policies.md#performance-goal).
+Use the same compiler source and AWFY harness throughout a series. Record
 absolute counts and changes from the actual parent. At a milestone also
 compare with round zero. Keep the two kinds of counts separate.
 
