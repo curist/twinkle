@@ -2,19 +2,30 @@
 // have one incoming region (argument zero) or acquire one and return it.
 // Unknown effects, escapes and unresolved cycles get no summary.
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom}
-use compiler.mono_type.{MonoType}
+use compiler.core_ir.{FieldId}
+use compiler.mono_type.{MonoType, TypeId}
 
 pub type Access = { Full, BorrowedPrefix, OwnedPrefix }
 
-pub type Effect = { Plain, Acquire(Access), Forward, Borrow, Read, CheckedRead, Replace, Release }
+pub type Effect = {
+  Plain,
+  Acquire(Access),
+  Forward,
+  Borrow,
+  Read,
+  CheckedRead,
+  Replace,
+  Field(FieldId, TypeId),
+  Release,
+}
 
 type Source = { Empty, Input, New, Replaced, Spent }
 
-type Value = { Other, Whole, Prefix, Unavailable }
+type Value = { Other, Whole, Prefix, Container, Updated, Unavailable }
 
-type State = .{ source: Source, locals: Dict<Int, Value> }
+type State = .{ source: Source, path: Effect?, locals: Dict<Int, Value> }
 
-type Known = .{ calls: Dict<Int, Effect>, region: MonoType }
+type Known = .{ calls: Dict<Int, Effect>, region: MonoType, types: Dict<Int, MonoType> }
 
 fn lookup(s: State, a: Atom) Value {
   case a {
@@ -28,6 +39,8 @@ fn lookup(s: State, a: Atom) Value {
 
 fn finish(s: State, result: Value) Effect? {
   case result {
+    .Container => .None,
+    .Updated => s.path,
     .Unavailable => .None,
     .Other => case s.source {
       .Empty => .Some(.Plain),
@@ -71,6 +84,32 @@ fn infer(k: Known, body: AnfExpr, s: State) Effect? {
         result := Value.Other
         case op {
           .AInit(a) => result = s.lookup(a),
+          // Track a single projection from the input record. An update
+          // must put the new backing into precisely that same field.
+          .ARecordGet(base, field, ty) => {
+            if k.types.get(x.id) != .Some(k.region)
+              or s.lookup(base) != .Container
+              or s.path.is_some() {
+              return .None
+            }
+            s.path = .Some(.Field(field, ty))
+            result = .Whole
+          },
+          .ARecordUpdate(base, field, value, ty) => {
+            if s.lookup(base) != .Container
+              or s.path != .Some(.Field(field, ty))
+              or s.source != .Replaced
+              or s.lookup(value) != .Whole {
+              return .None
+            }
+            result = .Updated
+          },
+          .AAssign(dest, value) => {
+            if s.lookup(.ALocal(dest)) != .Container or s.lookup(value) != .Updated {
+              return .None
+            }
+            s.locals[dest.id] = .Updated
+          },
           .AIf(test, yes, no) => {
             // Tail branches only. A continuation needs a richer join.
             if s.lookup(test) != .Other or rest != .Atom(.ALocal(x)) {
@@ -106,6 +145,7 @@ fn infer(k: Known, body: AnfExpr, s: State) Effect? {
                   return .None
                 }
                 case effect {
+                  .Field(_, _) => return .None,
                   .Forward => result = arg,
                   .Borrow => result = .Prefix,
                   .Read => {},
@@ -115,7 +155,9 @@ fn infer(k: Known, body: AnfExpr, s: State) Effect? {
                       return .None
                     }
                     for local in s.locals.keys() {
-                      s.locals[local] = .Unavailable
+                      if s.locals.get(local) != .Some(.Container) {
+                        s.locals[local] = .Unavailable
+                      }
                     }
                     if effect == .Replace {
                       s.source = .Replaced
@@ -145,7 +187,7 @@ fn infer(k: Known, body: AnfExpr, s: State) Effect? {
 }
 
 fn summary(k: Known, f: AnfFunctionDef) Effect? {
-  s := State.{ source: .Empty, locals: Dict.new() }
+  s := State.{ source: .Empty, path: .None, locals: Dict.new() }
   for p, i in f.params {
     if p.ty == k.region {
       if i != 0 {
@@ -154,9 +196,14 @@ fn summary(k: Known, f: AnfFunctionDef) Effect? {
       s.source = .Input
       s.locals[p.local.id] = .Whole
     } else if p.ty != .Int and p.ty != .Bool {
-      return .None
+      if i != 0 or p.ty != f.return_ty {
+        return .None
+      }
+      s.source = .Input
+      s.locals[p.local.id] = .Container
     }
   }
+  k.types = f.op_result_mono
   effect := try k.infer(f.body, s)
 
   // A region must have a known origin even if a future rule misses a use.
@@ -176,7 +223,7 @@ fn summary(k: Known, f: AnfFunctionDef) Effect? {
 // Recompute on linked, specialized bodies for every compilation. The module
 // selects the trial boundary. No function in it is registered by name.
 pub fn extend(m: AnfModule, calls: Dict<Int, Effect>, region: MonoType) Dict<Int, Effect> {
-  k := Known.{ calls, region }
+  k := Known.{ calls, region, types: Dict.new() }
   helpers := m.functions.filter(fn(f) { f.name.starts_with("helpers::") })
   for true {
     before := k.calls.len()

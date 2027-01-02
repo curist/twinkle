@@ -257,7 +257,8 @@ target/twk run boot/experiments/resources/main.tw
 The [fixture](../../experiments/resources/boot/fixture.tw) is input to
 the driver. Running it directly bypasses the transformation. The driver
 uses the existing parser, compiler, optimizer and Wasm backend. No
-production compiler path enables these rules.
+production compiler path enables these rules. The same command runs the
+[cross-module comparison](#inference-across-modules) below.
 
 ### What changed between the experiments
 
@@ -268,12 +269,12 @@ fixture the caller writes ordinary field rebinding.
 ```tw
 w := WasmBuf.{ buf: acquire(8), len: 0 }
 for w.len < 257 {
-  w.buf = reserve(w.buf, w.len + 1)
-  put(w.buf, w.len)
+  w.buf = .reserve(w.len + 1)
+  w.buf.put(w.len)
   w.len = .inc()
 }
-defer inspect(w.buf)
-prefix(w.buf, w.len)
+defer w.buf.inspect()
+w.buf.prefix(w.len)
 ```
 
 The [pass](../../boot/experiments/resources/trial.tw) works on unoptimized
@@ -358,12 +359,93 @@ operation accepts a possibly stale handle and checks the token before a
 load. It returns no authority. That distinction lets aliases remain useful
 without making every call safe by default.
 
+## Inference across modules
+
+**More safe programs passed without marking the helpers.** The driver
+first checks each new client with the original explicit summaries. It
+requires an unknown-call rejection. It then infers summaries from the
+same unoptimized, specialized ANF and rechecks the same clients. Both
+the original and edited import graphs run through both Wasm paths.
+
+The [provider](../../experiments/resources/boot/provider.tw) owns the
+opaque region and its primitive operations. Their summaries are still
+trusted. The [helpers](../../experiments/resources/boot/helpers.tw)
+are ordinary Twinkle. The [analysis](../../boot/experiments/resources/summaries.tw)
+selects that module for inference and revisits unresolved functions
+until it learns no new effects. It does not register individual helper
+names. The tests separately assert the effects of the functions edited
+in memory.
+
+| Previously unknown call | What the body establishes | Observed result |
+| --- | --- | --- |
+| `make`, `identity<T>`, `read`, `copy` | Specializing identity for a region preserves its origin. The factory returns a fresh region. Reading and copying leave cleanup with the caller. | A copied vector retained its bytes after growth and final release. Forwarding another acquisition into the first slot was rejected. |
+| `shorter` and `small` | A prefix of the input borrows. A prefix of a new local allocation carries cleanup for its original backing. | Borrowed disposal and owned-prefix resize were rejected. The owned prefix released its full backing. |
+| `retry` | One tail branch forwards the input and the other may replace it. On both exits the returned region is current. | The simulated failure left the original readable and the next attempt grew it. This uses a normal return on both edges. No error payload carries the ownership decision. |
+| `finish` | The callee consumes even when returning `None`. | The trace was `+3 call -3 caller`. Reading the old alias afterwards was rejected. |
+| `Writer.grow` | Read a region field, call a known replacement, put the result back into that same field and return the updated record. | The whole-record loop matched the local encoder's bytes. Discarding the replacement or assigning another writer's result was rejected. |
+
+### Whole-record replacement
+
+The inferred field summary records the nominal type and field identities.
+The caller verifies the tracked field, projects the returned backing and
+refreshes its existing slot. No slot crosses the helper boundary. The
+helper relies on a trusted non-reentrant provider for the actual growth.
+
+```tw
+pub fn grow(w: Writer, needed: Int) Writer {
+  w.buf = resized(w.buf, needed)
+  w
+}
+```
+
+The loop calls `w = .grow(w.len + 1)`. It retains a saved alias across
+growth, checks that it expired and verifies the current backing is live.
+The pass requires the updated record on return. Returning the old record
+would leave the slot targeting released storage.
+
+### A signature-preserving edit
+
+The driver reuses the compiler query store and edits only the in-memory
+body of `helpers.policy`, from `shorter(r, n)` to `resized(r, 3)`.
+Both branches of the experiment start with an initialized allocation of
+capacity 2. The inferred effect changes from borrow to replacement in
+both `policy` and its caller `forward_policy`.
+
+* The compile-only client `borrowed` reads the original unconditionally.
+  It passes before the edit and fails with a stale-alias diagnostic after it.
+* The unchanged client `use_result` inspects the result and probes the
+  original through the token. Before the edit its trace is
+  `+2 read live -2`. Afterwards it is `+2 +4 -2 read expired -4`.
+  The driver supplies the expected variant to the guest assertions.
+
+This exercises real imports and rebuilding with a warm compiler cache.
+Summaries are recomputed over linked bodies each time. There is no
+serialized summary, separate binary interface or proof that the same
+analysis works without the imported bodies.
+
+### Where inference stops
+
+The analysis follows one origin from the first parameter or a new
+allocation. It handles direct calls, local aliases, a single projected
+field and compatible tail branches. It assumes accepted helpers need
+no local cleanup insertion. A lost acquisition, return after release,
+incompatible fresh and input branches, indirect call or unresolved cycle
+gets no usable summary. The driver rejects clients that need one.
+
+Review identified a hole where a global could appear independent merely
+because it had no tracked local. Global values now fail inference. A
+harmless global cell exercises this control. Region results also require
+a recognized origin. These restrictions reject some valid programs.
+The helper module is a selected test boundary. Unselected functions,
+module initialization and trusted provider implementations have no
+general checking guarantee.
+
 ### Next experiment
 
-Move the replacement helper across a module boundary. Preserve explicit
-summaries through specialization and check that a changed provider cannot
-silently change the caller's cleanup on failure. Compare retryable resize
-with unconditional consumption. Measure how often the compiler can skip
-slot allocation or refresh while keeping the same exit traces. Broader
-inference, native lowering, full encoder migration and worker publication
-remain open.
+Try a real `Result`-returning resize. On failure, one implementation
+should preserve the input for retry and another should consume it.
+Require the caller to handle the appropriate obligation after `try` and
+explicit matching, including a discarded result. Retain the changed-body
+test with the same signature. This would establish whether a summary per
+outcome is necessary. Multiple independent inputs, arbitrary swaps,
+recursive inference, native lowering and worker publication remain open.

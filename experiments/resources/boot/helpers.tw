@@ -74,3 +74,15 @@ pub fn from_global() Cell<Int> {
 pub fn small() provider.Region {
   shorter(make(4), 1)
 }
+
+pub type Writer = .{ len: Int, buf: provider.Region }
+
+pub fn grow(w: Writer, needed: Int) Writer {
+  w.buf = resized(w.buf, needed)
+  w
+}
+
+pub fn lost_update(w: Writer, needed: Int) Writer {
+  _ := resized(w.buf, needed)
+  w
+}

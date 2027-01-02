@@ -373,3 +373,33 @@ fn resize_short() {
   s.reserve(5)
   {}
 }
+
+fn whole_record() Vector<Byte> {
+  w := helpers.Writer.{ len: 0, buf: acquire(8) }
+  saved := w.buf
+  for w.len < 257 {
+    w = .grow(w.len + 1)
+    w.buf.put(w.len)
+    w.len = .inc()
+  }
+  saved.probe()
+  w.buf.probe()
+  w.buf.prefix(w.len).bytes()
+}
+
+if whole_record() != xs {
+  error("record helper changed bytes")
+}
+expect("+8 +16 -8 +32 -16 +64 -32 +128 -64 +256 -128 +512 -256 expired live -512 ")
+
+fn lost_record() {
+  w := helpers.Writer.{ len: 0, buf: acquire(1) }
+  w = .lost_update(1)
+  w.buf.inspect()
+}
+
+fn wrong_record() {
+  w := helpers.Writer.{ len: 0, buf: acquire(1) }
+  other := helpers.Writer.{ len: 0, buf: acquire(1) }
+  w = other.grow(1)
+}

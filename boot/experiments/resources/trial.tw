@@ -20,6 +20,7 @@ type Registry = .{
   detach: FuncId,
   refresh: FuncId,
   slot_type: MonoType,
+  region: MonoType,
 }
 
 type Fact = .{ slot: LocalId, field: Int?, stale: Bool, access: Access }
@@ -134,7 +135,11 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
             },
             .Some(kind) => {
               f := try s.fact(args[0]).ok_or("missing acquisition")
-              if f.field.is_some() or tracked.len() != 1 {
+              expected: Int? = case kind {
+                .Field(field, _) => .Some(field.id),
+                _ => .None,
+              }
+              if f.field != expected or tracked.len() != 1 {
                 return .Err("ambiguous argument")
               }
               case kind {
@@ -152,17 +157,31 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                   if f.access == .BorrowedPrefix {
                     return .Err("borrow cannot consume")
                   }
-                  if kind == .Replace and f.access != .Full {
+                  if kind != .Release and f.access != .Full {
                     return .Err("resize of prefix")
                   }
                   s = .invalidate(f.slot)
                   (call, b1) := b.fresh(.Void)
                   b = b1
-                  if kind == .Replace {
+                  if kind != .Release {
                     value = .Some(f)
-                    after = [
-                      .{ local: call, op: effect(reg.refresh, [.ALocal(f.slot), .ALocal(x)]), sp },
-                    ]
+                    backing := x
+                    case kind {
+                      .Field(field, ty) => {
+                        (local, b2) := b.fresh(reg.region)
+                        b = b2
+                        after = .append(.{ local, op: .ARecordGet(.ALocal(x), field, ty), sp })
+                        backing = local
+                      },
+                      _ => {},
+                    }
+                    after = .append(
+                      .{
+                        local: call,
+                        op: effect(reg.refresh, [.ALocal(f.slot), .ALocal(backing)]),
+                        sp,
+                      },
+                    )
                   } else {
                     bindings = .append(
                       .{ local: call, op: effect(reg.detach, [.ALocal(f.slot)]), sp },
@@ -374,7 +393,11 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry, edited: Bool) Result<AnfMo
   calls[ids.get("provider::reserve").unwrap().id] = .Replace
   calls[ids.get("provider::dispose").unwrap().id] = .Release
   calls[ids.get("provider::consume").unwrap().id] = .Release
+  provider := try m.functions
+    .find(fn(f) { f.name == "provider::acquire" })
+    .ok_or("missing provider")
   reg := Registry.{
+    region: provider.return_ty,
     calls,
     slot_type,
     watch: ids.get("input::watch").unwrap(),
@@ -384,7 +407,15 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry, edited: Bool) Result<AnfMo
   }
 
   // Measure acceptance against exactly the same ANF before inference.
-  clients := ["borrowed", "use_result", "forwarded", "retried", "consumed", "owned_short"]
+  clients := [
+    "whole_record",
+    "borrowed",
+    "use_result",
+    "forwarded",
+    "retried",
+    "consumed",
+    "owned_short",
+  ]
   for name in clients {
     f := try m.functions.find(fn(f) { f.name == "input::${name}" }).ok_or("missing client")
     case reg.rewrite(f, .None) {
@@ -392,9 +423,6 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry, edited: Bool) Result<AnfMo
       _ => return .Err("unexpected baseline for ${name}"),
     }
   }
-  provider := try m.functions
-    .find(fn(f) { f.name == "provider::acquire" })
-    .ok_or("missing provider")
   reg.calls = summaries.extend(m, calls, provider.return_ty)
 
   // The edit must propagate through another imported wrapper. A missing
@@ -417,6 +445,8 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry, edited: Bool) Result<AnfMo
     ("opaque_global", "unknown call"),
     ("resize_short", "resize of prefix"),
     ("spent", "stale alias"),
+    ("lost_record", "unknown call"),
+    ("wrong_record", "wrong slot"),
     ("wrong_forward", "wrong slot"),
     ("prefix_release", "borrow cannot consume"),
     ("leak", "unknown call"),

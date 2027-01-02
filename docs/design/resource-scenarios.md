@@ -113,6 +113,19 @@ scope and tuple cases. [main.tw](../../experiments/resources/main.tw)
 checks callback invalidation. [encoder.tw](../../experiments/resources/encoder.tw)
 tests repeated updates and the deliberately wrong slot.
 
+## Cross-module controls
+
+The [inference trial](resource-experiment.md#inference-across-modules)
+compares the same callers with and without inferred helper summaries.
+
+| Change | Expected result |
+| --- | --- |
+| Wrap a borrowed prefix in generic identity | Preserve the borrow. Reject disposal through the result. |
+| Move reserve into a record method | Accept a returned update of the original field. Reject losing the replacement or switching slots. |
+| Change an imported helper from prefix to growth without changing its signature | Reject an unconditional read of the old input. Allow probing it and using the returned backing. |
+| Hide an acquisition in a helper that discards it | Reject the caller until the helper itself has a cleanup plan. |
+| Return the current backing on both success and simulated failure | Keep one responsibility. Repeat with a real error payload in the next trial. |
+
 ## How to use the results
 
 For each prototype, record the outcome as **automatic**, **explicit handoff**,

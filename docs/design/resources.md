@@ -7,7 +7,8 @@ encoder, keep the caller's entry across updates and replace its contents
 only on growth.
 
 The [isolated boot trial](resource-experiment.md#boot-compiler-trial)
-supports this protocol for a single resource field in a local record. Today
+supports this protocol for a single resource field, including updates
+through [imported helpers](resource-experiment.md#inference-across-modules). Today
 [`Buffer`](buffer.md) still requires manual cleanup and the
 [specification](../spec.md#defer) defines the exits covered by `defer`.
 The [experiment report](resource-experiment.md) records what ran and how
@@ -234,12 +235,31 @@ It also allocates a slot for straight-line cleanup. These are implementation
 costs to investigate. See the [boot results](resource-experiment.md#boot-compiler-trial)
 for scope preservation, negative controls and the limits of this check.
 
+## What a helper can tell the caller
+
+The [inference experiment](resource-experiment.md#inference-across-modules)
+accepts more ordinary programs without new syntax. Start from reviewed
+provider operations. Follow one resource through a helper body and
+record how the result depends on the input. For example, generic identity
+preserves the original association, even for a borrowed prefix. Returning
+a prefix of a fresh allocation instead transfers the release duty.
+
+A helper may take and return a whole record. For `w = .grow(needed)`
+the pass proves the new backing goes into the same field and returns
+with the record. The caller keeps the cleanup position. When a helper
+changes from borrowing to replacing, callers that assume the old value
+is still live must be checked again even if the type signature is unchanged.
+
+Use these summaries only where the body or an explicit provider promise
+justifies them. The trial recomputes them from linked specialized functions.
+It cannot yet infer ownership through arbitrary collections, swaps or
+recursion, or verify an independently distributed summary.
+
 ## Next decision
 
-Try passing the same record through a separately compiled helper. Keep the
-operation summary explicit. Require the caller to distinguish a borrowed
-result, a replacement of the same field and an independent acquisition.
-Check both retryable and consuming errors. If a summary cannot establish
-which obligation remains on an exit, reject the call or keep it inside a
-trusted wrapper. Compare generated code and retention before extending
-inference or proposing surface syntax.
+Test whether fallible replacement needs a separate summary for each
+outcome. The current trial can join a forwarded input and a successful
+replacement when both return the current backing. It can also recognize
+unconditional consumption on failure. It cannot express a caller that
+retains the old obligation only on `.Err`. Compare that case with an
+otherwise identical consuming API before proposing annotations.
