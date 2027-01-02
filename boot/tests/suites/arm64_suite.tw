@@ -966,6 +966,29 @@ fn test_float_constants_out_of_loops() Result<Void, String> {
   .Ok
 }
 
+// A block that only returns its parameter is put into each way to it, so each way returns its own result.
+fn test_returns_in_place_of_joins() Result<Void, String> {
+  value: FuncDef = .{
+    name: "f",
+    params: [.I64],
+    results: [.I64],
+    locals: [],
+    body: [.LocalGet(0), .I64Const(5), .I64LtS, .If(.Some(.I64), [.LocalGet(0)], [.I64Const(7)])],
+  }
+  found := try instructions_of(value)
+  returns := found.fold(
+    0,
+    fn(n, i) {
+      case i {
+        .Return(_, _) => n + 1,
+        _ => n,
+      }
+    },
+  )
+  try assert.ok(returns >= 2, "each way returns by itself")
+  .Ok
+}
+
 // A product with a power of two is a shift, and the one with two is a sum with itself.
 fn test_products_with_powers_of_two() Result<Void, String> {
   products: Vector<Vector<Instr>> = [
@@ -1361,6 +1384,7 @@ pub fn suite() runner.Suite {
     .test("constants on the right of a comparison", test_constants_on_the_right)
     .test("no saves when nobody gives them back", test_never_returns_without_saves)
     .test("float constants out of loops", test_float_constants_out_of_loops)
+    .test("returns in place of joins", test_returns_in_place_of_joins)
     .test("products with powers of two", test_products_with_powers_of_two)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)

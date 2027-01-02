@@ -42,6 +42,7 @@ type Choosing = .{
 }
 
 pub fn select(f: Function) Result<Selected<Instruction>, String> {
+  f = without_return_joins(f)
   f = constants_out_of_loops(f)
   made_by: Vector<Op?> = f.kinds.map(fn(_) { .None })
   for b in f.blocks {
@@ -71,6 +72,70 @@ pub fn select(f: Function) Result<Selected<Instruction>, String> {
   }
   chosen: Selected<Instruction> = .{ name: f.name, classes: c.classes, blocks: blocks.reverse() }
   .Ok(without_copies(without_needless_cuts(chosen), operands, renamed))
+}
+
+/// A block that only returns the values handed to it becomes a return at each of its ways in, so that no way out has to move its result to one place.
+fn without_return_joins(f: Function) Function {
+  n := f.blocks.len()
+  returns: Vector<Vector<Int>?> = Vector.make(n, .None)
+  for b, at in f.blocks {
+    if b.steps.len() > 0 {
+      continue
+    }
+    case b.end {
+      .Return(values) => {
+        found := true
+        indices: Vector<Int> = []
+        for v in values {
+          case b.params.position(fn(p) { p.id == v.id }) {
+            .Some(i) => indices = .append(i),
+            .None => found = false,
+          }
+        }
+        if found {
+          returns[at] = .Some(indices)
+        }
+      },
+      _ => {},
+    }
+  }
+  gone := Vector.make(n, false)
+  for r in 1..n {
+    case returns[r] {
+      .Some(_) => if f.blocks[r].params.len() > 0 {
+        can := true
+        ways := 0
+        for b in f.blocks {
+          for to in b.end.targets() {
+            if to.id == r {
+              ways = .inc()
+              case b.end {
+                .Go(_) => {},
+                _ => can = false,
+              }
+            }
+          }
+        }
+        if can and ways > 0 and ways <= 2 {
+          gone[r] = true
+        }
+      },
+      .None => {},
+    }
+  }
+  f.blocks = collect b in f.blocks {
+    case b.end {
+      .Go(jump) => case returns[jump.to.id] {
+        .Some(indices) => if gone[jump.to.id] {
+          b.end = .Return(indices.map(fn(i) { jump.args[i] }))
+        },
+        .None => {},
+      },
+      _ => {},
+    }
+    b
+  }
+  f.without_blocks(gone)
 }
 
 /// Whether a step makes a float constant, which takes two instructions to make and needs nothing in front of it.

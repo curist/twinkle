@@ -794,10 +794,13 @@ January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was 
 | Float constants moved out of loops | 16.0 | -0.2% | -0.8% | -0.4% | -4.3% |
 | Saved registers take the whole frame with one pair | 14.0 | -0.6% | -2.5% | -0.4% | -1.2% |
 | One saved register takes the frame the same way | 14.0 | -0.0% | -0.3% | -0.1% | -0.0% |
+| A return copied into each way in | 13.5 | -0.6% | -0.2% | -0.6% | -0.2% |
 
 What was not kept:
 - Saving a value at its definition only when its stack slot is read anywhere: every value that the allocator puts on the stack is read back from it on some path, so no code changed. The price is on the ways that never take the register away, which would need the save moved to where the register is given up, not removed.
 - Trying fixed registers before wanted registers for moves: `fib` stayed at 16.0 instructions, compiler instructions rose 0.2% and cycles fell 0.2%, awfy instructions fell 0.2% and cycles rose 0.2%, within noise.
+- Making pure constants and calculations before a call they follow: `fib` fell from 13.5 to 13.0 instructions by moving `n - 2` before the first call, but compiler cycles rose 0.2% and awfy cycles rose 1.5% with 0.8% more instructions.
+- Duplicating every block that only returns into every way in: it raised the compiler's code by 170 KB and awfy cycles by 0.8%, though instructions fell 0.5% in the compiler and 0.2% in awfy. Only return blocks with parameters and at most two ways in stay, which shrank code growth to 35 KB in the compiler and 1 KB in awfy and lowered cycles in both.
 - Moving every constant out of loops: register pressure added 1.8% instructions to the compiler and 3.4% cycles to awfy. Moving only numbers that take more than one instruction also raised cycles (compiler +0.3%, awfy +0.9%). Float constants alone helped, so only those stay.
 - Functions that never give back saved registers are 136 bytes shorter in the compiler's code and 48 bytes shorter in `awfy`; their cycles and instructions do not change, since they only run on the ways out.
 
