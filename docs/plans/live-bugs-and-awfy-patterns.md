@@ -641,10 +641,9 @@ variables had when they were created, as they already did inside functions; use 
 where a closure should see later changes.
 
 Named functions still read the module's variables when they run, and so do the closures
-they create.
-
-Still open: #35 (capture of top-level variables by closures in named functions), #36 (importers updating
-imported values; writes to a module variable inside a named function with no effect), #75 (argument order).
+they create. The rest of this task is done: closures and named functions capture top-level variables as the spec
+says, an importer cannot rebind an imported value, writes to a module variable inside a named function are errors,
+and arguments are read left to right.
 
 ## Task 22: A `defer` in a bare block runs at function exit
 
@@ -713,8 +712,8 @@ operation from linking on. A module that binds a name both with and without an a
 could check functions against the wrong type. And `k = error("..")` on a captured or
 returned variable failed to compile.
 
-Still open: #76 (rebinding an exported name), #77 (a record field set from a top-level vector rejected by the
-backend verifier), #78 (a top-level annotated `error` fails to compile).
+The rest is fixed too: an exported name cannot be bound twice, vectors are stored flat always, and a top-level
+annotated `error` compiles.
 
 Release note: a named function that reads a top-level variable now always sees the
 variable's current value; before, a call made ahead of a later rebinding read 0 or
@@ -1337,4 +1336,5 @@ file, even with type errors in it.
 
 ## Noted for later
 
-Open: #79, #80, #81, #35, #82.
+Open: #81 (joining vectors past 2^31 - 1 overflows the length) and #82 (a library exporting `pub x` next to
+`pub fn __get_x` emits one name twice).

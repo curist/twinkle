@@ -133,7 +133,3 @@ Most of these were wrong or lost silently in 0.20.0.
   a wrong value. Boot source does not need it, and the rule would need most of the boot checker's inference
   of open types in stage0.
 - Stage0 does not accept a top-level name that is bound again with another type.
-
-## Left to look into
-
-Open: #38.

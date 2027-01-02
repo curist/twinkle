@@ -9,8 +9,7 @@ says which of it comes first, and what each document explains.
 2. #2 tidy-tools: clean up `tools/` and move `boot/` to `src/`
 3. #3 One complete run over everything, with Linux; then `main` moves there
 4. #4 int-overflow: build the merged table and run the full checks
-5. #5 plain-machine-code: finish the machine-code steps, measuring each step alone
-6. #6 Release 0.24.0: publish the npm package and grammar 0.3.0, then pin the published seed
+5. #6 Release 0.24.0: publish the npm package and grammar 0.3.0, then pin the published seed
 
 ## Documents
 
