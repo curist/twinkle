@@ -43,8 +43,6 @@ fn frame_at(offset: Int) Frame {
   }
 }
 
-source_root: String = own_folder.of("symbolicate")
-
 pub fn suite() runner.Suite {
   runner
     .suite("symbolicate")
@@ -63,6 +61,7 @@ pub fn suite() runner.Suite {
     .test(
       "line_of_file reads one line under source_root, and nothing from a missing or shorter file",
       fn() {
+        source_root := own_folder.of("symbolicate")
         case fs.mkdirp(source_root) {
           .Ok(_) => {},
           .Err(_) => return .Err("failed to create fixture root"),

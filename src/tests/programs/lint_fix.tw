@@ -17,13 +17,13 @@ use tests.helpers.programs
 // The name and the source of each module. The first one is the entry.
 type Program = Vector<(String, String)>
 
-root: String = own_folder.of("lint_fix")
-
 fn path_of(name: String) String {
+  root := own_folder.of("lint_fix")
   "${root}/${name}.tw"
 }
 
 fn analyzed(program: Program, store: cache.Store) analyze.ModuleResult {
+  root := own_folder.of("lint_fix")
   docs := collect (name, text) in program {
     overlay.OverlayDocument.{ identity: identity.from_path(path_of(name)), text, version: .Some(1) }
   }
