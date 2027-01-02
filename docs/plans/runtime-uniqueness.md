@@ -608,7 +608,7 @@ without `Dict` and record decisions and variant specialization as well. The gene
 was checked to differ as intended. The machine was loaded, so ratios are of the fastest
 of several interleaved runs, and small ones mean little.
 
-**`Dict`: next to nothing.** `boot/bench/dict_record_updates_bench.tw` builds, counts,
+**`Dict`: next to nothing.** `src/bench/dict_record_updates_bench.tw` builds, counts,
 passes through helpers and records, and keeps snapshots. Without in-place writes these take
 0.97x to 1.09x of today, and inserting with removing 1.27x. Building 200000 keys is equal,
 and overwriting in a dict of 100000 is faster without them. The reason is in the runtime:
@@ -953,7 +953,7 @@ programs is not possible without boxes. Leaving `NaN` out, no difference was fou
 All static passes that use ownership facts are off for flat storage. Median, with the range in
 brackets. Ratios are to today, on the same machine in interleaved runs.
 
-`boot/bench/vector_element_types_bench.tw` runs the same loops for each type, on 10,000 elements.
+`src/bench/vector_element_types_bench.tw` runs the same loops for each type, on 10,000 elements.
 Five runs, load average 13 falling to 9:
 
 | Form (ms) | `Int` today | `Int` flat | `Float` today | `Float` flat | `Byte` today | `Byte` flat |
@@ -970,7 +970,7 @@ Five runs, load average 13 falling to 9:
 After the third step the forms without an append took 12 to 25 ms for `Float` and `Byte`. The worst
 case against today is `Int` with an append before each write, 1.11x with overlapping ranges.
 
-`boot/bench/string_bytes_bench.tw`, seven runs, load average 7 to 8:
+`src/bench/string_bytes_bench.tw`, seven runs, load average 7 to 8:
 
 | Case (ms) | Today | After the third step | Now | Ratio |
 | --- | --- | --- | --- | --- |
@@ -1231,7 +1231,7 @@ about 120 today, because the deleted passes ran out of stack first.
   function does not depend on unrelated code.
 - 192 programs that read or write out of bounds stop alike under both, message included. Library
   exports give the same values to JavaScript.
-- What 124 fixtures print under today's compiler is recorded in `boot/tests/fixtures/expected_output.txt`,
+- What 124 fixtures print under today's compiler is recorded in `src/tests/fixtures/expected_output.txt`,
   and the suite compares it.
 - The verifier now also rejects a call that takes a vector in the wrong form.
 
@@ -1337,7 +1337,7 @@ builder regions, without either. Interleaved runs, load 4 to 8.
 | Compiler builds itself | within noise | within noise | within noise |
 
 `storage` (0.90x to 1.06x) and the string benchmark were too noisy to tell. The first three and the
-compiler itself hardly use these regions, so `boot/bench/accumulator_loops_bench.tw` has the loops
+compiler itself hardly use these regions, so `src/bench/accumulator_loops_bench.tw` has the loops
 that they exist for.
 
 - **Builder regions** (1,445 lines) are needed. Without them a string built in a loop takes

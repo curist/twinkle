@@ -2,7 +2,7 @@
 """That a record with one field costs nothing natively: a program makes as many objects with `type Address = .{ at: Int }`
 as with a plain number.
 
-    tools/native/one_field_check.py              all programs of boot/tests/fixtures/one_field/addresses
+    tools/native/one_field_check.py              all programs of src/tests/fixtures/one_field/addresses
     tools/native/one_field_check.py NAME ...     some of them
 
 The programs differ only in their first lines, so this script makes the one with numbers itself. Both have to print the
@@ -18,8 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from check import HERE, ON_NODE, ROOT, jobs, outcome
 
-FOLDER = f'{ROOT}/boot/tests/fixtures/one_field/addresses'
-# What only the lines at the start know, as in boot/tests/suites/one_field_suite.tw.
+FOLDER = f'{ROOT}/src/tests/fixtures/one_field/addresses'
+# What only the lines at the start know, as in src/tests/suites/one_field_suite.tw.
 WITH_NUMBERS = {'type Address = .{ at: Int }\n': 'type Address = Int\n', '  .{ at: n }\n': '  n\n', '  a.at\n': '  a\n'}
 
 

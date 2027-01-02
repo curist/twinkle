@@ -1,4 +1,4 @@
-// What the functions around those of C libraries share. boot/compiler/codegen/c/c_calls.tw writes them.
+// What the functions around those of C libraries share. src/compiler/codegen/c/c_calls.tw writes them.
 //
 // C never gets the address of an object: a text is copied, the address of a `Buffer` is in the linear
 // memory, and a pointer from C is in an object of its own, since the collector could take a bare address

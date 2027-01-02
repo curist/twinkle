@@ -4,7 +4,7 @@ use @std.fs
 use @std.proc
 
 // Folders of the repository, and one that does not exist.
-for folder in ["boot/collector", "boot/prelude/signatures", "no/such/folder"] {
+for folder in ["src/collector", "src/prelude/signatures", "no/such/folder"] {
   case fs.list_dir(folder) {
     .Ok(entries) => {
       names := entries
@@ -18,7 +18,7 @@ for folder in ["boot/collector", "boot/prelude/signatures", "no/such/folder"] {
   }
 }
 
-for file in ["twinkle.toml", "boot/prelude/int.tw", "no/such/file", "boot"] {
+for file in ["twinkle.toml", "src/prelude/int.tw", "no/such/file", "src"] {
   text := case fs.read_text(file) {
     .Ok(text) => "${text.len()} ${text.lines().len()}",
     .Err(e) => "${e}",

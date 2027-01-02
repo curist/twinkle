@@ -1,7 +1,7 @@
 /target
 
-boot/tests/*.wasm
-boot/lib/module/core_lib.tw
+src/tests/*.wasm
+src/lib/module/core_lib.tw
 
 # boot.wasm staged next to web.mjs for local playground dev (make playground-dev);
 # the published package ships it flattened beside web.mjs instead.

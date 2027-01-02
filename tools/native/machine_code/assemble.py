@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""boot/tests/fixtures/arm64_words.txt: instructions of arm64, each with its word as the assembler of clang gives it.
+"""src/tests/fixtures/arm64_words.txt: instructions of arm64, each with its word as the assembler of clang gives it.
 
     tools/native/machine_code/assemble.py            says whether the file is right
     tools/native/machine_code/assemble.py --write    writes the words again
@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILE = os.path.normpath(f'{HERE}/../../../boot/tests/fixtures/arm64_words.txt')
+FILE = os.path.normpath(f'{HERE}/../../../src/tests/fixtures/arm64_words.txt')
 
 
 def assembled(instructions):

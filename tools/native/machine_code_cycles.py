@@ -25,7 +25,7 @@ sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
 
 FOLDER = f'{ROOT}/target/machine_code_cycles'
-MAIN = f'{FOLDER}/source/boot/main.tw'
+MAIN = f'{FOLDER}/source/src/main.tw'
 BENCHMARKS = f'{FOLDER}/source/examples/performance/native'
 SOURCES = {'compiler': MAIN, **{name: f'{BENCHMARKS}/{name}.tw' for name in benchmarks.PROGRAMS}}
 CASES = ['bubble', 'mandelbrot', 'sieve', 'list', 'queens', 'permute', 'towers', 'bounce', 'storage', 'nbody', 'json']
@@ -36,14 +36,14 @@ EACH = {**{case: ('awfy', [case]) for case in CASES}, **{name: (name, []) for na
 
 def keep(twk, name):
     if not os.path.exists(f'{FOLDER}/source'):
-        for part in ('boot', 'examples'):
+        for part in ('src', 'examples'):
             shutil.copytree(f'{ROOT}/{part}', f'{FOLDER}/source/{part}', dirs_exist_ok=True)
         shutil.copy(f'{ROOT}/twinkle.toml', f'{FOLDER}/source')
     # Code and runtime fit each other, so each version has its own.
     os.makedirs(f'{FOLDER}/{name}/files', exist_ok=True)
     os.replace(build_loader(twk, f'{FOLDER}/{name}/files', '-DTW_THREADS=1'), f'{FOLDER}/{name}/loader')
     make = f'{FOLDER}/{name}/make'
-    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/make_whole_program.tw', '-o', make, '--strip-debug'], check=True, env={**os.environ, 'TWK': twk})
+    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/src/tests/make_whole_program.tw', '-o', make, '--strip-debug'], check=True, env={**os.environ, 'TWK': twk})
     for program, source in SOURCES.items():
         subprocess.run([make, source, f'{FOLDER}/{name}/{program}'], check=True)
 

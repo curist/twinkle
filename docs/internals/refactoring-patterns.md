@@ -1,6 +1,6 @@
 # Refactoring Patterns
 
-This note records small compiler-code refactoring patterns that emerged while simplifying `boot/compiler/query/hover.tw`. They are useful when cleaning other boot compiler query and analysis modules.
+This note records small compiler-code refactoring patterns that emerged while simplifying `src/compiler/query/hover.tw`. They are useful when cleaning other boot compiler query and analysis modules.
 
 ## Prefer `try` for required Options
 

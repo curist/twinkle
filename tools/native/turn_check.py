@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns that end although the task could go on (boot/compiler/codegen/c/checks.tw, tools/native/twinkle_turns.h).
+"""Turns that end although the task could go on (src/compiler/codegen/c/checks.tw, tools/native/twinkle_turns.h).
 
     tools/native/turn_check.py [--seeds N] [--programs N]
 

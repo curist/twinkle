@@ -20,29 +20,29 @@ Twinkle is a statically typed programming language targeting WebAssembly GC and 
 ## Development Commands
 
 ### Primary compiler workflow
-The compiler is written in Twinkle in `boot/` (entry `boot/main.tw`); `target/twk` is the standalone
+The compiler is written in Twinkle in `src/` (entry `src/main.tw`); `target/twk` is the standalone
 native CLI built from it. `target/twk` runs programs natively, so an `extern` for JavaScript and
 `proc.run_wasm` are errors there. `tools/twk_on_node.sh` runs the same compiler from
 `target/boot.wasm` on Node, for builds and tests where a program has to run as Wasm.
 
 For routine compiler changes, run `make iterate`. It needs an existing `target/twk`; if there is
 none, run `make build` first. `make iterate` builds a candidate with that compiler, lints
-`boot/main.tw` with the candidate, runs the fast test set with it, and promotes the candidate to
+`src/main.tw` with the candidate, runs the fast test set with it, and promotes the candidate to
 `target/twk` only when all pass. If a step fails, `target/twk` stays as it was, and the script
 points to `make build` for a rebuild from the seed.
 ```bash
 make iterate
 
-target/twk build boot/main.tw -o /tmp/boot.wasm
-target/twk ir boot/main.tw --opt
-target/twk run boot/tests/main.tw
-target/twk test boot/lib            # test blocks of a folder or file
+target/twk build src/main.tw -o /tmp/boot.wasm
+target/twk ir src/main.tw --opt
+target/twk run src/tests/main.tw
+target/twk test src/lib            # test blocks of a folder or file
 ```
 
 ### Debugging with WAT output
 To emit human-readable WAT instead of binary Wasm, use a `.wat` output path:
 ```bash
-target/twk build boot/main.tw -o /tmp/debug.wat   # full program WAT
+target/twk build src/main.tw -o /tmp/debug.wat   # full program WAT
 target/twk build some/file.tw -o /tmp/debug.wat    # any entry file
 ```
 This is useful for inspecting generated code, tracing Wasm function indices
@@ -50,7 +50,7 @@ from runtime stack traces, and verifying codegen correctness.
 
 To inspect one function without grepping a multi-thousand-line dump, use
 `twk wat`. A function is called `user__$<module>::<name>` there, with the types of a copy in
-`<...>` (see `boot/compiler/symbol_names.tw`), and `--func` matches any part of that:
+`<...>` (see `src/compiler/symbol_names.tw`), and `--func` matches any part of that:
 ```bash
 target/twk wat some/file.tw --func sort_by          # full WAT of matching functions
 target/twk wat some/file.tw --func sort_by --list   # just the matching header lines (find the full name)
@@ -73,15 +73,15 @@ make test TEST=seed         # check how builds start, with stand-ins for the com
 ```
 Builds start from the **seed**: a released version of `@twinkle-lang/twinkle` on npm, named by its
 version and package checksum in `tools/seed.pin`, and kept in `~/.cache/twinkle/seeds` for all
-worktrees. The build fetches it once; after that no network is needed. When the source in `boot/`
+worktrees. The build fetches it once; after that no network is needed. When the source in `src/`
 starts to use a language feature or an `@std` module that the seed does not know, the build says so.
 A new version of the package is released and pinned with `make pin-seed VERSION=...`; use the feature
-in `boot/` only after that release is the seed. See
+in `src/` only after that release is the seed. See
 [docs/design/compiler-architecture.md](docs/design/compiler-architecture.md#where-a-build-starts).
 
 The Rust stage0 compiler has been removed; builds start only from the released npm package. Current
-paths are `boot/` and `tools/`; [docs/plans/tidy-tools.md](docs/plans/tidy-tools.md) describes
-planned tool and path moves (including `boot/` becoming `src/`) that have not happened yet.
+paths are `src/` and `tools/`; [docs/plans/tidy-tools.md](docs/plans/tidy-tools.md) describes
+planned tool and path moves (including `src/` becoming `src/`) that have not happened yet.
 
 ### Update the tree-sitter grammar
 After editing `tree-sitter-twinkle/grammar.js`, regenerate and rebuild:
@@ -97,13 +97,13 @@ The wasm is tracked in git so CI doesn't need Docker.
 
 ### Test
 New tests are written in Twinkle as `test` blocks (`test "name" { ... }`), next to the code or in
-files under `boot/tests/`; `twk test` finds and runs them. Python is only for what a Twinkle program
-cannot do from inside. Older suites remain in `boot/tests/suites` and run through `boot/tests/main.tw`.
+files under `src/tests/`; `twk test` finds and runs them. Python is only for what a Twinkle program
+cannot do from inside. Older suites remain in `src/tests/suites` and run through `src/tests/main.tw`.
 ```bash
-target/twk test boot/tests/language   # test blocks of a folder
+target/twk test src/tests/language   # test blocks of a folder
 target/twk test --file parser         # only tests in files whose path contains the text
 target/twk test --filter span         # only tests whose name contains the text
-target/twk test boot/tests/main.tw    # the suites
+target/twk test src/tests/main.tw    # the suites
 make iterate                          # build candidate, lint, run the fast set, promote
 make test TEST=boot                        # all boot tests (on Node, for tests that need Wasm)
 make test TEST=native                      # native checks (tools/native/run_all.py)
@@ -113,8 +113,8 @@ For a change, run the targeted `target/twk test` path or filter for the code you
 `make iterate` before finishing. Use wider suites when the change warrants them. `make test` runs the
 broad suite, including the boot compiler and JS tests.
 
-The fast set in `make iterate` is `boot/tests/library`, `boot/compiler`, `boot/lib`,
-`boot/tests/language`, `boot/tests/compiler`, and `boot/tests/programs/open_results.tw`.
+The fast set in `make iterate` is `src/tests/library`, `src/compiler`, `src/lib`,
+`src/tests/language`, `src/tests/compiler`, and `src/tests/programs/open_results.tw`.
 
 Linux is verified in GitHub Actions, not here. `make ci` pushes the current branch to
 `origin` and polls the `CI` workflow for that commit; it refuses a dirty tree. The default
@@ -125,7 +125,7 @@ container or emulated Linux run, and none should be added. Only the macOS arm64
 machine-code checks need this machine.
 
 ### Implementation focus
-- The boot compiler in `boot/` is the implementation; put new compiler features, optimizations, and CLI behavior there.
+- The boot compiler in `src/` is the implementation; put new compiler features, optimizations, and CLI behavior there.
 - `target/twk` is the normal compiler for day-to-day work; `tools/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
 
 ### Format Twinkle source
@@ -137,7 +137,7 @@ The formatter is idempotent — running it twice produces no further changes.
 
 After editing a `.tw` file, also run the linter to catch house-rule violations:
 ```bash
-target/twk lint boot/main.tw   # or the relevant entry file
+target/twk lint src/main.tw   # or the relevant entry file
 ```
 The linter is report-only by default; `--explain` prints the rationale for each
 rule that fired.

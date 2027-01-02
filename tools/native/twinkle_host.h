@@ -1,5 +1,5 @@
 // The host functions, in C. They do what tools/js_runtime/runtime.mjs does for Wasm, and
-// boot/compiler/codegen/c/host.tw lists them for the compiler. The program includes this file
+// src/compiler/codegen/c/host.tw lists them for the compiler. The program includes this file
 // after its types, because strings, arrays and results of files are types of the program.
 //
 // Any `tw_new_...` can start a collection. What code that makes objects has to do is in twinkle.h,

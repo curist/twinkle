@@ -54,7 +54,7 @@ def main():
         loader = build_loader(args.twk, folder)
         print('| Millions | Cycles, ours | `-O2` | `-O0` | Instructions, ours | `-O2` | `-O0` |\n| --- | --- | --- | --- | --- | --- | --- |')
         for name in args.names or PROGRAMS:
-            run([args.twk, 'run', f'{ROOT}/boot/tests/make_machine_code_for.tw', folder, f'{HERE}/machine_code/speed_programs.tw', name, str(PROGRAMS[name])])
+            run([args.twk, 'run', f'{ROOT}/src/tests/make_machine_code_for.tw', folder, f'{HERE}/machine_code/speed_programs.tw', name, str(PROGRAMS[name])])
             path = f'{folder}/{name}'
             ways = {'ours': [loader, f'{path}.image', f'{path}.calls', 'all']}
             for level in ('O2', 'O0'):

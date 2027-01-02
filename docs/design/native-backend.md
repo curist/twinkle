@@ -358,11 +358,11 @@ The collector is written in Twinkle and compiled to C with the program. That is 
 - What it needs, raw memory, is also needed for [calling C](#calling-c).
 - The runtime stays in one language.
 
-**The trial was a success.** Marking, and finding free lines, exist in `boot/collector` as ordinary Twinkle, tested on Wasm and natively, there also on a heap of more than 4 GB.
+**The trial was a success.** Marking, and finding free lines, exist in `src/collector` as ordinary Twinkle, tested on Wasm and natively, there also on a heap of more than 4 GB.
 Marking takes between 0.97 and 1.09 of the time of the same algorithm written by hand in C (`tools/native/collector_bench.py`).
 
 **How it gets into a program.** The compiler carries the sources of the collector like those of the prelude. For a C file it compiles and links them as a module of its own
-(`boot/compiler/native_collector.tw`) and writes the functions into the C of the program. So Wasm programs know nothing of it, and no optimization can move a part of it into
+(`src/compiler/native_collector.tw`) and writes the functions into the C of the program. So Wasm programs know nothing of it, and no optimization can move a part of it into
 the program, where the check below would not look. Only `tools/native/twinkle_heap.c` calls it. That is another file for clang, which therefore has to finish every object before
 the next call for memory.
 
@@ -374,8 +374,8 @@ the next call for memory.
 
 - **Raw memory** is a module of the runtime, `twinkle_raw`, that the library reaches with `extern`. A program that tries gets an error. Natively each function is one plain
   load or store.
-- **The check against allocation** (`boot/compiler/codegen/collector_check.tw`) looks at the finished program, after all optimizations. It follows every call from a function in
-  `boot/collector` and rejects instructions that make an object, calls through function values, calls of the host, and reads of variables of a file. The error names the way
+- **The check against allocation** (`src/compiler/codegen/collector_check.tw`) looks at the finished program, after all optimizations. It follows every call from a function in
+  `src/collector` and rejects instructions that make an object, calls through function values, calls of the host, and reads of variables of a file. The error names the way
   there. So a harmless edit cannot break the collector unnoticed.
 - **State is in raw memory**, with a named function for each word. `create` reserves it, so nobody else knows its size.
 - Errors end the program with a number, since a message would be an object. The thread that has one may have the lock that all others wait for, and they stand still. So
@@ -407,7 +407,7 @@ Code that loses the upper half of an address must not go unnoticed:
 ### Memory and its limit
 
 A program has a limit for the memory of its objects: half of the memory of the machine, or `TW_HEAP_MB`. **Addresses and memory are two things.** The heap reserves many times more addresses than the limit,
-which costs nothing, and the limit counts only blocks that have memory (`boot/collector/memory.tw`).
+which costs nothing, and the limit counts only blocks that have memory (`src/collector/memory.tw`).
 
 - A block gets memory when it is used for the first time. When it is empty it keeps it, because the next object can have it, and new memory costs the system time.
 - When new blocks would need more than the limit leaves, empty blocks somewhere else give their memory back. As many as it takes and no more, the last ones in the heap first. A program that
@@ -919,7 +919,7 @@ is to be measured too: V8 may do much of it already, but code that it has not op
 
 ### Runtime functions in C
 
-`boot/compiler/codegen/c/versions.tw` lists the functions of the shared runtime that have a version in C. The emitter only declares these, so
+`src/compiler/codegen/c/versions.tw` lists the functions of the shared runtime that have a version in C. The emitter only declares these, so
 clang rejects a version with other parameters and does not link without one. The compiler's tests see to it that the runtime still has each of them.
 
 - Built: equality and order of strings, and search in them (`tools/native/twinkle_text.h`). `tools/native/text_check.py` compares them with simple loops, for all lengths and positions, and makes mistakes in them on purpose.
@@ -993,7 +993,7 @@ and ordering functions by use come for nothing except build time.
 
 ### `twk build`
 
-`twk build prog.tw --native -o prog` makes a native program. A C compiler is all that it needs, and `twk` itself does the rest, the same way as a native program and on Node (`boot/lib/native`):
+`twk build prog.tw --native -o prog` makes a native program. A C compiler is all that it needs, and `twk` itself does the rest, the same way as a native program and on Node (`src/lib/native`):
 
 - **The C compiler** is the one in `CC`, or else zig, or else clang. If there is none, the error names them.
 - **The runtime** in C is a part of `twk`, like the library. So it always fits the compiler. `TWINKLE_C_RUNTIME` names a folder to take instead, for work on the runtime. See
@@ -1104,9 +1104,9 @@ Each such thing is written in one place, and the other side gets it from there. 
 | --- | --- | --- |
 | Types of the runtime: tasks, channels, pointers | `TW_TYPES_OF_RUNTIME` in `twinkle.h`, one line for each | The compiler does not know them. It counts the types of the program from 0, and `TW_ID` puts these behind. `twinkle_types.h` makes the names and the table for the collector from this list and the one of the program |
 | Places of fields, sizes | The structs | Clang works them out |
-| State of the collector, and what a thread has in it | `boot/collector/heap.tw`, which reserves the memory for both | The runtime gets two addresses, and knows nothing about what is there. `collector_bench.c` calls the functions of `heap.tw` |
+| State of the collector, and what a thread has in it | `src/collector/heap.tw`, which reserves the memory for both | The runtime gets two addresses, and knows nothing about what is there. `collector_bench.c` calls the functions of `heap.tw` |
 | Where the free room for small objects is (`next` and `limit`) | `struct tw_room` in `twinkle.h`, as the code of programs uses it for each object | `twinkle_heap.c` says with each call where the two words are, see `use_range` in `heap.tw` |
-| Functions of the collector | `boot/collector/program.tw` | `twinkle.h` declares them for `twinkle_heap.c`. The C of the collector includes that too, so clang refuses other parameters |
+| Functions of the collector | `src/collector/program.tw` | `twinkle.h` declares them for `twinkle_heap.c`. The C of the collector includes that too, so clang refuses other parameters |
 | Which compiler wrote the C in a folder | A hash of the code of the compiler, made when the library is embedded (`core_lib.sources`) | `--c-files` writes it into `version.txt`, and `twk build DIR --native` refuses any other |
 
 Nothing about versions is in the C, since each version would then compile all files again. A program that is built at once needs no check, because the compiler and its
@@ -1214,30 +1214,30 @@ does no more work. The other ways that were looked at are in [the plan](../plans
 **While building:**
 
 1. The C of a function starts with `#line 1 "twinkle/NAME"`, so clang counts its lines from there, and the text has nothing that depends on other functions.
-   Which line comes from where in Twinkle is in one block of data, `tw_positions` in the file `positions.c`, apart from all functions (`boot/lib/debug/native_positions.tw`).
+   Which line comes from where in Twinkle is in one block of data, `tw_positions` in the file `positions.c`, apart from all functions (`src/lib/debug/native_positions.tw`).
    A copy of a small function in the file of a caller counts the same lines under the same name. Only lines that contain a call have an entry, since nobody can ask for others.
 2. Clang writes assembly, with the line of each instruction and all functions that were put into each other on the way there. `twk` puts a label behind each call and
-   adds a table of them (`boot/compiler/codegen/c/call_table.tw`, read by `boot/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
+   adds a table of them (`src/compiler/codegen/c/call_table.tw`, read by `src/lib/debug/native_calls.tw`). That works on the text, so there is no reader for object files or
    debug data, and nothing that differs between systems but how a section is called. A clang that does not write these calls is refused. A table is named after its file.
    The assembly then becomes an object as a part of a C file that has only one line, `.include`: clang reads that itself, and starts one more process
    for a file of assembly. The objects are the same.
-3. The program that shows the error is linked in, made from `boot/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C once
-   (`boot/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
+3. The program that shows the error is linked in, made from `src/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C once
+   (`src/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
 
 Both blocks are small without having to be unpacked: names share their start with the one before, and positions and calls are steps from the one before
-(`boot/lib/debug/steps.tw`), which mostly need one byte. The section `twinkle.debug` of a Wasm module has the same steps.
+(`src/lib/debug/steps.tw`), which mostly need one byte. The section `twinkle.debug` of a Wasm module has the same steps.
 
 **When a program fails**, the addresses that the calls on the stack return to are noted by following the frame pointers. An error of a task keeps those of its own stack,
 whoever waits for it. Then the renderer runs on a new stack with fresh memory, so it does not matter whether the program has any left. If it fails too, the message
 comes alone.
 
-**What the trace shows**, on both backends (`boot/lib/debug/repeated_calls.tw`): calls that repeat are there once, with how often, also if several functions call each other in turns.
+**What the trace shows**, on both backends (`src/lib/debug/repeated_calls.tw`): calls that repeat are there once, with how often, also if several functions call each other in turns.
 Of a long list the middle is left out, so the innermost calls stay and the outermost ones, which say where it started. V8 gives at most the 1000 innermost calls, and natively
 no more are noted. If there were more, nobody knows how many and where they started, and the trace says so.
 
 **Names after our own inliner**, on both backends: a line of the trace has the name of the function that its place is in, and not of the one that the optimizer put the code into. That name comes
-from the syntax tree (`boot/compiler/codegen/enclosing_function.tw`) and is stored with the file of the place. Code of the library that was put into a function of the program has the place of the
-call (`boot/compiler/opt/inline.tw`), since a trace shows no places in the library. The function that the code was put into has no line of its own. What that would take is in
+from the syntax tree (`src/compiler/codegen/enclosing_function.tw`) and is stored with the file of the place. Code of the library that was put into a function of the program has the place of the
+call (`src/compiler/opt/inline.tw`), since a trace shows no places in the library. The function that the code was put into has no line of its own. What that would take is in
 [the plan](../plans/archive/native-traces.md#a-line-for-each-call-that-our-inliner-removed).
 
 **When the stack runs out**, the handler of the signal has the registers. The innermost function never counts, since it had not started. Its table says whether it had its frame already, and so

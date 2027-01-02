@@ -16,7 +16,7 @@ give an estimate.
 1. Read finished SSA and block counts with [`ssa_facts.read`](../../tools/native/machine_code/ssa_facts.py).
    Reuse `Function.before`, `fails`, `loops` and `made`. For each `Branch(v, yes, no)`
    verify that its targets are distinct and each has only that incoming edge, as
-   [native SSA](../../boot/compiler/codegen/native/ssa.tw) requires. Each target's
+   [native SSA](../../src/compiler/codegen/native/ssa.tw) requires. Each target's
    visits then count that edge. Their sum can be below the parent count if a call
    exits early. Reject a sum above it. Skip unvisited sites.
 2. Report coverage by program, both sites and executions. Separate guaranteed
@@ -29,7 +29,7 @@ give an estimate.
 
 ### Inputs and provenance
 
-[`make_whole_program.tw`](../../boot/tests/make_whole_program.tw) writes SSA after
+[`make_whole_program.tw`](../../src/tests/make_whole_program.tw) writes SSA after
 inlining and instruments a separate build. [`known_facts.py`](../../tools/native/known_facts.py)
 leaves `target/known_facts/NAME.ssa` and `NAME.counted`. It currently writes no
 manifest. For reproducible comparisons record the clean compiler revision,
@@ -44,7 +44,7 @@ Leave frequencies and missing hints unknown.
 
 ## One possible scope
 
-At the end of [`make_ssa.last_steps`](../../boot/compiler/codegen/native/make_ssa.tw),
+At the end of [`make_ssa.last_steps`](../../src/compiler/codegen/native/make_ssa.tw),
 after failure placement and before instruction selection, consider adjacent siblings
 only. Use the original order for every decision.
 
@@ -52,7 +52,7 @@ only. Use the original order for every decision.
   Each ends in a return, a tail call or a forward `Go` past both arms. If both jump,
   they share a destination. Exclude a `Go` with no steps **and** no jump arguments.
   Record argument-only jumps separately. Register moves may remain in them.
-  [`passes_on`](../../boot/compiler/codegen/native/arm64/encode.tw) sees the actual
+  [`passes_on`](../../src/compiler/codegen/native/arm64/encode.tw) sees the actual
   code after allocation, so the SSA estimate can miss a block that disappears.
 - For this trial exclude any branch or arm in a backward-edge interval. This keeps
   the experiment independent of loop-end copying and fall-through changes on back
@@ -111,10 +111,10 @@ question is whether cheap static facts generalize to other programs.
 
 1. Keep today's order. Then apply just the terminal-first rule for mixed near
    pairs. Leave the near diamond alone in every prediction experiment.
-2. On the remaining shapes try existing hints first. [Growing arrays](../../boot/compiler/codegen/emit/growing_arrays.tw)
-   and [cell updates](../../boot/compiler/codegen/emit/cell_update.tw) emit
-   [`Unlikely`](../../boot/compiler/codegen/wasm_ir.tw) for the true arm of the
-   following `If`. Wasm and C use it. Native [`make_ssa`](../../boot/compiler/codegen/native/make_ssa.tw)
+2. On the remaining shapes try existing hints first. [Growing arrays](../../src/compiler/codegen/emit/growing_arrays.tw)
+   and [cell updates](../../src/compiler/codegen/emit/cell_update.tw) emit
+   [`Unlikely`](../../src/compiler/codegen/wasm_ir.tw) for the true arm of the
+   following `If`. Wasm and C use it. Native [`make_ssa`](../../src/compiler/codegen/native/make_ssa.tw)
    drops it. Existing dumps cannot establish hint coverage. Start with fixtures.
    To measure it, preserve the hinted edge through lowering and inlining in a
    separate reviewed change, follow inversions, drop ambiguous mappings and

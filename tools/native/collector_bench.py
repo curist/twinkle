@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the collector (boot/collector) in native programs.
+"""Measure the collector (src/collector) in native programs.
 
 - Marking in Twinkle, against the same algorithm in C, and against marks in the header of each object
   (collector_bench.c). All are in one program, compiled with the same options, and mark the same
@@ -75,7 +75,7 @@ def main():
     args, options = p.parse_known_args()
     with tempfile.TemporaryDirectory() as temporary:
         folder = args.keep or temporary
-        subprocess.run([ON_NODE, 'run', 'boot/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
+        subprocess.run([ON_NODE, 'run', 'src/tests/build_collector_programs.tw', '--', folder], cwd=ROOT, check=True)
         c = {file: text.replace('int main(', 'int unused_main(') for file, text in read_c(f'{folder}/run').items()}
         declared = ''
         for f in FUNCTIONS:

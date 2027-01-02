@@ -26,7 +26,7 @@ static const char *const tw_type_names[TW_FIRST_OF_PROGRAM + TW_IDS_OF_PROGRAM] 
 #endif
 
 #ifdef TW_COLLECTOR
-// The table that boot/collector/object.tw describes. Behind it is a list for each record with references: where in an
+// The table that src/collector/object.tw describes. Behind it is a list for each record with references: where in an
 // object they are.
 #define TW_LIST_OF_RECORD(id, T, ...) uint32_t of_##T[sizeof((uint32_t[]){__VA_ARGS__}) / sizeof(uint32_t)];
 #define TW_REFERENCES_OF_RECORD(id, T, ...) {__VA_ARGS__},

@@ -1,4 +1,4 @@
-// The server of `@std.http` in a process of its own. What a server does inside of one process is in boot/tests and examples/web.
+// The server of `@std.http` in a process of its own. What a server does inside of one process is in src/tests and examples/web.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

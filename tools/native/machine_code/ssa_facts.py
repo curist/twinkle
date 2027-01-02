@@ -1,4 +1,4 @@
-"""Reads the SSA that boot/tests/helpers/facts.tw writes, and says what follows from the questions that were answered on the way to a block, for
+"""Reads the SSA that src/tests/helpers/facts.tw writes, and says what follows from the questions that were answered on the way to a block, for
 tools/native/known_facts.py.
 
 This is for counting, and no model of what the compiler may leave out: numbers are taken to fit, and what the language does not change counts as

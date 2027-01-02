@@ -56,16 +56,16 @@ Not done, each only if a real program needs it:
 
 **Built.** How it works is in [the design](../design/parallel-tasks.md#how-it-is-built), and [cells](../design/parallel-tasks.md#cells) have their own part there.
 
-- `tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
+- `tools/native/shared_check.py` runs suites whose tests hold in every order (`src/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
 - `tools/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
 - `shared_by_tasks_suite.tw` checks what the compiler writes for values that tasks share.
-- `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `boot/commands/lsp.tw`.
+- `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `src/commands/lsp.tw`.
 - The lint rule is `lost-update`.
 - Programs without tasks have the same C as before, and Wasm programs are the same.
 
 ## Step 6: collector
 
-**Built**, and tested from C without the scheduler: `twinkle_threads.c` stops the threads, `twinkle_heap.c` collects, `boot/collector/allocate.tw` gives each thread its blocks. How
+**Built**, and tested from C without the scheduler: `twinkle_threads.c` stops the threads, `twinkle_heap.c` collects, `src/collector/allocate.tw` gives each thread its blocks. How
 it works is in the [design](../design/parallel-tasks.md#4-collector).
 
 - `tools/native/shared_heap_check.py` runs threads that make, change, swap and drop objects, also with the thread sanitizer, and makes the mistakes. The model of the collector has several

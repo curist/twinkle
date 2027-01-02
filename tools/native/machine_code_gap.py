@@ -69,7 +69,7 @@ def read_theirs(folder):
 def build_ours(twk, source, folder):
     # The store of compiled C makes this quick if nothing has changed.
     build_loader(twk, FOLDER, '-DTW_COUNT_BLOCKS', '-DTW_THREADS=1')
-    subprocess.run([twk, 'run', f'{ROOT}/boot/tests/make_whole_program.tw', '--', source, f'{folder}/ours'], check=True)
+    subprocess.run([twk, 'run', f'{ROOT}/src/tests/make_whole_program.tw', '--', source, f'{folder}/ours'], check=True)
     _, _, words, starts = code_of(folder)
     with open(f'{folder}/ours.blocks', 'wb') as f:
         f.write(struct.pack(f'<{len(starts)}I', *(4 * at for at in starts)))

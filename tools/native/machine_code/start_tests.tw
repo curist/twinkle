@@ -1,4 +1,4 @@
-// Runs the tests in an image that boot/tests/make_whole_program.tw has made, as the native `twk test` does:
+// Runs the tests in an image that src/tests/make_whole_program.tw has made, as the native `twk test` does:
 //
 //   start_tests IMAGE
 //

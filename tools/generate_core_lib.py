@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generate boot/lib/module/core_lib.tw from the sources in boot/prelude, boot/stdlib and
-boot/collector, the C runtime of native programs, what shows their errors, the version, and hashes
+"""Generate src/lib/module/core_lib.tw from the sources in src/prelude, src/stdlib and
+src/collector, the C runtime of native programs, what shows their errors, the version, and hashes
 of the compiler, of a part of it, and of each file of that C.
 
 The file is written as `twk fmt` leaves it. The compiler has the lines of its own source in its debug
@@ -21,7 +21,7 @@ CHUNK_LIMIT = 4000
 LINE_LIMIT = 100
 
 project_root = Path(__file__).resolve().parent.parent
-out_path = project_root / "boot" / "lib" / "module" / "core_lib.tw"
+out_path = project_root / "src" / "lib" / "module" / "core_lib.tw"
 
 
 def collect_tw_files(directory, prefix, vroot):
@@ -157,22 +157,22 @@ def arm(path, value):
 
 def main():
     prelude_files = collect_tw_files(
-        str(project_root / "boot" / "prelude"), "prelude", VIRTUAL_ROOT
+        str(project_root / "src" / "prelude"), "prelude", VIRTUAL_ROOT
     )
     stdlib_files = collect_tw_files(
-        str(project_root / "boot" / "stdlib"), "stdlib", VIRTUAL_ROOT
+        str(project_root / "src" / "stdlib"), "stdlib", VIRTUAL_ROOT
     )
     # Only the C backend uses it. No import of a program leads there.
     collector_files = collect_tw_files(
-        str(project_root / "boot" / "collector"), "collector", VIRTUAL_ROOT
+        str(project_root / "src" / "collector"), "collector", VIRTUAL_ROOT
     )
     # What `twk build --native` gives to the C compiler beside the program.
     runtime_files = [
         (f"{VIRTUAL_ROOT}/native/{file.name}", file.read_text(encoding="utf-8"))
         for file in (project_root / "tools" / "native").glob("twinkle*.[ch]")
     ]
-    # Each native program with traces has it as a part, see boot/compiler/native_renderer.tw.
-    renderer_files = with_imports("native_trace_renderer.tw", project_root / "boot", f"{VIRTUAL_ROOT}/renderer")
+    # Each native program with traces has it as a part, see src/compiler/native_renderer.tw.
+    renderer_files = with_imports("native_trace_renderer.tw", project_root / "src", f"{VIRTUAL_ROOT}/renderer")
     all_files = sorted(prelude_files + stdlib_files + collector_files + runtime_files + renderer_files, key=lambda f: f[0])
     dir_index = build_dir_index(all_files, VIRTUAL_ROOT)
 
@@ -182,8 +182,8 @@ def main():
     buf.append(f"pub root := {quote(VIRTUAL_ROOT)}\n\n")
     with open(project_root / "tools" / "npm" / "package.json", encoding="utf-8") as package:
         buf.append(f'pub version := {quote(json.load(package)["version"])}\n\n')
-    buf.append(f'pub sources := {quote(hash_of_compiler(project_root / "boot"))}\n\n')
-    buf.append(f'pub call_tables := {quote(hash_of_call_tables(project_root / "boot"))}\n\n')
+    buf.append(f'pub sources := {quote(hash_of_compiler(project_root / "src"))}\n\n')
+    buf.append(f'pub call_tables := {quote(hash_of_call_tables(project_root / "src"))}\n\n')
     buf.append(f'fn join_chunks(chunks: Vector<String>) String {{\n  chunks.join({quote("")})\n}}\n\n')
 
     # read_text function

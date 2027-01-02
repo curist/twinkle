@@ -3,7 +3,7 @@
 
     tools/native/parts_check.py [--seeds N] [--large] [--mistakes]
 
-The suites in boot/tests/in_parts.tw run with -DTW_TASK_SEED: each seed ends turns at other checks, and does so again in the
+The suites in src/tests/in_parts.tw run with -DTW_TASK_SEED: each seed ends turns at other checks, and does so again in the
 same places. And they run as a program does, on all processors. One seed also runs with checks: -DTW_DEBUG looks at the type of each
 object, and with -DTW_TASK_CHECK nothing that a task can get may have an owner. What these find depends little on the turns, and they
 make the suites many times slower. `--large` compiles the compiler itself in several tasks as well, on all processors.
@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from check import HERE, ROOT, jobs, outcome
 
 # What tasks do together in one step, done in two: another task can come in between.
-PARTS = 'boot/compiler/parts.tw'
+PARTS = 'src/compiler/parts.tw'
 MISTAKES = [
     ('a thing is taken in two steps', PARTS,
      'now := progress.update(take)',
@@ -69,7 +69,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
         def c_of(source, root=ROOT, name=None, **env):
             out = f'{folder}/{name or source}-c'
-            subprocess.run([args.twk, 'build', 'boot/tests/' + source + '.tw', '--c-files', out],
+            subprocess.run([args.twk, 'build', 'src/tests/' + source + '.tw', '--c-files', out],
                            check=True, capture_output=True, cwd=root, env={**os.environ, **env})
             return out
 
@@ -98,7 +98,7 @@ def main():
         def noticed(numbered):
             i, (_, file, text, becomes) = numbered
             copy = f'{folder}/copy{i}'
-            shutil.copytree(f'{ROOT}/boot', f'{copy}/boot')
+            shutil.copytree(f'{ROOT}/src', f'{copy}/src')
             shutil.copy(f'{ROOT}/twinkle.toml', copy)
             with open(f'{copy}/{file}') as f:
                 source = f.read()

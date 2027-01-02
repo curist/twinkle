@@ -1,4 +1,4 @@
-// Runs an image that boot/tests/make_whole_program.tw has made in another process, several times at once, and is then like that program:
+// Runs an image that src/tests/make_whole_program.tw has made in another process, several times at once, and is then like that program:
 //
 //   run_image IMAGE SOURCE [ARG ...]
 //

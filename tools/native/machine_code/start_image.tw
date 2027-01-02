@@ -1,4 +1,4 @@
-// Starts an image that boot/tests/make_whole_program.tw has made, with the whole runtime, as the native `twk run` does:
+// Starts an image that src/tests/make_whole_program.tw has made, with the whole runtime, as the native `twk run` does:
 //
 //   start_image IMAGE SOURCE [ARG ...]
 //

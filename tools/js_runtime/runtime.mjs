@@ -323,7 +323,7 @@ function readExportMeta(wasmModule) {
   }
 }
 
-// The compiler counts this up (host_ABI in boot/compiler/codegen/codegen.tw) when values
+// The compiler counts this up (host_ABI in src/compiler/codegen/codegen.tw) when values
 // start to cross in another form. A program for a later form fails in bridgeExternImports,
 // because this runtime has no import of that name.
 const HOST_ABI = "abi_2";
@@ -988,7 +988,7 @@ function makeHostImports(b, runtime) {
     },
     // For a program that runs as a test: which of its tests it should run.
     chosen_test: () => BigInt(runtime.testRun?.test ?? WHOLE_PROGRAM),
-    // For the end of all suites. Whether somebody else tells the user. `times` is a text for `twk test`, see boot/stdlib/testing/long_tests.tw.
+    // For the end of all suites. Whether somebody else tells the user. `times` is a text for `twk test`, see src/stdlib/testing/long_tests.tw.
     tests_ran: (passed, failed, leftOut, times) => {
       if (runtime.testRun?.test !== WHOLE_PROGRAM) return 0;
       runtime.testRun.times = decodeString(b, times);
@@ -2000,7 +2000,7 @@ function prepareWasm(wasmBytes, opts, end, { jspi = false, library = null } = {}
   // recognized as host-provided rather than treated as unresolved user externs.
   // JSPI runtimes get the cooperative scheduler. Non-JSPI runtimes get stubs
   // that throw only if Task/Channel operations are actually called; this lets
-  // boot/compiler modules that merely import task symbols still run synchronous
+  // src/compiler modules that merely import task symbols still run synchronous
   // commands in browsers without WebAssembly.Suspending/promising.
   const taskNeed = moduleNeedsTasks(mainModule);
   const taskNeedUnknown = taskNeed === null;
@@ -2168,7 +2168,7 @@ function renderChildTrace(runtime, childBytes, stack, message, sourceRoot) {
 }
 
 // V8 keeps ten frames by itself, and most of them can be those of the prelude. The renderer decides how many to show, and
-// knows this number (boot/lib/debug/trace.tw).
+// knows this number (src/lib/debug/trace.tw).
 function keepWholeStacks() {
   Error.stackTraceLimit = 1000;
 }

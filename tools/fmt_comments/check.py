@@ -7,10 +7,10 @@ is with only the line breaks. Places where a line break is an error are left out
 
     tools/fmt_comments/check.py [--twk target/twk] [--run] [--pairs] [FILE.tw ...]
 
-Without files it takes boot/tests/suites/fmt_cases/comment_positions/*.tw.
+Without files it takes src/tests/suites/fmt_cases/comment_positions/*.tw.
 --run    also run each formatted program, and compare its output with that before
 --pairs  put a second comment at the next place too
---tracked  take the tracked .tw files below boot/, with a comment in every 40th place
+--tracked  take the tracked .tw files below src/, with a comment in every 40th place
 """
 import argparse
 import collections
@@ -238,9 +238,9 @@ def main():
     args = parser.parse_args()
     files = args.files
     if not files and args.tracked:
-        files = subprocess.run(['git', '-C', ROOT, 'ls-files', 'boot/*.tw'], capture_output=True, text=True).stdout.split()
+        files = subprocess.run(['git', '-C', ROOT, 'ls-files', 'src/*.tw'], capture_output=True, text=True).stdout.split()
         files = [f'{ROOT}/{f}' for f in files]
-    files = files or sorted(glob.glob(f'{ROOT}/boot/tests/suites/fmt_cases/comment_positions/*.tw'))
+    files = files or sorted(glob.glob(f'{ROOT}/src/tests/suites/fmt_cases/comment_positions/*.tw'))
     failed = False
     with tempfile.TemporaryDirectory() as folder:
         with open(f'{folder}/twinkle.toml', 'w') as f:

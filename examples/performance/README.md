@@ -11,7 +11,7 @@ against regressions, not to demonstrate that Twinkle is already fast.
 | Directory | Role |
 |-----------|------|
 | [awfy/](awfy/README.md) | AWFY-style cross-language suite for broad generated-code/runtime gaps. |
-| [compiler/](compiler/README.md) | Compiler/runtime microbenchmarks that used to live under `boot/bench/`: PVec, Dict, Set, heap, and JSPI probes. |
+| [compiler/](compiler/README.md) | Compiler/runtime microbenchmarks that used to live under `src/bench/`: PVec, Dict, Set, heap, and JSPI probes. |
 | [crypto-bench/](crypto-bench/README.md) | Crypto/base64 byte-boundary benchmarks across Twinkle and native runtimes. |
 | [dataframe/](dataframe/README.md) | App-scale columnar dataframe stress test and order-by benchmark context. |
 | [native/](native/README.md) | The same programs as native code through C and as Wasm on V8, for the experiment with a C backend. |

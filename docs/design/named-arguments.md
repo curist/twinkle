@@ -470,7 +470,7 @@ Each one can be merged alone.
    in both orders, each message. One deliberate mistake for each: an order that is not kept, a name that is ignored.
 2. (done) **Names in the tools:** tree-sitter (the author runs its tests), signature help, completion, rename over files, hints.
 4. (done) **Names of the library:** the [table above](#names-in-the-library), before programs use the old ones.
-5. **`unnamed-bool`** in the linter (done, off), and its fix over `boot/`. After that it is on.
+5. **`unnamed-bool`** in the linter (done, off), and its fix over `src/`. After that it is on.
 6. (done) **Defaults in the compiler:** declaration, hidden functions, literals, cycles, fingerprint, hover, formatter, tree-sitter, spec. Tests: effects and their order, `Cell.new` apart for each record, generic records, private functions in defaults from another module, a
    change of a default without checking other modules again.
 

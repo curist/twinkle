@@ -46,10 +46,10 @@ surfaces unobserved task failures instead of silently hanging or dropping them.
 
 ### Implementation layers
 
-- Twinkle-visible signatures live in `boot/prelude/signatures/task.tw` and
-  `boot/prelude/signatures/channel.tw`; channel iteration lives in
-  `boot/prelude/channel.tw`. Generated copies are embedded in
-  `boot/lib/module/core_lib.tw`.
+- Twinkle-visible signatures live in `src/prelude/signatures/task.tw` and
+  `src/prelude/signatures/channel.tw`; channel iteration lives in
+  `src/prelude/channel.tw`. Generated copies are embedded in
+  `src/lib/module/core_lib.tw`.
 - The boot compiler recognizes the builtin types and lowers their operations to
   runtime imports. Stage0 has the corresponding compile-time support needed to
   bootstrap boot source that uses channels.
@@ -61,7 +61,7 @@ surfaces unobserved task failures instead of silently hanging or dropping them.
 - Any prelude or compiler change must survive the self-host fixed point with
   `make bootstrap` and keep `make test TEST=boot` green.
 - A new primitive needs stage0 compiler support only when source reachable from
-  `boot/main.tw` adopts it. Tests, stdlib code outside that graph, and the
+  `src/main.tw` adopts it. Tests, stdlib code outside that graph, and the
   playground do not by themselves create a stage0 dependency.
 - Runtime intrinsics need both the JSPI implementation and a non-JSPI
   fail-on-use import. Preserve the Safari extern-metadata behavior documented in

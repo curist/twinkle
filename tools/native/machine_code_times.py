@@ -28,7 +28,7 @@ from check import HERE, NOT_RUN, ON_NODE, ROOT, no_machine_code
 sys.path.insert(0, f'{HERE}/machine_code')
 from loader import build_loader  # noqa: E402
 
-MAIN = f'{ROOT}/boot/main.tw'
+MAIN = f'{ROOT}/src/main.tw'
 SOURCES = f'{ROOT}/examples/performance/native'
 SIDES = ['ours', '-O2', '-O0', 'V8']
 ONE = '-DTW_THREADS=1'
@@ -53,7 +53,7 @@ def build(folder, twk):
     with open(f'{folder}/hi.tw', 'w') as f:
         f.write('println("hi")\n')
     for name, options in {'many': [], 'one': [ONE]}.items():
-        native(f'{ROOT}/boot/tests/make_whole_program.tw', f'make_{name}', *options)
+        native(f'{ROOT}/src/tests/make_whole_program.tw', f'make_{name}', *options)
         os.makedirs(f'{folder}/{name}_files', exist_ok=True)
         shutil.move(build_loader(twk, f'{folder}/{name}_files', *options), f'{folder}/load_{name}')
         for level in ('-O2', '-O0'):

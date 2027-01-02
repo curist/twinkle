@@ -1,5 +1,5 @@
 // How tasks that run at the same time read and write what they share. A program without tasks uses none of these, see
-// boot/compiler/codegen/c/instructions.tw. Included by twinkle.h, which has the same for fields that every program has.
+// src/compiler/codegen/c/instructions.tw. Included by twinkle.h, which has the same for fields that every program has.
 #include <sched.h>
 
 // Whether nobody owns what other tasks can get from here on, see twinkle_task_check.h.
@@ -98,7 +98,7 @@ __attribute__((weak)) int tw_swap_lock;
 #define TW_PUBLISH_AT(T, r, i, v) TW_PLACE_AT(T, r, i, TW_PUBLISH(TW_OBJECT(T, a_)->at[i_], v))
 #define TW_SWAP_AT(T, r, i, old, new) TW_PLACE_AT(T, r, i, TW_SWAP(TW_OBJECT(T, a_)->at[i_], old, new))
 
-// The lock of the memory for buffers (boot/compiler/codegen/runtime/locked_memory.tw). Who has it soon gives it back: it looks
+// The lock of the memory for buffers (src/compiler/codegen/runtime/locked_memory.tw). Who has it soon gives it back: it looks
 // for a block, and never waits.
 extern struct tw_state *tw_has_memory;
 TW_INLINE void rt_buf__lock_memory(void) {

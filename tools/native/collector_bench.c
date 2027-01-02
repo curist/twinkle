@@ -1,4 +1,4 @@
-// Marking in Twinkle (boot/collector/mark.tw) against the same algorithm written by hand in C, and
+// Marking in Twinkle (src/collector/mark.tw) against the same algorithm written by hand in C, and
 // against marks in the header of each object, in one program and on the same heaps. `collector_bench.py` adds this file to the C files of a program with the collector. It
 // puts the declarations of the functions before it, and HEAP_CREATE, MARK_TRACE and so on are their names.
 #include "twinkle_system.h"
@@ -7,7 +7,7 @@
 
 #define LINE_BITS 4
 
-// What the C needs of the state, which only boot/collector/heap.tw knows how to find.
+// What the C needs of the state, which only src/collector/heap.tw knows how to find.
 typedef struct {
   uint64_t start, end;
   char *types;

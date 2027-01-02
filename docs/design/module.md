@@ -269,7 +269,7 @@ one file.
 
 ## What an Importer Gets
 
-How the compiler does it, in `boot/compiler/resolver.tw`.
+How the compiler does it, in `src/compiler/resolver.tw`.
 
 A function has an identity: its module and its name there (`FunctionId`). A type has a number. What a module offers is one table (`ModuleExports`): its public types and functions, the types and
 methods that these lead to, and the paths of the modules that declare the other types in them (`rests_on`). It has nothing that another module declares, and all importers share it.

@@ -44,8 +44,8 @@ index.
 - [archived publication-adapter design](archive/mutdict-bottom-up-publication-adapter.md)
 - [archived adapter extraction plan](archive/2026-08-28-mutdict-publication-adapter-extraction.md)
 - [bottom-up builder spike](archive/dict-bottom-up-hamt-builder.md)
-- [`boot/bench/dict_spike.tw`](../../boot/bench/dict_spike.tw)
-- [`boot/bench/mutdict_reads_forks_spike.tw`](../../boot/bench/mutdict_reads_forks_spike.tw)
+- [`src/bench/dict_spike.tw`](../../src/bench/dict_spike.tw)
+- [`src/bench/mutdict_reads_forks_spike.tw`](../../src/bench/mutdict_reads_forks_spike.tw)
 
 ---
 
@@ -78,8 +78,8 @@ or safe snapshot cloning.
 ## Authoritative runtime contract
 
 The first measurement is **boot-runtime-only**. The authoritative files are
-`boot/compiler/codegen/runtime/dict.tw` and
-`boot/compiler/codegen/runtime/types.tw`.
+`src/compiler/codegen/runtime/dict.tw` and
+`src/compiler/codegen/runtime/types.tw`.
 
 For the Int→Int measurement family:
 
@@ -348,7 +348,7 @@ measurement is a later follow-up, not part of the arena choice.
 
 ## Quick-spike result (2026-08-29)
 
-The benchmark behind this result and the next one, `boot/bench/mutdict_arena_layout_spike.tw`,
+The benchmark behind this result and the next one, `src/bench/mutdict_arena_layout_spike.tw`,
 was removed together with its runtime functions, `MutDictArenaEntryI64` and the builder
 benchmark `dict_compact_builder_spike.tw`. All are in the history up to 8079d35e. To measure
 again, start from there.
@@ -424,7 +424,7 @@ trace while retaining the original base, forcing later operations down the
 persistent path. Candidate order remains rotated, with one warmup and three raw
 samples per row.
 
-`target/twk ir boot/main.tw --opt --census --sites` reports 777 static `dict_set`
+`target/twk ir src/main.tw --opt --census --sites` reports 777 static `dict_set`
 and 25 `dict_remove` candidates across the linked optimized compiler. There are
 449 selected `dict_set` rows across the census's optimized/specialized views;
 this is a static site inventory, not a dynamic execution count. CFG/liveness
@@ -519,11 +519,11 @@ It does not cover:
 ### Task 2 — Build the isolated dual-arena Wasm-GC benchmark target
 
 **Likely files:**
-- Modify `boot/compiler/codegen/runtime/types.tw` for the benchmark-only mutable
+- Modify `src/compiler/codegen/runtime/types.tw` for the benchmark-only mutable
   arena record.
 - Add focused benchmark-only functions under
-  `boot/compiler/codegen/runtime/dict.tw` or a dedicated runtime benchmark module.
-- Add a feature-named benchmark under `boot/bench/`; do not name it after an S5
+  `src/compiler/codegen/runtime/dict.tw` or a dedicated runtime benchmark module.
+- Add a feature-named benchmark under `src/bench/`; do not name it after an S5
   sequence number.
 
 - [x] Add behavior tests first for overwrite order, remove/reinsert order, dense
@@ -590,7 +590,7 @@ For retained Twinkle runtime changes in later tasks:
 
 ```bash
 target/twk fmt <changed-.tw-files>
-target/twk lint boot/main.tw
+target/twk lint src/main.tw
 make build
 target/twk test
 ```

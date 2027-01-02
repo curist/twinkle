@@ -3,9 +3,9 @@
 //   program IMAGE CALLS WHICH        makes calls of functions
 //   program run IMAGE ARG ...        runs a whole program, which gets the path of its image and what is behind it as arguments
 //
-// IMAGE has the code and all that the runtime has to know of it, see boot/compiler/codegen/native/image.tw. WHICH is the number of one
+// IMAGE has the code and all that the runtime has to know of it, see src/compiler/codegen/native/image.tw. WHICH is the number of one
 // call, `all` for those that do not trap, or `tasks` for all of them, each in a task of its own. Each call prints its result on a line, or in a task
-// the message of its trap. boot/tests/helpers/native_programs.tw writes both files.
+// the message of its trap. src/tests/helpers/native_programs.tw writes both files.
 // Nothing here belongs to a certain program, so it is compiled once. loader.py does that, and writes agreed.h.
 #include "twinkle.h"
 
@@ -22,10 +22,10 @@ _Noreturn static void refuse(const char *text, const char *what) {
 
 // ── Functions for tests ───────────────────────────────────────────────────────────────────
 
-// Each check of a program for tests, see boot/tests/make_whole_program.tw.
+// Each check of a program for tests, see src/tests/make_whole_program.tw.
 static void check_counted(void) { tw_check(); }
 
-// What was left out of a function because it is known has to give the value that is used in its place, see boot/tests/helpers/left_out.tw.
+// What was left out of a function because it is known has to give the value that is used in its place, see src/tests/helpers/left_out.tw.
 static void wrong_value(uint64_t now, uint64_t known) {
   fprintf(stderr, "a value is %" PRIx64 ", and %" PRIx64 " was remembered\n", now, known);
   abort();

@@ -7,18 +7,18 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.normpath(f'{HERE}/../build.sh')
-BOOT = os.path.normpath(f'{HERE}/../../../boot')
+BOOT = os.path.normpath(f'{HERE}/../../../src')
 CLANG = ['clang', '-std=gnu2x', f'-I{HERE}/..']
 
 
 def code_in(image):
-    """Where the code is in an image: the fourth and the fifth number behind the fingerprint, see boot/compiler/codegen/native/image.tw."""
+    """Where the code is in an image: the fourth and the fifth number behind the fingerprint, see src/compiler/codegen/native/image.tw."""
     at, size = struct.unpack_from('<2Q', image, 64 + 3 * 8)
     return slice(at, at + size)
 
 
 def runtime_types(make, c):
-    """`make` is the command for boot/tests/make_runtime_types.tw. Writes what the compiler believes about the runtime for C, and says what clang has against it, or nothing."""
+    """`make` is the command for src/tests/make_runtime_types.tw. Writes what the compiler believes about the runtime for C, and says what clang has against it, or nothing."""
     subprocess.run([*make, c], check=True)
     for file in f'{c}/layouts.c', f'{HERE}/program.c':
         p = subprocess.run([*CLANG, f'-I{c}', '-fsyntax-only', file], capture_output=True, text=True)

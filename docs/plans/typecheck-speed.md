@@ -1,6 +1,6 @@
 # Type checking speed
 
-**Status:** Stages 0 and 1 are on `main`: `twk check boot/main.tw` went from 118 G instructions to 40 G
+**Status:** Stages 0 and 1 are on `main`: `twk check src/main.tw` went from 118 G instructions to 40 G
 and no longer lowers the program. Stage 2 is on `main` too: an edit in `span.tw` went from 6.9 G to 1.2 G.
 **The rewrite stops here** (decided 2026-12-25): stages 3 to 5 will not be done. Doing less work gave nearly
 all of the gain, and the rest does not pay for a rewrite. Storing a one-field record as its field has since
@@ -109,7 +109,7 @@ import edges times the size of an interface.
 
 ### After an edit
 
-`boot/bench/typecheck_core/edit_main.tw` runs what the language server runs, with a new private
+`src/bench/typecheck_core/edit_main.tw` runs what the language server runs, with a new private
 function added to one file. Median of three edits, elapsed ms.
 
 | Edited file | Checked from | Before | After |
@@ -239,7 +239,7 @@ modules do not change between two checks. Neither was measured.
 
 ### Inference with interned types
 
-`boot/bench/typecheck_core` implements 1 to 3 on today's syntax tree, for the 261 modules outside
+`src/bench/typecheck_core` implements 1 to 3 on today's syntax tree, for the 261 modules outside
 the prelude and the standard library, and compares the result with the types that the checker
 finds. All numbers here are a **model**: it reports few errors, and it does not infer
 functions without a result type that call each other.
@@ -418,7 +418,7 @@ extern type, whose null would look like a missing key in a dict.
 
 Each leaves a working compiler with the same diagnostics.
 
-| Stage | Expected for `twk check boot/main.tw` | Evidence |
+| Stage | Expected for `twk check src/main.tw` | Evidence |
 |---|---|---|
 | 0. The fixes above | 118 to 74 G, 14.2 to 9.7 s CPU | measured |
 | 1. A check without lowering: turn the three kinds of errors into facts of signatures and of the syntax tree | done: 74 to 40 G, 9.3 to 4.8 s CPU | measured |
@@ -521,9 +521,9 @@ Only a function with enough source text for 1000 levels is counted at all.
 
 - The same programs are accepted and rejected by `check`, `build` and `run`. Differences in the text are
   listed with their reason.
-- `twk check boot/main.tw` takes at most 40 G instructions, without lowering, linking or specializing.
+- `twk check src/main.tw` takes at most 40 G instructions, without lowering, linking or specializing.
 - A check after an edit in the language server is not slower on any of the three files measured above.
-- `twk build boot/main.tw` is at most 2% slower.
+- `twk build src/main.tw` is at most 2% slower.
 - The nesting limit rejects no program that compiles today and accepts none that crashes later.
 - The facts need nothing but the body and the signatures it uses. Otherwise this stage stops, and
   specializing only the functions with such parameters is proposed instead.

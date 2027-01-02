@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the checks in loops and circles of calls cost (boot/compiler/codegen/c/checks.tw).
+"""What the checks in loops and circles of calls cost (src/compiler/codegen/c/checks.tw).
 
     tools/native/turn_bench.py --base FOLDER [--time] [PROGRAM ...]
 

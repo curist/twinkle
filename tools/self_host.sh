@@ -35,7 +35,7 @@ dir="$(mktemp -d "$output.XXXXXX")"
 trap 'rm -rf "$dir"' EXIT
 
 printf '\n==> Build the bridge module\n'
-"${first[@]}" run boot/tests/gen_bridge_wasm.tw || exit 3
+"${first[@]}" run src/tests/gen_bridge_wasm.tw || exit 3
 node tools/generate_bridge_bytes.mjs
 
 new_cannot() {
@@ -46,7 +46,7 @@ new_cannot() {
 printf '\n==> Build the new compiler\n'
 "${first[@]}" build -o "$dir/new.wasm" || exit 3
 printf '\n==> Let it build the native twk\n'
-BOOT_WASM="$dir/new.wasm" $TWK_CLI build boot/main.tw --native -o "$dir/twk" || new_cannot 'as a native program'
+BOOT_WASM="$dir/new.wasm" $TWK_CLI build src/main.tw --native -o "$dir/twk" || new_cannot 'as a native program'
 printf '\n==> Let twk build boot.wasm\n'
 "$dir/twk" build -o "$dir/boot.wasm" || new_cannot 'when it is a native program'
 printf '\n==> Let boot.wasm build itself on Node\n'

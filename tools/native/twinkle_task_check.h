@@ -3,9 +3,9 @@
 // have an owner (`own` in a vector or a dict), or two tasks could write to it in place.
 //
 // The C is written with TWINKLE_TASK_CHECK=1 in the environment. Otherwise the compiler leaves the owner of a vector or a dict
-// whose type nothing in the program ever updates in place, as nobody looks at it (boot/compiler/task_check.tw).
+// whose type nothing in the program ever updates in place, as nobody looks at it (src/compiler/task_check.tw).
 //
-// Nothing else looks for this. A program is only right without it because boot/compiler/backend/runtime_ownership.tw takes the
+// Nothing else looks for this. A program is only right without it because src/compiler/backend/runtime_ownership.tw takes the
 // ownership away before a value gets there. A walk for each of them takes long, so this is for tests.
 //
 // twinkle_types.h includes this, in the file with the types of the program. That one defines TW_OWNERS_OF_PROGRAM, a list

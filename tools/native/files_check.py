@@ -8,7 +8,7 @@ the program has to be the same, byte for byte, as one whose changed files are co
 C from another `twk` is refused. Then the ways in which a store could
 break: other options or headers, two builds at once, a build that somebody ends, a store that is too large or
 that disappears. All of this counts files and measures no time. It uses a real C compiler. More about the store, with a
-script that stands for one, is in boot/tests/suites/native_build_suite.tw.
+script that stands for one, is in src/tests/suites/native_build_suite.tw.
 """
 import argparse
 import os

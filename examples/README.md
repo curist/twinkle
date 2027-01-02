@@ -31,7 +31,7 @@ not claims that Twinkle is already good at these things.
   [docs/calling-c.md](../docs/calling-c.md).
 - **`leetcode/`** — API ergonomics on small, self-contained algorithm problems.
 See each project's own README for details. They share the `assert.tw` /
-`runner.tw` test harness via symlinks to `boot/tests` when needed.
+`runner.tw` test harness via symlinks to `src/tests` when needed.
 
 ## Performance suites and probes
 
@@ -39,7 +39,7 @@ Performance work lives under [`performance/`](performance/README.md):
 
 - **`performance/awfy/`** — broad generated-code/runtime benchmark suite.
 - **`performance/compiler/`** — compiler/runtime microbenchmarks formerly under
-  `boot/bench/`.
+  `src/bench/`.
 - **`performance/crypto-bench/`** — byte/crypto boundary benchmarks.
 - **`performance/dataframe/`** — a columnar query engine that stresses fluent APIs
   at application scale; it exposed generic `sort_by` as a bottleneck.

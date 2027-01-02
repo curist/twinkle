@@ -19,4 +19,4 @@ target/twk run examples/leetcode/main.tw
 ```
 
 `assert.tw` and `runner.tw` are symlinks to the canonical harness in
-`boot/tests/`.
+`src/tests/`.

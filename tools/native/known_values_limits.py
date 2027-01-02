@@ -19,7 +19,7 @@ from inlining_limits import MAIN, benchmarks, build_loader, counted, results, si
 
 FOLDER = f'{ROOT}/target/known_values_limits'
 inlining_limits.FOLDER = FOLDER
-NATIVE = 'boot/compiler/codegen/native'
+NATIVE = 'src/compiler/codegen/native'
 DEEPEST = (f'{NATIVE}/limits.tw', 'deepest := 8')
 WAYS = {
     **{f'{n} steps': (*DEEPEST, f'deepest := {n}') for n in (0, 2, 4, 6, 12)},
@@ -46,7 +46,7 @@ def main():
     for i, name in enumerate(names):
         copy = f'{FOLDER}/copy'
         shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(f'{ROOT}/boot', f'{copy}/boot')
+        shutil.copytree(f'{ROOT}/src', f'{copy}/src')
         shutil.copy(f'{ROOT}/twinkle.toml', copy)
         if i:
             file, old, new = chosen[name]
@@ -57,7 +57,7 @@ def main():
             with open(f'{copy}/{file}', 'w') as f:
                 f.write(text.replace(old, new))
         makers.append(f'{FOLDER}/make{i}')
-        subprocess.run([f'{HERE}/build.sh', f'{copy}/boot/tests/make_whole_program.tw', '-o', makers[i], '--strip-debug', '-DTW_THREADS=1'],
+        subprocess.run([f'{HERE}/build.sh', f'{copy}/src/tests/make_whole_program.tw', '-o', makers[i], '--strip-debug', '-DTW_THREADS=1'],
                        check=True, env={**os.environ, 'TWK': args.twk})
     cost, size, work = [], [], []
     for name in args.programs.split(',') if args.programs else [*benchmarks.PROGRAMS, 'compiler']:

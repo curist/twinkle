@@ -44,7 +44,7 @@ threads stand still. With one task the build needs about 1% fewer instructions t
 
 ## How it works
 
-**One marker for each thread that marks** (`boot/collector/marker.tw`): a stack of objects whose references nobody has followed yet, and a short queue of those that the processor is
+**One marker for each thread that marks** (`src/collector/marker.tw`): a stack of objects whose references nobody has followed yet, and a short queue of those that the processor is
 fetching. Nobody else touches it. The roots go to the first one.
 
 1. The thread that collects begins alone, with the first marker.
@@ -103,7 +103,7 @@ The bits in the tables `marks` and `lines` are set with an atomic instruction (`
 
 ## Tests
 
-- **Without threads** (`boot/tests/collector`): several markers take turns, in an order that a seed says, each for a few objects. They hand over work at random, and the result is compared with a model. So it is always the
+- **Without threads** (`src/tests/collector`): several markers take turns, in an order that a seed says, each for a few objects. They hand over work at random, and the result is compared with a model. So it is always the
   same, on Wasm and natively.
 - **With threads** (`tools/native/shared_heap_check.py`, `parallel_check.py`): the builds for tests share after a few objects, so small heaps do too. They collect all the time and check all objects. The thread sanitizer looks for races.
 - **Nobody waits for ever.** Whenever a thread sleeps or gives back the lock, a build for tests looks whether one of those that sleep was forgotten, and ends with a message.

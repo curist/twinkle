@@ -9,18 +9,18 @@ TYPE = re.compile(r'^(pub )?type (\w+)', re.M)
 
 
 def closure(root, entry):
-    """The files that `entry` needs, by their path below boot/."""
-    found, open_files = {}, [entry.removeprefix('boot/')]
+    """The files that `entry` needs, by their path below src/."""
+    found, open_files = {}, [entry.removeprefix('src/')]
     while open_files:
         file = open_files.pop()
         if file in found:
             continue
-        with open(f'{root}/boot/{file}') as f:
+        with open(f'{root}/src/{file}') as f:
             found[file] = f.read()
         for dots, name in re.findall(r'^use (\.*)([\w.]+)', found[file], re.M):
             base = f'{os.path.dirname(file)}/' if dots else ''
             path = base + name.rstrip('.').replace('.', '/') + '.tw'
-            if os.path.exists(f'{root}/boot/{path}'):
+            if os.path.exists(f'{root}/src/{path}'):
                 open_files.append(path)
     return found
 

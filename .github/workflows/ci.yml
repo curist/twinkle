@@ -38,7 +38,7 @@ jobs:
             target/boot.wasm
             target/renderer.wasm
             target/twk
-          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('boot/twinkle.toml', 'boot/main.tw', 'boot/*trace_renderer.tw', 'boot/compiler/**/*.tw', 'boot/lib/**/*.tw', 'boot/commands/**/*.tw', 'boot/bench/**/*.tw', 'boot/prelude/**/*.tw', 'boot/stdlib/**/*.tw', 'boot/collector/**/*.tw', 'boot/tests/gen_bridge_wasm.tw', 'tools/native/twinkle*', 'tools/npm/package.json', 'tools/seed.pin', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/generate_bridge_bytes.mjs', 'tools/js_runtime/runtime.mjs', 'tools/js_runtime/node_main.mjs', 'tools/js_runtime/node_host.mjs', 'tools/js_runtime/write_all.mjs', 'tools/js_runtime/bridge_bytes.mjs') }}
+          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/twinkle.toml', 'src/main.tw', 'src/*trace_renderer.tw', 'src/compiler/**/*.tw', 'src/lib/**/*.tw', 'src/commands/**/*.tw', 'src/bench/**/*.tw', 'src/prelude/**/*.tw', 'src/stdlib/**/*.tw', 'src/collector/**/*.tw', 'src/tests/gen_bridge_wasm.tw', 'tools/native/twinkle*', 'tools/npm/package.json', 'tools/seed.pin', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/generate_bridge_bytes.mjs', 'tools/js_runtime/runtime.mjs', 'tools/js_runtime/node_main.mjs', 'tools/js_runtime/node_host.mjs', 'tools/js_runtime/write_all.mjs', 'tools/js_runtime/bridge_bytes.mjs') }}
 
       - name: Set up the compiler that builds start from
         if: steps.compiler-cache.outputs.cache-hit != 'true'
@@ -141,7 +141,7 @@ jobs:
       - name: Build the native command line tool
         run: |
           rm -f target/twk
-          BOOT_WASM=target/boot.wasm node tools/js_runtime/node_main.mjs build boot/main.tw --native -o target/twk
+          BOOT_WASM=target/boot.wasm node tools/js_runtime/node_main.mjs build src/main.tw --native -o target/twk
 
       - name: Run the core native checks
         if: github.event_name != 'workflow_dispatch' || inputs.native != 'full'

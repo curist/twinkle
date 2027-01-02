@@ -124,7 +124,7 @@ twk lint --only=unused-vars file.tw
 
 - `unnamed-bool`: a bare `true` or `false` among several arguments, where the parameter is declared as a `Bool`. It is **off**
   until our own code follows it: `twk lint` and `--fix` leave it out, and only `--fix-unnamed-bool` uses it. The list `off` in
-  `boot/compiler/lint_rules.tw` says so.
+  `src/compiler/lint_rules.tw` says so.
 
 ### Rules about cells
 
@@ -183,7 +183,7 @@ Quick fixes (`textDocument/codeAction`) add the missing arms of a `case`, import
 remove an unused import. They are only offered for the text that was last checked, see
 [lsp-code-actions.md](../plans/lsp-code-actions.md).
 
-The words of an error are written once, in `to_report` of `boot/compiler/query/diag_render.tw`: a title,
+The words of an error are written once, in `to_report` of `src/compiler/query/diag_render.tw`: a title,
 a label at each place, and help lines. The command line draws this report at the source. An editor gets it
 as text: the title, the label at the main place and the help lines. Labels at other places are
 `relatedInformation`, for an editor that can show it.
@@ -193,7 +193,7 @@ as text: the title, the label at the main place and the help lines. Labels at ot
 `git checkout`, a formatter or a generator of code can change files that no editor tab shows. If the client can
 watch files (`workspace.didChangeWatchedFiles.dynamicRegistration`), the server asks it to do so for `**/*.tw` and
 `**/twinkle.toml`. After `workspace/didChangeWatchedFiles` it waits a moment for more such messages, and then checks the
-open files once. Each check looks at the files again (`boot/lib/source/disk.tw`), so the message only says that it
+open files once. Each check looks at the files again (`src/lib/source/disk.tw`), so the message only says that it
 is time for one, and the server does not remember which files changed. A file that is open counts as it is in the
 editor. Edits and requests come first, as with any other check.
 
@@ -206,14 +206,14 @@ themselves, with any client, since an edit at an old place would destroy a file.
 #### Inside of expressions
 
 What an editor asks for at a place or for a whole file (hints, folding, signature help, definitions, completion) goes over the syntax
-tree. Only `fold_parts` and `fold_stmt` in `boot/compiler/ast.tw` say what is inside of an expression or a statement. A search for the first
-answer goes through `boot/compiler/query/find_inside.tw`, which uses them. A query adds only what is special to it, and a new kind of expression
-works everywhere at once. `boot/tests/programs/inside_expressions.tw` asks each question inside of each kind, so add a new one there.
+tree. Only `fold_parts` and `fold_stmt` in `src/compiler/ast.tw` say what is inside of an expression or a statement. A search for the first
+answer goes through `src/compiler/query/find_inside.tw`, which uses them. A query adds only what is special to it, and a new kind of expression
+works everywhere at once. `src/tests/programs/inside_expressions.tw` asks each question inside of each kind, so add a new one there.
 
 #### References of a variant
 
 At the declaration of a variant, find references also lists the patterns that take it without its name: `_`, or a variable, where
-no earlier arm takes all values of the variant (`boot/compiler/catch_alls.tw`). That is where a variant that is added next to it would end up
+no earlier arm takes all values of the variant (`src/compiler/catch_alls.tw`). That is where a variant that is added next to it would end up
 too, see [enums.md](../design/enums.md). The protocol has no way to say that a place is of another kind: a `Location` is a file
 and a range. So an editor shows the line with the `_` like any other, and for large enums there are more of these than names.
 That is why a search from a use does not list them.
@@ -230,7 +230,7 @@ the error wherever it is:
   it back once a check does not find it any more, and when the last open file is closed, since nothing is checked then.
 * **A warning at the import** of an open file that could not be checked because of it: "this file is not checked: `mid` needs
   `lib.tw`, which has an error". A file with an error of its own does not get it. Which files these are comes from
-  the analysis itself (`not_checked` in `boot/compiler/query/analyze.tw`).
+  the analysis itself (`not_checked` in `src/compiler/query/analyze.tw`).
 
 ### Architecture requirements
 
@@ -252,8 +252,8 @@ Twinkle strings remain UTF-8 and the general string API stays byte-oriented.
 LSP is the exception because the protocol uses UTF-16 positions by default
 (with optional encoding negotiation in newer protocol versions). The boot
 compiler should keep this conversion logic in tooling-private helpers such as
-`boot/tooling/lsp/position.tw`, instead of adding UTF-16 methods to `String`
-or folding protocol-specific behavior into `boot/lib/source`.
+`src/tooling/lsp/position.tw`, instead of adding UTF-16 methods to `String`
+or folding protocol-specific behavior into `src/lib/source`.
 
 ### Hosting
 

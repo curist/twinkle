@@ -220,7 +220,7 @@ def main():
         if by_hand:
             print('── from memory')
             for file in ('works.tw', 'waits.tw'):
-                made = subprocess.run([args.twk, 'run', f'{ROOT}/boot/tests/make_whole_program.tw', '--', file, f'{work}/{file}', 'tests'], cwd=folder, capture_output=True, text=True)
+                made = subprocess.run([args.twk, 'run', f'{ROOT}/src/tests/make_whole_program.tw', '--', file, f'{work}/{file}', 'tests'], cwd=folder, capture_output=True, text=True)
                 if made.returncode:
                     raise RuntimeError(made.stdout + made.stderr)
             report('tests that work', from_memory(start(HERE, WORKS), 'works.tw', folder))

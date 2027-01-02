@@ -2,7 +2,7 @@
 // Embeds the JS<->Wasm-GC bridge module into a JS source file so every runtime
 // entry point (Node CLI, web, embeddable lib) gets the bridge without
 // loading a separate asset. Run by `make bootstrap` after the bridge is rebuilt by
-// boot/tests/gen_bridge_wasm.tw.
+// src/tests/gen_bridge_wasm.tw.
 //
 //   node tools/generate_bridge_bytes.mjs [input.wasm] [output.mjs]
 //

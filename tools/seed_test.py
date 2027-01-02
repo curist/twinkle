@@ -48,13 +48,13 @@ def note(text):
 
 def compiled(by, part='uses'):
     """What a compiler makes of the source in this folder, if it knows what this part of it needs."""
-    lines = [line.split() for line in Path('boot/main.tw').read_text().splitlines()]
+    lines = [line.split() for line in Path('src/main.tw').read_text().splitlines()]
     source = {name: words for name, *words in lines if name in
               ('knows', 'uses', 'bridge', 'generator', 'mistake', 'broken', 'restless')}
     unknown = set(source.get(part, [])) - set(by['knows'])
     if 'mistake' in source or unknown or by.get('broken'):
         sys.exit(f'error: the compiler does not take this: {unknown or "a mistake"}')
-    everything = b''.join(file.read_bytes() for file in sorted(Path('boot').rglob('*.tw')))
+    everything = b''.join(file.read_bytes() for file in sorted(Path('src').rglob('*.tw')))
     return {
         'knows': source['knows'], 'generator': source['generator'], 'broken': 'broken' in source,
         'source': hashlib.sha256(everything).hexdigest(), 'written by': by['generator'],
@@ -152,14 +152,14 @@ class Place:
             self.write(name, (ROOT / name).read_text())
         for name in ('seed.py', 'self_host.sh'):
             (self.repo / 'tools' / name).chmod(0o755)
-        for name in ('boot/native_trace_renderer.tw', 'boot/stdlib/a.tw',
-                     'boot/stdlib/b.tw', 'boot/compiler/codegen/c/call_table.tw', 'tools/generate_bridge_bytes.mjs',
+        for name in ('src/native_trace_renderer.tw', 'src/stdlib/a.tw',
+                     'src/stdlib/b.tw', 'src/compiler/codegen/c/call_table.tw', 'tools/generate_bridge_bytes.mjs',
                      *(f'tools/js_runtime/{part.name}' for part in (ROOT / 'tools/js_runtime').glob('*.mjs'))):
             self.write(name, '')
         self.write('tools/npm/package.json', '{"version": "1"}')
-        self.write('.gitignore', '/target\nboot/lib/module/core_lib.tw\n__pycache__/\n')
-        self.write('boot/lib/module/other.tw', '')
-        self.write('boot/main.tw', PLAIN)
+        self.write('.gitignore', '/target\nsrc/lib/module/core_lib.tw\n__pycache__/\n')
+        self.write('src/lib/module/other.tw', '')
+        self.write('src/main.tw', PLAIN)
         self.git('init', '-q', '-b', 'main')
         self.npm.release('1.0.0')
         expect(self.run('make', 'pin-seed', 'VERSION=1.0.0'), 0)
@@ -188,7 +188,7 @@ class Place:
 
     def source(self, text):
         """Changes the source. Make compares times, and tests are faster than those of some file systems."""
-        self.write('boot/main.tw', text)
+        self.write('src/main.tw', text)
         shutil.rmtree(self.repo / 'target', ignore_errors=True)
 
     def all_built_long_ago(self):
@@ -309,7 +309,7 @@ def test_nothing_is_built_if_nothing_changed(p):
 def test_a_library_file_that_is_gone_is_gone_from_the_compiler(p):
     expect(p.run('make', 'bootstrap'), 0)
     before = p.built()
-    (p.repo / 'boot/stdlib/a.tw').unlink()
+    (p.repo / 'src/stdlib/a.tw').unlink()
     p.all_built_long_ago()
     expect(p.run('make', 'bootstrap'), 0)
     if p.built() == before:
@@ -388,11 +388,11 @@ test r"cut \" {
 
 def test_tests_next_to_the_code_are_no_part_of_the_compiler(p):
     def made_of(text):
-        p.write('boot/compiler/codegen/c/call_table.tw', text)
+        p.write('src/compiler/codegen/c/call_table.tw', text)
         expect(p.run('python3', 'tools/generate_core_lib.py'), 0)
-        return (p.repo / 'boot/lib/module/core_lib.tw').read_text()
+        return (p.repo / 'src/lib/module/core_lib.tw').read_text()
 
-    p.write('boot/lib/words.tw', '')
+    p.write('src/lib/words.tw', '')
     code = made_of(CODE)
     same(made_of(CODE + TESTS_BESIDE), code)
     # Everything else is noticed: the code, an import of it that the tests use too, and what comes behind a test.

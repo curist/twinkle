@@ -1,4 +1,4 @@
-"""Random projects and random edits of them, as steps for boot/tests/replay_edits.tw.
+"""Random projects and random edits of them, as steps for src/tests/replay_edits.tw.
 
 A project is a model: modules with types, functions, methods and values that use each other. The
 text of a module is written from the model, so a project starts without errors. An edit changes the

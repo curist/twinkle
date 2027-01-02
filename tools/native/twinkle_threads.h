@@ -21,7 +21,7 @@
 
 struct tw_thread {
   // Of the collector (twinkle_heap.c).
-  int64_t in_collector; // what boot/collector has for it
+  int64_t in_collector; // what src/collector has for it
   int64_t marker;       // while threads mark together, or 0 if it has not helped yet (twinkle_marking.c)
   bool has_objects;     // to mark
   char *limit;          // of its room, if the program sees none

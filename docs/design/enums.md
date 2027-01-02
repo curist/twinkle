@@ -76,7 +76,7 @@ fn calls(instr: Instr) Vector<String> {
 
 `calls` may use `_` now: it only asks about one variant, and nothing that is inside of a new one gets lost.
 
-The answer can have parts too. `refs` in `boot/compiler/codegen/refs.tw` turns each instruction into one of a few `Refs`, such
+The answer can have parts too. `refs` in `src/compiler/codegen/refs.tw` turns each instruction into one of a few `Refs`, such
 as "calls this function" or "has these bodies". What goes over the instructions goes over `Refs` and writes those out, so a new
 *kind* of answer is asked about everywhere, while a new instruction is asked about once.
 

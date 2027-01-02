@@ -40,8 +40,8 @@ class Mistakes(unittest.TestCase):
                 script = importlib.import_module(name)
                 self.assertEqual(not_once(script.MISTAKES), [])
                 tests = getattr(script, 'SUITES', None) or script.TESTS
-                self.assertEqual([s for s in tests if '/' not in s and not (ROOT / f'boot/tests/suites/{s}_suite.tw').exists()], [])
-                self.assertEqual([s for s in tests if s.endswith('.tw') and not (ROOT / 'boot' / s).exists()], [])
+                self.assertEqual([s for s in tests if '/' not in s and not (ROOT / f'src/tests/suites/{s}_suite.tw').exists()], [])
+                self.assertEqual([s for s in tests if s.endswith('.tw') and not (ROOT / 'src' / s).exists()], [])
 
     def test_the_first_test_that_noticed_is_named(self):
         self.assertEqual(judge(1, f'{STARTED}\n  x one::a b\n    -> no\n'), 'one::a b')

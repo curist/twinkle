@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the tests of the collector (boot/collector) as C at -O2, as every program has it,
+"""Run the tests of the collector (src/collector) as C at -O2, as every program has it,
 and with the sanitizers of clang. `twk test` runs short versions of them on Wasm, except for the heap above 4 GB,
 which needs addresses that Wasm does not have.
 
-Then every mistake in boot/tests/helpers/collector_mistakes.tw that a test can notice is made, and has to be noticed with its
+Then every mistake in src/tests/helpers/collector_mistakes.tw that a test can notice is made, and has to be noticed with its
 message. Those that the compiler rejects are tried by `twk test`, in the suite `collector`. All are in one program, whose last argument says which one is
 on, and with none it has to pass the same tests. It is built without optimization, since clang takes longer than the tests.
 
@@ -77,7 +77,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor(args.jobs) as pool, ThreadPoolExecutor(1) as one_by_one:
         folder = args.keep or temporary
         os.makedirs(folder, exist_ok=True)
-        write = [ON_NODE, 'run', 'boot/tests/build_collector_programs.tw', '--', folder]
+        write = [ON_NODE, 'run', 'src/tests/build_collector_programs.tw', '--', folder]
         if subprocess.run(write, cwd=ROOT).returncode:
             report('the C of the tests', 'cannot be written')
             return 1

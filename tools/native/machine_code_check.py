@@ -3,18 +3,18 @@
 
     tools/native/machine_code_check.py [--seed N] [--groups N] [--no-c] [--mistakes [NAME ...]]
 
-boot/tests/make_machine_code.tw writes the files. For each choice of registers that may be given away:
+src/tests/make_machine_code.tw writes the files. For each choice of registers that may be given away:
 
 - `NAME.image` and `NAME.calls`: tools/native/machine_code/program.c puts the first into memory and makes the calls, with the runtime and the collector of every
   program. The choices with few registers are there so that much goes to the stack.
-- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of boot/tests/helpers/numbers.tw, records.tw,
+- `expected.txt` has what a slow evaluator of SSA gives for the same calls: the programs of src/tests/helpers/numbers.tw, records.tw,
   collections.tw and many_arguments.tw, and random functions.
 - `program.tw` makes the calls of the programs. Wasm and C have to give the same, with the same reasons for traps.
 
 Our code runs once as usual, and again with a collection at each allocation, or at some, after which objects move. The collector then checks each
 object and writes over all memory that is free. So a reference that it cannot see leads to an object that is gone.
 
-The random functions are compared with Wasm by boot/tests/suites/machine_code_suite.tw.
+The random functions are compared with Wasm by src/tests/suites/machine_code_suite.tw.
 
 `--mistakes` changes words of the code, which has to be noticed. Only on macOS with arm64 so far.
 """
@@ -348,7 +348,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         made = f'{folder}/made'
         os.mkdir(made)
-        generate([args.twk, 'run', f'{ROOT}/boot/{MAKE}'], made, args.seed, args.groups)
+        generate([args.twk, 'run', f'{ROOT}/src/{MAKE}'], made, args.seed, args.groups)
         loader = build_loader(args.twk, folder)
         output([sys.executable, f'{HERE}/machine_code/assemble.py'])
         expected = answers(made)

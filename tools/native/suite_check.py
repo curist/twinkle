@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The tests of the compiler as native programs: the suites of boot/tests/main.tw, and the test blocks of boot with the native `twk test`.
+"""The tests of the compiler as native programs: the suites of src/tests/main.tw, and the test blocks of src with the native `twk test`.
 
     tools/native/suite_check.py [--write]
 
@@ -45,7 +45,7 @@ NOT_HERE = 'this system does not run programs from memory'
 
 
 def files_with_blocks(folder):
-    """Those that `twk test` finds there. It would also run boot/tests/main.tw if it were asked for the folder."""
+    """Those that `twk test` finds there. It would also run src/tests/main.tw if it were asked for the folder."""
     for at, folders, files in os.walk(folder):
         folders[:] = sorted(f for f in folders if not os.path.exists(f'{at}/{f}/twinkle.toml'))
         for file in sorted(f for f in files if f.endswith('.tw')):
@@ -56,7 +56,7 @@ def files_with_blocks(folder):
 
 def blocks_that_failed(twk, environment):
     """How many test blocks there are, and the name of each that failed, `FILE: NAME`, with the first line of its report."""
-    done = subprocess.run(limited([twk, 'test', '--verbose', *files_with_blocks(f'{ROOT}/boot')], 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
+    done = subprocess.run(limited([twk, 'test', '--verbose', *files_with_blocks(f'{ROOT}/src')], 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
                           stdin=subprocess.DEVNULL, env={**environment, 'NO_COLOR': '1'})
     not_killed(done.returncode)
     total = re.search(r'^Ran (\d+) tests?: \d+ passed(?:, (\d+) failed)?$', done.stdout, re.M)
@@ -125,8 +125,8 @@ def judge_is_right():
 
 
 def connected_beside_others(main):
-    """The suites with connections that do not run alone, by the text of boot/tests/main.tw."""
-    with_connections = {os.path.basename(path)[:-3] for path in glob.glob(f'{ROOT}/boot/tests/suites/*.tw') if CONNECTS.search(read(path))}
+    """The suites with connections that do not run alone, by the text of src/tests/main.tw."""
+    with_connections = {os.path.basename(path)[:-3] for path in glob.glob(f'{ROOT}/src/tests/suites/*.tw') if CONNECTS.search(read(path))}
     alone = re.search(r'^alone := \[(.*?)^\]', main, re.M | re.S)
     return sorted(with_connections - set(re.findall(r'(\w+)\.suite\(\)', alone[1])))
 
@@ -144,7 +144,7 @@ def main():
     judge_is_right()
     # The tests read some variables themselves.
     clean = {k: v for k, v in os.environ.items() if not k.startswith('TWK_TEST')}
-    tests = read(f'{ROOT}/boot/tests/main.tw')
+    tests = read(f'{ROOT}/src/tests/main.tw')
     if beside := connected_beside_others(tests):
         print(f'FAILED these have connections and do not run alone: {", ".join(beside)}')
         return 1
@@ -156,7 +156,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
         blocks = {f' in blocks{checked}': blocks_that_failed(args.twk, {**clean, **more}) for checked, more in CHECKED.items()}
-        subprocess.run([args.twk, 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
+        subprocess.run([args.twk, 'build', f'{ROOT}/src/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
                        stdout=subprocess.DEVNULL, env=environment)
         for name, options in BUILDS.items():
             subprocess.run([f'{HERE}/build.sh', f'{folder}/c', '-o', f'{folder}/{name}', *options], check=True, cwd=ROOT, env=environment)

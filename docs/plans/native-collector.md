@@ -18,7 +18,7 @@ Files, printing and time already work natively. Of the host functions that the c
 
 A collection finds addresses on the stack that may be anything. For each it has to know whether it lies in an object that may still be in use, and where that object starts.
 
-**Settled: no cost when an object is made.** This is built and tested in `boot/collector`.
+**Settled: no cost when an object is made.** This is built and tested in `src/collector`.
 
 - Two tables beside the heap have a bit for each 8 bytes, set where an object starts. `starts` has the objects that were alive in the last collection, `marks` those that the running one
   finds. Then they swap. So the old table is valid while the stack is searched, and each object is on the mark stack at most once.

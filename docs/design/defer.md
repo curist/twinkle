@@ -117,7 +117,7 @@ for x in xs {
 
 `defer` is not desugared during lowering — it remains as `ADefer` through Core
 IR and into ANF. It is eliminated by the ANF optimisation pass
-(`src/opt/defer_elim.rs` / `boot/compiler/opt/defer_elim.tw`) which runs
+(`src/opt/defer_elim.rs` / `src/compiler/opt/defer_elim.tw`) which runs
 **before** any peephole passes. The pass threads two defer lists
 (`fn_defers`, `loop_defers`) and a `branch_start` cursor through every node:
 

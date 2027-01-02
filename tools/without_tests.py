@@ -21,7 +21,7 @@ PATTERN = re.compile(r'(?:\.[A-Z]\w*)?\((\w+(?:, \w+)*)\) => ')
 BEGIN = re.compile(r'["\'/\\()\[\]{}]|(?<![.\w])[a-z_]|\.(?=[A-Z])')
 # What only its own module can use. A value has its name in front, at the start of a line.
 PRIVATE = re.compile(r'(?:fn|type|opaque type) (\w+)|(\w+)(?=(?:: [^=\n]+?)? :?= )')
-# The methods that syntax such as `==` calls, so that nothing names them (boot/compiler/contracts.tw).
+# The methods that syntax such as `==` calls, so that nothing names them (src/compiler/contracts.tw).
 CALLED_BY_SYNTAX = {'to_string', 'eq', 'compare', 'len', 'at', 'set_at', 'append', 'iter', 'slice'}
 # Any line that could start a test block. Most files have none.
 TEST = re.compile(r'^\s*test[ \t]*(?:r?"|\\\\)', re.M)

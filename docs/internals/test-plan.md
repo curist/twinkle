@@ -22,7 +22,7 @@ pipeline, the runtimes and the release tooling.
 ## Where Tests Live
 
 ```text
-boot/tests/
+src/tests/
   main.tw                    # runs the suites
   every_suite.tw             # checks that main.tw lists every suite
   suites/                    # suites that need a runner of their own
@@ -37,10 +37,10 @@ boot/tests/
   compiler/, library/, collector/, ...
 ```
 
-Test blocks live next to the code or in files under `boot/tests`; `twk test`
+Test blocks live next to the code or in files under `src/tests`; `twk test`
 finds them by itself. Language programs that print something are compared with
 `fixtures/expected_output.txt`. Programs that check the compiler's actions use
-the helpers in `boot/tests/helpers`.
+the helpers in `src/tests/helpers`.
 
 ---
 
@@ -58,12 +58,12 @@ make test TEST=native              # native programs through C, compared with Wa
 For a change, run the targeted `target/twk test` path or filter first:
 
 ```bash
-target/twk test boot/lib/text
+target/twk test src/lib/text
 target/twk test --filter span
-TWK_TEST_FILTER="module loader" target/twk run boot/tests/main.tw
+TWK_TEST_FILTER="module loader" target/twk run src/tests/main.tw
 ```
 
-`make iterate` builds a candidate compiler, lints `boot/main.tw` and runs the
+`make iterate` builds a candidate compiler, lints `src/main.tw` and runs the
 fast test set with it before promoting the candidate to `target/twk`.
 
 ---
@@ -73,8 +73,8 @@ fast test set with it before promoting the candidate to `target/twk`.
 New behavior gets tests in the layer where it can fail: parsing and checking in
 compiler tests, language behavior in fixtures or `test` blocks, and runtime
 behavior in the JavaScript and native checks where that is what is being tested.
-A new diagnostic message belongs in `boot/tests/fixtures/first_mistakes.txt`, and
-a new parser error in `boot/tests/fixtures/parser_errors/`.
+A new diagnostic message belongs in `src/tests/fixtures/first_mistakes.txt`, and
+a new parser error in `src/tests/fixtures/parser_errors/`.
 
 Every seed build verifies that the compiler reproduces itself as Wasm and as a
 native program, so self-hosting compatibility is checked on every build. The

@@ -3,7 +3,7 @@
 
     tools/native/shared_check.py [--seeds N]
 
-The suites in boot/tests/in_any_order.tw run with -DTW_TASK_SEED: each seed ends turns at other checks, and does so again
+The suites in src/tests/in_any_order.tw run with -DTW_TASK_SEED: each seed ends turns at other checks, and does so again
 in the same places. With -DTW_TASK_CHECK nothing that a task can get may have an owner. Then mistakes, each of which these suites have to notice.
 
 Needs about 40 s of processor time.
@@ -49,7 +49,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:
         def write(out, **env):
-            subprocess.run([args.twk, 'build', f'{ROOT}/boot/tests/in_any_order.tw', '--c-files', f'{folder}/{out}'],
+            subprocess.run([args.twk, 'build', f'{ROOT}/src/tests/in_any_order.tw', '--c-files', f'{folder}/{out}'],
                            check=True, capture_output=True, env={**os.environ, **env})
 
         write('c', TWINKLE_TASK_CHECK='1')

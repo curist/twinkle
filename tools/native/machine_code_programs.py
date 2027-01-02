@@ -8,7 +8,7 @@ and the exit code.
     tools/native/machine_code_programs.py --compiler              the compiler, which checks and compiles itself: with the same output as on V8
     tools/native/machine_code_programs.py --tools FOLDER          only builds what tools/native/machine_code/twk needs
 
-boot/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/start_image.tw starts it in its own runtime, as
+src/tests/make_whole_program.tw makes the code, as a native program itself, and tools/native/machine_code/start_image.tw starts it in its own runtime, as
 `twk run` will. Only what also does what is left out needs the loader for tests (machine_code/program.c). Each one also runs with a collection at each allocation, and with objects that move then, see check.py, and once more with everything that
 is left out because it is known, which has to give the same values. Traces are for
 machine_code_traces.py. A program that the code generator refuses is counted on its own. Only on macOS with arm64.
@@ -37,7 +37,7 @@ def build(twk, source, out, *options):
 
 
 def build_make(twk, folder):
-    build(twk, f'{ROOT}/boot/tests/make_whole_program.tw', f'{folder}/make')
+    build(twk, f'{ROOT}/src/tests/make_whole_program.tw', f'{folder}/make')
 
 
 def build_tools(twk, folder):
@@ -93,7 +93,7 @@ def benchmark_problems(tools, folder):
 
 def compiler_problems(tools, folder):
     """The compiler on several threads, which has to write the same bytes as the usual one."""
-    main = f'{ROOT}/boot/main.tw'
+    main = f'{ROOT}/src/main.tw'
     subprocess.run([f'{tools}/make', main, f'{folder}/twk'], check=True)
     ours = [f'{tools}/parallel', f'{folder}/twk.image', 'twk']
     failed = 0

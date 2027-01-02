@@ -1,4 +1,4 @@
-// Memory for the objects of a program. Finding out what is alive is Twinkle: boot/collector, which
+// Memory for the objects of a program. Finding out what is alive is Twinkle: src/collector, which
 // the program's own C file contains. Here is what only C can do: reserve addresses, find the
 // references that the program holds, and the way there from an allocation.
 //
@@ -107,7 +107,7 @@ void *tw_allocate_slowly(size_t size) {
 
 #else
 
-// The state of the collector. Only boot/collector/heap.tw knows what is in it.
+// The state of the collector. Only src/collector/heap.tw knows what is in it.
 static int64_t heap;
 
 // The first collection comes after so many bytes, and later ones never after less.
@@ -263,7 +263,7 @@ static __attribute__((noinline)) bool collect(bool (*goes_on)(void)) {
 }
 
 // Right after `collect`, while the others still stand: only then is it known what is on their stacks, and everything on it stays. See
-// boot/collector/move.tw.
+// src/collector/move.tw.
 static void change_place(tw_ref *at) { *at = (tw_ref)tw_collector_new_place(heap, (int64_t)*at); }
 // What was chosen, when all places that refer to it are known, one part after the other. With `goes_on` it can end after each. Returns false then.
 static bool move_parts(bool (*goes_on)(void)) {

@@ -52,7 +52,7 @@ def params_at(text, at):
 def library():
     """The parameters of all public functions, by the name of the function."""
     functions = {}
-    files = glob.glob(f'{ROOT}/boot/prelude/**/*.tw', recursive=True) + glob.glob(f'{ROOT}/boot/stdlib/**/*.tw', recursive=True)
+    files = glob.glob(f'{ROOT}/src/prelude/**/*.tw', recursive=True) + glob.glob(f'{ROOT}/src/stdlib/**/*.tw', recursive=True)
     for file in sorted(files):
         with open(file, encoding='utf-8') as f:
             text = f.read()

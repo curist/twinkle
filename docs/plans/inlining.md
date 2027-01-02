@@ -4,7 +4,7 @@
 
 ## What was built
 
-| File in `boot/compiler/codegen/native/` | What |
+| File in `src/compiler/codegen/native/` | What |
 | --- | --- |
 | `inline_order.tw` | Callees first, and which function breaks a circle |
 | `inline.tw` | A function goes in place of a call |

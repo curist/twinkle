@@ -6,15 +6,15 @@ for the Wasm IR Twinkle emits today.
 It is intentionally narrow:
 
 - only the module structure, types, sections, and instructions used by
-  `boot/compiler/codegen/wasm_ir.tw`
+  `src/compiler/codegen/wasm_ir.tw`
 - only the encodings the serializer needs to emit real `.wasm` binaries
 - no attempt to restate the full WebAssembly spec
 
 Primary sources used while assembling this reference:
 
-- `boot/compiler/codegen/wasm_ir.tw`
-- `boot/compiler/codegen/wat.tw`
-- `boot/compiler/codegen/runtime/types.tw`
+- `src/compiler/codegen/wasm_ir.tw`
+- `src/compiler/codegen/wat.tw`
+- `src/compiler/codegen/runtime/types.tw`
 - WebAssembly GC draft binary spec:
   - <https://webassembly.github.io/gc/core/binary/types.html>
   - <https://webassembly.github.io/gc/core/binary/modules.html>
@@ -23,7 +23,7 @@ Primary sources used while assembling this reference:
 
 ## 1. Serializer-facing Twinkle IR subset
 
-Current boot IR surface in `boot/compiler/codegen/wasm_ir.tw`:
+Current boot IR surface in `src/compiler/codegen/wasm_ir.tw`:
 
 ### Heap types
 
@@ -326,7 +326,7 @@ Current Twinkle needs all of these:
 
 Recommended serializer rule:
 
-- follow the same SCC grouping strategy already used by `boot/compiler/codegen/wat.tw`
+- follow the same SCC grouping strategy already used by `src/compiler/codegen/wat.tw`
 - emit each SCC as:
   - a single subtype shorthand if it is a singleton final/no-super/no-self-cycle type
   - otherwise a `rec` group (`0x4E`) containing ordered subtype members
@@ -658,7 +658,7 @@ most direct choices that still match the current IR.
 Recommended shortcuts:
 
 1. Use `Vector<Byte>` everywhere for byte accumulation.
-2. Reuse the SCC grouping strategy from `boot/compiler/codegen/wat.tw` for type
+2. Reuse the SCC grouping strategy from `src/compiler/codegen/wat.tw` for type
    emission order.
 3. Emit function imports only.
 4. Emit function exports only.

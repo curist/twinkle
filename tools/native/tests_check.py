@@ -351,7 +351,7 @@ def main():
             """Without one first, and then with each."""
             project = Project('two', with_c=False)
             project.write('two.tw', TWO)
-            made = subprocess.run([args.twk, 'run', f'{ROOT}/boot/tests/make_whole_program.tw', '--', 'two.tw', f'{work}/two', 'tests'], cwd=project.folder, capture_output=True, text=True)
+            made = subprocess.run([args.twk, 'run', f'{ROOT}/src/tests/make_whole_program.tw', '--', 'two.tw', f'{work}/two', 'tests'], cwd=project.folder, capture_output=True, text=True)
             if made.returncode:
                 return report('an image with tests', made.stdout + made.stderr)
 

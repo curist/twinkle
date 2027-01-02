@@ -33,9 +33,9 @@ performance-track subplans deliver concrete families under it.
 The stabilization work this plan once sequenced behind has landed (both docs now
 archived):
 
-1. [../archive/boot-selfhosted-wasm-repr-parity.md](../archive/boot-selfhosted-wasm-repr-parity.md)
+1. [../archive/src-selfhosted-wasm-repr-parity.md](../archive/src-selfhosted-wasm-repr-parity.md)
    — the self-hosting representation blockers (resolved; self-hosting complete).
-2. [../archive/boot-backend-physical-typing.md](../archive/boot-backend-physical-typing.md)
+2. [../archive/src-backend-physical-typing.md](../archive/src-backend-physical-typing.md)
    — made erased-boundary adaptation explicit and verifiable (done for its
    stabilization scope).
 3. this plan then shrinks or removes those erased surfaces by introducing typed
@@ -374,7 +374,7 @@ This plan is successful when all of the following are true:
 * [vector/typed-vector-representation.md](vector/typed-vector-representation.md)
   — the concrete typed-`Vector<T>` family in flight
 * [../archive/self-hosting.md](../archive/self-hosting.md)
-* [../archive/boot-codegen.md](../archive/boot-codegen.md)
+* [../archive/src-codegen.md](../archive/src-codegen.md)
 * [../archive/persistent-vector.md](../archive/persistent-vector.md)
 * [../archive/persistent-dict.md](../archive/persistent-dict.md)
 * [../archive/wasm-type-erasure-reduction.md](../archive/wasm-type-erasure-reduction.md)

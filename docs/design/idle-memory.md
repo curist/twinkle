@@ -8,7 +8,7 @@
 
 ## What it does
 
-macOS, arm64, 2026-12-31, on a busy machine. The footprint of the language server in MB, with `boot/compiler/checker.tw` open. By then the server itself kept much less than in the measurements below. "Without" is the same program with no time to wait.
+macOS, arm64, 2026-12-31, on a busy machine. The footprint of the language server in MB, with `src/compiler/checker.tw` open. By then the server itself kept much less than in the measurements below. "Without" is the same program with no time to wait.
 
 | | Without | While it works | After the idle time |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ since there is one more C file and more of the collector.
 
 ## What was measured before
 
-The language server opens `boot/compiler/checker.tw` and gets seven edits. A prototype in a copy of the runtime began after 1.5 s of waiting. macOS, arm64, 2026-12-31. The footprint is what the system counts for the process, in MB.
+The language server opens `src/compiler/checker.tw` and gets seven edits. A prototype in a copy of the runtime began after 1.5 s of waiting. macOS, arm64, 2026-12-31. The footprint is what the system counts for the process, in MB.
 
 | | Today | Collect, give back | Collect, move, give back |
 | --- | --- | --- | --- |
@@ -148,7 +148,7 @@ A single object is never divided. An array with ten million references is one st
 | `twinkle_wait.c` | `wait_for_system` asks how long to wait at first, and calls it when nothing came |
 | `twinkle_loop.c` | Says whether all others are idle |
 | `twinkle_marking.c`, `twinkle_heap.c` | A mark that asks between two steps, and can be given up |
-| `boot/collector` | The second table of lines, the new order of a move, and giving back in pieces |
+| `src/collector` | The second table of lines, the new order of a move, and giving back in pieces |
 
 Only plain POSIX calls, as before: `poll`, and `mmap` with `MAP_FIXED`. Wasm has a collector of its own, and does not change.
 

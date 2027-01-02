@@ -1,4 +1,4 @@
-// What allocation costs with the collector in boot/collector, and how much memory it leaves
+// What allocation costs with the collector in src/collector, and how much memory it leaves
 // unused: a program that keeps some objects, and replaces one of them at random each time it makes a
 // new one. `collector_bench.py` adds this file to the C files of a program with the collector. It puts
 // the declarations of the functions before it, and their names are macros as well.

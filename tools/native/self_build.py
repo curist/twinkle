@@ -24,7 +24,7 @@ import time
 
 from check import HERE, ON_NODE, ROOT, often
 
-COMPILER = 'boot/main.tw'
+COMPILER = 'src/main.tw'
 
 
 def run(command, environment={}):

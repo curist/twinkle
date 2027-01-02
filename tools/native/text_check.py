@@ -59,7 +59,7 @@ MISTAKES = [
     ('a block with a candidate is skipped', '(b == lasts))) at = next', '(b == lasts)) || 1) at = next', FIND),
     ('a block goes past the end', 'if (next - at >= 16)', 'if (next - at >= 15)', SANITIZER),
 ]
-# What the compiler expects of the versions in C, see boot/compiler/codegen/c/versions.tw. Without these
+# What the compiler expects of the versions in C, see src/compiler/codegen/c/versions.tw. Without these
 # the program must not even be built. The last text is in the message of clang.
 NOT_BUILT = [
     ('a version is missing', 'static int32_t rt_str__cmp(', 'static int32_t rt_str__compare(', 'rt_str__cmp'),

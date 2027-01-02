@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LONG_TESTS, TWK, throughC } from "./tested_twk.mjs";
 
-// That the real times arrive in the list of tests that took long. What is in it for which times is in boot/tests/library/long_tests.tw.
+// That the real times arrive in the list of tests that took long. What is in it for which times is in src/tests/library/long_tests.tw.
 //
 // A busy machine only makes times longer. So the tests here sleep, and each run has so few of them that the longest one is always in
 // the list. Nothing here says that a test is not in it, and no number is compared but for one that is a sum.

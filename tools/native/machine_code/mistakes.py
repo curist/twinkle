@@ -72,7 +72,7 @@ def behind_switch(text, number, old, becomes, file):
 
 
 def read(file):
-    with open(f'{ROOT}/boot/{file}', encoding='utf-8') as f:
+    with open(f'{ROOT}/src/{file}', encoding='utf-8') as f:
         return f.read()
 
 
@@ -107,9 +107,9 @@ class Compiler:
 
     def __init__(self, folder, mistakes, numbers):
         self.folder, self.numbers, self.programs = folder, numbers, {}
-        shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
+        shutil.copytree(f'{ROOT}/src', f'{folder}/src')
         shutil.copy(f'{ROOT}/twinkle.toml', folder)
-        with open(f'{folder}/boot/which_mistake.tw', 'w', encoding='utf-8') as f:
+        with open(f'{folder}/src/which_mistake.tw', 'w', encoding='utf-8') as f:
             f.write(SWITCH.format(numbers=', '.join(map(str, numbers))))
         texts = {}
         for number in numbers:
@@ -117,14 +117,14 @@ class Compiler:
                 texts[file] = behind_switch(texts.get(file) or read(file), number, old, becomes, file)
         for file, text in texts.items():
             first = text.index('\nuse ') + 1
-            with open(f'{folder}/boot/{file}', 'w', encoding='utf-8') as f:
+            with open(f'{folder}/src/{file}', 'w', encoding='utf-8') as f:
                 f.write(f'{text[:first]}use which_mistake.{{mistake_is}}\n{text[first:]}')
 
     def command(self, source, number):
-        """Runs the program `boot/SOURCE` with this mistake, or without one. It is built the first time."""
+        """Runs the program `src/SOURCE` with this mistake, or without one. It is built the first time."""
         if source not in self.programs:
             out = f'{self.folder}/{os.path.basename(source)[:-3]}'
-            subprocess.run([f'{HERE}/../build.sh', f'{self.folder}/boot/{source}', '-o', out, '-O1'], check=True)
+            subprocess.run([f'{HERE}/../build.sh', f'{self.folder}/src/{source}', '-o', out, '-O1'], check=True)
             self.programs[source] = out
         return ['env', f'TWK_MISTAKE={number}', self.programs[source]]
 

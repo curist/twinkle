@@ -55,15 +55,15 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## A record with one field is its field
 
-- [x] `type Address = .{ at: Int }` keeps an address and a size apart, and costs nothing: `boot/compiler/one_field.tw` puts the field in place of
+- [x] `type Address = .{ at: Int }` keeps an address and a size apart, and costs nothing: `src/compiler/one_field.tw` puts the field in place of
   the record in the whole program, for Wasm too. It happens once, for the type, before the passes that keep records in variables, so none of them has
   a rule for it. [spec.md](../spec.md) §4 says so, because one can rely on it. Only a record that would never end without an object stays one, such as
   `type Tree = .{ children: Vector<Tree> }`.
 - [x] `tools/native/one_field_check.py` compares the objects of programs with such a record and with a plain number, and
-  `boot/tests/suites/one_field_suite.tw` the Wasm, which has to be the same. Objects for 100,000 addresses in a record before: 100,018 through recursive calls, 151,898 in a vector,
+  `src/tests/suites/one_field_suite.tw` the Wasm, which has to be the same. Objects for 100,000 addresses in a record before: 100,018 through recursive calls, 151,898 in a vector,
   50,018 in an `Option` for every second one, 500,018 through a function value. Now they are what an `Int` needs: 17, 34, 17 and 300,017.
 - [x] The compiler has such types for its ids. Building the same source takes it 2% fewer instructions.
-- [ ] `boot/collector` may not make objects, and could now have a type of its own for addresses.
+- [ ] `src/collector` may not make objects, and could now have a type of its own for addresses.
 
 ## Put aside without a measurement
 
@@ -76,7 +76,7 @@ scheduler for several threads and the lighter tasks, in this order:
 | [ ] | 1. Most collections look only at new objects (sticky marks), from [Immix](https://doi.org/10.1145/1375581.1375586), 2008. See [Collector](#collector) | "Later". Nothing against it | Collections take 0.8 of 3.5 s of a self-build, and they limit what several cores can bring | Count in a self-build: how many objects survive one, two and more collections, and how many writes into old objects would need a barrier |
 | [ ] | 2. References of 32 bits, as in [V8](https://v8.dev/blog/pointer-compression), 2020. See [Smaller objects](#smaller-objects) | An addition at each read, and no `Int` of 63 bits without a box beside it | V8's heap got up to 43% smaller. The first version was 35% slower, and nearly all of that was won back. It is the most direct way to less memory in the compiler | Count which part of the heap is references. Then a benchmark in C with both kinds of reads. The heap would end at 16 GB |
 | [ ] | 3. Records side by side in vectors, from [An automatic object inlining optimization](https://doi.org/10.1145/358438.349344), 2000. See [Fewer objects](#fewer-objects) | "Too much work" | Each element is an object of its own today. `nbody` and `bounce` are far behind Go | Write both programs by hand in C with such vectors, on our runtime. That is the upper limit |
-| [ ] | 4. Recursion whose result goes straight into a new object, as a loop. OCaml and Koka do it. See [Fewer objects](#fewer-objects) | "Rare" | Functions that build lists and trees need no deep stack | Count such functions in `boot/` and the examples, and write one by hand in C |
+| [ ] | 4. Recursion whose result goes straight into a new object, as a loop. OCaml and Koka do it. See [Fewer objects](#fewer-objects) | "Rare" | Functions that build lists and trees need no deep stack | Count such functions in `src/` and the examples, and write one by hand in C |
 
 Rightly put aside, because it was measured: exact reference counts (at most 4 to 7% of a self-build before their own cost), removing repeated reads (nothing), and
 one check of the room for several objects (two programs faster, `bounce` 20% slower, the compiler the same). The numbers are in
@@ -102,7 +102,7 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 | [ ] | 8. **An array of 4096 references needs 8 bytes more than a block, and takes two.** The next sizes also take one more than they fill | Counted: 1230 objects of more than a block in a self-build, 748 of them just this large. Nearly all are the two arrays of a dict (`rebuild` in `flat_dict.tw`). What is unused behind them is 40 MB in all, for the whole build, so it is no question of memory. But near a limit two blocks in a row are hard to find, which started 9 of 22 collections with 1400 MB | A smaller array does not help: the index of a dict needs a power of two, and it is as large as the entries. So the collector would have to give the rest of the last block to small objects. Look at it again after [moving-objects.md](../design/moving-objects.md), which makes blocks in a row |
 
 Of these papers only the abstracts were read so far. In use already is the rule for the time of the next collection, from [Optimal heap limits](https://doi.org/10.1145/3563323), 2022.
-Its constant is a choice between time and memory (`balance` in `boot/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
+Its constant is a choice between time and memory (`balance` in `src/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
 makes collections cheaper, so that they can be more frequent.
 
 ## Asked for one at a time
@@ -124,7 +124,7 @@ Linux with small programs, on one thread. Output, objects and random bytes alrea
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
 
 - [ ] **Ownership ends at `.Ok(x)`.** What is stored in an enum counts as shared. So after `w = try w.make()`, with a record that holds dicts or vectors, the next change of one of them
-  copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`boot/tests/collector/model.tw`) spends much
+  copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`src/tests/collector/model.tw`) spends much
   of its time there. Find out what a payload that is taken out at once would need to stay owned, and measure on the compiler, which has the same shape in many places
 - [ ] Adding pieces to a string: 5 to 8% slower on V8 than with 0.23.0 (measured on 2027-01-01, 0.7 ns for each piece), since records are kept in variables. The 11% of before were measured with more noise.
   The cause is how much V8 inlines: it allows a function to grow by a factor of its own size. The loop got smaller, as its range is no object any more, so `rt_str__concat_long` does not fit into it now.
@@ -184,7 +184,7 @@ than what was gained.
 | build, 8 tasks | 45,830 M | 43,909 M | 1,211 to 1,258 MB | 1,152 to 1,170 MB | 243 to 246 MB | 215 to 267 MB |
 
 Two things were the reason. The environment of a module has all functions and types that it imports, so those of all modules together were larger than everything else known of them. And each
-form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`boot/compiler/program_steps.tw`).
+form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`src/compiler/program_steps.tw`).
 
 **A variable keeps its value until its function ends**, on both backends. So types alone are not enough: a form has to be made in a function that ends with the step that reads it.
 
@@ -382,7 +382,7 @@ it gains from both. One step at a time, each measured:
   signatures, such as the types of its global values, and what the checker counts or collects on the way
 - [ ] 3. **Optimize and write** functions side by side. The largest part: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time. At best 1.7 times as fast with four
   cores for a whole build
-- [x] 4. **Run the tests of the suites** each in a task, in every native build (`boot/tests/helpers/in_tasks.tw`). What a test prints appears in the usual order. Suites
+- [x] 4. **Run the tests of the suites** each in a task, in every native build (`src/tests/helpers/in_tasks.tw`). What a test prints appears in the usual order. Suites
   that share something run alone at the end. On V8 all run one after the other
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.

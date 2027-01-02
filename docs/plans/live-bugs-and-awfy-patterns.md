@@ -11,7 +11,7 @@ users and what is left.
 ## Global Constraints
 
 - Test-driven: write the failing test, record its failing output, then fix.
-- The boot compiler in `boot/` is primary. Change Rust stage0 in `src/` only when
+- The boot compiler in `src/` is primary. Change Rust stage0 in `src/` only when
   bootstrap or correctness parity requires it.
 - A value that anyone else can still see must never change. Soundness beats speed.
 - Run heavy verification one command at a time: `make build` (must reach the
@@ -135,7 +135,7 @@ value. Reconstruction helpers such as `P.{ a: p.a, n: p.n + k }` fail the same w
 - Pin the getter, reconstruction, branch and loop forms with printed values, and
   assert that the callee summary publishes the shared field.
 - Trace where the projected field's origin is lost, starting from
-  `summarize_seeded` and `transfer_summarized_call` in `boot/compiler/ownership.tw`.
+  `summarize_seeded` and `transfer_summarized_call` in `src/compiler/ownership.tw`.
   A return field that originates from a parameter without a proven move must
   demote that field at the caller.
 - Existing positive in-place fixtures keep their output. Compare self-build time.
@@ -147,7 +147,7 @@ callers read that silence as "not shared". The same gap covered fields stored in
 closure, cell or container, parameters handed back in two places, and parameters
 stored into another record.
 
-`boot/compiler/param_shares.tw` now computes, for each function, which parts of its
+`src/compiler/param_shares.tw` now computes, for each function, which parts of its
 parameters the result or an escape may still alias. It only ever adds aliases, so a
 missing proof can no longer pass for a missing alias. Callers demote exactly those
 regions, and keep in-place updates after helpers that share nothing. When a function
@@ -369,7 +369,7 @@ must take its next leaf from a trie with uneven node sizes.
 - Check `drop_last`, `append`, `set_at`, `get`, iteration and `slice` in random
   sequences on concatenated and sliced vectors against a plain list, around lengths 0,
   1, 31 to 33, 63 to 65 and 1023 to 1057, for each element family.
-- Fix the runtime operation in `boot/compiler/codegen/runtime/arr.tw`. Report whether
+- Fix the runtime operation in `src/compiler/codegen/runtime/arr.tw`. Report whether
   stage0's copy has the same defect.
 
 **Fixed.** The tail was not the problem. A vector of at most 32 elements must keep all
@@ -1117,7 +1117,7 @@ Both are in 0.20.0 too.
      still a normal type error at that element.
    - Element evaluation order and generated code for programs accepted today do not change.
 2. The missing-arm hint always suggests `.Dot => {}`, which does not type check where the
-   `case` gives a value (boot/lib/source/diagnostics.tw:296, both the text and any LSP quick
+   `case` gives a value (src/lib/source/diagnostics.tw:296, both the text and any LSP quick
    fix built from it). Where a value is needed, suggest an arm that type checks as pasted;
    keep `{}` where the result is Void. Test that applying the suggestion makes the program
    check, for Float, String, record, Void and unknown result types.

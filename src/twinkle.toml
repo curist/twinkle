@@ -1,0 +1,3 @@
+# Imports below src/ resolve from here. The entries are in the twinkle.toml above.
+[project]
+name = "twinkle-src"

@@ -34,7 +34,7 @@ The seed is version {version} of @twinkle-lang/twinkle.
 
 - If the message above is about a mistake in the source, correct that.
 - If the source is right, it uses a feature of the language or a module of the library that version {version} does not know.
-  boot/ may use something new only once a released version knows it. Until then, write it without. If there is such a version:
+  src/ may use something new only once a released version knows it. Until then, write it without. If there is such a version:
 
       make pin-seed VERSION=...'''
 
@@ -51,7 +51,7 @@ def folder():
     chosen = os.environ.get('TWINKLE_SEEDS')
     if chosen:
         return Path(chosen).absolute()
-    # Beside what native builds keep, see boot/lib/native/store.tw.
+    # Beside what native builds keep, see src/lib/native/store.tw.
     return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'twinkle/seeds'
 
 

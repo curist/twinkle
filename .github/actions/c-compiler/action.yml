@@ -33,5 +33,5 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/.cache/twinkle/native
-        key: native-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('boot/**/*.tw', 'tools/native/twinkle*') }}
+        key: native-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**/*.tw', 'tools/native/twinkle*') }}
         restore-keys: native-store-${{ runner.os }}-${{ runner.arch }}-

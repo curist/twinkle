@@ -8,8 +8,8 @@ tools/native/machine_code/cost.tw. It stands for `twk` as a native program.
 
 - `real`: the compiler. Most of its functions are small.
 - `longest`: its longest functions, with an empty one for each other function that they call. There the register allocator has the most to do.
-- `random`: functions of boot/tests/helpers/random_numbers.tw, which are longer than most.
-- With a number: functions with much of one thing, from boot/tests/helpers/long_functions.tw, once 500 of it and once 2000. **No step may need much more
+- `random`: functions of src/tests/helpers/random_numbers.tw, which are longer than most.
+- With a number: functions with much of one thing, from src/tests/helpers/long_functions.tw, once 500 of it and once 2000. **No step may need much more
   than four times the work for the second one.** That is checked.
 
 For clang the C backend writes the same functions, and the cost of an almost empty program with the same types is taken away.
@@ -36,15 +36,15 @@ LEAST = 2_000_000
 
 def build(folder, name, *options):
     """The program that counts, from a copy of the compiler."""
-    if not os.path.exists(f'{folder}/boot'):
-        shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
+    if not os.path.exists(f'{folder}/src'):
+        shutil.copytree(f'{ROOT}/src', f'{folder}/src')
         shutil.copy(f'{ROOT}/twinkle.toml', folder)
         for file in ('cost.tw', 'counter.h'):
-            shutil.copy(f'{HERE}/machine_code/{file}', f'{folder}/boot')
-        with open(f'{folder}/boot/twinkle.toml', 'a') as f:
+            shutil.copy(f'{HERE}/machine_code/{file}', f'{folder}/src')
+        with open(f'{folder}/src/twinkle.toml', 'a') as f:
             f.write('\n[c]\n')
     # With one task, since a step would otherwise get what others do meanwhile.
-    subprocess.run([f'{HERE}/build.sh', f'{folder}/boot/cost.tw', '-o', f'{folder}/{name}', '-DTW_THREADS=1', *options], check=True)
+    subprocess.run([f'{HERE}/build.sh', f'{folder}/src/cost.tw', '-o', f'{folder}/{name}', '-DTW_THREADS=1', *options], check=True)
     return f'{folder}/{name}'
 
 
@@ -108,7 +108,7 @@ def main():
         print()
         for kind in ('random', 'random_empty', 'real', 'real_empty', 'longest', 'longest_empty'):
             os.makedirs(f'{folder}/c/{kind}', exist_ok=True)
-        rows, c = count([build(folder, 'cost'), f'{folder}/c', f'{ROOT}/boot/main.tw'])
+        rows, c = count([build(folder, 'cost'), f'{folder}/c', f'{ROOT}/src/main.tw'])
         print()
         for name in rows:
             ours = sum(rows[name][3:])

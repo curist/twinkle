@@ -23,7 +23,7 @@ enum tw_kind_of_step { TW_MARKS, TW_CHOOSES, TW_FINDS_PLACES, TW_MOVES, TW_GIVES
 extern void (*tw_while_idle)(enum tw_kind_of_step step);
 #endif
 
-// How much moves between two looks for work, see `choose` in boot/collector/move.tw.
+// How much moves between two looks for work, see `choose` in src/collector/move.tw.
 #ifndef TW_MOVED_AT_ONCE
 #define TW_MOVED_AT_ONCE ((int64_t)2 << 20)
 #endif

@@ -181,7 +181,7 @@ void twinkle_raw__give_back(int64_t at, int64_t size) {
 }
 
 _Noreturn void twinkle_raw__stop(int64_t reason) {
-  // See the end of boot/collector/heap.tw.
+  // See the end of src/collector/heap.tw.
   if (reason == 1) tw_out_of_memory();
   if (reason == 2) tw_die("internal: the collector found something that is no object");
   if (reason == 3) tw_die("no place for a large object between the others, although there is memory (TW_HEAP_MB sets another limit)");
@@ -190,7 +190,7 @@ _Noreturn void twinkle_raw__stop(int64_t reason) {
   tw_die(message);
 }
 
-// What the collector does in place of boot/compiler/codegen/runtime/int_overflow.tw, which needs the heap. As there, the first two
+// What the collector does in place of src/compiler/codegen/runtime/int_overflow.tw, which needs the heap. As there, the first two
 // get the result and the right operand. Like all that stops the collector they end the program with `tw_die`, which needs none of the locks
 // that this thread may have.
 #define STOPS_COLLECTOR(name, operator, left)                                                  \

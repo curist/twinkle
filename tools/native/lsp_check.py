@@ -25,7 +25,7 @@ from check import HERE, ON_NODE, ROOT, jobs
 
 # A server that says nothing for so long has failed.
 FAR_AWAY = 600
-SERVER = f'{ROOT}/boot/tests/language_server.tw'
+SERVER = f'{ROOT}/src/tests/language_server.tw'
 ROUNDS = 24
 # With many open files, the server has something to do between reading and writing its state.
 HELPERS = ['helper.tw', *(f'helper_{k}.tw' for k in range(30))]

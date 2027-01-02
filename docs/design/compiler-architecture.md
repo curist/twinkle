@@ -8,7 +8,7 @@ released npm seed that starts builds.
 
 ## Goal
 
-Twinkle's canonical compiler is the self-hosted compiler in `boot/`, built as a
+Twinkle's canonical compiler is the self-hosted compiler in `src/`, built as a
 WebAssembly GC module (`target/boot.wasm`) and a native program, the
 `target/twk` CLI.
 
@@ -35,7 +35,7 @@ Twinkle source
 Boot compiler distribution:
 
 ```text
-boot/main.tw + boot/compiler/* + boot/lib/*
+src/main.tw + src/compiler/* + src/lib/*
   └─ the seed builds the new compiler, on Node
        └─ that one builds itself as a native program ─→ target/twk
             └─ twk builds the compiler as Wasm ─→ target/boot.wasm
@@ -45,10 +45,10 @@ boot/main.tw + boot/compiler/* + boot/lib/*
 Runtime / library inputs:
 
 ```text
-boot/prelude/*.tw + boot/stdlib/*.tw + boot/collector/*.tw (native programs only)
-  └─ generated into boot/lib/module/core_lib.tw for bootstrap loading
+src/prelude/*.tw + src/stdlib/*.tw + src/collector/*.tw (native programs only)
+  └─ generated into src/lib/module/core_lib.tw for bootstrap loading
 
-boot/compiler/codegen/runtime/* + bridge/runtime helpers
+src/compiler/codegen/runtime/* + bridge/runtime helpers
   └─ linked with user modules by the Wasm backend
 ```
 
@@ -67,14 +67,14 @@ not get there and pays nothing.
 
 `name_hints.tw` and `similar_names.tw` look for the name that was meant where one does not exist. Such a hint is always a question.
 
-`boot/tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
+`src/tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
 
 ## Operational Model
 
 ### Self-hosted CLI (`target/twk`)
 
 The self-hosted compiler is the user-facing compiler. Its CLI is defined in
-`boot/main.tw` and currently exposes:
+`src/main.tw` and currently exposes:
 
 ```text
 run
@@ -131,19 +131,19 @@ checksum is the one of the whole package. It is compared each time. A file with 
 a network, the message says where to put the file by hand. Packages of older pins stay, for older branches; it is always safe to delete
 the folder.
 
-**What `boot/` may use.** A feature of the language, or a module of the library, only once a released version knows it, since a compiler only
+**What `src/` may use.** A feature of the language, or a module of the library, only once a released version knows it, since a compiler only
 finds the library that it contains. So a new feature goes this way:
 
-1. Teach it to the compiler. The sources in `boot/` do not use it. Only tests may, which the new compiler runs, but not `boot/tests/gen_bridge_wasm.tw`, which
+1. Teach it to the compiler. The sources in `src/` do not use it. Only tests may, which the new compiler runs, but not `src/tests/gen_bridge_wasm.tw`, which
    the seed runs.
 2. [Release](#a-release) a version with it, which then becomes the seed.
-3. Use the feature in `boot/`.
+3. Use the feature in `src/`.
 
 A build that starts with a version that is too old ends with a message that says so. If two branches moved the pin, the newer version is the right one.
 
 **What may not have an influence.** The same commit gives the same bytes in each folder and on each system, whatever compiler it
 started with. So nothing in the source may depend on what else is on the machine. An
-example: `boot/lib/module/core_lib.tw`, which contains the library, was once formatted only if `target/twk` was
+example: `src/lib/module/core_lib.tw`, which contains the library, was once formatted only if `target/twk` was
 there. The compiler has the lines of its source in its debug info, and so there were two of each compiler. Now
 `tools/generate_core_lib.py` writes the file as the formatter would.
 
@@ -173,7 +173,7 @@ TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
 ## Design Principles
 
 1. **Boot compiler is canonical**
-   Implement new compiler behavior in `boot/`. There is no separate Rust
+   Implement new compiler behavior in `src/`. There is no separate Rust
    compiler to keep in step; builds start from the released seed.
 
 2. **Pure compiler core**
@@ -196,7 +196,7 @@ TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
    runtime structures, not assumptions about host-level immutable arrays/maps.
 
 7. **Incremental self-hosting**
-   Keep `boot/` continuously bootstrap-able from the released seed and verify
+   Keep `src/` continuously bootstrap-able from the released seed and verify
    the boot-compiled fixed point in every build.
 
 8. **Shared helper boundaries**
@@ -212,15 +212,15 @@ TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
 
 ```text
 twinkle/
-  boot/                   # self-hosted compiler and user-facing CLI
+  src/                   # self-hosted compiler and user-facing CLI
     main.tw               # boot CLI entry
     commands/             # run/check/build/ir/parse/lsp commands
     compiler/             # lexer/parser/resolver/checker/IR/opt/codegen
     lib/                  # compiler support libs, argparse, LSP, source utils
     tests/                # boot compiler tests
 
-  boot/prelude/           # auto-imported language APIs
-  boot/stdlib/            # @std modules
+  src/prelude/           # auto-imported language APIs
+  src/stdlib/            # @std modules
   playground/             # browser playground
   tree-sitter-twinkle/    # syntax grammar and highlighting queries
   tools/                  # JS runtime, native runtime, build scripts, generators

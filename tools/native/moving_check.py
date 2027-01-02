@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Objects that move (boot/collector/move.tw), where the runtime has a part in it. With TW_GC_MOVE=1 everything that can moves after each
-collection, and the old places are overwritten. check.py runs all programs that way in one thread, the model in boot/tests/collector knows every
+"""Objects that move (src/collector/move.tw), where the runtime has a part in it. With TW_GC_MOVE=1 everything that can moves after each
+collection, and the old places are overwritten. check.py runs all programs that way in one thread, the model in src/tests/collector knows every
 object, and places_check.py finds places that nobody corrects.
 
     tools/native/moving_check.py

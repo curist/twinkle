@@ -20,7 +20,7 @@ make bench BENCH=guard                         # fail if concat/slice scaling or
 ```
 
 These are standalone programs read from disk — editing them needs **no**
-`make build` rebuild (unlike `boot/compiler/*` changes).
+`make build` rebuild (unlike `src/compiler/*` changes).
 
 ## What each one measures
 

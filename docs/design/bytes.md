@@ -29,7 +29,7 @@ bytes. But the loop need not go byte by byte. Memory takes and gives eight bytes
 `i64.store` or `i64.load`, and only the side of the array is done one by one, with
 shifts in between. SIMD was no better, since the bytes still have to get into the vector
 register one at a time. All these copies are made by the two functions in
-`boot/compiler/codegen/runtime/byte_copy.tw`, for the buffers and for the bridge to JS.
+`src/compiler/codegen/runtime/byte_copy.tw`, for the buffers and for the bridge to JS.
 
 **A string that has the array of a vector.** This is safe because of two rules:
 

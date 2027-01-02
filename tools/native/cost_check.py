@@ -87,22 +87,22 @@ def most(limit, unit):
 def measure_server(folder, limits):
     """What server_costs.tw finds, with the source of the compiler as the project that is open."""
     source = f'{HERE}/server_costs'
-    shutil.copytree(f'{ROOT}/boot', f'{folder}/boot')
+    shutil.copytree(f'{ROOT}/src', f'{folder}/src')
     shutil.copy(f'{ROOT}/twinkle.toml', folder)
     for name in ('server_costs.tw', 'server_costs.h'):
-        shutil.copy(f'{source}/{name}', f'{folder}/boot')
-    with open(f'{folder}/boot/twinkle.toml', 'a') as f:
+        shutil.copy(f'{source}/{name}', f'{folder}/src')
+    with open(f'{folder}/src/twinkle.toml', 'a') as f:
         f.write('\n[c]\n')
     shutil.copytree(HERE, f'{folder}/runtime')
     with open(f'{source}/in_use.c') as more, open(f'{folder}/runtime/twinkle_heap.c', 'a') as f:
         f.write(more.read())
     exe = f'{folder}/server'
-    subprocess.run([os.environ['TWK'], 'build', f'{folder}/boot/server_costs.tw', '--native', '-o', exe], check=True,
+    subprocess.run([os.environ['TWK'], 'build', f'{folder}/src/server_costs.tw', '--native', '-o', exe], check=True,
                    capture_output=True, env={**os.environ, 'TWINKLE_STORE': f'{folder}/store', 'TWINKLE_C_RUNTIME': f'{folder}/runtime'})
     least = {}
     # The program does the same in the same order each time. Collections still fall into other steps.
     for run in range(MORE_RUNS):
-        p = subprocess.run([exe, f'{folder}/boot'], check=True, capture_output=True, text=True)
+        p = subprocess.run([exe, f'{folder}/src'], check=True, capture_output=True, text=True)
         for line in p.stdout.splitlines():
             unit, number, name = line.split('\t')
             least[name, unit] = min(int(number), least.get((name, unit), 1 << 62))
@@ -171,7 +171,7 @@ def measure(folder, limits):
     build('short_calls', f'{folder}/with_c/short_calls.tw')
     # Nearly all of it is what a program with tasks does around a call that may wait.
     yield 'a million short calls of C', 'instructions', instructions([f'{folder}/short_calls'])[0]
-    main = f'{ROOT}/boot/main.tw'
+    main = f'{ROOT}/src/main.tw'
     yield 'the compiler checks itself', 'instructions', instructions([twk, 'check', main], runs=1)[0]
     yield 'the compiler builds itself for Wasm', 'instructions', instructions(
         [twk, 'build', main, '-o', f'{folder}/boot.wasm'], runs=1)[0]

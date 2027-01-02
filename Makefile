@@ -8,9 +8,9 @@ TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS CI_NATIVE
 
 # Source file sets — used for dependency tracking.
-BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
-CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json \
-	boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw boot/lib/source/*.tw)
+BOOT_SRCS := $(shell find src -name '*.tw' -not -path 'src/tests/*' -not -path 'src/tmp/*' -not -path 'src/repros/*' -not -path 'src/prelude/*' -not -path 'src/stdlib/*' -not -path 'src/collector/*')
+CORE_LIB_SRCS := $(shell find src/prelude src/stdlib src/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json \
+	src/native_trace_renderer.tw $(wildcard src/lib/debug/*.tw src/lib/source/*.tw)
 
 help:
 	@printf 'Twinkle development targets:\n'
@@ -28,7 +28,7 @@ help:
 # Build the compiler with the native target/twk that is here, lint and test the candidate, and
 # promote it to target/twk when all pass. If anything fails, target/twk stays, and `make build`
 # builds it again from the seed.
-iterate: boot/lib/module/core_lib.tw
+iterate: src/lib/module/core_lib.tw
 	tools/iterate_twk.sh
 
 test:
@@ -44,7 +44,7 @@ ci:
 # tools/seed.pin names. It ends with a compiler that reproduces itself, so with which one it started makes no difference to the result.
 bootstrap: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) src/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
 	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
 
 # Builds start from this release from now on: make pin-seed VERSION=... The source of the compiler may use a feature or a
@@ -55,20 +55,20 @@ pin-seed:
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.
-boot/lib/module/core_lib.tw: FORCE
+src/lib/module/core_lib.tw: FORCE
 	@python3 tools/generate_core_lib.py
 
 .PHONY: FORCE
 FORCE:
 
 # The compiler in target/boot.wasm builds itself as a native program, which needs a C compiler.
-BUILD_TWK = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build boot/main.tw --native -o target/twk
-BUILD_RENDERER = target/twk build boot/runtime_trace_renderer.tw --lib -o target/renderer.wasm
+BUILD_TWK = BOOT_WASM=$(STAGE2_WASM) $(TWK_CLI) build src/main.tw --native -o target/twk
+BUILD_RENDERER = target/twk build src/runtime_trace_renderer.tw --lib -o target/renderer.wasm
 
 # Build the runtime trap-trace renderer library beside the boot compiler. It is
 # a --lib artifact loaded on demand by the run_wasm boundary to render a child
 # trap's source-mapped stack (see docs/plans/runtime-stack-traces.md).
-target/renderer.wasm: target/twk boot/runtime_trace_renderer.tw $(wildcard boot/lib/debug/*.tw) $(wildcard boot/lib/source/*.tw)
+target/renderer.wasm: target/twk src/runtime_trace_renderer.tw $(wildcard src/lib/debug/*.tw) $(wildcard src/lib/source/*.tw)
 	@printf '\n==> Build runtime trap-trace renderer -> $@\n'
 	$(BUILD_RENDERER)
 

@@ -102,7 +102,7 @@ of the string in UTF-8, and the number of these bytes:
 The array may be longer than the string and may hold other strings, so a host
 must take the length from the struct, and must not write to the array. A string
 that a host makes has an array of just its bytes. The JS runtime never sees the
-fields: its bridge module (`boot/compiler/codegen/bridge.tw`) converts strings.
+fields: its bridge module (`src/compiler/codegen/bridge.tw`) converts strings.
 The types are compared by their structure, so a program and the bridge must come
 from compilers that agree on it.
 
@@ -141,7 +141,7 @@ in the program, so the runtime has to make and read it (`{"kind":"field",…}` i
 
 A new host function does not change the number, since a module that needs it names
 it anyway. A library without vectors, strings, externs or checked arithmetic stays without imports. Checked arithmetic traps through `error` with a message, so it imports `error` and names the form too.
-To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw` and
+To change the form, change `host_ABI` in `src/compiler/codegen/codegen.tw` and
 `HOST_ABI` in `runtime.mjs`.
 
 ---
@@ -160,7 +160,7 @@ Emitted by the compiler (not declared in source).
 | `twinkle_runtime.eprintln` | `(ref null $String) → ()` | Write string to stderr with newline |
 | `twinkle_runtime.error` | `(ref null $String) → ()` | Trap with error message (must not return) |
 
-Source: `boot/compiler/codegen/runtime/core.tw`
+Source: `src/compiler/codegen/runtime/core.tw`
 
 ### String conversion
 
@@ -198,7 +198,7 @@ adapter for Node does, with `randomFillSync` of `node:crypto`, because Node take
 the engine does not have that either, there is no `random_i64`, and a program with dicts does not
 load.
 
-Source: `boot/compiler/codegen/runtime/dict_hash.tw`.
+Source: `src/compiler/codegen/runtime/dict_hash.tw`.
 
 ### Linear-memory buffer shim (older modules)
 
@@ -306,11 +306,11 @@ such a `try` does not import them.
 | `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
 | `twinkle_runtime.run_test` | `(i64, i64) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. A single test fails at [its limits](../design/test-blocks.md#how-it-works). If somebody interrupts it, returns only the exit code for `twk`. Otherwise returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, what a single test printed, the `times` of `tests_ran` or `""`, and the microseconds that the run took and in which its process worked, as two numbers in one text. The second one is missing if the process ended too early, and the text is `""` for a test that was stopped at a limit |
 | `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
-| `twinkle_runtime.tests_ran` | `(i64, i64, i64, ref null $String) → (i32)` | How many tests of the suites passed, failed and were left out, and `times`, which tests took long, as the text of `boot/stdlib/testing/long_tests.tw`. True (1) if the host tells the user, so that the program does not |
+| `twinkle_runtime.tests_ran` | `(i64, i64, i64, ref null $String) → (i32)` | How many tests of the suites passed, failed and were left out, and `times`, which tests took long, as the text of `src/stdlib/testing/long_tests.tw`. True (1) if the host tells the user, so that the program does not |
 
 `twk test` compiles all chosen test blocks of a project into one program. Its entry makes the values of the modules, asks for
 `chosen_test` and calls that test. The numbers follow the order of the source, which is written once, as `in_order` in
-`boot/compiler/test_blocks.tw`.
+`src/compiler/test_blocks.tw`.
 
 Each run is a new instance of the module. All runs are in another process than `twk`, one after the other: it is `twk` itself, started with
 `TWK_TEST_PROCESS`, and `tools/js_runtime/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
@@ -362,7 +362,7 @@ in a library too.
 
 A listener or connection is a number that is never given out twice, so one that is closed never means another one. A
 word is `closed`, `timeout`, the name of an error as the system has it, such as `ECONNREFUSED`, or a text if there
-is no name. Only `boot/stdlib/net.tw` knows what they mean.
+is no name. Only `src/stdlib/net.tw` knows what they mean.
 
 `net_listen`, `net_accept`, `net_connect`, `net_read` and `net_write` wait. Calls that wait for the same thing get their turn in order. On Wasm the
 host adapter has an optional `openNet()`, which returns all that one program has open
@@ -371,7 +371,7 @@ An adapter without it, as in browsers, and an engine without JSPI give an `Err` 
 `tools/native/twinkle_net.c`, which only programs with `@std.net` contain.
 
 Bytes go through the staging memory of the bridge. For each byte that is one `memcpy` in JavaScript and about ten Wasm
-instructions, in each direction (`boot/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
+instructions, in each direction (`src/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
 
 ### Calls to other servers (`@std.http.client`)
 
@@ -382,7 +382,7 @@ instructions, in each direction (`boot/compiler/codegen/runtime/byte_copy.tw`): 
 | `twinkle_runtime.http_close` | `(i64) → ()` | End the call |
 
 `http_open` returns when the head of the answer is there: `answer`, the number of the answer, the status, and then names and values of the headers in turn. Without an answer
-it is `wrong` with a text if nothing was sent, `timeout`, or `failed` with a text. Only `boot/stdlib/http/client.tw` knows what these mean.
+it is `wrong` with a text if nothing was sent, `timeout`, or `failed` with a text. Only `src/stdlib/http/client.tw` knows what these mean.
 
 The first two wait. They are the same for every host, on `fetch` (`tools/js_runtime/http_client.mjs`), so a host adapter has nothing to do for them. An engine without JSPI
 gives `failed`. What is left open ends with the program. There is no version in C: a native program that uses these does not compile, unless `TWINKLE_C_MISSING_HOSTS_TRAP`

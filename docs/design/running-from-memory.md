@@ -116,12 +116,12 @@ By its first argument: `exec` gets the path of the source, then one word with th
 An image fits the runtime that it was made for. Two things can go wrong:
 
 - **`twk` was replaced while it compiled.** On macOS `exec` takes what is at the path then, and if nothing is there, it fails. Linux takes the old one through `/proc/self/exe`, also if it was deleted.
-- **The code generator and the runtime in one `twk` do not fit.** The generator comes from `boot/`. The runtime, the list of its functions and the ids of types in it were compiled into `twk` by **the compiler that built it**, which can be an older one.
+- **The code generator and the runtime in one `twk` do not fit.** The generator comes from `src/`. The runtime, the list of its functions and the ids of types in it were compiled into `twk` by **the compiler that built it**, which can be an older one.
 
 So both sides have a hash of [what they agree on](#the-functions-that-machine-code-calls), and the image begins with that of the generator. If the runtime has another one, there is an error: this `twk` was built by another version, or replaced meanwhile, with what to do.
-`core_lib.sources` is not right for this: it is the hash of `boot/` alone, without the runtime in C, it changes with every line of the type checker, and it does not say who built `twk`.
+`core_lib.sources` is not right for this: it is the hash of `src/` alone, without the runtime in C, it changes with every line of the type checker, and it does not say who built `twk`.
 
-`twk run boot/main.tw -- run x.tw` starts a compiler from memory, which then wants to start itself: the file of the `twk` that runs it. That works if both agree on the same, and otherwise gives this error.
+`twk run src/main.tw -- run x.tw` starts a compiler from memory, which then wants to start itself: the file of the `twk` that runs it. That works if both agree on the same, and otherwise gives this error.
 
 ## The image
 
@@ -212,7 +212,7 @@ There is one compiler with one path. The same source also makes the `twk` of npm
 
 - **On Node** nothing changes. `proc.runs_wasm()` leads to `run_wasm`, as today. The new host function gets a line in `tools/js_runtime/runtime.mjs` that gives an error, like `become_program`.
 - **The native `twk`** is built with the C compiler as before, once by whoever makes the release: the seed builds the new compiler as Wasm, and that one builds the native program. The last step is done by a compiler of the same source, so both sides agree.
-- **While working on the compiler,** `make build` does the same, so `target/twk` always fits. Who builds `boot/main.tw` with an old `target/twk` instead gets a `twk` whose `twk run` can give the error above. No wrong function is ever called.
+- **While working on the compiler,** `make build` does the same, so `target/twk` always fits. Who builds `src/main.tw` with an old `target/twk` instead gets a `twk` whose `twk run` can give the error above. No wrong function is ever called.
 
 ## What stays the same for programs
 
@@ -258,7 +258,7 @@ There is one compiler with one path. The same source also makes the `twk` of npm
 
 **A rule, not an attempt.** One function in Twinkle gets the linked program and says which way it takes. Nothing is tried first and repeated in another way after an error. If our generator refuses anything else, that is a mistake in it, and shown as one.
 
-- **The program:** through C if it calls a C function, or if the project has C files or libraries for functions that it declares (`outside_of` in `boot/commands/c_libraries.tw`). The second half matters for a C file that does something when it is loaded: it is part of the program today, also if nothing calls it.
+- **The program:** through C if it calls a C function, or if the project has C files or libraries for functions that it declares (`outside_of` in `src/commands/c_libraries.tw`). The second half matters for a C file that does something when it is loaded: it is part of the program today, also if nothing calls it.
 - **The system:** `twk` cannot ask for it in Twinkle today. The C compiler says it. So the runtime gets a function that says whether it can run images, beside `start_image`: the file in C knows for which processor and system it is compiled.
 - An `extern` for JavaScript and other host functions without a version in C are an error as today, with the same words for both ways.
 
@@ -308,7 +308,7 @@ such an address the program splits if it has not yet, and then does what was ask
 - The image says what it is: a program, test blocks and how many, or a test program. The code between runtime and program calls `tw_tests_begin`, as in C.
 - **What each test prints** goes to a file without a name, so `twk test` needs a folder that can be written, `TMPDIR` or `/tmp`. `twk run` does not.
 
-**From Enter to the first result and to the end,** in milliseconds. The least of 7 runs and the median, on a machine with other work. The library is `boot/tests/library` without the files that run Wasm:
+**From Enter to the first result and to the end,** in milliseconds. The least of 7 runs and the median, on a machine with other work. The library is `src/tests/library` without the files that run Wasm:
 
 | | One small file, first | One small file, end | Library, first | Library, end |
 | --- | --- | --- | --- | --- |
@@ -337,7 +337,7 @@ Each step works on its own.
 | 2, done | **One list of what generator and runtime agree on.** The test loader uses it in place of the script | All tests of machine code. A function that is missing is an error of clang |
 | 3, done | **The image** in place of the plan | The same tests, and images that are damaged |
 | 4, done | **The loader in a program that uses `start_image`,** and the hash. Tests have a small program of that kind, `tools/native/machine_code/start_image.tw`, so that settings of the collector do not count for a compiler as well | `run_from_memory_check.py`, and `machine_code_programs.py` and the fuzzer with that program |
-| 5, done on macOS | **`twk run`,** by the rule above, in `boot/commands/way_to_run.tw` | `run_check.py` and the tests below |
+| 5, done on macOS | **`twk run`,** by the rule above, in `src/commands/way_to_run.tw` | `run_check.py` and the tests below |
 | 6, done on macOS | **`twk test`,** by the same rule | `tests_check.py`, from memory and through C |
 | 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
 | 8 | **Linux on arm64,** in memory and as a file | The same tests in the container. Until then the workflow `Native` runs all test blocks on Linux through the C compiler. After that none does by itself, so one file with C has to be among them |

@@ -23,18 +23,18 @@ left_unchanged() {
 
 rm -f "$candidate"
 printf '\n==> Build the candidate compiler with target/twk\n'
-target/twk build boot/main.tw --native -o "$candidate" || left_unchanged 'target/twk could not build the compiler'
+target/twk build src/main.tw --native -o "$candidate" || left_unchanged 'target/twk could not build the compiler'
 
 printf '\n==> Lint the compiler with the candidate\n'
 # Just the compiler source; the whole project also lints the tests and is slower.
-"$candidate" lint boot/main.tw || left_unchanged 'the candidate failed the lint'
+"$candidate" lint src/main.tw || left_unchanged 'the candidate failed the lint'
 
 printf '\n==> Test the candidate compiler\n'
 # The fast set: the compiler's own blocks, the library and the tests of the language and the compiler,
-# plus the open-results program test, whose blocks are short now. The rest of boot/tests/programs
+# plus the open-results program test, whose blocks are short now. The rest of src/tests/programs
 # still compiles many programs; run `make test TEST=boot` or `tools/native/suite_check.py` for all of it.
-"$candidate" test boot/tests/library boot/compiler boot/lib boot/tests/language boot/tests/compiler \
-  boot/tests/programs/open_results.tw \
+"$candidate" test src/tests/library src/compiler src/lib src/tests/language src/tests/compiler \
+  src/tests/programs/open_results.tw \
   || left_unchanged 'the candidate failed the tests'
 
 mv -f "$candidate" target/twk

@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, not_killed
 
 FILES = ['cmd/main.tw', 'cmd/other.tw', 'shapes.tw', 'ugly.tw', 'wrong.tw', 'broken.tw', 'circle_a.tw', 'none.tw']
-FIXES = re.findall(r'"(fix-[a-z-]+)"', open(f'{ROOT}/boot/main.tw', encoding='utf-8').read())
+FIXES = re.findall(r'"(fix-[a-z-]+)"', open(f'{ROOT}/src/main.tw', encoding='utf-8').read())
 STAGES = ['core', 'mono', 'anf', 'opt', 'wat', 'all', 'regions']
 # Each is a name and command lines that run one after the other in the same folder.
 CASES = [
@@ -61,8 +61,8 @@ NATIVE = [
                               ['build', 'cmd/main.tw', '--native', '--c-options', '-no-such-option']]),
 ]
 # In the repository itself, which none of them changes.
-LARGE = [['fmt', '--check'], ['ir', 'boot/stdlib/json.tw', '--opt']]
-LARGEST = [['check'], ['lint'], ['lint', 'boot/tests/main.tw']]
+LARGE = [['fmt', '--check'], ['ir', 'src/stdlib/json.tw', '--opt']]
+LARGEST = [['check'], ['lint'], ['lint', 'src/tests/main.tw']]
 ASKED = ['hover', 'definition', 'typeDefinition', 'references', 'prepareRename', 'rename', 'documentHighlight', 'completion', 'signatureHelp']
 ABOUT_FILE = ['documentSymbol', 'formatting', 'foldingRange', 'inlayHint', 'codeAction']
 
@@ -339,7 +339,7 @@ def main():
             for name, command in makers.items():
                 os.makedirs(f'{work}/itself_{name}')
                 program = f'{work}/itself_{name}/twk'
-                found = run([*command, 'build', 'boot/main.tw', '--native', '-o', program], ROOT, {'TWINKLE_STORE': f'{work}/itself_store'})
+                found = run([*command, 'build', 'src/main.tw', '--native', '-o', program], ROOT, {'TWINKLE_STORE': f'{work}/itself_store'})
                 if found['ends with']:
                     made.append(str(found))
                 else:

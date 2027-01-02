@@ -131,21 +131,21 @@ way sees what runs on Wasm in the tests of the compiler: those programs, such as
 
 | Where | What |
 | --- | --- |
-| `boot/lib/query/keys.tw`, `wymix` | wyhash. The product `a * b`, and also the four products of halves and their sum: each half has 32 bits without a sign, so a product can need all 64 |
-| `boot/lib/debug/function_key.tw` | FNV-1a, a product |
-| `boot/compiler/codegen/runtime/dict_hash.tw` | Hashes of keys. It is written in Wasm instructions, which still wrap, so nothing changes |
-| `boot/tests/helpers/random_numbers.tw`, and generators in `boot/tests`, `boot/bench` and `examples/performance` | The next random number, a product and a sum with constants of 64 bits |
-| `boot/tests/helpers/run_ssa.tw`, `halves.tw`, `rows.tw`, `array_instructions.tw` | They say what machine instructions give, and those wrap |
-| `boot/compiler/parser/literals.tw` | The value of a hexadecimal literal of sixteen digits. Shifts and `\|` say it better |
-| `boot/compiler/lower_core/iteration.tw` | The step of a range with steps, which goes past the largest `Int` and then sees that it did |
+| `src/lib/query/keys.tw`, `wymix` | wyhash. The product `a * b`, and also the four products of halves and their sum: each half has 32 bits without a sign, so a product can need all 64 |
+| `src/lib/debug/function_key.tw` | FNV-1a, a product |
+| `src/compiler/codegen/runtime/dict_hash.tw` | Hashes of keys. It is written in Wasm instructions, which still wrap, so nothing changes |
+| `src/tests/helpers/random_numbers.tw`, and generators in `src/tests`, `src/bench` and `examples/performance` | The next random number, a product and a sum with constants of 64 bits |
+| `src/tests/helpers/run_ssa.tw`, `halves.tw`, `rows.tw`, `array_instructions.tw` | They say what machine instructions give, and those wrap |
+| `src/compiler/parser/literals.tw` | The value of a hexadecimal literal of sixteen digits. Shifts and `\|` say it better |
+| `src/compiler/lower_core/iteration.tw` | The step of a range with steps, which goes past the largest `Int` and then sees that it did |
 
 **By accident, needs a change:**
 
 | Where | What |
 | --- | --- |
-| `boot/collector/bits.tw` | `-bit_of(at)` makes a mask. For the last bit this is the smallest `Int` with a minus, so **the collector itself would stop**. `~(bit_of(at) - 1)` does not work there either, but `-1 << n` does |
-| `(1 << n) - 1`, the usual way to write a mask | For `n = 63` this is the smallest `Int` minus one. `mask` in `boot/compiler/backend/node_set.tw` gets there, and `starts_of_runs` in `boot/collector/lines.tw` in its first round each time, so **the collector would stop here too**. `ones` in `arm64/masks.tw` can. `~(-1 << n)` gives the same bits and never stops |
-| `boot/collector/mark.tw` | Looks at each word on the stack, and in front of it, since a loop may have stopped behind an object. In front of the smallest `Int` there is nothing. Numbers that are not above 0 are left out now |
+| `src/collector/bits.tw` | `-bit_of(at)` makes a mask. For the last bit this is the smallest `Int` with a minus, so **the collector itself would stop**. `~(bit_of(at) - 1)` does not work there either, but `-1 << n` does |
+| `(1 << n) - 1`, the usual way to write a mask | For `n = 63` this is the smallest `Int` minus one. `mask` in `src/compiler/backend/node_set.tw` gets there, and `starts_of_runs` in `src/collector/lines.tw` in its first round each time, so **the collector would stop here too**. `ones` in `arm64/masks.tw` can. `~(-1 << n)` gives the same bits and never stops |
+| `src/collector/mark.tw` | Looks at each word on the stack, and in front of it, since a loop may have stopped behind an object. In front of the smallest `Int` there is nothing. Numbers that are not above 0 are left out now |
 | `Int.pow` | Squares the base once more than it needs. `2.pow(62)` fits, and the square that nobody uses may not |
 | The literal `-9223372036854775808` | Is read without its sign, which does not fit, and then negated. The sign has to be read with it |
 | `date.add_days`, `add_months`, `timestamp.add_ms` | Add first and then look whether the sum is in the range. Need `checked_add` |
@@ -263,7 +263,7 @@ Our own machine code never had vectors, and V8 makes none of its own. What would
 plus 2^31 times that constant. So one question in front of the loop is enough, as for index checks.
 
 **The collector was nearly all that the checks cost the compiler.** It takes several sums of addresses to follow one reference. With a check in each, clang no longer merged `use_for` into the loop of marking, nor the search for free lines into allocation.
-`raw.offset` in `boot/collector/raw.tw` moves an address without a check, and the code that runs for each reference or each free range uses it. Counts, and sizes that come from the program, are still checked. That took away half of what the compiler
+`raw.offset` in `src/collector/raw.tw` moves an address without a check, and the code that runs for each reference or each free range uses it. Counts, and sizes that come from the program, are still checked. That took away half of what the compiler
 paid, on both native ways. Its own source, the trees of vectors and the dicts together are below 1%.
 
 **clang makes frames.** A check is one jump that is not taken. But as soon as two blocks of a function end in calls that never return, clang makes the frame for the whole function, since it has one place to make it and one to give it up. A small recursive function

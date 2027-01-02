@@ -1,6 +1,6 @@
 # Moving objects out of nearly empty blocks
 
-**Status: built**, in `boot/collector/move.tw` and `twinkle_heap.c`. It runs where a native program would otherwise end with `out of memory`, and [while a program waits](idle-memory.md). Whether it should also run [earlier](#moving-earlier) is open.
+**Status: built**, in `src/collector/move.tw` and `twinkle_heap.c`. It runs where a native program would otherwise end with `out of memory`, and [while a program waits](idle-memory.md). Whether it should also run [earlier](#moving-earlier) is open.
 
 **Why:** a program could end with `out of memory` although most of its memory was free. A block with one small object that is alive stays in use. Sooner or later there is one in nearly every block, and nothing is left for an object that needs
 several blocks in a row.
@@ -9,10 +9,10 @@ several blocks in a row.
 
 | | Without moving | With |
 | --- | --- | --- |
-| `twk build boot/main.tw`, natively | 1000 | 400 |
-| `twk check boot/main.tw`, natively | 300 | 200 |
+| `twk build src/main.tw`, natively | 1000 | 400 |
+| `twk check src/main.tw`, natively | 300 | 200 |
 
-The language server that opens `boot/compiler/checker.tw` and gets a few edits holds up to 615 MB. It ended with `out of memory` even with 1600, and runs with 900. Mostly the array of a growing dict found no place: it has
+The language server that opens `src/compiler/checker.tw` and gets a few edits holds up to 615 MB. It ended with `out of memory` even with 1600, and runs with 900. Mostly the array of a growing dict found no place: it has
 32,776 bytes, 8 more than a block, so it needs two empty ones in a row. At the first such moment 477 of 1200 MB were in use.
 
 Near the limit most of the work is collecting: the build needs 45 G instructions without a limit, 48 G with 800 MB, 61 G with 500 and 95 G with 400. It moved seven times there, about 3000 blocks each time.
@@ -186,7 +186,7 @@ ones, and a word on a stack that leads to one of them would keep nearly everythi
 
 | Where | What |
 | --- | --- |
-| `boot/tests/collector` | Random programs and a model that allows new addresses, on Wasm and natively. An object to which a word leads must not move. Mistakes in choosing, copying and correcting are in `collector_mistakes.tw` |
+| `src/tests/collector` | Random programs and a model that allows new addresses, on Wasm and natively. An object to which a word leads must not move. Mistakes in choosing, copying and correcting are in `collector_mistakes.tw` |
 | `tools/native/check.py` | All native programs, each a third time with moves |
 | `tools/native/idle_check.py` | Moves in parts that end early, see [idle-memory.md](idle-memory.md#tests) |
 | `tools/native/moving_check.py` | Several threads that share few stacks, and mistakes in the part of the runtime |

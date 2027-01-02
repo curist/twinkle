@@ -5,17 +5,17 @@ cores that it may use, and on Wasm all is done in one part. The reasons are in [
 
 ## Rules
 
-- **One compiler with one path.** Nothing asks whether it runs natively or on V8. How many tasks can run at once is one number in `boot/compiler/parts.tw`. It comes from
+- **One compiler with one path.** Nothing asks whether it runs natively or on V8. How many tasks can run at once is one number in `src/compiler/parts.tw`. It comes from
   `Task.parallelism()`, and tests set another one. With 1 no task is started, and all is done in one part.
 - **The output does not depend on the number,** nor on which task finishes first: the same bytes, and the same messages in the same order.
 - **What is done for a function depends on that function and on tables that are finished.** It gives out no numbers of the whole program. Whoever puts the parts together does that, in the order of the
   functions. The same is needed to keep results for each function from one build to the next ([per-module-compilation.md](per-module-compilation.md)).
-- **Tests say what they need, and do not rely on `Task.yield`.** Tasks run on several cores in a native program. A test that wants several at work at the same time uses `boot/tests/helpers/meeting.tw`, and one
-  that wants an order uses a channel. `parts.with_tasks` is a setting of the whole program, so the suites that use it are in the list `alone` in `boot/tests/main.tw`.
+- **Tests say what they need, and do not rely on `Task.yield`.** Tasks run on several cores in a native program. A test that wants several at work at the same time uses `src/tests/helpers/meeting.tw`, and one
+  that wants an order uses a channel. `parts.with_tasks` is a setting of the whole program, so the suites that use it are in the list `alone` in `src/tests/main.tw`.
 
 ## How work is divided
 
-`boot/compiler/parts.tw` is the only place that starts tasks. It cuts a list, mostly the functions of a program, into runs that follow each other:
+`src/compiler/parts.tw` is the only place that starts tasks. It cuts a list, mostly the functions of a program, into runs that follow each other:
 
 | | |
 | --- | --- |
@@ -171,7 +171,7 @@ below shorter: if the work on `checker.tw` were divided evenly, the limit would 
 
 The first of these three is done. The second waits until somebody works on the checker anyway, and the third is not worth it.
 
-With any number of tasks, checking `boot/` cannot be faster than the longest chain of units that need each other. The numbers are for the three below, each with those before it, by the number of expressions with a type,
+With any number of tasks, checking `src/` cannot be faster than the longest chain of units that need each other. The numbers are for the three below, each with those before it, by the number of expressions with a type,
 which is close to the work of the checker:
 
 | | Longest chain | 4 tasks | 8 tasks | any number |
@@ -223,7 +223,7 @@ A thing to know for 2 and 3: `ctx.synth(e)` finds only methods of the module tha
 
 ## What is left, by weight
 
-Counted by `tools/native/phase_count.py`, not timed: a native compiler builds `boot/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
+Counted by `tools/native/phase_count.py`, not timed: a native compiler builds `src/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
 runs are done one after the other. What 4 and 8 tasks would need is simulated from the count of each run. Work of the collector is counted apart. It leaves out what several cores cost by themselves:
 waiting for memory, locks and slower cores.
 
@@ -263,11 +263,11 @@ names when Core is linked, ids of types and the graph of calls in C, and positio
 - `module_environment_suite`: what a module knows follows from its imports alone, also in messages.
 - `modules_in_parts_suite`: programs with cycles, with a module that everybody uses, with errors in several modules, with modules that need those, and with methods that several modules have. The messages, their order, ids of types,
   interfaces and what is stored are the same, from nothing and after a change in each of the modules. An outdated check keeps what is finished.
-- `boot/tests/broken_modules.tw`: writes the messages of many programs that are almost right, each made from a real one with a few names or literals replaced. With several tasks, or with another compiler, they have to be
+- `src/tests/broken_modules.tw`: writes the messages of many programs that are almost right, each made from a real one with a few names or literals replaced. With several tasks, or with another compiler, they have to be
   the same. It is not in the suite.
 - `tools/native/parts_check.py`: the same natively, with turns that end in random places, for many seeds. One seed also runs with checks of types and owners, which make the suites many times slower. With `--mistakes` it
   builds mistakes into `dividing.tw`, a small program with the suite about dividing work only. With `--large` also the next one.
-- `boot/tests/large_in_parts.tw`: the compiler itself, compiled in several tasks. It takes minutes, so it is not in the suite.
+- `src/tests/large_in_parts.tw`: the compiler itself, compiled in several tasks. It takes minutes, so it is not in the suite.
 
 ## Gates
 

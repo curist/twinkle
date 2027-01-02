@@ -39,7 +39,7 @@ module.exports = grammar({
 
   word: $ => $.identifier,
 
-  // The words that are never a name, those of `keyword_or_ident` in boot/compiler/tokens.tw. Without
+  // The words that are never a name, those of `keyword_or_ident` in src/compiler/tokens.tw. Without
   // the list, a keyword would be an identifier wherever the grammar expects no keyword. `test`,
   // `opaque`, `from` and `out` are not in it: they are names in most places. `let` is missing because
   // only a token of the grammar can be here, and the language has no use for it.

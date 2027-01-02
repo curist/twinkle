@@ -1,4 +1,4 @@
-// Says how many instructions each step to machine code needs. tools/native/machine_code_cost.py puts it into `boot` of a copy, since a program
+// Says how many instructions each step to machine code needs. tools/native/machine_code_cost.py puts it into `src` of a copy, since a program
 // that counts its own instructions needs C.
 //
 //   cost                   for long functions with much of one thing

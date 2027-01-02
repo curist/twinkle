@@ -3,9 +3,9 @@
 
     python3 tools/edit_fuzz/run.py --seconds 120
     python3 tools/edit_fuzz/run.py --seed 7 --count 1 --keep
-    python3 tools/edit_fuzz/run.py --real boot/lib/lsp/range.tw     # edits in a copy of the compiler
+    python3 tools/edit_fuzz/run.py --real src/lib/lsp/range.tw     # edits in a copy of the compiler
 
-It compiles boot/tests/replay_edits.tw with --compiler, so it tests the sources of this checkout."""
+It compiles src/tests/replay_edits.tw with --compiler, so it tests the sources of this checkout."""
 import argparse
 import itertools
 import json
@@ -69,7 +69,7 @@ def judge(seed, args):
     shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder)
     # With entries in twinkle.toml the server analyzes from there, else from each open file.
-    entry = args.real and args.real.removeprefix('boot/') or 'main.tw'
+    entry = args.real and args.real.removeprefix('src/') or 'main.tw'
     with open(f'{folder}/twinkle.toml', 'w') as f:
         f.write('[project]\nname = "edits"\n' + (f'entries = ["{entry}"]\n' if seed % 2 else ''))
     states = real.steps(ROOT, args.real, seed, args.steps, folder) if args.real else projects.steps(seed, args.steps)
@@ -108,7 +108,7 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     if not args.program:
         args.program = f'{args.out}/replay_edits.wasm'
-        subprocess.run([args.compiler, 'build', f'{ROOT}/boot/tests/replay_edits.tw', '-o', args.program], check=True,
+        subprocess.run([args.compiler, 'build', f'{ROOT}/src/tests/replay_edits.tw', '-o', args.program], check=True,
                        stdout=subprocess.DEVNULL)
     end = time.monotonic() + args.seconds if args.seconds else float('inf')
     seeds = range(args.seed, args.seed + args.count) if args.count else itertools.count(args.seed)

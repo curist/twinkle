@@ -79,14 +79,14 @@ The syntax is in [Calling C](../design/calling-c.md). The calls are in `codegen/
 
 | Part | Its own files | Shared files it may touch |
 | --- | --- | --- |
-| Traces | `boot/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
+| Traces | `src/lib/debug`, its own file in `tools/native`, `positions.c` in the C of a program | `twinkle.c`, `c/module.tw` |
 | Checks (step 4) | `codegen/c/checks.tw`, `counted_loops.tw` and `call_graph.tw`, `twinkle_turns.c` | `c/module.tw`, `c/versions.tw`, `twinkle.h` for the check itself, `twinkle_loop.c` where turns begin and end |
-| Cells and shared things (step 5) | `boot/commands/lsp.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
-| Collector (step 6) | `boot/collector`, `twinkle_heap.c`, `twinkle_threads.c` | `twinkle.h` |
+| Cells and shared things (step 5) | `src/commands/lsp.tw`, the parts of the runtime for cells and buffers | `c/instructions.tw` |
+| Collector (step 6) | `src/collector`, `twinkle_heap.c`, `twinkle_threads.c` | `twinkle.h` |
 | Scheduler (step 7) | `twinkle_scheduler.h` with `twinkle_stacks.c`, `twinkle_tasks.c` and `twinkle_loop.c`, and `twinkle_wait.c` where tasks wait for the system | `twinkle.h` |
 | Connections | `twinkle_net.c`, `twinkle_host_net.h` | `twinkle_host.h`, `codegen/c/host.tw`, `build.sh` |
 | C libraries | parser, checker, its own files in `codegen/c` and `tools/native` | `c/module.tw` |
-| `twk` as a native program | `boot/commands`, `boot/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_wait.c`: waiting for a process |
+| `twk` as a native program | `src/commands`, `src/lib/native`, `twinkle_host.h`, `twinkle_process.c` | `twinkle_wait.c`: waiting for a process |
 
 - A new thing gets a new file. A shared file gets only the lines that call it.
 - Whoever has to change a boundary says so first, and changes this file in the same commit.
@@ -111,7 +111,7 @@ Each of these does several things that different parts change. Code is moved and
 
 ## Building without a script
 
-`twk build --native` makes a program with nothing but a C compiler. All of it is in `boot/lib/native`. `tools/native/build.sh` only calls it, with the runtime of this folder.
+`twk build --native` makes a program with nothing but a C compiler. All of it is in `src/lib/native`. `tools/native/build.sh` only calls it, with the runtime of this folder.
 
 - **A step between C and object,** goes into `make_object`, as the tables for traces do, in `build.tw`. Its options and version belong to the key in the store.
 - **More files of C and options for the linker,** such as those from `[c]` in `twinkle.toml`, go into `more_c` and `link_options` of the request (`request.tw`). Nothing else has to know about them. With `--c-files` they are in `outside.txt` (`outside.tw`).

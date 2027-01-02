@@ -1,11 +1,11 @@
 """Puts mistakes into copies of the compiler and checks that its test suites notice them. Used by the
 scripts `*_mistakes.py`, which have the mistakes and the suites.
 
-A mistake is one change in a file under `boot`. The text to change has to be in its file exactly once, so
+A mistake is one change in a file under `src`. The text to change has to be in its file exactly once, so
 that a mistake can not stop being made without notice. The suites are compiled by the compiler as it is.
 What they compile themselves gets the mistake, so a failure is always one of a program in a test.
 
-What notices a mistake is named as `parser`, for boot/tests/suites/parser_suite.tw, or as `compiler/parser.tw`, for the
+What notices a mistake is named as `parser`, for src/tests/suites/parser_suite.tw, or as `compiler/parser.tw`, for the
 test blocks in that file below boot.
 
 A mistake can make a program endless. A run gets several times the processor time that the suites
@@ -46,7 +46,7 @@ def changes(mistake):
 
 def not_once(mistakes):
     """What cannot be changed, since the text is not in its file exactly once."""
-    counted = ((name, file, (ROOT / 'boot' / file).read_text().count(old))
+    counted = ((name, file, (ROOT / 'src' / file).read_text().count(old))
                for name, *places in mistakes for file, old, _ in changes((name, *places)))
     return [f'{count} times in {file}, not once: {name}' for name, file, count in counted if count != 1]
 
@@ -56,8 +56,8 @@ def run(compiler, tests, seconds=None, mistake=()):
     signal, and what they say, of the first kind of tests that fails. They get `seconds` of processor time."""
     with tempfile.TemporaryDirectory() as folder:
         shutil.copy(ROOT / 'twinkle.toml', folder)
-        boot = Path(folder) / 'boot'
-        shutil.copytree(ROOT / 'boot', boot)
+        boot = Path(folder) / 'src'
+        shutil.copytree(ROOT / 'src', boot)
         # Some suites read these programs.
         shutil.copytree(ROOT / 'examples', Path(folder) / 'examples')
         suites, files = [t for t in tests if not in_blocks(t)], [t for t in tests if in_blocks(t)]
@@ -67,7 +67,7 @@ def run(compiler, tests, seconds=None, mistake=()):
             entry.write_text(entry_of(suites))
             commands.append(['run', entry])
         if files:
-            commands.append(['test', *(f'boot/{file}' for file in files)])
+            commands.append(['test', *(f'src/{file}' for file in files)])
         for file, old, new in changes(mistake):
             text = (boot / file).read_text()
             (boot / file).write_text(text.replace(old, new))

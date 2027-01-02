@@ -67,7 +67,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         with open(f'{folder}/source.tw', 'w') as f:
             f.write(SOURCE)
-        subprocess.run([args.twk, 'run', f'{ROOT}/boot/tests/make_whole_program.tw', '--', f'{folder}/source.tw', f'{folder}/good'], check=True)
+        subprocess.run([args.twk, 'run', f'{ROOT}/src/tests/make_whole_program.tw', '--', f'{folder}/source.tw', f'{folder}/good'], check=True)
 
         # Each check says no unless the number of its line is the one that is left out, so that all of them are in one program.
         lines, which = checks()

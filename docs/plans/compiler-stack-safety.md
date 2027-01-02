@@ -214,7 +214,7 @@ smaller instance of the very risk the bailout exists for). **This phase
 supersedes and removes that stopgap.**
 
 Concrete work for this phase (all validated by the **byte-identical WAT** gate —
-these are pure traversal-order refactors, so `boot/main.tw`'s emitted WAT must be
+these are pure traversal-order refactors, so `src/main.tw`'s emitted WAT must be
 unchanged; capture `shasum` before, compare after each commit):
 
 1. Convert the spine-recursive `PreparedExpr` walkers in

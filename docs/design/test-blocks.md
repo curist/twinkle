@@ -64,8 +64,8 @@ same for all: files, ports, other programs.
 
 ```
 twk test                             all tests of the project
-twk test boot/lib/parser.tw          only those in this file
-twk test boot/lib                    only those in this folder
+twk test src/lib/parser.tw          only those in this file
+twk test src/lib                    only those in this folder
 twk test --file parser               only files whose path contains the text
 twk test --file parser --filter span only the tests in them whose name contains the text
 ```
@@ -89,7 +89,7 @@ functions for temporary files in `@std.fs`, which come from another branch.
 **Imports and helpers for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
 build without tests, and does not count as unused. The same goes for private functions, types and values, and for what only these
 use in turn. Otherwise a helper that parses a program would load the parser into every program with that module. One place decides
-it for all commands, `used_only_by` in `boot/compiler/test_blocks.tw`. The script that makes the first files of a build
+it for all commands, `used_only_by` in `src/compiler/test_blocks.tw`. The script that makes the first files of a build
 (`tools/without_tests.py`) has a copy that keeps more in doubt, because it runs where there is no compiler.
 
 **Files that are programs.** A test block is an error in a file that runs statements of its own, such as `println(...)`,
@@ -148,7 +148,7 @@ the source and sees at the line what was missing, and who runs a program does no
 **Output.** What a test prints is shown if it fails, below its name. `--verbose` shows it for all.
 
 **Tests that take long** are named in front of the last line, always and without asking: those with at least 5 percent of the run and at least 100 ms
-([how it looks](../projects.md#tests)). It only informs. `boot/stdlib/testing/long_tests.tw` decides which these are, for blocks and suites, and also
+([how it looks](../projects.md#tests)). It only informs. `src/stdlib/testing/long_tests.tw` decides which these are, for blocks and suites, and also
 writes the lines of `TWK_TEST_REPORT=costs`.
 
 * **The whole is the sum over all tests,** and not what the clock shows for the run. Natively several run at the same time, and then only the sum has the parts in it. So there
@@ -273,14 +273,14 @@ the first such file.
 
 `twk test` of the native version makes one test program and starts it once. On macOS with arm64 it runs [from memory](running-from-memory.md#twk-test), by our own machine code. With functions or files of C, and on other systems, the C compiler builds it, through the store of all native builds. That process makes
 the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`, and only programs that `twk test` builds use it.
-The report is the same as on Wasm, and `boot/commands/test.tw` writes both.
+The report is the same as on Wasm, and `src/commands/test.tw` writes both.
 
 **What is made once: all up to the first thing that reaches outside.** The program makes its values as always. Before the first call that can have an effect outside
 of its own memory it splits, at the latest when it asks for the number of the test. Each test goes on right there, in the middle of that call. So an effect happens once in each
 test, as on Wasm, and nothing has to be forbidden. A module that writes a file for a value only makes the tests dearer: each of them makes again what comes after that.
 
 **What may come before the split** has to follow one rule: *it changes nothing, and all tests that start at the same moment get the same answer.* That holds for calculations, the
-arguments, the environment, and for reading files and folders. The names of these functions are in one list, `harmless` in `boot/compiler/codegen/c/host.tw`, each with its reason. The
+arguments, the environment, and for reading files and folders. The names of these functions are in one list, `harmless` in `src/compiler/codegen/c/host.tw`, each with its reason. The
 generated C asks before each call of any other function of the host, and before each call of C. From memory those functions have other addresses, which ask. So nobody can forget a new function: without a reason in the list it splits.
 Some things the runtime knows better:
 
@@ -328,7 +328,7 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 **Test programs,** such as those in `[test].entries`, are one test each, and work in the same way. They print directly to the output of `twk`.
 
 **Tests that run a program** which they compiled do it in the way of the `twk` that runs them: as Wasm on V8, and natively as our own machine code from memory, in another process. `programs.run` in
-`boot/tests/helpers/programs.tw` chooses, so a native run tests our generator and a run on V8 the one for Wasm. What a test checks is the same on both.
+`src/tests/helpers/programs.tw` chooses, so a native run tests our generator and a run on V8 the one for Wasm. What a test checks is the same on both.
 
 **Tests about Wasm itself,** or about a host in JavaScript, use `proc.run_wasm` or compile for Wasm, and fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests
 `tools/native/tests_that_run_wasm.txt` names them, and `suite_check.py` fails if one of these does not need Wasm, or another one does.
@@ -351,8 +351,8 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
    The instances are in a process beside `twk`, see [the host interface](../internals/host-abi.md#tests)
 3. **Done.** Native `twk test`, with a split for each test and as many at the same time as there are processors
 4. **Begun.** Move the suites of the compiler. Those whose tests belong to one module are next to its code, below a heading `Tests` at the end of the
-   file, together with the imports that only they use. The others are files below boot/tests. A suite stays for tests that run alone and for those that
-   are made while they run. `boot/tests/every_suite.tw` checks that no suite is forgotten meanwhile. At the end, a chapter in the guide on how to
+   file, together with the imports that only they use. The others are files below src/tests. A suite stays for tests that run alone and for those that
+   are made while they run. `src/tests/every_suite.tw` checks that no suite is forgotten meanwhile. At the end, a chapter in the guide on how to
    write a good test
 
 ## Others

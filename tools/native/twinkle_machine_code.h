@@ -1,5 +1,5 @@
 // What machine code of our own code generator needs of the runtime, and nobody else. The file that includes this has before it what
-// `lines` in boot/compiler/codegen/native/agreed.tw writes: the types that the headers need, and TW_AGREED, a list of all that the code can use.
+// `lines` in src/compiler/codegen/native/agreed.tw writes: the types that the headers need, and TW_AGREED, a list of all that the code can use.
 #pragma once
 
 #include "twinkle_host.h"
@@ -9,7 +9,7 @@ TW_KEEP_CALLS_APART
 
 // ── Arrays ────────────────────────────────────────────────────────────────────────────────
 
-// The same as TW_ARRAY_FILLED and the others in twinkle.h, for elements that are only known by their size. boot/compiler/codegen/native/arrays.tw
+// The same as TW_ARRAY_FILLED and the others in twinkle.h, for elements that are only known by their size. src/compiler/codegen/native/arrays.tw
 // calls them. An element comes as 64 bits, a reference as its address, which keeps the object alive like the reference itself.
 
 static tw_ref allocate_slowly(int64_t size) { return tw_allocate_slowly((size_t)size); }
@@ -92,7 +92,7 @@ TW_FOR_TESTS(TW_SAME_FUNCTION, TW_SAME_OUTSIDE, TW_SAME_VARIABLE)
 
 // ── Programs from memory ──────────────────────────────────────────────────────────────────
 
-// What boot/compiler/codegen/native/image.tw writes: this head, then the parts that it names, each one at a multiple of 8 bytes and in the order in
+// What src/compiler/codegen/native/image.tw writes: this head, then the parts that it names, each one at a multiple of 8 bytes and in the order in
 // which the checks below have them.
 #define TW_FIELD_OF_IMAGE(name) uint64_t name;
 struct tw_image {

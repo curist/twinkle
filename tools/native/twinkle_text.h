@@ -1,5 +1,5 @@
 // Versions in C of runtime functions that go through the bytes of strings. Each does the same as the
-// shared one in boot/compiler/codegen/runtime (str.tw, text.tw), and boot/compiler/codegen/c/versions.tw
+// shared one in src/compiler/codegen/runtime (str.tw, text.tw), and src/compiler/codegen/c/versions.tw
 // lists them for the compiler. tools/native/text_check.py compares the two.
 //
 // Nothing here makes an object. The array of a string can be longer than the string, so only its

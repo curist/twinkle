@@ -7,7 +7,7 @@ import { compile, loadLib, run } from "./index.mjs";
 import { nodeHost } from "./node_host.mjs";
 
 const fixture = (name) =>
-  readFileSync(fileURLToPath(new URL(`../../boot/tests/fixtures/dict_secrets/${name}.tw`, import.meta.url)), "utf8");
+  readFileSync(fileURLToPath(new URL(`../../src/tests/fixtures/dict_secrets/${name}.tw`, import.meta.url)), "utf8");
 
 // Runs `body` while the host has `randomI64`, if that is given, and `crypto` is the getter of
 // `globalThis.crypto`.

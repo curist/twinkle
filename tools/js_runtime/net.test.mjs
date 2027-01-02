@@ -1,5 +1,5 @@
 // `@std.net` where programs are embedded: in a process that goes on, in a library, and where there are no sockets. What it does in any
-// program is in boot/tests/suites/stdlib_net_suite.tw.
+// program is in src/tests/suites/stdlib_net_suite.tw.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -66,7 +66,7 @@ function buildRenderer(dir) {
   const rendererPath = join(dir, "renderer.wasm");
   execFileSync(
     "node",
-    [entry, "build", join(repoRoot, "boot", "runtime_trace_renderer.tw"), "--lib", "-o", rendererPath],
+    [entry, "build", join(repoRoot, "src", "runtime_trace_renderer.tw"), "--lib", "-o", rendererPath],
     { encoding: "utf8" },
   );
   return rendererPath;
@@ -77,7 +77,7 @@ test("twk run renders a full source snippet for a trap in user code (file presen
   // user's own function — no prelude frame sits between the trap and the
   // user's source, so the primary frame resolves to a real, on-disk file and
   // the renderer's disk-backed snippet path (build_disk_registry / snippet_ok
-  // in boot/lib/debug/trace.tw) renders a full snippet + caret.
+  // in src/lib/debug/trace.tw) renders a full snippet + caret.
   const root = mkdtempSync(join(tmpdir(), "twk-trace-"));
   try {
     const rendererPath = buildRenderer(root);
@@ -418,7 +418,7 @@ test("twk run names the index of a write that is negative or does not fit 32 bit
 });
 
 test("a loop stops at the write that is out of range, after the ones before it", () => {
-  const program = join(repoRoot, "boot/tests/fixtures/loops/trap_halfway.tw");
+  const program = join(repoRoot, "src/tests/fixtures/loops/trap_halfway.tw");
   const { status, stdout, stderr } = spawnSync("node", [entry, "run", program], { encoding: "utf8" });
   assert.notEqual(status, 0);
   assert.equal(stdout, "wrote 0\nwrote 1\nwrote 2\nwhole 4\nwrote 0\nwrote 1\nwrote 2\n");

@@ -22,7 +22,7 @@
 #define _GNU_SOURCE
 #endif
 
-// The program that shows errors, boot/native_trace_renderer.tw, is a part of each program with traces, see
+// The program that shows errors, src/native_trace_renderer.tw, is a part of each program with traces, see
 // twinkle_trace.c. The compiler puts a prefix in front of its names. These here are the other ones that both
 // have. It never frees anything, and does without all that is for finding mistakes in a program. So its objects are
 // the same whatever the options of the program are, and build.sh makes them once for all programs.
@@ -151,7 +151,7 @@ TW_INLINE tw_ref tw_checked(tw_ref r, uint32_t first, uint32_t last) {
 #define TW_FIELD(T, r, field) (TW_OBJECT(T, r)->field)
 #define TW_SET_FIELD(T, r, field, v) ((void)(TW_OBJECT(T, r)->field = (v)))
 
-// Fields that can change while other threads read the object (`WhileRead` in boot/compiler/codegen/wasm_ir.tw). Each value that
+// Fields that can change while other threads read the object (`WhileRead` in src/compiler/codegen/wasm_ir.tw). Each value that
 // such a field ever has is right for a reader. Who gives it a new object stores that with release, so that nobody sees the
 // address before the content. A reader only follows the address, and every processor keeps that order, so an
 // ordinary load does, which clang can take out of loops. The thread sanitizer wants to be told.
@@ -264,9 +264,9 @@ struct tw_state {
   // The check at which the turn ends. First, since the code that shows errors is compiled without this and finds all others from the end.
   uint64_t checks_left;
 #endif
-  // Second results of functions for dicts, by the names in boot/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
+  // Second results of functions for dicts, by the names in src/compiler/codegen/runtime/dict.tw. What is before them must not move the rest.
   _Alignas(16) int32_t was_replace, dict_order_index, dict_removed_index;
-  // The cells that the task is updating, see boot/compiler/codegen/emit/cell_update.tw.
+  // The cells that the task is updating, see src/compiler/codegen/emit/cell_update.tw.
   tw_ref cells_in_update;
   // Between the two calls that read a file into the linear memory.
   char *open_file;
@@ -291,7 +291,7 @@ struct tw_state {
 
 // Code that can run for long passes a check again and again, so that the thread can be asked to stop there: because its
 // turn is over, or because another thread collects. The compiler puts them into loops and into functions that lead to themselves
-// (boot/compiler/codegen/c/checks.tw), only in programs with tasks. At a check
+// (src/compiler/codegen/c/checks.tw), only in programs with tasks. At a check
 //
 // - every object is complete, and every reference that is needed later is on the stack or in a register, as at an allocation;
 // - other tasks may run, and the task may go on in another thread.
@@ -445,7 +445,7 @@ TW_INLINE tw_ref tw_allocate(size_t size, uint64_t header) {
 #define TW_SHR64_U(a, b) ((int64_t)((uint64_t)(a) >> ((b) & 63)))
 
 // Results that have to fit. `stop` never returns. After an addition or a subtraction it gets the result and the right operand, and not
-// the left one, which would have to be kept for it: see boot/compiler/codegen/runtime/int_overflow.tw.
+// the left one, which would have to be kept for it: see src/compiler/codegen/runtime/int_overflow.tw.
 #define TW_ADD64_CHECKED(a, b, stop) TW_SUM64_CHECKED(add, a, b, stop)
 #define TW_SUB64_CHECKED(a, b, stop) TW_SUM64_CHECKED(sub, a, b, stop)
 #define TW_SUM64_CHECKED(op, a, b, stop)                                                       \
@@ -537,7 +537,7 @@ TW_INLINE char *tw_address(int32_t address, uint32_t offset, uint32_t size) {
 // ── Raw memory ────────────────────────────────────────────────────────────────────────────
 
 // Memory by its address, for the collector and other code of the library: the functions of
-// boot/compiler/codegen/runtime/raw.tw for a native program. Nothing is checked.
+// src/compiler/codegen/runtime/raw.tw for a native program. Nothing is checked.
 #define TW_RAW_ACCESS(bits)                                                                    \
   TW_INLINE int64_t twinkle_raw__load##bits(int64_t at) {                                      \
     uint##bits##_t n;                                                                          \
@@ -588,7 +588,7 @@ void tw_random_bytes(void *to, size_t size);
 // How a program runs: as it is, as one test as a whole, or once for each of its test blocks. See twinkle_tests.h.
 enum tw_start { TW_IS_NO_TEST, TW_IS_A_TEST, TW_HAS_TEST_BLOCKS };
 
-// boot/collector/object.tw describes the table of these. Behind it are the offsets.
+// src/collector/object.tw describes the table of these. Behind it are the offsets.
 struct tw_type {
   uint32_t size, element, references, offsets;
 };
@@ -610,7 +610,7 @@ struct tw_program {
   // Where the globals with references are.
   tw_ref *const *globals;
   // Written by the compiler: a table for each file of the program, with a 0 behind the last one, and where its C comes from. See
-  // boot/lib/debug/native_calls.tw and native_positions.tw.
+  // src/lib/debug/native_calls.tw and native_positions.tw.
   const unsigned char *const *call_tables;
   const char *positions;
   size_t positions_size;
@@ -619,7 +619,7 @@ struct tw_program {
 extern struct tw_program tw_program;
 
 #ifdef TW_COLLECTOR
-// The functions of boot/collector/program.tw, for twinkle_heap.c. An address is an `Int` there. The file with the collector
+// The functions of src/collector/program.tw, for twinkle_heap.c. An address is an `Int` there. The file with the collector
 // sees this as well, so clang refuses it if a function has other parameters.
 int64_t tw_collector_create(int64_t addresses, int64_t most_memory, int64_t types, int64_t type_count, int64_t least_allowance);
 int64_t tw_collector_new_thread(void);
@@ -669,7 +669,7 @@ _Noreturn void tw_main(int argc, char **argv, const struct tw_program *program);
 void tw_tests_begin(void);
 extern int tw_argc;
 extern char **tw_argv;
-// Generated code calls each function of the host through this, but for those that boot/compiler/codegen/c/host.tw names as harmless. In a program
+// Generated code calls each function of the host through this, but for those that src/compiler/codegen/c/host.tw names as harmless. In a program
 // with tests, `what` may be the first thing outside of its memory. Then it splits here, see twinkle_tests.h.
 extern bool tw_prepares_tests;
 void tw_split_for_tests(const char *what);

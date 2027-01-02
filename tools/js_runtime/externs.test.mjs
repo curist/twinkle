@@ -99,7 +99,7 @@ test("compiler emits the twinkle.debug section with a versioned line program", a
   // Version 6: files are paths, relative to the project or `@`-logical, with neither
   // source text nor an absolute path. Origins are files, or functions in them that
   // the optimizer put in place of a call. Entries of a
-  // line program are steps from the one before (boot/lib/debug/steps.tw), and have
+  // line program are steps from the one before (src/lib/debug/steps.tw), and have
   // line and column, so that the renderer needs no source to print a location.
   assert.equal(u[p++], 6, "version byte");
   const fileCount = uleb();

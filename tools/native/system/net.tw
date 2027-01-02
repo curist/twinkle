@@ -2,7 +2,7 @@
 use @std.proc
 use @std.testing as runner
 
-use boot.tests.suites.stdlib_net_suite
+use src.tests.suites.stdlib_net_suite
 
 if proc.args().get(1) == Option.Some("little") {
   runner.run_all([stdlib_net_suite.with_little_data()])

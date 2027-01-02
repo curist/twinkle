@@ -398,7 +398,7 @@ pub fn close(c: Conn) Void
 * A `Conn` that nobody holds any more stays open until the program ends. When a collector notices that is luck, and JavaScript
   tells programs of it only with a `FinalizationRegistry`, so a program that forgets `close` would work on some days.
 * Every limit is a number. One without an end is a large number, and 0 takes only what is there already.
-* **The module exists**, in `boot/stdlib/net.tw`. What a first small server on it showed:
+* **The module exists**, in `src/stdlib/net.tw`. What a first small server on it showed:
   * To close while the client still sends takes away the answer: the system throws away what the client has not received
     yet. A server that refuses a large body has to read on for a while before it closes, or be able to end only its own direction. This
     interface has no call for the second.

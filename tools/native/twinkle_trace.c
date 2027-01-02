@@ -4,7 +4,7 @@
 // frames from the one that it gets, on the stack that it gets, so it does not matter which one is in use. What
 // is not a function of Twinkle has no entry in the tables, and is left out when the trace is shown.
 //
-// The text comes from a Twinkle program, boot/native_trace_renderer.tw, so that it is the same as on Wasm, line by line.
+// The text comes from a Twinkle program, src/native_trace_renderer.tw, so that it is the same as on Wasm, line by line.
 // `tools/native/build.sh` links the C of it, with types and objects of its own. Here is what it asks for. It never frees anything and gets
 // fresh memory, so it works when the program that failed has none left. If it fails itself, the message
 // comes without a trace.
@@ -129,7 +129,7 @@ _Noreturn void tw_show_places(const struct tw_places *places, const char *top) {
 }
 
 // This is all that a program without positions prints. The one that runs as Wasm prints the same then, in
-// the same colors (`no_debug_fallback` in boot/runtime_trace_renderer.tw).
+// the same colors (`no_debug_fallback` in src/runtime_trace_renderer.tw).
 _Noreturn void tw_report_plainly(void) {
   if (tw_report.places) {
     char title[300];

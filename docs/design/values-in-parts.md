@@ -80,7 +80,7 @@ results, and the slot verifier rejects such a value where an object has to be.
   is held in parts, and a captured value in parts.
 - The stack check of the finished module counts operands and results of every call, and compares
   the results of a tail call with those of the function that it leaves.
-- `boot/tests/fixtures/split` sends every kind of payload on every way, `values_in_parts_suite`
+- `src/tests/fixtures/split` sends every kind of payload on every way, `values_in_parts_suite`
   checks that no objects are made between functions, and the `options` programs of
   `tools/program_fuzz` do the same at random.
 

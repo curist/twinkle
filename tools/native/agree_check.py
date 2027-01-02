@@ -67,11 +67,11 @@ def main():
         # Files with such a table are compiled again if something else would be in it, and `twk` finds out by a hash.
         sys.path.insert(0, f'{ROOT}/tools')
         from generate_core_lib import hash_of_call_tables
-        boot = Path(ROOT) / 'boot'
+        boot = Path(ROOT) / 'src'
         before = hash_of_call_tables(boot)
-        with open(f'{ROOT}/boot/lib/module/core_lib.tw') as f:
+        with open(f'{ROOT}/src/lib/module/core_lib.tw') as f:
             report('the hash of what makes tables is in twk', '' if f'pub call_tables := "{before}"' in f.read() else 'another one')
-        copied = Path(folder) / 'boot'
+        copied = Path(folder) / 'src'
         shutil.copytree(boot, copied, ignore=lambda at, names: [n for n in names if n in ('tests', 'tmp', 'bench', 'repros')])
         for module in 'compiler/codegen/c/call_table.tw', 'lib/debug/function_key.tw', 'lib/debug/steps.tw':
             text = (copied / module).read_text()

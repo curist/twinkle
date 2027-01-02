@@ -105,7 +105,7 @@ def make_programs(twk, folder):
         with open(f'{folder}/{name}.tw', 'w') as f:
             f.write(source)
         subprocess.run([f'{HERE}/build.sh', f'{folder}/{name}.tw', '-o', f'{folder}/{name}'], check=True, env={**os.environ, 'TWK': twk})
-        subprocess.run([twk, 'run', f'{ROOT}/boot/tests/make_whole_program.tw', '--', f'{folder}/{name}.tw', f'{folder}/{name}'], check=True)
+        subprocess.run([twk, 'run', f'{ROOT}/src/tests/make_whole_program.tw', '--', f'{folder}/{name}.tw', f'{folder}/{name}'], check=True)
     with open(f'{folder}/says.image', 'rb') as f:
         image = bytearray(f.read())
     image[5] ^= 1

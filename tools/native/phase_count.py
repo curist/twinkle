@@ -8,7 +8,7 @@ A copy of the tree gets some changes and is built as a native program, which the
 **What it counts:** the retired instructions of the process, which hardly depend on what else runs on the machine. The
 clock of the program gives those instead of the time, so the times that `TWINKLE_TIMINGS` prints are millions of instructions.
 Collections are counted apart, as one can fall into any run and would make it look large. For each piece of work that
-`boot/compiler/parts.tw` divides, each run is counted, and then it is computed how long 4 and 8 tasks would take, with the runs in the order
+`src/compiler/parts.tw` divides, each run is counted, and then it is computed how long 4 and 8 tasks would take, with the runs in the order
 in which they are started and with those that wait for others.
 
 **What it does not count:** time. Instructions that wait for memory take longer than others, several threads share the memory and
@@ -51,19 +51,19 @@ CHANGES = [
      '  if (used > stats.most_used) stats.most_used = used;\n  tw_collecting += tw_retired() - retired;\n'
      '  fprintf(stderr, "[collecting] %f\\n", (double)tw_collecting / 1e6);\n'),
     # Divided as for 8 tasks, but one does everything.
-    ('boot/compiler/parts.tw', 'Setting.{ tasks: Task.parallelism(),', 'Setting.{ tasks: 8,'),
-    ('boot/compiler/parts.tw', 'type Setting = ', 'use @std.time\n\ntype Setting = '),
-    ('boot/compiler/parts.tw', '  s := setting.get()\n  users:',
+    ('src/compiler/parts.tw', 'Setting.{ tasks: Task.parallelism(),', 'Setting.{ tasks: 8,'),
+    ('src/compiler/parts.tw', 'type Setting = ', 'use @std.time\n\ntype Setting = '),
+    ('src/compiler/parts.tw', '  s := setting.get()\n  users:',
      '  s := setting.get()\n  division_from := time.now()\n  log: Cell<Vector<String>> = Cell.new([])\n  users:'),
-    ('boot/compiler/parts.tw', '    rest := work(thing)\n',
+    ('src/compiler/parts.tw', '    rest := work(thing)\n',
      '    from := time.now()\n    rest := work(thing)\n    found := time.now()\n'),
-    ('boot/compiler/parts.tw', '    rest()\n',
+    ('src/compiler/parts.tw', '    rest()\n',
      '    rest()\n    to := time.now()\n'
      '    log.update(fn(l) { l.append("${from},${found},${to},${needs[thing].map(fn(x) { "${x}" }).join("/")}") })\n'),
-    ('boot/compiler/parts.tw', '  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(needs.len()) {\n    Task.spawn(do_some)\n  }\n', ''),
-    ('boot/compiler/parts.tw', '  for other in others {\n    other.await()\n  }\n}',
+    ('src/compiler/parts.tw', '  others: Vector<Task<Void>> = collect _ in 1..s.tasks.min(needs.len()) {\n    Task.spawn(do_some)\n  }\n', ''),
+    ('src/compiler/parts.tw', '  for other in others {\n    other.await()\n  }\n}',
      '  eprintln("[division] ${division_from} ${time.now()} ${log.get().join(" ")}")\n}'),
-    ('boot/compiler/codegen/codegen.tw', '  eprintln("[time] ${label}: ${ms.to_string()}ms")\n',
+    ('src/compiler/codegen/codegen.tw', '  eprintln("[time] ${label}: ${ms.to_string()}ms")\n',
      '  eprintln("[time] ${label}: ${ms.to_string()}ms")\n  eprintln("[at] ${time.now()}")\n'),
 ]
 
@@ -76,7 +76,7 @@ Row = namedtuple('Row', 'name count undivided with_4 with_8')
 
 def build(folder):
     """The changed compiler, below `folder`."""
-    for part in ('boot', 'tools/native'):
+    for part in ('src', 'tools/native'):
         shutil.copytree(f'{ROOT}/{part}', f'{folder}/{part}', symlinks=True)
     shutil.copy(f'{ROOT}/twinkle.toml', folder)
     for file, old, new in CHANGES:
@@ -86,14 +86,14 @@ def build(folder):
             sys.exit(f'{file} has this {text.count(old)} times and not once:\n{old}')
         with open(f'{folder}/{file}', 'w') as f:
             f.write(text.replace(old, new))
-    subprocess.run([f'{folder}/tools/native/build.sh', f'{folder}/boot/main.tw', '-o', f'{folder}/twk'], cwd=folder, check=True,
+    subprocess.run([f'{folder}/tools/native/build.sh', f'{folder}/src/main.tw', '-o', f'{folder}/twk'], cwd=folder, check=True,
                    env={'NATIVE_STORE': f'{ROOT}/target/native-store', **os.environ})
     return f'{folder}/twk'
 
 
 def compile_itself(exe, kind, folder):
     out = ['-o', f'{folder}/x.wasm'] if kind == 'wasm' else ['--c-files', f'{folder}/x']
-    got = subprocess.run(['/usr/bin/time', '-l', exe, 'build', 'boot/main.tw', *out], cwd=ROOT, capture_output=True, text=True,
+    got = subprocess.run(['/usr/bin/time', '-l', exe, 'build', 'src/main.tw', *out], cwd=ROOT, capture_output=True, text=True,
                          env={**os.environ, 'TWINKLE_TIMINGS': '1'})
     if got.returncode:
         sys.exit(got.stderr[-3000:])

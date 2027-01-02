@@ -112,7 +112,7 @@ no way to choose keys that meet.
 
 ## Tests
 
-`boot/tests/programs/dict_secrets.tw` replaces the function that draws the secrets, in a
+`src/tests/programs/dict_secrets.tw` replaces the function that draws the secrets, in a
 program that is already linked. It uses this to run programs with several secrets, and to count the
 steps of dicts for keys that were chosen for known secrets. With secrets that make the halves of a key
 interchangeable it gets keys with one hash. Neither the compiler nor a runtime has an

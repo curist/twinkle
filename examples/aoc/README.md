@@ -60,7 +60,7 @@ checkout (with no inputs) stays green.
 - `make list` — every scaffolded day, grouped by year, flagging pulled inputs
 
 `assert.tw` and `runner.tw` are symlinks to the canonical harness in
-`boot/tests/`.
+`src/tests/`.
 
 ## Pulling inputs
 

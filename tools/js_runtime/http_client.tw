@@ -1,4 +1,4 @@
-// Calls of `@std.http.client` to servers in the same program. http_client.test.mjs runs this. What becomes of the connections is in http_calls.test.mjs. It is not in boot/tests, because those run natively as well.
+// Calls of `@std.http.client` to servers in the same program. http_client.test.mjs runs this. What becomes of the connections is in http_calls.test.mjs. It is not in src/tests, because those run natively as well.
 
 use @std.http.client
 use @std.http.client.{Call, ClientError, Reply}

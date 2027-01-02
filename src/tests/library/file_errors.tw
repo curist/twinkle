@@ -1,0 +1,84 @@
+//! The path in an error of `@std.fs` is the one that the program passed, whatever the operation. The errors for temporary files need another TMPDIR, so tools/native/temporary_check.py looks at them.
+
+use @std.buffer
+use @std.fs
+use @std.testing.assert
+
+fn paths_of(result: Void!fs.FsError) (String, String?)? {
+  case result {
+    .Ok(_) => .None,
+    .Err(e) => .Some((e.path, e.new_path)),
+  }
+}
+
+fn text_of(result: Void!fs.FsError) String {
+  case result {
+    .Ok(_) => "no error",
+    .Err(e) => "${e}",
+  }
+}
+
+fn is_missing(result: Void!fs.FsError, path: String) Void!String {
+  try assert.equal(paths_of(result), .Some((path, .None)))
+  assert.equal(text_of(result), "${path}: no such file or directory")
+}
+
+test "each operation" {
+  missing := "./src//no such/file"
+  nothing := buffer.new(0)
+  try assert.all(collect result in [
+    fs.read_bytes(missing).map(fn(_) {}),
+    fs.read_buffer(missing).map(fn(_) {}),
+    fs.read_text(missing).map(fn(_) {}),
+    fs.write_text(missing, ""),
+    fs.write_bytes(missing, []),
+    fs.write_buffer(missing, nothing),
+    fs.list_dir(missing).map(fn(_) {}),
+    fs.info(missing).map(fn(_) {}),
+    fs.remove(missing),
+    fs.remove_all(missing),
+    fs.touch(missing),
+  ] {
+    is_missing(result, missing)
+  })
+
+  nothing.free()
+  renamed := fs.rename(missing, "src/other")
+  try assert.equal(paths_of(renamed), .Some((missing, .Some("src/other"))))
+  try assert.equal(text_of(renamed), "${missing} -> src/other: no such file or directory")
+  below := fs.mkdirp("src/main.tw/below")
+  try assert.equal(paths_of(below), .Some(("src/main.tw/below", .None)))
+  try assert.equal(text_of(below), "src/main.tw/below: not a directory")
+}
+
+// A new operation without a case in this file shows up here.
+test "no operation is left out" {
+  module := try fs.read_text("src/stdlib/fs.tw")
+  tests := try fs.read_text("src/tests/library/file_errors.tw")
+  for line in module.split("\n") {
+    if !line.starts_with("pub fn ") or !line.contains("!FsError") or line.contains(" make_temp_") {
+      continue
+    }
+    name := line["pub fn ".len()..try line.index_of("(").ok_or("a function without parameters")]
+    try assert.ok(tests.contains("(fs.${name}(") or tests.contains(" fs.${name}("), name)
+  }
+}
+
+test "a zero byte" {
+  zero := "a\u{0}b"
+  for (name, result) in [
+    ("read_text", fs.read_text(zero).map(fn(_) {})),
+    ("rename from", fs.rename(zero, "c")),
+    ("rename to", fs.rename("c", zero)),
+  ] {
+    kind := case result {
+      .Ok(_) => try assert.fail("no error of ${name}"),
+      .Err(e) => e.kind,
+    }
+    try assert.ok(kind == .Other("a path cannot contain a zero byte"), name)
+  }
+}
+
+test "a path that remove_all refuses" {
+  try assert.equal(paths_of(fs.remove_all("a/..")), .Some(("a/..", .None)))
+}

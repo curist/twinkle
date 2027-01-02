@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Values that threads share while some of them change these (boot/compiler/codegen/runtime/flat_vec.tw, flat_dict.tw).
+"""Values that threads share while some of them change these (src/compiler/codegen/runtime/flat_vec.tw, flat_dict.tw).
 A changed value gets a second form, and nobody who reads the first one may see anything of it. The code that the
 compiler writes for system/second_forms.tw runs in real threads (system/second_forms.c), and clang's thread
 sanitizer looks for reads and writes that nothing puts in order. It finds these whatever the threads

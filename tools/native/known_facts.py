@@ -29,7 +29,7 @@ from loader import build_loader  # noqa: E402
 from ssa_facts import Cost, Function, arguments, read, split, used, with_value  # noqa: E402
 
 FOLDER = f'{ROOT}/target/known_facts'
-MAIN = f'{ROOT}/boot/main.tw'
+MAIN = f'{ROOT}/src/main.tw'
 SOURCES = {**{name: f'{ROOT}/examples/performance/native/{name}.tw' for name in benchmarks.PROGRAMS}, 'compiler': MAIN}
 # Functions in C that only write to what they get for that.
 QUIET = ('tw_allocate_slowly', 'new_array_filled', 'copy_array', 'new_array_from_data', 'rt_str__eq', 'rt_str__cmp', 'twinkle_text__find',
@@ -409,7 +409,7 @@ def main():
     programs = args.programs or (['parser'] if args.mistakes else list(SOURCES))
     os.makedirs(FOLDER, exist_ok=True)
     make = f'{FOLDER}/make'
-    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/tests/make_whole_program.tw', '-o', make, '--strip-debug'], check=True,
+    subprocess.run([f'{HERE}/build.sh', f'{ROOT}/src/tests/make_whole_program.tw', '-o', make, '--strip-debug'], check=True,
                    env={**os.environ, 'TWK': args.twk})
     loader = build_loader(args.twk, FOLDER, '-DTW_COUNT_BLOCKS', '-DTW_THREADS=1')
     table = {}

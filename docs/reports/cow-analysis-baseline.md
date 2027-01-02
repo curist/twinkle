@@ -6,7 +6,7 @@
 cargo test --release --test cow_analysis -- --nocapture
 ```
 
-The test lives at `tests/cow_analysis.rs`. It compiles `boot/tests/main.tw` (the
+The test lives at `tests/cow_analysis.rs`. It compiles `src/tests/main.tw` (the
 full boot compiler + test suites) through the backend pipeline, then counts
 COW-related FuncId calls in the ANF before and after the uniqueness optimization
 pass.

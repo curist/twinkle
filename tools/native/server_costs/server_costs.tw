@@ -1,5 +1,5 @@
 //! What the language server keeps and does while somebody works on the compiler. cost_check.py builds and runs this in a copy
-//! of `boot`, whose files it opens and never changes.
+//! of `src`, whose files it opens and never changes.
 //!
 //! Each line of the output is a unit, a number and what it is about.
 

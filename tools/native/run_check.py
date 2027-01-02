@@ -373,7 +373,7 @@ def main():
                 twk.send_signal(signal.SIGINT)
                 twk.wait()
             yield 'a signal while it compiles', differs(while_it_compiles(p, kill), prints='', writes_to_stderr='', ends_with=-signal.SIGINT)
-            done = p.run('run', f'{ROOT}/boot/main.tw', '--', 'run', 'says.tw', 'a', '(image 1)')
+            done = p.run('run', f'{ROOT}/src/main.tw', '--', 'run', 'says.tw', 'a', '(image 1)')
             yield 'a compiler from memory', differs(done, prints='[says.tw]\n[a]\n[(image 1)]\ninput <>\n', writes_to_stderr='to stderr\n', ends_with=7)
 
         def notice(mistakes, needs_c):
