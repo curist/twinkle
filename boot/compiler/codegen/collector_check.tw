@@ -8,6 +8,7 @@
 use compiler.codegen.emit.{function_symbol}
 use compiler.codegen.linker.{LinkedModule, linked_symbol}
 use compiler.codegen.refs.{fold_refs, functions_in}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.runtime.raw as raw_memory
 use compiler.codegen.wasm_ir.{FuncDef, Instr}
 use compiler.symbol_names.{collector, declared}
@@ -52,7 +53,9 @@ pub fn check_collector(linked: LinkedModule) Result<Void, String> {
   for next < queue.len() {
     name := queue[next]
     next = .inc()
-    if name.starts_with("${raw_memory.namespace}__") {
+
+    // In C, the collector has its own version of these.
+    if name.starts_with("${raw_memory.namespace}__") or int_overflow.stops.contains(name) {
       continue
     }
     f := case program.funcs[name] {
@@ -107,6 +110,7 @@ fn forbidden(p: Program, body: Vector<Instr>) String? {
           .Nothing => .None,
           .Bodies(_, _) => .None,
           .Calls(_, _) => .None,
+          .Stops(_) => .None,
           .TakesFunction(_) => .None,
           .Uses(_) => .None,
           .Copies(_, _) => .None,

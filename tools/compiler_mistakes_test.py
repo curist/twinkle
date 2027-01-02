@@ -9,7 +9,7 @@ from compiler_mistakes import ROOT, STARTED, judge, not_once, run
 
 COMPILER = ROOT / 'tools/twk_for_suites.sh'
 FILE = 'lib/debug/repeated_calls.tw'
-LISTS = ['inlining_mistakes', 'native_codegen_mistakes', 'native_known_values_mistakes']
+LISTS = ['inlining_mistakes', 'native_codegen_mistakes', 'native_known_values_mistakes', 'checked_arithmetic_mistakes', 'int_overflow_mistakes']
 
 
 def noticed(old, new):
@@ -39,7 +39,9 @@ class Mistakes(unittest.TestCase):
             with self.subTest(name):
                 script = importlib.import_module(name)
                 self.assertEqual(not_once(script.MISTAKES), [])
-                self.assertEqual([s for s in script.SUITES if not (ROOT / f'boot/tests/suites/{s}_suite.tw').exists()], [])
+                tests = getattr(script, 'SUITES', None) or script.TESTS
+                self.assertEqual([s for s in tests if '/' not in s and not (ROOT / f'boot/tests/suites/{s}_suite.tw').exists()], [])
+                self.assertEqual([s for s in tests if s.endswith('.tw') and not (ROOT / 'boot' / s).exists()], [])
 
     def test_the_first_test_that_noticed_is_named(self):
         self.assertEqual(judge(1, f'{STARTED}\n  x one::a b\n    -> no\n'), 'one::a b')

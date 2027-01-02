@@ -10,6 +10,7 @@ use compiler.codegen.native.arrays
 use compiler.codegen.native.calls
 use compiler.codegen.native.choices.{with_choices}
 use compiler.codegen.native.failures.{with_failures_behind}
+use compiler.codegen.native.joined_blocks.{with_joined_blocks}
 use compiler.codegen.native.known_branches.{without_known_branches}
 use compiler.codegen.native.known_values.{WithoutKnown, without_known_values}
 use compiler.codegen.native.making
@@ -18,9 +19,10 @@ use compiler.codegen.native.memory
 use compiler.codegen.native.objects.{objects_of}
 use compiler.codegen.native.references
 use compiler.codegen.native.references.{Program}
-use compiler.codegen.native.ssa.{Arithmetic, Function, Kind, Signature, TrapReason, Value}
+use compiler.codegen.native.ssa.{Arithmetic, BlockId, Function, Kind, Signature, TrapReason, Value}
 use compiler.codegen.native.unused.{without_unused}
 use compiler.codegen.refs.{inside}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, ImportDef, Instr, ValType}
 
 pub type Signatures = Dict<String, Signature>
@@ -87,7 +89,7 @@ pub fn finished(w: WithoutKnown) Function {
 
 /// Also right for a function that got back what was left out.
 pub fn last_steps(f: Function) Function {
-  with_failures_behind(with_choices(without_unused(f)))
+  with_failures_behind(with_choices(with_joined_blocks(without_unused(f))))
 }
 
 fn function(ctx: Context, f: FuncDef) Result<Function, String> {
@@ -148,6 +150,28 @@ fn check_division(b: Making, kind: Kind, smallest: Int, quotient: Bool) Making {
     b = .trap_if_top(.QuotientTooLarge)
   }
   b
+}
+
+/// The result of two numbers of 64 bits, if it fits. `stop` never returns. It gets the result of a sum or a difference in place of the left operand,
+/// so that a loop that counts does not have to keep the number before.
+fn calculate_or_stop(b: Making, op: Arithmetic, stop: String) Making {
+  (x, y) := (b.peek(1), b.peek(0))
+  b = .calculate(.Int64, op)
+  result := b.peek(0)
+  left := if op == .Mul {
+    x
+  } else {
+    result
+  }
+  (after, overflows) := b.made(.Int32, .Overflows(op, x, y))
+  fails := after.next()
+  fits := BlockId.{ id: fails.id + 1 }
+  after
+    .end_with(.Branch(overflows, fails, fits))
+    .begin([])
+    .add_step([], .Call(.Known(stop), [left, y]))
+    .end_with(.Never)
+    .begin([])
 }
 
 fn divide(b: Making, kind: Kind, op: Arithmetic) Making {
@@ -275,6 +299,9 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .I64Mul => .Ok(b.calculate(.Int64, .Mul)),
     .I64DivS => .Ok(divide(b, .Int64, .DivSigned)),
     .I64RemS => .Ok(divide(b, .Int64, .RemSigned)),
+    .I64AddChecked => .Ok(calculate_or_stop(b, .Add, int_overflow.add_does_not_fit)),
+    .I64SubChecked => .Ok(calculate_or_stop(b, .Sub, int_overflow.sub_does_not_fit)),
+    .I64MulChecked => .Ok(calculate_or_stop(b, .Mul, int_overflow.mul_does_not_fit)),
     .I64And => .Ok(b.calculate(.Int64, .And)),
     .I64Or => .Ok(b.calculate(.Int64, .Or)),
     .I64Xor => .Ok(b.calculate(.Int64, .Xor)),
@@ -324,7 +351,6 @@ fn instr(ctx: Context, instr: Instr, b: Making) Result<Making, String> {
     .RefNull(ht) => .Ok(b.push_typed(.Ref(true, ht), .ConstInt(0))),
     .RefIsNull => .Ok(b.push_op(.Reference, .ConstInt(0)).compare(.Equal)),
     .RefAsNonNull => .Ok(ctx.program.check_null(b, b.peek(0))),
-    .CheckBound => .Ok(references.trap_if_null(b, b.peek(0))),
     .RefEq => .Ok(b.compare(.Equal)),
     .RefCast(nullable, ht) => ctx.program.cast(b, nullable, ht),
     .RefTest(nullable, ht) => ctx.program.test(b, nullable, ht),

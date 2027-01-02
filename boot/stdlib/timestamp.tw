@@ -174,13 +174,19 @@ pub fn to_http(t: Timestamp) String {
 }
 
 /// So many milliseconds later, or earlier if `n` is negative. Traps outside of the years from 1 to 9999. For a number from outside there is
-/// `timestamp.from_unix_ms(t.to_unix_ms() + n)`, which gives a `Result`.
+/// `t.to_unix_ms().checked_add(n)` and then `timestamp.from_unix_ms`, which gives a `Result`.
 pub fn add_ms(t: Timestamp, n: Int) Timestamp {
-  // Even a sum that wraps is far outside of the range.
-  case from_unix_ms(t.ms + n) {
-    .Ok(later) => later,
-    .Err(_) => error("${t} and ${n} milliseconds is not in the years from 1 to 9999"),
+  case t.ms.checked_add(n) {
+    .Some(ms) => case from_unix_ms(ms) {
+      .Ok(later) => later,
+      .Err(_) => t.left_range(n),
+    },
+    .None => t.left_range(n),
   }
+}
+
+fn left_range(t: Timestamp, n: Int) Never {
+  error("${t} and ${n} milliseconds is not in the years from 1 to 9999")
 }
 
 /// How many milliseconds it is from this moment to the other, negative if that one is earlier.

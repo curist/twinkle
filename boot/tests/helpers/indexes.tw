@@ -35,7 +35,7 @@ pub source: String =
   \\fn by_much(n: Int) Int { xs := up_to(n) s := 0 i := 0 for i < xs.len() { s = s + xs[i] i = i + 1073741824 } s }
   \\fn from_the_largest(n: Int) Int {
   \\  xs := up_to(n) s := 0 i := 9223372036854775805
-  \\  for k in 0..5 { if i < xs.len() { s = s + xs[i] } i = i + 1 }
+  \\  for k in 0..5 { if i < xs.len() { s = s + xs[i] } i = i.wrapping_add(1) }
   \\  s
   \\}
   \\fn from_the_end(n: Int) Int { xs := up_to(n) s := 0 for i in 0..xs.len() { s = s * 2 + xs[xs.len() - 1 - i] } s }

@@ -1,0 +1,188 @@
+//! Numbers that need a known number of bits at most, each multiplied with a check. With a factor of so many bits that the product has 64, it does not
+//! fit if the number is the largest one. So nobody may believe that it needs a bit less. With one bit less in the factor, the check is not needed.
+
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use tests.helpers.casts.{Expected}
+use tests.helpers.run_ssa.{fits}
+
+/// What is done with the argument, and the same in Twinkle. `most` is an argument that gives the largest number. The locals are the argument and two more
+/// numbers.
+type Sample = .{ name: String, bits: Int, body: Vector<Instr>, number: fn(Int) Int, most: Int }
+
+x: Instr = .LocalGet(0)
+
+fn lowest(bits: Int) Int {
+  (1 << bits) - 1
+}
+
+fn cut(bits: Int) Vector<Instr> {
+  [x, .I64Const(lowest(bits)), .I64And]
+}
+
+// 1, 3, 7 and so on, `rounds` times.
+fn growing(rounds: Int) Vector<Instr> {
+  cut(1).concat([
+    .LocalSet(1),
+    .Loop(
+      "more",
+      .None,
+      [
+        .LocalGet(1),
+        .I64Const(1),
+        .I64Shl,
+        .I64Const(1),
+        .I64Or,
+        .LocalSet(1),
+        .LocalGet(2),
+        .I64Const(1),
+        .I64Add,
+        .LocalSet(2),
+        .LocalGet(2),
+        .I64Const(rounds),
+        .I64LtS,
+        .BrIf("more"),
+      ],
+    ),
+    .LocalGet(1),
+  ])
+}
+
+/// The check is left out with the shorter factor, except where a number grows in a loop.
+pub samples: Vector<Sample> = [
+  .{ name: "and", bits: 40, body: cut(40), number: fn(n) { n & lowest(40) }, most: -1 },
+  .{
+    name: "shifted down",
+    bits: 34,
+    body: [x, .I64Const(30), .I64ShrU],
+    number: fn(n) { n >> 30 & lowest(34) },
+    most: -1,
+  },
+  .{
+    name: "shifted down with its sign",
+    bits: 30,
+    body: cut(40).concat([.I64Const(10), .I64ShrS]),
+    number: fn(n) { (n & lowest(40)) >> 10 },
+    most: -1,
+  },
+  .{
+    name: "shifted up",
+    bits: 36,
+    body: cut(16).concat([.I64Const(20), .I64Shl]),
+    number: fn(n) { (n & lowest(16)) << 20 },
+    most: -1,
+  },
+  .{
+    name: "a rest",
+    bits: 20,
+    body: cut(50).concat([.I64Const(1000003), .I64RemS]),
+    number: fn(n) { (n & lowest(50)) % 1000003 },
+    most: 1000002,
+  },
+  .{
+    name: "a sum",
+    bits: 41,
+    body: cut(40).concat(cut(40)).append(.I64Add),
+    number: fn(n) { 2 * (n & lowest(40)) },
+    most: -1,
+  },
+  .{
+    name: "a product",
+    bits: 40,
+    body: cut(20).concat(cut(20)).append(.I64Mul),
+    number: fn(n) { (n & lowest(20)) * (n & lowest(20)) },
+    most: -1,
+  },
+  .{
+    name: "or",
+    bits: 30,
+    body: cut(8).concat(cut(30)).append(.I64Or),
+    number: fn(n) { n & lowest(30) },
+    most: -1,
+  },
+  .{
+    name: "xor",
+    bits: 30,
+    body: cut(30).concat([.I64Const(5), .I64Xor]),
+    number: fn(n) { n & lowest(30) ^ 5 },
+    most: -1,
+  },
+  .{
+    name: "a half",
+    bits: 32,
+    body: [x, .I32WrapI64, .I64ExtendI32U],
+    number: fn(n) { n & lowest(32) },
+    most: -1,
+  },
+  .{
+    name: "a half without its highest bit",
+    bits: 31,
+    body: cut(31).concat([.I32WrapI64, .I64ExtendI32S]),
+    number: fn(n) { n & lowest(31) },
+    most: -1,
+  },
+  .{
+    name: "one of two",
+    bits: 40,
+    body: [x, .I64Const(0), .I64LtS, .If(.Some(.I64), cut(40), cut(3))],
+    number: fn(n) {
+      if n < 0 {
+        n & lowest(40)
+      } else {
+        n & 7
+      }
+    },
+    most: -1,
+  },
+]
+
+// In a loop no limit is found after some rounds.
+in_loops: Vector<Sample> = collect rounds in [1, 3, 6, 30] {
+  .{
+    name: "after ${rounds} rounds",
+    bits: rounds + 1,
+    body: growing(rounds),
+    number: fn(n) {
+      if (n & 1) == 1 {
+        lowest(rounds + 1)
+      } else {
+        lowest(rounds)
+      }
+    },
+    most: -1,
+  }
+}
+
+/// `bits` are those of the factor.
+pub fn function_name(s: Sample, bits: Int) String {
+  "${s.name} times ${bits} bits"
+}
+
+type Product = .{ sample: Sample, bits: Int }
+
+products: Vector<Product> = samples
+  .concat(in_loops)
+  .flat_map(fn(s) {
+    [Product.{ sample: s, bits: 63 - s.bits }, .{ sample: s, bits: 64 - s.bits }]
+  })
+
+pub functions: Vector<FuncDef> = products.map(fn(p) {
+  .{
+    name: p.sample.function_name(p.bits),
+    params: [.I64],
+    results: [.I64],
+    locals: [.I64, .I64],
+    body: p.sample.body.concat([.I64Const(lowest(p.bits)), .I64MulChecked]),
+  }
+})
+
+pub calls: Vector<Expected> = products.flat_map(fn(p) {
+  collect value in [p.sample.most, 0, 1, 0x123456789ABCDEF0] {
+    number := p.sample.number(value)
+    gives: Int? = if fits(.Mul, number, lowest(p.bits)) {
+      .Some(number * lowest(p.bits))
+    } else {
+      .None
+    }
+    Expected.{ function: p.sample.function_name(p.bits), value, gives }
+  }
+})

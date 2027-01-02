@@ -146,11 +146,11 @@ pub fn suite() runner.Suite {
     .test(
       "each branch hint points at an `if`",
       fn() {
-        // Enough code for offsets of more than one byte.
+        // Enough code for offsets of more than one byte. Nothing in it is calculated that may not fit, since that has a hint too.
         loops := (collect i in 0..40 {
-          "  xs${i} := collect i in 0..n { i * ${i} }\n  n = n + xs${i}[0]\n"
+          "  xs${i} := collect i in 0..n { i ^ ${i} }\n  n = n ^ xs${i}[0]\n"
         }).join("")
-        src := "fn f(n: Int) Int {\n${loops}  n\n}\nfn g(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3) + g(3))\n"
+        src := "fn f(n: Int) Int {\n${loops}  n\n}\nfn g(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3) ^ g(3))\n"
         for strip in [false, true] {
           try assert.equal(hinted_bytes(emit(src, strip)), Vector.make(41, 0x04))
         }

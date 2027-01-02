@@ -378,7 +378,9 @@ the next call for memory.
   `boot/collector` and rejects instructions that make an object, calls through function values, calls of the host, and reads of variables of a file. The error names the way
   there. So a harmless edit cannot break the collector unnoticed.
 - **State is in raw memory**, with a named function for each word. `create` reserves it, so nobody else knows its size.
-- Errors end the program with a number, since a message would be an object.
+- Errors end the program with a number, since a message would be an object. The thread that has one may have the lock that all others wait for, and they stand still. So
+  it first becomes the one that ends the program (`tw_die`), which takes no lock. It is never an error of the task that the thread runs. `stop_in_collector_check.py` stops at
+  each place and in each way, and `system/never_waits.h` notices a thread that waits for itself, without a clock.
 
 What is awkward in the language: no distinct type over `Int` that costs nothing, so an address and a heap can be mixed up; and constants of a file cannot be used, so
 they are functions.

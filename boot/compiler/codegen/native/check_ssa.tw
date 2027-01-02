@@ -281,6 +281,10 @@ fn gives(c: Checking, op: Op, kind: Kind) Result<Bool, String> {
       .Ok(kind == to and c.has(a, from))
     },
     .Compare(_, a, b) => .Ok(kind == .Int32 and c.has(b, c.f.kind_of(a))),
+    .Overflows(op, a, b) => .Ok(
+      (op == .Add or op == .Sub or op == .Mul)
+        and kind == .Int32 and c.has(a, .Int64) and c.has(b, .Int64),
+    ),
     .Either(v, a, b) => .Ok(c.has(v, .Int32) and c.has(a, kind) and c.has(b, kind)),
     .Read(at, width, _, holds) => {
       try c.address(at)

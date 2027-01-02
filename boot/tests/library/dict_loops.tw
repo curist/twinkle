@@ -55,7 +55,9 @@ fn nothing() Seen {
 // A number that looks random, below `n`. It is made of what is there anyway: an update of the state here
 // would count as sharing the dict in it.
 fn random(seed: Int, id: Int, v: Int, n: Int) Int {
-  h := (seed * 1000003 + id * 7919 + v) * 6364136223846793005 + 1442695040888963407
+  h := (seed * 1000003 + id * 7919 + v)
+    .wrapping_mul(6364136223846793005)
+    .wrapping_add(1442695040888963407)
   high := h >> 33 & 0xffffff
   high % n
 }

@@ -117,6 +117,7 @@ fn body_names_elements(body: Vector<Instr>) Bool {
         .Nothing => false,
         .Bodies(_, _) => false,
         .Calls(_, _) => false,
+        .Stops(_) => false,
         .CallsValue(_, _) => false,
         .TakesFunction(_) => false,
         .Global(_) => false,

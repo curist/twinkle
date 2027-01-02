@@ -4,7 +4,7 @@ use crate::ir::anf::analysis::{
     collect_closure_captures, collect_free_locals, collect_init_binding_locals,
 };
 use crate::ir::anf::{AnfFunctionDef, AnfModule};
-use crate::ir::core::LocalId;
+use crate::ir::core::{FuncId, LocalId};
 use crate::opt::defer_elim::eliminate_defers;
 use crate::opt::passes::{
     branch_simplify, constant_fold, copy_propagate_with_pinned, dead_let_elim,
@@ -69,6 +69,9 @@ pub fn optimize_module(module: AnfModule) -> AnfModule {
         verify_function_after_pass(func, "eliminate_defers");
     }
 
+    let closures = collect_closure_captures(&defer_eliminated)
+        .into_keys()
+        .collect();
     let peepholed = defer_eliminated
         .into_iter()
         .map(|func| {
@@ -79,7 +82,7 @@ pub fn optimize_module(module: AnfModule) -> AnfModule {
             }
         })
         .collect::<Vec<_>>();
-    let peepholed = drop_unmade_closures(peepholed);
+    let peepholed = drop_unmade_closures(peepholed, &closures);
 
     let summaries = collect_tiny_wrapper_summaries(&AnfModule {
         functions: peepholed.clone(),
@@ -114,16 +117,33 @@ pub fn optimize_module(module: AnfModule) -> AnfModule {
 
 /// Drop the functions of closures that nothing makes any more. They use locals of the function
 /// around them, and only the place that makes a closure says which these are.
-fn drop_unmade_closures(mut functions: Vec<AnfFunctionDef>) -> Vec<AnfFunctionDef> {
+///
+/// `closures` are those that were made before the passes. Any other function that uses a local
+/// it does not set was lowered wrongly. Without an error here, its callers would not find it.
+fn drop_unmade_closures(
+    mut functions: Vec<AnfFunctionDef>,
+    closures: &HashSet<FuncId>,
+) -> Vec<AnfFunctionDef> {
     loop {
         let made = collect_closure_captures(&functions);
         let before = functions.len();
         functions.retain(|f| {
             let params = f.params.iter().copied().collect();
-            made.contains_key(&f.func_id)
-                || collect_free_locals(&f.body, params)
-                    .iter()
-                    .all(|local| local.is_global())
+            if made.contains_key(&f.func_id) {
+                return true;
+            }
+            let unset = collect_free_locals(&f.body, params)
+                .into_iter()
+                .find(|local| !local.is_global());
+            if let Some(local) = unset
+                && !closures.contains(&f.func_id)
+            {
+                panic!(
+                    "internal error: the function `{}` uses the local L{}, which nothing sets",
+                    f.name, local.0
+                );
+            }
+            unset.is_none()
         });
         if functions.len() == before {
             return functions;

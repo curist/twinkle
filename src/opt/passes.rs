@@ -451,11 +451,11 @@ fn fold_binop(op: BinOp, left: &Atom, right: &Atom) -> Option<Atom> {
 
 fn fold_int_binop(op: BinOp, a: i64, b: i64) -> Option<Atom> {
     let result = match op {
-        BinOp::Add => a.wrapping_add(b),
-        BinOp::Sub => a.wrapping_sub(b),
-        BinOp::Mul => a.wrapping_mul(b),
-        // A division that traps does so at runtime. `checked_div` has no result for
-        // a zero divisor and for `i64::MIN / -1`.
+        // What stops the program does so at runtime: a result that does not fit, and a division
+        // by zero.
+        BinOp::Add => a.checked_add(b)?,
+        BinOp::Sub => a.checked_sub(b)?,
+        BinOp::Mul => a.checked_mul(b)?,
         BinOp::Div => a.checked_div(b)?,
         BinOp::Mod if b == 0 => return None,
         BinOp::Mod => a.wrapping_rem(b),
@@ -479,7 +479,7 @@ fn fold_unop(op: UnOp, expr: &Atom) -> Option<Atom> {
     match op {
         UnOp::Neg => match expr {
             Atom::ALitFloat(f) => Some(Atom::ALitFloat(-*f)),
-            _ => int_value(expr).map(|n| Atom::ALitInt(n.wrapping_neg())),
+            _ => int_value(expr)?.checked_neg().map(Atom::ALitInt),
         },
         UnOp::Not => match expr {
             Atom::ALitBool(b) => Some(Atom::ALitBool(!*b)),
@@ -678,11 +678,11 @@ mod tests {
     }
 
     #[test]
-    fn dead_let_elim_drops_unused_non_trapping_add() {
+    fn dead_let_elim_drops_unused_comparison() {
         let expr = AnfExpr::Let {
             local: LocalId(1),
             op: Box::new(AnfOp::ABinOp {
-                op: BinOp::Add,
+                op: BinOp::Lt,
                 left: Atom::ALitInt(1),
                 right: Atom::ALitInt(2),
                 operand_ty: OpKind::Int,

@@ -461,8 +461,8 @@ A function or closure that is called there has its own result.
 ### Traps (unrecoverable)
 
 Unrecoverable errors trap and cannot be caught: out-of-bounds access, `Int` division
-by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, a recursion that
-uses up the stack (`stack overflow`), and explicit `error("msg")`.
+by zero (`/` and `%`), a result of `+`, `-`, `*`, `/` or unary `-` that does not fit an `Int`
+(§14), a recursion that uses up the stack (`stack overflow`), and explicit `error("msg")`.
 
 On `twk run`, and in a native program, an unrecoverable trap prints a source-mapped trace: a severity
 headline with the trap message, the `file:line:col` of the failing expression,
@@ -1118,9 +1118,8 @@ If top-level code binds the same name at several types, functions are checked ag
 the last one. Reading the variable from a function while it holds a value of another
 type is a runtime error.
 
-A function called before the top-level value it reads is bound does not see a useful value:
-currently a number reads as 0 and most other types stop the program. Programs must not rely on
-this.
+A function can run before the statement that binds a top-level variable that it reads. The program
+stops at that read with a runtime error, whatever the type of the variable is: there is no value yet.
 
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression
@@ -1465,7 +1464,7 @@ With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 
 * `Int.inc() Int` — equivalent to adding one
 * `Int.dec() Int` — equivalent to subtracting one
-* `Int.abs() Int` — absolute value (`abs(min_i64)` overflows, matching two's-complement)
+* `Int.abs() Int` — absolute value (traps for the smallest `Int`, whose does not fit)
 
 **Integer predicates:**
 
@@ -1477,6 +1476,10 @@ With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 * `Int.sign() Int` — -1, 0, or 1
 * `Int.gcd(m: Int) Int`, `Int.lcm(m: Int) Int`
 * `Int.pow(exp: Int) Int` — exponentiation by squaring; traps on negative `exp`
+* `Int.wrapping_add(m: Int) Int`, `Int.wrapping_sub(m: Int) Int`, `Int.wrapping_mul(m: Int) Int` — the lowest 64 bits of the
+  result, for hashes, random numbers and checksums
+* `Int.checked_add(m: Int) Int?`, `Int.checked_sub(m: Int) Int?`, `Int.checked_mul(m: Int) Int?` — `.None` if the result
+  does not fit an `Int`
 * `Int.isqrt() Int` — floored integer square root (for an exact float root, use `n.to_float().sqrt()`)
 
 **Float math:** trigonometric (`sin`/`cos`/`tan`, `asin`/`acos`/`atan`, `atan2`),
@@ -2388,9 +2391,14 @@ works on every type that satisfies the contract `Concat` (§10), also on a type 
 Both operands have the same type, and no value is converted: `"a" + 1` is an error, and `"a${1}"` is the
 way to write it. `a` is evaluated before `b`. The other operators of this list are only for numbers.
 
-An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
-unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`
-is itself. `Int` division truncates toward zero, and `%` gives the remainder of that
+An `Int` has 64 bits. A result of `+`, `-`, `*` or unary `-` that does not fit **traps**, and the
+message has both operands: ``9223372036854775807 + 1 does not fit an `Int` ``. Negating the smallest
+`Int` is `0` minus it. This is so in every build, for constants, and if nobody uses the result.
+Nothing that the program does before it is left out. A program that wants only the lowest 64 bits says
+so, with `wrapping_add`, `wrapping_sub` and `wrapping_mul`, and one that wants to know whether
+a result fits asks with `checked_add`, `checked_sub` and `checked_mul`.
+
+`Int` division truncates toward zero, and `%` gives the remainder of that
 division, which has the sign of the left operand: `-7 / 2 == -3` and `-7 % 2 == -1`. Both
 trap if the right operand is `0`. The smallest `Int` divided by `-1` does not fit an `Int`,
 so `/` traps, and `%` gives `0`. The same rules hold for constants.
@@ -2403,6 +2411,7 @@ NaN if the left operand is infinite, the right one is zero, or either is NaN.
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
 result is always `Int`. Example: for `Byte` `b == 255`, `~b == ~255 == -256`.
+They work on the 64 bits and never trap: what `<<` moves out of them is lost.
 Shifts use 64-bit masked counts — the effective count is the low 6 bits of the
 right operand (`right & 63`), including when negative; `>>` is arithmetic
 (sign-preserving).

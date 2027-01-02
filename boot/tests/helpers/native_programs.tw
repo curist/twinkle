@@ -16,6 +16,7 @@ use compiler.codegen.native.references
 use compiler.codegen.native.ssa.{Function, Kind}
 use compiler.codegen.native.symbols.{of_data, of_global}
 use compiler.codegen.refs.{fold_refs}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
 use tests.helpers.by_hand
 use tests.helpers.left_out.{
@@ -163,10 +164,23 @@ fn compiled_all(make: MakeAll, switches: Switches, source: String, cases: Vector
   lines := cases.map(fn(c) {
     "println(\"\${${call_source(c)}}\")"
   })
+
+  // The functions of `int_overflow` need what this line uses.
+  lines = .append("if \"a\".concat(\"\${Int.from_string(\"1\")}\") == \"\" { error(\"no text\") }")
   linked := programs.link(try programs.compile_source("${source}${lines.join("\n")}\n"))
   linked.types = .concat(by_hand.types)
   linked.funcs = .concat(by_hand.functions)
   linked.data = .concat(by_hand.constants)
+
+  // The linker leaves these out if no function of the program calculates.
+  stops := collect f in int_overflow.module().funcs {
+    f.name = linked_symbol(int_overflow.namespace, f.name)
+    if linked.funcs.any(fn(there) { there.name == f.name }) {
+      continue
+    }
+    f
+  }
+  linked.funcs = .concat(stops)
 
   // With tasks it has all that programs without them have, and more.
   linked.switches = switches
@@ -189,6 +203,7 @@ fn mentioned(body: Vector<Instr>) Found {
       case r {
         .Calls(sym, _) => found.functions = .append(sym),
         .TakesFunction(sym) => found.functions = .append(sym),
+        .Stops(sym) => found.functions = .append(sym),
         .Global(sym) => found.globals = .append(sym),
         .MakesFromData(_, data) => found.constants = .append(data),
         _ => {},

@@ -72,7 +72,7 @@ throughput.
 | [machine-code.md](machine-code.md) | **In progress.** Machine code of our own. `twk run` and `twk test` use it on macOS with arm64. Next: program files without a C compiler, Linux, calls of C libraries |
 | [Where values lie in memory](data-layout.md) | Idea |
 | [inlining.md](inlining.md) | **Built on SSA.** Functions put into their callers for our own machine code: the rule, what it brings and costs, what was tried, and what is next |
-| [known-facts.md](known-facts.md) | **Index checks, types and null are built. Next is a decision about checks that only the runtime needs.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |
+| [known-facts.md](known-facts.md) | **Index checks, types and null are built. One check before a loop is not worth two versions of it. Open is a decision about checks that only the runtime needs.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |
 | [native-tests.md](native-tests.md) | **In progress.** Every finding of two reviews of the native tests, and what happens with it: no extremely long tests, no sleeping or spinning, and no time limit that counts as success |
 | [tidy-tools.md](tidy-tools.md) | **Planned for after the next release.** `boot/` becomes `src/`, the runtimes move there too, and `tools/` gets folders for checks, mistakes, random input and measurements. What each script is for, and what goes away |
 | [native-speed.md](native-speed.md) | **A list to pick from.** Ideas for speed and memory that are still open, mostly for the C backend, and how to work on one |

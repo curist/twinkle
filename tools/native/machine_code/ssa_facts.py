@@ -15,7 +15,7 @@ OPPOSITE.update({b: a for a, b in OPPOSITE.items()})
 COMPARE = {'Equal': lambda a, b: a == b, 'NotEqual': lambda a, b: a != b, 'Less': lambda a, b: a < b, 'LessEqual': lambda a, b: a <= b,
            'Greater': lambda a, b: a > b, 'GreaterEqual': lambda a, b: a >= b}
 SAME_NUMBER = ('WithSign', 'WithZeros', 'LowerHalf', 'AsAddress', 'AsReference')
-CAN_BE_LEFT_OUT = ('int', 'float', 'address', 'stack', 'calc', 'convert', 'compare', 'either', 'read')
+CAN_BE_LEFT_OUT = ('int', 'float', 'address', 'stack', 'calc', 'convert', 'compare', 'overflows', 'either', 'read')
 # What an analysis does at most for one question.
 MOST_STEPS = 3000
 
@@ -67,7 +67,7 @@ def arguments(op):
 
 def used(op):
     kind = op[0]
-    if kind in ('calc', 'compare'):
+    if kind in ('calc', 'compare', 'overflows'):
         return op[2:4]
     if kind in ('convert', 'choose', 'branch'):
         return [op[2]] if kind == 'convert' else [op[1]]
@@ -226,6 +226,8 @@ class Function:
             if op[1] == 'Equal' and b == 0 and isinstance(a, tuple) and a[0] == 'compare' and self.kind(self.made[op[2]][2]) != 'f':
                 return compared(OPPOSITE[a[1]], *a[2:])
             return compared(op[1], a, b)
+        if kind == 'overflows':
+            return kind, op[1], self.name(op[2]), self.name(op[3])
         if kind == 'read' and not self.is_stack(op[1]) and (op[6] == 'Never' or (op[4], op[5]) not in self.written):
             return self.name_of_read(op)
         return v
@@ -412,6 +414,9 @@ class Cost:
             return 0
         if kind == 'compare':
             return 0 if all(u in ('branch', 'compare Equal', 'calc And', 'calc Or') for u in users) else 2
+        if kind == 'overflows':
+            # The instruction that calculates says it, except for a product.
+            return 2 if op[1] == 'Mul' else 0
         if kind == 'calc':
             if op[1] == 'ShiftLeft' and users and all(u == 'calc Add' for u in users) or op[1] == 'And' and users == ['branch']:
                 return 0

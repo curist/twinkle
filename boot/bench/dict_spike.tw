@@ -62,7 +62,7 @@ fn next_cap(n: Int) Int {
 // produce a collision-free (unrealistic) mapping. Masked non-negative so `>>` is
 // a logical shift.
 fn ht_hash(k: Int, cap: Int) Int {
-  h := k * kmult & 0x7fffffffffffffff
+  h := k.wrapping_mul(kmult) & 0x7fffffffffffffff
   h = h ^ h >> 32
   h = h ^ h >> 16
   h & cap - 1

@@ -69,6 +69,7 @@ fn is_small(f: Function, small: Vector<Bool>, constants: Vector<Int>, op: Op) Bo
     .Calculate(.DivSigned, a, b) => small[a.id] and constants[b.id] > 0,
     .Calculate(.RemSigned, a, b) => small[a.id] and constants[b.id] > 0,
     .Compare(_, _, _) => true,
+    .Overflows(_, _, _) => true,
     .Either(_, a, b) => small[a.id] and small[b.id],
     _ => false,
   }

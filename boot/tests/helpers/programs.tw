@@ -52,12 +52,12 @@ pub fn compile_entry_path(path: String) Result<PipelineArtifacts, CompileError> 
 
 /// The program before it becomes bytes, for tests that look into it or change it.
 pub fn link(artifacts: PipelineArtifacts) LinkedModule {
-  runtime_of(artifacts).link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, [])
+  runtime_of(artifacts).link_program_with(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files)
 }
 
 /// Like `link`, without the checks of what is linked.
 pub fn link_unverified(artifacts: PipelineArtifacts) LinkedModule {
-  runtime_of(artifacts).link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, [])
+  runtime_of(artifacts).link_unverified(artifacts.opt, artifacts.env, artifacts.builtins, artifacts.debug_files)
 }
 
 fn runtime_of(artifacts: PipelineArtifacts) Runtime {

@@ -384,6 +384,7 @@ test "runtime_modules has each module of the runtime, in its order" {
       "twinkle_raw",
       "twinkle_text",
       "rt.task",
+      "rt.int",
     ],
   )
 }

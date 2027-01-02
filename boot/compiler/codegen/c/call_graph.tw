@@ -119,6 +119,8 @@ fn mentions(g: CallGraph, body: Vector<Instr>) Mentions {
         .Calls(sym, .GivenUp) => m = .add_last(known(g.of_function[sym], sym)),
         .CallsValue(ty, .GivenUp) => m = .add_last(known(g.of_type[ty], ty)),
         .Nothing => {},
+        // Nothing of the program runs after it, so it is in no circle.
+        .Stops(_) => {},
         .Bodies(_, _) => {},
         .Makes(_) => {},
         .MakesFromData(_, _) => {},

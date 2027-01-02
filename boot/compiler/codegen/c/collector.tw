@@ -9,8 +9,9 @@ use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.type_ids.{is_object}
 use compiler.codegen.c.values.{Types, field_name}
 use compiler.codegen.c.versions.{is_in_c}
-use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.linker.{LinkedModule, name_in_module}
 use compiler.codegen.linker_dce.{nothing_reached}
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FuncDef, TypeDef}
 use compiler.task_check.{is_checked}
@@ -25,7 +26,8 @@ pub fn is_file_of_collector(name: String) Bool {
 }
 
 /// The functions of the collector that its exports lead to. Not the one that prepares its
-/// files: there is nothing to prepare, see `collector_check`. Raw memory has its versions in C.
+/// files: there is nothing to prepare, see `collector_check`. Raw memory has its versions in C, and so has what stops the collector
+/// when a number does not fit: the usual one makes a text, which needs room on the heap.
 pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
   by_name: Dict<String, FuncDef> = Dict.new()
   for f in collector.funcs {
@@ -39,7 +41,7 @@ pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
   for next < reached.queue.len() {
     name := reached.queue[next]
     next = .inc()
-    if is_in_c(name) {
+    if is_outside(name) {
       continue
     }
     case by_name[name] {
@@ -47,7 +49,12 @@ pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
       .None => {},
     }
   }
-  collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_in_c(f.name) })
+  collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_outside(f.name) })
+}
+
+// Whether `tools/native` has the function, in place of the compiled one.
+fn is_outside(name: String) Bool {
+  is_in_c(name) or int_overflow.stops.contains(name)
 }
 
 /// The C names of the functions of the collector. A program that contains the collector as well, as
@@ -59,6 +66,9 @@ pub fn collector_names(collector: LinkedModule) Dict<String, String> {
   }
   for name, sym in exported(collector) {
     names[sym] = "tw_collector_${name}"
+  }
+  for name in int_overflow.stops {
+    names[name] = "tw_collector_${name_in_module(name)}"
   }
   names
 }

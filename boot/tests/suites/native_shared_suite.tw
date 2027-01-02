@@ -25,6 +25,7 @@ instructions: Vector<(String, Vector<String>)> = [
   ("TW_SHARED_FIELD", ["ldr"]),
   ("TW_SHARED_AT", ["ldr"]),
   ("TW_SHARED", ["ldr"]),
+  ("TW_READ_SIGN", ["ldar"]),
   ("TW_SET_SHARED_NUMBER", ["str"]),
   // Only written if it is another number.
   ("TW_CHANGE_SHARED_NUMBER", ["ldr", "str"]),

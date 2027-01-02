@@ -703,13 +703,13 @@ pub fn suite() runner.Suite {
     .test(
       "lower unary negation",
       fn() Result<Void, String> {
-        body := try lower_fn_body("fn f() Int { -42 }")
+        body := try lower_fn_body("fn f(n: Int) Int { -n }")
 
         case body.kind {
           .UnOp(op, operand) => case op {
             .Neg => case operand.kind {
-              .LitInt(n) => assert.equal(n, 42),
-              _ => .Err("expected LitInt operand"),
+              .Local(_) => .Ok,
+              _ => .Err("expected the parameter as operand"),
             },
             _ => .Err("expected Neg"),
           },

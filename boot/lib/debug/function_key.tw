@@ -9,7 +9,7 @@ pub key_size: Int = 6
 pub fn key_of(symbol: String) Int {
   key := -3750763034362895579
   for b in symbol.utf8_bytes() {
-    key = (key ^ b.to_int()) * 0x100000001b3
+    key = (key ^ b.to_int()).wrapping_mul(0x100000001b3)
   }
   key & 0xffffffffffff
 }

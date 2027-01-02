@@ -9,10 +9,11 @@ use compiler.codegen.native.ssa.{BlockId}
 /// Of numbers: 32 or 64 bits.
 pub type Size = { W, X }
 
-/// The names of assembler. The last four are for floats, or unsigned numbers. Each has an opposite, which is also right for NaN.
-pub type Condition = { Eq, Ne, Lt, Ge, Gt, Le, Lo, Hs, Hi, Ls, Mi, Pl }
+/// The names of assembler. Those from `Lo` on are for floats, or unsigned numbers, and the last two say whether the result did not fit. Each has an opposite, which is also right for NaN.
+pub type Condition = { Eq, Ne, Lt, Ge, Gt, Le, Lo, Hs, Hi, Ls, Mi, Pl, Vs, Vc }
 
-pub type ThreeRegisters = { Add, Sub, And, Orr, Eor, Mul, Sdiv, Lsl, Lsr, Asr }
+/// `Smulh` gives the upper half of a product of 128 bits, for numbers of 64 bits.
+pub type ThreeRegisters = { Add, Sub, And, Orr, Eor, Mul, Smulh, Sdiv, Lsl, Lsr, Asr }
 
 /// What an instruction does with its last operand before it uses it. The number is less than the size. `Half` takes the lower half with zeros above
 /// it, and shifts at most by 4.
@@ -72,6 +73,8 @@ pub type Instruction = {
   Msub(Size, Register, Register, Register, Register),
   Floats(ThreeFloats, Register, Register, Register),
   Two(TwoRegisters, Register, Register),
+  // The same one, which also sets the flags by its result. Only for one that adds or subtracts.
+  WithFlags(Instruction),
   // These set the flags. What reads the flags comes next, except for moves.
   Cmp(Size, Register, Register),
   CmpNumber(Size, Register, Int),
@@ -123,8 +126,8 @@ pub type Instruction = {
   StoreArgument(Register, Int),
   // One that the function got.
   LoadParameter(Register, Int),
-  // A call that never comes back.
-  CallForGood(String),
+  // A call that never comes back, with the registers that have the arguments.
+  CallForGood(String, Vector<Real>),
   // Where the code never gets.
   Brk(Int),
 }
@@ -189,6 +192,7 @@ pub fn operands(i: Instruction) Operands {
     .Number(_, _, d, a, _) => made(d, [a]),
     .Msub(_, d, a, b, c) => made(d, [a, b, c]),
     .Floats(_, d, a, b) => made(d, [a, b]),
+    .WithFlags(same) => operands(same),
     .Two(_, d, a) => made(d, [a]),
     .Cmp(_, a, b) => read([a, b]),
     .CmpNumber(_, a, _) => read([a]),
@@ -225,7 +229,7 @@ pub fn operands(i: Instruction) Operands {
     .Return(results, _) => read(fixed(results)),
     .StoreArgument(a, _) => read([a]),
     .LoadParameter(d, _) => made(d, []),
-    .CallForGood(_) => read([]),
+    .CallForGood(_, args) => read(fixed(args)),
     .Brk(_) => read([]),
   }
 }
@@ -264,6 +268,7 @@ pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
     .Number(op, size, d, a, n) => .Number(op, size, r(d), r(a), n),
     .Msub(size, d, a, b, c) => .Msub(size, r(d), r(a), r(b), r(c)),
     .Floats(op, d, a, b) => .Floats(op, r(d), r(a), r(b)),
+    .WithFlags(same) => .WithFlags(renamed(same, r)),
     .Two(op, d, a) => .Two(op, r(d), r(a)),
     .Cmp(size, a, b) => .Cmp(size, r(a), r(b)),
     .CmpNumber(size, a, n) => .CmpNumber(size, r(a), n),
@@ -295,7 +300,7 @@ pub fn renamed(i: Instruction, r: fn(Register) Register) Instruction {
     .Return(_, _) => i,
     .StoreArgument(a, at) => .StoreArgument(r(a), at),
     .LoadParameter(d, at) => .LoadParameter(r(d), at),
-    .CallForGood(_) => i,
+    .CallForGood(_, _) => i,
     .Brk(_) => i,
   }
 }
@@ -314,6 +319,8 @@ pub fn opposite(c: Condition) Condition {
     .Ls => .Hi,
     .Mi => .Pl,
     .Pl => .Mi,
+    .Vs => .Vc,
+    .Vc => .Vs,
   }
 }
 

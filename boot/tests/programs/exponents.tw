@@ -110,7 +110,7 @@ test "a number that is printed is a literal for the same number" {
   bits := 1
 
   for _ in 0..3000 {
-    bits = bits * 6364136223846793005 + 1442695040888963407
+    bits = .wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
     value := Float.from_bits(bits)
 
     if value.is_finite() {

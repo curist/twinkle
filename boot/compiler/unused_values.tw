@@ -366,7 +366,8 @@ fn names_variant(callee: Expr) Bool {
 
 // Whether the outermost operation of `expr` gives a value and does nothing else, whatever its
 // operands do. `and` and `or` decide whether their right side runs. A division can stop the
-// program, unless it is by a number other than zero. (By -1 it can overflow.)
+// program, unless it is by a number other than zero. So can all others for an `Int`, if their result does not fit. But nobody writes
+// one that is not used for that, and they would hide each sum that is left over.
 fn only_computes(ctx: Known, expr: Expr) Bool {
   case expr.kind {
     .Unary(op, _) => op != UnOp.Try,
