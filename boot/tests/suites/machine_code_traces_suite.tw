@@ -216,7 +216,9 @@ fn test_calls_lead_to_the_source() Result<Void, String> {
 
 // A function whose only way out is a call that never returns says that it has a frame at its start.
 fn test_a_function_that_only_ends_has_a_frame() Result<Void, String> {
-  linked := pipeline.link(try programs.compile_native("fn stop() {\n  error(\"stop\")\n}\nstop()\n"))
+  linked := pipeline.link(
+    try programs.compile_native("fn stop() {\n  error(\"stop\")\n}\nstop()\n"),
+  )
   program := try whole_program(
     linked.code,
     linked.starts,
@@ -226,7 +228,7 @@ fn test_a_function_that_only_ends_has_a_frame() Result<Void, String> {
   found := 0
   for piece in program.functions {
     if frame_at(piece) > 0 {
-      found = found + 1
+      found = .inc()
     }
     try assert.equal((piece.symbol, piece.frame), (piece.symbol, frame_at(piece)))
   }
@@ -253,5 +255,8 @@ pub fn suite() runner.Suite {
     .test("each call is noted, and where a frame begins", test_calls_are_noted)
     .test("each call leads to its place in the source", test_calls_lead_to_the_source)
     .test("a program without positions has no tables", test_no_traces)
-    .test("a function that only ends the program has a frame", test_a_function_that_only_ends_has_a_frame)
+    .test(
+      "a function that only ends the program has a frame",
+      test_a_function_that_only_ends_has_a_frame,
+    )
 }
