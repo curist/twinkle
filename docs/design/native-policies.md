@@ -14,7 +14,10 @@ Implement promising ideas, check their effects and use the results to decide
 what to try next. Reconsider shared assumptions if different attempts keep
 running into the same limitation.
 
-Work in an isolated worktree. Use as little CPU as practical. Explore offline by
+Use a separate branch and worktree for each experiment. Run builds and
+`make iterate` there. Keep all trial and tooling commits off `main` during
+exploration. Only a confirmed winner can proceed to integration on `main`.
+Use as little CPU as practical. Explore offline by
 default. Return the best candidate you can justify, the evidence for it, what it
 costs, and what you tried and discarded. If nothing earns its place, explain what
 you learned and leave the default compiler alone.

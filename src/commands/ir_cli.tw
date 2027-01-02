@@ -1,0 +1,117 @@
+//! Task-specific IR help and parsing. Both spellings feed the same renderer.
+
+use lib.argparse.app
+use lib.argparse.app.{ParseError, ParseResult}
+use lib.argparse.arg
+use lib.argparse.command
+use lib.argparse.command.{Command}
+
+pub file_first := command
+  .make("ir", "Inspect compiler IR and native code")
+  .add_required_positional("file", "Path to the .tw source file")
+  .add_flag("core", "Print lowered Core IR")
+  .add_flag("mono", "Print monomorphized Core IR")
+  .add_flag("anf", "Print unoptimized ANF IR")
+  .add_flag("opt", "Print optimized ANF IR")
+  .add_flag("wat", "Print final linked WAT")
+  .add_flag("ssa", "Print optimized native SSA before instruction selection")
+  .add_flag("asm", "Print macOS arm64 assembly using clang and objdump")
+  .add_option("func", "Filter native functions by name substring")
+  .add_flag("summary", "Summarize native SSA and arm64 counts with a filtered total")
+  .add_flag("counts", "Print per-function native counts as tab-separated values")
+  .add_flag("layout", "Show arm64 function offsets, alignment, padding and body lengths")
+  .add_option("compare", "Compare current counts with a parent --counts TSV file")
+  .add_option("top", "Show the N largest functions or absolute changes, keeping full totals")
+  .add_flag("list", "List matching native functions")
+  .add_flag("calls", "Show only native calls and tail calls")
+  .add_flag("all", "Print Core through linked WAT (native stages are explicit)")
+  .add_flag("regions", "Print the loops and vectors that use growable storage")
+
+// Keep argument spelling and descriptions in one place for the two interfaces.
+fn task(name: String, description: String, options: Vector<String>) Command {
+  args := file_first.args.filter(fn(a) { a.name == "file" or options.contains(a.name) })
+  command.make(name, description).add_args(args)
+}
+
+inspect := ["func", "list", "calls"]
+stages := [
+  arg.flag("ssa", "Count only SSA operations (steps and terminators)"),
+  arg.flag("asm", "Count only arm64 instructions without disassembly"),
+]
+tasks := [
+  task(
+    "show",
+    "Print compiler stages (default: optimized ANF)",
+    ["core", "mono", "anf", "opt", "wat", "all"],
+  ),
+  task("regions", "Inspect loops and growable vectors", []),
+  task("ssa", "Inspect optimized native SSA", inspect),
+  task("asm", "Disassemble macOS arm64 code using clang and objdump", inspect),
+  task("layout", "Inspect arm64 offsets and padding", ["func"]),
+  task("summary", "Summarize static counts and totals", ["func", "top"]).add_args(stages),
+  task("counts", "Write a TSV snapshot for comparison", ["func"]).add_args(stages),
+  task("compare", "Compare against a saved counts snapshot", [])
+    .add_required_positional("parent.tsv", "Snapshot from twk ir counts for the same source")
+    .add_args(file_first.args.filter(fn(a) { a.name == "func" or a.name == "top" })),
+]
+
+fn selected(argv: Vector<String>) Command? {
+  tasks.find(fn(c) { argv.get(2) == .Some(c.name) })
+}
+
+pub fn hint(argv: Vector<String>) String {
+  name := selected(argv)
+    .map(fn(c) {
+      " ${c.name}"
+    })
+    .unwrap_or("")
+  "Run 'twk ir${name} --help' for usage."
+}
+
+pub fn help(name: String?) String {
+  cli := app.make("twk ir", "Inspect compiler IR and native code").add_commands(tasks)
+  case tasks.find(fn(c) { .Some(c.name) == name }) {
+    .Some(cmd) => return app.make("twk ir", cmd.help).add_command(cmd).format_help(name),
+    .None => if name.is_some() {
+      return cli.format_help(name)
+    },
+  }
+  cli.format_help(.None)
+    + "\nExamples\n  twk ir summary app.tw --top 10\n  twk ir counts app.tw > parent.tsv\n  twk ir compare app.tw parent.tsv --top 10\n  twk ir asm app.tw --func sort_by --calls\n\nThe file-first form still works. Use twk ir FILE --help for its options.\n"
+}
+
+/// argv includes the executable and the ir command.
+pub fn parse(argv: Vector<String>) Result<ParseResult, ParseError> {
+  first := argv.get(2).unwrap_or("")
+  if first == "--help" or first == "-h" or argv.len() == 2 {
+    return .Err(.HelpRequested(help(.None)))
+  }
+  task_cmd := case selected(argv) {
+    .Some(cmd) => cmd,
+    .None => {
+      legacy := try app.make("twk", "Twinkle compiler").add_command(file_first).parse(argv)
+      if legacy.positional.len() > 1 {
+        return .Err(.UnexpectedArgument(legacy.positional[1]))
+      }
+      return .Ok(legacy)
+    },
+  }
+  cli := app.make("twk ir", task_cmd.help).add_command(task_cmd)
+  parsed := try cli.parse(argv.drop_first())
+  expected := if first == "compare" {
+    2
+  } else {
+    1
+  }
+  if parsed.positional.len() > expected {
+    return .Err(.UnexpectedArgument(parsed.positional[expected]))
+  }
+  parsed.command = .Some("ir")
+  if first == "compare" {
+    parsed.options["compare"] = parsed.positional[1]
+    parsed.positional = .drop_last()
+  } else if first != "show" {
+    parsed.flags[first] = true
+  }
+  .Ok(parsed)
+}

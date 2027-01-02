@@ -1,0 +1,42 @@
+use @std.testing.assert
+
+use commands.ir_cli
+use lib.argparse.app.{ParseResult}
+
+fn parsed(args: Vector<String>) Result<ParseResult, String> {
+  ir_cli.parse(["twk", "ir"].concat(args)).map_err(fn(e) { e.error_message() })
+}
+
+test "IR tasks select the same views as the file-first syntax" {
+  for view in ["summary", "counts", "ssa", "asm", "layout", "regions"] {
+    task := try parsed([view, "demo.tw"])
+    old := try parsed(["demo.tw", "--${view}"])
+    try assert.equal(task.command, old.command)
+    try assert.equal(task.positional, old.positional)
+    try assert.ok(task.has_flag(view) and old.has_flag(view), "missing ${view}")
+  }
+  summary := try parsed(["summary", "--top=3", "demo.tw", "--asm"])
+  try assert.equal(summary.get_option("top"), .Some("3"))
+  try assert.ok(summary.has_flag("asm"), "missing arm64 stage")
+  compare := try parsed(["compare", "demo.tw", "parent.tsv", "--func", "sort"])
+  try assert.equal(compare.positional, ["demo.tw"])
+  try assert.equal(compare.get_option("compare"), .Some("parent.tsv"))
+  try assert.equal(compare.get_option("func"), .Some("sort"))
+  try assert.ok((try parsed(["show", "demo.tw", "--mono"])).has_flag("mono"), "missing mono")
+  try assert.ok((try parsed(["asm", "demo.tw", "--calls"])).has_flag("calls"), "missing calls")
+}
+
+test "IR task help and validation are scoped to the selected view" {
+  try assert.err_contains(parsed(["asm", "demo.tw", "--top", "5"]), "--top")
+  try assert.err_contains(parsed(["compare", "demo.tw"]), "parent.tsv")
+  try assert.err_contains(parsed(["compare", "demo.tw", "parent.tsv", "extra"]), "extra")
+  try assert.err_contains(parsed(["counts", "demo.tw", "--calls"]), "--calls")
+  try assert.err_contains(parsed(["layout", "demo.tw", "--ssa"]), "--ssa")
+  try assert.err_contains(parsed(["summary", "--help"]), "--top")
+  try assert.str_contains(ir_cli.hint(["twk", "ir", "asm", "demo.tw"]), "twk ir asm --help")
+  try assert.str_contains(ir_cli.hint(["twk", "ir", "demo.tw"]), "twk ir --help")
+  asm := ir_cli.help(.Some("asm"))
+  try assert.str_contains(asm, "--calls")
+  try assert.ok(!asm.contains("--top"), "ranking belongs to summary and compare")
+  try assert.str_contains(ir_cli.help(.Some("compare")), "parent.tsv")
+}
