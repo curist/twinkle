@@ -1,5 +1,9 @@
 # Task-owned resources: SQLite stress test
 
+The [TaskContext API follow-up](task-context-api-sqlite.md) tests these
+failed CFFI patterns with typed cleanup diagnostics, atomic registration,
+and a rule that cleanup failure must prevent a successful commit.
+
 The [task ownership model](task-owned-resources.md) says a task owns
 cleanup obligations, not every value that points into that task's
 resources. SQLite provides a useful test because it has several different

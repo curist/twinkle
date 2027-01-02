@@ -1,0 +1,301 @@
+use .scratch.{log}
+use .task_context
+use .task_context.{Stage, TaskContext}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn expect(t: Cell<String>, expected: String) {
+  check(t.get() == expected, t.get())
+  println(t.get())
+  t.set("")
+}
+
+t := Cell.new("")
+
+// The task result is ordinary data, and context is a separate type.
+body := task_context
+  .root_try(fn(root) {
+    text := root.run(fn(child) {
+      _ := child
+        .on_release(
+          "ok",
+          fn() Void!String {
+            log(t, "child-release")
+            .Ok
+          },
+        )
+        .unwrap()
+      "value"
+    })
+    check(text == "value", "successful run")
+    root.try_run(fn(_) Int!String {
+      .Err("ordinary Result")
+    })
+  })
+  .unwrap()
+check(body == .Ok(.Err("ordinary Result")), "Result is a normal body value")
+expect(t, "child-release ")
+
+// Retain a normal body Result even when release fails. Every later cleanup
+// still runs, including the one following a trapping cleanup.
+failed := task_context.root_try(fn(ctx) Int!String {
+  _ := ctx
+    .on_release(
+      "oldest",
+      fn() Void!String {
+        check(
+          ctx.on_release("late", fn() Void!String { error("must not run") }).is_err(),
+          "sealed during drain",
+        )
+        log(t, "oldest")
+        .Ok
+      },
+    )
+    .unwrap()
+  _ := ctx
+    .on_release(
+      "returned",
+      fn() Void!String {
+        log(t, "returned")
+        .Err("returned failure")
+      },
+    )
+    .unwrap()
+  _ := ctx
+    .on_release(
+      "trapped",
+      fn() Void!String {
+        log(t, "trapped")
+        error("trapped failure")
+      },
+    )
+    .unwrap()
+  _ := ctx
+    .on_release(
+      "newest",
+      fn() Void!String {
+        log(t, "newest")
+        .Ok
+      },
+    )
+    .unwrap()
+  .Err("body ordinary error")
+})
+case failed {
+  .Ok(_) => error("cleanup failure ignored"),
+  .Err(f) => {
+    check(
+      f.body == .Some(.Err("body ordinary error")),
+      "normal body result preserved diagnostically",
+    )
+    check(
+      f.diagnostics.map(fn(d) { d.stage }) == [Stage.CleanupTrap, Stage.CleanupReturned],
+      "typed release outcomes",
+    )
+    check(f.diagnostics[0].message.contains("trapped failure"), "trap message")
+    check(f.diagnostics[1].message == "returned failure", "returned error")
+  },
+}
+expect(t, "newest trapped returned oldest ")
+
+// A trapping run propagates failure to its containing task. try_run instead
+// returns the typed diagnostic and lets the caller continue.
+failure := task_context.root_try(fn(root) Int {
+  root.run(fn(child) Int {
+    _ := child
+      .on_release(
+        "returned",
+        fn() Void!String {
+          .Err("run release failed")
+        },
+      )
+      .unwrap()
+    3
+  })
+})
+case failure {
+  .Ok(_) => error("plain run should trap"),
+  .Err(f) => {
+    check(f.body.is_none(), "outer body trapped")
+    check(
+      f.diagnostics[0].stage == .BodyTrap
+        and f.diagnostics[0].message.contains("run release failed"),
+      "run propagates failure",
+    )
+  },
+}
+
+// Structured child outcomes preserve typed completions; a failing child
+// and a trapping parent and all releases contribute distinct diagnostics.
+kept := task_context
+  .root_try(fn(root) {
+    a := root
+      .spawn(
+        "integer",
+        fn(child) {
+          _ := child
+            .on_release(
+              "a",
+              fn() Void!String {
+                log(t, "a-release")
+                .Ok
+              },
+            )
+            .unwrap()
+          19
+        },
+      )
+      .unwrap()
+    b := root.spawn("text", fn(_) { "typed" }).unwrap()
+    (a, b, root)
+  })
+  .unwrap()
+(a, b, expired) := kept
+check(a.await() == 19 and b.await() == "typed", "independent typed completions")
+check(a.try_await() == .Ok(19), "repeat await")
+check(!expired.accepts(), "registrar sealed")
+check(expired.spawn("late", fn(_) Int { error("late child") }).is_err(), "no late spawn")
+check(
+  expired.on_release("late", fn() Void!String { error("late hook") }).is_err(),
+  "no late release",
+)
+case expired.try_run(fn(_) { 42 }) {
+  .Err(f) => check(f.diagnostics[0].stage == .Rejected, "rejected child"),
+  .Ok(_) => error("late run"),
+}
+expect(t, "a-release ")
+
+go: Channel<Bool> = Channel.new()
+failed := task_context.root_try(fn(root) Int {
+  _ := root
+    .on_release(
+      "root-returned",
+      fn() Void!String {
+        log(t, "root-returned")
+        .Err("root cleanup")
+      },
+    )
+    .unwrap()
+  _ := root
+    .on_release(
+      "root-final",
+      fn() Void!String {
+        log(t, "root-final")
+        .Ok
+      },
+    )
+    .unwrap()
+  _ := root
+    .spawn(
+      "child",
+      fn(child) Int {
+        _ := go.recv()
+        _ := child
+          .on_release(
+            "child-trapped",
+            fn() Void!String {
+              log(t, "child-trapped")
+              error("child cleanup")
+            },
+          )
+          .unwrap()
+        error("child body")
+      },
+    )
+    .unwrap()
+  log(t, "root-body")
+  _ := go.send(true)
+  error("root body")
+})
+case failed {
+  .Ok(_) => error("parent/child failures ignored"),
+  .Err(f) => {
+    check(f.body.is_none(), "parent body trap")
+    check(
+      f.diagnostics.map(fn(d) { d.stage })
+        == [Stage.BodyTrap, Stage.BodyTrap, Stage.CleanupTrap, Stage.CleanupReturned],
+      "aggregate failure stages",
+    )
+    check(
+      f.diagnostics.map(fn(d) { d.label })
+        == ["task", "child/task", "child/child-trapped", "root-returned"],
+      "aggregate origin",
+    )
+  },
+}
+expect(t, "root-body child-trapped root-final root-returned ")
+
+// Atomic registration/rejection against the same parent from independent
+// children, with one guaranteed early registration per child and one late
+// rejection per child; middle registrations race the parent's seal.
+fn attempt(
+  ctx: TaskContext,
+  id: Int,
+  accepted: Cell<Dict<Int, Bool>>,
+  rejected: Cell<Dict<Int, Bool>>,
+  released: Cell<Dict<Int, Int>>,
+) {
+  result := ctx.on_release(
+    "release-${id}",
+    fn() Void!String {
+      _ := released.update(fn(old) { old.set(id, old[id].unwrap_or(0) + 1) })
+      .Ok
+    },
+  )
+  case result {
+    .Ok(_) => {
+      _ := accepted.update(fn(old) { old.set(id, true) })
+    },
+    .Err(_) => {
+      _ := rejected.update(fn(old) { old.set(id, true) })
+    },
+  }
+}
+
+accepted: Cell<Dict<Int, Bool>> = Cell.new(Dict.new())
+rejected: Cell<Dict<Int, Bool>> = Cell.new(Dict.new())
+released: Cell<Dict<Int, Int>> = Cell.new(Dict.new())
+ready: Channel<Bool> = Channel.new()
+task_context
+  .root_try(fn(root) {
+    for worker in 0..8 {
+      _ := root
+        .spawn(
+          "registrar-${worker}",
+          fn(_) {
+            base := worker * 100
+            attempt(root, base, accepted, rejected, released)
+            _ := ready.send(true)
+            for i in 1..41 {
+              attempt(root, base + i, accepted, rejected, released)
+            }
+            for root.accepts() {
+              Task.yield()
+            }
+            attempt(root, base + 41, accepted, rejected, released)
+          },
+        )
+        .unwrap()
+    }
+    for _ in 0..8 {
+      _ := ready.recv()
+    }
+  })
+  .unwrap()
+check(accepted.get().len() + rejected.get().len() == 8 * 42, "each publication decided")
+check(accepted.get().len() == released.get().len(), "no missing/extra release")
+for id, _ in accepted.get() {
+  check(released.get()[id] == .Some(1), "accepted release exactly once")
+}
+for id, _ in rejected.get() {
+  check(!released.get().has(id), "rejected release never ran")
+}
+for worker in 0..8 {
+  check(accepted.get().has(worker * 100), "guaranteed early registration")
+  check(rejected.get().has(worker * 100 + 41), "guaranteed late rejection")
+}
+println("atomic-register: all accepted hooks ran exactly once; rejected hooks ran zero times")
