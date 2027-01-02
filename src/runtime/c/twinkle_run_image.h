@@ -21,6 +21,20 @@ static const struct tw_image *tw_open_image(int file, size_t *size) {
   return at == MAP_FAILED ? 0 : at;
 }
 
+const struct tw_program *tw_load_program(const struct tw_image *image, size_t size) {
+  if (size >= sizeof image->agreed && memcmp(image->agreed, TW_FINGERPRINT, sizeof image->agreed)) {
+    tw_refuse_image("it was made for another runtime. Either this program was replaced in the meantime, and it helps to start it again, "
+                    "or an older compiler has built it, and it helps to build it again with itself");
+  }
+  const char *problem = tw_problem_of_image(image, size);
+  if (problem) tw_refuse_image(problem);
+
+  static struct tw_loaded loaded;
+  tw_load_image(image, 0, &loaded);
+  tw_seal_code(&loaded);
+  return &loaded.program;
+}
+
 // Does not come back if there is an image. There is no heap yet, and no other thread.
 void tw_run_image(int count, char **words) {
   size_t prefix = sizeof TW_IMAGE_WORD - 1;
@@ -32,21 +46,12 @@ void tw_run_image(int count, char **words) {
   size_t size;
   const struct tw_image *image = tw_open_image((int)file, &size);
   if (!image) tw_refuse_image("there is none");
-  if (size >= sizeof image->agreed && memcmp(image->agreed, TW_FINGERPRINT, sizeof image->agreed)) {
-    tw_refuse_image("it was made for another runtime. Either this program was replaced in the meantime, and it helps to start it again, "
-                    "or an older compiler has built it, and it helps to build it again with itself");
-  }
-  const char *problem = tw_problem_of_image(image, size);
-  if (problem) tw_refuse_image(problem);
-
-  static struct tw_loaded loaded;
-  tw_load_image(image, 0, &loaded);
-  tw_seal_code(&loaded);
+  const struct tw_program *program = tw_load_program(image, size);
   munmap((void *)image, size);
   close((int)file);
   // The program does not see the word.
   for (int i = 1; i < count; i++) words[i] = words[i + 1];
-  tw_main(count - 1, words, &loaded.program);
+  tw_main(count - 1, words, program);
 }
 #else
 void tw_run_image(int count, char **words) { (void)count, (void)words; }

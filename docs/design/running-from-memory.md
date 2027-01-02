@@ -2,6 +2,20 @@
 
 The native `twk run` and `twk test` use [our own machine code](../plans/machine-code.md) on macOS arm64 and Linux (x86-64 and arm64).
 
+## Standalone executables
+
+When building the native compiler through C, the linker also builds a small launcher from the runtime,
+collector, trace renderer and image loader. The compiler carries this launcher as data.
+For a pure Twinkle program, `twk build` writes the launcher and the same machine-code image that
+`twk run` would use. A record in the launcher gives the offset and length of the image. Linux accepts
+the trailing data in the ELF file. On macOS the writer extends `__LINKEDIT` and replaces the ad hoc
+signature. The writer renames the completed temporary file into place.
+
+At startup the launcher opens its own executable and checks the image bounds and runtime fingerprint.
+Only programs that start other images recognize the private argument for handing off an open file.
+A compiler built this way reuses its launcher prefix when building another executable, so repeated
+builds of the compiler do not accumulate old program images.
+
 ## Linux x86-64
 
 The x86-64 encoder takes the same SSA functions as the arm64 backend. Each value has a slot relative to the frame pointer. The runtime can find live references there when a call or a scheduler check stops a task. This first implementation trades stack space for a simple calling convention.
@@ -405,14 +419,15 @@ By hand, and to become tests with the steps above: `ps` and the arguments, `twk`
 
 ## The commands in the end
 
-**Decided by the author: `twk build app.tw` makes a program for this machine, with our own code. Wasm is then behind a flag.** So the three commands `run`, `test` and `build` use the same code generator, and none needs a C compiler.
+The native CLI on Linux x86-64, Linux arm64 and macOS arm64 uses the same generator for
+`run`, `test` and `build` when the program has no C dependencies.
 
-| | Makes |
+| Command | Output |
 | --- | --- |
-| `twk build app.tw` | A program, by our own generator |
-| with a flag for Wasm | What `twk build` makes today |
-| with a flag for the C compiler | The fastest and smallest program, by clang or zig. Today `--native` |
+| `twk build app.tw` | A standalone program named `app` |
+| `twk build app.tw --wasm` or `twk build app.tw -o app.wasm` | WebAssembly binary |
+| `twk build app.tw -o app.wat` | WebAssembly text |
+| `twk build app.tw --clang` or `twk build app.tw --native` | A program built through the C compiler |
 
-**When:** the default changes when our generator can do all that a program may need on macOS and Linux. Before that, `twk build` would refuse some programs or give another kind of result for them. Until then the new way has a flag of its own.
-
-**Open:** the names of the flags, whether `-o app.wasm` alone is enough to ask for Wasm, and what the `twk` from npm does, which runs on V8 and has no base program with it.
+The Node CLI keeps the WebAssembly defaults for files and projects. C files, libraries and
+C functions select the C backend automatically for native programs.

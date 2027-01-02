@@ -18,7 +18,8 @@ entries = ["tests/main.tw"]   # executable test programs, and folders with test 
 twk fmt          # format every project-local module reachable from the entries
 twk lint         # lint the same set (twk lint --fix applies safe rewrites)
 twk check        # type-check the project entries (--all also checks test entries)
-twk build        # build the entries to target/<name>.wasm
+twk build        # native CLI on Linux x86-64/arm64 and macOS arm64 writes target/native/<name>
+twk build --wasm # build the entries to target/<name>.wasm
 twk run          # run the single project entry
 twk test         # run the test blocks of the project and its test entries
 ```
@@ -34,7 +35,7 @@ A target name is derived from each entry file stem (`cmd/server.tw` → `server`
 
 ```bash
 twk build --all              # build every project entry
-twk build --target server    # build one, to target/server.wasm
+twk build --target server    # build one entry
 twk run --target server      # run one entry
 ```
 

@@ -43,3 +43,13 @@ struct tw_image_start {
 bool tw_prepare_start(struct tw_image_memory *memory, char *const words[], struct tw_image_start *to);
 // Gives the memory back, and keeps what has failed and the error of the system.
 void tw_image_failed(struct tw_image_memory *memory, const char *what);
+
+// A fixed-size slot in the initialized data of the standalone launcher.
+#define TW_LOCATION "Twinkle program image v1:offset"
+struct tw_location {
+  char mark[32];
+  uint64_t offset, size, starts_images, slot;
+};
+void tw_set_launcher(const void *bytes, size_t size);
+const void *tw_program_image(const struct tw_location *location);
+int tw_write_program(const char *path, const void *image, size_t size, bool starts_images);

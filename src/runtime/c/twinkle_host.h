@@ -961,6 +961,12 @@ static tw_ref host_twinkle_runtime_run_image(tw_ref image, tw_ref arguments) {
   tw_free_strings(words);
   return tw_finished(error, error ? tw_problem_of_memory(&memory) : tw_new_text(""), process, out, err);
 }
+static tw_ref host_twinkle_runtime_write_program(tw_ref path, tw_ref image, int32_t starts_images) {
+  char *name = tw_path(path);
+  if (!image) return tw_done(EINVAL, name);
+  int error = name ? tw_write_program(name, ((tw_byte_array *)image)->at, (size_t)TW_LENGTH(image), starts_images) : TW_NO_PATH;
+  return tw_done(error, name);
+}
 static int32_t host_twinkle_runtime_linux_images(void) {
 #ifdef __linux__
   return TW_RUNS_IMAGES;

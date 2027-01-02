@@ -165,7 +165,7 @@ fn image_of(linked: LinkedModule, project_root: String) Vector<Byte> {
   if !twinkle_runtime.runs_images() {
     error("this system does not run programs from memory")
   }
-  case make_image(linked, .Once, project_root, this_machine) {
+  case make_image(linked, .Once, project_root, this_machine, false) {
     .Ok(image) => image,
     .Err(problems) => error(problems.join("\n")),
   }

@@ -969,6 +969,7 @@ function makeHostImports(b, runtime) {
     run_image: () => {
       throw new Error("only a native program can start one from memory");
     },
+    write_program: () => { throw new Error("native compiler required"); },
     runs_images: () => 0,
     linux_images: () => 0,
     x64_images: () => 0,

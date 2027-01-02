@@ -6,8 +6,7 @@
 
 use @std.proc
 
-use commands.build.{native_program}
-use commands.from_memory.{image_of}
+use commands.build.{native_program, start_kept}
 use commands.linked.{linked}
 use commands.way_to_run.{way_of}
 use compiler.artifacts.{CompileError, PipelineArtifacts}
@@ -84,12 +83,12 @@ fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
     parsed,
   ) {
     .Some(b) => case way_of(b) {
-      .FromMemory => case image_of(b) {
+      .FromMemory => case b.image_of() {
         .Some(image) => eprintln("error: ${twinkle_runtime.start_image(image, argv)}"),
         .None => {},
       },
       .ThroughC => {
-        _ := b.start_kept(parsed, fn(program) { twinkle_runtime.become_program(program, argv) })
+        _ := start_kept(b, parsed, fn(program) { twinkle_runtime.become_program(program, argv) })
       },
     },
     .None => {},

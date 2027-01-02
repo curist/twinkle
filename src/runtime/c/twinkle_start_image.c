@@ -15,6 +15,7 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include "twinkle_sign.h"
 #endif
 
 void tw_image_failed(struct tw_image_memory *m, const char *what) {
@@ -126,4 +127,106 @@ void tw_start_with_image(struct tw_image_memory *memory, char *const words[]) {
   struct start s = {.memory = *memory, .words = words};
   tw_call(start_outside, &s);
   *memory = s.memory;
+}
+
+// A compiler built through C carries the launcher as read-only data. A compiler
+// built by the direct backend reuses just its own launcher, never its old image.
+static const unsigned char *launcher;
+static size_t launcher_size, slot;
+
+void tw_set_launcher(const void *bytes, size_t size) {
+  launcher = bytes;
+  launcher_size = size;
+  for (size_t i = 0; i + sizeof(struct tw_location) <= size; i += 8) {
+    if (memcmp(launcher + i, TW_LOCATION, sizeof TW_LOCATION)) continue;
+    struct tw_location record;
+    memcpy(&record, launcher + i, sizeof record);
+    if (record.offset == UINT64_MAX) {
+      slot = i;
+      break;
+    }
+  }
+}
+
+const void *tw_program_image(const struct tw_location *location) {
+  char path[PATH_MAX];
+  if (!own_path(path)) return NULL;
+  int file = open(path, O_RDONLY | O_CLOEXEC);
+  if (file < 0) return NULL;
+  struct stat info;
+  if (fstat(file, &info) || info.st_size < 0 || location->offset > (uint64_t)info.st_size ||
+      location->size > (uint64_t)info.st_size - location->offset || location->offset % 16) {
+    close(file);
+    return NULL;
+  }
+  void *at = mmap(NULL, location->offset + location->size, PROT_READ, MAP_PRIVATE, file, 0);
+  close(file);
+  if (at == MAP_FAILED) return NULL;
+  launcher = at;
+  launcher_size = location->offset;
+  // The patched record in this file also gives its own position.
+  slot = location->slot;
+  if (!slot || launcher_size < sizeof *location || slot > launcher_size - sizeof *location ||
+      memcmp(launcher + slot, location, sizeof *location)) return NULL;
+  return launcher + location->offset;
+}
+
+static int write_all_bytes(int file, const void *data, size_t size) {
+  const char *at = data;
+  while (size) {
+    ssize_t n = write(file, at, size);
+    if (n < 0 && tw_errno() == EINTR) continue;
+    if (n <= 0) return n < 0 ? tw_errno() : EIO;
+    size -= (size_t)n;
+    at += n;
+  }
+  return 0;
+}
+
+struct writing_program {
+  const char *path;
+  const void *image;
+  size_t size;
+  bool starts_images;
+  int error;
+};
+
+static int put_program(int file, struct writing_program *p) {
+  size_t start = (launcher_size + 15) & ~(size_t)15;
+  struct tw_location location = { TW_LOCATION, start, p->size, p->starts_images, slot };
+  int error = write_all_bytes(file, launcher, slot);
+  if (!error) error = write_all_bytes(file, &location, sizeof location);
+  size_t after = slot + sizeof location;
+  if (!error) error = write_all_bytes(file, launcher + after, launcher_size - after);
+  if (!error) error = write_all_bytes(file, (char[16]){0}, start - launcher_size);
+  if (!error) error = write_all_bytes(file, p->image, p->size);
+#ifdef __APPLE__
+  if (!error) error = sign_program(file, start + p->size);
+#endif
+  return error;
+}
+
+static void write_outside(void *context) {
+  struct writing_program *p = context;
+  size_t size = strlen(p->path) + sizeof ".XXXXXXXX";
+  char *temporary = malloc(size);
+  if (!temporary) { p->error = ENOMEM; return; }
+  snprintf(temporary, size, "%s.XXXXXXXX", p->path);
+  int file = mkstemp(temporary);
+  if (file < 0) p->error = tw_errno();
+  else {
+    p->error = put_program(file, p);
+    if (!p->error && fchmod(file, 0700)) p->error = tw_errno();
+    if (close(file) && !p->error) p->error = tw_errno();
+    if (!p->error && rename(temporary, p->path)) p->error = tw_errno();
+    if (p->error) unlink(temporary);
+  }
+  free(temporary);
+}
+
+int tw_write_program(const char *path, const void *image, size_t size, bool starts_images) {
+  if (!slot) return ENOEXEC;
+  struct writing_program p = {path, image, size, starts_images, 0};
+  tw_call_with(image, write_outside, &p);
+  return p.error;
 }

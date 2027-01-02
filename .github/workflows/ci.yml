@@ -178,6 +178,9 @@ jobs:
       - name: Check native IR commands
         run: python3 tools/checks/native/ir_check.py
 
+      - name: Build and run standalone programs without a C compiler
+        run: python3 tools/checks/native/standalone_check.py
+
       - name: Run the core native checks
         if: github.event_name != 'workflow_dispatch' || inputs.native != 'full'
         run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --core-programs --program-builds ${{ matrix.builds }}"
@@ -185,3 +188,21 @@ jobs:
       - name: Run all the native checks
         if: github.event_name == 'workflow_dispatch' && inputs.native == 'full'
         run: make test TEST=native
+
+  standalone-macos:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.native == 'full'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: python3 tools/build/generate_core_lib.py
+      - uses: ./.github/actions/native-twk
+      - name: Verify and run standalone Mach-O programs
+        run: python3 tools/checks/native/standalone_check.py

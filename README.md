@@ -133,18 +133,23 @@ twk fix program.tw:12         # make the change that an editor offers on line 12
 The native `twk run` and `twk test` compile programs directly into memory on Linux (x86-64 and arm64) and macOS arm64.
 Programs using C bindings still need a C compiler.
 
-Twinkle programs are WebAssembly by default. `twk build --native` makes a program for the machine instead, which needs
-neither Node.js nor a browser. Its tasks run on all processors.
+On those hosts the native `twk build` writes a standalone executable by default. A file builds beside
+its source, and project entries go in `target/native/`. You can move the executable to another machine
+with the same operating system, processor and compatible system libraries. It needs no Twinkle installation.
+The Node CLI keeps its WebAssembly defaults.
 
 ```bash
-twk build program.tw --native -o program
+twk build program.tw
 ./program
+twk build program.tw --wasm     # program.wasm
+twk build program.tw -o out.wat
+twk build program.tw --clang    # use the C backend
 
 twk build program.tw --native --system aarch64-linux-musl -o program   # for Linux on arm64, also from macOS
 twk build program.tw --native --system x86_64-linux-musl -o program    # for Linux on x86-64
 ```
 
-It goes through C, so it needs a C compiler: [zig](https://ziglang.org/download/), or clang if zig is not there. For another
+The C backend (`--clang` or the existing `--native`) needs a C compiler, either [zig](https://ziglang.org/download/), or clang if zig is not there. For another
 system it has to be zig. `CC` chooses another one. The first build compiles the runtime too. Later ones only
 compile what has changed.
 
