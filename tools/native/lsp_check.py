@@ -61,14 +61,42 @@ def changed_on_disk(folder, *names):
             'params': {'changes': [{'uri': f'file://{folder}/{name}', 'type': 2} for name in names]}}
 
 
-def with_files_that_change(command, folder):
-    """What is wrong with a server, or nothing, when files change that the client does not have open."""
+def stop(p):
+    """Ends a server that is still there. Closing its input is enough to end the language server, also in a container,
+    where killing its client does not end the process that it started."""
+    try:
+        p.stdin.close()
+    except (BrokenPipeError, OSError):
+        pass
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+
+
+def with_files_that_change(command, folder, files_in_target):
+    """What is wrong with a server, or nothing, when files change that the client does not have open.
+
+    When the server runs in another system, the files are written there too: a file written on the host can
+    take a moment to look different there, and the server reads it before the end of its pause.
+    """
     uri = f'file://{folder}/main.tw'
     text = 'use lib\n\nx: Int = lib.twice(4)\n'
 
     def write(name, text):
-        with open(f'{folder}/{name}', 'w') as f:
-            f.write(text)
+        path = f'{folder}/{name}'
+        if files_in_target:
+            subprocess.run(natively(['sh', '-c', 'cat > "$1"', 'sh', path]), input=text.encode(), check=True)
+        else:
+            with open(path, 'w') as f:
+                f.write(text)
+
+    def remove(name):
+        path = f'{folder}/{name}'
+        if files_in_target:
+            subprocess.run(natively(['rm', '-f', path]), check=True)
+        else:
+            os.remove(path)
 
     write('twinkle.toml', '')
     write('main.tw', text)
@@ -84,7 +112,7 @@ def with_files_that_change(command, folder):
         ('pub fn twice(n: Int) Int { n * 2 }\n', None),
     ]
     with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
-        limit = threading.Timer(FAR_AWAY, p.kill)
+        limit = threading.Timer(FAR_AWAY, lambda: stop(p))
         limit.start()
 
         def send(**message):
@@ -126,7 +154,7 @@ def with_files_that_change(command, folder):
                 return f'at the start: {found}'
             for content, expected in steps:
                 if content is None:
-                    os.remove(f'{folder}/lib.tw')
+                    remove('lib.tw')
                 else:
                     write('lib.tw', content)
                 # As several messages, each about another file too.
@@ -158,7 +186,7 @@ def with_files_that_change(command, folder):
             return f'{e or "the server has ended"}'
         finally:
             limit.cancel()
-            p.kill()
+            stop(p)
 
 
 def talk(server, folder, seed):
@@ -167,7 +195,7 @@ def talk(server, folder, seed):
     uri = f'file://{folder}/main.tw'
     p = subprocess.Popen(natively([server]), cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          env={**os.environ, 'TW_TASK_SEED': str(seed)})
-    limit = threading.Timer(FAR_AWAY, p.kill)
+    limit = threading.Timer(FAR_AWAY, lambda: stop(p))
     limit.start()
     wrong, answers, progress, published = [], {}, [], []
     # Released at each answer, and when there will be no more.
@@ -307,7 +335,7 @@ def main():
         for name, command in (('native', natively([server])), ('on Node', [ON_NODE, 'lsp'])):
             place = f'{folder}/files of {name}'.replace(' ', '_')
             os.mkdir(place)
-            told[name] = with_files_that_change(command, place)
+            told[name] = with_files_that_change(command, place, name == 'native' and bool(os.environ.get('NATIVE_RUN')))
     for name, wrong in told.items():
         if wrong:
             print(f'FAILED {name}, files that change on disk: {wrong}')
