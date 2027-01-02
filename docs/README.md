@@ -28,9 +28,9 @@ Language design notes, rationale, and open questions.
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics
-- [resources.md](design/resources.md) — Proposed lexical cleanup and transfer rules for the boot compiler trial
-- [resource-experiment.md](design/resource-experiment.md) — Runnable WasmBuf comparison, counterexamples and limits of the evidence
-- [resource-scenarios.md](design/resource-scenarios.md) — Stress tests for ownership, borrowing and cleanup on failure
+- [resources.md](design/resources.md) — Scopes own resources, values provide access. A proposal for local reasoning about cleanup
+- [resource-experiment.md](design/resource-experiment.md) — Permissive compiler experiments, runnable comparisons and counterexamples
+- [resource-scenarios.md](design/resource-scenarios.md) — Everyday programs and tradeoffs for comparing resource rules
 - [immutability.md](design/immutability.md) — Immutability and explicit state
 - [stdlib.md](design/stdlib.md) — Standard library API design
 - [dates.md](design/dates.md) — Moments, days and times of day: `@std.timestamp`, `@std.date` and `@std.time_of_day` (first draft)

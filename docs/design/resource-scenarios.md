@@ -1,10 +1,30 @@
 # Stress tests for scoped resources
 
-These are design questions for [scoped resources](resources.md). Some come
-from Twinkle today. Others are small hypothetical variations meant to expose
-a bad rule. The [WasmBuf implementation](resources.md#wasmbuf-as-the-design-stress-test)
-remains the required end-to-end test. Use the smaller cases here to find
-out why a candidate design succeeds or fails.
+Use these cases to compare the [restricted proposal](resources.md) with
+the [permissive experiments](resource-experiment.md). Start with everyday
+programs. A useful restriction lets a reader rule out a surprising behavior
+without inspecting another module. Record what the restriction costs as
+well as what it buys.
+
+The [WasmBuf rewrite exercise](resources.md#wasmbuf-as-a-rewrite-exercise)
+is optional. Adapt the encoder to the candidate rules, change its API
+or keep low-level management manual. Use the result to assess clarity
+and practicality. Preserving the existing growth idiom is not a goal.
+
+## What should a caller be able to assume?
+
+These are proposed tests for the next comparison. The experimental
+compiler currently permits some operations the restricted model would
+refuse.
+
+| Program change | Local guarantee to test | Cost or counterexample to investigate |
+| --- | --- | --- |
+| Replace a reader's body with a call that disposes its input | Reject the implementation at the borrowing boundary. Existing callers still know they can use the input. | How would an API deliberately end a lease? |
+| Pass the same handle through a generic helper, callback or captured alias | No ordinary call gains authority to release the caller's acquisition. | Can an indirect call invalidate the handle through a different path? |
+| Put handles in a record, vector or cell, then copy it | Cleanup stays in the acquiring scope. Copies never prolong lifetime. | Compare checked access after escape with rejecting the escape. |
+| Call a factory, store its result and inspect it twice | Register any fresh obligation on delivery. Reading the same payload twice adds no cleanup. | How does the caller recognize a factory? Can a delayed read observe released storage? |
+| Swap handles from different acquisitions | The values change places. Cleanup order stays put. | Can a subsequent explicit early release identify the right acquisition? |
+| Prepare a replacement and fail before committing | The caller still has the original. The preparation scope cleans up any abandoned candidate. | Compare a visible commit with keeping replacement inside a provider. |
 
 ## Start with one cleanup obligation
 
@@ -19,14 +39,12 @@ For example, compare two ways to return a prefix of a buffer.
 
 | What the function receives | What it returns | Who releases the allocation? |
 | --- | --- | --- |
-| A buffer borrowed for inspection | A prefix that depends on the input | The original owner |
-| Responsibility for a finished encoder buffer | The written prefix and responsibility for the allocation | The recipient |
+| A buffer borrowed for inspection | A prefix that depends on the input | The acquiring scope |
+| A requested length, with storage acquired inside a factory | A prefix of that fresh allocation through a recognized factory result | The receiving scope |
 
-Both can call `truncate`. The [miniature encoder](../../experiments/resources/encoder.tw)
-returns the prefix while handing off the action for the full allocation.
-The caller must have authority over that same allocation. The [boot trial](resource-experiment.md#boot-compiler-trial)
-checks this association for a single local field. It trusts the provider
-to preserve the original disposal handle. Worker publication remains a separate open problem.
+Both can call `truncate`. Only the factory has a local acquisition to
+hand off. The [boot trial](resource-experiment.md#boot-compiler-trial)
+kept the original disposal handle separate from the visible length.
 
 ## Everyday programs to support
 
@@ -47,21 +65,22 @@ a way to tell whether cleanup happened at the right time.
 
 ## Small changes that expose a bad rule
 
-Run both variants. Prefer a precise rejection when the implementation
-cannot preserve the obligation or protect a later access.
+Run both variants. For cases involving consumption, first ask whether
+the operation should be available at all. Test the handoff details only
+at a recognized boundary or in the permissive baseline.
 
 | Change to the program | What to look for |
 | --- | --- |
 | Read a local view, then try returning it instead | Local reads work. Reject returning a view of a dying owner. Returning a view of a parameter can preserve that dependency. |
 | Copy a buffer to an alias, then release through both names | A copy never creates disposal authority. Catch the second release. A stale slice cannot read a later allocation at the same address. |
 | Return an owner after `defer inspect(b)`, then replace the read with a release | The read sees a live resource during handoff. Reject the deferred release that would invalidate the result. |
-| Pass `b` to a consuming call whose later argument is `try prepare()` | If preparation fails, the caller still cleans up. If the call starts, the callee owns cleanup even when it returns an error under an unconditional transfer contract. |
+| Pass `b` to a consuming call whose later argument is `try prepare()` | If preparation fails, the caller still cleans up. An ordinary borrow cannot consume. At an explicit unconditional handoff the callee owes cleanup once the call starts, even on error. |
 | Pass the same allocation twice, through `b` and a truncated alias | Two synchronous reads are fine. Reject two takes or a take overlapping a borrow. |
-| Replace `try read_buffer(...)` with a stored `Result` and match it twice | Inspecting a result must not duplicate ownership. Define how one successful extraction transfers it, or reject a second take. Also test dropping an unexamined success. |
+| Replace `try read_buffer(...)` with a stored `Result` and match it twice | Try settling cleanup when the result arrives. Repeated inspection must never register another action. Also test dropping an unexamined success. |
 | Pass the result through `map_err` or a generic identity function | Keep the original obligation on the success path. Inlining or specializing the helper must not change whether the program is accepted. |
 | Return either a fresh allocation or a borrowed input | A flag can say who owes cleanup but cannot identify the source of a borrow. Try separate APIs before adding a new result convention. |
-| Copy a record, edit an unrelated field, then grow its buffer | A persistent copy must neither duplicate cleanup nor silently follow the replacement. Test both growth and reuse in `reserve_wasm_buf`. |
-| Replace an owned buffer with a fallible resize | On failure, test both possible API promises separately. One preserves the old allocation for retry. The other consumes it even on failure. Never infer which from the error code alone. |
+| Copy a record, edit an unrelated field, then grow its buffer | Check that the copy retains its original handle. If a rewrite uses a shared writer instead, make the changed alias behavior clear. |
+| Replace an owned buffer with a fallible resize | An ordinary preparation helper must preserve the input. Compare with a visible provider operation that consumes on failure. The error code alone cannot convey that promise. |
 | Use a view directly, then through a slice or iterator | Preserve the dependency through every layer, including hidden iterator state. Reject an adapter that loses it. |
 | Call a closure immediately, then store it in a `Cell` for later | A synchronous reader such as [SQLite's `with_buffer`](../../examples/sqlite/sqlite.tw) only needs a borrow. An escaping callback needs a longer-lived owner or a diagnostic. |
 
@@ -88,13 +107,12 @@ and which safety claims still hold.
 
 ## Additional cases and trial classifications
 
-See the [experiment report](resource-experiment.md) for the guarantee under
-test. **Automatic** below means ordinary value semantics or existing block
-exit after explicit registration. These classifications describe the
-library experiment and the intended policy. The isolated boot pass covers
-a subset and rejects some safe programs, including swaps between slots.
-Today's production checker has no such rule. **Unsafe**
-marks an actual hole if trusted code violates the protocol.
+These classifications describe the [earlier library experiment](resource-experiment.md).
+**Automatic** here means ordinary value semantics or block exit after
+explicit registration. **Unsafe** marks a hole if trusted code violates
+the protocol. An explicit handoff in this table does not mean the language
+needs to support that handoff. The isolated boot pass covers a subset
+and rejects some safe programs, including swaps between slots.
 
 | Scenario | Classification | What to observe |
 | --- | --- | --- |
@@ -117,6 +135,9 @@ tests repeated updates and the deliberately wrong slot.
 
 The [inference trial](resource-experiment.md#inference-across-modules)
 compares the same callers with and without inferred helper summaries.
+The table records the permissive baseline. Under ordinary borrowing,
+changing a helper to release caller storage should fail in the helper
+unless the API visibly changes.
 
 | Change | Expected result |
 | --- | --- |
@@ -129,7 +150,9 @@ compares the same callers with and without inferred helper summaries.
 ## Fallible replacement controls
 
 The [boot experiment](resource-experiment.md#fallible-resize) checks
-these cases with the same result type and error code.
+these cases with the same result type and error code. Keep these as
+controls for the permissive baseline and any explicit provider protocol.
+They do not give an ordinary helper permission to consume.
 
 | Scenario | Expected outcome |
 | --- | --- |
@@ -142,17 +165,16 @@ these cases with the same result type and error code.
 
 ## How to use the results
 
-For each prototype, record the outcome as **automatic**, **explicit handoff**,
-**library-managed**, **rejected**, or **unsafe**. Include the smallest
-example, the observed order of cleanup, any retained memory, and what the
-programmer had to know. An unchecked escape that the compiler silently
-accepts as safe is a failure, even if a particular run succeeds.
+For each candidate, classify the outcome as **automatic**, **explicit
+handoff**, **library-managed**, **deliberately rejected**, **explicitly
+manual** or **unsafe**. Manual code has a known responsibility outside
+the managed guarantee. An unchecked escape silently accepted as safe
+is a failure, even when the example happens to run successfully.
 
-Use the [explicit harness](resource-experiment.md#reproduce) as the baseline.
-First compare its traces with compiler-generated cleanup and verify that
-the compiler rejects the unsafe controls. Then consider inference. If a rule saves an annotation
-but makes it unclear who closes a resource on failure, keep the explicit
-form for that case. If several unrelated examples need the same missing
-operation, try adding just that operation and rerun the earlier cases.
-Leave library-specific policies in their wrappers. The goal is to find
-the smallest rule that handles everyday code and the encoder well.
+Show the smallest example, what a reader needs to know at the call site,
+the cleanup order and any retained storage. For a rejection, try a rewrite.
+Explain whether the restriction buys a useful guarantee, causes an
+acceptable inconvenience, rules out an important program or exposes a
+missing primitive. Compare with the [existing harness](resource-experiment.md#reproduce)
+under the same conditions. Distinguish an expected outcome from one
+actually observed.

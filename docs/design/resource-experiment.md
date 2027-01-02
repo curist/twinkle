@@ -1,8 +1,11 @@
 # Transferring cleanup without moving values
 
-See [Scoped resources](resources.md) for the current design. This report
-covers the ordinary Twinkle experiments and the subsequent
-[boot compiler trial](#boot-compiler-trial).
+**Experimental baseline.** This report records the ordinary
+Twinkle experiments and the [boot compiler trial](#boot-compiler-trial).
+The trial allows the compiler to infer that an ordinary helper consumes
+or replaces a caller's resource. The [current design direction](resources.md)
+asks what callers gain if ordinary arguments always borrow instead.
+The examples and measurements below remain evidence for comparison.
 
 **Starting hypothesis.** Give a confined acquisition one
 lexically registered cleanup action. Let trusted code transfer that action
@@ -19,6 +22,10 @@ same backing allocation has changed no responsibility. Growth needs a
 handoff only for the new allocation. This works if the helper has trusted
 access to the right position. The experiment also shows exactly how that
 assumption fails.
+
+The encoder was a stress test for these experiments. Future proposals
+can [rewrite the encoder](resources.md#wasmbuf-as-a-rewrite-exercise)
+or leave it manual. Its present API imposes no language requirement.
 
 ## Reproduce
 
@@ -193,11 +200,11 @@ Independent review prompted these executable counterexamples.
 
 See the [catalogue](resource-scenarios.md#additional-cases-and-trial-classifications)
 for selection, swaps, partial initialization, tuples and recursion.
-For the earlier catalogue, the following boundaries apply equally to
-each representation. Only the cases described as run above or exercised
+The following classifications describe the permissive model across
+the tested representations. Only the cases described as run above or exercised
 in the fixtures have executable evidence.
 
-| Cases | Disposition for the next trial |
+| Cases | Disposition in the permissive model |
 | --- | --- |
 | File copy, temporary hash input, sequential opens, directory and DB, iteration scratch, deferred reads, synchronous HTTP response | Automatic once registered at the acquisition site. Unnamed and discarded owned results also need entries. |
 | Factories, branch results, independent accepted connection, returning a prefix, retryable growth or unconditional consumption | Explicit handoff with a known source, destination and failure policy. Borrowed prefixes alone carry no duty. |
@@ -527,6 +534,16 @@ This is a restricted transformation for `Result<Region, Int>` and one
 input. It handles direct matches, one immediately matched binding and
 unused bindings. It does not infer a general effect for arbitrary sums,
 payloads carrying additional resources, or helpers that return different
-obligations for the same tag. The next test is a delayed match after
-another operation has changed the slot. Compare rejecting such escapes
-with allowing checked reads while keeping cleanup authority private.
+obligations for the same tag. A delayed match after another operation has
+changed the slot remains untested. Whether to support that case depends
+on the proposed transfer boundaries.
+
+## What the experiments leave open
+
+The signature-preserving edits make the design tradeoff concrete. The
+permissive compiler detects a newly unsafe caller by analyzing a changed
+helper. A borrowing rule could instead reject the change inside the
+helper, preserving the guarantee for every ordinary caller. Compare
+where each design reports the problem and what a programmer has to
+rewrite. The [scenario catalogue](resource-scenarios.md#what-should-a-caller-be-able-to-assume)
+starts that comparison. No restricted compiler has been tested here.

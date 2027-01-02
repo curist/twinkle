@@ -4,10 +4,10 @@
 designed for cleanup and side-effecting operations that must execute regardless
 of which exit path is taken.
 
-The [scoped resource trial](resources.md#one-scope-exit-mechanism) would
-use this same exit order for implicit releases. A handoff could empty a
-private cleanup entry. Explicit defers would keep their captured values
-and their original positions. Today all such cleanup is explicit.
+The [scoped resource proposal](resources.md#one-scope-exit-mechanism)
+would interleave implicit releases with explicit defers. Ordinary calls,
+copies and rebinding would leave cleanup timing alone. Today resource
+cleanup is explicit.
 
 ---
 
