@@ -154,46 +154,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.build.outputs.groups) }}
-        system: ["ubuntu-26.04", "ubuntu-26.04-arm"]
-    runs-on: ${{ matrix.system }}
-    timeout-minutes: 90
-    env:
-      TEST_NO_BUILD: "1"
-      # What one program may use. Several run at the same time.
-      TW_HEAP_MB: 3000
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: compiler
-          path: target
-
-      - name: Generate the core library
-        run: python3 tools/build/generate_core_lib.py
-
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
-
-      - name: Set up the C compiler
-        uses: ./.github/actions/c-compiler
-        with:
-          checks: true
-          group: ${{ matrix.group }}
-
-      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
-      # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
-      - name: Set up clang
-        if: matrix.group == 'core' || matrix.group == 'programs' || matrix.group == 'runtime'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-
-      - uses: ./.github/actions/native-twk
-
-      - name: Run native ${{ matrix.group }} checks
-        run: make test TEST=native NATIVE_TEST_FLAGS="--group ${{ matrix.group }}"
+        system: [ubuntu-26.04, ubuntu-26.04-arm]
+    uses: ./.github/workflows/native-linux.yml
+    with:
+      system: ${{ matrix.system }}
+      groups: ${{ needs.build.outputs.groups }}

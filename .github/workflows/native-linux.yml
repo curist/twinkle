@@ -1,0 +1,111 @@
+name: Linux native checks
+
+on:
+  workflow_call:
+    inputs:
+      system:
+        type: string
+        required: true
+      groups:
+        type: string
+        required: true
+      builds:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  # The compiler artifact is x86-64. When several jobs need an ARM binary,
+  # build it once on ARM and share it even on a cold cache.
+  arm:
+    if: inputs.system == 'ubuntu-26.04-arm' && inputs.builds == ''
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+      - run: python3 tools/build/generate_core_lib.py
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: ./.github/actions/c-compiler
+      - uses: ./.github/actions/native-twk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiler-arm
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+            target/twk
+          retention-days: 1
+
+  check:
+    needs: arm
+    if: "!cancelled() && (needs.arm.result == 'success' || needs.arm.result == 'skipped')"
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.groups) }}
+    runs-on: ${{ inputs.system }}
+    timeout-minutes: 90
+    env:
+      TEST_NO_BUILD: "1"
+      # What one program may use. Several run at the same time.
+      TW_HEAP_MB: 3000
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.arm.result == 'success' && 'compiler-arm' || 'compiler' }}
+          path: target
+
+      - name: Generate the core library
+        run: python3 tools/build/generate_core_lib.py
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+        with:
+          checks: ${{ !endsWith(matrix.group, 'blocks') }}
+          group: ${{ matrix.group }}
+
+      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
+      # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
+      - name: Set up clang
+        if: contains(fromJSON('["core","programs","runtime","tasks","cli"]'), matrix.group)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
+          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
+
+      - uses: ./.github/actions/native-twk
+        if: needs.arm.result == 'skipped'
+
+      - name: Restore the executable bit
+        if: needs.arm.result == 'success'
+        run: chmod +x target/twk
+
+      - name: Check native IR commands
+        if: matrix.group == 'core' || matrix.group == 'programs'
+        run: python3 tools/checks/native/ir_check.py
+
+      - name: Build and run standalone programs without a C compiler
+        if: matrix.group == 'core' || matrix.group == 'programs'
+        run: python3 tools/checks/native/standalone_check.py
+
+      - name: Run the core native checks
+        if: matrix.group == 'core'
+        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --core-programs --program-builds ${{ inputs.builds }}"
+
+      - name: Run native ${{ matrix.group }} checks
+        if: matrix.group != 'core'
+        run: make test TEST=native NATIVE_TEST_FLAGS="--group ${{ matrix.group }}"

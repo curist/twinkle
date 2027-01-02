@@ -106,12 +106,15 @@ ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('S
 GROUPS = {
     'programs': ['programs'],
     'generated': ['library', 'random'],
-    'runtime': [name for name in TOGETHER if name not in ('programs', 'library', 'random')],
+    'tasks': ['tasks', 'turns', 'stacks', 'long_calls', 'parallel', 'shared', 'parts', 'forms'],
+    'cli': ['files', 'temporary', 'output', 'exit', 'run', 'tests', 'test_limits', 'net'],
     'compiler': [name for name in ALONE if name != 'suite'],
     'blocks': ['suite'],
     'checked-blocks': ['suite'],
     'suites': ['suite'],
 }
+# Pick up new checks automatically.
+GROUPS['runtime'] = [name for name in TOGETHER if not any(name in group for group in GROUPS.values())]
 
 
 def run(command, environment):
@@ -209,7 +212,7 @@ def main():
     p.add_argument('--group', choices=GROUPS, help='run one part of the full CI matrix')
     args = p.parse_args()
     if args.list_groups:
-        print(json.dumps(list(GROUPS)))
+        print(json.dumps(["runtime", *(name for name in GROUPS if name != "runtime")]))
         return 0
     if args.group:
         if args.parts:
