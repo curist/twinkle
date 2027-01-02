@@ -191,7 +191,7 @@ for (const name of browsers) {
       assert.ok(Math.abs(source - numbers) < 30, `source ${source}px, numbers ${numbers}px`)
     }))
 
-    for (const [what, pattern] of [['compiler', '**/src-*.wasm'], ['worker', '**/worker-*.js']]) {
+    for (const [what, pattern] of [['compiler', '**/boot-*.wasm'], ['worker', '**/worker-*.js']]) {
       test(`running again recovers from a failed download of the ${what}`, () => {
         let offline = true
         return withPage('', async (page) => {
