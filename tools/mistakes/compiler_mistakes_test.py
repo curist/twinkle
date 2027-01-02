@@ -31,6 +31,10 @@ class Mistakes(unittest.TestCase):
         self.assertIsNone(judge(-signal.SIGXCPU, ''))
         self.assertEqual(judge(1, STARTED), 'a test stops the run')
 
+    def test_a_failed_marker_is_noticed_before_a_hang(self):
+        self.assertEqual(judge(-signal.SIGXCPU, f'{STARTED}\nxx'), 'a test fails')
+        self.assertEqual(judge(-signal.SIGXCPU, f'{STARTED}\n.x.'), 'a test fails')
+
     def test_a_text_that_is_not_there_once_is_named(self):
         self.assertEqual(not_once([('gone', FILE, 'no such text', '')]), [f'0 times in {FILE}, not once: gone'])
 

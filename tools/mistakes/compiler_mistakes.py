@@ -96,6 +96,9 @@ def judge(code, said):
     by = re.findall(r'^ *x (.*::.*)' if STARTED in said else r'^ *x (.*)', said, re.M)
     if by:
         return summary(by)
+    # A compact marker still shows failed tests if another test then stops the run before the summary.
+    if STARTED in said and re.search(r'(?m)^[.x]*x[.x]*$', said.split(STARTED, 1)[1]):
+        return 'a test fails'
     # A test that only hangs has not noticed anything: it has to say what is wrong.
     if -code in (signal.SIGXCPU, signal.SIGKILL):
         return None
