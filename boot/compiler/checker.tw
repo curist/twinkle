@@ -6600,12 +6600,18 @@ fn check_exhaustiveness(
     return diags
   }
 
+  is_own_type := case expanded {
+    .Named(tid, _) => !ctx.env.is_library_type(tid),
+    _ => false,
+  }
+
   diags.append(
     .Error(
       .MissingVariants(
         .{
           span: s,
           scrutinee_ty: ty,
+          is_own_type,
           missing: .{
             patterns: missing.map(fn(p) { coverage_ctx.with_names(p, expanded) }),
             has_more,

@@ -189,7 +189,9 @@ pub type ErrorDiag = {
   WrongArity(.{ span: Span, expected: Int, found: Int }),
   ArgumentNames(.{ span: Span, problem: ArgumentProblem }),
   TypeArityMismatch(.{ span: Span, name: String, expected: Int, found: Int }),
-  MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms }),
+  // `is_own_type` is set if the type is one the program declares, so that no other values remain
+  // for `_`.
+  MissingVariants(.{ span: Span, scrutinee_ty: MonoType, missing: MissingArms, is_own_type: Bool }),
   DuplicateField(.{ span: Span, name: String, first: Span }),
   InfiniteType(.{ span: Span }),
   // `similar` is a field or a method of the type, as it is used.
@@ -507,6 +509,7 @@ test "span from Error.MissingVariants" {
       .{
         span: s(2, 9),
         scrutinee_ty: MonoType.Bool,
+        is_own_type: false,
         missing: .{
           patterns: [.Bool(true), .Bool(false)],
           has_more: false,
