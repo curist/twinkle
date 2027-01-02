@@ -1,0 +1,46 @@
+// Single task only. No public path from a handle to allocation or disposal.
+use @std.buffer
+use @std.buffer.{Buffer}
+
+type Entries = Vector<Buffer>?
+
+pub opaque type Group = .{ entries: Cell<Entries>, events: Cell<String> }
+
+pub opaque type Handle = .{ entries: Cell<Entries>, raw: Buffer }
+
+fn finish(g: Group) {
+  pending := g.entries.get().unwrap()
+  g.entries.set(.None)
+  i := pending.len()
+  for i > 0 {
+    i = .dec()
+    b := pending[i]
+    b.free()
+    g.events.update(fn(s) { s + "-${b.len()} " })
+  }
+}
+
+pub fn scoped<T>(events: Cell<String>, body: fn(Group) T) T {
+  g := Group.{ entries: Cell.new(.Some([])), events }
+  defer finish(g)
+  body(g)
+}
+
+// No callback or suspension between the state check and publication.
+pub fn add(g: Group, n: Int) Result<Handle, String> {
+  pending := try g.entries.get().ok_or("expired")
+  if n < 1 {
+    return .Err("size")
+  }
+  b := buffer.new(n)
+  b.set_byte(0, n % 256)
+  g.entries.set(.Some(pending.append(b)))
+  g.events.update(fn(s) { s + "+${n} " })
+  .Ok(.{ entries: g.entries, raw: b })
+}
+
+// Only expose the initialized byte.
+pub fn first(h: Handle) Int? {
+  _ := try h.entries.get()
+  .Some(h.raw.get_u8(0).to_int())
+}

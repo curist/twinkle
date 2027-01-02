@@ -1,0 +1,90 @@
+use .pool
+use .pool.{Group, Handle}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn build(g: Group, n: Int, depth: Int) Result<Handle, String> {
+  if depth == 0 {
+    return g.add(n)
+  }
+  build(g, n, depth - 1)
+}
+
+type Piece = .{ data: Handle, len: Int }
+
+fn identity<T>(x: T) T {
+  x
+}
+
+fn inspect(h: Handle, callback: fn() Void) {
+  check(h.first() == .Some(1), "before callback")
+  callback()
+  check(h.first() == .Some(1), "after callback")
+}
+
+fn batch(g: Group, events: Cell<String>, later: Cell<fn() Int?>, fail: Bool) Result<Handle, String> {
+  stored := build(g, 1, 3)
+  a := try stored
+  again := try identity(stored)
+  defer events.update(fn(s) { s + "marker " })
+  b := try g.add(if fail {
+    0
+  } else {
+    2
+  })
+  p := Piece.{ data: a, len: 1 }
+  saved := p
+  p.len = 0
+  xs := [p.data, again, b, p.data]
+  (a, b) = (b, a)
+  p.data = a
+  check(saved.len == 1 and saved.data.first() == b.first() and p.data.first() == .Some(2), "swap")
+  inspect(
+    xs[1],
+    fn() {
+      extra := g.add(3).unwrap()
+      later.set(fn() { extra.first() })
+    },
+  )
+  check(later.get()() == .Some(3), "retained while live")
+  _ := g.add(4)
+  .Ok(xs[3])
+}
+
+fn exercise(fail: Bool) {
+  events := Cell.new("")
+  later := Cell.new(fn() Int? { .None })
+  escaped := Cell.new(fn() String { "unset" })
+  result := pool.scoped(
+    events,
+    fn(g) {
+      escaped.set(fn() {
+        case g.add(5) {
+          .Err(e) => e,
+          .Ok(_) => "leaked",
+        }
+      })
+      batch(g, events, later, fail)
+    },
+  )
+  check(escaped.get()() == "expired", "registration after exit")
+  check(later.get()().is_none(), "escaped closure")
+  case result {
+    .Ok(h) => check(!fail and h.first().is_none(), "escaped result"),
+    .Err(e) => check(fail and e == "size", "partial failure"),
+  }
+  expected := if fail {
+    "+1 marker -1 "
+  } else {
+    "+1 +2 +3 +4 marker -4 -3 -2 -1 "
+  }
+  check(events.get() == expected, events.get())
+  println(events.get())
+}
+
+exercise(false)
+exercise(true)
