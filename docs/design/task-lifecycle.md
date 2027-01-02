@@ -155,8 +155,8 @@ guarantees. Resolve these specific review decisions:
    main-thread runtime integration on target macOS before claiming portability.
 6. **Provider adoption:** migrate representative audited resources (e.g. SQLite
    statements/leases, raylib assets) only after the structured lifetime API is
-   defined. Preserve the existing manual Buffer, existing raw FFI, and provider
-  -specific early release/replacement; do not generalize native callbacks or
+   defined. Preserve the existing manual Buffer, existing raw FFI, and
+   provider-specific early release/replacement; do not generalize native callbacks or
    unchecked pointers into safe handles without corresponding protocols.
 
 Use #25 for task-runtime and cancellation design, #86 for resource-provider
