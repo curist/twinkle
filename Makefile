@@ -1,4 +1,4 @@
-.PHONY: help test boot-test lint mistakes mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
+.PHONY: help test boot-test iterate lint mistakes mistakes-test rust-test fuzz library-check native-test native-linux-test doc-examples stage0 stage2 boot-from-stage0 check-stage0 pin-seed seed-test bundle-cli quick-bundle-cli cli playground playground-dev fmt bench bench-guard bench-compare awfy clean npm-pack npm-publish npm-test
 
 STAGE2_WASM ?= target/boot.wasm
 # Runs the compiler in $$BOOT_WASM.
@@ -14,6 +14,7 @@ help:
 	@printf 'Twinkle development targets:\n'
 	@printf '  make test              Run Rust, boot compiler, and JS runtime tests\n'
 	@printf '  make boot-test         Run boot compiler test suite\n'
+	@printf '  make iterate           Build a candidate twk with target/twk, lint and test it, then promote it\n'
 	@printf '  make rust-test         Run Rust test suite\n'
 	@printf '  make npm-test          Run JS runtime/lib/CLI test suite\n'
 	@printf '  make fuzz              Run random programs against models for a minute\n'
@@ -39,6 +40,12 @@ help:
 # Fast day-to-day validation for boot compiler changes.
 boot-test: target/boot.wasm target/renderer.wasm
 	tools/twk_for_suites.sh test
+
+# Build the compiler with the native target/twk that is here, lint and test the candidate, and
+# promote it to target/twk when all pass. If anything fails, target/twk stays, and `make bundle-cli`
+# builds it again from the seed.
+iterate: boot/lib/module/core_lib.tw
+	tools/iterate_twk.sh
 
 # The linter over the project and all of its tests, also files that only have test blocks.
 lint: target/twk
@@ -239,7 +246,7 @@ fmt: target/twk
 
 clean:
 	cargo clean
-	rm -rf target/boot.wasm target/from-stage0 target/twk
+	rm -rf target/boot.wasm target/from-stage0 target/twk target/twk.next
 
 # ---------------------------------------------------------------------------
 # npm package (@twinkle-lang/twinkle)
