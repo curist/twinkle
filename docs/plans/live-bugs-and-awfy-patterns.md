@@ -4,7 +4,7 @@
 replaced or answered by [runtime-uniqueness.md](runtime-uniqueness.md). Task 6 is to be looked at again, and 38 is open. [correctness-round-notes.md](correctness-round-notes.md) lists what changed for
 users and what is left.
 
-**Specs:** [review-bench-live-bugs.md](review-bench-live-bugs.md),
+**Specs:** review-bench-live-bugs.md (removed; in git history),
 [param-sourced-thaw-followups.md](archive/param-sourced-thaw-followups.md),
 [inplace-pattern-coverage.md](archive/inplace-pattern-coverage.md).
 
