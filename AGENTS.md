@@ -166,6 +166,13 @@ first, and what each document explains.
   are no status labels and no milestones.
 - When one item waits on another, set `blocked-by` on the issue rather than
   writing the order in prose; a part of a larger job is a sub-issue.
+- A `decision` issue states the proposal in its body and ends with "Done when
+  the author has decided". The author answers with a reaction on the issue:
+  👍 for the proposal as written, 👎 against it. A session reads the reaction
+  (`gh api repos/curist/twinkle/issues/N/reactions`) and records the answer as a
+  one-line comment `Decided: ...`; a 👎 is closed as not planned. The issue then
+  becomes the work it describes, if there is work: retitle it, replace
+  `decision` with the kind, and say what done looks like.
 - The commit that finishes an item carries its number (`Fixes #12`). That is how
   the change, its issue and the document behind it are found again
   (`git log --grep "#12"`). A finished document is deleted, not archived:
