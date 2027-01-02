@@ -775,7 +775,7 @@ Space before the end of an interpolation
 Escapes
 ================================================================================
 
-"\0 \' \x41 \q"
+"\b \f \v \a \0 \' \x41"
 
 --------------------------------------------------------------------------------
 
@@ -800,7 +800,13 @@ Escapes
                               (string_content)
                               (escape_sequence)
                               (string_content)
-                              (string_content))))))))))))))))
+                              (escape_sequence)
+                              (string_content)
+                              (escape_sequence)
+                              (string_content)
+                              (escape_sequence)
+                              (string_content)
+                              (escape_sequence))))))))))))))))
 
 ================================================================================
 Patterns with a payload

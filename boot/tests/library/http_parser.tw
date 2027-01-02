@@ -248,7 +248,7 @@ test "headers that are refused" {
 }
 
 test "a header that is no UTF-8 is refused" {
-  bytes := "${get}Name: ".utf8_bytes().append('\xe9').concat("\r\n\r\n".utf8_bytes())
+  bytes := "${get}Name: ".utf8_bytes().append('\u{e9}').concat("\r\n\r\n".utf8_bytes())
   try assert.equal(cut(bytes), .Ok(["400 Bad Request"]))
   try check("${get}Name: é\r\n\r\n", ["GET /? {Host=h,Name=é} '' open"])
 }

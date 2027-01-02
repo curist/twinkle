@@ -12,3 +12,8 @@ println("say \"hi\"")
 
 // \$ produces a literal dollar sign, suppressing interpolation
 println("price: \$10")
+
+// \b, \f, \v and \a produce their control characters
+println(
+  "control codes: ${"\b"[0].to_int()} ${"\f"[0].to_int()} ${"\v"[0].to_int()} ${"\a"[0].to_int()}",
+)

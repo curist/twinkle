@@ -794,8 +794,6 @@ module.exports = grammar({
       repeat(choice(
         $.string_content,
         $.escape_sequence,
-        // Any other escape stands for its own characters.
-        alias(token.immediate(prec(-1, /\\[^\n]/)), $.string_content),
         $.interpolation,
         token.immediate('$'),
       )),
@@ -815,8 +813,12 @@ module.exports = grammar({
         'n',
         't',
         'r',
+        'b',
+        'f',
+        'v',
+        'a',
         'e',
-        /x[0-9a-fA-F]{2}/,
+        /x[0-7][0-9a-fA-F]/,
         /u\{[0-9a-fA-F]{1,6}\}/,
       ),
     )),
@@ -868,7 +870,7 @@ module.exports = grammar({
 
     // A character literal denotes an integer code point (e.g. `'A'` = 65).
     // Single ASCII character or an escape sequence; lexed as one token.
-    char_literal: $ => token(/'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[ntr'"\\0e$])|[ -&(-\[\]-~])'/),
+    char_literal: $ => token(/'(\\(x[0-7][0-9a-fA-F]|u\{[0-9a-fA-F]{1,6}\}|[ntrbfva'"\\0e$])|[ -&(-\[\]-~])'/),
 
     // A literal with an exponent is a Float, also without a point.
     float_literal: $ => /\d(_?\d)*(\.\d(_?\d)*([eE][+-]?\d(_?\d)*)?|[eE][+-]?\d(_?\d)*)/,

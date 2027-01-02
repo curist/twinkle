@@ -2974,6 +2974,7 @@ tab	end
 back\slash
 say "hi"
 price: $10
+control codes: 8 12 11 7
 == language/strings_escape_hex.tw
 27
 91
@@ -2986,6 +2987,8 @@ price: $10
 27
 true
 true
+127
+127
 == language/strings_escape_unicode.tw
 true
 true

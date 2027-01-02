@@ -3316,6 +3316,12 @@ fn are_simple_record_entries(entries: Vector<RecordEntry>, tm: TriviaMap) Bool {
   true
 }
 
+fn hex_byte(b: Byte) String {
+  digits := "0123456789abcdef"
+  n := b.to_int()
+  "${digits.slice(n / 16, n / 16 + 1)}${digits.slice(n % 16, n % 16 + 1)}"
+}
+
 fn escape_string(s: String) String {
   // Scan for characters that need escaping, copy non-escaped segments as-is.
   // This preserves multi-byte UTF-8 characters correctly.
@@ -3336,20 +3342,38 @@ fn escape_string(s: String) String {
       b == 92 => {
         escape = .Some("\\\\")
       },
-      b == 10 => {
-        escape = .Some("\\n")
+      b == 0 => {
+        escape = .Some("\\0")
       },
-      b == 13 => {
-        escape = .Some("\\r")
+      b == 7 => {
+        escape = .Some("\\a")
+      },
+      b == 8 => {
+        escape = .Some("\\b")
       },
       b == 9 => {
         escape = .Some("\\t")
       },
-      b == 36 and i + 1 < n and bytes[i + 1] == 123 => {
-        escape = .Some("\\$")
+      b == 10 => {
+        escape = .Some("\\n")
+      },
+      b == 11 => {
+        escape = .Some("\\v")
+      },
+      b == 12 => {
+        escape = .Some("\\f")
+      },
+      b == 13 => {
+        escape = .Some("\\r")
       },
       b == 27 => {
         escape = .Some("\\e")
+      },
+      b == 36 and i + 1 < n and bytes[i + 1] == 123 => {
+        escape = .Some("\\$")
+      },
+      b < 32 or b == 127 => {
+        escape = .Some("\\x${hex_byte(b)}")
       },
     }
 

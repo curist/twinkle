@@ -24,7 +24,7 @@ fn with_body(body: String) Request {
 }
 
 fn invalid_utf8() Vector<Byte> {
-  ['a', '\xff']
+  ['a', '\u{ff}']
 }
 
 // The middleware of docs/design/web.md.
