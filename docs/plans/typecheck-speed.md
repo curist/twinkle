@@ -109,7 +109,7 @@ import edges times the size of an interface.
 
 ### After an edit
 
-`src/bench/typecheck_core/edit_main.tw` runs what the language server runs, with a new private
+`tools/bench/programs/typecheck_core/edit_main.tw` runs what the language server runs, with a new private
 function added to one file. Median of three edits, elapsed ms.
 
 | Edited file | Checked from | Before | After |
@@ -239,7 +239,7 @@ modules do not change between two checks. Neither was measured.
 
 ### Inference with interned types
 
-`src/bench/typecheck_core` implements 1 to 3 on today's syntax tree, for the 261 modules outside
+`tools/bench/programs/typecheck_core` implements 1 to 3 on today's syntax tree, for the 261 modules outside
 the prelude and the standard library, and compares the result with the types that the checker
 finds. All numbers here are a **model**: it reports few errors, and it does not infer
 functions without a result type that call each other.
@@ -615,7 +615,7 @@ which helped only for an edit in the entry, with one entry and one open file.
 types of all later modules. All of them were checked again, for 15 G. Results that were not found again
 kept the old ids, and the server reported mismatches between equal types.
 
-**Old results were shown.** The comparison with a new server (`tools/edit_fuzz`) found these on `main`:
+**Old results were shown.** The comparison with a new server (`tools/fuzz/edits`) found these on `main`:
 
 - The fingerprint left out bounds of type parameters, exported values, names of parameters, comments on
   functions, tags of variants, and whether a function is extern. An importer missed errors, or showed
@@ -688,7 +688,7 @@ every edit anywhere, and so is everything above it once it is repaired, if its i
 - **Two descriptions of one thing in stage 1.** `body_needs` must know which contract methods an
   expression stands for, and lowering knows it too. A new form of expression that is added to one only
   gives a missing error, or an internal error in `build`. The generator `keys` of
-  `tools/program_fuzz` looks for that.
+  `tools/fuzz/programs` looks for that.
 - **The first stage runs code that stage0 compiled.** There `==` compares records, and enum values that
   hold records or vectors, by identity. A loop that ends when nothing new is found may then not end.
   No test shows this; only a build from stage0 does, and it did for this stage and for the prototype of

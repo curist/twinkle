@@ -1,4 +1,4 @@
-// Writes files for tools/native/machine_code_check.py, which describes them.
+// Writes files for tools/checks/native/machine_code_check.py, which describes them.
 use @std.fs
 use @std.proc
 

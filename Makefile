@@ -2,14 +2,14 @@
 
 STAGE2_WASM ?= target/boot.wasm
 # Runs the compiler in $$BOOT_WASM.
-TWK_CLI     ?= node tools/js_runtime/node_main.mjs
+TWK_CLI     ?= node src/runtime/js/node_main.mjs
 
 # Test part options; defaults live in tools/test.py.
 export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS CI_NATIVE
 
 # Source file sets — used for dependency tracking.
-BOOT_SRCS := $(shell find src -name '*.tw' -not -path 'src/tests/*' -not -path 'src/tmp/*' -not -path 'src/repros/*' -not -path 'src/prelude/*' -not -path 'src/stdlib/*' -not -path 'src/collector/*')
-CORE_LIB_SRCS := $(shell find src/prelude src/stdlib src/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json \
+BOOT_SRCS := $(shell find src -name '*.tw' -not -path 'src/tests/*' -not -path 'src/tmp/*' -not -path 'src/prelude/*' -not -path 'src/stdlib/*' -not -path 'src/collector/*')
+CORE_LIB_SRCS := $(shell find src/prelude src/stdlib src/collector -name '*.tw') $(wildcard src/runtime/c/twinkle*.[ch]) tools/build/npm/package.json \
 	src/native_trace_renderer.tw $(wildcard src/lib/debug/*.tw src/lib/source/*.tw)
 
 help:
@@ -29,7 +29,7 @@ help:
 # promote it to target/twk when all pass. If anything fails, target/twk stays, and `make build`
 # builds it again from the seed.
 iterate: src/lib/module/core_lib.tw
-	tools/iterate_twk.sh
+	tools/build/iterate_twk.sh
 
 test:
 	python3 tools/test.py $(TEST)
@@ -41,22 +41,22 @@ ci:
 	python3 tools/ci.py
 
 # target/twk and target/boot.wasm from the current boot sources, starting with the seed: the released compiler that
-# tools/seed.pin names. It ends with a compiler that reproduces itself, so with which one it started makes no difference to the result.
+# tools/build/seed.pin names. It ends with a compiler that reproduces itself, so with which one it started makes no difference to the result.
 bootstrap: $(STAGE2_WASM)
 
-$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) src/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
-	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
+$(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) src/lib/module/core_lib.tw tools/build/seed.pin tools/build/seed.py tools/build/self_host.sh src/runtime/js/runtime.mjs src/runtime/js/node_main.mjs src/runtime/js/node_host.mjs src/runtime/js/write_all.mjs
+	TWK_CLI="$(TWK_CLI)" tools/build/seed.py build $@
 
 # Builds start from this release from now on: make pin-seed VERSION=... The source of the compiler may use a feature or a
 # library module only once the release knows it.
 pin-seed:
 	@test -n "$(VERSION)" || { echo 'error: which version on npm? make pin-seed VERSION=...' >&2; exit 1; }
-	tools/seed.py pin $(VERSION)
+	tools/build/seed.py pin $(VERSION)
 
 # It has a hash of the compiler. The script always runs, since Make does not notice a file that is gone,
 # and writes only what is new.
 src/lib/module/core_lib.tw: FORCE
-	@python3 tools/generate_core_lib.py
+	@python3 tools/build/generate_core_lib.py
 
 .PHONY: FORCE
 FORCE:
@@ -72,7 +72,7 @@ target/renderer.wasm: target/twk src/runtime_trace_renderer.tw $(wildcard src/li
 	@printf '\n==> Build runtime trap-trace renderer -> $@\n'
 	$(BUILD_RENDERER)
 
-# tools/self_host.sh writes it together with target/boot.wasm, and it is the newer one. So this only does something if it is gone or old. Make
+# tools/build/self_host.sh writes it together with target/boot.wasm, and it is the newer one. So this only does something if it is gone or old. Make
 # itself would build it a second time, since it only sees that target/boot.wasm is new.
 target/twk: $(STAGE2_WASM)
 	@if [ ! -x $@ ] || [ $< -nt $@ ]; then echo '$(BUILD_TWK)'; $(BUILD_TWK); fi
@@ -116,13 +116,13 @@ tree-sitter-twinkle/tree-sitter-twinkle.wasm: tree-sitter-twinkle/grammar.js tre
 # web.mjs self-loads boot.wasm via `new URL('./boot.wasm', import.meta.url)`, so
 # stage it next to web.mjs (the published package ships it flattened). The bridge
 # is embedded in runtime.mjs via bridge_bytes.mjs, so no bridge.wasm is staged.
-playground-dev: $(STAGE2_WASM) tools/js_runtime/bridge_bytes.mjs tools/js_runtime/runtime.mjs tools/js_runtime/web.mjs tree-sitter-twinkle/tree-sitter-twinkle.wasm playground/node_modules
-	cp $(STAGE2_WASM) tools/js_runtime/boot.wasm
+playground-dev: $(STAGE2_WASM) src/runtime/js/bridge_bytes.mjs src/runtime/js/runtime.mjs src/runtime/js/web.mjs tree-sitter-twinkle/tree-sitter-twinkle.wasm playground/node_modules
+	cp $(STAGE2_WASM) src/runtime/js/boot.wasm
 	cd playground && TWINKLE_LOCAL=1 npx vite
 
 # Format the boot project's reachable modules (project mode over the configured
 # entries in twinkle.toml). Note: this excludes the bundled stdlib/prelude
-# sources and unreachable trees (bench/, repros/); format those explicitly.
+# sources and unreachable trees; format those explicitly.
 fmt: target/twk
 	@target/twk fmt
 
@@ -135,12 +135,12 @@ clean:
 
 # Stage a self-contained npm package into target/npm/ and build the tarball.
 # Depends on a fresh self-hosted payload.
-npm-pack: $(STAGE2_WASM) tools/build_npm_pkg.sh tools/npm/package.json tools/npm/README.md $(wildcard tools/js_runtime/*.mjs)
-	tools/build_npm_pkg.sh
+npm-pack: $(STAGE2_WASM) tools/build/build_npm_pkg.sh tools/build/npm/package.json tools/build/npm/README.md $(wildcard src/runtime/js/*.mjs)
+	tools/build/build_npm_pkg.sh
 	cd target/npm && npm pack
 
 # Publish the staged package to npm (requires `npm login` and the
 # @twinkle-lang organization to exist).
-npm-publish: $(STAGE2_WASM) tools/build_npm_pkg.sh tools/npm/package.json tools/npm/README.md $(wildcard tools/js_runtime/*.mjs)
-	tools/build_npm_pkg.sh
+npm-publish: $(STAGE2_WASM) tools/build/build_npm_pkg.sh tools/build/npm/package.json tools/build/npm/README.md $(wildcard src/runtime/js/*.mjs)
+	tools/build/build_npm_pkg.sh
 	cd target/npm && npm publish

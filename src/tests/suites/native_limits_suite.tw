@@ -1,6 +1,6 @@
 // Which checks of an index are left out, and that each wrong index still ends the program at its place.
 //
-// tools/native_known_values_mistakes.py has the mistakes.
+// tools/checks/native_known_values_mistakes.py has the mistakes.
 use @std.testing.assert as assert
 use @std.testing as runner
 

@@ -67,7 +67,7 @@ pub fn key(parts: Vector<String>) String {
     .hex()
 }
 
-/// What stands for a text wherever nobody needs to read it. tools/generate_core_lib.py makes the same.
+/// What stands for a text wherever nobody needs to read it. tools/build/generate_core_lib.py makes the same.
 pub fn hash(text: String) String {
   crypto.sha256(text).hex()
 }

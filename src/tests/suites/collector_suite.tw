@@ -1,4 +1,4 @@
-// The collector for native programs, on Wasm. `tools/native/collector_check.py` runs the same
+// The collector for native programs, on Wasm. `tools/checks/native/collector_check.py` runs the same
 // programs natively.
 use @std.proc
 use @std.testing.assert as assert

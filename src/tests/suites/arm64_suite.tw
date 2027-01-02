@@ -1,5 +1,5 @@
 // The bytes of instructions of arm64. `fixtures/arm64_words.txt` has them as the assembler of clang gives them, written by
-// tools/native/machine_code/assemble.py, which also says whether they still are.
+// tools/checks/native/machine_code/assemble.py, which also says whether they still are.
 use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner

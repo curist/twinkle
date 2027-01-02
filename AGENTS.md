@@ -22,7 +22,7 @@ Twinkle is a statically typed programming language targeting WebAssembly GC and 
 ### Primary compiler workflow
 The compiler is written in Twinkle in `src/` (entry `src/main.tw`); `target/twk` is the standalone
 native CLI built from it. `target/twk` runs programs natively, so an `extern` for JavaScript and
-`proc.run_wasm` are errors there. `tools/twk_on_node.sh` runs the same compiler from
+`proc.run_wasm` are errors there. `tools/build/twk_on_node.sh` runs the same compiler from
 `target/boot.wasm` on Node, for builds and tests where a program has to run as Wasm.
 
 For routine compiler changes, run `make iterate`. It needs an existing `target/twk`; if there is
@@ -64,7 +64,7 @@ verifier rejects the module.
 `target/twk`. It rebuilds the compiler as a native program (`target/twk`) and as Wasm
 (`target/boot.wasm`), plus `target/renderer.wasm` for the compiler on Node. It needs Python, Node
 with JSPI (26), and a C compiler: on macOS the clang from `xcode-select --install`, elsewhere
-clang 21 or later, or zig 0.17 (which `tools/native/install_zig.sh` installs).
+clang 21 or later, or zig 0.17 (which `tools/checks/native/install_zig.sh` installs).
 ```bash
 make build             # full seed bootstrap: target/twk, target/boot.wasm, and target/renderer.wasm
 make bootstrap         # seed bootstrap of target/twk and target/boot.wasm, without target/renderer.wasm
@@ -72,7 +72,7 @@ make pin-seed VERSION=...  # let builds start from this release on npm
 make test TEST=seed         # check how builds start, with stand-ins for the compilers
 ```
 Builds start from the **seed**: a released version of `@twinkle-lang/twinkle` on npm, named by its
-version and package checksum in `tools/seed.pin`, and kept in `~/.cache/twinkle/seeds` for all
+version and package checksum in `tools/build/seed.pin`, and kept in `~/.cache/twinkle/seeds` for all
 worktrees. The build fetches it once; after that no network is needed. When the source in `src/`
 starts to use a language feature or an `@std` module that the seed does not know, the build says so.
 A new version of the package is released and pinned with `make pin-seed VERSION=...`; use the feature
@@ -106,7 +106,7 @@ target/twk test --filter span         # only tests whose name contains the text
 target/twk test src/tests/main.tw    # the suites
 make iterate                          # build candidate, lint, run the fast set, promote
 make test TEST=boot                        # all boot tests (on Node, for tests that need Wasm)
-make test TEST=native                      # native checks (tools/native/run_all.py)
+make test TEST=native                      # native checks (tools/checks/native/run_all.py)
 make test TEST=seed                        # how builds start, with stand-ins for the compilers
 ```
 For a change, run the targeted `target/twk test` path or filter for the code you touched, then
@@ -126,7 +126,7 @@ machine-code checks need this machine.
 
 ### Implementation focus
 - The boot compiler in `src/` is the implementation; put new compiler features, optimizations, and CLI behavior there.
-- `target/twk` is the normal compiler for day-to-day work; `tools/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
+- `target/twk` is the normal compiler for day-to-day work; `tools/build/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
 
 ### Format Twinkle source
 After editing a `.tw` file, run the formatter to ensure canonical style:

@@ -23,7 +23,7 @@ pub fn check_of(kind: Kind) String {
 /// In place of `Check`, for a runtime that counts all of them.
 pub counted := "check_counted"
 
-/// What `tools/native/machine_code/program.c` has for the code besides the runtime.
+/// What `tools/checks/native/machine_code/program.c` has for the code besides the runtime.
 pub fn functions_for_tests() Vector<Agreed> {
   [Kind.Int32, .Int64, .Float64, .Reference]
     .map(fn(kind) {

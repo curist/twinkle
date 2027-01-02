@@ -1,6 +1,6 @@
 // Comparing strings and looking for text in them, against the simplest way to do it. The runtime
 // functions behind this (`compiler/codegen/runtime/text.tw` and `str.tw`) have versions in C as well, which
-// `tools/native/text_check.py` compares with these.
+// `tools/checks/native/text_check.py` compares with these.
 use @std.buffer
 use @std.testing.assert
 

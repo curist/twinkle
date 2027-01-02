@@ -1,4 +1,4 @@
-//! A few edits, with what `tools/edit_fuzz/run.py` does for many. So that tool cannot break without anybody noticing.
+//! A few edits, with what `tools/fuzz/edits/run.py` does for many. So that tool cannot break without anybody noticing.
 
 use @std.fs
 use @std.testing.assert as assert

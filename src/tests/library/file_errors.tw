@@ -1,4 +1,4 @@
-//! The path in an error of `@std.fs` is the one that the program passed, whatever the operation. The errors for temporary files need another TMPDIR, so tools/native/temporary_check.py looks at them.
+//! The path in an error of `@std.fs` is the one that the program passed, whatever the operation. The errors for temporary files need another TMPDIR, so tools/checks/native/temporary_check.py looks at them.
 
 use @std.buffer
 use @std.fs

@@ -21,7 +21,7 @@
 //!                                               out:
 //! ```
 //!
-//! The functions of C are in `tools/native/twinkle.h`. What stands before the jump out of the loop, its head, runs more often
+//! The functions of C are in `src/runtime/c/twinkle.h`. What stands before the jump out of the loop, its head, runs more often
 //! than before. So it may only compute something, and has to do the same if it runs again. And each round has to count, so that
 //! a piece ends.
 

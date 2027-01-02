@@ -1,6 +1,6 @@
 //! Which calls get the code of a small helper in their place, and what a loop saves by that. What
 //! programs with such helpers print is tested by `fixtures/helpers` and by the random programs of
-//! `tools/program_fuzz/small_helpers.py`.
+//! `tools/fuzz/programs/small_helpers.py`.
 
 use @std.testing.assert
 

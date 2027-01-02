@@ -1,5 +1,5 @@
 //! Vectors and dicts of types that no code of this program ever updates, in the hands of another task. Nobody takes the
-//! ownership of these away, and nobody has to. `tools/native/shared_check.py` looks at what tasks share, and must not take that
+//! ownership of these away, and nobody has to. `tools/checks/native/shared_check.py` looks at what tasks share, and must not take that
 //! for a mistake. So these types are only used here, and only made and read.
 
 use @std.testing.assert as assert

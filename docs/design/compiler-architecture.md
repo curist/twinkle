@@ -85,7 +85,7 @@ parse
 lsp
 ```
 
-`target/twk` is a native program. `tools/twk_on_node.sh` is the same compiler in `target/boot.wasm`, run by Node as `twk` from npm does it. It is
+`target/twk` is a native program. `tools/build/twk_on_node.sh` is the same compiler in `target/boot.wasm`, run by Node as `twk` from npm does it. It is
 for tests where a program has to run as Wasm.
 
 `run`, `check`, `build`, `ir`, and LSP behavior are implemented here.
@@ -105,9 +105,9 @@ make test         # default tests (TEST=list shows the parts)
 ### Where a build starts
 
 A compiler in Twinkle needs a compiler to build it. That is the **seed**: a released version of `@twinkle-lang/twinkle`, the package on npm.
-`tools/seed.pin` has its version, and the SHA-256 of the package.
+`tools/build/seed.pin` has its version, and the SHA-256 of the package.
 
-`tools/self_host.sh` does the rest. It starts with the first compiler, and makes `target/twk` on the way:
+`tools/build/self_host.sh` does the rest. It starts with the first compiler, and makes `target/twk` on the way:
 
 1. The first compiler builds the source, on Node. The result does what the source says, but its code is still written by the old code
    generator.
@@ -119,11 +119,11 @@ A compiler in Twinkle needs a compiler to build it. That is the **seed**: a rele
 `target/twk` and `target/boot.wasm` are replaced only at the end.
 
 **What a machine needs** for that: Python, Node with JSPI (26), and a C compiler. On a Mac that is the clang of `xcode-select --install`, elsewhere clang 21
-or later, or zig 0.17, which `tools/native/install_zig.sh` puts into a folder. A build without one of them ends with what is missing. What
+or later, or zig 0.17, which `tools/checks/native/install_zig.sh` puts into a folder. A build without one of them ends with what is missing. What
 the C compiler made stays in a store for all worktrees (`~/.cache/twinkle/native`), so a build only compiles
 the files that changed. After a change in the headers of the native runtime that is all of them.
 
-**How the seed gets here.** `tools/seed.py` fetches the package once, as one file from `registry.npmjs.org`, and keeps it in
+**How the seed gets here.** `tools/build/seed.py` fetches the package once, as one file from `registry.npmjs.org`, and keeps it in
 `~/.cache/twinkle/seeds` (or below `XDG_CACHE_HOME`; `TWINKLE_SEEDS` chooses another folder). All worktrees of a machine share it, and after
 that a build needs no network. Nothing is installed, and npm is not used: each build unpacks the file into a folder of its own, and runs the
 compiler with the JavaScript that came with it, since the interface between the two changes from release to release. That is why the
@@ -145,16 +145,16 @@ A build that starts with a version that is too old ends with a message that says
 started with. So nothing in the source may depend on what else is on the machine. An
 example: `src/lib/module/core_lib.tw`, which contains the library, was once formatted only if `target/twk` was
 there. The compiler has the lines of its source in its debug info, and so there were two of each compiler. Now
-`tools/generate_core_lib.py` writes the file as the formatter would.
+`tools/build/generate_core_lib.py` writes the file as the formatter would.
 
 ### A release
 
 The package is the seed of all later commits, so the order matters:
 
-1. Set the new version in `tools/npm/package.json` and commit. `make build` puts that number into the compiler.
+1. Set the new version in `tools/build/npm/package.json` and commit. `make build` puts that number into the compiler.
 2. `make test`.
 3. `make npm-publish`, after `npm login`. `make npm-pack` makes the same file without publishing it, as `target/npm/twinkle-lang-twinkle-VERSION.tgz`.
-4. `make pin-seed VERSION=...` fetches what was published, and writes its version and checksum into `tools/seed.pin`. `make build` shows that it
+4. `make pin-seed VERSION=...` fetches what was published, and writes its version and checksum into `tools/build/seed.pin`. `make build` shows that it
    builds the source. Commit.
 5. Push `main`. Not earlier: on GitHub, and on every other machine, a build fetches the pinned version from npm.
 

@@ -1,5 +1,5 @@
 //! Which reads of top-level variables are checked, since the function can run before the variable has a value. What a program does there is in
-//! tools/native/traces/unbound.tw, the same for all backends.
+//! tools/checks/native/traces/unbound.tw, the same for all backends.
 
 use @std.testing.assert
 

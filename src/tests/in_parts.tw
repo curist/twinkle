@@ -1,4 +1,4 @@
-//! The suites about the compiler doing its work in several tasks. tools/native/parts_check.py runs them with many
+//! The suites about the compiler doing its work in several tasks. tools/checks/native/parts_check.py runs them with many
 //! orders of turns.
 
 use @std.testing as runner

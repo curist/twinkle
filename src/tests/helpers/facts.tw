@@ -1,4 +1,4 @@
-//! For tools/native/known_facts.py: SSA as text, and with a counter at the start of each block.
+//! For tools/bench/native/known_facts.py: SSA as text, and with a counter at the start of each block.
 
 use compiler.codegen.native.sites.{At, nowhere}
 use compiler.codegen.native.ssa.{
@@ -6,7 +6,7 @@ use compiler.codegen.native.ssa.{
   OneOperand, Op, Step, TrapReason, Value, Width,
 }
 
-/// Where the counters are, see tools/native/machine_code/count_blocks.c. Each function has room for so many blocks.
+/// Where the counters are, see tools/bench/native/count_blocks.c. Each function has room for so many blocks.
 first_counter := 1 << 44
 
 blocks_of_one := 1 << 16

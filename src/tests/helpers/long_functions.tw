@@ -1,5 +1,5 @@
 //! Functions of numbers as long as wanted, each with much of one thing. Making machine code for one that is four times as long may take about four
-//! times the work, see tools/native/machine_code_cost.py.
+//! times the work, see tools/checks/native/machine_code_cost.py.
 
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 

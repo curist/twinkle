@@ -1,5 +1,5 @@
 //! A function for `Cell.update` that changes the cell itself is an error in every program. With tasks,
-//! `cell_update_suite` tests it, and `tools/native/programs/cells` holds the message, for Wasm and C.
+//! `cell_update_suite` tests it, and `tools/checks/native/programs/cells` holds the message, for Wasm and C.
 
 use @std.testing.assert
 

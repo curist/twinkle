@@ -381,7 +381,7 @@ change touches codegen.
   measurement. The dominant analysis phases thread `Dict<Int,T>` maps of width
   32–60; the intuition was that HAMT hash+traverse+`.keys()`-union overhead could be
   cut with a width-compact flat backing. Round-1 spike
-  (`src/bench/fixpoint_map_spike.tw`) showed 13–19× — but only for fork-everything
+  (`tools/bench/programs/fixpoint_map_spike.tw`) showed 13–19× — but only for fork-everything
   (M=W) and no reads. Round-2 spike (`fixpoint_map_divergence_spike.tw`) measured the
   real mix: **the HAMT wins point reads 7–12×** (at these widths it is 1–2 levels
   deep, so a get is ≈ one hash + a hop, vs 5–6 branchy binary-search iterations) and

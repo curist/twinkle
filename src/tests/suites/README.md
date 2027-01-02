@@ -24,7 +24,7 @@ aliased as `runner`).
 ```bash
 # Both backends
 target/twk run src/tests/main.tw
-tools/twk_on_node.sh run src/tests/main.tw
+tools/build/twk_on_node.sh run src/tests/main.tw
 
 # Filtered
 TWK_TEST_FILTER='closure' target/twk run src/tests/main.tw

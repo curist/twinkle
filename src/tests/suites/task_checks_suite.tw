@@ -1,4 +1,4 @@
-// Where a program with tasks can be stopped. That the others do get a turn then is for `tools/native/turn_check.py`, which
+// Where a program with tasks can be stopped. That the others do get a turn then is for `tools/checks/native/turn_check.py`, which
 // runs programs.
 use @std.testing.assert as assert
 use @std.testing as runner

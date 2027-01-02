@@ -165,7 +165,7 @@ go away with the project, but each project would compile the runtime again.
 
 ## 8. Where the version of `twk` comes from
 
-The native `twk` knows its version from `tools/npm/package.json`, which is built into the compiler. The wrapper for Node
+The native `twk` knows its version from `tools/build/npm/package.json`, which is built into the compiler. The wrapper for Node
 passes the version in the variable `TWK_VERSION` instead.
 
 **Open question:** should the version come only from the compiler, so that the wrapper no longer passes it?

@@ -1,8 +1,8 @@
-// Machine code for one call in a program without top-level statements, for tools/native/machine_code_speed.py:
+// Machine code for one call in a program without top-level statements, for tools/bench/native/machine_code_speed.py:
 //
 //   make_machine_code_for FOLDER SOURCE FUNCTION NUMBER
 //
-// It writes FUNCTION.image and FUNCTION.calls, which tools/native/machine_code/program.c runs, and FUNCTION.tw, which prints the same.
+// It writes FUNCTION.image and FUNCTION.calls, which tools/checks/native/machine_code/program.c runs, and FUNCTION.tw, which prints the same.
 use @std.fs
 use @std.proc
 

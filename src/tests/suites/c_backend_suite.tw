@@ -1,5 +1,5 @@
 // The text of the C that a linked module becomes. Whether it does the right thing is for
-// `tools/native/check.py`, which runs programs.
+// `tools/checks/native/check.py`, which runs programs.
 use @std.testing.assert as assert
 use @std.testing as runner
 

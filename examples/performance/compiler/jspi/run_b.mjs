@@ -11,8 +11,8 @@
 //   node examples/performance/compiler/jspi/run_b.mjs
 
 import { readFileSync } from "node:fs";
-import { runWasmBytesAsync, hasJspi } from "../../../../tools/js_runtime/runtime.mjs";
-import { nodeHost } from "../../../../tools/js_runtime/node_host.mjs";
+import { runWasmBytesAsync, hasJspi } from "../../../../src/runtime/js/runtime.mjs";
+import { nodeHost } from "../../../../src/runtime/js/node_host.mjs";
 
 const here = import.meta.dirname;
 // Must match the counts in phase_b.tw.

@@ -1,5 +1,5 @@
 //! `@std.http.client`: how a call is built, what is sent, and how an answer is read. A script says what the other side does and how much time
-//! passes, so nothing here has a connection. Those with one are in tools/js_runtime/http_client.test.mjs, because native programs have no client.
+//! passes, so nothing here has a connection. Those with one are in tools/checks/js/http_client.test.mjs, because native programs have no client.
 
 use @std.http.client
 use @std.http.client.{Answer, Call, ClientError, Host, Reply, Send}

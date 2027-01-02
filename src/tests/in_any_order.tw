@@ -1,4 +1,4 @@
-//! The suites whose tests hold in whatever order tasks have their turns. tools/native/shared_check.py runs them with
+//! The suites whose tests hold in whatever order tasks have their turns. tools/checks/native/shared_check.py runs them with
 //! many orders.
 
 use @std.testing as runner

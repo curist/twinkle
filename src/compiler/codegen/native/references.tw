@@ -1,6 +1,6 @@
 //! SSA for instructions with references: checks, casts, records and globals.
 //!
-//! What clang makes of the macros in tools/native/twinkle.h is written out here. **What the collector needs** (see "Allocation" there) decides the
+//! What clang makes of the macros in src/runtime/c/twinkle.h is written out here. **What the collector needs** (see "Allocation" there) decides the
 //! order: every object is complete before anything else is made, so the values of its fields are operands before there is room for it. And
 //! whoever needs an object later has its address or one inside of it as a value, which the register allocator keeps in a register or on
 //! the stack. No step gives an address outside of the object that it belongs to.

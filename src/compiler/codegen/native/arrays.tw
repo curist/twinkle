@@ -101,7 +101,7 @@ pub fn compare_and_swap(p: Program, b: Making, sym: String) Result<Making, Strin
 
 // ── New arrays ─────────────────────────────────────────────────────────
 
-/// Calls a function of tools/native/machine_code/arrays.c with these values, after the numbers.
+/// Calls a function of tools/checks/native/machine_code/arrays.c with these values, after the numbers.
 fn call(b: Making, name: String, numbers: Vector<Int>, values: Vector<Value>, ty: ValType?) Making {
   args: Vector<Value> = []
   for n in numbers {

@@ -9,13 +9,13 @@ use lib.debug.stack
 fn node_stack() String {
   lines: Vector<String> = [
     "Error: host.error: boom from deeper",
-    "    at error (file:///repo/tools/js_runtime/runtime.mjs:424:13)",
+    "    at error (file:///repo/src/runtime/js/runtime.mjs:424:13)",
     "    at rt_core__trap (wasm://wasm/16d1f7aa:wasm-function[3]:0x23c)",
     "    at user__$@prelude/io::error<String> (wasm://wasm/16d1f7aa:wasm-function[7]:0x28e)",
     "    at user__$main::deeper (wasm://wasm/16d1f7aa:wasm-function[4]:0x246)",
     "    at user__$main::middle (wasm://wasm/16d1f7aa:wasm-function[5]:0x259)",
     "    at user__$main::$init (wasm://wasm/16d1f7aa:wasm-function[6]:0x268)",
-    "    at runWasmBytes (file:///repo/tools/js_runtime/runtime.mjs:1245:24)",
+    "    at runWasmBytes (file:///repo/src/runtime/js/runtime.mjs:1245:24)",
     "    at file:///repo/scratch/capture_stack.mjs:7:3",
   ]
   lines.join("\n")

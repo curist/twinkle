@@ -1,7 +1,7 @@
 //! The functions of the shared runtime that have a version of their own in C.
 //!
 //! The emitter leaves out the shared version of each of these and calls the one in
-//! `tools/native/twinkle.h` or `twinkle_text.h`, which has the same name. It only declares them, so
+//! `src/runtime/c/twinkle.h` or `twinkle_text.h`, which has the same name. It only declares them, so
 //! clang rejects a program if a version in C has other parameters, and cannot link it if there is
 //! none. That the runtime still has all of them is for `src/tests/suites/c_backend_suite.tw`.
 

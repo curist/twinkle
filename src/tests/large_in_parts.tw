@@ -1,5 +1,5 @@
 //! Compiles a large program with several numbers of tasks, for Wasm and for C. The output has to be the same each time. Without an
-//! argument the program is the compiler itself. tools/native/parts_check.py runs this as well.
+//! argument the program is the compiler itself. tools/checks/native/parts_check.py runs this as well.
 //!
 //!     target/twk run src/tests/large_in_parts.tw [FILE]
 

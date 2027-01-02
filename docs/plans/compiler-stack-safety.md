@@ -84,7 +84,7 @@ an earlier version of this plan called the host stack impossible to raise. `ulim
 not matter, because the secondary stack is not the thread's stack.
 
 - **Node** (builds from the seed, `twk` from npm, `compile` and `run` in `index.mjs`) reads them whenever it makes
-  such a stack: `enlargeWasmStacks` in `tools/js_runtime/node_host.mjs`. `loadLib`, and so a
+  such a stack: `enlargeWasmStacks` in `src/runtime/js/node_host.mjs`. `loadLib`, and so a
   `build --node` bundle, does not call it. It overwrites a `--stack-size` that the host process
   set, even a larger one. The main thread keeps its own guard.
 - **Browsers** offer no way to set the size. Safari gives a worker the least. There the

@@ -58,7 +58,7 @@ pub fn by_name(p: Program, b: Making, sym: String) Result<Making, String> {
   .Ok(call(b.drop_operands(args.len()), f.callee, args, f.results))
 }
 
-/// Calls that no import declares: what `with_checks` puts into a program, and where tests begin. In tools/native/twinkle.h these are functions that clang writes into their callers.
+/// Calls that no import declares: what `with_checks` puts into a program, and where tests begin. In src/runtime/c/twinkle.h these are functions that clang writes into their callers.
 fn in_place(b: Making, sym: String) Making? {
   cond {
     sym == agreed.tests_begin => .Some(b.add_step([], .Call(.OfC(sym), []))),
@@ -86,7 +86,7 @@ fn in_place(b: Making, sym: String) Making? {
   }
 }
 
-/// `TW_PIECE` in tools/native/twinkle.h.
+/// `TW_PIECE` in src/runtime/c/twinkle.h.
 rounds_in_piece := 4096
 
 fn smaller(b: Making, x: Value, y: Value) Making {

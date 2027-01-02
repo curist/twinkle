@@ -33,7 +33,7 @@ fn read_case(name: String, suffix: String) Result<String, String> {
   }
 }
 
-/// tools/generate_core_lib.py writes it in this form. If it did not, formatting the project would change the lines
+/// tools/build/generate_core_lib.py writes it in this form. If it did not, formatting the project would change the lines
 /// that the compiler has in its debug info, and so the compiler itself.
 fn test_core_lib() Result<Void, String> {
   written := try fs.read_text("src/lib/module/core_lib.tw").map_err(fn(_) { "cannot read it" })
@@ -42,7 +42,9 @@ fn test_core_lib() Result<Void, String> {
   if formatted == written {
     .Ok
   } else {
-    .Err("the formatter changes src/lib/module/core_lib.tw; correct tools/generate_core_lib.py")
+    .Err(
+      "the formatter changes src/lib/module/core_lib.tw; correct tools/build/generate_core_lib.py",
+    )
   }
 }
 

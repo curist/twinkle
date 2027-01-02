@@ -1,6 +1,6 @@
 //! For each function of C that a program declares, the one function that calls it. All that is
 //! special about C is in there: it checks and converts what the program gives, calls, and converts what
-//! comes back. `tools/native/twinkle_calls.h` has what these functions share.
+//! comes back. `src/runtime/c/twinkle_calls.h` has what these functions share.
 //!
 //! The functions of a header are in a file of their own, which includes the header. So clang compares
 //! each declaration with the real function. Numbers go through variables of the declared type, and clang refuses
@@ -149,7 +149,7 @@ fn file_lines(ctx: Context, linked: LinkedModule, syms: Vector<String>, places: 
 // ── The call itself ────────────────────────────────────────────────────
 
 // It can run on another stack than what is around it, and sees only a struct with all that goes to C and
-// comes back (`tools/native/twinkle_on_thread.h`). What the function gives has the type that the header says.
+// comes back (`src/runtime/c/twinkle_on_thread.h`). What the function gives has the type that the header says.
 fn in_c(f: CFunction) Vector<String> {
   name := call_name(f)
   fields := collect p, i in f.params {

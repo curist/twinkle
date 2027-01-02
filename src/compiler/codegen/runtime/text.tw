@@ -2,7 +2,7 @@
 //!
 //! `string.tw` and `vector.tw` in `src/prelude` reach these functions as externs of the module `twinkle_text`, which
 //! only the library may declare. The versions here go byte by byte. A native program has its own
-//! `find` and `same_at` (`tools/native/twinkle_text.h`), which compare many bytes at a time, and
+//! `find` and `same_at` (`src/runtime/c/twinkle_text.h`), which compare many bytes at a time, and
 //! must give the same results.
 
 use compiler.codegen.runtime.expr.{Expr, assign, at, calc, choose, int, local, next, seq, when}

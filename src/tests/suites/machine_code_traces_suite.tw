@@ -1,4 +1,4 @@
-// The tables of machine code that lead from a call to its place in the source. tools/native/machine_code_traces.py compares whole traces.
+// The tables of machine code that lead from a call to its place in the source. tools/checks/native/machine_code_traces.py compares whole traces.
 use @std.fs
 use @std.testing.assert as assert
 use @std.testing as runner

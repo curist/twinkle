@@ -18,7 +18,7 @@ Other compilers have to find such facts out, and often cannot, since anybody cou
 
 ## What the count says
 
-`tools/native/known_facts.py` counts how often each block of SSA runs, after inlining, and looks for what could go away. The numbers are parts of all instructions that the process executes, in percent. How many instructions a step becomes is an estimate, so a difference of a few tenths says nothing. The tool also compares each answer that it finds with what happened: none was wrong.
+`tools/bench/native/known_facts.py` counts how often each block of SSA runs, after inlining, and looks for what could go away. The numbers are parts of all instructions that the process executes, in percent. How many instructions a step becomes is an estimate, so a difference of a few tenths says nothing. The tool also compares each answer that it finds with what happened: none was wrong.
 
 | | `vector_updates` | `dict_updates_int` | `dict_updates_string` | `records` | `number_loops` | `sorting` | `dicts` | `parser` | `tail_calls` | `calls` | `strings` | `string_search` | `awfy` | The compiler |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -109,11 +109,11 @@ What it gave, in the whole process:
 
 The code is 1.5% smaller in the compiler and 3.7% in `awfy`. Making it costs 1% more for a program that only prints, 2% for `awfy`, and 4% to 5% for the compiler. Rows 1a and 1b of the table above are 0.0% to 0.7% in all programs now. Row 1c is 6.9% in `sorting`, 2.7%, 1.9% and 1.8% in the dicts, 1.2% in the compiler, and next to nothing elsewhere. So **one check before a loop is worth less than it was.**
 
-**Each part was tried without the others** (`tools/native/known_values_limits.py`). Without the room in arrays, `number_loops` needs 14% more, and `strings` and `awfy` 8%. Without the search, 6% to 7%. Reading again what can change costs 0.5% in the mean. Questions with a sign bring less than 1%, but make the code smaller and a little cheaper to make. The search goes at most 8 steps back; more than 4 bring nothing, and cost nothing.
+**Each part was tried without the others** (`tools/bench/native/known_values_limits.py`). Without the room in arrays, `number_loops` needs 14% more, and `strings` and `awfy` 8%. Without the search, 6% to 7%. Reading again what can change costs 0.5% in the mean. Questions with a sign bring less than 1%, but make the code smaller and a little cheaper to make. The search goes at most 8 steps back; more than 4 bring nothing, and cost nothing.
 
 **Memory that C can have** is never remembered: each read through an address of C and of the linear memory, where a `Buffer` is, is done where the program has it, also when nobody needs the number (`Changes.AnyTime`). C can write there at any time, from a thread of its own too. What the address is made of can be known. Whoever adds a read through an address of C has to give it this mark.
 
-**How mistakes are noticed:** the evaluator checks both facts at each read, and does each comparison again that was left out. Random functions compare sums and differences at the ends of 64 bits. Loops with an index that goes one too far have to end at the same element, and `traces/indexes.tw` compares message, place and trace with Wasm. `tools/native_known_values_mistakes.py` has a deliberate mistake for each rule.
+**How mistakes are noticed:** the evaluator checks both facts at each read, and does each comparison again that was left out. Random functions compare sums and differences at the ends of 64 bits. Loops with an index that goes one too far have to end at the same element, and `traces/indexes.tw` compares message, place and trace with Wasm. `tools/checks/native_known_values_mistakes.py` has a deliberate mistake for each rule.
 
 ## Types and null
 

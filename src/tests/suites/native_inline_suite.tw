@@ -1,6 +1,6 @@
 // Functions in place of calls of them, on SSA: what they give stays the same, and so does what happens on the way.
 //
-// tools/inlining_mistakes.py has the mistakes.
+// tools/mistakes/inlining_mistakes.py has the mistakes.
 use @std.testing.assert as assert
 use @std.testing as runner
 

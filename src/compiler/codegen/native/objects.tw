@@ -11,7 +11,7 @@ use compiler.codegen.runtime.lengths.{counted_arrays}
 use compiler.codegen.type_order.{type_def_name}
 use compiler.codegen.wasm_ir.{FieldDef, TypeDef, ValType}
 
-/// The runtime has types of its own, with the ids before those of the program (`TW_FIRST_OF_PROGRAM` in tools/native/twinkle.h). Whoever loads the
+/// The runtime has types of its own, with the ids before those of the program (`TW_FIRST_OF_PROGRAM` in src/runtime/c/twinkle.h). Whoever loads the
 /// code checks this number.
 pub first_type_of_program := 7
 
@@ -168,7 +168,7 @@ pub fn count(objects: Objects) Int {
   first_type_of_program + objects.types.ids.count
 }
 
-/// What is in the state of whoever runs, `struct tw_state` in tools/native/twinkle.h. All but the first three are globals of the runtime
+/// What is in the state of whoever runs, `struct tw_state` in src/runtime/c/twinkle.h. All but the first three are globals of the runtime
 /// that each task has for itself.
 pub type InState = {
   NextObject,

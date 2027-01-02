@@ -1,6 +1,6 @@
 //! How many records a recursion makes that passes a new one to each call, and what such programs
 //! do when they go deep, fail, or are called in other ways. What they print is tested by
-//! `fixtures/records/through_calls.tw` and by the random programs of `tools/program_fuzz`.
+//! `fixtures/records/through_calls.tw` and by the random programs of `tools/fuzz/programs`.
 
 use @std.testing.assert as assert
 use @std.testing as runner

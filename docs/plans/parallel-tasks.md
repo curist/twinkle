@@ -26,7 +26,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#tasks-and-cha
 ## Step 2: state of the thread
 
 Built, see "What code needs all the time" in [native-backend.md](../design/native-backend.md#tasks). `tw_state` in `twinkle.h` is what is there, `tw_new_stack` in `twinkle_stacks.c` makes the stacks, and the tests are
-`tools/native/system/stacks.c` and the mistakes in `task_check.py` and `connection_check.py`.
+`tools/checks/native/system/stacks.c` and the mistakes in `task_check.py` and `connection_check.py`.
 
 - A stack ends 1 MB before the end of its range, because of large pages. That costs no memory, but one more instruction where the state is looked up.
 - The loop needs such a stack as well, since it makes objects.
@@ -34,7 +34,7 @@ Built, see "What code needs all the time" in [native-backend.md](../design/nativ
 
 ## Step 3: shared values keep their form
 
-Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-form-of-a-shared-value), and the tests are `second_forms_suite.tw` and `tools/native/forms_check.py`.
+Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-form-of-a-shared-value), and the tests are `second_forms_suite.tw` and `tools/checks/native/forms_check.py`.
 
 ## Step 4: checks
 
@@ -43,7 +43,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-
 
 - The gate is met, but not by much: the benchmarks lose 4.9% of instructions in the mean. The compiler itself loses 1.9%, and its file is 1.4% larger.
 - A program without tasks has the same C as before.
-- `tools/native/turn_check.py` runs every kind of loop and circle, `tools/native/turn_bench.py` counts the instructions.
+- `tools/checks/native/turn_check.py` runs every kind of loop and circle, `tools/bench/native/turn_bench.py` counts the instructions.
 - The specification still says that control switches only at task points, and so does API.md. Both change with step 7, see the decisions.
 
 Not done, each only if a real program needs it:
@@ -56,10 +56,10 @@ Not done, each only if a real program needs it:
 
 **Built.** How it works is in [the design](../design/parallel-tasks.md#how-it-is-built), and [cells](../design/parallel-tasks.md#cells) have their own part there.
 
-- `tools/native/shared_check.py` runs suites whose tests hold in every order (`src/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
-- `tools/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
+- `tools/checks/native/shared_check.py` runs suites whose tests hold in every order (`src/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
+- `tools/checks/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
 - `shared_by_tasks_suite.tw` checks what the compiler writes for values that tasks share.
-- `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `src/commands/lsp.tw`.
+- `tools/checks/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `src/commands/lsp.tw`.
 - The lint rule is `lost-update`.
 - Programs without tasks have the same C as before, and Wasm programs are the same.
 
@@ -68,10 +68,10 @@ Not done, each only if a real program needs it:
 **Built**, and tested from C without the scheduler: `twinkle_threads.c` stops the threads, `twinkle_heap.c` collects, `src/collector/allocate.tw` gives each thread its blocks. How
 it works is in the [design](../design/parallel-tasks.md#4-collector).
 
-- `tools/native/shared_heap_check.py` runs threads that make, change, swap and drop objects, also with the thread sanitizer, and makes the mistakes. The model of the collector has several
+- `tools/checks/native/shared_heap_check.py` runs threads that make, change, swap and drop objects, also with the thread sanitizer, and makes the mistakes. The model of the collector has several
   threads too, which take turns, so its mistakes are found on Wasm.
 - One thread is as fast as before: every benchmark needs less than 1% more instructions, and most of that is the start of the program. The holes of an own block need no lock.
-- **Still open:** whether making objects gets faster with more threads. `tools/native/shared_heap_bench.py` measures it, alone on the machine.
+- **Still open:** whether making objects gets faster with more threads. `tools/bench/native/shared_heap_bench.py` measures it, alone on the machine.
 - The runtime has no checks. So a hash or a copy of a huge value makes everybody wait for it.
 - A thread that is asked while the system runs another program holds up all others. Nothing here can help that.
 
@@ -90,7 +90,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#5-scheduler),
   ended while that thread made its pipe, without the lock. `wait_check.py` forces the same order on the real code. The model is a copy by hand, so it fails when the C functions change that it copies.
 - **One thread costs hardly more than before** where tasks calculate: a third of a percent more instructions in the benchmarks. A send or a receive has about 130 more, for taking and giving back the lock.
 - A short call of a C library costs about 245 more instructions in a program with tasks. [calling-c.md](../design/calling-c.md) has a proposal.
-- **Not measured yet:** the time. `tools/native/parallel_bench.py` does it, alone on the machine.
+- **Not measured yet:** the time. `tools/bench/native/parallel_bench.py` does it, alone on the machine.
 
 ## Step 8: only if measured
 

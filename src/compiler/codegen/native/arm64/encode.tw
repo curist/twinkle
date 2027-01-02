@@ -414,7 +414,7 @@ fn words_in(i: Instruction, frame: Frame) Int {
 
 // ── The frame ──────────────────────────────────────────────────────────
 // `ldr` and `str` reach 4095 places of 8 bytes from the stack pointer. That is far less than the guard before each stack in
-// tools/native/twinkle_stacks.c, so no function steps over it, and nobody has to look for the end of the stack.
+// src/runtime/c/twinkle_stacks.c, so no function steps over it, and nobody has to look for the end of the stack.
 longest_frame := 32752
 
 /// Where a place of the allocator is, in steps of 8 bytes from the stack pointer.
@@ -663,7 +663,7 @@ fn frame_to_be_seen(frame: Frame) Vector<Int> {
   }
 }
 
-/// Like `tw_end_of_memory` in tools/native/twinkle_processor.h, but one byte before that, which takes one instruction less.
+/// Like `tw_end_of_memory` in src/runtime/c/twinkle_processor.h, but one byte before that, which takes one instruction less.
 fn last_of_stack(d: Int) Vector<Int> {
   // mov d, sp ; orr d, d, #(1 << 30) - 1 ; sub d, d, #1 << 20
   [0x910003E0 | d, 0xB2407400 | d << 5 | d, 0xD1440000 | d << 5 | d]

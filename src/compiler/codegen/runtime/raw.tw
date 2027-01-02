@@ -2,7 +2,7 @@
 //!
 //! A program reaches these functions as externs of the module `twinkle_raw`, which only the
 //! library may declare. In a native program an address is a pointer, and C has a version of each
-//! function that is one instruction (`tools/native/twinkle.h`). The versions here are for tests:
+//! function that is one instruction (`src/runtime/c/twinkle.h`). The versions here are for tests:
 //! the memory is a block of `rt.buf`, and every address is larger by 2^40 than its offset there.
 //! Each access checks that and takes it off again, so code that loses the upper half of an
 //! address fails at once.

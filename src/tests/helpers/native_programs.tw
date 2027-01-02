@@ -1,6 +1,6 @@
 //! Parts of programs for the native code generator: functions that take and give numbers, with all that they need, and calls of them.
 //!
-//! The suites follow them through all steps without running machine code. `tools/native/machine_code_check.py` runs them, and compares with Wasm and C.
+//! The suites follow them through all steps without running machine code. `tools/checks/native/machine_code_check.py` runs them, and compares with Wasm and C.
 
 use compiler.anf.{Switches}
 use compiler.codegen.c.versions.{is_in_c, place_in_state}
@@ -313,7 +313,7 @@ pub fn run(compiled: WholeProgram<Function>, program: Program, c: Case) Outcome 
   outcome
 }
 
-// ── For tools/native/machine_code/program.c ────────────────────────────
+// ── For tools/checks/native/machine_code/program.c ────────────────────────────
 
 /// A call of a function by its symbol, what kind of number it gives, and whether it traps.
 pub type Call = .{ symbol: String, gives: Kind, args: Vector<Number>, traps: Bool }
@@ -334,7 +334,7 @@ fn kind_text(kind: Kind) String {
   }
 }
 
-/// The program for `tools/native/machine_code/program.c`, which also has functions for tests.
+/// The program for `tools/checks/native/machine_code/program.c`, which also has functions for tests.
 pub fn image_for_tests<F>(c: WholeProgram<F>, placed: Placed) Result<Vector<Byte>, String> {
   names := agreed.all().concat(functions_for_tests()).map(fn(a) { a.name() })
   image.image(c, placed, .{ cpu: .Arm64, system: .MacOs }, names, agreed.fingerprint())

@@ -124,7 +124,7 @@ pub type_names := names_of(
   fields_of_type(.{ id: 0, size: 0, element: 0, references: 0, first: 0, name: 0 }),
 )
 
-/// `enum tw_start` in tools/native/twinkle.h.
+/// `enum tw_start` in src/runtime/c/twinkle.h.
 pub fn kind_number(starts: Starts) Int {
   case starts {
     .Once => 0,

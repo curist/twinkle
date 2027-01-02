@@ -44,8 +44,8 @@ index.
 - [archived publication-adapter design](archive/mutdict-bottom-up-publication-adapter.md)
 - [archived adapter extraction plan](archive/2026-08-28-mutdict-publication-adapter-extraction.md)
 - [bottom-up builder spike](archive/dict-bottom-up-hamt-builder.md)
-- [`src/bench/dict_spike.tw`](../../src/bench/dict_spike.tw)
-- [`src/bench/mutdict_reads_forks_spike.tw`](../../src/bench/mutdict_reads_forks_spike.tw)
+- [`tools/bench/programs/dict_spike.tw`](../../tools/bench/programs/dict_spike.tw)
+- [`tools/bench/programs/mutdict_reads_forks_spike.tw`](../../tools/bench/programs/mutdict_reads_forks_spike.tw)
 
 ---
 
@@ -348,7 +348,7 @@ measurement is a later follow-up, not part of the arena choice.
 
 ## Quick-spike result (2026-08-29)
 
-The benchmark behind this result and the next one, `src/bench/mutdict_arena_layout_spike.tw`,
+The benchmark behind this result and the next one, `tools/bench/programs/mutdict_arena_layout_spike.tw`,
 was removed together with its runtime functions, `MutDictArenaEntryI64` and the builder
 benchmark `dict_compact_builder_spike.tw`. All are in the history up to 8079d35e. To measure
 again, start from there.
@@ -523,7 +523,7 @@ It does not cover:
   arena record.
 - Add focused benchmark-only functions under
   `src/compiler/codegen/runtime/dict.tw` or a dedicated runtime benchmark module.
-- Add a feature-named benchmark under `src/bench/`; do not name it after an S5
+- Add a feature-named benchmark under `tools/bench/programs/`; do not name it after an S5
   sequence number.
 
 - [x] Add behavior tests first for overwrite order, remove/reinsert order, dense

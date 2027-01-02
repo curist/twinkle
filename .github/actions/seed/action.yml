@@ -1,5 +1,5 @@
 name: Seed
-description: The released compiler that builds start from (tools/seed.pin), kept between runs. Without it, the build fetches it.
+description: The released compiler that builds start from (tools/build/seed.pin), kept between runs. Without it, the build fetches it.
 
 runs:
   using: composite
@@ -9,4 +9,4 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/.cache/twinkle/seeds
-        key: seed-${{ hashFiles('tools/seed.pin') }}
+        key: seed-${{ hashFiles('tools/build/seed.pin') }}

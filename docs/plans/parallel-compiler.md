@@ -128,7 +128,7 @@ All others belong to one function, one file, one module or one run, and are made
 
 `Buffer` is not a cell, but tasks also share the memory that buffers come from, when they write the bytes of functions. This is up to the runtime.
 
-`tools/native/parts_check.py` ends turns at random places inside of all this. With `--mistakes` it takes a thing, or keeps a result, in two steps instead of one `update`, and a seed has to notice it. A lost entry in
+`tools/checks/native/parts_check.py` ends turns at random places inside of all this. With `--mistakes` it takes a thing, or keeps a result, in two steps instead of one `update`, and a seed has to notice it. A lost entry in
 one of the caches cannot be seen there, which is the point.
 
 ## Checking types
@@ -223,7 +223,7 @@ A thing to know for 2 and 3: `ctx.synth(e)` finds only methods of the module tha
 
 ## What is left, by weight
 
-Counted by `tools/native/phase_count.py`, not timed: a native compiler builds `src/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
+Counted by `tools/bench/native/phase_count.py`, not timed: a native compiler builds `src/`, and its clock gives the instructions that the process has retired. Each division is cut as for 8 tasks, and the
 runs are done one after the other. What 4 and 8 tasks would need is simulated from the count of each run. Work of the collector is counted apart. It leaves out what several cores cost by themselves:
 waiting for memory, locks and slower cores.
 
@@ -265,7 +265,7 @@ names when Core is linked, ids of types and the graph of calls in C, and positio
   interfaces and what is stored are the same, from nothing and after a change in each of the modules. An outdated check keeps what is finished.
 - `src/tests/broken_modules.tw`: writes the messages of many programs that are almost right, each made from a real one with a few names or literals replaced. With several tasks, or with another compiler, they have to be
   the same. It is not in the suite.
-- `tools/native/parts_check.py`: the same natively, with turns that end in random places, for many seeds. One seed also runs with checks of types and owners, which make the suites many times slower. With `--mistakes` it
+- `tools/checks/native/parts_check.py`: the same natively, with turns that end in random places, for many seeds. One seed also runs with checks of types and owners, which make the suites many times slower. With `--mistakes` it
   builds mistakes into `dividing.tw`, a small program with the suite about dividing work only. With `--large` also the next one.
 - `src/tests/large_in_parts.tw`: the compiler itself, compiled in several tasks. It takes minutes, so it is not in the suite.
 

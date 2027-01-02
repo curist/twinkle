@@ -1,5 +1,5 @@
 //! Writes the C of the tests in `src/tests/collector` to a folder, for
-//! `tools/native/collector_check.py`: into `run` in it, or with `mistakes` into `with_mistakes` the program with all
+//! `tools/checks/native/collector_check.py`: into `run` in it, or with `mistakes` into `with_mistakes` the program with all
 //! mistakes in `helpers/collector_mistakes.tw` that a test has to notice. Prints a line for each of them, separated by tabs: the
 //! arguments for the test, the one that turns it on, a part of the message that it has to end with, and its name.
 //! Those that the compiler has to notice are for `suites/collector_suite.tw`.

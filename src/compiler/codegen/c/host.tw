@@ -1,4 +1,4 @@
-//! The host functions that have a version in C, in `tools/native/twinkle_host.h`, with the types of their arguments and results there.
+//! The host functions that have a version in C, in `src/runtime/c/twinkle_host.h`, with the types of their arguments and results there.
 //!
 //! A program can declare each of them itself, with types of its own. C knows one kind of reference, so a declaration with any of them fits.
 

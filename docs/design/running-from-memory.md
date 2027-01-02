@@ -170,7 +170,7 @@ So one more pointer costs nothing that could be measured. Two things have to be 
 - **`main` must not set a global pointer itself.** The renderer has a `main` too, and starts when the program has failed. It would replace the tables that it is about to read. As an argument, its struct goes to `tw_run_renderer`, which only takes the program from it. The renamed names for types (`tw_renderer_type_names`) are then not needed.
 - **The struct has the same fields with all options,** and null for what is not there. The renderer is compiled with `TW_NEVER_FREE` and without `TW_TRACES`. If fields depended on that, it would have another struct than the runtime.
 
-`tw_positions` stays in a file of its own, so that moving a line compiles nothing else. The programs in C in `tools/native/system` and the benchmarks of the collector call `tw_main` too, and change with it.
+`tw_positions` stays in a file of its own, so that moving a line compiles nothing else. The programs in C in `tools/checks/native/system` and the benchmarks of the collector call `tw_main` too, and change with it.
 
 ### The functions that machine code calls
 
@@ -190,7 +190,7 @@ The hash is made from this list. A function that is not there is an error of cla
 
 - **All files `twinkle*.c` are linked into every program,** also the one for `twk test`. So a file for machine code there would bring all host functions into every program.
 - **Instead the C backend writes one more file into a program that uses the new host function `start_image`,** as it writes files for C libraries. It has the list of functions and the few types, and includes `twinkle_machine_code.h` with the loader and the functions for arrays. In the same programs `main` first asks whether there is an image. Only `twk` uses that function, and the program for tests below.
-- **The loader for tests** (`tools/native/machine_code`) keeps calls of single functions, counters and profiles, and uses the same header.
+- **The loader for tests** (`tools/checks/native/machine_code`) keeps calls of single functions, counters and profiles, and uses the same header.
 
 ### Options
 
@@ -210,7 +210,7 @@ The hash is made from this list. A function that is not there is an error of cla
 
 There is one compiler with one path. The same source also makes the `twk` of npm, which runs on Node:
 
-- **On Node** nothing changes. `proc.runs_wasm()` leads to `run_wasm`, as today. The new host function gets a line in `tools/js_runtime/runtime.mjs` that gives an error, like `become_program`.
+- **On Node** nothing changes. `proc.runs_wasm()` leads to `run_wasm`, as today. The new host function gets a line in `src/runtime/js/runtime.mjs` that gives an error, like `become_program`.
 - **The native `twk`** is built with the C compiler as before, once by whoever makes the release: the seed builds the new compiler as Wasm, and that one builds the native program. The last step is done by a compiler of the same source, so both sides agree.
 - **While working on the compiler,** `make build` does the same, so `target/twk` always fits. Who builds `src/main.tw` with an old `target/twk` instead gets a `twk` whose `twk run` can give the error above. No wrong function is ever called.
 
@@ -238,7 +238,7 @@ There is one compiler with one path. The same source also makes the `twk` of npm
 ## macOS
 
 - Memory for code needs `MAP_JIT`, and `pthread_jit_write_protect_np` while it is written. The variables are ordinary memory on pages behind it. A child after `fork` can run the code, which `twk test` needs. All of this was tried with and without the hardened runtime.
-- **A child of `fork` has to close the code again.** Whether a thread may write such memory or run it is in a register of the processor. The child does not get what is in there now, but what macOS kept when it last took the processor from the thread. If that was while the image was being copied, and the fork came soon after, the child could write the code but not run it, and ended with a bus error (signal 10). That needs a busy machine, so it was rare. `tw_open_code` makes every child close the code before `fork` returns there, and `tools/native/code_after_fork.py` forces that state. Apple's documents say nothing about it; PyPy [found the same](https://github.com/pypy/pypy/pull/5875). `twk run` alone never forks, and neither a new thread nor a new program (`posix_spawn`) takes over that state.
+- **A child of `fork` has to close the code again.** Whether a thread may write such memory or run it is in a register of the processor. The child does not get what is in there now, but what macOS kept when it last took the processor from the thread. If that was while the image was being copied, and the fork came soon after, the child could write the code but not run it, and ended with a bus error (signal 10). That needs a busy machine, so it was rare. `tw_open_code` makes every child close the code before `fork` returns there, and `tools/checks/native/code_after_fork.py` forces that state. Apple's documents say nothing about it; PyPy [found the same](https://github.com/pypy/pypy/pull/5875). `twk run` alone never forks, and neither a new thread nor a new program (`posix_spawn`) takes over that state.
 - **A release needs entitlements,** and a `twk` that was built on the machine needs none. Tried with copies that were signed on this machine, not with a notarized release:
 
 | | Without | With |
@@ -336,7 +336,7 @@ Each step works on its own.
 | 1, done | **`struct tw_program`,** for the C backend | The native tests, traces, broken renderer, and the costs, which stay the same |
 | 2, done | **One list of what generator and runtime agree on.** The test loader uses it in place of the script | All tests of machine code. A function that is missing is an error of clang |
 | 3, done | **The image** in place of the plan | The same tests, and images that are damaged |
-| 4, done | **The loader in a program that uses `start_image`,** and the hash. Tests have a small program of that kind, `tools/native/machine_code/start_image.tw`, so that settings of the collector do not count for a compiler as well | `run_from_memory_check.py`, and `machine_code_programs.py` and the fuzzer with that program |
+| 4, done | **The loader in a program that uses `start_image`,** and the hash. Tests have a small program of that kind, `tools/checks/native/machine_code/start_image.tw`, so that settings of the collector do not count for a compiler as well | `run_from_memory_check.py`, and `machine_code_programs.py` and the fuzzer with that program |
 | 5, done on macOS | **`twk run`,** by the rule above, in `src/commands/way_to_run.tw` | `run_check.py` and the tests below |
 | 6, done on macOS | **`twk test`,** by the same rule | `tests_check.py`, from memory and through C |
 | 7 | **A program file without a C compiler,** on macOS | The native tests with such files. Our signature against `codesign --verify`, a changed byte, `strip` |
@@ -380,7 +380,7 @@ There is no switch between the two ways, so nothing can run "both ways" with `tw
 
 ## Trials
 
-- `tools/native/trials/program_file/`: a program file without compiler, linker and `codesign`.
+- `tools/checks/native/trials/program_file/`: a program file without compiler, linker and `codesign`.
 
 The other trials that decided the steps above were removed once their answers were here: `hand_over.c` tried `exec` and `fork` with their times, the three ways for the image, limits, code after `fork`, and what is left; `image_in_memory.c` tried the handover on macOS and Linux; `open_library.c` asked which libraries can be opened, with which signature; `code_in_memory.c` tried `MAP_JIT`, with and without the entitlement.
 

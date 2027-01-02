@@ -1,4 +1,4 @@
-//! The language server and nothing else. tools/native/lsp_check.py builds this and talks to it.
+//! The language server and nothing else. tools/checks/native/lsp_check.py builds this and talks to it.
 
 use commands.lsp.{run_lsp_command}
 

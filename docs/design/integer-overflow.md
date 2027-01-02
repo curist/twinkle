@@ -134,7 +134,7 @@ way sees what runs on Wasm in the tests of the compiler: those programs, such as
 | `src/lib/query/keys.tw`, `wymix` | wyhash. The product `a * b`, and also the four products of halves and their sum: each half has 32 bits without a sign, so a product can need all 64 |
 | `src/lib/debug/function_key.tw` | FNV-1a, a product |
 | `src/compiler/codegen/runtime/dict_hash.tw` | Hashes of keys. It is written in Wasm instructions, which still wrap, so nothing changes |
-| `src/tests/helpers/random_numbers.tw`, and generators in `src/tests`, `src/bench` and `examples/performance` | The next random number, a product and a sum with constants of 64 bits |
+| `src/tests/helpers/random_numbers.tw`, and generators in `src/tests`, `tools/bench/programs` and `examples/performance` | The next random number, a product and a sum with constants of 64 bits |
 | `src/tests/helpers/run_ssa.tw`, `halves.tw`, `rows.tw`, `array_instructions.tw` | They say what machine instructions give, and those wrap |
 | `src/compiler/parser/literals.tw` | The value of a hexadecimal literal of sixteen digits. Shifts and `\|` say it better |
 | `src/compiler/lower_core/iteration.tw` | The step of a range with steps, which goes past the largest `Int` and then sees that it did |

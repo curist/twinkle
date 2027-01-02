@@ -68,33 +68,33 @@ def part_commands(part):
     if part == "lint":
         return [[TWK, "lint"]]
     if part == "boot":
-        return [["tools/twk_for_suites.sh", "test"]]
+        return [["tools/build/twk_for_suites.sh", "test"]]
     if part == "npm":
         seed = Path(os.environ.get("STAGE2_WASM") or "target/boot.wasm")
         if not seed.is_absolute():
             seed = ROOT / seed
-        shutil.copyfile(seed, ROOT / "tools/js_runtime/boot.wasm")
-        tests = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tools/js_runtime").glob("*.test.mjs"))
+        shutil.copyfile(seed, ROOT / "src/runtime/js/boot.wasm")
+        tests = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tools/checks/js").glob("*.test.mjs"))
         return [["node", "--test", *tests]]
     if part == "docs":
         return [
-            ["python3", "tools/check_doc_examples.py"],
-            ["python3", "tools/check_api_names.py"],
+            ["python3", "tools/checks/doc_examples.py"],
+            ["python3", "tools/checks/api_names.py"],
         ]
     if part == "seed":
-        return [["python3", "tools/seed_test.py"]]
+        return [["python3", "tools/checks/seed_test.py"]]
     if part == "mistakes-test":
-        return [["python3", "tools/compiler_mistakes_test.py"]]
+        return [["python3", "tools/mistakes/compiler_mistakes_test.py"]]
     if part == "fuzz":
         return [
-            ["python3", "tools/program_fuzz/run.py", *flag_words("FUZZ_FLAGS", "--seconds 60")],
-            ["python3", "tools/program_fuzz/run.py", "--formatted", "--seconds", "20"],
+            ["python3", "tools/fuzz/programs/run.py", *flag_words("FUZZ_FLAGS", "--seconds 60")],
+            ["python3", "tools/fuzz/programs/run.py", "--formatted", "--seconds", "20"],
         ]
     if part == "library":
-        return [["python3", "tools/library_check/run.py",
+        return [["python3", "tools/checks/library/run.py",
                  *flag_words("LIBRARY_CHECK_FLAGS", "--cases 15 --seed 1")]]
     if part == "native":
-        return [["python3", "tools/native/run_all.py", *flag_words("NATIVE_TEST_FLAGS")]]
+        return [["python3", "tools/checks/native/run_all.py", *flag_words("NATIVE_TEST_FLAGS")]]
     if part == "playground":
         return []
     raise ValueError(part)
@@ -110,7 +110,7 @@ def run_part(part):
     if part == "mistakes":
         failed = 0
         for name in flag_words("NAME", "inlining native_codegen native_known_values"):
-            code = run(["python3", f"tools/{name}_mistakes.py"])
+            code = run(["python3", f"tools/mistakes/{name}_mistakes.py"])
             if code != 0:
                 failed = code
         return failed

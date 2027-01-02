@@ -252,7 +252,7 @@ common to both paths.
 
 This task adds tests only. Fix wrong output it finds, but do not extend the analysis.
 
-**Outcome.** `make fuzz` runs the generators of `tools/program_fuzz`: updates of shared values,
+**Outcome.** `make fuzz` runs the generators of `tools/fuzz/programs`: updates of shared values,
 closures, order of evaluation, early exits, inference, modules, equality and tasks. Each compares
 what a program prints, its error or its rejection with an independent model or an equivalent
 program, and each finds a known bug in an older build. They found one more, now fixed: in an

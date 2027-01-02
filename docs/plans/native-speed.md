@@ -49,8 +49,8 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## Notice when something gets slower
 
-- [x] `tools/native/cost_check.py` counts instructions and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
-  compiler. More than the limits in `tools/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
+- [x] `tools/checks/native/cost_check.py` counts instructions and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
+  compiler. More than the limits in `tools/checks/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
   from run to run. Only macOS on arm64 has limits so far.
 
 ## A record with one field is its field
@@ -59,7 +59,7 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
   the record in the whole program, for Wasm too. It happens once, for the type, before the passes that keep records in variables, so none of them has
   a rule for it. [spec.md](../spec.md) §4 says so, because one can rely on it. Only a record that would never end without an object stays one, such as
   `type Tree = .{ children: Vector<Tree> }`.
-- [x] `tools/native/one_field_check.py` compares the objects of programs with such a record and with a plain number, and
+- [x] `tools/checks/native/one_field_check.py` compares the objects of programs with such a record and with a plain number, and
   `src/tests/suites/one_field_suite.tw` the Wasm, which has to be the same. Objects for 100,000 addresses in a record before: 100,018 through recursive calls, 151,898 in a vector,
   50,018 in an `Option` for every second one, 500,018 through a function value. Now they are what an `Int` needs: 17, 34, 17 and 300,017.
 - [x] The compiler has such types for its ids. Building the same source takes it 2% fewer instructions.
@@ -142,7 +142,7 @@ Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
 - [ ] `record_through_recursion`: 1.4 times
 - [ ] `int_look_up_missing` and `queens`: 1.2 times
-- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/native/collector_bench.py`, "small objects in order").
+- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/bench/native/collector_bench.py`, "small objects in order").
   Some 3 ns for each object, with one thread. The heap of the compiler does not show it, and with several threads looking first is what makes marking faster. The cause is a guess: such objects have their marks in the same word, so
   each look waits for the atomic write just before it. To try, in this order: look at the word while the reference before is still being handled, as is done for the objects themselves; keep the word that was
   seen last in a variable, with the bits that this thread has set, and only look again if it is another word. Both leave one way for one and several threads
@@ -312,7 +312,7 @@ finds that it is shared, and copies. In a loop that happens in each round. The r
 
 **How it was found:** in the code generator for machine code, a profile showed nearly half of the time in new memory, and none of the functions around it looked expensive. Two things then showed the places:
 
-- `tools/native/machine_code_profile.py` lists what a function costs together with all that vectors, dicts and the runtime do for it.
+- `tools/bench/native/machine_code_profile.py` lists what a function costs together with all that vectors, dicts and the runtime do for it.
 - A counter in the runtime, for that measurement only, added up the bytes of new arrays by their callers. Behind the largest ones were `write_shared` and `set_shared`, which only copy if there is a second owner.
 
 A loop in place of the function value, or a variable with only the field (`marks := state.marks` does not help if `state.marks` is what gets written), removed the copies. Together with a slice that shared all bytes of the program and some smaller ones, that was 11% to 13% of the instructions there.
@@ -353,7 +353,7 @@ thread takes about 0.25 and 0.2.
 | --- | --- | --- | --- |
 | [ ] | **Get stacks from the system in groups** | 50,000 tasks that all wait at the same time take 1.1 s, nearly all of it in the system, and 0.1 s in Go. Find out first which call costs that: reserving, the guard, or the first use of a page | S |
 | [ ] | **Less memory for a waiting task** | Being built on the branch `lighter-tasks`: what a waiting task uses of its stack is copied aside when another one needs the place. About 1.8 KB each instead of 33.5 KB on macOS with 50,000 tasks, Go 2.8 KB | M |
-| [ ] | **On V8: do not suspend when nobody has to wait** | Waiting for a task that has ended, sending to a channel with room, or receiving from one with a value goes through a suspending import each time. That gives up the stack for a few microtasks, although the answer is there (`createTaskScheduler` in `tools/js_runtime/runtime.mjs`). An ordinary import could answer first, and only a real wait would suspend. Measure first what each case costs: so far this is only read from the code. The order in which tasks run must stay the same | S |
+| [ ] | **On V8: do not suspend when nobody has to wait** | Waiting for a task that has ended, sending to a channel with room, or receiving from one with a value goes through a suspending import each time. That gives up the stack for a few microtasks, although the answer is there (`createTaskScheduler` in `src/runtime/js/runtime.mjs`). An ordinary import could answer first, and only a real wait would suspend. Measure first what each case costs: so far this is only read from the code. The order in which tasks run must stay the same | S |
 
 ## Several cores
 

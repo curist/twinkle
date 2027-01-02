@@ -82,7 +82,7 @@ results, and the slot verifier rejects such a value where an object has to be.
   the results of a tail call with those of the function that it leaves.
 - `src/tests/fixtures/split` sends every kind of payload on every way, `values_in_parts_suite`
   checks that no objects are made between functions, and the `options` programs of
-  `tools/program_fuzz` do the same at random.
+  `tools/fuzz/programs` do the same at random.
 
 ## Locals are shared
 

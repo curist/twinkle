@@ -13,7 +13,7 @@ const at = (p) => fileURLToPath(new URL(p, import.meta.url))
 function compilerVersion() {
   try {
     if (process.env.TWINKLE_LOCAL) {
-      return JSON.parse(readFileSync(at('../tools/npm/package.json'), 'utf8')).version + '+local'
+      return JSON.parse(readFileSync(at('../tools/build/npm/package.json'), 'utf8')).version + '+local'
     }
     return JSON.parse(readFileSync(at('node_modules/@twinkle-lang/twinkle/package.json'), 'utf8')).version
   } catch {
@@ -29,8 +29,8 @@ function compilerVersion() {
 // is preserved: @rollup/plugin-alias replaces only the matched path prefix.
 const localAlias = process.env.TWINKLE_LOCAL
   ? [
-      { find: /^@twinkle-lang\/twinkle\/web$/, replacement: at('../tools/js_runtime/web.mjs') },
-      { find: /^@twinkle-lang\/twinkle\/runtime\.mjs$/, replacement: at('../tools/js_runtime/runtime.mjs') },
+      { find: /^@twinkle-lang\/twinkle\/web$/, replacement: at('../src/runtime/js/web.mjs') },
+      { find: /^@twinkle-lang\/twinkle\/runtime\.mjs$/, replacement: at('../src/runtime/js/runtime.mjs') },
       { find: /^@twinkle-lang\/twinkle\/src\.wasm/, replacement: at('../target/boot.wasm') },
       { find: /^tree-sitter-twinkle\/queries\/highlights\.scm/, replacement: at('../tree-sitter-twinkle/queries/highlights.scm') },
       { find: /^tree-sitter-twinkle\/tree-sitter-twinkle\.wasm/, replacement: at('../tree-sitter-twinkle/tree-sitter-twinkle.wasm') },

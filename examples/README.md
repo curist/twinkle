@@ -39,7 +39,7 @@ Performance work lives under [`performance/`](performance/README.md):
 
 - **`performance/awfy/`** — broad generated-code/runtime benchmark suite.
 - **`performance/compiler/`** — compiler/runtime microbenchmarks formerly under
-  `src/bench/`.
+  `tools/bench/programs/`.
 - **`performance/crypto-bench/`** — byte/crypto boundary benchmarks.
 - **`performance/dataframe/`** — a columnar query engine that stresses fluent APIs
   at application scale; it exposed generic `sort_by` as a bottleneck.

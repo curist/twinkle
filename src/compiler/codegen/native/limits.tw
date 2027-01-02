@@ -15,7 +15,7 @@ use compiler.codegen.native.small_numbers.{largest_start}
 use compiler.codegen.native.ssa.{Arithmetic, Value}
 use compiler.codegen.native.widths.{all_of, unknown}
 
-// How many steps back are looked at. The benchmarks win nothing with more than 4, and more cost nothing, see tools/native/known_values_limits.py.
+// How many steps back are looked at. The benchmarks win nothing with more than 4, and more cost nothing, see tools/bench/native/known_values_limits.py.
 deepest := 8
 
 // ── What follows from an answer ────────────────────────────────────────

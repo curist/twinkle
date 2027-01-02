@@ -1,5 +1,5 @@
 //! Blocks `extern "c"`: what may be declared, and what the rest of the program sees. Whether a declaration fits the
-//! header, and the calls themselves, are tested in tools/native/calls_check.py.
+//! header, and the calls themselves, are tested in tools/checks/native/calls_check.py.
 
 use @std.json
 use @std.testing.assert

@@ -116,5 +116,5 @@ no way to choose keys that meet.
 program that is already linked. It uses this to run programs with several secrets, and to count the
 steps of dicts for keys that were chosen for known secrets. With secrets that make the halves of a key
 interchangeable it gets keys with one hash. Neither the compiler nor a runtime has an
-option for it. For known secrets it also calculates the hash of short strings again. `tools/js_runtime/dict_secrets.test.mjs` does the same from the side of the host.
+option for it. For known secrets it also calculates the hash of short strings again. `tools/checks/js/dict_secrets.test.mjs` does the same from the side of the host.
 

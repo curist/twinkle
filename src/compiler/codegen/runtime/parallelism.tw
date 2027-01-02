@@ -2,7 +2,7 @@
 //!
 //! On Wasm they take turns on one thread, whatever the host is. So this is no function of the host, and a program can ask
 //! where nothing for tasks is there. A native program has its own version, which asks the scheduler
-//! (`tools/native/twinkle_turns.c`).
+//! (`src/runtime/c/twinkle_turns.c`).
 
 use compiler.codegen.wasm_ir.{WasmModule}
 

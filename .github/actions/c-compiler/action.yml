@@ -9,12 +9,12 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/zig
-        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/native/install_zig.sh') }}
+        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/checks/native/install_zig.sh') }}
 
     - name: Set up zig
       if: steps.zig.outputs.cache-hit != 'true'
       shell: bash
-      run: tools/native/install_zig.sh "$RUNNER_TEMP/zig"
+      run: tools/checks/native/install_zig.sh "$RUNNER_TEMP/zig"
 
     # At once and not at the end, where nothing is kept when a test fails.
     - name: Keep zig
@@ -33,5 +33,5 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/.cache/twinkle/native
-        key: native-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**/*.tw', 'tools/native/twinkle*') }}
+        key: native-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**/*.tw', 'src/runtime/c/twinkle*') }}
         restore-keys: native-store-${{ runner.os }}-${{ runner.arch }}-

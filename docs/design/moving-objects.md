@@ -149,7 +149,7 @@ of the markers have to be empty before anything moves.
 
 A build for tests can find every place in a second way: it goes through all memory of the program that can be written, and names each word that is the address of an object that is alive. After a move there must be none that leads to an old place.
 
-**The test** is `tools/native/places_check.py`, with the search in `tools/native/system/forgotten_places.h`. In each collection, after marking, it compares what it finds with `each_place` in
+**The test** is `tools/checks/native/places_check.py`, with the search in `tools/checks/native/system/forgotten_places.h`. In each collection, after marking, it compares what it finds with `each_place` in
 `twinkle_heap.c`, the same list that a move corrects. Anything else ends the program. A program of its own has something of each kind, and the test leaves out one kind after the other to see that the search finds it. It also runs other native
 programs, with few ranges for stacks so that copies are made, and with several threads that mark together.
 
@@ -187,12 +187,12 @@ ones, and a word on a stack that leads to one of them would keep nearly everythi
 | Where | What |
 | --- | --- |
 | `src/tests/collector` | Random programs and a model that allows new addresses, on Wasm and natively. An object to which a word leads must not move. Mistakes in choosing, copying and correcting are in `collector_mistakes.tw` |
-| `tools/native/check.py` | All native programs, each a third time with moves |
-| `tools/native/idle_check.py` | Moves in parts that end early, see [idle-memory.md](idle-memory.md#tests) |
-| `tools/native/moving_check.py` | Several threads that share few stacks, and mistakes in the part of the runtime |
-| `tools/native/places_check.py` | The search above |
-| `tools/native/shared_heap_check.py`, `parallel_check.py` | Threads that make and drop objects while others move them, also with the thread sanitizer |
-| `tools/native/limit_check.py` | `gaps` runs with 64 MB, of which it holds 15. It needed 90. `dicts` is the case of the language server in a small form: half of the memory is in use, and it needed 66 MB in place of 62 |
+| `tools/checks/native/check.py` | All native programs, each a third time with moves |
+| `tools/checks/native/idle_check.py` | Moves in parts that end early, see [idle-memory.md](idle-memory.md#tests) |
+| `tools/checks/native/moving_check.py` | Several threads that share few stacks, and mistakes in the part of the runtime |
+| `tools/checks/native/places_check.py` | The search above |
+| `tools/checks/native/shared_heap_check.py`, `parallel_check.py` | Threads that make and drop objects while others move them, also with the thread sanitizer |
+| `tools/checks/native/limit_check.py` | `gaps` runs with 64 MB, of which it holds 15. It needed 90. `dicts` is the case of the language server in a small form: half of the memory is in use, and it needed 66 MB in place of 62 |
 
 ## Moving earlier
 

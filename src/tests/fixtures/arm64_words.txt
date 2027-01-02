@@ -1,4 +1,4 @@
-// Words of arm64 for src/tests/suites/arm64_suite.tw. tools/native/machine_code/assemble.py writes them.
+// Words of arm64 for src/tests/suites/arm64_suite.tw. tools/checks/native/machine_code/assemble.py writes them.
 d29579a1 movz x1, #0xabcd
 d2e24682 movz x2, #0x1234, lsl #48
 52bfffe3 movz w3, #0xffff, lsl #16

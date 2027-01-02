@@ -1,9 +1,9 @@
-// Writes the image of a program, which tools/native/machine_code/program.c runs:
+// Writes the image of a program, which tools/checks/native/machine_code/program.c runs:
 //
 //   make_whole_program ENTRY OUT [counted | none | known | facts | tests]
 //
 // with the test blocks of the file instead of the program for `tests`,
-// writes OUT.image, and OUT.symbols for tools/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
+// writes OUT.image, and OUT.symbols for tools/bench/native/machine_code_profile.py: where each function starts. The exit code is 3 if the program does not compile, and 4 if it has something that the code generator does not know
 // yet, which it names.
 use @std.fs
 use @std.proc

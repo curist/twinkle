@@ -1,6 +1,6 @@
 //! Connections of the tests to themselves, with ports that the system chooses. No test needs something to take a certain
 //! time: where a time has to be over, nothing else can happen until then. How times, answers and turns of the system follow each other is in
-//! tools/native/system/waits.c, with a system that is made up.
+//! tools/checks/native/system/waits.c, with a system that is made up.
 
 use @std.net
 use @std.net.{Conn, Listener, NetError}

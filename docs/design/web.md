@@ -525,7 +525,7 @@ On Wasm:
 What this asks of the native backend:
 
 * Tasks exist there. `poll` waits for sockets to read and to write, for input and for time, in one place
-  (`tools/native/twinkle_wait.c`). It gets the list of all connections that somebody waits for each time, so with thousands of idle ones
+  (`src/runtime/c/twinkle_wait.c`). It gets the list of all connections that somebody waits for each time, so with thousands of idle ones
   every message costs more. `kqueue` and `epoll` do not have that cost, and would change only this file.
 * Every waiting task has a stack of at least a page, 16 KB on macOS. The server uses one task
   for a connection, one for a running handler, and one for a stream.

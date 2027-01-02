@@ -20,7 +20,7 @@ recorded below.
 ## Current Baseline
 
 `Task<T>` and `Channel<T>` are compiler-recognized intrinsics backed by the
-cooperative scheduler in `tools/js_runtime/runtime.mjs`. Tasks run on one program
+cooperative scheduler in `src/runtime/js/runtime.mjs`. Tasks run on one program
 thread and switch at explicit task points or task-aware host operations. Values
 are immutable, so cooperative tasks do not introduce data races through shared
 mutation.
@@ -53,7 +53,7 @@ surfaces unobserved task failures instead of silently hanging or dropping them.
 - The boot compiler recognizes the builtin types and lowers their operations to
   runtime imports. Stage0 has the corresponding compile-time support needed to
   bootstrap boot source that uses channels.
-- `tools/js_runtime/runtime.mjs` implements the JSPI scheduler, task operations,
+- `src/runtime/js/runtime.mjs` implements the JSPI scheduler, task operations,
   channels, and non-JSPI fail-on-use imports.
 
 ### Constraints for future primitives

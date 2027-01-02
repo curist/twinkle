@@ -1,5 +1,5 @@
-//! `@std.timestamp`. What `now` gives is compared with the clock of the system in tools/library_check/outside.py and in
-//! tools/js_runtime/web.test.mjs, since a test in here has no other clock.
+//! `@std.timestamp`. What `now` gives is compared with the clock of the system in tools/checks/library/outside.py and in
+//! tools/checks/js/web.test.mjs, since a test in here has no other clock.
 
 use @std.date
 use @std.testing.assert

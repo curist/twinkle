@@ -1,5 +1,5 @@
 //! How many records a program makes when it runs. What programs with such records print is tested
-//! by `fixtures/records` and by the random programs of `tools/program_fuzz`.
+//! by `fixtures/records` and by the random programs of `tools/fuzz/programs`.
 
 use @std.testing.assert
 

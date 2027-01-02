@@ -1,7 +1,7 @@
 //! The memory for buffers in a native program with tasks: only one task at a time takes a block or gives one back.
 //!
 //! The list of free blocks goes through the blocks themselves, and both functions change several places in it. So they run
-//! under a lock, which is C (`tools/native/twinkle_shared.h`). A task that fails in there gives it back
+//! under a lock, which is C (`src/runtime/c/twinkle_shared.h`). A task that fails in there gives it back
 //! (`fail` in `twinkle_tasks.c`). What tasks write into a buffer that they share is not protected.
 
 use compiler.codegen.wasm_ir.{FuncDef, Instr, WasmModule}

@@ -156,7 +156,7 @@ Each one is useful alone, and has its tests first.
 | 4 | **Threads end** when many rest | A thousand long calls at once, then none: threads and memory go back | One ends while it is called |
 | 5 | A task tied to a thread, callbacks | When a library needs them | |
 
-**Step 1 is built.** `tools/native/long_call_check.py` has its tests and mistakes, and `wake_model.py` tries all orders of the steps for a few places, threads and tasks. What is different from above, or not said there:
+**Step 1 is built.** `tools/checks/native/long_call_check.py` has its tests and mistakes, and `wake_model.py` tries all orders of the steps for a few places, threads and tasks. What is different from above, or not said there:
 
 - `tw_thread.lost_place` says that a thread is back from a call and may not run tasks. Nobody else reads it. That the place was taken is in the word `doing`.
 - The watcher deletes the name of the function around the call when it has seen it. Each call writes it anew. So it knows the same call from the next one, and a call needs no number.

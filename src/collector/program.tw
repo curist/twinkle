@@ -1,4 +1,4 @@
-//! What a native program calls, from `tools/native/twinkle_heap.c`. The compiler writes these
+//! What a native program calls, from `src/runtime/c/twinkle_heap.c`. The compiler writes these
 //! functions and those they need into the C of the program, as `tw_collector_create` and so on. It
 //! compiles them on their own, so nothing of the collector can end up inside of a function of the
 //! program, where `collector_check` would not look.

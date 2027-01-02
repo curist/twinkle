@@ -1,5 +1,5 @@
 // From functions of numbers to machine code, checked after each step. Nothing here runs machine code, which
-// tools/native/machine_code_check.py does with the same functions.
+// tools/checks/native/machine_code_check.py does with the same functions.
 use @std.proc
 use @std.testing.assert as assert
 use @std.testing as runner

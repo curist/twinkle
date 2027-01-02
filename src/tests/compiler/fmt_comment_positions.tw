@@ -1,6 +1,6 @@
 //! Puts a comment at each place of a few programs and formats them. The comment has to be there
 //! exactly once, a second run has to change nothing, and the program has to stay the same.
-//! `tools/fmt_comments/check.py` tries every form at each place with a
+//! `tools/checks/fmt_comments/check.py` tries every form at each place with a
 //! built `twk`, and also runs the programs.
 
 use @std.fs

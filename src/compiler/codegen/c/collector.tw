@@ -3,7 +3,7 @@
 //!
 //! The collector (`src/collector`) is a module of its own that was compiled and linked without the
 //! program. Its functions come into the same file as those of the program, but only
-//! `tools/native/twinkle_heap.c` calls them, by the names that it exports.
+//! `src/runtime/c/twinkle_heap.c` calls them, by the names that it exports.
 
 use compiler.codegen.c.names.{c_name}
 use compiler.codegen.c.type_ids.{is_object}
@@ -52,7 +52,7 @@ pub fn collector_functions(collector: LinkedModule) Vector<FuncDef> {
   collector.funcs.filter(fn(f) { reached.seen.has(f.name) and !is_outside(f.name) })
 }
 
-// Whether `tools/native` has the function, in place of the compiled one.
+// Whether `tools/checks/native` has the function, in place of the compiled one.
 fn is_outside(name: String) Bool {
   is_in_c(name) or int_overflow.stops.contains(name)
 }
@@ -84,7 +84,7 @@ pub fn exported(collector: LinkedModule) Dict<String, String> {
   found
 }
 
-/// All types of objects, for `tools/native/twinkle_types.h`: for each its id, its struct, and where a record
+/// All types of objects, for `src/runtime/c/twinkle_types.h`: for each its id, its struct, and where a record
 /// refers to other objects.
 pub fn type_list_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
   entries := collect td in types {
@@ -113,7 +113,7 @@ pub fn type_list_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
   ]
 }
 
-/// The types with an owner, for `tools/native/twinkle_task_check.h`. Owners of the nodes of a tree only count if the vector
+/// The types with an owner, for `src/runtime/c/twinkle_task_check.h`. Owners of the nodes of a tree only count if the vector
 /// has one. That check only works if the ownership of all vectors and dicts was followed.
 pub fn owner_lines(ts: Types, types: Vector<TypeDef>) Vector<String> {
   if !is_checked() {

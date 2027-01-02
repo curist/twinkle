@@ -2,7 +2,7 @@
 //!
 //!   replay_edits.wasm <folder> <steps.json> <seed> <positions per file>
 //!
-//! `tools/edit_fuzz/run.py` writes the steps.
+//! `tools/fuzz/edits/run.py` writes the steps.
 
 use @std.fs
 use @std.json

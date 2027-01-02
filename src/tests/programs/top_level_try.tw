@@ -1,5 +1,5 @@
 //! `try` in the statements of a module, where no function returns the error to a caller. What a program with one does is in
-//! tools/js_runtime/top_level_try.test.mjs.
+//! tools/checks/js/top_level_try.test.mjs.
 
 use @std.testing.assert
 

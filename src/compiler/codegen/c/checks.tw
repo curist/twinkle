@@ -1,6 +1,6 @@
 //! Where a program with tasks or tests can be asked to stop, for example because the turn of a task is over.
 //!
-//! Whatever can run for long has to pass a `tw_check` (`tools/native/twinkle.h`) again and again:
+//! Whatever can run for long has to pass a `tw_check` (`src/runtime/c/twinkle.h`) again and again:
 //! - **A circle of calls,** in at least one of its functions, before any call that goes on in the circle. Often not at the
 //!   start, since many calls are the last ones: half of those of `fib` give back their argument.
 //! - **A loop,** in every round. But if a round is short and the loop only counts, it runs in pieces instead, with the

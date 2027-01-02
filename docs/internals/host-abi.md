@@ -44,7 +44,7 @@ Generated `build --lib` callback shims use the internal `"twinkle.lib"`
 namespace (`cb_*` imports). Like `"twinkle_runtime"` and `"task"`, these imports
 must be installed by the host runtime before any generic user-extern resolution.
 
-The reference host implementation lives in `tools/js_runtime/runtime.mjs`
+The reference host implementation lives in `src/runtime/js/runtime.mjs`
 (`makeHostImports`).
 
 > Historical note: OS functions were once compiler-internal `__host_*`
@@ -244,9 +244,9 @@ and 0600.
 **`remove_all`** goes on after an error, and gives the first one. The entry is a path from the given one on, such as `a/b`,
 or `""` if the error is about the given path itself. What disappears meanwhile is no error. It must
 not follow links, needs no stack for deep folders, and keeps no folder open for each level. Which paths are too dangerous is
-decided in `@std.fs` before the call. The native version (`tools/native/twinkle_host_temporary.h`) starts each step from an
+decided in `@std.fs` before the call. The native version (`src/runtime/c/twinkle_host_temporary.h`) starts each step from an
 open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node has no such
-calls, so `tools/js_runtime/node_host.mjs` goes by paths.
+calls, so `src/runtime/js/node_host.mjs` goes by paths.
 
 In JavaScript these are `makeTempDir`, `makeTempFile` and `removeAll` of the host adapter. An adapter without them, as in browsers, gives an
 error that says so.
@@ -313,7 +313,7 @@ such a `try` does not import them.
 `src/compiler/test_blocks.tw`.
 
 Each run is a new instance of the module. All runs are in another process than `twk`, one after the other: it is `twk` itself, started with
-`TWK_TEST_PROCESS`, and `tools/js_runtime/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
+`TWK_TEST_PROCESS`, and `src/runtime/js/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
 process, and a loop without an end lets nothing else happen in it. If the process ends too early, the run in it has failed and the next one
 starts a new process. Programs that run as tests have no input and no terminal.
 
@@ -366,9 +366,9 @@ is no name. Only `src/stdlib/net.tw` knows what they mean.
 
 `net_listen`, `net_accept`, `net_connect`, `net_read` and `net_write` wait. Calls that wait for the same thing get their turn in order. On Wasm the
 host adapter has an optional `openNet()`, which returns all that one program has open
-(`tools/js_runtime/node_net.mjs`, on `node:net`). The runtime asks for it when a program first wants a connection, and closes what is left when the program ends.
+(`src/runtime/js/node_net.mjs`, on `node:net`). The runtime asks for it when a program first wants a connection, and closes what is left when the program ends.
 An adapter without it, as in browsers, and an engine without JSPI give an `Err` with the reason. Natively this is
-`tools/native/twinkle_net.c`, which only programs with `@std.net` contain.
+`src/runtime/c/twinkle_net.c`, which only programs with `@std.net` contain.
 
 Bytes go through the staging memory of the bridge. For each byte that is one `memcpy` in JavaScript and about ten Wasm
 instructions, in each direction (`src/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
@@ -384,7 +384,7 @@ instructions, in each direction (`src/compiler/codegen/runtime/byte_copy.tw`): a
 `http_open` returns when the head of the answer is there: `answer`, the number of the answer, the status, and then names and values of the headers in turn. Without an answer
 it is `wrong` with a text if nothing was sent, `timeout`, or `failed` with a text. Only `src/stdlib/http/client.tw` knows what these mean.
 
-The first two wait. They are the same for every host, on `fetch` (`tools/js_runtime/http_client.mjs`), so a host adapter has nothing to do for them. An engine without JSPI
+The first two wait. They are the same for every host, on `fetch` (`src/runtime/js/http_client.mjs`), so a host adapter has nothing to do for them. An engine without JSPI
 gives `failed`. What is left open ends with the program. There is no version in C: a native program that uses these does not compile, unless `TWINKLE_C_MISSING_HOSTS_TRAP`
 is set.
 

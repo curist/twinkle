@@ -90,7 +90,7 @@ functions for temporary files in `@std.fs`, which come from another branch.
 build without tests, and does not count as unused. The same goes for private functions, types and values, and for what only these
 use in turn. Otherwise a helper that parses a program would load the parser into every program with that module. One place decides
 it for all commands, `used_only_by` in `src/compiler/test_blocks.tw`. The script that makes the first files of a build
-(`tools/without_tests.py`) has a copy that keeps more in doubt, because it runs where there is no compiler.
+(`tools/build/without_tests.py`) has a copy that keeps more in doubt, because it runs where there is no compiler.
 
 **Files that are programs.** A test block is an error in a file that runs statements of its own, such as `println(...)`,
 because testing it would run the program. Values of the module, `limit := 10`, are fine. What is worth a test goes into another file,
@@ -266,13 +266,13 @@ parts instead of the files. The compiler links it like any other module.
 | `query/occurrence_build.tw` and what asks for a place | Both parts of a file |
 | `module_compiler.tw`, `test_program.tw` | The entry of `twk test` imports the parts with tests. Private functions of the code can be linked from there |
 
-A seed (`tools/seed.pin`) sees the cycle through helper imports: one from before this rule needs a new seed before
+A seed (`tools/build/seed.pin`) sees the cycle through helper imports: one from before this rule needs a new seed before
 the first such file.
 
 ## Native tests
 
 `twk test` of the native version makes one test program and starts it once. On macOS with arm64 it runs [from memory](running-from-memory.md#twk-test), by our own machine code. With functions or files of C, and on other systems, the C compiler builds it, through the store of all native builds. That process makes
-the values of the modules, splits (`fork`) for each test, and waits. It is all in `tools/native/twinkle_tests.c`, and only programs that `twk test` builds use it.
+the values of the modules, splits (`fork`) for each test, and waits. It is all in `src/runtime/c/twinkle_tests.c`, and only programs that `twk test` builds use it.
 The report is the same as on Wasm, and `src/commands/test.tw` writes both.
 
 **What is made once: all up to the first thing that reaches outside.** The program makes its values as always. Before the first call that can have an effect outside
@@ -331,9 +331,9 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 `src/tests/helpers/programs.tw` chooses, so a native run tests our generator and a run on V8 the one for Wasm. What a test checks is the same on both.
 
 **Tests about Wasm itself,** or about a host in JavaScript, use `proc.run_wasm` or compile for Wasm, and fail natively with the message that every native program gives there. Nothing leaves them out by itself. For our own tests
-`tools/native/tests_that_run_wasm.txt` names them, and `suite_check.py` fails if one of these does not need Wasm, or another one does.
+`tools/checks/native/tests_that_run_wasm.txt` names them, and `suite_check.py` fails if one of these does not need Wasm, or another one does.
 
-`tools/native/tests_check.py` checks all this, from memory and through C, with mistakes that have to be noticed.
+`tools/checks/native/tests_check.py` checks all this, from memory and through C, with mistakes that have to be noticed.
 
 ## Open: tests that do not end
 

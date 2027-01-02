@@ -1,4 +1,4 @@
-//! The objects of a native program, as `tools/native/twinkle.h` lays them out, and what the
+//! The objects of a native program, as `src/runtime/c/twinkle.h` lays them out, and what the
 //! collector has to know about their types.
 //!
 //! An object is at a multiple of 8 and starts with a header of 8 bytes:

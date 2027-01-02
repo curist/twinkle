@@ -31,7 +31,7 @@ pub type ReplayStep = .{ name: String, ops: Vector<Op> }
 /// A server and what its client was told.
 type Client = .{ server: State, shown: Dict<String, String> }
 
-/// Reads a step as `tools/edit_fuzz/run.py` writes it.
+/// Reads a step as `tools/fuzz/edits/run.py` writes it.
 pub fn step_decoder() json.Decoder<ReplayStep> {
   op: json.Decoder<Op> = .{
     decode: fn(value) {

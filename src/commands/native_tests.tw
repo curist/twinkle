@@ -1,5 +1,5 @@
 //! Tests as native programs. All test blocks of a project are one program, which runs from memory or stays in the store, like that of `twk run`. It starts
-//! once and splits into a process for each test, as many at a time as there are processors (`tools/native/twinkle_tests.h`).
+//! once and splits into a process for each test, as many at a time as there are processors (`src/runtime/c/twinkle_tests.h`).
 //! Their results come as they end, and leave here in the order of the tests.
 
 use commands.build.{Compiled, native_program}

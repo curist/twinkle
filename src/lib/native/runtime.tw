@@ -1,4 +1,4 @@
-//! The part of a native program that is written in C and the same for all programs: `tools/native`.
+//! The part of a native program that is written in C and the same for all programs: `tools/checks/native`.
 
 use @std.fs
 use @std.path

@@ -1,4 +1,4 @@
-//! What `sqlite` promises, with SQLite itself. `twk test` runs these. tools/native/sqlite_check.py runs them again with mistakes in the module, each of which they
+//! What `sqlite` promises, with SQLite itself. `twk test` runs these. tools/checks/native/sqlite_check.py runs them again with mistakes in the module, each of which they
 //! have to notice.
 
 use @std.buffer

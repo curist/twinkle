@@ -1,4 +1,4 @@
-//! `@std.date` and `@std.date.weekday`. tools/library_check compares them with Python for many more days.
+//! `@std.date` and `@std.date.weekday`. tools/checks/library compares them with Python for many more days.
 
 use @std.date.weekday
 use @std.date

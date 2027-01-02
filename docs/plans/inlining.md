@@ -60,7 +60,7 @@ Instructions from the source to the code, with one thread and without the collec
 
 ### The limits
 
-`tools/native/inlining_limits.py` tries others. This is the mean of all benchmarks and the compiler. In the first table copies could still have 20 instructions in loops and 10 elsewhere, and 0% is that:
+`tools/bench/native/inlining_limits.py` tries others. This is the mean of all benchmarks and the compiler. In the first table copies could still have 20 instructions in loops and 10 elsewhere, and 0% is that:
 
 | | Runs | Its code | To make it |
 | --- | --- | --- | --- |
@@ -118,12 +118,12 @@ So each has its own work: ANF puts in place what changes how values are kept, an
 
 | What has to stay right | Test | Mistakes |
 | --- | --- | --- |
-| The same results, and traps in the same order, also for arguments that nobody reads | The suite `native_inline`, with the evaluator of SSA: programs, random functions and single cases, also with all limits open and with everything that is left out done again. `machine_code_check.py` and `machine_code_programs.py` run it. | `tools/inlining_mistakes.py` |
-| Stack traces, several deep, in tasks, and behind a call at the end of a function | `tools/native/traces/in_place.tw`, compared with Wasm | `machine_code_traces.py --mistakes` |
+| The same results, and traps in the same order, also for arguments that nobody reads | The suite `native_inline`, with the evaluator of SSA: programs, random functions and single cases, also with all limits open and with everything that is left out done again. `machine_code_check.py` and `machine_code_programs.py` run it. | `tools/mistakes/inlining_mistakes.py` |
+| Stack traces, several deep, in tasks, and behind a call at the end of a function | `tools/checks/native/traces/in_place.tw`, compared with Wasm | `machine_code_traces.py --mistakes` |
 | Tasks can be stopped | `machine_code_tasks.py`, and that each `Check` is still there in `native_inline` | `machine_code_tasks.py --mistakes` |
 | The depth of the stack | `native_inline`: a call of a function that calls itself takes at most 32 bytes more | The mistake without limits |
-| What fails in a function in place is behind its caller, and names the function | `native_inline` | `tools/inlining_mistakes.py` |
-| A loop that came in with a function asks at its end, also if the question is a function in place, and the question there has its place in the source | `native_inline`, and a case in `tools/native/traces/callers.tw` | `tools/inlining_mistakes.py`, `machine_code_traces.py --mistakes` |
+| What fails in a function in place is behind its caller, and names the function | `native_inline` | `tools/mistakes/inlining_mistakes.py` |
+| A loop that came in with a function asks at its end, also if the question is a function in place, and the question there has its place in the source | `native_inline`, and a case in `tools/checks/native/traces/callers.tw` | `tools/mistakes/inlining_mistakes.py`, `machine_code_traces.py --mistakes` |
 | The same code for every number of tasks | `parts_output` | |
 
 Until the stack runs out, three of four functions that call themselves get as deep as before, and one, with dicts, gets 20% less deep.

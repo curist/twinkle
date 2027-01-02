@@ -1,4 +1,4 @@
-//! What a program needs for the check of `tools/native/twinkle_task_check.h`, which looks for owners in what tasks share.
+//! What a program needs for the check of `src/runtime/c/twinkle_task_check.h`, which looks for owners in what tasks share.
 
 use @std.proc
 

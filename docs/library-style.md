@@ -24,6 +24,6 @@ A call can name its arguments (`docs/spec.md`, §7.1), so the name of a paramete
 
 A `Bool` among other parameters always needs a good name: `references_to(snap, target, include_declaration: true)`. Options belong into a record whose fields have defaults (§4).
 
-The names in the tables of [API.md](API.md) have to be those of the library. `make test TEST=docs` compares them, and `python3 tools/check_api_names.py --fix` writes them.
+The names in the tables of [API.md](API.md) have to be those of the library. `make test TEST=docs` compares them, and `python3 tools/checks/api_names.py --fix` writes them.
 
 Which languages were read for this is in [named-arguments.md](design/named-arguments.md#names-in-the-library).

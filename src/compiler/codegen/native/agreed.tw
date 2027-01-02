@@ -2,7 +2,7 @@
 //! that it calls, and `lines` writes the same list for clang, which refuses a runtime that has something else. So a wrong call is found when the
 //! runtime is compiled, and not when a program runs.
 //!
-//! `tools/native/twinkle_machine_code.h` includes what `lines` writes. `fingerprint` is the same on both sides as long as all of this is. Machine code
+//! `src/runtime/c/twinkle_machine_code.h` includes what `lines` writes. `fingerprint` is the same on both sides as long as all of this is. Machine code
 //! only runs with a runtime that has the same one.
 
 use @std.crypto

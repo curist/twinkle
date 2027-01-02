@@ -60,7 +60,7 @@ What helps us:
 - Nearly all fields are immutable. That makes a generational collector and load elimination simpler
   than for most languages.
 - `SpanMark` already carries source positions through to the end.
-- `tools/program_fuzz` compares only what programs print, so it can test another backend unchanged.
+- `tools/fuzz/programs` compares only what programs print, so it can test another backend unchanged.
 
 What such a module contains, measured on the compiler itself:
 
@@ -298,7 +298,7 @@ The collector must know which locals hold references. C does not tell.
 
 Recommended is conservative for stacks and registers, exact for the heap. This is easier than it sounds
 because collection can only start inside an allocation. Other threads stand still then, at an allocation too, or at a [check](parallel-tasks.md#checks), where the same holds, or are outside of Twinkle
-code (`tools/native/twinkle_threads.h`).
+code (`src/runtime/c/twinkle_threads.h`).
 
 **Generated code and collector need a contract**, and it matters more than which collector it is. A collection can start in a function that
 allocates, and in any function that may lead to one, which includes C functions that call back. At each such call:
@@ -359,11 +359,11 @@ The collector is written in Twinkle and compiled to C with the program. That is 
 - The runtime stays in one language.
 
 **The trial was a success.** Marking, and finding free lines, exist in `src/collector` as ordinary Twinkle, tested on Wasm and natively, there also on a heap of more than 4 GB.
-Marking takes between 0.97 and 1.09 of the time of the same algorithm written by hand in C (`tools/native/collector_bench.py`).
+Marking takes between 0.97 and 1.09 of the time of the same algorithm written by hand in C (`tools/bench/native/collector_bench.py`).
 
 **How it gets into a program.** The compiler carries the sources of the collector like those of the prelude. For a C file it compiles and links them as a module of its own
 (`src/compiler/native_collector.tw`) and writes the functions into the C of the program. So Wasm programs know nothing of it, and no optimization can move a part of it into
-the program, where the check below would not look. Only `tools/native/twinkle_heap.c` calls it. That is another file for clang, which therefore has to finish every object before
+the program, where the check below would not look. Only `src/runtime/c/twinkle_heap.c` calls it. That is another file for clang, which therefore has to finish every object before
 the next call for memory.
 
 - **Types and globals:** the emitter writes a list of the types with the names of the fields that are references, and a list of the globals with one. Clang makes a table for
@@ -386,7 +386,7 @@ What is awkward in the language: no distinct type over `Int` that costs nothing,
 they are functions.
 
 Marking spends its time on waiting for memory and on jumps that the processor guesses wrong. So objects wait in a short queue while they are fetched, and there is no jump for each reference.
-`tools/native/collector_bench.py` compares it with the same in C. In a program with several threads, those that stand still help with a large heap, see [parallel-marking.md](parallel-marking.md).
+`tools/bench/native/collector_bench.py` compares it with the same in C. In a program with several threads, those that stand still help with a large heap, see [parallel-marking.md](parallel-marking.md).
 
 In C remain: asking the system for memory, finding the stacks, saving registers, the order of the steps of a collection, and the fast path of allocation, which is in line.
 
@@ -589,7 +589,7 @@ and pipes get it when there is enough of it, when the program waits or prints an
 
 ### Output that cannot be written
 
-All that a program prints goes through `tools/native/twinkle_output.c`, and so does every error of the system with it:
+All that a program prints goes through `src/runtime/c/twinkle_output.c`, and so does every error of the system with it:
 
 | | The program |
 | --- | --- |
@@ -620,7 +620,7 @@ The C library cannot do that. After this error, macOS keeps in the buffer of `st
 With an ordinary pipe the system lets the C library wait, and nothing of this matters.
 
 `SIGPIPE` has a handler that does nothing, for connections as well. So writing gives an error, and other programs that this one starts still get the signal, as they
-would not if it were ignored. `tools/native/output_check.py` tests all of this, with a disk that is really full.
+would not if it were ignored. `tools/checks/native/output_check.py` tests all of this, with a disk that is really full.
 
 ### Buffers
 
@@ -642,10 +642,10 @@ of `Buffer` already take and return `Int`. Until then, no code should rely on sm
 
 ## Tasks
 
-On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, and each task has its own stack. `tools/native/twinkle_scheduler.h` says how it works and has all that it changes in one struct, `twinkle_stacks.c`,
+On Wasm the scheduler is JavaScript and suspends with JSPI. Natively it is in C, and each task has its own stack. `src/runtime/c/twinkle_scheduler.h` says how it works and has all that it changes in one struct, `twinkle_stacks.c`,
 `twinkle_tasks.c` and `twinkle_loop.c` are its parts, and `twinkle_threads.h` has what belongs to a thread.
 Tasks run on as many threads as the program may use processors ([Several threads](#several-threads)). The rules for deadlocks and for failures that nobody waits for are the same as in `runtime.mjs`,
-and in a build with one thread the order of tasks is too. The programs in `tools/native/programs` and the `tasks` generator of `program_fuzz` check that.
+and in a build with one thread the order of tasks is too. The programs in `tools/checks/native/programs` and the `tasks` generator of `program_fuzz` check that.
 
 - **Switching** is a few instructions of assembly for each processor, in `twinkle_processor.h`. It saves the registers that a call preserves and changes the stack pointer.
 - **The loop** that chooses the next task has such a stack for each thread, and so has the top level of the program. The one that the system gave us is only used to start.
@@ -656,7 +656,7 @@ and in a build with one thread the order of tasks is too. The programs in `tools
 - **Stacks** take 1 GB of address space each. That allows deeper recursion than a task on V8, also without optimization. The system gives memory when it is touched.
 - **After 1024 of them tasks share these addresses** (`twinkle_ranges.c`). What is in use of the stack of a task that waits, some hundred bytes, is copied aside when another task needs the place, and
   copied back to the same addresses before it goes on. So nobody but the task itself may use an address in its stack while it waits. Why, and what it costs: [lighter-tasks.md](../plans/lighter-tasks.md).
-- **Waiting** for time, input and sockets is in `tools/native/twinkle_wait.c`, one place for all of them, with `poll`, which every system has. The system gets the whole list each time that no task can go on,
+- **Waiting** for time, input and sockets is in `src/runtime/c/twinkle_wait.c`, one place for all of them, with `poll`, which every system has. The system gets the whole list each time that no task can go on,
   so with many idle connections each message costs more. The scheduler only knows whether anybody waits, and a program that never waits for the outside does not contain this file's code.
   With `-DTW_CHECK_WAITS`, which only tests use, a program looks at these lists before it asks the system, and ends with a message if they
   are wrong, since a mistake there would let it wait forever (`twinkle_wait_check.h`).
@@ -922,7 +922,7 @@ is to be measured too: V8 may do much of it already, but code that it has not op
 `src/compiler/codegen/c/versions.tw` lists the functions of the shared runtime that have a version in C. The emitter only declares these, so
 clang rejects a version with other parameters and does not link without one. The compiler's tests see to it that the runtime still has each of them.
 
-- Built: equality and order of strings, and search in them (`tools/native/twinkle_text.h`). `tools/native/text_check.py` compares them with simple loops, for all lengths and positions, and makes mistakes in them on purpose.
+- Built: equality and order of strings, and search in them (`src/runtime/c/twinkle_text.h`). `tools/checks/native/text_check.py` compares them with simple loops, for all lengths and positions, and makes mistakes in them on purpose.
 - Copying bytes becomes `memcpy`, instead of groups of eight.
 - UTF-8 checks can use vector instructions.
 - The hash of dicts can use instructions for wide multiplication or AES. It must keep the guarantees of [dict-hash.md](dict-hash.md).
@@ -1006,7 +1006,7 @@ and ordering functions by use come for nothing except build time.
 Clang runs in a folder that only this build knows, and gets relative paths. So nobody can change a file between its hash and its compilation, and no place gets into the program.
 Several compilers run at once (`TWINKLE_JOBS`, without it one for each processor and at least 8), one for each task of `twk`. `proc.run` lets other tasks go on, on V8 as well as natively.
 
-`tools/native/build.sh` calls this command with the runtime from its own folder, a store in `target/native-store`, and short options such as `--check`.
+`src/runtime/c/build.sh` calls this command with the runtime from its own folder, a store in `target/native-store`, and short options such as `--check`.
 
 ### Zig as the C compiler
 
@@ -1030,7 +1030,7 @@ What to know:
 - Without `-mcpu=baseline` a program is made for the processor of this machine, and may not run on an older one.
 - **For another system** there is `--target` of `build.sh`, `NATIVE_TARGET` in the environment, or `--system` of `twk build --native`. On a Linux machine
   musl is the default as well, see [Systems](#systems). There is no `--check` for another system.
-- `tools/native/install_zig.sh` fetches the version that the tests are made with, and checks its hash. CI uses it.
+- `tools/checks/native/install_zig.sh` fetches the version that the tests are made with, and checks its hash. CI uses it.
 - Zig keeps every object file without a limit. `twk` lets it do so only in a folder that goes at the end of the build. What zig has for all programs,
   such as the C libraries, stays in its global cache, which `build.sh` puts into `target/zig-cache`.
 
@@ -1065,11 +1065,11 @@ Functions that no other file mentions are `static`. Constant strings have no cop
 **The store.** Each object file is under a hash of all that goes into it: text, headers, options, version of the compiler and system. The store is one for all programs of a user, in
 `~/.cache/twinkle/native` (`TWINKLE_STORE`), since the runtime and much of the library are the same in all of them. What was not used for the longest time goes when it is larger than `TWINKLE_STORE_MB`. There is no other way to build: a first build is one that finds
 nothing. The linker gets the objects under the names of their files. With the hashes as names, zig would put them in another order after each change. A file gets its name in the store only when it is complete, so builds at the same time do not disturb each other. What a build finds it copies at once, and what is gone by then it compiles. The program is the same, byte for
-byte, whether its files were there or not, with the same C library: zig makes that for Linux, once for each cache folder. `tools/native/files_check.py` tests all of this with a real compiler, and
+byte, whether its files were there or not, with the same C library: zig makes that for Linux, once for each cache folder. `tools/checks/native/files_check.py` tests all of this with a real compiler, and
 `native_build_suite.tw` each part of the key, with a script in its place.
 
 The runtime, the collector and what shows errors are the same text in each build, and much longer than a small program. So a build knows these files by the hash of their text and reads them
-only to compile them. Those of the runtime come from `tools/generate_core_lib.py`. The C that `twk` writes itself is in the store: a list of names and hashes under the hash of the compiler, and each text
+only to compile them. Those of the runtime come from `tools/build/generate_core_lib.py`. The C that `twk` writes itself is in the store: a list of names and hashes under the hash of the compiler, and each text
 under its own hash. A text is compared with its hash before clang gets it. If one is damaged or gone, all of them are made again, which only costs time.
 
 **With traces**, a change that only moves lines of the source compiles `positions.c` and nothing else. The table of calls is a part of the object in the store. So the key of such a file also
@@ -1111,7 +1111,7 @@ Each such thing is written in one place, and the other side gets it from there. 
 
 Nothing about versions is in the C, since each version would then compile all files again. A program that is built at once needs no check, because the compiler and its
 runtime are the same `twk`. With `TWINKLE_C_RUNTIME` the runtime is meant to be another one than that of `twk`. There clang notices what does not fit, as far as it is
-declared or defined on both sides. `tools/native/agree_check.py` tests this with changes on one side only.
+declared or defined on both sides. `tools/checks/native/agree_check.py` tests this with changes on one side only.
 
 ### `twk run`
 
@@ -1131,7 +1131,7 @@ How it works:
 - **Several at once.** A program moves into the store when it is complete. If another build removes it before it starts, `twk` builds again. A program that runs needs its file no more, also not for a trace.
 - **Variables for the runtime**, such as `TW_HEAP_MB`, count for `twk` as well as for the program.
 
-`tools/native/run_check.py` checks this.
+`tools/checks/native/run_check.py` checks this.
 
 The price is the time after a change, which is mostly clang. Our own [code generator](../plans/machine-code.md) takes its place step by step, behind the same command. It keeps the runtime of native programs: collector, tasks on all cores, C libraries.
 
@@ -1168,7 +1168,7 @@ Programs run on macOS with arm64, and on Linux with arm64 and x86-64. Browsers s
 functions. Tasks need code for each processor, to switch stacks. It is there for these two.
 
 **There is one way for all systems, and no `#ifdef` for any of them.** What the runtime asks the system is POSIX, or a call that macOS and Linux share. If a system
-refuses something, the program ends with a message and does not try a second way. This also keeps the way open for Cosmopolitan, which offers the same calls everywhere. Only processors differ, in `tools/native/twinkle_processor.h`: which registers a function has to leave as
+refuses something, the program ends with a message and does not try a second way. This also keeps the way open for Cosmopolitan, which offers the same calls everywhere. Only processors differ, in `src/runtime/c/twinkle_processor.h`: which registers a function has to leave as
 they were, and how to switch between stacks. One exception could not be avoided: after a stack overflow the program continues in another function, and each system has its own names for the registers in the context of a signal. Where systems would show a difference, the runtime does the work itself:
 
 | | What differs | What we do |
@@ -1222,7 +1222,7 @@ does no more work. The other ways that were looked at are in [the plan](../plans
    The assembly then becomes an object as a part of a C file that has only one line, `.include`: clang reads that itself, and starts one more process
    for a file of assembly. The objects are the same.
 3. The program that shows the error is linked in, made from `src/native_trace_renderer.tw`. `twk` has the sources of it in itself, like those of the collector, and writes the C once
-   (`src/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
+   (`src/compiler/native_renderer.tw`): the store keeps it under a hash of the compiler, which `tools/build/generate_core_lib.py` takes. It is compiled without the options of the program, so all programs share its objects. It uses the modules that write the text for Wasm. It is a whole program of its own: the compiler puts a prefix in front of its names, and `twinkle.h` renames the few that are the same in all programs (`TW_RENDERER`).
 
 Both blocks are small without having to be unpacked: names share their start with the one before, and positions and calls are steps from the one before
 (`src/lib/debug/steps.tw`), which mostly need one byte. The section `twinkle.debug` of a Wasm module has the same steps.
@@ -1249,7 +1249,7 @@ A frame that it has to give up has no position, in case it stays.
 
 `--strip-debug` leaves all of it out, and an error shows its message and a note, as in a build for Wasm.
 
-`tools/native/trace_check.py` compares the text of many errors with the one on Wasm.
+`tools/checks/native/trace_check.py` compares the text of many errors with the one on Wasm.
 
 ### Debuggers
 
@@ -1261,19 +1261,19 @@ A frame that it has to give up has no position, in case it stays.
 
 Two backends for the same module are the best test we can have: **every program must behave the same in both.**
 
-1. Fixtures and the boot suite, compiled natively. A few tests are about Wasm itself. They are named in a list, and `tools/native/suite_check.py` makes sure that they and no others stop at that.
+1. Fixtures and the boot suite, compiled natively. A few tests are about Wasm itself. They are named in a list, and `tools/checks/native/suite_check.py` makes sure that they and no others stop at that.
 2. `program_fuzz`, `vector_fuzz` and `library_check` with a choice of target.
 3. The compiler, built natively, must write exactly the same Wasm for itself as it does on V8. This exercises almost everything at once.
-4. Modes of the collector, chosen when a program starts (`tools/native/twinkle_heap.c`): collect at every allocation, or every n-th; fill freed memory with a pattern; check
+4. Modes of the collector, chosen when a program starts (`src/runtime/c/twinkle_heap.c`): collect at every allocation, or every n-th; fill freed memory with a pattern; check
    all objects before marking. Without them, missed roots show up as rare crashes far from the cause. The check looks at **all objects since the last collection, also
    those that are dead by now**: each was complete when the next one was made, and what it refers to was alive then. So a missing reference shows at the next collection, and does
-   not depend on whether anybody uses it. `tools/native/connection_check.py` makes mistakes in the connection on purpose, and all have to be noticed.
-   `tools/native/direct_check.py` looks at parts of the runtime by themselves: drivers in C call the real scheduler and the real functions, and compare what is written down
+   not depend on whether anybody uses it. `tools/checks/native/connection_check.py` makes mistakes in the connection on purpose, and all have to be noticed.
+   `tools/checks/native/direct_check.py` looks at parts of the runtime by themselves: drivers in C call the real scheduler and the real functions, and compare what is written down
    after each step, such as the queue of tasks, the ring of a channel and the roots, with what has to be there.
 5. Clang's checks for undefined behavior and wrong addresses. The second needs help with a conservative collector.
 6. At `-O0` and `-O2`. A difference between them points to undefined behavior in our C. The collector is always built with `-O2`, so it is the sanitizers that look for that there.
 7. The collector alone, on Wasm: random heaps against a model that finds what is alive in the simplest way.
-8. The collector with several threads (`tools/native/shared_heap_check.py`), from C, with the thread sanitizer. A thread that waits for something that cannot come is found by looking who waits for what, never by a limit of time.
+8. The collector with several threads (`tools/checks/native/shared_heap_check.py`), from C, with the thread sanitizer. A thread that waits for something that cannot come is found by looking who waits for what, never by a limit of time.
 9. Objects that move after each collection (`TW_GC_MOVE=1`), and a search in all memory for places with an address that nobody knows: [tests of moving](moving-objects.md#tests).
 10. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
@@ -1282,8 +1282,8 @@ Two backends for the same module are the best test we can have: **every program 
 programs each time, and forced collections come exactly as often as a test says. A program for which every allocation is too often names its interval in its first lines. New random
 programs are for `make test TEST=fuzz` and the nightly tests, which print the seed of a failure.
 
-**On Linux** the same tests run. In CI (`.github/workflows/ci.yml`) the core set runs on machines with each of the two processors; the full set is in Nightly and on a manual dispatch. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. In which
-order tasks go on that wait for something is in `tools/native/wait_check.py`, with a system that is made up: a list says what the runtime has to ask, and gives the answers. The
+**On Linux** the same tests run. In CI (`.github/workflows/ci.yml`) the core set runs on machines with each of the two processors; the full set is in Nightly and on a manual dispatch. What has no counterpart on Wasm is in `tools/checks/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. In which
+order tasks go on that wait for something is in `tools/checks/native/wait_check.py`, with a system that is made up: a list says what the runtime has to ask, and gives the answers. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
@@ -1321,7 +1321,7 @@ when everything works natively, but when this holds, measured against the compil
 
 **Speed is a feature,** so it is tested like one. A change that makes a program slower needs a reason, just like one that breaks it. Time depends on what else runs, so the regular
 tests count instructions and objects, against numbers that are kept in the repository. The numbers are in
-`tools/native/costs.txt`. Time is measured before each merge, on a quiet machine. Averages hide things: each case is
+`tools/checks/native/costs.txt`. Time is measured before each merge, on a quiet machine. Averages hide things: each case is
 looked at by itself, in all its runs.
 
 An optimization is judged by two numbers that are kept apart: how much faster programs get, and what it costs the compiler, which has to run it on every build and is itself
@@ -1382,7 +1382,7 @@ It does not have to be complete, but must not make later choices impossible:
 - Allocation that adds to a pointer, in line, and never frees.
 - Checks as in Wasm. Leaving them out would make the numbers meaningless.
 
-Measure on a quiet machine, in alternating runs against `tools/twk_on_node.sh run`: AWFY after warm-up, start-up time, the time of clang, the largest
+Measure on a quiet machine, in alternating runs against `tools/build/twk_on_node.sh run`: AWFY after warm-up, start-up time, the time of clang, the largest
 memory, and the share of time in allocation. Also measure with a small heap that is reused, because fresh memory from the system is slower than memory
 a collector would give back.
 

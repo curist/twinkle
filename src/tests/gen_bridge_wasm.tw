@@ -1,4 +1,4 @@
-//! Regenerates tools/bridge.wasm from the Twinkle-owned bridge WasmModule.
+//! Regenerates src/runtime/js/bridge.wasm from the Twinkle-owned bridge WasmModule.
 //! Run: target/twk run src/tests/gen_bridge_wasm.tw
 
 use @std.fs
@@ -6,7 +6,7 @@ use @std.fs
 use compiler.codegen.bridge
 use compiler.codegen.wasm.{emit_wasm}
 
-out := "tools/bridge.wasm"
+out := "src/runtime/js/bridge.wasm"
 bytes := emit_wasm(bridge.module())
 case fs.write_bytes(out, bytes) {
   .Ok(_) => println("wrote ${out}"),

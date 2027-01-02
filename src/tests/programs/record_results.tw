@@ -1,7 +1,7 @@
 //! How many records are made for the results of functions, which functions return only the fields
 //! of a record, and what such programs do when they go deep, fail, or call them in other ways. What
 //! they print is tested by `fixtures/records/from_calls.tw` and by the random programs of
-//! `tools/program_fuzz`.
+//! `tools/fuzz/programs`.
 
 use @std.testing.assert
 

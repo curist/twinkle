@@ -47,10 +47,10 @@ Use the same Twinkle sources through the direct generator and through Twinkle's
 C backend with Clang at `-O2`, including normal inlining. Pin the source revision,
 workloads, inputs, Clang version, target, runtime settings and machine before the
 comparison. Verify outputs and checksums. The `noinline` build of
-[`machine_code_gap.py`](../../tools/native/machine_code_gap.py) helps explain a gap.
+[`machine_code_gap.py`](../../tools/bench/native/machine_code_gap.py) helps explain a gap.
 It cannot establish a win.
 
-Use the timing convention of [`machine_code_times.py`](../../tools/native/machine_code_times.py). For each
+Use the timing convention of [`machine_code_times.py`](../../tools/bench/native/machine_code_times.py). For each
 case in the full [native suite](../../examples/performance/native/README.md), divide
 our time per operation by the time through Clang. The goal is a geometric mean
 below 1.0 across all cases, repeatably outside measurement noise. Publish the

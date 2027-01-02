@@ -20,7 +20,7 @@ pub type Limits = .{
   checks_all: Bool,
 }
 
-/// From tools/native/inlining_limits.py, which shows what others give. docs/plans/inlining.md has the numbers.
+/// From tools/bench/native/inlining_limits.py, which shows what others give. docs/plans/inlining.md has the numbers.
 pub chosen: Limits = .{ copied: 20, moved: 200, growth: 200, checks_all: false }
 
 /// Larger than any function that is counted to its end.

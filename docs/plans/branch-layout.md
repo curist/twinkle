@@ -13,7 +13,7 @@ give an estimate.
 
 ## Evidence available offline
 
-1. Read finished SSA and block counts with [`ssa_facts.read`](../../tools/native/machine_code/ssa_facts.py).
+1. Read finished SSA and block counts with [`ssa_facts.read`](../../tools/bench/native/ssa_facts.py).
    Reuse `Function.before`, `fails`, `loops` and `made`. For each `Branch(v, yes, no)`
    verify that its targets are distinct and each has only that incoming edge, as
    [native SSA](../../src/compiler/codegen/native/ssa.tw) requires. Each target's
@@ -30,7 +30,7 @@ give an estimate.
 ### Inputs and provenance
 
 [`make_whole_program.tw`](../../src/tests/make_whole_program.tw) writes SSA after
-inlining and instruments a separate build. [`known_facts.py`](../../tools/native/known_facts.py)
+inlining and instruments a separate build. [`known_facts.py`](../../tools/bench/native/known_facts.py)
 leaves `target/known_facts/NAME.ssa` and `NAME.counted`. It currently writes no
 manifest. For reproducible comparisons record the clean compiler revision,
 target, input and arguments, schema version and file
@@ -176,8 +176,8 @@ placements. [Earlier runs](machine-code.md#first-numbers) varied by about 4% on
 `awfy` from placement alone. Repeating identical runs measures only part of that
 noise. If the rankings reverse or disappear across placements, revisit the score.
 
-[`machine_code_cycles.py`](../../tools/native/machine_code_cycles.py) can compare
+[`machine_code_cycles.py`](../../tools/bench/native/machine_code_cycles.py) can compare
 frozen versions. It includes the compiler and `awfy`, which matters when reserving
-independent workloads. [`machine_code_cost.py`](../../tools/native/machine_code_cost.py)
+independent workloads. [`machine_code_cost.py`](../../tools/checks/native/machine_code_cost.py)
 measures the work to generate code. The [overall performance goal](../design/native-policies.md#performance-goal)
 uses execution time against Clang.

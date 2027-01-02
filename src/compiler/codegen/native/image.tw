@@ -1,7 +1,7 @@
 //! A whole program as one block of bytes, which a runtime in another process can take over: the code with its constants, and all that the runtime has to
 //! know of it. Everything is at a distance from the start of its part, so the block can be anywhere.
 //!
-//! `tools/native/twinkle_machine_code.h` reads and checks it. `image_form.tw` has the fields. Every number has 8 bytes. The code is the last part, and is never changed: addresses of the runtime go into a table among the variables.
+//! `src/runtime/c/twinkle_machine_code.h` reads and checks it. `image_form.tw` has the fields. Every number has 8 bytes. The code is the last part, and is never changed: addresses of the runtime go into a table among the variables.
 
 use compiler.codegen.native.image_form.{
   Part, TypeEntry, cpu_number, head_names, kind_number, no_head, nowhere, system_number,

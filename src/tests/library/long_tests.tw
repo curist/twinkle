@@ -1,5 +1,5 @@
 //! Which tests `twk test` and `testing.run_all` name for their time, with times that are made up. That the real times arrive there is checked
-//! in tools/js_runtime/long_tests.test.mjs.
+//! in tools/checks/js/long_tests.test.mjs.
 
 use @std.testing.assert
 

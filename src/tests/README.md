@@ -5,7 +5,7 @@ Two kinds of tests exist while the older one is ported to the newer:
 - **Test blocks**, `test "name" { ... }`, next to the code or in files of their own below `src/tests`. `twk test` finds
   them by itself. New tests are written this way (`docs/API.md`, `docs/design/test-blocks.md`).
 - **Suites** in `src/tests/suites`, which `main.tw` lists. `every_suite.tw` fails if one is missing there.
-  The suites in `in_any_order.tw` stay suites: `tools/native/shared_check.py` builds them with options of its own.
+  The suites in `in_any_order.tw` stay suites: `tools/checks/native/shared_check.py` builds them with options of its own.
 
 ## Running Tests
 

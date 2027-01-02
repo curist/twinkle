@@ -1,5 +1,5 @@
 //! What a native program with tasks does other than one for Wasm, or one without tasks, with the things that tasks share.
-//! That this is enough is for `tools/native/shared_check.py` and `forms_check.py`, which run programs.
+//! That this is enough is for `tools/checks/native/shared_check.py` and `forms_check.py`, which run programs.
 
 use @std.testing.assert as assert
 use @std.testing as runner

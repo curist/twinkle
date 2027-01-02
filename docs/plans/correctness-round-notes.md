@@ -121,7 +121,7 @@ Most of these were wrong or lost silently in 0.20.0.
 - `twk lint --fix` makes no change that alters a program. An import whose module does something when it
   is loaded is reported but not removed.
 - One mistake gives fewer follow-on errors, and a misspelled member is named together with its module or type.
-- `make fuzz` runs random programs with known results, `tools/edit_fuzz` random edits in the editor.
+- `make fuzz` runs random programs with known results, `tools/fuzz/edits` random edits in the editor.
 
 ## Known limits
 

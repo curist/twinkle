@@ -1,4 +1,4 @@
-// What tools/native/machine_code/loader.py needs of the compiler: make_runtime_types FOLDER
+// What tools/checks/native/machine_code/loader.py needs of the compiler: make_runtime_types FOLDER
 //
 // - `agreed.h` has all that the code and the runtime agree on, and the functions that only tests have.
 // - `layouts.c` has the types of a program as the C backend writes them. Clang only compiles it if it puts each field where the native code

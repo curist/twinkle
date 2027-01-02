@@ -77,10 +77,10 @@ def main():
             code = run_vector([VECTOR_DIR / f"{part}.tw"])
         elif part == "guard":
             print("\n==> bench guard", flush=True)
-            code = run(["python3", "tools/check_vector_scaling.py"])
+            code = run(["python3", "tools/bench/check_vector_scaling.py"])
         elif part == "compare":
             print("\n==> bench compare", flush=True)
-            code = run(["python3", "tools/bench_persistent_compare.py"])
+            code = run(["python3", "tools/bench/bench_persistent_compare.py"])
         elif part == "awfy":
             print("\n==> bench awfy", flush=True)
             code = run(["examples/performance/awfy/run.sh"])

@@ -49,7 +49,7 @@ fn test_programs_give_the_same_as_wasm() Result<Void, String> {
   }
   program := native_programs.program(functions)
 
-  // What `twk run` prints. The outcome of all cases is compared by tools/native/machine_code_check.py.
+  // What `twk run` prints. The outcome of all cases is compared by tools/checks/native/machine_code_check.py.
   for expected in [
     ("sum_of_squares", [1000], 332833500),
     ("fib", [15], 610),

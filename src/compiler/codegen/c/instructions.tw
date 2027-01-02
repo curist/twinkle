@@ -286,7 +286,7 @@ fn struct_new(ctx: Context, b: Body, sym: String) Body {
   b
 }
 
-/// The macro that reads a field, see `tools/native/twinkle.h` and `twinkle_shared.h`.
+/// The macro that reads a field, see `src/runtime/c/twinkle.h` and `twinkle_shared.h`.
 pub fn reading(field: FieldDef, switches: Switches) String {
   case field.writes {
     .Never => "TW_FIELD",
