@@ -1,0 +1,40 @@
+// Run through strict.tw only. The overlay supplies helpers and provider.
+use .provider.{Region, acquire, expect}
+use .strict_helpers as helpers
+
+type Packet = .{ body: Region, tag: Int }
+
+fn store(r: Region, target: Cell<Region>) {
+  target.set(r)
+}
+
+fn exercise() {
+  a := helpers.fresh(4)
+  a.put(0)
+  original := a
+  defer original.inspect()
+  b := acquire(5)
+  b.put(0)
+  saved := Cell.new(a)
+  p := Packet.{ body: a, tag: 0 }
+  p.tag = 1
+  tmp := a
+  a = b
+  b = tmp
+  helpers.read(b)
+  helpers.policy(a, 2).probe()
+  p.body.probe()
+  {
+    c := acquire(6)
+    c.put(0)
+    store(c, saved)
+    saved.get().probe()
+  }
+  saved.get().probe()
+  helpers.read(acquire(7))
+  helpers.hidden(9).probe()
+  defer acquire(8)
+}
+
+exercise()
+expect("+4 +5 read live live +6 live -6 expired +7 read +9 -9 expired +8 -8 -7 -5 read -4 ")

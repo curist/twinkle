@@ -1,0 +1,298 @@
+// Definition-side trial over a fixed set of modules. Run from the repo root.
+use @std.fs
+use @std.proc
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom, Binding, bind_all}
+use compiler.anf_analysis.{op_atoms}
+use compiler.core_ir.{FuncId, LocalId}
+use compiler.module_compiler
+use compiler.mono_type.{MonoType}
+use compiler.opt.analysis.{next_local_id}
+use compiler.opt.dce_funcs
+use compiler.opt.defer_elim
+use compiler.opt.module_vars
+use compiler.opt.pipeline
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
+use tests.helpers.programs
+
+use .scopes
+
+type Rules = .{ acquire: FuncId, factory: FuncId, dispose: FuncId, forbidden: Dict<Int, String> }
+
+fn acquisition(r: Rules, id: FuncId) Bool {
+  id == r.acquire or id == r.factory
+}
+
+fn check_value(r: Rules, a: Atom) Result<Void, String> {
+  case a {
+    .AGlobalFunc(id) => {
+      case r.forbidden.get(id.id) {
+        .Some(name) => return .Err("managed code cannot use ${name}"),
+        .None => {},
+      }
+      if r.acquisition(id) {
+        return .Err("factory requires a direct call")
+      }
+    },
+    _ => {},
+  }
+  .Ok
+}
+
+type Build = .{ next: Int, types: Dict<Int, MonoType> }
+
+fn fresh(b: Build) (LocalId, Build) {
+  id := b.next
+  b.types[id] = .Void
+  b.next = .inc()
+  (LocalId.{ id }, b)
+}
+
+// Diagnostic for a direct, dying result. No attempt to prove all escapes.
+fn returns(body: AnfExpr, x: LocalId) Bool {
+  body == .Atom(.ALocal(x)) or body == .Return(.Some(.ALocal(x)))
+}
+
+fn walk(r: Rules, body: AnfExpr, b: Build, discard: Bool) Result<(AnfExpr, Build), String> {
+  bindings: Vector<Binding> = []
+  for true {
+    case body {
+      .Let(x, op, sp, rest) => {
+        body = rest
+        register := false
+        values := op_atoms(op)
+        case op {
+          .ACall(.AGlobalFunc(id), args) => if r.acquisition(id) {
+            register = true
+            values = args
+          },
+          .AIf(test, yes, no) => {
+            (left, next) := try r.walk(yes, b, false)
+            (right, last) := try r.walk(no, next, false)
+            b = last
+            op = .AIf(test, left, right)
+          },
+          .AMatch(subject, arms) => {
+            for arm, i in arms {
+              (inner, next) := try r.walk(arm.body, b, false)
+              b = next
+              arms[i].body = inner
+            }
+            op = .AMatch(subject, arms)
+          },
+          .ALoop(loop_body) => {
+            (inner, next) := try r.walk(loop_body, b, true)
+            b = next
+            op = .ALoop(inner)
+          },
+          .ADefer(deferred) => {
+            (inner, next) := try r.walk(deferred, b, true)
+            b = next
+            op = .ADefer(inner)
+          },
+          .AMakeClosure(id, _) => {
+            _ := try r.check_value(.AGlobalFunc(id))
+          },
+          _ => {},
+        }
+        for a in values {
+          _ := try r.check_value(a)
+        }
+        bindings = .append(.{ local: x, op, sp })
+        if register {
+          if discard and rest == .Atom(.ALocal(x)) {
+            body = .Atom(.ALitVoid)
+          } else if returns(rest, x) {
+            return .Err("local acquisition expires at exit")
+          }
+          (call, next) := b.fresh()
+          (action, last) := next.fresh()
+          b = last
+          cleanup := AnfExpr.Let(
+            call,
+            .ACall(.AGlobalFunc(r.dispose), [.ALocal(x)]),
+            sp,
+            .Atom(.ALitVoid),
+          )
+          bindings = .append(.{ local: action, op: .ADefer(cleanup), sp })
+        }
+      },
+      .Atom(a) => {
+        _ := try r.check_value(a)
+        break
+      },
+      .Return(.Some(a)) => {
+        _ := try r.check_value(a)
+        break
+      },
+      .Break(.Some(a)) => {
+        _ := try r.check_value(a)
+        break
+      },
+      _ => break,
+    }
+  }
+  .Ok((bind_all(bindings, body), b))
+}
+
+fn rewrite(r: Rules, f: AnfFunctionDef) Result<AnfFunctionDef, String> {
+  if f.func_id == r.factory {
+    case f.body {
+      .Let(x, .ACall(.AGlobalFunc(id), args), _, rest) => if id == r.acquire and returns(rest, x) {
+        for a in args {
+          _ := try r.check_value(a)
+        }
+        return .Ok(f)
+      },
+      _ => {},
+    }
+    return .Err("factory must directly return provider acquisition")
+  }
+  (body, b) := try r.walk(f.body, .{ next: next_local_id(f), types: f.op_result_mono }, false)
+  f.body = body
+  f.op_result_mono = b.types
+  .Ok(f)
+}
+
+fn lower(m: AnfModule) Result<AnfModule, String> {
+  ids: Dict<String, FuncId> = Dict.new()
+  forbidden: Dict<Int, String> = Dict.new()
+  for f in m.functions {
+    ids[f.name] = f.func_id
+    if ["provider::dispose", "provider::consume", "provider::reserve"].contains(f.name) {
+      forbidden[f.func_id.id] = f.name
+    }
+  }
+  r := Rules.{
+    acquire: ids.get("provider::acquire").unwrap(),
+    factory: ids.get("strict_helpers::fresh").unwrap(),
+    dispose: ids.get("provider::dispose").unwrap(),
+    forbidden,
+  }
+  for f, i in m.functions {
+    if f.name.starts_with("strict_helpers::") or f.name.starts_with("input::") {
+      m.functions[i] = try r
+        .rewrite(f)
+        .map_err(fn(e) {
+          "${f.name} ${e}"
+        })
+    }
+  }
+  .Ok(m)
+}
+
+fn build(known: cache.Store, helpers: String, expected: String) Result<cache.Store, String> {
+  root := "/strict_resource_trial"
+  ov := overlay.empty()
+  for name in ["input", "provider", "strict_helpers"] {
+    text := case name {
+      "strict_helpers" => helpers,
+      // Keep the disposer through specialization even in a borrow-only guest.
+      "provider" => fs.read_text("experiments/resources/boot/provider.tw").unwrap()
+        + "\n_ := dispose\n",
+      _ => fs.read_text("experiments/resources/boot/strict_input.tw").unwrap(),
+    }
+    ov = .put(
+      .{
+        identity: identity.from_path("${root}/${name}.tw"),
+        text: scopes.preserve(text),
+        version: .None,
+      },
+    )
+  }
+  base := analyze.with_base_env(known)
+  state := analyze.new_state(base.env, base.store, ov, root).with_tests(.LeftOut)
+  lowered := try module_compiler
+    .lower_and_keep(identity.from_path("${root}/input.tw"), state, .Wasm)
+    .map_err(fn(_) {
+      "fixture compilation failed for ${expected}"
+    })
+  forms := lowered.modules.compile_forms()
+  a := forms.artifacts
+  case lower(forms.anf) {
+    .Err(e) => {
+      if e != expected {
+        return .Err("expected '${expected}', got '${e}'")
+      }
+      println("rejected ${e}")
+    },
+    .Ok(checked) => {
+      if expected != "" {
+        return .Err("missing rejection ${expected}")
+      }
+      held := module_vars.hold_module_variables(checked, a.builtins)
+      for optimize in [false, true] {
+        m := held
+        if optimize {
+          m = pipeline.optimize_with_records(pipeline.optimize_module(m), a.env, a.builtins)
+        } else {
+          m.functions = defer_elim.eliminate_defers(m.functions)
+        }
+        a.opt = dce_funcs.sweep_dead_functions(m)
+        if proc.run_wasm(programs.emit_wasm(a), ["strict"], "") != 0 {
+          return .Err("guest failed")
+        }
+      }
+    },
+  }
+  .Ok(lowered.store)
+}
+
+fn run() Result<Void, String> {
+  original := fs.read_text("experiments/resources/boot/strict_helpers.tw").unwrap()
+  store := try build(programs.prelude, original, "")
+  for (before, after, expected) in [
+    (
+      "r.inspect()",
+      "f := r.dispose\n  f()",
+      "strict_helpers::read.fn1 managed code cannot use provider::dispose",
+    ),
+    ("r.inspect()", "r.dispose()", "strict_helpers::read managed code cannot use provider::dispose"),
+    (
+      "r.prefix(n)",
+      "r.reserve(n)",
+      "strict_helpers::policy managed code cannot use provider::reserve",
+    ),
+    (
+      "r.prefix(n)",
+      "provider.acquire(n)",
+      "strict_helpers::policy local acquisition expires at exit",
+    ),
+    (
+      "r.inspect()",
+      "f := provider.dispose\n  f(r)",
+      "strict_helpers::read managed code cannot use provider::dispose",
+    ),
+    (
+      "r.inspect()",
+      "f := fn() { r.dispose() }\n  f()",
+      "strict_helpers::read.fn1 managed code cannot use provider::dispose",
+    ),
+    (
+      "r.inspect()",
+      "f := provider.acquire\n  f(7).inspect()",
+      "strict_helpers::read factory requires a direct call",
+    ),
+    (
+      "r.inspect()",
+      "defer r.dispose()",
+      "strict_helpers::read managed code cannot use provider::dispose",
+    ),
+    (
+      "provider.acquire(n)",
+      "provider.acquire(n).prefix(n)",
+      "strict_helpers::fresh factory must directly return provider acquisition",
+    ),
+  ] {
+    _ := try build(store, original.replace(before, after), expected)
+  }
+  .Ok
+}
+
+case run() {
+  .Err(e) => error(e),
+  .Ok(_) => println("strict trial passed"),
+}

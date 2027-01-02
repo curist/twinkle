@@ -1,0 +1,24 @@
+// Only fresh is registered as a forwarding factory by the driver.
+use .provider
+use .provider.{Region}
+
+pub fn fresh(n: Int) Region {
+  provider.acquire(n)
+}
+
+pub fn read(r: Region) {
+  r.inspect()
+}
+
+pub fn policy(r: Region, n: Int) Region {
+  r.prefix(n)
+}
+
+fn identity<T>(x: T) T {
+  x
+}
+
+// The checker catches only direct returns. The token catches this escape.
+pub fn hidden(n: Int) Region {
+  identity(provider.acquire(n))
+}
