@@ -680,6 +680,40 @@ fn test_other_types_are_an_error() Result<Void, String> {
   )
 }
 
+// Math functions that only a program declares have versions in C too, also those that the prelude does as intrinsics.
+fn test_program_math_functions_exist_in_c() Result<Void, String> {
+  source :=
+    \\extern Math {
+    \\  fn abs(x: Float) Float
+    \\  fn ceil(x: Float) Float
+    \\  fn clz32(x: Float) Float
+    \\  fn floor(x: Float) Float
+    \\  fn max(a: Float, b: Float) Float
+    \\  fn min(a: Float, b: Float) Float
+    \\  fn round(x: Float) Float
+    \\  fn sqrt(x: Float) Float
+    \\  fn trunc(x: Float) Float
+    \\}
+    \\xs := [Math.abs(-1.5), Math.ceil(1.2), Math.clz32(8.0), Math.floor(1.8), Math.max(1.0, 2.0), Math.min(1.0, 2.0), Math.round(1.5), Math.sqrt(9.0), Math.trunc(-1.8)]
+    \\println(xs.len())
+  c := try c_of(programs.link(try programs.compile_native(source)))
+  for name in ["abs", "ceil", "clz32", "floor", "max", "min", "round", "sqrt", "trunc"] {
+    try assert.str_contains(c, "host_Math_${name}(")
+  }
+
+  // Wrong types still say what C has.
+  wrong :=
+    \\extern Math {
+    \\  fn floor(x: Int) Int
+    \\}
+    \\println(Math.floor(2))
+  try assert.equal(
+    c_of(programs.link(try programs.compile_native(wrong))),
+    .Err("the host function `Math.floor` is declared as (Int) Int, and it is (Float) Float"),
+  )
+  .Ok
+}
+
 fn test_a_program() Result<Void, String> {
   artifacts := try programs.compile_native("println(\"hello\")\n")
   c := try c_of(programs.link(artifacts))
@@ -989,6 +1023,7 @@ pub fn suite() runner.Suite {
     .test("the missing client is named once", test_the_missing_client_is_named_once)
     .test("host functions have types", test_host_functions_have_types)
     .test("host functions with other types are an error", test_other_types_are_an_error)
+    .test("program-declared Math functions exist in C", test_program_math_functions_exist_in_c)
     .test("calls that reach outside", test_calls_that_reach_outside)
     .test("harmless functions exist", test_harmless_functions_exist)
     .test("where a program with tests begins", test_where_tests_begin)

@@ -49,7 +49,6 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 - `store.clean` looks at the whole store, and the keys of the store do not know the SDK or the settings of clang.
 - Waking 50,000 tasks takes longer than in Go.
 - Threads wait for the lock of the heap for a good part of a long run, since each visit gives only one small block. Larger ones were not measured yet.
-- Functions of `extern Math` that a program declares itself do not exist natively.
 - `==` of strings on V8 with the loop of `<`: faster from 8 bytes on, slower for shorter ones and for those that differ at once. Not taken over. [native-speed.md](native-speed.md) has the numbers.
 - Adding pieces to a string is 5% to 8% slower on V8 than in 0.23.0, since V8 no longer puts one function in place. Left as it is: a fix would depend on limits inside of V8.
 - A lint for a `Bool` argument without its name could follow, once our own code uses names.

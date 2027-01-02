@@ -1,0 +1,51 @@
+// Functions of `extern Math` that a program declares itself. Abs, ceil, floor, round,
+// sqrt, trunc, min, max and clz32 are intrinsics on `Float`, so the prelude does not
+// declare them in its `extern Math` block.
+
+extern Math {
+  fn abs(x: Float) Float
+  fn ceil(x: Float) Float
+  fn clz32(x: Float) Float
+  fn floor(x: Float) Float
+  fn max(a: Float, b: Float) Float
+  fn min(a: Float, b: Float) Float
+  fn round(x: Float) Float
+  fn sqrt(x: Float) Float
+  fn trunc(x: Float) Float
+}
+
+infinity := 1.0 / 0.0
+nan := infinity - infinity
+
+// Which bits a calculated NaN has is up to the processor.
+fn bits(x: Float) Int {
+  if x.is_nan() {
+    0
+  } else {
+    x.bits()
+  }
+}
+
+texts := "0 -0 1 -1 0.1 -0.1 0.5 -0.5 1.5 -1.5 2.5 -2.5 3.7 -3.7 0.49999999999999994 -0.49999999999999994 4503599627370495.5 -4503599627370495.5 4503599627370496 -4503599627370496 4294967295 4294967296 4294967297 18446744073709551616 1e300 -1e300"
+
+numbers := texts
+  .split(" ")
+  .map(fn(s) { Float.from_string(s).unwrap() })
+  .concat([infinity, -infinity, nan])
+
+for a in numbers {
+  println(
+    "${a}: ${bits(Math.abs(a))} ${bits(Math.ceil(a))} ${bits(Math.floor(a))} ${bits(Math.round(a))} ${bits(
+      Math.trunc(a),
+    )} ${bits(Math.sqrt(a))} ${Math.clz32(a).to_int()}",
+  )
+}
+
+pairs := [-2.5, -0.0, 0.0, 2.5, infinity, -infinity, nan]
+for a in pairs {
+  for b in pairs {
+    println(
+      "${a} ${b}: ${bits(Math.min(a, b))} ${bits(Math.max(a, b))} ${bits(a.min(b))} ${bits(a.max(b))}",
+    )
+  }
+}
