@@ -1,0 +1,38 @@
+use .collected_elements.{Elems, finish, main_for}
+
+main_for(Elems.{
+  name: "Vector<Int>",
+  make: fn(i: Int) Vector<Int> {
+    [i, i + 1]
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Vector<Int>) String {
+    "${x[0]} ${x[1]}"
+  },
+})
+main_for(Elems.{
+  name: "Vector<String>",
+  make: fn(i: Int) Vector<String> {
+    if i % 5 == 0 {
+      []
+    } else {
+      ["${i}"]
+    }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Vector<String>) String { x.join(",") },
+})
+main_for(Elems.{
+  name: "Dict<Int, Int>",
+  make: fn(i: Int) Dict<Int, Int> {
+    d: Dict<Int, Int> = Dict.new()
+    d[i] = i * 2
+    d
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Dict<Int, Int>) String {
+    "${x.get(x.keys()[0]).unwrap()}"
+  },
+})
+
+finish()

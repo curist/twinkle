@@ -141,8 +141,19 @@ test "continue in every place" {
   try assert_leaves(["{ continue }", "(cond { !always => return 7, _ => { continue } })"], 2, 9)
 }
 
-test "a call that never returns in every place" {
+test "a call that never returns before other effects" {
+  try check_exit(false)
+}
+
+test "a call that never returns after other effects" {
+  try check_exit(true)
+}
+
+fn check_exit(after_effects: Bool) Result<Void, String> {
   for place, k in places() {
+    if after_effects == place.before.is_empty() {
+      continue
+    }
     if place.before.contains("d") {
       continue
     }
@@ -156,6 +167,7 @@ test "a call that never returns in every place" {
       try assert.fail("place ${k}, ${place.code}: exit code ${code}")
     }
   }
+  .Ok
 }
 
 test "constant conditions" {

@@ -1,0 +1,30 @@
+use .collected_elements.{Elems, finish, main_for}
+
+main_for(Elems.{
+  name: "fn() Int",
+  make: fn(i: Int) fn() Int {
+    fn() { i * 3 }
+  },
+  same: fn(a, b) { a() == b() },
+  text: fn(x: fn() Int) String {
+    "${x()}"
+  },
+})
+main_for(Elems.{
+  name: "Void",
+  make: fn(i: Int) Void {
+    {}
+  },
+  same: fn(a, b) { true },
+  text: fn(x: Void) String { "void" },
+})
+main_for(Elems.{
+  name: "Cell<Int>",
+  make: fn(i: Int) Cell<Int> { Cell.new(i) },
+  same: fn(a, b) { a.get() == b.get() },
+  text: fn(x: Cell<Int>) String {
+    "${x.get()}"
+  },
+})
+
+finish()

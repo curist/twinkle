@@ -351,6 +351,9 @@ test "the body of a generic function gives its result type" {
   try assert_generic("fn make<A>(x: A) { case one { 5 => .None, _ => Option.Some(x) } }")
   try assert_generic("fn make<A>(x: A) { if one > 0 { Option.Some(x) } else { .None } }")
   try assert_generic("fn make<A>(x: A) { if one > 0 { return .Some(x) }\n Option.None }")
+}
+
+test "a generic result follows calls to other functions" {
   try assert_generic(
     "fn make<A>(x: A) { again(x, 2) }\nfn again<B>(x: B, n: Int) { if n == 0 { Option.Some(x) } else { again(x, n - 1) } }",
   )

@@ -40,24 +40,37 @@ fn with_constants(a: Int, b: Int) Vector<String> {
   })
 }
 
-test "operators with constants" {
-  constants := [
-    0,
-    1,
-    -1,
-    2,
-    -2,
-    3,
-    1 << 31,
-    1 << 32,
-    -(1 << 32),
-    3037000500,
-    1 << 62,
-    -(1 << 62),
-    largest,
-    smallest,
-  ]
-  calls := constants.flat_map(fn(a) {
+constants := [
+  0,
+  1,
+  -1,
+  2,
+  -2,
+  3,
+  1 << 31,
+  1 << 32,
+  -(1 << 32),
+  3037000500,
+  1 << 62,
+  -(1 << 62),
+  largest,
+  smallest,
+]
+
+test "operators with small left operands" {
+  try check_constants(constants.take(6))
+}
+
+test "operators with wide left operands" {
+  try check_constants(constants.drop(6).take(4))
+}
+
+test "operators with extreme left operands" {
+  try check_constants(constants.drop(10))
+}
+
+fn check_constants(left: Vector<Int>) Result<Void, String> {
+  calls := left.flat_map(fn(a) {
     constants.flat_map(fn(b) { with_constants(a, b) })
   })
 
@@ -79,7 +92,7 @@ test "operators with constants" {
     \\  }
     \\}
     \\
-  try ends_with_0(codegen_harness.run_exit_code("${start}${parts.join("\n")}\nproc.exit(0)"))
+  ends_with_0(codegen_harness.run_exit_code("${start}${parts.join("\n")}\nproc.exit(0)"))
 }
 
 // The program itself ends with an error, also where its result is a constant that nobody reads.

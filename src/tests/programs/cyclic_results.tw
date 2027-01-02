@@ -101,13 +101,18 @@ fn assert_arrives(d: String, b: String, a: String, body: String, expected: Int) 
   .Ok
 }
 
-test "valid uses" {
-  for (a, b, body) in [
+test "values from a cycle" {
+  try check_uses([
     ("pub fn w() { b.name() }", "pub fn name() { \"bob\" }", "a.w().len() + 6"),
     ("pub fn w() String { b.name() }", "pub fn name() { \"bob\" }", "a.w().len() + 6"),
     ("pub fn w() { [b.name()] }", "pub fn name() { \"bob\" }", "a.w()[0].len() + 6"),
     ("pub fn w() { b.xs().append(2) }", "pub fn xs() { [7] }", "a.w()[0] + a.w()[1]"),
     ("pub fn w() { b.mk().n }", "pub type P = .{ n: Int }\npub fn mk() { P.{ n: 9 } }", "a.w()"),
+  ])
+}
+
+test "functions from a cycle" {
+  try check_uses([
     // The function as a value.
     ("pub fn w() { f := b.name\n f().len() }", "pub fn name() { \"bob\" }", "a.w() + 6"),
     ("pub fn w() { b.f }", "pub fn f() { 9 }", "a.w()()"),
@@ -128,7 +133,11 @@ test "valid uses" {
       "pub fn fail(n: Int) { if n == 0 { error(\"no\") } else { a.w(n - 1) } }",
       "a.first([7]) + a.first([\"ab\"]).len()",
     ),
-  ] {
+  ])
+}
+
+fn check_uses(cases: Vector<(String, String, String)>) Result<Void, String> {
+  for (a, b, body) in cases {
     one := ("a", "use b\n${a}\npub fn z() Int { 1 }\n")
     other := ("b", "use a\n${b}\npub fn y() Int { a.z() }\n")
 
@@ -147,6 +156,7 @@ test "valid uses" {
       9,
     )
   }
+  .Ok
 }
 
 // The type comes from the last of several modules, imported by name or under another one.
@@ -253,9 +263,10 @@ test "a changed dependency of another module" {
   }
 }
 
-test "methods arrive with a type" {
-  d := "pub type D = .{ n: Int, tag: Int }\npub fn mk() { D.{ n: 4, tag: 1 } }\npub fn get(d: D) { d.n * 2 }\npub fn next(d: D) { D.{ n: d.n, tag: d.tag + 1 } }"
+with_methods := "pub type D = .{ n: Int, tag: Int }\npub fn mk() { D.{ n: 4, tag: 1 } }\npub fn get(d: D) { d.n * 2 }\npub fn next(d: D) { D.{ n: d.n, tag: d.tag + 1 } }"
 
+test "methods arrive with plain and wrapped results" {
+  d := with_methods
   for (b, a) in [
     ("pub fn mk() { d.mk() }", "pub fn g() { b.mk().get() }"),
     ("pub fn mk() d.D { d.mk() }", "pub fn g() Int { b.mk().next().get() }"),
@@ -264,10 +275,26 @@ test "methods arrive with a type" {
       "pub fn mk() { Option.Some(d.mk()) }",
       "pub fn g() { case b.mk() { .Some(x) => x.get(), .None => 0 } }",
     ),
+  ] {
+    try assert_arrives(d, b, a, "a.g()", 8)
+  }
+}
+
+test "methods arrive through fields and closures" {
+  d := with_methods
+  for (b, a) in [
     ("pub type R<T> = .{ d: T }\npub fn mk() { R.{ d: d.mk() } }", "pub fn g() { b.mk().d.get() }"),
     ("pub fn mk() { (1, d.mk()) }", "pub fn g() { b.mk()._1.get() }"),
     ("pub fn mk() { fn() { d.mk() } }", "pub fn g() { f := b.mk()\n f().get() }"),
     ("pub fn mk() { fn(f: fn(d.D) Int) { f(d.mk()) } }", "pub fn g() { b.mk()(fn(x) { x.get() }) }"),
+  ] {
+    try assert_arrives(d, b, a, "a.g()", 8)
+  }
+}
+
+test "methods arrive across module boundaries" {
+  d := with_methods
+  for (b, a) in [
     // The module has a type and a function with the same names.
     (
       "pub fn mk() { d.mk() }",

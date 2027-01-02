@@ -1,0 +1,66 @@
+use .collected_elements.{Elems, finish, main_for}
+
+main_for(Elems.{
+  name: "Int?",
+  make: fn(i: Int) Int? {
+    if i % 4 == 0 {
+      .None
+    } else {
+      .Some(i)
+    }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Int?) String {
+    case x {
+      .Some(k) => "some ${k}",
+      .None => "none",
+    }
+  },
+})
+main_for(Elems.{
+  name: "String?",
+  make: fn(i: Int) String? {
+    if i % 4 == 0 {
+      .None
+    } else {
+      .Some("${i}")
+    }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: String?) String {
+    case x {
+      .Some(k) => "some ${k}",
+      .None => "none",
+    }
+  },
+})
+main_for(Elems.{
+  name: "Result",
+  make: fn(i: Int) Result<Int, String> {
+    if i % 4 == 0 {
+      .Err("${i}")
+    } else {
+      .Ok(i)
+    }
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: Result<Int, String>) String {
+    case x {
+      .Ok(k) => "ok ${k}",
+      .Err(k) => "err ${k}",
+    }
+  },
+})
+main_for(Elems.{
+  name: "(Int, String)",
+  make: fn(i: Int) (Int, String) {
+    (i, "t${i}")
+  },
+  same: fn(a, b) { a == b },
+  text: fn(x: (Int, String)) String {
+    (a, b) := x
+    "${a} ${b}"
+  },
+})
+
+finish()
