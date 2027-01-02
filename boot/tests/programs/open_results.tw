@@ -47,15 +47,26 @@ fn assert_everywhere(functions: Vector<String>, uses: String, expected: Int) Res
   one := "one := [1]"
   helpers := functions.join("\n")
   reversed := functions.reverse().join("\n")
-
-  for name in ["A", "B"] {
-    for order in [
+  orders := if functions.len() <= 1 {
+    // Reversed is the same here, so that order would be tried twice.
+    [[one, helpers, uses], [helpers, one, uses], [uses, one, helpers], [reversed, uses, one]]
+  } else {
+    [
       [one, helpers, uses],
       [helpers, one, uses],
       [uses, one, helpers],
       [uses, one, reversed],
       [reversed, uses, one],
-    ] {
+    ]
+  }
+  names := if "${helpers}${uses}".contains("@") {
+    ["A", "B"]
+  } else {
+    ["A"]
+  }
+
+  for name in names {
+    for order in orders {
       source := order.join("\n").replace("@", name)
       try assert_exits("${source}\nfn run() Int { result() }\nproc.exit(run())\n", expected)
     }
@@ -107,27 +118,61 @@ fn chain(count: Int) String {
   functions.join("\n")
 }
 
-test "each use has its own type" {
-  for (functions, call) in stacks() {
-    at_int := call.replace("(x", "(4")
-    at_string := call.replace("(x", "(\"s\"")
+fn each_use_has_its_own_type(functions: Vector<String>, call: String) Result<Void, String> {
+  at_int := call.replace("(x", "(4")
+  at_string := call.replace("(x", "(\"s\"")
 
-    for uses in [
-      "fn all<A>(x: A) Vector<A> { ${call} }\nfn result() Int { all(1).append(7)[0] + all(\"s\").append(\"ab\")[0].len() }",
-      "fn all<C>(x: C) Vector<C> { s := ${call}\n s = .append(x)\n s }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
-      "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
-      "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }",
-    ] {
-      try assert_everywhere(functions, uses, 9)
-    }
-
-    // These run at once, so the value that a helper reads has to come first.
-    helpers := functions.join("\n").replace("@", "A")
-    values := "xs: Vector<Int> = ${at_int}\nys: Vector<String> = ${at_string}\nfn result() Int { xs.append(7)[0] + ys.append(\"ab\")[0].len() }"
-    end := "proc.exit(result())\n"
-    try assert_exits("one := [1]\n${helpers}\n${values}\n${end}", 9)
-    try assert_exits("one := [1]\n${values}\n${helpers}\n${end}", 9)
+  for uses in [
+    "fn all<A>(x: A) Vector<A> { ${call} }\nfn result() Int { all(1).append(7)[0] + all(\"s\").append(\"ab\")[0].len() }",
+    "fn all<C>(x: C) Vector<C> { s := ${call}\n s = .append(x)\n s }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
+    "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
+    "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }",
+  ] {
+    try assert_everywhere(functions, uses, 9)
   }
+
+  // These run at once, so the value that a helper reads has to come first.
+  helpers := functions.join("\n").replace("@", "A")
+  values := "xs: Vector<Int> = ${at_int}\nys: Vector<String> = ${at_string}\nfn result() Int { xs.append(7)[0] + ys.append(\"ab\")[0].len() }"
+  end := "proc.exit(result())\n"
+  try assert_exits("one := [1]\n${helpers}\n${values}\n${end}", 9)
+  try assert_exits("one := [1]\n${values}\n${helpers}\n${end}", 9)
+  .Ok
+}
+
+test "each use has its own type: a helper that makes an empty vector" {
+  pair := stacks()[0]
+  try each_use_has_its_own_type(pair._0, pair._1)
+}
+
+test "each use has its own type: a helper that takes a value" {
+  pair := stacks()[1]
+  try each_use_has_its_own_type(pair._0, pair._1)
+}
+
+test "each use has its own type: a helper with a statement and a value" {
+  pair := stacks()[2]
+  try each_use_has_its_own_type(pair._0, pair._1)
+}
+
+test "each use has its own type: a helper that reads a value" {
+  pair := stacks()[3]
+  try each_use_has_its_own_type(pair._0, pair._1)
+}
+
+test "each use has its own type: a helper that calls itself" {
+  pair := stacks()[4]
+  try each_use_has_its_own_type(pair._0, pair._1)
+}
+
+test "each use has its own type: helpers that call each other" {
+  pair := stacks()[5]
+  try each_use_has_its_own_type(pair._0, pair._1)
+}
+
+test "each use has its own type: helpers that call another helper last" {
+  pair := stacks()[6]
+  try each_use_has_its_own_type(pair._0, pair._1)
 }
 
 test "any part of a result can be open" {
