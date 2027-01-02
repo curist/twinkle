@@ -1,0 +1,94 @@
+// One task only. No callbacks or suspension inside an operation on raw storage.
+use @std.buffer
+use @std.buffer.{Buffer}
+
+type State = .{ buf: Buffer, used: Int }
+
+pub opaque type Writer = .{ current: Cell<State?>, trace: Trace }
+
+pub opaque type Prefix = .{ writer: Writer, limit: Int }
+
+// Trial instrumentation. Counts requested capacity, excluding GC objects.
+pub type Trace = .{ events: Cell<String>, live: Cell<Int>, peak: Cell<Int> }
+
+pub fn trace() Trace {
+  .{ events: Cell.new(""), live: Cell.new(0), peak: Cell.new(0) }
+}
+
+fn allocate(t: Trace, size: Int) Buffer {
+  b := buffer.new(size)
+  t.events.update(fn(old) { old + "+${size} " })
+  t.live.update(fn(old) { old + size })
+  t.peak.update(fn(old) { old.max(t.live.get()) })
+  b
+}
+
+fn release(t: Trace, b: Buffer) {
+  t.events.update(fn(old) { old + "-${b.len()} " })
+  t.live.update(fn(old) { old - b.len() })
+  b.free()
+}
+
+fn close(w: Writer) {
+  state := w.current.get().unwrap()
+  w.current.set(.None)
+  w.trace.release(state.buf)
+}
+
+pub fn with_writer<T>(t: Trace, work: fn(Writer) T) T {
+  state := State.{ buf: t.allocate(8), used: 0 }
+  w := Writer.{ current: Cell.new(.Some(state)), trace: t }
+  defer w.close()
+  work(w)
+}
+
+// Test hook to fail after copying, before publishing storage.
+pub fn attempt(w: Writer, x: Int, fail_growth: Bool) Result<Void, String> {
+  state := try w.current.get().ok_or("expired")
+  if x < 0 or x > 255 {
+    return .Err("invalid byte")
+  }
+  if state.used == state.buf.len() {
+    if state.used > 0x70000000 / 2 {
+      return .Err("too large")
+    }
+    next := w.trace.allocate(state.used * 2)
+
+    // Capacity starts at eight and doubles. Growth only copies a full buffer.
+    for i in 0..state.used / 8 {
+      next.set_i64(i * 8, state.buf.get_i64(i * 8))
+    }
+    if fail_growth {
+      w.trace.release(next)
+      return .Err("simulated failure")
+    }
+    w.trace.release(state.buf)
+    state.buf = next
+  }
+  state.buf.set_byte(state.used, x)
+  state.used = .inc()
+  w.current.set(.Some(state))
+  .Ok
+}
+
+pub fn emit(w: Writer, x: Int) Result<Void, String> {
+  w.attempt(x, false)
+}
+
+pub fn written(w: Writer) Prefix? {
+  state := try w.current.get()
+  .Some(.{ writer: w, limit: state.used })
+}
+
+pub fn read(p: Prefix, index: Int) Int? {
+  state := try p.writer.current.get()
+  if index < 0 or index >= p.limit {
+    return .None
+  }
+  .Some(state.buf.get_u8(index).to_int())
+}
+
+pub fn bytes(p: Prefix) Vector<Byte>? {
+  state := try p.writer.current.get()
+  .Some(state.buf.truncate(p.limit).to_bytes())
+}

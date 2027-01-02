@@ -1,0 +1,79 @@
+use .writer
+use .writer.{Prefix, Writer}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn encode(w: Writer) Result<Vector<Byte>, String> {
+  alias := w
+  for i in 0..257 {
+    try w.emit(i % 256)
+  }
+  .Ok(alias.written().unwrap().bytes().unwrap())
+}
+
+fn grow(w: Writer, after: fn() Void) {
+  for i in 0..8 {
+    _ := w.emit(i).unwrap()
+  }
+  view := w.written().unwrap()
+  case w.attempt(8, true) {
+    .Ok => error("expected failure"),
+    .Err(e) => check(e == "simulated failure", e),
+  }
+  check(view.read(7) == .Some(7) and w.written().unwrap().read(8).is_none(), "rollback")
+  after()
+  check(view.read(7) == .Some(7) and view.read(8).is_none(), "fixed prefix across callback")
+  check(w.written().unwrap().read(8) == .Some(8), "alias did not append")
+}
+
+fn fail(w: Writer) Result<Void, String> {
+  for i in 0..9 {
+    try w.emit(i)
+  }
+  try w.emit(-1)
+  .Ok
+}
+
+t := writer.trace()
+xs := t.with_writer(encode).unwrap()
+check(xs.len() == 257, "length")
+for x, i in xs {
+  check(x.to_int() == i % 256, "byte")
+}
+check(t.live.get() == 0 and t.peak.get() == 768, "capacity")
+check(
+  t.events.get() == "+8 +16 -8 +32 -16 +64 -32 +128 -64 +256 -128 +512 -256 -512 ",
+  t.events.get(),
+)
+println("${t.events.get()}peak=${t.peak.get()} live=${t.live.get()}")
+
+retry := writer.trace()
+escaped: Cell<Writer?> = Cell.new(.None)
+old: Prefix = retry.with_writer(fn(w) {
+  escaped.set(.Some(w))
+  grow(
+    w,
+    fn() {
+      _ := w.emit(8).unwrap()
+    },
+  )
+  w.written().unwrap()
+})
+check(retry.live.get() == 0 and retry.events.get() == "+8 +16 -16 +16 -8 -16 ", retry.events.get())
+check(old.read(0).is_none() and old.bytes().is_none(), "stale prefix")
+case escaped.get().unwrap().emit(9) {
+  .Ok => error("stale write"),
+  .Err(e) => check(e == "expired", e),
+}
+
+failed := writer.trace()
+case failed.with_writer(fail) {
+  .Ok => error("expected failure"),
+  .Err(e) => check(e == "invalid byte", e),
+}
+check(failed.live.get() == 0 and failed.events.get() == "+8 +16 -8 -16 ", failed.events.get())
+println("writer passed")
