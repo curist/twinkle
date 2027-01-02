@@ -21,7 +21,15 @@ use compiler.codegen.native.ssa.{BlockId}
 type Writing = .{ words: Vector<Int>, fixups: Vector<Fixup>, calls: Vector<(Int, At)>, span: At }
 
 /// `outgoing` is how many bytes the arguments for others need. The places of the allocator are behind them.
-type Frame = .{ name: String, outgoing: Int, slots: Int, saved: Vector<Real>, exists: Bool }
+/// A packed frame puts its saved registers first and takes the whole frame with one store of the first pair.
+type Frame = .{
+  name: String,
+  outgoing: Int,
+  slots: Int,
+  saved: Vector<Real>,
+  exists: Bool,
+  packed: Bool,
+}
 
 pub fn encode(f: Allocated<Instruction>) Piece {
   frame := frame_of(f)
@@ -59,7 +67,9 @@ pub fn encode(f: Allocated<Instruction>) Piece {
     fixups: w.fixups,
     calls: w.calls,
     // Behind the instruction that changes the frame pointer. A function that only ends the program can begin with a frame for that.
-    frame: if frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame {
+    frame: if frame.packed {
+      12
+    } else if frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame {
       8
     } else {
       0
@@ -410,7 +420,11 @@ longest_frame := 32752
 
 /// Where a place of the allocator is, in steps of 8 bytes from the stack pointer.
 fn place(frame: Frame, slot: Int) Int {
-  frame.outgoing / 8 + slot
+  if frame.packed {
+    frame.saved.len() + slot
+  } else {
+    frame.outgoing / 8 + slot
+  }
 }
 
 fn size(frame: Frame) Int {
@@ -460,12 +474,18 @@ fn frame_of(f: Allocated<Instruction>) Frame {
   } else {
     []
   }
+  size := outgoing + 8 * (f.slots + saved.len() + 1) / 16 * 16
+
+  // A pair of registers can take the frame off the stack in one instruction, if the frame is close enough.
+  packed := outgoing == 0
+    and saved.len() >= 2 and saved[0].class == saved[1].class and size + 16 <= 496
   .{
     name: f.name,
     outgoing,
     slots: f.slots,
     saved,
     exists: calls or outgoing > 0 or f.slots > 0 or saved.len() > 0,
+    packed,
   }
 }
 
@@ -483,9 +503,24 @@ fn change_stack_pointer(change: Int, size: Int) Vector<Int> {
   out
 }
 
+fn add_frame_pointer(offset: Int) Int {
+  // add x29, sp, #offset
+  0x910003FD | offset << 10
+}
+
 fn enter(frame: Frame) Vector<Int> {
   if !frame.exists {
     return []
+  }
+  if frame.packed {
+    slots := (frame.size() + 16) / 8
+    pair := frame.size() / 8
+
+    // stp saved0, saved1, [sp, #-total]! ; rest ; stp x29, x30, [sp, #pair] ; add x29, sp, #pair
+    return [store_pair_before(frame.saved[0], frame.saved[1], slots)]
+      .concat(save_packed_rest(frame))
+      .append(store_pair(general(29), general(30), pair))
+      .append(add_frame_pointer(pair * 8))
   }
 
   // stp x29, x30, [sp, #-16]! ; mov x29, sp
@@ -531,10 +566,53 @@ fn save_registers(frame: Frame) Vector<Int> {
   out
 }
 
+/// The saved registers behind the pair that takes the frame, in a packed frame.
+fn save_packed_rest(frame: Frame) Vector<Int> {
+  out: Vector<Int> = []
+  at := 2
+  for at < frame.saved.len() {
+    r := frame.saved[at]
+    if at + 1 < frame.saved.len() and r.class == frame.saved[at + 1].class and at <= 63 {
+      out = .append(store_pair(r, frame.saved[at + 1], at))
+      at = at + 2
+    } else {
+      out = .append(store(r, at))
+      at = .inc()
+    }
+  }
+  out
+}
+
+fn load_packed_rest(frame: Frame) Vector<Int> {
+  out: Vector<Int> = []
+  at := 2
+  for at < frame.saved.len() {
+    r := frame.saved[at]
+    if at + 1 < frame.saved.len() and r.class == frame.saved[at + 1].class and at <= 63 {
+      out = .append(load_pair(at, r, frame.saved[at + 1]))
+      at = at + 2
+    } else {
+      out = .append(load(at, r))
+      at = .inc()
+    }
+  }
+  out
+}
+
 /// Also takes the arguments off the stack that the function got there.
 fn leave(frame: Frame, got: Int) Vector<Int> {
   if !frame.exists {
     return change_stack_pointer(add_to_stack_pointer, got)
+  }
+  if frame.packed {
+    slots := (frame.size() + 16) / 8
+    pair := frame.size() / 8
+
+    // rest ; ldp x29, x30, [sp, #pair] ; ldp saved0, saved1, [sp], #total
+    return load_packed_rest(frame)
+      .append(load_pair(pair, general(29), general(30)))
+      .append(load_pair_after(slots, frame.saved[0], frame.saved[1]))
+      .concat(change_stack_pointer(add_to_stack_pointer, got))
   }
   load_saved(frame)
     .concat(change_stack_pointer(add_to_stack_pointer, frame.size()))
@@ -677,6 +755,30 @@ pub fn load_pair(slot: Int, a: Real, b: Real) Int {
     .Floating => 0x6D400000,
   }
   base | slot << 15 | b.number << 10 | 31 << 5 | a.number
+}
+
+/// Stores a pair below the stack pointer and moves it down by `slots` steps of 8 bytes.
+fn store_pair_before(a: Real, b: Real, slots: Int) Int {
+  if a.class != b.class or slots < 1 or slots > 64 {
+    error("internal: no pair of registers like ${a.number} and ${b.number} before ${slots}")
+  }
+  base := case a.class {
+    .General => 0xA9800000,
+    .Floating => 0x6D800000,
+  }
+  base | 128 - slots << 15 | b.number << 10 | 31 << 5 | a.number
+}
+
+/// Loads a pair at the stack pointer and moves it up by `slots` steps of 8 bytes.
+fn load_pair_after(slots: Int, a: Real, b: Real) Int {
+  if a.class != b.class or slots < 1 or slots > 63 {
+    error("internal: no pair of registers like ${a.number} and ${b.number} after ${slots}")
+  }
+  base := case a.class {
+    .General => 0xA8C00000,
+    .Floating => 0x6CC00000,
+  }
+  base | slots << 15 | b.number << 10 | 31 << 5 | a.number
 }
 
 pub fn copy(from: Real, to: Real) Int {

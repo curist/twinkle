@@ -242,3 +242,11 @@ f100043f subs xzr, x1, #1
 fa427021 ccmp x1, x2, #1, vc
 fa426020 ccmp x1, x2, #0, vs
 540000e7 b.vc #28
+a9be53f3 stp x19, x20, [sp, #-32]!
+a90153f3 stp x19, x20, [sp, #16]
+a8c253f3 ldp x19, x20, [sp], #32
+a9017bfd stp x29, x30, [sp, #16]
+a9417bfd ldp x29, x30, [sp, #16]
+910043fd add x29, sp, #16
+6dbe27e8 stp d8, d9, [sp, #-32]!
+6cc227e8 ldp d8, d9, [sp], #32

@@ -545,15 +545,13 @@ paired_saves: Allocated<Instruction> = .{
 }
 
 paired_saves_text: Vector<String> = [
-  "stp x29, x30, [sp, #-16]!",
-  "mov x29, sp",
-  "sub sp, sp, #16",
-  "stp x19, x20, [sp]",
+  "stp x19, x20, [sp, #-32]!",
+  "stp x29, x30, [sp, #16]",
+  "add x29, sp, #16",
   "movz x19, #1",
   "movz x20, #2",
-  "ldp x19, x20, [sp]",
-  "add sp, sp, #16",
-  "ldp x29, x30, [sp], #16",
+  "ldp x29, x30, [sp, #16]",
+  "ldp x19, x20, [sp], #32",
   "ret",
 ]
 
