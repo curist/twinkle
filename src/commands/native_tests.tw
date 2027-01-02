@@ -1,0 +1,175 @@
+//! Tests as native programs. All test blocks of a project are one program, which runs from memory or stays in the store, like that of `twk run`. It starts
+//! once and splits into a process for each test, as many at a time as there are processors (`src/runtime/c/twinkle_tests.h`).
+//! Their results come as they end, and leave here in the order of the tests.
+
+use commands.build.{Compiled, native_program}
+use commands.from_memory.{image_of}
+use commands.test_outcome.{Event, Interruption, Outcome, lost, outcome}
+use commands.way_to_run.{way_of}
+use compiler.codegen.starts.{Starts}
+use compiler.pipeline
+use compiler.test_blocks.{Chosen}
+use lib.argparse.app.{ParseResult}
+
+extern twinkle_runtime {
+  // Starts a program with tests: its path, and its arguments, which begin with a name. The failure, or "".
+  fn start_tests(program: String, argv: Vector<String>) String
+  // The same in a new start of this `twk`, which runs the image in place of its own program.
+  fn start_tests_from_memory(image: Vector<Byte>, argv: Vector<String>) String
+  // Waits for the next one that ends: its number, and the parts for `outcome`. If it was interrupted, its number and where it was. After the last one, an
+  // empty text, and the exit code of the program.
+  fn next_result() Vector<String>
+}
+
+type Next = {
+  Ended(Int, Outcome),
+  // With what it said about where it was.
+  Interrupted(Int, String),
+  // There are no more, and the program has ended with this code.
+  NoMore(Int),
+}
+
+fn next() Next {
+  parts := twinkle_runtime.next_result()
+  number := fn(text: String) { Int.from_string(text).unwrap() }
+  cond {
+    parts[0] == "" => .NoMore(number(parts[1])),
+    parts.len() == 2 => .Interrupted(number(parts[0]), parts[1].trim_end()),
+    _ => {
+      went := outcome(parts.drop_first())
+      went.report = .trim_end()
+      .Ended(number(parts[0]), went)
+    },
+  }
+}
+
+/// Runs the test blocks of the project at `root`. None if the program cannot be built, and then this has said why.
+pub fn of_blocks(root: String, chosen: Chosen, labels: Vector<String>, parsed: ParseResult) Iterator<
+  Event,
+>? {
+  compiled := fn() { pipeline.compile_tests_native(root, chosen) }
+  try start(compiled, .ForBlocks(labels.len()), ["test"], parsed)
+  .Some(in_order(labels))
+}
+
+/// Runs a test program.
+pub fn of_program(file: String, argv: Vector<String>, label: String, parsed: ParseResult) Event? {
+  try start(fn() { pipeline.compile_entry_path_native(file) }, .AsTest, argv, parsed)
+  in_order([label]).to_vector().get(0)
+}
+
+type Started = { Started }
+
+fn start(compiled: Compiled, starts: Starts, argv: Vector<String>, parsed: ParseResult) Started? {
+  // Here it is about the report of the tests, and not about the build.
+  parsed.flags = .remove("verbose")
+  b := try native_program(compiled, starts, parsed)
+  is_started := case way_of(b) {
+    .FromMemory => {
+      problem := twinkle_runtime.start_tests_from_memory(try image_of(b), argv)
+      if problem != "" {
+        eprintln("error: ${problem}")
+      }
+      problem == ""
+    },
+    .ThroughC => b.start_kept(parsed, fn(program) { twinkle_runtime.start_tests(program, argv) }),
+  }
+  if is_started {
+    .Some(.Started)
+  } else {
+    .None
+  }
+}
+
+// `number` is the next one that somebody wants, and `ended` has those that came before their turn. When somebody has interrupted the tests, the others that have
+// ended still come, without those in between.
+type Waiting = .{ number: Int, ended: Dict<Int, Outcome>, interrupted: Interruption? }
+
+// Only one can go through this, since the results come once.
+fn in_order(labels: Vector<String>) Iterator<Event> {
+  Iterator.unfold(
+    Waiting.{ number: 0, ended: Dict.new(), interrupted: .None },
+    fn(w) {
+      for w.number < labels.len() and w.interrupted.is_none() and !w.ended.has(w.number) {
+        w = .with_next(labels)
+      }
+      if w.interrupted.is_some() {
+        for w.number < labels.len() and !w.ended.has(w.number) {
+          w.number = .inc()
+        }
+      }
+      if w.number == labels.len() {
+        return case w.interrupted {
+          .Some(i) => {
+            w.number = .inc()
+            .Yield(.Interrupted(i), w)
+          },
+          .None => {
+            // The program ends too, before the next one can start.
+            _ := next()
+            .Done
+          },
+        }
+      }
+      if w.number > labels.len() {
+        return .Done
+      }
+      went := Event.Ended(w.number, w.ended[w.number].unwrap())
+      w.ended = .remove(w.number)
+      w.number = .inc()
+      .Yield(went, w)
+    },
+  )
+}
+
+fn with_next(w: Waiting, labels: Vector<String>) Waiting {
+  case next() {
+    // A test program has no number, and is the only one.
+    .Ended(number, went) => w.ended[number.max(0)] = went,
+    .Interrupted(number, report) => w = .with_interrupted([(number.max(0), report)], labels),
+    .NoMore(code) => if code == 130 or code == 143 {
+      w.interrupted = .Some(.{ code, running: [] })
+    } else {
+      w.ended = with_missing(w.ended, labels.len(), code)
+    },
+  }
+  w
+}
+
+// The program tells about all that were running, and ends.
+fn with_interrupted(w: Waiting, running: Vector<(Int, String)>, labels: Vector<String>) Waiting {
+  case next() {
+    .Interrupted(number, report) => w.with_interrupted(
+      running.append((number.max(0), report)),
+      labels,
+    ),
+    .Ended(number, went) => {
+      w.ended[number.max(0)] = went
+      w.with_interrupted(running, labels)
+    },
+    .NoMore(code) => {
+      in_their_order := running.sort_by(fn(a, b) { a._0.compare(b._0) })
+      w.interrupted = .Some(
+        .{
+          code,
+          running: collect (i, report) in in_their_order {
+            (labels[i], report)
+          },
+        },
+      )
+      w
+    },
+  }
+}
+
+// The program for the tests has ended before all of them did, which it never should.
+fn with_missing(ended: Dict<Int, Outcome>, count: Int, code: Int) Dict<Int, Outcome> {
+  for i in 0..count {
+    if !ended.has(i) {
+      ended[i] = lost(
+        "error: the program that runs the tests ended with code ${code} before this test did",
+      )
+    }
+  }
+  ended
+}

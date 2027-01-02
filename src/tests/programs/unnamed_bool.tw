@@ -1,0 +1,73 @@
+//! The lint rule `unnamed-bool`.
+
+use @std.testing.assert
+
+use commands.lint
+use compiler.lint_rules
+use lib.source.report.{apply_edits}
+use tests.helpers.lint_findings.{findings_of}
+
+declarations :=
+  \\type Box = .{ side: Int }
+  \\fn grown(b: Box, by: Int, keep: Bool) Box { b }
+  \\fn shown(b: Box, is_wide: Bool) Box { b }
+  \\fn area(width: Int, is_open: Bool, height: Int) Int { width * height }
+  \\fn both(a: Bool, b: Bool) Bool { a and b }
+  \\fn same<T: Eq>(a: T, b: T) Bool { a == b }
+  \\extern console fn log(text: String, loud: Bool)
+  \\box := Box.{ side: 1 }
+  \\seen: Dict<String, Bool> = Dict.new()
+  \\
+
+test "reported, with the names that are missing" {
+  for (line, fixed) in [
+    ("x := area(1, true, 2)", "x := area(1, is_open: true, height: 2)"),
+    ("x := area(1, false, height: 2)", "x := area(1, is_open: false, height: 2)"),
+    ("x := both(true, false)", "x := both(a: true, b: false)"),
+    ("x := both(1 > 2, false)", "x := both(1 > 2, b: false)"),
+    ("x := box.grown(1, true)", "x := box.grown(1, keep: true)"),
+    ("x := grown(box, 1, true)", "x := grown(box, 1, keep: true)"),
+    ("box = .grown(1, true)", "box = .grown(1, keep: true)"),
+    ("console.log(\"a\", true)", "console.log(\"a\", loud: true)"),
+    (
+      "type A = .{ x: Int = area(1, true, 2) }",
+      "type A = .{ x: Int = area(1, is_open: true, height: 2) }",
+    ),
+    ("fn f() Int { area(1, true, 2) }", "fn f() Int { area(1, is_open: true, height: 2) }"),
+  ] {
+    source := "${declarations}${line}\n"
+    found := try findings_of("unnamed-bool", source)
+    try assert.ok(found.len() == 1, "${line}: ${found.len()}")
+    try assert.equal(apply_edits(source, found[0].edits), "${declarations}${fixed}\n")
+    try assert.equal((try findings_of("unnamed-bool", "${declarations}${fixed}\n")).len(), 0)
+  }
+}
+
+test "not reported" {
+  for line in [
+    "x := area(1, is_open: true, height: 2)",
+    "x := area(1, box.side > 1, 2)",
+    "x := box.shown(true)",
+    // Here `Bool` is one type of many.
+    "x := same(true, false)",
+    "seen[\"a\"] = true\nseen = .set(\"a\", true)",
+    // These have no names.
+    "f := area\nx := f(1, true, 2)",
+    "f := fn(a: Int, b: Bool) { a }\nx := f(1, true)",
+    "type V = { Both(Int, Bool) }\nx := V.Both(1, true)",
+  ] {
+    found := try findings_of("unnamed-bool", "${declarations}${line}\n")
+    try assert.ok(found.len() == 0, line)
+  }
+}
+
+test "the rule is off" {
+  finding := lint.Finding.{ path: "a.tw", start: 0, message: "", rule: "unnamed-bool", edits: [] }
+  other := finding
+  other.rule = "constant-fn"
+  result := lint.LintResult.{ findings: [finding, other], diagnostics: [], warnings: [] }
+  try assert.equal(
+    result.without_rules(lint_rules.off).findings.map(fn(f) { f.rule }),
+    ["constant-fn"],
+  )
+}

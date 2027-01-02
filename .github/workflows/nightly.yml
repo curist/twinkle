@@ -1,25 +1,74 @@
 name: Nightly
 
-# Random checks, with new seeds every night. A failure prints its seed.
+# Random checks, with new seeds every night, and the full native suite on both Linux processors.
+# A failure prints its seed.
 
 on:
   schedule:
     - cron: "30 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  random-checks:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
 
+      - name: Cache the built compiler
+        id: compiler-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+            target/twk
+          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/twinkle.toml', 'src/main.tw', 'src/*trace_renderer.tw', 'src/compiler/**/*.tw', 'src/lib/**/*.tw', 'src/commands/**/*.tw', 'src/prelude/**/*.tw', 'src/stdlib/**/*.tw', 'src/collector/**/*.tw', 'src/tests/gen_bridge_wasm.tw', 'src/runtime/c/twinkle*', 'tools/build/npm/package.json', 'tools/build/seed.pin', 'tools/build/seed.py', 'tools/build/self_host.sh', 'tools/build/generate_core_lib.py', 'tools/build/without_tests.py', 'tools/build/generate_bridge_bytes.mjs', 'src/runtime/js/runtime.mjs', 'src/runtime/js/node_main.mjs', 'src/runtime/js/node_host.mjs', 'src/runtime/js/write_all.mjs', 'src/runtime/js/bridge_bytes.mjs') }}
+
       - name: Set up the compiler that builds start from
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/seed
 
-      - name: Set up Deno
-        uses: denoland/setup-deno@v2
+      - name: Set up Node
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v7
         with:
-          deno-version: v2.x
+          node-version: 26
+
+      - name: Set up the C compiler
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/c-compiler
+
+      - name: Build the compiler
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        run: make build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiler
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+            target/twk
+          retention-days: 1
+
+  random-checks:
+    needs: build
+    runs-on: ubuntu-26.04
+    env:
+      TEST_NO_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+
+      - name: Generate the core library
+        run: python3 tools/build/generate_core_lib.py
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -28,12 +77,115 @@ jobs:
           # WebAssembly JSPI, which 26 has.
           node-version: 26
 
-      - name: Build the compiler
-        run: make bundle-cli
+      - name: Use the built compiler
+        run: |
+          chmod +x target/twk
+          touch target/boot.wasm
+          touch target/twk target/renderer.wasm
 
       - name: Compare the library with its models
-        run: make library-check LIBRARY_CHECK_FLAGS="--cases 150"
+        run: make test TEST=library LIBRARY_CHECK_FLAGS="--cases 150"
 
       - name: Run random programs
         if: always()
-        run: make fuzz FUZZ_FLAGS="--seconds 600"
+        run: make test TEST=fuzz FUZZ_FLAGS="--seconds 600"
+
+      - name: Edit random programs in the language server
+        if: always()
+        run: python3 tools/fuzz/edits/run.py --seconds 300
+
+      # Against models, and against the same programs compiled with TWINKLE_ALWAYS_COPY.
+      - name: Run random programs with vectors
+        if: always()
+        run: |
+          first=$((GITHUB_RUN_NUMBER * 1000))
+          failed=0
+          for name in aliasing collecting containers conversions growing host loops resizing strings; do
+            echo "$name, seeds from $first"
+            python3 tools/fuzz/vectors/$name.py target/boot.wasm target/boot.wasm $first $((first + 40)) || failed=1
+          done
+          python3 tools/fuzz/vectors/independence.py target/boot.wasm || failed=1
+          exit $failed
+
+      - name: Format programs with a comment at every place
+        if: always()
+        run: python3 tools/checks/fmt_comments/check.py
+
+  mistakes:
+    needs: build
+    runs-on: ubuntu-26.04
+    env:
+      TEST_NO_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+
+      - name: Generate the core library
+        run: python3 tools/build/generate_core_lib.py
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          # Any version from 22 runs Twinkle. Tasks, channels and `twk lsp` also need
+          # WebAssembly JSPI, which 26 has.
+          node-version: 26
+
+      - name: Use the built compiler
+        run: |
+          chmod +x target/twk
+          touch target/boot.wasm
+          touch target/twk target/renderer.wasm
+
+      - name: Put mistakes into the code generator
+        run: make test TEST=mistakes
+
+  native:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu-26.04", "ubuntu-26.04-arm"]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 90
+    env:
+      TEST_NO_BUILD: "1"
+      # What one program may use. Several run at the same time.
+      TW_HEAP_MB: 3000
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+
+      - name: Generate the core library
+        run: python3 tools/build/generate_core_lib.py
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+
+      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
+      # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
+      - name: Set up clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
+          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
+
+      - name: Build the native command line tool
+        run: |
+          rm -f target/twk
+          BOOT_WASM=target/boot.wasm node src/runtime/js/node_main.mjs build src/main.tw --native -o target/twk
+
+      - name: Run all the native checks
+        run: make test TEST=native

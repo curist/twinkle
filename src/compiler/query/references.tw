@@ -1,0 +1,171 @@
+//! Find-references query over semantic occurrence indexes.
+//!
+//! Resolves the occurrence under the cursor to a shared SymbolKey, then gathers
+//! all occurrences with the same key from the current file or cached workspace
+//! occurrence indexes. This keeps references aligned with definition,
+//! document-highlight, and semantic-token classification without a private
+//! symbol-identity model or local lexical walker.
+
+use compiler.catch_alls.{may_have}
+use compiler.query.check_again
+use compiler.query.occurrence_build
+use compiler.query.occurrences as occ
+use compiler.query.semantic
+use compiler.query.semantic.{SemanticSnapshot}
+use compiler.query.uses
+use lib.source.span.{Span}
+
+/// `name` is the one written there: with `use m.{f as g}`, `g` refers to `f`.
+pub type ReferenceLocation = .{ uri: String, span: Span, name: String, role: occ.OccurrenceRole }
+
+/// At the declaration of a variant, the question is also what happens to it where nobody names it, and where a new one
+/// would end up. So there the patterns count too that take it without its name, as `_` does. They are not in `references_to`,
+/// which a rename asks.
+pub fn find_references(snap: SemanticSnapshot, byte_offset: Int, include_declaration: Bool) Vector<
+  ReferenceLocation,
+> {
+  index := case snap.occurrences {
+    .Some(i) => i,
+    .None => return [],
+  }
+  target := case index.occurrence_at_offset(byte_offset) {
+    .Some(o) => o,
+    .None => return [],
+  }
+  found := references_to(snap, target, include_declaration)
+
+  if target.role == .Declaration {
+    sorted(found.concat(places_without_name(snap, target.symbol_key)))
+  } else {
+    found
+  }
+}
+
+fn places_without_name(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocation> {
+  (declared_in, type_name, variant) := case key {
+    .Variant(declared_in, type_name, variant) => (declared_in, type_name, variant),
+    _ => return [],
+  }
+  of_type := occ.SymbolKey.TypeDef(declared_in, type_name)
+
+  semantic
+    .uses_of_modules(snap.cache)
+    .flat_map(fn(module) {
+      found: Vector<ReferenceLocation> = []
+      named := module.uses.of_variants(declared_in, type_name)
+
+      for c in catch_alls_in(snap, module.path, named).unwrap_or([]) {
+        // A `_` for a tuple can take it in several elements.
+        if c.of_type == of_type
+          and !c.without.contains(variant) and found.last().map(fn(l) { l.span }) != .Some(c.span) {
+          found = .append(
+            .{
+              uri: module.uri,
+              span: c.span,
+              name: module.text.slice(c.span.start(), c.span.end()),
+              role: .Reference,
+            },
+          )
+        }
+      }
+
+      found
+    })
+}
+
+// Which patterns they are depends on types. A module that is not open is checked again for it, so the syntax tree has to show
+// first that there can be one. `named` are the places with a variant of the enum.
+fn catch_alls_in(snap: SemanticSnapshot, module: String, named: Vector<Span>) Vector<occ.CatchAll>? {
+  parsed := try snap.cache.latest_parsed(module)
+
+  if !may_have(parsed.module, named) {
+    return .None
+  }
+
+  typed := try check_again.typed_of_parsed(snap.cache, module)
+  .Some(occurrence_build.catch_alls_of(module, parsed.module, typed))
+}
+
+/// All places of the symbol that `target`, an occurrence in the file of `snap`, stands for.
+pub fn references_to(snap: SemanticSnapshot, target: occ.Occurrence, include_declaration: Bool) Vector<
+  ReferenceLocation,
+> {
+  out: Vector<ReferenceLocation> = []
+
+  for loc in sorted(places_of(snap, target.symbol_key)) {
+    if !include_declaration and loc.role == .Declaration {
+      continue
+    }
+
+    // The two of a shorthand can be of one symbol, as in `fn f(n: Int) { f(n:) }`.
+    last := out.len() - 1
+
+    if last >= 0 and out[last].uri == loc.uri and out[last].span == loc.span {
+      out[last].role = .Reference
+      continue
+    }
+
+    out = .append(loc)
+  }
+
+  out
+}
+
+/// Location of the declaration of the symbol that `target` stands for, if a declaration
+/// occurrence exists in an analyzed module. Returns `.None` for
+/// symbols whose declaration is not in one (e.g. builtins), which
+/// lets rename refuse symbols it cannot safely edit.
+pub fn declaration_location(snap: SemanticSnapshot, target: occ.Occurrence) ReferenceLocation? {
+  places_of(snap, target.symbol_key).find(fn(loc) { loc.role == .Declaration })
+}
+
+// In all modules, if they can use the symbol.
+fn places_of(snap: SemanticSnapshot, key: occ.SymbolKey) Vector<ReferenceLocation> {
+  index := case snap.occurrences {
+    .Some(found) => found,
+    .None => return [],
+  }
+
+  if !uses.is_shared(key) {
+    return places_in(index, key)
+  }
+
+  // What `uses` leaves out.
+  own := case key {
+    .Parameter(module, _, _) => semantic.occurrences_of(snap.cache, module),
+    _ => .None,
+  }
+  out := own.map(fn(found) { places_in(found, key) }).unwrap_or([])
+
+  for module in semantic.uses_of_modules(snap.cache) {
+    for use_ in module.uses.of_symbol(key) {
+      span := use_.place
+      out = .append(
+        .{
+          uri: module.uri,
+          span,
+          name: module.text.slice(span.start(), span.end()),
+          role: use_.role,
+        },
+      )
+    }
+  }
+
+  out
+}
+
+fn places_in(index: occ.OccurrenceIndex, key: occ.SymbolKey) Vector<ReferenceLocation> {
+  collect site in index.occurrences_for_symbol(key) {
+    .{ uri: index.uri, span: site.span, name: site.name, role: site.role }
+  }
+}
+
+fn sorted(locations: Vector<ReferenceLocation>) Vector<ReferenceLocation> {
+  locations.sort_by(fn(a, b) {
+    cond {
+      a.uri != b.uri => a.uri.compare(b.uri),
+      a.span.start() != b.span.start() => a.span.start().compare(b.span.start()),
+      _ => a.span.end().compare(b.span.end()),
+    }
+  })
+}

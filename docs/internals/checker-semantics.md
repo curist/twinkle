@@ -42,7 +42,7 @@ Before checking call arguments, the checker attempts to solve MetaVars
 introduced by instantiation by unifying the instantiated return type with the
 expected type at the call site.  Any mismatch diagnostics from this step are
 discarded intentionally — the real error is reported later by the outer
-call-site check or the final zonk pass.  This matches the stage0 policy.
+call-site check or the final zonk pass.
 
 ## Explicit closure return annotations are enforced in check mode
 

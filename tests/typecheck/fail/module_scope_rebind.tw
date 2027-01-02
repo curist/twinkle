@@ -1,3 +1,0 @@
-// Rebinding a pub binding at module scope is not allowed
-pub x := 10
-x = 20

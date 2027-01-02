@@ -1,0 +1,5 @@
+use .one.parts.{first}
+use .two.parts.{Second, second}
+
+s: Second = second(20)
+println("${first(1).shown()} ${s.shown()} ${first(2).more().shown()}")

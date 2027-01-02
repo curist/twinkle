@@ -1,0 +1,42 @@
+fn half(n: Int) Int? { if n % 2 == 0 { .Some(n / 2) } else { .None } }
+fn f(xs: Vector<Int?>) Int? {
+  for x, i in xs {
+    found := case x {
+      .Some(n) => if n > 10 {
+        return .Some(n)
+      } else {
+        .None
+      },
+      _ => half(i),
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+fn g(x: Int?, known: Bool) Int? {
+  found := case x {
+    .Some(n) => if known {
+      half(n)
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+  found
+}
+fn h(x: Int?, known: Bool) Int? {
+  found := case x {
+    .Some(n) => cond {
+      known => .None,
+      n > 3 => .Some(n),
+      _ => .None,
+    },
+    _ => half(6),
+  }
+  found
+}
+println("${h(.Some(4), true)} ${h(.Some(4), false)} ${h(.None, true)}")
+println("${g(.Some(4), true)} ${g(.Some(4), false)}")
+println("${f([.Some(3), .Some(12)])} ${f([.Some(3), .Some(4)])} ${f([.Some(3), .None, .None])}")

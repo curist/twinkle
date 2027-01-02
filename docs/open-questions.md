@@ -146,19 +146,26 @@ This overlaps with both FFI design and the broader ownership question.
 
 ## 6. Small proposals
 
-**The error for a top-level value that is read too early.** A function can read a
-top-level value, and run before the statement that sets it:
-
-```tw
-fn first() { names[0] }
-println(first())
-names := ["a"]
-```
-
-The program stops and shows the place where it is read, but says "dereferencing a null
-pointer". It should say that `names` has no value yet, and where it is set. The native generator leaves out
-checks for null where it can prove them, so the name has to reach those that stay.
-
 **`Vector.flatten`.** `Option` has `flatten`, and `Vector` has not. Today it is written
 `xss.flat_map(fn(xs) { xs })`. It would be a method of `Vector<Vector<T>>` only, which
 the library can already say, as `Option.flatten` shows.
+
+---
+
+## 7. Where native builds keep what they compiled
+
+`twk build --native` and `twk run` through C keep compiled files in one store for the whole user
+(`~/.cache/twinkle/native`). All projects and worktrees share the runtime there, which is most of the work
+of a small program.
+
+**Open question:** is one store for the whole user right, or one in `target/` of each project? That one would
+go away with the project, but each project would compile the runtime again.
+
+---
+
+## 8. Where the version of `twk` comes from
+
+The native `twk` knows its version from `tools/build/npm/package.json`, which is built into the compiler. The wrapper for Node
+passes the version in the variable `TWK_VERSION` instead.
+
+**Open question:** should the version come only from the compiler, so that the wrapper no longer passes it?

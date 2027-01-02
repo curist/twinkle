@@ -1,0 +1,902 @@
+//! Unused import detection.
+//!
+//! After type checking succeeds, scans the module AST to find which
+//! imported names are actually referenced. Emits warnings for imports
+//! that introduce no used names.
+
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span.{Span}
+
+use .ast.{
+  Block, Expr, FunctionDecl, ImportItem, Module, Param, Pattern, RecordEntry, Stmt, TypeDecl,
+  TypeExpr, TypeParam, TypePath, UseDecl,
+}
+
+// ── Edit types ─────────────────────────────────────────────────────
+/// Byte span of the entire `use` statement + replacement text.
+pub type ImportEdit = .{ use_span: Span, replacement: String }
+
+/// Pairs a warning diagnostic with its corresponding edit. There is none if it would drop
+/// an import whose module does something when it is loaded.
+pub type UnusedImportDiag = .{
+  kind: DiagKind,
+  edit: ImportEdit?,
+  // Removes all unused names of the same `use`, if there are others.
+  edit_for_all: ImportEdit?,
+}
+
+/// Result of unused import analysis — diagnostics with actionable edits.
+pub type UnusedImportResult = .{ items: Vector<UnusedImportDiag> }
+
+// ── Public API ──────────────────────────────────────────────────────
+/// Check a module for unused imports and return diagnostics with edit info.
+///
+/// `extern_functions` has the public extern functions that a full import brings in, like
+/// `Math.abs`, by the start of its `use` statement. Their names do not contain the one that
+/// the module is imported by.
+///
+/// `acts_on_load` tells for the start of a `use` statement whether loading that module, and
+/// what it imports, may do something. It is only asked for an import that nothing uses.
+pub fn check_unused_imports(
+  module: Module,
+  extern_functions: Dict<Int, Vector<String>>,
+  acts_on_load: fn(Int) Bool,
+) UnusedImportResult {
+  // Collect all referenced names from the module body
+  used: Cell<Dict<String, Bool>> = Cell.new(Dict.new())
+  collect_used_names_module(module, used)
+
+  // Check each use declaration
+  final_used := used.get()
+  own_externs := own_extern_functions(module)
+  result_items: Vector<UnusedImportDiag> = []
+
+  for item in module.items {
+    case item {
+      .Use(decl) => case decl.items {
+        .Some(items) => {
+          unused := collect imp in items {
+            (_, span, binding) := item_parts(imp)
+
+            if final_used.has(binding) {
+              continue
+            }
+
+            (span, binding)
+          }
+
+          if unused.len() > 0 {
+            without := fn(names: Vector<String>) {
+              replacement := reconstruct_use_decl(decl, names)
+
+              // As long as one name is left, the module is still loaded.
+              acts := replacement == "" and acts_on_load(decl.span.start())
+              (acts, removal(decl.span, replacement, acts))
+            }
+            (acts, edit_for_all) := without(unused.map(fn(u) { u._1 }))
+
+            for (span, binding) in unused {
+              kind := DiagKind.Warning(.UnusedImport(.{ span, binding, acts_on_load: acts }))
+              result_items = .append(
+                if unused.len() > 1 and !acts {
+                  .{ kind, edit: without([binding])._1, edit_for_all }
+                } else {
+                  .{ kind, edit: edit_for_all, edit_for_all: .None }
+                },
+              )
+            }
+          }
+        },
+        .None => {
+          // Full module import: check if alias is used
+          alias := case decl.alias {
+            .Some(a) => a,
+            .None => if decl.path.len() > 0 {
+              decl.path[decl.path.len() - 1]
+            } else {
+              ""
+            },
+          }
+
+          uses_extern := extern_functions[decl.span.start()]
+            .unwrap_or([])
+            .any(fn(name) { final_used.has(name) and !own_externs.has(name) })
+
+          if alias != "" and !final_used.has(alias) and !uses_extern {
+            acts := acts_on_load(decl.span.start())
+            result_items = .append(
+              UnusedImportDiag.{
+                kind: .Warning(
+                  .UnusedImport(.{ span: decl.span, binding: alias, acts_on_load: acts }),
+                ),
+                edit: removal(decl.span, "", acts),
+                edit_for_all: .None,
+              },
+            )
+          }
+        },
+      },
+      _ => {},
+    }
+  }
+
+  .{ items: result_items }
+}
+
+// How the item is written, its place, and the name it has in this module.
+fn item_parts(item: ImportItem) (String, Span, String) {
+  (name, alias, span) := case item {
+    .Value(v) => (v.name, v.alias, v.span),
+    .Type(t) => (t.name, t.alias, t.span),
+  }
+
+  case alias {
+    .Some(a) => ("${name} as ${a}", span, a),
+    .None => (name, span, name),
+  }
+}
+
+fn removal(use_span: Span, replacement: String, acts_on_load: Bool) ImportEdit? {
+  if acts_on_load {
+    .None
+  } else {
+    .Some(.{ use_span, replacement })
+  }
+}
+
+/// Whether the top level of a module may do something when the module is loaded, apart from
+/// the modules it imports. Only declarations and bindings of plain values are known not to.
+pub fn acts_on_load(module: Module) Bool {
+  module.items.any(fn(item) {
+    case item {
+      .Stmt(.Let(ls)) => ls.is_rebind or !is_plain_value(ls.value),
+      .Stmt(.LetPattern(ls)) => !is_plain_value(ls.value),
+      .Stmt(_) => true,
+      .ErrorItem(_) => true,
+      _ => false,
+    }
+  })
+}
+
+// Whether computing the value runs no code of the program and cannot fail.
+fn is_plain_value(expr: Expr) Bool {
+  case expr.kind {
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .BoolLit(_) => true,
+    .Ident(_) => true,
+    .Closure(_, _, _) => true,
+    .Unary(.Neg, inner) => case inner.kind {
+      .IntLit(_) => true,
+      .FloatLit(_) => true,
+      _ => false,
+    },
+    .Field(base, _) => is_plain_value(base),
+    .Array(elems) => elems.all(is_plain_value),
+    .Tuple(elems) => elems.all(is_plain_value),
+    .Variant(_, args) => args.all(is_plain_value),
+    .Record(entries) => are_plain_entries(entries),
+    .NamedRecord(_, entries) => are_plain_entries(entries),
+    .Call(callee, args, _) => is_variant_name(callee) and args.all(is_plain_value),
+    _ => false,
+  }
+}
+
+fn are_plain_entries(entries: Vector<RecordEntry>) Bool {
+  entries.all(fn(entry) { entry.value.map(is_plain_value).unwrap_or(true) })
+}
+
+// `Shape.Circle`: only types and variants start with an uppercase letter.
+fn is_variant_name(callee: Expr) Bool {
+  case callee.kind {
+    .Field(_, name) => name[0].is_upper(),
+    _ => false,
+  }
+}
+
+/// Extract just the diagnostics from an UnusedImportResult (for callers
+/// that only need warnings without edit info).
+fn diagnostics_only(result: UnusedImportResult) Vector<DiagKind> {
+  collect item in result.items {
+    item.kind
+  }
+}
+
+// ── Reconstruction ──────────────────────────────────────────────────
+/// Reconstruct a `use` statement with only the used items retained.
+/// For selective imports (`use foo.{A, B, C}`), rebuilds with unused
+/// items filtered out. The result has no line break at its end, like the span of the statement.
+pub fn reconstruct_use_decl(decl: UseDecl, unused_names: Vector<String>) String {
+  path_str := decl.path.join(".")
+  prefix := cond {
+    decl.is_stdlib => "@",
+    decl.is_relative => ".",
+    _ => "",
+  }
+
+  case decl.items {
+    .Some(items) => {
+      kept := collect item in items {
+        (text, _, binding) := item_parts(item)
+
+        if unused_names.contains(binding) {
+          continue
+        }
+
+        text
+      }
+
+      if kept.len() == 0 {
+        ""
+      } else {
+        sep := ", "
+        items_str := kept.join(sep)
+        "use ${prefix}${path_str}.{${items_str}}"
+      }
+    },
+    .None => {
+      // Full module import — if unused, delete entirely
+      ""
+    },
+  }
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn own_extern_functions(module: Module) Dict<String, Bool> {
+  names: Dict<String, Bool> = Dict.new()
+
+  for item in module.items {
+    case item {
+      .ExternFunction(decl) => names["${decl.module}.${decl.name}"] = true,
+      _ => {},
+    }
+  }
+
+  names
+}
+
+fn mark(used: Cell<Dict<String, Bool>>, name: String) {
+  u := used.get()
+  u[name] = true
+  used.set(u)
+}
+
+// ── Name collection ─────────────────────────────────────────────────
+fn collect_used_names_module(module: Module, used: Cell<Dict<String, Bool>>) {
+  for item in module.items {
+    case item {
+      .Function(decl) => collect_used_names_function(decl, used),
+      .ExternFunction(decl) => collect_used_names_signature(decl.params, decl.return_type, used),
+      .ExternType(_) => {},
+      .Type(decl) => collect_used_names_type_decl(decl, used),
+      .Stmt(stmt) => collect_used_names_stmt(stmt, used),
+      .Use(_) => {},
+      .ErrorItem(_) => {},
+    }
+  }
+}
+
+fn collect_used_names_function(decl: FunctionDecl, used: Cell<Dict<String, Bool>>) {
+  collect_used_names_type_params(decl.type_params, used)
+  collect_used_names_signature(decl.params, decl.return_type, used)
+  collect_used_names_block(decl.body, used)
+}
+
+// The bound of a type parameter can mention types, as in `C: IndexRead<Foo>`.
+fn collect_used_names_type_params(params: Vector<TypeParam>, used: Cell<Dict<String, Bool>>) {
+  for p in params {
+    for bound in p.bounds {
+      for arg in bound.type_args {
+        collect_used_names_type_expr(arg, used)
+      }
+    }
+  }
+}
+
+fn collect_used_names_signature(
+  params: Vector<Param>,
+  return_type: TypeExpr?,
+  used: Cell<Dict<String, Bool>>,
+) {
+  for p in params {
+    case p.ty {
+      .Some(te) => collect_used_names_type_expr(te, used),
+      .None => {},
+    }
+  }
+
+  case return_type {
+    .Some(te) => collect_used_names_type_expr(te, used),
+    .None => {},
+  }
+}
+
+fn collect_used_names_type_decl(decl: TypeDecl, used: Cell<Dict<String, Bool>>) {
+  collect_used_names_type_params(decl.type_params, used)
+
+  case decl.def {
+    .Record(fields) => {
+      for f in fields {
+        collect_used_names_type_expr(f.ty, used)
+        case f.default {
+          .Some(value) => collect_used_names_expr(value, used),
+          .None => {},
+        }
+      }
+    },
+    .Sum(variants) => {
+      for v in variants {
+        for f in v.fields {
+          collect_used_names_type_expr(f, used)
+        }
+      }
+    },
+    .Alias(te) => collect_used_names_type_expr(te, used),
+    .ErrorDef(_) => {},
+  }
+}
+
+fn collect_used_names_type_expr(te: TypeExpr, used: Cell<Dict<String, Bool>>) {
+  case te.kind {
+    .Path(path) => collect_used_names_type_path(path, used),
+    .Applied(path, args) => {
+      collect_used_names_type_path(path, used)
+
+      for arg in args {
+        collect_used_names_type_expr(arg, used)
+      }
+    },
+    .Function(params, ret) => {
+      for p in params {
+        collect_used_names_type_expr(p, used)
+      }
+
+      collect_used_names_type_expr(ret, used)
+    },
+    .Optional(inner) => collect_used_names_type_expr(inner, used),
+    .Result(ok, err) => {
+      collect_used_names_type_expr(ok, used)
+      collect_used_names_type_expr(err, used)
+    },
+    .Tuple(elems) => {
+      for el in elems {
+        collect_used_names_type_expr(el, used)
+      }
+    },
+    .Record(fields) => {
+      for f in fields {
+        collect_used_names_type_expr(f.ty, used)
+        case f.default {
+          .Some(value) => collect_used_names_expr(value, used),
+          .None => {},
+        }
+      }
+    },
+    .Sum(variants) => {
+      for v in variants {
+        for f in v.fields {
+          collect_used_names_type_expr(f, used)
+        }
+      }
+    },
+    .ErrorType => {},
+  }
+}
+
+fn collect_used_names_type_path(path: TypePath, used: Cell<Dict<String, Bool>>) {
+  if path.segments.len() > 0 {
+    // Single-segment: marks the type name directly (e.g., "Foo")
+    // Multi-segment: marks the module alias (first segment, e.g., "bar" in "bar.Foo")
+    mark(used, path.segments[0])
+  }
+}
+
+fn collect_used_names_block(block: Block, used: Cell<Dict<String, Bool>>) {
+  for stmt in block.stmts {
+    collect_used_names_stmt(stmt, used)
+  }
+
+  case block.tail {
+    .Some(expr) => collect_used_names_expr(expr, used),
+    .None => {},
+  }
+}
+
+fn collect_used_names_stmt(stmt: Stmt, used: Cell<Dict<String, Bool>>) {
+  case stmt {
+    .Let(ls) => {
+      case ls.ty {
+        .Some(te) => collect_used_names_type_expr(te, used),
+        .None => {},
+      }
+
+      collect_used_names_expr(ls.value, used)
+    },
+    .LetPattern(ls) => {
+      case ls.ty {
+        .Some(te) => collect_used_names_type_expr(te, used),
+        .None => {},
+      }
+
+      // The binder pattern is irrefutable (only Ident/Wildcard/nested Tuple —
+      // refutable variant/literal sub-patterns are rejected by the checker), so
+      // it only introduces new names and references no imported constructors.
+      // Walking `ty` + `value` covers every use; the pattern itself needs none.
+      collect_used_names_expr(ls.value, used)
+    },
+    .For(fs) => {
+      case fs.iter {
+        .Some(expr) => collect_used_names_expr(expr, used),
+        .None => {},
+      }
+
+      case fs.condition {
+        .Some(expr) => collect_used_names_expr(expr, used),
+        .None => {},
+      }
+
+      collect_used_names_block(fs.body, used)
+    },
+    .Return(rs) => case rs.value {
+      .Some(expr) => collect_used_names_expr(expr, used),
+      .None => {},
+    },
+    .Break(bs) => case bs.value {
+      .Some(expr) => collect_used_names_expr(expr, used),
+      .None => {},
+    },
+    .Continue(_) => {},
+    .Defer(ds) => collect_used_names_expr(ds.expr, used),
+    .Expr(es) => collect_used_names_expr(es.expr, used),
+    .ErrorStmt(_) => {},
+  }
+}
+
+fn collect_used_names_expr(expr: Expr, used: Cell<Dict<String, Bool>>) {
+  case expr.kind {
+    .Ident(name) => mark(used, name),
+    .IntLit(_) => {},
+    .FloatLit(_) => {},
+    .StringLit(_) => {},
+    .BoolLit(_) => {},
+    .ErrorExpr => {},
+    .StringInterp(parts) => {
+      for part in parts {
+        case part {
+          .Literal(_) => {},
+          .Interpolation(e) => collect_used_names_expr(e, used),
+        }
+      }
+    },
+    .Unary(_, e) => collect_used_names_expr(e, used),
+    .Binary(_, l, r) => {
+      // The left side last: a long chain nests there, and a last call needs no stack.
+      collect_used_names_expr(r, used)
+      collect_used_names_expr(l, used)
+    },
+    .Call(callee, args, _) => {
+      collect_used_names_expr(callee, used)
+
+      for arg in args {
+        collect_used_names_expr(arg, used)
+      }
+    },
+    .Field(base, name) => {
+      collect_used_names_expr(base, used)
+
+      // This can be a function of an extern block, which has the name of the block before it.
+      // A variable or another module can have the name of the block too. That is not looked at
+      // here, so an unused import of the block may then go unreported.
+      case base.kind {
+        .Ident(namespace) => mark(used, "${namespace}.${name}"),
+        _ => {},
+      }
+    },
+    .Index(base, idx) => {
+      collect_used_names_expr(base, used)
+      collect_used_names_expr(idx, used)
+    },
+    .BlockExpr(block) => collect_used_names_block(block, used),
+    .If(cond_e, then_block, else_expr) => {
+      collect_used_names_expr(cond_e, used)
+      collect_used_names_block(then_block, used)
+
+      case else_expr {
+        .Some(e) => collect_used_names_expr(e, used),
+        .None => {},
+      }
+    },
+    .Case(scrutinee, arms, _) => {
+      collect_used_names_expr(scrutinee, used)
+
+      for arm in arms {
+        collect_used_names_pattern(arm.pattern, used)
+        collect_used_names_expr(arm.expr, used)
+      }
+    },
+    .Cond(arms) => {
+      for arm in arms {
+        case arm.condition {
+          .Some(cond_expr) => collect_used_names_expr(cond_expr, used),
+          .None => {},
+        }
+
+        collect_used_names_expr(arm.body, used)
+      }
+    },
+    .Array(elems) => {
+      for e in elems {
+        collect_used_names_expr(e, used)
+      }
+    },
+    .Tuple(elems) => {
+      for e in elems {
+        collect_used_names_expr(e, used)
+      }
+    },
+    .Record(entries) => collect_used_names_entries(entries, used),
+    .NamedRecord(name, entries) => {
+      // The type name is being used as a constructor.
+      // For qualified names like "Span", mark the module alias (first segment).
+      parts := name.split(".")
+
+      for part in parts {
+        mark(used, part)
+      }
+
+      collect_used_names_entries(entries, used)
+    },
+    .Variant(_, args) => {
+      for a in args {
+        collect_used_names_expr(a, used)
+      }
+    },
+    .Closure(params, ret_type, body) => {
+      for p in params {
+        case p.ty {
+          .Some(te) => collect_used_names_type_expr(te, used),
+          .None => {},
+        }
+      }
+
+      case ret_type {
+        .Some(te) => collect_used_names_type_expr(te, used),
+        .None => {},
+      }
+
+      collect_used_names_block(body, used)
+    },
+    .Collect(ce) => {
+      case ce.iter {
+        .Some(expr) => collect_used_names_expr(expr, used),
+        .None => {},
+      }
+
+      case ce.condition {
+        .Some(expr) => collect_used_names_expr(expr, used),
+        .None => {},
+      }
+
+      collect_used_names_block(ce.body, used)
+    },
+  }
+}
+
+fn collect_used_names_entries(entries: Vector<RecordEntry>, used: Cell<Dict<String, Bool>>) {
+  for entry in entries {
+    collect_used_names_expr(entry.value.unwrap_or(entry.punned_value()), used)
+  }
+}
+
+fn collect_used_names_pattern(pat: Pattern, used: Cell<Dict<String, Bool>>) {
+  case pat.kind {
+    .Wildcard => {},
+    .Ident(_) => {},
+    .Literal(e) => collect_used_names_expr(e, used),
+    .Variant(_, sub_pats) => {
+      for p in sub_pats {
+        collect_used_names_pattern(p, used)
+      }
+    },
+    .QualifiedVariant(qualifier, _, sub_pats) => {
+      // e.g., module.Type.Variant - first segment is the module alias
+      if qualifier.len() > 0 {
+        mark(used, qualifier[0])
+      }
+
+      for p in sub_pats {
+        collect_used_names_pattern(p, used)
+      }
+    },
+    .Tuple(sub_pats) => {
+      for p in sub_pats {
+        collect_used_names_pattern(p, used)
+      }
+    },
+    .AnyOf(alternatives) => {
+      for p in alternatives {
+        collect_used_names_pattern(p, used)
+      }
+    },
+    .ErrorPattern => {},
+  }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.ast.{ExprKind, ExprStmt, ImportTypeItem, ImportValueItem, Item}
+use compiler.query.diag_render
+use lib.source.span
+
+fn dummy_span() span.Span {
+  span.new(0, 0, 0)
+}
+
+fn dummy_expr(kind: ExprKind) Expr {
+  .{ id: 0, kind, span: dummy_span(), name_span: dummy_span() }
+}
+
+fn make_value_item(name: String) ImportItem {
+  .Value(ImportValueItem.{ name, alias: .None, span: dummy_span() })
+}
+
+fn make_value_item_aliased(name: String, alias: String) ImportItem {
+  .Value(ImportValueItem.{ name, alias: .Some(alias), span: dummy_span() })
+}
+
+fn make_type_item(name: String) ImportItem {
+  .Type(ImportTypeItem.{ name, alias: .None, span: dummy_span() })
+}
+
+fn make_use_decl(path: Vector<String>, items: Vector<ImportItem>?) UseDecl {
+  .{ is_stdlib: false, is_relative: false, path, alias: .None, items, span: dummy_span() }
+}
+
+test "reconstruct_use_decl: filters out single unused item from selective import" {
+  decl := make_use_decl(
+    ["foo"],
+    .Some([make_value_item("A"), make_value_item("B"), make_value_item("C")]),
+  )
+  result := reconstruct_use_decl(decl, ["B"])
+  try assert.equal(result, "use foo.{A, C}")
+}
+
+test "reconstruct_use_decl: all items unused produces empty string" {
+  decl := make_use_decl(["foo"], .Some([make_value_item("A"), make_value_item("B")]))
+  result := reconstruct_use_decl(decl, ["A", "B"])
+  try assert.equal(result, "")
+}
+
+test "reconstruct_use_decl: single item kept uses brace syntax" {
+  decl := make_use_decl(["foo", "bar"], .Some([make_value_item("X"), make_value_item("Y")]))
+  result := reconstruct_use_decl(decl, ["Y"])
+  try assert.equal(result, "use foo.bar.{X}")
+}
+
+test "reconstruct_use_decl: preserves aliases" {
+  decl := make_use_decl(
+    ["lib", "math"],
+    .Some([make_value_item_aliased("add", "plus"), make_value_item("sub")]),
+  )
+  result := reconstruct_use_decl(decl, ["sub"])
+  try assert.equal(result, "use lib.math.{add as plus}")
+}
+
+test "reconstruct_use_decl: handles type items" {
+  decl := make_use_decl(
+    ["models"],
+    .Some([make_type_item("Foo"), make_type_item("Bar"), make_value_item("baz")]),
+  )
+  result := reconstruct_use_decl(decl, ["Bar"])
+  try assert.equal(result, "use models.{Foo, baz}")
+}
+
+test "reconstruct_use_decl: stdlib prefix" {
+  decl := UseDecl.{
+    is_stdlib: true,
+    is_relative: false,
+    path: ["std", "fs"],
+    alias: .None,
+    items: .Some([make_value_item("read"), make_value_item("write")]),
+    span: dummy_span(),
+  }
+  result := reconstruct_use_decl(decl, ["write"])
+  try assert.equal(result, "use @std.fs.{read}")
+}
+
+test "reconstruct_use_decl: relative prefix" {
+  decl := UseDecl.{
+    is_stdlib: false,
+    is_relative: true,
+    path: ["utils"],
+    alias: .None,
+    items: .Some([make_value_item("helper"), make_value_item("unused_fn")]),
+    span: dummy_span(),
+  }
+  result := reconstruct_use_decl(decl, ["unused_fn"])
+  try assert.equal(result, "use .utils.{helper}")
+}
+
+test "reconstruct_use_decl: full module import produces empty string" {
+  decl := make_use_decl(["foo", "bar"], .None)
+  result := reconstruct_use_decl(decl, ["bar"])
+  try assert.equal(result, "")
+}
+
+test "reconstruct_use_decl: no items unused keeps all" {
+  decl := make_use_decl(["foo"], .Some([make_value_item("A"), make_value_item("B")]))
+  result := reconstruct_use_decl(decl, [])
+  try assert.equal(result, "use foo.{A, B}")
+}
+
+test "check_unused_imports: field access through module alias does not suppress selective import" {
+  // `use bar` (module import) + `use foo.{remove}` (selective import)
+  // Code: `bar.remove(x)` — accesses remove through module bar, not the selective import
+  bar_decl := make_use_decl(["bar"], .None)
+  foo_decl := UseDecl.{
+    is_stdlib: false,
+    is_relative: false,
+    path: ["foo"],
+    alias: .None,
+    items: .Some([make_value_item("remove")]),
+    span: span.new(0, 0, 20),
+  }
+  call_expr := dummy_expr(
+    .Call(dummy_expr(.Field(dummy_expr(.Ident("bar")), "remove")), [dummy_expr(.Ident("x"))], .None),
+  )
+  module := Module.{
+    doc: .None,
+    items: [
+      Item.Use(bar_decl),
+      Item.Use(foo_decl),
+      Item.Stmt(Stmt.Expr(ExprStmt.{ expr: call_expr, span: dummy_span() })),
+    ],
+    span: dummy_span(),
+  }
+  result := check_unused_imports(module, Dict.new(), fn(_) { false })
+
+  // "remove" from `use foo.{remove}` should be flagged as unused
+  try assert.equal(result.items.len(), 1)
+  try assert.str_contains(diag_render.summary(result.items[0].kind), "remove")
+}
+
+test "check_unused_imports: inherent method call does not suppress unused selective import" {
+  // `use foo.{translate}` (selective import)
+  // Code: `p.translate(1, 2)` — inherent method, doesn't use the import
+  foo_decl := UseDecl.{
+    is_stdlib: false,
+    is_relative: false,
+    path: ["foo"],
+    alias: .None,
+    items: .Some([make_value_item("translate")]),
+    span: span.new(0, 0, 30),
+  }
+
+  // p.translate(1, 2)
+  call_expr := dummy_expr(
+    .Call(
+      dummy_expr(.Field(dummy_expr(.Ident("p")), "translate")),
+      [dummy_expr(.IntLit(1)), dummy_expr(.IntLit(2))],
+      .None,
+    ),
+  )
+  module := Module.{
+    doc: .None,
+    items: [
+      Item.Use(foo_decl),
+      Item.Stmt(Stmt.Expr(ExprStmt.{ expr: call_expr, span: dummy_span() })),
+    ],
+    span: dummy_span(),
+  }
+  result := check_unused_imports(module, Dict.new(), fn(_) { false })
+
+  // "translate" from `use foo.{translate}` should be flagged as unused
+  try assert.equal(result.items.len(), 1)
+  try assert.str_contains(diag_render.summary(result.items[0].kind), "translate")
+}
+
+test "check_unused_imports: inherent method on complex expr does not suppress unused import" {
+  // `use foo.{transform}` (selective import)
+  // Code: `get_items().transform()` — inherent method on return value
+  foo_decl := UseDecl.{
+    is_stdlib: false,
+    is_relative: false,
+    path: ["foo"],
+    alias: .None,
+    items: .Some([make_value_item("transform")]),
+    span: span.new(0, 0, 30),
+  }
+
+  // get_items().transform()
+  call_expr := dummy_expr(
+    .Call(
+      dummy_expr(.Field(dummy_expr(.Call(dummy_expr(.Ident("get_items")), [], .None)), "transform")),
+      [],
+      .None,
+    ),
+  )
+  module := Module.{
+    doc: .None,
+    items: [
+      Item.Use(foo_decl),
+      Item.Stmt(Stmt.Expr(ExprStmt.{ expr: call_expr, span: dummy_span() })),
+    ],
+    span: dummy_span(),
+  }
+  result := check_unused_imports(module, Dict.new(), fn(_) { false })
+  try assert.equal(result.items.len(), 1)
+  try assert.str_contains(diag_render.summary(result.items[0].kind), "transform")
+}
+
+test "check_unused_imports: bare call to imported function is not flagged" {
+  // `use foo.{translate}` (selective import)
+  // Code: `translate(p, 1, 2)` — bare call, DOES use the import
+  foo_decl := UseDecl.{
+    is_stdlib: false,
+    is_relative: false,
+    path: ["foo"],
+    alias: .None,
+    items: .Some([make_value_item("translate")]),
+    span: span.new(0, 0, 30),
+  }
+  call_expr := dummy_expr(.Call(dummy_expr(.Ident("translate")), [dummy_expr(.Ident("p"))], .None))
+  module := Module.{
+    doc: .None,
+    items: [
+      Item.Use(foo_decl),
+      Item.Stmt(Stmt.Expr(ExprStmt.{ expr: call_expr, span: dummy_span() })),
+    ],
+    span: dummy_span(),
+  }
+  result := check_unused_imports(module, Dict.new(), fn(_) { false })
+  try assert.equal(result.items.len(), 0)
+}
+
+test "check_unused_imports: empty module returns empty result" {
+  module := Module.{ doc: .None, items: [], span: dummy_span() }
+  result := check_unused_imports(module, Dict.new(), fn(_) { false })
+  try assert.equal(result.items.len(), 0)
+}
+
+test "check_unused_imports: unused selective item returns edit info" {
+  use_span := span.new(0, 0, 25)
+  decl := UseDecl.{
+    is_stdlib: false,
+    is_relative: false,
+    path: ["foo"],
+    alias: .None,
+    items: .Some(
+      [
+        make_value_item("used_fn"),
+        ImportItem.Value(ImportValueItem.{
+          name: "unused_fn",
+          alias: .None,
+          span: span.new(0, 15, 24),
+        }),
+      ],
+    ),
+    span: use_span,
+  }
+
+  // Module that uses `used_fn` but not `unused_fn`
+  call_expr := dummy_expr(.Call(dummy_expr(.Ident("used_fn")), [], .None))
+  module := Module.{
+    doc: .None,
+    items: [Item.Use(decl), Item.Stmt(Stmt.Expr(ExprStmt.{ expr: call_expr, span: dummy_span() }))],
+    span: dummy_span(),
+  }
+  result := check_unused_imports(module, Dict.new(), fn(_) { false })
+  try assert.equal(result.items.len(), 1)
+  diag := result.items[0]
+  edit := try diag.edit.ok_or("expected an edit")
+  try assert.str_contains(diag_render.summary(diag.kind), "unused_fn")
+
+  // Edit should span the whole use statement
+  try assert.equal(edit.use_span.start(), 0)
+  try assert.equal(edit.use_span.end(), 25)
+
+  // Replacement should reconstruct with only used_fn
+  try assert.equal(edit.replacement, "use foo.{used_fn}")
+}

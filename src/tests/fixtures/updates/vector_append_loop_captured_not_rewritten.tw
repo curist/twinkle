@@ -1,0 +1,13 @@
+// Capturing accumulator in closure inside loop blocks rewrite.
+
+fn make() Vector<Int> {
+    xs: Vector<Int> = []
+    for x in [1, 2, 3] {
+        f := fn() Int { xs.len() }
+        println("${f()}")
+        xs = xs.append(x)
+    }
+    xs
+}
+
+println("${make().len()}")

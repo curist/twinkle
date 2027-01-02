@@ -1,3 +1,0 @@
-fn no_usage() {
-  xs := []
-}

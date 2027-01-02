@@ -1,0 +1,1437 @@
+use compiler.escape
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind, StageResult}
+use lib.source.span
+
+use .lexer.numbers
+use .tokens
+use .tokens.{Token, TokenKind, Trivia, TriviaKind}
+
+type ScanStringResult = .{
+  next_index: Int,
+  text: String,
+  terminated: Bool,
+  found_interp: Bool,
+  diagnostics: Vector<DiagKind>,
+}
+
+// Which surface string an open interpolation belongs to, so the scan resuming
+// after `}` picks the matching segment scanner.
+type StringKind = { Cooked, Raw, Multiline }
+
+// One entry per open `${…}`: `depth` tracks nested braces inside the
+// interpolation; `host` records which string the interpolation lives in.
+type InterpFrame = .{ depth: Int, host: StringKind }
+
+fn scan_host_segment(source: String, from: Int, content_start: Int, host: StringKind, file_id: Int) ScanStringResult {
+  case host {
+    .Cooked => scan_string_segment(source, from, content_start, file_id),
+    .Raw => scan_raw_string_segment(source, from, content_start),
+    .Multiline => scan_multiline_segment(source, from),
+  }
+}
+
+fn is_ident_start(c: Byte) Bool {
+  c.is_upper() or c.is_lower() or c == '_'
+}
+
+fn is_ident_continue(c: Byte) Bool {
+  is_ident_start(c) or c.is_digit()
+}
+
+fn make_token(
+  kind: TokenKind,
+  source: String,
+  start: Int,
+  end: Int,
+  file_id: Int,
+  preceded_by_newline: Bool,
+  leading_trivia: Vector<Trivia>,
+) Token {
+  kind.make_with_trivia(
+    source.slice(start, end),
+    span.new(file_id, start, end),
+    preceded_by_newline,
+    leading_trivia,
+  )
+}
+
+fn make_token_text(
+  kind: TokenKind,
+  text: String,
+  start: Int,
+  end: Int,
+  file_id: Int,
+  preceded_by_newline: Bool,
+  leading_trivia: Vector<Trivia>,
+) Token {
+  kind.make_with_trivia(text, span.new(file_id, start, end), preceded_by_newline, leading_trivia)
+}
+
+// The end of the UTF-8 character that starts at `start`.
+fn char_end(s: String, start: Int) Int {
+  end := start + 1
+
+  for end < s.len() and s[end].to_int() >> 6 == 2 {
+    end = .inc()
+  }
+
+  end
+}
+
+/// Where the text of a source starts: after a byte order mark, if it has one.
+pub fn text_start(source: String) Int {
+  if source.starts_with("\u{feff}") {
+    3
+  } else {
+    0
+  }
+}
+
+type UnescapedString = .{ text: String, diagnostics: Vector<DiagKind> }
+
+fn unescape_string(raw: String, file_id: Int, base: Int) UnescapedString {
+  // Fast path: no backslash → return as-is
+  has_escape := false
+  k := 0
+
+  for k < raw.len() {
+    if raw[k] == '\\' {
+      has_escape = true
+      break
+    }
+
+    k = .inc()
+  }
+
+  if !has_escape {
+    return .{ text: raw, diagnostics: [] }
+  }
+
+  // Build unescaped parts, then join via interpolation
+  parts: Vector<String> = []
+  diagnostics: Vector<DiagKind> = []
+  i := 0
+  seg_start := 0
+  n := raw.len()
+
+  for i < n {
+    ch := raw[i]
+
+    if ch == '\\' {
+      // Flush segment before this escape
+      if i > seg_start {
+        parts = .append(raw.slice(seg_start, i))
+      }
+
+      result := escape.decode_escape(raw, i + 1)
+
+      if result.error == "" {
+        case String.from_code_point(result.code) {
+          .Some(s) => {
+            parts = .append(s)
+            i = i + 1 + result.consumed
+            seg_start = i
+            continue
+          },
+          .None => {},
+        }
+      }
+
+      // Malformed or unrepresentable escape: report it and keep its text so
+      // parsing can recover. The span covers the malformed sequence.
+      after := cond {
+        result.consumed > 1 => i + 1 + result.consumed,
+        i + 1 < n => char_end(raw, i + 1),
+        _ => i + 1,
+      }
+
+      if after > n {
+        after = n
+      }
+
+      message := if result.error != "" {
+        result.error
+      } else {
+        "escape sequence is not a valid Unicode scalar value"
+      }
+      diagnostics = .append(diag.error(span.new(file_id, base + i, base + after), message))
+      parts = .append(raw.slice(i, after))
+      i = after
+      seg_start = i
+    } else {
+      i = .inc()
+    }
+  }
+
+  // Flush trailing segment
+  if seg_start < n {
+    parts = .append(raw.slice(seg_start, n))
+  }
+
+  .{ text: parts.join(""), diagnostics }
+}
+
+type CharLiteralValidation = .{ ok: Bool, message: String }
+
+fn char_literal_ok() CharLiteralValidation {
+  .{ ok: true, message: "" }
+}
+
+fn char_literal_error(message: String) CharLiteralValidation {
+  .{ ok: false, message }
+}
+
+fn validate_bare_char_literal(raw: String) CharLiteralValidation {
+  if raw.len() == 3 and raw[1].to_int() < 128 {
+    char_literal_ok()
+  } else {
+    char_literal_error(
+      "character literal must contain exactly one ASCII character; use a Unicode escape like '\\u{...}' for non-ASCII code points",
+    )
+  }
+}
+
+// Validate a character literal's raw text (including the surrounding quotes).
+// Accepts a single ASCII character (`'A'`) or a supported escape sequence
+// (`'\n'`, `'\x41'`, `'\u{1F600}'`). Escape validity is delegated to the shared
+// escape decoder; this adds only the character-literal framing rules: exactly
+// one character, with nothing trailing before the closing quote.
+fn validate_char_literal(raw: String) CharLiteralValidation {
+  if raw.len() < 3 {
+    return char_literal_error("empty character literal; use a single character or escape sequence")
+  }
+
+  if raw[1] != '\\' {
+    return validate_bare_char_literal(raw)
+  }
+
+  result := escape.decode_escape(raw, 2)
+
+  cond {
+    result.error != "" => char_literal_error(result.error),
+    2 + result.consumed != raw.len() - 1 => char_literal_error(
+      "character escape has trailing characters before the closing quote",
+    ),
+    _ => char_literal_ok(),
+  }
+}
+
+fn scan_string_segment(source: String, from: Int, content_start: Int, file_id: Int) ScanStringResult {
+  i := from
+  n := source.len()
+  escaped := false
+
+  for i < n {
+    ch := source[i]
+
+    if escaped {
+      escaped = false
+      i = .inc()
+      continue
+    }
+
+    // The string cannot go on in the next line, also not behind a `\`.
+    if ch == '\\' and (i + 1 >= n or source[i + 1] != '\n') {
+      escaped = true
+      i = .inc()
+      continue
+    }
+
+    if ch == '\"' {
+      decoded := unescape_string(source.slice(content_start, i), file_id, content_start)
+      return .{
+        next_index: i + 1,
+        text: decoded.text,
+        terminated: true,
+        found_interp: false,
+        diagnostics: decoded.diagnostics,
+      }
+    }
+
+    if ch == '$' and i + 1 < n and source[i + 1] == '{' {
+      decoded := unescape_string(source.slice(content_start, i), file_id, content_start)
+      return .{
+        next_index: i + 2,
+        text: decoded.text,
+        terminated: false,
+        found_interp: true,
+        diagnostics: decoded.diagnostics,
+      }
+    }
+
+    if ch == '\n' {
+      break
+    }
+
+    i = .inc()
+  }
+
+  .{
+    next_index: i,
+    text: source.slice(content_start, i),
+    terminated: false,
+    found_interp: false,
+    diagnostics: [],
+  }
+}
+
+// Raw single-line string: `\` is an ordinary character (no escape processing),
+// `"` always terminates, `${` always interpolates. Mirrors scan_string_segment
+// but never sets `escaped` and returns the slice without unescape_string.
+fn scan_raw_string_segment(source: String, from: Int, content_start: Int) ScanStringResult {
+  i := from
+  n := source.len()
+
+  for i < n {
+    ch := source[i]
+
+    if ch == '\"' {
+      return .{
+        next_index: i + 1,
+        text: source.slice(content_start, i),
+        terminated: true,
+        found_interp: false,
+        diagnostics: [],
+      }
+    }
+
+    if ch == '$' and i + 1 < n and source[i + 1] == '{' {
+      return .{
+        next_index: i + 2,
+        text: source.slice(content_start, i),
+        terminated: false,
+        found_interp: true,
+        diagnostics: [],
+      }
+    }
+
+    if ch == '\n' {
+      break
+    }
+
+    i = .inc()
+  }
+
+  .{
+    next_index: i,
+    text: source.slice(content_start, i),
+    terminated: false,
+    found_interp: false,
+    diagnostics: [],
+  }
+}
+
+// Scan a `\\` multiline segment starting at `from` (which points just past a
+// `\\` marker, or just past a `}` when resuming an interpolation). Consume the
+// rest of the current line and any following `\\` lines, joining contents with
+// `\n` (no trailing newline), normalizing `\r\n` → `\n`. Stop at the first `${`
+// (→ found_interp) or the first line that does not start with `\\` (→ terminated,
+// leaving the cursor at that trailing newline for the main loop). Marker
+// indentation is excluded for free. A multiline segment never reports
+// "unterminated": a block legitimately ends at any non-`\\` line or at eof.
+fn scan_multiline_segment(source: String, from: Int) ScanStringResult {
+  i := from
+  n := source.len()
+  parts: Vector<String> = []
+  line_start := i
+
+  for true {
+    if i < n and source[i] == '$' and i + 1 < n and source[i + 1] == '{' {
+      whole := parts.append(source.slice(line_start, i))
+      return .{
+        next_index: i + 2,
+        text: whole.join("\n"),
+        terminated: false,
+        found_interp: true,
+        diagnostics: [],
+      }
+    }
+
+    if i >= n or source[i] == '\n' {
+      end := if i > line_start and source[i - 1] == '\r' {
+        i - 1 // CRLF → LF
+      } else {
+        i
+      }
+      parts = .append(source.slice(line_start, end))
+
+      // Peek the next line: newline, then horizontal whitespace, then `\\`?
+      j := if i < n and source[i] == '\n' {
+        i + 1
+      } else {
+        i
+      }
+      k := j
+
+      for k < n and (source[k] == ' ' or source[k] == '\t') {
+        k = .inc()
+      }
+
+      if k + 1 < n and source[k] == '\\' and source[k + 1] == '\\' {
+        i = k + 2 // consume the marker; content resumes after it
+        line_start = i
+        continue
+      }
+
+      return .{
+        next_index: i, // leave the trailing newline (if any) for the main loop
+        text: parts.join("\n"),
+        terminated: true,
+        found_interp: false,
+        diagnostics: [],
+      }
+    }
+
+    i = .inc()
+  }
+
+  // Unreachable: the loop only exits via return.
+  .{ next_index: i, text: parts.join("\n"), terminated: true, found_interp: false, diagnostics: [] }
+}
+
+// Value-preserving single-line replacement suggested by lint L1 for a one-line
+// `\\` block: raw `r"…"` when the content has backslashes (and no `"`), a cooked
+// escaped string when it contains `"`, otherwise a plain cooked string.
+fn single_line_suggestion(content: String) String {
+  has_backslash := content.contains("\\")
+  has_quote := content.contains("\"")
+
+  cond {
+    has_quote => "\"".concat(content.replace("\\", "\\\\").replace("\"", "\\\"")).concat("\""),
+    has_backslash => "r\"".concat(content).concat("\""),
+    _ => "\"".concat(content).concat("\""),
+  }
+}
+
+// Per-token scan result: the next byte index, the produced token, and an
+// optional diagnostic. Mirrors ScanStringResult so the main loop can append
+// uniformly. Invariants shared across the scan (source, length, file id) ride
+// in LexCtx; per-token trivia stays an explicit parameter.
+type LexCtx = .{ source: String, n: Int, file_id: Int }
+
+type TokenScan = .{ next_index: Int, token: Token, diagnostic: DiagKind? }
+
+fn op_scan(
+  ctx: LexCtx,
+  kind: TokenKind,
+  start: Int,
+  end: Int,
+  preceded_by_newline: Bool,
+  leading_trivia: Vector<Trivia>,
+) TokenScan {
+  .{
+    next_index: end,
+    token: make_token(
+      kind,
+      ctx.source,
+      start,
+      end,
+      ctx.file_id,
+      preceded_by_newline,
+      leading_trivia,
+    ),
+    diagnostic: .None,
+  }
+}
+
+// Numeric literal: decimal int, `0x` hex int, or float with a fractional part, an exponent or both.
+fn scan_number(
+  ctx: LexCtx,
+  token_start: Int,
+  preceded_by_newline: Bool,
+  leading_trivia: Vector<Trivia>,
+) TokenScan {
+  number := numbers.scan(ctx.source, token_start, ctx.file_id)
+  kind := if number.is_float {
+    TokenKind.FloatLit
+  } else {
+    TokenKind.IntLit
+  }
+  scan := ctx.op_scan(kind, token_start, number.end, preceded_by_newline, leading_trivia)
+  scan.diagnostic = number.diagnostic
+  scan
+}
+
+// Character literal: lexes as an Int token carrying the code point. The raw
+// `'...'` text is preserved so the formatter round-trips it.
+fn scan_char_literal(
+  ctx: LexCtx,
+  token_start: Int,
+  preceded_by_newline: Bool,
+  leading_trivia: Vector<Trivia>,
+) TokenScan {
+  source := ctx.source
+  n := ctx.n
+  j := token_start + 1
+  escaped := false
+  terminated := false
+
+  for j < n {
+    ch := source[j]
+
+    if escaped {
+      escaped = false
+      j = .inc()
+      continue
+    }
+
+    if ch == '\\' {
+      escaped = true
+      j = .inc()
+      continue
+    }
+
+    if ch == '\'' {
+      j = .inc()
+      terminated = true
+      break
+    }
+
+    if ch == '\n' {
+      break
+    }
+
+    j = .inc()
+  }
+
+  diagnostic: DiagKind? = .None
+
+  if !terminated {
+    diagnostic = .Some(
+      diag.error(span.new(ctx.file_id, token_start, j), "unterminated character literal"),
+    )
+  } else {
+    validation := validate_char_literal(source.slice(token_start, j))
+
+    if !validation.ok {
+      diagnostic = .Some(diag.error(span.new(ctx.file_id, token_start, j), validation.message))
+    }
+  }
+
+  .{
+    next_index: j,
+    token: make_token(
+      .IntLit,
+      source,
+      token_start,
+      j,
+      ctx.file_id,
+      preceded_by_newline,
+      leading_trivia,
+    ),
+    diagnostic,
+  }
+}
+
+// Operator or punctuation token. Handles multi-character operators first, then
+// falls back to single-character punctuation; an unrecognized byte yields an
+// Error token plus a diagnostic.
+fn scan_operator(
+  ctx: LexCtx,
+  token_start: Int,
+  preceded_by_newline: Bool,
+  leading_trivia: Vector<Trivia>,
+) TokenScan {
+  source := ctx.source
+  n := ctx.n
+  i := token_start
+  c := source[i]
+
+  if c == ':' and i + 1 < n and source[i + 1] == '=' {
+    return ctx.op_scan(.ColonEq, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '=' and i + 1 < n {
+    c1 := source[i + 1]
+
+    if c1 == '=' {
+      return ctx.op_scan(.EqEq, token_start, i + 2, preceded_by_newline, leading_trivia)
+    }
+
+    if c1 == '>' {
+      return ctx.op_scan(.FatArrow, token_start, i + 2, preceded_by_newline, leading_trivia)
+    }
+  }
+
+  if c == '!' and i + 1 < n and source[i + 1] == '=' {
+    return ctx.op_scan(.BangEq, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '<' and i + 1 < n and source[i + 1] == '=' {
+    return ctx.op_scan(.LtEq, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '<' and i + 1 < n and source[i + 1] == '<' {
+    return ctx.op_scan(.LtLt, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '>' and i + 1 < n and source[i + 1] == '=' {
+    return ctx.op_scan(.GtEq, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '&' and i + 1 < n and source[i + 1] == '&' {
+    return ctx.op_scan(.AmpAmp, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '|' and i + 1 < n and source[i + 1] == '|' {
+    return ctx.op_scan(.PipePipe, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  if c == '.' and i + 1 < n and source[i + 1] == '.' {
+    return ctx.op_scan(.DotDot, token_start, i + 2, preceded_by_newline, leading_trivia)
+  }
+
+  kind: TokenKind? = case String.from_byte(c) {
+    .Some(ch) => case ch {
+      "@" => .Some(.At),
+      "." => .Some(.Dot),
+      "," => .Some(.Comma),
+      ":" => .Some(.Colon),
+      ";" => .Some(.Semi),
+      "=" => .Some(.Eq),
+      "(" => .Some(.LParen),
+      ")" => .Some(.RParen),
+      "{" => .Some(.LBrace),
+      "}" => .Some(.RBrace),
+      "[" => .Some(.LBracket),
+      "]" => .Some(.RBracket),
+      "<" => .Some(.Lt),
+      ">" => .Some(.Gt),
+      "+" => .Some(.Plus),
+      "-" => .Some(.Minus),
+      "*" => .Some(.Star),
+      "/" => .Some(.Slash),
+      "%" => .Some(.Percent),
+      "!" => .Some(.Bang),
+      "?" => .Some(.Question),
+      "&" => .Some(.Amp),
+      "|" => .Some(.Pipe),
+      "^" => .Some(.Caret),
+      "~" => .Some(.Tilde),
+      _ => .None,
+    },
+    .None => .None,
+  }
+
+  case kind {
+    .Some(k) => ctx.op_scan(k, token_start, i + 1, preceded_by_newline, leading_trivia),
+    .None => {
+      end := char_end(source, token_start)
+      unknown := ctx.op_scan(.Error, token_start, end, preceded_by_newline, leading_trivia)
+      unknown.diagnostic = .Some(
+        diag.error(span.new(ctx.file_id, token_start, end), "unexpected character in source"),
+      )
+      unknown
+    },
+  }
+}
+
+/// A file that is too long for places in it has no tokens, and an error.
+pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
+  if source.len() > span.max_file_length {
+    return .{
+      value: [tokens.eof(file_id, 0, false)],
+      diagnostics: [
+        diag.error(
+          span.new(file_id, 0, 0),
+          "this file has ${source.len()} bytes, and a file can have at most ${span.max_file_length}",
+        ),
+      ],
+    }
+  }
+
+  out: Vector<Token> = []
+  diagnostics_out: Vector<DiagKind> = []
+  i := text_start(source)
+  saw_newline := false
+  n := source.len()
+  ctx := LexCtx.{ source, n, file_id }
+  interp_depths: Vector<InterpFrame> = []
+  trivia_buf: Vector<Trivia> = []
+  blank_pending := false
+
+  for i < n {
+    c := source[i]
+
+    if c.is_space() {
+      if c.is_newline() {
+        // An interpolation inside a `\\` block must open and close on one line.
+        if interp_depths.len() > 0 and interp_depths[interp_depths.len() - 1].host == .Multiline {
+          diagnostics_out = .append(
+            diag.error(
+              span.new(file_id, i, i + 1),
+              "interpolation in a multiline string must close on the same line",
+            ),
+          )
+          interp_depths = .drop_last()
+        }
+
+        if saw_newline and !blank_pending {
+          trivia_buf = .append(
+            Trivia.{ kind: .BlankLine, text: "", span: span.new(file_id, i, i + 1) },
+          )
+          blank_pending = true
+        }
+
+        saw_newline = true
+      }
+
+      i = .inc()
+      continue
+    }
+
+    if c == '/' and i + 1 < n and source[i + 1] == '/' {
+      comment_start := i
+      kind := TriviaKind.LineComment
+
+      if i + 2 < n and source[i + 2] == '/' {
+        kind = .DocComment
+      } else if i + 2 < n and source[i + 2] == '!' {
+        kind = .ModuleDocComment
+      }
+
+      i = i + 2
+
+      for i < n and !source[i].is_newline() {
+        i = .inc()
+      }
+
+      // A `\r` before the line break, or before the end of the file, is part of the line end.
+      for source[i - 1] == '\r' {
+        i = .dec()
+      }
+
+      trivia_entry := Trivia.{
+        kind,
+        text: source.slice(comment_start, i),
+        span: span.new(file_id, comment_start, i),
+      }
+
+      // A comment behind a token on its line belongs to that token. That includes `///`, which
+      // describes what follows only on a line of its own.
+      if !saw_newline and out.len() > 0 {
+        last := out[out.len() - 1]
+        last.trailing_trivia = .append(trivia_entry)
+        out[out.len() - 1] = last
+      } else {
+        trivia_buf = .append(trivia_entry)
+      }
+
+      // Let the comment's trailing newline establish preceded_by_newline.
+      // Do not combine it with the newline before the comment as a blank line.
+      saw_newline = false
+      blank_pending = false
+      continue
+    }
+
+    token_start := i
+    preceded_by_newline := saw_newline
+    saw_newline = false
+    leading_trivia := trivia_buf
+    trivia_buf = []
+    blank_pending = false
+
+    if interp_depths.len() > 0 {
+      frame := interp_depths[interp_depths.len() - 1]
+      depth := frame.depth
+      host := frame.host
+
+      if c == '{' {
+        i = .inc()
+        interp_depths = .drop_last().append(InterpFrame.{ depth: depth + 1, host })
+        out = .append(
+          make_token(.LBrace, source, token_start, i, file_id, preceded_by_newline, leading_trivia),
+        )
+        continue
+      }
+
+      if c == '}' {
+        if depth > 1 {
+          i = .inc()
+          interp_depths = .drop_last().append(InterpFrame.{ depth: depth - 1, host })
+          out = .append(
+            make_token(
+              .RBrace,
+              source,
+              token_start,
+              i,
+              file_id,
+              preceded_by_newline,
+              leading_trivia,
+            ),
+          )
+          continue
+        }
+
+        interp_depths = .drop_last()
+        i = .inc()
+        scanned := scan_host_segment(source, i, i, host, file_id)
+        i = scanned.next_index
+        diagnostics_out = .concat(scanned.diagnostics)
+
+        if scanned.found_interp {
+          out = .append(
+            make_token_text(
+              .StringContinue,
+              scanned.text,
+              token_start,
+              i,
+              file_id,
+              preceded_by_newline,
+              leading_trivia,
+            ),
+          )
+          interp_depths = .append(InterpFrame.{ depth: 1, host })
+          continue
+        }
+
+        if !scanned.terminated {
+          diagnostics_out = .append(
+            diag.error(span.new(file_id, token_start, i), "unterminated string literal"),
+          )
+        }
+
+        out = .append(
+          make_token_text(
+            .StringEnd,
+            scanned.text,
+            token_start,
+            i,
+            file_id,
+            preceded_by_newline,
+            leading_trivia,
+          ),
+        )
+        continue
+      }
+    }
+
+    // Raw single-line string prefix: `r` immediately followed by `"`.
+    // `r` before anything else is an ordinary identifier (handled below).
+    if c == 'r' and i + 1 < n and source[i + 1] == '\"' {
+      i = i + 2
+      scanned := scan_raw_string_segment(source, i, i)
+      i = scanned.next_index
+
+      if scanned.found_interp {
+        out = .append(
+          make_token_text(
+            .StringStart,
+            scanned.text,
+            token_start,
+            i,
+            file_id,
+            preceded_by_newline,
+            leading_trivia,
+          ),
+        )
+        interp_depths = .append(InterpFrame.{ depth: 1, host: .Raw })
+        continue
+      }
+
+      if !scanned.terminated {
+        diagnostics_out = .append(
+          diag.error(span.new(file_id, token_start, i), "unterminated string literal"),
+        )
+      }
+
+      out = .append(
+        make_token_text(
+          .StringLit,
+          scanned.text,
+          token_start,
+          i,
+          file_id,
+          preceded_by_newline,
+          leading_trivia,
+        ),
+      )
+      continue
+    }
+
+    // `\\`-prefixed multiline string. Marker indentation was already consumed as
+    // whitespace, so the value excludes it. Only starts a block at the top level;
+    // a `\\` inside an open interpolation is handled by the interp branch above.
+    if c == '\\' and i + 1 < n and source[i + 1] == '\\' and interp_depths.len() == 0 {
+      scanned := scan_multiline_segment(source, i + 2) // skip the first marker
+      i = scanned.next_index
+
+      // The block always has lines of its own, so a line break before it does not end `return`.
+      after_line_break := preceded_by_newline
+        and (out.len() == 0 or out[out.len() - 1].kind != .Return)
+
+      if scanned.found_interp {
+        out = .append(
+          make_token_text(
+            .StringStart,
+            scanned.text,
+            token_start,
+            i,
+            file_id,
+            after_line_break,
+            leading_trivia,
+          ),
+        )
+        interp_depths = .append(InterpFrame.{ depth: 1, host: .Multiline })
+        continue
+      }
+
+      // Lint L1: a one-marker block (value has no newline) reads better as a
+      // single-line string. A trailing empty `\\` line adds a `\n`, so a block
+      // with a trailing newline does not fire.
+      if !scanned.text.contains("\n") {
+        diagnostics_out = .append(
+          .Warning(
+            .MultilineSingleLine(
+              .{
+                span: span.new(file_id, token_start, i),
+                suggestion: single_line_suggestion(scanned.text),
+              },
+            ),
+          ),
+        )
+      }
+
+      out = .append(
+        make_token_text(
+          .StringLit,
+          scanned.text,
+          token_start,
+          i,
+          file_id,
+          after_line_break,
+          leading_trivia,
+        ),
+      )
+      continue
+    }
+
+    if is_ident_start(c) {
+      i = .inc()
+
+      for i < n and is_ident_continue(source[i]) {
+        i = .inc()
+      }
+
+      text := source.slice(token_start, i)
+      out = .append(
+        tokens
+          .keyword_or_ident(text)
+          .make_with_trivia(
+            text,
+            span.new(file_id, token_start, i),
+            preceded_by_newline,
+            leading_trivia,
+          ),
+      )
+      continue
+    }
+
+    if c.is_digit() {
+      num := ctx.scan_number(token_start, preceded_by_newline, leading_trivia)
+      i = num.next_index
+
+      case num.diagnostic {
+        .Some(d) => diagnostics_out = .append(d),
+        .None => {},
+      }
+
+      out = .append(num.token)
+      continue
+    }
+
+    if c == '\'' {
+      lit := ctx.scan_char_literal(token_start, preceded_by_newline, leading_trivia)
+      i = lit.next_index
+
+      case lit.diagnostic {
+        .Some(d) => diagnostics_out = .append(d),
+        .None => {},
+      }
+
+      out = .append(lit.token)
+      continue
+    }
+
+    if c == '\"' {
+      i = .inc()
+      scanned := scan_string_segment(source, i, i, file_id)
+      i = scanned.next_index
+      diagnostics_out = .concat(scanned.diagnostics)
+
+      if scanned.found_interp {
+        out = .append(
+          make_token_text(
+            .StringStart,
+            scanned.text,
+            token_start,
+            i,
+            file_id,
+            preceded_by_newline,
+            leading_trivia,
+          ),
+        )
+        interp_depths = .append(InterpFrame.{ depth: 1, host: .Cooked })
+        continue
+      }
+
+      if !scanned.terminated {
+        diagnostics_out = .append(
+          diag.error(span.new(file_id, token_start, i), "unterminated string literal"),
+        )
+      }
+
+      out = .append(
+        make_token_text(
+          .StringLit,
+          scanned.text,
+          token_start,
+          i,
+          file_id,
+          preceded_by_newline,
+          leading_trivia,
+        ),
+      )
+      continue
+    }
+
+    op := ctx.scan_operator(token_start, preceded_by_newline, leading_trivia)
+    i = op.next_index
+
+    case op.diagnostic {
+      .Some(d) => diagnostics_out = .append(d),
+      .None => {},
+    }
+
+    out = .append(op.token)
+  }
+
+  out = .append(tokens.eof_with_trivia(file_id, n, saw_newline, trivia_buf))
+  .{ value: out, diagnostics: diagnostics_out }
+}
+
+/// The tokens with a cursor hole, and whether the hole is inside an open parenthesis.
+pub type CursorTokens = .{ tokens: Vector<Token>, in_parens: Bool }
+
+/// Lex source and inject a CursorHole token at the given byte offset.
+/// The cursor hole is a zero-width token that acts as a syntactic fence
+/// during completion-mode parsing.
+pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageResult<CursorTokens> {
+  lexed := lex(source, file_id)
+
+  if source.len() > span.max_file_length {
+    return .{ value: .{ tokens: lexed.value, in_parens: false }, diagnostics: lexed.diagnostics }
+  }
+
+  result: Vector<Token> = []
+  inserted := false
+  paren_depth := 0
+  in_parens := false
+
+  for tk in lexed.value {
+    // Insert cursor hole before the first token that starts at or after the cursor
+    if !inserted and tk.span.start() >= cursor_offset {
+      in_parens = paren_depth > 0
+      result = .append(
+        tokens.make(
+          .CursorHole,
+          "",
+          span.new(file_id, cursor_offset, cursor_offset),
+          tk.preceded_by_newline,
+        ),
+      )
+      inserted = true
+    }
+
+    // If cursor falls inside this token (e.g., mid-identifier), split:
+    // emit cursor hole just before this token
+    if !inserted and tk.span.start() < cursor_offset and tk.span.end() > cursor_offset {
+      in_parens = paren_depth > 0
+      result = .append(
+        tokens.make(
+          .CursorHole,
+          "",
+          span.new(file_id, cursor_offset, cursor_offset),
+          tk.preceded_by_newline,
+        ),
+      )
+      inserted = true
+    }
+
+    if !inserted {
+      case tk.kind {
+        .LParen => paren_depth = .inc(),
+        .RParen => if paren_depth > 0 {
+          paren_depth = .dec()
+        },
+        _ => {},
+      }
+    }
+
+    result = .append(tk)
+  }
+
+  if !inserted {
+    // Cursor is at the very end — insert before Eof
+    n := result.len()
+
+    if n > 0 {
+      eof_tok := result[n - 1]
+      result = .slice(0, n - 1)
+      in_parens = paren_depth > 0
+      result = .append(
+        tokens.make(
+          .CursorHole,
+          "",
+          span.new(file_id, cursor_offset, cursor_offset),
+          eof_tok.preceded_by_newline,
+        ),
+      )
+      result = .append(eof_tok)
+    }
+  }
+
+  .{ value: .{ tokens: result, in_parens }, diagnostics: lexed.diagnostics }
+}
+
+use @std.testing.assert
+
+use compiler.parser.literals.{parse_int_literal}
+use compiler.parser
+// ── Tests ───────────────────────────────────────────────────────────
+use compiler.query.diag_render
+
+fn assert_char_diag(src: String, expected: String) Result<Void, String> {
+  result := lex(src, 0)
+
+  if result.diagnostics.len() == 0 {
+    return .Err("expected diagnostic for ${src}")
+  }
+
+  message := diag_render.summary(result.diagnostics[0])
+  assert.str_contains(message, expected)
+}
+
+fn assert_string_diag(src: String, expected: String) Result<Void, String> {
+  result := lex(src, 0)
+
+  if result.diagnostics.len() == 0 {
+    return .Err("expected diagnostic for ${src}")
+  }
+
+  message := diag_render.summary(result.diagnostics[0])
+  assert.str_contains(message, expected)
+}
+
+fn classify(code: Int) String {
+  case code {
+    '0' => "digit",
+    '7' => "digit",
+    _ => "other",
+  }
+}
+
+test "ASCII code points" {
+  try assert.equal('A', 65)
+  try assert.equal('a', 97)
+  try assert.equal('0', 48)
+  try assert.equal(' ', 32)
+  try assert.equal('~', 126)
+}
+
+test "defaults to Int and joins Int arithmetic" {
+  x := 'A'
+  try assert.equal(x + 1, 66)
+  try assert.equal('z' - 'a', 25)
+}
+
+test "flexes to Byte in check position" {
+  b: Byte = 'A'
+  try assert.equal(b.to_int(), 65)
+  bytes: Vector<Byte> = ['a', 'b', 'c']
+  try assert.equal(bytes[1].to_int(), 98)
+}
+
+test "simple escapes" {
+  try assert.equal('\n', 10)
+  try assert.equal('\t', 9)
+  try assert.equal('\r', 13)
+  try assert.equal('\\', 92)
+  try assert.equal('\'', 39)
+  try assert.equal('\"', 34)
+  try assert.equal('\0', 0)
+  try assert.equal('\e', 27)
+}
+
+test "backspace, form feed, vertical tab, and bell escapes" {
+  toks := lex_tokens("\"\\b\\f\\v\\a\"")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "\x08\x0c\x0b\x07")
+  try assert.equal(parse_int_literal("'\\b'"), 8)
+  try assert.equal(parse_int_literal("'\\f'"), 12)
+  try assert.equal(parse_int_literal("'\\v'"), 11)
+  try assert.equal(parse_int_literal("'\\a'"), 7)
+}
+
+test "hex and unicode escapes" {
+  try assert.equal('\x41', 65)
+  try assert.equal('\x7e', 126)
+  try assert.equal(parse_int_literal("'\\x7f'"), 127)
+  try assert.equal('\u{41}', 65)
+  try assert.equal('\u{1F600}', 128512)
+}
+
+test "hex escapes are ASCII-only" {
+  try assert_char_diag("'\\x80'", "ASCII")
+  try assert_char_diag("'\\xff'", "ASCII")
+  try assert_string_diag("\"\\x80\"", "ASCII")
+  try assert_string_diag("\"\\xff\"", "ASCII")
+  try assert.equal(lex_tokens("\"\\x7f\"")[0].text, "\x7f")
+}
+
+test "compares against a byte drawn from a string" {
+  s := "A1 "
+  try assert.is_true(s[0] == 'A')
+  try assert.is_true(s[1] >= '0' and s[1] <= '9')
+  try assert.is_true(s[2] == ' ')
+}
+
+test "usable as a case pattern" {
+  try assert.equal(classify('7'), "digit")
+  try assert.equal(classify('q'), "other")
+}
+
+test "rejects malformed escapes with clear diagnostics" {
+  try assert_char_diag("'\\q'", "unknown character escape")
+  try assert_char_diag("'\\xG0'", "hex character escape must use two hex digits")
+  try assert_char_diag("'\\x1'", "hex character escape must use two hex digits")
+  try assert_char_diag("'\\u{}'", "needs at least one hex digit")
+  try assert_char_diag("'\\u{12xz}'", "contains a non-hex digit")
+  try assert_char_diag("'\\u{D800}'", "cannot be a surrogate")
+  try assert_char_diag("'\\u{DFFF}'", "cannot be a surrogate")
+  try assert_char_diag("'\\u{110000}'", "outside the valid Unicode range")
+}
+
+test "rejects malformed escapes in strings" {
+  try assert_string_diag("\"\\q\"", "unknown character escape")
+  try assert_string_diag("\"\\é\"", "unknown character escape")
+  try assert_string_diag("\"\\x\"", "two hex digits")
+  try assert_string_diag("\"\\x1\"", "hex character escape")
+  try assert_string_diag("\"\\xG0\"", "two hex digits")
+  try assert_string_diag("\"\\x1G\"", "two hex digits")
+  try assert_string_diag("\"\\u\"", "braces")
+  try assert_string_diag("\"\\u41\"", "braces")
+  try assert_string_diag("\"\\u{}\"", "needs at least one hex digit")
+  try assert_string_diag("\"\\u{12xz}\"", "contains a non-hex digit")
+  try assert_string_diag("\"\\u{D800}\"", "cannot be a surrogate")
+  try assert_string_diag("\"\\u{DFFF}\"", "cannot be a surrogate")
+  try assert_string_diag("\"\\u{110000}\"", "outside the valid Unicode range")
+  try assert_string_diag("\"\\u{41\"", "missing closing")
+  try assert_string_diag("\"\\u{1234567}\"", "at most six")
+}
+
+test "rejects malformed escapes in every cooked interpolation segment" {
+  try assert_string_diag("\"a\\q \${x}\"", "unknown character escape")
+  try assert_string_diag("\"\${x} \\x80\"", "ASCII")
+  try assert_string_diag("\"\${x}\\u{D800}\"", "surrogate")
+}
+
+test "raw and multiline strings do not process escapes" {
+  raw := lex_tokens("r\"\\q\\x80\\u{D800}\"")
+  try assert.equal(raw[0].text, "\\q\\x80\\u{D800}")
+  try assert.equal(lex("r\"\\q\\x80\\u{D800}\"", 0).diagnostics.len(), 0)
+
+  multiline_src := "\\\\\\q\n\\\\\\x80"
+  multiline := lex_tokens(multiline_src)
+  try assert.equal(multiline[0].text, "\\q\n\\x80")
+  try assert.equal(lex(multiline_src, 0).diagnostics.len(), 0)
+}
+
+test "rejects empty, multi-character, and bare non-ASCII literals clearly" {
+  try assert_char_diag("''", "empty character literal")
+  try assert_char_diag("'ab'", "exactly one ASCII character")
+  try assert_char_diag("'é'", "use a Unicode escape")
+}
+
+// Non-trivia, non-Eof tokens from lexing `src`.
+fn lex_tokens(src: String) Vector<Token> {
+  result := lex(src, 0)
+  collect t in result.value {
+    t
+  }
+}
+
+fn parse_diag_count(src: String) Int {
+  parser.parse(src, 0).diagnostics.len()
+}
+
+// Concatenated messages of all lex diagnostics for `src`.
+fn lex_diag_messages(src: String) String {
+  msgs := collect d in lex(src, 0).diagnostics {
+    diag_render.to_report(d, Dict.new()).text()
+  }
+  msgs.join(" | ")
+}
+
+test "raw single-line keeps backslashes literal" {
+  toks := lex_tokens("r\"\\d+\"")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "\\d+")
+}
+
+test "raw interpolation keeps both segments raw" {
+  // r"\d ${x} z\w" — backslashes stay literal across the interpolation.
+  toks := lex_tokens("r\"\\d ".concat("$").concat("{x} z\\w\""))
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "\\d ")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.is_true(toks[2].kind == .StringEnd)
+  try assert.equal(toks[2].text, " z\\w")
+}
+
+test "raw backslash-n is two chars, not a newline" {
+  toks := lex_tokens("r\"\\n\"")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "\\n")
+  try assert.equal(toks[0].text.len(), 2)
+}
+
+test "raw string with a literal newline is unterminated" {
+  result := lex("r\"abc\ndef\"", 0)
+  try assert.is_true(result.diagnostics.len() > 0)
+}
+
+test "r prefix only applies immediately before a quote" {
+  red := lex_tokens("red")
+  try assert.is_true(red[0].kind == .Ident)
+  try assert.equal(red[0].text, "red")
+
+  bare := lex_tokens("r + 1")
+  try assert.is_true(bare[0].kind == .Ident)
+  try assert.equal(bare[0].text, "r")
+}
+
+test "multiline block joins lines with newline, no trailing newline" {
+  // \\a / \\b  ->  "a\nb"
+  toks := lex_tokens("\\\\a\n\\\\b")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "a\nb")
+}
+
+test "trailing empty marker line adds a newline" {
+  // \\last / \\   ->  "last\n"
+  toks := lex_tokens("\\\\last\n\\\\")
+  try assert.equal(toks[0].text, "last\n")
+}
+
+test "single marker line is its content with no newline" {
+  toks := lex_tokens("\\\\foo")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "foo")
+}
+
+test "marker indentation excluded, content indentation preserved" {
+  // Markers indented two spaces; the two spaces after a marker are content.
+  src := "  \\\\<div>\n  \\\\  <h1>x</h1>\n  \\\\</div>"
+  toks := lex_tokens(src)
+  try assert.equal(toks[0].text, "<div>\n  <h1>x</h1>\n</div>")
+}
+
+test "CRLF line endings normalize to LF" {
+  toks := lex_tokens("\\\\a\r\n\\\\b")
+  try assert.equal(toks[0].text, "a\nb")
+}
+
+test "a backslash does not carry a cooked string into the next line" {
+  for line_end in ["\n", "\r\n"] {
+    found := lex("x := \"a\\${line_end}b\"\n", 0).diagnostics.map(diag_render.summary)
+    try assert.is_true(found.contains("unterminated string literal"))
+  }
+}
+
+test "the text of a comment ends before CRLF" {
+  toks := lex_tokens("/// a\r\nx // b\r\n// c\r\n")
+  try assert.equal(toks[0].leading_trivia.map(fn(t) { t.text }), ["/// a"])
+  try assert.equal(toks[0].trailing_trivia.map(fn(t) { t.text }), ["// b"])
+  try assert.equal(toks[1].leading_trivia.map(fn(t) { t.text }), ["// c"])
+}
+
+test "a non-marker line ends the block" {
+  toks := lex_tokens("\\\\a\nfoo")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "a")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.equal(toks[1].text, "foo")
+}
+
+test "multiline block parses as a binding value on following lines" {
+  src := "query :=\n  \\\\SELECT *\n  \\\\FROM users\n"
+  try assert.equal(parse_diag_count(src), 0)
+}
+
+test "multiline single interpolation" {
+  // \\a ${x} b
+  toks := lex_tokens("\\\\a \${x} b")
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "a ")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.equal(toks[1].text, "x")
+  try assert.is_true(toks[2].kind == .StringEnd)
+  try assert.equal(toks[2].text, " b")
+}
+
+test "multiline interpolation accumulates earlier lines" {
+  // \\a / \\b ${x}
+  toks := lex_tokens("\\\\a\n\\\\b \${x}")
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "a\nb ")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.is_true(toks[2].kind == .StringEnd)
+  try assert.equal(toks[2].text, "")
+}
+
+test "multiline multiple interpolations" {
+  // \\${a} and ${b}!
+  toks := lex_tokens("\\\\\${a} and \${b}!")
+  try assert.is_true(toks[0].kind == .StringStart)
+  try assert.equal(toks[0].text, "")
+  try assert.is_true(toks[1].kind == .Ident)
+  try assert.is_true(toks[2].kind == .StringContinue)
+  try assert.equal(toks[2].text, " and ")
+  try assert.is_true(toks[3].kind == .Ident)
+  try assert.is_true(toks[4].kind == .StringEnd)
+  try assert.equal(toks[4].text, "!")
+}
+
+test "lone dollar in multiline stays literal" {
+  // \\price $5 (no interpolation)
+  toks := lex_tokens("\\\\price $5")
+  try assert.is_true(toks[0].kind == .StringLit)
+  try assert.equal(toks[0].text, "price $5")
+}
+
+test "interpolation spanning a line break in a multiline block errors" {
+  // \\a ${x  (newline before closing }) -> diagnostic
+  result := lex("\\\\a \${x\n\\\\y}", 0)
+  try assert.is_true(result.diagnostics.len() > 0)
+}
+
+test "L1 lint suggests a single-line string for a one-line block" {
+  // plain content -> cooked string suggestion
+  try assert.str_contains(lex_diag_messages("\\\\hello"), "\"hello\"")
+
+  // backslash content -> raw string suggestion
+  try assert.str_contains(lex_diag_messages("\\\\\\d+"), "r\"\\d+\"")
+
+  // content with a quote -> escaped cooked suggestion
+  try assert.str_contains(lex_diag_messages("\\\\say \"hi\""), "say \\\"hi\\\"")
+}
+
+test "L1 lint does not fire for trailing-newline or multi-line blocks" {
+  // trailing empty marker => has a newline => not single-line
+  try assert.equal(lex_diag_messages("\\\\last\n\\\\"), "")
+
+  // genuinely multi-line
+  try assert.equal(lex_diag_messages("\\\\a\n\\\\b"), "")
+}

@@ -1,0 +1,1251 @@
+//! Instructions for a function in SSA form: the largest pattern that fits, from the end to the start.
+//!
+//! In this order, everything that uses a value is known when the code gets to where it is made. So a constant that is inside
+//! of all instructions that use it, or a comparison that is one with its branch, is never written on its own.
+
+use compiler.codegen.native.agreed
+use compiler.codegen.native.arm64.instructions.{
+  Access, Bent, Condition, Handed, Instruction, Size, Target, ThreeFloats, ThreeRegisters,
+  TwoRegisters, WithNumber, address_of_call, bytes_on_stack, convention, in_register, operands,
+  renamed, zero,
+}
+use compiler.codegen.native.arm64.masks.{code_of_mask, only_bit}
+use compiler.codegen.native.arm64.upper_half.{without_needless_cuts}
+use compiler.codegen.native.choices.{fewest}
+use compiler.codegen.native.copies.{without_copies}
+use compiler.codegen.native.processor.{
+  Class, Move, Real, Register, Selected, SelectedBlock, SelectedEnd, SelectedStep,
+}
+use compiler.codegen.native.sites.{At, nowhere}
+use compiler.codegen.native.ssa.{
+  Address, Arithmetic, Block, Callee, Comparison, End, FloatArithmetic, Function, Kind, OneOperand,
+  Op, Step, Value, Width, distinct,
+}
+use compiler.codegen.native.symbols.{of_c, trap_function}
+
+type Context = .{
+  f: Function,
+  // How each value is made, unless it is a parameter.
+  made_by: Vector<Op?>,
+}
+
+type Steps = Vector<SelectedStep<Instruction>>
+
+/// What was chosen so far, for the code behind.
+type Choosing = .{
+  // By value: whether an instruction reads it.
+  needed: Vector<Bool>,
+  classes: Vector<Class>,
+  // Of the block, the last steps first.
+  code: Vector<(Steps, At)>,
+  span: At,
+}
+
+pub fn select(f: Function) Result<Selected<Instruction>, String> {
+  f = without_return_joins(f)
+  f = constants_out_of_loops(f)
+  made_by: Vector<Op?> = f.kinds.map(fn(_) { .None })
+  for b in f.blocks {
+    for s in b.steps {
+      for v in s.results {
+        made_by[v.id] = .Some(s.op)
+      }
+    }
+  }
+  ctx := Context.{ f, made_by }
+  c := Choosing.{
+    needed: f.kinds.map(fn(_) { false }),
+    classes: f.kinds.map(class_of),
+    code: [],
+    span: nowhere,
+  }
+  blocks: Vector<SelectedBlock<Instruction>> = []
+  for back in 0..f.blocks.len() {
+    number := f.blocks.len() - 1 - back
+    (after, b) := try ctx
+      .block(c, f.blocks[number], number == 0)
+      .map_err(fn(problem) {
+        "${f.name}: ${problem}"
+      })
+    c = after
+    blocks = .append(b)
+  }
+  chosen: Selected<Instruction> = .{ name: f.name, classes: c.classes, blocks: blocks.reverse() }
+  .Ok(without_copies(without_needless_cuts(chosen), operands, renamed))
+}
+
+/// A block that only returns the values handed to it becomes a return at each of its ways in, so that no way out has to move its result to one place.
+fn without_return_joins(f: Function) Function {
+  n := f.blocks.len()
+  returns: Vector<Vector<Int>?> = Vector.make(n, .None)
+  for b, at in f.blocks {
+    if b.steps.len() > 0 {
+      continue
+    }
+    case b.end {
+      .Return(values) => {
+        found := true
+        indices: Vector<Int> = []
+        for v in values {
+          case b.params.position(fn(p) { p.id == v.id }) {
+            .Some(i) => indices = .append(i),
+            .None => found = false,
+          }
+        }
+        if found {
+          returns[at] = .Some(indices)
+        }
+      },
+      _ => {},
+    }
+  }
+  ways: Vector<Int> = Vector.make(n, 0)
+  go_only: Vector<Bool> = Vector.make(n, true)
+  for b in f.blocks {
+    for to in b.end.targets() {
+      ways[to.id] = .inc()
+      case b.end {
+        .Go(_) => {},
+        _ => go_only[to.id] = false,
+      }
+    }
+  }
+  gone := Vector.make(n, false)
+  for r in 1..n {
+    case returns[r] {
+      .Some(_) => if f.blocks[r].params.len() > 0 and go_only[r] and ways[r] > 0 and ways[r] <= 2 {
+        gone[r] = true
+      },
+      .None => {},
+    }
+  }
+  f.blocks = collect b in f.blocks {
+    case b.end {
+      .Go(jump) => case returns[jump.to.id] {
+        .Some(indices) => if gone[jump.to.id] {
+          b.end = .Return(indices.map(fn(i) { jump.args[i] }))
+        },
+        .None => {},
+      },
+      _ => {},
+    }
+    b
+  }
+  f.without_blocks(gone)
+}
+
+/// Whether a step makes a float constant, which takes two instructions to make and needs nothing in front of it.
+fn is_constant(op: Op) Bool {
+  case op {
+    .ConstFloat(_) => true,
+    _ => false,
+  }
+}
+
+/// A loop makes its constants again in each round. Move them behind the block in front of the loop, where the ways to the loop meet.
+fn constants_out_of_loops(f: Function) Function {
+  for true {
+    n := f.blocks.len()
+    before: Vector<Vector<Int>> = Vector.make(n, [])
+    backs: Vector<(Int, Int)> = []
+    for b, at in f.blocks {
+      for to in b.end.targets() {
+        before[to.id] = .append(at)
+        if to.id <= at {
+          backs = .append((at, to.id))
+        }
+      }
+    }
+    if backs.len() == 0 {
+      break
+    }
+    progressed := false
+    for edge, i in backs {
+      if progressed {
+        continue
+      }
+      (last, header) := edge
+      loop: Vector<Bool> = Vector.make(n, false)
+      stack: Vector<Int> = [last]
+      loop[header] = true
+      inside: Vector<Int> = [header]
+      for stack.len() > 0 {
+        x := stack[stack.len() - 1]
+        stack = .drop_last()
+        if loop[x] {
+          continue
+        }
+        loop[x] = true
+        inside = .append(x)
+        if x != header {
+          for p in before[x] {
+            if !loop[p] {
+              stack = .append(p)
+            }
+          }
+        }
+      }
+      outside := before[header].filter(fn(p) { !loop[p] })
+      if outside.len() != 1 {
+        continue
+      }
+      moved: Vector<Step> = []
+      for at in inside {
+        kept: Vector<Step> = []
+        for s in f.blocks[at].steps {
+          if s.results.len() == 1 and is_constant(s.op) {
+            moved = .append(s)
+          } else {
+            kept = .append(s)
+          }
+        }
+        f.blocks[at].steps = kept
+      }
+      if moved.len() > 0 {
+        f.blocks[outside[0]].steps = .concat(moved)
+        progressed = true
+      }
+    }
+    if !progressed {
+      break
+    }
+  }
+  f
+}
+
+fn class_of(kind: Kind) Class {
+  case kind {
+    .Int32 => .General,
+    .Int64 => .General,
+    .Reference => .General,
+    .Float64 => .Floating,
+  }
+}
+
+fn size_of(kind: Kind) Size {
+  case kind {
+    .Int32 => .W,
+    .Int64 => .X,
+    .Reference => .X,
+    .Float64 => error("internal: a float in place of a number"),
+  }
+}
+
+fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
+  (Choosing, SelectedBlock<Instruction>),
+  String,
+> {
+  c.code = []
+  c.span = b.span
+  last := b.steps.len()
+  (chosen, end) := case ctx.call_for_good(c, b) {
+    .Some(c) => {
+      last = .dec()
+      (c, .Leaves)
+    },
+    .None => case ctx.overflow_at_end(c, b) {
+      .Some((c, end)) => {
+        last = last - 2
+        (c, end)
+      },
+      .None => try ctx.end(c, b.end),
+    },
+  }
+  c = chosen
+  for back in b.steps.len() - last..b.steps.len() {
+    step := b.steps[b.steps.len() - 1 - back]
+    if step.op.can_be_left_out() and !c.needs_one_of(step.results) {
+      continue
+    }
+    c.span = step.span
+    c = try ctx.step(c, step)
+  }
+  params := b.params.map(fn(v) { v.id })
+  if entry {
+    c.span = b.span
+    moves: Vector<Move> = []
+    for at, i in ctx.places(b.params) {
+      v := b.params[i]
+      case at {
+        .InRegister(real) => moves = .append(.{ from: .Fixed(real), to: of(v) }),
+        // Behind the moves, which read registers that this could write to.
+        .OnStack(bytes) => if c.needed[v.id] {
+          c = .write([.LoadParameter(of(v), bytes)])
+        },
+      }
+    }
+    c = .together(moves)
+    params = []
+  }
+  code: Vector<(SelectedStep<Instruction>, At)> = c.code
+    .reverse()
+    .flat_map(fn(group) {
+      (steps, at) := group
+      steps.map(fn(s) {
+        (s, at)
+      })
+    })
+  .Ok((c, .{ params, code, end }))
+}
+
+/// A function that is called last and never returns. Nothing behind it has to come back, so the call needs no frame, and no value is kept over it.
+fn call_for_good(ctx: Context, c: Choosing, b: Block) Choosing? {
+  never_returns := case b.end {
+    .Never => true,
+    .Trap(reason) => reason == .Unreachable,
+    _ => false,
+  }
+  step := try b.steps.last()
+  (sym, args) := case step.op {
+    .Call(.Known(sym), args) => (sym, args),
+    _ => return .None,
+  }
+  to := ctx.places(args)
+  if !never_returns or bytes_on_stack(to) > 0 {
+    return .None
+  }
+  c.span = step.span
+  .Some(c.write([.CallForGood(sym, real_ones(to))]).hand_over(args, to))
+}
+
+/// A block that calculates, and goes somewhere else if the result does not fit. The instruction that calculates answers that as well.
+fn overflow_at_end(ctx: Context, c: Choosing, b: Block) (Choosing, SelectedEnd)? {
+  n := b.steps.len()
+  (v, yes, no) := case b.end {
+    .Branch(v, yes, no) => (v, yes, no),
+    _ => return .None,
+  }
+  if n < 2 or c.needed[v.id] or b.steps[n - 1].results != [v] {
+    return .None
+  }
+  (op, x, y) := case b.steps[n - 1].op {
+    .Overflows(op, x, y) => (op, x, y),
+    _ => return .None,
+  }
+  calculates := b.steps[n - 2]
+  if calculates.op != .Calculate(op, x, y) {
+    return .None
+  }
+  result := calculates.results[0]
+  c.span = calculates.span
+  (after, code, condition) := ctx.calculate_with_flags(
+    c,
+    op,
+    if c.needed[result.id] {
+      .Some(of(result))
+    } else {
+      .None
+    },
+    x,
+    y,
+  )
+  .Some((after.write(code.append(.JumpIf(condition.opposite(), no))), .Splits([no], yes)))
+}
+
+// ── Writing ────────────────────────────────────────────────────────────
+
+/// Puts instructions in front of those behind.
+fn write(c: Choosing, instructions: Vector<Instruction>) Choosing {
+  c.code = .append(
+    (
+      instructions.map(fn(i) {
+        .Run(i)
+      }),
+      c.span,
+    ),
+  )
+  c
+}
+
+fn together(c: Choosing, moves: Vector<Move>) Choosing {
+  if moves.len() > 0 {
+    c.code = .append(([.Together(moves)], c.span))
+  }
+  c
+}
+
+/// Without a function value: one that has `c` in it would be a second owner, and the next write would have to copy.
+fn needs_one_of(c: Choosing, values: Vector<Value>) Bool {
+  for v in values {
+    if c.needed[v.id] {
+      return true
+    }
+  }
+  false
+}
+
+fn need(c: Choosing, values: Vector<Value>) Choosing {
+  for v in values {
+    c.needed[v.id] = true
+  }
+  c
+}
+
+fn of(v: Value) Register {
+  .Wanted(v.id)
+}
+
+/// Another register, for something between two instructions.
+fn between(c: Choosing, class: Class) (Choosing, Register) {
+  n := c.classes.len()
+  c.classes = .append(class)
+  (c, .Wanted(n))
+}
+
+// ── Patterns ───────────────────────────────────────────────────────────
+fn constant(ctx: Context, v: Value) Int? {
+  case ctx.made_by[v.id] {
+    .Some(op) => case op {
+      .ConstInt(n) => .Some(n),
+      _ => .None,
+    },
+    .None => .None,
+  }
+}
+
+/// A constant that fits into an addition or comparison.
+fn small(ctx: Context, v: Value) Int? {
+  ctx.constant(v).filter(fn(n) { 0 <= n and n < 4096 })
+}
+
+/// The shift that gives the product with `n`, when `n` is a positive power of two.
+fn power_shift(n: Int) Int? {
+  if n <= 0 or (n & n - 1) != 0 {
+    return .None
+  }
+  shift := 0
+  for n >> shift > 1 {
+    shift = .inc()
+  }
+  .Some(shift)
+}
+
+/// One operand of a product and the shift that multiplies by the other, when that is a power of two.
+fn shift_of_product(ctx: Context, a: Value, b: Value) (Value, Int)? {
+  case ctx.constant(b).and_then(fn(n) { power_shift(n) }) {
+    .Some(shift) => .Some((a, shift)),
+    .None => case ctx.constant(a).and_then(fn(n) { power_shift(n) }) {
+      .Some(shift) => .Some((b, shift)),
+      .None => .None,
+    },
+  }
+}
+
+/// Instructions that set the flags so that the condition says whether `v` is not 0.
+fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Condition) {
+  case ctx.made_by[v.id] {
+    .Some(op) => case op {
+      .Compare(how, a, b) => {
+        // `Equal` to 0 is how a condition is turned around.
+        if how == .Equal and ctx.constant(b) == .Some(0) and ctx.is_condition(a) {
+          (after, code, condition) := ctx.flags(c, a)
+          return (after, code, condition.opposite())
+        }
+        (after, code) := ctx.compare(c, a, b)
+        return (after, code, condition_of(how, ctx.f.kind_of(a)))
+      },
+      .Overflows(op, a, b) => return ctx.calculate_with_flags(c, op, .None, a, b),
+      .Calculate(_, _, _) => case ctx.joined(v) {
+        .Some(j) => return ctx.joined_flags(c, j),
+        .None => {},
+      },
+      _ => {},
+    },
+    .None => {},
+  }
+  (c.need([v]), [.CmpNumber(size_of(ctx.f.kind_of(v)), of(v), 0)], .Ne)
+}
+
+/// Whether `v` is 0 or 1 by the way it is made, so that `And` and `Or` mean what they say.
+fn is_condition(ctx: Context, v: Value) Bool {
+  case ctx.made_by[v.id] {
+    .Some(op) => case op {
+      .Compare(_, _, _) => true,
+      .Calculate(_, _, _) => ctx.joined(v).is_some(),
+      _ => false,
+    },
+    .None => false,
+  }
+}
+
+/// Two conditions of which both or one have to hold. The second one is a single comparison, and holds if `last` does after it.
+type Joined = .{ both: Bool, first: Value, a: Value, b: Value, last: Condition }
+
+fn joined(ctx: Context, v: Value) Joined? {
+  (both, x, y) := case try ctx.made_by[v.id] {
+    .Calculate(op, x, y) => case op {
+      .And => (true, x, y),
+      .Or => (false, x, y),
+      _ => return .None,
+    },
+    _ => return .None,
+  }
+  for order in [(x, y), (y, x)] {
+    (first, second) := order
+    case ctx.comparison(second) {
+      .Some(found) => if ctx.is_condition(first) {
+        (a, b, last) := found
+        return .Some(.{ both, first, a, b, last })
+      },
+      .None => {},
+    }
+  }
+  .None
+}
+
+/// The operands of the comparison that `v` is, maybe turned around, and what holds after it if `v` is 1.
+fn comparison(ctx: Context, v: Value) (Value, Value, Condition)? {
+  (how, a, b) := case try ctx.made_by[v.id] {
+    .Compare(how, a, b) => (how, a, b),
+    _ => return .None,
+  }
+  if how == .Equal and ctx.constant(b) == .Some(0) and ctx.is_condition(a) {
+    (c, d, condition) := try ctx.comparison(a)
+    return .Some((c, d, condition.opposite()))
+  }
+  .Some((a, b, condition_of(how, ctx.f.kind_of(a))))
+}
+
+/// The second comparison only happens if the first condition has not decided it. Otherwise the flags become those of the answer.
+fn joined_flags(ctx: Context, c: Choosing, j: Joined) (Choosing, Vector<Instruction>, Condition) {
+  (after, code, first) := ctx.flags(c, j.first)
+  (goes_on, or_else) := if j.both {
+    (first, j.last.opposite())
+  } else {
+    (first.opposite(), j.last)
+  }
+  a := j.a
+  b := j.b
+  (needed, second) := case ctx.f.kind_of(a) {
+    .Float64 => ([a, b], Instruction.Fccmp(of(a), of(b), goes_on, or_else)),
+    kind => case ctx.constant(b).filter(fn(n) { 0 <= n and n < 32 }) {
+      .Some(n) => ([a], .CcmpNumber(size_of(kind), of(a), n, goes_on, or_else)),
+      .None => ([a, b], .Ccmp(size_of(kind), of(a), of(b), goes_on, or_else)),
+    },
+  }
+  (after.need(needed), code.append(second), j.last)
+}
+
+fn compare(ctx: Context, c: Choosing, a: Value, b: Value) (Choosing, Vector<Instruction>) {
+  case ctx.f.kind_of(a) {
+    .Float64 => (c.need([a, b]), [.Fcmp(of(a), of(b))]),
+    kind => case ctx.small(b) {
+      .Some(n) => (c.need([a]), [.CmpNumber(size_of(kind), of(a), n)]),
+      .None => (c.need([a, b]), [.Cmp(size_of(kind), of(a), of(b))]),
+    },
+  }
+}
+
+fn condition_of(how: Comparison, kind: Kind) Condition {
+  is_float := kind == .Float64
+  case how {
+    .Equal => .Eq,
+    .NotEqual => .Ne,
+    // `Lt` and `Le` are true if one of the floats is NaN.
+    .Less => if is_float {
+      .Mi
+    } else {
+      .Lt
+    },
+    .LessEqual => if is_float {
+      .Ls
+    } else {
+      .Le
+    },
+    .Greater => .Gt,
+    .GreaterEqual => .Ge,
+    .LessUnsigned => .Lo,
+    .LessEqualUnsigned => .Ls,
+    .GreaterUnsigned => .Hi,
+    .GreaterEqualUnsigned => .Hs,
+  }
+}
+
+/// `x == 0`, or `x` itself, for the instructions that compare with 0 and jump.
+fn compared_with_zero(ctx: Context, v: Value) (Value, Bool)? {
+  if !ctx.is_condition(v) {
+    return .Some((v, false))
+  }
+  case ctx.made_by[v.id] {
+    .Some(op) => case op {
+      .Compare(how, a, b) => {
+        is_number := ctx.f.kind_of(a) != .Float64
+          and ctx.constant(b) == .Some(0) and !ctx.is_condition(a)
+        cond {
+          is_number and how == .Equal => .Some((a, true)),
+          is_number and how == .NotEqual => .Some((a, false)),
+          _ => .None,
+        }
+      },
+      _ => .None,
+    },
+    .None => .None,
+  }
+}
+
+/// If `v` is one bit of another value, that value and the number of the bit. Not if something else needs `v`, which has a register then.
+fn one_bit(ctx: Context, c: Choosing, v: Value) (Value, Int)? {
+  if c.needed[v.id] {
+    return .None
+  }
+  case try ctx.made_by[v.id] {
+    .Calculate(op, a, b) => {
+      if op != .And {
+        return .None
+      }
+      for order in [(a, b), (b, a)] {
+        (x, mask) := order
+        case ctx.constant(mask).and_then(fn(n) { only_bit(size_of(ctx.f.kind_of(v)), n) }) {
+          .Some(bit) => return .Some((x, bit)),
+          .None => {},
+        }
+      }
+      .None
+    },
+    _ => .None,
+  }
+}
+
+// ── Steps ──────────────────────────────────────────────────────────────
+fn unsupported(what: String) Result<Choosing, String> {
+  .Err("no instructions of arm64 yet for ${what}")
+}
+
+fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
+  // All but calls and writes have one result.
+  d := of(s.results.first().unwrap_or(.{ id: -1 }))
+  case s.op {
+    .ConstInt(n) => .Ok(c.write(number(size_of(ctx.f.kind_of(s.results[0])), d, n))),
+    .ConstFloat(x) => {
+      if x.bits() == 0 {
+        return .Ok(c.write([.Two(.FmovToFloating, d, .Fixed(zero))]))
+      }
+      (after, bits) := c.between(.General)
+      .Ok(after.write(number(.X, bits, x.bits()).append(.Two(.FmovToFloating, d, bits))))
+    },
+    .Calculate(op, a, b) => case ctx.joined(s.results[0]) {
+      .Some(j) => {
+        (after, code, condition) := ctx.joined_flags(c, j)
+        .Ok(after.write(code.append(.Cset(d, condition))))
+      },
+      .None => .Ok(ctx.calculate(c, op, size_of(ctx.f.kind_of(a)), d, a, b)),
+    },
+    .CalculateFloat(op, a, b) => .Ok(c.need([a, b]).write([.Floats(floats(op), d, of(a), of(b))])),
+    .Convert(op, a) => .Ok(ctx.convert(c, op, s.results[0], a)),
+    .Overflows(_, _, _) => {
+      (after, code, condition) := ctx.flags(c, s.results[0])
+      .Ok(after.write(code.append(.Cset(d, condition))))
+    },
+    .Compare(_, _, _) => {
+      (after, code, condition) := ctx.flags(c, s.results[0])
+      .Ok(after.write(code.append(.Cset(d, condition))))
+    },
+    .Either(v, a, b) => {
+      (after, code, condition) := ctx.flags(c.need([a, b]), v)
+      .Ok(
+        after.write(
+          code.append(case ctx.f.kind_of(a) {
+            .Float64 => .Fcsel(d, of(a), of(b), condition),
+            kind => .Csel(size_of(kind), d, of(a), of(b), condition),
+          }),
+        ),
+      )
+    },
+    .Call(callee, args) => {
+      (from, on_stack) := try ctx.arguments(callee, args)
+      to := try ctx.results(s.results)
+      back := to.zip_with(
+        s.results,
+        fn(real, v) {
+          Move.{ from: .Fixed(real), to: of(v) }
+        },
+      )
+      .Ok(
+        c
+          .together(back)
+          .write([.Call(target(callee), real_ones(from), to, on_stack)])
+          .hand_over_to(callee, args, from),
+      )
+    },
+    .AddressOf(sym) => .Ok(c.write([.Address(d, sym)])),
+    .LastOfStack => .Ok(c.write([.LastOfStack(d)])),
+    .Read(at, width, _, _) => {
+      access := access_of(width)
+      case ctx.name_of(c, at) {
+        .Some(sym) => return .Ok(c.write([.LoadNamed(access, d, sym)])),
+        .None => {},
+      }
+      offset := try offset_of(at, access)
+      .Ok(c.need([at.base]).write([.Load(access, d, of(at.base), offset)]))
+    },
+    .ReadCell(at, width) => c.load_in_order(d, at, width),
+    .Publish(at, width, v) => c.store_in_order(at, width, v),
+    .WriteCell(at, width, v) => c.store_in_order(at, width, v),
+    .Swap(at, width, old, new) => {
+      (c, place, before) := try c.need([old, new]).whole_address(at)
+      (after, there) := c.between(.General)
+      size := size_of(ctx.f.kind_of(old))
+      .Ok(
+        after
+          .write([
+            .Swap(access_of(width), there, of(new), place),
+            .Cmp(size, there, of(old)),
+            .Cset(d, .Eq),
+          ])
+          .together([.{ from: of(old), to: there }])
+          .write(before),
+      )
+    },
+    .Check => .Ok(c.write([.Check(of_c(agreed.stop_here))])),
+    .Write(at, width, v) => {
+      access := access_of(width)
+      offset := try offset_of(at, access)
+
+      // A register that reads as 0 is always there.
+      from := if ctx.constant(v) == .Some(0) {
+        Register.Fixed(zero)
+      } else {
+        of(v)
+      }
+      needed := if from == of(v) {
+        [v, at.base]
+      } else {
+        [at.base]
+      }
+      case ctx.name_of(c, at) {
+        .Some(sym) => return .Ok(c.need(needed.drop_last()).write([.StoreNamed(access, from, sym)])),
+        .None => {},
+      }
+      .Ok(c.need(needed).write([.Store(access, from, of(at.base), offset)]))
+    },
+  }
+}
+
+/// The name of what is at an address. Not if something else needs the address, which has a register then.
+fn name_of(ctx: Context, c: Choosing, at: Address) String? {
+  if at.index.is_some() or at.offset != 0 or c.needed[at.base.id] {
+    return .None
+  }
+  case try ctx.made_by[at.base.id] {
+    .AddressOf(sym) => .Some(sym),
+    _ => .None,
+  }
+}
+
+/// The register with the address of memory for an instruction that has no offset.
+fn whole_address(c: Choosing, at: Address) Result<(Choosing, Register, Vector<Instruction>), String> {
+  if at.index.is_some() or at.offset < 0 or at.offset > 4095 {
+    return .Err("no instructions of arm64 yet for this address in memory that tasks share")
+  }
+  c = .need([at.base])
+  if at.offset == 0 {
+    return .Ok((c, of(at.base), []))
+  }
+  (after, whole) := c.between(.General)
+  .Ok((after, whole, [.Number(.AddNumber, .X, whole, of(at.base), at.offset)]))
+}
+
+fn load_in_order(c: Choosing, d: Register, at: Address, width: Width) Result<Choosing, String> {
+  (c, from, before) := try c.whole_address(at)
+  case access_of(width) {
+    .DoubleFloat => {
+      (after, bits) := c.between(.General)
+      .Ok(
+        after.write(
+          before.append(.LoadInOrder(.Double, bits, from)).append(.Two(.FmovToFloating, d, bits)),
+        ),
+      )
+    },
+    access => .Ok(c.write(before.append(.LoadInOrder(access, d, from)))),
+  }
+}
+
+/// `stlr` keeps the order of a value that is published, and that of cells as well: it waits for all writes before it, and a later `ldar` waits for it.
+fn store_in_order(c: Choosing, at: Address, width: Width, v: Value) Result<Choosing, String> {
+  (c, to, before) := try c.need([v]).whole_address(at)
+  case access_of(width) {
+    .DoubleFloat => {
+      (after, bits) := c.between(.General)
+      .Ok(
+        after.write(
+          before.append(.Two(.FmovToGeneral, bits, of(v))).append(.StoreInOrder(.Double, bits, to)),
+        ),
+      )
+    },
+    access => .Ok(c.write(before.append(.StoreInOrder(access, of(v), to)))),
+  }
+}
+
+fn target(callee: Callee) Target {
+  case callee {
+    .Known(sym) => .Named(sym),
+    .Closure(_) => .In(address_of_call),
+    .OfC(sym) => .Named(of_c(sym)),
+  }
+}
+
+/// The arguments, and the function if it is a value.
+fn hand_over_to(c: Choosing, callee: Callee, args: Vector<Value>, to: Vector<Handed>) Choosing {
+  case callee {
+    .Known(_) => c.hand_over(args, to),
+    .Closure(f) => c.hand_over(args.append(f), to.append(.InRegister(address_of_call))),
+    .OfC(_) => c.hand_over(args, to),
+  }
+}
+
+fn access_of(width: Width) Access {
+  case width {
+    .Byte1 => .Byte,
+    .Bytes4 => .Word,
+    .Bytes8 => .Double,
+    .Float8 => .DoubleFloat,
+  }
+}
+
+fn offset_of(at: Address, access: Access) Result<Int, String> {
+  if at.index.is_some() {
+    return .Err("no instructions of arm64 yet for memory with an index")
+  }
+  if !access.has_offset(at.offset) {
+    return .Err("no instructions of arm64 yet for memory ${at.offset} bytes behind an address")
+  }
+  .Ok(at.offset)
+}
+
+/// Where a caller puts the values.
+fn places(ctx: Context, values: Vector<Value>) Vector<Handed> {
+  convention(values.map(fn(v) { class_of(ctx.f.kind_of(v)) }))
+}
+
+fn real_ones(all: Vector<Handed>) Vector<Real> {
+  all.map(in_register).compact()
+}
+
+/// Where the arguments of a call go, and how many bytes of them are on the stack.
+fn arguments(ctx: Context, callee: Callee, args: Vector<Value>) Result<
+  (Vector<Handed>, Int),
+  String,
+> {
+  to := ctx.places(args)
+  bytes := bytes_on_stack(to)
+  case callee {
+    .OfC(sym) => if bytes > 0 {
+      return .Err("${sym} is in C and has more arguments than there are registers for them")
+    },
+    .Known(_) => {},
+    .Closure(_) => {},
+  }
+  .Ok((to, bytes))
+}
+
+fn results(ctx: Context, values: Vector<Value>) Result<Vector<Real>, String> {
+  to := ctx.places(values)
+  if bytes_on_stack(to) > 0 {
+    return .Err("more results than there are registers for them")
+  }
+  .Ok(real_ones(to))
+}
+
+/// How many bytes with arguments the function itself gets.
+fn on_stack(ctx: Context) Int {
+  bytes_on_stack(ctx.places(ctx.f.blocks[0].params))
+}
+
+fn hand_over(c: Choosing, values: Vector<Value>, to: Vector<Handed>) Choosing {
+  moves: Vector<Move> = []
+  stores: Vector<Instruction> = []
+  for v, i in values {
+    case to[i] {
+      .InRegister(real) => moves = .append(.{ from: of(v), to: .Fixed(real) }),
+      .OnStack(bytes) => stores = .append(.StoreArgument(of(v), bytes)),
+    }
+  }
+  c = .need(values).together(moves)
+  if stores.len() > 0 {
+    c = .write(stores)
+  }
+  c
+}
+
+/// The operands of an instruction that shifts or cuts the last one itself.
+fn with_bent(ctx: Context, c: Choosing, op: ThreeRegisters, a: Value, b: Value) (Value, Value, Bent)? {
+  can_be_half := op == .Add or op == .Sub
+  case ctx.bent(c, b, can_be_half) {
+    .Some(found) => {
+      (from, how) := found
+      return .Some((a, from, how))
+    },
+    .None => {},
+  }
+  if op == .Sub {
+    return .None
+  }
+  (from, how) := try ctx.bent(c, a, can_be_half)
+  .Some((b, from, how))
+}
+
+/// How an instruction can make `v` itself out of another value. Not if something else needs `v`, which has a register then.
+fn bent(ctx: Context, c: Choosing, v: Value, can_be_half: Bool) (Value, Bent)? {
+  if c.needed[v.id] {
+    return .None
+  }
+  case try ctx.made_by[v.id] {
+    .Calculate(op, a, b) => case op {
+      .Mul => case ctx.shift_of_product(a, b) {
+        .Some(found) => {
+          (from, shift) := found
+          .Some((from, .Left(shift & last_bit(size_of(ctx.f.kind_of(v))))))
+        },
+        .None => .None,
+      },
+      .ShiftLeft => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        if can_be_half and n <= 4 {
+          case ctx.bent(c, a, true) {
+            .Some(found) => {
+              (from, how) := found
+              if how == .Half(0) {
+                return .Some((from, .Half(n)))
+              }
+            },
+            .None => {},
+          }
+        }
+        .Some((a, .Left(n)))
+      },
+      .ShiftRight => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        .Some((a, .RightWithSign(n)))
+      },
+      .ShiftRightUnsigned => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        .Some((a, .Right(n)))
+      },
+      _ => .None,
+    },
+    .Convert(op, a) => if op == .WithZeros and can_be_half {
+      .Some((a, .Half(0)))
+    } else {
+      .None
+    },
+    _ => .None,
+  }
+}
+
+fn last_bit(size: Size) Int {
+  case size {
+    .W => 31,
+    .X => 63,
+  }
+}
+
+/// Instructions that calculate, and the condition that holds behind them if the result does not fit 64 bits. `d` is for the result, if somebody needs it.
+fn calculate_with_flags(ctx: Context, c: Choosing, op: Arithmetic, d: Register?, a: Value, b: Value) (
+  Choosing,
+  Vector<Instruction>,
+  Condition,
+) {
+  if op == .Mul {
+    case ctx.shift_of_product(a, b) {
+      .Some(found) => {
+        (x, shift) := found
+        if shift == 1 {
+          // `x * 2` is `x + x`, and the sum says whether it fits.
+          target := case d {
+            .Some(r) => r,
+            .None => Register.Fixed(zero),
+          }
+          return (c.need([x]), [.WithFlags(.Three(.Add, .X, target, of(x), of(x)))], .Vs)
+        }
+
+        // The shift and its sign give the original number again exactly when it fit.
+        (c1, lower) := case d {
+          .Some(r) => (c, r),
+          .None => c.between(.General),
+        }
+        (c2, back) := c1.between(.General)
+        return (
+          c2.need([x]),
+          [
+            .Number(.LslNumber, .X, lower, of(x), shift),
+            .Number(.AsrNumber, .X, back, lower, shift),
+            .WithFlags(.Three(.Sub, .X, .Fixed(zero), back, of(x))),
+          ],
+          .Ne,
+        )
+      },
+      .None => {},
+    }
+
+    // The upper half of the product has to be what the sign of the lower half says.
+    (c1, upper) := c.need([a, b]).between(.General)
+    (c2, lower) := case d {
+      .Some(d) => (c1, d),
+      .None => c1.between(.General),
+    }
+    return (
+      c2,
+      [
+        .Three(.Mul, .X, lower, of(a), of(b)),
+        .Three(.Smulh, .X, upper, of(a), of(b)),
+        .WithFlags(.ThreeBent(.Sub, .X, .Fixed(zero), upper, lower, .RightWithSign(63))),
+      ],
+      .Ne,
+    )
+  }
+
+  // One instruction, whatever the operands are.
+  one := ctx.calculate(
+    .{ needed: c.needed, classes: c.classes, code: [], span: c.span },
+    op,
+    .X,
+    d.unwrap_or(.Fixed(zero)),
+    a,
+    b,
+  )
+  c.needed = one.needed
+  code: Vector<Instruction> = collect step in one.code.flat_map(fn(group) { group._0 }) {
+    case step {
+      .Run(i) => .WithFlags(i),
+      .Together(_) => error("internal: a sum is one instruction"),
+    }
+  }
+  (c, code, .Vs)
+}
+
+fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register, a: Value, b: Value) Choosing {
+  with_number := fn(how: WithNumber, a: Value, n: Int) {
+    c.need([a]).write([.Number(how, size, d, of(a), n)])
+  }
+  shift := fn(how: WithNumber, or_else: ThreeRegisters) {
+    case ctx.constant(b) {
+      .Some(n) => with_number(how, a, n & last_bit(size)),
+      .None => c.need([a, b]).write([.Three(or_else, size, d, of(a), of(b))]),
+    }
+  }
+  three := fn(op: ThreeRegisters) {
+    c.need([a, b]).write([.Three(op, size, d, of(a), of(b))])
+  }
+  maybe_bent := fn(op: ThreeRegisters) {
+    case ctx.with_bent(c, op, a, b) {
+      .Some(found) => {
+        (a, b, how) := found
+        c.need([a, b]).write([.ThreeBent(op, size, d, of(a), of(b), how)])
+      },
+      .None => three(op),
+    }
+  }
+  bits := fn(how: WithNumber, or_else: ThreeRegisters) {
+    case ctx.constant(b).filter(fn(n) { code_of_mask(size, n).is_some() }) {
+      .Some(n) => with_number(how, a, n),
+      .None => case ctx.constant(a).filter(fn(n) { code_of_mask(size, n).is_some() }) {
+        .Some(n) => with_number(how, b, n),
+        .None => maybe_bent(or_else),
+      },
+    }
+  }
+  case op {
+    .Add => case ctx.small(b) {
+      .Some(n) => with_number(.AddNumber, a, n),
+      .None => case ctx.small(a) {
+        .Some(n) => with_number(.AddNumber, b, n),
+        .None => maybe_bent(.Add),
+      },
+    },
+    .Sub => case ctx.small(b) {
+      .Some(n) => with_number(.SubNumber, a, n),
+      .None => if ctx.constant(a) == .Some(0) {
+        c.need([b]).write([.Three(.Sub, size, d, .Fixed(zero), of(b))])
+      } else {
+        maybe_bent(.Sub)
+      },
+    },
+    .Mul => case ctx.shift_of_product(a, b) {
+      .Some(found) => {
+        (x, shift) := found
+        with_number(.LslNumber, x, shift)
+      },
+      .None => three(.Mul),
+    },
+    .DivSigned => three(.Sdiv),
+    .RemSigned => {
+      (after, quotient) := c.need([a, b]).between(.General)
+      after.write([
+        .Three(.Sdiv, size, quotient, of(a), of(b)),
+        .Msub(size, d, quotient, of(b), of(a)),
+      ])
+    },
+    .And => bits(.AndNumber, .And),
+    .Or => bits(.OrrNumber, .Orr),
+    .Xor => bits(.EorNumber, .Eor),
+    .ShiftLeft => shift(.LslNumber, .Lsl),
+    .ShiftRight => shift(.AsrNumber, .Asr),
+    .ShiftRightUnsigned => shift(.LsrNumber, .Lsr),
+  }
+}
+
+fn floats(op: FloatArithmetic) ThreeFloats {
+  case op {
+    .AddFloat => .Fadd,
+    .SubFloat => .Fsub,
+    .MulFloat => .Fmul,
+    .DivFloat => .Fdiv,
+    .MinFloat => .Fmin,
+    .MaxFloat => .Fmax,
+  }
+}
+
+fn convert(ctx: Context, c: Choosing, op: OneOperand, d: Value, a: Value) Choosing {
+  // A copy, which goes away.
+  unchanged := fn() {
+    c.need([a]).together([.{ from: of(a), to: of(d) }])
+  }
+  how: TwoRegisters = case op {
+    .AsAddress => return unchanged(),
+    .AsReference => return unchanged(),
+    .Negate => .Fneg,
+    .Absolute => .Fabs,
+    .RoundUp => .Frintp,
+    .RoundDown => .Frintm,
+    .RoundToZero => .Frintz,
+    .SquareRoot => .Fsqrt,
+    // Only the other registers can count.
+    .CountOnes => {
+      (c1, whole) := c.need([a]).between(.General)
+      (c2, bits) := c1.between(.Floating)
+      (c3, counts) := c2.between(.Floating)
+      (c4, sum) := c3.between(.Floating)
+      return c4.write([
+        .Two(.Uxtw, whole, of(a)),
+        .Two(.FmovToFloating, bits, whole),
+        .Two(.Cnt, counts, bits),
+        .Two(.Addv, sum, counts),
+        .Two(.FmovToGeneral, of(d), sum),
+      ])
+    },
+    // The upper half of the result means nothing, so it can stay as it is.
+    .LowerHalf => return unchanged(),
+    .WithSign => .Sxtw,
+    .WithZeros => .Uxtw,
+    .InReference => .Uxtw,
+    .ToFloat => .Scvtf,
+    .ToInt => .Fcvtzs,
+    .Bits => .FmovToGeneral,
+    .FromBits => .FmovToFloating,
+  }
+  c.need([a]).write([.Two(how, of(d), of(a))])
+}
+
+/// Instructions that put a number into a register, 16 bits at a time. They begin with the kind of `mov` that leaves less to do.
+pub fn number(size: Size, d: Register, n: Int) Vector<Instruction> {
+  parts := case size {
+    .W => 2,
+    .X => 4,
+  }
+  part := fn(i: Int) { n >> 16 * i & 0xFFFF }
+  ones := 0
+  zeros := 0
+  for i in 0..parts {
+    cond {
+      part(i) == 0 => zeros = .inc(),
+      part(i) == 0xFFFF => ones = .inc(),
+      _ => {},
+    }
+  }
+  filled := if ones > zeros {
+    0xFFFF
+  } else {
+    0
+  }
+  out: Vector<Instruction> = []
+  for i in 0..parts {
+    if part(i) != filled {
+      out = .append(
+        cond {
+          out.len() > 0 => .Movk(size, d, part(i), 16 * i),
+          filled == 0 => .Movz(size, d, part(i), 16 * i),
+          _ => .Movn(size, d, part(i) ^ 0xFFFF, 16 * i),
+        },
+      )
+    }
+  }
+  cond {
+    out.len() > 0 => out,
+    filled == 0 => [.Movz(size, d, 0, 0)],
+    _ => [.Movn(size, d, 0, 0)],
+  }
+}
+
+// ── The ends of blocks ─────────────────────────────────────────────────
+fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), String> {
+  case end {
+    .Go(jump) => .Ok((c.need(jump.args), .Goes(jump.to, jump.args.map(fn(v) { v.id })))),
+    .Branch(v, yes, no) => {
+      // The first block is mostly the next one, so the jump goes to the other.
+      ends := SelectedEnd.Splits([no], yes)
+      case ctx.compared_with_zero(v) {
+        .Some((a, is_zero)) => {
+          case ctx.one_bit(c, a) {
+            .Some(found) => {
+              (x, bit) := found
+              return .Ok((c.need([x]).write([.JumpIfBit(of(x), bit, is_zero, no)]), ends))
+            },
+            .None => {},
+          }
+          size := size_of(ctx.f.kind_of(a))
+          jump: Instruction = if is_zero {
+            .JumpIfNotZero(size, of(a), no)
+          } else {
+            .JumpIfZero(size, of(a), no)
+          }
+          .Ok((c.need([a]).write([jump]), ends))
+        },
+        .None => {
+          (after, code, condition) := ctx.flags(c, v)
+          .Ok((after.write(code.append(.JumpIf(condition.opposite(), no))), ends))
+        },
+      }
+    },
+    .Choose(v, blocks, other) => {
+      // As many as one instruction can put into a register.
+      if blocks.len() > 0xFFFF {
+        return .Err("no instructions of arm64 yet for a choice between so many blocks")
+      }
+      size := size_of(ctx.f.kind_of(v))
+      code: Vector<Instruction> = []
+      if blocks.len() < fewest {
+        for to, i in blocks {
+          code = .append(.CmpNumber(size, of(v), i)).append(.JumpIf(.Eq, to))
+        }
+      } else {
+        code = [.JumpTo(size, of(v), blocks)]
+      }
+      .Ok(
+        (c.need([v]).write(code), .Splits(distinct(blocks).filter(fn(to) { to != other }), other)),
+      )
+    },
+    .Return(values) => {
+      to := try ctx.results(values)
+      .Ok(
+        (
+          c
+            .write([.Return(to, ctx.on_stack())])
+            .hand_over(
+              values,
+              to.map(fn(r) {
+                .InRegister(r)
+              }),
+            ),
+          .Leaves,
+        ),
+      )
+    },
+    .TailCall(callee, args) => {
+      (to, on_stack) := try ctx.arguments(callee, args)
+      call: Instruction = .TailCall(target(callee), real_ones(to), on_stack, ctx.on_stack())
+      .Ok((c.write([call]).hand_over_to(callee, args, to), .Leaves))
+    },
+    .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)), [])]), .Leaves)),
+    .Never => .Ok((c.write([.Brk(0)]), .Leaves)),
+  }
+}

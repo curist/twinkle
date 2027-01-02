@@ -1,0 +1,105 @@
+//! What is written between the parentheses of a call or the braces of a record literal, also of one that is not finished.
+
+use compiler.lexer
+
+/// One argument, from what separates it from the one before to what separates it from the next. `first_end` is the end of
+/// its first token, or `start` if there is none.
+type Written = .{ start: Int, end: Int, first_end: Int, name: String? }
+
+/// The argument at a place in a call. `name` is the one that it has, and `other_names` are those of the others.
+/// `can_begin` says that its name could be written there.
+pub type ArgumentAt = .{
+  name: String?,
+  other_names: Vector<String>,
+  unnamed_before: Int,
+  can_begin: Bool,
+}
+
+/// The parenthesis of the call is the first one from `start` on. For a record literal, it is the brace.
+pub fn argument_at(source: String, start: Int, offset: Int) ArgumentAt {
+  args := written_from(source.slice(start, source.len()))
+  place := args.position(fn(arg) { offset - start <= arg.end }).unwrap_or(args.len() - 1)
+  found := ArgumentAt.{ name: .None, other_names: [], unnamed_before: 0, can_begin: false }
+
+  for arg, i in args {
+    if i == place {
+      found.name = arg.name
+      found.can_begin = arg.name.is_none() and offset - start <= arg.first_end
+      continue
+    }
+
+    case arg.name {
+      .Some(name) => found.other_names = .append(name),
+      .None => if i < place {
+        found.unnamed_before = .inc()
+      },
+    }
+  }
+
+  found
+}
+
+// There is always one, if only an empty one.
+fn written_from(text: String) Vector<Written> {
+  args: Vector<Written> = []
+  toks := lexer.lex(text, 0).value
+  depth := 0
+
+  // The first token of the argument, and where what is before it ends.
+  first := 0
+  start := 0
+
+  for tok, i in toks {
+    case tok.kind {
+      .LParen => depth = .inc(),
+      .LBracket => depth = .inc(),
+      .LBrace => depth = .inc(),
+      .RParen => depth = .dec(),
+      .RBracket => depth = .dec(),
+      .RBrace => depth = .dec(),
+      _ => {},
+    }
+
+    if depth == 1 and first == 0 {
+      first = i + 1
+      start = tok.span.end()
+      continue
+    }
+
+    if first == 0 and tok.kind != .Eof {
+      continue
+    }
+
+    is_last := depth <= 0 or tok.kind == .Eof
+
+    if !is_last and (depth > 1 or tok.kind != .Comma) {
+      continue
+    }
+
+    args = .append(
+      .{
+        start,
+        end: tok.span.start(),
+        first_end: if first < i {
+          toks[first].span.end()
+        } else {
+          tok.span.start()
+        },
+        name: if toks[first].kind == .Ident and toks[first + 1].kind == .Colon {
+          .Some(toks[first].text)
+        } else {
+          .None
+        },
+      },
+    )
+
+    if is_last {
+      break
+    }
+
+    first = i + 1
+    start = tok.span.end()
+  }
+
+  args
+}

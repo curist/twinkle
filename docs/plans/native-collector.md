@@ -18,7 +18,7 @@ Files, printing and time already work natively. Of the host functions that the c
 
 A collection finds addresses on the stack that may be anything. For each it has to know whether it lies in an object that may still be in use, and where that object starts.
 
-**Settled: no cost when an object is made.** This is built and tested in `boot/collector`.
+**Settled: no cost when an object is made.** This is built and tested in `src/collector`.
 
 - Two tables beside the heap have a bit for each 8 bytes, set where an object starts. `starts` has the objects that were alive in the last collection, `marks` those that the running one
   finds. Then they swap. So the old table is valid while the stack is searched, and each object is on the mark stack at most once.
@@ -36,9 +36,9 @@ Twinkle is as fast as C with both. The header has 8 free bits now.
 1. Done. **Marks beside the heap**, and finding objects from any address inside them, with the random heaps of the trial. Measured against the trial.
 2. Done. **Allocation from free lines.** The fast path stays as it is: add to a pointer, compare with a limit. The slow path is Twinkle: the next free range, the next block, a block for
    objects that do not fit into a range, large objects on their own, and the decision when to collect. Tested on Wasm against a model.
-3. Done. **Connection to programs**, see [the design](../design/native-backend.md#written-in-twinkle). The contract with all code that makes objects is in `tools/native/twinkle.h`.
-4. Done. **Finding mistakes.** The modes are described in `tools/native/twinkle_heap.c`: collect at every allocation or every n-th, fill free memory with a pattern, check all objects and
-   globals. `make native-test` runs the programs, the library, the benchmarks and random programs in them. `connection_check.py` makes mistakes on purpose.
+3. Done. **Connection to programs**, see [the design](../design/native-backend.md#written-in-twinkle). The contract with all code that makes objects is in `src/runtime/c/twinkle.h`.
+4. Done. **Finding mistakes.** The modes are described in `src/runtime/c/twinkle_heap.c`: collect at every allocation or every n-th, fill free memory with a pattern, check all objects and
+   globals. `make test TEST=native` runs the programs, the library, the benchmarks and random programs in them. `connection_check.py` makes mistakes on purpose.
 5. Done. **The compiler builds itself**, with the same bytes, also with a collection and a full check at every 500,000th allocation.
 6. Done, but for the decision about sticky marks. **Less time and memory for collections**: smaller lines, a queue while marking, and a rule for when to collect that depends on the
    square root of what is alive.

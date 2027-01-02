@@ -1,0 +1,19 @@
+fn squares(xs: Vector<Int>) Vector<Int> {
+    collect x in xs { x * x }
+}
+
+fn evens(xs: Vector<Int>) Vector<Int> {
+    collect x in xs {
+        if x % 2 == 0 { x } else { continue }
+    }
+}
+
+nums: Vector<Int> = [1, 2, 3, 4, 5]
+
+for n in squares(nums) {
+    println("${n}")
+}
+
+for n in evens(nums) {
+    println("${n}")
+}

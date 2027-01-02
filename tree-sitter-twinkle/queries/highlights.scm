@@ -173,6 +173,10 @@
 (record_field_declaration
   name: (identifier) @property)
 
+; The name of an argument
+(named_argument
+  name: (identifier) @property)
+
 ; Function calls - after fields so method calls take priority over property
 (call_expression
   function: (identifier) @function.call)

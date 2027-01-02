@@ -1,0 +1,1165 @@
+//! Phase D M8: WAT Emission — WasmModule to WAT text format
+//!
+//! Serializes the Wasm IR into S-expression text format.
+//! Uses Vector<String> line buffer to avoid quadratic string concatenation.
+
+use compiler.codegen.checked_arithmetic.{not_spelled_out, spell_out}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{declared}
+use compiler.codegen.type_order.{compute_type_order, find_type_def, type_def_has_self_edge}
+use compiler.codegen.wasm_ir.{
+  DataSegment, ElemDef, ExportDef, FieldDef, FuncDef, GlobalDef, HeapType, ImportDef, Instr,
+  MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule, enum_tag_field,
+}
+use compiler.parts
+
+// ── Helpers ────────────────────────────────────────────────────────────
+// Wasm symbols are $-prefixed. Since "$" before interpolation "${" is
+// ambiguous in Twinkle strings, we build the prefix via code point 36.
+fn sym(s: String) String {
+  case String.from_code_point(36) {
+    .Some(dollar) => "${dollar}${s}",
+    .None => s,
+  }
+}
+
+fn make_pad(indent: Int) String {
+  (collect _ in 0..indent {
+    " "
+  }).join("")
+}
+
+fn join_lines(lines: Vector<String>) String {
+  "${lines.join("\n")}\n"
+}
+
+// ── Public entry points ────────────────────────────────────────────────
+pub fn emit_wat(linked: LinkedModule) String {
+  emit_wat_parts(
+    linked.types,
+    linked.imports,
+    linked.funcs,
+    linked.globals,
+    linked.tables,
+    linked.elems,
+    linked.exports,
+    linked.memory_exports,
+    linked.memories,
+    linked.data,
+    linked.start,
+  )
+}
+
+// Test helper for M8/M10 fixture-based suites that build raw WasmModule IR.
+pub fn emit_wat_unlinked_for_test(module: WasmModule) String {
+  emit_wat_parts(
+    module.types,
+    module.imports,
+    module.funcs,
+    module.globals,
+    module.tables,
+    module.elems,
+    module.exports,
+    module.memory_exports,
+    module.memories,
+    module.data,
+    module.start,
+  )
+}
+
+fn emit_wat_parts(
+  types: Vector<TypeDef>,
+  imports: Vector<ImportDef>,
+  funcs: Vector<FuncDef>,
+  globals: Vector<GlobalDef>,
+  tables: Vector<TableDef>,
+  elems: Vector<ElemDef>,
+  exports: Vector<ExportDef>,
+  memory_exports: Vector<MemoryExportDef>,
+  memories: Vector<MemoryDef>,
+  data: Vector<DataSegment>,
+  start: String?,
+) String {
+  funcs = spell_out(funcs)
+  lines: Vector<String> = ["(module"]
+
+  for block in emit_typedef_blocks(types) {
+    lines = .concat(block)
+  }
+
+  ft_registry := build_functype_registry(imports, funcs)
+
+  for name, sig in ft_registry {
+    lines = .append("  (type ${sym(name)} (func${emit_func_sig(sig.params, sig.results)}))")
+  }
+
+  for imp in imports {
+    s := sym(imp.as_sym)
+    ft := sym(functype_name(imp.params, imp.results))
+    lines = .append("  (import \"${imp.module}\" \"${imp.name}\" (func ${s} (type ${ft})))")
+  }
+
+  for tbl in tables {
+    max_str := case tbl.max {
+      .Some(m) => " ${m}",
+      .None => "",
+    }
+    s := sym(tbl.name)
+    vt := emit_val_type(tbl.elem_type)
+    lines = .append("  (table ${s} ${tbl.min}${max_str} ${vt})")
+  }
+
+  for mem in memories {
+    ms := sym(mem.name)
+
+    case mem.max_pages {
+      .Some(max) => {
+        lines = .append("  (memory ${ms} ${mem.min_pages} ${max})")
+      },
+      .None => {
+        lines = .append("  (memory ${ms} ${mem.min_pages})")
+      },
+    }
+  }
+
+  for g in globals {
+    init_str := emit_instrs_inline(g.init)
+    s := sym(g.name)
+    vt := emit_val_type(g.ty)
+
+    if g.is_variable() {
+      lines = .append("  (global ${s} (mut ${vt}) ${init_str})")
+    } else {
+      lines = .append("  (global ${s} ${vt} ${init_str})")
+    }
+  }
+
+  for block in parts.map(funcs, emit_func_def) {
+    for fl in block {
+      lines = .append(fl)
+    }
+  }
+
+  for elem in elems {
+    offset_str := emit_instrs_inline(elem.offset)
+    syms_str := (collect s in elem.func_syms {
+      sym(s)
+    }).join(" ")
+    ts := sym(elem.table)
+
+    if syms_str.len() > 0 {
+      lines = .append("  (elem (table ${ts}) (${offset_str}) func ${syms_str})")
+    } else {
+      lines = .append("  (elem (table ${ts}) (${offset_str}) func)")
+    }
+  }
+
+  ref_func_syms := declared(funcs, elems)
+
+  if ref_func_syms.len() > 0 {
+    syms_str := (collect s in ref_func_syms {
+      sym(s)
+    }).join(" ")
+    lines = .append("  (elem declare func ${syms_str})")
+  }
+
+  for d in data {
+    hex_str := bytes_to_hex(d.bytes)
+    ds := sym(d.name)
+
+    if d.offset.len() == 0 {
+      lines = .append("  (data ${ds} \"${hex_str}\")")
+    } else {
+      offset_str := emit_instrs_inline(d.offset)
+      lines = .append("  (data ${ds} (${offset_str}) \"${hex_str}\")")
+    }
+  }
+
+  for e in exports {
+    fs := sym(e.func_sym)
+    lines = .append("  (export \"${e.wasm_name}\" (func ${fs}))")
+  }
+
+  for me in memory_exports {
+    lines = .append("  (export \"${me.wasm_name}\" (memory ${me.memory_idx}))")
+  }
+
+  case start {
+    .Some(s) => {
+      ss := sym(s)
+      lines = .append("  (start ${ss})")
+    },
+    .None => {},
+  }
+
+  lines = .append(")")
+  join_lines(lines)
+}
+
+// ── Type definition emission ───────────────────────────────────────────
+fn emit_typedef_blocks(types: Vector<TypeDef>) Vector<Vector<String>> {
+  blocks: Vector<Vector<String>> = []
+
+  for comp in compute_type_order(types) {
+    first_td := find_type_def(types, comp[0])
+    needs_rec := comp.len() > 1 or type_def_has_self_edge(first_td)
+
+    if needs_rec {
+      block: Vector<String> = ["  (rec"]
+
+      for member in comp {
+        member_td := find_type_def(types, member)
+        block = .append(emit_typedef_line(member_td, 4))
+      }
+
+      block = .append("  )")
+      blocks = .append(block)
+    } else {
+      blocks = .append([emit_typedef_line(first_td, 2)])
+    }
+  }
+
+  blocks
+}
+
+fn emit_typedef_line(td: TypeDef, indent: Int) String {
+  pad := make_pad(indent)
+
+  case td {
+    .Struct(name, fields, super_type, is_final) => {
+      field_defs := collect f in fields {
+        emit_field_def(f)
+      }
+      body := if field_defs.len() > 0 {
+        "(struct ${field_defs.join(" ")})"
+      } else {
+        "(struct)"
+      }
+      ns := sym(name)
+
+      case super_type {
+        .Some(parent) => {
+          ps := sym(parent)
+          finality := if is_final {
+            "final "
+          } else {
+            ""
+          }
+          "${pad}(type ${ns} (sub ${finality}${ps} ${body}))"
+        },
+        .None => if is_final {
+          "${pad}(type ${ns} ${body})"
+        } else {
+          "${pad}(type ${ns} (sub ${body}))"
+        },
+      }
+    },
+    .Array(name, field) => {
+      inner := if field.is_mutable() {
+        vt := emit_val_type(field.ty)
+        "(mut ${vt})"
+      } else {
+        emit_val_type(field.ty)
+      }
+      ns := sym(name)
+      "${pad}(type ${ns} (array ${inner}))"
+    },
+    .EnumBase(name, _) => {
+      ns := sym(name)
+      "${pad}(type ${ns} (sub (struct ${emit_field_def(enum_tag_field())})))"
+    },
+    .FuncType(name, params, results) => {
+      sig := emit_func_sig(params, results)
+      ns := sym(name)
+      "${pad}(type ${ns} (func${sig}))"
+    },
+  }
+}
+
+fn emit_field_def(f: FieldDef) String {
+  ty_str := if f.is_mutable() {
+    vt := emit_val_type(f.ty)
+    "(mut ${vt})"
+  } else {
+    emit_val_type(f.ty)
+  }
+
+  case f.name {
+    .Some(n) => {
+      ns := sym(n)
+      "(field ${ns} ${ty_str})"
+    },
+    .None => "(field ${ty_str})",
+  }
+}
+
+// ── Functype registry (deduplication) ──────────────────────────────────
+type FuncSigPair = .{ params: Vector<ValType>, results: Vector<ValType> }
+
+fn build_functype_registry(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) Dict<
+  String,
+  FuncSigPair,
+> {
+  types: Dict<String, FuncSigPair> = Dict.new()
+
+  for imp in imports {
+    types[functype_name(imp.params, imp.results)] = .{ params: imp.params, results: imp.results }
+  }
+
+  for f in funcs {
+    types[functype_name(f.params, f.results)] = .{ params: f.params, results: f.results }
+  }
+
+  types
+}
+
+// A type of functions is named by its parameters and results, with characters that a name can
+// have.
+fn functype_name(params: Vector<ValType>, results: Vector<ValType>) String {
+  p := collect vt in params {
+    emit_val_type(vt)
+  }
+  r := collect vt in results {
+    emit_val_type(vt)
+  }
+  "functype:${p.join("&")}->${r.join("&")}".replace("(", "").replace(")", "").replace(" ", "_")
+}
+
+fn emit_func_sig(params: Vector<ValType>, results: Vector<ValType>) String {
+  out := ""
+
+  if params.len() > 0 {
+    ps := collect vt in params {
+      emit_val_type(vt)
+    }
+    out = "${out} (param ${ps.join(" ")})"
+  }
+
+  if results.len() > 0 {
+    rs := collect vt in results {
+      emit_val_type(vt)
+    }
+    out = "${out} (result ${rs.join(" ")})"
+  }
+
+  out
+}
+
+// ── Function definition emission ───────────────────────────────────────
+fn emit_func_def(f: FuncDef) Vector<String> {
+  ns := sym(f.name)
+  ft := sym(functype_name(f.params, f.results))
+  lines: Vector<String> = ["  (func ${ns} (type ${ft})"]
+
+  // Params
+  idx := 0
+
+  for vt in f.params {
+    ps := sym("p${idx}")
+    v := emit_val_type(vt)
+    lines = .append("    (param ${ps} ${v})")
+    idx = .inc()
+  }
+
+  // Results
+  for vt in f.results {
+    v := emit_val_type(vt)
+    lines = .append("    (result ${v})")
+  }
+
+  // Locals (beyond params)
+  for vt in f.locals {
+    ps := sym("p${idx}")
+    v := emit_val_type(vt)
+    lines = .append("    (local ${ps} ${v})")
+    idx = .inc()
+  }
+
+  // Body instructions
+  for instr in f.body {
+    instr_lines := emit_instr(instr, 4)
+
+    for il in instr_lines {
+      lines = .append(il)
+    }
+  }
+
+  lines = .append("  )")
+  lines
+}
+
+// ── Instruction emission ───────────────────────────────────────────────
+fn emit_instr(instr: Instr, indent: Int) Vector<String> {
+  pad := make_pad(indent)
+
+  case instr {
+    // Locals & globals
+    .LocalGet(i) => ["${pad}local.get ${sym("p${i}")}"],
+    .LocalSet(i) => ["${pad}local.set ${sym("p${i}")}"],
+    .LocalTee(i) => ["${pad}local.tee ${sym("p${i}")}"],
+    .GlobalGet(s) => ["${pad}global.get ${sym(s)}"],
+    .GlobalSet(s) => ["${pad}global.set ${sym(s)}"],
+    // Constants
+    .I32Const(v) => ["${pad}i32.const ${v}"],
+    .I64Const(v) => ["${pad}i64.const ${v}"],
+    .F64Const(v) => ["${pad}f64.const ${emit_f64(v)}"],
+    // i32 arithmetic
+    .I32Add => ["${pad}i32.add"],
+    .I32Sub => ["${pad}i32.sub"],
+    .I32Mul => ["${pad}i32.mul"],
+    .I32DivS => ["${pad}i32.div_s"],
+    .I32RemS => ["${pad}i32.rem_s"],
+    .I32Eqz => ["${pad}i32.eqz"],
+    .I32Eq => ["${pad}i32.eq"],
+    .I32Ne => ["${pad}i32.ne"],
+    .I32LtS => ["${pad}i32.lt_s"],
+    .I32GtS => ["${pad}i32.gt_s"],
+    .I32LeS => ["${pad}i32.le_s"],
+    .I32GeS => ["${pad}i32.ge_s"],
+    .I32LtU => ["${pad}i32.lt_u"],
+    .I32GtU => ["${pad}i32.gt_u"],
+    .I32LeU => ["${pad}i32.le_u"],
+    .I32GeU => ["${pad}i32.ge_u"],
+    .I32And => ["${pad}i32.and"],
+    .I32Or => ["${pad}i32.or"],
+    .I32Xor => ["${pad}i32.xor"],
+    .I32Shl => ["${pad}i32.shl"],
+    .I32ShrU => ["${pad}i32.shr_u"],
+    .I32Popcnt => ["${pad}i32.popcnt"],
+    // i64 arithmetic
+    .I64Add => ["${pad}i64.add"],
+    .I64Sub => ["${pad}i64.sub"],
+    .I64Mul => ["${pad}i64.mul"],
+    .I64DivS => ["${pad}i64.div_s"],
+    .I64RemS => ["${pad}i64.rem_s"],
+    .I64AddChecked => not_spelled_out(),
+    .I64SubChecked => not_spelled_out(),
+    .I64MulChecked => not_spelled_out(),
+    .I64Eqz => ["${pad}i64.eqz"],
+    .I64Eq => ["${pad}i64.eq"],
+    .I64Ne => ["${pad}i64.ne"],
+    .I64LtS => ["${pad}i64.lt_s"],
+    .I64GtS => ["${pad}i64.gt_s"],
+    .I64LeS => ["${pad}i64.le_s"],
+    .I64GeS => ["${pad}i64.ge_s"],
+    .I64LtU => ["${pad}i64.lt_u"],
+    .I64And => ["${pad}i64.and"],
+    .I64Or => ["${pad}i64.or"],
+    .I64Xor => ["${pad}i64.xor"],
+    .I64Shl => ["${pad}i64.shl"],
+    .I64ShrS => ["${pad}i64.shr_s"],
+    .I64ShrU => ["${pad}i64.shr_u"],
+    // f64 arithmetic
+    .F64Add => ["${pad}f64.add"],
+    .F64Sub => ["${pad}f64.sub"],
+    .F64Mul => ["${pad}f64.mul"],
+    .F64Div => ["${pad}f64.div"],
+    .F64Eq => ["${pad}f64.eq"],
+    .F64Ne => ["${pad}f64.ne"],
+    .F64Lt => ["${pad}f64.lt"],
+    .F64Gt => ["${pad}f64.gt"],
+    .F64Le => ["${pad}f64.le"],
+    .F64Ge => ["${pad}f64.ge"],
+    .F64Neg => ["${pad}f64.neg"],
+    .F64Abs => ["${pad}f64.abs"],
+    .F64Ceil => ["${pad}f64.ceil"],
+    .F64Floor => ["${pad}f64.floor"],
+    .F64Trunc => ["${pad}f64.trunc"],
+    .F64Sqrt => ["${pad}f64.sqrt"],
+    .F64Min => ["${pad}f64.min"],
+    .F64Max => ["${pad}f64.max"],
+    // Misc
+    .Select => ["${pad}select"],
+    // Conversions
+    .I32WrapI64 => ["${pad}i32.wrap_i64"],
+    .I64ExtendI32S => ["${pad}i64.extend_i32_s"],
+    .I64ExtendI32U => ["${pad}i64.extend_i32_u"],
+    .F64ConvertI64S => ["${pad}f64.convert_i64_s"],
+    .I64TruncF64S => ["${pad}i64.trunc_f64_s"],
+    .F64ReinterpretI32 => ["${pad}f64.reinterpret_i32"],
+    .I64ReinterpretF64 => ["${pad}i64.reinterpret_f64"],
+    .F64ReinterpretI64 => ["${pad}f64.reinterpret_i64"],
+    // References
+    .RefNull(ht) => ["${pad}ref.null ${emit_heap_type(ht)}"],
+    .RefIsNull => ["${pad}ref.is_null"],
+    .RefAsNonNull => ["${pad}ref.as_non_null"],
+    .RefEq => ["${pad}ref.eq"],
+    .RefI31 => ["${pad}ref.i31"],
+    .I31GetS => ["${pad}i31.get_s"],
+    .I31GetU => ["${pad}i31.get_u"],
+    .RefCast(nullable, ht) => {
+      h := emit_heap_type(ht)
+
+      if nullable {
+        ["${pad}ref.cast (ref null ${h})"]
+      } else {
+        ["${pad}ref.cast (ref ${h})"]
+      }
+    },
+    .RefTest(nullable, ht) => {
+      h := emit_heap_type(ht)
+
+      if nullable {
+        ["${pad}ref.test (ref null ${h})"]
+      } else {
+        ["${pad}ref.test (ref ${h})"]
+      }
+    },
+    .RefFunc(s) => ["${pad}ref.func ${sym(s)}"],
+    .AnyConvertExtern => ["${pad}any.convert_extern"],
+    .ExternConvertAny => ["${pad}extern.convert_any"],
+    // Struct
+    .StructNew(ty) => ["${pad}struct.new ${sym(ty)}"],
+    .StructGet(ty, idx) => ["${pad}struct.get ${sym(ty)} ${idx}"],
+    .StructGetS(ty, idx) => ["${pad}struct.get_s ${sym(ty)} ${idx}"],
+    .StructSet(ty, idx) => ["${pad}struct.set ${sym(ty)} ${idx}"],
+    // Array
+    .ArrayNew(ty) => ["${pad}array.new ${sym(ty)}"],
+    .ArrayNewDefault(ty) => ["${pad}array.new_default ${sym(ty)}"],
+    .ArrayNewFixed(ty, n) => ["${pad}array.new_fixed ${sym(ty)} ${n}"],
+    .ArrayNewData(ty, data_name) => ["${pad}array.new_data ${sym(ty)} ${sym(data_name)}"],
+    .ArrayGet(ty) => ["${pad}array.get ${sym(ty)}"],
+    .ArrayGetU(ty) => ["${pad}array.get_u ${sym(ty)}"],
+    .ArraySet(ty) => ["${pad}array.set ${sym(ty)}"],
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
+    .ArrayLen => ["${pad}array.len"],
+    .ArrayCopy(dst, src) => ["${pad}array.copy ${sym(dst)} ${sym(src)}"],
+    // Calls
+    .Call(f) => ["${pad}call ${sym(f)}"],
+    .CallRef(ty) => ["${pad}call_ref ${sym(ty)}"],
+    .CallIndirect(ty, table) => ["${pad}call_indirect (type ${sym(ty)}) (table ${table})"],
+    .ReturnCall(f) => ["${pad}return_call ${sym(f)}"],
+    .ReturnCallRef(ty) => ["${pad}return_call_ref ${sym(ty)}"],
+    // Control flow
+    .Drop => ["${pad}drop"],
+    .Return => ["${pad}return"],
+    .Unreachable => ["${pad}unreachable"],
+    .Nop => ["${pad}nop"],
+    .Br(label) => ["${pad}br ${sym(label)}"],
+    .BrIf(label) => ["${pad}br_if ${sym(label)}"],
+    .BrTable(labels, default_label) => {
+      lbl_str := (collect l in labels {
+        sym(l)
+      }).join(" ")
+      ds := sym(default_label)
+
+      if lbl_str.len() > 0 {
+        ["${pad}br_table ${lbl_str} ${ds}"]
+      } else {
+        ["${pad}br_table ${ds}"]
+      }
+    },
+    // Structured control flow
+    .If(result_ty, then_body, else_body) => {
+      result_str := case result_ty {
+        .Some(vt) => " (result ${emit_val_type(vt)})",
+        .None => "",
+      }
+      lines: Vector<String> = ["${pad}(if${result_str}", "${pad}  (then"]
+
+      for i in then_body {
+        inner := emit_instr(i, indent + 4)
+
+        for il in inner {
+          lines = .append(il)
+        }
+      }
+
+      lines = .append("${pad}  )")
+
+      if else_body.len() > 0 {
+        lines = .append("${pad}  (else")
+
+        for i in else_body {
+          inner := emit_instr(i, indent + 4)
+
+          for il in inner {
+            lines = .append(il)
+          }
+        }
+
+        lines = .append("${pad}  )")
+      }
+
+      lines = .append("${pad})")
+      lines
+    },
+    .Block(label, result_ty, body) => {
+      result_str := case result_ty {
+        .Some(vt) => " (result ${emit_val_type(vt)})",
+        .None => "",
+      }
+      ls := sym(label)
+      lines: Vector<String> = ["${pad}(block ${ls}${result_str}"]
+
+      for i in body {
+        inner := emit_instr(i, indent + 2)
+
+        for il in inner {
+          lines = .append(il)
+        }
+      }
+
+      lines = .append("${pad})")
+      lines
+    },
+    .Loop(label, result_ty, body) => {
+      result_str := case result_ty {
+        .Some(vt) => " (result ${emit_val_type(vt)})",
+        .None => "",
+      }
+      ls := sym(label)
+      lines: Vector<String> = ["${pad}(loop ${ls}${result_str}"]
+
+      for i in body {
+        inner := emit_instr(i, indent + 2)
+
+        for il in inner {
+          lines = .append(il)
+        }
+      }
+
+      lines = .append("${pad})")
+      lines
+    },
+    // Memory instructions
+    .I32Load8U(align, offset) => ["${pad}i32.load8_u offset=${offset} align=${1 << align}"],
+    .I32Store8(align, offset) => ["${pad}i32.store8 offset=${offset} align=${1 << align}"],
+    .I32Load(align, offset) => ["${pad}i32.load offset=${offset} align=${1 << align}"],
+    .I32Store(align, offset) => ["${pad}i32.store offset=${offset} align=${1 << align}"],
+    .I64Load(align, offset) => ["${pad}i64.load offset=${offset} align=${1 << align}"],
+    .I64Store(align, offset) => ["${pad}i64.store offset=${offset} align=${1 << align}"],
+    .F64Load(align, offset) => ["${pad}f64.load offset=${offset} align=${1 << align}"],
+    .F64Store(align, offset) => ["${pad}f64.store offset=${offset} align=${1 << align}"],
+    .MemoryGrow => ["${pad}memory.grow"],
+    .MemorySize => ["${pad}memory.size"],
+    // Pseudo-instructions: no textual output.
+    .SpanMark(_) => [],
+    .Unlikely => [],
+  }
+}
+
+// ── ValType / HeapType emission ────────────────────────────────────────
+fn emit_val_type(vt: ValType) String {
+  case vt {
+    .I8 => "i8",
+    .I32 => "i32",
+    .I64 => "i64",
+    .F64 => "f64",
+    .Anyref => "anyref",
+    .I31ref => "i31ref",
+    .Funcref => "funcref",
+    .Ref(nullable, ht) => {
+      h := emit_heap_type(ht)
+
+      if nullable {
+        "(ref null ${h})"
+      } else {
+        "(ref ${h})"
+      }
+    },
+  }
+}
+
+fn emit_heap_type(ht: HeapType) String {
+  case ht {
+    .Named(s) => sym(s),
+    .Any => "any",
+    .Eq => "eq",
+    .I31 => "i31",
+    .Func => "func",
+    .None_ => "none",
+    .Extern => "extern",
+  }
+}
+
+// ── Float formatting ───────────────────────────────────────────────────
+fn emit_f64(v: Float) String {
+  // NaN check: NaN != NaN
+  if v != v {
+    return "nan"
+  }
+
+  // Check string repr for infinity
+  s := v.to_string()
+
+  if s == "inf" or s == "Infinity" {
+    return "inf"
+  }
+
+  if s == "-inf" or s == "-Infinity" {
+    return "-inf"
+  }
+
+  if s == "NaN" {
+    return "nan"
+  }
+
+  s
+}
+
+// ── Hex encoding for data segments ─────────────────────────────────────
+fn bytes_to_hex(bytes: Vector<Byte>) String {
+  parts := collect b in bytes {
+    n := b.to_int()
+    hi := n / 16
+    lo := n % 16
+    h := hex_digit(hi)
+    l := hex_digit(lo)
+    "\\${h}${l}"
+  }
+  parts.join("")
+}
+
+fn hex_digit(n: Int) String {
+  if n < 10 {
+    "${n}"
+  } else {
+    case n {
+      10 => "a",
+      11 => "b",
+      12 => "c",
+      13 => "d",
+      14 => "e",
+      _ => "f",
+    }
+  }
+}
+
+// ── Inline instruction emission (for globals, data offsets, etc.) ──────
+fn emit_instrs_inline(instrs: Vector<Instr>) String {
+  (collect instr in instrs {
+    emit_instr_flat(instr)
+  }).join(" ")
+}
+
+fn emit_instr_flat(instr: Instr) String {
+  lines := emit_instr(instr, 0)
+
+  if lines.len() == 0 {
+    return ""
+  }
+
+  (collect l in lines {
+    l.trim()
+  }).join(" ")
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn empty_module() WasmModule {
+  .{
+    namespace: "test",
+    types: [],
+    imports: [],
+    funcs: [],
+    globals: [],
+    tables: [],
+    elems: [],
+    exports: [],
+    memory_exports: [],
+    memories: [],
+    data: [],
+    start: .None,
+  }
+}
+
+fn mod_with_types(types: Vector<TypeDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_imports(imports: Vector<ImportDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_funcs(funcs: Vector<FuncDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_globals(globals: Vector<GlobalDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_data(data: Vector<DataSegment>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data,
+    start: m.start,
+  }
+}
+
+fn mod_with_exports(exports: Vector<ExportDef>) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs: m.funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start: m.start,
+  }
+}
+
+fn mod_with_funcs_and_start(funcs: Vector<FuncDef>, start: String?) WasmModule {
+  m := empty_module()
+  .{
+    namespace: m.namespace,
+    types: m.types,
+    imports: m.imports,
+    funcs,
+    globals: m.globals,
+    tables: m.tables,
+    elems: m.elems,
+    exports: m.exports,
+    memory_exports: m.memory_exports,
+    memories: m.memories,
+    data: m.data,
+    start,
+  }
+}
+
+fn contains(haystack: String, needle: String) Bool {
+  if needle.len() > haystack.len() {
+    return false
+  }
+
+  if needle.len() == 0 {
+    return true
+  }
+
+  for i in 0..haystack.len() - needle.len() + 1 {
+    if haystack.slice(i, i + needle.len()) == needle {
+      return true
+    }
+  }
+
+  false
+}
+
+test "empty module emits (module)" {
+  wat := emit_wat_unlinked_for_test(empty_module())
+  try assert.ok(contains(wat, "(module"), "should contain (module")
+}
+
+test "struct type def" {
+  m := mod_with_types([
+    TypeDef.Struct(
+      "Point",
+      [
+        FieldDef.{ name: .Some("x"), writes: .BeforeShared, ty: .I64 },
+        FieldDef.{ name: .Some("y"), writes: .BeforeShared, ty: .I64 },
+      ],
+      .None,
+      true,
+    ),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(type $Point (struct"), "should have struct type")
+  try assert.ok(contains(wat, "(field $x (mut i64))"), "should have mutable field x")
+  try assert.ok(contains(wat, "(field $y (mut i64))"), "should have mutable field y")
+}
+
+test "struct type with supertype" {
+  m := mod_with_types([
+    TypeDef.Struct(
+      "Child",
+      [FieldDef.{ name: .None, writes: .Never, ty: .Anyref }],
+      .Some("Parent"),
+      false,
+    ),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(sub $Parent"), "should have sub Parent")
+}
+
+test "non-final struct without supertype" {
+  m := mod_with_types([
+    TypeDef.Struct("Base", [FieldDef.{ name: .None, writes: .Never, ty: .I32 }], .None, false),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(type $Base (sub (struct"), "non-final should have sub wrapper")
+}
+
+test "array type def" {
+  m := mod_with_types([
+    TypeDef.Array("MyArr", FieldDef.{ name: .None, writes: .BeforeShared, ty: .Anyref }),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(type $MyArr (array (mut anyref)))"), "should have array type")
+}
+
+test "func type def" {
+  m := mod_with_types([TypeDef.FuncType("MySig", [.I64, .I64], [.I64])])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(
+    contains(wat, "(type $MySig (func (param i64 i64) (result i64)))"),
+    "should have functype",
+  )
+}
+
+test "import emission" {
+  m := mod_with_imports([
+    ImportDef.{
+      module: "twinkle_runtime",
+      name: "print",
+      as_sym: "host_print",
+      params: [.Anyref],
+      results: [],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(
+    contains(wat, "(import \"twinkle_runtime\" \"print\" (func $host_print"),
+    "should have import",
+  )
+}
+
+test "function with body" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "add",
+      params: [.I64, .I64],
+      results: [.I64],
+      locals: [],
+      body: [Instr.LocalGet(0), Instr.LocalGet(1), Instr.I64Add],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(func $add"), "should have func name")
+  try assert.ok(contains(wat, "local.get $p0"), "should get param 0")
+  try assert.ok(contains(wat, "local.get $p1"), "should get param 1")
+  try assert.ok(contains(wat, "i64.add"), "should have i64.add")
+}
+
+test "function with extra locals" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "f",
+      params: [.I64],
+      results: [.I64],
+      locals: [.I64, .Anyref],
+      body: [Instr.LocalGet(0)],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(param $p0 i64)"), "param p0")
+  try assert.ok(contains(wat, "(local $p1 i64)"), "local p1")
+  try assert.ok(contains(wat, "(local $p2 anyref)"), "local p2")
+}
+
+test "global emission" {
+  m := mod_with_globals([
+    GlobalDef.{ name: "g1", writes: .ByTopLevel, ty: .I64, init: [Instr.I64Const(42)] },
+    GlobalDef.{ name: "g2", writes: .Never, ty: .I32, init: [Instr.I32Const(0)] },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(global $g1 (mut i64) i64.const 42)"), "mutable global")
+  try assert.ok(contains(wat, "(global $g2 i32 i32.const 0)"), "immutable global")
+}
+
+test "data segment passive" {
+  m := mod_with_data([DataSegment.{ name: "d0", offset: [], bytes: [65, 66, 67] }])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(data $d0 \"\\41\\42\\43\")"), "passive data with hex bytes")
+}
+
+test "export emission" {
+  m := mod_with_exports([ExportDef.{ wasm_name: "main", func_sym: "f_main" }])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(export \"main\" (func $f_main))"), "should have export")
+}
+
+test "start function" {
+  m := mod_with_funcs_and_start(
+    [FuncDef.{ name: "init", params: [], results: [], locals: [], body: [] }],
+    .Some("init"),
+  )
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(start $init)"), "should have start")
+}
+
+test "if/block/loop emission" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "ctrl",
+      params: [],
+      results: [],
+      locals: [],
+      body: [
+        Instr.Block(
+          "b0",
+          .None,
+          [
+            Instr.Loop(
+              "l0",
+              .None,
+              [
+                Instr.I32Const(1),
+                Instr.If(.Some(.I64), [Instr.I64Const(1)], [Instr.I64Const(2)]),
+                Instr.Drop,
+                Instr.Br("l0"),
+              ],
+            ),
+          ],
+        ),
+      ],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(block $b0"), "should have block")
+  try assert.ok(contains(wat, "(loop $l0"), "should have loop")
+  try assert.ok(contains(wat, "(if (result i64)"), "should have if with result")
+  try assert.ok(contains(wat, "(then"), "should have then")
+  try assert.ok(contains(wat, "(else"), "should have else")
+  try assert.ok(contains(wat, "br $l0"), "should have br")
+}
+
+test "ref.func generates declarative elem segment" {
+  m := mod_with_funcs([
+    FuncDef.{ name: "f", params: [], results: [], locals: [], body: [Instr.RefFunc("target")] },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(elem declare func $target)"), "should have declarative elem")
+}
+
+test "functype deduplication" {
+  m := mod_with_funcs([
+    FuncDef.{ name: "f1", params: [.I64], results: [.I64], locals: [], body: [Instr.LocalGet(0)] },
+    FuncDef.{ name: "f2", params: [.I64], results: [.I64], locals: [], body: [Instr.LocalGet(0)] },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.equal(wat.split("\n  (type $functype:").len() - 1, 1)
+}
+
+test "ref types in val_type" {
+  m := mod_with_types([
+    TypeDef.Struct(
+      "S",
+      [
+        FieldDef.{ name: .None, writes: .Never, ty: ValType.Ref(true, HeapType.Named("Foo")) },
+        FieldDef.{ name: .None, writes: .Never, ty: ValType.Ref(false, HeapType.Eq) },
+      ],
+      .None,
+      true,
+    ),
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "(ref null $Foo)"), "nullable ref")
+  try assert.ok(contains(wat, "(ref eq)"), "non-nullable ref")
+}
+
+test "struct/array instructions" {
+  m := mod_with_funcs([
+    FuncDef.{
+      name: "ops",
+      params: [],
+      results: [.Anyref],
+      locals: [],
+      body: [
+        Instr.I64Const(1),
+        Instr.I64Const(2),
+        Instr.StructNew("Pt"),
+        Instr.StructGet("Pt", 0),
+        Instr.ArrayLen,
+      ],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(m)
+  try assert.ok(contains(wat, "struct.new $Pt"), "struct.new")
+  try assert.ok(contains(wat, "struct.get $Pt 0"), "struct.get")
+  try assert.ok(contains(wat, "array.len"), "array.len")
+}
+
+test "memory load/store/size instructions" {
+  module := mod_with_funcs([
+    FuncDef.{
+      name: "f",
+      params: [],
+      results: [],
+      locals: [],
+      body: [Instr.I32Const(0), Instr.I64Load(3, 16), Instr.Drop, Instr.MemorySize, Instr.Drop],
+    },
+  ])
+  wat := emit_wat_unlinked_for_test(module)
+  try assert.str_contains(wat, "i64.load offset=16 align=8")
+  try assert.str_contains(wat, "memory.size")
+}

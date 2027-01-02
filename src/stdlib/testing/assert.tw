@@ -1,0 +1,160 @@
+//! Standard assertion helpers for `@std.testing` suites.
+//! Each returns Result<Void, String> — Ok on pass, Err(message) on fail.
+//! Use with `try` inside a test callback: `try assert.equal(actual, expected)`.
+
+/// Pass when `condition` is true, otherwise fail with `message`. The general-purpose
+/// escape hatch for conditions the typed helpers below don't cover.
+pub fn ok(condition: Bool, message: String) Result<Void, String> {
+  if condition {
+    .Ok
+  } else {
+    .Err(message)
+  }
+}
+
+/// Always fail with `message`. It fits where a value is expected too, for example in one arm of a `case`:
+/// `x := case r { .Ok(v) => v, .Err(e) => try assert.fail(e) }`.
+pub fn fail<T>(message: String) Result<T, String> {
+  .Err(message)
+}
+
+/// Pass when all results are `.Ok`. For a table of which every wrong case should be seen, and not only the first:
+/// `try assert.all(collect (a, b, sum) in rows { assert.equal(add(a, b), sum) })`. The message has the number of each
+/// case that fails, beginning with 1. A `try` in the `collect` leaves the test at once.
+pub fn all(results: Vector<Result<Void, String>>) Result<Void, String> {
+  wrong := collect result, i in results {
+    case result {
+      .Ok => continue,
+      .Err(why) => "case ${i + 1}: ${why}",
+    }
+  }
+
+  if wrong.is_empty() {
+    .Ok
+  } else {
+    .Err("${wrong.len()} of ${results.len()} cases failed\n${wrong.join("\n")}")
+  }
+}
+
+/// Pass when `actual` contains `expected_substring`.
+pub fn str_contains(actual: String, expected_substring: String) Result<Void, String> {
+  if actual.contains(expected_substring) {
+    .Ok
+  } else {
+    .Err("expected \"${actual}\" to contain \"${expected_substring}\"")
+  }
+}
+
+/// Pass when `actual` starts with `expected_prefix`.
+pub fn str_starts_with(actual: String, expected_prefix: String) Result<Void, String> {
+  if actual.starts_with(expected_prefix) {
+    .Ok
+  } else {
+    .Err("expected \"${actual}\" to start with \"${expected_prefix}\"")
+  }
+}
+
+/// Pass when `actual` ends with `expected_suffix`.
+pub fn str_ends_with(actual: String, expected_suffix: String) Result<Void, String> {
+  if actual.ends_with(expected_suffix) {
+    .Ok
+  } else {
+    .Err("expected \"${actual}\" to end with \"${expected_suffix}\"")
+  }
+}
+
+/// Pass when `actual` equals `expected`. Works for any type that is comparable
+/// (`Eq`) and printable (`Stringify`), so failures report both values.
+pub fn equal<T: Eq + Stringify>(actual: T, expected: T) Result<Void, String> {
+  if actual == expected {
+    .Ok
+  } else {
+    .Err("expected ${expected}, got ${actual}")
+  }
+}
+
+/// Pass when `actual` is true.
+pub fn is_true(actual: Bool) Result<Void, String> {
+  if actual {
+    .Ok
+  } else {
+    .Err("expected true, got false")
+  }
+}
+
+/// Pass when `actual` is false.
+pub fn is_false(actual: Bool) Result<Void, String> {
+  if !actual {
+    .Ok
+  } else {
+    .Err("expected false, got true")
+  }
+}
+
+/// Pass when `opt` is `.Some(_)`.
+pub fn is_some<A>(opt: A?) Result<Void, String> {
+  case opt {
+    .Some(_) => .Ok,
+    .None => .Err("expected Some, got None"),
+  }
+}
+
+/// Pass when `opt` is `.None`.
+pub fn is_none<A>(opt: A?) Result<Void, String> {
+  case opt {
+    .Some(_) => .Err("expected None, got Some"),
+    .None => .Ok,
+  }
+}
+
+/// Pass when `res` is `.Ok(_)`.
+pub fn is_ok<A, E>(res: Result<A, E>) Result<Void, String> {
+  case res {
+    .Ok(_) => .Ok,
+    .Err(_) => .Err("expected Ok, got Err"),
+  }
+}
+
+/// Pass when `res` is `.Err(_)`.
+pub fn is_err<A, E>(res: Result<A, E>) Result<Void, String> {
+  case res {
+    .Ok(_) => .Err("expected Err, got Ok"),
+    .Err(_) => .Ok,
+  }
+}
+
+/// Pass when `res` is `.Err(e)` and `e` equals `expected_error`.
+pub fn err_eq<A>(res: Result<A, String>, expected_error: String) Result<Void, String> {
+  case res {
+    .Ok(_) => .Err("expected Err(\"${expected_error}\"), got Ok"),
+    .Err(actual_error) => equal(actual_error, expected_error),
+  }
+}
+
+/// Pass when `res` is `.Err(e)` and `e` contains `expected_substring`.
+pub fn err_contains<A>(res: Result<A, String>, expected_substring: String) Result<Void, String> {
+  case res {
+    .Ok(_) => .Err("expected Err containing \"${expected_substring}\", got Ok"),
+    .Err(actual_error) => str_contains(actual_error, expected_substring),
+  }
+}
+
+/// Pass when `actual` has exactly `expected_len` elements.
+pub fn vec_len<A>(actual: Vector<A>, expected_len: Int) Result<Void, String> {
+  if actual.len() == expected_len {
+    .Ok
+  } else {
+    .Err("expected length ${expected_len}, got ${actual.len()}")
+  }
+}
+
+/// Pass when `actual` contains `value`.
+pub fn vec_contains(actual: Vector<String>, value: String) Result<Void, String> {
+  for s in actual {
+    if s == value {
+      return .Ok
+    }
+  }
+
+  .Err("expected vector to contain \"${value}\"")
+}

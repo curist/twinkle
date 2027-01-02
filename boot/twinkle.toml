@@ -1,3 +1,0 @@
-# Imports below boot/ resolve from here. The entries are in the twinkle.toml above.
-[project]
-name = "twinkle-boot"

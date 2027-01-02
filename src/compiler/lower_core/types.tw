@@ -1,0 +1,215 @@
+//! Type-shape helpers shared by Core lowering routines.
+
+use compiler.builtin_refs
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.resolver.{ResolvedEnv, ResolvedTypeParam}
+
+pub fn find_field_index(env: ResolvedEnv, tid: TypeId, field_name: String) Int {
+  find_field_index_in_type(env, .Named(tid, []), field_name)
+}
+
+pub fn find_field_index_in_type(env: ResolvedEnv, ty: MonoType, field_name: String) Int {
+  case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, _, fields)) => {
+        for i in 0..fields.len() {
+          if fields[i].name == field_name {
+            return i
+          }
+        }
+
+        -1
+      },
+      .Some(.Alias(_, type_params, target)) => {
+        expanded := target.subst_vars(build_var_map(type_params, args))
+        find_field_index_in_type(env, expanded, field_name)
+      },
+      _ => -1,
+    },
+    _ => -1,
+  }
+}
+
+pub fn find_field_type(env: ResolvedEnv, tid: TypeId, field_name: String) MonoType {
+  find_field_type_in_type(env, .Named(tid, []), field_name)
+}
+
+pub fn find_field_type_in_type(env: ResolvedEnv, ty: MonoType, field_name: String) MonoType {
+  case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record(_, type_params, fields)) => {
+        var_map := build_var_map(type_params, args)
+
+        for f in fields {
+          if f.name == field_name {
+            return f.ty.subst_vars(var_map)
+          }
+        }
+
+        .Void
+      },
+      .Some(.Alias(_, type_params, target)) => {
+        expanded := target.subst_vars(build_var_map(type_params, args))
+        find_field_type_in_type(env, expanded, field_name)
+      },
+      _ => .Void,
+    },
+    _ => .Void,
+  }
+}
+
+pub fn find_variant_index(env: ResolvedEnv, tid: TypeId, variant_name: String) Int {
+  case env.lookup_type_def(tid) {
+    .Some(.Sum(_, _, variants)) => {
+      for i in 0..variants.len() {
+        if variants[i].name == variant_name {
+          return i
+        }
+      }
+
+      -1
+    },
+    _ => -1,
+  }
+}
+
+/// The type that `name` stands for, through any aliases.
+pub fn resolve_type_id(env: ResolvedEnv, name: String) TypeId? {
+  entry := try env.lookup_type(name)
+
+  case entry.def {
+    .Some(.Alias(_, _, target)) => type_id_from_mono(expand_alias_for_iter(target, env, 0), env),
+    _ => .Some(entry.id),
+  }
+}
+
+// Resolve variant index for any MonoType (including builtin Optional/Result).
+// Builtin Option/Result variants resolve by name from the env rather than by
+// assuming their layout order.
+pub fn variant_index(ty: MonoType, name: String, env: ResolvedEnv) Int {
+  case ty {
+    .Optional(_) => builtin_refs.option_variant_index(env, name),
+    .Result(_, _) => builtin_refs.result_variant_index(env, name),
+    .Named(tid, _) => find_variant_index(env, tid, name),
+    _ => -1,
+  }
+}
+
+pub fn type_id_from_mono(ty: MonoType, env: ResolvedEnv) TypeId? {
+  case ty {
+    .Named(tid, _) => .Some(tid),
+    .Optional(_) => builtin_refs.option_type_id(env),
+    .Result(_, _) => builtin_refs.result_type_id(env),
+    _ => .None,
+  }
+}
+
+pub fn build_var_map(type_params: Vector<ResolvedTypeParam>, type_args: Vector<MonoType>) Dict<
+  String,
+  MonoType,
+> {
+  m: Dict<String, MonoType> = Dict.new()
+
+  for i in 0..type_params.len() {
+    if i < type_args.len() {
+      m[type_params[i].name] = type_args[i]
+    }
+  }
+
+  m
+}
+
+// Extract variant field types for Option/Result given the MonoType.
+// User-defined sums go through the env; builtins have hard-coded field types.
+pub fn variant_field_types(ty: MonoType, name: String, env: ResolvedEnv) Vector<MonoType> {
+  case ty {
+    .Optional(inner) => {
+      if name == "Some" {
+        return [inner]
+      }
+
+      []
+    },
+    .Result(ok_ty, err_ty) => {
+      if name == "Ok" {
+        return [ok_ty]
+      }
+
+      if name == "Err" {
+        return [err_ty]
+      }
+
+      []
+    },
+    .Named(tid, type_args) => case env.lookup_type_def(tid) {
+      .Some(.Sum(_, type_params, variants)) => {
+        for v in variants {
+          if v.name == name {
+            var_map := build_var_map(type_params, type_args)
+
+            return collect ft in v.fields {
+              ft.subst_vars(var_map)
+            }
+          }
+        }
+
+        []
+      },
+      _ => [],
+    },
+    _ => [],
+  }
+}
+
+// Extract tuple element types (TupleN's field types, positionally). A tuple
+// is `MonoType.Named(tuple_tid, args)` where `args` are exactly the element
+// types (fields `_0.._n` map 1:1 to `args[0..n]`), so this is just the
+// scrutinee's `Named` type args — no field lookup needed.
+pub fn tuple_field_types(ty: MonoType, env: ResolvedEnv) Vector<MonoType> {
+  case ty {
+    .Named(_, args) => args,
+    _ => [],
+  }
+}
+
+pub fn iter_elem_type(ty: MonoType, env: ResolvedEnv) MonoType {
+  expanded := expand_alias_for_iter(ty, env, 0)
+
+  case expanded {
+    .Vector(elem) => elem,
+    .String => .Byte,
+    .Dict(key, _) => key,
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Record("Range", _, _)) => .Int,
+      .Some(.Record("Iterator", _, _)) => if args.len() > 0 {
+        args[0]
+      } else {
+        .Void
+      },
+      .Some(.Sum("Iterator", _, _)) => if args.len() > 0 {
+        args[0]
+      } else {
+        .Void
+      },
+      _ => .Void,
+    },
+    _ => .Void,
+  }
+}
+
+pub fn expand_alias_for_iter(ty: MonoType, env: ResolvedEnv, depth: Int) MonoType {
+  if depth > 10 {
+    return ty
+  }
+
+  case ty {
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Alias(_, type_params, target)) => {
+        expanded := target.subst_vars(build_var_map(type_params, args))
+        expand_alias_for_iter(expanded, env, depth + 1)
+      },
+      _ => ty,
+    },
+    _ => ty,
+  }
+}

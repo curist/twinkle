@@ -1,0 +1,5 @@
+fn dm(a: Int, b: Int) (Int, Int) { (a / b, a % b) }
+(q, r) := dm(17, 5)
+if q * 100 + r != 302 {
+  error("mismatch")
+}

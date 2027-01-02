@@ -1,0 +1,806 @@
+//! `twk lint` — clippy-style review command.
+//!
+//! Reports two kinds of finding (see docs/plans/archive/linter.md): report-only lints
+//! (suspected bugs) and auto-fixable rewrites. Report-only by default; `--fix`
+//! applies all rewrites, `--fix-<rule>` applies one. build/check never run this.
+
+use @std.fs
+use @std.json
+use @std.path
+use @std.proc
+
+use commands.common.{display_path, format_analysis_diags, print_warnings, unique_analysis_diags}
+use commands.progress
+use compiler.imports
+use compiler.lint_rules
+use compiler.query.analysis_diag.{AnalysisDiag}
+use compiler.query.analyze
+use compiler.query.cache as query_cache
+use compiler.query.progress as query_progress
+use lib.argparse.app.{ParseResult}
+use lib.argparse.style
+use lib.module.loader
+use lib.project.context
+use lib.source.identity
+use lib.source.overlay
+use lib.source.report.{FixEdit, apply_edits, default_config}
+use lib.text.line_index
+
+/// One reported finding. `edits` is empty for report-only lints; non-empty for
+/// auto-fixable rewrites, whose `rule` selects the `--fix-<rule>` flag.
+pub type Finding = .{
+  path: String,
+  start: Int,
+  message: String,
+  rule: String,
+  edits: Vector<FixEdit>,
+}
+
+type FileResult = .{ path: String, count: Int }
+
+/// What writing the edits did. The files in `problems` are as they were.
+pub type Written = .{ files: Vector<FileResult>, problems: Vector<String> }
+
+pub type LintResult = .{
+  findings: Vector<Finding>,
+  // The errors.
+  diagnostics: Vector<AnalysisDiag>,
+  // Those that are not findings. They do not make the command fail.
+  warnings: Vector<AnalysisDiag>,
+}
+
+/// The result without the findings of these rules.
+pub fn without_rules(result: LintResult, rules: Vector<String>) LintResult {
+  result.findings = .filter(fn(f) { !rules.contains(f.rule) })
+  result
+}
+
+/// A LintResult plus the warm analysis cache produced while gathering it. The
+/// `--fix` loop threads this store back into the next pass so unchanged modules
+/// (and shared dependencies) are cache hits; only files an applied edit touched
+/// — and their reverse-dependency closure — are re-analyzed.
+type GatherOut = .{ result: LintResult, store: query_cache.Store }
+
+/// What a pass over several entries found. `texts` are those of the files with findings, by path: the places in the findings belong to them.
+type PassOut = .{ result: LintResult, texts: Dict<String, String>, store: query_cache.Store }
+
+/// The edits of the last fix in the `data.fixes[]` JSON of a diagnostic. An unused import that is
+/// one of several in its `use` has a fix for itself, and then one for all of them.
+fn parse_fix_edits(data: json.Json?) Vector<FixEdit> {
+  out: Vector<FixEdit> = []
+  value := case data {
+    .Some(v) => v,
+    .None => return out,
+  }
+  fixes := case json.field("fixes", json.raw().list()).decode(value) {
+    .Ok(v) => v,
+    .Err(_) => return out,
+  }
+
+  for fix_obj in fixes.slice((fixes.len() - 1).max(0), fixes.len()) {
+    edits := case json.field("edits", json.raw().list()).decode(fix_obj) {
+      .Ok(v) => v,
+      .Err(_) => continue,
+    }
+
+    for edit in edits {
+      start := case json.field("start", json.int()).decode(edit) {
+        .Ok(s) => s,
+        .Err(_) => continue,
+      }
+      end := case json.field("end", json.int()).decode(edit) {
+        .Ok(e) => e,
+        .Err(_) => continue,
+      }
+      replacement := case json.field("replacement", json.string()).decode(edit) {
+        .Ok(r) => r,
+        .Err(_) => continue,
+      }
+      out = .append(.{ start, end, replacement })
+    }
+  }
+
+  out
+}
+
+/// Run the frontend (review mode) and collect every finding/error for `file`,
+/// reusing `store` as the analysis cache and returning it warmed. Re-reading a
+/// file whose contents changed since `store` last saw it invalidates that module
+/// and its dependents (see cache.note_source_hash), so a warm store is safe to
+/// carry across `--fix` passes.
+fn gather_lint(file: String, sink: query_progress.ProgressSink?, store: query_cache.Store) GatherOut {
+  dir := path.dirname(file)
+  project_root := loader.find_project_root(dir)
+  canonical_roots := imports.make_canonical_roots(project_root)
+  canonical_entry := imports.canonical_module_path(file, canonical_roots)
+  base := analyze.with_base_env(store)
+  entry_id := identity.from_path(canonical_entry)
+  a_state := analyze.new_state(base.env, base.store, overlay.empty(), project_root)
+  case sink {
+    .Some(s) => a_state = .with_progress(s),
+    .None => {},
+  }
+  a_state.lint_mode = true
+  a_result := analyze.analyze_module(entry_id, base.env, a_state)
+  .{ result: collect_findings(a_result), store: a_result.state.cache }
+}
+
+/// Every finding and error of an analysis that ran in review mode.
+pub fn collect_findings(a_result: analyze.ModuleResult) LintResult {
+  findings: Vector<Finding> = []
+  diagnostics: Vector<AnalysisDiag> = []
+  warnings: Vector<AnalysisDiag> = []
+
+  // R2: unused-import removals ride the UnusedImport warning's data.fixes.
+  for d in a_result.diagnostics {
+    case d.kind {
+      .Warning(.UnusedImport(_)) => {
+        findings = .append(
+          .{
+            path: d.identity.path,
+            start: d.kind.span().start(),
+            message: d.to_report().title,
+            rule: "unused-imports",
+            edits: parse_fix_edits(d.data),
+          },
+        )
+      },
+      .Warning(_) => warnings = .append(d),
+      .Error(_) => diagnostics = .append(d),
+    }
+  }
+
+  // R1 (and future sink-based rewrites): from the review-mode rewrite channel.
+  for h in a_result.rewrites {
+    edits: Vector<FixEdit> = []
+
+    for fix in h.rewrite.fixes() {
+      edits = .concat(fix.edits)
+    }
+
+    findings = .append(
+      .{
+        path: h.path,
+        start: h.rewrite.span().start(),
+        message: h.rewrite.message(),
+        rule: h.rewrite.rule(),
+        edits,
+      },
+    )
+  }
+
+  // Structural lints (L3, L4, …). Most are report-only; inline-record-copy
+  // carries machine-applicable rebind edits for its self-rebind findings.
+  for h in a_result.lints {
+    findings = .append(
+      .{
+        path: h.path,
+        start: h.finding.span.start(),
+        message: h.finding.message,
+        rule: h.finding.rule,
+        edits: h.finding.edits,
+      },
+    )
+  }
+
+  .{ findings, diagnostics, warnings }
+}
+
+// Gather results across several entries, deduping diagnostics/findings for
+// modules reached through more than one entry and dropping bundled stdlib/prelude
+// sources (which are analyzed as dependencies but never rewritten). `store`
+// carries the analysis cache across entries (shared dependencies are analyzed
+// once) and is returned warmed so the `--fix` loop can reuse it across passes.
+fn gather_lint_multi_cached(files: Vector<String>, store: query_cache.Store) PassOut {
+  seen_findings: Dict<String, Bool> = Dict.new()
+  seen_diags: Dict<String, Bool> = Dict.new()
+  findings: Vector<Finding> = []
+  texts: Dict<String, String> = Dict.new()
+  diagnostics: Vector<AnalysisDiag> = []
+  warnings: Vector<AnalysisDiag> = []
+  meter := progress.make_count("Linting")
+  module_count := Cell.new(0)
+  sink := fn(ev: query_progress.AnalysisProgress) {
+    case ev.stage {
+      .Loading => {
+        n := module_count.get() + 1
+        module_count.set(n)
+        _ := meter.update_count(n, ev.module)
+      },
+      _ => {},
+    }
+  }
+
+  for file in files {
+    out := gather_lint(file, .Some(sink), store)
+    store = out.store
+    result := out.result
+    unique := unique_analysis_diags(result.diagnostics, seen_diags)
+    seen_diags = unique.seen
+    diagnostics = .concat(unique.diagnostics)
+    unique = unique_analysis_diags(result.warnings, seen_diags)
+    seen_diags = unique.seen
+    warnings = .concat(unique.diagnostics)
+
+    for f in result.findings {
+      if f.path.starts_with("/__twinkle_core") {
+        continue
+      }
+
+      // Somebody can save the file between two entries. Then the places in the new text are for the next pass.
+      text := store.disk.files[f.path].map(fn(file) { file.text }).unwrap_or("")
+
+      if texts[f.path].unwrap_or(text) != text {
+        continue
+      }
+
+      texts[f.path] = text
+      key := "${f.path}|${f.start}|${f.rule}|${f.message}"
+
+      if !seen_findings.has(key) {
+        seen_findings[key] = true
+        findings = .append(f)
+      }
+    }
+  }
+
+  meter.finish()
+  .{ result: .{ findings, diagnostics, warnings }, texts, store }
+}
+
+// Single-shot gather with a fresh cache (report-only path and external callers).
+pub fn gather_lint_multi(files: Vector<String>) LintResult {
+  gather_lint_multi_cached(files, query_cache.empty()).result
+}
+
+// Entry files to lint: the explicit positionals, or — in project mode — the
+// configured project and test entries discovered from the working directory.
+fn resolve_lint_targets(parsed: ParseResult) Result<Vector<String>, String> {
+  if parsed.positional.len() > 0 {
+    return .Ok(parsed.positional)
+  }
+
+  ctx := try context.discover()
+  .Ok(
+    collect e in try ctx.all_entries() {
+      e.abs_path
+    },
+  )
+}
+
+/// `file:line:col` for a byte offset, or `file:?:?` if the source can't be read.
+fn location(path_str: String, start: Int, indexes: Dict<String, line_index.LineIndex>) String {
+  shown := display_path(path_str)
+
+  case indexes[path_str] {
+    .Some(idx) => {
+      pos := idx.byte_offset_to_position(start, .Utf8)
+      "${shown}:${pos.line + 1}:${pos.character + 1}"
+    },
+    .None => "${shown}:?:?",
+  }
+}
+
+/// Build a line index per file path referenced by the findings.
+fn index_sources(findings: Vector<Finding>) Dict<String, line_index.LineIndex> {
+  indexes: Dict<String, line_index.LineIndex> = Dict.new()
+
+  for f in findings {
+    if !indexes.has(f.path) {
+      case fs.read_text(f.path) {
+        .Ok(text) => indexes[f.path] = line_index.new(text),
+        .Err(_) => {},
+      }
+    }
+  }
+
+  indexes
+}
+
+/// Indent every line of `text` by `prefix`.
+fn indent_block(text: String, prefix: String) String {
+  out := ""
+  first := true
+
+  for line in text.lines() {
+    sep := if first {
+      ""
+    } else {
+      "\n"
+    }
+    out = "${out}${sep}${prefix}${line}"
+    first = false
+  }
+
+  out
+}
+
+/// Distinct rule ids present in `findings`, sorted alphabetically.
+fn distinct_rules(findings: Vector<Finding>) Vector<String> {
+  seen: Dict<String, Bool> = Dict.new()
+  rules: Vector<String> = []
+
+  for f in findings {
+    if !seen.has(f.rule) {
+      seen[f.rule] = true
+      rules = .append(f.rule)
+    }
+  }
+
+  rules.sort_by(String.compare)
+}
+
+/// Findings for one rule, sorted by path then start offset.
+fn findings_for(findings: Vector<Finding>, rule: String) Vector<Finding> {
+  group: Vector<Finding> = []
+
+  for f in findings {
+    if f.rule == rule {
+      group = .append(f)
+    }
+  }
+
+  group.sort_by(fn(a, b) {
+    case a.path.compare(b.path) {
+      .Eq => a.start.compare(b.start),
+      other => other,
+    }
+  })
+}
+
+// The marker shown after an auto-fixable rule's name, explained by the legend.
+fix_marker := "🔧"
+
+/// Whether any finding for `rule` carries a rewrite — i.e. the rule is
+/// auto-fixable and shows up under `--fix`/`--fix-<rule>`.
+fn rule_is_fixable(findings: Vector<Finding>, rule: String) Bool {
+  for f in findings {
+    if f.rule == rule and f.edits.len() > 0 {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether any finding at all carries a rewrite (gates the legend line).
+fn any_fixable(findings: Vector<Finding>) Bool {
+  for f in findings {
+    if f.edits.len() > 0 {
+      return true
+    }
+  }
+  false
+}
+
+/// Render the findings body as a string: grouped by rule, each group headed by
+/// `<rule>  <brief>`. Auto-fixable rules carry a `🔧` after the name, explained
+/// by a legend line above the groups; `--explain` adds each rule's detailed
+/// rationale. Pure given a prebuilt line-index map.
+pub fn render_report(
+  findings: Vector<Finding>,
+  indexes: Dict<String, line_index.LineIndex>,
+  explain: Bool,
+  color: Bool,
+) String {
+  legend := if any_fixable(findings) {
+    text := "${fix_marker} auto-fixable — apply with `twk lint --fix`"
+    if color {
+      style.dim_if(true, text)
+    } else {
+      text
+    }
+  } else {
+    ""
+  }
+  out := if legend.len() > 0 {
+    "${legend}\n\n"
+  } else {
+    ""
+  }
+  first_group := true
+
+  for rule in distinct_rules(findings) {
+    brief := case lint_rules.describe(rule) {
+      .Some(info) => info.brief,
+      .None => "",
+    }
+    rule_text := if color {
+      style.bold_if(true, rule)
+    } else {
+      rule
+    }
+    fix_tag := if rule_is_fixable(findings, rule) {
+      " ${fix_marker}"
+    } else {
+      ""
+    }
+    header := if brief.len() > 0 {
+      brief_text := if color {
+        style.dim_if(true, brief)
+      } else {
+        brief
+      }
+
+      "${rule_text}${fix_tag}  ${brief_text}"
+    } else {
+      "${rule_text}${fix_tag}"
+    }
+    group_sep := if first_group {
+      ""
+    } else {
+      "\n\n"
+    }
+    out = "${out}${group_sep}${header}"
+    first_group = false
+
+    if explain {
+      case lint_rules.describe(rule) {
+        .Some(info) => out = "${out}\n\n${indent_block(info.detailed, "  ")}\n",
+        .None => {},
+      }
+    }
+
+    for f in findings_for(findings, rule) {
+      out = "${out}\n  ${location(f.path, f.start, indexes)}: ${f.message}"
+    }
+  }
+
+  out
+}
+
+/// End-of-run summary: total, and the flags that apply the auto-fixable ones.
+fn print_summary(findings: Vector<Finding>, explain: Bool) {
+  by_rule: Dict<String, Int> = Dict.new()
+  fixable := 0
+  report_only := 0
+
+  for f in findings {
+    if f.edits.len() > 0 {
+      fixable = .inc()
+      cur := case by_rule[f.rule] {
+        .Some(n) => n,
+        .None => 0,
+      }
+      by_rule[f.rule] = cur + 1
+    } else {
+      report_only = .inc()
+    }
+  }
+
+  eprintln("")
+  eprintln("${findings.len()} finding(s): ${fixable} auto-fixable, ${report_only} report-only")
+
+  if fixable > 0 {
+    eprintln("  twk lint --fix  — apply all ${fixable} rewrite(s), or one rule:")
+
+    for rule in by_rule.keys() {
+      n := case by_rule[rule] {
+        .Some(c) => c,
+        .None => 0,
+      }
+      eprintln("    --fix-${rule}  (${n})")
+    }
+  }
+
+  if !explain {
+    eprintln("run `twk lint --explain` for the full rationale")
+  }
+}
+
+/// The places of the edits belong to `texts`, those that were checked. A file with another text is left alone.
+pub fn apply_to_files(edits_by_file: Dict<String, Vector<FixEdit>>, texts: Dict<String, String>) Written {
+  files: Vector<FileResult> = []
+  problems: Vector<String> = []
+
+  for file_path in edits_by_file.keys() {
+    edits := case edits_by_file[file_path] {
+      .Some(e) => e,
+      .None => continue,
+    }
+    source := case fs.read_text(file_path) {
+      .Ok(text) => text,
+      .Err(_) => {
+        problems = .append("could not read '${file_path}', skipping")
+        continue
+      },
+    }
+    if texts[file_path] != .Some(source) {
+      problems = .append("'${file_path}' is not as it was when it was checked, skipping")
+      continue
+    }
+    updated := apply_edits(source, edits)
+
+    case fs.write_text(file_path, updated) {
+      .Ok(_) => {
+        files = .append(.{ path: file_path, count: edits.len() })
+      },
+      .Err(_) => problems = .append("could not write '${file_path}'"),
+    }
+  }
+
+  .{ files, problems }
+}
+
+fn report_lint_result(result: LintResult, explain: Bool, color: Bool) {
+  print_warnings(result.warnings)
+
+  if result.diagnostics.len() > 0 {
+    eprintln(format_analysis_diags(result.diagnostics))
+  }
+
+  if result.findings.len() > 0 {
+    println(render_report(result.findings, index_sources(result.findings), explain, color))
+    print_summary(result.findings, explain)
+  }
+}
+
+fn edits_overlap(a: FixEdit, b: FixEdit) Bool {
+  a.start < b.end and b.start < a.end
+}
+
+fn overlaps_any(edit: FixEdit, edits: Vector<FixEdit>) Bool {
+  for existing in edits {
+    if edits_overlap(edit, existing) {
+      return true
+    }
+  }
+  false
+}
+
+/// Which auto-fixable rules to apply, one field per fixable rule id. The
+/// report-only lints have no field. `twk lint --fix` enables all; each
+/// `--fix-<rule>` enables one.
+pub type FixFlags = .{
+  unused_imports: Bool,
+  inherent_calls: Bool,
+  inline_record_copy: Bool,
+  redundant_print_stringify: Bool,
+  prefer_multiline_string: Bool,
+  constant_fn: Bool,
+  prefer_case_dispatch: Bool,
+  record_copy_helper: Bool,
+  redundant_record_prefix: Bool,
+  prefer_cond: Bool,
+  prefer_inc_dec: Bool,
+  redundant_rebinding: Bool,
+  lost_update: Bool,
+  unnamed_bool: Bool,
+}
+
+/// A `FixFlags` with every fix disabled — the base for `--fix-<rule>` selection
+/// and for tests that enable one field via rebinding.
+pub fn no_fixes() FixFlags {
+  .{
+    unused_imports: false,
+    inherent_calls: false,
+    inline_record_copy: false,
+    redundant_print_stringify: false,
+    prefer_multiline_string: false,
+    constant_fn: false,
+    prefer_case_dispatch: false,
+    record_copy_helper: false,
+    redundant_record_prefix: false,
+    prefer_cond: false,
+    prefer_inc_dec: false,
+    redundant_rebinding: false,
+    lost_update: false,
+    unnamed_bool: false,
+  }
+}
+
+/// Whether the fix for `rule` is requested.
+fn wants(flags: FixFlags, rule: String) Bool {
+  case rule {
+    "unused-imports" => flags.unused_imports,
+    "inherent-calls" => flags.inherent_calls,
+    "inline-record-copy" => flags.inline_record_copy,
+    "redundant-print-stringify" => flags.redundant_print_stringify,
+    "prefer-multiline-string" => flags.prefer_multiline_string,
+    "constant-fn" => flags.constant_fn,
+    "prefer-case-dispatch" => flags.prefer_case_dispatch,
+    "record-copy-helper" => flags.record_copy_helper,
+    "redundant-record-prefix" => flags.redundant_record_prefix,
+    "prefer-cond" => flags.prefer_cond,
+    "prefer-inc-dec" => flags.prefer_inc_dec,
+    "redundant-rebinding" => flags.redundant_rebinding,
+    "lost-update" => flags.lost_update,
+    "unnamed-bool" => flags.unnamed_bool,
+    _ => false,
+  }
+}
+
+/// Build the FixFlags from parsed CLI flags: `--fix` enables every rule, each
+/// `--fix-<rule>` enables one.
+fn fix_flags_from_args(parsed: ParseResult) FixFlags {
+  fix_all := parsed.has_flag("fix")
+  .{
+    unused_imports: fix_all or parsed.has_flag("fix-unused-imports"),
+    inherent_calls: fix_all or parsed.has_flag("fix-inherent-calls"),
+    inline_record_copy: fix_all or parsed.has_flag("fix-inline-record-copy"),
+    redundant_print_stringify: fix_all or parsed.has_flag("fix-redundant-print-stringify"),
+    prefer_multiline_string: fix_all or parsed.has_flag("fix-prefer-multiline-string"),
+    constant_fn: fix_all or parsed.has_flag("fix-constant-fn"),
+    prefer_case_dispatch: fix_all or parsed.has_flag("fix-prefer-case-dispatch"),
+    record_copy_helper: fix_all or parsed.has_flag("fix-record-copy-helper"),
+    redundant_record_prefix: fix_all or parsed.has_flag("fix-redundant-record-prefix"),
+    prefer_cond: fix_all or parsed.has_flag("fix-prefer-cond"),
+    prefer_inc_dec: fix_all or parsed.has_flag("fix-prefer-inc-dec"),
+    redundant_rebinding: fix_all or parsed.has_flag("fix-redundant-rebinding"),
+    lost_update: fix_all or parsed.has_flag("fix-lost-update"),
+    // One that is off is no part of `--fix`.
+    unnamed_bool: parsed.has_flag("fix-unnamed-bool"),
+  }
+}
+
+/// Whether any fix is requested.
+fn any(flags: FixFlags) Bool {
+  flags.unused_imports
+    or flags.inherent_calls
+    or flags.inline_record_copy
+    or flags.redundant_print_stringify
+    or flags.prefer_multiline_string
+    or flags.constant_fn
+    or flags.prefer_case_dispatch
+    or flags.record_copy_helper
+    or flags.redundant_record_prefix
+    or flags.prefer_cond
+    or flags.prefer_inc_dec
+    or flags.redundant_rebinding
+    or flags.lost_update
+    or flags.unnamed_bool
+}
+
+/// Edits for the selected rules, grouped by file path (skips report-only and
+/// rules not requested).
+fn select_edits(findings: Vector<Finding>, flags: FixFlags) Dict<String, Vector<FixEdit>> {
+  edits_by_file: Dict<String, Vector<FixEdit>> = Dict.new()
+
+  for f in findings {
+    if flags.wants(f.rule) and f.edits.len() > 0 {
+      existing := case edits_by_file[f.path] {
+        .Some(es) => es,
+        .None => [],
+      }
+      accepted := existing
+      conflicts := false
+
+      for e in f.edits {
+        if overlaps_any(e, accepted) {
+          conflicts = true
+        } else {
+          accepted = .append(e)
+        }
+      }
+
+      if !conflicts {
+        edits_by_file[f.path] = accepted
+      } else if existing.len() > 0 {
+        edits_by_file[f.path] = existing
+      }
+    }
+  }
+
+  edits_by_file
+}
+
+/// What `fix_files` did.
+pub type Fixed = .{
+  // The number of edits in each file.
+  applied: Dict<String, Int>,
+  // The findings of the pass that met an error, if one did.
+  failed: LintResult?,
+  // The files of the last pass that could not be fixed.
+  problems: Vector<String>,
+  store: query_cache.Store,
+}
+
+/// Applies the selected rules to a fixpoint: one rewrite can enable another
+/// (e.g. an inherent-call rewrite orphans an import), so re-analyze and apply
+/// again until nothing changes. Each rewrite is meaning-preserving and only
+/// removes findings, so this converges in a couple of passes; the cap is a
+/// guard against two rules ever oscillating, not an expected iteration count.
+/// The cache is threaded across passes: applying an edit re-reads that file,
+/// invalidating it and its dependents, so each pass only re-analyzes what a
+/// fix actually changed rather than re-scanning every target.
+pub fn fix_files(targets: Vector<String>, flags: FixFlags) Fixed {
+  max_passes := 20
+  store := query_cache.empty()
+  applied: Dict<String, Int> = Dict.new()
+  problems: Vector<String> = []
+
+  for _ in 0..max_passes {
+    current := gather_lint_multi_cached(targets, store)
+    store = current.store
+
+    if current.result.diagnostics.len() > 0 {
+      return .{ applied, failed: .Some(current.result), problems, store }
+    }
+
+    edits := select_edits(current.result.findings, flags)
+
+    if edits.len() == 0 {
+      break
+    }
+
+    written := apply_to_files(edits, current.texts)
+    problems = written.problems
+
+    for r in written.files {
+      applied[r.path] = applied[r.path].unwrap_or(0) + r.count
+    }
+
+    if written.files.len() == 0 {
+      break
+    }
+  }
+
+  .{ applied, failed: .None, problems, store }
+}
+
+pub fn select_edits_for_test(findings: Vector<Finding>, flags: FixFlags) Dict<
+  String,
+  Vector<FixEdit>,
+> {
+  select_edits(findings, flags)
+}
+
+pub fn run_lint_command(parsed: ParseResult) {
+  targets := case resolve_lint_targets(parsed) {
+    .Ok(t) => t,
+    .Err(msg) => {
+      eprintln("error: ${msg}")
+      proc.exit(1)
+    },
+  }
+  flags := fix_flags_from_args(parsed)
+  explain := parsed.has_flag("explain")
+  color := default_config().color
+  any_apply := flags.any()
+
+  if !any_apply {
+    result := gather_lint_multi(targets).without_rules(lint_rules.off)
+    result.report_lint_result(explain, color)
+
+    if result.diagnostics.len() == 0 and result.findings.len() == 0 {
+      println("No findings.")
+      return {}
+    }
+
+    proc.exit(1)
+  }
+
+  fixed := fix_files(targets, flags)
+  applied := fixed.applied
+
+  for problem in fixed.problems {
+    eprintln("warning: ${problem}")
+  }
+
+  case fixed.failed {
+    .Some(failed) => {
+      failed.report_lint_result(explain, color)
+      proc.exit(1)
+    },
+    .None => {},
+  }
+
+  if applied.len() == 0 {
+    println("No rewrites to apply.")
+  } else {
+    for path in applied.keys() {
+      count := case applied[path] {
+        .Some(n) => n,
+        .None => 0,
+      }
+      println("Fixed: ${display_path(path)} (${count} edit(s))")
+    }
+  }
+
+  // Whatever is left: report-only lints, plus rewrites for rules not requested.
+  remaining := gather_lint_multi_cached(targets, fixed.store).result.without_rules(lint_rules.off)
+  remaining.report_lint_result(explain, color)
+
+  if remaining.diagnostics.len() > 0 {
+    proc.exit(1)
+  }
+}

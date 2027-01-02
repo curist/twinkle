@@ -1,0 +1,17 @@
+fn stop_if(bad: Bool) {
+  if !bad {
+    return
+  }
+  error("stops")
+}
+
+fn half_or_stop(n: Int) {
+  if n % 2 == 0 {
+    return n / 2
+  }
+  error("odd")
+}
+
+stop_if(false)
+println("goes on")
+println("${half_or_stop(8) + 1}")

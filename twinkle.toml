@@ -1,6 +1,6 @@
 [project]
 name = "twinkle"
-entries = ["boot/main.tw"]
+entries = ["src/main.tw"]
 
 [test]
-entries = ["boot/tests/main.tw", "boot"]
+entries = ["src/tests/main.tw", "src"]

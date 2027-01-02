@@ -1,0 +1,49 @@
+//! The lint rule `uncalled-main`: a function `main` that nothing calls. In many languages the program starts there. Here
+//! the statements at the top level run, and a program with nothing else than `main` does nothing.
+
+use compiler.ast.{Block, Module}
+use compiler.lint_finding.{LintFinding}
+
+pub fn uncalled_main(module: Module) Vector<LintFinding> {
+  collect item, at in module.items {
+    decl := case item {
+      // Others can call a `pub fn main`, and one with parameters was not meant to start by itself.
+      .Function(decl) => if decl.name == "main" and !decl.is_pub and decl.params.is_empty() {
+        decl
+      } else {
+        continue
+      },
+      _ => continue,
+    }
+
+    used := module.items
+      .slice(0, at)
+      .concat(module.items.slice(at + 1, module.items.len()))
+      .any(fn(other) {
+        block: Block = case other {
+          .Function(f) => f.body,
+          .Type(t) => .{
+            stmts: collect value in t.default_values() {
+              .Expr(.{ expr: value, span: value.span })
+            },
+            tail: .None,
+            span: t.span,
+          },
+          .Stmt(stmt) => .{ stmts: [stmt], tail: .None, span: decl.span },
+          _ => return false,
+        }
+        block.mentioned_names().contains("main")
+      })
+
+    if used {
+      continue
+    }
+
+    .{
+      span: decl.name_span,
+      message: "nothing calls `main`, so it does not run: a program runs the statements at its top level; write them there, or call `main()` at the end of the file",
+      rule: "uncalled-main",
+      edits: [],
+    }
+  }
+}

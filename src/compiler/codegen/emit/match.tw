@@ -1,0 +1,939 @@
+//! Pattern-match control-flow emission helpers.
+
+use compiler.backend.prepared_ir.{PreparedAtom, PreparedExpr, PreparedMatchArm, PreparedPattern}
+use compiler.codegen.dense_table_plan.{dense_table_plan}
+use compiler.codegen.emit.context.{EmitCtx, Expected, expected}
+use compiler.codegen.emit.control_flow.{append_result_store, arm_expected}
+use compiler.codegen.emit.helpers.{all_arms_diverge, expr_always_diverges, pattern_is_trivial}
+use compiler.codegen.emit.layout_helpers.{cached_layout_of, get_sum_layout_ctx, is_record_scrutinee}
+use compiler.codegen.emit.patterns.{
+  binds_in_alternatives, emit_pattern_bindings, emit_pattern_condition, emit_pattern_match,
+}
+use compiler.codegen.emit.scrutinee.{Scrutinee}
+use compiler.codegen.runtime.string_layout.{byte_of, get_LENGTH}
+use compiler.codegen.wasm_ir.{Instr, ValType}
+use compiler.mono_type.{MonoType}
+
+pub type MatchEmitFns = .{
+  emit_atom: fn(PreparedAtom, EmitCtx, Vector<Instr>) Vector<Instr>,
+  emit_expr: fn(PreparedExpr, Expected, EmitCtx, Vector<Instr>) Vector<Instr>,
+  match_scrutinee_mono: fn(PreparedAtom, EmitCtx) MonoType,
+  emit_scrutinee: fn(PreparedAtom, EmitCtx) Scrutinee,
+}
+
+/// Invariants for emitting one match: where the scrutinee is and its mono, the result slot/mono being stored into, the enclosing emit context
+/// and the recursive-emit callbacks. Constant across a match's whole emission
+/// sub-tree, so it rides as the receiver (`mc.emit_arm_chain(arms, buf)`); the
+/// instruction buffer and the per-branch arm/label data stay explicit.
+type MatchCtx = .{
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  result_idx: Int,
+  result_vt: ValType?,
+  result_mono: MonoType,
+  ctx: EmitCtx,
+  fns: MatchEmitFns,
+}
+
+/// Same as MatchCtx for matches in tail position, which return/tail-call from
+/// each arm and therefore carry no result slot index.
+type TailMatchCtx = .{
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  result_mono: MonoType,
+  ctx: EmitCtx,
+  fns: MatchEmitFns,
+}
+
+// Where the jump by the variant `tag` leads, and what it does there before the code of its arm.
+type Way = .{ tag: Int, bindings: Vector<Instr> }
+
+type StringCandidate = .{ literal: String, arm_index: Int }
+
+type LengthBucket = .{ len: Int, candidates: Vector<StringCandidate> }
+
+type ByteCandidateGroup = .{ byte: Int, candidates: Vector<StringCandidate> }
+
+type TrieBranch = .{ byte: Int, child: TrieNode }
+
+type TrieNode = {
+  Leaf(String, Int),
+  Chain(Vector<StringCandidate>),
+  Branch(Int, Vector<TrieBranch>),
+}
+
+pub fn emit_match_op(
+  scrutinee: PreparedAtom,
+  arms: Vector<PreparedMatchArm>,
+  result_idx: Int,
+  result_vt: ValType?,
+  result_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: MatchEmitFns,
+) Vector<Instr> {
+  scrutinee_mono := fns.match_scrutinee_mono(scrutinee, ctx)
+
+  mc := MatchCtx.{
+    scrutinee: fns.emit_scrutinee(scrutinee, ctx),
+    scrutinee_mono,
+    result_idx,
+    result_vt,
+    result_mono,
+    ctx,
+    fns,
+  }
+
+  cond {
+    is_br_table_eligible(arms, scrutinee_mono, ctx) => mc.emit_br_table_match(arms, buf),
+    dense_table_registered(ctx, arms, scrutinee_mono) => mc.emit_dense_data_table_match(arms, buf),
+    is_string_trie_eligible(arms, scrutinee_mono) => mc.emit_string_trie_match(arms, buf),
+    _ => mc.emit_arm_chain(arms, buf),
+  }
+}
+
+/// True when this match is a dense int/byte `case` over constant Int results
+/// whose lookup table was registered by the planner scan.
+fn dense_table_registered(ctx: EmitCtx, arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoType) Bool {
+  case scrutinee_mono {
+    .Int => {},
+    .Byte => {},
+    _ => return false,
+  }
+
+  case dense_table_plan(arms) {
+    .Some(plan) => ctx.registry.dense_tables.has(plan.key),
+    .None => false,
+  }
+}
+
+dense_table_array_type: String = "rt_types__ArrayI64"
+
+/// Range guard `min <= scrut <= max` leaving an i32 bool on the stack.
+fn emit_dense_range_cond(scrutinee_instrs: Vector<Instr>, min_val: Int, max_val: Int, is_byte: Bool) Vector<
+  Instr,
+> {
+  if is_byte {
+    return scrutinee_instrs
+      .append(.I32Const(min_val))
+      .append(.I32GeS)
+      .concat(scrutinee_instrs)
+      .append(.I32Const(max_val))
+      .append(.I32LeS)
+      .append(.I32And)
+  }
+
+  scrutinee_instrs
+    .append(.I64Const(min_val))
+    .append(.I64GeS)
+    .concat(scrutinee_instrs)
+    .append(.I64Const(max_val))
+    .append(.I64LeS)
+    .append(.I32And)
+}
+
+/// `table[scrut - min]` leaving the i64 result on the stack. Assumes the range
+/// guard has already proven `scrut` in `[min, max]`.
+fn emit_dense_table_load(
+  getter_sym: String,
+  scrutinee_instrs: Vector<Instr>,
+  min_val: Int,
+  is_byte: Bool,
+) Vector<Instr> {
+  index := if is_byte {
+    scrutinee_instrs.append(.I32Const(min_val)).append(.I32Sub)
+  } else {
+    scrutinee_instrs.append(.I64Const(min_val)).append(.I64Sub).append(.I32WrapI64)
+  }
+
+  [Instr.Call(getter_sym)].concat(index).append(.ArrayGet(dense_table_array_type))
+}
+
+fn emit_dense_data_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  plan := case dense_table_plan(arms) {
+    .Some(p) => p,
+    .None => return mc.emit_arm_chain(arms, buf),
+  }
+  getter := case mc.ctx.registry.dense_tables[plan.key] {
+    .Some(e) => e.getter_sym,
+    .None => return mc.emit_arm_chain(arms, buf),
+  }
+  is_byte := mc.scrutinee_mono == .Byte
+  max_val := plan.min + plan.values.len() - 1
+  range_guard := emit_dense_range_cond(mc.scrutinee.value(), plan.min, max_val, is_byte)
+  then_body := append_result_store(
+    mc.ctx,
+    emit_dense_table_load(getter, mc.scrutinee.value(), plan.min, is_byte),
+    mc.result_idx,
+    mc.result_mono,
+  )
+  else_body := append_result_store(
+    mc.ctx,
+    [Instr.I64Const(plan.default)],
+    mc.result_idx,
+    mc.result_mono,
+  )
+  buf.concat(range_guard).append(.If(.None, then_body, else_body))
+}
+
+// Emit arms as a flat sequence of guarded `if`s inside one end block, rather
+// than a right-nested if/else tree. Each arm is `<cond> if { <body>; store;
+// br $end }`; the first match stores its result and branches out, so later arms
+// are skipped exactly as the nested form skipped them via the `else`. Keeping
+// the structure flat (depth 2, not depth N) means neither this builder nor the
+// recursive Wasm serializer overflows the host stack on very wide matches.
+fn emit_arm_chain(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<Instr> {
+  if arms.len() == 0 {
+    return buf.append(.Unreachable)
+  }
+
+  end_label := arm_chain_end_label(mc.result_idx)
+  seq: Vector<Instr> = []
+
+  for arm in arms {
+    // bindings / body are sub-bodies — build in fresh []
+    body := mc.fns.emit_expr(
+      arm.body,
+      arm_expected(mc.ctx, mc.result_idx, mc.result_vt, mc.result_mono),
+      mc.ctx,
+      [],
+    )
+
+    if !expr_always_diverges(arm.body) {
+      body = append_result_store(mc.ctx, body, mc.result_idx, mc.result_mono).append(.Br(end_label))
+    }
+
+    seq = .concat(
+      emit_guarded(arm.pattern, mc.scrutinee, mc.scrutinee_mono, body, "${end_label}_next", mc.ctx),
+    )
+  }
+
+  // No arm matched: an exhaustive match traps here (unreachable), matching the
+  // nested form bottoming out at `emit_arm_chain([])`.
+  seq = .append(.Unreachable)
+  out := buf.append(.Block(end_label, .None, seq))
+
+  if all_arms_diverge(arms) {
+    out = .append(.Unreachable)
+  }
+
+  out
+}
+
+// Runs `body` with the variables of the pattern if the value fits, and goes on behind it if not.
+fn emit_guarded(
+  pattern: PreparedPattern,
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  body: Vector<Instr>,
+  next_label: String,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  if binds_in_alternatives(pattern) {
+    found := emit_pattern_match(pattern, scrutinee, scrutinee_mono, ctx, next_label)
+    return [.Block(next_label, .None, found.concat(body))]
+  }
+
+  bindings := emit_pattern_bindings(pattern, scrutinee, scrutinee_mono, ctx)
+  emit_pattern_condition(pattern, scrutinee, scrutinee_mono, ctx, []).append(
+    .If(.None, bindings.concat(body), []),
+  )
+}
+
+fn is_br_table_eligible(arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoType, ctx: EmitCtx) Bool {
+  // Record scrutinees (e.g. TupleN) have no tag field to switch on — matching
+  // always goes through the arm chain, which projects fields directly.
+  if is_record_scrutinee(scrutinee_mono, ctx.env) {
+    return false
+  }
+
+  layout := cached_layout_of(scrutinee_mono, ctx)
+  variant_count := case layout {
+    .Sum(s) => s.variants.len(),
+    _ => return false,
+  }
+
+  if variant_count == 0 {
+    return false
+  }
+
+  seen: Vector<Bool> = collect _ in 0..variant_count {
+    false
+  }
+  explicit_count := 0
+  catch_all_seen := false
+  last_idx := arms.len() - 1
+
+  for arm, i in arms {
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .Variant(_, vid, fields) => {
+          if catch_all_seen or vid.id < 0 or vid.id >= variant_count or seen[vid.id] {
+            return false
+          }
+
+          if !fields.all(pattern_is_trivial) {
+            return false
+          }
+
+          seen[vid.id] = true
+          explicit_count = .inc()
+        },
+        _ => {
+          if !pattern_is_trivial(arm.pattern) or i != last_idx or catch_all_seen {
+            return false
+          }
+
+          catch_all_seen = true
+        },
+      }
+    }
+  }
+
+  explicit_count >= 3
+}
+
+fn case_arm_label(result_idx: Int, tag: Int) String {
+  "$case_${result_idx}_arm_${tag}"
+}
+
+fn arm_chain_end_label(result_idx: Int) String {
+  "$casechain_${result_idx}_end"
+}
+
+fn case_default_label(result_idx: Int) String {
+  "$case_${result_idx}_default"
+}
+
+fn case_end_label(result_idx: Int) String {
+  "$case_${result_idx}_end"
+}
+
+fn emit_br_table_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  end_label := case_end_label(mc.result_idx)
+  bodies := collect arm, i in arms {
+    body := mc.emit_body(arm)
+
+    // The last arm is the last one in the code too if it takes all other values.
+    if expr_always_diverges(arm.body) or i == arms.len() - 1 and pattern_is_trivial(arm.pattern) {
+      body
+    } else {
+      body.append(.Br(end_label))
+    }
+  }
+  match_body := emit_dispatch(mc.scrutinee, mc.scrutinee_mono, arms, bodies, mc.result_idx, mc.ctx)
+  out := buf.append(.Block(end_label, .None, match_body))
+
+  if all_arms_diverge(arms) {
+    out = .append(.Unreachable)
+  }
+
+  out
+}
+
+// Jumps by the variant to the arm for it. `bodies` has the code of each arm, which ends with a jump.
+fn emit_dispatch(
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  arms: Vector<PreparedMatchArm>,
+  bodies: Vector<Vector<Instr>>,
+  label_id: Int,
+  ctx: EmitCtx,
+) Vector<Instr> {
+  sum_layout := get_sum_layout_ctx(scrutinee_mono, ctx)
+  variant_count := sum_layout.variants.len()
+  default_label := case_default_label(label_id)
+  table_labels := Vector.make(variant_count, default_label)
+  tag_to_arm := Vector.make(variant_count, -1)
+  default_body: Vector<Instr> = [.Unreachable]
+
+  // The patterns of an arm that bind variables need a way each, the others can share one.
+  ways: Vector<Vector<Way>> = collect arm, i in arms {
+    own: Vector<Way> = []
+
+    for pattern in arm.pattern.alternatives() {
+      bindings := emit_pattern_bindings(pattern, scrutinee, scrutinee_mono, ctx)
+
+      case pattern {
+        .Variant(_, vid, _) => {
+          if bindings.len() > 0 or own.len() == 0 or own[own.len() - 1].bindings.len() > 0 {
+            own = .append(.{ tag: vid.id, bindings })
+          }
+
+          table_labels[vid.id] = case_arm_label(label_id, own[own.len() - 1].tag)
+          tag_to_arm[vid.id] = i
+        },
+        _ => default_body = bindings.concat(bodies[i]),
+      }
+    }
+
+    own
+  }
+
+  nested_body := scrutinee.load_tag(sum_layout).append(.BrTable(table_labels, default_label))
+  is_done := Vector.make(arms.len(), false)
+
+  for tag in 0..variant_count {
+    i := tag_to_arm[tag]
+
+    // All ways of an arm stand where the first one of them is.
+    if i < 0 or is_done[i] {
+      continue
+    }
+
+    is_done[i] = true
+
+    last := ways[i].len() - 1
+
+    if last > 0 {
+      meeting := "${case_arm_label(label_id, tag)}_body"
+
+      for way, w in ways[i] {
+        nested_body = [Instr.Block(case_arm_label(label_id, way.tag), .None, nested_body)].concat(
+          way.bindings,
+        )
+
+        if w < last {
+          nested_body = .append(.Br(meeting))
+        }
+      }
+
+      nested_body = [Instr.Block(meeting, .None, nested_body)].concat(bodies[i])
+    } else {
+      way := ways[i][0]
+      nested_body = [Instr.Block(case_arm_label(label_id, way.tag), .None, nested_body)]
+        .concat(way.bindings)
+        .concat(bodies[i])
+    }
+  }
+
+  [Instr.Block(default_label, .None, nested_body)].concat(default_body)
+}
+
+fn emit_match_arm_body(mc: MatchCtx, arm: PreparedMatchArm) Vector<Instr> {
+  emit_pattern_bindings(arm.pattern, mc.scrutinee, mc.scrutinee_mono, mc.ctx).concat(
+    mc.emit_body(arm),
+  )
+}
+
+// The code of the arm without that of its pattern.
+fn emit_body(mc: MatchCtx, arm: PreparedMatchArm) Vector<Instr> {
+  body := mc.fns.emit_expr(
+    arm.body,
+    arm_expected(mc.ctx, mc.result_idx, mc.result_vt, mc.result_mono),
+    mc.ctx,
+    [],
+  )
+
+  if expr_always_diverges(arm.body) {
+    body
+  } else {
+    append_result_store(mc.ctx, body, mc.result_idx, mc.result_mono)
+  }
+}
+
+/// Emit a match in tail position — branches use emit_tail_expr via fns.emit_expr
+/// so that terminal calls become return_call. No result_idx/append_result_store.
+pub fn emit_tail_match_op(
+  scrutinee: Scrutinee,
+  scrutinee_mono: MonoType,
+  arms: Vector<PreparedMatchArm>,
+  result_mono: MonoType,
+  ctx: EmitCtx,
+  buf: Vector<Instr>,
+  fns: MatchEmitFns,
+) Vector<Instr> {
+  tc := TailMatchCtx.{ scrutinee, scrutinee_mono, result_mono, ctx, fns }
+
+  cond {
+    is_br_table_eligible(arms, scrutinee_mono, ctx) => tc.emit_tail_br_table_match(arms, buf),
+    dense_table_registered(ctx, arms, scrutinee_mono) => tc.emit_tail_dense_data_table_match(
+      arms,
+      buf,
+    ),
+    _ => tc.emit_tail_arm_chain(arms, buf),
+  }
+}
+
+fn emit_tail_dense_data_table_match(
+  tc: TailMatchCtx,
+  arms: Vector<PreparedMatchArm>,
+  buf: Vector<Instr>,
+) Vector<Instr> {
+  plan := case dense_table_plan(arms) {
+    .Some(p) => p,
+    .None => return tc.emit_tail_arm_chain(arms, buf),
+  }
+  getter := case tc.ctx.registry.dense_tables[plan.key] {
+    .Some(e) => e.getter_sym,
+    .None => return tc.emit_tail_arm_chain(arms, buf),
+  }
+  is_byte := tc.scrutinee_mono == .Byte
+  max_val := plan.min + plan.values.len() - 1
+  range_guard := emit_dense_range_cond(tc.scrutinee.value(), plan.min, max_val, is_byte)
+  then_body := emit_dense_table_load(getter, tc.scrutinee.value(), plan.min, is_byte).append(
+    .Return,
+  )
+  else_body: Vector<Instr> = [.I64Const(plan.default), .Return]
+  buf.concat(range_guard).append(.If(.None, then_body, else_body)).append(.Unreachable)
+}
+
+// Flat tail equivalent of emit_arm_chain. Tail bodies return (or tail-call)
+// themselves — emit_tail_expr never leaves a value on the stack, which is why
+// the nested form could use `.If(.None, ...)` — so each arm is just `<cond> if
+// { <body> }` with no result store, no end block, and no `br`. A non-match
+// falls through to the trailing unreachable.
+fn emit_tail_arm_chain(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  if arms.len() == 0 {
+    return buf.append(.Unreachable)
+  }
+
+  out := buf
+
+  for arm in arms {
+    body := tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
+    out = .concat(
+      emit_guarded(
+        arm.pattern,
+        tc.scrutinee,
+        tc.scrutinee_mono,
+        body,
+        "$casechain_tail_next",
+        tc.ctx,
+      ),
+    )
+  }
+
+  out.append(.Unreachable)
+}
+
+fn emit_tail_br_table_match(tc: TailMatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  // Use 0 as label_id — tail matches don't have a result_idx
+  label_id := 0
+  bodies := collect arm in arms {
+    tc.fns.emit_expr(arm.body, expected(tc.result_mono, tc.ctx.env), tc.ctx, [])
+  }
+  match_body := emit_dispatch(tc.scrutinee, tc.scrutinee_mono, arms, bodies, label_id, tc.ctx)
+  buf.append(.Block(case_end_label(label_id), .None, match_body)).append(.Unreachable)
+}
+
+fn is_string_trie_eligible(arms: Vector<PreparedMatchArm>, scrutinee_mono: MonoType) Bool {
+  case scrutinee_mono {
+    .String => {},
+    _ => return false,
+  }
+
+  seen: Dict<String, Bool> = Dict.new()
+  string_count := 0
+  catch_all_seen := false
+  last_idx := arms.len() - 1
+
+  for arm, i in arms {
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .LitStr(s) => {
+          if catch_all_seen or seen.has(s) {
+            return false
+          }
+
+          seen[s] = true
+          string_count = .inc()
+        },
+        _ => {
+          if !pattern_is_trivial(arm.pattern) or i != last_idx or catch_all_seen {
+            return false
+          }
+
+          catch_all_seen = true
+        },
+      }
+    }
+  }
+
+  string_count >= 4
+}
+
+fn string_case_len_label(result_idx: Int, len: Int) String {
+  "$string_case_${result_idx}_len_${len}"
+}
+
+fn string_case_default_label(result_idx: Int) String {
+  "$string_case_${result_idx}_default"
+}
+
+fn string_case_end_label(result_idx: Int) String {
+  "$string_case_${result_idx}_end"
+}
+
+fn string_utf8_len(s: String) Int {
+  s.utf8_bytes().len()
+}
+
+fn string_byte_at(s: String, pos: Int) Int {
+  s.utf8_bytes()[pos].to_int()
+}
+
+fn emit_string_trie_match(mc: MatchCtx, arms: Vector<PreparedMatchArm>, buf: Vector<Instr>) Vector<
+  Instr,
+> {
+  result_idx := mc.result_idx
+  buckets: Vector<LengthBucket> = []
+  default_arm_idx := -1
+
+  for arm, i in arms {
+    for pattern in arm.pattern.alternatives() {
+      case pattern {
+        .LitStr(s) => {
+          buckets = add_string_candidate_to_buckets(
+            buckets,
+            string_utf8_len(s),
+            StringCandidate.{ literal: s, arm_index: i },
+          )
+        },
+        _ => default_arm_idx = i,
+      }
+    }
+  }
+
+  default_label := string_case_default_label(result_idx)
+  end_label := string_case_end_label(result_idx)
+  dispatch := emit_string_length_dispatch(mc.scrutinee.value(), buckets, default_label, result_idx)
+  nested_body := dispatch
+
+  for bucket in buckets {
+    bucket_body := mc.emit_string_bucket(bucket, arms, default_label, end_label)
+    nested_body = [Instr.Block(string_case_len_label(result_idx, bucket.len), .None, nested_body)].concat(
+      bucket_body,
+    )
+  }
+
+  default_body: Vector<Instr> = []
+
+  if default_arm_idx >= 0 {
+    default_arm := arms[default_arm_idx]
+    default_body = mc.emit_match_arm_body(default_arm)
+  } else {
+    default_body = .append(.Unreachable)
+  }
+
+  match_body := [Instr.Block(default_label, .None, nested_body)].concat(default_body)
+
+  for arm, i in arms {
+    if has_several_texts(arm) {
+      match_body = [
+        Instr.Block(string_case_arm_label(result_idx, i), .None, match_body.append(.Br(end_label))),
+      ].concat(mc.emit_body(arm))
+    }
+  }
+
+  out := buf.append(.Block(end_label, .None, match_body))
+
+  if all_arms_diverge(arms) {
+    out = .append(.Unreachable)
+  }
+
+  out
+}
+
+// The code of such an arm stands behind all tests, which jump there.
+fn has_several_texts(arm: PreparedMatchArm) Bool {
+  arm.pattern.alternatives().len() > 1
+}
+
+fn string_case_arm_label(result_idx: Int, arm_index: Int) String {
+  "$string_case_${result_idx}_arm_${arm_index}"
+}
+
+fn add_string_candidate_to_buckets(buckets: Vector<LengthBucket>, len: Int, cand: StringCandidate) Vector<
+  LengthBucket,
+> {
+  out := buckets
+
+  for bucket, i in out {
+    if bucket.len == len {
+      bucket.candidates = .append(cand)
+      out[i] = bucket
+      return out
+    }
+  }
+
+  out.append(LengthBucket.{ len, candidates: [cand] })
+}
+
+fn emit_string_length_dispatch(
+  scrutinee_instrs: Vector<Instr>,
+  buckets: Vector<LengthBucket>,
+  default_label: String,
+  result_idx: Int,
+) Vector<Instr> {
+  if buckets.len() == 1 {
+    len := buckets[0].len
+
+    return scrutinee_instrs
+      .append(get_LENGTH)
+      .append(.I32Const(len))
+      .append(.I32Ne)
+      .append(.BrIf(default_label))
+  }
+
+  min_len := buckets[0].len
+  max_len := buckets[0].len
+
+  for bucket in buckets {
+    if bucket.len < min_len {
+      min_len = bucket.len
+    }
+
+    if bucket.len > max_len {
+      max_len = bucket.len
+    }
+  }
+
+  range := max_len - min_len + 1
+
+  if range <= buckets.len() * 2 {
+    labels: Vector<String> = []
+
+    for len in min_len..max_len + 1 {
+      labels = .append(label_for_string_length(buckets, len, default_label, result_idx))
+    }
+
+    return scrutinee_instrs
+      .append(get_LENGTH)
+      .append(.I32Const(min_len))
+      .append(.I32Sub)
+      .append(.BrTable(labels, default_label))
+  }
+
+  emit_sparse_length_dispatch(scrutinee_instrs, buckets, default_label, result_idx)
+}
+
+fn label_for_string_length(
+  buckets: Vector<LengthBucket>,
+  len: Int,
+  default_label: String,
+  result_idx: Int,
+) String {
+  for bucket in buckets {
+    if bucket.len == len {
+      return string_case_len_label(result_idx, len)
+    }
+  }
+
+  default_label
+}
+
+fn emit_sparse_length_dispatch(
+  scrutinee_instrs: Vector<Instr>,
+  buckets: Vector<LengthBucket>,
+  default_label: String,
+  result_idx: Int,
+) Vector<Instr> {
+  out: Vector<Instr> = []
+
+  for bucket in buckets {
+    out = .concat(scrutinee_instrs).append(get_LENGTH).append(.I32Const(bucket.len)).append(.I32Eq).append(
+      .BrIf(string_case_len_label(result_idx, bucket.len)),
+    )
+  }
+
+  out.append(.Br(default_label))
+}
+
+fn emit_string_bucket(
+  mc: MatchCtx,
+  bucket: LengthBucket,
+  arms: Vector<PreparedMatchArm>,
+  default_label: String,
+  end_label: String,
+) Vector<Instr> {
+  node := build_string_trie(bucket.candidates, [], bucket.len)
+  mc.emit_trie_node(node, arms, default_label, end_label)
+}
+
+fn build_string_trie(
+  candidates: Vector<StringCandidate>,
+  used_positions: Vector<Int>,
+  literal_len: Int,
+) TrieNode {
+  if candidates.len() == 1 {
+    cand := candidates[0]
+
+    return .Leaf(cand.literal, cand.arm_index)
+  }
+
+  if candidates.len() <= 3 {
+    return .Chain(candidates)
+  }
+
+  best_pos := choose_best_string_position(candidates, used_positions, literal_len)
+
+  if best_pos < 0 {
+    return .Chain(candidates)
+  }
+
+  groups: Vector<ByteCandidateGroup> = []
+
+  for cand in candidates {
+    groups = add_candidate_to_byte_groups(groups, string_byte_at(cand.literal, best_pos), cand)
+  }
+
+  branches: Vector<TrieBranch> = []
+  next_used := used_positions.append(best_pos)
+
+  for group in groups {
+    child := build_string_trie(group.candidates, next_used, literal_len)
+    branches = .append(TrieBranch.{ byte: group.byte, child })
+  }
+
+  .Branch(best_pos, branches)
+}
+
+fn choose_best_string_position(
+  candidates: Vector<StringCandidate>,
+  used_positions: Vector<Int>,
+  literal_len: Int,
+) Int {
+  best_pos := -1
+  best_count := 1
+
+  for pos in 0..literal_len {
+    if !int_vector_contains(used_positions, pos) {
+      distinct: Vector<Int> = []
+
+      for cand in candidates {
+        b := string_byte_at(cand.literal, pos)
+
+        if !int_vector_contains(distinct, b) {
+          distinct = .append(b)
+        }
+      }
+
+      if distinct.len() > best_count {
+        best_count = distinct.len()
+        best_pos = pos
+      }
+    }
+  }
+
+  best_pos
+}
+
+fn int_vector_contains(xs: Vector<Int>, x: Int) Bool {
+  for y in xs {
+    if y == x {
+      return true
+    }
+  }
+
+  false
+}
+
+fn add_candidate_to_byte_groups(
+  groups: Vector<ByteCandidateGroup>,
+  byte: Int,
+  cand: StringCandidate,
+) Vector<ByteCandidateGroup> {
+  out := groups
+
+  for group, i in out {
+    if group.byte == byte {
+      group.candidates = .append(cand)
+      out[i] = group
+      return out
+    }
+  }
+
+  out.append(ByteCandidateGroup.{ byte, candidates: [cand] })
+}
+
+fn emit_trie_node(
+  mc: MatchCtx,
+  node: TrieNode,
+  arms: Vector<PreparedMatchArm>,
+  default_label: String,
+  end_label: String,
+) Vector<Instr> {
+  case node {
+    .Leaf(literal, arm_index) => mc.emit_string_candidate_chain(
+      [StringCandidate.{ literal, arm_index }],
+      arms,
+      default_label,
+      end_label,
+    ),
+    .Chain(candidates) => mc.emit_string_candidate_chain(candidates, arms, default_label, end_label),
+    .Branch(pos, branches) => mc.emit_byte_branch_chain(
+      pos,
+      branches,
+      arms,
+      default_label,
+      end_label,
+    ),
+  }
+}
+
+fn emit_byte_branch_chain(
+  mc: MatchCtx,
+  pos: Int,
+  branches: Vector<TrieBranch>,
+  arms: Vector<PreparedMatchArm>,
+  default_label: String,
+  end_label: String,
+) Vector<Instr> {
+  if branches.len() == 0 {
+    return [.Br(default_label)]
+  }
+
+  head := branches[0]
+  tail := branches.slice(1, branches.len())
+  cond_e := byte_of(mc.scrutinee.value(), [.I32Const(pos)])
+    .append(.I32Const(head.byte))
+    .append(.I32Eq)
+  then_body := mc.emit_trie_node(head.child, arms, default_label, end_label)
+  else_body := mc.emit_byte_branch_chain(pos, tail, arms, default_label, end_label)
+  cond_e.append(.If(.None, then_body, else_body))
+}
+
+fn emit_string_candidate_chain(
+  mc: MatchCtx,
+  candidates: Vector<StringCandidate>,
+  arms: Vector<PreparedMatchArm>,
+  default_label: String,
+  end_label: String,
+) Vector<Instr> {
+  if candidates.len() == 0 {
+    return [.Br(default_label)]
+  }
+
+  head := candidates[0]
+  tail := candidates.slice(1, candidates.len())
+  cond_e := emit_string_eq_condition(mc.scrutinee.value(), head.literal, mc.ctx)
+  arm := arms[head.arm_index]
+  then_body := cond {
+    has_several_texts(arm) => [Instr.Br(string_case_arm_label(mc.result_idx, head.arm_index))],
+    expr_always_diverges(arm.body) => mc.emit_match_arm_body(arm),
+    _ => mc.emit_match_arm_body(arm).append(.Br(end_label)),
+  }
+
+  else_body := mc.emit_string_candidate_chain(tail, arms, default_label, end_label)
+  cond_e.append(.If(.None, then_body, else_body))
+}
+
+fn emit_string_eq_condition(scrutinee_instrs: Vector<Instr>, literal: String, ctx: EmitCtx) Vector<
+  Instr,
+> {
+  out := scrutinee_instrs
+
+  case ctx.registry.string_pool[literal] {
+    .Some(entry) => out.append(.Call(entry.getter_sym)).append(.Call("rt_str__eq")),
+    .None => error("emit_string_eq_condition: string not in pool"),
+  }
+}

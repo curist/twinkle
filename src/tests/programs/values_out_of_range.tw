@@ -1,0 +1,48 @@
+//! What ends a program, because there is no value that it could go on with.
+
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+fn ends(body: String) Void!String {
+  source := "${body}\nprintln(\"goes on\")\n"
+  code := try codegen_harness
+    .run_exit_code(source)
+    .map_err(fn(e) {
+      "${e}: ${body}"
+    })
+  assert
+    .equal(code, 1)
+    .map_err(fn(e) {
+      "${e}: ${body}"
+    })
+}
+
+test "an index that is not in the vector or string" {
+  for body in [
+    "xs := [10, 20, 30]\nprintln(\"\${xs[3]}\")",
+    "xs := [10, 20, 30]\nprintln(\"\${xs[-1]}\")",
+    "s := \"hi\"\nprintln(\"\${s[2]}\")",
+    // Too large for the 32 bits of an index in Wasm.
+    "xs := [10, 20, 30]\nprintln(\"\${xs[4294967297]}\")",
+    "s := \"hi\"\nb := s[4294967297]\nprintln(\"\${b.to_int()}\")",
+    "s := \"ab\"\nprintln(\"\${s[4294967297]}\")",
+  ] {
+    try ends(body)
+  }
+}
+
+test "a slice that is not in the vector" {
+  try assert.all(collect range in ["95, 105", "100, 105", "200, 205", "5, 3", "-1, 5", "-5, -2"] {
+    ends("v := collect i in 0..100 { i }\nprintln(\"\${v.slice(${range}).len()}\")")
+  })
+}
+
+test "a slice that cuts a character in two" {
+  try ends("s := \"é\"\nprintln(s.slice(0, 1))")
+  try ends("s := \"aé\"\nprintln(s.slice(2, 3))")
+}
+
+test "`error`" {
+  try ends("error(\"something went wrong\")")
+}

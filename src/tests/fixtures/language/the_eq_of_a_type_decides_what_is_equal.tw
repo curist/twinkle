@@ -1,0 +1,16 @@
+type User = .{ id: Int, note: String }
+type Tagged<T> = .{ value: T, tag: Int }
+
+fn eq(a: User, b: User) Bool { a.id == b.id }
+
+fn user(id: Int, note: String) User { .{ id, note } }
+
+fn tagged(id: Int, tag: Int) Tagged<User> { .{ value: user(id, "t${tag}"), tag } }
+
+fn same<T>(a: T, b: T) Bool { a == b }
+
+println("${user(1, "a") == user(1, "b")} ${user(1, "a") != user(2, "a")}")
+println("${[user(1, "a")] == [user(1, "b")]} ${same(user(1, "a"), user(1, "b"))}")
+println("${tagged(1, 2) == tagged(1, 2)} ${tagged(1, 2) == tagged(1, 3)}")
+cell := Cell.new(1)
+println("${cell == cell} ${cell == Cell.new(1)} ${[cell] == [cell]}")

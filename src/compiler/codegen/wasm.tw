@@ -1,0 +1,1734 @@
+//! Boot Wasm Binary Serializer — wasm.tw
+//!
+//! Serializes WasmModule / LinkedModule IR to .wasm binary bytes.
+//! Scope: only the IR subset that src/compiler/codegen currently emits.
+//! Unsupported IR forms call error() rather than silently producing invalid wasm.
+
+use @std.buffer as linear_buffer
+use @std.buffer.{Buffer}
+use @std.proc
+use @std.time
+
+use compiler.artifacts.{DebugFile}
+use compiler.codegen.checked_arithmetic.{not_spelled_out, spell_out}
+use compiler.codegen.debug_lines.{Code, RawLine, locate}
+use compiler.codegen.linker.{LinkedModule}
+use compiler.codegen.refs.{declared}
+use compiler.codegen.type_order.{compute_type_order, type_def_has_self_edge, type_def_name}
+use compiler.codegen.wasm_ir.{
+  DataSegment, ElemDef, ExportDef, ExportMeta, ExternMeta, FieldDef, FuncDef, GlobalDef, HeapType,
+  ImportDef, Instr, MemoryDef, MemoryExportDef, TableDef, TypeDef, ValType, WasmModule,
+  enum_tag_field,
+}
+use compiler.codegen.wasm_type_util.{val_type_eq}
+use compiler.parts
+use lib.debug.section
+use lib.source.span as span
+use lib.source.span.{Span}
+
+// ── Byte buffer primitives ─────────────────────────────────────────────
+type WasmBuf = .{ buf: Buffer, len: Int }
+
+fn empty_wasm_buf() WasmBuf {
+  wasm_buf_with_capacity(256)
+}
+
+fn wasm_buf_with_capacity(capacity: Int) WasmBuf {
+  cap := if capacity < 8 {
+    8
+  } else {
+    capacity
+  }
+  .{ buf: linear_buffer.new(cap), len: 0 }
+}
+
+fn reserve_wasm_buf(buf: WasmBuf, extra: Int) WasmBuf {
+  needed := buf.len + extra
+
+  if needed <= buf.buf.len() {
+    return buf
+  }
+
+  new_cap := buf.buf.len() * 2
+
+  for new_cap < needed {
+    new_cap = new_cap * 2
+  }
+
+  next := linear_buffer.new(new_cap)
+  copy(buf.buf, buf.len, next, 0)
+  buf.buf.free()
+  buf.buf = next
+  buf
+}
+
+// The first `count` bytes of `from`, eight at a time as long as there are so many.
+fn copy(from: Buffer, count: Int, to: Buffer, at: Int) {
+  i := 0
+  for i + 8 <= count {
+    to.set_i64(at + i, from.get_i64(i))
+    i = i + 8
+  }
+  for i < count {
+    to.set_u8(at + i, from.get_u8(i))
+    i = .inc()
+  }
+}
+
+fn wasm_buf_to_buffer(buf: WasmBuf) Buffer {
+  buf.buf.truncate(buf.len)
+}
+
+fn wasm_buf_to_bytes(buf: WasmBuf) Vector<Byte> {
+  written := buf.buf.truncate(buf.len)
+  out := written.to_bytes()
+  written.free()
+  out
+}
+
+fn emit_u8(buf: WasmBuf, b: Int) WasmBuf {
+  out := buf.reserve_wasm_buf(1)
+  out.buf.set_byte(out.len, b)
+  out.len = .inc()
+  out
+}
+
+fn emit_bytes(buf: WasmBuf, bytes: Vector<Byte>) WasmBuf {
+  from := linear_buffer.from_bytes(bytes)
+  out := buf.emit_wasm_buf(.{ buf: from, len: bytes.len() })
+  from.free()
+  out
+}
+
+fn emit_wasm_buf(buf: WasmBuf, bytes: WasmBuf) WasmBuf {
+  out := buf.reserve_wasm_buf(bytes.len)
+  copy(bytes.buf, bytes.len, out.buf, out.len)
+  out.len = out.len + bytes.len
+  out
+}
+
+// Unsigned LEB128 for u32 (all values must be >= 0).
+fn emit_u32_leb(buf: WasmBuf, n: Int) WasmBuf {
+  cur := n
+  result := buf
+  done := false
+
+  for !done {
+    b := cur & 0x7F
+    cur = cur >> 7
+
+    if cur == 0 {
+      result = .emit_u8(b)
+      done = true
+    } else {
+      result = .emit_u8(b | 0x80)
+    }
+  }
+
+  result
+}
+
+// Signed LEB128 — handles positive and negative Int values.
+// Used for i32/i64 immediates and positive s33 type indices.
+fn emit_sleb128(buf: WasmBuf, n: Int) WasmBuf {
+  cur := n
+  result := buf
+  done := false
+
+  for !done {
+    b := cur & 0x7F
+    cur = cur >> 7 // arithmetic right shift (I64ShrS), correct for signed LEB
+    sign_bit := b >> 6 & 1
+
+    if sign_bit == 0 and cur == 0 or sign_bit == 1 and cur == -1 {
+      result = .emit_u8(b)
+      done = true
+    } else {
+      result = .emit_u8(b | 0x80)
+    }
+  }
+
+  result
+}
+
+fn emit_i32_leb(buf: WasmBuf, n: Int) WasmBuf {
+  buf.emit_sleb128(n)
+}
+
+fn emit_i64_leb(buf: WasmBuf, n: Int) WasmBuf {
+  buf.emit_sleb128(n)
+}
+
+// Positive s33 for named type indices in heap type positions.
+fn emit_s33_leb(buf: WasmBuf, n: Int) WasmBuf {
+  buf.emit_sleb128(n)
+}
+
+// Wasm name: u32 byte length + UTF-8 bytes.
+fn emit_name(buf: WasmBuf, s: String) WasmBuf {
+  utf8 := s.utf8_bytes()
+  buf.emit_u32_leb(utf8.len()).emit_bytes(utf8)
+}
+
+fn emit_f64_bytes(buf: WasmBuf, v: Float) WasmBuf {
+  // IEEE-754 double as 8 little-endian bytes via Float.bits()
+  bits := v.bits()
+  buf.emit_u64_le(bits)
+}
+
+fn emit_u64_le(buf: WasmBuf, n: Int) WasmBuf {
+  // Write Int (i64) as 8 little-endian bytes
+  b0 := n & 0xFF
+  b1 := n >> 8 & 0xFF
+  b2 := n >> 16 & 0xFF
+  b3 := n >> 24 & 0xFF
+  b4 := n >> 32 & 0xFF
+  b5 := n >> 40 & 0xFF
+  b6 := n >> 48 & 0xFF
+  b7 := n >> 56 & 0xFF
+  buf
+    .emit_u8(b0)
+    .emit_u8(b1)
+    .emit_u8(b2)
+    .emit_u8(b3)
+    .emit_u8(b4)
+    .emit_u8(b5)
+    .emit_u8(b6)
+    .emit_u8(b7)
+}
+
+// Append a payload buffer as a wasm binary section.
+fn emit_section_into(buf: WasmBuf, id: Int, payload: WasmBuf) WasmBuf {
+  out := buf.emit_u8(id).emit_u32_leb(payload.len).emit_wasm_buf(payload)
+  payload.buf.free()
+  out
+}
+
+// ── Context ────────────────────────────────────────────────────────────
+type FuncSigPair = .{ params: Vector<ValType>, results: Vector<ValType> }
+
+type WasmCtx = .{
+  type_idx: Dict<String, Int>,
+  anon_ft: Vector<FuncSigPair>,
+  anon_ft_base: Int,
+  // The type of each function, imports first.
+  func_type: Vector<Int>,
+  func_idx: Dict<String, Int>,
+  global_idx: Dict<String, Int>,
+  table_idx: Dict<String, Int>,
+  data_idx: Dict<String, Int>,
+}
+
+fn type_idx_of(ctx: WasmCtx, name: String) Int {
+  case ctx.type_idx[name] {
+    .Some(i) => i,
+    .None => error("wasm: unknown type '${name}'"),
+  }
+}
+
+fn func_idx_of(ctx: WasmCtx, name: String) Int {
+  case ctx.func_idx[name] {
+    .Some(i) => i,
+    .None => error("wasm: unknown func '${name}'"),
+  }
+}
+
+fn global_idx_of(ctx: WasmCtx, name: String) Int {
+  case ctx.global_idx[name] {
+    .Some(i) => i,
+    .None => error("wasm: unknown global '${name}'"),
+  }
+}
+
+fn table_idx_of(ctx: WasmCtx, name: String) Int {
+  case ctx.table_idx[name] {
+    .Some(i) => i,
+    .None => error("wasm: unknown table '${name}'"),
+  }
+}
+
+fn data_idx_of(ctx: WasmCtx, name: String) Int {
+  case ctx.data_idx[name] {
+    .Some(i) => i,
+    .None => error("wasm: unknown data segment '${name}'"),
+  }
+}
+
+// Stable text key for func type deduplication.
+fn val_type_key(vt: ValType) String {
+  case vt {
+    .I8 => "i8",
+    .I32 => "i32",
+    .I64 => "i64",
+    .F64 => "f64",
+    .Anyref => "anyref",
+    .I31ref => "i31ref",
+    .Funcref => "funcref",
+    .Ref(nullable, ht) => {
+      h := heap_type_key(ht)
+
+      if nullable {
+        "ref_null_${h}"
+      } else {
+        "ref_${h}"
+      }
+    },
+  }
+}
+
+fn heap_type_key(ht: HeapType) String {
+  case ht {
+    .Any => "any",
+    .Eq => "eq",
+    .I31 => "i31",
+    .Func => "func",
+    .None_ => "none",
+    .Extern => "extern",
+    .Named(name) => "named_${name}",
+  }
+}
+
+fn ft_sig_key(params: Vector<ValType>, results: Vector<ValType>) String {
+  p := collect vt in params {
+    val_type_key(vt)
+  }
+  r := collect vt in results {
+    val_type_key(vt)
+  }
+  "P(${p.join(",")})R(${r.join(",")})"
+}
+
+// ── Context builder ────────────────────────────────────────────────────
+fn build_ctx(
+  ordered_sccs: Vector<Vector<String>>,
+  imports: Vector<ImportDef>,
+  funcs: Vector<FuncDef>,
+  globals: Vector<GlobalDef>,
+  tables: Vector<TableDef>,
+  data: Vector<DataSegment>,
+) WasmCtx {
+  // Named type indices: one index per member, in SCC-topological order.
+  type_idx: Dict<String, Int> = Dict.new()
+  next_type_idx := 0
+
+  for scc in ordered_sccs {
+    for name in scc {
+      type_idx[name] = next_type_idx
+      next_type_idx = .inc()
+    }
+  }
+
+  anon_ft_base := next_type_idx
+
+  // Anonymous func types (deduplicated) for imports and funcs, in the order of the functions.
+  signatures := imports
+    .map(fn(imp) { FuncSigPair.{ params: imp.params, results: imp.results } })
+    .concat(funcs.map(fn(f) { .{ params: f.params, results: f.results } }))
+  anon_ft: Vector<FuncSigPair> = []
+  idx_of_key: Dict<String, Int> = Dict.new()
+  func_type := collect key, i in parts.map(signatures, fn(s) { ft_sig_key(s.params, s.results) }) {
+    case idx_of_key[key] {
+      .Some(known) => known,
+      .None => {
+        next := anon_ft_base + anon_ft.len()
+        idx_of_key[key] = next
+        anon_ft = .append(signatures[i])
+        next
+      },
+    }
+  }
+
+  // Function indices (imports first, then defined funcs).
+  func_idx: Dict<String, Int> = Dict.new()
+  fi := 0
+
+  for imp in imports {
+    func_idx[imp.as_sym] = fi
+    fi = .inc()
+  }
+
+  for f in funcs {
+    func_idx[f.name] = fi
+    fi = .inc()
+  }
+
+  // Global indices.
+  global_idx: Dict<String, Int> = Dict.new()
+
+  for global, i in globals {
+    global_idx[global.name] = i
+  }
+
+  // Table indices.
+  table_idx: Dict<String, Int> = Dict.new()
+
+  for table, i in tables {
+    table_idx[table.name] = i
+  }
+
+  // Data segment indices.
+  data_idx: Dict<String, Int> = Dict.new()
+
+  for d, i in data {
+    data_idx[d.name] = i
+  }
+
+  .{ type_idx, anon_ft, anon_ft_base, func_type, func_idx, global_idx, table_idx, data_idx }
+}
+
+// ── Type encoding ──────────────────────────────────────────────────────
+fn encode_heap_type(ht: HeapType, ctx: WasmCtx) WasmBuf {
+  empty_wasm_buf().encode_heap_type_into(ht, ctx)
+}
+
+fn encode_heap_type_into(buf: WasmBuf, ht: HeapType, ctx: WasmCtx) WasmBuf {
+  case ht {
+    .Any => buf.emit_u8(0x6E),
+    .Eq => buf.emit_u8(0x6D),
+    .I31 => buf.emit_u8(0x6C),
+    .Func => buf.emit_u8(0x70),
+    .None_ => buf.emit_u8(0x71),
+    .Extern => buf.emit_u8(0x6F),
+    .Named(name) => buf.emit_s33_leb(ctx.type_idx_of(name)),
+  }
+}
+
+fn encode_val_type(vt: ValType, ctx: WasmCtx) WasmBuf {
+  empty_wasm_buf().encode_val_type_into(vt, ctx)
+}
+
+fn encode_val_type_into(buf: WasmBuf, vt: ValType, ctx: WasmCtx) WasmBuf {
+  case vt {
+    .I32 => buf.emit_u8(0x7F),
+    .I64 => buf.emit_u8(0x7E),
+    .F64 => buf.emit_u8(0x7C),
+    .I8 => error("encode_val_type: I8 is a packed storage type, not a standalone valtype"),
+    .Anyref => buf.emit_u8(0x6E),
+    .I31ref => buf.emit_u8(0x6C),
+    .Funcref => buf.emit_u8(0x70),
+    .Ref(nullable, ht) => {
+      prefix := if nullable {
+        0x63
+      } else {
+        0x64
+      }
+      buf.emit_u8(prefix).encode_heap_type_into(ht, ctx)
+    },
+  }
+}
+
+// Storage type: packed i8 or a regular valtype.
+fn encode_storage_type_into(buf: WasmBuf, vt: ValType, ctx: WasmCtx) WasmBuf {
+  case vt {
+    .I8 => buf.emit_u8(0x78),
+    _ => buf.encode_val_type_into(vt, ctx),
+  }
+}
+
+fn encode_field_type_into(buf: WasmBuf, f: FieldDef, ctx: WasmCtx) WasmBuf {
+  buf
+    .encode_storage_type_into(f.ty, ctx)
+    .emit_u8(if f.is_mutable() {
+      0x01
+    } else {
+      0x00
+    })
+}
+
+fn encode_func_comptype_into(
+  buf: WasmBuf,
+  params: Vector<ValType>,
+  results: Vector<ValType>,
+  ctx: WasmCtx,
+) WasmBuf {
+  buf = .emit_u8(0x60)
+  buf = .emit_u32_leb(params.len())
+
+  for p in params {
+    buf = .encode_val_type_into(p, ctx)
+  }
+
+  buf = .emit_u32_leb(results.len())
+
+  for r in results {
+    buf = .encode_val_type_into(r, ctx)
+  }
+
+  buf
+}
+
+fn encode_comptype_into(buf: WasmBuf, td: TypeDef, ctx: WasmCtx) WasmBuf {
+  case td {
+    .Struct(_, fields, _, _) => {
+      buf = .emit_u8(0x5F)
+      buf = .emit_u32_leb(fields.len())
+
+      for f in fields {
+        buf = .encode_field_type_into(f, ctx)
+      }
+
+      buf
+    },
+    .Array(_, field) => buf.emit_u8(0x5E).encode_field_type_into(field, ctx),
+    .FuncType(_, params, results) => buf.encode_func_comptype_into(params, results, ctx),
+    .EnumBase(_, _) => buf
+      .emit_u8(0x5F)
+      .emit_u32_leb(1)
+      .encode_field_type_into(enum_tag_field(), ctx),
+  }
+}
+
+// Encode one subtype entry into buf (used both standalone and inside rec groups).
+// Shorthand (just comptype) is used for final types with no supertypes.
+fn encode_subtype_into(buf: WasmBuf, td: TypeDef, ctx: WasmCtx) WasmBuf {
+  case td {
+    .Struct(_, _, super_type, is_final) => case super_type {
+      .None => if is_final {
+        buf.encode_comptype_into(td, ctx) // shorthand: final struct, no supers
+      } else {
+        buf = .emit_u8(0x50)
+        buf = .emit_u32_leb(0)
+        buf.encode_comptype_into(td, ctx)
+      },
+      .Some(parent) => {
+        tag := if is_final {
+          0x4F
+        } else {
+          0x50
+        }
+        buf = .emit_u8(tag)
+        buf = .emit_u32_leb(1)
+        buf = .emit_u32_leb(ctx.type_idx_of(parent))
+        buf.encode_comptype_into(td, ctx)
+      },
+    },
+    // Arrays and FuncTypes have no supertype flag in the IR — treat as final.
+    .Array(_, _) => buf.encode_comptype_into(td, ctx),
+    .FuncType(_, _, _) => buf.encode_comptype_into(td, ctx),
+    .EnumBase(_, _) => buf.emit_u8(0x50).emit_u32_leb(0).encode_comptype_into(td, ctx),
+  }
+}
+
+// Encode the type section payload.
+// Count = number of rectype entries (each SCC = 1 entry; each anon ft = 1 entry).
+fn encode_type_section_payload(
+  ordered_sccs: Vector<Vector<String>>,
+  types: Vector<TypeDef>,
+  anon_ft: Vector<FuncSigPair>,
+  ctx: WasmCtx,
+) WasmBuf {
+  types_by_name: Dict<String, TypeDef> = Dict.new()
+
+  for td in types {
+    types_by_name[type_def_name(td)] = td
+  }
+
+  entry_count := ordered_sccs.len() + anon_ft.len()
+  payload := empty_wasm_buf().emit_u32_leb(entry_count)
+
+  for scc in ordered_sccs {
+    first_td := case types_by_name[scc[0]] {
+      .Some(t) => t,
+      .None => error("wasm: encode_type_section_payload: missing type '${scc[0]}'"),
+    }
+    needs_rec := scc.len() > 1 or type_def_has_self_edge(first_td)
+
+    if needs_rec {
+      group_bytes := empty_wasm_buf()
+
+      for member in scc {
+        td := case types_by_name[member] {
+          .Some(t) => t,
+          .None => error("wasm: encode_type_section_payload: missing type '${member}'"),
+        }
+        group_bytes = .encode_subtype_into(td, ctx)
+      }
+
+      payload = .emit_u8(0x4E)
+      payload = .emit_u32_leb(scc.len())
+      payload = .emit_wasm_buf(group_bytes)
+      group_bytes.buf.free()
+    } else {
+      payload = .encode_subtype_into(first_td, ctx)
+    }
+  }
+
+  for ft in anon_ft {
+    payload = .encode_func_comptype_into(ft.params, ft.results, ctx)
+  }
+
+  payload
+}
+
+// ── Section encoders ───────────────────────────────────────────────────
+fn encode_import_section_payload(imports: Vector<ImportDef>, ctx: WasmCtx) WasmBuf {
+  payload := empty_wasm_buf().emit_u32_leb(imports.len())
+
+  for imp, i in imports {
+    payload = .emit_name(imp.module)
+    payload = .emit_name(imp.name)
+    payload = .emit_u8(0x00) // func import
+    payload = .emit_u32_leb(ctx.func_type[i])
+  }
+
+  payload
+}
+
+fn encode_function_section_payload(imported: Int, ctx: WasmCtx) WasmBuf {
+  count := ctx.func_type.len() - imported
+  payload := empty_wasm_buf().emit_u32_leb(count)
+
+  for i in 0..count {
+    payload = .emit_u32_leb(ctx.func_type[imported + i])
+  }
+
+  payload
+}
+
+fn encode_table_section_payload(tables: Vector<TableDef>, ctx: WasmCtx) WasmBuf {
+  payload := empty_wasm_buf().emit_u32_leb(tables.len())
+
+  for tbl in tables {
+    payload = .encode_val_type_into(tbl.elem_type, ctx)
+
+    case tbl.max {
+      .None => {
+        payload = .emit_u8(0x00)
+        payload = .emit_u32_leb(tbl.min)
+      },
+      .Some(m) => {
+        payload = .emit_u8(0x01)
+        payload = .emit_u32_leb(tbl.min)
+        payload = .emit_u32_leb(m)
+      },
+    }
+  }
+
+  payload
+}
+
+fn encode_global_section_payload(globals: Vector<GlobalDef>, ctx: WasmCtx) WasmBuf {
+  payload := empty_wasm_buf().emit_u32_leb(globals.len())
+
+  for g in globals {
+    payload = .encode_val_type_into(g.ty, ctx)
+    payload = .emit_u8(
+      if g.is_variable() {
+        0x01
+      } else {
+        0x00
+      },
+    )
+    payload = .encode_instrs(g.init, [], ctx)
+    payload = .emit_u8(0x0B) // end
+  }
+
+  payload
+}
+
+fn encode_memory_section_payload(memories: Vector<MemoryDef>) WasmBuf {
+  payload := empty_wasm_buf().emit_u32_leb(memories.len())
+
+  for mem in memories {
+    case mem.max_pages {
+      .Some(max) => {
+        payload = .emit_u8(0x01) // has max
+        payload = .emit_u32_leb(mem.min_pages)
+        payload = .emit_u32_leb(max)
+      },
+      .None => {
+        payload = .emit_u8(0x00) // no max
+        payload = .emit_u32_leb(mem.min_pages)
+      },
+    }
+  }
+
+  payload
+}
+
+fn encode_export_section_payload(
+  exports: Vector<ExportDef>,
+  memory_exports: Vector<MemoryExportDef>,
+  ctx: WasmCtx,
+) WasmBuf {
+  payload := empty_wasm_buf().emit_u32_leb(exports.len() + memory_exports.len())
+
+  for exp in exports {
+    payload = .emit_name(exp.wasm_name)
+    payload = .emit_u8(0x00) // func export
+    payload = .emit_u32_leb(ctx.func_idx_of(exp.func_sym))
+  }
+
+  for mexp in memory_exports {
+    payload = .emit_name(mexp.wasm_name)
+    payload = .emit_u8(0x02) // memory export
+    payload = .emit_u32_leb(mexp.memory_idx)
+  }
+
+  payload
+}
+
+fn encode_start_section_payload(start_name: String, ctx: WasmCtx) WasmBuf {
+  empty_wasm_buf().emit_u32_leb(ctx.func_idx_of(start_name))
+}
+
+fn encode_elem_section_payload_with_refs(
+  elems: Vector<ElemDef>,
+  ref_func_syms: Vector<String>,
+  ctx: WasmCtx,
+) WasmBuf {
+  extra_decl_count := if ref_func_syms.len() > 0 {
+    1
+  } else {
+    0
+  }
+  payload := empty_wasm_buf().emit_u32_leb(elems.len() + extra_decl_count)
+
+  for elem in elems {
+    // Active explicit-table form (tag 2): tableidx, offset_expr, elemkind 0x00, vec(funcidx)
+    payload = .emit_u32_leb(2)
+    payload = .emit_u32_leb(ctx.table_idx_of(elem.table))
+    payload = .encode_instrs(elem.offset, [], ctx)
+    payload = .emit_u8(0x0B) // end
+    payload = .emit_u8(0x00) // elemkind: funcref
+    payload = .emit_u32_leb(elem.func_syms.len())
+
+    for sym in elem.func_syms {
+      payload = .emit_u32_leb(ctx.func_idx_of(sym))
+    }
+  }
+
+  if ref_func_syms.len() > 0 {
+    // Declarative func segment (tag 3): elemkind 0x00, vec(funcidx)
+    payload = .emit_u32_leb(3)
+    payload = .emit_u8(0x00)
+    payload = .emit_u32_leb(ref_func_syms.len())
+
+    for sym in ref_func_syms {
+      payload = .emit_u32_leb(ctx.func_idx_of(sym))
+    }
+  }
+
+  payload
+}
+
+type LocalGroup = .{ count: Int, ty: ValType }
+
+// A function's raw debug info gathered as its body is encoded, before
+// line/col enrichment. `body_start` counts from the first function of the run while `encode_funcs`
+// captures it; the caller translates it to a module-absolute offset once the bytes of the run
+// have their place in the module.
+type RawFunc = .{
+  name: String,
+  func_idx: Int,
+  body_start: Int,
+  lines: Vector<RawLine>,
+  // Where in the body an `if` is that is hardly ever entered.
+  unlikely: Vector<Int>,
+}
+
+type CodeSectionCache = .{
+  type_idx_cache: Dict<String, Int>,
+  func_idx_cache: Dict<String, Int>,
+  global_idx_cache: Dict<String, Int>,
+  data_idx_cache: Dict<String, Int>,
+  // Debug line program for the function currently being encoded: each SpanMark
+  // records (byte offset within the function body -> span). Reset per function.
+  lines: Vector<RawLine>,
+  // The same for `Unlikely`.
+  unlikely: Vector<Int>,
+}
+
+fn record_line(cache: CodeSectionCache, offset: Int, span: Span) CodeSectionCache {
+  cache.lines = .append(.{ offset, span, function: .None })
+  cache
+}
+
+fn clear_marks(cache: CodeSectionCache) CodeSectionCache {
+  cache.lines = []
+  cache.unlikely = []
+  cache
+}
+
+// Byte length of the unsigned-LEB128 encoding of a non-negative Int.
+fn uleb_len(n: Int) Int {
+  count := 1
+  v := n >> 7
+
+  for v != 0 {
+    count = .inc()
+    v = v >> 7
+  }
+
+  count
+}
+
+type CachedIdxResult = .{ idx: Int, cache: CodeSectionCache }
+
+type EncodeInstrResult = .{ buf: WasmBuf, cache: CodeSectionCache }
+
+type LabelCtx = .{ depth: Int, named_levels: Dict<String, Int> }
+
+fn empty_code_section_cache() CodeSectionCache {
+  .{
+    type_idx_cache: Dict.new(),
+    func_idx_cache: Dict.new(),
+    global_idx_cache: Dict.new(),
+    data_idx_cache: Dict.new(),
+    lines: [],
+    unlikely: [],
+  }
+}
+
+fn empty_label_ctx() LabelCtx {
+  .{ depth: 0, named_levels: Dict.new() }
+}
+
+fn label_ctx_enter_if(ctx: LabelCtx) LabelCtx {
+  ctx.depth = .inc()
+  ctx
+}
+
+fn label_ctx_enter_named(ctx: LabelCtx, label: String) LabelCtx {
+  .{ depth: ctx.depth + 1, named_levels: ctx.named_levels.set(label, ctx.depth) }
+}
+
+fn label_depth_of(ctx: LabelCtx, label: String) Int {
+  case ctx.named_levels[label] {
+    .Some(level) => ctx.depth - 1 - level,
+    .None => error("wasm: label not found in stack: '${label}'"),
+  }
+}
+
+fn cached_type_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) CachedIdxResult {
+  case cache.type_idx_cache[name] {
+    .Some(idx) => .{ idx, cache },
+    .None => {
+      idx := ctx.type_idx_of(name)
+      .{
+        idx,
+        cache: .{
+          type_idx_cache: cache.type_idx_cache.set(name, idx),
+          func_idx_cache: cache.func_idx_cache,
+          global_idx_cache: cache.global_idx_cache,
+          data_idx_cache: cache.data_idx_cache,
+          lines: cache.lines,
+          unlikely: cache.unlikely,
+        },
+      }
+    },
+  }
+}
+
+fn cached_func_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) CachedIdxResult {
+  case cache.func_idx_cache[name] {
+    .Some(idx) => .{ idx, cache },
+    .None => {
+      idx := ctx.func_idx_of(name)
+      .{
+        idx,
+        cache: .{
+          type_idx_cache: cache.type_idx_cache,
+          func_idx_cache: cache.func_idx_cache.set(name, idx),
+          global_idx_cache: cache.global_idx_cache,
+          data_idx_cache: cache.data_idx_cache,
+          lines: cache.lines,
+          unlikely: cache.unlikely,
+        },
+      }
+    },
+  }
+}
+
+fn cached_global_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) CachedIdxResult {
+  case cache.global_idx_cache[name] {
+    .Some(idx) => .{ idx, cache },
+    .None => {
+      idx := ctx.global_idx_of(name)
+      .{
+        idx,
+        cache: .{
+          type_idx_cache: cache.type_idx_cache,
+          func_idx_cache: cache.func_idx_cache,
+          global_idx_cache: cache.global_idx_cache.set(name, idx),
+          data_idx_cache: cache.data_idx_cache,
+          lines: cache.lines,
+          unlikely: cache.unlikely,
+        },
+      }
+    },
+  }
+}
+
+fn cached_data_idx_of(ctx: WasmCtx, name: String, cache: CodeSectionCache) CachedIdxResult {
+  case cache.data_idx_cache[name] {
+    .Some(idx) => .{ idx, cache },
+    .None => {
+      idx := ctx.data_idx_of(name)
+      .{
+        idx,
+        cache: .{
+          type_idx_cache: cache.type_idx_cache,
+          func_idx_cache: cache.func_idx_cache,
+          global_idx_cache: cache.global_idx_cache,
+          data_idx_cache: cache.data_idx_cache.set(name, idx),
+          lines: cache.lines,
+          unlikely: cache.unlikely,
+        },
+      }
+    },
+  }
+}
+
+fn compress_locals(locals: Vector<ValType>) Vector<LocalGroup> {
+  groups: Vector<LocalGroup> = []
+
+  for vt in locals {
+    n := groups.len()
+
+    if n == 0 {
+      groups = .append(.{ count: 1, ty: vt })
+    } else {
+      last := groups[n - 1]
+
+      if val_type_eq(last.ty, vt) {
+        updated := case groups.set(n - 1, .{ count: last.count + 1, ty: vt }) {
+          .Some(v) => v,
+          .None => error("compress_locals: set out of bounds"),
+        }
+        groups = updated
+      } else {
+        groups = .append(.{ count: 1, ty: vt })
+      }
+    }
+  }
+
+  groups
+}
+
+// The functions of one run. In each `RawFunc` the start of the body counts from the start of these bytes.
+type EncodedFuncs = .{ bytes: WasmBuf, funcs: Vector<RawFunc> }
+
+fn encode_funcs(funcs: Vector<FuncDef>, ctx: WasmCtx) EncodedFuncs {
+  payload := empty_wasm_buf()
+  cache := empty_code_section_cache()
+  captured: Vector<RawFunc> = []
+
+  for f in funcs {
+    // Encode function body into a temporary buffer to measure its size.
+    body_buf := empty_wasm_buf()
+    groups := compress_locals(f.locals)
+    body_buf = .emit_u32_leb(groups.len())
+
+    for g in groups {
+      body_buf = .emit_u32_leb(g.count)
+      body_buf = .encode_val_type_into(g.ty, ctx)
+    }
+
+    cache = .clear_marks()
+    instr_result := body_buf.encode_instrs_cached(f.body, empty_label_ctx(), ctx, cache)
+    body_buf = instr_result.buf
+    cache = instr_result.cache
+    body_buf = .emit_u8(0x0B) // end
+
+    // Prefix entry with u32 byte size. The body content begins in the payload
+    // right after the size LEB, i.e. at the payload length recorded here.
+    payload = .emit_u32_leb(body_buf.len)
+    body_start := payload.len
+    payload = .emit_wasm_buf(body_buf)
+    body_buf.buf.free()
+
+    captured = .append(
+      .{
+        name: f.name,
+        func_idx: ctx.func_idx_of(f.name),
+        body_start,
+        lines: cache.lines,
+        unlikely: cache.unlikely,
+      },
+    )
+  }
+
+  .{ bytes: payload, funcs: captured }
+}
+
+fn encode_data_count_section_payload(data: Vector<DataSegment>) WasmBuf {
+  empty_wasm_buf().emit_u32_leb(data.len())
+}
+
+fn encode_data_section_payload(data: Vector<DataSegment>, ctx: WasmCtx) WasmBuf {
+  payload := empty_wasm_buf().emit_u32_leb(data.len())
+
+  for seg in data {
+    if seg.offset.len() == 0 {
+      // Passive segment: tag 1, vec(byte)
+      payload = .emit_u32_leb(1)
+      payload = .emit_u32_leb(seg.bytes.len())
+      payload = .emit_bytes(seg.bytes)
+    } else {
+      // Active memory-0 segment: tag 0, offset_expr, vec(byte)
+      payload = .emit_u32_leb(0)
+      payload = .encode_instrs(seg.offset, [], ctx)
+      payload = .emit_u8(0x0B) // end
+      payload = .emit_u32_leb(seg.bytes.len())
+      payload = .emit_bytes(seg.bytes)
+    }
+  }
+
+  payload
+}
+
+// Standard WebAssembly name custom section. Include imported and defined
+// functions because both occupy the module function-index space.
+fn encode_name_section_payload(imports: Vector<ImportDef>, funcs: Vector<FuncDef>) WasmBuf {
+  names := imports.map(fn(imp) { imp.as_sym }).concat(funcs.map(fn(f) { f.name }))
+  places := collect i in 0..names.len() {
+    i
+  }
+  pieces := parts.runs(
+    places,
+    fn(run) {
+      piece := empty_wasm_buf()
+      for i in run {
+        piece = .emit_u32_leb(i).emit_name(names[i])
+      }
+      piece
+    },
+  )
+  function_names := empty_wasm_buf().emit_u32_leb(names.len())
+  for piece in pieces {
+    function_names = .emit_wasm_buf(piece)
+    piece.buf.free()
+  }
+
+  named := empty_wasm_buf().emit_name("name")
+  named = .emit_u8(1).emit_u32_leb(function_names.len).emit_wasm_buf(function_names)
+  function_names.buf.free()
+  named
+}
+
+// Standard custom section of branch hints. It has to come before the code section.
+fn encode_branch_hints_payload(funcs: Vector<RawFunc>) WasmBuf {
+  payload := empty_wasm_buf().emit_name("metadata.code.branch_hint").emit_u32_leb(funcs.len())
+  for f in funcs {
+    payload = .emit_u32_leb(f.func_idx).emit_u32_leb(f.unlikely.len())
+    for offset in f.unlikely {
+      // One byte follows, 0 for unlikely.
+      payload = .emit_u32_leb(offset).emit_u8(1).emit_u8(0)
+    }
+  }
+  payload
+}
+
+// ── Instruction encoding ───────────────────────────────────────────────
+fn find_label_depth(label_stack: Vector<String>, label: String) Int {
+  n := label_stack.len()
+  i := n - 1
+
+  for i >= 0 {
+    if label_stack[i] == label {
+      return n - 1 - i
+    }
+
+    i = .dec()
+  }
+
+  error("wasm: label not found in stack: '${label}'")
+}
+
+fn encode_block_type(bt: ValType?, ctx: WasmCtx) WasmBuf {
+  empty_wasm_buf().encode_block_type_into(bt, ctx)
+}
+
+fn encode_block_type_into(buf: WasmBuf, bt: ValType?, ctx: WasmCtx) WasmBuf {
+  case bt {
+    .None => buf.emit_u8(0x40),
+    .Some(vt) => buf.encode_val_type_into(vt, ctx),
+  }
+}
+
+fn encode_instrs(buf: WasmBuf, instrs: Vector<Instr>, label_stack: Vector<String>, ctx: WasmCtx) WasmBuf {
+  for instr in instrs {
+    buf = .encode_instr(instr, label_stack, ctx)
+  }
+
+  buf
+}
+
+fn label_ctx_from_stack(label_stack: Vector<String>) LabelCtx {
+  ctx := empty_label_ctx()
+
+  for label in label_stack {
+    if label == "" {
+      ctx = .label_ctx_enter_if()
+    } else {
+      ctx = .label_ctx_enter_named(label)
+    }
+  }
+
+  ctx
+}
+
+fn encode_heap_type_into_cached(buf: WasmBuf, ht: HeapType, ctx: WasmCtx, cache: CodeSectionCache) EncodeInstrResult {
+  case ht {
+    .Named(name) => {
+      result := ctx.cached_type_idx_of(name, cache)
+      .{ buf: buf.emit_s33_leb(result.idx), cache: result.cache }
+    },
+    _ => .{ buf: buf.encode_heap_type_into(ht, ctx), cache },
+  }
+}
+
+fn encode_instrs_cached(
+  buf: WasmBuf,
+  instrs: Vector<Instr>,
+  label_ctx: LabelCtx,
+  ctx: WasmCtx,
+  cache: CodeSectionCache,
+) EncodeInstrResult {
+  out := buf
+  cache2 := cache
+
+  for instr in instrs {
+    result := out.encode_instr_cached(instr, label_ctx, ctx, cache2)
+    out = result.buf
+    cache2 = result.cache
+  }
+
+  .{ buf: out, cache: cache2 }
+}
+
+fn encode_instr(buf: WasmBuf, instr: Instr, label_stack: Vector<String>, ctx: WasmCtx) WasmBuf {
+  buf.encode_instr_cached(instr, label_ctx_from_stack(label_stack), ctx, empty_code_section_cache()).buf
+}
+
+fn encode_instr_cached(
+  buf: WasmBuf,
+  instr: Instr,
+  label_ctx: LabelCtx,
+  ctx: WasmCtx,
+  cache: CodeSectionCache,
+) EncodeInstrResult {
+  case instr {
+    // Locals & globals
+    .LocalGet(i) => .{ buf: buf.emit_u8(0x20).emit_u32_leb(i), cache },
+    .LocalSet(i) => .{ buf: buf.emit_u8(0x21).emit_u32_leb(i), cache },
+    .LocalTee(i) => .{ buf: buf.emit_u8(0x22).emit_u32_leb(i), cache },
+    .GlobalGet(name) => {
+      result := ctx.cached_global_idx_of(name, cache)
+      .{ buf: buf.emit_u8(0x23).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .GlobalSet(name) => {
+      result := ctx.cached_global_idx_of(name, cache)
+      .{ buf: buf.emit_u8(0x24).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    // Constants
+    .I32Const(v) => .{ buf: buf.emit_u8(0x41).emit_i32_leb(v), cache },
+    .I64Const(v) => .{ buf: buf.emit_u8(0x42).emit_i64_leb(v), cache },
+    .F64Const(v) => .{ buf: buf.emit_u8(0x44).emit_f64_bytes(v), cache },
+    // i32 arithmetic
+    .I32Add => .{ buf: buf.emit_u8(0x6A), cache },
+    .I32Sub => .{ buf: buf.emit_u8(0x6B), cache },
+    .I32Mul => .{ buf: buf.emit_u8(0x6C), cache },
+    .I32DivS => .{ buf: buf.emit_u8(0x6D), cache },
+    .I32RemS => .{ buf: buf.emit_u8(0x6F), cache },
+    .I32Eqz => .{ buf: buf.emit_u8(0x45), cache },
+    .I32Eq => .{ buf: buf.emit_u8(0x46), cache },
+    .I32Ne => .{ buf: buf.emit_u8(0x47), cache },
+    .I32LtS => .{ buf: buf.emit_u8(0x48), cache },
+    .I32LtU => .{ buf: buf.emit_u8(0x49), cache },
+    .I32GtS => .{ buf: buf.emit_u8(0x4A), cache },
+    .I32GtU => .{ buf: buf.emit_u8(0x4B), cache },
+    .I32LeS => .{ buf: buf.emit_u8(0x4C), cache },
+    .I32LeU => .{ buf: buf.emit_u8(0x4D), cache },
+    .I32GeS => .{ buf: buf.emit_u8(0x4E), cache },
+    .I32GeU => .{ buf: buf.emit_u8(0x4F), cache },
+    .I32And => .{ buf: buf.emit_u8(0x71), cache },
+    .I32Or => .{ buf: buf.emit_u8(0x72), cache },
+    .I32Xor => .{ buf: buf.emit_u8(0x73), cache },
+    .I32Shl => .{ buf: buf.emit_u8(0x74), cache },
+    .I32ShrU => .{ buf: buf.emit_u8(0x76), cache },
+    .I32Popcnt => .{ buf: buf.emit_u8(0x69), cache },
+    // i64 arithmetic
+    .I64Add => .{ buf: buf.emit_u8(0x7C), cache },
+    .I64Sub => .{ buf: buf.emit_u8(0x7D), cache },
+    .I64Mul => .{ buf: buf.emit_u8(0x7E), cache },
+    .I64DivS => .{ buf: buf.emit_u8(0x7F), cache },
+    .I64RemS => .{ buf: buf.emit_u8(0x81), cache },
+    .I64AddChecked => not_spelled_out(),
+    .I64SubChecked => not_spelled_out(),
+    .I64MulChecked => not_spelled_out(),
+    .I64Eqz => .{ buf: buf.emit_u8(0x50), cache },
+    .I64Eq => .{ buf: buf.emit_u8(0x51), cache },
+    .I64Ne => .{ buf: buf.emit_u8(0x52), cache },
+    .I64LtS => .{ buf: buf.emit_u8(0x53), cache },
+    .I64GtS => .{ buf: buf.emit_u8(0x55), cache },
+    .I64LeS => .{ buf: buf.emit_u8(0x57), cache },
+    .I64GeS => .{ buf: buf.emit_u8(0x59), cache },
+    .I64LtU => .{ buf: buf.emit_u8(0x54), cache },
+    .I64And => .{ buf: buf.emit_u8(0x83), cache },
+    .I64Or => .{ buf: buf.emit_u8(0x84), cache },
+    .I64Xor => .{ buf: buf.emit_u8(0x85), cache },
+    .I64Shl => .{ buf: buf.emit_u8(0x86), cache },
+    .I64ShrS => .{ buf: buf.emit_u8(0x87), cache },
+    .I64ShrU => .{ buf: buf.emit_u8(0x88), cache },
+    // f64 arithmetic
+    .F64Add => .{ buf: buf.emit_u8(0xA0), cache },
+    .F64Sub => .{ buf: buf.emit_u8(0xA1), cache },
+    .F64Mul => .{ buf: buf.emit_u8(0xA2), cache },
+    .F64Div => .{ buf: buf.emit_u8(0xA3), cache },
+    .F64Eq => .{ buf: buf.emit_u8(0x61), cache },
+    .F64Ne => .{ buf: buf.emit_u8(0x62), cache },
+    .F64Lt => .{ buf: buf.emit_u8(0x63), cache },
+    .F64Gt => .{ buf: buf.emit_u8(0x64), cache },
+    .F64Le => .{ buf: buf.emit_u8(0x65), cache },
+    .F64Ge => .{ buf: buf.emit_u8(0x66), cache },
+    .F64Abs => .{ buf: buf.emit_u8(0x99), cache },
+    .F64Neg => .{ buf: buf.emit_u8(0x9A), cache },
+    .F64Ceil => .{ buf: buf.emit_u8(0x9B), cache },
+    .F64Floor => .{ buf: buf.emit_u8(0x9C), cache },
+    .F64Trunc => .{ buf: buf.emit_u8(0x9D), cache },
+    .F64Sqrt => .{ buf: buf.emit_u8(0x9F), cache },
+    .F64Min => .{ buf: buf.emit_u8(0xA4), cache },
+    .F64Max => .{ buf: buf.emit_u8(0xA5), cache },
+    // Misc
+    .Select => .{ buf: buf.emit_u8(0x1B), cache },
+    .Drop => .{ buf: buf.emit_u8(0x1A), cache },
+    // Conversions
+    .I32WrapI64 => .{ buf: buf.emit_u8(0xA7), cache },
+    .I64ExtendI32S => .{ buf: buf.emit_u8(0xAC), cache },
+    .I64ExtendI32U => .{ buf: buf.emit_u8(0xAD), cache },
+    .I64TruncF64S => .{ buf: buf.emit_u8(0xB0), cache },
+    .F64ConvertI64S => .{ buf: buf.emit_u8(0xB9), cache },
+    .F64ReinterpretI32 => error(
+      "wasm: F64ReinterpretI32 is not a standard wasm opcode — unsupported",
+    ),
+    .I64ReinterpretF64 => .{ buf: buf.emit_u8(0xBD), cache },
+    .F64ReinterpretI64 => .{ buf: buf.emit_u8(0xBF), cache },
+    // References (single-byte prefix)
+    .RefNull(ht) => buf.emit_u8(0xD0).encode_heap_type_into_cached(ht, ctx, cache),
+    .RefIsNull => .{ buf: buf.emit_u8(0xD1), cache },
+    .RefFunc(name) => {
+      result := ctx.cached_func_idx_of(name, cache)
+      .{ buf: buf.emit_u8(0xD2).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .RefEq => .{ buf: buf.emit_u8(0xD3), cache },
+    .RefAsNonNull => .{ buf: buf.emit_u8(0xD4), cache },
+    // GC / typed-reference (0xFB prefix)
+    .AnyConvertExtern => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(0x1A), cache },
+    .ExternConvertAny => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(0x1B), cache },
+    .RefI31 => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(28), cache },
+    .I31GetS => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(29), cache },
+    .I31GetU => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(30), cache },
+    .RefTest(nullable, ht) => {
+      sub := if nullable {
+        21
+      } else {
+        20
+      }
+      buf.emit_u8(0xFB).emit_u32_leb(sub).encode_heap_type_into_cached(ht, ctx, cache)
+    },
+    .RefCast(nullable, ht) => {
+      sub := if nullable {
+        23
+      } else {
+        22
+      }
+      buf.emit_u8(0xFB).emit_u32_leb(sub).encode_heap_type_into_cached(ht, ctx, cache)
+    },
+    // Struct
+    .StructNew(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0xFB).emit_u32_leb(0).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .StructGet(ty, field) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      out := buf.emit_u8(0xFB).emit_u32_leb(2)
+      .{ buf: out.emit_u32_leb(result.idx).emit_u32_leb(field), cache: result.cache }
+    },
+    .StructGetS(ty, field) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      out := buf.emit_u8(0xFB).emit_u32_leb(3)
+      .{ buf: out.emit_u32_leb(result.idx).emit_u32_leb(field), cache: result.cache }
+    },
+    .StructSet(ty, field) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      out := buf.emit_u8(0xFB).emit_u32_leb(5)
+      .{ buf: out.emit_u32_leb(result.idx).emit_u32_leb(field), cache: result.cache }
+    },
+    // Array
+    .ArrayNew(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0xFB).emit_u32_leb(6).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ArrayNewDefault(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0xFB).emit_u32_leb(7).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ArrayNewFixed(ty, n) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      out := buf.emit_u8(0xFB).emit_u32_leb(8)
+      .{ buf: out.emit_u32_leb(result.idx).emit_u32_leb(n), cache: result.cache }
+    },
+    .ArrayNewData(ty, data_name) => {
+      type_result := ctx.cached_type_idx_of(ty, cache)
+      data_result := ctx.cached_data_idx_of(data_name, type_result.cache)
+      out := buf.emit_u8(0xFB).emit_u32_leb(9)
+      .{
+        buf: out.emit_u32_leb(type_result.idx).emit_u32_leb(data_result.idx),
+        cache: data_result.cache,
+      }
+    },
+    .ArrayGet(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0xFB).emit_u32_leb(11).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ArrayGetU(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0xFB).emit_u32_leb(13).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ArraySet(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0xFB).emit_u32_leb(14).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ArrayCompareSwap(_) => no_threads(),
+    .StructCompareSwap(_, _) => no_threads(),
+    .ArrayLen => .{ buf: buf.emit_u8(0xFB).emit_u32_leb(15), cache },
+    .ArrayCopy(dst, src) => {
+      dst_result := ctx.cached_type_idx_of(dst, cache)
+      src_result := ctx.cached_type_idx_of(src, dst_result.cache)
+      out := buf.emit_u8(0xFB).emit_u32_leb(17)
+      .{
+        buf: out.emit_u32_leb(dst_result.idx).emit_u32_leb(src_result.idx),
+        cache: src_result.cache,
+      }
+    },
+    // Calls
+    .Call(name) => {
+      result := ctx.cached_func_idx_of(name, cache)
+      .{ buf: buf.emit_u8(0x10).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ReturnCall(name) => {
+      result := ctx.cached_func_idx_of(name, cache)
+      .{ buf: buf.emit_u8(0x12).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .CallRef(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0x14).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .ReturnCallRef(ty) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      .{ buf: buf.emit_u8(0x15).emit_u32_leb(result.idx), cache: result.cache }
+    },
+    .CallIndirect(ty, table_idx_val) => {
+      result := ctx.cached_type_idx_of(ty, cache)
+      out := buf.emit_u8(0x11).emit_u32_leb(result.idx)
+      .{ buf: out.emit_u32_leb(table_idx_val), cache: result.cache }
+    },
+    // Control flow
+    .Return => .{ buf: buf.emit_u8(0x0F), cache },
+    .Unreachable => .{ buf: buf.emit_u8(0x00), cache },
+    .Nop => .{ buf: buf.emit_u8(0x01), cache },
+    .Br(label) => .{ buf: buf.emit_u8(0x0C).emit_u32_leb(label_ctx.label_depth_of(label)), cache },
+    .BrIf(label) => .{ buf: buf.emit_u8(0x0D).emit_u32_leb(label_ctx.label_depth_of(label)), cache },
+    .BrTable(labels, default_label) => {
+      out := buf.emit_u8(0x0E).emit_u32_leb(labels.len())
+
+      for lbl in labels {
+        out = .emit_u32_leb(label_ctx.label_depth_of(lbl))
+      }
+
+      .{ buf: out.emit_u32_leb(label_ctx.label_depth_of(default_label)), cache }
+    },
+    .If(bt, then_body, else_body) => {
+      out := buf.emit_u8(0x04).encode_block_type_into(bt, ctx)
+      child_ctx := label_ctx.label_ctx_enter_if()
+      then_result := out.encode_instrs_cached(then_body, child_ctx, ctx, cache)
+      out = then_result.buf
+      cache2 := then_result.cache
+
+      if else_body.len() > 0 {
+        out = .emit_u8(0x05)
+        else_result := out.encode_instrs_cached(else_body, child_ctx, ctx, cache2)
+        out = else_result.buf
+        cache2 = else_result.cache
+      }
+
+      .{ buf: out.emit_u8(0x0B), cache: cache2 }
+    },
+    .Block(label, bt, body) => {
+      out := buf.emit_u8(0x02).encode_block_type_into(bt, ctx)
+      result := out.encode_instrs_cached(body, label_ctx.label_ctx_enter_named(label), ctx, cache)
+      .{ buf: result.buf.emit_u8(0x0B), cache: result.cache }
+    },
+    .Loop(label, bt, body) => {
+      out := buf.emit_u8(0x03).encode_block_type_into(bt, ctx)
+      result := out.encode_instrs_cached(body, label_ctx.label_ctx_enter_named(label), ctx, cache)
+      .{ buf: result.buf.emit_u8(0x0B), cache: result.cache }
+    },
+    // Memory instructions
+    .I32Load8U(align, offset) => {
+      out := buf.emit_u8(0x2D) // i32.load8_u
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .I32Store8(align, offset) => {
+      out := buf.emit_u8(0x3A) // i32.store8
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .I32Load(align, offset) => {
+      out := buf.emit_u8(0x28) // i32.load
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .I32Store(align, offset) => {
+      out := buf.emit_u8(0x36) // i32.store
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .I64Load(align, offset) => {
+      out := buf.emit_u8(0x29) // i64.load
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .I64Store(align, offset) => {
+      out := buf.emit_u8(0x37) // i64.store
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .F64Load(align, offset) => {
+      out := buf.emit_u8(0x2B) // f64.load
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .F64Store(align, offset) => {
+      out := buf.emit_u8(0x39) // f64.store
+      out = .emit_u32_leb(align)
+      .{ buf: out.emit_u32_leb(offset), cache }
+    },
+    .MemoryGrow => {
+      .{ buf: buf.emit_u8(0x40).emit_u8(0x00), cache } // memory.grow mem=0
+    },
+    .MemorySize => {
+      .{ buf: buf.emit_u8(0x3F).emit_u8(0x00), cache } // memory.size mem=0
+    },
+    // Debug pseudo-instruction: emits no bytes, but records the current byte
+    // offset within the function body so the twinkle.debug line program can map
+    // it back to source. `buf.len` is body-relative here (the body buffer).
+    .SpanMark(sp) => .{ buf, cache: cache.record_line(buf.len, sp) },
+    .Unlikely => {
+      cache.unlikely = .append(buf.len)
+      .{ buf, cache }
+    },
+  }
+}
+
+// ── Module entry points ────────────────────────────────────────────────
+pub fn emit_wasm(module: WasmModule) Vector<Byte> {
+  emit_wasm_module_buf(module).wasm_buf_to_bytes()
+}
+
+pub fn emit_wasm_buffer(module: WasmModule) Buffer {
+  emit_wasm_module_buf(module).wasm_buf_to_buffer()
+}
+
+fn emit_wasm_module_buf(module: WasmModule) WasmBuf {
+  emit_wasm_parts(
+    module.types,
+    module.imports,
+    module.funcs,
+    module.globals,
+    module.tables,
+    module.elems,
+    module.exports,
+    module.memory_exports,
+    module.memories,
+    module.data,
+    module.start,
+    [],
+    false,
+  )
+}
+
+pub fn emit_linked_wasm(linked: LinkedModule, strip_debug: Bool) Vector<Byte> {
+  emit_linked_wasm_buf(linked, strip_debug).wasm_buf_to_bytes()
+}
+
+pub fn emit_linked_wasm_buffer(linked: LinkedModule, strip_debug: Bool) Buffer {
+  emit_linked_wasm_buf(linked, strip_debug).wasm_buf_to_buffer()
+}
+
+fn emit_linked_wasm_buf(linked: LinkedModule, strip_debug: Bool) WasmBuf {
+  buf := emit_wasm_parts(
+    linked.types,
+    linked.imports,
+    linked.funcs,
+    linked.globals,
+    linked.tables,
+    linked.elems,
+    linked.exports,
+    linked.memory_exports,
+    linked.memories,
+    linked.data,
+    linked.start,
+    linked.debug_files,
+    strip_debug,
+  )
+
+  // Custom sections may appear anywhere; emit them last, and only when non-empty.
+  if linked.extern_meta.len() > 0 {
+    buf = .emit_section_into(0x00, encode_extern_meta_section_payload(linked.extern_meta))
+  }
+
+  if linked.export_meta.len() > 0 {
+    buf = .emit_section_into(0x00, encode_export_meta_section_payload(linked.export_meta))
+  }
+
+  buf
+}
+
+// ── twinkle.externs custom section ─────────────────────────────────────
+fn encode_extern_meta_section_payload(meta: Vector<ExternMeta>) WasmBuf {
+  // Custom section payload = section name (length-prefixed) + raw content bytes.
+  named := empty_wasm_buf().emit_name("twinkle.externs")
+  named.emit_bytes(extern_meta_json(meta).utf8_bytes())
+}
+
+fn extern_meta_json(meta: Vector<ExternMeta>) String {
+  entries := collect em in meta {
+    "{\"module\":${json_string(em.module)},\"name\":${json_string(em.name)},\"args\":${json_string_array(
+      em.args,
+    )},\"ret\":${json_string(em.ret)}}"
+  }
+  "[${entries.join(",")}]"
+}
+
+// ── twinkle.exports custom section ─────────────────────────────────────
+fn encode_export_meta_section_payload(meta: Vector<ExportMeta>) WasmBuf {
+  named := empty_wasm_buf().emit_name("twinkle.exports")
+  named.emit_bytes(export_meta_json(meta).utf8_bytes())
+}
+
+fn export_meta_json(meta: Vector<ExportMeta>) String {
+  // `args`/`ret` already hold raw JSON value strings (bare `"str"` for leaves,
+  // nested objects for `fn`), so they are emitted verbatim, not re-quoted.
+  entries := collect em in meta {
+    "{\"name\":${json_string(em.name)},\"wasmName\":${json_string(em.wasm_name)},\"kind\":${json_string(
+      em.kind,
+    )},\"args\":[${em.args.join(",")}],\"ret\":${em.ret}}"
+  }
+  "[${entries.join(",")}]"
+}
+
+fn json_string_array(items: Vector<String>) String {
+  parts := collect s in items {
+    json_string(s)
+  }
+  "[${parts.join(",")}]"
+}
+
+fn json_string(s: String) String {
+  "\"${json_escape(s)}\""
+}
+
+fn json_escape(s: String) String {
+  out := ""
+
+  for i in 0..s.len() {
+    ch := s.slice(i, i + 1)
+
+    if ch == "\"" {
+      out = "${out}\\\""
+    } else if ch == "\\" {
+      out = "${out}\\\\"
+    } else {
+      out = "${out}${ch}"
+    }
+  }
+
+  out
+}
+
+fn emit_wasm_parts(
+  types: Vector<TypeDef>,
+  imports: Vector<ImportDef>,
+  funcs: Vector<FuncDef>,
+  globals: Vector<GlobalDef>,
+  tables: Vector<TableDef>,
+  elems: Vector<ElemDef>,
+  exports: Vector<ExportDef>,
+  memory_exports: Vector<MemoryExportDef>,
+  memories: Vector<MemoryDef>,
+  data: Vector<DataSegment>,
+  start: String?,
+  debug_files: Vector<DebugFile>,
+  strip_debug: Bool,
+) WasmBuf {
+  timed := case proc.env("TWINKLE_TIMINGS") {
+    .Some(_) => true,
+    .None => false,
+  }
+  t0 := time.now()
+  funcs = spell_out(funcs)
+  ordered_sccs := compute_type_order(types)
+  t_scc := time.now()
+
+  if timed {
+    eprintln("[time:wasm] type_order=${Float.to_string(t_scc - t0)}ms")
+  }
+
+  ctx := build_ctx(ordered_sccs, imports, funcs, globals, tables, data)
+  t1 := time.now()
+
+  if timed {
+    eprintln("[time:wasm] build_ctx=${Float.to_string(t1 - t_scc)}ms")
+  }
+
+  // Module header: magic + version
+  buf := wasm_buf_with_capacity(1024)
+  buf = .emit_u8(0x00)
+  buf = .emit_u8(0x61)
+  buf = .emit_u8(0x73)
+  buf = .emit_u8(0x6D)
+  buf = .emit_u8(0x01)
+  buf = .emit_u8(0x00)
+  buf = .emit_u8(0x00)
+  buf = .emit_u8(0x00)
+
+  // 1. Type section (id=1)
+  total_types := ctx.anon_ft_base + ctx.anon_ft.len()
+
+  if total_types > 0 {
+    buf = .emit_section_into(1, encode_type_section_payload(ordered_sccs, types, ctx.anon_ft, ctx))
+  }
+
+  t2 := time.now()
+
+  if timed {
+    eprintln("[time:wasm] type_section=${Float.to_string(t2 - t1)}ms")
+  }
+
+  // 2. Import section (id=2)
+  if imports.len() > 0 {
+    buf = .emit_section_into(2, encode_import_section_payload(imports, ctx))
+  }
+
+  // 3. Function section (id=3)
+  if funcs.len() > 0 {
+    buf = .emit_section_into(3, encode_function_section_payload(imports.len(), ctx))
+  }
+
+  // 4. Table section (id=4)
+  if tables.len() > 0 {
+    buf = .emit_section_into(4, encode_table_section_payload(tables, ctx))
+  }
+
+  // 5. Memory section (id=5)
+  if memories.len() > 0 {
+    buf = .emit_section_into(5, encode_memory_section_payload(memories))
+  }
+
+  // 6. Global section (id=6)
+  if globals.len() > 0 {
+    buf = .emit_section_into(6, encode_global_section_payload(globals, ctx))
+  }
+
+  // 7. Export section (id=7)
+  if exports.len() > 0 or memory_exports.len() > 0 {
+    buf = .emit_section_into(7, encode_export_section_payload(exports, memory_exports, ctx))
+  }
+
+  // 8. Start section (id=8)
+  case start {
+    .Some(name) => {
+      buf = .emit_section_into(8, encode_start_section_payload(name, ctx))
+    },
+    .None => {},
+  }
+
+  // 9. Element section (id=9)
+  ref_syms := declared(funcs, elems)
+
+  if elems.len() > 0 or ref_syms.len() > 0 {
+    buf = .emit_section_into(9, encode_elem_section_payload_with_refs(elems, ref_syms, ctx))
+  }
+
+  t3 := time.now()
+
+  if timed {
+    eprintln("[time:wasm] small_sections=${Float.to_string(t3 - t2)}ms")
+  }
+
+  // 12. Data count section (id=12) — required before code when data segments exist
+  if data.len() > 0 {
+    buf = .emit_section_into(12, encode_data_count_section_payload(data))
+  }
+
+  // 10. Code section (id=10). Capture per-function debug info and translate the
+  // payload-relative body offsets into absolute module offsets (V8 reports PCs
+  // in module-absolute space — pinned in Phase 0).
+  module_debug: Vector<RawFunc> = []
+
+  if funcs.len() > 0 {
+    pieces := parts.runs(funcs, fn(run) { encode_funcs(run, ctx) })
+    hinted := pieces.flat_map(fn(p) {
+      p.funcs.filter(fn(f) { f.unlikely.len() > 0 })
+    })
+    if hinted.len() > 0 {
+      buf = .emit_section_into(0x00, encode_branch_hints_payload(hinted))
+    }
+    size := uleb_len(funcs.len())
+    for piece in pieces {
+      size = size + piece.bytes.len
+    }
+    buf = .emit_u8(10).emit_u32_leb(size).emit_u32_leb(funcs.len())
+    for piece in pieces {
+      start := buf.len
+      buf = .emit_wasm_buf(piece.bytes)
+      piece.bytes.buf.free()
+      for cf in piece.funcs {
+        cf.body_start = start + cf.body_start
+        module_debug = .append(cf)
+      }
+    }
+  }
+
+  t4 := time.now()
+
+  if timed {
+    eprintln("[time:wasm] code_section=${Float.to_string(t4 - t3)}ms")
+  }
+
+  // 11. Data section (id=11)
+  if data.len() > 0 {
+    buf = .emit_section_into(11, encode_data_section_payload(data, ctx))
+  }
+
+  if !strip_debug and (imports.len() > 0 or funcs.len() > 0) {
+    buf = .emit_section_into(0x00, encode_name_section_payload(imports, funcs))
+  }
+
+  // twinkle.debug custom section (id=0): source-mapped line program with
+  // precomputed line/col and a source-less table of origins. The emitted section
+  // itself never carries source text; the disk-backed renderer re-reads files
+  // by path when it wants a snippet.
+  if !strip_debug and module_debug.len() > 0 {
+    located := locate(
+      debug_files,
+      module_debug.map(fn(f) { Code.{ name: f.name, lines: f.lines } }),
+    )
+    enriched: Vector<section.FuncDebug> = collect rf, i in module_debug {
+      .{ body_start: rf.body_start, lines: located.lines[i] }
+    }
+    dbg_bytes := section.encode(.{ origins: located.origins, funcs: enriched })
+    dbg_payload := empty_wasm_buf().emit_name(section.section_name).emit_bytes(dbg_bytes)
+    buf = .emit_section_into(0x00, dbg_payload)
+  }
+
+  buf
+}
+
+fn no_threads() Never {
+  error("this program was compiled for a native build, and Wasm has no threads")
+}

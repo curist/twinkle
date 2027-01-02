@@ -1,0 +1,49 @@
+/// Return a new dict with key set to value.
+pub fn set<K, V>(d: Dict<K, V>, key: K, value: V) Dict<K, V> {
+  d
+}
+
+/// Return all keys from the dict.
+pub fn keys<K, V>(d: Dict<K, V>) Vector<K> {
+  []
+}
+
+/// Create an empty dict.
+pub fn new<K, V>() Dict<K, V> {
+  []
+}
+
+/// Return the number of entries in the dict.
+pub fn len<K, V>(d: Dict<K, V>) Int {
+  0
+}
+
+/// Return true when the dict has no entries.
+pub fn is_empty<K, V>(d: Dict<K, V>) Bool {
+  false
+}
+
+/// Return true when key exists in the dict.
+pub fn has<K, V>(d: Dict<K, V>, key: K) Bool {
+  false
+}
+
+/// Return the value for key, or None if absent.
+pub fn get<K, V>(d: Dict<K, V>, key: K) Option<V> {
+  .None
+}
+
+/// Return a new dict with key removed.
+pub fn remove<K, V>(d: Dict<K, V>, key: K) Dict<K, V> {
+  d
+}
+
+/// Test-only: build a Dict from engineered (hash, key, value) triples, bypassing hash_key.
+pub fn build_dense_test(hashes: Vector<Int>, keys: Vector<Int>, vals: Vector<Int>) Dict<Int, Int> {
+  Dict.new()
+}
+
+/// Test-only: look up a key using an explicitly supplied hash (for engineered shapes).
+pub fn get_by_hash(d: Dict<Int, Int>, hash: Int, key: Int) Option<Int> {
+  .None
+}

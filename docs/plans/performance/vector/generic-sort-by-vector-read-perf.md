@@ -114,7 +114,7 @@ All earlier probes were single-shot cold runs while the Clojure reference was wa
 leaving open that part of the 7× was V8 tier-up (Liftoff → TurboFan) rather than
 structure. `examples/performance/sort-bench/sort_repeat_probe.tw` runs each phase three times
 in-process; we also ran it under forced `--v8-flags=--no-liftoff,--no-wasm-lazy-compilation`
-(via `deno run -A --v8-flags=… tools/js_runtime/deno_main.mjs run …`). At N = 1M:
+(via `node … src/runtime/js/node_main.mjs run …`). At N = 1M:
 
 | path | run 1 | runs 2–3 | forced TurboFan |
 |---|---:|---:|---:|
@@ -263,9 +263,9 @@ Largest single lever: the realistic key-index path is ~69% reads (~1624 ms of 23
 
 **Files:**
 
-- `boot/compiler/codegen/runtime/arr.tw`
+- `src/compiler/codegen/runtime/arr.tw`
 - `src/runtime/arr.rs`
-- `boot/compiler/codegen/emit.tw` / relevant index lowering paths
+- `src/compiler/codegen/emit.tw` / relevant index lowering paths
 - `docs/plans/typed-vector-representation.md`
 
 - [ ] Trace `xs[i]` for `Vector<Int>` in WAT: trie traversal, casts, boxed-int extraction, bounds checks.
@@ -302,8 +302,8 @@ This is larger than this plan but, given that the realistic path is read-bound, 
 
 **Files to inspect:**
 
-- `boot/prelude/vector.tw` (`sort_by`, `sort_by_range`, `merge_sorted`)
-- PVec builder/append runtime paths in `boot/compiler/codegen/runtime/arr.tw`
+- `src/prelude/vector.tw` (`sort_by`, `sort_by_range`, `merge_sorted`)
+- PVec builder/append runtime paths in `src/compiler/codegen/runtime/arr.tw`
 
 ### T2.1 Typed-buffer bottom-up merge (after Track 1 lands typed storage)
 
@@ -331,7 +331,7 @@ Real but small per the measured decomposition: closure boundary (~12%) plus enum
 
 ### T3.1 Payload-free variant representation (enums in general, not just `Order`) — DONE (singleton globals, 2026-06-10)
 
-Every payload-free variant literal currently emits `StructNew` (`boot/compiler/codegen/emit/variants.tw`); sum types are a tagged GC struct. The cost is only paid across an opaque closure boundary (the `sort_by` shape) — the optimizer already fuses construct-then-match when the producer is inlined. `enum_alloc_probe.tw` confirms a user-defined `Cmp3` behaves identically to `Order`, so any fix must target payload-free variants generally.
+Every payload-free variant literal currently emits `StructNew` (`src/compiler/codegen/emit/variants.tw`); sum types are a tagged GC struct. The cost is only paid across an opaque closure boundary (the `sort_by` shape) — the optimizer already fuses construct-then-match when the producer is inlined. `enum_alloc_probe.tw` confirms a user-defined `Cmp3` behaves identically to `Order`, so any fix must target payload-free variants generally.
 
 **Landed via the module-global-singleton variant** (commit `codegen: hoist payload-free variant literals to shared globals`), not the i32-tag representation change. Rationale: caching one immutable instance per nullary variant is a pure backend change with no blast radius into pattern-match conditions, repr, or `insert_boundaries.tw`, and no stage0 parity work (the logic lives in boot's Twinkle source, which stage0 simply compiles — like the string-builder rewrite). The i32-tag alternative would touch all of those and was not needed.
 
@@ -348,7 +348,7 @@ Not pursued: the i32-tag representation for payload-free-only enums. The singlet
 
 The concrete closure struct (`$closure_fn_i64_i64_t7`, a subtype of `rt_types__Closure`) already carries a **typed funcref in field 2** taking unboxed `i64 i64 → Order` directly. But only *tail-position* closure calls (`emit_closure_tail_call`) used it; the comparator call isn't in tail position (its result feeds a `case`), so it never hit the typed path.
 
-**Fix (no monomorphization-on-function-value needed):** generalize the typed path to value-producing calls. `emit_closure_call` now tries `try_emit_typed_closure_call` (`boot/compiler/codegen/emit/closures.tw`): `ref.test` for the typed struct and, on the hot path, push env (field 1) + raw args + typed funcref (field 2), `call_ref` the typed functype, use the result directly. The universal erased call stays as the `else` branch for closures lacking the typed struct (builtins). `register_layout_type_def` always declares both the typed func type and the 3-field struct for any `.Closure` layout, so the cast/call validate. This is conservative and preserves every comparator invocation, so side-effecting/observing comparators stay correct — no recognition or comparator-shape analysis required.
+**Fix (no monomorphization-on-function-value needed):** generalize the typed path to value-producing calls. `emit_closure_call` now tries `try_emit_typed_closure_call` (`src/compiler/codegen/emit/closures.tw`): `ref.test` for the typed struct and, on the hot path, push env (field 1) + raw args + typed funcref (field 2), `call_ref` the typed functype, use the result directly. The universal erased call stays as the `else` branch for closures lacking the typed struct (builtins). `register_layout_type_def` always declares both the typed func type and the 3-field struct for any `.Closure` layout, so the cast/call validate. This is conservative and preserves every comparator invocation, so side-effecting/observing comparators stay correct — no recognition or comparator-shape analysis required.
 
 - [x] WAT probe + trace: universal path boxes args + allocates args array + converts result per comparison; the typed funcref existed but was tail-call-only.
 - [x] Monomorphization specializes `sort_by` by element type only; the comparator stays an opaque closure value. **Not changed** — the typed funcref already gives the unboxed fast path via a runtime `ref.test`, so no specialization-on-comparator-value was needed.

@@ -1,0 +1,112 @@
+// A function runs before the statement that binds a variable that it reads: it stops at the read, whatever it does with the value. Each argument
+// chooses a read. Later the same functions find the values.
+use @std.proc
+
+type Point = .{ x: Int, y: Int }
+
+type Shape = { Circle(Float), Both(Int, String), Dot }
+
+type Box = .{ name: String, items: Vector<Int> }
+
+which := proc.args().last().unwrap()
+
+fn total(xs: Vector<Int>) Int {
+  sum := 0
+  for x in xs {
+    sum = sum + x
+  }
+  sum
+}
+
+fn with(p: Point) Box {
+  println("with")
+  .{ name: "${p.x}", items: [] }
+}
+
+fn run(what: String) Void {
+  case what {
+    "a text" => println(text),
+    "its length" => println(text.len()),
+    "a longer text" => println("${text}b"),
+    "a vector" => println(numbers.len()),
+    "an argument" => println(total(numbers)),
+    "a field" => println(point.x),
+    "kept" => println(with(point).name),
+    "an option" => case maybe {
+      .Some(n) => println(n),
+      .None => println("none"),
+    },
+    "an enum" => case shape {
+      .Circle(r) => println(r),
+      .Both(a, b) => println("${a} ${b}"),
+      .Dot => println("dot"),
+    },
+    "a function" => println(add(1)),
+    "a dict" => println(table.get("a").unwrap_or(5)),
+    "a cell" => println(cell.get()),
+    "a tuple" => println(pair._1),
+    "a part of a record" => {
+      box := Box.{ name: text, items: numbers }
+      println(box.name.len() + box.items.len())
+    },
+    "the same" => println(numbers == numbers),
+    "nothing" => println("${nothing}"),
+    "no use" => {
+      unused := point
+      println("unused")
+    },
+    "a number" => println(number),
+    "a float" => println(float),
+    "a flag" => println(flag),
+    "a byte" => println(byte),
+    "behind a check" => if text.len() > 0 and numbers.len() > 0 {
+      println("both")
+    },
+    _ => {},
+  }
+}
+
+fn in_a_loop(rounds: Int) Int {
+  sum := 0
+  for i in 0..rounds {
+    println("round ${i}")
+    sum = sum + numbers[i]
+  }
+  sum
+}
+
+fn more() fn(Int) Int {
+  fn(n) { n + numbers[0] }
+}
+
+fn called_by(f: fn(Int) Int, n: Int) Int {
+  f(n)
+}
+
+case which {
+  "by a function value" => println(called_by(in_a_loop, 2)),
+  "in a closure" => {
+    println("closure")
+    println([1, 2].map(more()).len())
+  },
+  "in a task" => Task.spawn(fn() { in_a_loop(1) }).await(),
+  _ => run(which),
+}
+
+text := "a".concat(which)
+numbers := [1, 2, which.len()]
+point := Point.{ x: which.len(), y: 2 }
+maybe: Int? = .Some(which.len())
+shape := Shape.Both(which.len(), text)
+add := fn(n: Int) { n + which.len() }
+table := Dict.new().set("a", which.len())
+cell := Cell.new(which.len())
+pair := (which.len(), text)
+number := which.len() + 1
+float := number.to_float()
+flag := number > 1
+byte := which.at(0)
+nothing := println("nothing")
+
+run(which)
+println(in_a_loop(2))

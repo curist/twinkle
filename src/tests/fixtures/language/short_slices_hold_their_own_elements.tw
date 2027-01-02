@@ -1,0 +1,47 @@
+fn numbers(n: Int, key: Int) Vector<Int> {
+  collect i in range(n) { key + i }
+}
+
+fn expected(split: Int, i: Int) Int {
+  if i < split { i } else { 5000 + i - split }
+}
+
+fn check_window(w: Vector<Int>, split: Int, from: Int, width: Int) Void {
+  if w.len() != width { error("wrong length") }
+  for x, i in w {
+    want := expected(split, from + i)
+    if x != want or w[i] != want { error("wrong element") }
+  }
+}
+
+fn check(a: Int, b: Int) Void {
+  source := numbers(a, 0).concat(numbers(b, 5000))
+  size := a + b
+  starts: Vector<Int> = []
+  windows: Vector<Vector<Int>> = []
+  for edge in [0, 32, 1024, size] {
+    for from in range_from(edge - 34, edge + 4) {
+      for width in [0, 1, 2, 31, 32, 33] {
+        if from >= 0 and from + width <= size {
+          w := source.slice(from, from + width)
+          check_window(w, a, from, width)
+          starts = starts.append(from)
+          windows = windows.append(w)
+          for _ in range(2) { w = w.append(-1) }
+          w[0] = -2
+        }
+      }
+    }
+  }
+  changed := source
+  for i in range(size) { changed[i] = -3 }
+  for w, i in windows { check_window(w, a, starts[i], w.len()) }
+}
+
+check(1100, 0)
+check(70, 0)
+check(20, 0)
+check(3, 40)
+check(1, 33)
+check(3, 1090)
+check(1030, 70)

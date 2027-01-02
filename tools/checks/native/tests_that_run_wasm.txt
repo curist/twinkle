@@ -1,0 +1,6 @@
+# Tests of the compiler that are about Wasm or JavaScript, and so cannot pass in a native program. See suite_check.py.
+machine code::random functions give the same as Wasm
+collector::raw memory of Wasm refuses to copy to itself
+tests/programs/extern_option.tw: `.None` and `.Some` in every place
+checked arithmetic in Wasm::all ways to write it, at the ends
+checked arithmetic in Wasm::with constants

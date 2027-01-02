@@ -121,7 +121,7 @@ Most of these were wrong or lost silently in 0.20.0.
 - `twk lint --fix` makes no change that alters a program. An import whose module does something when it
   is loaded is reported but not removed.
 - One mistake gives fewer follow-on errors, and a misspelled member is named together with its module or type.
-- `make fuzz` runs random programs with known results, `tools/edit_fuzz` random edits in the editor.
+- `make fuzz` runs random programs with known results, `tools/fuzz/edits` random edits in the editor.
 
 ## Known limits
 
@@ -133,10 +133,3 @@ Most of these were wrong or lost silently in 0.20.0.
   a wrong value. Boot source does not need it, and the rule would need most of the boot checker's inference
   of open types in stage0.
 - Stage0 does not accept a top-level name that is bound again with another type.
-
-## Left to look into
-
-- The JS runtime keeps the result of every ended task, and every channel that is not closed, because the
-  program holds them only as numbers. If the compiler passed the `Task` struct itself to `task_create`, and
-  `__task_run` stored the result in it, nothing would have to be kept for a task that has ended.
-- The held tasks and "Noted for later" in the plan.

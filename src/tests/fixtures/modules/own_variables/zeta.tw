@@ -1,0 +1,12 @@
+pub limit := 7
+
+found: Vector<Int> = []
+
+for i in 0..3 {
+  half := i / 2
+  if half == 1 {
+    found = .append(half)
+  }
+}
+
+pub fn halves() Vector<Int> { found }

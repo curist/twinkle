@@ -1,27 +1,22 @@
 # Compiler Architecture
 
 This document is the durable architecture reference for Twinkle compiler
-contributors. It captures the current self-hosted compiler model and the Rust
-stage0 bootstrap role.
+contributors. It captures the current self-hosted compiler model and the
+released npm seed that starts builds.
 
 ---
 
 ## Goal
 
-Twinkle's canonical compiler is the self-hosted compiler in `boot/`, built as a
-WebAssembly GC module (`target/boot.wasm`) and bundled into the standalone
+Twinkle's canonical compiler is the self-hosted compiler in `src/`, built as a
+WebAssembly GC module (`target/boot.wasm`) and a native program, the
 `target/twk` CLI.
-
-The Rust compiler in `src/` is stage0. Its job is to bootstrap the self-hosted
-compiler from source and to remain a compact correctness/reference
-implementation for the build pipeline. Day-to-day compiler behavior belongs in
-`boot/`.
 
 ---
 
 ## High-Level Architecture
 
-Both stage0 and the boot compiler follow the same broad pipeline:
+The boot compiler follows this pipeline:
 
 ```text
 Twinkle source
@@ -40,19 +35,20 @@ Twinkle source
 Boot compiler distribution:
 
 ```text
-boot/main.tw + boot/compiler/* + boot/lib/*
-  └─ the seed builds the compiler (round 1)
-       └─ that one builds the compiler, until nothing changes ─→ target/boot.wasm
-            └─ bundled with JS runtime ─→ target/twk
+src/main.tw + src/compiler/* + src/lib/*
+  └─ the seed builds the new compiler, on Node
+       └─ that one builds itself as a native program ─→ target/twk
+            └─ twk builds the compiler as Wasm ─→ target/boot.wasm
+                 └─ boot.wasm has to build a copy of itself, on Node
 ```
 
 Runtime / library inputs:
 
 ```text
-boot/prelude/*.tw + boot/stdlib/*.tw + boot/collector/*.tw (native programs only)
-  └─ generated into boot/lib/module/core_lib.tw for bootstrap loading
+src/prelude/*.tw + src/stdlib/*.tw + src/collector/*.tw (native programs only)
+  └─ generated into src/lib/module/core_lib.tw for bootstrap loading
 
-boot/compiler/codegen/runtime/* + bridge/runtime helpers
+src/compiler/codegen/runtime/* + bridge/runtime helpers
   └─ linked with user modules by the Wasm backend
 ```
 
@@ -71,39 +67,14 @@ not get there and pays nothing.
 
 `name_hints.tw` and `similar_names.tw` look for the name that was meant where one does not exist. Such a hint is always a question.
 
-`tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
+`src/tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
 
 ## Operational Model
-
-### Rust stage0 (`src/`)
-
-Stage0 exists to get the boot compiler running from a clean checkout. It should
-stay focused on build/check/bootstrap functionality and avoid accumulating
-product-facing features.
-
-Current stage0 CLI surface is intentionally smaller than the boot CLI:
-
-```text
-parse
-check
-lower
-lower-anf
-opt
-run
-build
-runtime-dump
-```
-
-The Rust LSP implementation has been removed; LSP support lives in the boot
-compiler.
-
-Longer-term direction: stage0 should become even smaller, ideally a compiler that
-can build Wasm artifacts without also acting as the normal Twinkle runner.
 
 ### Self-hosted CLI (`target/twk`)
 
 The self-hosted compiler is the user-facing compiler. Its CLI is defined in
-`boot/main.tw` and currently exposes:
+`src/main.tw` and currently exposes:
 
 ```text
 run
@@ -114,72 +85,96 @@ parse
 lsp
 ```
 
-`run`, `check`, `build`, `ir`, and LSP behavior should be implemented here first.
-Rust stage0 should only be updated when needed to keep bootstrapping possible or
-to preserve a useful reference implementation.
+`target/twk` is a native program. `tools/build/twk_on_node.sh` is the same compiler in `target/boot.wasm`, run by Node as `twk` from npm does it. It is
+for tests where a program has to run as Wasm.
+
+`run`, `check`, `build`, `ir`, and LSP behavior are implemented here.
 
 ### Bootstrap targets
 
 The Makefile is the source of truth for bootstrap orchestration:
 
 ```text
-make stage2       # rebuild target/boot.wasm, starting with the seed
-make bundle-cli   # rebuild target/boot.wasm, then build target/twk
-make check-stage0 # build it through the Rust stage0 too, and compare
-make pin-seed     # let builds start from the compiler of the current commit
+make bootstrap    # rebuild target/twk and target/boot.wasm, starting with the seed
+make build        # the same, and target/renderer.wasm for programs that run as Wasm
+make pin-seed VERSION=...   # let builds start from this release
 make playground   # build the playground assets using the boot payload
-make test         # Rust tests + boot compiler tests
+make test         # default tests (TEST=list shows the parts)
 ```
 
 ### Where a build starts
 
-A compiler in Twinkle needs a compiler to build it. There are two, and both lead to the same bytes:
+A compiler in Twinkle needs a compiler to build it. That is the **seed**: a released version of `@twinkle-lang/twinkle`, the package on npm.
+`tools/build/seed.pin` has its version, and the SHA-256 of the package.
 
-- **The seed**, for every normal build. It is the `boot.wasm` of an earlier commit, which was itself built through
-  stage0, on the same machine. `tools/seed.pin` has the commit and the SHA-256 of the seed. The seed is not in the
-  repository.
-- **stage0**, the Rust compiler, for `make boot-from-stage0`. It makes the seeds, and it is the independent check
-  that no compiler from a file is needed to build this one.
+`tools/build/self_host.sh` does the rest. It starts with the first compiler, and makes `target/twk` on the way:
 
-`tools/self_host.sh` does the rest for both: the first compiler builds the source, and each result builds it
-again, until a compiler writes a copy of itself. That one depends only on the source, and not on the compiler that
-was the first. `target/boot.wasm` is replaced only at the end.
+1. The first compiler builds the source, on Node. The result does what the source says, but its code is still written by the old code
+   generator.
+2. That one builds the source as the native `twk`, also on Node.
+3. `twk` builds the source as `boot.wasm`, which takes it a fraction of the time that Node needs.
+4. `boot.wasm` builds the source on Node, and has to write a copy of itself. So the result depends only on the source and not on the compiler
+   that was the first, and the compiler does the same natively and as Wasm.
 
-**The place of the seeds** is `~/.cache/twinkle/seeds` (or below `XDG_CACHE_HOME`; `TWINKLE_SEEDS` chooses another
-folder). All worktrees of a machine share it, and each seed has its checksum as its name. `tools/seed.py`
-compares the checksum each time. If the seed is missing or damaged, it is made: from a copy of the pinned commit,
-with `make boot-from-stage0`, which needs Rust. A result with another checksum than the pin is an error, and is
-not kept. Only one build at a time makes seeds, others wait for it. Seeds of older pins stay, for older
-branches; it is always safe to delete the folder.
+`target/twk` and `target/boot.wasm` are replaced only at the end.
 
-**A new pin** is needed when the source of the compiler uses something that the seed does not know: a feature of
-the language, or a module of the library, since a compiler only finds the library that it contains. The build then
-ends with a message that says so. Commit, run `make pin-seed`, which builds that commit through stage0, and commit
-`tools/seed.pin`. The best order is one in which every commit can be built from its own seed:
+**What a machine needs** for that: Python, Node with JSPI (26), and a C compiler. On a Mac that is the clang of `xcode-select --install`, elsewhere clang 21
+or later, or zig 0.17, which `tools/checks/native/install_zig.sh` puts into a folder. A build without one of them ends with what is missing. What
+the C compiler made stays in a store for all worktrees (`~/.cache/twinkle/native`), so a build only compiles
+the files that changed. After a change in the headers of the native runtime that is all of them.
 
-1. Teach the feature to the compiler, and to stage0 if it has to know it. Commit.
-2. `make pin-seed`, and commit the pin.
-3. Use the feature in `boot/`.
+**How the seed gets here.** `tools/build/seed.py` fetches the package once, as one file from `registry.npmjs.org`, and keeps it in
+`~/.cache/twinkle/seeds` (or below `XDG_CACHE_HOME`; `TWINKLE_SEEDS` chooses another folder). All worktrees of a machine share it, and after
+that a build needs no network. Nothing is installed, and npm is not used: each build unpacks the file into a folder of its own, and runs the
+compiler with the JavaScript that came with it, since the interface between the two changes from release to release. That is why the
+checksum is the one of the whole package. It is compared each time. A file with another checksum is an error, and is not kept. Without
+a network, the message says where to put the file by hand. Packages of older pins stay, for older branches; it is always safe to delete
+the folder.
 
-The pinned commit has to stay reachable, so a branch with a new pin is merged and not squashed or rebased. If two
-branches moved the pin, merge the rest with either pin, commit, and run `make pin-seed`.
+**What `src/` may use.** A feature of the language, or a module of the library, only once a released version knows it, since a compiler only
+finds the library that it contains. So a new feature goes this way:
 
-**What may not have an influence.** The same commit has to give the same bytes in each folder and on each system,
-or the checksum would mean nothing. So nothing in the source may depend on what else is on the machine. An
-example: `boot/lib/module/core_lib.tw`, which contains the library, was once formatted only if `target/twk` was
+1. Teach it to the compiler. The sources in `src/` do not use it. Only tests may, which the new compiler runs, but not `src/tests/gen_bridge_wasm.tw`, which
+   the seed runs.
+2. [Release](#a-release) a version with it, which then becomes the seed.
+3. Use the feature in `src/`.
+
+A build that starts with a version that is too old ends with a message that says so. If two branches moved the pin, the newer version is the right one.
+
+**What may not have an influence.** The same commit gives the same bytes in each folder and on each system, whatever compiler it
+started with. So nothing in the source may depend on what else is on the machine. An
+example: `src/lib/module/core_lib.tw`, which contains the library, was once formatted only if `target/twk` was
 there. The compiler has the lines of its source in its debug info, and so there were two of each compiler. Now
-`tools/generate_core_lib.py` writes the file as the formatter would.
+`tools/build/generate_core_lib.py` writes the file as the formatter would.
 
-`make check-stage0` belongs before each merge into `main`, and CI does it there. Without it nobody would notice
-that stage0 can no longer build the compiler, until the next seed is needed.
+### A release
+
+The package is the seed of all later commits, so the order matters:
+
+1. Set the new version in `tools/build/npm/package.json` and commit. `make build` puts that number into the compiler.
+2. `make test`.
+3. `make npm-publish`, after `npm login`. `make npm-pack` makes the same file without publishing it, as `target/npm/twinkle-lang-twinkle-VERSION.tgz`.
+4. `make pin-seed VERSION=...` fetches what was published, and writes its version and checksum into `tools/build/seed.pin`. `make build` shows that it
+   builds the source. Commit.
+5. Push `main`. Not earlier: on GitHub, and on every other machine, a build fetches the pinned version from npm.
+
+A commit before the release can already be pinned to a package from `make npm-pack`, which is then only on the machine that made it. That package
+comes from an earlier commit than the published one, so its checksum is another one, and step 4 is needed in any case. To pin it, put it where a
+registry has it, and name that folder:
+
+```bash
+mkdir -p /tmp/npm/@twinkle-lang/twinkle/-
+cp target/npm/twinkle-lang-twinkle-0.24.0.tgz /tmp/npm/@twinkle-lang/twinkle/-/twinkle-0.24.0.tgz
+TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
+```
 
 ---
 
 ## Design Principles
 
 1. **Boot compiler is canonical**
-   Implement new compiler behavior in `boot/` first. Treat Rust stage0 as a
-   bootstrap/reference path, not the product compiler.
+   Implement new compiler behavior in `src/`. There is no separate Rust
+   compiler to keep in step; builds start from the released seed.
 
 2. **Pure compiler core**
    Keep compiler stages as pure transformations over in-memory values; isolate
@@ -201,7 +196,7 @@ that stage0 can no longer build the compiler, until the next seed is needed.
    runtime structures, not assumptions about host-level immutable arrays/maps.
 
 7. **Incremental self-hosting**
-   Keep `boot/` continuously bootstrap-able from stage0 (`make check-stage0`) and verify
+   Keep `src/` continuously bootstrap-able from the released seed and verify
    the boot-compiled fixed point in every build.
 
 8. **Shared helper boundaries**
@@ -217,29 +212,17 @@ that stage0 can no longer build the compiler, until the next seed is needed.
 
 ```text
 twinkle/
-  boot/                   # self-hosted compiler and user-facing CLI
+  src/                   # self-hosted compiler and user-facing CLI
     main.tw               # boot CLI entry
     commands/             # run/check/build/ir/parse/lsp commands
     compiler/             # lexer/parser/resolver/checker/IR/opt/codegen
     lib/                  # compiler support libs, argparse, LSP, source utils
     tests/                # boot compiler tests
 
-  src/                    # Rust stage0 bootstrap compiler
-    main.rs               # stage0 CLI entry
-    cli/                  # stage0 commands
-    syntax/               # lexer, parser, AST, spans, pretty-printer
-    types/                # check/resolve/patterns/type env
-    ir/                   # Core IR, monomorphization, ANF lowering
-    opt/                  # optimization pipeline/passes
-    codegen/              # backend planning and WAT/Wasm emission
-    runtime/              # runtime modules (arr/dict/str/core/types)
-    wasm/                 # linker/runtime IR emit
-
-  boot/prelude/           # auto-imported language APIs
-  boot/stdlib/            # @std modules
+  src/prelude/           # auto-imported language APIs
+  src/stdlib/            # @std modules
   playground/             # browser playground
   tree-sitter-twinkle/    # syntax grammar and highlighting queries
-  tools/                  # JS runtime, Deno bundling, generators
-  tests/                  # Rust stage0 tests
+  tools/                  # JS runtime, native runtime, build scripts, generators
   docs/                   # spec, design notes, internals, plans
 ```

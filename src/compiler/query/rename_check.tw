@@ -1,0 +1,883 @@
+//! Whether a rename is safe: that all uses of the symbol are known, and that every name
+//! means the same afterwards.
+//!
+//! The second is not decided by rules about scopes. The changed text is analyzed like any
+//! other, and each use of the old and of the new name in it is compared with what it meant
+//! before. So whatever can hide, capture or clash is found, also what nobody thought of here.
+//! Rules only find the clashes that change no use and are no error.
+
+use compiler.ast.{Module}
+use compiler.contracts.{is_method_of_contract}
+use compiler.imports
+use compiler.lexer
+use compiler.query.cache
+use compiler.query.check_again
+use compiler.query.edit_check
+use compiler.query.edit_check.{ChangedFile, FileEdit, Program, first_line, line_of, path_of_uri}
+use compiler.query.occurrences as occ
+use compiler.query.semantic
+use compiler.resolver.{OwnMethod}
+use compiler.tokens.{Token}
+use lib.source.diagnostics.{has_errors}
+
+/// What to rename in which program. `file` is the canonical path of the file with the cursor.
+/// `is_alias` says that the name is one that an import of the file gives with `as`.
+pub type Rename = .{
+  target: occ.Occurrence,
+  new_name: String,
+  is_alias: Bool,
+  file: String,
+  program: Program,
+}
+
+/// `reason` says why the rename is refused.
+pub type CheckResult = .{ cache: cache.Store, reason: String? }
+
+fn refused(store: cache.Store, reason: String) CheckResult {
+  .{ cache: store, reason: .Some(reason) }
+}
+
+fn accepted(store: cache.Store) CheckResult {
+  .{ cache: store, reason: .None }
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn old_name(r: Rename) String {
+  r.target.name
+}
+
+fn is_core(path: String) Bool {
+  path.contains("/__twinkle_core/")
+}
+
+// The module that declares a symbol which has a name in more than one scope.
+fn module_of(key: occ.SymbolKey) String? {
+  case key {
+    .Function(m, _) => .Some(m),
+    .Parameter(m, _, _) => .Some(m),
+    .ModuleValue(m, _) => .Some(m),
+    .TypeDef(m, _) => .Some(m),
+    .Field(m, _, _) => .Some(m),
+    .Variant(m, _, _) => .Some(m),
+    .Local(_, _) => .None,
+    .TypeParam(_, _) => .None,
+    .ModuleAlias(_, _) => .None,
+    .ExternNamespace(_) => .None,
+  }
+}
+
+fn enclosing_item(module: Module, offset: Int) Int? {
+  for item, i in module.items {
+    if item.item_span().contains(offset) {
+      return .Some(i)
+    }
+  }
+
+  .None
+}
+
+// ── Uses that nobody knows ──────────────────────────────────────────
+/// Refuse if a file that can use the symbol has its name somewhere, and errors keep the
+/// analysis from telling what the name means there.
+pub fn check_uses(r: Rename, store: cache.Store) CheckResult {
+  // What the uses of a local are does not depend on types.
+  if module_of(r.target.symbol_key).is_none()
+    and store
+      .latest_parsed(r.file)
+      .map(fn(parsed) { !has_errors(parsed.diagnostics) })
+      .unwrap_or(false) {
+    return accepted(store)
+  }
+
+  owner := if r.is_alias {
+    r.file
+  } else {
+    module_of(r.target.symbol_key).unwrap_or(r.file)
+  }
+  provides := r.is_contract_method(store)
+  is_own := r.is_alias or !provides and !can_be_used_elsewhere(store, r.target.symbol_key)
+  pending := if is_own {
+    [owner]
+  } else {
+    store.parsed.keys().concat(r.program.open_paths())
+  }
+  seen: Dict<String, Bool> = Dict.new()
+
+  // An error in one file can keep others from being looked at, or even from being read.
+  for pending.len() > 0 {
+    batch := pending
+    pending = []
+
+    for path in batch {
+      if seen.has(path) or is_core(path) {
+        continue
+      }
+
+      seen[path] = true
+      has_syntax_error := store
+        .latest_parsed(path)
+        .map(fn(parsed) { has_errors(parsed.diagnostics) })
+        .unwrap_or(false)
+
+      if !has_syntax_error and !store.is_checked(path) {
+        store = r.program.analyze(store, path).cache
+      }
+
+      if !is_own and !has_no_errors(store, path) {
+        pending = .concat(r.imports_of(store, path))
+      }
+    }
+  }
+
+  // The first one gives the message, so it should not depend on what was looked at before.
+  for path in seen.keys().sort() {
+    parsed := case store.latest_parsed(path) {
+      .Some(found) => found,
+      .None => continue,
+    }
+
+    if has_no_errors(store, path) {
+      continue
+    }
+
+    // Syntax uses the method of a contract without its name.
+    is_hidden := provides and !store.is_checked(path)
+
+    if !is_hidden
+      and (!parsed.source.contains(r.old_name()) or !r.has_unknown_use(store, parsed, path)) {
+      continue
+    }
+
+    shown := "`${r.program.shown_path(path)}`"
+    way: String? = if path == owner {
+      .Some("${shown} ${r.problem(store, path)}")
+    } else {
+      r
+        .way_to(store, path, owner)
+        .map(fn(found) {
+          case found {
+            .Imports => "${shown} imports it and ${r.problem(store, path)}",
+            .Reaches => "${shown} can use it and ${r.problem(store, path)}",
+            .Unsure(at) => "${shown} may use it, as `${r.program.shown_path(at)}` has an import that cannot be resolved",
+          }
+        })
+    }
+
+    case way {
+      .Some(reason) => return refused(store, "Can't rename `${r.old_name()}`: ${reason}"),
+      .None => {},
+    }
+  }
+
+  accepted(store)
+}
+
+// Whether a file has a current result without errors.
+fn has_no_errors(store: cache.Store, path: String) Bool {
+  store.is_checked(path)
+    and store
+      .typed_of_parsed(path)
+      .map(fn(typed) { !has_errors(typed.diagnostics) })
+      .unwrap_or(true)
+}
+
+// Fields and variants of a private type count too: another file can have a value of the type.
+fn can_be_used_elsewhere(store: cache.Store, key: occ.SymbolKey) Bool {
+  (module, name) := case key {
+    .Function(m, n) => (m, n),
+    .Parameter(m, function, _) => (m, function),
+    .ModuleValue(m, n) => (m, n),
+    .TypeDef(m, n) => (m, n),
+    .Field(_, _, _) => return true,
+    .Variant(_, _, _) => return true,
+    _ => return false,
+  }
+
+  case store.latest_parsed(module) {
+    .Some(parsed) => parsed.module.declared(name) != .Private,
+    .None => true,
+  }
+}
+
+fn imports_of(r: Rename, store: cache.Store, path: String) Vector<String> {
+  plan := store
+    .latest_parsed(path)
+    .map(fn(parsed) {
+      imports.plan_dependencies_with_exists(
+        parsed.module,
+        path,
+        r.program.project_root,
+        fn(_) { true },
+      )
+    })
+
+  case plan {
+    .Some(.Ok(found)) => collect dep in found.dependencies {
+      if dep.kind != .Import {
+        continue
+      }
+
+      dep.canonical_path
+    },
+    _ => [],
+  }
+}
+
+/// How a file can get at a symbol of another: it imports that itself, or through others, or
+/// a file that it gets at has an import that says nothing.
+type Way = { Imports, Reaches, Unsure(String) }
+
+fn way_to(r: Rename, store: cache.Store, from: String, to: String) Way? {
+  seen: Dict<String, Bool> = Dict.new()
+  pending := [from]
+  unsure: Way? = .None
+
+  for pending.len() > 0 {
+    batch := pending
+    pending = []
+
+    for path in batch {
+      if seen.has(path) {
+        continue
+      }
+
+      seen[path] = true
+      deps := r.imports_of(store, path)
+
+      if deps.contains(to) {
+        return .Some(
+          if path == from {
+            .Imports
+          } else {
+            .Reaches
+          },
+        )
+      }
+
+      if unsure.is_none() and has_broken_import(store, path, deps) {
+        unsure = .Some(.Unsure(path))
+      }
+
+      pending = .concat(deps)
+    }
+  }
+
+  unsure
+}
+
+// Whether an import of the file is only half written, or `deps` has a file that does not exist.
+fn has_broken_import(store: cache.Store, path: String, deps: Vector<String>) Bool {
+  deps.any(fn(dep) { !is_core(dep) and store.latest_parsed(dep).is_none() })
+    or store
+      .latest_parsed(path)
+      .map(fn(parsed) {
+        parsed.module.items.any(fn(item) {
+          case item {
+            .ErrorItem(span) => lexer.lex(parsed.source.slice(span.start(), span.end()), 0).value
+              .get(0)
+              .map(fn(token) { token.kind == .Use })
+              .unwrap_or(false),
+            _ => false,
+          }
+        })
+      })
+      .unwrap_or(false)
+}
+
+// Whether the old name is somewhere in the file without anything that says what it means, where
+// it could mean the symbol.
+fn has_unknown_use(r: Rename, store: cache.Store, parsed: cache.ParsedModule, path: String) Bool {
+  index := case semantic.occurrences_of(store, path) {
+    .Some(found) => found,
+    .None => return true,
+  }
+  is_typed := store.is_checked(path)
+
+  // A shorthand says only what its value is, if there are no types.
+  is_member := case r.target.symbol_key {
+    .Field(_, _, _) => true,
+    .Parameter(_, _, _) => true,
+    _ => false,
+  }
+  known: Dict<Int, Bool> = Dict.new()
+
+  for site in index.occurrences {
+    if site.name == r.old_name()
+      and !is_unresolved(site) and (is_typed or !is_member or site.role != .Shorthand) {
+      known[site.span.start()] = true
+    }
+  }
+
+  (first, end) := r.region(parsed, path)
+  toks := lexer.lex(parsed.source, 0).value
+
+  for token, i in toks {
+    if token.kind != .Ident
+      or token.text != r.old_name()
+      or known.has(token.span.start())
+      or token.span.start() < first
+      or token.span.start() >= end
+      or is_module_path(parsed.module, token.span.start()) {
+      continue
+    }
+
+    if r.can_mean_target(parsed.module, toks, i, path) {
+      return true
+    }
+  }
+
+  false
+}
+
+// A symbol of its own file cannot be meant where only a field or method can stand, nor a parameter outside of its function
+// where no call can name it.
+fn can_mean_target(r: Rename, module: Module, toks: Vector<Token>, i: Int, path: String) Bool {
+  is_plain := case r.target.symbol_key {
+    .Parameter(m, function, _) => {
+      if names_argument(toks, i) {
+        return true
+      }
+
+      is_inside := module.items.any(fn(item) { item.declared_names().contains(function)
+        and item.item_span().contains(toks[i].span.start()) })
+
+      if m != path or !is_inside {
+        return false
+      }
+
+      true
+    },
+    .Local(_, _) => true,
+    .TypeParam(_, _) => true,
+    .ModuleValue(m, _) => m == path,
+    _ => false,
+  }
+
+  if !is_plain or i == 0 {
+    return true
+  }
+
+  before := toks[i - 1].kind
+  is_label := toks[i + 1].kind == .Colon and (before == .LBrace or before == .Comma)
+  before != .Dot and !is_label
+}
+
+// Whether the token is the name of an argument, as far as the text tells.
+fn names_argument(toks: Vector<Token>, i: Int) Bool {
+  if i == 0 or toks[i + 1].kind != .Colon {
+    return false
+  }
+
+  // Back to the parenthesis or brace around it.
+  depth := 0
+
+  at := i - 1
+
+  for at >= 0 {
+    case toks[at].kind {
+      .RParen => depth = .inc(),
+      .RBracket => depth = .inc(),
+      .RBrace => depth = .inc(),
+      .LParen => {
+        if depth == 0 {
+          return true
+        }
+
+        depth = .dec()
+      },
+      .LBracket => depth = .dec(),
+      .LBrace => depth = .dec(),
+      _ => {},
+    }
+
+    if depth < 0 {
+      return false
+    }
+
+    at = .dec()
+  }
+
+  false
+}
+
+// Where in the file the symbol can be used: for a local, from the start of its function to the
+// next item that is no statement: after a stray `}`, the rest of the function is at top level.
+fn region(r: Rename, parsed: cache.ParsedModule, path: String) (Int, Int) {
+  whole := (0, parsed.source.len() + 1)
+
+  case r.target.symbol_key {
+    .Local(_, _) => {},
+    .TypeParam(_, _) => {},
+    _ => return whole,
+  }
+
+  if path != r.file {
+    return whole
+  }
+
+  at := case enclosing_item(parsed.module, r.target.span.start()) {
+    .Some(i) => i,
+    .None => return whole,
+  }
+  end := whole._1
+
+  for item in parsed.module.items.slice(at + 1, parsed.module.items.len()) {
+    case item {
+      .ErrorItem(_) => {},
+      .Stmt(_) => {},
+      _ => {
+        end = item.item_span().start()
+        break
+      },
+    }
+  }
+
+  (parsed.module.items[at].item_span().start(), end)
+}
+
+fn is_unresolved(site: occ.Occurrence) Bool {
+  case site.symbol_key {
+    .Field(_, "", _) => true,
+    .Variant(_, "", _) => true,
+    _ => false,
+  }
+}
+
+// Whether the place is in the path of a `use`, as `foo.bar` in `use foo.bar.{x}`.
+fn is_module_path(module: Module, offset: Int) Bool {
+  module.items.any(fn(item) {
+    case item {
+      .Use(decl) => decl.span.contains(offset)
+        and !decl.items.unwrap_or([]).any(fn(it) { it.parts()._2.contains(offset) }),
+      _ => false,
+    }
+  })
+}
+
+// What is wrong with a file, to go after its name.
+fn problem(r: Rename, store: cache.Store, path: String) String {
+  errors := r.program.analyze(store, path).diagnostics.filter(fn(d) { d.severity == .Error })
+  own := errors.find(fn(d) { r.program.canonical(path_of_uri(d.uri)) == path })
+  d := case own.or_else(fn() { errors.get(0) }) {
+    .Some(found) => found,
+    .None => return "cannot be checked",
+  }
+  text := if d.stage == "parse" {
+    "has a syntax error"
+  } else {
+    "has an error: ${first_line(d)}"
+  }
+
+  if own.is_some() {
+    text
+  } else {
+    "cannot be checked, because `${r.program.shown_path(path_of_uri(d.uri))}` ${text}"
+  }
+}
+
+// ── Names that would mean something else ────────────────────────────
+/// Refuse if a name would mean something else after the `edits`, or if two things would get the
+/// same name that cannot.
+pub fn check_names(r: Rename, store: cache.Store, edits: Vector<FileEdit>) CheckResult {
+  prefix := "Can't rename `${r.old_name()}` to `${r.new_name}`: "
+  files := r.program.changed_files(store, edits)
+
+  case r.taken_in_module(store) {
+    .Some(reason) => return refused(store, prefix.concat(reason)),
+    .None => {},
+  }
+
+  provides := r.is_contract_method(store) or r.becomes_contract_method(store)
+  is_type := r.target.kind == .Type or r.target.kind == .TypeParameter
+  is_known_type := is_type
+    and store
+      .typed_of_parsed(r.file)
+      .map(fn(typed) { typed.env.has_type(r.new_name) })
+      .unwrap_or(false)
+
+  if !provides and !is_known_type and !files.any(fn(f) { f.source.contains(r.new_name) }) {
+    return accepted(store)
+  }
+
+  // Another file can need what the changed ones declare only if it has the name, but a contract
+  // is used without one.
+  paths := files.map(fn(f) { f.path })
+  starts := if files.len() == 1 and !provides {
+    paths
+  } else {
+    r.program.all_starts(paths)
+  }
+
+  before := r.program.analyze_all(store, starts)
+  after := r.program.with_changes(files).analyze_all(store, starts)
+  store = before.cache
+
+  for file in files {
+    if store.is_checked(file.path) != after.cache.is_checked(file.path) {
+      continue
+    }
+
+    indexes := (
+      semantic.occurrences_of(store, file.path),
+      semantic.occurrences_of(after.cache, file.path),
+    )
+
+    case indexes {
+      (.Some(old), .Some(new)) => case r.first_change(file, old, new) {
+        .Some(change) => return refused(
+          store,
+          prefix.concat(r.describe_change(store, file, old, change)),
+        ),
+        .None => {},
+      },
+      _ => {},
+    }
+  }
+
+  case edit_check.new_errors(files, before.errors, after.errors).get(0) {
+    .Some(found) => return refused(store, prefix.concat(r.program.describe(found))),
+    .None => {},
+  }
+
+  if provides {
+    case r.changed_loop(store, after.cache) {
+      .Some(text) => return refused(store, prefix.concat(text)),
+      .None => {},
+    }
+  }
+
+  accepted(store)
+}
+
+// ── Comparison ──────────────────────────────────────────────────────
+/// A place where a name has another meaning than before. Either can have none.
+type Change = .{ old: occ.Occurrence?, new: occ.Occurrence? }
+
+// Only the places of the two names are looked at: everything else depends on them.
+fn first_change(r: Rename, file: ChangedFile, old: occ.OccurrenceIndex, new: occ.OccurrenceIndex) Change? {
+  found: Dict<Int, Vector<occ.Occurrence>> = Dict.new()
+
+  for site in new.occurrences {
+    if r.has_name(site) {
+      found[site.span.start()] = .unwrap_or([]).append(site)
+    }
+  }
+
+  expected: Dict<Int, Vector<String>> = Dict.new()
+
+  for site in old.occurrences {
+    if !r.has_name(site) {
+      continue
+    }
+
+    place := r.new_place(file, site)
+    key := r.renamed_key(site.symbol_key).encode_symbol_key()
+    here := found[place].unwrap_or([])
+    expected[place] = .unwrap_or([]).append(key)
+
+    if !here.any(fn(other) { other.symbol_key.encode_symbol_key() == key }) {
+      return .Some(.{ old: .Some(site), new: here.get(0) })
+    }
+  }
+
+  for site in new.occurrences {
+    if r.has_name(site)
+      and !expected[site.span.start()].unwrap_or([]).contains(site.symbol_key.encode_symbol_key()) {
+      return .Some(.{ old: .None, new: .Some(site) })
+    }
+  }
+
+  .None
+}
+
+fn has_name(r: Rename, site: occ.Occurrence) Bool {
+  site.name == r.old_name() or site.name == r.new_name
+}
+
+// Where the name of `site` is after the edits. An edit of `.{ name }` puts the field first.
+fn new_place(r: Rename, file: ChangedFile, site: occ.Occurrence) Int {
+  place := site.span.start()
+
+  for edit in file.edits {
+    if edit.span.start() >= site.span.start() {
+      if edit.span.start() == site.span.start() and site.role == .Shorthand {
+        place = place + edit.new_text.len() - last_name(edit).len()
+      }
+
+      break
+    }
+
+    place = place + edit.new_text.len() - edit.span.len()
+  }
+
+  place
+}
+
+// The value in `field: value`.
+fn last_name(edit: FileEdit) String {
+  parts := edit.new_text.split(": ")
+  parts[parts.len() - 1]
+}
+
+// The symbol after the rename. The members of a type have its name in theirs, and the parameters that of their function.
+fn renamed_key(r: Rename, key: occ.SymbolKey) occ.SymbolKey {
+  if r.is_alias {
+    return key
+  }
+
+  target := r.target.symbol_key
+
+  if key.encode_symbol_key() == target.encode_symbol_key() {
+    return case key {
+      .Function(m, _) => .Function(m, r.new_name),
+      .Parameter(m, f, _) => .Parameter(m, f, r.new_name),
+      .ModuleValue(m, _) => .ModuleValue(m, r.new_name),
+      .TypeDef(m, _) => .TypeDef(m, r.new_name),
+      .Field(m, t, _) => .Field(m, t, r.new_name),
+      .Variant(m, t, _) => .Variant(m, t, r.new_name),
+      _ => key,
+    }
+  }
+
+  case (target, key) {
+    (.Function(m, f), .Parameter(km, kf, p)) => if m == km and f == kf {
+      .Parameter(m, r.new_name, p)
+    } else {
+      key
+    },
+    (.TypeDef(m, t), .Field(km, kt, f)) => if m == km and t == kt {
+      .Field(m, r.new_name, f)
+    } else {
+      key
+    },
+    (.TypeDef(m, t), .Variant(km, kt, v)) => if m == km and t == kt {
+      .Variant(m, r.new_name, v)
+    } else {
+      key
+    },
+    _ => key,
+  }
+}
+
+fn describe_change(
+  r: Rename,
+  store: cache.Store,
+  file: ChangedFile,
+  old: occ.OccurrenceIndex,
+  change: Change,
+) String {
+  target := r.target.symbol_key.encode_symbol_key()
+
+  // What already has the new name: it takes over a use of the symbol, or loses one to it.
+  in_the_way := case change.old {
+    .Some(site) => if site.symbol_key.encode_symbol_key() == target {
+      change.new
+    } else {
+      .Some(site)
+    },
+    .None => .None,
+  }
+
+  case in_the_way.and_then(fn(site) { r.describe(store, file, old, site.symbol_key) }) {
+    .Some(text) => "`${r.new_name}` is already ${text}",
+    .None => {
+      (source, place) := case change.old {
+        .Some(site) => (file.source, site.span.start()),
+        .None => (file.changed_text(), change.new.map(fn(site) { site.span.start() }).unwrap_or(0)),
+      }
+      "`${change.name_at(r.new_name)}` in `${r.program.shown_path(file.path)}`, line ${line_of(
+        source,
+        place,
+      )}, would mean something else"
+    },
+  }
+}
+
+fn name_at(change: Change, fallback: String) String {
+  change.old.or_else(fn() { change.new }).map(fn(site) { site.name }).unwrap_or(fallback)
+}
+
+// "a parameter of `f`". None if it is not known.
+fn describe(
+  r: Rename,
+  store: cache.Store,
+  file: ChangedFile,
+  index: occ.OccurrenceIndex,
+  key: occ.SymbolKey,
+) String? {
+  in_file := if file.path == r.file {
+    ""
+  } else {
+    " in `${r.program.shown_path(file.path)}`"
+  }
+
+  case key {
+    .Function(m, _) => .Some("a function ${r.of_module(m)}"),
+    .Parameter(_, f, _) => .Some("a parameter of `${f}`${in_file}"),
+    .ModuleValue(m, _) => .Some("a top-level variable ${r.of_module(m)}"),
+    .TypeDef(m, _) => .Some("a type ${r.of_module(m)}"),
+    .Field(_, t, _) => .Some("a field of `${t}`"),
+    .Variant(_, t, _) => .Some("a variant of `${t}`"),
+    .ExternNamespace(_) => .Some("a module that `${r.program.shown_path(file.path)}` uses"),
+    .ModuleAlias(_, _) => .Some("a module that `${r.program.shown_path(file.path)}` uses"),
+    _ => {
+      enc := key.encode_symbol_key()
+      def := try index.symbols.find(fn(d) { d.key.encode_symbol_key() == enc })
+      span := try def.declaration_span
+      what := case def.kind {
+        .Parameter => "a parameter",
+        .TypeParameter => "a type parameter",
+        _ => "a local variable",
+      }
+      module := (try store.latest_parsed(file.path)).module
+      item := module.items[try enclosing_item(module, span.start())]
+
+      case item {
+        .Function(decl) => .Some("${what} of `${decl.name}`${in_file}"),
+        .Type(decl) => .Some("${what} of `${decl.name}`${in_file}"),
+        _ => .Some("${what} in line ${line_of(file.source, span.start())}${in_file}"),
+      }
+    },
+  }
+}
+
+fn of_module(r: Rename, path: String) String {
+  if path == "" or is_core(path) {
+    "of the standard library"
+  } else {
+    "of `${r.program.shown_path(path)}`"
+  }
+}
+
+// ── Clashes in a declaration ────────────────────────────────────────
+// What a rename of the declaration breaks although no use changes and nothing is an error.
+fn taken_in_module(r: Rename, store: cache.Store) String? {
+  if r.is_alias {
+    return .None
+  }
+
+  case r.target.symbol_key {
+    // Only the name of an extern function has a dot.
+    .Function(path, name) => if name.contains(".") {
+      .Some("`${r.old_name()}` is the name that the host gives this function")
+    } else {
+      r.changed_rule(store).or_else(fn() { r.value_named(store, path) })
+    },
+    .ModuleValue(path, _) => r.value_named(store, path),
+    _ => .None,
+  }
+}
+
+// Without a method `eq`, `==` compares the fields, and without a `to_string` a text shows them.
+fn changed_rule(r: Rename, store: cache.Store) String? {
+  method := try r.own_method(store)
+  names := [method.name, r.new_name]
+
+  cond {
+    names.contains("eq") => .Some("`==` compares two `${method.type_name}` with the method `eq`"),
+    names.contains("to_string") => .Some(
+      "the method `to_string` makes the text of a `${method.type_name}`",
+    ),
+    _ => .None,
+  }
+}
+
+// Functions and top-level variables share their names.
+fn value_named(r: Rename, store: cache.Store, path: String) String? {
+  module := (try store.latest_parsed(path)).module
+
+  is_function := module.items.any(fn(item) {
+    case item {
+      .Function(decl) => decl.name == r.new_name,
+      _ => false,
+    }
+  })
+
+  if is_function {
+    return .Some("`${r.new_name}` is already a function ${r.of_module(path)}")
+  }
+
+  is_bound := module.items.any(fn(item) {
+    case item {
+      .Stmt(stmt) => stmt.bound_names().contains(r.new_name),
+      _ => false,
+    }
+  })
+
+  if is_bound {
+    .Some("`${r.new_name}` is already a top-level variable ${r.of_module(path)}")
+  } else {
+    .None
+  }
+}
+
+// The method that the symbol is, if it is one.
+fn own_method(r: Rename, store: cache.Store) OwnMethod? {
+  (path, name) := case r.target.symbol_key {
+    .Function(m, n) => (m, n),
+    _ => return .None,
+  }
+
+  if r.is_alias {
+    return .None
+  }
+
+  parsed := try store.latest_parsed(path)
+  typed := try check_again.typed_of_parsed(store, path)
+  typed.env.own_methods(parsed.module).find(fn(m) { m.name == name })
+}
+
+// Whether the symbol can be what makes a type work with syntax, as `to_string` does with
+// interpolation. Such uses do not have its name.
+fn is_contract_method(r: Rename, store: cache.Store) Bool {
+  r.own_method(store).map(fn(method) { is_method_of_contract(method.name) }).unwrap_or(false)
+}
+
+// Whether the new name can make a type work with syntax. That needs no use of the name either.
+fn becomes_contract_method(r: Rename, store: cache.Store) Bool {
+  is_method_of_contract(r.new_name) and r.own_method(store).is_some()
+}
+
+// A loop over a type with `at` and `iter` goes by `at`. If a rename changes which of them there
+// are, the loop still works but can do something else, and neither a name nor an error shows it.
+fn changed_loop(r: Rename, before: cache.Store, after: cache.Store) String? {
+  for path in before.parsed.keys() {
+    // The same check of the same text.
+    if before.is_right(path)
+      and after.is_right(path)
+      and before.last_published(path).map(fn(p) { p.key })
+      == after.last_published(path).map(fn(p) { p.key }) {
+      continue
+    }
+
+    old := case check_again.typed_of_parsed(before, path) {
+      .Some(typed) => typed.iterable_lowering,
+      .None => continue,
+    }
+    new := case check_again.typed_of_parsed(after, path) {
+      .Some(typed) => typed.iterable_lowering,
+      .None => continue,
+    }
+
+    // The ids of the expressions follow their order, but an edit can add expressions.
+    new_ids := new.keys().sort()
+
+    for id, i in old.keys().sort() {
+      kinds := (
+        old[id].map(fn(info) { info.kind }),
+        new_ids.get(i).and_then(fn(n) { new[n] }).map(fn(info) { info.kind }),
+      )
+      change := case kinds {
+        (.Some(.IndexReadContract), .Some(.IntoIteratorContract)) => "`iter` instead of `at`",
+        (.Some(.IntoIteratorContract), .Some(.IndexReadContract)) => "`at` instead of `iter`",
+        _ => continue,
+      }
+      parsed := try before.latest_parsed(path)
+      start := parsed.module.expr_starts()[id].unwrap_or(0)
+      line := line_of(parsed.source, start)
+      return .Some("the loop in `${r.program.shown_path(path)}`, line ${line}, would use ${change}")
+    }
+  }
+
+  .None
+}

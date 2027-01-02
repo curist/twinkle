@@ -1,0 +1,9 @@
+fn f() Int {
+  case (3, 4) {
+    (a, b) => a * 10 + b,
+  }
+}
+r := f()
+if r != 34 {
+  error("mismatch")
+}

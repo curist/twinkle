@@ -4,27 +4,24 @@
 replaced or answered by [runtime-uniqueness.md](runtime-uniqueness.md). Task 6 is to be looked at again, and 38 is open. [correctness-round-notes.md](correctness-round-notes.md) lists what changed for
 users and what is left.
 
-**Specs:** [review-bench-live-bugs.md](review-bench-live-bugs.md),
+**Specs:** review-bench-live-bugs.md (removed; in git history),
 [param-sourced-thaw-followups.md](archive/param-sourced-thaw-followups.md),
 [inplace-pattern-coverage.md](archive/inplace-pattern-coverage.md).
 
 ## Global Constraints
 
 - Test-driven: write the failing test, record its failing output, then fix.
-- The boot compiler in `boot/` is primary. Change Rust stage0 in `src/` only when
+- The boot compiler in `src/` is primary. Change Rust stage0 in `src/` only when
   bootstrap or correctness parity requires it.
 - A value that anyone else can still see must never change. Soundness beats speed.
-- Run heavy verification one command at a time: `make bundle-cli` (must reach the
+- Run heavy verification one command at a time: `make build` (must reach the
   stage3 == stage4 fixed point), `make boot-test`, then `cargo test --release` for
   tasks that touch stage0 or emitted code.
 - Run `target/twk fmt` on each edited `.tw` file and `target/twk lint` on its entry.
 - Comments and file names describe intent, never task numbers or progress.
 - Commit messages: imperative subject, body explaining what and why, no counts.
 
-## Order
-
-Tasks keep their numbers as new work is found. Run them as 1, 7, 9, 3, 13, 12, 16, 17,
-18, 20, 21, 22, 23, 24, 25, 27, 11, 28, 29, 30, 34, 33, 19, 37, 35, 36, 10, 14, 26, 2, 32, 8, 39, 40, 41.
+## What became of the tasks
 
 The in-place work (4, 5, 6) and the slowdowns (15, 31, 38) waited for
 [runtime-uniqueness.md](runtime-uniqueness.md), which was adopted on 2026-12-26 and deleted the ownership
@@ -138,7 +135,7 @@ value. Reconstruction helpers such as `P.{ a: p.a, n: p.n + k }` fail the same w
 - Pin the getter, reconstruction, branch and loop forms with printed values, and
   assert that the callee summary publishes the shared field.
 - Trace where the projected field's origin is lost, starting from
-  `summarize_seeded` and `transfer_summarized_call` in `boot/compiler/ownership.tw`.
+  `summarize_seeded` and `transfer_summarized_call` in `src/compiler/ownership.tw`.
   A return field that originates from a parameter without a proven move must
   demote that field at the caller.
 - Existing positive in-place fixtures keep their output. Compare self-build time.
@@ -150,7 +147,7 @@ callers read that silence as "not shared". The same gap covered fields stored in
 closure, cell or container, parameters handed back in two places, and parameters
 stored into another record.
 
-`boot/compiler/param_shares.tw` now computes, for each function, which parts of its
+`src/compiler/param_shares.tw` now computes, for each function, which parts of its
 parameters the result or an escape may still alias. It only ever adds aliases, so a
 missing proof can no longer pass for a missing alias. Callers demote exactly those
 regions, and keep in-place updates after helpers that share nothing. When a function
@@ -255,7 +252,7 @@ common to both paths.
 
 This task adds tests only. Fix wrong output it finds, but do not extend the analysis.
 
-**Outcome.** `make fuzz` runs the generators of `tools/program_fuzz`: updates of shared values,
+**Outcome.** `make fuzz` runs the generators of `tools/fuzz/programs`: updates of shared values,
 closures, order of evaluation, early exits, inference, modules, equality and tasks. Each compares
 what a program prints, its error or its rejection with an independent model or an equivalent
 program, and each finds a known bug in an older build. They found one more, now fixed: in an
@@ -372,7 +369,7 @@ must take its next leaf from a trie with uneven node sizes.
 - Check `drop_last`, `append`, `set_at`, `get`, iteration and `slice` in random
   sequences on concatenated and sliced vectors against a plain list, around lengths 0,
   1, 31 to 33, 63 to 65 and 1023 to 1057, for each element family.
-- Fix the runtime operation in `boot/compiler/codegen/runtime/arr.tw`. Report whether
+- Fix the runtime operation in `src/compiler/codegen/runtime/arr.tw`. Report whether
   stage0's copy has the same defect.
 
 **Fixed.** The tail was not the problem. A vector of at most 32 elements must keep all
@@ -644,20 +641,9 @@ variables had when they were created, as they already did inside functions; use 
 where a closure should see later changes.
 
 Named functions still read the module's variables when they run, and so do the closures
-they create. Still open:
-
-- `y := [1]; fn mk() fn() Int { fn() { y[0] } }; g := mk(); y[0] = 2; g()` gives 2, and
-  7.7 read literally says 1. Capturing there is not a plain fix: `mk` may run before `y`
-  has a value, where reading it late works today.
-- A named function uses the last top-level binding of a name. Called before that
-  statement runs, it reads an unset variable: `y := 1; fn f() Int { y }; f(); y = 2`
-  gives 0, and a vector traps with a null pointer.
-- An importing module can update an imported value with `y[0] = 2`, and the exporting
-  module then sees it, although exported names cannot be rebound.
-- `y[0] = 2` or `y = 2` on a module variable inside a named function is accepted and has
-  no effect.
-- An argument is read after a later argument's block has run: `f(n, { n = 5; n })`
-  passes 5 twice, also inside a function.
+they create. The rest of this task is done: closures and named functions capture top-level variables as the spec
+says, an importer cannot rebind an imported value, writes to a module variable inside a named function are errors,
+and arguments are read left to right.
 
 ## Task 22: A `defer` in a bare block runs at function exit
 
@@ -726,10 +712,8 @@ operation from linking on. A module that binds a name both with and without an a
 could check functions against the wrong type. And `k = error("..")` on a captured or
 returned variable failed to compile.
 
-Still open: `pub y := 1` followed by `y := 2` is accepted although an exported name is
-bound once, and importers now read 2. A record field set from a top-level vector
-(`v := [1]; p := P.{ items: v.map(f) }; p.items = v`) is rejected by the backend verifier
-in this and earlier releases. `y: Int = error("..")` at top level still fails to compile.
+The rest is fixed too: an exported name cannot be bound twice, vectors are stored flat always, and a top-level
+annotated `error` compiles.
 
 Release note: a named function that reads a top-level variable now always sees the
 variable's current value; before, a call made ahead of a later rebinding read 0 or
@@ -1133,7 +1117,7 @@ Both are in 0.20.0 too.
      still a normal type error at that element.
    - Element evaluation order and generated code for programs accepted today do not change.
 2. The missing-arm hint always suggests `.Dot => {}`, which does not type check where the
-   `case` gives a value (boot/lib/source/diagnostics.tw:296, both the text and any LSP quick
+   `case` gives a value (src/lib/source/diagnostics.tw:296, both the text and any LSP quick
    fix built from it). Where a value is needed, suggest an arm that type checks as pasted;
    keep `{}` where the result is Void. Test that applying the suggestion makes the program
    check, for Float, String, record, Void and unknown result types.
@@ -1287,7 +1271,7 @@ longer depend on it. Measuring it showed something else. A program that spends i
 long-running loop can be slower with the optimizer: calling two small helpers on a record 200
 million times took 2.8 s with it and 2.1 s without, but about the same when the loop was split over
 many calls. The likely reason is that V8 does not switch a loop that is already running to its
-optimized code, while a helper that is called often gets that. Not confirmed, and open.
+optimized code, while a helper that is called often gets that. Not confirmed: #83.
 
 ## Task 39: `.None` of an optional extern type is rejected
 
@@ -1352,19 +1336,5 @@ file, even with type errors in it.
 
 ## Noted for later
 
-Found by the same reviews, and none gives a wrong value in a valid program that does
-not already break a rule:
-
-- `defer { if n == 1 { return 9 } }` is accepted and replaces the function's result.
-- Storing an enum in a vector copies the whole enum value, once per path to a shared part.
-  With many shared parts that runs out of memory.
-- Joining vectors past 2^31 - 1 elements overflows the length without an error.
-- A closure created inside a named function reads a top-level variable's current value
-  and does not capture it. Read literally, 7.7 says it should capture. Capturing would
-  break programs that create the closure before the variable is set, so the behaviour
-  stays, pending a decision, and the spec needs a sentence either way.
-- A function called before the top-level value it reads is bound reads 0 for a number and
-  stops with a null reference at the read for all other types, except values of the host. The spec only says that programs must not
-  rely on it. Open question: should this stop with an error at run time?
-- In a library, `pub x` next to `pub fn __get_x` exports one name twice and gives invalid
-  Wasm. The getter name is part of how a host reads an exported value.
+Open: #81 (joining vectors past 2^31 - 1 overflows the length) and #82 (a library exporting `pub x` next to
+`pub fn __get_x` emits one name twice).

@@ -1,0 +1,318 @@
+//! What several passes ask about the code: the next free local id of a function, for passes that
+//! add locals, the bodies inside an operation, and a chain of statements as a list.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfOp, Atom, FieldAtom}
+use compiler.core_ir.{CorePattern, LocalId}
+use lib.source.span.{Span}
+
+pub type Step = .{ local: LocalId, op: AnfOp, span: Span }
+
+/// The statements in `steps`, then `rest`.
+pub fn followed_by(steps: Vector<Step>, rest: AnfExpr) AnfExpr {
+  for i in 0..steps.len() {
+    s := steps[steps.len() - 1 - i]
+    rest = .Let(s.local, s.op, s.span, rest)
+  }
+  rest
+}
+
+pub fn next_local_id(func: AnfFunctionDef) Int {
+  m := 0
+
+  for p in func.params {
+    if p.local.id > m {
+      m = p.local.id
+    }
+  }
+
+  m = max_local_in_expr(func.body, m)
+  m + 1
+}
+
+fn max_local_in_pattern(pat: CorePattern, m: Int) Int {
+  case pat {
+    .Var(local) => if local.id > m {
+      local.id
+    } else {
+      m
+    },
+    .Variant(_, _, fields) => {
+      r := m
+
+      for f in fields {
+        r = max_local_in_pattern(f, r)
+      }
+
+      r
+    },
+    .AnyOf(alternatives) => max_local_in_pattern(alternatives[0], m),
+    .Wildcard => m,
+    .LitInt(_) => m,
+    .LitBool(_) => m,
+    .LitStr(_) => m,
+  }
+}
+
+/// The locals that `expr` and the bodies in it bind, added to `out`.
+pub fn bound_locals(expr: AnfExpr, out: Vector<Int>) Vector<Int> {
+  for true {
+    case expr {
+      .Let(local, op, _, rest) => {
+        out = .append(local.id)
+        out = case op {
+          .AIf(_, a, b) => bound_locals(b, bound_locals(a, out)),
+          .AMatch(_, arms) => arms.fold(
+            out,
+            fn(acc, arm) { bound_locals(arm.body, bound_by_pattern(arm.pattern, acc)) },
+          ),
+          .ALoop(body) => bound_locals(body, out),
+          .ADefer(body) => bound_locals(body, out),
+          _ => out,
+        }
+        expr = rest
+      },
+      _ => return out,
+    }
+  }
+  out
+}
+
+fn bound_by_pattern(pattern: CorePattern, out: Vector<Int>) Vector<Int> {
+  case pattern {
+    .Var(local) => out.append(local.id),
+    .Variant(_, _, fields) => fields.fold(out, fn(acc, f) { bound_by_pattern(f, acc) }),
+    .AnyOf(alternatives) => bound_by_pattern(alternatives[0], out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
+  }
+}
+
+fn max_local_in_atom(a: Atom, m: Int) Int {
+  case a {
+    .ALocal(id) => if id.id > m {
+      id.id
+    } else {
+      m
+    },
+    _ => m,
+  }
+}
+
+// Walk the Let spine iteratively; recurse only into control-flow bodies, whose
+// nesting is shallow.
+fn max_local_in_expr(expr: AnfExpr, m: Int) Int {
+  cur := expr
+
+  for true {
+    case cur {
+      .Let(local, op, _, body) => {
+        if local.id > m {
+          m = local.id
+        }
+
+        m = max_local_in_op(op, m)
+        cur = body
+      },
+      .Atom(a) => return max_local_in_atom(a, m),
+      .Return(.Some(a)) => return max_local_in_atom(a, m),
+      .Break(.Some(a)) => return max_local_in_atom(a, m),
+      _ => return m,
+    }
+  }
+
+  m
+}
+
+fn max_local_in_op(op: AnfOp, m: Int) Int {
+  case op {
+    .ACall(callee, args) => {
+      r := max_local_in_atom(callee, m)
+
+      for a in args {
+        r = max_local_in_atom(a, r)
+      }
+
+      r
+    },
+    .AIf(cond_e, then_e, else_e) => {
+      r := max_local_in_atom(cond_e, m)
+      r = max_local_in_expr(then_e, r)
+      max_local_in_expr(else_e, r)
+    },
+    .AMatch(scrutinee, arms) => {
+      r := max_local_in_atom(scrutinee, m)
+
+      for arm in arms {
+        r = max_local_in_pattern(arm.pattern, r)
+        r = max_local_in_expr(arm.body, r)
+      }
+
+      r
+    },
+    .ALoop(body) => max_local_in_expr(body, m),
+    .ADefer(body) => max_local_in_expr(body, m),
+    .ABinOp(_, left, right, _) => {
+      r := max_local_in_atom(left, m)
+      max_local_in_atom(right, r)
+    },
+    .AUnOp(_, inner, _) => max_local_in_atom(inner, m),
+    .AMakeClosure(_, free_vars) => {
+      r := m
+
+      for v in free_vars {
+        r = if v.id > r {
+          v.id
+        } else {
+          r
+        }
+      }
+
+      r
+    },
+    .ARecord(_, fields) => {
+      r := m
+
+      for f in fields {
+        r = max_local_in_atom(f.value, r)
+      }
+
+      r
+    },
+    .ARecordGet(target, _, _) => max_local_in_atom(target, m),
+    .ARecordUpdate(base, _, value, _) => {
+      r := max_local_in_atom(base, m)
+      max_local_in_atom(value, r)
+    },
+    .AVariant(_, _, args) => {
+      r := m
+
+      for a in args {
+        r = max_local_in_atom(a, r)
+      }
+
+      r
+    },
+    .AArrayLit(elems) => {
+      r := m
+
+      for a in elems {
+        r = max_local_in_atom(a, r)
+      }
+
+      r
+    },
+    .AIndex(base, index, _, _) => {
+      r := max_local_in_atom(base, m)
+      max_local_in_atom(index, r)
+    },
+    .AInit(value) => max_local_in_atom(value, m),
+    .AAssign(target, value) => {
+      r := if target.id > m {
+        target.id
+      } else {
+        m
+      }
+      max_local_in_atom(value, r)
+    },
+    .AGlobalSet(_, value) => max_local_in_atom(value, m),
+    .AWrapAnyref(a, _) => max_local_in_atom(a, m),
+    .AUnwrapAnyref(a, _) => max_local_in_atom(a, m),
+  }
+}
+
+/// The bodies that are part of an operation: branches, arms, a loop, a deferred body.
+pub fn bodies(op: AnfOp) Vector<AnfExpr> {
+  case op {
+    .AIf(_, a, b) => [a, b],
+    .AMatch(_, arms) => collect arm in arms {
+      arm.body
+    },
+    .ALoop(body) => [body],
+    .ADefer(body) => [body],
+    .ACall(_, _) => [],
+    .ABinOp(_, _, _, _) => [],
+    .AUnOp(_, _, _) => [],
+    .AMakeClosure(_, _) => [],
+    .ARecord(_, _) => [],
+    .ARecordGet(_, _, _) => [],
+    .ARecordUpdate(_, _, _, _) => [],
+    .AVariant(_, _, _) => [],
+    .AArrayLit(_) => [],
+    .AIndex(_, _, _, _) => [],
+    .AInit(_) => [],
+    .AAssign(_, _) => [],
+    .AGlobalSet(_, _) => [],
+    .AWrapAnyref(_, _) => [],
+    .AUnwrapAnyref(_, _) => [],
+  }
+}
+
+/// `op` with each of its bodies replaced.
+pub fn map_bodies(op: AnfOp, f: fn(AnfExpr) AnfExpr) AnfOp {
+  case op {
+    .AIf(c, a, b) => .AIf(c, f(a), f(b)),
+    .AMatch(s, arms) => .AMatch(
+      s,
+      collect arm in arms {
+        arm.body = f(arm.body)
+        arm
+      },
+    ),
+    .ALoop(body) => .ALoop(f(body)),
+    .ADefer(body) => .ADefer(f(body)),
+    .ACall(_, _) => op,
+    .ABinOp(_, _, _, _) => op,
+    .AUnOp(_, _, _) => op,
+    .AMakeClosure(_, _) => op,
+    .ARecord(_, _) => op,
+    .ARecordGet(_, _, _) => op,
+    .ARecordUpdate(_, _, _, _) => op,
+    .AVariant(_, _, _) => op,
+    .AArrayLit(_) => op,
+    .AIndex(_, _, _, _) => op,
+    .AInit(_) => op,
+    .AAssign(_, _) => op,
+    .AGlobalSet(_, _) => op,
+    .AWrapAnyref(_, _) => op,
+    .AUnwrapAnyref(_, _) => op,
+  }
+}
+
+/// `op` with each of its operands replaced, but for those in its bodies and what it captures.
+pub fn map_operands(op: AnfOp, f: fn(Atom) Atom) AnfOp {
+  case op {
+    .ACall(callee, args) => .ACall(f(callee), args.map(f)),
+    .AIf(c, a, b) => .AIf(f(c), a, b),
+    .AMatch(s, arms) => .AMatch(f(s), arms),
+    .ALoop(_) => op,
+    .ABinOp(o, a, b, kind) => .ABinOp(o, f(a), f(b), kind),
+    .AUnOp(o, a, kind) => .AUnOp(o, f(a), kind),
+    .AMakeClosure(_, _) => op,
+    .ARecord(tid, fields) => .ARecord(
+      tid,
+      collect x in fields {
+        FieldAtom.{ field: x.field, value: f(x.value) }
+      },
+    ),
+    .ARecordGet(a, field, tid) => .ARecordGet(f(a), field, tid),
+    .ARecordUpdate(a, field, v, tid) => .ARecordUpdate(f(a), field, f(v), tid),
+    .AVariant(tid, vid, args) => .AVariant(tid, vid, args.map(f)),
+    .AArrayLit(items) => .AArrayLit(items.map(f)),
+    .AIndex(a, k, kind, ty) => .AIndex(f(a), f(k), kind, ty),
+    .AInit(a) => .AInit(f(a)),
+    .AAssign(target, a) => .AAssign(target, f(a)),
+    .AGlobalSet(gid, a) => .AGlobalSet(gid, f(a)),
+    .ADefer(_) => op,
+    .AWrapAnyref(a, ty) => .AWrapAnyref(f(a), ty),
+    .AUnwrapAnyref(a, ty) => .AUnwrapAnyref(f(a), ty),
+  }
+}
+
+pub fn is_loop(op: AnfOp) Bool {
+  case op {
+    .ALoop(_) => true,
+    _ => false,
+  }
+}

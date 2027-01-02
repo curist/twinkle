@@ -1,3 +1,0 @@
-// Expected trap: something went wrong
-
-error("something went wrong")

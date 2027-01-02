@@ -1,0 +1,14 @@
+fn count_to(n: Int) Iterator<Int> {
+  Iterator.unfold(0, fn(i: Int) {
+    if i < n { UnfoldStep.Yield(i, i + 1) } else { UnfoldStep.Done }
+  })
+}
+
+println("${count_to(4).map(fn(x: Int) { x * 2 }).to_vector()}")
+println("${count_to(7).filter(fn(x: Int) { x % 2 == 1 }).to_vector()}")
+println("${count_to(5).take(3).to_vector()} ${count_to(5).take(-2).to_vector()}")
+println("${count_to(5).drop(3).to_vector()} ${count_to(2).drop(5).to_vector()}")
+println("${count_to(9).take_while(fn(x: Int) { x < 4 }).to_vector()}")
+println("${count_to(9).map(fn(x: Int) { x * 5 % 9 }).drop_while(fn(x: Int) { x < 6 }).to_vector()}")
+names := count_to(6).drop(1).map(fn(x: Int) { "n${x}" }).filter(fn(s: String) { s != "n3" }).take(3)
+println("${names.to_vector().join(",")} ${names.to_vector().join(",")}")

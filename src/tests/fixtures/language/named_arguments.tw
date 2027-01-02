@@ -1,0 +1,159 @@
+// Names of arguments in calls: who gets which value, and in which order the values are computed.
+
+seen := Cell.new("")
+
+fn note<T>(name: String, x: T) T {
+  seen.set("${seen.get()}${name} ")
+  x
+}
+
+fn order() String {
+  text := seen.get().trim_end()
+  seen.set("")
+  text
+}
+
+fn show(a: Int, b: String, c: Bool) String {
+  "${a} ${b} ${c}"
+}
+
+println(show(a: 1, b: "two", c: true))
+println(show(1, c: false, b: "two"))
+println(show(c: true, a: 3, b: "x"))
+
+a := 7
+c := true
+println(show(a:, c:, b: "short"))
+println(show(a, c: !c, b: "names"))
+
+// The values are computed in the order of the text.
+println(show(c: note("c", true), a: note("a", 1), b: note("b", "x")))
+println(order())
+println(show(note("a", 1), c: note("c", true), b: note("b", "x")))
+println(order())
+
+// The receiver comes first.
+println(note("s", "a-b").replace(new: note("new", "+"), old: note("old", "-")))
+println(order())
+println(String.replace(new: note("new", "+"), s: note("s", "a-b"), old: note("old", "-")))
+println(order())
+
+// A literal has no effect, and a variable is read at its place.
+fn moved() String {
+  n := 1
+  show(
+    c: true,
+    b: {
+      n = 5
+      "x"
+    },
+    a: n,
+  )
+}
+
+println(moved())
+
+fn read_first() String {
+  n := 1
+  show(
+    c: n == 1,
+    a: n,
+    b: {
+      n = 5
+      "${n}"
+    },
+  )
+}
+
+println(read_first())
+
+// In a call in a call, behind another one, and where the result goes back into a variable.
+println(show(b: show(c: false, b: "in", a: 2), c: true, a: 1).pad_end(fill: ".", width: 18))
+text := "7"
+text = .pad_start(fill: "0", width: 3)
+println(text)
+
+// Generic functions, and a closure whose types come from another argument.
+fn join<A, B>(first: A, second: B, with: fn(A, B) String) String {
+  with(first, second)
+}
+
+println(join(with: fn(x, y) { "${x + 1}${y}" }, second: "!", first: 41))
+println("${[1, 2, 3].fold(f: fn(sum, x) { sum + x }, init: 10)}")
+
+// `try` ends the function before what is written behind it.
+fn half(n: Int) Int!String {
+  if n % 2 == 0 {
+    .Ok(n / 2)
+  } else {
+    .Err("odd ${n}")
+  }
+}
+
+fn halves(x: Int, y: Int) String!String {
+  .Ok(show(c: note("c", true), b: "${try half(y)}", a: note("a", try half(x))))
+}
+
+println("${halves(x: 4, y: 6)} ${order()}")
+println("${halves(y: 5, x: 4)} ${order()}")
+println("${halves(y: 6, x: 3)} ${order()}")
+
+fn early(n: Int) String {
+  show(
+    c: note("c", true),
+    b: if n > 1 {
+      return "left"
+    } else {
+      "stays"
+    },
+    a: note("a", n),
+  )
+}
+
+println("${early(1)} ${order()}")
+println("${early(2)} ${order()}")
+
+// A last call to itself.
+fn count(n: Int, total: Int, step: Int) Int {
+  if n == 0 {
+    return total
+  }
+
+  count(step:, total: total + step, n: n - 1)
+}
+
+println("${count(step: 2, n: 300000, total: 1)}")
+
+// A name that is used for the value as well.
+fn swap(x: Int, y: Int) String {
+  if x > y {
+    return swap(x: y, y: x)
+  }
+
+  "${x} ${y}"
+}
+
+println(swap(x: 9, y: 4))
+
+// Results that go elsewhere.
+type Point = .{ x: Int, y: Int }
+
+fn point(x: Int, y: Int) Point {
+  .{ x, y }
+}
+
+fn moved_by(p: Point, dx: Int, dy: Int) Point {
+  .{ x: p.x + dx, y: p.y + dy }
+}
+
+p := point(y: 2, x: 1)
+p = .moved_by(dy: 10, dx: 20)
+println("${p.x} ${p.y}")
+xs := [point(y: 1, x: 2), point(y: 3, x: 4)]
+xs[1] = .moved_by(dy: xs[0].x, dx: xs.len())
+println("${xs[1].x} ${xs[1].y}")
+
+{
+  defer println(show(c: false, a: 0, b: "last"))
+  println("before")
+}

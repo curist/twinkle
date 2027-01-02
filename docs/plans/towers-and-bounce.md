@@ -53,20 +53,7 @@ Neither of the first two would close the gap.
 
 ## First step
 
-1. Read the code that the compiler makes:
-   `target/twk wat examples/performance/awfy/twinkle/main.tw --func move_top`, and the same with `bounce_step` and `run`.
-2. Take a profile of each program alone, with enough iterations that V8 has optimized the code.
-3. Change the generated Wasm by hand to take out one cost at a time, and measure. That gives the most that a fix for this
-   cost can bring, before anything is built.
-4. Write the split into this document. Then choose what to build, if anything.
-
-Ideas to check against the split, none of them measured:
-
-- `towers`: take a vector out of a record that is about to be replaced, so that it has one owner while it changes. This is
-  a common way to write a stack in a state record.
-- `bounce` and `nbody`: store small records of numbers in a vector by their fields, without an object for each. This is a
-  large change of representation.
-- `bounce`: do not make a result record that the caller takes apart at once, where the function can be inlined.
+#33: profile both programs and price each cost by hand-editing the generated Wasm.
 
 ## Rules for a fix
 

@@ -1,8 +1,0 @@
-// Expected output:
-//   ok
-
-if false and "".at(0) == 0 {
-  println("bad")
-} else {
-  println("ok")
-}

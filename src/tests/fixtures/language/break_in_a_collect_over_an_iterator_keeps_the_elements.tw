@@ -1,0 +1,25 @@
+fn count(limit: Int) Iterator<Int> {
+  Iterator.unfold(1, fn(n: Int) {
+    if n < limit { UnfoldStep.Yield(n, n + 1) } else { UnfoldStep.Done }
+  })
+}
+
+fn until(stop: Int) Vector<Int> {
+  collect x in count(6) {
+    if x == stop { break }
+    x
+  }
+}
+
+println("${until(3)} ${until(1)} ${until(9)}")
+println("${collect x, i in count(9) {
+  if x == 2 { continue }
+  if x == 5 { break }
+  "${x}@${i}"
+}}")
+println("${collect x in count(4) {
+  collect y in count(9) {
+    if y > x { break }
+    y
+  }
+}}")

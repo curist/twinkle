@@ -1,0 +1,367 @@
+//! Semantic fingerprinting for early cutoff.
+//!
+//! Fingerprints capture the "public interface" of a compilation result.
+//! If two fingerprints are equal, downstream dependents don't need recomputation.
+//!
+//! So everything in the exports counts that an importer keeps, also what only an editor shows,
+//! like comments and names of parameters. What is left out must be looked up in the module itself:
+//! positions, and the comment at the top of the module.
+
+use compiler.c_functions
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ExportedType, FunctionSig, ModuleExports, ResolvedTypeDef, ResolvedTypeParam}
+use lib.query.keys
+
+/// Stands for all that an importer of the module at `path` sees. If it stays the same, the importer does not need to be checked again.
+pub fn of_interface(
+  path: String,
+  exports: ModuleExports,
+  below: Dict<String, ModuleExports>,
+  acts_on_load: Bool,
+) Int {
+  h := mix_word(mix_flag(keys.hash_text(path), acts_on_load), exports.types_fingerprint)
+
+  for t in exports.visible_types {
+    h = mix_word(h, keys.hash_text(t.name))
+  }
+
+  // Which functions are methods, and what those are like, is in the fingerprint of the types.
+  h = mix_word(h, keys.hash_text("functions"))
+  methods := names_of_methods(exports)
+
+  for name, sig in exports.functions {
+    h = if methods.has(name) {
+      mix_word(h, keys.hash_text(name))
+    } else {
+      mix_sig(h, sig)
+    }
+  }
+
+  h = mix_word(h, keys.hash_text("values"))
+
+  for v in exports.values {
+    h = mix_word(h, keys.hash_text(v.name))
+    h = mix_mono_type(h, v.ty)
+  }
+
+  h = mix_word(h, keys.hash_text("below"))
+
+  for other, offered in below {
+    h = mix_word(mix_word(h, keys.hash_text(other)), offered.types_fingerprint)
+  }
+
+  h
+}
+
+/// Stands for the types of a module and their methods: all that somebody sees of it who only gets values of these types.
+pub fn of_types(exports: ModuleExports) Int {
+  h := keys.hash_text("types")
+
+  for t in exports.all_types() {
+    h = mix_exported_type(h, t)
+  }
+
+  for id, methods in exports.methods {
+    h = mix_word(h, id)
+
+    for method in methods {
+      h = mix_word(h, keys.hash_text(method.method_name))
+
+      case exports.functions[method.function.name] {
+        .Some(sig) => h = mix_sig(h, sig),
+        .None => {},
+      }
+    }
+  }
+
+  h
+}
+
+fn names_of_methods(exports: ModuleExports) Dict<String, Bool> {
+  names: Dict<String, Bool> = Dict.new()
+
+  for _, methods in exports.methods {
+    for method in methods {
+      names[method.function.name] = true
+    }
+  }
+
+  names
+}
+
+fn mix_exported_type(h: Int, t: ExportedType) Int {
+  h = mix_word(h, keys.hash_text(t.name))
+  h = mix_word(h, t.entry.id.id)
+  h = mix_word(h, t.entry.arity)
+  h = mix_flag(h, t.entry.is_extern)
+  h = mix_text(h, t.entry.opaque_in)
+  h = mix_text(
+    h,
+    t.entry.c_pointer.map(fn(p) {
+      "${p.header.text}::${p.name}"
+    }),
+  )
+  h = mix_word(h, keys.hash_text(t.origin))
+
+  case t.entry.def {
+    .Some(def) => h = mix_type_def(h, def),
+    .None => h = mix_word(h, 0),
+  }
+
+  h
+}
+
+fn mix_sig(h: Int, sig: FunctionSig) Int {
+  h = mix_word(h, keys.hash_text(sig.id.name))
+
+  h = mix_type_params(h, sig.type_params)
+  h = mix_word(h, sig.params.len())
+
+  for p in sig.params {
+    h = mix_mono_type(h, p)
+  }
+
+  for name in sig.param_names {
+    h = mix_word(h, keys.hash_text(name))
+  }
+
+  case sig.ret {
+    .Some(ret) => h = mix_mono_type(h, ret),
+    .None => h = mix_word(h, 0),
+  }
+
+  for need in sig.needs {
+    h = mix_word(h, keys.hash_text(need.to_string()))
+  }
+
+  h = mix_text(h, sig.doc)
+  h = mix_text(h, sig.extern_module.map(fn(from) { from.name }))
+  h = mix_text(h, sig.extern_module.and_then(fn(from) { from.c }).map(c_functions.key))
+  mix_flag(h, sig.is_pub)
+}
+
+fn mix_type_params(h: Int, params: Vector<ResolvedTypeParam>) Int {
+  h = mix_word(h, params.len())
+
+  for p in params {
+    h = mix_word(h, keys.hash_text(p.name))
+
+    for bound in p.bounds {
+      case bound {
+        .Builtin(contract, args) => {
+          h = mix_word(h, keys.hash_text(contract.spec().name))
+
+          for arg in args {
+            h = mix_mono_type(h, arg)
+          }
+        },
+      }
+    }
+  }
+
+  h
+}
+
+fn mix_text(h: Int, text: String?) Int {
+  case text {
+    .Some(found) => mix_word(mix_word(h, 1), keys.hash_text(found)),
+    .None => mix_word(h, 0),
+  }
+}
+
+fn mix_flag(h: Int, flag: Bool) Int {
+  mix_word(
+    h,
+    if flag {
+      1
+    } else {
+      0
+    },
+  )
+}
+
+fn mix_mono_type(h: Int, ty: MonoType) Int {
+  case ty {
+    .Int => mix_word(h, 1),
+    .Float => mix_word(h, 2),
+    .Bool => mix_word(h, 3),
+    .Byte => mix_word(h, 4),
+    .String => mix_word(h, 5),
+    .Void => mix_word(h, 6),
+    .Anyref_ => mix_word(h, 7),
+    .ExternRef(tid) => mix_word(mix_word(h, 18), tid.id),
+    .Var(name) => mix_word(mix_word(h, 8), keys.hash_text(name)),
+    .Named(tid, args) => {
+      h = mix_word(h, 9)
+      h = mix_word(h, tid.id)
+      h = mix_word(h, args.len())
+
+      for arg in args {
+        h = mix_mono_type(h, arg)
+      }
+
+      h
+    },
+    .Vector(inner) => mix_mono_type(mix_word(h, 10), inner),
+    .Dict(k, v) => mix_mono_type(mix_mono_type(mix_word(h, 11), k), v),
+    .Function(params, ret) => {
+      h = mix_word(h, 12)
+      h = mix_word(h, params.len())
+
+      for p in params {
+        h = mix_mono_type(h, p)
+      }
+
+      h = mix_mono_type(h, ret)
+      h
+    },
+    .Optional(inner) => mix_mono_type(mix_word(h, 13), inner),
+    .Result(ok, err) => mix_mono_type(mix_mono_type(mix_word(h, 14), ok), err),
+    .MetaVar(_) => mix_word(h, 15),
+    .Never => mix_word(h, 16),
+    .ErrorType => mix_word(h, 17),
+  }
+}
+
+fn mix_type_def(h: Int, def: ResolvedTypeDef) Int {
+  case def {
+    .Record(name, params, fields) => {
+      h = mix_word(h, keys.hash_text("record"))
+      h = mix_word(h, keys.hash_text(name))
+      h = mix_type_params(h, params)
+
+      for f in fields {
+        h = mix_word(h, keys.hash_text(f.name))
+        h = mix_mono_type(h, f.ty)
+
+        // Which value it is matters to nobody else.
+        if f.default.is_some() {
+          h = mix_word(h, 1)
+        }
+      }
+
+      h
+    },
+    .Sum(name, params, variants) => {
+      h = mix_word(h, keys.hash_text("sum"))
+      h = mix_word(h, keys.hash_text(name))
+      h = mix_type_params(h, params)
+
+      for v in variants {
+        h = mix_word(h, keys.hash_text(v.name))
+        h = mix_word(h, v.tag)
+
+        for field_ty in v.fields {
+          h = mix_mono_type(h, field_ty)
+        }
+      }
+
+      h
+    },
+    .Alias(name, params, ty) => {
+      h = mix_word(h, keys.hash_text("alias"))
+      h = mix_word(h, keys.hash_text(name))
+      h = mix_type_params(h, params)
+
+      h = mix_mono_type(h, ty)
+      h
+    },
+  }
+}
+
+fn mix_word(h: Int, word: Int) Int {
+  keys.mix_word(h, word)
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.base_env
+use compiler.checker
+use compiler.parser
+
+fn exports_of(source: String) ModuleExports {
+  parsed := parser.parse(source, 0)
+  env := base_env.builtin_env()
+  resolved := env.resolve(parsed.value)
+  checked := checker.check(parsed.value, resolved.env, false)
+  exports := checked.env.extract_exports(parsed.value, checked.pub_values)
+  exports.types_fingerprint = of_types(exports)
+  exports
+}
+
+fn fingerprint_of(source: String) Int {
+  of_interface("test", exports_of(source), Dict.new(), false)
+}
+
+test "same source produces same fingerprint" {
+  src := "pub fn add(a: Int, b: Int) Int { a + b }"
+  fp1 := fingerprint_of(src)
+  fp2 := fingerprint_of(src)
+  try assert.equal(fp1, fp2)
+}
+
+test "body change does not change fingerprint" {
+  src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
+  src2 := "pub fn add(a: Int, b: Int) Int { b + a }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.equal(fp1, fp2)
+}
+
+test "signature change produces different fingerprint" {
+  src1 := "pub fn add(a: Int, b: Int) Int { a + b }"
+  src2 := "pub fn add(a: Int, b: Int, c: Int) Int { a + b + c }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "return type change produces different fingerprint" {
+  src1 := "pub fn greet() String { \"hello\" }"
+  src2 := "pub fn greet() Int { 42 }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "adding a function changes fingerprint" {
+  src1 := "pub fn foo() Int { 1 }"
+  src2 := "pub fn foo() Int { 1 }\npub fn bar() Int { 2 }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "private function change does not change fingerprint" {
+  src1 := "fn helper() Int { 1 }\npub fn foo() Int { helper() }"
+  src2 := "fn helper() Int { 999 }\npub fn foo() Int { helper() }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.equal(fp1, fp2)
+}
+
+test "type definition change produces different fingerprint" {
+  src1 := "pub type Point = .{ x: Int, y: Int }"
+  src2 := "pub type Point = .{ x: Int, y: Int, z: Int }"
+  fp1 := fingerprint_of(src1)
+  fp2 := fingerprint_of(src2)
+  try assert.is_true(fp1 != fp2)
+}
+
+test "only whether a field has a default counts" {
+  without := fingerprint_of("pub type Point = .{ x: Int }")
+  one := fingerprint_of("pub type Point = .{ x: Int = 1 }")
+  other := fingerprint_of("pub type Point = .{ x: Int = 2 * 3 }")
+  try assert.is_true(without != one)
+  try assert.equal(one, other)
+}
+
+test "who only gets values of a type sees as well whether a field has a default" {
+  // Here the function that computes the default does not tell it.
+  without := exports_of("pub type Point = .{ x: Int }").types_fingerprint
+  one := exports_of("pub type Point = .{ x: Int = 1 }").types_fingerprint
+  other := exports_of("pub type Point = .{ x: Int = 2 * 3 }").types_fingerprint
+  try assert.is_true(without != one)
+  try assert.equal(one, other)
+}

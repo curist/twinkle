@@ -1,6 +1,6 @@
 # Twinkle 🌟
 
-[![Test](https://github.com/curist/twinkle/actions/workflows/test.yml/badge.svg)](https://github.com/curist/twinkle/actions/workflows/test.yml)
+[![CI](https://github.com/curist/twinkle/actions/workflows/ci.yml/badge.svg)](https://github.com/curist/twinkle/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/%40twinkle-lang%2Ftwinkle)](https://www.npmjs.com/package/@twinkle-lang/twinkle)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -125,6 +125,7 @@ twk build program.tw -o out.wasm
 twk check program.tw          # type-check only
 twk fmt program.tw            # format in place
 twk lint program.tw           # report lints and rewrites
+twk fix program.tw:12         # make the change that an editor offers on line 12
 ```
 
 ### Native programs
@@ -185,6 +186,12 @@ Commands:
 
 Run 'twk <command> --help' for more information.
 ```
+
+## Development
+
+Twinkle's compiler is self-hosted. The Rust stage0 compiler was retired in commit
+`7e9e909fea66a8e8ced73af8e8d22f1df8a870bf`; from that commit on, builds start from
+the released npm package.
 
 ## License
 

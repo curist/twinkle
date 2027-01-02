@@ -1,0 +1,72 @@
+//! Puts a block behind the only one that leads to it, if that one leads nowhere else.
+//!
+//! ```text
+//!   b1: a = x + 1; go b2        b1: a = x + 1; c = a < y; branch c, b3, b4
+//!   b2: c = a < y; branch c, b3, b4
+//! ```
+//!
+//! Only for the start of a loop: it falls apart when the check of a sum in front of its question is left out, and has to be one block to be asked again
+//! at the end of each round, see `with_copied_ends`. All others stay as they are. To join them too made programs slower and bigger.
+
+use compiler.codegen.native.ssa.{Block, Function, Value}
+
+// Of a start that is still short enough to be copied.
+most_steps := 8
+
+pub fn with_joined_blocks(f: Function) Function {
+  ways := Vector.make(f.blocks.len(), 0)
+  is_start := Vector.make(f.blocks.len(), false)
+  for b, at in f.blocks {
+    for to in b.end.targets() {
+      ways[to.id] = .inc()
+      is_start[to.id] = is_start[to.id] or to.id <= at
+    }
+  }
+  is_gone := Vector.make(f.blocks.len(), false)
+  new := collect id in 0..f.kinds.len() {
+    Value.{ id }
+  }
+  for at in 0..f.blocks.len() {
+    if !is_start[at] {
+      continue
+    }
+    b := f.blocks[at]
+    for true {
+      (next, args) := case b.end {
+        .Go(jump) => (jump.to.id, jump.args),
+        _ => break,
+      }
+      if next <= at or ways[next] != 1 {
+        break
+      }
+      behind := f.blocks[next]
+      if b.steps.len() == 0 or b.steps.len() + behind.steps.len() > most_steps {
+        break
+      }
+      for p, i in behind.params {
+        new[p.id] = new[args[i].id]
+      }
+      is_gone[next] = true
+      b = Block.{
+        params: b.params,
+        steps: b.steps.concat(behind.steps),
+        end: behind.end,
+        span: behind.span,
+      }
+    }
+    f.blocks[at] = b
+  }
+  f.blocks = .map(
+    fn(b) {
+      b.steps = .map(
+        fn(s) {
+          s.op = .with_values(new)
+          s
+        },
+      )
+      b.end = .end_with_values(new)
+      b
+    },
+  )
+  f.without_blocks(is_gone)
+}

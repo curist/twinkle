@@ -49,21 +49,21 @@ rows 3 and 4 would change. Removing repeated reads sounded as good, and brought 
 
 ## Notice when something gets slower
 
-- [x] `tools/native/cost_check.py` counts instructions and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
-  compiler. More than the limits in `tools/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
+- [x] `tools/checks/native/cost_check.py` counts instructions and files that clang compiles: for each case of the benchmarks, for a small program and its build, and for the
+  compiler. More than the limits in `tools/checks/native/costs.txt` fails, and a commit that raises one says why. With `-DTW_COUNTING` nothing is random, and the counts stay well within the margin
   from run to run. Only macOS on arm64 has limits so far.
 
 ## A record with one field is its field
 
-- [x] `type Address = .{ at: Int }` keeps an address and a size apart, and costs nothing: `boot/compiler/one_field.tw` puts the field in place of
+- [x] `type Address = .{ at: Int }` keeps an address and a size apart, and costs nothing: `src/compiler/one_field.tw` puts the field in place of
   the record in the whole program, for Wasm too. It happens once, for the type, before the passes that keep records in variables, so none of them has
   a rule for it. [spec.md](../spec.md) §4 says so, because one can rely on it. Only a record that would never end without an object stays one, such as
   `type Tree = .{ children: Vector<Tree> }`.
-- [x] `tools/native/one_field_check.py` compares the objects of programs with such a record and with a plain number, and
-  `boot/tests/suites/one_field_suite.tw` the Wasm, which has to be the same. Objects for 100,000 addresses in a record before: 100,018 through recursive calls, 151,898 in a vector,
+- [x] `tools/checks/native/one_field_check.py` compares the objects of programs with such a record and with a plain number, and
+  `src/tests/suites/one_field_suite.tw` the Wasm, which has to be the same. Objects for 100,000 addresses in a record before: 100,018 through recursive calls, 151,898 in a vector,
   50,018 in an `Option` for every second one, 500,018 through a function value. Now they are what an `Int` needs: 17, 34, 17 and 300,017.
 - [x] The compiler has such types for its ids. Building the same source takes it 2% fewer instructions.
-- [ ] `boot/collector` may not make objects, and could now have a type of its own for addresses.
+- [ ] `src/collector` may not make objects, and could now have a type of its own for addresses.
 
 ## Put aside without a measurement
 
@@ -76,7 +76,7 @@ scheduler for several threads and the lighter tasks, in this order:
 | [ ] | 1. Most collections look only at new objects (sticky marks), from [Immix](https://doi.org/10.1145/1375581.1375586), 2008. See [Collector](#collector) | "Later". Nothing against it | Collections take 0.8 of 3.5 s of a self-build, and they limit what several cores can bring | Count in a self-build: how many objects survive one, two and more collections, and how many writes into old objects would need a barrier |
 | [ ] | 2. References of 32 bits, as in [V8](https://v8.dev/blog/pointer-compression), 2020. See [Smaller objects](#smaller-objects) | An addition at each read, and no `Int` of 63 bits without a box beside it | V8's heap got up to 43% smaller. The first version was 35% slower, and nearly all of that was won back. It is the most direct way to less memory in the compiler | Count which part of the heap is references. Then a benchmark in C with both kinds of reads. The heap would end at 16 GB |
 | [ ] | 3. Records side by side in vectors, from [An automatic object inlining optimization](https://doi.org/10.1145/358438.349344), 2000. See [Fewer objects](#fewer-objects) | "Too much work" | Each element is an object of its own today. `nbody` and `bounce` are far behind Go | Write both programs by hand in C with such vectors, on our runtime. That is the upper limit |
-| [ ] | 4. Recursion whose result goes straight into a new object, as a loop. OCaml and Koka do it. See [Fewer objects](#fewer-objects) | "Rare" | Functions that build lists and trees need no deep stack | Count such functions in `boot/` and the examples, and write one by hand in C |
+| [ ] | 4. Recursion whose result goes straight into a new object, as a loop. OCaml and Koka do it. See [Fewer objects](#fewer-objects) | "Rare" | Functions that build lists and trees need no deep stack | Count such functions in `src/` and the examples, and write one by hand in C |
 
 Rightly put aside, because it was measured: exact reference counts (at most 4 to 7% of a self-build before their own cost), removing repeated reads (nothing), and
 one check of the room for several objects (two programs faster, `bounce` 20% slower, the compiler the same). The numbers are in
@@ -102,7 +102,7 @@ that the compiler needs, but objects waiting for the next collection, and gaps. 
 | [ ] | 8. **An array of 4096 references needs 8 bytes more than a block, and takes two.** The next sizes also take one more than they fill | Counted: 1230 objects of more than a block in a self-build, 748 of them just this large. Nearly all are the two arrays of a dict (`rebuild` in `flat_dict.tw`). What is unused behind them is 40 MB in all, for the whole build, so it is no question of memory. But near a limit two blocks in a row are hard to find, which started 9 of 22 collections with 1400 MB | A smaller array does not help: the index of a dict needs a power of two, and it is as large as the entries. So the collector would have to give the rest of the last block to small objects. Look at it again after [moving-objects.md](../design/moving-objects.md), which makes blocks in a row |
 
 Of these papers only the abstracts were read so far. In use already is the rule for the time of the next collection, from [Optimal heap limits](https://doi.org/10.1145/3563323), 2022.
-Its constant is a choice between time and memory (`balance` in `boot/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
+Its constant is a choice between time and memory (`balance` in `src/collector/allowance.tw`). Collecting only new objects, [first in the list above](#put-aside-without-a-measurement),
 makes collections cheaper, so that they can be more frequent.
 
 ## Asked for one at a time
@@ -124,16 +124,25 @@ Linux with small programs, on one thread. Output, objects and random bytes alrea
 Known cases whose cause is not, or not fully, known. Numbers are from 2026-12-30.
 
 - [ ] **Ownership ends at `.Ok(x)`.** What is stored in an enum counts as shared. So after `w = try w.make()`, with a record that holds dicts or vectors, the next change of one of them
-  copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`boot/tests/collector/model.tw`) spends much
+  copies a path, although nobody else has it. Programs that return their state in a `Result` are common, and the model of the collector's tests (`src/tests/collector/model.tw`) spends much
   of its time there. Find out what a payload that is taken out at once would need to stay owned, and measure on the compiler, which has the same shape in many places
-- [ ] Adding pieces to a string: 11% slower on V8 since records are kept in variables. **Before the next release**
-- [ ] Comparing short strings: up to 19% slower on V8, since the same change. **Before the next release**
+- [ ] Adding pieces to a string: 5 to 8% slower on V8 than with 0.23.0 (measured on 2027-01-01, 0.7 ns for each piece), since records are kept in variables. The 11% of before were measured with more noise.
+  The cause is how much V8 inlines: it allows a function to grow by a factor of its own size. The loop got smaller, as its range is no object any more, so `rt_str__concat_long` does not fit into it now.
+  With `--wasm-inlining-min-budget=5000` the new loop is as fast as the old one. Tried without success: the part of `concat_long` that makes a new array as a function of its own (a fifth slower), and the
+  walk through the tree of a vector as one (2% faster here, 4% slower in `interpolate_lines`, so noise). Proposal: leave it
+- [x] Comparing short strings: up to 19% slower on V8, since the same change. The code that compares was the same before and after. The compilers of that day still show 7 to 10% of it, and that comes from the
+  address of the machine code: the same instructions are slower if V8 puts the function at a multiple of 64 bytes and not only of 32. Of today's compiler nothing of it is left. Comparing now also takes a fifth less time
+  from 8 bytes on, and a third less for long strings
+- [ ] `==` on strings compares one byte in a round on V8, and `<` four. Tried on 2027-01-01 with the loop of `<` for both, and not taken over yet. Better: equal strings from 8 bytes on (5% less time at 8 bytes, 10% at
+  16, 24% at 1000), and finding a key in a dict that is equal but another object (4 to 7% for keys like `customer_123` in most sizes, 14% for 200 bytes). Worse: strings of different lengths, or with an early difference, by 0.4 to 0.7 ns (9 to
+  17%), although nothing was changed in the code that answers them. No difference: keys that are not there, as hashes are compared first, keys that are the same object, and the compiler itself. A first trial, with the
+  new function put into the same program by hand, did not show the loss, but ran on a busy machine. Find out first where it comes from: how V8 inlines the larger function, or its address
 - [ ] `int_write_in_order`: 2.3 times the time of V8, although the loop has half the instructions
 - [ ] `int_nearly_sorted`: 1.75 times
 - [ ] `helper_with_return`: 1.7 times. Both sides got much faster, V8 more so
 - [ ] `record_through_recursion`: 1.4 times
 - [ ] `int_look_up_missing` and `queens`: 1.2 times
-- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/native/collector_bench.py`, "small objects in order").
+- [ ] **Marking many new objects that lie in order and do not fit in the cache:** 1.7 times plain C, and 1.3 times before a mark was only written if it is new (`tools/bench/native/collector_bench.py`, "small objects in order").
   Some 3 ns for each object, with one thread. The heap of the compiler does not show it, and with several threads looking first is what makes marking faster. The cause is a guess: such objects have their marks in the same word, so
   each look waits for the atomic write just before it. To try, in this order: look at the word while the reference before is still being handled, as is done for the objects themselves; keep the word that was
   seen last in a variable, with the bits that this thread has set, and only look again if it is another word. Both leave one way for one and several threads
@@ -175,7 +184,7 @@ than what was gained.
 | build, 8 tasks | 45,830 M | 43,909 M | 1,211 to 1,258 MB | 1,152 to 1,170 MB | 243 to 246 MB | 215 to 267 MB |
 
 Two things were the reason. The environment of a module has all functions and types that it imports, so those of all modules together were larger than everything else known of them. And each
-form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`boot/compiler/program_steps.tw`).
+form of the program stayed until the end. Now a module is lowered as soon as it is checked, and each step has a type for what it gives (`src/compiler/program_steps.tw`).
 
 **A variable keeps its value until its function ends**, on both backends. So types alone are not enough: a form has to be made in a function that ends with the step that reads it.
 
@@ -303,7 +312,7 @@ finds that it is shared, and copies. In a loop that happens in each round. The r
 
 **How it was found:** in the code generator for machine code, a profile showed nearly half of the time in new memory, and none of the functions around it looked expensive. Two things then showed the places:
 
-- `tools/native/machine_code_profile.py` lists what a function costs together with all that vectors, dicts and the runtime do for it.
+- `tools/bench/native/machine_code_profile.py` lists what a function costs together with all that vectors, dicts and the runtime do for it.
 - A counter in the runtime, for that measurement only, added up the bytes of new arrays by their callers. Behind the largest ones were `write_shared` and `set_shared`, which only copy if there is a second owner.
 
 A loop in place of the function value, or a variable with only the field (`marks := state.marks` does not help if `state.marks` is what gets written), removed the copies. Together with a slice that shared all bytes of the program and some smaller ones, that was 11% to 13% of the instructions there.
@@ -344,7 +353,7 @@ thread takes about 0.25 and 0.2.
 | --- | --- | --- | --- |
 | [ ] | **Get stacks from the system in groups** | 50,000 tasks that all wait at the same time take 1.1 s, nearly all of it in the system, and 0.1 s in Go. Find out first which call costs that: reserving, the guard, or the first use of a page | S |
 | [ ] | **Less memory for a waiting task** | Being built on the branch `lighter-tasks`: what a waiting task uses of its stack is copied aside when another one needs the place. About 1.8 KB each instead of 33.5 KB on macOS with 50,000 tasks, Go 2.8 KB | M |
-| [ ] | **On V8: do not suspend when nobody has to wait** | Waiting for a task that has ended, sending to a channel with room, or receiving from one with a value goes through a suspending import each time. That gives up the stack for a few microtasks, although the answer is there (`createTaskScheduler` in `tools/js_runtime/runtime.mjs`). An ordinary import could answer first, and only a real wait would suspend. Measure first what each case costs: so far this is only read from the code. The order in which tasks run must stay the same | S |
+| [ ] | **On V8: do not suspend when nobody has to wait** | Waiting for a task that has ended, sending to a channel with room, or receiving from one with a value goes through a suspending import each time. That gives up the stack for a few microtasks, although the answer is there (`createTaskScheduler` in `src/runtime/js/runtime.mjs`). An ordinary import could answer first, and only a real wait would suspend. Measure first what each case costs: so far this is only read from the code. The order in which tasks run must stay the same | S |
 
 ## Several cores
 
@@ -373,8 +382,8 @@ it gains from both. One step at a time, each measured:
   signatures, such as the types of its global values, and what the checker counts or collects on the way
 - [ ] 3. **Optimize and write** functions side by side. The largest part: about 2.2 of 3.8 s on V8 are in steps that mostly take one function at a time. At best 1.7 times as fast with four
   cores for a whole build
-- [ ] 4. **Run the test suites** each in a task. The runner can do that already on one core (`TWK_TEST_IN_TASKS`). Each suite collects what it prints, and the runner prints it in the usual order. Suites
-  that share a file, a variable of the environment or a `Cell` run alone
+- [x] 4. **Run the tests of the suites** each in a task, in every native build (`src/tests/helpers/in_tasks.tw`). What a test prints appears in the usual order. Suites
+  that share something run alone at the end. On V8 all run one after the other
 
 What stays on one core at first: finding the versions of generic functions that a program needs, and linking.
 
@@ -388,7 +397,7 @@ What stays on one core at first: finding the versions of generic functions that 
 - **Making objects is the likely limit.** In the experiment, 8 threads that only did that were 2.3 times as fast as one.
 - Reuse of results for each function, see [Compile time](#compile-time), needs the same preparation: steps that take one function and depend on nothing hidden.
 
-**Tried on Wasm in June 2026 and slower than one core:** several compilers in Deno workers, on the branch `parallel-compile-workers`. The output was
+**Tried on Wasm in June 2026 and slower than one core:** several compilers in workers of JavaScript, on the branch `parallel-compile-workers`. The output was
 identical, but workers cannot share objects of Wasm GC. Unpacking the 128 MB that they sent back took 3.3 s, when a whole build took 2.8 s. A
 faster format did not help. So copying between heaps is not enough for the compiler, unless much less has to be sent.
 
@@ -419,7 +428,7 @@ So clang is nine tenths of a native build. In the build to Wasm no step is long 
 
 - [x] An object from assembly without a process for clang's assembler: 0.15 s of processor time less for a large file, with the same object. For the whole compiler 192 s in place of 201, once
   each on a busy machine
-- [x] As many files at once as there are processors. It was always 8. `tools/native/fresh_build_time.py` measures it on a quiet machine
+- [x] As many files at once as there are processors. It was always 8. It was measured on a quiet machine.
 - [x] `cost_check.py` counts the instructions of clang for the code of the benchmark `parser`
 - [ ] Larger files: half as many would save about 8% of the processor time, by the number of processes. But then a small change compiles twice as much, so this is a choice
 - [ ] No assembly at all, since a table of calls could also come from an object. Printing it, reading it again and the two processes are 10 to 15%. Needs readers for the debug data of Mach-O and ELF

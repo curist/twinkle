@@ -1,0 +1,48 @@
+//! Tests that work for ever. Each uses the processor until its limit.
+
+use @std.proc
+
+fn spin(from: Int) Int {
+  n := from
+  for n >= 0 {
+    n = (n + 1) % 1000
+  }
+  n
+}
+
+fn turns(n: Int) Int {
+  if n < 0 {
+    n
+  } else {
+    turns((n + 1) % 1000)
+  }
+}
+
+test "a loop" {
+  println("before")
+  println(spin(1))
+}
+
+test "calls" {
+  println(turns(1))
+}
+
+test "a loop in a task, while another one waits for it" {
+  task := Task.spawn(fn() { spin(2) })
+  println(task.await())
+}
+
+// It hardly works itself, but for the programs that it waits for.
+test "other programs" {
+  for true {
+    _ := proc.command(["sh", "-c", "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done"]).run()
+  }
+}
+
+test "a full memory again and again" {
+  for true {
+    _ := Vector.make(100000, [1, 2, 3]).map(fn(v) { v.append(4) })
+  }
+}
+
+test "right" {}

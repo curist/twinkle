@@ -1,0 +1,56 @@
+//! Top-level runtime trap-trace renderer (the eventual `--lib` module).
+//!
+//! `render_runtime_trace` is the single entry point the host calls at the
+//! `run_wasm` boundary after a child module traps. It is pure in its four
+//! arguments — the child module's own bytes, the `.stack` string of V8, the
+//! trap message, and the `source_root` for reading source snippets — so it
+//! needs neither the compiler's ephemeral state nor the suspended CLI instance:
+//! it runs in a dedicated renderer instance loaded beside `boot.wasm`.
+//!
+//! It decodes the embedded `twinkle.debug` section from the module bytes,
+//! parses the stack into the child's Wasm frames, and renders the source-mapped
+//! trace via `lib.debug.trace`. When the module carries no usable debug section
+//! (stripped, or built by a non-debug toolchain) it degrades to the trap
+//! headline plus a note rather than promising a trace that cannot be produced.
+
+use lib.debug.section
+use lib.debug.stack.{parse_v8_stack}
+use lib.debug.trace
+use lib.source.render
+use lib.source.report.{RenderConfig, default_config}
+
+fn render_config() RenderConfig {
+  default_config()
+}
+
+// Best-effort boundary: the module has no decodable `twinkle.debug` section, so
+// there is nothing to map frames against. Emit just the trap headline and say
+// so, matching the "all-host stack" note shape in `lib.debug.trace`.
+fn no_debug_fallback(message: String, config: RenderConfig) String {
+  trace.no_trace_note(render.headline(config, .Error, message))
+}
+
+/// Render a source-mapped trap trace for a child module that just trapped.
+/// `bytes` is the child module's own wasm (carrying its `twinkle.debug`
+/// section), `stack` is the host's captured `.stack`, `message` is the trap
+/// message, and `source_root` is the absolute directory the section's
+/// relative file paths are safe-joined against for reading source snippets.
+/// Falls back to a headline-only note when no debug section or no Twinkle
+/// frame is available, and degrades to location-only output for any file that
+/// can't be safely read under `source_root`.
+pub fn render_runtime_trace(
+  bytes: Vector<Byte>,
+  stack: String,
+  message: String,
+  source_root: String,
+) String {
+  config := render_config()
+
+  case section.decode_module(bytes) {
+    .None => no_debug_fallback(message, config),
+    .Some(sec) => {
+      frames := parse_v8_stack(stack)
+      trace.render_trace(sec, frames, message, config, source_root)
+    },
+  }
+}

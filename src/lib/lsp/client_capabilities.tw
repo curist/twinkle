@@ -1,0 +1,81 @@
+//! What the client can do, as far as an answer of the server depends on it.
+
+use @std.json
+
+pub type ClientCapabilities = .{
+  // It shows the progress of long work.
+  work_done_progress: Bool,
+  // An edit may create a file.
+  creates_files: Bool,
+  // A server may say more about its code actions than that it has some.
+  code_action_options: Bool,
+  // It asks for the edit of an action once the user has chosen it.
+  resolves_edits: Bool,
+  // It can show an action that is not possible, with the reason.
+  disabled_actions: Bool,
+  // It shows places that a diagnostic refers to.
+  related_places: Bool,
+  // It can be asked to tell of files that change on disk.
+  watches_files: Bool,
+}
+
+/// A client that says nothing.
+pub fn none() ClientCapabilities {
+  .{
+    work_done_progress: false,
+    creates_files: false,
+    code_action_options: false,
+    resolves_edits: false,
+    disabled_actions: false,
+    related_places: false,
+    watches_files: false,
+  }
+}
+
+/// Read the parameters of `initialize`. What is missing or not understood is not there.
+pub fn from_initialize(params: json.Json?) ClientCapabilities {
+  capabilities := case params {
+    .Some(value) => at(value, ["capabilities"]),
+    .None => return none(),
+  }
+  workspace_edit := ["workspace", "workspaceEdit"]
+  code_action := ["textDocument", "codeAction"]
+  .{
+    work_done_progress: has(capabilities, ["window", "workDoneProgress"]),
+    creates_files: has(capabilities, workspace_edit.append("documentChanges"))
+      and lists(capabilities, workspace_edit.append("resourceOperations"), "create"),
+    code_action_options: at(capabilities, code_action.append("codeActionLiteralSupport")) != .Null,
+    resolves_edits: lists(
+      capabilities,
+      code_action.concat(["resolveSupport", "properties"]),
+      "edit",
+    ),
+    disabled_actions: has(capabilities, code_action.append("disabledSupport")),
+    related_places: has(capabilities, ["textDocument", "publishDiagnostics", "relatedInformation"]),
+    watches_files: has(capabilities, ["workspace", "didChangeWatchedFiles", "dynamicRegistration"]),
+  }
+}
+
+/// What the server says about its code actions.
+pub fn code_action_provider(client: ClientCapabilities) json.Json {
+  if !client.code_action_options {
+    return .Bool(true)
+  }
+
+  json.object([
+    ("codeActionKinds", .Array([.Str("quickfix"), .Str("refactor.move"), .Str("refactor.rewrite")])),
+    ("resolveProvider", .Bool(true)),
+  ])
+}
+
+fn at(value: json.Json, keys: Vector<String>) json.Json {
+  keys.fold(value, fn(found, key) { json.field(key, json.raw()).decode(found).unwrap_or(.Null) })
+}
+
+fn has(value: json.Json, keys: Vector<String>) Bool {
+  json.bool().decode(at(value, keys)).unwrap_or(false)
+}
+
+fn lists(value: json.Json, keys: Vector<String>, wanted: String) Bool {
+  json.string().list().decode(at(value, keys)).unwrap_or([]).contains(wanted)
+}

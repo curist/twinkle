@@ -1,0 +1,9 @@
+fn with_length(v: Vector<Int>) (Vector<Int>, Int) { (v, v.len()) }
+
+v := [1, 2]
+(same, length) := with_length(v)
+println("${same} ${length}")
+v := v.append(3)
+w := v.len()
+v := v.map(fn(x) { x * w })
+println("${v} ${w}")

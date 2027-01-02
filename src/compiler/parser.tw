@@ -1,0 +1,4106 @@
+use lib.source.diagnostics as diag
+use lib.source.diagnostics.{DiagKind, StageResult}
+use lib.source.span
+use lib.source.span.{Span}
+
+use .ast.{
+  BinOp, Block, BreakStmt, CDecl, CName, CaseArm, CollectExpr, CondArm, ContinueStmt, DeferStmt,
+  Expr, ExprKind, ExprStmt, ExternFunctionDecl, ExternTypeDecl, ForStmt, FunctionDecl, ImportItem,
+  ImportTypeItem, ImportValueItem, Item, LetPatternStmt, LetStmt, Module, NamedArgument, Param,
+  Pattern, PatternKind, RecordEntry, RecordField, ReturnStmt, Stmt, StringPart, TypeDecl, TypeDef,
+  TypeExpr, TypeParam, TypePath, UnOp, UseDecl, VariantDecl, WrittenTag, negated_literal,
+}
+use .cursor
+use .cursor.{Cursor}
+use .lexer
+use .parser.extern_c.{is_from, is_function_name, is_header, is_out, is_type_name, parse_from}
+use .parser.literals.{int_literal_fits, parse_float_literal, parse_int_literal}
+use .parser.semicolons
+use .parser.test_name
+use .spelling.{Named}
+use .symbol_names
+use .tokens.{Token, TokenKind}
+
+type Parse<T> = .{ value: T, cursor: Cursor, diagnostics: Vector<DiagKind> }
+
+type ItemParse = Parse<Item>
+
+type ItemsParse = Parse<Vector<Item>>
+
+type StmtParse = Parse<Stmt>
+
+type ExprParse = Parse<Expr>
+
+type TypeParse = Parse<TypeExpr>
+
+type BlockParse = Parse<Block>
+
+type PatternParse = Parse<Pattern>
+
+type TypeListParse = Parse<Vector<TypeExpr>>
+
+type ParsedArgument = .{ value: Expr, named: NamedArgument? }
+
+type ParsedArguments = .{ values: Vector<Expr>, names: Vector<NamedArgument>? }
+
+type TypeParamsParse = Parse<Vector<TypeParam>>
+
+type ImportItemsParse = Parse<Vector<ImportItem>>
+
+type RecordFieldsParse = Parse<Vector<RecordField>>
+
+type SumVariantsParse = Parse<Vector<VariantDecl>>
+
+type ParamParse = Parse<Param>
+
+type ExprListParse = Parse<Vector<Expr>>
+
+type PatternListParse = Parse<Vector<Pattern>>
+
+type ParamListParse = Parse<Vector<Param>>
+
+type ParseState = .{ cursor: Cursor, items: Vector<Item>, diagnostics: Vector<DiagKind> }
+
+type InfixInfo = .{ left: Int, right: Int, op: BinOp }
+
+// The error for a name whose first letter does not fit what it stands for.
+fn spelling_errors(named: Named, name: String, span: Span) Vector<DiagKind> {
+  if named.fits(name) {
+    []
+  } else {
+    [.Error(.WrongSpelling(.{ span, name, named }))]
+  }
+}
+
+fn is_upper_ascii_name(name: String) Bool {
+  if name.len() == 0 {
+    return false
+  }
+
+  c := name[0]
+  c.is_upper()
+}
+
+fn span_of_stmt(stmt: Stmt) Span {
+  case stmt {
+    .Let(s) => s.span,
+    .LetPattern(s) => s.span,
+    .For(s) => s.span,
+    .Return(s) => s.span,
+    .Break(s) => s.span,
+    .Continue(s) => s.span,
+    .Defer(s) => s.span,
+    .Expr(s) => s.span,
+    .ErrorStmt(s) => s,
+  }
+}
+
+fn is_item_start(kind: TokenKind) Bool {
+  case kind {
+    .Use => true,
+    .Type => true,
+    .Fn => true,
+    .Extern => true,
+    .Pub => true,
+    _ => false,
+  }
+}
+
+fn starts_opaque_item(c: Cursor) Bool {
+  c.is_opaque_before(.Type) or c.is_opaque_before(.Extern)
+}
+
+fn opaque_without_pub(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "`opaque` needs `pub`",
+    [
+      "write `pub opaque type` to export a type and hide its fields or variants",
+      "or leave out `opaque`: without `pub`, other modules cannot name the type",
+    ],
+  )
+}
+
+fn opaque_extern(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "an extern declaration cannot be `opaque`",
+    ["leave out `opaque`: there are no fields or variants to hide"],
+  )
+}
+
+fn is_stmt_leader(c: Cursor) Bool {
+  k := c.kind()
+
+  case k {
+    .For => true,
+    .Return => true,
+    .Break => true,
+    .Continue => true,
+    .Defer => true,
+    _ => if k == .Ident {
+      k1 := c.at(1).kind()
+
+      if k1 == .ColonEq or k1 == .Eq or k1 == .Colon {
+        true
+      } else {
+        false
+      }
+    } else {
+      false
+    },
+  }
+}
+
+fn recover_to_next_item(c: Cursor) Cursor {
+  cur := if c.pos < 0 {
+    c.with_pos(0)
+  } else {
+    c
+  }
+  paren_depth := 0
+  bracket_depth := 0
+  brace_depth := 0
+
+  for cur.pos < cur.tokens.len() {
+    k := cur.kind()
+
+    case k {
+      .Eof => return cur,
+      _ => {},
+    }
+
+    if paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 {
+      if cur.preceded_by_newline()
+        and (is_item_start(k) or starts_opaque_item(cur) or cur.is_test()) {
+        return cur
+      }
+    }
+
+    case k {
+      .LParen => {
+        paren_depth = .inc()
+      },
+      .RParen => if paren_depth > 0 {
+        paren_depth = .dec()
+      },
+      .LBracket => {
+        bracket_depth = .inc()
+      },
+      .RBracket => if bracket_depth > 0 {
+        bracket_depth = .dec()
+      },
+      .LBrace => {
+        brace_depth = .inc()
+      },
+      .RBrace => if brace_depth > 0 {
+        brace_depth = .dec()
+      } else if cur.preceded_by_newline() {
+        return cur
+      },
+      _ => {},
+    }
+
+    cur = .advance()
+  }
+
+  cur.with_pos(cur.tokens.len() - 1)
+}
+
+fn error_type(span_in: Span) TypeExpr {
+  .{ kind: .ErrorType, span: span_in }
+}
+
+fn error_expr(span_in: Span) Expr {
+  .{ id: -1, kind: .ErrorExpr, span: span_in, name_span: span_in }
+}
+
+// The caller sets `name_span` if `kind` holds a name that is not all of the expression.
+fn new_expr(c: Cursor, kind: ExprKind, span: Span) Expr {
+  .{ id: c.alloc_expr_id(), kind, span, name_span: span }
+}
+
+fn new_pattern(kind: PatternKind, span: Span) Pattern {
+  .{ kind, span, name_span: span }
+}
+
+// The empty place of a name that is still to be typed, at the end of `span`.
+fn no_name(span: Span) Span {
+  span.last(0)
+}
+
+fn stmt_in_expr_diag(span: Span, kw: String, context: String?) DiagKind {
+  ctx := case context {
+    .Some(s) => " in ${s}",
+    .None => "",
+  }
+  msg := "'${kw}' is a statement and cannot be used where an expression is expected${ctx}"
+  hint := "wrap it in a block expression, e.g. `=> { ${kw} ... }`"
+  diag.error_with_help(span, msg, [hint])
+}
+
+fn diag_statement_in_expression(c: Cursor, kw: String) ExprParse {
+  diagnostics: Vector<DiagKind> = [stmt_in_expr_diag(c.span(), kw, .None)]
+  .{ value: error_expr(c.span()), cursor: c.advance(), diagnostics }
+}
+
+fn is_stmt_keyword(c: Cursor) String? {
+  case c.kind() {
+    .Return => .Some("return"),
+    .Break => .Some("break"),
+    .Continue => .Some("continue"),
+    .Defer => .Some("defer"),
+    .For => .Some("for"),
+    _ => .None,
+  }
+}
+
+fn parse_expr_in(c: Cursor, context: String) ExprParse {
+  // Check for statement keyword before parsing — emit context-enriched diagnostic
+  case is_stmt_keyword(c) {
+    .Some(kw) => {
+      diagnostics: Vector<DiagKind> = [stmt_in_expr_diag(c.span(), kw, .Some(context))]
+      kw_span := c.span()
+      c = .advance()
+      last_span := kw_span
+
+      // Skip the rest of the statement on the same line to suppress cascade errors.
+      // Stop at line boundaries or structural delimiters (comma, closers, EOF).
+      for c.pos < c.tokens.len() and !c.preceded_by_newline() {
+        k := c.kind()
+
+        if k == .RBrace or k == .RParen or k == .RBracket or k == .Comma or k == .Eof {
+          break
+        }
+
+        last_span = c.span()
+        c = .advance()
+      }
+
+      err := error_expr(kw_span.merge(last_span))
+      .{ value: err, cursor: c, diagnostics }
+    },
+    .None => parse_expr_bp(c, 0),
+  }
+}
+
+// Whether `return` or `break` stands without a value. A line break ends the statement.
+fn terminal_value_ends(c: Cursor) Bool {
+  k := c.kind()
+  k == .Comma or k == .RBrace or k == .Eof or c.preceded_by_newline()
+}
+
+fn stmt_span_for_arm(stmt: Stmt) Span {
+  case stmt {
+    .Return(s) => s.span,
+    .Break(s) => s.span,
+    .Continue(s) => s.span,
+    _ => span.new(0, 0, 0),
+  }
+}
+
+fn block_expr_from_arm_stmt(stmt: Stmt, c: Cursor) Expr {
+  s := stmt_span_for_arm(stmt)
+  block := Block.{ stmts: [stmt], tail: .None, span: s }
+  new_expr(c, .BlockExpr(block), s)
+}
+
+fn parse_arm_return_expr(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  c = .advance()
+  value: Expr? = .None
+
+  if !terminal_value_ends(c) {
+    parsed := parse_expr_bp(c, 0)
+    diagnostics_out = .concat(parsed.diagnostics)
+    value = .Some(parsed.value)
+    c = parsed.cursor
+  }
+
+  stmt: Stmt = .Return(ReturnStmt.{ value, span: c.span_from(start_pos) })
+  expr := block_expr_from_arm_stmt(stmt, c)
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_arm_break_expr(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  c = .advance()
+  value: Expr? = .None
+
+  if !terminal_value_ends(c) {
+    parsed := parse_expr_bp(c, 0)
+    diagnostics_out = .concat(parsed.diagnostics)
+    value = .Some(parsed.value)
+    c = parsed.cursor
+  }
+
+  stmt: Stmt = .Break(BreakStmt.{ value, span: c.span_from(start_pos) })
+  expr := block_expr_from_arm_stmt(stmt, c)
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_arm_continue_expr(c: Cursor) ExprParse {
+  stmt: Stmt = .Continue(ContinueStmt.{ span: c.span() })
+  expr := block_expr_from_arm_stmt(stmt, c)
+  .{ value: expr, cursor: c.advance(), diagnostics: [] }
+}
+
+fn parse_arm_body_expr(c: Cursor, context: String) ExprParse {
+  case c.kind() {
+    .Return => parse_arm_return_expr(c),
+    .Break => parse_arm_break_expr(c),
+    .Continue => parse_arm_continue_expr(c),
+    _ => parse_expr_in(c, context),
+  }
+}
+
+fn parse_type_params(c: Cursor) TypeParamsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  params: Vector<TypeParam> = []
+
+  if c.kind() != .Lt {
+    return .{ value: params, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  c = .advance()
+  expect_ident := true
+
+  for c.pos < c.tokens.len() {
+    k := c.kind()
+
+    if k == .Gt {
+      c = .advance()
+      break
+    }
+
+    if expect_ident {
+      if k == .Ident {
+        param_span := c.span()
+        param_name := c.text()
+        diagnostics_out = .concat(spelling_errors(.TypeParam, param_name, param_span))
+        c = .advance()
+
+        // Optional bound: `: ContractName`
+        bounds: Vector<TypePath> = []
+
+        if c.kind() == .Colon {
+          c = .advance()
+
+          if c.kind() == .Ident {
+            bound_span := c.span()
+            bound_name := c.text()
+            c = .advance()
+            ba := parse_optional_type_args(c)
+            c = ba.cursor
+            diagnostics_out = .concat(ba.diagnostics)
+            bounds = [.{ segments: [bound_name], type_args: ba.value, span: bound_span }]
+          } else {
+            diagnostics_out = .append(diag.error(c.span(), "expected contract name after ':'"))
+          }
+
+          for c.kind() == .Plus {
+            c = .advance()
+
+            if c.kind() == .Ident {
+              extra_span := c.span()
+              extra_name := c.text()
+              c = .advance()
+              ba := parse_optional_type_args(c)
+              c = ba.cursor
+              diagnostics_out = .concat(ba.diagnostics)
+              bounds = .append(.{ segments: [extra_name], type_args: ba.value, span: extra_span })
+            } else {
+              diagnostics_out = .append(diag.error(c.span(), "expected contract name after '+'"))
+            }
+          }
+        }
+
+        params = .append(.{ name: param_name, bounds, span: param_span })
+        expect_ident = false
+      } else {
+        diagnostics_out = .append(diag.error(c.span(), "expected type parameter name"))
+        c = .advance()
+      }
+    } else {
+      if k == .Comma {
+        c = .advance()
+        expect_ident = true
+      } else {
+        diagnostics_out = .append(
+          diag.error(c.span(), "expected ',' or '>' in type parameter list"),
+        )
+
+        if c.kind() == .Eof {
+          break
+        }
+
+        c = .advance()
+      }
+    }
+  }
+
+  .{ value: params, cursor: c, diagnostics: diagnostics_out }
+}
+
+// Parse an optional `<T, ...>` type-argument list (e.g. on a contract bound).
+// Returns an empty list when the next token is not `<`.
+fn parse_optional_type_args(c: Cursor) TypeListParse {
+  if c.kind() != .Lt {
+    return .{ value: [], cursor: c, diagnostics: [] }
+  }
+
+  cur := c.advance()
+  parsed := parse_type_list_until(cur, TokenKind.Gt)
+  diags := parsed.diagnostics
+  cur = parsed.cursor
+
+  if cur.kind() == .Gt {
+    cur = .advance()
+  } else {
+    diags = .append(diag.error(cur.span(), "expected '>' after type argument list"))
+  }
+
+  .{ value: parsed.value, cursor: cur, diagnostics: diags }
+}
+
+fn parse_type_list_until(c: Cursor, end_kind: TokenKind) TypeListParse {
+  diagnostics_out: Vector<DiagKind> = []
+  tys: Vector<TypeExpr> = []
+
+  if c.kind() == end_kind {
+    return .{ value: tys, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  for c.pos < c.tokens.len() {
+    if c.kind() == end_kind {
+      break
+    }
+
+    parsed_ty := parse_type_expr(c)
+    tys = .append(parsed_ty.value)
+    diagnostics_out = .concat(parsed_ty.diagnostics)
+    c = parsed_ty.cursor
+
+    if c.kind() == .Comma {
+      c = .advance()
+
+      if c.kind() == end_kind {
+        break
+      }
+
+      continue
+    }
+
+    if c.kind() == end_kind {
+      break
+    }
+
+    diagnostics_out = .append(diag.error(c.span(), "expected ',' between types"))
+
+    if c.kind() == .Eof {
+      break
+    }
+
+    c = .advance()
+  }
+
+  .{ value: tys, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_expr_list(c: Cursor, end_kind: TokenKind, error_msg: String) ExprListParse {
+  parse_expr_list_ctx(c, end_kind, error_msg, .None)
+}
+
+fn parse_expr_list_ctx(c: Cursor, end_kind: TokenKind, error_msg: String, context: String?) ExprListParse {
+  diagnostics_out: Vector<DiagKind> = []
+  exprs: Vector<Expr> = []
+
+  for c.pos < c.tokens.len() and c.kind() != end_kind {
+    if c.kind() == .CursorHole {
+      c = .advance()
+      break
+    }
+
+    parsed := case context {
+      .Some(ctx) => parse_expr_in(c, ctx),
+      .None => parse_expr_bp(c, 0),
+    }
+    exprs = .append(parsed.value)
+    diagnostics_out = .concat(parsed.diagnostics)
+    c = parsed.cursor
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != end_kind {
+      diagnostics_out = .append(diag.error(c.span(), error_msg))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+    }
+  }
+
+  .{ value: exprs, cursor: c, diagnostics: diagnostics_out }
+}
+
+// The arguments of a call up to the closing parenthesis. The values of a variant have no names.
+fn parse_arguments(c: Cursor, of_variant: Bool) Parse<ParsedArguments> {
+  diagnostics_out: Vector<DiagKind> = []
+  values: Vector<Expr> = []
+  names: Vector<NamedArgument>? = .None
+  at := 0
+
+  for c.pos < c.tokens.len() and c.kind() != .RParen {
+    if c.kind() == .CursorHole {
+      c = .advance()
+      break
+    }
+
+    parsed := parse_argument(c, at)
+    diagnostics_out = .concat(parsed.diagnostics)
+    arg := parsed.value
+    values = .append(arg.value)
+    c = parsed.cursor
+
+    case arg.named {
+      .Some(named) => if of_variant {
+        diagnostics_out = .append(
+          .Error(.ArgumentNames(.{ span: named.name_span, problem: .OfVariant })),
+        )
+      } else {
+        names = case names {
+          .Some(found) => .Some(found.append(named)),
+          .None => .Some([named]),
+        }
+      },
+      .None => {},
+    }
+    at = .inc()
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != .RParen {
+      diagnostics_out = .append(diag.error(c.span(), "expected ',' or ')' in call arguments"))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+    }
+  }
+
+  .{ value: .{ values, names }, cursor: c, diagnostics: diagnostics_out }
+}
+
+// `value`, `name: value` or `name:`
+fn parse_argument(c: Cursor, at: Int) Parse<ParsedArgument> {
+  if c.kind() != .Ident or c.at(1).kind() != .Colon {
+    parsed := parse_expr_in(c, "call argument")
+    return .{
+      value: .{ value: parsed.value, named: .None },
+      cursor: parsed.cursor,
+      diagnostics: parsed.diagnostics,
+    }
+  }
+
+  start := c.pos
+  text := c.text()
+  name_span := c.span()
+  c = .at(2)
+
+  case c.kind() {
+    .Comma => {},
+    .RParen => {},
+    .Eof => {},
+    _ => {
+      parsed := parse_expr_in(c, "call argument")
+      named := NamedArgument.{
+        at,
+        text,
+        is_short: false,
+        name_span,
+        span: parsed.cursor.span_from(start),
+      }
+      return .{
+        value: .{ value: parsed.value, named: .Some(named) },
+        cursor: parsed.cursor,
+        diagnostics: parsed.diagnostics,
+      }
+    },
+  }
+
+  named := NamedArgument.{ at, text, is_short: true, name_span, span: c.span_from(start) }
+  .{
+    value: .{ value: new_expr(c, .Ident(text), name_span), named: .Some(named) },
+    cursor: c,
+    diagnostics: [],
+  }
+}
+
+// Whether `callee` is written as a variant, as `Shape.Circle`.
+fn names_variant(callee: Expr) Bool {
+  case callee.kind {
+    .Field(_, name) => is_upper_ascii_name(name),
+    _ => false,
+  }
+}
+
+fn parse_pattern_list(c: Cursor, end_kind: TokenKind, error_msg: String) PatternListParse {
+  diagnostics_out: Vector<DiagKind> = []
+  patterns: Vector<Pattern> = []
+
+  for c.pos < c.tokens.len() and c.kind() != end_kind {
+    parsed := parse_pattern(c)
+    patterns = .append(parsed.value)
+    diagnostics_out = .concat(parsed.diagnostics)
+    c = parsed.cursor
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != end_kind {
+      diagnostics_out = .append(diag.error(c.span(), error_msg))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+    }
+  }
+
+  .{ value: patterns, cursor: c, diagnostics: diagnostics_out }
+}
+
+// What has the parameters: only functions of C can have some with `out`, and only closures some with a pattern.
+type ParamOwner = { Function, CFunction, Closure }
+
+fn parse_param_list(c: Cursor, end_kind: TokenKind, error_msg: String, owner: ParamOwner) ParamListParse {
+  parsed := parse_params_with_out(c, end_kind, error_msg, owner)
+  .{ value: parsed.value, cursor: parsed.cursor, diagnostics: parsed.diagnostics }
+}
+
+// `outs` has the places of the parameters with `out`, which only functions of C can have.
+type OutParamsParse = .{
+  value: Vector<Param>,
+  outs: Vector<Int>,
+  cursor: Cursor,
+  diagnostics: Vector<DiagKind>,
+}
+
+fn parse_params_with_out(c: Cursor, end_kind: TokenKind, error_msg: String, owner: ParamOwner) OutParamsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  params: Vector<Param> = []
+  outs: Vector<Int> = []
+
+  for c.pos < c.tokens.len() and c.kind() != end_kind {
+    // Stop at '{' when expecting ')' — the user likely forgot the closing paren
+    if c.kind() == .LBrace and end_kind == .RParen {
+      break
+    }
+
+    if owner == .CFunction and is_out(c) {
+      outs = .append(params.len())
+      c = .advance()
+    }
+
+    parsed := parse_param(c)
+    diagnostics_out = .concat(parsed.diagnostics)
+
+    if parsed.value.pattern.is_some() and owner != .Closure {
+      parsed.value.pattern = .None
+      diagnostics_out = .append(pattern_outside_closure(parsed.value))
+    }
+
+    params = .append(parsed.value)
+    c = parsed.cursor
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != end_kind {
+      diagnostics_out = .append(diag.error(c.span(), error_msg))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      // Also stop at '{' during error recovery
+      if c.kind() == .LBrace and end_kind == .RParen {
+        break
+      }
+
+      c = .advance()
+    }
+  }
+
+  .{ value: params, outs, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_type_record_fields(c: Cursor) RecordFieldsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  fields: Vector<RecordField> = []
+
+  for c.pos < c.tokens.len() {
+    if c.kind() == .RBrace {
+      break
+    }
+
+    field_start := c.pos
+
+    if c.kind() != .Ident {
+      if c.kind() == .Eof or c.preceded_by_newline() and is_item_start(c.kind()) {
+        if fields.len() == 0 or !c.preceded_by_newline() or !is_item_start(c.kind()) {
+          diagnostics_out = .append(diag.error(c.span(), "expected record field name"))
+        }
+
+        break
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected record field name"))
+      c = .advance()
+      continue
+    }
+
+    field_name := c.text()
+    field_name_span := c.span()
+    c = .advance()
+
+    if c.kind() == .Colon {
+      diagnostics_out = .concat(spelling_errors(.Field, field_name, field_name_span))
+    } else {
+      if c.preceded_by_newline() and is_item_start(c.kind()) {
+        break
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected ':' after record field name"))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+      continue
+    }
+
+    c = .advance()
+    ty_parsed := parse_type_expr(c)
+    diagnostics_out = .concat(ty_parsed.diagnostics)
+    c = ty_parsed.cursor
+    default: Expr? = .None
+    end := ty_parsed.value.span
+
+    if c.kind() == .Eq {
+      value_parsed := parse_expr_in(c.advance(), "default of a field")
+      diagnostics_out = .concat(value_parsed.diagnostics)
+      c = value_parsed.cursor
+      default = .Some(value_parsed.value)
+      end = value_parsed.value.span
+    }
+
+    fields = .append(
+      RecordField.{
+        name: field_name,
+        ty: ty_parsed.value,
+        default,
+        span: c.tokens[field_start].span.merge(end),
+        name_span: field_name_span,
+      },
+    )
+
+    if c.kind() == .Comma {
+      c = .advance()
+      continue
+    }
+
+    if c.kind() == .RBrace {
+      break
+    }
+
+    if c.kind() == .Eof or c.preceded_by_newline() and is_item_start(c.kind()) {
+      break
+    }
+
+    diagnostics_out = .append(diag.error(c.span(), "expected ',' or '}' in record type"))
+    c = .advance()
+  }
+
+  .{ value: fields, cursor: c, diagnostics: diagnostics_out }
+}
+
+// A variant's `= N` tag value ends at a comma, the closing brace, EOF, or a new
+// top-level item on its own line (an unclosed brace). Used to bound the D5
+// error span when the value is not a plain integer literal.
+fn is_tag_terminator(c: Cursor) Bool {
+  c.kind() == .Comma
+    or c.kind() == .RBrace
+    or c.kind() == .Eof
+    or c.preceded_by_newline() and is_item_start(c.kind())
+}
+
+fn parse_sum_variants(c: Cursor) SumVariantsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  variants: Vector<VariantDecl> = []
+
+  for c.pos < c.tokens.len() {
+    if c.kind() == .RBrace {
+      break
+    }
+
+    variant_start := c.pos
+
+    if c.kind() != .Ident {
+      // If we hit a token that starts a new top-level item on a new line,
+      // the sum type is likely unclosed — stop consuming tokens so the
+      // caller can report "expected '}'" and the outer parser can recover.
+      if c.kind() == .Eof or c.preceded_by_newline() and is_item_start(c.kind()) {
+        if variants.len() == 0 or !c.preceded_by_newline() or !is_item_start(c.kind()) {
+          diagnostics_out = .append(diag.error(c.span(), "expected variant name"))
+        }
+
+        break
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected variant name"))
+      c = .advance()
+      continue
+    }
+
+    name := c.text()
+    diagnostics_out = .concat(spelling_errors(.Variant, name, c.span()))
+    c = .advance()
+    fields: Vector<TypeExpr> = []
+    tag: WrittenTag? = .None
+
+    if c.kind() == .LParen {
+      c = .advance()
+      parsed_fields := parse_type_list_until(c, TokenKind.RParen)
+      fields = parsed_fields.value
+      diagnostics_out = .concat(parsed_fields.diagnostics)
+      c = parsed_fields.cursor
+
+      if c.kind() == .RParen {
+        c = .advance()
+      } else {
+        diagnostics_out = .append(diag.error(c.span(), "expected ')' after variant payload list"))
+      }
+    }
+
+    // Optional explicit integer tag: `= N` or `= -N`. The value must be a plain
+    // integer literal — a non-literal value (e.g. `1 + 1`) covers to the next
+    // terminator and reports D5. Auto-increment/distinctness is resolved later.
+    if c.kind() == .Eq {
+      c = .advance()
+      value_start := c.pos
+
+      negative := c.kind() == .Minus
+      lit := if negative {
+        c.advance()
+      } else {
+        c
+      }
+      is_literal := lit.kind() == .IntLit
+
+      if is_literal {
+        c = lit.advance()
+      }
+
+      // Accept the tag when the literal is complete: either it is followed by a
+      // terminator, or by an `Ident` — a missing comma before the next variant,
+      // which the main loop reports as a separator error rather than masking it
+      // here as a bad tag value. Only genuine non-literal continuations (e.g.
+      // `1 + 1`) fall through to D5.
+      if is_literal and (is_tag_terminator(c) or c.kind() == .Ident) {
+        magnitude := parse_int_literal(lit.text())
+        diagnostics_out = .concat(int_literal_errors(lit, negative))
+        tag = .Some(
+          if negative {
+            .{ value: negated_literal(magnitude), text: "-${lit.text()}" }
+          } else {
+            .{ value: magnitude, text: lit.text() }
+          },
+        )
+      } else {
+        for !is_tag_terminator(c) {
+          c = .advance()
+        }
+
+        diagnostics_out = .append(
+          diag.error(c.span_from(value_start), "an enum tag must be an integer literal"),
+        )
+      }
+    }
+
+    variant_end_span := c.at(-1).span()
+    variants = .append(
+      VariantDecl.{ name, fields, span: c.tokens[variant_start].span.merge(variant_end_span), tag },
+    )
+
+    if c.kind() == .Comma {
+      c = .advance()
+      continue
+    }
+
+    if c.kind() == .RBrace {
+      break
+    }
+
+    // If the next token starts a new item on a new line, the brace is
+    // probably just missing — break so the caller reports "expected '}'".
+    if c.kind() == .Eof or c.preceded_by_newline() and is_item_start(c.kind()) {
+      break
+    }
+
+    diagnostics_out = .append(diag.error(c.span(), "expected ',' or '}' in sum type"))
+    c = .advance()
+  }
+
+  .{ value: variants, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_type_expr(c: Cursor) TypeParse {
+  // !E shorthand: Result<Void, E>
+  if c.kind() == .Bang {
+    bang_span := c.span()
+    err_parsed := parse_type_expr_base(c.advance())
+    diagnostics_out := err_parsed.diagnostics
+    void_ty := TypeExpr.{
+      kind: .Path(TypePath.{ segments: ["Void"], type_args: [], span: bang_span }),
+      span: bang_span,
+    }
+    result_span := bang_span.merge(err_parsed.value.span)
+    ty := TypeExpr.{ kind: .Result(void_ty, err_parsed.value), span: result_span }
+
+    return .{ value: ty, cursor: err_parsed.cursor, diagnostics: diagnostics_out }
+  }
+
+  parsed := parse_type_expr_base(c)
+
+  if parsed.cursor.kind() == .Bang {
+    err_parsed := parse_type_expr_base(parsed.cursor.advance())
+    diagnostics_out := parsed.diagnostics.concat(err_parsed.diagnostics)
+    result_span := parsed.value.span.merge(err_parsed.value.span)
+    ty := TypeExpr.{ kind: .Result(parsed.value, err_parsed.value), span: result_span }
+
+    return .{ value: ty, cursor: err_parsed.cursor, diagnostics: diagnostics_out }
+  }
+
+  parsed
+}
+
+// Whether the token follows a type, and starts none.
+fn ends_type(kind: TokenKind) Bool {
+  case kind {
+    .RParen => true,
+    .Comma => true,
+    .Eq => true,
+    .Gt => true,
+    .LBrace => true,
+    .RBrace => true,
+    _ => false,
+  }
+}
+
+fn parse_type_expr_base(c: Cursor) TypeParse {
+  diagnostics_out: Vector<DiagKind> = []
+  k := c.kind()
+
+  if k == .Fn {
+    fn_start_span := c.span()
+    c = .advance()
+
+    if c.kind() != .LParen {
+      diagnostics_out = .append(diag.error(c.span(), "expected '(' in function type"))
+      return .{ value: error_type(fn_start_span), cursor: c, diagnostics: diagnostics_out }
+    }
+
+    c = .advance()
+    params_parsed := parse_type_list_until(c, TokenKind.RParen)
+    diagnostics_out = .concat(params_parsed.diagnostics)
+    c = params_parsed.cursor
+
+    if c.kind() == .RParen {
+      c = .advance()
+    } else {
+      diagnostics_out = .append(
+        diag.error(c.span(), "expected ')' after function type parameter list"),
+      )
+    }
+
+    if ends_type(c.kind()) {
+      diagnostics_out = .append(
+        diag.error_with_help(
+          c.span(),
+          "expected the result type of the function",
+          ["it is always written: `fn(Int) Void` is a function that gives nothing"],
+        ),
+      )
+      return .{ value: error_type(fn_start_span), cursor: c, diagnostics: diagnostics_out }
+    }
+
+    ret_parsed := parse_type_expr(c)
+    diagnostics_out = .concat(ret_parsed.diagnostics)
+    c = ret_parsed.cursor
+    expr_span := fn_start_span.merge(ret_parsed.value.span)
+    ty := TypeExpr.{ kind: .Function(params_parsed.value, ret_parsed.value), span: expr_span }
+
+    return .{ value: ty, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  if k == .Dot and c.at(1).kind() == .LBrace {
+    start_span := c.span()
+    c = .at(2)
+    fields_parsed := parse_type_record_fields(c)
+    diagnostics_out = .concat(fields_parsed.diagnostics)
+    c = fields_parsed.cursor
+
+    if c.kind() == .RBrace {
+      end_span := c.span()
+      c = .advance()
+      ty := TypeExpr.{ kind: .Record(fields_parsed.value), span: start_span.merge(end_span) }
+
+      if c.kind() == .Question {
+        q_span := c.span()
+        c = .advance()
+        ty = TypeExpr.{ kind: .Optional(ty), span: ty.span.merge(q_span) }
+      }
+
+      return .{ value: ty, cursor: c, diagnostics: diagnostics_out }
+    }
+
+    diagnostics_out = .append(diag.error(c.span(), "expected '}' to close record type"))
+    return .{ value: error_type(start_span), cursor: c, diagnostics: diagnostics_out }
+  }
+
+  if k == .LBrace {
+    start_span := c.span()
+    c = .advance()
+    variants_parsed := parse_sum_variants(c)
+    diagnostics_out = .concat(variants_parsed.diagnostics)
+    c = variants_parsed.cursor
+
+    if c.kind() == .RBrace {
+      end_span := c.span()
+      c = .advance()
+      ty := TypeExpr.{ kind: .Sum(variants_parsed.value), span: start_span.merge(end_span) }
+
+      if c.kind() == .Question {
+        q_span := c.span()
+        c = .advance()
+        ty = TypeExpr.{ kind: .Optional(ty), span: ty.span.merge(q_span) }
+      }
+
+      return .{ value: ty, cursor: c, diagnostics: diagnostics_out }
+    }
+
+    diagnostics_out = .append(diag.error(c.span(), "expected '}' to close sum type"))
+    return .{ value: error_type(start_span), cursor: c, diagnostics: diagnostics_out }
+  }
+
+  if k == .LParen {
+    start_span := c.span()
+    c = .advance()
+    elems_parsed := parse_type_list_until(c, TokenKind.RParen)
+    diagnostics_out = .concat(elems_parsed.diagnostics)
+    c = elems_parsed.cursor
+
+    if c.kind() != .RParen {
+      diagnostics_out = .append(diag.error(c.span(), "expected ')' to close tuple type"))
+      return .{ value: error_type(start_span), cursor: c, diagnostics: diagnostics_out }
+    }
+
+    end_span := c.span()
+    c = .advance()
+    tuple_span := start_span.merge(end_span)
+    elems := elems_parsed.value
+
+    if elems.len() < 2 or elems.len() > 4 {
+      diagnostics_out = .append(
+        diag.error(tuple_span, "tuple types support 2–4 elements; use a record for more"),
+      )
+    }
+
+    ty := TypeExpr.{ kind: .Tuple(elems), span: tuple_span }
+
+    // `?` binds per-branch (there is no shared postfix tail), so `(A, B)?`
+    // becomes Option<Tuple> here rather than Tuple<..., B?>.
+    if c.kind() == .Question {
+      q_span := c.span()
+      c = .advance()
+      ty = TypeExpr.{ kind: .Optional(ty), span: ty.span.merge(q_span) }
+    }
+
+    return .{ value: ty, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  if k != .Ident {
+    diagnostics_out = .append(diag.error(c.span(), "expected type"))
+    return .{ value: error_type(c.span()), cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  path_start := c.pos
+  segments: Vector<String> = [c.text()]
+  c = .advance()
+
+  for c.kind() == .Dot and c.at(1).kind() == .Ident {
+    c = .advance()
+    segments = .append(c.text())
+    c = .advance()
+  }
+
+  path_span := c.span_from(path_start)
+  path := TypePath.{ segments, type_args: [], span: path_span }
+  type_args: Vector<TypeExpr> = []
+
+  if c.kind() == .Lt {
+    c = .advance()
+    args_parsed := parse_type_list_until(c, TokenKind.Gt)
+    type_args = args_parsed.value
+    diagnostics_out = .concat(args_parsed.diagnostics)
+    c = args_parsed.cursor
+
+    if c.kind() == .Gt {
+      c = .advance()
+    } else {
+      diagnostics_out = .append(diag.error(c.span(), "expected '>' after type argument list"))
+    }
+  }
+
+  ty := if type_args.len() > 0 {
+    TypeExpr.{ kind: .Applied(path, type_args), span: c.span_from(path_start) }
+  } else {
+    TypeExpr.{ kind: .Path(path), span: path_span }
+  }
+
+  if c.kind() == .Question {
+    q_span := c.span()
+    c = .advance()
+    ty = TypeExpr.{ kind: .Optional(ty), span: ty.span.merge(q_span) }
+  }
+
+  .{ value: ty, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_import_items(c: Cursor) ImportItemsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  items: Vector<ImportItem> = []
+
+  if c.kind() == .RBrace {
+    diagnostics_out = .append(diag.error(c.span(), "import destructuring list cannot be empty"))
+    return .{ value: items, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  for c.pos < c.tokens.len() {
+    if c.kind() == .RBrace {
+      break
+    }
+
+    item_start := c.pos
+
+    if c.kind() != .Ident {
+      diagnostics_out = .append(diag.error(c.span(), "expected import item name"))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+      continue
+    }
+
+    name := c.text()
+    c = .advance()
+    alias: String? = .None
+
+    if c.kind() == .As {
+      c = .advance()
+
+      if c.kind() == .Ident {
+        named: Named = if is_upper_ascii_name(name) {
+          .Type
+        } else {
+          .Import
+        }
+        diagnostics_out = .concat(spelling_errors(named, c.text(), c.span()))
+        alias = .Some(c.text())
+        c = .advance()
+      } else {
+        diagnostics_out = .append(diag.error(c.span(), "expected alias name after 'as'"))
+      }
+    }
+
+    item_span := c.span_from(item_start)
+    is_type := is_upper_ascii_name(name)
+
+    if is_type {
+      items = .append(.Type(ImportTypeItem.{ name, alias, span: item_span }))
+    } else {
+      items = .append(.Value(ImportValueItem.{ name, alias, span: item_span }))
+    }
+
+    if c.kind() == .Comma {
+      c = .advance()
+      continue
+    }
+
+    if c.kind() == .RBrace {
+      break
+    }
+
+    diagnostics_out = .append(
+      diag.error(c.span(), "expected ',' or '}' in import destructuring list"),
+    )
+
+    if c.kind() == .Eof {
+      break
+    }
+
+    c = .advance()
+  }
+
+  .{ value: items, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_use(c: Cursor) ItemParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  start_span := c.span()
+  c = .advance()
+  is_stdlib := false
+  is_relative := false
+  path: Vector<String> = []
+
+  if c.kind() == .At {
+    is_stdlib = true
+    c = .advance()
+  } else if c.kind() == .Dot {
+    is_relative = true
+    c = .advance()
+  }
+
+  // Cursor hole where module name is expected: produce partial use with empty path
+  if c.kind() == .CursorHole {
+    c = .advance()
+    use_span := start_span.merge(c.span())
+
+    return .{
+      value: .Use(.{ path: [], alias: .None, items: .None, is_stdlib, is_relative, span: use_span }),
+      cursor: c,
+      diagnostics: diagnostics_out,
+    }
+  }
+
+  if c.kind() != .Ident {
+    diagnostics_out = .append(
+      diag.error_with_help(
+        start_span,
+        "expected module name after 'use'",
+        [
+          "it has dots and no quotes: `use .util` for the file `util.tw` beside this one, `use folder.util` from the folder of the project, `use @std.fs` from the standard library",
+        ],
+      ),
+    )
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(start_span), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  path = .append(c.text())
+  c = .advance()
+
+  for c.kind() == .Dot and c.at(1).kind() == .Ident {
+    c = .advance()
+    path = .append(c.text())
+    c = .advance()
+  }
+
+  // Cursor hole after dot in use path: stop with partial path
+  if c.kind() == .Dot and c.at(1).kind() == .CursorHole {
+    c = .at(2)
+    use_span := start_span.merge(c.span())
+
+    return .{
+      value: .Use(.{ path, alias: .None, items: .None, is_stdlib, is_relative, span: use_span }),
+      cursor: c,
+      diagnostics: diagnostics_out,
+    }
+  }
+
+  if c.kind() == .Dot and c.at(1).kind() != .LBrace {
+    diagnostics_out = .append(diag.error(c.span(), "expected identifier after '.' in module path"))
+    recovered := recover_to_next_item(c.advance())
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{
+      value: .ErrorItem(c.span_through(start_pos)),
+      cursor: recovered,
+      diagnostics: diagnostics_out,
+    }
+  }
+
+  items: Vector<ImportItem>? = .None
+  has_items := false
+
+  if c.kind() == .Dot and c.at(1).kind() == .LBrace {
+    c = .at(2)
+    parsed_items := parse_import_items(c)
+    diagnostics_out = .concat(parsed_items.diagnostics)
+    c = parsed_items.cursor
+    items = .Some(parsed_items.value)
+    has_items = true
+
+    if c.kind() == .RBrace {
+      c = .advance()
+    } else {
+      diagnostics_out = .append(
+        diag.error(c.span(), "expected '}' to close import destructuring list"),
+      )
+    }
+  }
+
+  alias: String? = .None
+
+  if !has_items and c.kind() == .As {
+    c = .advance()
+
+    if c.kind() == .Ident {
+      diagnostics_out = .concat(spelling_errors(.Module, c.text(), c.span()))
+      alias = .Some(c.text())
+      c = .advance()
+    } else {
+      diagnostics_out = .append(diag.error(c.span(), "expected module alias after 'as'"))
+    }
+  } else if has_items and c.kind() == .As {
+    diagnostics_out = .append(
+      diag.error(c.span(), "cannot combine import destructuring with module alias"),
+    )
+    c = .advance()
+  }
+
+  use_span := c.span_from(start_pos)
+  decl := UseDecl.{ is_stdlib, is_relative, path, alias, items, span: use_span }
+  .{ value: .Use(decl), cursor: c, diagnostics: diagnostics_out }
+}
+
+fn pattern_outside_closure(param: Param) DiagKind {
+  diag.error_with_help(
+    param.name_span,
+    "only a closure can take a tuple apart in its parameters",
+    ["give the parameter a name, and start the body with `(a, b) := name`"],
+  )
+}
+
+fn parse_param(c: Cursor) ParamParse {
+  diagnostics_out: Vector<DiagKind> = []
+  param_start := c.pos
+  name := ""
+  name_span := c.span()
+  pattern: Pattern? = .None
+
+  if c.kind() == .LParen {
+    parsed := parse_pattern(c)
+    diagnostics_out = .concat(parsed.diagnostics)
+    pattern = .Some(parsed.value)
+    name_span = parsed.value.span
+    c = parsed.cursor
+  } else if c.kind() == .Ident {
+    name = c.text()
+    diagnostics_out = .concat(spelling_errors(.Parameter, name, name_span))
+    c = .advance()
+  } else {
+    diagnostics_out = .append(diag.error(c.span(), "expected parameter name"))
+    param := Param.{ name, pattern, ty: .None, name_span, span: name_span }
+    return .{ value: param, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  ty: TypeExpr? = .None
+
+  if c.kind() == .Colon {
+    c = .advance()
+    parsed_ty := parse_type_expr(c)
+    diagnostics_out = .concat(parsed_ty.diagnostics)
+    c = parsed_ty.cursor
+    ty = .Some(parsed_ty.value)
+  }
+
+  param := Param.{ name, pattern, ty, name_span, span: c.span_from(param_start) }
+  .{ value: param, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_function(c: Cursor) ItemParse {
+  diagnostics_out: Vector<DiagKind> = []
+  is_pub := false
+  start_pos := c.pos
+  start_span := c.span()
+
+  if c.kind() == .Pub {
+    is_pub = true
+    c = .advance()
+
+    if c.kind() != .Fn {
+      diagnostics_out = .append(diag.error(start_span, "expected 'fn' after 'pub'"))
+      recovered := recover_to_next_item(c)
+
+      if recovered.pos <= start_pos {
+        recovered = c.with_pos(start_pos + 1)
+      }
+
+      return .{ value: .ErrorItem(start_span), cursor: recovered, diagnostics: diagnostics_out }
+    }
+  }
+
+  fn_span := c.span()
+  c = .advance()
+
+  if c.kind() != .Ident {
+    diagnostics_out = .append(diag.error(fn_span, "expected function name after 'fn'"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(fn_span), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  name := c.text()
+  name_span := c.span()
+  diagnostics_out = .concat(spelling_errors(.Function, name, name_span))
+  c = .advance()
+  parsed_type_params := parse_type_params(c)
+  type_params := parsed_type_params.value
+  diagnostics_out = .concat(parsed_type_params.diagnostics)
+  c = parsed_type_params.cursor
+
+  if c.kind() != .LParen {
+    diagnostics_out = .append(diag.error(c.span(), "expected '(' after function name"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{
+      value: .ErrorItem(c.span_through(start_pos)),
+      cursor: recovered,
+      diagnostics: diagnostics_out,
+    }
+  }
+
+  c = .advance()
+  parsed_params := parse_param_list(
+    c,
+    TokenKind.RParen,
+    "expected ',' or ')' in function parameter list",
+    .Function,
+  )
+  params := parsed_params.value
+  diagnostics_out = .concat(parsed_params.diagnostics)
+  c = parsed_params.cursor
+
+  if c.kind() == .RParen {
+    c = .advance()
+  } else {
+    diagnostics_out = .append(diag.error(c.span(), "expected ')' after function parameters"))
+  }
+
+  return_type: TypeExpr? = .None
+
+  if c.kind() != .LBrace {
+    parsed_ret := parse_type_expr(c)
+    diagnostics_out = .concat(parsed_ret.diagnostics)
+    return_type = .Some(parsed_ret.value)
+    c = parsed_ret.cursor
+  }
+
+  // If still no '{', the function has no body — recover instead of consuming
+  // random tokens as a block
+  if c.kind() != .LBrace {
+    diagnostics_out = .append(diag.error(c.span(), "expected '{' for function body"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{
+      value: .ErrorItem(c.span_from(start_pos)),
+      cursor: recovered,
+      diagnostics: diagnostics_out,
+    }
+  }
+
+  parsed_body := parse_block(c)
+  diagnostics_out = .concat(parsed_body.diagnostics)
+  body := parsed_body.value
+  c = parsed_body.cursor
+  fn_full_span := start_span.merge(body.span)
+  decl := FunctionDecl.{
+    is_pub,
+    test: .None,
+    name,
+    name_span,
+    type_params,
+    params,
+    return_type,
+    body,
+    span: fn_full_span,
+    doc: .None,
+  }
+  .{ value: .Function(decl), cursor: c, diagnostics: diagnostics_out }
+}
+
+// `test "name" { … }`
+fn parse_test(c: Cursor) ItemParse {
+  start_pos := c.pos
+  start_span := c.span()
+  parsed_name := test_name.parse(c.advance())
+  (name, name_span) := parsed_name.value
+  c = parsed_name.cursor
+
+  if c.kind() != .LBrace {
+    return .{
+      value: .ErrorItem(c.span_from(start_pos)),
+      cursor: c,
+      diagnostics: parsed_name.diagnostics.append(
+        test_name.without_block(start_span.merge(name_span)),
+      ),
+    }
+  }
+
+  parsed_body := parse_block(c)
+  body := parsed_body.value
+  decl := FunctionDecl.{
+    is_pub: false,
+    test: .Some(name),
+    name: symbol_names.test_function(name),
+    name_span,
+    type_params: [],
+    params: [],
+    return_type: .Some(void_type(name_span)),
+    body,
+    span: start_span.merge(body.span),
+    doc: .None,
+  }
+  .{
+    value: .Function(decl),
+    cursor: parsed_body.cursor,
+    diagnostics: parsed_name.diagnostics.concat(parsed_body.diagnostics),
+  }
+}
+
+// `Void` right behind `span`, where nobody wrote it.
+fn void_type(span: Span) TypeExpr {
+  place := no_name(span)
+  .{ kind: .Path(.{ segments: ["Void"], type_args: [], span: place }), span: place }
+}
+
+fn parse_extern(c: Cursor) ItemsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  is_pub := false
+  start_pos := c.pos
+  start_span := c.span()
+
+  if c.kind() == .Pub {
+    is_pub = true
+    c = .advance()
+
+    if c.kind() != .Extern {
+      diagnostics_out = .append(diag.error(start_span, "expected 'extern' after 'pub'"))
+      recovered := recover_to_next_item(c)
+
+      if recovered.pos <= start_pos {
+        recovered = c.with_pos(start_pos + 1)
+      }
+
+      return .{ value: [.ErrorItem(start_span)], cursor: recovered, diagnostics: diagnostics_out }
+    }
+  }
+
+  extern_span := c.span()
+  c = .advance()
+
+  if c.kind() == .StringLit {
+    return parse_extern_c(c, is_pub, start_span)
+  }
+
+  if c.kind() != .Ident {
+    diagnostics_out = .append(diag.error(extern_span, "expected module name after 'extern'"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: [.ErrorItem(extern_span)], cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  module_name := c.text()
+  c = .advance()
+
+  if c.kind() == .LBrace {
+    return parse_extern_block(c, is_pub, module_name, .None, start_span)
+  }
+
+  // Standalone: extern mod type Name  or  extern mod fn ...
+  if c.is_opaque_before(.Type) {
+    diagnostics_out = .append(opaque_extern(c.span()))
+    c = .advance()
+  }
+
+  if c.kind() == .Type {
+    parsed := parse_extern_type_decl(c, is_pub, module_name, .None, start_span)
+    diagnostics_out = .concat(parsed.diagnostics)
+
+    return .{ value: [parsed.value], cursor: parsed.cursor, diagnostics: diagnostics_out }
+  }
+
+  parsed := parse_extern_sig(c, is_pub, module_name, .None, start_span)
+  diagnostics_out = .concat(parsed.diagnostics)
+  .{ value: [parsed.value], cursor: parsed.cursor, diagnostics: diagnostics_out }
+}
+
+// `extern "c" name from "header.h" { … }`, from the string on.
+fn parse_extern_c(c: Cursor, is_pub: Bool, start_span: Span) ItemsParse {
+  failed := fn(at: Cursor, problem: DiagKind) ItemsParse {
+    .{ value: [.ErrorItem(start_span)], cursor: recover_to_next_item(at), diagnostics: [problem] }
+  }
+
+  if c.text() != "c" {
+    problem := diag.error_with_help(
+      c.span(),
+      "there is no \"${c.text()}\" to declare functions of",
+      [
+        "write `extern \"c\" name from \"header.h\" { .. }` for C, or `extern name { .. }` for JavaScript",
+      ],
+    )
+    return failed(c.advance(), problem)
+  }
+  c = .advance()
+
+  if c.kind() != .Ident {
+    return failed(c, diag.error(c.span(), "expected a name after `extern \"c\"`"))
+  }
+  module_name := c.text()
+  c = .advance()
+  header := parse_from(c, "the name of a header", is_header)
+  c = header.cursor
+
+  parsed := case header.value {
+    .Some(found) => if c.kind() == .LBrace {
+      parse_extern_block(c, is_pub, module_name, .Some(found), start_span)
+    } else {
+      failed(c, diag.error(c.span(), "expected `{` after the header"))
+    },
+    .None => {
+      missing := diag.error_with_help(
+        c.span(),
+        "expected the header with the functions",
+        ["write `extern \"c\" ${module_name} from \"header.h\" { .. }`"],
+      )
+      failed(c, missing)
+    },
+  }
+
+  if header.diagnostics.len() > 0 {
+    parsed.diagnostics = header.diagnostics
+  }
+  parsed
+}
+
+fn parse_extern_block(
+  c: Cursor,
+  is_pub: Bool,
+  module_name: String,
+  header: CName?,
+  start_span: Span,
+) ItemsParse {
+  diagnostics_out: Vector<DiagKind> = []
+  items: Vector<Item> = []
+  c = .advance()
+
+  for c.kind() != .RBrace and c.kind() != .Eof {
+    parsed := parse_extern_block_item(c, is_pub, module_name, header, start_span)
+    diagnostics_out = .concat(parsed.diagnostics)
+    items = .append(parsed.value)
+    c = parsed.cursor
+  }
+
+  end_span := c.span()
+
+  if c.kind() == .RBrace {
+    c = .advance()
+  } else {
+    diagnostics_out = .append(diag.error(c.span(), "expected '}' after extern block"))
+  }
+
+  if items.len() == 0 {
+    items = .append(.ErrorItem(start_span.merge(end_span)))
+  }
+
+  .{ value: items, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_extern_block_item(
+  c: Cursor,
+  is_pub: Bool,
+  module_name: String,
+  header: CName?,
+  start_span: Span,
+) ItemParse {
+  if c.is_opaque_before(.Type) {
+    err := opaque_extern(c.span())
+    parsed := parse_extern_type_decl(c.advance(), is_pub, module_name, header, start_span)
+    parsed.diagnostics = [err].concat(parsed.diagnostics)
+    return parsed
+  }
+
+  if c.kind() == .Type {
+    return parse_extern_type_decl(c, is_pub, module_name, header, start_span)
+  }
+
+  parse_extern_sig(c, is_pub, module_name, header, start_span)
+}
+
+// `header` is that of the block for C, if it is one.
+fn parse_extern_type_decl(
+  c: Cursor,
+  is_pub: Bool,
+  module_name: String,
+  header: CName?,
+  start_span: Span,
+) ItemParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  type_span := c.span()
+  c = .advance()
+
+  // consume 'type'
+  if c.kind() != .Ident {
+    diagnostics_out = .append(
+      diag.error(c.span(), "expected type name after 'type' in extern declaration"),
+    )
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(type_span), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  name := c.text()
+  name_span := c.span()
+  diagnostics_out = .concat(spelling_errors(.Type, name, name_span))
+  c = .advance()
+  c_decl: CDecl? = .None
+
+  case header {
+    .Some(header) => {
+      parsed_from := parse_from(c, "the name of a type in C", is_type_name)
+      diagnostics_out = .concat(parsed_from.diagnostics)
+      c = parsed_from.cursor
+      c_decl = .Some(.{ header, from: parsed_from.value, outs: [] })
+    },
+    .None => {},
+  }
+
+  decl := ExternTypeDecl.{
+    is_pub,
+    module: module_name,
+    name,
+    name_span,
+    c: c_decl,
+    span: start_span.merge(c.at(-1).span()),
+  }
+  .{ value: .ExternType(decl), cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_extern_sig(c: Cursor, is_pub: Bool, module_name: String, header: CName?, start_span: Span) ItemParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+
+  if c.kind() != .Fn {
+    diagnostics_out = .append(diag.error(c.span(), "expected 'fn' in extern declaration"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(c.span()), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  fn_span := c.span()
+  c = .advance()
+
+  if c.kind() != .Ident {
+    diagnostics_out = .append(diag.error(fn_span, "expected function name after 'fn'"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(fn_span), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  name := c.text()
+  name_span := c.span()
+  diagnostics_out = .concat(spelling_errors(.Function, name, name_span))
+  c = .advance()
+
+  if c.kind() != .LParen {
+    diagnostics_out = .append(diag.error(c.span(), "expected '(' after extern function name"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(c.span()), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  c = .advance()
+  parsed_params := parse_params_with_out(
+    c,
+    TokenKind.RParen,
+    "expected ',' or ')' in extern function parameter list",
+    if header.is_some() {
+      .CFunction
+    } else {
+      .Function
+    },
+  )
+  params := parsed_params.value
+  diagnostics_out = .concat(parsed_params.diagnostics)
+  c = parsed_params.cursor
+
+  if c.kind() == .RParen {
+    c = .advance()
+  } else {
+    diagnostics_out = .append(diag.error(c.span(), "expected ')' after extern function parameters"))
+  }
+
+  return_type: TypeExpr? = .None
+
+  if c.kind() != .Eof
+    and !(header.is_some() and is_from(c)) and c.kind() != .Fn and c.kind() != .RBrace
+    and c.kind() != .Pub and c.kind() != .Extern and !c.preceded_by_newline() {
+    parsed_ret := parse_type_expr(c)
+    diagnostics_out = .concat(parsed_ret.diagnostics)
+    return_type = .Some(parsed_ret.value)
+    c = parsed_ret.cursor
+  }
+
+  c_decl: CDecl? = .None
+
+  case header {
+    .Some(header) => {
+      parsed_from := parse_from(c, "the name of a function in C", is_function_name)
+      diagnostics_out = .concat(parsed_from.diagnostics)
+      c = parsed_from.cursor
+      c_decl = .Some(.{ header, from: parsed_from.value, outs: parsed_params.outs })
+    },
+    .None => {},
+  }
+
+  decl := ExternFunctionDecl.{
+    is_pub,
+    module: module_name,
+    name,
+    name_span,
+    params,
+    return_type,
+    c: c_decl,
+    span: start_span.merge(c.at(-1).span()),
+  }
+  .{ value: .ExternFunction(decl), cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_type(c: Cursor) ItemParse {
+  diagnostics_out: Vector<DiagKind> = []
+  is_pub := false
+  start_pos := c.pos
+  start_span := c.span()
+  opaque_at: Span? = .None
+
+  if c.kind() == .Pub {
+    is_pub = true
+    c = .advance()
+  }
+
+  if c.is_opaque_before(.Type) {
+    opaque_at = .Some(c.span())
+
+    if !is_pub {
+      diagnostics_out = .append(opaque_without_pub(c.span()))
+    }
+
+    c = .advance()
+  }
+
+  if c.kind() != .Type {
+    diagnostics_out = .append(diag.error(start_span, "expected 'type' after 'pub'"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(start_span), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  type_span := c.span()
+  c = .advance()
+
+  if c.kind() != .Ident {
+    diagnostics_out = .append(diag.error(type_span, "expected type name after 'type'"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{ value: .ErrorItem(type_span), cursor: recovered, diagnostics: diagnostics_out }
+  }
+
+  name := c.text()
+  name_span := c.span()
+  diagnostics_out = .concat(spelling_errors(.Type, name, name_span))
+  c = .advance()
+  parsed_type_params := parse_type_params(c)
+  type_params := parsed_type_params.value
+  diagnostics_out = .concat(parsed_type_params.diagnostics)
+  c = parsed_type_params.cursor
+
+  if c.kind() != .Eq {
+    diagnostics_out = .append(diag.error(c.span(), "expected '=' in type declaration"))
+    recovered := recover_to_next_item(c)
+
+    if recovered.pos <= start_pos {
+      recovered = c.with_pos(start_pos + 1)
+    }
+
+    return .{
+      value: .ErrorItem(c.span_through(start_pos)),
+      cursor: recovered,
+      diagnostics: diagnostics_out,
+    }
+  }
+
+  c = .advance()
+  def: TypeDef = .ErrorDef(c.span())
+
+  if c.kind() == .Dot and c.at(1).kind() == .LBrace {
+    c = .at(2)
+    fields_parsed := parse_type_record_fields(c)
+    diagnostics_out = .concat(fields_parsed.diagnostics)
+    c = fields_parsed.cursor
+
+    if c.kind() == .RBrace {
+      c = .advance()
+    } else {
+      diagnostics_out = .append(
+        diag.error(c.span(), "expected '}' to close record type declaration"),
+      )
+    }
+
+    def = .Record(fields_parsed.value)
+  } else if c.kind() == .LBrace {
+    c = .advance()
+    variants_parsed := parse_sum_variants(c)
+    diagnostics_out = .concat(variants_parsed.diagnostics)
+    c = variants_parsed.cursor
+
+    if c.kind() == .RBrace {
+      c = .advance()
+    } else {
+      diagnostics_out = .append(diag.error(c.span(), "expected '}' to close sum type declaration"))
+    }
+
+    def = .Sum(variants_parsed.value)
+  } else {
+    parsed_alias := parse_type_expr(c)
+    diagnostics_out = .concat(parsed_alias.diagnostics)
+    c = parsed_alias.cursor
+    def = .Alias(parsed_alias.value)
+
+    case opaque_at {
+      .Some(at) => diagnostics_out = .append(
+        diag.error_with_help(
+          at,
+          "a type alias cannot be `opaque`",
+          ["declare `${name}` as a record or an enum, or leave out `opaque`"],
+        ),
+      ),
+      .None => {},
+    }
+  }
+
+  is_opaque := is_pub and opaque_at.is_some()
+  decl := TypeDecl.{
+    is_pub,
+    is_opaque,
+    name,
+    name_span,
+    type_params,
+    def,
+    span: c.span_from(start_pos),
+    doc: .None,
+  }
+  .{ value: .Type(decl), cursor: c, diagnostics: diagnostics_out }
+}
+
+fn infix_binding(kind: TokenKind) InfixInfo? {
+  case kind {
+    .Eq => .Some(.{ left: 1, right: 1, op: .Assign }),
+    .DotDot => .Some(.{ left: 1, right: 3, op: .Range }),
+    .Or => .Some(.{ left: 4, right: 5, op: .LogicalOr }),
+    .PipePipe => .Some(.{ left: 4, right: 5, op: .LogicalOr }),
+    .And => .Some(.{ left: 6, right: 7, op: .LogicalAnd }),
+    .AmpAmp => .Some(.{ left: 6, right: 7, op: .LogicalAnd }),
+    .Pipe => .Some(.{ left: 8, right: 9, op: .BitOr }),
+    .Caret => .Some(.{ left: 10, right: 11, op: .BitXor }),
+    .Amp => .Some(.{ left: 12, right: 13, op: .BitAnd }),
+    .EqEq => .Some(.{ left: 14, right: 15, op: .Eq }),
+    .BangEq => .Some(.{ left: 14, right: 15, op: .Ne }),
+    .Lt => .Some(.{ left: 16, right: 17, op: .Lt }),
+    .LtEq => .Some(.{ left: 16, right: 17, op: .Le }),
+    .Gt => .Some(.{ left: 16, right: 17, op: .Gt }),
+    .GtEq => .Some(.{ left: 16, right: 17, op: .Ge }),
+    .LtLt => .Some(.{ left: 18, right: 19, op: .Shl }),
+    .Plus => .Some(.{ left: 20, right: 21, op: .Add }),
+    .Minus => .Some(.{ left: 20, right: 21, op: .Sub }),
+    .Star => .Some(.{ left: 22, right: 23, op: .Mul }),
+    .Slash => .Some(.{ left: 22, right: 23, op: .Div }),
+    .Percent => .Some(.{ left: 22, right: 23, op: .Mod }),
+    _ => .None,
+  }
+}
+
+// One pattern, or several with `|` between them. `|` is an infix operator, so it can also start a line.
+fn parse_pattern(c: Cursor) PatternParse {
+  if c.kind() == .Pipe {
+    parsed := parse_pattern(c.advance())
+    wrong := diag.error(c.span(), "`|` stands between two patterns, not before the first one")
+    parsed.diagnostics = [wrong].concat(parsed.diagnostics)
+    return parsed
+  }
+
+  first := parse_single_pattern(c)
+
+  if first.cursor.kind() != .Pipe {
+    return first
+  }
+
+  start_pos := c.pos
+  diagnostics_out := first.diagnostics
+  alternatives := [first.value]
+  c = first.cursor
+
+  for c.kind() == .Pipe {
+    parsed := parse_single_pattern(c.advance())
+    alternatives = .append(parsed.value)
+    diagnostics_out = .concat(parsed.diagnostics)
+    c = parsed.cursor
+  }
+
+  patt := new_pattern(.AnyOf(alternatives), c.span_from(start_pos))
+  .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_single_pattern(c: Cursor) PatternParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  k := c.kind()
+
+  if k == .LParen {
+    parsed := parse_pattern_list(
+      c.advance(),
+      TokenKind.RParen,
+      "expected ',' or ')' in tuple pattern",
+    )
+    diagnostics_out = .concat(parsed.diagnostics)
+    c = parsed.cursor
+
+    if c.kind() == .RParen {
+      c = .advance()
+    }
+
+    n := parsed.value.len()
+
+    if n < 2 or n > 4 {
+      message := if n == 1 and parsed.value[0].alternatives().len() > 1 {
+        "parentheses do not group patterns; leave them out, `|` binds less than everything else in a pattern"
+      } else {
+        "tuple patterns support 2–4 elements; use a record for more"
+      }
+      diagnostics_out = .append(diag.error(c.span_from(start_pos), message))
+      patt := new_pattern(.ErrorPattern, c.span_from(start_pos))
+      return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+    }
+
+    patt := new_pattern(.Tuple(parsed.value), c.span_from(start_pos))
+    return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  if k == .Dot {
+    dot_span := c.span()
+    c = .advance()
+
+    // Cursor hole after dot in pattern: produce empty variant pattern
+    if c.kind() == .CursorHole {
+      c = .advance()
+      patt := new_pattern(.Variant("", []), c.span_from(start_pos))
+      patt.name_span = no_name(patt.span)
+
+      return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+    }
+
+    if c.kind() != .Ident {
+      diagnostics_out = .append(diag.error(c.span(), "expected variant name after '.' in pattern"))
+      patt := new_pattern(.ErrorPattern, dot_span)
+      return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+    }
+
+    name := c.text()
+    name_span := c.span()
+    c = .advance()
+    args: Vector<Pattern> = []
+
+    if c.opens_payload() {
+      parsed_args := parse_pattern_list(
+        c.advance(),
+        TokenKind.RParen,
+        "expected ',' or ')' in pattern argument list",
+      )
+      args = parsed_args.value
+      diagnostics_out = .concat(parsed_args.diagnostics)
+      c = parsed_args.cursor
+
+      if c.kind() == .RParen {
+        c = .advance()
+      }
+    }
+
+    patt := new_pattern(.Variant(name, args), c.span_from(start_pos))
+    patt.name_span = name_span
+
+    return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  if k == .Ident {
+    ident := c.text()
+
+    if ident == "_" {
+      patt := new_pattern(.Wildcard, c.span())
+      return .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
+    }
+
+    segments: Vector<String> = [ident]
+    c = .advance()
+
+    for c.kind() == .Dot and c.at(1).kind() == .Ident {
+      c = .advance()
+      segments = .append(c.text())
+      c = .advance()
+    }
+
+    if segments.len() > 1 or segments.len() == 1 and is_upper_ascii_name(segments[0]) {
+      variant_name := segments[segments.len() - 1]
+      name_span := c.at(-1).span()
+      path: Vector<String> = []
+
+      if segments.len() > 1 {
+        path = segments.slice(0, segments.len() - 1)
+      }
+
+      args: Vector<Pattern> = []
+
+      if c.opens_payload() {
+        parsed_args := parse_pattern_list(
+          c.advance(),
+          TokenKind.RParen,
+          "expected ',' or ')' in pattern argument list",
+        )
+        args = parsed_args.value
+        diagnostics_out = .concat(parsed_args.diagnostics)
+        c = parsed_args.cursor
+
+        if c.kind() == .RParen {
+          c = .advance()
+        }
+      }
+
+      patt_span := c.span_from(start_pos)
+      patt := if path.len() > 0 {
+        new_pattern(.QualifiedVariant(path, variant_name, args), patt_span)
+      } else {
+        new_pattern(.Variant(variant_name, args), patt_span)
+      }
+      patt.name_span = name_span
+
+      return .{ value: patt, cursor: c, diagnostics: diagnostics_out }
+    }
+
+    patt := new_pattern(.Ident(ident), c.tokens[start_pos].span)
+
+    return .{ value: patt, cursor: c.with_pos(start_pos + 1), diagnostics: diagnostics_out }
+  }
+
+  if k == .Minus {
+    return parse_negative_pattern(c)
+  }
+
+  if k == .IntLit or k == .FloatLit or k == .StringLit {
+    if k == .IntLit {
+      diagnostics_out = .concat(int_literal_errors(c, false))
+    }
+
+    if k == .FloatLit {
+      diagnostics_out = .concat(float_literal_errors(c))
+    }
+
+    expr_kind: ExprKind = case k {
+      .IntLit => .IntLit(parse_int_literal(c.text())),
+      .FloatLit => .FloatLit(parse_float_literal(c.text())),
+      _ => .StringLit(c.text()),
+    }
+    s := c.span()
+    lit := new_expr(c, expr_kind, s)
+    patt := new_pattern(.Literal(lit), s)
+
+    return .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  if k == .True or k == .False {
+    lit := new_expr(c, .BoolLit(k == .True), c.span())
+    patt := new_pattern(.Literal(lit), c.span())
+
+    return .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  diagnostics_out = .append(diag.error(c.span(), "expected pattern"))
+  patt := new_pattern(.ErrorPattern, c.span())
+  .{ value: patt, cursor: c.advance(), diagnostics: diagnostics_out }
+}
+
+// `-1`. It is the same as in an expression, except that only a number can follow the sign.
+fn parse_negative_pattern(c: Cursor) PatternParse {
+  number := c.advance()
+
+  if number.kind() != .IntLit and number.kind() != .FloatLit {
+    return .{
+      value: new_pattern(.ErrorPattern, c.span()),
+      cursor: c.advance(),
+      diagnostics: [diag.error(c.span(), "expected a number after `-` in a pattern")],
+    }
+  }
+
+  // `-9223372036854775808` is an `Int`, although the literal after the sign is not.
+  parsed := parse_prefix(number)
+  diagnostics_out := if number.kind() == .IntLit {
+    int_literal_errors(number, true)
+  } else {
+    parsed.diagnostics
+  }
+  span := c.span().merge(number.span())
+  value := new_expr(number, .Unary(.Neg, parsed.value), span)
+  .{
+    value: new_pattern(.Literal(value), span),
+    cursor: parsed.cursor,
+    diagnostics: diagnostics_out,
+  }
+}
+
+fn parse_record_literal(c: Cursor, start_pos: Int, open_cursor: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  c = open_cursor.advance()
+  fields: Vector<RecordEntry> = []
+
+  for c.pos < c.tokens.len() {
+    if c.kind() == .RBrace {
+      break
+    }
+
+    field_start := c.pos
+
+    if c.kind() != .Ident {
+      diagnostics_out = .append(diag.error(c.span(), "expected record field name"))
+
+      if c.kind() == .Eof {
+        break
+      }
+
+      c = .advance()
+      continue
+    }
+
+    field_name := c.text()
+    c = .advance()
+    value: Expr? = .None
+
+    if c.kind() == .Colon {
+      c = .advance()
+      parsed_value := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_value.diagnostics)
+      value = .Some(parsed_value.value)
+      c = parsed_value.cursor
+    }
+
+    entry_span := c.span_from(field_start)
+    fields = .append(RecordEntry.{ name: field_name, value, span: entry_span })
+
+    if c.kind() == .Comma {
+      c = .advance()
+      continue
+    }
+
+    if c.kind() == .RBrace {
+      break
+    }
+
+    diagnostics_out = .append(diag.error(c.span(), "expected ',' or '}' in record literal"))
+
+    if c.kind() == .Eof {
+      break
+    }
+
+    c = .advance()
+  }
+
+  if c.kind() != .RBrace {
+    diagnostics_out = .append(diag.error(c.span(), "expected '}' to close record literal"))
+    expr := new_expr(c, .Record(fields), c.span_from(start_pos))
+
+    return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  expr := new_expr(c, .Record(fields), c.span_through(start_pos))
+  .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+}
+
+fn parse_block_expr(c: Cursor) ExprParse {
+  parsed := parse_block(c)
+  .{
+    value: new_expr(c, .BlockExpr(parsed.value), parsed.value.span),
+    cursor: parsed.cursor,
+    diagnostics: parsed.diagnostics,
+  }
+}
+
+fn parse_if_expr(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_span := c.span()
+  c = .advance()
+  parsed_cond := parse_expr_bp(c, 0)
+  diagnostics_out = .concat(parsed_cond.diagnostics)
+  cond_e := parsed_cond.value
+  c = parsed_cond.cursor
+  parsed_then := parse_block(c)
+  diagnostics_out = .concat(parsed_then.diagnostics)
+  then_block := parsed_then.value
+  c = parsed_then.cursor
+  else_expr: Expr? = .None
+
+  if c.kind() == .Else {
+    c = .advance()
+    k := c.kind()
+
+    parsed_else := case k {
+      .If => parse_if_expr(c),
+      .LBrace => parse_block_expr(c),
+      _ => parse_expr_bp(c, 0),
+    }
+    diagnostics_out = .concat(parsed_else.diagnostics)
+    else_expr = .Some(parsed_else.value)
+    c = parsed_else.cursor
+  }
+
+  end_span := case else_expr {
+    .Some(e) => e.span,
+    .None => then_block.span,
+  }
+  expr := new_expr(c, .If(cond_e, then_block, else_expr), start_span.merge(end_span))
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_case_expr(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  start_span := c.span()
+  c = .advance()
+  parsed_scrutinee := parse_expr_bp(c, 0)
+  diagnostics_out = .concat(parsed_scrutinee.diagnostics)
+  scrutinee := parsed_scrutinee.value
+  c = parsed_scrutinee.cursor
+
+  if c.kind() != .LBrace {
+    diagnostics_out = .append(diag.error(c.span(), "expected '{' after case expression"))
+    expr := new_expr(
+      c,
+      .Case(scrutinee, [], .{ open: c.span().start(), brace: c.span().start(), comma_at: .None }),
+      c.span_through(start_pos),
+    )
+
+    return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  open := c.span().start()
+  c = .advance()
+  arms: Vector<CaseArm> = []
+  comma_at: Int? = .None
+
+  for c.pos < c.tokens.len() and c.kind() != .RBrace {
+    parsed_pattern := parse_pattern(c)
+    diagnostics_out = .concat(parsed_pattern.diagnostics)
+    patt := parsed_pattern.value
+    c = parsed_pattern.cursor
+
+    if c.kind() != .FatArrow {
+      diagnostics_out = .append(diag.error(c.span(), "expected '=>' in case arm"))
+
+      if c.kind() == .Eof {
+        break
+      }
+    } else {
+      c = .advance()
+    }
+
+    parsed_arm_expr := parse_arm_body_expr(c, "case arm body")
+    diagnostics_out = .concat(parsed_arm_expr.diagnostics)
+    arm_expr := parsed_arm_expr.value
+    c = parsed_arm_expr.cursor
+    arm_span := patt.span.merge(arm_expr.span)
+    comma_at = if c.kind() == .Comma {
+      .None
+    } else {
+      .Some(c.span_from(start_pos).end())
+    }
+    arms = .append(CaseArm.{ pattern: patt, expr: arm_expr, span: arm_span })
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != .RBrace {
+      eol_point := arm_span.last(0)
+      diagnostics_out = .append(
+        .Error(.MissingArmSeparator(.{ span: eol_point, next_span: c.span() })),
+      )
+    }
+  }
+
+  if c.kind() == .RBrace {
+    expr := new_expr(
+      c,
+      .Case(scrutinee, arms, .{ open, brace: c.span().start(), comma_at }),
+      c.span_through(start_pos),
+    )
+
+    return .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  diagnostics_out = .append(diag.error(c.span(), "expected '}' to close case expression"))
+  expr := new_expr(
+    c,
+    .Case(scrutinee, arms, .{ open, brace: c.span().start(), comma_at }),
+    c.span_from(start_pos),
+  )
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_cond_expr(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  start_span := c.span()
+  c = .advance()
+
+  if c.kind() != .LBrace {
+    diagnostics_out = .append(diag.error(c.span(), "expected '{' after cond"))
+    expr := new_expr(c, .Cond([]), c.span_through(start_pos))
+
+    return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  c = .advance()
+  arms: Vector<CondArm> = []
+
+  for c.pos < c.tokens.len() and c.kind() != .RBrace {
+    // Parse the wildcard arm or condition expression
+    condition: Expr? = .None
+    arm_start_span := c.span()
+
+    if c.text() == "_" and c.kind() == .Ident {
+      // Wildcard arm
+      c = .advance()
+    } else {
+      parsed_cond := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_cond.diagnostics)
+      condition = .Some(parsed_cond.value)
+      c = parsed_cond.cursor
+    }
+
+    if c.kind() != .FatArrow {
+      diagnostics_out = .append(diag.error(c.span(), "expected '=>' in cond arm"))
+
+      if c.kind() == .Eof {
+        break
+      }
+    } else {
+      c = .advance()
+    }
+
+    parsed_body := parse_arm_body_expr(c, "cond arm body")
+    diagnostics_out = .concat(parsed_body.diagnostics)
+    body := parsed_body.value
+    c = parsed_body.cursor
+    arm_span := case condition {
+      .Some(cond_expr) => cond_expr.span.merge(body.span),
+      .None => arm_start_span.merge(body.span),
+    }
+    arms = .append(CondArm.{ condition, body, span: arm_span })
+
+    if c.kind() == .Comma {
+      c = .advance()
+    } else if c.kind() != .RBrace {
+      eol_point := arm_span.last(0)
+      diagnostics_out = .append(
+        .Error(.MissingArmSeparator(.{ span: eol_point, next_span: c.span() })),
+      )
+    }
+
+    // Wildcard must be the last arm
+    if condition.is_none() and c.kind() != .RBrace and c.pos < c.tokens.len() {
+      diagnostics_out = .append(.Error(.CondDefaultNotLast(.{ span: arm_start_span })))
+      break
+    }
+  }
+
+  if arms.len() == 0 {
+    diagnostics_out = .append(diag.error(start_span, "cond expression must have at least one arm"))
+  }
+
+  if c.kind() == .RBrace {
+    expr := new_expr(c, .Cond(arms), c.span_through(start_pos))
+
+    return .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  diagnostics_out = .append(diag.error(c.span(), "expected '}' to close cond expression"))
+  expr := new_expr(c, .Cond(arms), c.span_from(start_pos))
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_unary_op(c: Cursor, op: UnOp) ExprParse {
+  start_span := c.span()
+
+  // Tighter than every infix operator: `~a * b` is `(~a) * b`.
+  parsed_rhs := parse_expr_bp(c.advance(), 24)
+
+  // `-9223372036854775808` is an `Int`, although the literal after the sign is not.
+  case parsed_rhs.value.kind {
+    .IntLit(n) => cond {
+      op != .Neg => {},
+      c.at(1).kind() == .IntLit => parsed_rhs.diagnostics = int_literal_errors(c.advance(), true),
+      // `-(0x8000000000000000)`
+      n == 1 << 63 and parsed_rhs.diagnostics.len() == 0 => parsed_rhs.diagnostics = [
+        does_not_fit(parsed_rhs.value.span),
+      ],
+      _ => {},
+    },
+    _ => {},
+  }
+
+  expr := new_expr(c, .Unary(op, parsed_rhs.value), start_span.merge(parsed_rhs.value.span))
+  .{ value: expr, cursor: parsed_rhs.cursor, diagnostics: parsed_rhs.diagnostics }
+}
+
+// Reports the integer literal at the cursor if it is not an `Int`.
+fn int_literal_errors(c: Cursor, negated: Bool) Vector<DiagKind> {
+  if int_literal_fits(c.text(), negated) {
+    return []
+  }
+
+  [does_not_fit(c.span())]
+}
+
+fn does_not_fit(span: Span) DiagKind {
+  diag.error_with_help(
+    span,
+    "integer literal does not fit in `Int`",
+    ["an `Int` is between -9223372036854775808 and 9223372036854775807"],
+  )
+}
+
+// Reports the literal at the cursor if no `Float` is near it. There is no way to write infinity as a
+// literal, so it is never meant.
+fn float_literal_errors(c: Cursor) Vector<DiagKind> {
+  if parse_float_literal(c.text()).is_finite() {
+    return []
+  }
+
+  [
+    diag.error_with_help(
+      c.span(),
+      "number literal does not fit in `Float`",
+      ["the largest `Float` is 1.7976931348623157e308"],
+    ),
+  ]
+}
+
+// Where the text of the string around the expression goes on, or `c` if it never does.
+fn string_goes_on(c: Cursor) Cursor {
+  depth := 0
+  at := c
+
+  for at.pos < at.tokens.len() {
+    case at.kind() {
+      .StringStart => depth = .inc(),
+      .StringContinue => if depth == 0 {
+        return at
+      },
+      .StringEnd => if depth == 0 {
+        return at
+      } else {
+        depth = .dec()
+      },
+      .Eof => return c,
+      _ => {},
+    }
+
+    at = .advance()
+  }
+
+  c
+}
+
+// ── Prefix expression parsing ──────────────────────────────────────
+fn parse_prefix(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  k := c.kind()
+
+  case k {
+    .IntLit => {
+      diagnostics_out = int_literal_errors(c, false)
+      expr := new_expr(c, .IntLit(parse_int_literal(c.text())), c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .FloatLit => {
+      diagnostics_out = float_literal_errors(c)
+      expr := new_expr(c, .FloatLit(parse_float_literal(c.text())), c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .StringLit => {
+      expr := new_expr(c, .StringLit(c.text()), c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .StringStart => {
+      parts: Vector<StringPart> = []
+      parts = .append(.Literal(c.text()))
+      start_span := c.span()
+      c = .advance()
+      last_span := start_span
+
+      for c.pos < c.tokens.len() {
+        part_start := c
+        parsed_part_expr := parse_expr_bp(c, 0)
+        diagnostics_out = .concat(parsed_part_expr.diagnostics)
+        parts = .append(.Interpolation(parsed_part_expr.value))
+        c = parsed_part_expr.cursor
+        is_at_end := c.kind() == .StringContinue or c.kind() == .StringEnd
+
+        // An error in the expression is the only one, and does not reach into the text behind it.
+        if !is_at_end or parsed_part_expr.diagnostics.len() > 0 {
+          if parsed_part_expr.diagnostics.len() == 0 {
+            diagnostics_out = .append(
+              diag.error(c.span(), "expected `}` after the expression in `\${...}`"),
+            )
+          }
+
+          c = string_goes_on(part_start)
+        }
+
+        case c.kind() {
+          .StringContinue => {
+            parts = .append(.Literal(c.text()))
+            last_span = c.span()
+            c = .advance()
+            continue
+          },
+          .StringEnd => {
+            if c.text() != "" {
+              parts = .append(.Literal(c.text()))
+            }
+
+            last_span = c.span()
+            c = .advance()
+            expr := new_expr(c, .StringInterp(parts), start_span.merge(last_span))
+
+            return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+          },
+          // The string never ends, which is an error already.
+          _ => break,
+        }
+      }
+
+      expr := new_expr(c, .StringInterp(parts), start_span.merge(last_span))
+      .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+    },
+    .True => {
+      expr := new_expr(c, .BoolLit(true), c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .False => {
+      expr := new_expr(c, .BoolLit(false), c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .Ident => {
+      expr := new_expr(c, .Ident(c.text()), c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .Dot => {
+      if c.at(1).kind() == .CursorHole {
+        // Cursor hole after dot in prefix position: variant completion hole
+        start_pos := c.pos
+        c = .at(2)
+        expr := new_expr(c, .Variant("", []), c.span_from(start_pos))
+        expr.name_span = no_name(expr.span)
+
+        return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+      }
+
+      if c.at(1).kind() == .LBrace {
+        return parse_record_literal(c, c.pos, c.at(1))
+      }
+
+      if c.at(1).kind() == .Ident {
+        name := c.at(1).text()
+        name_span := c.at(1).span()
+        start_pos := c.pos
+        c = .at(2)
+        args: Vector<Expr> = []
+
+        if c.opens_payload() {
+          parsed_args := parse_arguments(c.advance(), true)
+          args = parsed_args.value.values
+          diagnostics_out = .concat(parsed_args.diagnostics)
+          c = parsed_args.cursor
+
+          if c.kind() == .RParen {
+            c = .advance()
+          }
+        }
+
+        expr := new_expr(c, .Variant(name, args), c.span_from(start_pos))
+        expr.name_span = name_span
+
+        return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected record or variant after '.'"))
+      expr := error_expr(c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    .LParen => {
+      open_span := c.span()
+      parsed_inner := parse_expr_in(c.advance(), "grouped expression")
+      diagnostics_out = .concat(parsed_inner.diagnostics)
+      c = parsed_inner.cursor
+      expr := parsed_inner.value
+
+      if c.kind() == .RParen {
+        expr.span = open_span.merge(c.span())
+        c = .advance()
+        return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+      }
+
+      // A top-level comma turns the parens into a tuple literal `(a, b, ...)`.
+      // A single parenthesized expression stays grouping (handled above).
+      if c.kind() == .Comma {
+        elems: Vector<Expr> = [expr]
+
+        for c.kind() == .Comma {
+          c = .advance()
+
+          // Tolerate a trailing comma; arity is validated on the final count.
+          if c.kind() == .RParen {
+            break
+          }
+
+          parsed_elem := parse_expr_in(c, "tuple element")
+          diagnostics_out = .concat(parsed_elem.diagnostics)
+          elems = .append(parsed_elem.value)
+          c = parsed_elem.cursor
+        }
+
+        if c.kind() == .RParen {
+          tuple_span := open_span.merge(c.span())
+
+          if elems.len() < 2 or elems.len() > 4 {
+            diagnostics_out = .append(
+              diag.error(tuple_span, "tuples support 2–4 elements; use a record for more"),
+            )
+          }
+
+          tuple_expr := new_expr(c, .Tuple(elems), tuple_span)
+
+          return .{ value: tuple_expr, cursor: c.advance(), diagnostics: diagnostics_out }
+        }
+
+        diagnostics_out = .append(diag.error(c.span(), "expected ',' or ')' in tuple"))
+        tuple_expr := new_expr(c, .Tuple(elems), open_span.merge(c.span()))
+        return .{ value: tuple_expr, cursor: c, diagnostics: diagnostics_out }
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected ')'"))
+      expr.span = open_span.merge(expr.span)
+      .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+    },
+    .LBracket => {
+      start_pos := c.pos
+      c = .advance()
+      elems: Vector<Expr> = []
+
+      for c.pos < c.tokens.len() and c.kind() != .RBracket {
+        parsed_elem := parse_expr_in(c, "array element")
+        diagnostics_out = .concat(parsed_elem.diagnostics)
+        elems = .append(parsed_elem.value)
+        c = parsed_elem.cursor
+
+        if c.kind() == .Comma {
+          c = .advance()
+        } else if c.kind() != .RBracket {
+          diagnostics_out = .append(diag.error(c.span(), "expected ',' or ']' in array literal"))
+
+          if c.kind() == .Eof {
+            break
+          }
+
+          c = .advance()
+        }
+      }
+
+      if c.kind() == .RBracket {
+        expr := new_expr(c, .Array(elems), c.span_through(start_pos))
+
+        return .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected ']' to close array literal"))
+      expr := new_expr(c, .Array(elems), c.span_from(start_pos))
+      .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+    },
+    .LBrace => parse_block_expr(c),
+    .If => parse_if_expr(c),
+    .Case => parse_case_expr(c),
+    .Cond => parse_cond_expr(c),
+    .Minus => parse_unary_op(c, UnOp.Neg),
+    .Bang => parse_unary_op(c, UnOp.Not),
+    .Tilde => parse_unary_op(c, UnOp.BitNot),
+    .Try => parse_unary_op(c, UnOp.Try),
+    .Fn => parse_closure_expr(c),
+    .Collect => parse_collect_expr(c),
+    .Return => diag_statement_in_expression(c, "return"),
+    .Break => diag_statement_in_expression(c, "break"),
+    .Continue => diag_statement_in_expression(c, "continue"),
+    .Defer => diag_statement_in_expression(c, "defer"),
+    .For => diag_statement_in_expression(c, "for"),
+    .CursorHole => {
+      // Cursor hole in expression position: produce placeholder without diagnostics
+      expr := error_expr(c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+    _ => {
+      diagnostics_out = .append(diag.error(c.span(), "expected expression"))
+      expr := error_expr(c.span())
+      .{ value: expr, cursor: c.advance(), diagnostics: diagnostics_out }
+    },
+  }
+}
+
+fn parse_closure_expr(c: Cursor) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_span := c.span()
+  c = .advance()
+
+  if c.kind() != .LParen {
+    diagnostics_out = .append(diag.error(c.span(), "expected '(' after 'fn' in closure expression"))
+    expr := error_expr(start_span)
+    return .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  c = .advance()
+  parsed_params := parse_param_list(
+    c,
+    TokenKind.RParen,
+    "expected ',' or ')' in closure parameter list",
+    .Closure,
+  )
+  params := parsed_params.value
+  diagnostics_out = .concat(parsed_params.diagnostics)
+  c = parsed_params.cursor
+
+  if c.kind() == .RParen {
+    c = .advance()
+  } else {
+    diagnostics_out = .append(diag.error(c.span(), "expected ')' after closure parameters"))
+  }
+
+  return_type: TypeExpr? = .None
+
+  if c.kind() != .LBrace {
+    parsed_ret := parse_type_expr(c)
+    diagnostics_out = .concat(parsed_ret.diagnostics)
+    return_type = .Some(parsed_ret.value)
+    c = parsed_ret.cursor
+  }
+
+  parsed_body := parse_block(c)
+  diagnostics_out = .concat(parsed_body.diagnostics)
+  c = parsed_body.cursor
+  closure_span := start_span.merge(parsed_body.value.span)
+  expr := new_expr(c, .Closure(params, return_type, parsed_body.value), closure_span)
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+// `for`/`collect` share the same loop-head grammar: a plain-name element
+// binder (`x in xs`, `x, i in xs`), a tuple-pattern element binder
+// (`(a, b) in xs`, `(a, b), i in xs`), or a bare boolean condition
+// (`cond`). A leading `(` is ambiguous — it can start a tuple pattern *or*
+// a parenthesized condition expression (`for (x > 0) { .. }`) — so a
+// bounded balanced-paren scan decides which grammar applies *before*
+// committing to `parse_pattern`: speculatively parsing a non-pattern
+// expression (e.g. `x > 0`) as a pattern would itself emit spurious
+// diagnostics ("expected ',' or ')' in tuple pattern"), so the decision has
+// to be made without invoking the pattern parser.
+type IterHeadParse = .{
+  pattern: String?,
+  pattern_span: Span?,
+  element_pattern: Pattern?,
+  index: String?,
+  index_span: Span?,
+  iter: Expr?,
+  condition: Expr?,
+  cursor: Cursor,
+  diagnostics: Vector<DiagKind>,
+}
+
+// `c` must be positioned on a `.LParen`. Returns the cursor just past the
+// matching `.RParen` (nested parens are tracked via `depth`), or the
+// original cursor if the parens never close (malformed input — the caller's
+// subsequent parse will surface the real diagnostic).
+fn cursor_after_balanced_parens(c: Cursor) Cursor {
+  cur := c
+  depth := 0
+
+  for cur.pos < cur.tokens.len() {
+    k := cur.kind()
+
+    case k {
+      .LParen => {
+        depth = .inc()
+      },
+      .RParen => {
+        depth = .dec()
+
+        if depth == 0 {
+          return cur.advance()
+        }
+      },
+      .Eof => return cur,
+      _ => {},
+    }
+
+    cur = .advance()
+  }
+
+  cur
+}
+
+fn parse_iter_head(c: Cursor, label: String) IterHeadParse {
+  diagnostics_out: Vector<DiagKind> = []
+  pattern: String? = .None
+  pattern_span: Span? = .None
+  element_pattern: Pattern? = .None
+  index: String? = .None
+  index_span: Span? = .None
+  iter: Expr? = .None
+  condition: Expr? = .None
+  is_tuple_binder := if c.kind() == .LParen {
+    after_parens := cursor_after_balanced_parens(c)
+
+    after_parens.kind() == .In
+      or after_parens.kind() == .Comma and after_parens.at(1).kind() == .Ident
+      and after_parens.at(2).kind() == .In
+  } else {
+    false
+  }
+
+  if is_tuple_binder {
+    parsed_pat := parse_pattern(c)
+    diagnostics_out = .concat(parsed_pat.diagnostics)
+    pat := parsed_pat.value
+    after_pat := parsed_pat.cursor
+
+    if after_pat.kind() == .Comma
+      and after_pat.at(1).kind() == .Ident and after_pat.at(2).kind() == .In {
+      element_pattern = .Some(pat)
+      index = .Some(after_pat.at(1).text())
+      diagnostics_out = .concat(
+        spelling_errors(.Variable, after_pat.at(1).text(), after_pat.at(1).span()),
+      )
+      index_span = .Some(after_pat.at(1).span())
+      c = after_pat.at(3)
+      parsed_iter := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_iter.diagnostics)
+      iter = .Some(parsed_iter.value)
+      c = parsed_iter.cursor
+    } else if after_pat.kind() == .In {
+      element_pattern = .Some(pat)
+      c = after_pat.at(1)
+      parsed_iter := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_iter.diagnostics)
+      iter = .Some(parsed_iter.value)
+      c = parsed_iter.cursor
+    } else {
+      // The balanced-paren lookahead already confirmed a trailing `.In` (or
+      // `, <ident> .In`), so this is unreachable in practice; keep a safe
+      // fallback instead of silently mis-parsing.
+      diagnostics_out = .append(
+        diag.error(after_pat.span(), "expected 'in' after tuple pattern in ${label}"),
+      )
+      element_pattern = .Some(pat)
+      c = after_pat
+    }
+  } else if c.kind() == .Ident {
+    first_name := c.text()
+    first_span := c.span()
+
+    if c.at(1).kind() == .In {
+      diagnostics_out = .concat(spelling_errors(.Variable, first_name, first_span))
+      pattern = .Some(first_name)
+      pattern_span = .Some(first_span)
+      c = .at(2)
+      parsed_iter := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_iter.diagnostics)
+      iter = .Some(parsed_iter.value)
+      c = parsed_iter.cursor
+    } else if c.at(1).kind() == .Comma and c.at(2).kind() == .Ident and c.at(3).kind() == .In {
+      diagnostics_out = .concat(spelling_errors(.Variable, first_name, first_span))
+      diagnostics_out = .concat(spelling_errors(.Variable, c.at(2).text(), c.at(2).span()))
+      pattern = .Some(first_name)
+      pattern_span = .Some(first_span)
+      index = .Some(c.at(2).text())
+      index_span = .Some(c.at(2).span())
+      c = .at(4)
+      parsed_iter := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_iter.diagnostics)
+      iter = .Some(parsed_iter.value)
+      c = parsed_iter.cursor
+    } else {
+      parsed_cond := parse_expr_bp(c, 0)
+      diagnostics_out = .concat(parsed_cond.diagnostics)
+      condition = .Some(parsed_cond.value)
+      c = parsed_cond.cursor
+    }
+  } else {
+    parsed_cond := parse_expr_bp(c, 0)
+    diagnostics_out = .concat(parsed_cond.diagnostics)
+    condition = .Some(parsed_cond.value)
+    c = parsed_cond.cursor
+  }
+
+  .{
+    pattern,
+    pattern_span,
+    element_pattern,
+    index,
+    index_span,
+    iter,
+    condition,
+    cursor: c,
+    diagnostics: diagnostics_out,
+  }
+}
+
+fn parse_collect_expr(c: Cursor) ExprParse {
+  start_pos := c.pos
+  c = .advance()
+  head := parse_iter_head(c, "collect")
+  c = head.cursor
+  diagnostics_out := head.diagnostics
+  parsed_body := parse_block(c)
+  diagnostics_out = .concat(parsed_body.diagnostics)
+  c = parsed_body.cursor
+  collect_span := c.span_from(start_pos)
+  expr := new_expr(
+    c,
+    .Collect(
+      CollectExpr.{
+        pattern: head.pattern,
+        pattern_span: head.pattern_span,
+        element_pattern: head.element_pattern,
+        index: head.index,
+        index_span: head.index_span,
+        iter: head.iter,
+        condition: head.condition,
+        body: parsed_body.value,
+      },
+    ),
+    collect_span,
+  )
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn dotted_name_expr(expr: Expr) String? {
+  case expr.kind {
+    .Ident(name) => .Some(name),
+    .Field(base, field_name) => {
+      prefix := try dotted_name_expr(base)
+      .Some("${prefix}.${field_name}")
+    },
+    _ => .None,
+  }
+}
+
+fn parse_postfix(c: Cursor, base: Expr) ExprParse {
+  diagnostics_out: Vector<DiagKind> = []
+  expr := base
+
+  for c.pos < c.tokens.len() {
+    k := c.kind()
+
+    if c.preceded_by_newline() and k != .Dot {
+      break
+    }
+
+    if k == .Dot and c.preceded_by_newline() {
+      if c.at(1).kind() == .LBrace {
+        break
+      }
+
+      if c.at(1).kind() == .Ident and is_upper_ascii_name(c.at(1).text()) {
+        break
+      }
+    }
+
+    if k == .LParen {
+      parsed_args := parse_arguments(c.advance(), names_variant(expr))
+      args := parsed_args.value
+      diagnostics_out = .concat(parsed_args.diagnostics)
+      c = parsed_args.cursor
+
+      if c.kind() == .RParen {
+        new_span := expr.span.merge(c.span())
+        expr = new_expr(c, .Call(expr, args.values, args.names), new_span)
+        c = .advance()
+        continue
+      }
+
+      diagnostics_out = .append(diag.error(c.span(), "expected ')' after call arguments"))
+      break
+    }
+
+    if k == .Dot {
+      // Cursor hole right after dot: produce Field(expr, "") and stop.
+      // This prevents consuming tokens after the cursor as part of this access.
+      if c.at(1).kind() == .CursorHole {
+        new_span := expr.span.merge(c.at(1).span())
+        expr = new_expr(c, .Field(expr, ""), new_span)
+        expr.name_span = no_name(new_span)
+        c = .at(2)
+        break
+      }
+
+      if c.at(1).kind() == .LBrace {
+        // `Name.{ .. }` is a record of that type. After anything else, a new statement starts.
+        name := case dotted_name_expr(expr) {
+          .Some(name) => name,
+          .None => break,
+        }
+        parsed_record := parse_record_literal(c, c.pos, c.at(1))
+        diagnostics_out = .concat(parsed_record.diagnostics)
+
+        case parsed_record.value.kind {
+          .Record(entries) => {
+            name_span := expr.name_span
+            expr = new_expr(
+              c,
+              .NamedRecord(name, entries),
+              expr.span.merge(parsed_record.value.span),
+            )
+            expr.name_span = name_span
+          },
+          _ => {
+            expr = parsed_record.value
+          },
+        }
+
+        c = parsed_record.cursor
+        continue
+      }
+
+      if c.at(1).kind() == .Ident {
+        field_name := c.at(1).text()
+        name_span := c.at(1).span()
+        new_span := expr.span.merge(name_span)
+        expr = new_expr(c, .Field(expr, field_name), new_span)
+        expr.name_span = name_span
+        c = .at(2)
+        continue
+      }
+
+      break
+    }
+
+    if k == .LBracket {
+      parsed_index := parse_expr_bp(c.advance(), 0)
+      diagnostics_out = .concat(parsed_index.diagnostics)
+      idx_expr := parsed_index.value
+      c = parsed_index.cursor
+
+      if c.kind() != .RBracket {
+        diagnostics_out = .append(diag.error(c.span(), "expected ']' after index expression"))
+        break
+      }
+
+      new_span := expr.span.merge(c.span())
+      expr = new_expr(c, .Index(expr, idx_expr), new_span)
+      c = .advance()
+      continue
+    }
+
+    break
+  }
+
+  .{ value: expr, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_expr_bp(c: Cursor, min_bp: Int) ExprParse {
+  parsed_prefix := parse_prefix(c)
+  diagnostics_out := parsed_prefix.diagnostics
+  lhs := parsed_prefix.value
+  c = parsed_prefix.cursor
+  parsed_postfix := parse_postfix(c, lhs)
+  diagnostics_out = .concat(parsed_postfix.diagnostics)
+  lhs = parsed_postfix.value
+  c = parsed_postfix.cursor
+
+  for c.pos < c.tokens.len() {
+    k := c.kind()
+
+    // Hard stop tokens in expression context.
+    if k == .Eof
+      or k == .RParen
+      or k == .RBracket
+      or k == .RBrace
+      or k == .Comma
+      or k == .FatArrow
+      or k == .CursorHole {
+      break
+    }
+
+    // Detect >> as shift: two adjacent Gt tokens with no whitespace
+    if k == .Gt and c.pos + 1 < c.tokens.len() and c.at(1).kind() == .Gt {
+      t1 := c.tokens[c.pos]
+      t2 := c.tokens[c.pos + 1]
+
+      if t1.span.end() == t2.span.start() {
+        // This is >> (shift right)
+        shr_left_bp := 18
+        shr_right_bp := 19
+
+        if shr_left_bp >= min_bp {
+          parsed_rhs := parse_expr_bp(c.at(2), shr_right_bp)
+          diagnostics_out = .concat(parsed_rhs.diagnostics)
+          rhs := parsed_rhs.value
+          c = parsed_rhs.cursor
+          lhs = new_expr(c, .Binary(.Shr, lhs, rhs), lhs.span.merge(rhs.span))
+          parsed_postfix_rhs := parse_postfix(c, lhs)
+          diagnostics_out = .concat(parsed_postfix_rhs.diagnostics)
+          lhs = parsed_postfix_rhs.value
+          c = parsed_postfix_rhs.cursor
+          continue
+        }
+      }
+    }
+
+    binding := infix_binding(k)
+
+    case binding {
+      .Some(info) => {
+        if info.left < min_bp {
+          break
+        }
+
+        // Reject C-style logical operators — Twinkle uses `and`/`or`
+        if k == .AmpAmp or k == .PipePipe {
+          suggestion := if k == .AmpAmp {
+            "and"
+          } else {
+            "or"
+          }
+          op_str := if k == .AmpAmp {
+            "&&"
+          } else {
+            "||"
+          }
+          diagnostics_out = .append(
+            .Error(.CStyleLogicalOp(.{ span: c.span(), operator: op_str, suggestion })),
+          )
+        }
+
+        // Rebinding receiver shorthand: x = .method(args) => x = x.method(args)
+        rhs_cursor := c.advance()
+        is_receiver_shorthand := info.op == .Assign
+          and rhs_cursor.kind() == .Dot and rhs_cursor.at(1).kind() == .Ident
+          and !is_upper_ascii_name(rhs_cursor.at(1).text()) and rhs_cursor.at(2).kind() == .LParen
+
+        if is_receiver_shorthand {
+          // Use LHS as implicit receiver, then parse postfix chain
+          receiver := new_expr(rhs_cursor, lhs.kind, lhs.span)
+          receiver.name_span = lhs.name_span
+          parsed_rhs := parse_postfix(rhs_cursor, receiver)
+          diagnostics_out = .concat(parsed_rhs.diagnostics)
+          rhs := parsed_rhs.value
+          c = parsed_rhs.cursor
+          lhs = new_expr(c, .Binary(.Assign, lhs, rhs), lhs.span.merge(rhs.span))
+          parsed_postfix_rhs := parse_postfix(c, lhs)
+          diagnostics_out = .concat(parsed_postfix_rhs.diagnostics)
+          lhs = parsed_postfix_rhs.value
+          c = parsed_postfix_rhs.cursor
+        } else {
+          parsed_rhs := parse_expr_bp(rhs_cursor, info.right)
+          diagnostics_out = .concat(parsed_rhs.diagnostics)
+          rhs := parsed_rhs.value
+          c = parsed_rhs.cursor
+          lhs = new_expr(c, .Binary(info.op, lhs, rhs), lhs.span.merge(rhs.span))
+          parsed_postfix_rhs := parse_postfix(c, lhs)
+          diagnostics_out = .concat(parsed_postfix_rhs.diagnostics)
+          lhs = parsed_postfix_rhs.value
+          c = parsed_postfix_rhs.cursor
+        }
+      },
+      .None => break,
+    }
+  }
+
+  .{ value: lhs, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_binding_stmt_with_pub(c: Cursor, is_pub: Bool) StmtParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+
+  if c.kind() != .Ident {
+    stmt: Stmt = .ErrorStmt(c.span())
+
+    return .{ value: stmt, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  name := c.text()
+  name_span := c.span()
+  c = .advance()
+  ty: TypeExpr? = .None
+  is_rebind := false
+  next_kind := c.kind()
+
+  case next_kind {
+    .ColonEq => {
+      diagnostics_out = .concat(spelling_errors(.Variable, name, name_span))
+      c = .advance()
+    },
+    .Eq => {
+      is_rebind = true
+      c = .advance()
+    },
+    .Colon => {
+      c = .advance()
+      parsed_ty := parse_type_expr(c)
+      diagnostics_out = .concat(parsed_ty.diagnostics)
+      ty = .Some(parsed_ty.value)
+      c = parsed_ty.cursor
+
+      if c.kind() == .Eq {
+        diagnostics_out = .concat(spelling_errors(.Variable, name, name_span))
+      } else {
+        // What follows on the next line has nothing to do with it.
+        is_last := c.kind() == .Eof or c.preceded_by_newline()
+        place := if is_last {
+          parsed_ty.value.span
+        } else {
+          c.span()
+        }
+        diagnostics_out = .append(
+          diag.error_with_help(
+            place,
+            "expected '=' after typed binding",
+            ["a variable gets its value where it is declared, as in `count: Int = 0`"],
+          ),
+        )
+        stmt: Stmt = .ErrorStmt(c.span_through(start_pos))
+
+        rest := if is_last {
+          c
+        } else {
+          c.advance()
+        }
+
+        return .{ value: stmt, cursor: rest, diagnostics: diagnostics_out }
+      }
+
+      c = .advance()
+    },
+    _ => {
+      stmt: Stmt = .ErrorStmt(c.span_through(start_pos))
+
+      return .{ value: stmt, cursor: c, diagnostics: diagnostics_out }
+    },
+  }
+
+  // Rebinding receiver shorthand: name = .method(args) => name = name.method(args)
+  if is_rebind
+    and c.kind() == .Dot and c.at(1).kind() == .Ident and !is_upper_ascii_name(c.at(1).text())
+    and c.at(2).kind() == .LParen {
+    receiver := new_expr(c, .Ident(name), name_span)
+    parsed_value := parse_postfix(c, receiver)
+    diagnostics_out = .concat(parsed_value.diagnostics)
+    c = parsed_value.cursor
+    stmt: Stmt = .Let(
+      LetStmt.{
+        name,
+        ty,
+        value: parsed_value.value,
+        is_rebind,
+        is_pub,
+        name_span,
+        span: c.span_from(start_pos),
+      },
+    )
+
+    return .{ value: stmt, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  parsed_value := parse_expr_bp(c, 0)
+  diagnostics_out = .concat(parsed_value.diagnostics)
+  c = parsed_value.cursor
+  stmt: Stmt = .Let(
+    LetStmt.{
+      name,
+      ty,
+      value: parsed_value.value,
+      is_rebind,
+      is_pub,
+      name_span,
+      span: c.span_from(start_pos),
+    },
+  )
+  .{ value: stmt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_binding_stmt(c: Cursor) StmtParse {
+  parse_binding_stmt_with_pub(c, false)
+}
+
+fn parse_return_stmt(c: Cursor) StmtParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  c = .advance()
+  value: Expr? = .None
+
+  if !terminal_value_ends(c) {
+    parsed := parse_expr_bp(c, 0)
+    diagnostics_out = .concat(parsed.diagnostics)
+    value = .Some(parsed.value)
+    c = parsed.cursor
+  }
+
+  stmt: Stmt = .Return(ReturnStmt.{ value, span: c.span_from(start_pos) })
+  .{ value: stmt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_break_stmt(c: Cursor) StmtParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  c = .advance()
+  value: Expr? = .None
+
+  if !terminal_value_ends(c) {
+    parsed := parse_expr_bp(c, 0)
+    diagnostics_out = .concat(parsed.diagnostics)
+    value = .Some(parsed.value)
+    c = parsed.cursor
+  }
+
+  stmt: Stmt = .Break(BreakStmt.{ value, span: c.span_from(start_pos) })
+  .{ value: stmt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_continue_stmt(c: Cursor) StmtParse {
+  stmt: Stmt = .Continue(ContinueStmt.{ span: c.span() })
+  .{ value: stmt, cursor: c.advance(), diagnostics: [] }
+}
+
+fn parse_defer_stmt(c: Cursor) StmtParse {
+  diagnostics_out: Vector<DiagKind> = []
+  start_pos := c.pos
+  parsed_expr := parse_expr_bp(c.advance(), 0)
+  diagnostics_out = .concat(parsed_expr.diagnostics)
+  stmt: Stmt = .Defer(
+    DeferStmt.{ expr: parsed_expr.value, span: parsed_expr.cursor.span_from(start_pos) },
+  )
+  .{ value: stmt, cursor: parsed_expr.cursor, diagnostics: diagnostics_out }
+}
+
+fn parse_for_stmt(c: Cursor) StmtParse {
+  start_pos := c.pos
+  c = .advance()
+  head := parse_iter_head(c, "for loop")
+  c = head.cursor
+  diagnostics_out := head.diagnostics
+  parsed_body := parse_block(c)
+  diagnostics_out = .concat(parsed_body.diagnostics)
+  body := parsed_body.value
+  c = parsed_body.cursor
+  stmt: Stmt = .For(
+    ForStmt.{
+      pattern: head.pattern,
+      pattern_span: head.pattern_span,
+      element_pattern: head.element_pattern,
+      index: head.index,
+      index_span: head.index_span,
+      iter: head.iter,
+      condition: head.condition,
+      body,
+      span: c.span_from(start_pos),
+    },
+  )
+  .{ value: stmt, cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_stmt(c: Cursor) StmtParse {
+  case c.kind() {
+    .For => parse_for_stmt(c),
+    .Return => parse_return_stmt(c),
+    .Break => parse_break_stmt(c),
+    .Continue => parse_continue_stmt(c),
+    .Defer => parse_defer_stmt(c),
+    .Ident => {
+      k1 := c.at(1).kind()
+
+      if k1 == .ColonEq or k1 == .Eq or k1 == .Colon {
+        return parse_binding_stmt(c)
+      }
+
+      parsed_expr := parse_expr_bp(c, 0)
+      stmt: Stmt = .Expr(ExprStmt.{ expr: parsed_expr.value, span: parsed_expr.value.span })
+      .{ value: stmt, cursor: parsed_expr.cursor, diagnostics: parsed_expr.diagnostics }
+    },
+    _ => {
+      parsed_expr := parse_expr_bp(c, 0)
+      stmt: Stmt = .Expr(ExprStmt.{ expr: parsed_expr.value, span: parsed_expr.value.span })
+      .{ value: stmt, cursor: parsed_expr.cursor, diagnostics: parsed_expr.diagnostics }
+    },
+  }
+}
+
+// Convert a parsed tuple/ident expression into a binding pattern. Returns
+// `.Some` only when every leaf is a name, `_`, or a nested tuple of the same —
+// i.e. the shape is bindable. Anything else (calls, literals, field access)
+// yields `.None`, signalling the caller to emit a diagnostic.
+fn tuple_expr_to_pattern(e: Expr) Pattern? {
+  case e.kind {
+    .Ident(name) => if name == "_" {
+      .Some(new_pattern(.Wildcard, e.span))
+    } else {
+      .Some(.{ kind: .Ident(name), span: e.span, name_span: e.name_span })
+    },
+    .Tuple(elems) => {
+      subs: Vector<Pattern> = []
+
+      for el in elems {
+        p := try tuple_expr_to_pattern(el)
+        subs = .append(p)
+      }
+
+      .Some(new_pattern(.Tuple(subs), e.span))
+    },
+    _ => .None,
+  }
+}
+
+// Peek-and-reinterpret a `(`-led statement as a tuple-destructuring binding.
+// Parses the leading parenthesised expression, then decides by the following
+// token: `:=` / `: T =` produce a `LetPattern`; anything else returns `.None` so the
+// caller keeps its normal path, as for a tuple *tail* expression like `(a / b, a % b)` or
+// the assignment `(a, b) = e`.
+fn try_parse_tuple_let(c: Cursor) StmtParse? {
+  start_pos := c.pos
+
+  // Parse the LHS above the binding power of `=` (`.Assign`, bp 1) so a trailing
+  // `=` is left unconsumed. All other infix operators bind tighter, so ordinary
+  // expressions parse unchanged.
+  parsed_expr := parse_expr_bp(c, 2)
+  expr := parsed_expr.value
+  after := parsed_expr.cursor
+
+  is_tuple := case expr.kind {
+    .Tuple(_) => true,
+    _ => false,
+  }
+
+  if !is_tuple {
+    return .None
+  }
+
+  nk := after.kind()
+
+  if nk != .ColonEq and nk != .Colon {
+    return .None
+  }
+
+  pattern_diags: Vector<DiagKind> = []
+  pattern := case tuple_expr_to_pattern(expr) {
+    .Some(p) => p,
+    .None => {
+      pattern_diags = .append(
+        diag.error(
+          expr.span,
+          "tuple binding pattern must contain only names, `_`, or nested tuples",
+        ),
+      )
+      new_pattern(.ErrorPattern, expr.span)
+    },
+  }
+
+  for (name, at) in pattern.places_in_pattern() {
+    pattern_diags = .concat(spelling_errors(.Variable, name, at))
+  }
+
+  if nk == .ColonEq {
+    diagnostics_out := parsed_expr.diagnostics
+    diagnostics_out = .concat(pattern_diags)
+    parsed_value := parse_expr_bp(after.advance(), 0)
+    diagnostics_out = .concat(parsed_value.diagnostics)
+    c2 := parsed_value.cursor
+    stmt: Stmt = .LetPattern(
+      LetPatternStmt.{
+        pattern,
+        ty: .None,
+        value: parsed_value.value,
+        span: c2.span_from(start_pos),
+      },
+    )
+
+    return .Some(.{ value: stmt, cursor: c2, diagnostics: diagnostics_out })
+  }
+
+  // nk == .Colon: annotated form `(a, b): (Int, Int) = expr`
+  diagnostics_out := parsed_expr.diagnostics
+  diagnostics_out = .concat(pattern_diags)
+  parsed_ty := parse_type_expr(after.advance())
+  diagnostics_out = .concat(parsed_ty.diagnostics)
+  ty_c := parsed_ty.cursor
+
+  if ty_c.kind() != .Eq {
+    diagnostics_out = .append(diag.error(ty_c.span(), "expected '=' after typed tuple binding"))
+    stmt: Stmt = .ErrorStmt(ty_c.span_from(start_pos))
+
+    return .Some(.{ value: stmt, cursor: ty_c, diagnostics: diagnostics_out })
+  }
+
+  parsed_value := parse_expr_bp(ty_c.advance(), 0)
+  diagnostics_out = .concat(parsed_value.diagnostics)
+  c2 := parsed_value.cursor
+  stmt: Stmt = .LetPattern(
+    LetPatternStmt.{
+      pattern,
+      ty: .Some(parsed_ty.value),
+      value: parsed_value.value,
+      span: c2.span_from(start_pos),
+    },
+  )
+  .Some(.{ value: stmt, cursor: c2, diagnostics: diagnostics_out })
+}
+
+fn parse_block(c: Cursor) BlockParse {
+  diagnostics_out: Vector<DiagKind> = []
+  stmts: Vector<Stmt> = []
+  tail: Expr? = .None
+  start_pos := c.pos
+
+  if c.kind() != .LBrace {
+    diagnostics_out = .append(
+      diag.error_with_help(
+        c.span(),
+        "expected '{'",
+        ["a body always stands in braces, also if it is a single expression"],
+      ),
+    )
+    block := Block.{ stmts, tail, span: c.span() }
+    return .{ value: block, cursor: c.advance(), diagnostics: diagnostics_out }
+  }
+
+  c = .advance()
+
+  for c.pos < c.tokens.len() {
+    k := c.kind()
+
+    if k == .RBrace or k == .Eof {
+      break
+    }
+
+    if is_stmt_leader(c) {
+      parsed_stmt := parse_stmt(c)
+      diagnostics_out = .concat(parsed_stmt.diagnostics)
+      stmts = .append(parsed_stmt.value)
+      next_c := parsed_stmt.cursor
+
+      if next_c.pos <= c.pos {
+        next_c = c.advance()
+      }
+
+      c = next_c
+      continue
+    }
+
+    if k == .LParen {
+      case try_parse_tuple_let(c) {
+        .Some(sp) => {
+          diagnostics_out = .concat(sp.diagnostics)
+          stmts = .append(sp.value)
+          c = sp.cursor
+          continue
+        },
+        .None => {},
+      }
+    }
+
+    parsed_expr := parse_expr_bp(c, 0)
+    diagnostics_out = .concat(parsed_expr.diagnostics)
+    expr := parsed_expr.value
+    next_c := parsed_expr.cursor
+
+    if next_c.kind() == .RBrace {
+      tail = .Some(expr)
+      c = next_c
+      break
+    }
+
+    stmts = .append(.Expr(ExprStmt.{ expr, span: expr.span }))
+    c = next_c
+  }
+
+  if c.kind() != .RBrace {
+    diagnostics_out = .append(diag.error(c.span(), "expected '}' to close block"))
+    block := Block.{ stmts, tail, span: c.span_from(start_pos) }
+    return .{ value: block, cursor: c, diagnostics: diagnostics_out }
+  }
+
+  block := Block.{ stmts, tail, span: c.span_through(start_pos) }
+  .{ value: block, cursor: c.advance(), diagnostics: diagnostics_out }
+}
+
+fn finish_top_level_stmt(
+  start_pos: Int,
+  stmt_value: Stmt,
+  c: Cursor,
+  diagnostics_out: Vector<DiagKind>,
+) ItemParse {
+  if c.pos <= start_pos {
+    c = .with_pos(start_pos + 1)
+  }
+
+  .{ value: .Stmt(stmt_value), cursor: c, diagnostics: diagnostics_out }
+}
+
+fn parse_top_level_stmt(c: Cursor) ItemParse {
+  start_pos := c.pos
+
+  // A `(`-led top-level statement may be a tuple-destructuring binding.
+  if c.kind() == .LParen {
+    case try_parse_tuple_let(c) {
+      .Some(sp) => return finish_top_level_stmt(start_pos, sp.value, sp.cursor, sp.diagnostics),
+      .None => {},
+    }
+  }
+
+  parsed_stmt := parse_stmt(c)
+  finish_top_level_stmt(start_pos, parsed_stmt.value, parsed_stmt.cursor, parsed_stmt.diagnostics)
+}
+
+fn parse_pub_top_level_stmt(c: Cursor) ItemParse {
+  start_pos := c.pos
+  parsed_stmt := parse_binding_stmt_with_pub(c, true)
+  finish_top_level_stmt(start_pos, parsed_stmt.value, parsed_stmt.cursor, parsed_stmt.diagnostics)
+}
+
+fn parse_item_at(c: Cursor) ItemParse {
+  k := c.kind()
+  after_pub := if k == .Pub {
+    c.advance()
+  } else {
+    c
+  }
+
+  if after_pub.is_opaque_before(.Type) {
+    return parse_type(c)
+  }
+
+  if after_pub.is_test() {
+    parsed := parse_test(after_pub)
+
+    if k == .Pub {
+      parsed.diagnostics = [test_name.exported(c.span())].concat(parsed.diagnostics)
+    }
+
+    return parsed
+  }
+
+  case k {
+    .Use => parse_use(c),
+    .Type => parse_type(c),
+    .Fn => parse_function(c),
+    .Extern => {
+      parsed := parse_extern(c)
+
+      if parsed.value.len() > 0 {
+        .{ value: parsed.value[0], cursor: parsed.cursor, diagnostics: parsed.diagnostics }
+      } else {
+        .{ value: .ErrorItem(c.span()), cursor: parsed.cursor, diagnostics: parsed.diagnostics }
+      }
+    },
+    .Pub => {
+      k1 := c.at(1).kind()
+
+      case k1 {
+        .Type => parse_type(c),
+        .Fn => parse_function(c),
+        .Extern => {
+          parsed := parse_extern(c)
+
+          if parsed.value.len() > 0 {
+            .{ value: parsed.value[0], cursor: parsed.cursor, diagnostics: parsed.diagnostics }
+          } else {
+            .{ value: .ErrorItem(c.span()), cursor: parsed.cursor, diagnostics: parsed.diagnostics }
+          }
+        },
+        .Ident => {
+          // pub x := value — consume pub, parse as pub binding
+          pub_c := c.advance()
+          parse_pub_top_level_stmt(pub_c)
+        },
+        _ => parse_top_level_stmt(c),
+      }
+    },
+    _ => parse_top_level_stmt(c),
+  }
+}
+
+fn step(self: ParseState) ParseState {
+  prev_pos := self.cursor.pos
+
+  // `pub opaque extern js type Node`
+  opaque_at := if self.cursor.kind() == .Pub {
+    self.cursor.at(1)
+  } else {
+    self.cursor
+  }
+
+  if opaque_at.is_opaque_before(.Extern) {
+    self.diagnostics = .append(opaque_extern(opaque_at.span()))
+    self.cursor = opaque_at.advance()
+  }
+
+  if self.cursor.kind() == .Extern
+    or self.cursor.kind() == .Pub and self.cursor.at(1).kind() == .Extern {
+    parsed_items := parse_extern(self.cursor)
+    next_cursor := parsed_items.cursor
+
+    if next_cursor.pos <= prev_pos {
+      next_cursor = self.cursor.advance()
+    }
+
+    return .{
+      cursor: next_cursor,
+      items: self.items.concat(parsed_items.value),
+      diagnostics: self.diagnostics.concat(parsed_items.diagnostics),
+    }
+  }
+
+  parsed_item := parse_item_at(self.cursor)
+  next_cursor := parsed_item.cursor
+
+  // Force progress: if parse_item_at didn't advance, skip one token
+  if next_cursor.pos <= prev_pos {
+    next_cursor = self.cursor.advance()
+  }
+
+  .{
+    cursor: next_cursor,
+    items: self.items.append(parsed_item.value),
+    diagnostics: self.diagnostics.concat(parsed_item.diagnostics),
+  }
+}
+
+pub fn parse(source: String, file_id: Int) StageResult<Module> {
+  lexed := lexer.lex(source, file_id)
+  parse_tokens(source, file_id, lexed.value, lexed.diagnostics)
+}
+
+pub fn parse_tokens(
+  source: String,
+  file_id: Int,
+  tokens: Vector<Token>,
+  lex_diagnostics: Vector<DiagKind>,
+) StageResult<Module> {
+  separated := semicolons.without_semicolons(tokens)
+  state := ParseState.{
+    cursor: cursor.new(separated.tokens),
+    items: [],
+    diagnostics: lex_diagnostics.concat(separated.diagnostics),
+  }
+
+  for !state.cursor.is_eof() {
+    state = .step()
+  }
+
+  module_doc := extract_module_doc(source)
+  items := attach_doc_comments(source, state.items)
+  module_ast := Module.{
+    items,
+    doc: module_doc,
+    span: span.new(file_id, 0, tokens[tokens.len() - 1].span.end()),
+  }
+  .{ value: module_ast, diagnostics: state.diagnostics }
+}
+
+fn attach_doc_comments(source: String, items: Vector<Item>) Vector<Item> {
+  collect item in items {
+    case item {
+      .Function(decl) => {
+        decl.doc = extract_doc_comment(source, decl.span.start())
+        .Function(decl)
+      },
+      .Type(decl) => {
+        decl.doc = extract_doc_comment(source, decl.span.start())
+        .Type(decl)
+      },
+      _ => item,
+    }
+  }
+}
+
+fn doc_line_text(line: String) String? {
+  prefixed_doc_line_text(line, "///")
+}
+
+fn module_doc_line_text(line: String) String? {
+  prefixed_doc_line_text(line, "//!")
+}
+
+fn prefixed_doc_line_text(line: String, marker: String) String? {
+  trimmed := line.trim()
+
+  if !trimmed.starts_with(marker) {
+    return .None
+  }
+
+  rest := trimmed.slice(marker.len(), trimmed.len())
+
+  .Some(
+    if rest.starts_with(" ") {
+      rest.slice(1, rest.len())
+    } else {
+      rest
+    },
+  )
+}
+
+fn finish_doc_lines(lines: Vector<String>) String? {
+  if lines.len() == 0 {
+    .None
+  } else {
+    .Some(lines.join("\n"))
+  }
+}
+
+/// The text of the `///` lines right above the declaration that starts at `decl_start`.
+pub fn extract_doc_comment(source: String, decl_start: Int) String? {
+  pos := decl_start - 1
+
+  for pos > 0 and source[pos] != '\n' {
+    pos = .dec()
+  }
+
+  if pos > 0 {
+    pos = .dec()
+  }
+
+  lines: Vector<String> = []
+
+  for pos >= 0 {
+    line_start := pos
+
+    for line_start > 0 and source[line_start - 1] != '\n' {
+      line_start = .dec()
+    }
+
+    line := source.slice(line_start.max(lexer.text_start(source)), pos + 1)
+
+    case doc_line_text(line) {
+      .Some(rest) => {
+        lines = [rest].concat(lines)
+
+        if line_start == 0 {
+          break
+        }
+
+        pos = line_start - 2
+      },
+      .None => break,
+    }
+  }
+
+  finish_doc_lines(lines)
+}
+
+fn extract_module_doc(source: String) String? {
+  lines: Vector<String> = []
+  pos := lexer.text_start(source)
+  len := source.len()
+
+  for pos < len {
+    line_end := pos
+
+    for line_end < len and source[line_end] != '\n' {
+      line_end = .inc()
+    }
+
+    line := source.slice(pos, line_end)
+
+    case module_doc_line_text(line) {
+      .Some(rest) => {
+        lines = .append(rest)
+        pos = if line_end < len {
+          line_end + 1
+        } else {
+          line_end
+        }
+      },
+      .None => break,
+    }
+  }
+
+  finish_doc_lines(lines)
+}

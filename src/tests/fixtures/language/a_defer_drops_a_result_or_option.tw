@@ -1,0 +1,29 @@
+fn res(name: String) Result<Void, String> {
+  println("deferred ${name}")
+  .Err("lost")
+}
+
+fn opt(name: String) Int? {
+  println("deferred ${name}")
+  .Some(1)
+}
+
+fn work(early: Bool) Result<Int, String> {
+  defer res("a")
+  defer opt("b")
+  defer if early { res("early") } else { res("late") }
+  if early {
+    return .Err("early")
+  }
+  println("body")
+  .Ok(1)
+}
+
+case work(false) {
+  .Ok(n) => println("ok ${n}"),
+  .Err(e) => println("err ${e}"),
+}
+case work(true) {
+  .Ok(n) => println("ok ${n}"),
+  .Err(e) => println("err ${e}"),
+}

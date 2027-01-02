@@ -1,0 +1,7 @@
+fn test() Void {
+    defer println("a")
+    defer println("b")
+    defer println("c")
+}
+
+test()

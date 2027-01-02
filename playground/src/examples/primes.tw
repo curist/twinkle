@@ -31,7 +31,7 @@ println("Count: ${primes.len()}")
 // Twin primes (pairs differing by 2)
 twins := collect i in 0..primes.len() - 1 {
   if primes[i + 1] - primes[i] == 2 {
-    "(${primes[i]}, ${primes[i + 1]})"
+    (primes[i], primes[i + 1])
   } else {
     continue
   }

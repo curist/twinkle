@@ -1,0 +1,11 @@
+fn sum<C: IndexRead<Int>>(c: C) Int {
+  total := 0
+  for i in 0..c.len() {
+    total = total + c[i]
+  }
+  total
+}
+
+fn first<C: IndexRead<Byte>>(c: C) Int { c[0].to_int() }
+
+println("${sum([1, 2, 3])} ${first("ab")}")

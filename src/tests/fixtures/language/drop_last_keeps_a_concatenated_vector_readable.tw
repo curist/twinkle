@@ -1,0 +1,21 @@
+fn numbers(n: Int) Vector<Int> {
+  collect i in range(n) { i }
+}
+
+fn drain(a: Int, b: Int) Void {
+  v := numbers(a).concat(numbers(b))
+  for v.len() > 0 {
+    for x, i in v {
+      want := if i < a { i } else { i - a }
+      if x != want {
+        error("wrong element")
+      }
+    }
+    v = v.drop_last()
+  }
+}
+
+drain(3, 40)
+drain(1, 33)
+drain(31, 33)
+drain(40, 70)

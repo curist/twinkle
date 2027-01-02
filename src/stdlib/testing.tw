@@ -1,0 +1,424 @@
+//! Twinkle's standard test runner.
+//!
+//!   use @std.testing
+//!   use @std.testing.assert
+//!
+//!   pub fn suite() testing.Suite {
+//!     testing.suite("my feature")
+//!       .test("does the thing", fn() {
+//!         try assert.equal(1 + 1, 2)
+//!         .Ok
+//!       })
+//!   }
+//!
+//! A test entry program aggregates suites and calls `testing.run_all([...])`,
+//! which exits non-zero when any test fails. Reporting honors `TWK_TEST_FILTER`,
+//! `TWK_TEST_REPORT=verbose` or `costs`, and `NO_COLOR`. At the end it names the tests that took much of the time, if
+//! there are any.
+
+use @std.proc
+use @std.testing.long_tests
+use @std.testing.long_tests.{Times, Took}
+use @std.time
+
+// Whether the host tells the user how many tests passed, failed and were left out, and which took long. `twk test` does, for all programs
+// together. `times` is the text of `long_tests`.
+extern twinkle_runtime fn tests_ran(passed: Int, failed: Int, left_out: Int, times: String) Bool
+
+/// A single named test. `run` returns `.Ok` on success or `.Err(message)` on
+/// failure.
+pub type Test = .{ name: String, run: fn() Result<Void, String> }
+
+/// A named group of tests, built fluently with `suite(name).test(...)`. `has_times` is false after `without_times`.
+pub type Suite = .{ name: String, tests: Vector<Test>, has_times: Bool }
+
+/// How much a run says: a dot for each test (`Compact`), a line for each test
+/// (`Verbose`), or dots and then the suites and tests that took longest (`Costs`).
+/// Each of them names the tests that took much of the time, see `long_tests`. No test
+/// passes or fails by the clock.
+pub type Report = { Compact, Verbose, Costs }
+
+/// Reporting options: an optional substring `filter`, ANSI `color`, and how much
+/// the `report` says.
+pub type RunOptions = .{ filter: String?, color: Bool, report: Report }
+
+/// How many tests of a run passed, failed, and were filtered out, for `totals`.
+pub type RunStats = .{ total: Int, passed: Int, failed: Int, filtered: Int }
+
+type FailedTest = .{ suite_name: String, test_name: String, message: String }
+
+type SuiteRun = .{ stats: RunStats, failures: Vector<FailedTest>, took: Vector<Took> }
+
+// ANSI helpers (inlined to avoid cross-lib dependency)
+fn paint(enabled: Bool, code: String, s: String) String {
+  if enabled {
+    "\e[${code}m${s}\e[0m"
+  } else {
+    s
+  }
+}
+
+fn green(enabled: Bool, s: String) String {
+  paint(enabled, "32", s)
+}
+
+fn red(enabled: Bool, s: String) String {
+  paint(enabled, "31", s)
+}
+
+fn bold(enabled: Bool, s: String) String {
+  paint(enabled, "1", s)
+}
+
+fn dim(enabled: Bool, s: String) String {
+  paint(enabled, "2", s)
+}
+
+// The value following `flag` in `args`, if present (`--filter parser`).
+fn arg_value(args: Vector<String>, flag: String) String? {
+  i := 0
+
+  for i + 1 < args.len() {
+    if args[i] == flag {
+      trimmed := args[i + 1].trim()
+
+      if trimmed != "" {
+        return .Some(trimmed)
+      }
+    }
+
+    i = i + 1
+  }
+
+  .None
+}
+
+fn env_filter() String? {
+  // An explicit `--filter` argument (passed by `twk test --filter`) wins over
+  // the environment variable.
+  case arg_value(proc.args(), "--filter") {
+    .Some(v) => return .Some(v),
+    .None => {},
+  }
+
+  out: String? = .None
+
+  case proc.env("TWK_TEST_FILTER") {
+    .Some(v) => {
+      trimmed := v.trim()
+
+      if trimmed != "" {
+        out = .Some(trimmed)
+      }
+    },
+    .None => {},
+  }
+
+  out
+}
+
+fn env_color_enabled() Bool {
+  case proc.env("NO_COLOR") {
+    .Some(_) => false,
+    .None => true,
+  }
+}
+
+fn env_report() Report {
+  // `twk test --verbose` passes a `--verbose` argument; otherwise honor the
+  // environment variable.
+  if proc.args().contains("--verbose") {
+    return .Verbose
+  }
+
+  case proc.env("TWK_TEST_REPORT").unwrap_or("").trim() {
+    "verbose" => .Verbose,
+    "costs" => .Costs,
+    _ => .Compact,
+  }
+}
+
+/// Reporting options derived from the environment: `TWK_TEST_FILTER` (substring
+/// filter), `TWK_TEST_REPORT` (`verbose` or `costs`), and `NO_COLOR`.
+pub fn default_options() RunOptions {
+  .{ filter: env_filter(), color: env_color_enabled(), report: env_report() }
+}
+
+/// Whether a run with these options has the test `test_name` of the suite `suite_name`. The filter is a part of the name of the test, or of
+/// `suite::test`.
+pub fn chooses(opts: RunOptions, suite_name: String, test_name: String) Bool {
+  case opts.filter {
+    .Some(f) => test_name.contains(f) or "${suite_name}::${test_name}".contains(f),
+    .None => true,
+  }
+}
+
+/// Start an empty suite named `name`. Chain `.test(...)` to add tests.
+pub fn suite(name: String) Suite {
+  Suite.{ name, tests: [], has_times: true }
+}
+
+/// Append a test named `name` running `f` to `s`, returning the extended suite.
+pub fn test(s: Suite, name: String, f: fn() Result<Void, String>) Suite {
+  s.tests = .append(Test.{ name, run: f })
+  s
+}
+
+/// The same suite, whose tests are in no list of times. For tests that only wait for work that goes on elsewhere, such as in tasks that
+/// run beside each other: how long the runner waited for one says nothing about it.
+pub fn without_times(s: Suite) Suite {
+  s.has_times = false
+  s
+}
+
+/// Run `s` with the default (environment-derived) options. Returns true when
+/// every test passed.
+pub fn run(s: Suite) Bool {
+  s.run_with(default_options())
+}
+
+/// Run `s` with explicit `options`. Returns true when no test failed.
+pub fn run_with(s: Suite, options: RunOptions) Bool {
+  (st, times) := run_suites([s], options)
+  options.print_end(st, times)
+  st.failed == 0
+}
+
+fn print_suite_header(opts: RunOptions, s: Suite) Void {
+  header := "── ${s.name} ──"
+
+  case opts.filter {
+    .Some(f) => {
+      header = "${header} ${dim(opts.color, "(filter: ${f})")}"
+    },
+    .None => {},
+  }
+
+  println(bold(opts.color, header))
+}
+
+fn print_suite_summary(opts: RunOptions, passed: Int, failed: Int, filtered: Int) Void {
+  summary := "${passed} passed"
+
+  if failed > 0 {
+    summary = "${summary}, ${red(opts.color, "${failed} failed")}"
+  }
+
+  if filtered > 0 {
+    summary = "${summary}, ${dim(opts.color, "${filtered} left out")}"
+  }
+
+  println("  ${summary}")
+  println("")
+}
+
+fn print_compact_filter(opts: RunOptions) Void {
+  case opts.filter {
+    .Some(f) => println(dim(opts.color, "filter: ${f}")),
+    .None => {},
+  }
+}
+
+fn print_compact_marker(opts: RunOptions, ok: Bool) Void {
+  if ok {
+    print(green(opts.color, "."))
+  } else {
+    print(red(opts.color, "x"))
+  }
+}
+
+fn print_failures(opts: RunOptions, failures: Vector<FailedTest>) Void {
+  if failures.len() == 0 {
+    return
+  }
+
+  println("")
+  println(bold(opts.color, "Failed tests:"))
+
+  for failure in failures {
+    println("  ${red(opts.color, "x")} ${failure.suite_name}::${failure.test_name}")
+    println("    ${dim(opts.color, "-> ${failure.message}")}")
+  }
+
+  println("")
+}
+
+fn finish_compact_run(opts: RunOptions, failures: Vector<FailedTest>, executed: Int) Void {
+  if executed > 0 {
+    println("")
+  }
+
+  opts.print_failures(failures)
+}
+
+// How many lines each of the two lists has.
+most_costs := 30
+
+// Many tests of a suite can have a cause in common, and then none of them stands out.
+fn print_costs(opts: RunOptions, suites: Vector<Took>, tests: Vector<Took>) Void {
+  if tests.is_empty() {
+    return
+  }
+
+  whole := tests.fold(0, fn(sum, t) { sum + t.us })
+  for (what, all) in [("Suites", suites), ("Tests", tests)] {
+    println(bold(opts.color, "${what} that took longest:"))
+    lines := long_tests.listed(all, whole)
+    println(lines.slice(0, lines.len().min(most_costs)).join("\n"))
+    println("")
+  }
+}
+
+fn run_suite(opts: RunOptions, s: Suite) SuiteRun {
+  if opts.report == .Verbose {
+    opts.print_suite_header(s)
+  }
+
+  total := s.tests.len()
+  passed := 0
+  failed := 0
+  filtered := 0
+  failures: Vector<FailedTest> = []
+  took: Vector<Took> = []
+
+  for t in s.tests {
+    if opts.chooses(s.name, t.name) {
+      before := time.now()
+      outcome := t.run()
+      if s.has_times {
+        us := ((time.now() - before) * 1000.0).to_int()
+        took = .append(.{ name: "${s.name}::${t.name}", us, worked: .None })
+      }
+
+      case outcome {
+        .Ok(_) => {
+          if opts.report == .Verbose {
+            println("  ${green(opts.color, "✓")} ${t.name}")
+          } else {
+            opts.print_compact_marker(true)
+          }
+
+          passed = passed + 1
+        },
+        .Err(msg) => {
+          if opts.report == .Verbose {
+            println("  ${red(opts.color, "✗")} ${t.name} ${dim(opts.color, "→ ${msg}")}")
+          } else {
+            opts.print_compact_marker(false)
+          }
+
+          failures = .append(FailedTest.{ suite_name: s.name, test_name: t.name, message: msg })
+          failed = failed + 1
+        },
+      }
+    } else {
+      filtered = filtered + 1
+    }
+  }
+
+  if opts.report == .Verbose {
+    opts.print_suite_summary(passed, failed, filtered)
+  }
+
+  SuiteRun.{ stats: RunStats.{ total, passed, failed, filtered }, failures, took }
+}
+
+/// Run every suite with default options, printing a combined report, and exit
+/// the process non-zero if any test failed. The usual entry point for a test
+/// program (`testing.run_all([suite_a.suite(), suite_b.suite()])`).
+pub fn run_all(suites: Vector<Suite>) Void {
+  run_all_with(suites, default_options())
+}
+
+/// Like `run_all`, but tells whether all tests passed instead of ending the program, for one that has to clean up first.
+pub fn all_pass(suites: Vector<Suite>) Bool {
+  run_and_tell(suites, default_options()).failed == 0
+}
+
+/// The last line of a report, which says how many tests ran, failed and were left out by the filter.
+pub fn totals(stats: RunStats, color: Bool) String {
+  ran := stats.passed + stats.failed
+  line := "Ran ${ran} ${if ran == 1 {
+    "test"
+  } else {
+    "tests"
+  }}: ${stats.passed} passed"
+
+  if stats.failed > 0 {
+    line = "${line}, ${red(color, "${stats.failed} failed")}"
+  }
+
+  if stats.filtered > 0 {
+    line = "${line}, ${dim(color, "${stats.filtered} left out")}"
+  }
+
+  bold(color, line)
+}
+
+// Runs every suite and prints the combined report.
+fn run_suites(suites: Vector<Suite>, opts: RunOptions) (RunStats, Times) {
+  total := 0
+  passed := 0
+  failed := 0
+  filtered := 0
+  failures: Vector<FailedTest> = []
+  suites_took: Vector<Took> = []
+  took: Vector<Took> = []
+
+  if opts.report != .Verbose {
+    opts.print_compact_filter()
+  }
+
+  for s in suites {
+    result := opts.run_suite(s)
+    total = total + result.stats.total
+    passed = passed + result.stats.passed
+    failed = failed + result.stats.failed
+    filtered = filtered + result.stats.filtered
+    failures = .concat(result.failures)
+    if !result.took.is_empty() {
+      us := result.took.fold(0, fn(sum, t) { sum + t.us })
+      suites_took = .append(.{ name: s.name, us, worked: .None })
+    }
+    took = .concat(result.took)
+  }
+
+  if opts.report != .Verbose {
+    opts.finish_compact_run(failures, passed + failed)
+  } else {
+    opts.print_failures(failures)
+  }
+  if opts.report == .Costs {
+    opts.print_costs(suites_took, took)
+  }
+
+  (RunStats.{ total, passed, failed, filtered }, long_tests.of(took))
+}
+
+/// Run every suite with explicit `options` and exit the process non-zero if any
+/// test failed.
+pub fn run_all_with(suites: Vector<Suite>, options: RunOptions) Void {
+  if run_and_tell(suites, options).failed > 0 {
+    proc.exit(1)
+  }
+}
+
+// Runs all the suites of a program, and tells the host or the user how many tests there were.
+fn run_and_tell(suites: Vector<Suite>, opts: RunOptions) RunStats {
+  (st, times) := run_suites(suites, opts)
+
+  if !twinkle_runtime.tests_ran(st.passed, st.failed, st.filtered, times.to_text()) {
+    opts.print_end(st, times)
+  }
+
+  st
+}
+
+// The failures are just above. The last line says whether there are any, also if many tests took long.
+fn print_end(opts: RunOptions, stats: RunStats, times: Times) Void {
+  long := times.shown(fn(heading) { bold(opts.color, heading) })
+  if long != "" {
+    println(long)
+  }
+  println(totals(stats, opts.color))
+}

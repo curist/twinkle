@@ -1,0 +1,497 @@
+//! Core monomorphic type representation for the Twinkle compiler.
+//!
+//! Extracted from resolver.tw so that both lib/source/diagnostics.tw and
+//! compiler/resolver.tw can import MonoType without circular dependency.
+
+pub type TypeId = .{ id: Int }
+
+/// The type of a value that is only the fields of a record of type `id`: what a function returns
+/// that gives back a new record, see `opt/record_results.tw`. No object of the type exists, and no
+/// program can name it. The environment knows it as the record, so all that is asked about its
+/// fields gets the same answer.
+pub fn fields_type_id(id: TypeId) TypeId {
+  .{ id: -2 - id.id }
+}
+
+/// The number of the type of the record itself.
+pub fn record_type_number(id: TypeId) Int {
+  if id.id < -1 {
+    -2 - id.id
+  } else {
+    id.id
+  }
+}
+
+pub fn is_fields(ty: MonoType) Bool {
+  case ty {
+    .Named(tid, _) => tid.id < -1,
+    _ => false,
+  }
+}
+
+pub type MonoType = {
+  Int,
+  Float,
+  Bool,
+  Byte,
+  String,
+  Void,
+  Anyref_,
+  ExternRef(TypeId),
+  Var(String),
+  Named(TypeId, Vector<MonoType>),
+  Vector(MonoType),
+  Dict(MonoType, MonoType),
+  Function(Vector<MonoType>, MonoType),
+  Optional(MonoType),
+  Result(MonoType, MonoType),
+  MetaVar(Int),
+  Never,
+  ErrorType,
+}
+
+// Build a method table key for contract resolution keyed by receiver type.
+// Returns e.g. "Int::to_string", "t42::eq", "Vector::to_string".
+pub fn method_table_key(receiver_ty: MonoType, method_name: String) String? {
+  receiver_key: String? = case receiver_ty {
+    .Int => .Some("Int"),
+    .Float => .Some("Float"),
+    .Bool => .Some("Bool"),
+    .Byte => .Some("Byte"),
+    .Void => .Some("Void"),
+    .String => .Some("String"),
+    .Vector(_) => .Some("Vector"),
+    .Dict(_, _) => .Some("Dict"),
+    .Optional(_) => .Some("Option"),
+    .Result(_, _) => .Some("Result"),
+    .Named(tid, _) => .Some("t${tid.id}"),
+    .ExternRef(tid) => .Some("t${tid.id}"),
+    _ => .None,
+  }
+
+  case receiver_key {
+    .Some(k) => .Some("${k}::${method_name}"),
+    .None => .None,
+  }
+}
+
+/// Whether loops, `c[i]`, `c[i] = v` and `c[a..b]` on a value of type `ty` call the methods of a
+/// contract. The other types that have such syntax have rules of their own. `Range` and `Iterator`
+/// have them only for loops, and satisfy none of the contracts.
+pub fn has_contract_syntax(ty: MonoType) Bool {
+  case ty {
+    .Var(_) => true,
+    .Named(_, _) => true,
+    .ExternRef(_) => true,
+    _ => false,
+  }
+}
+
+/// Whether the type parameter `name` is a part of the type.
+pub fn mentions_param(ty: MonoType, name: String) Bool {
+  case ty {
+    .Var(param) => param == name,
+    .Named(_, args) => args.any(fn(a) { a.mentions_param(name) }),
+    .Vector(inner) => inner.mentions_param(name),
+    .Dict(k, v) => k.mentions_param(name) or v.mentions_param(name),
+    .Function(params, ret) => ret.mentions_param(name)
+      or params.any(fn(p) { p.mentions_param(name) }),
+    .Optional(inner) => inner.mentions_param(name),
+    .Result(ok, err) => ok.mentions_param(name) or err.mentions_param(name),
+    _ => false,
+  }
+}
+
+pub fn mentions_never(ty: MonoType) Bool {
+  case ty {
+    .Never => true,
+    .Named(_, args) => args.len() > 0 and args.any(mentions_never),
+    .Vector(inner) => inner.mentions_never(),
+    .Dict(k, v) => k.mentions_never() or v.mentions_never(),
+    .Function(params, ret) => ret.mentions_never() or params.any(mentions_never),
+    .Optional(inner) => inner.mentions_never(),
+    .Result(ok, err) => ok.mentions_never() or err.mentions_never(),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .MetaVar(_) => false,
+    .ErrorType => false,
+  }
+}
+
+/// The type that a variable, parameter, field or type argument of type `ty` is compiled
+/// with. No value of type `Never` exists, so any type does for it.
+pub fn stored_type(ty: MonoType) MonoType {
+  if ty.mentions_never() {
+    ty.replace_never()
+  } else {
+    ty
+  }
+}
+
+/// The type that an expression or function result of type `ty` is compiled with. `Never`
+/// stays, because it says that control does not continue there.
+pub fn result_type(ty: MonoType) MonoType {
+  if ty == .Never {
+    ty
+  } else {
+    ty.stored_type()
+  }
+}
+
+fn replace_never(ty: MonoType) MonoType {
+  case ty {
+    .Never => .Int,
+    .Named(tid, args) => .Named(
+      tid,
+      collect a in args {
+        replace_never(a)
+      },
+    ),
+    .Vector(inner) => .Vector(replace_never(inner)),
+    .Dict(k, v) => .Dict(replace_never(k), replace_never(v)),
+    .Function(params, ret) => .Function(
+      collect p in params {
+        replace_never(p)
+      },
+      replace_never(ret),
+    ),
+    .Optional(inner) => .Optional(replace_never(inner)),
+    .Result(ok, err) => .Result(replace_never(ok), replace_never(err)),
+    .Int => ty,
+    .Float => ty,
+    .Bool => ty,
+    .Byte => ty,
+    .String => ty,
+    .Void => ty,
+    .Anyref_ => ty,
+    .ExternRef(_) => ty,
+    .Var(_) => ty,
+    .MetaVar(_) => ty,
+    .ErrorType => ty,
+  }
+}
+
+// What a type is directly made of is only said by `map_parts`, `any_part` and `type_util.type_parts`. They name every
+// variant, so that a new one cannot be forgotten in all that goes over types.
+
+/// `ty` with `f` applied to each type that it is directly made of.
+pub fn map_parts(ty: MonoType, f: fn(MonoType) MonoType) MonoType {
+  case ty {
+    .Named(tid, args) => .Named(tid, args.map(f)),
+    .Vector(inner) => .Vector(f(inner)),
+    .Dict(k, v) => .Dict(f(k), f(v)),
+    .Function(params, ret) => .Function(params.map(f), f(ret)),
+    .Optional(inner) => .Optional(f(inner)),
+    .Result(ok, err) => .Result(f(ok), f(err)),
+    .Int => ty,
+    .Float => ty,
+    .Bool => ty,
+    .Byte => ty,
+    .String => ty,
+    .Void => ty,
+    .Anyref_ => ty,
+    .ExternRef(_) => ty,
+    .Var(_) => ty,
+    .MetaVar(_) => ty,
+    .Never => ty,
+    .ErrorType => ty,
+  }
+}
+
+/// Whether `f` is true for one of the types that `ty` is directly made of.
+pub fn any_part(ty: MonoType, f: fn(MonoType) Bool) Bool {
+  case ty {
+    .Named(_, args) => args.any(f),
+    .Vector(inner) => f(inner),
+    .Dict(k, v) => f(k) or f(v),
+    .Function(params, ret) => params.any(f) or f(ret),
+    .Optional(inner) => f(inner),
+    .Result(ok, err) => f(ok) or f(err),
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .MetaVar(_) => false,
+    .Never => false,
+    .ErrorType => false,
+  }
+}
+
+/// `ty` with the types in `known` in the place of the type variables with these names. Others stay.
+pub fn subst_vars(ty: MonoType, known: Dict<String, MonoType>) MonoType {
+  if known.len() == 0 {
+    return ty
+  }
+
+  case ty {
+    .Var(name) => known[name].unwrap_or(ty),
+    .Named(tid, args) => if args.len() == 0 {
+      ty
+    } else {
+      .Named(
+        tid,
+        collect a in args {
+          a.subst_vars(known)
+        },
+      )
+    },
+    .Vector(inner) => .Vector(inner.subst_vars(known)),
+    .Dict(k, v) => .Dict(k.subst_vars(known), v.subst_vars(known)),
+    .Function(params, ret) => .Function(
+      collect p in params {
+        p.subst_vars(known)
+      },
+      ret.subst_vars(known),
+    ),
+    .Optional(inner) => .Optional(inner.subst_vars(known)),
+    .Result(ok, err) => .Result(ok.subst_vars(known), err.subst_vars(known)),
+    .Int => ty,
+    .Float => ty,
+    .Bool => ty,
+    .Byte => ty,
+    .String => ty,
+    .Void => ty,
+    .Anyref_ => ty,
+    .ExternRef(_) => ty,
+    .MetaVar(_) => ty,
+    .Never => ty,
+    .ErrorType => ty,
+  }
+}
+
+// A string that identifies a type: no two types share one. Each part has either no nested
+// types or a fixed number of them, given by the type itself or, for a function, by the
+// count. So the text can be read back in one way only, whatever is nested in it.
+pub fn type_key(ty: MonoType) String {
+  case ty {
+    .Int => "Int",
+    .Float => "Float",
+    .Bool => "Bool",
+    .Byte => "Byte",
+    .String => "String",
+    .Void => "Void",
+    .Anyref_ => "Anyref",
+    .ExternRef(tid) => "Ext${tid.id}",
+    .Never => "Never",
+    .Var(name) => "Var${name.len()}_${name}",
+    .MetaVar(id) => "M${id}",
+    .Vector(e) => "Vec_${e.type_key()}",
+    .Dict(k, v) => "Dict_${k.type_key()}_${v.type_key()}",
+    .Named(tid, args) => type_keys("T${tid.id}", args),
+    .Function(params, ret) => type_keys("Fn${params.len()}", params.append(ret)),
+    .Optional(inner) => "Opt_${inner.type_key()}",
+    .Result(ok, err) => "Res_${ok.type_key()}_${err.type_key()}",
+    .ErrorType => "Error",
+  }
+}
+
+fn type_keys(head: String, args: Vector<MonoType>) String {
+  key := head
+
+  for a in args {
+    key = "${key}_${a.type_key()}"
+  }
+
+  key
+}
+
+/// The name of a type variable that the checker made up. No identifier begins like it.
+pub fn inferred_type_var(index: Int) String {
+  "'${index}"
+}
+
+pub fn is_inferred_type_var(name: String) Bool {
+  name.starts_with("'")
+}
+
+/// How to show a type variable to the user. One that is not in the source has no name.
+pub fn shown_type_var(name: String) String {
+  if is_inferred_type_var(name) {
+    "_"
+  } else {
+    name
+  }
+}
+
+// Debug-only type stringifier — Named types render as raw ids (e.g. "Named(3)").
+// Prefer ty_to_string_env (in resolver) for user-facing diagnostics.
+pub fn ty_to_string(ty: MonoType) String {
+  case ty {
+    .Int => "Int",
+    .Float => "Float",
+    .Bool => "Bool",
+    .Byte => "Byte",
+    .String => "String",
+    .Void => "Void",
+    .Anyref_ => "Anyref",
+    .ExternRef(tid) => "ExternRef(${tid.id})",
+    .Never => "Never",
+    .Var(n) => shown_type_var(n),
+    .MetaVar(id) => "?${id}",
+    .Vector(inner) => "Vector<${inner.ty_to_string()}>",
+    .Dict(k, v) => "Dict<${k.ty_to_string()}, ${v.ty_to_string()}>",
+    .Optional(inner) => case inner {
+      // `fn(Int) Int?` is a function that returns an option.
+      .Function(_, _) => "Option<${inner.ty_to_string()}>",
+      _ => "${inner.ty_to_string()}?",
+    },
+    .Result(ok, err) => "Result<${ok.ty_to_string()}, ${err.ty_to_string()}>",
+    .Named(tid, args) => if args.len() == 0 {
+      "Named(${tid.id})"
+    } else {
+      joined := collect a in args {
+        a.ty_to_string()
+      }
+      "Named(${tid.id})<${joined.join(", ")}>"
+    },
+    .Function(params, ret) => {
+      joined := collect p in params {
+        p.ty_to_string()
+      }
+      "fn(${joined.join(", ")}) ${ret.ty_to_string()}"
+    },
+    .ErrorType => "<error>",
+  }
+}
+
+pub fn mono_eq(a: MonoType, b: MonoType) Bool {
+  case a {
+    .Int => case b {
+      .Int => true,
+      _ => false,
+    },
+    .Float => case b {
+      .Float => true,
+      _ => false,
+    },
+    .Bool => case b {
+      .Bool => true,
+      _ => false,
+    },
+    .Byte => case b {
+      .Byte => true,
+      _ => false,
+    },
+    .String => case b {
+      .String => true,
+      _ => false,
+    },
+    .Void => case b {
+      .Void => true,
+      _ => false,
+    },
+    .Anyref_ => case b {
+      .Anyref_ => true,
+      _ => false,
+    },
+    .Var(name_a) => case b {
+      .Var(name_b) => name_a == name_b,
+      _ => false,
+    },
+    .Named(tid_a, args_a) => case b {
+      .Named(tid_b, args_b) => tid_a.id == tid_b.id and mono_vec_eq(args_a, args_b),
+      _ => false,
+    },
+    .Vector(inner_a) => case b {
+      .Vector(inner_b) => inner_a.mono_eq(inner_b),
+      _ => false,
+    },
+    .Dict(ka, va) => case b {
+      .Dict(kb, vb) => ka.mono_eq(kb) and va.mono_eq(vb),
+      _ => false,
+    },
+    .Function(pa, ra) => case b {
+      .Function(pb, rb) => mono_vec_eq(pa, pb) and ra.mono_eq(rb),
+      _ => false,
+    },
+    .Optional(inner_a) => case b {
+      .Optional(inner_b) => inner_a.mono_eq(inner_b),
+      _ => false,
+    },
+    .ExternRef(tid_a) => case b {
+      .ExternRef(tid_b) => tid_a.id == tid_b.id,
+      _ => false,
+    },
+    .Result(ok_a, err_a) => case b {
+      .Result(ok_b, err_b) => ok_a.mono_eq(ok_b) and err_a.mono_eq(err_b),
+      _ => false,
+    },
+    .MetaVar(id_a) => case b {
+      .MetaVar(id_b) => id_a == id_b,
+      _ => false,
+    },
+    .Never => case b {
+      .Never => true,
+      _ => false,
+    },
+    .ErrorType => case b {
+      .ErrorType => true,
+      _ => false,
+    },
+  }
+}
+
+fn mono_vec_eq(a: Vector<MonoType>, b: Vector<MonoType>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+
+  for item, i in a {
+    if !item.mono_eq(b[i]) {
+      return false
+    }
+  }
+
+  true
+}
+
+pub fn contains_meta(ty: MonoType) Bool {
+  case ty {
+    .MetaVar(_) => true,
+    .Vector(inner) => contains_meta(inner),
+    .Dict(k, v) => contains_meta(k) or contains_meta(v),
+    .Function(params, ret) => {
+      for p in params {
+        if contains_meta(p) {
+          return true
+        }
+      }
+
+      contains_meta(ret)
+    },
+    .Optional(inner) => contains_meta(inner),
+    .Result(ok, err) => contains_meta(ok) or contains_meta(err),
+    .Named(_, args) => {
+      for a in args {
+        if contains_meta(a) {
+          return true
+        }
+      }
+
+      false
+    },
+    .Int => false,
+    .Float => false,
+    .Bool => false,
+    .Byte => false,
+    .String => false,
+    .Void => false,
+    .Anyref_ => false,
+    .ExternRef(_) => false,
+    .Var(_) => false,
+    .Never => false,
+    .ErrorType => false,
+  }
+}

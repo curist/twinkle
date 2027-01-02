@@ -28,7 +28,7 @@ other order every second time. It needs Python 3, Node, `target/twk` and macOS, 
 |---|---|
 | `v8` | The program as Wasm, on the runtime of `twk run` and the V8 of Node, but without the compiler in the same process |
 | `twk` | `twk run`. Memory and start-up include the compiler |
-| `native` | The program as C, compiled with clang at `-O2` by `tools/native/build.sh`, with the collector |
+| `native` | The program as C, compiled with clang at `-O2` by `src/runtime/c/build.sh`, with the collector |
 | `never_free` | `native` without the collector. It uses 5 GB before it starts, so that the time does not include what the system needs for fresh memory. The difference to `native` is what collections cost, and what is lost or won because objects lie elsewhere |
 | `no_checks` | `native` without the checks that Wasm makes: the most that removing repeated ones could gain |
 | `malloc` | `native` with `malloc` in place of our allocation, to see whether clang removes records that live for a short time |
@@ -38,7 +38,7 @@ command to build and one to run. The first side is the one that the others are c
 
 ```bash
 examples/performance/native/run.py --side v8 --side native --side no_checks \
-  --side unoptimized "TWK={twk} {root}/tools/native/build.sh {src} -o {out} -O0" "{out}"
+  --side unoptimized "TWK={twk} {root}/src/runtime/c/build.sh {src} -o {out} -O0" "{out}"
 ```
 
 `{src}` is the program, `{out}` the file that the build has to write (or the same name with `.wasm`), `{twk}` the

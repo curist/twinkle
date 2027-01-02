@@ -42,7 +42,7 @@ our choice if the compiler did not know where values escape.
 
 ## 1. What the runtime changes
 
-Found by reading `boot/compiler/codegen/runtime`, `runtime_ownership.tw`, the emitted C and `tools/native`.
+Found by reading `src/compiler/codegen/runtime`, `runtime_ownership.tw`, the emitted C and `tools/checks/native`.
 
 ### Values
 
@@ -95,7 +95,7 @@ it became slower, and no reader has to look at the length of a tail. Nothing is 
 A field of its own for the tree was tried. It made each vector 8 bytes larger, and the compiler, which has millions of short ones, needed 6% more memory and 2.7% more instructions. In `root` it needs no more of
 either, since few values ever get a second form.
 
-Every definition of a field or global says when it is written (`FieldWrites` and `GlobalWrites` in `wasm_ir.tw`), and the C backend chooses the macro for it from that. `tools/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
+Every definition of a field or global says when it is written (`FieldWrites` and `GlobalWrites` in `wasm_ir.tw`), and the C backend chooses the macro for it from that. `tools/checks/native/forms_check.py` runs the code that the compiler writes in real threads under the thread sanitizer.
 
 A model of this in C, made before, with four readers and two threads that convert: as today, thousands of wrong reads in some ten million. Set once, none, and
 the thread sanitizer reports nothing.
@@ -118,7 +118,7 @@ So the cost is bounded by the number of fields that the compiler follows, whatev
 changes the value afterwards finds it frozen and copies.
 
 **Checked by an experiment.** A copy of the runtime walked through everything that a task got, at every spawn, send and result, and looked for a mark of an owner. In
-the programs for tasks in `tools/native/programs`, and in one written to break the claim (nested records, dicts in vectors, values changed before and after
+the programs for tasks in `tools/checks/native/programs`, and in one written to break the claim (nested records, dicts in vectors, values changed before and after
 sending, results of tasks, cells), there was none. A walk from the module variables found many, as expected. With `retire` made to do nothing, the same walk
 found them everywhere, so it does look. The walk is now a permanent check, `TW_TASK_CHECK` in `twinkle_task_check.h`, see [Tests](#10-tests).
 
@@ -201,7 +201,7 @@ tasks: 0.3% more instructions over all benchmarks, 3 to 6% for appending to vect
 
 **Built.** What a thread has is a `Thread` in `heap.tw`: its two ranges, where the search for holes goes on in its block, and what it took there.
 
-| In `boot/collector` | Who may call it |
+| In `src/collector` | Who may call it |
 | --- | --- |
 | `allocate.from_own`: the rest of a range, the next hole of the own block | Each thread for itself, without a lock. It reads and writes only words of that block |
 | `allocate.allocate`: another block, long holes, large objects, new memory and giving it back | With the lock |
@@ -403,10 +403,10 @@ Section 13.6:
 
 | Where | What |
 | --- | --- |
-| `boot/commands/lsp.tw` | **The only real case, done.** Two loops and tasks that wait shared the state in cells, read it, worked on it for long, and set it, so edits could get lost. Now one task owns the state and all that the server writes. The reader, the timers and the worker that checks send it events over one channel. `tools/native/lsp_check.py` types quickly at a server whose turns end anywhere |
-| `boot/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
+| `src/commands/lsp.tw` | **The only real case, done.** Two loops and tasks that wait shared the state in cells, read it, worked on it for long, and set it, so edits could get lost. Now one task owns the state and all that the server writes. The reader, the timers and the worker that checks send it events over one channel. `tools/checks/native/lsp_check.py` types quickly at a server whose turns end anywhere |
+| `src/commands/lint.tw`, `lib/source/registry.tw`, `compiler/cursor.tw`, `base_env.tw`, `backend/context.tw`, `runtime_ownership.tw`, `opt/{inline,module_vars,defer_elim,value_at_end}` | Counters and caches in cells, one for each run and with one task. Fine until the compiler itself runs its passes in parallel |
 | `runtime/str.tw`, room behind a string | Relied on one thread. **Done**, with compare and swap in programs with tasks |
-| Module-level cells in `boot`, cells in the standard library | None found |
+| Module-level cells in `src`, cells in the standard library | None found |
 | Tests | `task_suite`, `top_level_capture_suite`, `never_completes_suite` and some fixtures with tasks have `c.set(c.get() …)`. **Done**, they use `update`, since they also run on all processors |
 | Tests that took a yield, or the order in which tasks were started, for a promise | `task_suite`, `stdlib_net_suite`, `value_discarding_suite`, `many_tasks.tw`. **Done**: they wait with a channel or `await`, or compare what does not depend on the order |
 
@@ -431,7 +431,7 @@ bind a task to it. Do not decide this now, but leave the loop on the main thread
 | Frozen values | **Built:** the walk of the experiment, in a build with `-DTW_TASK_CHECK`. Nothing that a task, a cell or a module variable gets has an owner. A variable of the environment was planned, but then every program would carry the walk. `shared_check.py` builds with it |
 | Races | Thread sanitizer with the system's clang, not `zig cc`, which ignores it silently. It has to be told about switches (`__tsan_switch_to_fiber`). The stops of the collector need no annotations, as it understands the lock |
 | Order | A build for one thread against Wasm, as today. `TW_TASK_SEED` for many seeds, same result expected |
-| Random programs | Those of `tools/program_fuzz/tasks.py` with real values, and written so that the result does not depend on the order: sums, sorted lines |
+| Random programs | Those of `tools/fuzz/programs/tasks.py` with real values, and written so that the result does not depend on the order: sums, sorted lines |
 | Collections | `TW_GC_EVERY` with several threads, so that all are stopped all the time |
 | Forms of shared values | Many readers and writers of one vector, dict and string, checked against a plain copy |
 | Deliberate mistakes | Leave out: the release of `root`, `retire` for module variables, compare and swap for room, closing the ranges of one thread, saving registers when going outside. Some test must fail for each |
@@ -507,7 +507,7 @@ Follow from these, and are done as recommended above:
 
 ## What was read
 
-- **This repository:** the runtime in `boot/compiler/codegen/runtime` for vectors, dicts, strings, `runtime_ownership.tw`, `module_vars.tw`, `boot/collector`, `twinkle_tasks.c`, `twinkle_heap.c`, `twinkle.h`, `twinkle.c`, the scheduler part of `runtime.mjs` in part, the design documents.
+- **This repository:** the runtime in `src/compiler/codegen/runtime` for vectors, dicts, strings, `runtime_ownership.tw`, `module_vars.tw`, `src/collector`, `twinkle_tasks.c`, `twinkle_heap.c`, `twinkle.h`, `twinkle.c`, the scheduler part of `runtime.mjs` in part, the design documents.
 - **Go:** in `proc.go` the comment at the start, part of stopping, `checkdead` and part of `retake`. The start of `preempt.go` and `chan.go`. In `mgc.go` only the fields for finding leaks. Not `signal_unix.go`.
 - **OCaml:** the comment at the start of `domain.c`, the start of `polling.ml` and of `shared_heap.c`. Not the marking.
 - **Koka:** `mark_shared` in `refcount.c`, and `ref.h`. **Lua** and **Cosmopolitan:** not read for this.

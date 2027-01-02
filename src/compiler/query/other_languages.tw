@@ -1,0 +1,358 @@
+//! What to say to somebody who writes something as in another language: how it is written here.
+//!
+//! These are words only. `compiler.other_syntax` finds such places in a file that has errors.
+
+use lib.source.diagnostics.{Habit}
+
+/// How to write here what other languages begin with this word, or call by it. There is none for words that mean nothing
+/// in particular.
+pub fn word_help(word: String) String? {
+  case word {
+    "let" => .Some(declare("name")),
+    "const" => .Some(declare("name")),
+    "var" => .Some(declare("name")),
+    "val" => .Some(declare("name")),
+    "mut" => .Some(
+      "a variable can always get a new value: `name := 1` declares it, and `name = 2` binds it again",
+    ),
+    "def" => .Some(functions),
+    "func" => .Some(functions),
+    "function" => .Some(functions),
+    "fun" => .Some(functions),
+    "lambda" => .Some("a function without a name is written `fn(x) { x + 1 }`"),
+    "while" => .Some(
+      "`for condition { ... }` repeats as long as the condition is true, and `for true { ... }` until a `break`",
+    ),
+    "until" => .Some("`for !condition { ... }` repeats as long as the condition is false"),
+    "do" => .Some("`for true { ... }` repeats until a `break`, which can stand at the end"),
+    "loop" => .Some("`for true { ... }` repeats until a `break`"),
+    "foreach" => .Some("`for x in xs { ... }` goes through a collection"),
+    "match" => .Some(cases),
+    "switch" => .Some(cases),
+    "when" => .Some(cases),
+    "default" => .Some("the arm `_ => ...` takes all other values"),
+    "elif" => .Some(else_if),
+    "elsif" => .Some(else_if),
+    "elseif" => .Some(else_if),
+    "unless" => .Some("write `if !condition { ... }`"),
+    "struct" => .Some(records),
+    "class" => .Some(classes),
+    "record" => .Some(records),
+    "data" => .Some(
+      "declare a record with `type Name = .{ field: Int }`, and an enum with `type Name = { First, Second(Int) }`",
+    ),
+    "enum" => .Some("write `type Name = { First, Second(Int) }`"),
+    "trait" => .Some(contracts),
+    "interface" => .Some(contracts),
+    "protocol" => .Some(contracts),
+    "impl" => .Some(
+      "a function is a method of the type of its first parameter, if both are in the same file: `fn area(s: Shape) Float { ... }`",
+    ),
+    "import" => .Some(imports),
+    "require" => .Some(imports),
+    "include" => .Some(imports),
+    "export" => .Some("`pub` before a declaration makes it available to other modules"),
+    "public" => .Some("`pub` before a declaration makes it available to other modules"),
+    "private" => .Some("leave it out: without `pub`, only its own module can use a declaration"),
+    "static" => .Some(
+      "leave it out: a function whose first parameter has another type is called as `module.function()`",
+    ),
+    "throw" => .Some(failures),
+    "raise" => .Some(failures),
+    "panic" => .Some("`error(\"...\")` ends the program with a message"),
+    "catch" => .Some(handling),
+    "except" => .Some(handling),
+    "finally" => .Some("`defer` runs something at the end of its block, however that is reached"),
+    "async" => .Some(tasks),
+    "await" => .Some(tasks),
+    "go" => .Some(tasks),
+    "not" => .Some("`!` negates a `Bool`, as in `!done`"),
+    "is" => .Some(
+      "compare with `==`, or look at the variant with `case`; `.is_none()` tells whether an `Option` is `.None`",
+    ),
+    "null" => .Some(absence),
+    "nil" => .Some(absence),
+    "undefined" => .Some(absence),
+    "none" => .Some(absence),
+    "True" => .Some("write `true`"),
+    "False" => .Some("write `false`"),
+    "self" => .Some(receiver),
+    "this" => .Some(receiver),
+    "new" => .Some("a record is made with `Name.{ field: value }`"),
+    "input" => .Some(
+      "`stdin.read_chunk(max_bytes)` of `@std.io.stdin` gives the bytes that come in",
+    ),
+    "printf" => .Some(output),
+    "console" => .Some(output),
+    "puts" => .Some(output),
+    "echo" => .Some(output),
+    "typeof" => .Some(
+      "the type of each value is known when the program is compiled, so there is no need to ask for it",
+    ),
+    "instanceof" => .Some(
+      "the type of each value is known when the program is compiled; `case` tells the variants of an enum apart",
+    ),
+    _ => .None,
+  }
+}
+
+/// What does the work of a method that has this name in other languages, where no method does.
+pub fn method_help(name: String) String? {
+  case name {
+    "each" => .Some(every_element),
+    "forEach" => .Some(every_element),
+    "for_each" => .Some(every_element),
+    _ => .None,
+  }
+}
+
+every_element := "`for x in xs { ... }` goes through the elements"
+
+/// The type that has this name in other languages.
+pub fn type_help(name: String) String? {
+  case name {
+    "int" => .Some(whole_numbers),
+    "integer" => .Some(whole_numbers),
+    "Integer" => .Some(whole_numbers),
+    "long" => .Some(whole_numbers),
+    "i32" => .Some(whole_numbers),
+    "i64" => .Some(whole_numbers),
+    "u32" => .Some(whole_numbers),
+    "u64" => .Some(whole_numbers),
+    "usize" => .Some(whole_numbers),
+    "int64" => .Some(whole_numbers),
+    "u8" => .Some("numbers from 0 to 255 have the type `Byte`"),
+    "uint8" => .Some("numbers from 0 to 255 have the type `Byte`"),
+    "number" => .Some("there are two types of numbers: `Int` for whole ones, and `Float`"),
+    "Number" => .Some("there are two types of numbers: `Int` for whole ones, and `Float`"),
+    "float" => .Some(floats),
+    "double" => .Some(floats),
+    "Double" => .Some(floats),
+    "f32" => .Some(floats),
+    "f64" => .Some(floats),
+    "float64" => .Some(floats),
+    "string" => .Some(texts),
+    "str" => .Some(texts),
+    "Str" => .Some(texts),
+    "char" => .Some(characters),
+    "Char" => .Some(characters),
+    "bool" => .Some("the type is `Bool`"),
+    "boolean" => .Some("the type is `Bool`"),
+    "Boolean" => .Some("the type is `Bool`"),
+    "void" => .Some(nothing),
+    "unit" => .Some(nothing),
+    "Unit" => .Some(nothing),
+    "None" => .Some(nothing),
+    "never" => .Some("the type is `Never`"),
+    "Array" => .Some(lists),
+    "List" => .Some(lists),
+    "list" => .Some(lists),
+    "Vec" => .Some(lists),
+    "Map" => .Some(maps),
+    "HashMap" => .Some(maps),
+    "Record" => .Some(maps),
+    "dict" => .Some(maps),
+    "set" => .Some("the type is `Set<K>`"),
+    "HashSet" => .Some("the type is `Set<K>`"),
+    "Maybe" => .Some("a value that may be missing has the type `T?`, as `Int?`"),
+    "Optional" => .Some("a value that may be missing has the type `T?`, as `Int?`"),
+    "Either" => .Some(
+      "`A!B` is either an `.Ok` with an `A` or an `.Err` with a `B`; for other cases, declare an enum",
+    ),
+    "Promise" => .Some("the type is `Task<T>`"),
+    "Future" => .Some("the type is `Task<T>`"),
+    "any" => .Some(anything),
+    "Any" => .Some(anything),
+    "unknown" => .Some(anything),
+    "object" => .Some(anything),
+    "Object" => .Some(anything),
+    "dynamic" => .Some(anything),
+    _ => .None,
+  }
+}
+
+functions := "a function is written `fn name(a: Int) Int { ... }`"
+
+cases := "write `case value { pattern => result, _ => other }`"
+
+else_if := "write `else if`"
+
+records := "write `type Name = .{ field: Int }`"
+
+classes := "declare a record with `type Name = .{ field: Int }`; functions in the same file whose first parameter is a `Name` are its methods"
+
+contracts := "behavior is passed as functions, or as a record of functions; some method names have a meaning for the language, such as `to_string` for `\"\${...}\"`"
+
+imports := "`use @std.fs` imports a module of the standard library, and `use folder.file` one of the project"
+
+failures := "errors are values: return `.Err(...)` from a function with a result such as `Int!String`, or end the program with `error(\"...\")`"
+
+handling := "errors are values: `case` tells `.Ok(value)` and `.Err(e)` apart"
+
+tasks := "`task := Task.spawn(fn() { ... })` starts a task, and `task.await()` waits for its result; functions that wait need no mark"
+
+absence := "a value that may be missing has a type such as `Int?`, and is `.None` or `.Some(value)`"
+
+receiver := "the value that a method is called on is its first parameter, with a name and a type: `fn area(s: Shape) Float { ... }`"
+
+output := "`println(value)` prints a value and a line break, and `\"\${...}\"` puts values into a text"
+
+whole_numbers := "whole numbers have the type `Int`, which has 64 bits"
+
+floats := "the type is `Float`, which has 64 bits"
+
+texts := "the type is `String`"
+
+characters := "a character is an `Int` or a `Byte`, and a text of any length is a `String`"
+
+nothing := "leave the type out, or write `Void`"
+
+lists := "the type is `Vector<T>`, as `Vector<Int>`"
+
+maps := "the type is `Dict<K, V>`, as `Dict<String, Int>`"
+
+anything := "no type takes all values: declare an enum, or a type parameter as in `fn f<T>(x: T) T`"
+
+fn declare(name: String) String {
+  "`${name} := ...` declares a variable, and `${name} = ...` gives it another value"
+}
+
+/// What is wrong.
+pub fn title(habit: Habit) String {
+  case habit {
+    .Word(word) => "`${word}` has no meaning here",
+    .Declaration(d) => "a variable is declared without `${d.word}`",
+    .ResultMark(mark) => "the result type of a function has no `${mark}` before it",
+    .ArrowFunction(_) => "a function is not written with `=>`",
+    .ArrowFunctionType => "the type of a function is not written with `=>`",
+    .EmptyTupleResult => "`()` is not a type",
+    .CompoundAssignment(c) => "there is no `${c.operator}`",
+    .Step(s) => "there is no `${s.operator}`",
+    .Ternary => "there is no `? :`",
+    .QuestionMark => "there is no `?` after an expression",
+    .OptionalChain => "there is no `?.`",
+    .DefaultOperator => "there is no `??`",
+    .RecordWithoutDot(_) => "a record needs a dot before its `{`",
+    .RecordTypeWithoutDot => "a type with fields needs a dot before its `{`",
+    .DictLiteral => "a `Dict` has no literal",
+    .FieldWithEquals => "a field gets its value with `:`",
+    .Spread => "a record literal cannot take over the fields of another record",
+    .VectorType(_) => "the type of a vector is not written with `[ ]`",
+    .TypeArguments => "a value has no type arguments",
+    .TypeParameterBrackets => "type parameters are written in `< >`",
+    .ThinArmArrow => "an arm is written with `=>`",
+    .PatternAlternatives => "the patterns of an arm are separated by `|`",
+    .PatternCondition => "a pattern has no condition",
+    .PatternInCondition => "a condition cannot have a pattern",
+    .Comment(mark) => "a comment does not start with `${mark}`",
+    .Operator(op) => "there is no operator `${op}`",
+    .TextQuotes(quote) => "a string is not written with ${quote}",
+    .ArgumentWithEquals => "an argument gets its name with `:`",
+    .DefaultArgument => "a parameter has no default value",
+    .ColonBlock => "a block does not start with `:`",
+    .RecordPattern => "a pattern cannot look into a record",
+    .VectorPattern => "a pattern cannot look into a vector",
+    .EqualsBody => "the body of a function has no `=` before it",
+    .Assignment => "`=` does not compare",
+    .SliceWithColon => "a part of a collection is not written with `:`",
+    .Comprehension => "a loop cannot stand in `[ ]`",
+    .CountingLoop => "a loop is not written with `;`",
+    .TypeAlternatives => "a type is not written with `|`",
+    .NumberAsField => "a number cannot be the name of a field",
+    .NumberWithoutZero => "a number starts with a digit",
+    .ChainedComparison(_) => "comparisons cannot be chained",
+    .KeywordAsName(word) => "`${word}` is a word of the language, so nothing can have this name",
+  }
+}
+
+/// How it is written here.
+pub fn help(habit: Habit) Vector<String> {
+  case habit {
+    .Word(word) => case word_help(word) {
+      .Some(text) => [text],
+      .None => [],
+    },
+    .Declaration(d) => [declare(d.name)],
+    .ResultMark(_) => ["it follows the `)`, as in `fn add(a: Int, b: Int) Int { ... }`"],
+    .ArrowFunction(params) => ["write `fn(${params}) { ... }`"],
+    .ArrowFunctionType => ["write `fn(Int) Int` for a function from `Int` to `Int`"],
+    .EmptyTupleResult => ["a function that returns nothing has no result type: `fn f() { ... }`"],
+    .CompoundAssignment(c) => [
+      "write `${c.target} = ${c.target} ${c.operator.slice(0, c.operator.len() - 1)} ...`",
+    ],
+    .Step(s) => ["write `${s.target} = ${s.target} ${s.operator.slice(0, 1)} 1`"],
+    .Ternary => ["`if` has a value: `if condition { a } else { b }`"],
+    .QuestionMark => [
+      "`try` before an expression hands on its error or `.None`, as in `x := try f()`",
+    ],
+    .OptionalChain => [
+      "`.map(fn(v) { ... })` does something with a value if it is there, and `case` tells `.Some(v)` and `.None` apart",
+    ],
+    .DefaultOperator => ["`.unwrap_or(default)` takes a default in place of `.None`"],
+    .RecordWithoutDot(r) => if r.type_name == "" {
+      ["write `.{ x: 1 }` where the type is known, or `Name.{ x: 1 }`"]
+    } else {
+      ["write `${r.type_name}.{ ... }`"]
+    },
+    .RecordTypeWithoutDot => [
+      "write `type Name = .{ field: Int }`; without the dot, `{ ... }` lists the variants of an enum",
+    ],
+    .DictLiteral => ["start with `d := Dict.new()` and add to it with `d[\"key\"] = 1`"],
+    .FieldWithEquals => ["write `.{ x: 1, y: 2 }`"],
+    .Spread => [
+      "to change a field, copy the record and assign to it: `q := p`, then `q.x = 1`, which leaves `p` as it is",
+    ],
+    .VectorType(element) => ["write `Vector<${element}>`"],
+    .TypeArguments => ["write the type at the name instead, as in `xs: Vector<Int> = []`"],
+    .TypeParameterBrackets => ["write `fn name<T>(x: T) T { ... }`"],
+    .ThinArmArrow => ["write `pattern => result`"],
+    .PatternAlternatives => ["write `.First | .Second => result`"],
+    .PatternCondition => [
+      "test it in the arm, as in `n => if n > 1 { ... } else { ... }`, or use `cond { n > 1 => ..., _ => ... }`",
+    ],
+    .PatternInCondition => ["write `case value { .Some(x) => ..., _ => ... }`"],
+    .Comment(_) => ["it starts with `//` and goes to the end of the line"],
+    .Operator(op) => case op {
+      "**" => ["`Int` and `Float` have a method for it, as in `2.pow(10)`"],
+      "++" => ["write `a + b`, which puts two strings or two vectors together"],
+      "===" => ["write `==`, which compares by content"],
+      "!==" => ["write `!=`, which compares by content"],
+      "in" => [
+        "`xs.contains(x)` tells whether a vector has an element, and `d.has(key)` whether a dict has a key",
+      ],
+      "as" => [
+        "methods convert values, as in `n.to_float()` and `f.to_int()`; to say what type something has, write `x: Int = ...`",
+      ],
+      "..." => ["`a + b` puts two vectors together, and `xs.append(x)` adds an element"],
+      _ => [],
+    },
+    .TextQuotes(_) => ["write `\"...\"`, where `\${...}` puts in a value"],
+    .ArgumentWithEquals => ["write `name: value`"],
+    .DefaultArgument => [
+      "a field of a record can have one: `type Options = .{ width: Int = 80 }`, and the function takes an `Options`",
+    ],
+    .ColonBlock => ["the block is written in braces: `if condition { ... }`"],
+    .RecordPattern => ["name the record and use its fields in the arm, as in `.Some(p) => p.x`"],
+    .VectorPattern => [
+      "ask it instead: `xs.len()`, or `case xs.first() { .Some(x) => ..., .None => ... }`",
+    ],
+    .EqualsBody => ["it stands in braces: `fn twice(x: Int) Int { x * 2 }`"],
+    .Assignment => ["write `==`; `=` gives a variable another value"],
+    .SliceWithColon => ["write `xs[0..2]` for the elements from 0 to 1"],
+    .Comprehension => [
+      "`collect x in xs { x * 2 }` makes a vector of what its body gives for each `x`",
+    ],
+    .CountingLoop => [
+      "`for i in 0..10 { ... }` counts from 0 to 9, and `for condition { ... }` repeats as long as the condition is true",
+    ],
+    .TypeAlternatives => [
+      "write `type Name = { First, Second(Int) }` for a type with several variants",
+    ],
+    .NumberAsField => [
+      "the parts of a tuple are `t._0`, `t._1` and so on, and an element of a vector is `xs[0]`",
+    ],
+    .NumberWithoutZero => ["write `0.5` for `.5`"],
+    .ChainedComparison(middle) => ["compare twice, as in `a < ${middle} and ${middle} < b`"],
+    .KeywordAsName(_) => [],
+  }
+}

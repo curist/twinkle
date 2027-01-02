@@ -1,0 +1,6 @@
+type Box<T> = .{ value: T }
+
+pair: (Byte, Vector<Byte>) = (65, [66])
+box: Box<Byte?> = Box.{ value: .Some(67) }
+(first, rest) := pair
+println("${first.to_string()} ${rest[0].to_string()} ${box.value == .Some(67)}")

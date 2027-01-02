@@ -1,0 +1,55 @@
+type Part = .{ items: Vector<Int>, n: Int }
+type Whole = .{ part: Part, n: Int }
+
+fn part() Part {
+  p := Part.{ items: [1, 2], n: 0 }
+  p.items = [3, 4]
+  p
+}
+
+fn by_update() String {
+  p := part()
+  p.items = [3, 4]
+  whole := Whole.{ part: .{ items: [], n: 0 }, n: 1 }
+  whole.part = p
+  p.n = 5
+  p.items[0] = 9
+  "${whole.part.items} ${whole.part.n}"
+}
+
+fn by_literals() String {
+  p := part()
+  p.items = [5, 6]
+  in_vector := [p]
+  p.n = 1
+  in_option := Option.Some(p)
+  p.n = 2
+  read := fn() Int { p.n }
+  p.n = 3
+  "${in_vector[0].n} ${in_option.unwrap_or(p).n} ${read()} ${p.n}"
+}
+
+fn by_branch(first: Bool) String {
+  p := part()
+  p.items = [7]
+  chosen := if first { p } else { part() }
+  p.n = 8
+  "${chosen.n}"
+}
+
+fn by_loop() String {
+  p := part()
+  all: Vector<Part> = []
+  for i in 0..3 {
+    p.n = i
+    p.items = .append(i)
+    all = .append(p)
+  }
+  p.n = 9
+  all.map(fn(e) { "${e.items.len()}:${e.n}" }).join(" ")
+}
+
+println(by_update())
+println(by_literals())
+println("${by_branch(true)} ${by_branch(false)}")
+println(by_loop())

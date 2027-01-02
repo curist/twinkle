@@ -1,0 +1,13 @@
+// Self-concat must not rewrite through builder_extend.
+
+fn dup() Vector<Int> {
+    xs := [1, 2]
+    ys := xs.concat(xs)
+    ys
+}
+
+out := dup()
+println("${out.len()}")
+for x in out {
+    println("${x}")
+}

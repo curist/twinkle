@@ -44,7 +44,7 @@ threads stand still. With one task the build needs about 1% fewer instructions t
 
 ## How it works
 
-**One marker for each thread that marks** (`boot/collector/marker.tw`): a stack of objects whose references nobody has followed yet, and a short queue of those that the processor is
+**One marker for each thread that marks** (`src/collector/marker.tw`): a stack of objects whose references nobody has followed yet, and a short queue of those that the processor is
 fetching. Nobody else touches it. The roots go to the first one.
 
 1. The thread that collects begins alone, with the first marker.
@@ -85,10 +85,10 @@ The bits in the tables `marks` and `lines` are set with an atomic instruction (`
   Without atomic instructions one thread took 257.
 
   Looking first has a price for one thread in one case: many new objects that lie in order and do not fit in the cache. There an object takes some 3 ns more, about 1.7 times as long as in plain C
-  (`tools/native/collector_bench.py`, "small objects in order"). The heap of the compiler does not show it. What could mend it is in
+  (`tools/bench/native/collector_bench.py`, "small objects in order"). The heap of the compiler does not show it. What could mend it is in
   [native-speed.md](../plans/native-speed.md#slower-than-it-should-be).
 - **x86-64 is not measured.** An atomic instruction costs more there, some 20 cycles, and one that says what was there before may become a loop. By estimate, marking with one thread could take up to a quarter longer.
-  `tools/native/collector_bench.py` has to say it on a real machine with such a processor, such as those that run our tests on GitHub. An emulated one says nothing about it.
+  `tools/bench/native/collector_bench.py` has to say it on a real machine with such a processor, such as those that run our tests on GitHub. An emulated one says nothing about it.
 - **No order is needed.** Threads only read objects, which nobody writes while all stand still. What moves from one marker to another goes through the lock.
 
 ## Alternatives
@@ -103,9 +103,9 @@ The bits in the tables `marks` and `lines` are set with an atomic instruction (`
 
 ## Tests
 
-- **Without threads** (`boot/tests/collector`): several markers take turns, in an order that a seed says, each for a few objects. They hand over work at random, and the result is compared with a model. So it is always the
+- **Without threads** (`src/tests/collector`): several markers take turns, in an order that a seed says, each for a few objects. They hand over work at random, and the result is compared with a model. So it is always the
   same, on Wasm and natively.
-- **With threads** (`tools/native/shared_heap_check.py`, `parallel_check.py`): the builds for tests share after a few objects, so small heaps do too. They collect all the time and check all objects. The thread sanitizer looks for races.
+- **With threads** (`tools/checks/native/shared_heap_check.py`, `parallel_check.py`): the builds for tests share after a few objects, so small heaps do too. They collect all the time and check all objects. The thread sanitizer looks for races.
 - **Nobody waits for ever.** Whenever a thread sleeps or gives back the lock, a build for tests looks whether one of those that sleep was forgotten, and ends with a message.
 - **Deliberate mistakes:** objects are lost when they are handed over, a thread sleeps although it has some, marking ends too early, nobody is told that it has ended, bits are set without the atomic instruction.
 

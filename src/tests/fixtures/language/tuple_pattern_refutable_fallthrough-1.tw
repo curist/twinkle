@@ -1,0 +1,10 @@
+fn f(t: (Int, Int)) Int {
+  case t {
+    (0, y) => y,
+    (x, _) => x,
+  }
+}
+r := f((5, 7))
+if r != 5 {
+  error("mismatch")
+}

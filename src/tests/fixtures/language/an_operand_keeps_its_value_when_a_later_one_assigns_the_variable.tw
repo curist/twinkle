@@ -1,0 +1,28 @@
+type Pair = .{ a: Int, b: Int }
+
+fn join(a: Int, b: Int) String { "${a}-${b}" }
+
+fn next(n: Int) Int { n + 1 }
+
+fn run() String {
+  n := 1
+  sum := n + {
+    n = 5
+    n
+  }
+  called := join(n, {
+    n = 6
+    n
+  })
+  listed := [n, {
+    n = 7
+    n
+  }]
+  pair := Pair.{ a: n, b: {
+    n = next(n)
+    n
+  } }
+  "${sum} ${called} ${listed} ${pair.a}-${pair.b}"
+}
+
+println(run())

@@ -1,0 +1,119 @@
+//! Shared offset-based AST walker for hover and definition.
+//!
+//! Finds the deepest AST node at a given byte offset, returning a NodeContext
+//! that both hover and definition can pattern-match on to do their specific work.
+
+use compiler.ast.{Block, CaseArm, Expr, Pattern, Stmt, TypeDecl}
+use compiler.query.find_inside
+use compiler.query.util.{find_map}
+
+/// A node found at a byte offset, with context about where it sits.
+pub type NodeContext = {
+  ExprNode(Expr),
+  FieldAccess(Expr, String, Expr),
+  PatternNode(Pattern, Expr?),
+  /// In a statement, but in none of its expressions: on a name that it binds, on a type
+  /// annotation or on a keyword.
+  StmtNode(Stmt),
+  /// Between the statements of a block or the arms of a `case` or `cond`: on blank space or a
+  /// comment. The expression around it is not what is at the offset.
+  Gap,
+}
+
+/// Find the deepest AST node in a block containing `byte_offset`.
+pub fn find_node_in_block(block: Block, offset: Int) NodeContext? {
+  find_inside
+    .in_block(
+      block,
+      fn(stmt) { find_node_in_stmt(stmt, offset) },
+      fn(e) { find_node_in_expr(e, offset) },
+    )
+    .or_else(fn() { gap_between(block.span.start() + 1, block.span.end() - 1, offset) })
+}
+
+// The braces are not part of a gap: they belong to the expression that has the block, whose
+// type is wanted after `{ .. }.`, for example.
+fn gap_between(start: Int, end: Int, offset: Int) NodeContext? {
+  if start <= offset and offset < end {
+    .Some(.Gap)
+  } else {
+    .None
+  }
+}
+
+/// The same in the default values of fields that the type declares.
+pub fn find_node_in_defaults(decl: TypeDecl, offset: Int) NodeContext? {
+  find_map(decl.default_values(), fn(e) { find_node_in_expr(e, offset) })
+}
+
+pub fn find_node_in_stmt(stmt: Stmt, offset: Int) NodeContext? {
+  if !stmt.stmt_span().contains(offset) {
+    return .None
+  }
+
+  find_inside
+    .in_stmt(
+      stmt,
+      fn(e) { find_node_in_expr(e, offset) },
+      fn(block) { find_node_in_block(block, offset) },
+    )
+    .or_else(fn() {
+      .Some(.StmtNode(stmt))
+    })
+}
+
+/// Find the deepest AST node in an expression tree containing `byte_offset`.
+pub fn find_node_in_expr(expr: Expr, offset: Int) NodeContext? {
+  if !expr.span.contains(offset) {
+    return .None
+  }
+
+  case find_child_node(expr, offset) {
+    .Some(r) => .Some(r),
+    .None => .Some(.ExprNode(expr)),
+  }
+}
+
+fn find_child_node(expr: Expr, offset: Int) NodeContext? {
+  in_parts := fn() {
+    find_inside.in_expr(
+      expr,
+      fn(e) { find_node_in_expr(e, offset) },
+      fn(block) { find_node_in_block(block, offset) },
+    )
+  }
+
+  case expr.kind {
+    .Field(base, field) => if expr.name_span.contains(offset) {
+      .Some(.FieldAccess(expr, field, base))
+    } else {
+      in_parts()
+    },
+    .Case(scrutinee, arms, case_end) => find_node_in_expr(scrutinee, offset)
+      .or_else(fn() { find_node_in_case_arms(arms, scrutinee, offset) })
+      .or_else(fn() { gap_between(scrutinee.span.end(), case_end.brace, offset) }),
+    .Cond(_) => in_parts().or_else(fn() { gap_between(
+      expr.name_span.start() + "cond".len(),
+      expr.name_span.end() - 1,
+      offset,
+    ) }),
+    _ => in_parts(),
+  }
+}
+
+fn find_node_in_case_arms(arms: Vector<CaseArm>, scrutinee: Expr, offset: Int) NodeContext? {
+  find_map(
+    arms,
+    fn(arm) {
+      if !arm.span.contains(offset) {
+        return .None
+      }
+
+      if arm.pattern.span.contains(offset) {
+        return .Some(.PatternNode(arm.pattern, .Some(scrutinee)))
+      }
+
+      find_node_in_expr(arm.expr, offset)
+    },
+  )
+}

@@ -1,0 +1,10 @@
+fn set_both(i: Int) Vector<Vector<Int>> {
+  set := fn() {
+    rows := [[1, 2], [3, 4]]
+    rows[i][i] = 9
+    rows
+  }
+  set()
+}
+
+println("${set_both(1)}")

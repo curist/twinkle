@@ -1,0 +1,10 @@
+fn f(opt: (Int, Int)?) Int {
+  case opt {
+    .Some((key, val)) => key + val,
+    .None => -1,
+  }
+}
+r := f(.Some((1, 2)))
+if r != 3 {
+  error("mismatch")
+}

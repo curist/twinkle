@@ -1,0 +1,286 @@
+//! The arms that a `case` lacks: how they are written, and how to add them to the source.
+
+use lib.text.lines
+
+use .report.{FixEdit, SuggestedFix}
+
+/// Values that no arm takes.
+pub type MissingPattern = {
+  Any,
+  Variant(MissingVariant),
+  Bool(Bool),
+  Tuple(Vector<MissingPattern>),
+}
+
+pub type MissingVariant = .{
+  // What other arms have before it, as `Shape` in `Shape.Circle(r)`, or nothing.
+  qualifier: String,
+  name: String,
+  payloads: Vector<MissingPattern>,
+  // For each payload a name that its type suggests, or "". Empty if nobody has looked for them.
+  names: Vector<String>,
+}
+
+/// What a `case` lacks and where it is. All places are byte offsets.
+pub type MissingArms = .{
+  patterns: Vector<MissingPattern>,
+  // Whether these are only a part of what is missing.
+  has_more: Bool,
+  // Where the arms give a value, `{}` does not fit, but `error(...)` fits every type.
+  gives_value: Bool,
+  // Whether `error` is the function of the prelude there. A file can have its own.
+  has_error: Bool,
+  // The start of the expression, and the braces.
+  start: Int,
+  open: Int,
+  close: Int,
+  arm_starts: Vector<Int>,
+  // Where a comma has to go first, if there is none after the last arm.
+  comma_at: Int?,
+}
+
+// The formatter breaks longer lines.
+line_width := 100
+
+// The title names no more variants than this.
+max_named := 3
+
+/// The missing arms as they are written if there is enough room, with names for the payloads.
+pub fn texts(missing: MissingArms) Vector<String> {
+  collect p in missing.patterns {
+    "${p.pattern()} => ${missing.body(p)}"
+  }
+}
+
+pub fn title(missing: MissingArms) String {
+  "add missing arms: ${missing.shown()}"
+}
+
+/// The first of the missing arms, and how many there are besides.
+pub fn shown(missing: MissingArms) String {
+  labels := missing.labels()
+  named := labels.slice(0, labels.len().min(max_named)).join(", ")
+
+  cond {
+    missing.has_more => "${named} and more",
+    labels.len() > max_named => "${named} and ${labels.len() - max_named} more",
+    _ => named,
+  }
+}
+
+/// The edit that adds all of them after the other arms, laid out as the formatter does it. A
+/// `case` on one line is broken into lines for that. There is none if nothing can stand for the
+/// values that the arms give, or if they would not be all.
+pub fn fix(missing: MissingArms, source: String) SuggestedFix? {
+  if missing.has_more or missing.gives_value and !missing.has_error {
+    return .None
+  }
+
+  .Some(
+    .{
+      title: missing.title(),
+      edits: if lines.is_in_line_string(source, missing.start) {
+        missing.edits_on_the_line(source)
+      } else {
+        missing.edits_on_new_lines(source)
+      },
+    },
+  )
+}
+
+/// An example for each of the missing arms, as in `.Some(.Circle(_))`.
+pub fn labels(missing: MissingArms) Vector<String> {
+  missing.patterns.map(label)
+}
+
+// The payloads of a variant say nothing if all of them are missing.
+fn label(p: MissingPattern) String {
+  case p {
+    .Variant(v) => if v.payloads.all(is_any) {
+      ".${v.name}"
+    } else {
+      p.example()
+    },
+    _ => p.example(),
+  }
+}
+
+fn is_any(p: MissingPattern) Bool {
+  p == .Any
+}
+
+fn example(p: MissingPattern) String {
+  case p {
+    .Any => "_",
+    .Bool(value) => "${value}",
+    .Tuple(elements) => "(${elements.map(example).join(", ")})",
+    .Variant(v) => if v.payloads.len() == 0 {
+      ".${v.name}"
+    } else {
+      ".${v.name}(${v.payloads.map(example).join(", ")})"
+    },
+  }
+}
+
+/// One pattern for all of these, as in `.Push(_) | .Add`, whatever the payloads are. It is empty if one of them is no variant.
+pub fn any_of_variants(patterns: Vector<MissingPattern>) String {
+  texts: Vector<String> = []
+
+  for p in patterns {
+    v := case p {
+      .Variant(v) => v,
+      .Any => return "",
+      .Bool(_) => return "",
+      .Tuple(_) => return "",
+    }
+    v.payloads = .map(fn(_) { MissingPattern.Any })
+    v.names = []
+    text := MissingPattern.Variant(v).pattern()
+
+    if !texts.contains(text) {
+      texts = .append(text)
+    }
+  }
+
+  texts.join(" | ")
+}
+
+// As in the source: with the qualifiers, and with names for payloads that can be anything.
+fn pattern(p: MissingPattern) String {
+  p.named(p.suggested_names())
+}
+
+// The names for all payloads that can be anything.
+fn suggested_names(p: MissingPattern) Vector<String> {
+  case p {
+    .Any => [],
+    .Bool(_) => [],
+    .Tuple(elements) => elements.flat_map(suggested_names),
+    .Variant(v) => {
+      names: Vector<String> = []
+
+      for payload, i in v.payloads {
+        names = .concat(
+          if payload.is_any() {
+            [v.names.get(i).unwrap_or("")]
+          } else {
+            payload.suggested_names()
+          },
+        )
+      }
+
+      names
+    },
+  }
+}
+
+// A name that several payloads would get does not tell them apart, so none of them has it.
+fn named(p: MissingPattern, suggested: Vector<String>) String {
+  case p {
+    .Any => "_",
+    .Bool(value) => "${value}",
+    .Tuple(elements) => "(${elements.map(fn(e) { e.named(suggested) }).join(", ")})",
+    .Variant(v) => {
+      name := "${v.qualifier}.${v.name}"
+
+      if v.payloads.len() == 0 {
+        return name
+      }
+
+      texts := collect payload, i in v.payloads {
+        own := v.names.get(i).unwrap_or("")
+
+        if payload.is_any() and own != "" and suggested.filter(fn(n) { n == own }).len() == 1 {
+          own
+        } else {
+          payload.named(suggested)
+        }
+      }
+      "${name}(${texts.join(", ")})"
+    },
+  }
+}
+
+fn body(missing: MissingArms, p: MissingPattern) String {
+  cond {
+    !missing.gives_value => "{}",
+    missing.has_error => "error(${p.todo()})",
+    _ => "...",
+  }
+}
+
+fn todo(p: MissingPattern) String {
+  "\"TODO: handle ${p.label()}\""
+}
+
+fn edits_on_new_lines(missing: MissingArms, source: String) Vector<FixEdit> {
+  newline := lines.newline_of(source)
+  starts := missing.arm_starts
+  outer := if lines.starts_line(source, missing.close) {
+    lines.indent_at(source, missing.close)
+  } else {
+    lines.indent_at(source, missing.start)
+  }
+  inner := if starts.len() > 0 and lines.starts_line(source, starts[starts.len() - 1]) {
+    lines.indent_at(source, starts[starts.len() - 1])
+  } else {
+    "${outer}  "
+  }
+  edits: Vector<FixEdit> = []
+
+  if !source.slice(missing.open, missing.close).contains("\n") {
+    edits = collect start in starts {
+      .{ start: lines.content_end(source, start), end: start, replacement: "${newline}${inner}" }
+    }
+  }
+
+  // After a line of a `\\` string, a comma would be a part of it.
+  comma := case missing.comma_at {
+    .Some(at) => if lines.is_in_line_string(source, at) {
+      "${newline}${inner},"
+    } else {
+      ","
+    },
+    .None => "",
+  }
+  arms := collect p in missing.patterns {
+    missing.arm_lines(p, inner, newline)
+  }
+  end := lines.content_end(source, missing.close)
+  added := "${newline}${arms.join(newline)}${newline}${outer}"
+
+  case missing.comma_at {
+    // There is a comment after the last arm.
+    .Some(at) => if at != end {
+      return edits.concat([
+        .{ start: at, end: at, replacement: comma },
+        .{ start: end, end: missing.close, replacement: added },
+      ])
+    },
+    .None => {},
+  }
+
+  edits.append(.{ start: end, end: missing.close, replacement: "${comma}${added}" })
+}
+
+// A line of a `\\` string ends the string, so nothing in it can be broken into lines.
+fn edits_on_the_line(missing: MissingArms, source: String) Vector<FixEdit> {
+  before := if missing.comma_at.is_some() {
+    ", "
+  } else {
+    " "
+  }
+  added := "${before}${missing.texts().join(", ")} "
+  [.{ start: lines.content_end(source, missing.close), end: missing.close, replacement: added }]
+}
+
+fn arm_lines(missing: MissingArms, p: MissingPattern, indent: String, newline: String) String {
+  head := "${indent}${p.pattern()} => "
+  line := "${head}${missing.body(p)}"
+
+  if missing.gives_value and line.len() > line_width {
+    "${head}error(${newline}${indent}  ${p.todo()},${newline}${indent}),"
+  } else {
+    "${line},"
+  }
+}

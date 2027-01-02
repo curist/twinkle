@@ -775,7 +775,7 @@ Space before the end of an interpolation
 Escapes
 ================================================================================
 
-"\0 \' \x41 \q"
+"\b \f \v \a \0 \' \x41"
 
 --------------------------------------------------------------------------------
 
@@ -800,7 +800,13 @@ Escapes
                               (string_content)
                               (escape_sequence)
                               (string_content)
-                              (string_content))))))))))))))))
+                              (escape_sequence)
+                              (string_content)
+                              (escape_sequence)
+                              (string_content)
+                              (escape_sequence)
+                              (string_content)
+                              (escape_sequence))))))))))))))))
 
 ================================================================================
 Patterns with a payload
@@ -882,6 +888,104 @@ case x {
                                                         (multiplicative_expression
                                                           (unary_expression
                                                             (int_literal)))))))))))))))))))))))))))))))
+
+================================================================================
+Several patterns in an arm
+================================================================================
+
+case x {
+  .A(n) | .B(1 | 2, n) => n,
+  T.C
+    | _ => n,
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (assignment_expression
+    (range_expression
+      (logical_or_expression
+        (logical_and_expression
+          (bitwise_or_expression
+            (bitwise_xor_expression
+              (bitwise_and_expression
+                (equality_expression
+                  (comparison_expression
+                    (shift_expression
+                      (additive_expression
+                        (multiplicative_expression
+                          (unary_expression
+                            (case_expression
+                              value: (assignment_expression
+                                (range_expression
+                                  (logical_or_expression
+                                    (logical_and_expression
+                                      (bitwise_or_expression
+                                        (bitwise_xor_expression
+                                          (bitwise_and_expression
+                                            (equality_expression
+                                              (comparison_expression
+                                                (shift_expression
+                                                  (additive_expression
+                                                    (multiplicative_expression
+                                                      (unary_expression
+                                                        (identifier))))))))))))))
+                              (case_arms
+                                (case_arm
+                                  pattern: (alternative_pattern
+                                    (enum_pattern
+                                      (shorthand_enum_pattern
+                                        variant: (identifier)
+                                        (pattern_list
+                                          (identifier_pattern
+                                            (identifier)))))
+                                    (enum_pattern
+                                      (shorthand_enum_pattern
+                                        variant: (identifier)
+                                        (pattern_list
+                                          (alternative_pattern
+                                            (literal_pattern
+                                              (int_literal))
+                                            (literal_pattern
+                                              (int_literal)))
+                                          (identifier_pattern
+                                            (identifier))))))
+                                  value: (assignment_expression
+                                    (range_expression
+                                      (logical_or_expression
+                                        (logical_and_expression
+                                          (bitwise_or_expression
+                                            (bitwise_xor_expression
+                                              (bitwise_and_expression
+                                                (equality_expression
+                                                  (comparison_expression
+                                                    (shift_expression
+                                                      (additive_expression
+                                                        (multiplicative_expression
+                                                          (unary_expression
+                                                            (identifier)))))))))))))))
+                                (case_arm
+                                  pattern: (alternative_pattern
+                                    (enum_pattern
+                                      (qualified_enum_pattern
+                                        type: (type_name
+                                          (identifier))
+                                        variant: (identifier)))
+                                    (wildcard_pattern))
+                                  value: (assignment_expression
+                                    (range_expression
+                                      (logical_or_expression
+                                        (logical_and_expression
+                                          (bitwise_or_expression
+                                            (bitwise_xor_expression
+                                              (bitwise_and_expression
+                                                (equality_expression
+                                                  (comparison_expression
+                                                    (shift_expression
+                                                      (additive_expression
+                                                        (multiplicative_expression
+                                                          (unary_expression
+                                                            (identifier)))))))))))))))))))))))))))))))
 
 ================================================================================
 Unary operators bind tighter than infix ones

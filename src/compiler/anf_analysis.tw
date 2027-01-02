@@ -1,0 +1,869 @@
+//! ANF analysis utilities: free/bound/assigned locals, pattern bindings, divergence.
+//!
+//! Uses Dict<Int, Bool> as a set (Twinkle has no HashSet).
+
+use .anf.{AnfExpr, AnfOp, Atom}
+use .core_ir.{CorePattern, FuncId, LocalId}
+
+// ── Set helpers (Dict<Int, Bool> as set) ────────────────────────────
+pub fn set_has(s: Dict<Int, Bool>, k: Int) Bool {
+  s.has(k)
+}
+
+fn set_add(s: Dict<Int, Bool>, k: Int) Dict<Int, Bool> {
+  s[k] = true
+  s
+}
+
+// ── collect_pattern_bindings ────────────────────────────────────────
+pub fn collect_pattern_bindings(pattern: CorePattern, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case pattern {
+    .Var(id) => set_add(out, id.id),
+    .Variant(_, _, fields) => {
+      result := out
+
+      for f in fields {
+        result = collect_pattern_bindings(f, result)
+      }
+
+      result
+    },
+    .AnyOf(alternatives) => collect_pattern_bindings(alternatives[0], out),
+    .Wildcard => out,
+    .LitInt(_) => out,
+    .LitBool(_) => out,
+    .LitStr(_) => out,
+  }
+}
+
+// ── collect_free_locals ─────────────────────────────────────────────
+pub fn collect_free_locals(expr: AnfExpr, declared: Dict<Int, Bool>) Dict<Int, Bool> {
+  free: Dict<Int, Bool> = Dict.new()
+  stack: Vector<FreeWork> = [FreeWork.{ expr, declared }]
+
+  for stack.len() > 0 {
+    work := stack[stack.len() - 1]
+    stack = .drop_last()
+    cur_expr := work.expr
+    cur_declared := work.declared
+    done := false
+
+    for !done {
+      case cur_expr {
+        .Let(local, op, _, body) => {
+          op_r := collect_free_op_iter(op, cur_declared, free, stack)
+          free = op_r.free
+          stack = op_r.stack
+          cur_declared = set_add(cur_declared, local.id)
+          cur_expr = body
+        },
+        .Atom(atom) => {
+          free = add_free_atom(atom, cur_declared, free)
+          done = true
+        },
+        .Return(.Some(atom)) => {
+          free = add_free_atom(atom, cur_declared, free)
+          done = true
+        },
+        .Break(.Some(atom)) => {
+          free = add_free_atom(atom, cur_declared, free)
+          done = true
+        },
+        .Return(.None) => done = true,
+        .Break(.None) => done = true,
+        .Continue => done = true,
+      }
+    }
+  }
+
+  free
+}
+
+type FreeState = .{ declared: Dict<Int, Bool>, free: Dict<Int, Bool> }
+
+type FreeWork = .{ expr: AnfExpr, declared: Dict<Int, Bool> }
+
+type FreeIterResult = .{ free: Dict<Int, Bool>, stack: Vector<FreeWork> }
+
+fn free_atom(atom: Atom, st: FreeState) FreeState {
+  case atom {
+    .ALocal(id) => if !set_has(st.declared, id.id) {
+      .{ declared: st.declared, free: set_add(st.free, id.id) }
+    } else {
+      st
+    },
+    _ => st,
+  }
+}
+
+fn add_free_atom(atom: Atom, declared: Dict<Int, Bool>, free: Dict<Int, Bool>) Dict<Int, Bool> {
+  case atom {
+    .ALocal(id) => if !set_has(declared, id.id) {
+      set_add(free, id.id)
+    } else {
+      free
+    },
+    _ => free,
+  }
+}
+
+fn collect_free_op_iter(
+  op: AnfOp,
+  declared: Dict<Int, Bool>,
+  free: Dict<Int, Bool>,
+  stack: Vector<FreeWork>,
+) FreeIterResult {
+  cur_free := free
+  cur_stack := stack
+
+  case op {
+    .ACall(callee, args) => {
+      cur_free = add_free_atom(callee, declared, cur_free)
+
+      for a in args {
+        cur_free = add_free_atom(a, declared, cur_free)
+      }
+    },
+    .AIf(cond_e, then_e, else_e) => {
+      cur_free = add_free_atom(cond_e, declared, cur_free)
+      cur_stack = .append(FreeWork.{ expr: else_e, declared })
+      cur_stack = .append(FreeWork.{ expr: then_e, declared })
+    },
+    .AMatch(scrutinee, arms) => {
+      cur_free = add_free_atom(scrutinee, declared, cur_free)
+      i := arms.len() - 1
+
+      for i >= 0 {
+        arm_declared := collect_pattern_bindings(arms[i].pattern, declared)
+        cur_stack = .append(FreeWork.{ expr: arms[i].body, declared: arm_declared })
+        i = .dec()
+      }
+    },
+    .ALoop(body) => {
+      cur_stack = .append(FreeWork.{ expr: body, declared })
+    },
+    .ADefer(body) => {
+      cur_stack = .append(FreeWork.{ expr: body, declared })
+    },
+    .ABinOp(_, left, right, _) => {
+      cur_free = add_free_atom(left, declared, cur_free)
+      cur_free = add_free_atom(right, declared, cur_free)
+    },
+    .AUnOp(_, inner, _) => cur_free = add_free_atom(inner, declared, cur_free),
+    .AMakeClosure(_, free_vars) => {
+      for v in free_vars {
+        if !set_has(declared, v.id) {
+          cur_free = set_add(cur_free, v.id)
+        }
+      }
+    },
+    .ARecord(_, fields) => {
+      for f in fields {
+        cur_free = add_free_atom(f.value, declared, cur_free)
+      }
+    },
+    .ARecordGet(target, _, _) => cur_free = add_free_atom(target, declared, cur_free),
+    .ARecordUpdate(base, _, value, _) => {
+      cur_free = add_free_atom(base, declared, cur_free)
+      cur_free = add_free_atom(value, declared, cur_free)
+    },
+    .AVariant(_, _, args) => {
+      for a in args {
+        cur_free = add_free_atom(a, declared, cur_free)
+      }
+    },
+    .AArrayLit(elems) => {
+      for a in elems {
+        cur_free = add_free_atom(a, declared, cur_free)
+      }
+    },
+    .AIndex(base, index, _, _) => {
+      cur_free = add_free_atom(base, declared, cur_free)
+      cur_free = add_free_atom(index, declared, cur_free)
+    },
+    .AInit(value) => cur_free = add_free_atom(value, declared, cur_free),
+    .AAssign(local, value) => {
+      if !set_has(declared, local.id) {
+        cur_free = set_add(cur_free, local.id)
+      }
+
+      cur_free = add_free_atom(value, declared, cur_free)
+    },
+    .AGlobalSet(_, value) => cur_free = add_free_atom(value, declared, cur_free),
+    .AWrapAnyref(a, _) => cur_free = add_free_atom(a, declared, cur_free),
+    .AUnwrapAnyref(a, _) => cur_free = add_free_atom(a, declared, cur_free),
+  }
+
+  .{ free: cur_free, stack: cur_stack }
+}
+
+fn collect_free_expr(expr: AnfExpr, declared: Dict<Int, Bool>, free: Dict<Int, Bool>) FreeState {
+  case expr {
+    .Let(local, op, _, body) => {
+      st := collect_free_op(op, declared, free)
+      new_declared := set_add(st.declared, local.id)
+      collect_free_expr(body, new_declared, st.free)
+    },
+    .Atom(atom) => free_atom(atom, .{ declared, free }),
+    .Return(.Some(atom)) => free_atom(atom, .{ declared, free }),
+    .Break(.Some(atom)) => free_atom(atom, .{ declared, free }),
+    .Return(.None) => .{ declared, free },
+    .Break(.None) => .{ declared, free },
+    .Continue => .{ declared, free },
+  }
+}
+
+fn collect_free_op(op: AnfOp, declared: Dict<Int, Bool>, free: Dict<Int, Bool>) FreeState {
+  st := FreeState.{ declared, free }
+
+  case op {
+    .ACall(callee, args) => {
+      st = free_atom(callee, st)
+
+      for a in args {
+        st = free_atom(a, st)
+      }
+
+      st
+    },
+    .AIf(cond_e, then_e, else_e) => {
+      st = free_atom(cond_e, st)
+      then_st := collect_free_expr(then_e, st.declared, st.free)
+      else_st := collect_free_expr(else_e, st.declared, then_st.free)
+      .{ declared: st.declared, free: else_st.free }
+    },
+    .AMatch(scrutinee, arms) => {
+      st = free_atom(scrutinee, st)
+
+      for arm in arms {
+        arm_declared := collect_pattern_bindings(arm.pattern, st.declared)
+        arm_st := collect_free_expr(arm.body, arm_declared, st.free)
+        st = .{ declared: st.declared, free: arm_st.free }
+      }
+
+      st
+    },
+    .ALoop(body) => {
+      body_st := collect_free_expr(body, st.declared, st.free)
+      .{ declared: st.declared, free: body_st.free }
+    },
+    .ADefer(body) => {
+      body_st := collect_free_expr(body, st.declared, st.free)
+      .{ declared: st.declared, free: body_st.free }
+    },
+    .ABinOp(_, left, right, _) => {
+      st = free_atom(left, st)
+      free_atom(right, st)
+    },
+    .AUnOp(_, inner, _) => free_atom(inner, st),
+    .AMakeClosure(_, free_vars) => {
+      for v in free_vars {
+        if !set_has(st.declared, v.id) {
+          st = .{ declared: st.declared, free: set_add(st.free, v.id) }
+        }
+      }
+
+      st
+    },
+    .ARecord(_, fields) => {
+      for f in fields {
+        st = free_atom(f.value, st)
+      }
+
+      st
+    },
+    .ARecordGet(target, _, _) => free_atom(target, st),
+    .ARecordUpdate(base, _, value, _) => {
+      st = free_atom(base, st)
+      free_atom(value, st)
+    },
+    .AVariant(_, _, args) => {
+      for a in args {
+        st = free_atom(a, st)
+      }
+
+      st
+    },
+    .AArrayLit(elems) => {
+      for a in elems {
+        st = free_atom(a, st)
+      }
+
+      st
+    },
+    .AIndex(base, index, _, _) => {
+      st = free_atom(base, st)
+      free_atom(index, st)
+    },
+    .AInit(value) => free_atom(value, st),
+    .AAssign(local, value) => {
+      if !set_has(st.declared, local.id) {
+        st = .{ declared: st.declared, free: set_add(st.free, local.id) }
+      }
+
+      free_atom(value, st)
+    },
+    // A global store frees its value atom; the target is a module global,
+    // not a free local.
+    .AGlobalSet(_, value) => free_atom(value, st),
+    .AWrapAnyref(a, _) => free_atom(a, st),
+    .AUnwrapAnyref(a, _) => free_atom(a, st),
+  }
+}
+
+// ── closure_sites ──────────────────────────────────────────────────
+/// Where a function body creates a closure, and the locals it captures there.
+pub type ClosureSite = .{ func_id: FuncId, free_vars: Vector<LocalId> }
+
+pub fn closure_sites(expr: AnfExpr) Vector<ClosureSite> {
+  add_closure_sites(expr, [])
+}
+
+// Walk the Let spine iteratively (long chains are the stack-overflow risk) and
+// recurse only into control-flow branch bodies, whose nesting is shallow. Keeps
+// native-call speed without per-node GC boxing into a Vector worklist.
+fn add_closure_sites(expr: AnfExpr, out: Vector<ClosureSite>) Vector<ClosureSite> {
+  cur := expr
+  done := false
+
+  for !done {
+    case cur {
+      .Let(_, op, _, body) => {
+        out = add_closure_sites_op(op, out)
+        cur = body
+      },
+      _ => done = true,
+    }
+  }
+
+  out
+}
+
+fn add_closure_sites_op(op: AnfOp, out: Vector<ClosureSite>) Vector<ClosureSite> {
+  case op {
+    .AMakeClosure(func_id, free_vars) => out.append(.{ func_id, free_vars }),
+    .AIf(_, then_e, else_e) => add_closure_sites(else_e, add_closure_sites(then_e, out)),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        out = add_closure_sites(arm.body, out)
+      }
+
+      out
+    },
+    .ALoop(body) => add_closure_sites(body, out),
+    .ADefer(body) => add_closure_sites(body, out),
+    .ACall(_, _) => out,
+    .ABinOp(_, _, _, _) => out,
+    .AUnOp(_, _, _) => out,
+    .ARecord(_, _) => out,
+    .ARecordGet(_, _, _) => out,
+    .ARecordUpdate(_, _, _, _) => out,
+    .AVariant(_, _, _) => out,
+    .AArrayLit(_) => out,
+    .AIndex(_, _, _, _) => out,
+    .AInit(_) => out,
+    .AAssign(_, _) => out,
+    .AGlobalSet(_, _) => out,
+    .AWrapAnyref(_, _) => out,
+    .AUnwrapAnyref(_, _) => out,
+  }
+}
+
+// ── function references ─────────────────────────────────────────────
+/// The functions `expr` refers to: stored, passed on or made into a closure in any
+/// position and, with `called`, the targets of direct calls too.
+///
+/// Every operation is listed, so a new one cannot be missed here.
+pub fn collect_func_refs(expr: AnfExpr, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case expr {
+    .Let(_, op, _, body) => collect_func_refs(body, called, op_func_refs(op, called, out)),
+    .Atom(a) => atom_func_ref(a, out),
+    .Return(.Some(a)) => atom_func_ref(a, out),
+    .Return(.None) => out,
+    .Break(.Some(a)) => atom_func_ref(a, out),
+    .Break(.None) => out,
+    .Continue => out,
+  }
+}
+
+fn op_func_refs(op: AnfOp, called: Bool, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case op {
+    .ACall(callee, args) => atoms_func_refs(
+      args,
+      if called {
+        atom_func_ref(callee, out)
+      } else {
+        out
+      },
+    ),
+    .AIf(c, then_e, else_e) => collect_func_refs(
+      else_e,
+      called,
+      collect_func_refs(then_e, called, atom_func_ref(c, out)),
+    ),
+    .AMatch(scrut, arms) => arms.fold(
+      atom_func_ref(scrut, out),
+      fn(acc, arm) { collect_func_refs(arm.body, called, acc) },
+    ),
+    .ALoop(inner) => collect_func_refs(inner, called, out),
+    .ABinOp(_, l, r, _) => atom_func_ref(r, atom_func_ref(l, out)),
+    .AUnOp(_, x, _) => atom_func_ref(x, out),
+    .AMakeClosure(fid, _) => {
+      out[fid.id] = true
+      out
+    },
+    .ARecord(_, fields) => fields.fold(out, fn(acc, f) { atom_func_ref(f.value, acc) }),
+    .ARecordGet(x, _, _) => atom_func_ref(x, out),
+    .ARecordUpdate(base, _, v, _) => atom_func_ref(v, atom_func_ref(base, out)),
+    .AVariant(_, _, atoms) => atoms_func_refs(atoms, out),
+    .AArrayLit(atoms) => atoms_func_refs(atoms, out),
+    .AIndex(x, i, _, _) => atom_func_ref(i, atom_func_ref(x, out)),
+    .AInit(x) => atom_func_ref(x, out),
+    .AAssign(_, x) => atom_func_ref(x, out),
+    .AGlobalSet(_, x) => atom_func_ref(x, out),
+    .ADefer(inner) => collect_func_refs(inner, called, out),
+    .AWrapAnyref(x, _) => atom_func_ref(x, out),
+    .AUnwrapAnyref(x, _) => atom_func_ref(x, out),
+  }
+}
+
+fn atoms_func_refs(atoms: Vector<Atom>, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  atoms.fold(out, fn(acc, a) { atom_func_ref(a, acc) })
+}
+
+fn atom_func_ref(a: Atom, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case a {
+    .AGlobalFunc(fid) => {
+      out[fid.id] = true
+      out
+    },
+    _ => out,
+  }
+}
+
+fn push_bodies(op: AnfOp, stack: Vector<AnfExpr>) Vector<AnfExpr> {
+  out := stack
+
+  case op {
+    .AIf(_, then_e, else_e) => {
+      out = .append(else_e)
+      out = .append(then_e)
+    },
+    .AMatch(_, arms) => {
+      i := arms.len() - 1
+
+      for i >= 0 {
+        out = .append(arms[i].body)
+        i = .dec()
+      }
+    },
+    .ALoop(body) => out = .append(body),
+    .ADefer(body) => out = .append(body),
+    .ACall(_, _) => {},
+    .ABinOp(_, _, _, _) => {},
+    .AUnOp(_, _, _) => {},
+    .AMakeClosure(_, _) => {},
+    .ARecord(_, _) => {},
+    .ARecordGet(_, _, _) => {},
+    .ARecordUpdate(_, _, _, _) => {},
+    .AVariant(_, _, _) => {},
+    .AArrayLit(_) => {},
+    .AIndex(_, _, _, _) => {},
+    .AInit(_) => {},
+    .AAssign(_, _) => {},
+    .AGlobalSet(_, _) => {},
+    .AWrapAnyref(_, _) => {},
+    .AUnwrapAnyref(_, _) => {},
+  }
+
+  out
+}
+
+// ── collect_assigned_locals ─────────────────────────────────────────
+pub fn collect_assigned_locals(expr: AnfExpr) Dict<Int, Bool> {
+  out: Dict<Int, Bool> = Dict.new()
+  stack: Vector<AnfExpr> = [expr]
+
+  for stack.len() > 0 {
+    cur_expr := stack[stack.len() - 1]
+    stack = .drop_last()
+    done := false
+
+    for !done {
+      case cur_expr {
+        .Let(_, op, _, body) => {
+          case op {
+            .AAssign(local, _) => out = set_add(out, local.id),
+            _ => {},
+          }
+          stack = push_bodies(op, stack)
+          cur_expr = body
+        },
+        _ => done = true,
+      }
+    }
+  }
+
+  out
+}
+
+/// The module globals `expr` stores to, one entry per store.
+pub fn collect_global_stores(expr: AnfExpr) Vector<Int> {
+  out: Vector<Int> = []
+  stack: Vector<AnfExpr> = [expr]
+
+  for stack.len() > 0 {
+    cur_expr := stack[stack.len() - 1]
+    stack = .drop_last()
+    done := false
+
+    for !done {
+      case cur_expr {
+        .Let(_, op, _, body) => {
+          case op {
+            .AGlobalSet(gid, _) => out = .append(gid.id),
+            _ => {},
+          }
+          stack = push_bodies(op, stack)
+          cur_expr = body
+        },
+        _ => done = true,
+      }
+    }
+  }
+
+  out
+}
+
+fn collect_assigned_expr(expr: AnfExpr, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case expr {
+    .Let(_, op, _, body) => {
+      result := collect_assigned_op(op, out)
+      collect_assigned_expr(body, result)
+    },
+    _ => out,
+  }
+}
+
+fn collect_assigned_op(op: AnfOp, out: Dict<Int, Bool>) Dict<Int, Bool> {
+  case op {
+    .AAssign(local, _) => set_add(out, local.id),
+    .AIf(_, then_e, else_e) => {
+      result := collect_assigned_expr(then_e, out)
+      collect_assigned_expr(else_e, result)
+    },
+    .AMatch(_, arms) => {
+      result := out
+
+      for arm in arms {
+        result = collect_assigned_expr(arm.body, result)
+      }
+
+      result
+    },
+    .ALoop(body) => collect_assigned_expr(body, out),
+    .ADefer(body) => collect_assigned_expr(body, out),
+    .ACall(_, _) => out,
+    .ABinOp(_, _, _, _) => out,
+    .AUnOp(_, _, _) => out,
+    .AMakeClosure(_, _) => out,
+    .ARecord(_, _) => out,
+    .ARecordGet(_, _, _) => out,
+    .ARecordUpdate(_, _, _, _) => out,
+    .AVariant(_, _, _) => out,
+    .AArrayLit(_) => out,
+    .AIndex(_, _, _, _) => out,
+    .AInit(_) => out,
+    .AGlobalSet(_, _) => out,
+    .AWrapAnyref(_, _) => out,
+    .AUnwrapAnyref(_, _) => out,
+  }
+}
+
+// ── expr_always_diverges ────────────────────────────────────────────
+pub fn expr_always_diverges(expr: AnfExpr) Bool {
+  case expr {
+    .Return(_) => true,
+    .Break(_) => true,
+    .Continue => true,
+    .Atom(_) => false,
+    .Let(_, op, _, body) => op_always_diverges(op) or expr_always_diverges(body),
+  }
+}
+
+fn op_always_diverges(op: AnfOp) Bool {
+  case op {
+    .AIf(_, then_e, else_e) => expr_always_diverges(then_e) and expr_always_diverges(else_e),
+    .AMatch(_, arms) => {
+      if arms.len() == 0 {
+        return true
+      }
+
+      for arm in arms {
+        if !expr_always_diverges(arm.body) {
+          return false
+        }
+      }
+
+      true
+    },
+    .ACall(_, _) => false,
+    .ALoop(_) => false,
+    .ADefer(_) => false,
+    .ABinOp(_, _, _, _) => false,
+    .AUnOp(_, _, _) => false,
+    .AMakeClosure(_, _) => false,
+    .ARecord(_, _) => false,
+    .ARecordGet(_, _, _) => false,
+    .ARecordUpdate(_, _, _, _) => false,
+    .AVariant(_, _, _) => false,
+    .AArrayLit(_) => false,
+    .AIndex(_, _, _, _) => false,
+    .AInit(_) => false,
+    .AAssign(_, _) => false,
+    .AGlobalSet(_, _) => false,
+    .AWrapAnyref(_, _) => false,
+    .AUnwrapAnyref(_, _) => false,
+  }
+}
+
+/// The operands of `op`, without those in its bodies.
+pub fn op_atoms(op: AnfOp) Vector<Atom> {
+  case op {
+    .ACall(callee, args) => args.append(callee),
+    .AIf(c, _, _) => [c],
+    .AMatch(s, _) => [s],
+    .ALoop(_) => [],
+    .ABinOp(_, a, b, _) => [a, b],
+    .AUnOp(_, a, _) => [a],
+    .AMakeClosure(_, captured) => collect sid in captured {
+      Atom.ALocal(sid)
+    },
+    .ARecord(_, fields) => collect f in fields {
+      f.value
+    },
+    .ARecordGet(a, _, _) => [a],
+    .ARecordUpdate(a, _, v, _) => [a, v],
+    .AVariant(_, _, args) => args,
+    .AArrayLit(items) => items,
+    .AIndex(a, k, _, _) => [a, k],
+    .AInit(a) => [a],
+    .AAssign(_, a) => [a],
+    .AGlobalSet(_, a) => [a],
+    .ADefer(_) => [],
+    .AWrapAnyref(a, _) => [a],
+    .AUnwrapAnyref(a, _) => [a],
+  }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.anf.{AnfMatchArm}
+use compiler.core_ir.{VariantId}
+use compiler.mono_type.{TypeId}
+use lib.source.span
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn lid(id: Int) LocalId {
+  .{ id }
+}
+
+fn empty_set() Dict<Int, Bool> {
+  Dict.new()
+}
+
+fn set_of1(a: Int) Dict<Int, Bool> {
+  s: Dict<Int, Bool> = Dict.new()
+  s[a] = true
+  s
+}
+
+test "pattern: var" {
+  s: Dict<Int, Bool> = Dict.new()
+  s = collect_pattern_bindings(.Var(lid(1)), s)
+  try assert.is_true(set_has(s, 1))
+  try assert.equal(s.len(), 1)
+}
+
+test "pattern: nested variant" {
+  // Variant(_, _, [Var(1), Variant(_, _, [Var(3), Wildcard])])
+  pat: CorePattern = .Variant(
+    TypeId.{ id: 7 },
+    VariantId.{ id: 2 },
+    [.Var(lid(1)), .Variant(TypeId.{ id: 8 }, VariantId.{ id: 1 }, [.Var(lid(3)), .Wildcard])],
+  )
+  s := collect_pattern_bindings(pat, empty_set())
+  try assert.is_true(set_has(s, 1))
+  try assert.is_true(set_has(s, 3))
+  try assert.equal(s.len(), 2)
+}
+
+test "pattern: wildcard/lit" {
+  s := collect_pattern_bindings(.Wildcard, empty_set())
+  try assert.equal(s.len(), 0)
+  s = collect_pattern_bindings(.LitInt(42), empty_set())
+  try assert.equal(s.len(), 0)
+  s = collect_pattern_bindings(.LitBool(true), empty_set())
+  try assert.equal(s.len(), 0)
+}
+
+test "free: simple let" {
+  // Let(0, AInit(ALocal(5)), Atom(ALocal(0))) — 5 is free, 0 is declared
+  expr: AnfExpr = .Let(lid(0), .AInit(.ALocal(lid(5))), span.unknown(), .Atom(.ALocal(lid(0))))
+  free := collect_free_locals(expr, empty_set())
+  try assert.is_true(set_has(free, 5))
+  try assert.is_false(set_has(free, 0))
+  try assert.equal(free.len(), 1)
+}
+
+test "free: declared not free" {
+  // Let(1, ABinOp(Add, ALocal(0), ALitInt(5)), Atom(ALocal(1)))
+  // with 0 declared as seed — nothing should be free
+  expr: AnfExpr = .Let(
+    lid(1),
+    .ABinOp(.Add, .ALocal(lid(0)), .ALitInt(5), .Int),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  free := collect_free_locals(expr, set_of1(0))
+  try assert.equal(free.len(), 0)
+}
+
+test "free: if branches" {
+  // Let(4, AIf(ALocal(0), then=Atom(ALocal(1)), else=Atom(ALocal(2))), Atom(ALocal(4)))
+  // with 0 declared — 1, 2 are free
+  expr: AnfExpr = .Let(
+    lid(4),
+    .AIf(.ALocal(lid(0)), .Atom(.ALocal(lid(1))), .Atom(.ALocal(lid(2)))),
+    span.unknown(),
+    .Atom(.ALocal(lid(4))),
+  )
+  free := collect_free_locals(expr, set_of1(0))
+  try assert.is_true(set_has(free, 1))
+  try assert.is_true(set_has(free, 2))
+  try assert.equal(free.len(), 2)
+}
+
+test "free: match pattern declares" {
+  // Let(1, AMatch(ALocal(0), [Variant(_,_,[Var(2)]) => Atom(ALocal(2))]), Atom(ALocal(1)))
+  // 0 declared as seed, 2 is bound by pattern — nothing free
+  arm := AnfMatchArm.{
+    pattern: .Variant(TypeId.{ id: 5 }, VariantId.{ id: 0 }, [.Var(lid(2))]),
+    body: .Atom(.ALocal(lid(2))),
+  }
+  expr: AnfExpr = .Let(
+    lid(1),
+    .AMatch(.ALocal(lid(0)), [arm]),
+    span.unknown(),
+    .Atom(.ALocal(lid(1))),
+  )
+  free := collect_free_locals(expr, set_of1(0))
+  try assert.equal(free.len(), 0)
+}
+
+test "free: assign target" {
+  // Let(0, AAssign(9, ALitInt(42)), Atom(ALitVoid)) — 9 is free
+  expr: AnfExpr = .Let(lid(0), .AAssign(lid(9), .ALitInt(42)), span.unknown(), .Atom(.ALitVoid))
+  free := collect_free_locals(expr, empty_set())
+  try assert.is_true(set_has(free, 9))
+  try assert.equal(free.len(), 1)
+}
+
+test "free: make_closure" {
+  // Let(8, AMakeClosure(99, [1, 2]), Atom(ALocal(8))) — 1 declared, 2 free
+  expr: AnfExpr = .Let(
+    lid(8),
+    .AMakeClosure(FuncId.{ id: 99 }, [lid(1), lid(2)]),
+    span.unknown(),
+    .Atom(.ALocal(lid(8))),
+  )
+  free := collect_free_locals(expr, set_of1(1))
+  try assert.is_true(set_has(free, 2))
+  try assert.is_false(set_has(free, 1))
+  try assert.equal(free.len(), 1)
+}
+
+test "free: return/break atoms" {
+  r: AnfExpr = .Return(.Some(.ALocal(lid(7))))
+  b: AnfExpr = .Break(.Some(.ALocal(lid(8))))
+  fr := collect_free_locals(r, empty_set())
+  fb := collect_free_locals(b, empty_set())
+  try assert.is_true(set_has(fr, 7))
+  try assert.is_true(set_has(fb, 8))
+}
+
+test "assigned: nested" {
+  // Let(0, AIf(true, Let(1,AAssign(8,...),Atom(1)), Let(2,ADefer(Let(3,AAssign(9,...),Atom(3))),Atom(2))), Atom(0))
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(
+      .ALitBool(true),
+      .Let(lid(1), .AAssign(lid(8), .ALitInt(10)), span.unknown(), .Atom(.ALocal(lid(1)))),
+      .Let(
+        lid(2),
+        .ADefer(
+          .Let(lid(3), .AAssign(lid(9), .ALitInt(20)), span.unknown(), .Atom(.ALocal(lid(3)))),
+        ),
+        span.unknown(),
+        .Atom(.ALocal(lid(2))),
+      ),
+    ),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  assigned := collect_assigned_locals(expr)
+  try assert.is_true(set_has(assigned, 8))
+  try assert.is_true(set_has(assigned, 9))
+  try assert.equal(assigned.len(), 2)
+}
+
+test "diverges: return" {
+  try assert.is_true(expr_always_diverges(.Return(.None)))
+}
+
+test "diverges: break" {
+  try assert.is_true(expr_always_diverges(.Break(.None)))
+}
+
+test "diverges: continue" {
+  try assert.is_true(expr_always_diverges(.Continue))
+}
+
+test "diverges: atom does not" {
+  try assert.is_false(expr_always_diverges(.Atom(.ALitVoid)))
+}
+
+test "diverges: if both branches" {
+  // Let(0, AIf(true, Return, Break), Atom(0)) — diverges because both branches do
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Return(.None), .Break(.None)),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  try assert.is_true(expr_always_diverges(expr))
+}
+
+test "diverges: if one branch no" {
+  // Let(0, AIf(true, Return, Atom(1)), Atom(0)) — does NOT diverge
+  expr: AnfExpr = .Let(
+    lid(0),
+    .AIf(.ALitBool(true), .Return(.None), .Atom(.ALitVoid)),
+    span.unknown(),
+    .Atom(.ALocal(lid(0))),
+  )
+  try assert.is_false(expr_always_diverges(expr))
+}
+
+test "diverges: let body" {
+  // Let(0, AInit(1), Return(None)) — diverges because body diverges
+  expr: AnfExpr = .Let(lid(0), .AInit(.ALitInt(1)), span.unknown(), .Return(.None))
+  try assert.is_true(expr_always_diverges(expr))
+}
+
+test "diverges: loop conservative" {
+  // Loop with Return body — conservatively NOT considered diverging at op level
+  expr: AnfExpr = .Let(lid(0), .ALoop(.Return(.None)), span.unknown(), .Atom(.ALitVoid))
+  try assert.is_false(expr_always_diverges(expr))
+}

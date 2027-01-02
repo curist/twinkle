@@ -1,0 +1,178 @@
+//! Default values of fields in an editor: hover, completion in record literals, references, rename and changes.
+
+use @std.json
+use @std.testing.assert
+
+use tests.helpers.editor
+use tests.helpers.editor.{Client}
+use tests.suites.lsp_rename_refusal_suite.{assert_refused}
+use tests.suites.lsp_rename_suite.{assert_renames}
+
+declared :=
+  \\type Options = .{ retries: Int = 3, port: Int, host: String = name(), loud: Bool }
+  \\fn name() String { "here" }
+  \\type Page<T> = .{ items: Vector<T> = [], next: Int? = .None, size: Int }
+  \\type Command = { Listen(.{ host: String = "::1", port: Int }), Stop }
+  \\fn start(o: Options, n: Int) Int { o.port + n }
+  \\
+
+fn with_line(line: String) (Client, Int) {
+  text := "${declared}${line}\n"
+  c := editor
+    .in_folder("/field_defaults")
+    .open("main.tw", declared)
+    .pause()
+    .change("main.tw", text.replace("§", ""))
+    .pause()
+  (c, text.index_of("§").unwrap_or(text.len()))
+}
+
+// The fields that are offered before all else.
+fn offered(line: String) Vector<String>!String {
+  (c, at) := with_line(line)
+  item := json.Decoder.{
+    decode: fn(value: json.Json) {
+      label := try json.field("label", json.string()).decode(value)
+      detail := json.field("detail", json.string()).decode(value).unwrap_or("")
+      .Ok("${label} ${detail}")
+    },
+  }
+  items := try json
+    .field("result", item.list())
+    .decode(c.ask("textDocument/completion", "main.tw", at).result)
+  .Ok(
+    items
+      .filter(fn(text) { text.split(" ")[0].ends_with(":") })
+      .map(fn(text) { text.split(" ").slice(1, text.split(" ").len()).join(" ") }),
+  )
+}
+
+test "completion offers the fields that are open" {
+  port := "port: Int"
+  loud := "loud: Bool"
+  retries := "retries: Int = 3"
+  host := "host: String = name()"
+
+  for (line, expected) in [
+    // Those that have to be written come first.
+    ("x := Options.{ § }", [port, loud, retries, host]),
+    ("x: Options = .{ § }", [port, loud, retries, host]),
+    ("x := Options.{ p§ }", [port]),
+    ("x := Options.{ port: 1, § }", [loud, retries, host]),
+    ("x := Options.{ §, port: 1 }", [loud, retries, host]),
+    ("x := Options.{ port: 1, l§, retries: 2 }", [loud]),
+    ("port := 1\nx := Options.{ port, § }", [loud, retries, host]),
+    ("x := start(.{ port: 1, § }, 2)", [loud, retries, host]),
+    ("x: Page<String> = .{ § }", ["size: Int", "items: Vector<String> = []", "next: Int? = .None"]),
+    ("x: Command = .Listen(.{ § })", [port, "host: String = \"::1\""]),
+    // Only where an entry begins.
+    ("x := Options.{ port: § }", []),
+    ("x := Options.{ port: 1 + § }", []),
+    ("x := Options.{ port: 1 }§", []),
+    ("x := Options§.{ port: 1 }", []),
+  ] {
+    found := try offered(line)
+    try assert.ok(found == expected, "${line}: ${found} instead of ${expected}")
+  }
+}
+
+test "the functions for defaults are not offered" {
+  (c, at) := with_line("x := d§")
+  answer := c.ask("textDocument/completion", "main.tw", at).result.to_string()
+  try assert.ok(!answer.contains("default Options"), answer)
+}
+
+test "hover" {
+  text :=
+    \\pub type §Options§ = .{
+    \\  §port§: §Int§,
+    \\  §host§: String = §name§("a", 1),
+    \\  size: Int = {
+    \\    n := 2
+    \\    n * 2
+    \\  },
+    \\}
+    \\fn name(a: String, _: Int) String { a }
+    \\x := Options.{ §port§: 1, §host§: "b" }
+    \\y := x.§host§
+    \\
+  c := editor.in_folder("/field_defaults").open("main.tw", text.replace("§", "")).pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  _ := try c.see(
+    "main.tw",
+    text,
+    [
+      "type Options = .{ port: Int, host: String = name(\"a\", 1), size: Int = .. }",
+      "Int",
+      "Int",
+      "host: String = name(\"a\", 1)",
+      "fn name(a: String, _: Int) String",
+      "Int",
+      "host: String = name(\"a\", 1)",
+      "String",
+    ],
+  )
+}
+
+test "hover on a type of another module" {
+  other := "pub type Open = .{ n: Int = 1 }\npub opaque type Closed = .{ n: Int = 1 }\npub fn new() Closed { .{} }\n"
+  main := "use other.{§Open§, §Closed§, new}\nx := Open.{}\ny: Closed = new()\n"
+  c := editor
+    .in_folder("/field_defaults")
+    .open("other.tw", other)
+    .open("main.tw", main.replace("§", ""))
+    .pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  _ := try c.see("main.tw", main, ["type Open = .{ n: Int = 1 }", "pub opaque type Closed"])
+}
+
+test "rename reaches the defaults" {
+  try assert_renames(
+    [
+      (
+        "a",
+        "pub «start» := 1\ntype A = .{ n: Int = «start», f: fn(Int) Int = fn(start) { start } }\ntype B = { One(.{ m: Int = «start» }), Two }\n",
+      ),
+      ("b", "use a\ntype C = .{ start: Int = a.«start» }\n"),
+    ],
+    "first",
+  )
+
+  // A field, in a default of its own type.
+  try assert_renames(
+    [
+      (
+        "a",
+        "type A = .{ «n»: Int = 1, next: fn() A = fn() { .{ «n»: 2 } } }\nx := A.{}.«n»\ny := A.{ «n»: 3 }\n",
+      ),
+    ],
+    "count",
+  )
+
+  // A type that only a default mentions.
+  try assert_renames(
+    [("a", "type «T» = .{ n: Int }\ntype A = .{ n: Int = «T».{ n: 1 }.n }\n")],
+    "Other",
+  )
+  try assert_refused(
+    [("a", "«one» := 1\ntype A = .{ f: fn(Int) Int = fn(two) { two + «one» } }\n")],
+    "two",
+    "Can't rename `one` to `two`: `two` is already a parameter of `A`",
+  )
+}
+
+test "a default that comes or goes is noticed in the other files" {
+  options := fn(host: String) {
+    "pub type Options = .{ host: String${host} }\n"
+  }
+  c := editor
+    .in_folder("/field_defaults")
+    .open("options.tw", options(" = \"a\""))
+    .open("main.tw", "use options.{Options}\nx := Options.{}\n")
+    .pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+  c = .change("options.tw", options("")).pause()
+  try assert.equal(c.errors_of("main.tw").len(), 1)
+  c = .change("options.tw", options(" = \"b\"")).pause()
+  try assert.equal(c.errors_of("main.tw"), [])
+}

@@ -1,0 +1,273 @@
+/// Whether `x` is NaN (the only value not equal to itself).
+pub fn is_nan(x: Float) Bool {
+  x != x
+}
+
+/// Whether `x` is finite — neither NaN nor an infinity. `x - x` is `0.0` for
+/// every finite value and NaN for the infinities.
+pub fn is_finite(x: Float) Bool {
+  !is_nan(x) and x - x == 0.0
+}
+
+/// Compare two Floats. NaN compares as greater than all other values.
+/// NaN == NaN yields Eq for deterministic sorting.
+pub fn compare(a: Float, b: Float) Order {
+  a_nan := is_nan(a)
+  b_nan := is_nan(b)
+
+  if a_nan and b_nan {
+    .Eq
+  } else if a_nan {
+    .Gt
+  } else if b_nan {
+    .Lt
+  } else if a < b {
+    .Lt
+  } else if a > b {
+    .Gt
+  } else {
+    .Eq
+  }
+}
+
+// Whether what follows the first `cut` digits rounds the number away from zero. A half goes
+// toward +∞, so for a negative number it does not.
+fn rounds_away(digits: String, cut: Int, negative: Bool) Bool {
+  if cut < 0 or cut >= digits.len() {
+    return false
+  }
+
+  first := digits[cut].to_int()
+
+  if first != '5' or !negative {
+    return first >= '5'
+  }
+
+  for i in cut + 1..digits.len() {
+    if digits[i].to_int() != '0' {
+      return true
+    }
+  }
+
+  false
+}
+
+// The number after `digits`, which are decimal digits.
+fn next_decimal(digits: String) String {
+  last := digits.len() - 1
+
+  for last >= 0 and digits[last].to_int() == '9' {
+    last = last - 1
+  }
+
+  zeros := "0".repeat(digits.len() - 1 - last)
+
+  if last < 0 {
+    return "1".concat(zeros)
+  }
+
+  bumped := digits[last].to_int() - '0' + 1
+  "${digits.slice(0, last)}${bumped}${zeros}"
+}
+
+/// Format `f` with exactly `digits` decimal places. The number that `to_string` prints is
+/// rounded to the nearest, with halves toward +∞. Negative `digits` clamp to 0. NaN and the
+/// infinities have no decimal places and give what `to_string` gives.
+pub fn to_fixed(f: Float, digits: Int) String {
+  text := f.to_string()
+
+  if !is_finite(f) {
+    return text
+  }
+
+  // Work on the digits: a scaled number would soon be too large for an Int. The number is
+  // 0.DIGITS times ten to the power of `point`.
+  negative := text.starts_with("-")
+  mantissa_end := text.index_of("e").unwrap_or(text.len())
+  mantissa := text.slice(
+    if negative {
+      1
+    } else {
+      0
+    },
+    mantissa_end,
+  )
+  dot := mantissa.index_of(".").unwrap_or(mantissa.len())
+  number := mantissa.slice(0, dot).concat(mantissa.slice(dot + 1, mantissa.len()))
+  point := dot + Int.from_string(text.slice(mantissa_end + 1, text.len())).unwrap_or(0)
+
+  places := digits.max(0)
+  cut := point + places
+  kept := number.slice(0, cut).concat("0".repeat(cut - number.len()))
+
+  if rounds_away(number, cut, negative) {
+    kept = next_decimal(kept)
+  }
+
+  is_zero := !kept.utf8_bytes().any(fn(b) { b.to_int() != '0' })
+  kept = .pad_start(places + 1, "0")
+  dot = kept.len() - places
+  result := if places == 0 {
+    kept
+  } else {
+    "${kept.slice(0, dot)}.${kept.slice(dot, kept.len())}"
+  }
+
+  if negative and !is_zero {
+    "-".concat(result)
+  } else {
+    result
+  }
+}
+
+// Trigonometric, exponential, and logarithmic helpers are those of `Math` in
+// JavaScript, and of C in a native program. The imports are tree-shaken away when unused.
+// The native `f64` operations (`abs`, `sqrt`, `floor`, `ceil`, `trunc`,
+// `round`, `min`, `max`) are compiler intrinsics and are not wrapped here.
+extern Math {
+  fn acos(x: Float) Float
+  fn acosh(x: Float) Float
+  fn asin(x: Float) Float
+  fn asinh(x: Float) Float
+  fn atan(x: Float) Float
+  fn atan2(y: Float, x: Float) Float
+  fn atanh(x: Float) Float
+  fn cbrt(x: Float) Float
+  fn cos(x: Float) Float
+  fn cosh(x: Float) Float
+  fn exp(x: Float) Float
+  fn expm1(x: Float) Float
+  fn fround(x: Float) Float
+  fn hypot(x: Float, y: Float) Float
+  fn log(x: Float) Float
+  fn log10(x: Float) Float
+  fn log1p(x: Float) Float
+  fn log2(x: Float) Float
+  fn pow(base: Float, exp: Float) Float
+  fn sign(x: Float) Float
+  fn sin(x: Float) Float
+  fn sinh(x: Float) Float
+  fn tan(x: Float) Float
+  fn tanh(x: Float) Float
+}
+
+/// Sine of `x` radians (host `Math.sin`).
+pub fn sin(x: Float) Float {
+  Math.sin(x)
+}
+
+/// Cosine of `x` radians (host `Math.cos`).
+pub fn cos(x: Float) Float {
+  Math.cos(x)
+}
+
+/// Tangent of `x` radians (host `Math.tan`).
+pub fn tan(x: Float) Float {
+  Math.tan(x)
+}
+
+/// Arc-sine of `x` in radians (host `Math.asin`).
+pub fn asin(x: Float) Float {
+  Math.asin(x)
+}
+
+/// Arc-cosine of `x` in radians (host `Math.acos`).
+pub fn acos(x: Float) Float {
+  Math.acos(x)
+}
+
+/// Arc-tangent of `x` in radians (host `Math.atan`).
+pub fn atan(x: Float) Float {
+  Math.atan(x)
+}
+
+/// Arc-tangent of `y/x` using signs to choose the quadrant (host `Math.atan2`).
+pub fn atan2(y: Float, x: Float) Float {
+  Math.atan2(y, x)
+}
+
+/// Hyperbolic sine of `x` (host `Math.sinh`).
+pub fn sinh(x: Float) Float {
+  Math.sinh(x)
+}
+
+/// Hyperbolic cosine of `x` (host `Math.cosh`).
+pub fn cosh(x: Float) Float {
+  Math.cosh(x)
+}
+
+/// Hyperbolic tangent of `x` (host `Math.tanh`).
+pub fn tanh(x: Float) Float {
+  Math.tanh(x)
+}
+
+/// Hyperbolic arc-sine of `x` (host `Math.asinh`).
+pub fn asinh(x: Float) Float {
+  Math.asinh(x)
+}
+
+/// Hyperbolic arc-cosine of `x` (host `Math.acosh`).
+pub fn acosh(x: Float) Float {
+  Math.acosh(x)
+}
+
+/// Hyperbolic arc-tangent of `x` (host `Math.atanh`).
+pub fn atanh(x: Float) Float {
+  Math.atanh(x)
+}
+
+/// e raised to `x` (host `Math.exp`).
+pub fn exp(x: Float) Float {
+  Math.exp(x)
+}
+
+/// e^x - 1 (host `Math.expm1`).
+pub fn expm1(x: Float) Float {
+  Math.expm1(x)
+}
+
+/// Natural logarithm of `x` (host `Math.log`).
+pub fn log(x: Float) Float {
+  Math.log(x)
+}
+
+/// Natural logarithm of `1 + x` (host `Math.log1p`).
+pub fn log1p(x: Float) Float {
+  Math.log1p(x)
+}
+
+/// Base-2 logarithm of `x` (host `Math.log2`).
+pub fn log2(x: Float) Float {
+  Math.log2(x)
+}
+
+/// Base-10 logarithm of `x` (host `Math.log10`).
+pub fn log10(x: Float) Float {
+  Math.log10(x)
+}
+
+/// Cube root of `x` (host `Math.cbrt`).
+pub fn cbrt(x: Float) Float {
+  Math.cbrt(x)
+}
+
+/// Square root of `x*x + y*y` (host `Math.hypot`, two-argument form).
+pub fn hypot(x: Float, y: Float) Float {
+  Math.hypot(x, y)
+}
+
+/// Floating-point exponentiation (host `Math.pow`).
+pub fn pow(base: Float, exp: Float) Float {
+  Math.pow(base, exp)
+}
+
+/// Floating-point sign: -1.0, 0.0, -0.0, 1.0, or NaN (host `Math.sign`).
+pub fn sign(x: Float) Float {
+  Math.sign(x)
+}
+
+/// Round to the nearest 32-bit float value, returned as a Float (host
+/// `Math.fround`).
+pub fn fround(x: Float) Float {
+  Math.fround(x)
+}

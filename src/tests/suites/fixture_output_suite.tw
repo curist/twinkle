@@ -1,0 +1,39 @@
+//! Runs the programs under `fixtures` that print something and compares what they print
+//! with `fixtures/expected_output.txt`.
+
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use commands.common.{format_compile_error}
+use tests.helpers.printing_programs
+use tests.helpers.programs
+
+pub fn suite() runner.Suite {
+  s := runner.suite("fixture output")
+  case printing_programs.all() {
+    .Ok(all) => {
+      for program in all {
+        s = .test(program.path, fn() { program.check() })
+      }
+    },
+    .Err(message) => s = .test(
+      "expected output",
+      fn() {
+        .Err(message)
+      },
+    ),
+  }
+
+  // Its elements come from the host, which the tests do not provide.
+  s = .test(
+    "a program that keeps host values in vectors of records compiles",
+    fn() Result<Void, String> {
+      path := "${printing_programs.fixtures_dir()}/cfg/mutvec_call/recursive_record_externref.tw"
+      case programs.compile_entry_path(path) {
+        .Ok(artifacts) => assert.str_contains(programs.emit_wat(artifacts), "(module"),
+        .Err(e) => .Err(format_compile_error(e)),
+      }
+    },
+  )
+  s
+}

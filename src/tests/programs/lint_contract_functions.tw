@@ -1,0 +1,63 @@
+//! The warning for a `to_string` or an `eq` that does not say how its type is printed or compared.
+
+use @std.testing.assert
+
+use tests.helpers.lint_findings.{findings_of}
+
+fn messages(source: String) Vector<String>!String {
+  found := try findings_of("unused-contract-function", source)
+  .Ok(
+    found.map(fn(f) {
+      "${source.slice(f.span.start(), f.span.end())}: ${f.message}"
+    }),
+  )
+}
+
+fn type_and(functions: String) String {
+  "type User = .{ name: String }\ntype Box<T> = .{ value: T }\n${functions}\nprintln(User.{ name: \"a\" }.name)\n"
+}
+
+test "functions of another shape" {
+  text := "`Stringify` asks for a `to_string` that takes only the value and returns `String`"
+  equality := "`Eq` asks for an `eq` that takes two of them and returns `Bool`"
+  for (source, message) in [
+    (
+      "fn to_string(u: User, indent: Int) String { u.name }",
+      "to_string: this is not the text of `User`: ${text}",
+    ),
+    (
+      "fn to_string(u: User) Int { u.name.len() }",
+      "to_string: this is not the text of `User`: ${text}",
+    ),
+    (
+      "fn to_string<T>(b: Box<T>, n: Int) String { \"\" }",
+      "to_string: this is not the text of `Box<T>`: ${text}",
+    ),
+    (
+      "fn eq(a: User, b: String) Bool { a.name == b }",
+      "eq: `==` of `User` does not use this: ${equality}",
+    ),
+    ("fn eq(a: User) Bool { true }", "eq: `==` of `User` does not use this: ${equality}"),
+  ] {
+    try assert.equal(try messages(type_and(source)), [message])
+  }
+}
+
+test "no warning" {
+  for source in [
+    "fn to_string(u: User) String { u.name }",
+    "fn to_string(u: User) { u.name }",
+    "fn to_string<T: Stringify>(b: Box<T>) String { \"\${b.value}\" }",
+    "fn to_string(b: Box<Int>) String { \"\${b.value}\" }",
+    "fn eq(a: User, b: User) Bool { a.name == b.name }",
+    // Not about a type of this file.
+    "fn to_string(n: Int, base: Int) String { \"\" }",
+    "fn eq(a: Int, b: String) Bool { true }",
+    "fn to_string() String { \"\" }",
+    // The compiler makes no text for this one.
+    "pub opaque type Key = .{ n: Int }\nfn to_string(k: Key, base: Int) String { \"\" }",
+    "fn show(u: User, indent: Int) String { u.name }",
+  ] {
+    try assert.equal(try messages(type_and(source)), [])
+  }
+}

@@ -33,4 +33,4 @@ target/twk run examples/performance/dataframe/bench/main.tw  # benchmarks
 ```
 
 `assert.tw` and `runner.tw` are symlinks to the canonical harness in
-`boot/tests/`.
+`src/tests/`.

@@ -1,0 +1,89 @@
+//! Limit on how deep branches and loops may nest.
+//!
+//! The passes after this one keep state for every enclosing branch, so their memory grows
+//! with the square of the nesting. Far beyond the limit they use up the host's heap, which
+//! kills the process without a message. The number of statements does not matter here.
+
+use compiler.anf.{AnfExpr, AnfModule}
+use compiler.internal_error.{unexpected_program_message}
+use compiler.opt.analysis.{bodies}
+use compiler.parts
+use lib.source.diagnostics.{DiagKind}
+use lib.source.span
+use lib.source.span.{Span}
+
+pub max_nesting: Int = 1000
+
+// The branches that the compiler adds at the innermost place in the source.
+own_nesting := 8
+
+pub fn nesting_error(at: Span) DiagKind {
+  .Error(
+    .InvalidControlFlow(
+      .{
+        span: at,
+        message: "branches or loops are nested more than ${max_nesting} levels deep",
+        help_lines: [
+          "each arm of a `cond` and each `else if` is one level deeper than the one before",
+          "use `case`, a loop over a table, or split the code into functions",
+        ],
+      },
+    ),
+  )
+}
+
+type Work = .{ expr: AnfExpr, depth: Int, at: Span }
+
+/// Stop if a function is nested far beyond the limit after all. `body_needs` counts the
+/// levels in the source, and reports the error.
+pub fn verify(m: AnfModule) {
+  fault := parts.first(
+    m.functions,
+    fn(f) {
+      at := try find_in(f.body)
+      .Some("branches in ${f.name} are nested too deeply, at ${at.start()} in file ${at.file_id()}")
+    },
+  )
+  case fault {
+    .Some(message) => error(unexpected_program_message("code generation", message)),
+    .None => {},
+  }
+}
+
+fn find_in(body: AnfExpr) Span? {
+  stack: Vector<Work> = [.{ expr: body, depth: 0, at: span.unknown() }]
+
+  for stack.len() > 0 {
+    item := stack[stack.len() - 1]
+    stack = .drop_last()
+
+    if item.depth > max_nesting + own_nesting {
+      return .Some(item.at)
+    }
+
+    cur := item.expr
+    done := false
+
+    for !done {
+      case cur {
+        .Let(_, op, op_span, rest) => {
+          at := if op_span.is_unknown() {
+            item.at
+          } else {
+            op_span
+          }
+          depth := item.depth + 1
+
+          for inner in bodies(op) {
+            stack = .append(.{ expr: inner, depth, at })
+          }
+
+          cur = rest
+        },
+        _ => done = true,
+      }
+    }
+  }
+
+  .None
+}

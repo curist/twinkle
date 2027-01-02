@@ -14,19 +14,19 @@ that the raw April–June numbers are no longer useful as baselines.
 Build with the bundled CLI and enable compiler timings:
 
 ```bash
-TWINKLE_TIMINGS=1 target/twk build boot/main.tw -o /tmp/twinkle-boot.wasm
+TWINKLE_TIMINGS=1 target/twk build src/main.tw -o /tmp/twinkle-boot.wasm
 ```
 
 For wall-clock, run the same build without timing output:
 
 ```bash
-/usr/bin/time -p target/twk build boot/main.tw -o /tmp/twinkle-boot.wasm
+/usr/bin/time -p target/twk build src/main.tw -o /tmp/twinkle-boot.wasm
 ```
 
 Use **same-session A/B comparisons** for optimization work. Whole-pipeline
 timings are noisy (±15% on `lower`/`emit_module`), so a single sample never
 justifies a change on its own. For codegen/ownership work, gate every change on
-**byte-identical output** (A/B diff) plus the `make stage2` fixed point
+**byte-identical output** (A/B diff) plus the `make bootstrap` fixed point
 (stage3 == stage4).
 
 ## Current state (2026-12-26)
@@ -41,7 +41,7 @@ for their lessons only: the baseline that follows with its sections up to "Lande
 
 ## Earlier baseline (2026-09-30, after recursive-aggregate + boxed-reference MutVec)
 
-Compiling `boot/main.tw` (277 modules / ~4752 functions, `wanted` 4155) with the
+Compiling `src/main.tw` (277 modules / ~4752 functions, `wanted` 4155) with the
 bundled CLI, sound-uniqueness codegen enabled (the default). After the
 iterate-independent no-op-resummary win (below), timing-disabled wall-clock samples
 are **~27.37–27.83s, median ~27.5s** (was ~30.85s). The two sound-uniqueness
@@ -101,7 +101,7 @@ per-variant ownership/classification work is the primary driver.
 (`summary.compute_variants`) was instrumented behind `TWINKLE_VARIANTS_PROBE`,
 splitting it into candidate-scan / order-sccs / per-SCC fixpoint-loop, and the same
 probe was ported to a CLI built at the fork point `3e307904` and run on *its own*
-`boot/main.tw` (self-consistent rates, not identical source):
+`src/main.tw` (self-consistent rates, not identical source):
 
 ```text
                         OLD 3e307904   NEW main   ratio
@@ -164,7 +164,7 @@ The round-by-round `changed` flag is determined solely by iterate-dependent memb
 retract/re-run behavior, and every published summary are unchanged.
 **`variants` ~5020 → ~3320ms (~34%); build wall ~30.85 → ~27.5s median.**
 `groups0=109 updatable=47` unchanged. Acceptance met: byte-identical WAT on a fixed
-input (a HEAD worktree compiled by the pre- and post-change CLI), `make stage2`
+input (a HEAD worktree compiled by the pre- and post-change CLI), `make bootstrap`
 fixed point (stage3 == stage4), and the full boot suite (3782 passed). *Lesson (same
 family as the cold-worklist and liveness-reuse wins): skipping a provably-no-op
 re-visit is byte-safe; the safe skip predicate here is a purely structural
@@ -224,7 +224,7 @@ byte-for-byte the same four functions as lever-off — **zero new mismatches** �
 output is byte-identical over the whole self-build.
 
 **Durable lesson:** acceptance for any ownership/fix change is the **FIXVERIFY
-delta** (census set with the change vs without) plus byte-identity + `make stage2`,
+delta** (census set with the change vs without) plus byte-identity + `make bootstrap`,
 never "`TWINKLE_FIXVERIFY` prints nothing." A first-mismatch trap over a codebase
 with a known-red baseline will misattribute an unrelated failure to your change —
 exactly what sank this lever's first attempt.
@@ -322,7 +322,7 @@ change touches codegen.
   (`run_mutvec_call` ~1.95s → ~0.17s, ~11×). The interprocedural-MutVec phase ran
   `detect_call_thread_regions` over **all ~4100 functions** on every compile,
   and `detect` rebuilt the whole `route_site_targets` table + a builtin lookup
-  per call. On `boot/main.tw` (which claims zero regions) that was ~1.95s — ~9%
+  per call. On `src/main.tw` (which claims zero regions) that was ~1.95s — ~9%
   of wall — of pure overhead. Two output-identical fixes: **(a)** hoist the
   spec-invariant inputs (route table + `vector$len` id) out of the ~4100-call
   loop (`detect_call_thread_regions_with`); **(b)** only a function that *calls a
@@ -381,7 +381,7 @@ change touches codegen.
   measurement. The dominant analysis phases thread `Dict<Int,T>` maps of width
   32–60; the intuition was that HAMT hash+traverse+`.keys()`-union overhead could be
   cut with a width-compact flat backing. Round-1 spike
-  (`boot/bench/fixpoint_map_spike.tw`) showed 13–19× — but only for fork-everything
+  (`tools/bench/programs/fixpoint_map_spike.tw`) showed 13–19× — but only for fork-everything
   (M=W) and no reads. Round-2 spike (`fixpoint_map_divergence_spike.tw`) measured the
   real mix: **the HAMT wins point reads 7–12×** (at these widths it is 1–2 levels
   deep, so a get is ≈ one hash + a hop, vs 5–6 branchy binary-search iterations) and

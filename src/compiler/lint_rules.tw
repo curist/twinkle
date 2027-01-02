@@ -1,0 +1,573 @@
+//! Human-facing rationale for each `twk lint` rule, keyed by its kebab `rule`
+//! id. `brief` is the one-line header summary; `detailed` is the full rationale
+//! shown under `--explain`, authored as a Zig-style multi-line literal.
+
+pub type RuleInfo = .{ brief: String, detailed: String }
+
+/// Rules that are only used where somebody asks for their fix: our own code does not follow them yet.
+pub off := ["unnamed-bool"]
+
+pub fn describe(rule: String) RuleInfo? {
+  case rule {
+    "direct-rebinding" => .Some(
+      .{
+        brief: "the temporary only aliases a value; rebind the field/index path directly",
+        detailed:
+          \\A temporary that only aliases a value, gets rebinding-updates applied,
+          \\then is copied back or returned is just ceremony. Twinkle assignment is
+          \\rebinding, so the field/index path can be updated in place:
+          \\
+          \\    // Avoid
+          \\    d := reg.by_name
+          \\    d[internal] = entry
+          \\    reg.by_name = d
+          \\
+          \\    // Prefer
+          \\    reg.by_name[internal] = entry
+        ,
+      },
+    ),
+    "redundant-rebinding" => .Some(
+      .{
+        brief: "a fresh binding only re-names or advances an existing value; keep using that value",
+        detailed:
+          \\A fresh binding that just re-names an existing local, or that computes
+          \\the next value of an accumulator under a cosmetic sibling name, only to
+          \\thread that result forward is unnecessary. Twinkle assignment is
+          \\rebinding, so keep using the original name:
+          \\
+          \\    // Avoid — pure alias
+          \\    b := a
+          \\    consume(b)
+          \\
+          \\    // Avoid — numbered/marker advance
+          \\    acc2 := step(item, acc)
+          \\    consume(acc2)
+          \\
+          \\    // Prefer
+          \\    consume(a)
+          \\    acc = step(item, acc)
+          \\    consume(acc)
+          \\
+          \\A pure alias fires regardless of naming; a computed advance fires only
+          \\when the fresh name is a numbered sibling (trailing digits) or carries a
+          \\closed successor marker (leading `new_`/`next_`/`cur_` or trailing
+          \\`_new`/`_next`/`_cur`) of the value it advances, so meaningful renames
+          \\like `sorted := sort(items)` — and sub-part names like `arm_body` — are
+          \\left alone. The detector fails closed when it cannot enumerate every read or
+          \\when the old value may still be live. `--fix-redundant-rebinding`
+          \\rewrites a candidate only when a safe source edit is provable (a pure
+          \\alias deletes the seed; a computed advance needs byte-identical
+          \\annotations and no comment in the edited prefix); otherwise it stays
+          \\report-only.
+        ,
+      },
+    ),
+    "import-only-for-tests" => .Some(
+      .{
+        brief: "only tests use this import, but loading its module runs statements",
+        detailed:
+          \\A program does not contain test blocks, and does not load a module that only
+          \\they use. If that module runs statements, they run in `twk test` but not in the
+          \\program:
+          \\
+          \\    // Avoid
+          \\    use app.setup          // does something when it is loaded
+          \\
+          \\    test "knows the user" {
+          \\      try assert.equal(setup.user, "ann")
+          \\    }
+          \\
+          \\If the program needs the statement, use the module outside of the tests too.
+          \\If it does not, move what the tests use into a module without statements.
+        ,
+      },
+    ),
+    "record-copy-helper" => .Some(
+      .{
+        brief: "rebuilds a record by copying fields; rebind the changed field directly",
+        detailed:
+          \\A function that returns a record literal reconstructing a parameter of
+          \\the same type — copying its fields verbatim, or updating a field from
+          \\its own prior value — is a `with_*` helper. Rebind the field you mean
+          \\instead:
+          \\
+          \\    // Avoid
+          \\    fn with_docs(s: State, docs: Store) State {
+          \\      .{ initialized: s.initialized, docs, cache: s.cache }
+          \\    }
+          \\    fn set(m: BlockMap, k: Int, v: Int) BlockMap {
+          \\      BlockMap.{ inner: m.inner.set(k, v) }
+          \\    }
+          \\
+          \\    // Prefer
+          \\    s.docs = new_store
+          \\    // and, for the copy-with-update:
+          \\    m.inner = .set(k, v)
+          \\    m
+        ,
+      },
+    ),
+    "inline-record-copy" => .Some(
+      .{
+        brief: "an inline binding rebuilds a value by copying most of its fields; rebind the source",
+        detailed:
+          \\A local binding whose record literal copies a majority of its fields
+          \\verbatim from one source is just that source with a few fields changed.
+          \\Reconstructing it by hand is a hazard: every future field of the type
+          \\must be threaded through, and a forgotten one is a silent bug. Records
+          \\are immutable and assignment is rebinding, so rebind the source instead:
+          \\
+          \\    // Avoid
+          \\    loop_ctx := Ctx.{ a: ctx.a, b: ctx.b, depth: ctx.depth + 1 }
+          \\
+          \\    // Prefer
+          \\    ctx.depth = ctx.depth + 1
+          \\
+          \\Self-rebinds (`st = St.{…st…}`) are auto-fixable with
+          \\`twk lint --fix-inline-record-copy`.
+        ,
+      },
+    ),
+    "redundant-record-prefix" => .Some(
+      .{
+        brief: "a named record literal in a known-type position can drop its type prefix",
+        detailed:
+          \\A `TypeName.{ … }` literal sitting where the expected record type is
+          \\already known — an annotated binding, a declared return position,
+          \\or a field of a non-generic record — can drop its prefix for the
+          \\contextual anonymous form:
+          \\
+          \\    // Avoid
+          \\    cfg: Config = Config.{ a: 1, b: 2 }
+          \\    fn make() Config { Config.{ a: 1, b: 2 } }
+          \\
+          \\    // Prefer
+          \\    cfg: Config = .{ a: 1, b: 2 }
+          \\    fn make() Config { .{ a: 1, b: 2 } }
+        ,
+      },
+    ),
+    "constant-fn" => .Some(
+      .{
+        brief: "a nullary function returning only a constant should be a module constant",
+        detailed:
+          \\A zero-argument function whose whole body is a single constant literal is
+          \\a module constant wearing a function costume. Declare it as a constant
+          \\(`name := lit`) and drop the `()` at call sites.
+          \\
+          \\Auto-fixable with `twk lint --fix-constant-fn` ONLY when it is safe from
+          \\a single-module view: the function is private (a `pub` one may have
+          \\callers in other modules this pass cannot see), is never used as a value
+          \\(only called), and its definition textually precedes every call site (a
+          \\top-level `:=` constant is not forward-referenceable, unlike a hoisted
+          \\`fn`). Otherwise the finding is report-only.
+        ,
+      },
+    ),
+    "unreachable-code" => .Some(
+      .{
+        brief: "code after a diverging statement never runs",
+        detailed:
+          \\A statement following `return`, `break`, `continue`, or `error(...)` in
+          \\the same block can never execute. Usually a logic error: either the
+          \\early exit is wrong, or the trailing code should move before it.
+        ,
+      },
+    ),
+    "unused-must-use" => .Some(
+      .{
+        brief: "an Option is silently discarded",
+        detailed:
+          \\A statement-position `T?` that is neither `try`-ed, matched, nor bound
+          \\drops a possible `None`. Handle it with `try`, `case`, `.ok_or(...)`, or
+          \\write `_ := ...` to drop it on purpose. A dropped `Result` is an error of
+          \\the compiler and no finding.
+          \\
+          \\The value of a `defer` is not reported, as in `defer fs.remove_all(dir)`: it
+          \\runs when the block is left, so it cannot hand anything on. In a deferred
+          \\block, `if`, `case` or `cond` this goes for its last value. Other statements
+          \\in it are reported as everywhere.
+        ,
+      },
+    ),
+    "unused-value" => .Some(
+      .{
+        brief: "a value is computed and dropped, and nothing else happens",
+        detailed:
+          \\The value of this expression is not used, and computing it has no effect,
+          \\so the program is the same without it. Often a part of an expression was
+          \\cut off, a function returns something else than was meant, or a line that
+          \\starts with `-` is read as a subtraction from the line above:
+          \\
+          \\    // Avoid
+          \\    total := price
+          \\    tax
+          \\    log(total)
+          \\    -total
+          \\
+          \\    // Prefer
+          \\    total := price + tax
+          \\    log(total)
+          \\    (-total)
+          \\
+          \\Reported are names, literals, fields, operators, and interpolations,
+          \\records, tuples, vectors, variants and closures made of them. An
+          \\arithmetic, comparison or bitwise operator is also reported if a call is
+          \\an operand, as in `log(total) - total`: the call can have an effect, but
+          \\its result is lost. It does not report an index or a division that can stop the program,
+          \\or a comparison or interpolation of a type that can bring its own function for it.
+          \\
+          \\Of calls it knows the methods of built-in types that give a changed value: `xs.append(1)`
+          \\does not change `xs`, so write `xs = xs.append(1)`. And it knows the functions of the same
+          \\module that are made of nothing but such expressions. The rule is report-only.
+          \\
+          \\An `Option` that is only named or written down is reported by
+          \\this rule and not by `unused-must-use`.
+        ,
+      },
+    ),
+    "void-name" => .Some(
+      .{
+        brief: "a name for a value of type `Void`, which has nothing in it",
+        detailed:
+          \\`Void` has a single value, so a variable of that type tells nothing. Write the
+          \\expression as a statement of its own:
+          \\
+          \\    // Avoid
+          \\    x := println("hi")
+          \\    y := if ready { start() }
+          \\
+          \\    // Prefer
+          \\    println("hi")
+          \\    if ready { start() }
+          \\
+          \\In a pattern or a loop, leave the name out, or write `_`:
+          \\
+          \\    // Avoid
+          \\    case save() { .Ok(v) => ..., .Err(e) => ... }
+          \\
+          \\    // Prefer
+          \\    case save() { .Ok => ..., .Err(e) => ... }
+          \\
+          \\A type parameter is not reported, even if it stands for `Void` somewhere.
+        ,
+      },
+    ),
+    "stale-capture" => .Some(
+      .{
+        brief: "a closure or `defer` keeps the value from before a change",
+        detailed:
+          \\A closure takes the values of the variables around it when it is made, and a `defer`
+          \\when it is reached. A new value that a variable gets after that is not in there:
+          \\
+          \\    // Avoid
+          \\    count := 0
+          \\    show := fn() { println(count) }
+          \\    count = 1
+          \\    show()               // 0
+          \\
+          \\    // Prefer, if it can be made after the change
+          \\    count = 1
+          \\    show := fn() { println(count) }
+          \\
+          \\    // Prefer, if it is to see each change
+          \\    count := Cell.new(0)
+          \\    show := fn() { println(count.get()) }
+          \\    count.set(1)
+          \\
+          \\If the old value is what you want, give it a name: `before := count`.
+          \\A closure that is only given to a call, as in `xs.map(fn(x) { x + count })`, is fine.
+        ,
+      },
+    ),
+    "uncalled-main" => .Some(
+      .{
+        brief: "nothing calls `main`, so it does not run",
+        detailed:
+          \\A program runs the statements at its top level, from the first to the last.
+          \\A function `main` is one like all others, and only runs if something calls it:
+          \\
+          \\    // Avoid
+          \\    fn main() { println("hi") }
+          \\
+          \\    // Prefer
+          \\    println("hi")
+          \\
+          \\To keep the function, for instance to leave it with `return` or `try`, call it at
+          \\the end of the file. A `pub fn main` is not reported, as another module or the
+          \\host can call it.
+        ,
+      },
+    ),
+    "unnamed-bool" => .Some(
+      .{
+        brief: "a bare `true` or `false` among other arguments does not say what it is for",
+        detailed:
+          \\Only who knows the function knows what is true here. The name of the
+          \\parameter says it:
+          \\
+          \\    // Avoid
+          \\    references_to(snap, target, true)
+          \\
+          \\    // Prefer
+          \\    references_to(snap, target, include_declaration: true)
+          \\
+          \\What counts is the type in the declaration, so `seen.set(key, true)` is fine for
+          \\a `Dict<String, Bool>`. A single argument is not reported either.
+          \\
+          \\The rule is off for now. `twk lint --fix-unnamed-bool` writes the names.
+        ,
+      },
+    ),
+    "unused-imports" => .Some(
+      .{
+        brief: "an imported name is never used",
+        detailed:
+          \\This `use` brings in a name nothing references. Remove it. Auto-fixable
+          \\with `twk lint --fix-unused-imports`, unless the imported module, or one that
+          \\it imports, does something when it is loaded.
+        ,
+      },
+    ),
+    "inherent-calls" => .Some(
+      .{
+        brief: "a call of a function of another module can use inherent-method syntax",
+        detailed:
+          \\A method needs no import, and no name of a module or type: `x.f(...)` finds `f` by
+          \\the type of `x`. So this reports `M.f(x, ...)`, and `f(x, ...)` with an imported
+          \\`f`, if `f` is a method of that type. Auto-fixable with
+          \\`twk lint --fix-inherent-calls`.
+          \\
+          \\A call of a function of the same file is left alone, because both forms are as short.
+          \\So is one whose arguments are all of the same type, as in `Int.max(0, n)`: none of
+          \\them is more of a receiver than the others.
+          \\
+          \\Functions named `new`, `from` or `from_...` make a value out of their argument
+          \\and are left alone.
+          \\
+          \\    // Avoid            // Prefer
+          \\    Vector.map(xs, f)   xs.map(f)
+        ,
+      },
+    ),
+    "redundant-print-stringify" => .Some(
+      .{
+        brief: "print/error sinks accept Stringify values directly; skip explicit stringification",
+        detailed:
+          \\The print/error sink family is generic over `T: Stringify`, so wrapping
+          \\a value in a one-hole interpolation or calling `.to_string()` before
+          \\printing is redundant ceremony. Prefer `println(foo)` over interpolating
+          \\only `foo`, and `eprintln(err)` over `eprintln(err.to_string())`.
+          \\
+          \\The rule only auto-fixes whole-argument stringification; formatted
+          \\messages (interpolations with surrounding text) are left untouched.
+        ,
+      },
+    ),
+    "prefer-multiline-string" => .Some(
+      .{
+        brief: "a multi-line string built from chained string literals should use a `\\\\` literal",
+        detailed:
+          \\Building a multi-line constant by chaining `+` or `.concat` over string
+          \\literals (each ending in `\n`) reads worse than a `\\` multi-line
+          \\string literal: the `\\` form is raw (no `\n`/`\"` escaping) with one
+          \\source line per logical line. The rule fires only on a fully-constant
+          \\chain of >=2 links whose value spans lines, so runtime string building
+          \\(a computed receiver or argument) never matches. It also skips values a
+          \\`\\` line cannot carry unchanged — a dollar-brace interpolation (a `\\`
+          \\line still interpolates), a tab, or a CR. Auto-fixable with
+          \\`twk lint --fix-prefer-multiline-string`.
+          \\
+          \\    // Avoid
+          \\    "type P = .{ x: Int }\n".concat("fn f() Int { 1 }\n")
+          \\    // Prefer
+          \\    \\type P = .{ x: Int }
+          \\    \\fn f() Int { 1 }
+        ,
+      },
+    ),
+    "prefer-case-dispatch" => .Some(
+      .{
+        brief: "use `case` for equality dispatch over one value",
+        detailed:
+          \\A `cond` is best for ordered predicate checks such as ranges,
+          \\thresholds, and mixed boolean conditions. When every arm compares the
+          \\same value to a literal or variant, `case` says the same thing with
+          \\less ceremony and lets the reader see the dispatch key once:
+          \\
+          \\    // Avoid
+          \\    cond {
+          \\      method_name == "len" => len_doc,
+          \\      method_name == "at" => at_doc,
+          \\      _ => .None,
+          \\    }
+          \\
+          \\    // Prefer
+          \\    case method_name {
+          \\      "len" => len_doc,
+          \\      "at" => at_doc,
+          \\      _ => .None,
+          \\    }
+          \\
+          \\The auto-fix only applies when the `cond` has an explicit default
+          \\arm. A no-default `cond` in statement position falls through as
+          \\`Void` when no predicate matches, while a no-default `case` traps
+          \\on an unmatched value, so no-default conds are intentionally left
+          \\alone to preserve source meaning.
+        ,
+      },
+    ),
+    "lost-parameter-change" => .Some(
+      .{
+        brief: "a parameter gets a new value that nothing reads, and the caller does not see it",
+        detailed:
+          \\Values do not change. `user.name = "b"` makes a new record and gives it the name
+          \\`user`, here inside of the function only. The caller keeps the old one. Return the
+          \\new value, and take it at the call:
+          \\
+          \\    // Avoid
+          \\    fn rename(user: User) { user.name = "b" }
+          \\    rename(ann)
+          \\
+          \\    // Prefer
+          \\    fn rename(user: User) User {
+          \\      user.name = "b"
+          \\      user
+          \\    }
+          \\    ann = rename(ann)
+          \\
+          \\The same goes for `xs.append(1)`, whose result nobody uses. A change is only
+          \\reported if it is certain that nothing reads the parameter after it.
+        ,
+      },
+    ),
+    "lost-update" => .Some(
+      .{
+        brief: "a cell is read and then set; a change of another task in between is lost",
+        detailed:
+          \\Another task can change a cell between its `get` and its `set`, and the
+          \\`set` then puts back a value that knows nothing about it. `update`
+          \\does both in one step:
+          \\
+          \\    // Avoid
+          \\    count.set(count.get() + 1)
+          \\
+          \\    // Prefer
+          \\    count.update(fn(old) { old + 1 })
+          \\
+          \\`update` calls its function again if another task was faster. So
+          \\`twk lint --fix-lost-update` only rewrites values that are made of
+          \\operators and methods of built-in types. Before you rewrite others
+          \\yourself, see that they do nothing else, and do not change the cell.
+          \\
+          \\The rule also finds a value that goes through a variable, and only
+          \\reports it, since the code in between has to move too:
+          \\
+          \\    // Avoid
+          \\    id := next.get()
+          \\    next.set(id + 1)
+          \\
+          \\    // Prefer
+          \\    id := next.update(fn(old) { old + 1 }) - 1
+        ,
+      },
+    ),
+    "changes-own-cell" => .Some(
+      .{
+        brief: "a function given to `update` changes the same cell, which stops the program",
+        detailed:
+          \\`update` stores what its function returns, so another change of the
+          \\cell in there would be lost. The program stops with an error instead:
+          \\
+          \\    // Avoid
+          \\    count.update(fn(old) {
+          \\      if old > 9 { count.set(0) }
+          \\      count.get() + 1
+          \\    })
+          \\
+          \\    // Prefer
+          \\    count.update(fn(old) { if old > 9 { 1 } else { old + 1 } })
+          \\
+          \\The rule reports a `set` or `update` that stands in the function
+          \\itself. It does not see one in a function that this one calls.
+        ,
+      },
+    ),
+    "prefer-inc-dec" => .Some(
+      .{
+        brief: "a self-rebinding by one can use `inc` or `dec`",
+        detailed:
+          \\A whole self-rebinding that only adds or subtracts one reads more
+          \\directly through the Int step methods:
+          \\
+          \\    // Avoid
+          \\    i = i + 1
+          \\    state.remaining = state.remaining - 1
+          \\
+          \\    // Prefer
+          \\    i = .inc()
+          \\    state.remaining = .dec()
+          \\
+          \\The auto-fix only matches exact local or field-path self-rebindings.
+          \\Indexed paths and compound arithmetic are left unchanged so the
+          \\rewrite never changes evaluation count or arithmetic grouping.
+        ,
+      },
+    ),
+    "prefer-cond" => .Some(
+      .{
+        brief: "use `cond` for a multi-way `if`/`else if`/`else` chain",
+        detailed:
+          \\A chain of `if`/`else if` branches ending in `else` is a multi-way
+          \\conditional written the long way. `cond` lists the branches as flat
+          \\arms sharing one `=>` column, so the reader sees the alternatives at a
+          \\glance instead of unwinding nested `else if` blocks:
+          \\
+          \\    // Avoid
+          \\    if c >= '0' and c <= '9' {
+          \\      .Some(c - '0')
+          \\    } else if c >= 'a' and c <= 'f' {
+          \\      .Some(c - 'a' + 10)
+          \\    } else {
+          \\      .None
+          \\    }
+          \\
+          \\    // Prefer
+          \\    cond {
+          \\      c >= '0' and c <= '9' => .Some(c - '0'),
+          \\      c >= 'a' and c <= 'f' => .Some(c - 'a' + 10),
+          \\      _ => .None,
+          \\    }
+          \\
+          \\The rewrite only fires on a value-dispatch chain: it must end in a
+          \\plain `else` (so the `cond` is total, with a `_` arm), have at least
+          \\one `else if` (a 3+ arm `cond`), and every branch must be a single
+          \\value expression. A two-way `if`/`else`, an `if` without a final
+          \\`else`, and imperative chains — branches with multiple statements or
+          \\an early `break`/`return` — are left alone, since those read fine as
+          \\`if`/`else if` and would not be pure `cond` arms.
+        ,
+      },
+    ),
+    "unused-contract-function" => .Some(
+      .{
+        brief: "this function looks like the text or the equality of its type, and is neither",
+        detailed:
+          \\A type says how it is printed with a function `to_string` in its own file,
+          \\and how it is compared with `eq`. Only one that takes and returns what the
+          \\contract asks for counts. Any other one is just a function of that name,
+          \\and the compiler goes by the parts of the value:
+          \\
+          \\    // Avoid: `println(user)` shows all fields
+          \\    fn to_string(u: User, indent: Int) String { ... }
+          \\
+          \\    // Prefer: another name for another function
+          \\    fn indented(u: User, indent: Int) String { ... }
+          \\    fn to_string(u: User) String { u.indented(0) }
+        ,
+      },
+    ),
+    _ => .None,
+  }
+}

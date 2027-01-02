@@ -1,0 +1,11 @@
+fn g(pair: ((Int, Int), Int)) Int {
+  case pair {
+    ((a, b), c) => a + b + c,
+  }
+}
+inner: (Int, Int) = (1, 2)
+outer: ((Int, Int), Int) = (inner, 3)
+r := g(outer)
+if r != 6 {
+  error("mismatch")
+}

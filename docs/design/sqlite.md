@@ -95,5 +95,5 @@ the example was not tried with it yet. On Linux, the SQLite of the system needs 
 
 ## Tests
 
-`tools/native/sqlite_check.py` runs them, and puts mistakes into the module, which they have to notice. With `:memory:` and with a file: all kinds of values there and back, null, text with a zero byte, constraint errors, a rollback after `.Err` and after an error, nested transactions, and
+`tools/checks/native/sqlite_check.py` runs them, and puts mistakes into the module, which they have to notice. With `:memory:` and with a file: all kinds of values there and back, null, text with a zero byte, constraint errors, a rollback after `.Err` and after an error, nested transactions, and
 two tasks whose transactions wait in the middle. For the part of an app that uses it, a record of functions like `Users` in [web.md](web.md) can be replaced in tests.

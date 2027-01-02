@@ -1,0 +1,7 @@
+pub type First = .{ n: Int }
+
+pub fn first(n: Int) First { .{ n } }
+
+pub fn more(f: First) First { .{ n: f.n + 1 } }
+
+pub fn shown(f: First) String { "first ${f.n}" }

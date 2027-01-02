@@ -1,0 +1,541 @@
+//! Final closure conversion pass.
+//!
+//! Walks optimized ANF, computes the explicit capture set for every hoisted
+//! closure function, and rewrites hoisted bodies so captured outer locals become
+//! explicit leading capture params with rewritten LocalIds.
+//!
+//! Capture ordering: matches the free_vars order in AMakeClosure exactly.
+//! Construction sites and hoisted function ABIs are in agreement by construction.
+
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom}
+use compiler.anf_analysis.{ClosureSite, closure_sites}
+use compiler.backend.local_monos.{collect_pattern_monos, resolve_local_mono}
+use compiler.backend.prepared_ir.{CaptureParam}
+use compiler.core_ir.{CorePattern, LocalId, Param}
+use compiler.mono_type.{MonoType}
+use compiler.parts
+use compiler.resolver.{ResolvedEnv}
+
+pub type ClosureConversion = .{ anf: AnfModule, captures: Dict<Int, Vector<CaptureParam>> }
+
+// convert_closures performs the backend-facing closure ABI rewrite.
+//
+// It computes capture metadata and rewrites hoisted function bodies so captured
+// locals are explicit leading parameters with fresh LocalIds. The rewritten ANF
+// and capture metadata must travel together.
+//
+// A closure that only passes a variable through to a closure nested inside it
+// has no declaration for that variable; its own capture list is the sole record
+// of the type. So a capturing closure is processed only after a function that
+// creates it. The order of anf.functions says nothing about nesting.
+pub fn convert_closures(anf: AnfModule, env: ResolvedEnv) ClosureConversion {
+  sites := parts.map(anf.functions, fn(func) { closure_sites(func.body) })
+  capturing: Dict<Int, Bool> = Dict.new()
+
+  for func_sites in sites {
+    for site in func_sites {
+      if site.free_vars.len() > 0 {
+        capturing[site.func_id.id] = true
+      }
+    }
+  }
+
+  // The queue starts with every function whose own captures need no resolving,
+  // and grows with each capturing closure once its capture types are recorded.
+  index_of: Dict<Int, Int> = Dict.new()
+  queue: Vector<Int> = []
+
+  for func, i in anf.functions {
+    index_of[func.func_id.id] = i
+
+    if !capturing.has(func.func_id.id) {
+      queue = .append(i)
+    }
+  }
+
+  state := ConversionState.{ captures: Dict.new(), next_local: max_local_id_module(anf) + 1 }
+  next := 0
+
+  for next < queue.len() {
+    func := anf.functions[queue[next]]
+    func_sites := sites[queue[next]]
+    known: Dict<Int, MonoType> = Dict.new()
+
+    if func_sites.any(fn(site) { site.free_vars.len() > 0 }) {
+      known = own_capture_monos(func, state.captures)
+      known = collect_pattern_monos(func.body, func, env, anf.global_monos, known)
+    }
+
+    for site in func_sites {
+      fid := site.func_id.id
+      first_site := !state.captures.has(fid)
+      state = record_captures(site, func, known, state)
+
+      if first_site and capturing.has(fid) {
+        case index_of[fid] {
+          .Some(i) => queue = .append(i),
+          .None => {},
+        }
+      }
+    }
+
+    next = .inc()
+  }
+
+  .{ anf: rewrite_module(anf, state.captures), captures: state.captures }
+}
+
+type ConversionState = .{ captures: Dict<Int, Vector<CaptureParam>>, next_local: Int }
+
+// Types of the captures `func` itself receives, keyed by the outer locals its
+// body still names at this point.
+fn own_capture_monos(func: AnfFunctionDef, captures: Dict<Int, Vector<CaptureParam>>) Dict<
+  Int,
+  MonoType,
+> {
+  out: Dict<Int, MonoType> = Dict.new()
+
+  for cap in captures.get(func.func_id.id).unwrap_or([]) {
+    out[cap.local_id.id] = cap.ty
+  }
+
+  out
+}
+
+// `known` types the captures and pattern-bound locals of `func`, the function
+// that creates the closure; every other local is declared in `func`.
+fn record_captures(
+  site: ClosureSite,
+  func: AnfFunctionDef,
+  known: Dict<Int, MonoType>,
+  state: ConversionState,
+) ConversionState {
+  params: Vector<CaptureParam> = []
+  next_local := state.next_local
+
+  for fv in site.free_vars {
+    params = .append(
+      CaptureParam.{
+        local_id: fv,
+        param_local: .{ id: next_local },
+        ty: case known[fv.id] {
+          .Some(ty) => ty,
+          .None => resolve_local_mono(func, fv),
+        },
+      },
+    )
+    next_local = .inc()
+  }
+
+  case state.captures[site.func_id.id] {
+    .None => {
+      state.captures[site.func_id.id] = params
+      .{ captures: state.captures, next_local }
+    },
+    .Some(existing) => {
+      if !capture_params_eq(existing, params) {
+        error("convert_closures: inconsistent capture layout for F${site.func_id.id}")
+      }
+
+      state
+    },
+  }
+}
+
+fn rewrite_module(anf: AnfModule, captures: Dict<Int, Vector<CaptureParam>>) AnfModule {
+  anf.functions = parts.map(anf.functions, fn(func) { rewrite_func(func, captures) })
+  anf
+}
+
+fn rewrite_func(func: AnfFunctionDef, captures: Dict<Int, Vector<CaptureParam>>) AnfFunctionDef {
+  case captures[func.func_id.id] {
+    .None => func,
+    .Some(cap_params) => {
+      rename: Dict<Int, LocalId> = Dict.new()
+      cap_declared: Vector<Param> = []
+
+      for cap in cap_params {
+        rename[cap.local_id.id] = cap.param_local
+        cap_declared = .append(Param.{ local: cap.param_local, ty: cap.ty })
+      }
+
+      .{
+        func_id: func.func_id,
+        name: func.name,
+        is_init: func.is_init,
+        params: cap_declared.concat(func.params),
+        op_result_mono: func.op_result_mono,
+        body: rewrite_expr(func.body, rename),
+        return_ty: func.return_ty,
+      }
+    },
+  }
+}
+
+fn rewrite_expr(expr: AnfExpr, rename: Dict<Int, LocalId>) AnfExpr {
+  case expr {
+    .Let(local, op, sp, body) => .Let(local, rewrite_op(op, rename), sp, rewrite_expr(body, rename)),
+    .Atom(atom) => .Atom(rewrite_atom(atom, rename)),
+    .Return(atom) => .Return(rewrite_atom_opt(atom, rename)),
+    .Break(atom) => .Break(rewrite_atom_opt(atom, rename)),
+    .Continue => .Continue,
+  }
+}
+
+fn rewrite_op(op: AnfOp, rename: Dict<Int, LocalId>) AnfOp {
+  case op {
+    .ACall(callee, args) => .ACall(
+      rewrite_atom(callee, rename),
+      collect arg in args {
+        rewrite_atom(arg, rename)
+      },
+    ),
+    .AIf(cond_e, then_e, else_e) => .AIf(
+      rewrite_atom(cond_e, rename),
+      rewrite_expr(then_e, rename),
+      rewrite_expr(else_e, rename),
+    ),
+    .AMatch(scrutinee, arms) => .AMatch(
+      rewrite_atom(scrutinee, rename),
+      collect arm in arms {
+        AnfMatchArm.{ pattern: arm.pattern, body: rewrite_expr(arm.body, rename) }
+      },
+    ),
+    .ALoop(body) => .ALoop(rewrite_expr(body, rename)),
+    .ABinOp(bop, lhs, rhs, kind) => .ABinOp(
+      bop,
+      rewrite_atom(lhs, rename),
+      rewrite_atom(rhs, rename),
+      kind,
+    ),
+    .AUnOp(uop, atom, kind) => .AUnOp(uop, rewrite_atom(atom, rename), kind),
+    .AMakeClosure(fid, free_vars) => .AMakeClosure(
+      fid,
+      collect fv in free_vars {
+        rewrite_local(fv, rename)
+      },
+    ),
+    .ARecord(tid, fields) => .ARecord(
+      tid,
+      collect field in fields {
+        FieldAtom.{ field: field.field, value: rewrite_atom(field.value, rename) }
+      },
+    ),
+    .ARecordGet(target, fid, tid) => .ARecordGet(rewrite_atom(target, rename), fid, tid),
+    .ARecordUpdate(base, fid, value, tid) => .ARecordUpdate(
+      rewrite_atom(base, rename),
+      fid,
+      rewrite_atom(value, rename),
+      tid,
+    ),
+    .AVariant(tid, vid, args) => .AVariant(
+      tid,
+      vid,
+      collect arg in args {
+        rewrite_atom(arg, rename)
+      },
+    ),
+    .AArrayLit(items) => .AArrayLit(
+      collect item in items {
+        rewrite_atom(item, rename)
+      },
+    ),
+    .AIndex(base, index, kind, mono) => .AIndex(
+      rewrite_atom(base, rename),
+      rewrite_atom(index, rename),
+      kind,
+      mono,
+    ),
+    .AInit(atom) => .AInit(rewrite_atom(atom, rename)),
+    .AAssign(target, atom) => .AAssign(rewrite_local(target, rename), rewrite_atom(atom, rename)),
+    .AGlobalSet(gid, atom) => .AGlobalSet(gid, rewrite_atom(atom, rename)),
+    .ADefer(body) => .ADefer(rewrite_expr(body, rename)),
+    .AWrapAnyref(atom, mono) => .AWrapAnyref(rewrite_atom(atom, rename), mono),
+    .AUnwrapAnyref(atom, mono) => .AUnwrapAnyref(rewrite_atom(atom, rename), mono),
+  }
+}
+
+fn rewrite_local(local: LocalId, rename: Dict<Int, LocalId>) LocalId {
+  case rename[local.id] {
+    .Some(new_lid) => new_lid,
+    .None => local,
+  }
+}
+
+fn rewrite_atom(atom: Atom, rename: Dict<Int, LocalId>) Atom {
+  case atom {
+    .ALocal(lid) => .ALocal(rewrite_local(lid, rename)),
+    _ => atom,
+  }
+}
+
+fn rewrite_atom_opt(atom: Atom?, rename: Dict<Int, LocalId>) Atom? {
+  case atom {
+    .Some(a) => .Some(rewrite_atom(a, rename)),
+    .None => .None,
+  }
+}
+
+fn capture_params_eq(a: Vector<CaptureParam>, b: Vector<CaptureParam>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+
+  for cap, i in a {
+    other := b[i]
+
+    if cap.local_id.id != other.local_id.id {
+      return false
+    }
+
+    if !mono_eq(cap.ty, other.ty) {
+      return false
+    }
+  }
+
+  true
+}
+
+fn max_local_id_module(anf: AnfModule) Int {
+  parts.map(anf.functions, max_local_id_func).fold(-1, max_int)
+}
+
+fn max_local_id_func(func: AnfFunctionDef) Int {
+  max_id := -1
+
+  for p in func.params {
+    max_id = max_int(max_id, p.local.id)
+  }
+
+  for lid in func.op_result_mono.keys() {
+    max_id = max_int(max_id, lid)
+  }
+
+  max_int(max_id, max_local_id_expr(func.body))
+}
+
+fn max_local_id_expr(expr: AnfExpr) Int {
+  cur := expr
+  max_id := -1
+  done := false
+
+  for !done {
+    case cur {
+      .Let(local, op, _, body) => {
+        max_id = max_int(max_id, max_int(local.id, max_local_id_op(op)))
+        cur = body
+      },
+      .Atom(atom) => {
+        max_id = max_int(max_id, max_local_id_atom(atom))
+        done = true
+      },
+      .Return(atom) => {
+        max_id = max_int(max_id, max_local_id_atom_opt(atom))
+        done = true
+      },
+      .Break(atom) => {
+        max_id = max_int(max_id, max_local_id_atom_opt(atom))
+        done = true
+      },
+      .Continue => done = true,
+    }
+  }
+
+  max_id
+}
+
+// Spine walked iteratively in max_local_id_expr; this recurses only into the
+// branch bodies of control-flow ops, mirroring the other backend walks.
+fn max_local_id_op(op: AnfOp) Int {
+  case op {
+    .ACall(callee, args) => max_int(max_local_id_atom(callee), max_local_id_atoms(args)),
+    .AIf(cond_e, then_e, else_e) => max_int(
+      max_local_id_atom(cond_e),
+      max_int(max_local_id_expr(then_e), max_local_id_expr(else_e)),
+    ),
+    .AMatch(scrutinee, arms) => {
+      m := max_local_id_atom(scrutinee)
+
+      for arm in arms {
+        m = max_int(m, max_int(max_local_id_pattern(arm.pattern), max_local_id_expr(arm.body)))
+      }
+
+      m
+    },
+    .ALoop(body) => max_local_id_expr(body),
+    .ABinOp(_, lhs, rhs, _) => max_int(max_local_id_atom(lhs), max_local_id_atom(rhs)),
+    .AUnOp(_, atom, _) => max_local_id_atom(atom),
+    .AMakeClosure(_, free_vars) => {
+      m := -1
+
+      for lid in free_vars {
+        m = max_int(m, lid.id)
+      }
+
+      m
+    },
+    .ARecord(_, fields) => {
+      m := -1
+
+      for field in fields {
+        m = max_int(m, max_local_id_atom(field.value))
+      }
+
+      m
+    },
+    .ARecordGet(target, _, _) => max_local_id_atom(target),
+    .ARecordUpdate(base, _, value, _) => max_int(max_local_id_atom(base), max_local_id_atom(value)),
+    .AVariant(_, _, args) => max_local_id_atoms(args),
+    .AArrayLit(items) => max_local_id_atoms(items),
+    .AIndex(base, index, _, _) => max_int(max_local_id_atom(base), max_local_id_atom(index)),
+    .AInit(atom) => max_local_id_atom(atom),
+    .AAssign(target, atom) => max_int(target.id, max_local_id_atom(atom)),
+    .AGlobalSet(_, atom) => max_local_id_atom(atom),
+    .ADefer(body) => max_local_id_expr(body),
+    .AWrapAnyref(atom, _) => max_local_id_atom(atom),
+    .AUnwrapAnyref(atom, _) => max_local_id_atom(atom),
+  }
+}
+
+fn max_local_id_atoms(atoms: Vector<Atom>) Int {
+  max_id := -1
+
+  for atom in atoms {
+    max_id = max_int(max_id, max_local_id_atom(atom))
+  }
+
+  max_id
+}
+
+fn max_local_id_atom(atom: Atom) Int {
+  case atom {
+    .ALocal(lid) => lid.id,
+    _ => -1,
+  }
+}
+
+fn max_local_id_atom_opt(atom: Atom?) Int {
+  case atom {
+    .Some(a) => max_local_id_atom(a),
+    .None => -1,
+  }
+}
+
+fn max_local_id_pattern(pattern: CorePattern) Int {
+  case pattern {
+    .Var(lid) => lid.id,
+    .Variant(_, _, fields) => {
+      max_id := -1
+
+      for field in fields {
+        max_id = max_int(max_id, max_local_id_pattern(field))
+      }
+
+      max_id
+    },
+    .AnyOf(alternatives) => max_local_id_pattern(alternatives[0]),
+    .Wildcard => -1,
+    .LitInt(_) => -1,
+    .LitBool(_) => -1,
+    .LitStr(_) => -1,
+  }
+}
+
+fn max_int(a: Int, b: Int) Int {
+  if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+fn mono_eq(a: MonoType, b: MonoType) Bool {
+  case a {
+    .Int => case b {
+      .Int => true,
+      _ => false,
+    },
+    .Float => case b {
+      .Float => true,
+      _ => false,
+    },
+    .Bool => case b {
+      .Bool => true,
+      _ => false,
+    },
+    .Byte => case b {
+      .Byte => true,
+      _ => false,
+    },
+    .String => case b {
+      .String => true,
+      _ => false,
+    },
+    .Void => case b {
+      .Void => true,
+      _ => false,
+    },
+    .Anyref_ => case b {
+      .Anyref_ => true,
+      _ => false,
+    },
+    .Var(name_a) => case b {
+      .Var(name_b) => name_a == name_b,
+      _ => false,
+    },
+    .Named(tid_a, args_a) => case b {
+      .Named(tid_b, args_b) => tid_a.id == tid_b.id and mono_vec_eq(args_a, args_b),
+      _ => false,
+    },
+    .Vector(inner_a) => case b {
+      .Vector(inner_b) => mono_eq(inner_a, inner_b),
+      _ => false,
+    },
+    .Dict(ka, va) => case b {
+      .Dict(kb, vb) => mono_eq(ka, kb) and mono_eq(va, vb),
+      _ => false,
+    },
+    .Function(pa, ra) => case b {
+      .Function(pb, rb) => mono_vec_eq(pa, pb) and mono_eq(ra, rb),
+      _ => false,
+    },
+    .Optional(inner_a) => case b {
+      .Optional(inner_b) => mono_eq(inner_a, inner_b),
+      _ => false,
+    },
+    .ExternRef(tid_a) => case b {
+      .ExternRef(tid_b) => tid_a.id == tid_b.id,
+      _ => false,
+    },
+    .Result(ok_a, err_a) => case b {
+      .Result(ok_b, err_b) => mono_eq(ok_a, ok_b) and mono_eq(err_a, err_b),
+      _ => false,
+    },
+    .MetaVar(id_a) => case b {
+      .MetaVar(id_b) => id_a == id_b,
+      _ => false,
+    },
+    .Never => case b {
+      .Never => true,
+      _ => false,
+    },
+    .ErrorType => case b {
+      .ErrorType => true,
+      _ => false,
+    },
+  }
+}
+
+fn mono_vec_eq(a: Vector<MonoType>, b: Vector<MonoType>) Bool {
+  if a.len() != b.len() {
+    return false
+  }
+
+  for item, i in a {
+    if !mono_eq(item, b[i]) {
+      return false
+    }
+  }
+
+  true
+}

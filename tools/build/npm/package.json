@@ -1,0 +1,19 @@
+{
+  "name": "@twinkle-lang/twinkle",
+  "version": "0.24.0",
+  "description": "Twinkle — a statically typed language with immutable values, for WebAssembly GC and native programs. CLI (twk) plus an embeddable compile/run library.",
+  "type": "module",
+  "bin": { "twk": "node.mjs" },
+  "exports": {
+    ".": "./index.mjs",
+    "./web": "./web.mjs",
+    "./runtime.mjs": "./runtime.mjs",
+    "./node_host.mjs": "./node_host.mjs",
+    "./boot.wasm": "./boot.wasm"
+  },
+  "files": ["node.mjs", "index.mjs", "web.mjs", "runtime.mjs", "bridge_bytes.mjs", "node_host.mjs", "node_net.mjs", "write_all.mjs", "http_client.mjs", "test_process.mjs", "test_limits.mjs", "boot.wasm", "renderer.wasm", "README.md"],
+  "engines": { "node": ">=22" },
+  "license": "MIT",
+  "publishConfig": { "access": "public" },
+  "repository": { "type": "git", "url": "git+https://github.com/curist/twinkle.git" }
+}

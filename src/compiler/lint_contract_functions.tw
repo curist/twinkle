@@ -1,0 +1,41 @@
+//! Finds functions called `to_string` or `eq` that look as if they say how a type is printed or compared, and do not:
+//! they take or return something else than `Stringify` or `Eq` asks for. The compiler then goes by the parts of the
+//! value, without a word.
+
+use compiler.ast.{FunctionDecl}
+use compiler.equality.{is_eq_signature}
+use compiler.lint_finding.{LintFinding}
+use compiler.made_text.{is_shown_by_parts, is_text_signature}
+use compiler.resolver.{FunctionSig, ResolvedEnv}
+
+/// What `decl` is missing to be the function of its contract.
+pub fn lint_contract_function(decl: FunctionDecl, env: ResolvedEnv) Vector<LintFinding> {
+  case env.functions[decl.name] {
+    .Some(sig) => finding(decl, sig, env)
+      .map(fn(f) {
+        [f]
+      })
+      .unwrap_or([]),
+    .None => [],
+  }
+}
+
+fn finding(decl: FunctionDecl, sig: FunctionSig, env: ResolvedEnv) LintFinding? {
+  ty := try sig.params.first()
+  tid := case ty {
+    .Named(tid, _) => tid,
+    _ => return .None,
+  }
+
+  if !env.own_types.any(fn(at) { env.types[at].id == tid }) {
+    return .None
+  }
+
+  name := env.ty_to_string_env(ty)
+  message := cond {
+    decl.name == "to_string" and is_shown_by_parts(env, tid) and !is_text_signature(sig, ty) => "this is not the text of `${name}`: `Stringify` asks for a `to_string` that takes only the value and returns `String`",
+    decl.name == "eq" and !is_eq_signature(sig, ty) => "`==` of `${name}` does not use this: `Eq` asks for an `eq` that takes two of them and returns `Bool`",
+    _ => return .None,
+  }
+  .Some(.{ span: decl.name_span, message, rule: "unused-contract-function", edits: [] })
+}

@@ -1,0 +1,146 @@
+//! Shared escape-sequence decoding for string and character literals.
+//!
+//! Single source of truth for what `\n`, `\xNN`, `\u{...}`, and the other
+//! escapes mean. Three call sites share it: the string unescaper
+//! (`unescape_string`), the character-literal validator, and the
+//! character-literal value decoder (`parse_char_literal`). All of them report
+//! `error` as a diagnostic; raw and multiline strings never call this decoder.
+// Outcome of decoding one escape body (the characters after a backslash).
+// `error` is empty on success. `consumed` counts the body characters (not the
+// backslash): on success they are the decoded escape, on error the malformed
+// sequence that the diagnostic covers.
+pub type EscapeResult = .{ code: Int, consumed: Int, error: String }
+
+fn decoded(code: Int, consumed: Int) EscapeResult {
+  .{ code, consumed, error: "" }
+}
+
+fn invalid(error: String, consumed: Int) EscapeResult {
+  .{ code: 0, consumed, error }
+}
+
+pub fn hex_digit_value(ch: Byte) Int {
+  cond {
+    ch >= '0' and ch <= '9' => ch - '0',
+    ch >= 'A' and ch <= 'F' => ch - 'A' + 10,
+    ch >= 'a' and ch <= 'f' => ch - 'a' + 10,
+    _ => -1,
+  }
+}
+
+// Code point for a single-character escape, or -1 if `ch` does not name one.
+fn simple_escape_code(ch: Byte) Int {
+  case ch {
+    'n' => 10,
+    't' => 9,
+    'r' => 13,
+    'b' => 8,
+    'f' => 12,
+    'v' => 11,
+    'a' => 7,
+    '\\' => 92,
+    '"' => 34,
+    '\'' => 39,
+    '$' => 36,
+    '0' => 0,
+    'e' => 27,
+    _ => -1,
+  }
+}
+
+// Decode the escape body beginning at `s[start]` — the character immediately
+// following a backslash.
+pub fn decode_escape(s: String, start: Int) EscapeResult {
+  if start >= s.len() {
+    return invalid("incomplete escape sequence", 0)
+  }
+
+  c := s[start]
+  simple := simple_escape_code(c)
+
+  cond {
+    simple >= 0 => decoded(simple, 1),
+    c == 'x' => decode_hex_escape(s, start),
+    c == 'u' => decode_unicode_escape(s, start),
+    _ => invalid(
+      "unknown character escape; supported escapes are \\n, \\t, \\r, \\b, \\f, \\v, \\a, \\\\, \\', \\\", \\$, \\0, \\e, \\xNN, and \\u{...}",
+      1,
+    ),
+  }
+}
+
+fn decode_hex_escape(s: String, start: Int) EscapeResult {
+  if start + 2 >= s.len() {
+    remaining := s.len() - start
+    return invalid(
+      "hex character escape must be written as \\xNN with two hex digits",
+      if remaining > 3 {
+        3
+      } else {
+        remaining
+      },
+    )
+  }
+
+  hi := hex_digit_value(s[start + 1])
+  lo := hex_digit_value(s[start + 2])
+
+  if hi < 0 or lo < 0 {
+    return invalid("hex character escape must use two hex digits", 3)
+  }
+
+  value := hi * 16 + lo
+
+  if value > 0x7F {
+    return invalid("hex character escape must be ASCII-only (00..7F)", 3)
+  }
+
+  decoded(value, 3)
+}
+
+fn decode_unicode_escape(s: String, start: Int) EscapeResult {
+  if start + 1 >= s.len() or s[start + 1] != '{' {
+    return invalid(
+      "Unicode character escape must use braces: \\u{...}",
+      if start + 1 < s.len() {
+        2
+      } else {
+        1
+      },
+    )
+  }
+
+  i := start + 2
+  code := 0
+  digits := 0
+
+  for i < s.len() and s[i] != '}' {
+    d := hex_digit_value(s[i])
+
+    if d < 0 {
+      return invalid("Unicode character escape contains a non-hex digit", i - start + 1)
+    }
+
+    if digits == 6 {
+      return invalid("Unicode character escape may contain at most six hex digits", i - start + 1)
+    }
+
+    code = code * 16 + d
+    digits = .inc()
+    i = .inc()
+  }
+
+  cond {
+    i >= s.len() => invalid("Unicode character escape is missing closing '}'", i - start),
+    digits == 0 => invalid("Unicode character escape needs at least one hex digit", i - start + 1),
+    code >= 0xD800 and code <= 0xDFFF => invalid(
+      "Unicode character escape cannot be a surrogate code point",
+      i - start + 1,
+    ),
+    code > 0x10FFFF => invalid(
+      "Unicode character escape is outside the valid Unicode range",
+      i - start + 1,
+    ),
+    _ => decoded(code, i - start + 1),
+  }
+}

@@ -1,0 +1,1234 @@
+//! Wasm layout types and the central `layout_of` function.
+//!
+//! Every concrete MonoType maps to exactly one WasmLayout.
+//! This is the single source of truth — no shadow metadata.
+
+use compiler.backend.repr_policy.{ElemRepr}
+use compiler.builtin_refs.{is_unfold_step}
+use compiler.codegen.wasm_ir.{ValType}
+use compiler.core_ir.{FieldId, VariantId}
+use compiler.elem_family.{elem_family_of}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.resolver.{
+  ResolvedEnv, ResolvedTypeDef, ResolvedTypeParam, ResolvedVariant, plain_field,
+  plain_resolved_type_params,
+}
+use compiler.symbol_names.{type_name}
+use compiler.type_util.{field_types, subst_type_params}
+
+// ── Wasm value type (simplified for layout) ─────────────────────────
+pub type WasmValType = { WI32, WI64, WF64, WAnyref, WExternref, WNullableExternref }
+
+// ── Layout types ────────────────────────────────────────────────────
+pub type WasmLayout = {
+  Scalar(WasmValType),
+  Record(WasmRecordLayout),
+  Sum(WasmSumLayout),
+  Closure(WasmClosureLayout),
+  Vector_(WasmLayout),
+  // A vector that is unboxed because of its type, by the name of its struct.
+  TypedVector_(String),
+  Dict_(WasmLayout, WasmLayout),
+  Iterator_(WasmIteratorLayout),
+  Cell_(WasmLayout),
+}
+
+pub type WasmRecordLayout = .{ type_id: TypeId, sym: String, fields: Vector<WasmFieldLayout> }
+
+pub type WasmFieldLayout = .{ field_id: FieldId, name: String, val_type: ValType }
+
+pub type WasmSumLayout = .{
+  type_id: TypeId,
+  sym: String,
+  tag_type: ValType,
+  variants: Vector<WasmVariantLayout>,
+}
+
+/// A variant and the struct that holds its values. The tag is field 0, the payload follows.
+///
+/// If two or more variants have a payload, each of them has a struct of its own, a subtype of
+/// the struct of the enum. The others are values of the struct of the enum itself. A single
+/// payload is part of the struct of the enum: reading it then needs no cast, and only the
+/// variants without a payload carry its unused fields. Those are shared constants.
+pub type WasmVariantLayout = .{
+  variant_id: VariantId,
+  name: String,
+  payload_types: Vector<ValType>,
+  struct_sym: String,
+}
+
+/// The payload of one variant, before it is known which structs the enum has.
+type VariantPayload = .{ name: String, types: Vector<ValType> }
+
+pub type WasmClosureLayout = .{
+  closure_sym: String,
+  universal_func_type_sym: String,
+  env_sym: String,
+  typed_func_type_sym: String,
+  param_types: Vector<ValType>,
+  result_types: Vector<ValType>,
+}
+
+/// An iterator. There are only a few types of them, by what the function in it that advances
+/// iterators gives for a value (see `emit/iterators.tw`): a number, or any reference. If it were
+/// the type of the value, a record with an iterator of such records would form a cycle with the
+/// type of that function, and a type in a cycle is not the one that the function is declared with.
+pub type WasmIteratorLayout = .{
+  sym: String,
+  advance_sym: String,
+  given_type: ValType,
+  value_type: ValType,
+}
+
+// ── mono_to_key ─────────────────────────────────────────────────────
+// Identifies a type within one run of the compiler: no two types share a key. It has the numbers
+// of types in it, so it must not get into the output. Names are made by `symbol_names`.
+pub fn mono_to_key(ty: MonoType) String {
+  case ty {
+    .Int => "i64",
+    .Float => "f64",
+    .Bool => "i32",
+    .Byte => "i32b",
+    .String => "str",
+    .Void => "void",
+    .Anyref_ => "anyref",
+    .ExternRef(tid) => "ext${tid.id}",
+    .Never => "never",
+    .Named(tid, args) => {
+      base := "t${tid.id}"
+
+      if args.len() == 0 {
+        return base
+      }
+
+      parts := collect a in args {
+        mono_to_key(a)
+      }
+      "${base}_${parts.join("_")}"
+    },
+    .Vector(elem) => "vec_${mono_to_key(elem)}",
+    .Dict(k, v) => "dict_${mono_to_key(k)}_${mono_to_key(v)}",
+    .Function(params, ret) => {
+      parts := collect p in params {
+        mono_to_key(p)
+      }
+
+      // With the count, a parameter of function type cannot be read as two parameters.
+      "fn${params.len()}_${parts.append(mono_to_key(ret)).join("_")}"
+    },
+    .Optional(inner) => "opt_${mono_to_key(inner)}",
+    .Result(ok, err) => "res_${mono_to_key(ok)}_${mono_to_key(err)}",
+    .Var(name) => "var_${name}",
+    .MetaVar(id) => "meta_${id}",
+    .ErrorType => "error",
+  }
+}
+
+/// The name of the Wasm struct for a record or an enum. Layouts and the exported helpers of a
+/// library agree on it.
+pub fn nominal_struct_sym(ty: MonoType, env: ResolvedEnv) String {
+  "$${type_name(ty, env)}"
+}
+
+/// Identifies a record towards the host of a library, in the names of the exported
+/// helpers that read and build it. Records of two modules can have the same name.
+pub fn lib_record_id(struct_sym: String) String {
+  struct_sym.slice(1, struct_sym.len())
+}
+
+// ── layout_of ───────────────────────────────────────────────────────
+pub fn layout_of(ty: MonoType, env: ResolvedEnv) WasmLayout {
+  case ty {
+    .Int => .Scalar(.WI64),
+    .Float => .Scalar(.WF64),
+    .Bool => .Scalar(.WI32),
+    .Byte => .Scalar(.WI32),
+    .Void => .Scalar(.WAnyref),
+    .Anyref_ => .Scalar(.WAnyref),
+    .ExternRef(_) => .Scalar(.WExternref),
+    .String => .Scalar(.WAnyref),
+    .Never => error("layout_of called on Never — must be handled as unreachable"),
+    .Named(tid, args) => layout_of_named(tid, args, env),
+    .Vector(elem) => case elem_family_of(ty) {
+      .Some(fam) => .TypedVector_(fam.pvec_type),
+      .None => .Vector_(layout_hint_of(elem, env)),
+    },
+    .Dict(k, v) => .Dict_(layout_hint_of(k, env), layout_hint_of(v, env)),
+    .Function(params, ret) => layout_of_function(params, ret, env),
+    .Optional(inner) => layout_of_optional(inner, env),
+    .Result(ok, err) => layout_of_result(ok, err, env),
+    .Var(_) => error("layout_of called on Var — must be monomorphized"),
+    .MetaVar(_) => error("layout_of called on MetaVar — must be resolved"),
+    .ErrorType => error("layout_of called on ErrorType"),
+  }
+}
+
+fn layout_hint_of(ty: MonoType, env: ResolvedEnv) WasmLayout {
+  case val_type_of_mono(ty, env) {
+    .I32 => .Scalar(.WI32),
+    .I64 => .Scalar(.WI64),
+    .F64 => .Scalar(.WF64),
+    _ => .Scalar(.WAnyref),
+  }
+}
+
+fn is_task_type(env: ResolvedEnv, tid: TypeId) Bool {
+  case env.type_index["Task"] {
+    .Some(idx) => env.types[idx].id.id == tid.id,
+    .None => false,
+  }
+}
+
+fn is_channel_type(env: ResolvedEnv, tid: TypeId) Bool {
+  case env.type_index["Channel"] {
+    .Some(idx) => env.types[idx].id.id == tid.id,
+    .None => false,
+  }
+}
+
+fn is_cell_type(env: ResolvedEnv, tid: TypeId) Bool {
+  case env.type_index["Cell"] {
+    .Some(idx) => env.types[idx].id.id == tid.id,
+    .None => false,
+  }
+}
+
+fn is_iterator_type(env: ResolvedEnv, tid: TypeId) Bool {
+  case env.type_index["Iterator"] {
+    .Some(idx) => env.types[idx].id.id == tid.id,
+    .None => false,
+  }
+}
+
+fn layout_of_iterator(args: Vector<MonoType>, env: ResolvedEnv) WasmIteratorLayout {
+  value_type := val_type_of_mono(args[0], env)
+  (given_type, key) := case value_type {
+    .I32 => (value_type, "i32"),
+    .I64 => (value_type, "i64"),
+    .F64 => (value_type, "f64"),
+    .Ref(_, .Extern) => (value_type, "extern"),
+    _ => (ValType.Anyref, "ref"),
+  }
+  .{ sym: "$Iterator_${key}", advance_sym: "$advance_${key}", given_type, value_type }
+}
+
+fn layout_of_named(tid: TypeId, args: Vector<MonoType>, env: ResolvedEnv) WasmLayout {
+  if is_cell_type(env, tid) {
+    inner := if args.len() > 0 {
+      args[0]
+    } else {
+      MonoType.Void
+    }
+
+    return .Cell_(layout_hint_of(inner, env))
+  }
+
+  if is_iterator_type(env, tid) {
+    return .Iterator_(layout_of_iterator(args, env))
+  }
+
+  // Task<T> and Channel<T> are opaque GC references to runtime handle structs.
+  // Layout stays Scalar(.WAnyref) for boxing/unboxing purposes (identity boxing
+  // since they are already GC refs).
+  if is_task_type(env, tid) or is_channel_type(env, tid) {
+    return .Scalar(.WAnyref)
+  }
+
+  entry := env.type_entry(tid)
+  def := case entry.def {
+    .Some(d) => d,
+    .None => case env.type_origins[tid.id] {
+      .Some(origin) => if origin == "@std.view::View" {
+        source_ty := if args.len() > 0 {
+          args[0]
+        } else {
+          MonoType.Void
+        }
+        view_def: ResolvedTypeDef = .Record(
+          "View",
+          plain_resolved_type_params(["C"]),
+          [plain_field("source", source_ty), plain_field("start", .Int), plain_field("count", .Int)],
+        )
+        view_def
+      } else {
+        error("layout_of_named: TypeId ${tid.id} has no definition")
+      },
+      .None => error("layout_of_named: TypeId ${tid.id} has no definition"),
+    },
+  }
+
+  case def {
+    .Record(name, type_params, fields) => {
+      if args.len() < type_params.len() {
+        error(
+          "layout_of_named: ${name} expected ${type_params.len()} type arg(s), got ${args.len()}",
+        )
+      }
+
+      sym := nominal_struct_sym(.Named(.{ id: tid.record_type_number() }, args), env)
+      field_layouts := collect f, i in fields {
+        // Substitute type params with concrete args
+        field_ty := subst_type_params(f.ty, type_params, args)
+        vt := val_type_of_mono(field_ty, env)
+        WasmFieldLayout.{ field_id: .{ id: i }, name: f.name, val_type: vt }
+      }
+      .Record(
+        WasmRecordLayout.{ type_id: .{ id: tid.record_type_number() }, sym, fields: field_layouts },
+      )
+    },
+    .Sum(name, type_params, variants) => {
+      if args.len() < type_params.len() {
+        error(
+          "layout_of_named: ${name} expected ${type_params.len()} type arg(s), got ${args.len()}",
+        )
+      }
+
+      layout_of_sum_def(tid, args, name, type_params, variants, env)
+    },
+    .Alias(name, type_params, target) => {
+      if args.len() < type_params.len() {
+        error(
+          "layout_of_named: ${name} expected ${type_params.len()} type arg(s), got ${args.len()}",
+        )
+      }
+
+      // Resolve alias and compute layout of the target
+      layout_of(subst_type_params(target, type_params, args), env)
+    },
+  }
+}
+
+fn layout_of_sum_def(
+  tid: TypeId,
+  args: Vector<MonoType>,
+  name: String,
+  type_params: Vector<ResolvedTypeParam>,
+  variants: Vector<ResolvedVariant>,
+  env: ResolvedEnv,
+) WasmLayout {
+  payloads := collect v in variants {
+    types := collect f in v.fields {
+      val_type_of_mono(subst_type_params(f, type_params, args), env)
+    }
+    VariantPayload.{ name: v.name, types }
+  }
+  .Sum(sum_layout(tid, nominal_struct_sym(.Named(tid, args), env), payloads))
+}
+
+fn sum_layout(type_id: TypeId, sym: String, payloads: Vector<VariantPayload>) WasmSumLayout {
+  with_payload := payloads.filter(fn(p) { p.types.len() > 0 }).len()
+  variants := collect p, i in payloads {
+    WasmVariantLayout.{
+      variant_id: .{ id: i },
+      name: p.name,
+      payload_types: p.types,
+      struct_sym: if with_payload > 1 and p.types.len() > 0 {
+        // With a dot, it would be the name of the record type of a variant with named fields.
+        "${sym}#${p.name}"
+      } else {
+        sym
+      },
+    }
+  }
+  .{ type_id, sym, tag_type: .I32, variants }
+}
+
+/// The field that holds the `i`th value of a variant's payload.
+pub fn payload_field(i: Int) Int {
+  i + 1
+}
+
+/// The variants whose struct is a subtype of the struct of the enum.
+pub fn own_struct_variants(sum: WasmSumLayout) Vector<WasmVariantLayout> {
+  sum.variants.filter(fn(v) { sum.has_own_struct(v) })
+}
+
+pub fn has_own_struct(sum: WasmSumLayout, variant: WasmVariantLayout) Bool {
+  variant.struct_sym != sum.sym
+}
+
+/// The payload fields of the struct of the enum itself.
+pub fn shared_payload_types(sum: WasmSumLayout) Vector<ValType> {
+  for v in sum.variants {
+    if v.payload_types.len() > 0 and !sum.has_own_struct(v) {
+      return v.payload_types
+    }
+  }
+
+  []
+}
+
+fn layout_of_optional(inner: MonoType, env: ResolvedEnv) WasmLayout {
+  // Option<ExternRef> → nullable externref (no struct wrapper)
+  case inner {
+    .ExternRef(_) => return .Scalar(.WNullableExternref),
+    _ => {},
+  }
+
+  .Sum(
+    sum_layout(
+      .{ id: -1 },
+      nominal_struct_sym(.Optional(inner), env),
+      [.{ name: "None", types: [] }, .{ name: "Some", types: [val_type_of_mono(inner, env)] }],
+    ),
+  )
+}
+
+fn layout_of_result(ok: MonoType, err: MonoType, env: ResolvedEnv) WasmLayout {
+  .Sum(
+    sum_layout(
+      .{ id: -1 },
+      nominal_struct_sym(.Result(ok, err), env),
+      [
+        .{ name: "Ok", types: [val_type_of_mono(ok, env)] },
+        .{ name: "Err", types: [val_type_of_mono(err, env)] },
+      ],
+    ),
+  )
+}
+
+fn layout_of_function(params: Vector<MonoType>, ret: MonoType, env: ResolvedEnv) WasmLayout {
+  param_types: Vector<ValType> = []
+  for p in params {
+    param_types = .concat(passed_types(p, env))
+  }
+  name := type_name(.Function(params, ret), env)
+  .Closure(
+    WasmClosureLayout.{
+      closure_sym: "$closure:${name}",
+      universal_func_type_sym: "rt_types__ClosureFunc",
+      env_sym: "rt_types__ClosureEnv",
+      typed_func_type_sym: "$call:${name}",
+      param_types,
+      result_types: result_types(ret, env),
+    },
+  )
+}
+
+// ── Values in parts ─────────────────────────────────────────────────
+//
+// Most types are one Wasm value everywhere. An option or result, or what the step function of an
+// iterator returns, is one, an object, only where it is stored or its type is erased. In a
+// variable, as a parameter and as the result of a function it is its parts: the tag, and the
+// payload of each variant that has one. The last part is the object, if the program has one
+// already, or null. With it, a value that comes out of a record and goes into another needs no
+// new object.
+//
+// The type alone decides this, so whoever calls a function, directly or through a function
+// value, knows its parameters and results.
+//
+// The fields of a record are a type of their own, see `mono_type.fields_type_id`. Such a value is the
+// parts of each field one after the other, and there is no object that belongs to it.
+//
+// Records, tuples and other enums stay whole. Most of them are stored soon, and then a value
+// in parts has to be put together again, perhaps more than once.
+/// Whether a value of the type is several Wasm values where it is not stored.
+pub fn travels_in_parts(ty: MonoType, env: ResolvedEnv) Bool {
+  case ty {
+    // This is one reference that can be null.
+    .Optional(.ExternRef(_)) => false,
+    .Optional(_) => true,
+    .Result(_, _) => true,
+    .Named(tid, args) => case env.lookup_type_def(tid) {
+      .Some(.Alias(_, type_params, target)) => travels_in_parts(
+        subst_type_params(target, type_params, args),
+        env,
+      ),
+      .Some(.Sum(_, _, _)) => is_unfold_step(env, tid),
+      .Some(.Record(_, _, _)) => ty.is_fields(),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The types of the parts: that of the tag, those of the payloads, variant by variant, and
+/// that of the object.
+pub fn part_types(sum: WasmSumLayout) Vector<ValType> {
+  out := [sum.tag_type]
+  for v in sum.variants {
+    out = .concat(v.payload_types)
+  }
+  out.append(.Ref(true, .Named(sum.sym)))
+}
+
+/// The part that holds the first payload of the variant.
+pub fn first_part_of(sum: WasmSumLayout, vid: Int) Int {
+  part := 1
+  for i in 0..vid {
+    part = part + sum.variants[i].payload_types.len()
+  }
+  part
+}
+
+/// The Wasm results of a function that returns the type.
+pub fn result_types(ret: MonoType, env: ResolvedEnv) Vector<ValType> {
+  case ret {
+    .Never => [],
+    .Void => [],
+    _ => passed_types(ret, env),
+  }
+}
+
+/// The Wasm parameters for one parameter of the type.
+pub fn passed_types(ty: MonoType, env: ResolvedEnv) Vector<ValType> {
+  if !travels_in_parts(ty, env) {
+    return [val_type_of_mono(ty, env)]
+  }
+
+  if ty.is_fields() {
+    parts: Vector<ValType> = []
+    for t in field_types(env, ty).unwrap() {
+      parts = .concat(passed_types(t, env))
+    }
+    return parts
+  }
+
+  case layout_of(ty, env) {
+    .Sum(sum) => sum.part_types(),
+    _ => error("passed_types: ${mono_to_key(ty)} is not an enum"),
+  }
+}
+
+fn cell_layout_key(inner: WasmLayout) String {
+  case inner {
+    .Scalar(.WI32) => "i32",
+    .Scalar(.WI64) => "i64",
+    .Scalar(.WF64) => "f64",
+    _ => "anyref",
+  }
+}
+
+// ── val_type_of ─────────────────────────────────────────────────────
+pub fn val_type_of(layout: WasmLayout) ValType {
+  case layout {
+    .Scalar(.WI32) => .I32,
+    .Scalar(.WI64) => .I64,
+    .Scalar(.WF64) => .F64,
+    .Scalar(.WAnyref) => .Anyref,
+    .Scalar(.WExternref) => .Ref(false, .Extern),
+    .Scalar(.WNullableExternref) => .Ref(true, .Extern),
+    .Record(r) => .Ref(true, .Named(r.sym)),
+    .Sum(s) => .Ref(true, .Named(s.sym)),
+    .Closure(c) => .Ref(true, .Named(c.closure_sym)),
+    .Vector_(_) => .Ref(true, .Named("rt_types__PVec")),
+    .TypedVector_(name) => .Ref(true, .Named(name)),
+    .Dict_(_, _) => .Ref(true, .Named("rt_types__PDict")),
+    .Iterator_(it) => .Ref(true, .Named(it.sym)),
+    .Cell_(inner) => .Ref(true, .Named("$Cell_${inner.cell_layout_key()}")),
+  }
+}
+
+fn val_type_key(layout: WasmLayout) String {
+  case layout {
+    .Scalar(.WI32) => "i32",
+    .Scalar(.WI64) => "i64",
+    .Scalar(.WF64) => "f64",
+    .Scalar(.WAnyref) => "anyref",
+    .Scalar(.WExternref) => "externref",
+    .Scalar(.WNullableExternref) => "nullable_externref",
+    .Record(r) => r.sym,
+    .Sum(s) => s.sym,
+    .Closure(c) => c.closure_sym,
+    .Vector_(_) => "arr",
+    .TypedVector_(name) => name,
+    .Dict_(_, _) => "dict",
+    .Iterator_(it) => it.sym,
+    .Cell_(inner) => "cell_${inner.cell_layout_key()}",
+  }
+}
+
+// Physical wasm type of a MutVec handle slot, per element family. Distinct from
+// val_type_of_mono(Vector<T>) — which yields PVec<Fam> — because the semantic mono
+// stays Vector<T> while the handle is physically a mutable MutVec<Fam> across its
+// region. ReprKind.MutVec(elem) slots lower to this; the freeze materializes to
+// PVec<Fam>. `.F64` is reserved (no MutVecF64 struct until that family lands).
+pub fn mutvec_wasm_type(elem: ElemRepr) ValType {
+  name := case elem {
+    .I64 => "rt_types__MutVecI64",
+    .I32 => "rt_types__MutVecBool",
+    .F64 => "rt_types__MutVecF64",
+    .Byte => "rt_types__MutVecByte",
+    .Boxed => "rt_types__MutVecBoxed",
+  }
+  .Ref(true, .Named(name))
+}
+
+// Physical wasm type of a typed-vector slot/return/capture, per element family.
+// ReprKind.TypedVec(elem) sites lower to this — the family's typed PVec struct,
+// distinct from the boxed PVec that val_type_of_mono(Vector<T>) yields by default.
+pub fn pvec_wasm_type(elem: ElemRepr) ValType {
+  name := case elem {
+    .I64 => "rt_types__PVecI64",
+    .I32 => "rt_types__PVecBool",
+    .F64 => "rt_types__PVecF64",
+    .Byte => "rt_types__PVecByte",
+    .Boxed => "rt_types__PVec",
+  }
+  .Ref(true, .Named(name))
+}
+
+// ── val_type_of_mono ────────────────────────────────────────────────
+pub fn val_type_of_mono(ty: MonoType, env: ResolvedEnv) ValType {
+  case ty {
+    .Never => error("val_type_of_mono called on Never — callers must check first"),
+    .Int => .I64,
+    .Float => .F64,
+    .Bool => .I32,
+    .Byte => .I32,
+    .Void => .Anyref,
+    .Anyref_ => .Anyref,
+    .ExternRef(_) => .Ref(true, .Extern),
+    .String => .Ref(true, .Named("rt_types__String")),
+    .Named(tid, args) => {
+      if is_cell_type(env, tid) {
+        inner := if args.len() > 0 {
+          args[0]
+        } else {
+          MonoType.Void
+        }
+
+        return val_type_of(.Cell_(layout_hint_of(inner, env)))
+      }
+
+      if is_iterator_type(env, tid) {
+        return .Ref(true, .Named(layout_of_iterator(args, env).sym))
+      }
+
+      if is_task_type(env, tid) {
+        return .Ref(true, .Named("rt_types__Task"))
+      }
+
+      if is_channel_type(env, tid) {
+        return .Ref(true, .Named("rt_types__Channel"))
+      }
+
+      entry := env.type_entry(tid)
+      def := case entry.def {
+        .Some(d) => d,
+        .None => case env.type_origins[tid.id] {
+          .Some(origin) => if origin == "@std.view::View" {
+            source_ty := if args.len() > 0 {
+              args[0]
+            } else {
+              MonoType.Void
+            }
+            view_def: ResolvedTypeDef = .Record(
+              "View",
+              plain_resolved_type_params(["C"]),
+              [
+                plain_field("source", source_ty),
+                plain_field("start", .Int),
+                plain_field("count", .Int),
+              ],
+            )
+            view_def
+          } else {
+            error("val_type_of_mono: TypeId ${tid.id} has no definition")
+          },
+          .None => error("val_type_of_mono: TypeId ${tid.id} has no definition"),
+        },
+      }
+
+      case def {
+        .Record(_, _, _) => .Ref(
+          true,
+          .Named(nominal_struct_sym(.Named(.{ id: tid.record_type_number() }, args), env)),
+        ),
+        .Sum(_, _, _) => .Ref(true, .Named(nominal_struct_sym(.Named(tid, args), env))),
+        .Alias(_, type_params, target) => val_type_of_mono(
+          subst_type_params(target, type_params, args),
+          env,
+        ),
+      }
+    },
+    .Vector(_) => case elem_family_of(ty) {
+      .Some(fam) => .Ref(true, .Named(fam.pvec_type)),
+      .None => .Ref(true, .Named("rt_types__PVec")),
+    },
+    .Dict(_, _) => .Ref(true, .Named("rt_types__PDict")),
+    .Function(_, _) => .Ref(true, .Named("rt_types__Closure")),
+    .Optional(inner) => case inner {
+      .ExternRef(_) => .Ref(true, .Extern),
+      _ => .Ref(true, .Named(nominal_struct_sym(.Optional(inner), env))),
+    },
+    .Result(ok, err) => .Ref(true, .Named(nominal_struct_sym(.Result(ok, err), env))),
+    .Var(_) => error("val_type_of_mono called on Var — must be monomorphized"),
+    .MetaVar(_) => error("val_type_of_mono called on MetaVar — must be resolved"),
+    .ErrorType => error("val_type_of_mono called on ErrorType"),
+  }
+}
+
+// A sum-payload slot whose default value is a Wasm *constant* expression — the
+// only kind a global initializer may use. Everything but a non-nullable ref
+// has a const default (i32/i64/f64 consts, null refs, ref.i31); a non-nullable
+// ref default needs ref.as_non_null, which is not constant and would trap at
+// instantiation.
+fn variant_payload_default_is_const(vt: ValType) Bool {
+  case vt {
+    .Ref(false, _) => false,
+    _ => true,
+  }
+}
+
+// A payload-free variant of `sum` can be hoisted to a shared immutable global only if every
+// payload field in its struct, filled with a default, has a constant default.
+pub fn variant_singleton_eligible(sum: WasmSumLayout) Bool {
+  sum.shared_payload_types().all(variant_payload_default_is_const)
+}
+
+fn compare_strings(a: String, b: String) Order {
+  cond {
+    a < b => .Lt,
+    a > b => .Gt,
+    _ => .Eq,
+  }
+}
+
+/// The records of a program, in the order of their names.
+pub fn record_layouts(layout_cache: Dict<String, WasmLayout>) Vector<WasmRecordLayout> {
+  records: Vector<WasmRecordLayout> = []
+
+  for _, layout in layout_cache {
+    case layout {
+      .Record(rec) => records = .append(rec),
+      _ => {},
+    }
+  }
+
+  records.sort_by(fn(a, b) { compare_strings(a.sym, b.sym) })
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.resolver
+use compiler.resolver.{ResolvedField, TypeEntry}
+use lib.source.span
+use lib.source.span.{Span}
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn dummy_span() Span {
+  span.new(0, 0, 0)
+}
+
+fn env_with_record(name: String, type_id: Int, fields: Vector<ResolvedField>) ResolvedEnv {
+  entry := TypeEntry.{
+    id: .{ id: type_id },
+    arity: 0,
+    def: .Some(ResolvedTypeDef.Record(name, [], fields)),
+    span: dummy_span(),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(entry, name)
+}
+
+fn env_with_sum(name: String, type_id: Int, variants: Vector<ResolvedVariant>) ResolvedEnv {
+  entry := TypeEntry.{
+    id: .{ id: type_id },
+    arity: 0,
+    def: .Some(ResolvedTypeDef.Sum(name, [], variants)),
+    span: dummy_span(),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(entry, name)
+}
+
+fn env_with_alias(name: String, type_id: Int, type_params: Vector<String>, target: MonoType) ResolvedEnv {
+  entry := TypeEntry.{
+    id: .{ id: type_id },
+    arity: type_params.len(),
+    def: .Some(ResolvedTypeDef.Alias(name, plain_resolved_type_params(type_params), target)),
+    span: dummy_span(),
+    is_extern: false,
+    c_pointer: .None,
+    opaque_in: .None,
+  }
+  resolver.empty_env().add_type(entry, name)
+}
+
+fn assert_pvec_name(elem: ElemRepr, want: String) Result<Void, String> {
+  case pvec_wasm_type(elem) {
+    .Ref(_, .Named(name)) => assert.equal(name, want),
+    _ => .Err("expected a named ref"),
+  }
+}
+
+test "WasmValType variants" {
+  _a: WasmValType = .WI32
+  _b: WasmValType = .WI64
+  _c: WasmValType = .WF64
+  _d: WasmValType = .WAnyref
+}
+
+test "layout_of Int" {
+  env := resolver.empty_env()
+  l := layout_of(.Int, env)
+
+  case l {
+    .Scalar(.WI64) => {},
+    _ => try assert.fail("expected Scalar(WI64)"),
+  }
+}
+
+test "layout_of Float" {
+  env := resolver.empty_env()
+  l := layout_of(.Float, env)
+
+  case l {
+    .Scalar(.WF64) => {},
+    _ => try assert.fail("expected Scalar(WF64)"),
+  }
+}
+
+test "layout_of Bool" {
+  env := resolver.empty_env()
+  l := layout_of(.Bool, env)
+
+  case l {
+    .Scalar(.WI32) => {},
+    _ => try assert.fail("expected Scalar(WI32)"),
+  }
+}
+
+test "layout_of Byte" {
+  env := resolver.empty_env()
+  l := layout_of(.Byte, env)
+
+  case l {
+    .Scalar(.WI32) => {},
+    _ => try assert.fail("expected Scalar(WI32) for Byte"),
+  }
+}
+
+test "layout_of Void" {
+  env := resolver.empty_env()
+  l := layout_of(.Void, env)
+
+  case l {
+    .Scalar(.WAnyref) => {},
+    _ => try assert.fail("expected Scalar(WAnyref) for Void"),
+  }
+}
+
+test "layout_of String" {
+  env := resolver.empty_env()
+  l := layout_of(.String, env)
+
+  case l {
+    .Scalar(.WAnyref) => {},
+    _ => try assert.fail("expected Scalar(WAnyref) for String"),
+  }
+}
+
+test "layout_of Record" {
+  env := env_with_record("Point", 10, [plain_field("x", .Int), plain_field("y", .Int)])
+  l := layout_of(.Named(TypeId.{ id: 10 }, []), env)
+
+  case l {
+    .Record(rec) => {
+      try assert.equal(rec.type_id.id, 10)
+      try assert.equal(rec.fields.len(), 2)
+      try assert.equal(rec.fields[0].name, "x")
+      try assert.equal(rec.fields[1].name, "y")
+    },
+    _ => try assert.fail("expected Record layout"),
+  }
+}
+
+test "layout_of Sum" {
+  env := env_with_sum(
+    "Shape",
+    11,
+    [
+      ResolvedVariant.{ name: "Circle", fields: [.Float], tag: 0 },
+      ResolvedVariant.{ name: "Rect", fields: [.Float, .Float], tag: 1 },
+      ResolvedVariant.{ name: "Unit", fields: [], tag: 2 },
+    ],
+  )
+  l := layout_of(.Named(TypeId.{ id: 11 }, []), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.type_id.id, 11)
+      try assert.equal(sum.variants.len(), 3)
+      try assert.equal(sum.variants[0].name, "Circle")
+      try assert.equal(sum.variants[1].name, "Rect")
+      try assert.equal(sum.variants[2].name, "Unit")
+    },
+    _ => try assert.fail("expected Sum layout"),
+  }
+}
+
+test "layout_of Optional" {
+  env := resolver.empty_env()
+  l := layout_of(.Optional(.Int), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.variants.len(), 2)
+      try assert.equal(sum.variants[0].name, "None")
+      try assert.equal(sum.variants[1].name, "Some")
+    },
+    _ => try assert.fail("expected Sum layout for Optional"),
+  }
+}
+
+test "layout_of Result" {
+  env := resolver.empty_env()
+  l := layout_of(.Result(.Int, .String), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.variants.len(), 2)
+      try assert.equal(sum.variants[0].name, "Ok")
+      try assert.equal(sum.variants[1].name, "Err")
+    },
+    _ => try assert.fail("expected Sum layout for Result"),
+  }
+}
+
+test "layout_of Vector" {
+  env := resolver.empty_env()
+  l := layout_of(.Vector(.String), env)
+
+  case l {
+    .Vector_(_) => {},
+    _ => try assert.fail("expected Vector_ layout"),
+  }
+}
+
+test "layout_of Dict" {
+  env := resolver.empty_env()
+  l := layout_of(.Dict(.String, .Int), env)
+
+  case l {
+    .Dict_(kl, vl) => {
+      case kl {
+        .Scalar(.WAnyref) => {},
+        _ => try assert.fail("expected key Scalar(WAnyref)"),
+      }
+
+      case vl {
+        .Scalar(.WI64) => {},
+        _ => try assert.fail("expected val Scalar(WI64)"),
+      }
+    },
+    _ => try assert.fail("expected Dict_ layout"),
+  }
+}
+
+test "layout_of Closure" {
+  env := resolver.empty_env()
+  l := layout_of(.Function([.Int, .Int], .Int), env)
+
+  case l {
+    .Closure(c) => try assert.equal(c.param_types.len(), 2),
+    _ => try assert.fail("expected Closure layout"),
+  }
+}
+
+test "layout_of generic Alias substitutes args" {
+  env := env_with_alias("Wrapped", 20, ["T"], .Result(.Var("T"), .String))
+  l := layout_of(.Named(TypeId.{ id: 20 }, [.Int]), env)
+
+  case l {
+    .Sum(sum) => {
+      try assert.equal(sum.variants.len(), 2)
+      ok_payload := sum.variants[0].payload_types
+      try assert.equal(ok_payload.len(), 1)
+
+      case ok_payload[0] {
+        .I64 => {},
+        _ => try assert.fail("expected generic alias payload to substitute Int -> I64"),
+      }
+    },
+    _ => try assert.fail("expected alias to resolve to Result sum layout"),
+  }
+}
+
+test "layout_of Closure handles Never return" {
+  env := resolver.empty_env()
+  l := layout_of(.Function([.Int], .Never), env)
+
+  case l {
+    .Closure(c) => if c.result_types.len() == 0 {} else {
+      try assert.fail("expected closure with Never return to have no result type")
+    },
+    _ => try assert.fail("expected Closure layout"),
+  }
+}
+
+test "val_type_of Scalar I64" {
+  vt := val_type_of(.Scalar(.WI64))
+
+  case vt {
+    .I64 => {},
+    _ => try assert.fail("expected I64"),
+  }
+}
+
+test "val_type_of Scalar I32" {
+  vt := val_type_of(.Scalar(.WI32))
+
+  case vt {
+    .I32 => {},
+    _ => try assert.fail("expected I32"),
+  }
+}
+
+test "val_type_of Scalar F64" {
+  vt := val_type_of(.Scalar(.WF64))
+
+  case vt {
+    .F64 => {},
+    _ => try assert.fail("expected F64"),
+  }
+}
+
+test "val_type_of Scalar Anyref" {
+  vt := val_type_of(.Scalar(.WAnyref))
+
+  case vt {
+    .Anyref => {},
+    _ => try assert.fail("expected Anyref"),
+  }
+}
+
+test "val_type_of Record" {
+  rec := WasmRecordLayout.{ type_id: .{ id: 10 }, sym: "$Point", fields: [] }
+  vt := val_type_of(.Record(rec))
+
+  case vt {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, true)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "$Point"),
+        _ => try assert.fail("expected Named"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "val_type_of Vector" {
+  vt := val_type_of(.Vector_(.Scalar(.WI64)))
+
+  case vt {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, true)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "rt_types__PVec"),
+        _ => try assert.fail("expected Named rt_types__PVec"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "val_type_of Dict" {
+  vt := val_type_of(.Dict_(.Scalar(.WAnyref), .Scalar(.WI64)))
+
+  case vt {
+    .Ref(nullable, ht) => {
+      try assert.equal(nullable, true)
+
+      case ht {
+        .Named(s) => try assert.equal(s, "rt_types__PDict"),
+        _ => try assert.fail("expected Named rt_types__PDict"),
+      }
+    },
+    _ => try assert.fail("expected Ref"),
+  }
+}
+
+test "val_type_of_mono Int" {
+  env := resolver.empty_env()
+  vt := val_type_of_mono(.Int, env)
+
+  case vt {
+    .I64 => {},
+    _ => try assert.fail("expected I64"),
+  }
+}
+
+test "val_type_of_mono Bool" {
+  env := resolver.empty_env()
+  vt := val_type_of_mono(.Bool, env)
+
+  case vt {
+    .I32 => {},
+    _ => try assert.fail("expected I32"),
+  }
+}
+
+test "val_type_of_mono Anyref marker" {
+  env := resolver.empty_env()
+  vt := val_type_of_mono(.Anyref_, env)
+
+  case vt {
+    .Anyref => {},
+    _ => try assert.fail("expected Anyref"),
+  }
+}
+
+test "mono_to_key primitives" {
+  try assert.equal(mono_to_key(.Int), "i64")
+  try assert.equal(mono_to_key(.Float), "f64")
+  try assert.equal(mono_to_key(.Bool), "i32")
+  try assert.equal(mono_to_key(.Byte), "i32b")
+  try assert.equal(mono_to_key(.String), "str")
+  try assert.equal(mono_to_key(.Void), "void")
+}
+
+test "mono_to_key Named" {
+  k := mono_to_key(.Named(TypeId.{ id: 3 }, [.Int, .Bool]))
+  try assert.equal(k, "t3_i64_i32")
+}
+
+test "mono_to_key Vector" {
+  k := mono_to_key(.Vector(.Int))
+  try assert.equal(k, "vec_i64")
+}
+
+test "mono_to_key Dict" {
+  k := mono_to_key(.Dict(.String, .Int))
+  try assert.equal(k, "dict_str_i64")
+}
+
+test "mono_to_key Function" {
+  k := mono_to_key(.Function([.Int, .Float], .Bool))
+  try assert.equal(k, "fn2_i64_f64_i32")
+}
+
+test "mono_to_key Optional" {
+  k := mono_to_key(.Optional(.Int))
+  try assert.equal(k, "opt_i64")
+}
+
+test "mono_to_key Result" {
+  k := mono_to_key(.Result(.Int, .String))
+  try assert.equal(k, "res_i64_str")
+}
+
+test "mono_to_key stable" {
+  // Same type must produce same key
+  a := mono_to_key(.Vector(.Named(TypeId.{ id: 5 }, [.Int])))
+  b := mono_to_key(.Vector(.Named(TypeId.{ id: 5 }, [.Int])))
+  try assert.equal(a, b)
+}
+
+// ── Struct symbols ──────────────────────────────────────────────────
+// A type may be named like the symbol of another one.
+test "struct symbols of lookalike names" {
+  inner: MonoType = .Named(TypeId.{ id: 26 }, [])
+  env := env_with_record("Option_opt", 26, [])
+  option := val_type_of_mono(.Optional(inner), env)
+  payload := val_type_of_mono(inner, env)
+  try assert.is_false(option == payload)
+}
+
+test "pvec_wasm_type per family" {
+  try assert_pvec_name(.I64, "rt_types__PVecI64")
+  try assert_pvec_name(.I32, "rt_types__PVecBool")
+  try assert_pvec_name(.F64, "rt_types__PVecF64")
+  try assert_pvec_name(.Byte, "rt_types__PVecByte")
+}
+
+test "layout_of record Vector<Int> field is PVecI64" {
+  fields := [plain_field("col", .Vector(.Int))]
+  base := env_with_record("Col", 30, fields)
+  l := layout_of(.Named(TypeId.{ id: 30 }, []), base)
+
+  case l {
+    .Record(r) => {
+      vt := r.fields[0].val_type
+
+      case vt {
+        .Ref(_, ht) => case ht {
+          .Named(n) => try assert.equal(n, "rt_types__PVecI64"),
+          _ => try assert.fail("expected Named heap type"),
+        },
+        _ => try assert.fail("expected Ref val_type"),
+      }
+    },
+    _ => try assert.fail("expected Record layout"),
+  }
+}
+
+test "layout_of record Vector<String> field is boxed" {
+  fields := [plain_field("col", .Vector(.String))]
+  base := env_with_record("Col", 31, fields)
+  l := layout_of(.Named(TypeId.{ id: 31 }, []), base)
+
+  case l {
+    .Record(r) => {
+      vt := r.fields[0].val_type
+
+      case vt {
+        .Ref(nullable, ht) => {
+          try assert.equal(nullable, true)
+
+          case ht {
+            .Named(n) => try assert.equal(n, "rt_types__PVec"),
+            _ => try assert.fail("expected Named rt_types__PVec"),
+          }
+        },
+        _ => try assert.fail("expected Ref val_type"),
+      }
+    },
+    _ => try assert.fail("expected Record layout"),
+  }
+}
+
+test "layout_of sum Vector<Int> payload is PVecI64" {
+  variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.Int)], tag: 0 }]
+  base := env_with_sum("Wrap", 32, variants)
+  l := layout_of(.Named(TypeId.{ id: 32 }, []), base)
+
+  case l {
+    .Sum(sum) => {
+      vt := sum.variants[0].payload_types[0]
+
+      case vt {
+        .Ref(_, ht) => case ht {
+          .Named(n) => try assert.equal(n, "rt_types__PVecI64"),
+          _ => try assert.fail("expected Named heap type"),
+        },
+        _ => try assert.fail("expected Ref val_type for typed payload"),
+      }
+    },
+    _ => try assert.fail("expected Sum layout"),
+  }
+}
+
+test "layout_of sum Vector<String> payload is boxed" {
+  variants := [ResolvedVariant.{ name: "Wrap", fields: [.Vector(.String)], tag: 0 }]
+  base := env_with_sum("Wrap", 33, variants)
+  l := layout_of(.Named(TypeId.{ id: 33 }, []), base)
+
+  case l {
+    .Sum(sum) => {
+      vt := sum.variants[0].payload_types[0]
+
+      case vt {
+        .Ref(nullable, ht) => {
+          try assert.equal(nullable, true)
+
+          case ht {
+            .Named(n) => try assert.equal(n, "rt_types__PVec"),
+            _ => try assert.fail("expected Named rt_types__PVec"),
+          }
+        },
+        _ => try assert.fail("expected Ref val_type"),
+      }
+    },
+    _ => try assert.fail("expected Sum layout"),
+  }
+}

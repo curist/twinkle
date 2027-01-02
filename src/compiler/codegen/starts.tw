@@ -1,0 +1,21 @@
+//! Whether a program has tests. Both native backends have to know it.
+
+/// What a program does when it starts.
+pub type Starts = {
+  /// It runs.
+  Once,
+  /// It runs for each of so many test blocks. The host tells it which, see `src/runtime/c/twinkle_tests.h`.
+  ForBlocks(Int),
+  /// It is a test as a whole.
+  AsTest,
+}
+
+/// Whether its loops and functions ask now and then whether they have to stand still. A program with tasks always does. A test can hang, and then it has to
+/// say at which line (`src/runtime/c/twinkle_where.h`).
+pub fn can_be_asked(starts: Starts) Bool {
+  case starts {
+    .Once => false,
+    .ForBlocks(_) => true,
+    .AsTest => true,
+  }
+}

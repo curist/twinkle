@@ -1,0 +1,726 @@
+use @std.json
+use @std.testing.assert
+use @std.testing as runner
+
+use lib.lsp.server_core
+use tests.helpers.disk_project
+use tests.helpers.quick_fixes
+use tests.helpers.quick_fixes.{Offered}
+
+shapes := "pub type Shape = { Circle(Float), Rect(Float, Float), Dot }\n\n"
+
+fn only(found: Vector<Offered>) Offered!String {
+  if found.len() == 1 {
+    .Ok(found[0])
+  } else {
+    .Err("expected one action, got ${found.map(fn(a) { a.title })}")
+  }
+}
+
+// The text without errors after the only action at `at`.
+fn fixed(text: String, at: String) String!String {
+  state := quick_fixes.server_with([("main.tw", text)])
+  action := try only(try quick_fixes.offered(state, "main.tw", text, at))
+  try assert.is_true(action.is_preferred)
+  left := quick_fixes.messages([("main.tw", action.text)])
+
+  if left.len() > 0 {
+    return .Err("${left}: ${action.text}")
+  }
+
+  .Ok(action.text)
+}
+
+// `body` is the code after the type, and `expected` the same with all arms.
+fn assert_arms(body: String, expected: String) Void!String {
+  assert.equal(try fixed("${shapes}${body}", "case"), "${shapes}${expected}")
+}
+
+fn test_layouts() Void!String {
+  todo_dot := "error(\"TODO: handle .Dot\")"
+  todo_rect := "error(\"TODO: handle .Rect\")"
+  arms := "    .Circle(r) => r,\n    .Rect(_, _) => ${todo_rect},\n    .Dot => ${todo_dot},\n"
+  whole := "fn f(s: Shape) Float {\n  case s {\n${arms}  }\n}\n"
+
+  // One arm on each line, with and without the last comma, and all on one line.
+  for body in [
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r,\n  }\n}\n",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r\n  }\n}\n",
+    "fn f(s: Shape) Float {\n  case s { .Circle(r) => r }\n}\n",
+    "fn f(s: Shape) Float {\n  case s {.Circle(r) => r,}\n}\n",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r }\n}\n",
+    "fn f(s: Shape) Float {\n  case s {\n    .Circle(r) => r,\n\n  }\n}\n",
+  ] {
+    try assert_arms(body, whole)
+    try assert.equal(try quick_fixes.formatted("${shapes}${whole}"), "${shapes}${whole}")
+  }
+
+  // Empty.
+  for body in ["case s {}", "case s { }", "case s {\n  }", "case s {\n\n  }"] {
+    try assert_arms(
+      "fn f(s: Shape) Float {\n  ${body}\n}\n",
+      "fn f(s: Shape) Float {\n  case s {\n    .Circle(_) => error(\"TODO: handle .Circle\"),\n    .Rect(_, _) => ${todo_rect},\n    .Dot => ${todo_dot},\n  }\n}\n",
+    )
+  }
+
+  // Comments stay with the arm that they are about.
+  try assert_arms(
+    "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\") // no comma\n    // more\n  }\n}\n",
+    "fn f(s: Shape) {\n  case s {\n    .Circle(_) => println(\"c\"), // no comma\n    // more\n    .Rect(_, _) => {},\n    .Dot => {},\n  }\n}\n",
+  )
+
+  // Several arms on one line.
+  assert_arms(
+    "fn f(s: Shape) Int {\n  1 + case s { .Circle(_) => 1, .Rect(_, _) => 2 }\n}\n",
+    "fn f(s: Shape) Int {\n  1 + case s {\n    .Circle(_) => 1,\n    .Rect(_, _) => 2,\n    .Dot => ${todo_dot},\n  }\n}\n",
+  )
+}
+
+fn test_after_string_lines() Void!String {
+  assert_arms(
+    "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n  }\n}\n",
+    "fn f(s: Shape) String {\n  case s {\n    .Circle(_) => return\n      \\\\ a\n      \\\\ b\n    ,\n    .Rect(_, _) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }\n}\n",
+  )
+}
+
+// A line of a `\\` string ends where the line does.
+fn test_in_a_string() Void!String {
+  try assert_arms(
+    "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\" }}>\n}\n",
+    "fn f(s: Shape) String {\n  \\\\ <\${case s { .Circle(_) => \"c\", .Rect(_, _) => error(\"TODO: handle .Rect\"), .Dot => error(\"TODO: handle .Dot\") }}>\n}\n",
+  )
+  assert_arms(
+    "fn f(s: Shape) String {\n  \"é\${case s { .Circle(_) => \"c\" }}>\"\n}\n",
+    "fn f(s: Shape) String {\n  \"é\${case s {\n    .Circle(_) => \"c\",\n    .Rect(_, _) => error(\"TODO: handle .Rect\"),\n    .Dot => error(\"TODO: handle .Dot\"),\n  }}>\"\n}\n",
+  )
+}
+
+fn test_long_arm() Void!String {
+  name := "AVariantWithSuchALongNameThatTheFormatterBreaksItsLine"
+  types := "type Long = { ${name}(Int, Int), Short }\n\n"
+  text := "${types}fn f(l: Long) Int {\n  case l {\n    .Short => 1,\n  }\n}\n"
+  done := try fixed(text, "case")
+  try assert.str_contains(done, "=> error(\n      \"TODO: handle .${name}\",\n    ),\n  }")
+  assert.equal(try quick_fixes.formatted(done), done)
+}
+
+fn test_qualified() Void!String {
+  try assert_arms(
+    "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n  }\n}\n",
+    "fn f(s: Shape) Int {\n  case s {\n    Shape.Dot => 1,\n    Shape.Circle(_) => error(\"TODO: handle .Circle\"),\n    Shape.Rect(_, _) => error(\"TODO: handle .Rect\"),\n  }\n}\n",
+  )
+  main := "use shapes\n\nfn f(s: shapes.Shape) {\n  case s {\n    shapes.Shape.Dot => {},\n  }\n}\n"
+  files := [("main.tw", main), ("shapes.tw", shapes)]
+  action := try only(
+    try quick_fixes.offered(quick_fixes.server_with(files), "main.tw", main, "case"),
+  )
+  try assert.str_contains(
+    action.text,
+    "    shapes.Shape.Dot => {},\n    shapes.Shape.Circle(_) => {},\n    shapes.Shape.Rect(_, _) => {},\n  }",
+  )
+  files[0] = ("main.tw", action.text)
+  assert.equal(quick_fixes.messages(files), [])
+}
+
+fn test_builtin_and_generic() Void!String {
+  for (params, body, added) in [
+    ("b: Bool", "case b { true => 1 }", "    false => error(\"TODO: handle false\"),\n"),
+    ("o: Int?", "case o { .Some(v) => v }", "    .None => error("),
+    ("o: Int?", "case o { Option.None => 1 }", "    Option.Some(_) => error("),
+    ("r: Int!String", "case r { .Ok(v) => v }", "    .Err(_) => error("),
+    ("o: Shape?", "case o { .None => 1 }", "    .Some(_) => error("),
+    ("t: Tree<Int>", "case t { .Leaf => 1 }", "    .Node(_, _, _) => error("),
+  ] {
+    text := "${shapes}type Tree<T> = { Leaf, Node(Tree<T>, T, Tree<T>) }\n\nfn f(${params}) Int {\n  ${body}\n}\n"
+    done := try fixed(text, "case")
+    try assert.str_contains(done, added)
+    try assert.equal(try quick_fixes.formatted(done), done)
+  }
+
+  .Ok
+}
+
+// A record says what it is. Two of the same would get the same name, and some names are words of the language.
+fn test_names_from_records() Void!String {
+  text := "type TextRange = .{ start: Int }\ntype Case = .{ n: Int }\ntype Alias = TextRange\ntype Hidden<T> = .{ of: T }\ntype Node = {\n  One(TextRange),\n  Two(TextRange, Int, TextRange),\n  Mixed(Hidden<Int>, Alias),\n  Own(.{ x: Int }),\n  Word(Case),\n  Tuple((Int, Int)),\n  List(Vector<TextRange>),\n}\n\nfn f(n: Node?) {\n  case n {\n    .None => {},\n    .Some(.Two(_, 1, _)) => {},\n  }\n}\n"
+  done := try fixed(text, "case n")
+
+  for arm in [
+    ".Some(.One(text_range)) => {}",
+    ".Some(.Two(_, _, _)) => {}",
+    ".Some(.Mixed(hidden, text_range)) => {}",
+    ".Some(.Own(own)) => {}",
+    ".Some(.Word(_)) => {}",
+    ".Some(.Tuple(_)) => {}",
+    ".Some(.List(_)) => {}",
+  ] {
+    try assert.str_contains(done, "    ${arm},\n")
+  }
+
+  .Ok
+}
+
+// Nothing else fits every type if `error` is not the function of the prelude.
+fn test_other_error() Void!String {
+  for (before, call, count) in [
+    ("fn error(line: Int, text: String) Int { line }\n", "", 0),
+    ("", "error := 1\n  ", 0),
+    ("fn error(text: String) Never { proc.exit(1) }\n", "", 1),
+  ] {
+    text := "use @std.proc\n\n${before}fn f(b: Bool) Int {\n  ${call}case b { true => 1 }\n}\n\nproc.exit(f(true))\n"
+    state := quick_fixes.server_with([("main.tw", text)])
+    found := try quick_fixes.offered(state, "main.tw", text, "case")
+    try assert.equal(found.len(), count)
+
+    // An arm without a value needs none.
+    text = .replace("b: Bool) Int", "b: Bool)").replace("true => 1", "true => {}").replace(
+      "proc.exit(f(true))",
+      "f(true)\nproc.exit(0)",
+    )
+    try assert.str_contains(try fixed(text, "case"), "    false => {},\n")
+  }
+
+  .Ok
+}
+
+fn test_nested() Void!String {
+  text := "${shapes}fn f(s: Shape, b: Bool) Int {\n  case s {\n    .Circle(_) => case b { true => 1 },\n    .Rect(_, _) => 2,\n  }\n}\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  found := try quick_fixes.offered(state, "main.tw", text, "case b")
+  try assert.equal(
+    found.map(fn(a) { a.title }),
+    ["add missing arms: false", "add missing arms: .Dot"],
+  )
+  try assert.str_contains(
+    found[0].text,
+    "    .Circle(_) => case b {\n      true => 1,\n      false => error(\"TODO: handle false\"),\n    },\n    .Rect(_, _) => 2,\n  }",
+  )
+
+  // One after the other.
+  done := try fixed(found[0].text, "case s")
+  assert.equal(try quick_fixes.formatted(done), done)
+}
+
+fn test_positions() Void!String {
+  before := "// 🙂 ü\r\ntype T = { A, B }\r\nfn g(s: String, t: T) Int {\r\n  "
+  text := "${before}g(\"🙂é\", .A) + case t { .A => 1 }\r\n}\r\n"
+  assert.equal(
+    try fixed(text, "case"),
+    "${before}g(\"🙂é\", .A) + case t {\r\n    .A => 1,\r\n    .B => error(\"TODO: handle .B\"),\r\n  }\r\n}\r\n",
+  )
+}
+
+fn test_only_for_the_checked_text() Void!String {
+  text := "type T = { A, B }\nfn f(t: T) Int { case t { .A => 1 } }\n"
+  longer := "// a new line\n${text}"
+  state := quick_fixes.server_with([("main.tw", text)])
+  changed := quick_fixes.change(state, "main.tw", longer)
+  try assert.equal((try quick_fixes.offered(changed, "main.tw", longer, "case")).len(), 0)
+
+  // An edit of another file can change what is missing.
+  other := quick_fixes.open(state, "other.tw", "x := 1\n")
+  try assert.equal((try quick_fixes.offered(other, "main.tw", text, "case")).len(), 0)
+  action := try only(
+    try quick_fixes.offered(quick_fixes.settle(changed), "main.tw", longer, "case"),
+  )
+  assert.str_contains(action.text, "// a new line\ntype T")
+}
+
+fn test_range_and_kinds() Void!String {
+  text := "type T = { A, B }\nfn f(t: T) Int { case t { .A => 1 } }\nx := 1\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  count := fn(line: Int, character: Int, context: Vector<(String, json.Json)>) {
+    at := quick_fixes.position(line, character)
+    quick_fixes
+      .request(state, quick_fixes.uri_of("main.tw"), at, at, context)
+      .map(fn(actions) { actions.len() })
+  }
+  try assert.equal(try count(1, 20, []), 1)
+  try assert.equal(try count(2, 0, []), 0)
+  only := fn(kinds: Vector<String>) {
+    count(1, 20, [("only", .Array(kinds.map(fn(k) { json.Json.Str(k) })))])
+  }
+  try assert.equal(try only(["quickfix"]), 1)
+  try assert.equal(try only([""]), 1)
+  try assert.equal(try only(["refactor", "source.organizeImports"]), 0)
+  try assert.equal(try only(["quickfix.other"]), 0)
+  try assert.equal(try only([]), 0)
+
+  // An editor can ask for what is on the line of the cursor, with a range beside it.
+  range := json.object([
+    ("start", quick_fixes.position(1, 17)),
+    ("end", quick_fixes.position(1, 35)),
+  ])
+  named := json.object([
+    ("range", range),
+    ("message", .Str(quick_fixes.messages([("main.tw", text)])[0])),
+  ])
+  try assert.equal(try count(1, 2, [("diagnostics", .Array([]))]), 0)
+  assert.equal(try count(1, 2, [("diagnostics", .Array([named]))]), 1)
+}
+
+fn test_unused_import() Void!String {
+  library := ("shapes.tw", "${shapes}pub fn area_of(s: Shape) Int { 1 }\n")
+
+  for (main, at, expected) in [
+    (
+      "use shapes.{Shape, area_of}\nx := area_of(.Dot)\n",
+      "Shape",
+      "use shapes.{area_of}\nx := area_of(.Dot)\n",
+    ),
+    (
+      "use @std.path\nuse shapes\nx := path.join(\"a\", \"b\")\n",
+      "use shapes",
+      "use @std.path\nx := path.join(\"a\", \"b\")\n",
+    ),
+    ("use @std.path // note\nx := 1\n", "use", " // note\nx := 1\n"),
+    (
+      "use @std.testing.{Suite, suite}\r\ns := suite(\"é\")\r\n",
+      "Suite",
+      "use @std.testing.{suite}\r\ns := suite(\"é\")\r\n",
+    ),
+    ("use shapes\r\nx := 1\r\n", "use", "x := 1\r\n"),
+  ] {
+    state := quick_fixes.server_with([("main.tw", main), library])
+    action := try only(try quick_fixes.offered(state, "main.tw", main, at))
+    try assert.str_contains(action.title, "remove unused import")
+    try assert.is_true(action.is_preferred)
+    try assert.equal(action.text, expected)
+    try assert.equal(quick_fixes.messages([("main.tw", action.text), library]), [])
+  }
+
+  .Ok
+}
+
+fn test_one_of_several_unused_imports() Void!String {
+  library := (
+    "shapes.tw",
+    "${shapes}pub fn area_of(s: Shape) Int { 1 }\npub fn size(s: Shape) Int { 2 }\n",
+  )
+
+  for (names, at, one, all) in [
+    ("Shape, area_of, size", "area_of", "use shapes.{Shape, size}\n", "use shapes.{size}\n"),
+    (
+      "Shape as S, area_of as a, size",
+      "Shape",
+      "use shapes.{area_of as a, size}\n",
+      "use shapes.{size}\n",
+    ),
+    ("Shape, area_of", "area_of", "use shapes.{Shape}\n", ""),
+  ] {
+    rest := if names.contains("size") {
+      "x := size(.Dot)\n"
+    } else {
+      "x := 1\n"
+    }
+    main := "use shapes.{${names}}\n${rest}"
+    state := quick_fixes.server_with([("main.tw", main), library])
+    found := try quick_fixes.offered(state, "main.tw", main, at)
+    try assert.equal(
+      titles(found).map(fn(t) { t.slice(0, 13) }),
+      ["remove unused", "remove all un"],
+    )
+    try assert.equal(found.map(fn(a) { a.text }), ["${one}${rest}", "${all}${rest}"])
+    try assert.is_true(found.all(fn(a) { !a.is_preferred }))
+    left := quick_fixes.messages([("main.tw", found[0].text), library])
+    try assert.equal(left.len(), 1)
+    try assert.equal(quick_fixes.messages([("main.tw", found[1].text), library]), [])
+  }
+
+  .Ok
+}
+
+// Nothing is offered for an error that has no fix.
+fn test_no_fix() Void!String {
+  text := "x: Int = \"a\"\n"
+  state := quick_fixes.server_with([("main.tw", text)])
+  try assert.equal(
+    quick_fixes.messages([("main.tw", text)]),
+    ["type mismatch: expected Int, found String"],
+  )
+  assert.equal((try quick_fixes.offered(state, "main.tw", text, "\"a")).len(), 0)
+}
+
+// ── Imports ─────────────────────────────────────────────────────────
+library := "${shapes}pub type Point = .{ x: Int, y: Int }\n\npub type Pair<T> = .{ a: T, b: T }\n\npub fn area_of(s: Shape) Float {\n  1.0\n}\n\npub limit := 3\n\nfn hidden() Int {\n  1\n}\n\ntype Inner = .{ x: Int }\n"
+
+fn titles(found: Vector<Offered>) Vector<String> {
+  found.map(fn(a) { a.title })
+}
+
+// What is offered at `at` in the first file. Each of it must make the file compile.
+fn imports_at(files: Vector<(String, String)>, at: String) Vector<Offered>!String {
+  (main, text) := files[0]
+  found := try quick_fixes.offered(quick_fixes.server_with(files), main, text, at)
+
+  for action in found {
+    files[0] = (main, action.text)
+    left := quick_fixes.messages(files)
+
+    if left.len() > 0 {
+      return .Err("${action.title}: ${left}: ${action.text}")
+    }
+
+    try assert.equal(action.is_preferred, found.len() == 1)
+  }
+
+  .Ok(found)
+}
+
+// The only thing that is offered, in a project where `lib.shapes` is in use.
+fn imported(text: String, at: String) Offered!String {
+  only(
+    try imports_at(
+      [
+        ("main.tw", text),
+        ("lib/shapes.tw", library),
+        ("other.tw", "use lib.shapes\nx := shapes.limit\n"),
+      ],
+      at,
+    ),
+  )
+}
+
+fn test_what_can_be_imported() Void!String {
+  for (text, at, title, import) in [
+    (
+      "x := area_of(.Dot)\n",
+      "area_of",
+      "import `area_of` from `lib.shapes`",
+      "use lib.shapes.{area_of}",
+    ),
+    (
+      "x := [1].map(fn(n) { n + limit })\n",
+      "limit",
+      "import `limit` from `lib.shapes`",
+      "use lib.shapes.{limit}",
+    ),
+    (
+      "x := limit.to_string()\n",
+      "limit",
+      "import `limit` from `lib.shapes`",
+      "use lib.shapes.{limit}",
+    ),
+    ("fn f(s: Shape) {}\n", "Shape", "import `Shape` from `lib.shapes`", "use lib.shapes.{Shape}"),
+    (
+      "fn f(s: Vector<Shape?>) {}\n",
+      "Shape",
+      "import `Shape` from `lib.shapes`",
+      "use lib.shapes.{Shape}",
+    ),
+    ("fn f(p: Pair<Int>) {}\n", "Pair", "import `Pair` from `lib.shapes`", "use lib.shapes.{Pair}"),
+    (
+      "x := Point.{ x: 1, y: 2 }\n",
+      "Point",
+      "import `Point` from `lib.shapes`",
+      "use lib.shapes.{Point}",
+    ),
+    (
+      "x := Shape.Circle(1.0)\n",
+      "Shape",
+      "import `Shape` from `lib.shapes`",
+      "use lib.shapes.{Shape}",
+    ),
+    ("x := shapes.area_of(.Dot)\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := shapes.Shape.Dot\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("fn f(s: shapes.Shape) {}\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := shapes.Point.{ x: 1, y: 2 }\n", "shapes", "import `lib.shapes`", "use lib.shapes"),
+    ("x := path.join(\"a\", \"b\")\n", "path", "import `@std.path`", "use @std.path"),
+    (
+      "x := \"🙂\${area_of(.Dot)}\"\n",
+      "area_of",
+      "import `area_of` from `lib.shapes`",
+      "use lib.shapes.{area_of}",
+    ),
+  ] {
+    action := try imported(text, at)
+    try assert.equal(action.title, title)
+    try assert.equal(action.text, "${import}\n\n${text}")
+    try assert.equal(
+      try quick_fixes.formatted(action.text),
+      "${import}\n\n${try quick_fixes.formatted(text)}",
+    )
+  }
+
+  .Ok
+}
+
+fn test_variant_without_type() Void!String {
+  for (text, at) in [
+    ("x := .Circle(1.0)\n", ".Circle"),
+    ("x := Circle(1.0)\n", "Circle"),
+    ("x := .Dot\n", ".Dot"),
+  ] {
+    action := try imported(text, at)
+    variant := if text.contains("Circle") {
+      "Circle"
+    } else {
+      "Dot"
+    }
+    try assert.equal(action.title, "use `Shape.${variant}` from `lib.shapes`")
+    try assert.str_contains(action.text, "use lib.shapes.{Shape}\n\nx := Shape.${variant}")
+  }
+
+  // No import for a type that the file can name.
+  for (text, qualified) in [
+    ("type Own = { Dot, Line }\n\nx := .Dot\n", "x := Own.Dot"),
+    ("use lib.shapes\n\ny := shapes.limit\nx := .Dot\n", "x := shapes.Shape.Dot"),
+    ("use lib.shapes.{Shape as S}\n\ny := [S.Dot]\nx := .Dot\n", "x := S.Dot"),
+  ] {
+    action := try imported(text, ".Dot\n")
+    try assert.is_true(action.text.ends_with("${qualified}\n"))
+    try assert.equal(action.text.split("use ").len(), text.split("use ").len())
+  }
+
+  .Ok
+}
+
+fn test_not_offered() Void!String {
+  for (text, at) in [
+    // Private, or nowhere.
+    ("x := hidden()\n", "hidden"),
+    ("fn f(i: Inner) {}\n", "Inner"),
+    ("x := shapes.hidden()\n", "shapes"),
+    ("x := nowhere(1)\n", "nowhere"),
+    // Something else has the name.
+    (
+      "use @std.path as shapes\nx := shapes.join(\"a\", \"b\")\nfn f(s: shapes.Shape) {}\n",
+      "shapes.Shape",
+    ),
+    ("use @std.path as limit\nx := limit.join(\"a\", \"b\")\ny := limit\n", "limit\n"),
+    ("type Shape = { Square }\nx := .Dot\ny := Shape.Square\n", ".Dot"),
+    // Not of the kind that is needed.
+    ("x := Point.Dot\n", "Point"),
+    ("x := Shape.{ x: 1 }\n", "Shape"),
+    ("fn f(s: Shape<Int>) {}\n", "Shape"),
+    ("fn f(p: Pair) {}\n", "Pair"),
+    ("x := Shape.Circle\n", "Shape"),
+    // An import cannot get another value.
+    ("limit = 4\n", "limit"),
+    ("limit.x = 4\n", "limit"),
+    ("a := 1\n(a, limit) = (1, 2)\n", "limit"),
+    // The prelude.
+    ("x := .None\n", ".None"),
+  ] {
+    found := try quick_fixes.offered(
+      quick_fixes.server_with([("main.tw", text), ("lib/shapes.tw", library)]),
+      "main.tw",
+      text,
+      at,
+    )
+
+    if found.len() > 0 {
+      return .Err("${titles(found)} for ${text}")
+    }
+  }
+
+  .Ok
+}
+
+fn test_place() Void!String {
+  code := "\nx := area_of(.Dot)\n"
+
+  // Among other imports, which make the file use what they import.
+  for (before, after) in [
+    ("//! About this file.\n", "//! About this file.\n\nuse lib.shapes.{area_of}\n"),
+    (
+      "//! About this file.\n\n/// About `f`.\nfn f() {}\n",
+      "//! About this file.\n\nuse lib.shapes.{area_of}\n\n/// About `f`.\nfn f() {}\n",
+    ),
+    ("/// About `f`.\nfn f() {}\n", "use lib.shapes.{area_of}\n\n/// About `f`.\nfn f() {}\n"),
+    (
+      "use @std.path // note\n\np := path.stem(\"a\")\n",
+      "use @std.path // note\n\nuse lib.shapes.{area_of}\n\np := path.stem(\"a\")\n",
+    ),
+    (
+      "use lib.a\nuse lib.z\n\np := a.v + z.v\n",
+      "use lib.a\nuse lib.shapes.{area_of}\nuse lib.z\n\np := a.v + z.v\n",
+    ),
+    (
+      "use @std.path\n\nuse .other\n\np := path.stem(other.t)\n",
+      "use @std.path\n\nuse lib.shapes.{area_of}\n\nuse .other\n\np := path.stem(other.t)\n",
+    ),
+    ("use .other\n\np := other.t\n", "use lib.shapes.{area_of}\n\nuse .other\n\np := other.t\n"),
+    ("use lib.z\n\np := z.v\n", "use lib.shapes.{area_of}\nuse lib.z\n\np := z.v\n"),
+    // The same module.
+    ("use lib.shapes.{limit}\n\np := limit\n", "use lib.shapes.{area_of, limit}\n\np := limit\n"),
+    (
+      "use lib.shapes\n\np := shapes.limit\n",
+      "use lib.shapes\nuse lib.shapes.{area_of}\n\np := shapes.limit\n",
+    ),
+    (
+      "use lib.shapes.{\n  limit, // note\n}\n\np := limit\n",
+      "use lib.shapes.{\n  limit, area_of, // note\n}\n\np := limit\n",
+    ),
+    (
+      "use lib.shapes.{limit}\nuse .other\n\np := limit + other.t.len()\n",
+      "use lib.shapes.{area_of, limit}\nuse .other\n\np := limit + other.t.len()\n",
+    ),
+  ] {
+    for newline in ["\n", "\r\n"] {
+      text := "${before}${code}".split("\n").join(newline)
+      found := try imports_at(
+        [
+          ("main.tw", text),
+          ("lib/shapes.tw", library),
+          ("lib/a.tw", "pub v := 1\n"),
+          ("lib/z.tw", "pub v := 1\n"),
+          ("other.tw", "pub t := \"a\"\n"),
+        ],
+        "area_of(.Dot)",
+      )
+      expected := "${after}${code}"
+      try assert.equal((try only(found)).text, expected.split("\n").join(newline))
+    }
+  }
+
+  .Ok
+}
+
+fn test_long_import() Void!String {
+  names := collect i in 0..12 {
+    "function_${10 + i}"
+  }
+  exported := names
+    .map(fn(n) {
+      "pub fn ${n}() Int { 1 }\n"
+    })
+    .join("")
+  sum := names
+    .map(fn(n) {
+      "${n}()"
+    })
+    .join(" + ")
+  text := "use many.{${names.drop_last().join(", ")}}\n\nx := [${sum}]\n"
+  found := try imports_at([("main.tw", text), ("many.tw", exported)], "function_21")
+  done := (try only(found)).text
+  before_code := done.split("\n\n")[0]
+  try assert.str_contains(before_code, "function_21,\n}")
+  assert.equal(try quick_fixes.formatted("${before_code}\n"), "${before_code}\n")
+}
+
+// Files, given by their place below the root of a project, which only its `twinkle.toml` tells.
+fn in_project(files: Vector<(String, String)>) Vector<(String, String)>!String {
+  toml := ("twinkle.toml", "[project]\nname = \"p\"\n")
+  dir := try disk_project.write_files("quick_fixes_root", [toml])
+  .Ok(
+    files.map(fn(f) {
+      ("file://${dir}/${f._0}", f._1)
+    }),
+  )
+}
+
+// `use .sibling`, or the path from the root, as other files have it.
+fn test_path_style() Void!String {
+  for (style, expected) in [
+    ("use .b\nx := b.v\n", "use .shapes.{area_of}\n"),
+    ("use lib.b\nx := b.v\n", "use lib.shapes.{area_of}\n"),
+  ] {
+    text := "fn f() Float { area_of(.Dot) }\n"
+    files := [
+      ("lib/main.tw", text),
+      ("lib/shapes.tw", library),
+      ("lib/a.tw", style),
+      ("lib/b.tw", "pub v := 1\n"),
+    ]
+    try assert.str_contains(
+      (try only(try imports_at(try in_project(files), "area_of"))).text,
+      expected,
+    )
+
+    // The file itself matters more.
+    files[2] = ("lib/a.tw", "use lib.b\nx := b.v\n")
+    files[0] = ("lib/main.tw", "${style}${text}")
+    try assert.str_contains(
+      (try only(try imports_at(try in_project(files), "area_of"))).text,
+      expected,
+    )
+  }
+
+  .Ok
+}
+
+fn test_order() Void!String {
+  exporter := "pub fn stem(a: String) String { a }\n"
+  files := [
+    ("app/main.tw", "x := stem(\"a\")\n"),
+    ("app/near.tw", exporter),
+    ("lib/rare.tw", exporter),
+    ("lib/popular.tw", exporter),
+    ("a.tw", "use lib.popular\nx := popular.stem(\"\")\n"),
+    ("b.tw", "use lib.popular\nuse lib.rare\nx := popular.stem(rare.stem(\"\"))\n"),
+  ]
+  try assert.equal(
+    titles(try imports_at(try in_project(files), "stem")),
+    [
+      "import `stem` from `lib.popular`",
+      "import `stem` from `lib.rare`",
+      "import `stem` from `app.near`",
+      "import `stem` from `@std.path`",
+    ],
+  )
+
+  // A module of the project comes before the library, however many files use that.
+  for i in 0..5 {
+    files = .append(("u${i}.tw", "use @std.path\nx := path.stem(\"\")\n"))
+  }
+  try assert.equal(
+    titles(try imports_at(try in_project(files), "stem")).last(),
+    .Some("import `stem` from `@std.path`"),
+  )
+
+  // The list stays short.
+  for i in 0..9 {
+    files = .append(("lib/m${i}.tw", exporter))
+  }
+
+  assert.equal((try imports_at(try in_project(files), "stem")).len(), 5)
+}
+
+// Files that no program uses yet are found too, but not those of another project.
+fn test_files_on_disk() Void!String {
+  dir := try disk_project.write_files(
+    "quick_fixes",
+    [
+      ("twinkle.toml", "[project]\nname = \"a\"\n"),
+      ("main.tw", "x := helper(1)\n"),
+      ("lib/deep/tools.tw", "pub fn helper(n: Int) Int { n }\n"),
+      ("lib/broken.tw", "pub fn helper(n: Int) Int { n \n"),
+      ("nested/twinkle.toml", "[project]\nname = \"b\"\n"),
+      ("nested/tools.tw", "pub fn helper(n: Int) Int { n }\n"),
+    ],
+  )
+  uri := "file://${dir}/main.tw"
+  text := "x := helper(1)\n"
+  state := quick_fixes.settle(quick_fixes.open(server_core.initial_state(), uri, text))
+  action := try only(try quick_fixes.offered(state, uri, text, "helper"))
+  assert.equal(action.text, "use lib.deep.tools.{helper}\n\nx := helper(1)\n")
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("lsp quick fixes")
+    .test("removes an unused import", test_unused_import)
+    .test("one of several unused imports", test_one_of_several_unused_imports)
+    .test("offers nothing without a fix", test_no_fix)
+    .test("missing arms: layouts of the case", test_layouts)
+    .test("missing arms: after an arm that ends in a line of a string", test_after_string_lines)
+    .test("missing arms: inside of a string", test_in_a_string)
+    .test("missing arms: a line that is too long", test_long_arm)
+    .test("missing arms: qualified as the other arms", test_qualified)
+    .test("missing arms: builtin and generic types", test_builtin_and_generic)
+    .test("missing arms: names from records", test_names_from_records)
+    .test("missing arms: another function called `error`", test_other_error)
+    .test("missing arms: nested", test_nested)
+    .test("missing arms: UTF-16 positions and CRLF", test_positions)
+    .test("only for the text that was checked", test_only_for_the_checked_text)
+    .test("the range and the kinds that the client asks for", test_range_and_kinds)
+    .test("import: functions, values, types and modules", test_what_can_be_imported)
+    .test("import: the type of a variant", test_variant_without_type)
+    .test("import: nothing that would not compile", test_not_offered)
+    .test("import: where it goes", test_place)
+    .test("import: more names than fit on a line", test_long_import)
+    .test("import: a sibling as other files import it", test_path_style)
+    .test("import: the most likely first", test_order)
+    .test("import: files that are not in use", test_files_on_disk)
+}

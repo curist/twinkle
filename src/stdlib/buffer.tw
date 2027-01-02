@@ -1,0 +1,156 @@
+//! Sandboxed, low-level, manually-managed linear-memory buffers — Twinkle's
+//! second mutate-in-place reference type alongside `Cell`. Opt-in; to call `free`, and
+//! to use nothing of a region after it, is the programmer's responsibility. To call it
+//! again does nothing.
+//!
+//! Two import lines give the full surface (mirroring `@std.view`):
+//!
+//!   use @std.buffer                          // `buffer.new(n)`, `buf.view_i64(..)`
+//!   use @std.buffer.{Buffer, U8View, I64View, F64View}   // name the types
+//!
+//! Each view type has its own nominal home (a submodule) and is re-exported here
+//! transparently, because a single module cannot hold three `at`/`set`/`len`
+//! witnesses.
+
+use .buffer.f64view as f64view_mod
+use .buffer.i64view as i64view_mod
+use .buffer.u8view as u8view_mod
+
+/// `frees` says how often the region was freed. All buffers for the same region have the same cell.
+pub opaque type Buffer = .{ ptr: Int, size: Int, frees: Cell<Int> }
+
+pub type U8View = u8view_mod.U8View
+
+pub type I64View = i64view_mod.I64View
+
+pub type F64View = f64view_mod.F64View
+
+/// Allocate an uninitialized `size`-byte region. Must be freed with `free`.
+/// Traps on a negative request or one too large to address (linear-memory
+/// pointers are 32-bit), since the raw allocator's ABI narrows `Int` to i32.
+pub fn new(size: Int) Buffer {
+  if size < 0 {
+    error("Buffer.new: negative size")
+  }
+
+  if size > 0x70000000 {
+    error("Buffer.new: size too large")
+  }
+
+  .{ ptr: __buf_alloc(size), size, frees: Cell.new(0) }
+}
+
+/// Allocate and copy a byte vector into linear memory.
+pub fn from_bytes(bytes: Vector<Byte>) Buffer {
+  b := new(bytes.len())
+  __buf_store_bytes(bytes, b.ptr)
+  b
+}
+
+/// Release the region. Only the first call does it, also if several tasks call it at the same time,
+/// or if it is called for the buffer and for a `truncate` of it. After that, the region can belong
+/// to another buffer: reading or writing it is a mistake that nobody notices.
+pub fn free(b: Buffer) {
+  if b.frees.update(fn(n) { n + 1 }) == 1 {
+    __buf_free(b.ptr)
+  }
+}
+
+/// Byte length.
+pub fn len(b: Buffer) Int {
+  b.size
+}
+
+/// Where the region starts in linear memory, to give it to a host function. It is of no use after
+/// `free`.
+pub fn address(b: Buffer) Int {
+  b.ptr
+}
+
+/// The first `n` bytes of the same region. Nothing is copied, so both share the memory: a write
+/// through one is seen in the other, and freeing any of them frees all of it.
+/// Traps if `n` is negative or more than `len`.
+pub fn truncate(b: Buffer, n: Int) Buffer {
+  if n < 0 or n > b.size {
+    error("Buffer.truncate: ${n} is not between 0 and ${b.size}")
+  }
+
+  b.size = n
+  b
+}
+
+/// Copy the bytes out into an owned `Vector<Byte>`.
+pub fn to_bytes(b: Buffer) Vector<Byte> {
+  __buf_load_bytes(b.ptr, b.size)
+}
+
+/// Decode `len` bytes starting at byte offset `offset` directly into a `String`,
+/// skipping the UTF-8 validation that `String.from_utf8` pays. The bytes must be valid UTF-8 and in-bounds.
+pub fn to_string(b: Buffer, offset: Int, len: Int) String {
+  String.from_mem(b.ptr + offset, len)
+}
+
+/// Byte read at `offset` (byte offset). Unchecked against `len`.
+pub fn get_u8(b: Buffer, offset: Int) Byte {
+  case Byte.from_int(__buf_load_u8(b.ptr, offset)) {
+    .Some(byte) => byte,
+    .None => error("buffer get_u8: byte out of range"),
+  }
+}
+
+/// Byte write at `offset` (byte offset).
+pub fn set_u8(b: Buffer, offset: Int, value: Byte) {
+  __buf_store_u8(b.ptr, offset, value.to_int())
+}
+
+/// Store the low 8 bits of `value` at byte offset `offset`. The raw-`Int` counterpart
+/// to `set_u8`, paralleling `set_u32`/`set_i64`/`set_f64` (which also take a bare
+/// scalar). For hot codec loops that already hold the value as an `Int`: `set_u8`
+/// would force an `Int -> Byte -> Int` round-trip plus an `Option<Byte>` alloc per
+/// store (from `Byte.from_int(..).unwrap()`); this skips both.
+pub fn set_byte(b: Buffer, offset: Int, value: Int) {
+  __buf_store_u8(b.ptr, offset, value)
+}
+
+/// 32-bit unsigned little-endian read at byte offset `offset` (unaligned ok).
+pub fn get_u32(b: Buffer, offset: Int) Int {
+  __buf_load_u32(b.ptr, offset)
+}
+
+/// 32-bit little-endian write (low 32 bits of `value`) at byte offset `offset`.
+pub fn set_u32(b: Buffer, offset: Int, value: Int) {
+  __buf_store_u32(b.ptr, offset, value)
+}
+
+/// i64 read at byte offset `offset` (little-endian, unaligned ok).
+pub fn get_i64(b: Buffer, offset: Int) Int {
+  __buf_load_i64(b.ptr, offset)
+}
+
+pub fn set_i64(b: Buffer, offset: Int, value: Int) {
+  __buf_store_i64(b.ptr, offset, value)
+}
+
+/// f64 read at byte offset `offset`.
+pub fn get_f64(b: Buffer, offset: Int) Float {
+  __buf_load_f64(b.ptr, offset)
+}
+
+pub fn set_f64(b: Buffer, offset: Int, value: Float) {
+  __buf_store_f64(b.ptr, offset, value)
+}
+
+/// Element-indexed byte view over `[byte_offset, byte_offset + count)`.
+pub fn view_u8(b: Buffer, byte_offset: Int, count: Int) U8View {
+  u8view_mod.new(b.ptr, byte_offset, count)
+}
+
+/// Element-indexed i64 view; `count` is in elements, `byte_offset` in bytes.
+pub fn view_i64(b: Buffer, byte_offset: Int, count: Int) I64View {
+  i64view_mod.new(b.ptr, byte_offset, count)
+}
+
+/// Element-indexed f64 view; `count` is in elements, `byte_offset` in bytes.
+pub fn view_f64(b: Buffer, byte_offset: Int, count: Int) F64View {
+  f64view_mod.new(b.ptr, byte_offset, count)
+}

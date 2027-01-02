@@ -1,0 +1,160 @@
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.pipeline
+use lib.debug.section
+
+type Leb = .{ value: Int, next: Int }
+
+fn uleb(bytes: Vector<Byte>, at: Int) Leb {
+  value := 0
+  shift := 0
+  for true {
+    byte := bytes[at].to_int()
+    at = .inc()
+    value = value | (byte & 0x7f) << shift
+    shift = shift + 7
+    if byte < 0x80 {
+      break
+    }
+  }
+  .{ value, next: at }
+}
+
+type Section = .{ id: Int, name: String, content: Int }
+
+// The sections of a wasm module, custom ones with their names. `content` is where the
+// payload begins, after the name if there is one.
+fn sections(bytes: Vector<Byte>) Vector<Section> {
+  out: Vector<Section> = []
+  at := 8
+  for at < bytes.len() {
+    id := bytes[at].to_int()
+    length := uleb(bytes, at + 1)
+    content := length.next
+    name := ""
+    if id == 0 {
+      size := uleb(bytes, content)
+      content = size.next + size.value
+      name = String.from_utf8(bytes[size.next..content]).unwrap_or("")
+    }
+    out = .append(.{ id, name, content })
+    at = length.next + length.value
+  }
+  out
+}
+
+fn has_custom_section(bytes: Vector<Byte>, want: String) Bool {
+  sections(bytes).any(fn(s) { s.id == 0 and s.name == want })
+}
+
+// What the code has at each place that a branch hint points to.
+fn hinted_bytes(bytes: Vector<Byte>) Vector<Int> {
+  // Functions are numbered from the imported ones on, and nothing else is imported here.
+  imported := 0
+  bodies: Vector<Int> = []
+  hints := 0
+  for s in sections(bytes) {
+    if s.name == "metadata.code.branch_hint" {
+      hints = s.content
+    }
+    if s.id == 2 {
+      imported = uleb(bytes, s.content).value
+    }
+    if s.id == 10 {
+      count := uleb(bytes, s.content)
+      at := count.next
+      for _ in 0..count.value {
+        size := uleb(bytes, at)
+        bodies = .append(size.next)
+        at = size.next + size.value
+      }
+    }
+  }
+  out: Vector<Int> = []
+  funcs := uleb(bytes, hints)
+  at := funcs.next
+  for _ in 0..funcs.value {
+    func := uleb(bytes, at)
+    count := uleb(bytes, func.next)
+    at = count.next
+    for _ in 0..count.value {
+      offset := uleb(bytes, at)
+      out = .append(bytes[bodies[func.value - imported] + offset.value].to_int())
+
+      // The length of the hint, 1, and the hint.
+      at = offset.next + 2
+    }
+  }
+  out
+}
+
+fn emit(src: String, strip: Bool) Vector<Byte> {
+  artifacts := case pipeline.compile_source(src) {
+    .Ok(a) => a,
+    .Err(_) => error("strip_debug_suite: compile failed"),
+  }
+  artifacts.strip_debug = strip
+  pipeline.link(artifacts).emit_wasm()
+}
+
+pub fn suite() runner.Suite {
+  src: String = "fn cell(xs: Vector<Int>, i: Int) Int {\n  xs[i]\n}\n\nprintln(cell([1, 2, 3], 0))\n"
+
+  runner
+    .suite("strip debug")
+    .test(
+      "default build keeps the name and twinkle.debug sections",
+      fn() {
+        bytes := emit(src, false)
+        try assert.is_true(has_custom_section(bytes, "name"))
+        try assert.is_true(has_custom_section(bytes, "twinkle.debug"))
+        try assert.is_true(case section.decode_module(bytes) {
+          .Some(_) => true,
+          .None => false,
+        })
+        .Ok
+      },
+    )
+    .test(
+      "strip_debug omits the name and twinkle.debug sections but stays valid wasm",
+      fn() {
+        bytes := emit(src, true)
+        try assert.is_false(has_custom_section(bytes, "name"))
+        try assert.is_false(has_custom_section(bytes, "twinkle.debug"))
+        try assert.is_true(case section.decode_module(bytes) {
+          .Some(_) => false,
+          .None => true,
+        })
+
+        // A non-debug custom section (twinkle.externs/exports) or a core
+        // section still present proves we emitted a real module, not nothing.
+        try assert.is_true(bytes.len() > 8)
+        .Ok
+      },
+    )
+    .test(
+      "a loop that fills an array says that growing is unlikely, also without debug sections",
+      fn() {
+        hints := "metadata.code.branch_hint"
+        grows := "fn f(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3))\n"
+        try assert.is_true(has_custom_section(emit(grows, false), hints))
+        try assert.is_true(has_custom_section(emit(grows, true), hints))
+        .Ok
+      },
+    )
+    .test(
+      "each branch hint points at an `if`",
+      fn() {
+        // Enough code for offsets of more than one byte. Nothing in it is calculated that may not fit, since that has a hint too.
+        loops := (collect i in 0..40 {
+          "  xs${i} := collect i in 0..n { i ^ ${i} }\n  n = n ^ xs${i}[0]\n"
+        }).join("")
+        src := "fn f(n: Int) Int {\n${loops}  n\n}\nfn g(n: Int) Int {\n  xs := collect i in 0..n { i }\n  xs[0]\n}\nprintln(f(3) ^ g(3))\n"
+        for strip in [false, true] {
+          try assert.equal(hinted_bytes(emit(src, strip)), Vector.make(41, 0x04))
+        }
+        .Ok
+      },
+    )
+}

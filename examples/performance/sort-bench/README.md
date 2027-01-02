@@ -30,7 +30,7 @@ stable, maintained corpus.
 
 ## Run
 
-Run a probe directly (build `target/twk` first via `make bundle-cli`):
+Run a probe directly (build `target/twk` first via `make build`):
 
 ```bash
 target/twk run examples/performance/sort-bench/value_sort_micro.tw

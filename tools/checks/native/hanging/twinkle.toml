@@ -1,0 +1,2 @@
+# Tests that hang, for test_limits_check.py. A project of its own, since nothing else should run them.
+name = "hanging"

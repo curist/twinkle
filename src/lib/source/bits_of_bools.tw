@@ -1,0 +1,75 @@
+//! `a | b` between conditions, where Twinkle has `or`: what to write, and how to change the source.
+
+use .report.{FixEdit, SuggestedFix}
+use .span.{Span}
+
+/// An operator between two operands, which end at `after` and start at `before`.
+pub type BitOperator = .{ text: String, after: Int, before: Int }
+
+/// The operators of an expression, all of them between conditions. `is_in_and` is set if it is an operand of `and` without
+/// parentheses.
+pub type BitsOfBools = .{ span: Span, operators: Vector<BitOperator>, is_in_and: Bool }
+
+fn word_for(operator: BitOperator) String {
+  case operator.text {
+    "|" => "or",
+    "&" => "and",
+    _ => "!=",
+  }
+}
+
+fn texts(d: BitsOfBools) Vector<String> {
+  d.operators.map(fn(o) { o.text }).unique()
+}
+
+pub fn title(d: BitsOfBools) String {
+  named := d
+    .texts()
+    .map(fn(t) {
+      "`${t}`"
+    })
+  verb := if named.len() == 1 {
+    "works"
+  } else {
+    "work"
+  }
+  "${named.join(" and ")} ${verb} on the bits of an `Int`, not on conditions"
+}
+
+pub fn help(d: BitsOfBools) String {
+  words := collect text in d.texts() {
+    "`${word_for(.{ text, after: 0, before: 0 })}` for `${text}`"
+  }
+  "write ${words.join(" and ")}"
+}
+
+/// `|` and `&` group as `or` and `and` do, and only `and` around them would take one operand away. `!=` groups in another way
+/// than `^`, so that is left to the author.
+pub fn fix(d: BitsOfBools, source: String) SuggestedFix? {
+  if d.operators.any(fn(o) { o.text == "^" }) {
+    return .None
+  }
+
+  edits := collect o in d.operators {
+    between := source.slice(o.after, o.before)
+
+    // A comment can have the same character.
+    if between.contains("//") {
+      return .None
+    }
+
+    start := o.after + try between.index_of(o.text)
+    FixEdit.{ start, end: start + o.text.len(), replacement: word_for(o) }
+  }
+  needs_parentheses := d.is_in_and and d.operators.any(fn(o) { o.text == "|" })
+
+  if needs_parentheses {
+    start := d.span.start()
+    end := d.span.end()
+    edits = .append(.{ start, end: start, replacement: "(" }).append(
+      .{ start: end, end, replacement: ")" },
+    )
+  }
+
+  .Some(.{ title: d.help(), edits })
+}

@@ -41,7 +41,7 @@ f := fn(x: Int) { println(x) x + 1 }
 with an operator, or a bracket is still open. The other is that the next line starts with something
 that only goes on with an expression:
 
-* an infix operator, and also `=` and `:=`;
+* an infix operator, and also `=` and `:=`, and the `|` between patterns;
 * `.lowercase`, a field or a method;
 * `else`.
 
@@ -221,6 +221,39 @@ p3: Point = .{ x, y: 99 } // mixed shorthand + explicit value
 
 Field access: `p.x`.
 
+### Default values of fields
+
+A field can have a default value. A literal can leave it out, and then has this value:
+
+```tw
+type Options = .{
+  port: Int,
+  host: String = "127.0.0.1",
+  tries: Int = 3,
+}
+
+local: Options = .{ port: 8080 }
+open := Options.{ port: 8080, host: "0.0.0.0" }
+```
+
+Afterwards nobody can tell whether the value was written. A missing field without a default is an error.
+
+- **A default is any expression.** It is computed each time a literal leaves the field out, so
+  `seen: Cell<Int> = Cell.new(0)` gives each record a cell of its own. First the written values are computed, in
+  the order of the literal, and then the missing ones, in the order of the declaration.
+- **It means what it means in the module of the type**, wherever the record is made, and can use private names
+  of that module. It does not see the other fields. `return` and `try` cannot leave it.
+- **In a generic record** it has to fit every type argument: `items: Vector<T> = []` does, `value: T = 0` does
+  not. It does not tell the type argument.
+- **It cannot need itself.** `type A = .{ next: A? = .Some(.{}) }` is an error at the declaration, also through other
+  types. A way through a function is fine.
+- The record of a variant can have defaults as well: `Listen(.{ port: Int, tries: Int = 3 })`.
+
+A default is for options, where leaving the field out means "no wish". In other records it takes away a help:
+without one, the compiler shows every literal that a new field makes wrong.
+
+### Records with one field
+
 A record with exactly one field costs nothing when the program runs: it is compiled to its field, in
 variables, calls, vectors, enums and closures alike. So a type of its own keeps apart what must not
 be mixed up, and is as fast as the plain value:
@@ -262,7 +295,12 @@ case s {
 Where the context gives the type, `.Circle(3.0)` is short for `Shape.Circle(3.0)` (§14).
 
 Variant names are `PascalCase`. A `case` on an enum must be exhaustive, also
-in its nested patterns (§12), unless it uses a `_ => ...` catch-all.
+in its nested patterns (§12), unless it uses a `_ => ...` catch-all. One arm can take several variants, as in
+`.Circle(_) | .UnitSquare => ...`, see "Several patterns in one arm" (§12).
+
+An enum needs a variant. `type Shape = { }` is an error: it could never have a value, and most often the type is
+not finished. The type that has no values is `Never` (§6). A record without fields, `.{ }`, is allowed, and has one
+value.
 
 ### Leaving out a `Void` payload
 
@@ -423,8 +461,8 @@ A function or closure that is called there has its own result.
 ### Traps (unrecoverable)
 
 Unrecoverable errors trap and cannot be caught: out-of-bounds access, `Int` division
-by zero (`/` and `%`), the smallest `Int` divided by `-1` with `/`, a recursion that
-uses up the stack (`stack overflow`), and explicit `error("msg")`.
+by zero (`/` and `%`), a result of `+`, `-`, `*`, `/` or unary `-` that does not fit an `Int`
+(§14), a recursion that uses up the stack (`stack overflow`), and explicit `error("msg")`.
 
 On `twk run`, and in a native program, an unrecoverable trap prints a source-mapped trace: a severity
 headline with the trap message, the `file:line:col` of the failing expression,
@@ -460,6 +498,30 @@ return types may be omitted when a contextual function type is available (from a
 parameter type or an annotated binding). Explicit callback annotations, if
 present, must agree with that contextual type. Where the contextual type has the result
 `Void`, the value of the body is dropped (§7.10).
+
+**Names of arguments.** A call can name its arguments, with the names of the parameters:
+
+```tw
+fn area(width: Int, height: Int, is_open: Bool) Int {
+  if is_open { width * height } else { 0 }
+}
+
+a := area(2, 3, is_open: true)
+b := area(height: 3, width: 2, is_open: false)
+
+height := 5
+c := area(2, is_open: true, height:)   // `height:` is short for `height: height`
+```
+
+- After the first argument with a name, all have one. They can be in any order.
+- Each parameter gets exactly one argument. A parameter has no default value: a function with options takes a record
+  (§4, default values of fields).
+- The arguments are computed in the order in which they are written. Types are checked in the order of the
+  parameters, so the order in the text does not change what can be inferred.
+- Names belong to a declared function: one of this or another module, a method, or one of the host or of C. The receiver of
+  a method stands before the dot and has no name there: `s.pad_start(width: 8, fill: "0")`.
+- A function value has none, since its type does not tell them (§7.8). Neither has a method of a contract that is called on a type
+  parameter, nor a variant.
 
 Functions cannot mutate caller-visible values via assignment; all assignment-like
 updates create new values and rebind local names. Side effects are explicit
@@ -574,8 +636,8 @@ files = ["native/helper.c"]
 Both keys are optional. `files` are C files of the project. Headers and files are found from the root of the project.
 
 `twk build app.tw --native` builds such a program. It cannot be Wasm: `twk build` without `--native` gives an
-error at the declaration if the program can reach such a function, and so do `twk run` and `twk test` of the version with
-Deno or Node. `twk check` accepts it, and needs no C compiler.
+error at the declaration if the program can reach such a function, and so do `twk run` and `twk test` of the version
+that runs on Node. `twk check` accepts it, and needs no C compiler.
 
 ### 7.3 Bindings
 
@@ -1056,9 +1118,8 @@ If top-level code binds the same name at several types, functions are checked ag
 the last one. Reading the variable from a function while it holds a value of another
 type is a runtime error.
 
-A function called before the top-level value it reads is bound does not see a useful value:
-currently a number reads as 0 and most other types stop the program. Programs must not rely on
-this.
+A function can run before the statement that binds a top-level variable that it reads. The program
+stops at that read with a runtime error, whatever the type of the variable is: there is no value yet.
 
 **Initialization order:** type and function declarations are available everywhere
 (no forward-declaration restriction). Value bindings and top-level expression
@@ -1403,7 +1464,7 @@ With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 
 * `Int.inc() Int` — equivalent to adding one
 * `Int.dec() Int` — equivalent to subtracting one
-* `Int.abs() Int` — absolute value (`abs(min_i64)` overflows, matching two's-complement)
+* `Int.abs() Int` — absolute value (traps for the smallest `Int`, whose does not fit)
 
 **Integer predicates:**
 
@@ -1415,6 +1476,10 @@ With `type Ids = Set<Int>`, `Ids.new()` is a `Set<Int>`.
 * `Int.sign() Int` — -1, 0, or 1
 * `Int.gcd(m: Int) Int`, `Int.lcm(m: Int) Int`
 * `Int.pow(exp: Int) Int` — exponentiation by squaring; traps on negative `exp`
+* `Int.wrapping_add(m: Int) Int`, `Int.wrapping_sub(m: Int) Int`, `Int.wrapping_mul(m: Int) Int` — the lowest 64 bits of the
+  result, for hashes, random numbers and checksums
+* `Int.checked_add(m: Int) Int?`, `Int.checked_sub(m: Int) Int?`, `Int.checked_mul(m: Int) Int?` — `.None` if the result
+  does not fit an `Int`
 * `Int.isqrt() Int` — floored integer square root (for an exact float root, use `n.to_float().sqrt()`)
 
 **Float math:** trigonometric (`sin`/`cos`/`tan`, `asin`/`acos`/`atan`, `atan2`),
@@ -1566,16 +1631,21 @@ discarding (§7.10): it drops a value at the end of a body and converts none.
 
 Cooked string literals support:
 
-* `\n` newline, `\t` tab, `\r` carriage return
-* `\"` double quote, `\\` backslash
+* `\n` newline (`U+000A`), `\t` tab (`U+0009`), `\r` carriage return (`U+000D`)
+* `\b` backspace (`U+0008`), `\f` form feed (`U+000C`), `\v` vertical tab (`U+000B`), `\a` bell (`U+0007`)
+* `\0` NUL (`U+0000`), `\e` escape character (`U+001B`, i.e. `\x1b`)
+* `\"` double quote, `\'` single quote, `\\` backslash
 * `\$` literal `$` (suppresses interpolation)
 * `\xNN` exactly two hex digits, ASCII-only (`00..7F`)
-* `\e` escape character (`U+001B`, i.e. `\x1b`)
 * `\u{...}` Unicode scalar, 1–6 hex digits
 
-`\u{...}` must decode to a valid Unicode scalar value: surrogate range
-(`D800..DFFF`) and values above `10FFFF` are rejected. `"\x1b[31mred\x1b[0m"` and
-`"\u{1F44D}"` (👍) are valid.
+`\xNN` values from `80` to `FF` are rejected. `\u{...}` must decode to a valid
+Unicode scalar value: surrogate range (`D800..DFFF`) and values above `10FFFF`
+are rejected. `"\x1b[31mred\x1b[0m"` and `"\u{1F44D}"` (👍) are valid.
+
+Malformed escapes are errors rather than literal text: unknown escapes,
+incomplete `\x`/`\u` sequences, bad hex digits, malformed Unicode escapes,
+surrogates, and out-of-range code points are all rejected with a diagnostic.
 
 A cooked string cannot span a line, also not with a `\` at the end of the line.
 
@@ -1619,8 +1689,10 @@ character:
 
 It is an *integer-literal form*: it defaults to `Int`, narrows to `Byte` where a
 `Byte` is expected and the value is in `0..255`, and may be used as a `case`
-pattern. Supported escapes mirror string escapes plus `\'`:
-`\n \t \r \\ \' \" \0 \e \xNN \u{...}`.
+pattern. Supported escapes mirror string escapes:
+`\n \t \r \b \f \v \a \\ \' \" \0 \e \xNN \u{...}`.
+`\xNN` is ASCII-only here too, and malformed escapes are rejected just as in
+cooked strings.
 
 ```tw fragment
 op: Byte = '+'
@@ -1651,8 +1723,9 @@ sign := Sign.{ label: "stop", shape: .Circle(1.5) }
 "${sign}"                         // Sign { label: "stop", shape: Circle(1.5) }
 ```
 
-In a made text, a string that is itself a field or a payload is in quotes, with escapes as in
-source code. Functions, values with an identity such as a `Cell`, and opaque types without
+A string by itself is shown as it is. One that is a part of another value, as an element, a key,
+a field or a payload, is in quotes, with escapes as in source code: `["a", "b"]`, `Some("hi")`.
+Functions, values with an identity such as a `Cell`, and opaque types without
 a `to_string` have no text, and neither has a type with such a part.
 [docs/contracts.md](contracts.md#text-made-by-the-compiler) has the details.
 
@@ -1739,6 +1812,49 @@ fn direction(step: Int?) String {
 
 `-` stands only before a number there. The smallest `Int`, `-9223372036854775808`, is a pattern like the others,
 and `-0x10` is the same pattern as `-16`.
+
+**Several patterns in one arm** have `|` between them. The arm is taken if one of them fits:
+
+```tw
+type Shape = { Circle(Float), Ball(Float), Rect(Float, Float), Dot }
+
+fn describe(shape: Shape) String {
+  case shape {
+    .Circle(r) | .Ball(r) => "radius ${r}",
+    .Rect(_, _) | .Dot => "no radius",
+  }
+}
+
+fn days(month: Int) Int {
+  case month {
+    4 | 6 | 9 | 11 => 30,
+    2 => 28,
+    _ => 31,
+  }
+}
+```
+
+* All of them bind the same names, each with the same type. A name can come from another place in each, as in
+  `.Rect(_, x) | .Circle(x)`. If only some of them could bind a name, write `_` there, or an arm of its own.
+* This works in every place inside of a pattern: `.Some(.Red | .Blue)`, `(.Red | .Blue, n)`, `.Ok(1 | 2)`. `|` binds less than
+  everything else in a pattern, and there are no parentheses only for grouping.
+* For completeness each alternative counts as an arm. One that can match nothing, because of the patterns before it, is an
+  error like such an arm. So `.Dot | _` is allowed, and `_ | .Dot` is not.
+* They are tried from left to right, and the first one that fits binds the names. Matching runs no code, so this can only be seen where two
+  alternatives fit the same value and take a name from different places: for `(1, 2)`, the pattern `(x, 2) | (1, x)` gives `x`
+  the value 1.
+* `|` is an infix operator at a line break too, so the next line can start with it. It does not stand before the first
+  pattern. `twk fmt` fills the lines:
+
+```tw fragment
+case token {
+  .Plus | .Minus | .Star | .Slash | .Percent | .Ampersand | .Caret | .ShiftLeft | .ShiftRight
+    | .Less | .Greater => .Operator,
+  _ => .Other,
+}
+```
+
+* Only the arms of a `case` have alternatives. A variable, a loop and the parameters of a closure take every value with one pattern.
 
 Arm bodies are normally expressions; terminal control flow may be written without an
 extra block:
@@ -2044,7 +2160,7 @@ meaningful names (coordinates, colors, parser state) want a record.
 * **Destructuring:** `case` arms can match tuple patterns — `(x, y)`,
   `(x, y, z)`, `(w, x, y, z)` — with the same arity of 2–4 and full nesting
   (a tuple pattern's sub-patterns can themselves be tuple, enum, literal, or
-  binding patterns). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
+  binding patterns, and several of them with `|` between them). No `_` arm is needed if the arms take all values (§12). `(a, b) :=` bindings, `for`/`collect` element binders
   and the parameters of closures also destructure tuples, restricted to irrefutable patterns — see
   "Binding-position destructuring" below. `(a, b) = expr` gives existing variables new
   values — see "Tuple rebinding".
@@ -2116,7 +2232,7 @@ Two rules apply to every binding-position tuple pattern:
   arity or nesting.
 * **Irrefutable only.** A binder may use only identifiers, `_`, and nested
   tuples. A refutable sub-pattern — a variant (`.Some(x)`), qualified variant,
-  or literal — anywhere in the binder is a **compile-time error**; use `case`
+  or literal — and alternatives (`a | b`) anywhere in the binder are a **compile-time error**; use `case`
   instead.
 
 These forms don't (yet) support `pub` (a module-level tuple-pattern `let` is
@@ -2252,6 +2368,8 @@ with a value of unknown type waits for that type like the operator (§8.1).
    open part, because its type is not known there.
    Type parameters can be declared in any order, also if the bound of one names another:
    `fn f<D: IndexRead<Int>, C: IndexRead<D>>(c: C)` is the same as with `C` first.
+   Each use has to tell all type parameters, and nobody can write them at the call. So a use of
+   `fn make<T>() Int { xs: Vector<T> = [] xs.len() }` is an error: only its body has `T`.
 2. **`:=` bindings are monomorphic** — after `f := id`, `f` has one type for all uses, and
    the uses can tell it. It is an error only if none does; annotate (`f: fn(Int) Int = id`)
    or use `fn`.
@@ -2280,9 +2398,14 @@ works on every type that satisfies the contract `Concat` (§10), also on a type 
 Both operands have the same type, and no value is converted: `"a" + 1` is an error, and `"a${1}"` is the
 way to write it. `a` is evaluated before `b`. The other operators of this list are only for numbers.
 
-An `Int` that does not fit 64 bits wraps around (two's complement) in `+`, `-`, `*` and
-unary `-`: the largest `Int` plus `1` is the smallest one, and the negated smallest `Int`
-is itself. `Int` division truncates toward zero, and `%` gives the remainder of that
+An `Int` has 64 bits. A result of `+`, `-`, `*` or unary `-` that does not fit **traps**, and the
+message has both operands: ``9223372036854775807 + 1 does not fit an `Int` ``. Negating the smallest
+`Int` is `0` minus it. This is so in every build, for constants, and if nobody uses the result.
+Nothing that the program does before it is left out. A program that wants only the lowest 64 bits says
+so, with `wrapping_add`, `wrapping_sub` and `wrapping_mul`, and one that wants to know whether
+a result fits asks with `checked_add`, `checked_sub` and `checked_mul`.
+
+`Int` division truncates toward zero, and `%` gives the remainder of that
 division, which has the sign of the left operand: `-7 / 2 == -3` and `-7 % 2 == -1`. Both
 trap if the right operand is `0`. The smallest `Int` divided by `-1` does not fit an `Int`,
 so `/` traps, and `%` gives `0`. The same rules hold for constants.
@@ -2295,6 +2418,7 @@ NaN if the left operand is infinite, the right one is zero, or either is NaN.
 Bitwise (`&`, `|`, `^`, `<<`, `>>`, unary `~`) accept `Int` and `Byte`; `Byte`
 operands are widened to their non-negative `Int` value (`0..255`) first, and the
 result is always `Int`. Example: for `Byte` `b == 255`, `~b == ~255 == -256`.
+They work on the 64 bits and never trap: what `<<` moves out of them is lost.
 Shifts use 64-bit masked counts — the effective count is the low 6 bits of the
 right operand (`right & 63`), including when negative; `>>` is arithmetic
 (sign-preserving).

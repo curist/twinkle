@@ -1,0 +1,374 @@
+//! Call and method-name helpers for Core lowering.
+
+use compiler.ast.{Expr}
+use compiler.builtin_refs
+use compiler.contracts.{BuiltinContract}
+use compiler.core_ir.{CoreExpr, FuncId, LocalId, MatchArm}
+use compiler.lower_core.context.{ExprOut, LowerCtx}
+use compiler.lower_core.helpers.{extract_type_name_expr, local_expr, variant_expr, void_expr}
+use compiler.lower_core.types.{find_variant_index, resolve_type_id, variant_field_types}
+use compiler.mono_type.{MonoType, TypeId}
+use compiler.placed_arguments
+use compiler.resolver.{ResolvedVariant}
+use lib.source.span.{Span}
+
+/// Extract the canonical PascalCase type name for builtin registry lookup.
+/// Returns None for user-defined named types (which aren't in the builtin registry).
+pub fn builtin_type_name(ty: MonoType) String? {
+  case ty {
+    .Int => .Some("Int"),
+    .Float => .Some("Float"),
+    .Bool => .Some("Bool"),
+    .Byte => .Some("Byte"),
+    .Void => .Some("Void"),
+    .String => .Some("String"),
+    .Vector(_) => .Some("Vector"),
+    .Dict(_, _) => .Some("Dict"),
+    .Optional(_) => .Some("Option"),
+    .Result(_, _) => .Some("Result"),
+    _ => .None,
+  }
+}
+
+pub fn lower_contract_call(
+  ctx: LowerCtx,
+  contract: BuiltinContract,
+  method_name: String,
+  receiver: Expr,
+  args: Vector<Expr>,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  rr := lower_expr_fn(ctx, receiver)
+  lowered_args: Vector<CoreExpr> = []
+  cur_ctx := rr.ctx
+
+  for arg in args {
+    ar := lower_expr_fn(cur_ctx, arg)
+    lowered_args = .append(ar.expr)
+    cur_ctx = ar.ctx
+  }
+
+  .{
+    expr: .{ kind: .ContractCall(contract, method_name, rr.expr, lowered_args), ty, span: s },
+    ctx: cur_ctx,
+  }
+}
+
+// `T.from_tag(n)` → `match n { tag0 => .Some(.V0), …, _ => .None }`: a select
+// over the resolved tags into each variant's singleton value, wrapped in Option.
+// Not a cast — there is no int→ref conversion, so even the dense default case is
+// a real switch.
+fn lower_from_tag(
+  ctx: LowerCtx,
+  tid: TypeId,
+  variants: Vector<ResolvedVariant>,
+  args: Vector<Expr>,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  ar := lower_expr_fn(ctx, args[0])
+  .{ expr: variant_from_tag(ar.ctx, tid, variants, ar.expr, ty, s), ctx: ar.ctx }
+}
+
+pub fn variant_from_tag(
+  ctx: LowerCtx,
+  tid: TypeId,
+  variants: Vector<ResolvedVariant>,
+  tag: CoreExpr,
+  ty: MonoType,
+  s: Span,
+) CoreExpr {
+  some_ref := builtin_refs.option_some(ctx.env)
+  none_ref := builtin_refs.option_none(ctx.env)
+
+  inner_ty := case ty {
+    .Optional(inner) => inner,
+    _ => ty,
+  }
+
+  arms: Vector<MatchArm> = collect v, vi in variants {
+    variant_val := variant_expr(tid, vi, [], inner_ty, s)
+    some_val := variant_expr(some_ref.tid, some_ref.vid, [variant_val], ty, s)
+    .{ pattern: .LitInt(v.tag), body: some_val }
+  }
+
+  none_val := variant_expr(none_ref.tid, none_ref.vid, [], ty, s)
+  all_arms := arms.append(.{ pattern: .Wildcard, body: none_val })
+  .{ kind: .Match(tag, all_arms), ty, span: s }
+}
+
+/// A call with its arguments in the order in which they are written.
+pub fn lower_call(
+  ctx: LowerCtx,
+  callee_expr: Expr,
+  args: Vector<Expr>,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  order := case ctx.argument_orders {
+    .Some(orders) => orders[callee_expr.id],
+    .None => .None,
+  }
+  call := lower_ordered_call(
+    ctx,
+    callee_expr,
+    placed_arguments.in_order(args, order),
+    ty,
+    s,
+    lower_expr_fn,
+  )
+
+  case order {
+    .Some(places) => computed_as_written(call, places),
+    .None => call,
+  }
+}
+
+// Computes the arguments of a call in the order in which they are written, before it. `places` has where each one is
+// written. What the call has before them, a receiver, comes first.
+fn computed_as_written(call: ExprOut, places: Vector<Int>) ExprOut {
+  (callee, args) := case call.expr.kind {
+    .Call(callee, args) => (callee, args),
+    _ => return call,
+  }
+  ctx := call.ctx
+  before := args.len() - places.len()
+  written := collect i in 0..args.len() {
+    i
+  }
+
+  for at, i in places {
+    written[before + at] = before + i
+  }
+
+  values: Vector<(LocalId, CoreExpr)> = []
+
+  for i in written {
+    if !is_literal(args[i]) {
+      tmp := ctx.alloc_anon_local()
+      ctx = tmp.ctx
+      values = .append((tmp.local, args[i]))
+      args[i] = local_expr(tmp.local, args[i].ty, args[i].span)
+    }
+  }
+
+  expr := call.expr
+  expr.kind = .Call(callee, args)
+
+  for (local, value) in values.reverse() {
+    expr = .{ kind: .Let(local, value, expr), ty: expr.ty, span: expr.span }
+  }
+  .{ expr, ctx }
+}
+
+fn is_literal(expr: CoreExpr) Bool {
+  case expr.kind {
+    .LitInt(_) => true,
+    .LitFloat(_) => true,
+    .LitBool(_) => true,
+    .LitStr(_) => true,
+    _ => false,
+  }
+}
+
+// `args` are in the order of the parameters.
+fn lower_ordered_call(
+  ctx: LowerCtx,
+  callee_expr: Expr,
+  args: Vector<Expr>,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  // TypeName.Variant(args) — qualified variant construction
+  case callee_expr.kind {
+    .Field(base, field_name) => case extract_type_name_expr(base) {
+      .Some(name) => case resolve_type_id(ctx.env, name) {
+        .Some(tid) => {
+          vid_idx := find_variant_index(ctx.env, tid, field_name)
+
+          if vid_idx >= 0 {
+            lowered_args: Vector<CoreExpr> = []
+            cur_ctx := ctx
+
+            for arg in args {
+              r := lower_expr_fn(cur_ctx, arg)
+              lowered_args = .append(r.expr)
+              cur_ctx = r.ctx
+            }
+
+            // `Result.Ok()` stands for `Result.Ok({})`.
+            if args.len() == 0 and variant_field_types(ty, field_name, ctx.env).len() == 1 {
+              lowered_args = [void_expr(s)]
+            }
+
+            return .{
+              expr: .{ kind: .Variant(tid, .{ id: vid_idx }, lowered_args), ty, span: s },
+              ctx: cur_ctx,
+            }
+          }
+
+          // Reserved static `T.from_tag(n)` on a field-less enum.
+          if field_name == "from_tag" {
+            case ctx.env.lookup_type_def(tid) {
+              .Some(.Sum(_, _, variants)) => return lower_from_tag(
+                ctx,
+                tid,
+                variants,
+                args,
+                ty,
+                s,
+                lower_expr_fn,
+              ),
+              _ => {},
+            }
+          }
+        },
+        .None => {},
+      },
+      .None => {},
+    },
+    _ => {},
+  }
+
+  // Check if this is a method/module-qualified call resolved by the checker
+  case ctx.method_calls[callee_expr.id] {
+    .Some(info) => {
+      case info.contract {
+        .Some(contract) => case callee_expr.kind {
+          .Field(receiver, _) => return lower_contract_call(
+            ctx,
+            contract,
+            info.method_name,
+            receiver,
+            args,
+            ty,
+            s,
+            lower_expr_fn,
+          ),
+          _ => {},
+        },
+        .None => {},
+      }
+
+      // Resolve builtin methods by canonical registry identity first, then
+      // fall back to the user/prelude function table.
+      builtin_fid: FuncId? = case callee_expr.kind {
+        .Field(receiver_or_type, method_name) => if info.has_receiver {
+          case builtin_type_name(ctx.expr_type(receiver_or_type)) {
+            .Some(type_name) => ctx.builtins.try_method_id(type_name, method_name),
+            .None => .None,
+          }
+        } else {
+          case extract_type_name_expr(receiver_or_type) {
+            .Some(type_name) => ctx.builtins.try_method_id(
+              ctx.env.static_owner(type_name),
+              method_name,
+            ),
+            .None => .None,
+          }
+        },
+        _ => .None,
+      }
+
+      target_id: FuncId? = case builtin_fid {
+        .Some(fid) => .Some(fid),
+        .None => {
+          method := case callee_expr.kind {
+            .Field(receiver, method_name) => if info.has_receiver {
+              ctx.env.method_of(ctx.expr_type(receiver), method_name)
+            } else {
+              .None
+            },
+            _ => .None,
+          }
+
+          // There is none if the callee is `c[i]`, whose record is about reading the element.
+          case method.or_else(fn() { info.function }) {
+            .Some(id) => {
+              found := ctx.find_func(id)
+              ctx = found.ctx
+              found.func_id
+            },
+            .None => .None,
+          }
+        },
+      }
+
+      case target_id {
+        .Some(fid) => {
+          callee_ty := ctx.expr_type(callee_expr)
+
+          if info.has_receiver {
+            // Receiver method call: x.method(args) → Call(GlobalFunc, [x, ...args])
+            case callee_expr.kind {
+              .Field(receiver, _) => {
+                rr := lower_expr_fn(ctx, receiver)
+                lowered_args: Vector<CoreExpr> = [rr.expr]
+                cur_ctx := rr.ctx
+
+                for arg in args {
+                  ar := lower_expr_fn(cur_ctx, arg)
+                  lowered_args = .append(ar.expr)
+                  cur_ctx = ar.ctx
+                }
+
+                callee_core := CoreExpr.{
+                  kind: .GlobalFunc(fid),
+                  ty: callee_ty,
+                  span: callee_expr.span,
+                }
+                .{ expr: cur_ctx.call_expr(callee_core, lowered_args, ty, s), ctx: cur_ctx }
+              },
+              _ => lower_call_generic(ctx, callee_expr, args, ty, s, lower_expr_fn),
+            }
+          } else {
+            // Module-qualified call: Mod.func(args) → Call(GlobalFunc, args)
+            lowered_args: Vector<CoreExpr> = []
+            cur_ctx := ctx
+
+            for arg in args {
+              ar := lower_expr_fn(cur_ctx, arg)
+              lowered_args = .append(ar.expr)
+              cur_ctx = ar.ctx
+            }
+
+            callee_core := CoreExpr.{
+              kind: .GlobalFunc(fid),
+              ty: callee_ty,
+              span: callee_expr.span,
+            }
+            .{ expr: cur_ctx.call_expr(callee_core, lowered_args, ty, s), ctx: cur_ctx }
+          }
+        },
+        .None => lower_call_generic(ctx, callee_expr, args, ty, s, lower_expr_fn),
+      }
+    },
+    .None => lower_call_generic(ctx, callee_expr, args, ty, s, lower_expr_fn),
+  }
+}
+
+pub fn lower_call_generic(
+  ctx: LowerCtx,
+  callee_expr: Expr,
+  args: Vector<Expr>,
+  ty: MonoType,
+  s: Span,
+  lower_expr_fn: fn(LowerCtx, Expr) ExprOut,
+) ExprOut {
+  cr := lower_expr_fn(ctx, callee_expr)
+  lowered_args: Vector<CoreExpr> = []
+  cur_ctx := cr.ctx
+
+  for arg in args {
+    ar := lower_expr_fn(cur_ctx, arg)
+    lowered_args = .append(ar.expr)
+    cur_ctx = ar.ctx
+  }
+
+  .{ expr: cur_ctx.call_expr(cr.expr, lowered_args, ty, s), ctx: cur_ctx }
+}

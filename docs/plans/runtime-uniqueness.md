@@ -11,10 +11,9 @@ the type decide the storage, for `Int` and `Bool`, then `Float` and `Byte`. The 
 small local optimizations, the seventh gave flat vectors room to grow, the eighth fills new vectors without a builder, and the ninth builds
 strings in the same way.
 
-What comes next:
-
-- Small records as fields, see the last section. Not built. `Option` and `Result` do travel as their parts, see
-  [values-in-parts.md](../design/values-in-parts.md).
+Open work: #27 (small records as fields, see the last section), #28 (`v[i] = x` on a module variable),
+#29 (record reuse on `towers`/`bounce`), #74 (more string forms in a loop). `Option` and `Result` do travel as
+their parts, see [values-in-parts.md](../design/values-in-parts.md).
 
 ## Goal
 
@@ -609,7 +608,7 @@ without `Dict` and record decisions and variant specialization as well. The gene
 was checked to differ as intended. The machine was loaded, so ratios are of the fastest
 of several interleaved runs, and small ones mean little.
 
-**`Dict`: next to nothing.** `boot/bench/dict_record_updates_bench.tw` builds, counts,
+**`Dict`: next to nothing.** `tools/bench/programs/dict_record_updates_bench.tw` builds, counts,
 passes through helpers and records, and keeps snapshots. Without in-place writes these take
 0.97x to 1.09x of today, and inserting with removing 1.27x. Building 200000 keys is equal,
 and overwriting in a dict of 100000 is faster without them. The reason is in the runtime:
@@ -954,7 +953,7 @@ programs is not possible without boxes. Leaving `NaN` out, no difference was fou
 All static passes that use ownership facts are off for flat storage. Median, with the range in
 brackets. Ratios are to today, on the same machine in interleaved runs.
 
-`boot/bench/vector_element_types_bench.tw` runs the same loops for each type, on 10,000 elements.
+`tools/bench/programs/vector_element_types_bench.tw` runs the same loops for each type, on 10,000 elements.
 Five runs, load average 13 falling to 9:
 
 | Form (ms) | `Int` today | `Int` flat | `Float` today | `Float` flat | `Byte` today | `Byte` flat |
@@ -971,7 +970,7 @@ Five runs, load average 13 falling to 9:
 After the third step the forms without an append took 12 to 25 ms for `Float` and `Byte`. The worst
 case against today is `Int` with an append before each write, 1.11x with overlapping ranges.
 
-`boot/bench/string_bytes_bench.tw`, seven runs, load average 7 to 8:
+`tools/bench/programs/string_bytes_bench.tw`, seven runs, load average 7 to 8:
 
 | Case (ms) | Today | After the third step | Now | Ratio |
 | --- | --- | --- | --- | --- |
@@ -1232,7 +1231,7 @@ about 120 today, because the deleted passes ran out of stack first.
   function does not depend on unrelated code.
 - 192 programs that read or write out of bounds stop alike under both, message included. Library
   exports give the same values to JavaScript.
-- What 124 fixtures print under today's compiler is recorded in `boot/tests/fixtures/expected_output.txt`,
+- What 124 fixtures print under today's compiler is recorded in `src/tests/fixtures/expected_output.txt`,
   and the suite compares it.
 - The verifier now also rejects a call that takes a vector in the wrong form.
 
@@ -1338,7 +1337,7 @@ builder regions, without either. Interleaved runs, load 4 to 8.
 | Compiler builds itself | within noise | within noise | within noise |
 
 `storage` (0.90x to 1.06x) and the string benchmark were too noisy to tell. The first three and the
-compiler itself hardly use these regions, so `boot/bench/accumulator_loops_bench.tw` has the loops
+compiler itself hardly use these regions, so `tools/bench/programs/accumulator_loops_bench.tw` has the loops
 that they exist for.
 
 - **Builder regions** (1,445 lines) are needed. Without them a string built in a loop takes
@@ -1779,7 +1778,7 @@ in normal and always-copy mode.
 | Check | `a2f3283f`, tests | `43a3a498`, the change | `d52ac39d`, the end |
 | --- | --- | --- | --- |
 | The compiler builds itself identically | yes | yes | yes |
-| `make bundle-cli`, from stage0 on | not run | fails, see below | **passes**, stage3 == stage4 |
+| `make build`, from stage0 on | not run | fails, see below | **passes**, stage3 == stage4 |
 | Test suite, normal and `TWINKLE_ALWAYS_COPY=1` | 3,854 pass | 3,855 pass | 3,855 pass |
 | Tests of the JavaScript side | 87 pass | 87 pass | 87 pass |
 | Share, resize, containers: 200 programs each | no difference | no difference | no difference |
@@ -1792,7 +1791,7 @@ in normal and always-copy mode.
 `ae10316c` was not checked alone, only as part of `d52ac39d`. The first run of the suite on the change failed two tests of generated code: the
 new one expected too much, and the other is described under "Tests changed". The compiler was not changed for them.
 
-**A fault of the sixth step, found here.** `make bundle-cli` failed on this branch since `b353bea4`: the compiler built by stage0
+**A fault of the sixth step, found here.** `make build` failed on this branch since `b353bea4`: the compiler built by stage0
 stopped with an illegal cast as soon as it put a helper in place. A constant passed directly to `Cell.new` gets a
 wrong type from stage0. The sixth step only had that compiler build the next one, never run a program, and so missed it.
 `d52ac39d` worked around it. Stage0 did not know the types of module variables outside of the code that sets them. It does now, and
@@ -2109,10 +2108,10 @@ All of this ran on `8c6995e9`, before loops could append anywhere. The checks of
 
 | Check | Result |
 | --- | --- |
-| `make bundle-cli`, from stage0 on | passes, and gives the same compiler as building it from `baseline3` |
+| `make build`, from stage0 on | passes, and gives the same compiler as building it from `baseline3` |
 | `make boot-test`, normal and `TWINKLE_ALWAYS_COPY=1` | 3,979 pass each |
 | `cargo test --release`, `make npm-test` | 664 and 92 pass |
-| `tools/program_fuzz/run.py`, 600 s normal and 300 s always-copy | 222 and 112 seeds of each kind, none fails |
+| `tools/fuzz/programs/run.py`, 600 s normal and 300 s always-copy | 222 and 112 seeds of each kind, none fails |
 | Vector fuzzers of this branch, against `baseline3` | no difference: 300 programs that grow, 200 each of the others |
 | `collecting.py`, new, against a model | 400 programs, no difference |
 | Random programs over vectors with room, 200 seeds, both modes | no difference |
@@ -2132,9 +2131,9 @@ Two more changes were not caught, rightly. Not cutting the room leaves a valid v
 changes nothing, since the compiler makes no such use today: the check only guards against a later change. A second finish counts as such a use,
 and a test builds one by hand.
 
-**The final compiler**, `3b80f34b`: `make bundle-cli` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
+**The final compiler**, `3b80f34b`: `make build` reaches its fixed point, `make boot-test` passes normally and with `TWINKLE_ALWAYS_COPY=1`,
 as does `make npm-test`. `collecting.py`, `growing.py`, the random programs over vectors with room in both modes, and
-`tools/program_fuzz/run.py`, 200 s normal and 150 s always-copy, found nothing. The other vector fuzzers last ran on `0d9f1b68`. `cargo test` was not repeated, since nothing in `src/` changed.
+`tools/fuzz/programs/run.py`, 200 s normal and 150 s always-copy, found nothing. The other vector fuzzers last ran on `0d9f1b68`. `cargo test` was not repeated, since nothing in `src/` changed.
 `collecting.py` now needs the new compiler as its reference too, since `baseline3` fails on loops that are left from within. It checks against its own model in any case.
 
 `collecting.py` could not notice before if two vectors that were built in a loop shared an array, because it looked at each only in its round. Now it keeps them,
@@ -2383,15 +2382,8 @@ Two forms are faster than before but not as fast as in a function: vectors with 
 reads the variable, and vectors that a function reads in a program that spawns tasks. A suspended task may still have the
 vector from before the loop, so the module variable is not emptied and the first write copies.
 
-A possible next step is to write `v[i] = x` in place on the module variable itself, for loops that call a function which
-reads it.
-
-What it would take, none of it was built:
-
-- **Any use just before a `return`**, such as `println(s)` or a closure: almost nothing. The string is finished there anyway, and the check of what stands between would only have to look for ways back into the loop.
-- **`s == "abc"` and `s.starts_with("abc")`**: a small runtime function for each that reads both parts. No copy.
-- **The branch as a value**: turning it into a statement.
-- **`println(s)`, closures and other uses of the whole string in each round**: they need the string, which is a copy per round. Quadratic by nature.
+Open: #28 (writing `v[i] = x` in place on the module variable), and #74 (the forms of strings that could still stop
+being quadratic).
 
 ### Criteria
 
@@ -2412,10 +2404,10 @@ no longer holds, see "Principle".
 
 ### Correctness
 
-On the final code: `make bundle-cli` reaches the fixed point, `make boot-test` passes, also with `TWINKLE_ALWAYS_COPY=1`, and so does `make npm-test`. No problems in 1,800 programs of
-`tools/vector_fuzz` (400 of them from the new `strings.py`), in 200 of the generator for vectors with spare room in both modes, and in `tools/program_fuzz` with 86 seeds per kind of program, and 31 with copying forced.
+On the final code: `make build` reaches the fixed point, `make boot-test` passes, also with `TWINKLE_ALWAYS_COPY=1`, and so does `make npm-test`. No problems in 1,800 programs of
+`tools/fuzz/vectors` (400 of them from the new `strings.py`), in 200 of the generator for vectors with spare room in both modes, and in `tools/fuzz/programs` with 86 seeds per kind of program, and 31 with copying forced.
 
-New are the fixture `string_loops`, tests of the detector for each form and each place, `tools/vector_fuzz/strings.py`, and a test that notices quadratic time without a clock: it compiles 23 loops in 7 places each, and 6 that return the string, and looks for
+New are the fixture `string_loops`, tests of the detector for each form and each place, `tools/fuzz/vectors/strings.py`, and a test that notices quadratic time without a clock: it compiles 23 loops in 7 places each, and 6 that return the string, and looks for
 `concat` in the generated code, of which nothing may be left. The fixture compares each result with one that is joined from bytes, for six kinds of chunks, six starts and up to 40 rounds, and checks that the start and the chunks have not changed. The
 fuzzer prints a program as Twinkle and runs the same in Python. In 4 programs that were looked at 128 loops were rewritten and 532 left as they were.
 

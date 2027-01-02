@@ -1,0 +1,33 @@
+fn sign(n: Int?) Int {
+  case n {
+    .Some(-1_0) => -1,
+    .Some(1) => 1,
+    _ => 0,
+  }
+}
+
+fn apart(p: (Int, (Int, Int))) Int {
+  case p {
+    (-1, (a, _)) => a,
+    (_, rest) => rest._0,
+  }
+}
+
+fn either(x: (Int?, Int)) Int {
+  case x {
+    (.Some(1 | 2) | .None, n) | (_, n) => n,
+  }
+}
+
+pairs := [(1, 2), (3, 4)]
+sums := pairs.map(fn((a, b)) { a + b })
+first := pairs.map(fn((a, _): (Int, Int)) Int { a })
+nested := pairs.fold(
+  (0, 0),
+  fn((x, y), (a, b)) {
+    (x + a, y + b)
+  },
+)
+println(
+  "${sums} ${first} ${nested} ${sign(.Some(-10))} ${apart((-1, (5, 6)))} ${either((.None, 7))}",
+)

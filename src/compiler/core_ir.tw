@@ -1,0 +1,244 @@
+//! Core IR types for the boot compiler.
+//!
+//! Every node carries its resolved MonoType. The lowerer populates `ty`
+//! from the checker's type_map (keyed by expr.id).
+
+use lib.source.span.{Span}
+
+use .c_functions.{CFunction}
+use .contracts.{BuiltinContract}
+use .function_id.{FunctionId}
+use .mono_type.{MonoType, TypeId}
+use .resolver.{FunctionSig, ResolvedEnv, ResolvedTypeParam}
+
+// ── Identity types ──────────────────────────────────────────────────
+pub type LocalId = .{ id: Int }
+
+/// Program-wide unique identity for a module-level value (a "global"),
+/// assigned by core_linker. Distinct from LocalId so a local/global mix is a
+/// type error rather than a silent id collision.
+pub type GlobalId = .{ id: Int }
+
+pub type FuncId = .{ id: Int }
+
+pub type FieldId = .{ id: Int }
+
+pub type VariantId = .{ id: Int }
+
+// ── Core expressions ────────────────────────────────────────────────
+pub type CoreExpr = .{ kind: CoreExprKind, ty: MonoType, span: Span }
+
+pub type CoreExprKind = {
+  LitInt(Int),
+  LitFloat(Float),
+  LitBool(Bool),
+  LitStr(String),
+  LitVoid,
+  Local(LocalId),
+  GlobalLocal(GlobalId),
+  GlobalFunc(FuncId),
+  Let(LocalId, CoreExpr, CoreExpr),
+  Assign(LocalId, CoreExpr),
+  GlobalSet(GlobalId, CoreExpr),
+  BinOp(BinOp, CoreExpr, CoreExpr),
+  UnOp(UnOp, CoreExpr),
+  Call(CoreExpr, Vector<CoreExpr>),
+  ContractCall(BuiltinContract, String, CoreExpr, Vector<CoreExpr>),
+  MakeClosure(FuncId, Vector<LocalId>),
+  If(CoreExpr, CoreExpr, CoreExpr),
+  Match(CoreExpr, Vector<MatchArm>),
+  Loop(CoreExpr),
+  Break(CoreExpr?),
+  Continue,
+  Return(CoreExpr?),
+  Defer(CoreExpr),
+  Record(TypeId, Vector<FieldInit>),
+  RecordGet(CoreExpr, FieldId),
+  RecordUpdate(CoreExpr, FieldId, CoreExpr),
+  Variant(TypeId, VariantId, Vector<CoreExpr>),
+  ArrayLit(Vector<CoreExpr>),
+  Index(CoreExpr, CoreExpr),
+}
+
+pub type BinOp = {
+  Add,
+  Sub,
+  Mul,
+  Div,
+  Mod,
+  // Keep the lowest 64 bits of a result that does not fit an `Int`, where the three above stop the program. For the methods of `Int` with these
+  // names, and where the compiler itself counts.
+  WrappingAdd,
+  WrappingSub,
+  WrappingMul,
+  Eq,
+  Ne,
+  Lt,
+  Le,
+  Gt,
+  Ge,
+  And,
+  Or,
+  BitAnd,
+  BitOr,
+  BitXor,
+  Shl,
+  Shr,
+}
+
+/// The operator of `Int` that gives the same wherever `op` gives something, and never stops the program for a result that does not fit.
+pub fn wrapping(op: BinOp) BinOp {
+  case op {
+    .Add => .WrappingAdd,
+    .Sub => .WrappingSub,
+    .Mul => .WrappingMul,
+    _ => op,
+  }
+}
+
+pub type UnOp = { Neg, Not }
+
+pub type FieldInit = .{ field: FieldId, value: CoreExpr }
+
+pub type MatchArm = .{ pattern: CorePattern, body: CoreExpr }
+
+pub type CorePattern = {
+  Wildcard,
+  Var(LocalId),
+  LitInt(Int),
+  LitBool(Bool),
+  LitStr(String),
+  Variant(TypeId, VariantId, Vector<CorePattern>),
+  /// One of several patterns matches, the first one of them from the left. They all bind the same locals, so whoever asks
+  /// only for those can look at one of them. None of them is `AnyOf` itself.
+  AnyOf(Vector<CorePattern>),
+}
+
+// ── Function and module ─────────────────────────────────────────────
+pub type Param = .{ local: LocalId, ty: MonoType }
+
+/// The name is that in the source, or one that the compiler made, see `symbol_names`. In a whole
+/// program it starts with the name of the module, and no two functions share one.
+pub type FunctionDef = .{
+  func_id: FuncId,
+  name: String,
+  is_init: Bool,
+  type_params: Vector<ResolvedTypeParam>,
+  params: Vector<Param>,
+  body: CoreExpr,
+  return_ty: MonoType,
+}
+
+/// The signature of a function, as far as its types go.
+pub fn function_def_sig(func: FunctionDef) FunctionSig {
+  .{
+    // Which module it is from is not known here, and nothing asks.
+    id: .{ module: "", name: func.name },
+    type_params: func.type_params,
+    param_names: [],
+    params: collect p in func.params {
+      p.ty
+    },
+    ret: .Some(func.return_ty),
+    doc: .None,
+    extern_module: .None,
+    is_pub: true,
+    needs: [],
+  }
+}
+
+pub type ExternImport = .{
+  name: String,
+  wasm_module: String,
+  wasm_name: String,
+  param_tys: Vector<MonoType>,
+  return_ty: MonoType?,
+  // What C needs to know, for a function of C.
+  c: CFunction?,
+}
+
+// The lib-ABI type descriptor: what a `pub` member's params/return marshal as
+// across the JS↔guest boundary. Leaves (Int/Float/Bool/Void/Str), callbacks
+// (Fn), and compound values (Vec/Dct/Rec), the latter carrying their element /
+// key-value / named-field descriptors recursively.
+pub type LibField = .{ name: String, ty: LibType }
+
+pub type LibType = {
+  Int,
+  Float,
+  Bool,
+  Byte,
+  Void,
+  Str,
+  Fn(Vector<LibType>, LibType),
+  Vec(LibType),
+  Dct(LibType, LibType),
+  // Rec carries the source name (for the host descriptor) and the wasm struct
+  // symbol (for StructGet/StructNew in codegen and the names of the host helpers).
+  Rec(String, String, Vector<LibField>),
+  // A record that is its field, see `one_field.tw`. The host still sees a record.
+  OneField(LibField),
+}
+
+pub type LibExportTarget = { Function(FuncId), Value(GlobalId) }
+
+pub type LibExport = .{
+  name: String,
+  wasm_name: String,
+  target: LibExportTarget,
+  params: Vector<LibType>,
+  ret: LibType,
+}
+
+pub type CoreModule = .{
+  functions: Vector<FunctionDef>,
+  type_env: ResolvedEnv,
+  init_func_id: FuncId?,
+  extern_imports: Dict<Int, ExternImport>,
+  // The names of the module variables of a whole program, by id.
+  global_names: Dict<Int, String>,
+  method_table: Dict<String, FuncId>,
+  lib_exports: Vector<LibExport>,
+}
+
+// ── Linker types ────────────────────────────────────────────────────
+/// A single compiled module with its Core IR and linker metadata. All modules of a program exist at the same time, so it does not
+/// have the environment of the module or any other table of all that the module could use.
+pub type CompiledModule = .{
+  path: String,
+  // What the names of its functions and variables in the output start with.
+  name: String,
+  functions: Vector<FunctionDef>,
+  init_func_id: FuncId?,
+  // Those that it declares, and all of builtin types.
+  methods: Vector<ModuleMethod>,
+  types: Vector<ModuleType>,
+  // Only those that its functions or `methods` mean.
+  external_refs: Dict<Int, ExternalRef>,
+  extern_imports: Dict<Int, ExternImport>,
+  builtin_count: Int,
+  value_exports: Dict<String, Int>,
+  value_refs: Dict<Int, ExternalValueRef>,
+  // The names of the variables that the module defines, in the order of their ids.
+  global_names: Vector<String>,
+  lib_exports: Vector<LibExport>,
+}
+
+/// The function that is the method of a type, with its id in the module.
+pub type ModuleMethod = .{
+  owner: MethodOwner,
+  method_name: String,
+  function: FunctionId,
+  func: FuncId,
+}
+
+/// Which type has a method. The compiler's own types are known by name.
+pub type MethodOwner = { Declared(TypeId), Builtin(String) }
+
+pub type ModuleType = .{ id: TypeId, name: String }
+
+/// Tracks where a phantom FuncId (imported function) lives.
+pub type ExternalRef = .{ module_path: String, func_name: String }
+
+/// Tracks where a phantom GlobalLocal (imported value) lives.
+pub type ExternalValueRef = .{ module_path: String, value_name: String }

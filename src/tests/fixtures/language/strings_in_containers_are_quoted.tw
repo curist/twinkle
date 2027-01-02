@@ -1,0 +1,9 @@
+type Tag = .{ name: String }
+fn to_string(t: Tag) String { "#${t.name}" }
+fn show<T: Stringify>(x: T) String { x.to_string() }
+d: Dict<String, Int> = Dict.new()
+d["k"] = 1
+some: Option<String> = .Some("a\"")
+failed: Result<Int, String> = .Err("no")
+println("${["a", "b c"]} ${[["a"]]} ${some} ${failed} ${d} ${[1, 2]}")
+println("${"bare"} ${show("bare")} ${show(["a"])} ${[Tag.{ name: "t" }]} ${String.from_part("x")}")

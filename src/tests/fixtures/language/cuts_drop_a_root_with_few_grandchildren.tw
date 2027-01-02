@@ -1,0 +1,20 @@
+fn check(v: Vector<Int>, first: Int) Void {
+  if v[0] != first { error("wrong element") }
+}
+
+source: Vector<Int> = collect i in range(2200) { i }
+for width in [33, 60, 300, 700] {
+  check(source.slice(1000, 1000 + width), 1000)
+  check(source.slice(1000, 2200).slice(0, width), 1000)
+  check(source.slice(0, 1000 + width).slice(1000, 1000 + width), 1000)
+}
+v := source.slice(1000, 1700)
+for v.len() > 33 {
+  v = v.drop_last()
+  check(v, 1000)
+}
+v = source.slice(400, 1060)
+for i in range_from(401, 1020) {
+  v = v.drop_first()
+  check(v, i)
+}

@@ -25,7 +25,7 @@ Limits that remain everywhere:
 
 ## Problem
 
-The self-hosted compiler runs as a Wasm module in V8 (Deno/Node). Its passes
+The self-hosted compiler runs as a Wasm module in V8 (Node). Its passes
 walk the IR with ordinary recursion, one host call frame per IR nesting level.
 IR that is nested too deeply for the size of that stack overflows it and aborts
 compilation with `RangeError: Maximum call stack size exceeded`.
@@ -83,12 +83,8 @@ makes for suspendable Wasm. That stack gets the **smaller** of two flags, `--sta
 an earlier version of this plan called the host stack impossible to raise. `ulimit -s` does
 not matter, because the secondary stack is not the thread's stack.
 
-- **Deno** (`target/twk`, the Makefile stages) reads the sizes only at process start:
-  `tools/deno_v8_flags`. The main thread's guard rises too, beyond the thread's real stack, so
-  runaway recursion in *JavaScript* on the main thread would abort the process. Compiler and
-  guest Wasm start on the secondary stack and still end in a clean `RangeError`.
-- **Node** (`twk` from npm, `compile` and `run` in `index.mjs`) reads them whenever it makes
-  such a stack: `enlargeWasmStacks` in `tools/js_runtime/node_host.mjs`. `loadLib`, and so a
+- **Node** (builds from the seed, `twk` from npm, `compile` and `run` in `index.mjs`) reads them whenever it makes
+  such a stack: `enlargeWasmStacks` in `src/runtime/js/node_host.mjs`. `loadLib`, and so a
   `build --node` bundle, does not call it. It overwrites a `--stack-size` that the host process
   set, even a larger one. The main thread keeps its own guard.
 - **Browsers** offer no way to set the size. Safari gives a worker the least. There the
@@ -218,7 +214,7 @@ smaller instance of the very risk the bailout exists for). **This phase
 supersedes and removes that stopgap.**
 
 Concrete work for this phase (all validated by the **byte-identical WAT** gate —
-these are pure traversal-order refactors, so `boot/main.tw`'s emitted WAT must be
+these are pure traversal-order refactors, so `src/main.tw`'s emitted WAT must be
 unchanged; capture `shasum` before, compare after each commit):
 
 1. Convert the spine-recursive `PreparedExpr` walkers in
@@ -268,7 +264,7 @@ catches regressions).
 
 - Large, cross-cutting; touches the whole pass infrastructure. High blast radius
   (every program's codegen). Each change must preserve exact behavior, validated
-  by `make bundle-cli` self-host fixed point + the full boot suite.
+  by `make build` self-host fixed point + the full boot suite.
 - Best done from a clean baseline in a dedicated session, incrementally, with
   the reproductions above as the moving acceptance test.
 

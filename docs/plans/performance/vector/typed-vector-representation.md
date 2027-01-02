@@ -402,7 +402,7 @@ These should be visible in backend IR/planning, not hidden ad hoc in emitters.
 > so the typed result is not re-boxed). **Proven end-to-end** by
 > `examples/performance/sort-bench/typed_gather_probe.tw` (a `collect`→`.IntCol`
 > payload gathered → `rt_arr__gather_i64`, no boxed gather, correct result) and a
-> routing suite (`boot/tests/suites/route_typed_vec_suite.tw`); 2968 boot tests +
+> routing suite (`src/tests/suites/route_typed_vec_suite.tw`); 2968 boot tests +
 > self-host green.
 >
 > **Checkpoint A measurement: the dataframe gather did NOT move — as predicted by
@@ -424,12 +424,12 @@ These should be visible in backend IR/planning, not hidden ad hoc in emitters.
 ### Implementation map (where the landed routing lives)
 
 Routing runs **after** boundary insertion + repr assignment
-(`boot/compiler/backend/prepare.tw` calls `route_typed_vectors` last), so the
+(`src/compiler/backend/prepare.tw` calls `route_typed_vectors` last), so the
 pass must reproduce how the boxed builder is already represented — that is where
 the subtlety is (see the "three fixes" gotchas in
 [typed-vector-spike.md](archive/typed-vector-spike.md)).
 
-- `boot/compiler/backend/route_typed_vec.tw` — **the pass.** Per function: find a
+- `src/compiler/backend/route_typed_vec.tw` — **the pass.** Per function: find a
   `collect`-built `Vector<Int>` (`v = builder_freeze(b)`), escape-analyze `v`
   (only `xs[i]`/`len` allowed), trace the builder lineage backward through
   `AInit` copies, then swap `builder_new/push/freeze`/`len` → `_i64`, retype
@@ -437,18 +437,18 @@ the subtlety is (see the "three fixes" gotchas in
   `OpaqueAnyref`/anyref. Also hosts `analyze_typed_fields` (S2.2): whole-program
   record-field inference — a `Vector<Int>` field is typed only if every producer
   is typed-routable and every consumer reads it via index/len.
-- `boot/compiler/codegen/runtime/{types,arr}.tw` — the `PVecI64` family (S1) and
+- `src/compiler/codegen/runtime/{types,arr}.tw` — the `PVecI64` family (S1) and
   the `box_i64` boxed-boundary adapter (S2.1); `codegen/emit/coercions.tw` emits
   the `box_i64` coercion.
-- `boot/compiler/builtins.tw` — the `_i64` builtins (abi + `rt`, `.None`
+- `src/compiler/builtins.tw` — the `_i64` builtins (abi + `rt`, `.None`
   canonical).
-- `boot/compiler/codegen/emit/arrays.tw` — `xs[i]` routes to `get_i64` when the
+- `src/compiler/codegen/emit/arrays.tw` — `xs[i]` routes to `get_i64` when the
   base wasm type is `PVecI64` (`is_pvec_i64`).
-- `boot/compiler/codegen/emit/{runtime_abi,calls}.tw` — the `_i64` builder ops
+- `src/compiler/codegen/emit/{runtime_abi,calls}.tw` — the `_i64` builder ops
   skip mono-driven result adaption and get the `anyref→Array` builder-arg cast;
   direct-call args coerce to callee param slot types so `PVecI64` boxes to `PVec`
   at user-function boundaries (S2.1).
-- `boot/compiler/backend/verify_slots.tw` — verifier accepts a `PVecI64` wasm
+- `src/compiler/backend/verify_slots.tw` — verifier accepts a `PVecI64` wasm
   type for a `Vector<Int>` slot (`is_typed_vec_i64`);
   `backend/verify_expr.tw` rejects a `PVecI64`-value-into-`PVec`-field mismatch
   (S2.2 `pvec_repr_mismatch`).

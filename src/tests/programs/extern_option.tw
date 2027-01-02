@@ -1,0 +1,8 @@
+// An option of an extern type is a reference that can be null, not an enum.
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+test "`.None` and `.Some` in every place" {
+  try assert.equal(try codegen_harness.run_path_exit_code("src/tests/fixtures/extern_option.tw"), 7)
+}

@@ -1,0 +1,189 @@
+//! Shared context types and lookup helpers for Wasm emission.
+
+use compiler.backend.context.{BackendContext}
+use compiler.backend.prepared_ir.{PreparedFunc, ReprKind, SlotId}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.codegen.access_runs.{AccessRuns, DirectAccess}
+use compiler.codegen.growing_arrays.{BuilderStep, GrowingArray}
+use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
+use compiler.codegen.wasm_ir.{ValType}
+use compiler.codegen.wasm_layout.{WasmSumLayout, travels_in_parts, val_type_of_mono}
+use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
+use compiler.core_ir.{BinOp, ExternImport, FuncId, LocalId}
+use compiler.mono_type.{MonoType}
+use compiler.resolver.{ResolvedEnv}
+
+pub type LocalEntry = .{
+  index: Int,
+  val_type: ValType,
+  mono: MonoType,
+  repr: ReprKind,
+  source_local: LocalId,
+  // For a value held in parts. Then `index` is the local of its object.
+  split: SplitLocals?,
+}
+
+/// The locals of a value held in parts, whose types are `types`. For an enum these are its
+/// `part_types`: `tag` is the first of them and `whole`, with the object or null, the last. The
+/// fields of a record have neither tag nor object, so `tag` and `whole` are only the first and the
+/// last local, and `sum` has no variants.
+pub type SplitLocals = .{ sum: WasmSumLayout, types: Vector<ValType>, tag: Int, whole: Int }
+
+/// What a value looks like on the stack.
+pub type Form = {
+  // One Wasm value.
+  Whole,
+  // The parts, for a type that travels in parts.
+  Parts,
+}
+
+pub type LabelPair = .{ break_label: String, continue_label: String }
+
+// The expected shape of a value at an emit destination: its physical Wasm type
+// (`.None` for a no-result position — Void/Never — where no coercion is emitted)
+// and its mono, kept only as a hint for emit_coerce_stack instruction selection. In another
+// form than `.Whole`, `vt` is the type of the object.
+pub type Expected = .{ vt: ValType?, mono: MonoType, form: Form }
+
+// Build the mono-derived Expected, which is what a function returns. Never/Void carry no vt because
+// val_type_of_mono(.Never) hard-errors; those positions are gated upstream by
+// the existing .Void/.Never match arms in emit_expr/emit_atom_for_expected.
+pub fn expected(mono: MonoType, env: ResolvedEnv) Expected {
+  case mono {
+    .Void => .{ vt: .None, mono, form: .Whole },
+    .Never => .{ vt: .None, mono, form: .Whole },
+    _ => .{
+      vt: .Some(val_type_of_mono(mono, env)),
+      mono,
+      form: if travels_in_parts(mono, env) {
+        .Parts
+      } else {
+        .Whole
+      },
+    },
+  }
+}
+
+// Typed tag for intrinsic dispatch — avoids string matching in emit_intrinsic_call.
+pub type IntrinsicTag = {
+  StringToString,
+  VectorAppend,
+  VectorGet,
+  VectorSet,
+  VectorMake,
+  DictGet,
+  DictGetUnsafe,
+  DictIsEntry,
+  DictEntryKey,
+  DictEntryValue,
+  StringGet,
+  StringSlice,
+  StringFromByte,
+  StringFromCodePoint,
+  StringUtf8Bytes,
+  StringFromUtf8,
+  StringFromMem,
+  ByteToInt,
+  ByteFromInt,
+  ByteToString,
+  IntToFloat,
+  FloatToInt,
+  FloatBits,
+  FloatSqrt,
+  FloatAbs,
+  FloatFloor,
+  FloatCeil,
+  FloatTrunc,
+  FloatFromBits,
+  FloatMin,
+  FloatMax,
+  FloatRound,
+  TaskSpawn,
+  TaskAwait,
+  TaskTryAwait,
+  TaskYield,
+  ChannelNew,
+  ChannelBounded,
+  ChannelSend,
+  ChannelRecv,
+  ChannelClose,
+  CellNew,
+  CellGet,
+  CellSet,
+  CellUpdate,
+  RangeFrom,
+  Range,
+  RangeStep,
+  IteratorNext,
+  IteratorUnfold,
+  IteratorState,
+  IteratorAdvance,
+  IntFromString,
+  FloatFromString,
+  IntOperator(BinOp),
+}
+
+pub type EmitCtx = .{
+  registry: WasmTypeRegistry,
+  builtins: BuiltinRegistry,
+  env: ResolvedEnv,
+  backend: BackendContext,
+  // Whether the program calls `Cell.update`. See `emit/cell_update.tw`.
+  updates_cells: Bool,
+  local_map: Dict<Int, LocalEntry>,
+  // The variables held in parts, by the local of their object.
+  split_locals: Dict<Int, SplitLocals>,
+  next_local: Int,
+  wasm_locals: Vector<ValType>,
+  label_stack: Vector<LabelPair>,
+  current_func_id: FuncId?,
+  // The PreparedFunc currently being emitted, cached so per-atom type queries
+  // (atom_mono/atom_repr/atom_val_type) don't re-fetch it from the whole-program
+  // `prepared_funcs` HAMT on every call. Set once per function in emit_func and
+  // threaded unchanged; `current_func_id` stays the authoritative identity.
+  current_pf: PreparedFunc?,
+  func_sym_map: Dict<Int, String>,
+  prepared_funcs: Dict<Int, PreparedFunc>,
+  extern_imports: Dict<Int, ExternImport>,
+  loop_depth: Int,
+  scratch_anyref_local: Int,
+  intrinsic_table: Dict<Int, IntrinsicTag>,
+  loop_arrays: LoopArrays,
+  // What the operations on a builder do, by function id.
+  builder_steps: Dict<Int, BuilderStep>,
+  // The builders that are an array and a number of elements in variables, by slot.
+  growing_arrays: Dict<Int, GrowingArray>,
+  // The local that holds the array of a vector or of a builder in `growing_arrays`, by its
+  // slot. The number of elements is in the next local.
+  array_locals: Dict<Int, Int>,
+  // The locals that hold a value as the struct of its variant, see `variant_locals.tw`.
+  variant_locals: Dict<String, Int>,
+  // The vectors whose array is loaded here. Loops inside are not emitted twice again.
+  loaded: Dict<Int, LoopVec>,
+  access_runs: AccessRuns,
+  // In the first copy of a run of accesses, those that need no check of the vector, by the
+  // slot of their result.
+  direct: Dict<Int, DirectAccess>,
+  // The code being emitted ends the function without a `return`. A call there gives up the
+  // frame of the function only if it calls the function itself: any other caller would be
+  // missing from the stack trace of an error.
+  self_tail_calls_only: Bool,
+}
+
+pub fn current_prepared_func(ctx: EmitCtx) PreparedFunc? {
+  ctx.current_pf
+}
+
+pub fn lookup_slot(ctx: EmitCtx, sid: SlotId) LocalEntry {
+  case ctx.local_map[sid.id] {
+    .Some(entry) => entry,
+    .None => error("lookup_slot: unknown SlotId S${sid.id}"),
+  }
+}
+
+pub fn lookup_func_sym(map: Dict<Int, String>, fid: FuncId) String {
+  case map[fid.id] {
+    .Some(sym) => sym,
+    .None => error("lookup_func_sym: unknown FuncId ${fid.id}"),
+  }
+}

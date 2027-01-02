@@ -206,8 +206,8 @@ println(real_path("/no/such/file"))
 It prints:
 
 ```text
-Ok(/)
-Err(No such file or directory)
+Ok("/")
+Err("No such file or directory")
 ```
 
 **C must not call back into Twinkle,** nor call a function of the runtime (their names begin with `tw_`). Nothing tells you if it does: the build succeeds, and the program

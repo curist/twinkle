@@ -1,0 +1,9 @@
+pub type Inner = .{ depth: Int, size: Int = depth + 1 }
+
+pub type Deep = .{ value: Int = square(3) }
+
+depth := 2
+
+fn square(n: Int) Int {
+  n * n
+}

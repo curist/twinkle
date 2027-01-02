@@ -1,0 +1,3654 @@
+== access_runs/values.tw
+── 3 true
+2,1,0,0/3
+0,1,2,2/3
+201101 202202
+0,2,2,2/3 2
+52 52
+52 1141 10131 0,1,2,2/3
+181 181 ["0,1,2,2/3", "0,1,2,2/3"]
+808102 808102
+11,12,13,13/3 ["11,1,2,2/3"]
+11,12,2,2/3 11,12,2,2/3
+21,22,23,23/3 0,1,2,2/3
+21,1,2,2/3
+31013332 410185 52105
+636338 70808 70809
+30634 1518 306
+3003 3006 2004
+["0,1,5,5/3", "1,5,2,2/3"] 703 103
+1,0,2,2/3 1 changed 0,1,2,2/3 0
+6768 6768 0,1,2,2/3
+first -1 a | stopped: index -1 out of bounds for length 3 | []
+second -1 a1 | stopped: index -1 out of bounds for length 3 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 3 | []
+last_kept -1 | stopped: index -1 out of bounds for length 3 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch -1 | stopped: index -1 out of bounds for length 3 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 1 c5 | 10 | []
+first 2 a b | 2 | []
+second 2 a1 b | 2 | []
+write_third 2 a0 b0 | 3 | []
+last_kept 2 | 79 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 2 c5 | 6 | []
+first 3 a | stopped: index 3 out of bounds for length 3 | []
+second 3 a1 | stopped: index 3 out of bounds for length 3 | []
+write_third 3 a0 | stopped: index 3 out of bounds for length 3 | []
+last_kept 3 | stopped: index 3 out of bounds for length 3 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 3 c0 | stopped: index 3 out of bounds for length 3 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 3 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 3 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 3 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 3 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 3 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 3 | []
+fails | stopped: on purpose | ["5,1,2,2/3"]
+0,1,2,2/3
+── 3 false
+2,1,0,0/3
+0,1,2,2/3
+201101 202202
+0,2,2,2/3 2
+52 52
+52 1141 10131 0,1,2,2/3
+181 181 ["0,1,2,2/3", "0,1,2,2/3"]
+808102 808102
+11,12,13,13/3 ["11,1,2,2/3"]
+11,12,2,2/3 11,12,2,2/3
+21,22,23,23/3 0,1,2,2/3
+21,1,2,2/3
+31013332 410185 52105
+636338 70808 70809
+30634 1518 306
+3003 3006 2004
+["0,1,5,5/3", "1,5,2,2/3"] 703 103
+1,0,2,2/3 1 changed 0,1,2,2/3 0
+6768 6768 0,1,2,2/3
+first -1 a | stopped: index -1 out of bounds for length 3 | []
+second -1 a1 | stopped: index -1 out of bounds for length 3 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 3 | []
+last_kept -1 | stopped: index -1 out of bounds for length 3 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch -1 | stopped: index -1 out of bounds for length 3 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 1 c5 | 10 | []
+first 2 a b | 2 | []
+second 2 a1 b | 2 | []
+write_third 2 a0 b0 | 3 | []
+last_kept 2 | 79 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 2 c5 | 6 | []
+first 3 a | stopped: index 3 out of bounds for length 3 | []
+second 3 a1 | stopped: index 3 out of bounds for length 3 | []
+write_third 3 a0 | stopped: index 3 out of bounds for length 3 | []
+last_kept 3 | stopped: index 3 out of bounds for length 3 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 3 c0 | stopped: index 3 out of bounds for length 3 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 3 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 3 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 3 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 3 | ["77,1,2,2/3", "77,78,2,2/3"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 3 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 3 | []
+fails | stopped: on purpose | ["5,1,2,2/3"]
+0,1,2,2/3
+── 40 true
+2,1,0,0/40
+0,1,2,0/40
+201101 202202
+0,2,2,0/40 0
+52 52
+52 1141 10131 0,1,2,0/40
+181 181 ["0,1,2,0/40", "0,1,2,0/40"]
+808102 808102
+11,12,13,0/40 ["11,1,2,0/40"]
+11,12,2,0/40 11,12,2,0/40
+21,22,23,0/40 0,1,2,0/40
+21,1,2,0/40
+31013332 410185 52105
+636338 70808 70809
+400634 1518 343
+3003 3006 2004
+["0,1,5,0/40", "1,5,2,0/40"] 703 103
+1,0,2,0/40 1 changed 0,1,2,0/40 0
+6768 6768 0,1,2,0/40
+first -1 a | stopped: index -1 out of bounds for length 40 | []
+second -1 a1 | stopped: index -1 out of bounds for length 40 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 40 | []
+last_kept -1 | stopped: index -1 out of bounds for length 40 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch -1 | stopped: index -1 out of bounds for length 40 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 1 c5 | 10 | []
+first 39 a b | 0 | []
+second 39 a1 b | 0 | []
+write_third 39 a0 b0 | 3 | []
+last_kept 39 | 79 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 39 c5 | 6 | []
+first 40 a | stopped: index 40 out of bounds for length 40 | []
+second 40 a1 | stopped: index 40 out of bounds for length 40 | []
+write_third 40 a0 | stopped: index 40 out of bounds for length 40 | []
+last_kept 40 | stopped: index 40 out of bounds for length 40 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 40 c0 | stopped: index 40 out of bounds for length 40 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 40 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 40 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 40 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 40 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 40 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 40 | []
+fails | stopped: on purpose | ["5,1,2,0/40"]
+0,1,2,0/40
+── 40 false
+2,1,0,0/40
+0,1,2,0/40
+201101 202202
+0,2,2,0/40 0
+52 52
+52 1141 10131 0,1,2,0/40
+181 181 ["0,1,2,0/40", "0,1,2,0/40"]
+808102 808102
+11,12,13,0/40 ["11,1,2,0/40"]
+11,12,2,0/40 11,12,2,0/40
+21,22,23,0/40 0,1,2,0/40
+21,1,2,0/40
+31013332 410185 52105
+636338 70808 70809
+400634 1518 343
+3003 3006 2004
+["0,1,5,0/40", "1,5,2,0/40"] 703 103
+1,0,2,0/40 1 changed 0,1,2,0/40 0
+6768 6768 0,1,2,0/40
+first -1 a | stopped: index -1 out of bounds for length 40 | []
+second -1 a1 | stopped: index -1 out of bounds for length 40 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 40 | []
+last_kept -1 | stopped: index -1 out of bounds for length 40 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch -1 | stopped: index -1 out of bounds for length 40 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 1 c5 | 10 | []
+first 39 a b | 0 | []
+second 39 a1 b | 0 | []
+write_third 39 a0 b0 | 3 | []
+last_kept 39 | 79 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 39 c5 | 6 | []
+first 40 a | stopped: index 40 out of bounds for length 40 | []
+second 40 a1 | stopped: index 40 out of bounds for length 40 | []
+write_third 40 a0 | stopped: index 40 out of bounds for length 40 | []
+last_kept 40 | stopped: index 40 out of bounds for length 40 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 40 c0 | stopped: index 40 out of bounds for length 40 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 40 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 40 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 40 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 40 | ["77,1,2,0/40", "77,78,2,0/40"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 40 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 40 | []
+fails | stopped: on purpose | ["5,1,2,0/40"]
+0,1,2,0/40
+── 100 true
+2,1,0,0/100
+0,1,2,0/100
+201101 202202
+0,2,2,0/100 0
+52 52
+52 1141 10131 0,1,2,0/100
+181 181 ["0,1,2,0/100", "0,1,2,0/100"]
+808102 808102
+11,12,13,0/100 ["11,1,2,0/100"]
+11,12,2,0/100 11,12,2,0/100
+21,22,23,0/100 0,1,2,0/100
+21,1,2,0/100
+31013332 410185 52105
+636338 70808 70809
+1000634 1518 403
+3003 3006 2004
+["0,1,5,0/100", "1,5,2,0/100"] 703 103
+1,0,2,0/100 1 changed 0,1,2,0/100 0
+6768 6768 0,1,2,0/100
+first -1 a | stopped: index -1 out of bounds for length 100 | []
+second -1 a1 | stopped: index -1 out of bounds for length 100 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 100 | []
+last_kept -1 | stopped: index -1 out of bounds for length 100 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch -1 | stopped: index -1 out of bounds for length 100 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 1 c5 | 10 | []
+first 99 a b | 0 | []
+second 99 a1 b | 0 | []
+write_third 99 a0 b0 | 3 | []
+last_kept 99 | 79 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 99 c5 | 6 | []
+first 100 a | stopped: index 100 out of bounds for length 100 | []
+second 100 a1 | stopped: index 100 out of bounds for length 100 | []
+write_third 100 a0 | stopped: index 100 out of bounds for length 100 | []
+last_kept 100 | stopped: index 100 out of bounds for length 100 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 100 c0 | stopped: index 100 out of bounds for length 100 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 100 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 100 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 100 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 100 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 100 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 100 | []
+fails | stopped: on purpose | ["5,1,2,0/100"]
+0,1,2,0/100
+── 100 false
+2,1,0,0/100
+0,1,2,0/100
+201101 202202
+0,2,2,0/100 0
+52 52
+52 1141 10131 0,1,2,0/100
+181 181 ["0,1,2,0/100", "0,1,2,0/100"]
+808102 808102
+11,12,13,0/100 ["11,1,2,0/100"]
+11,12,2,0/100 11,12,2,0/100
+21,22,23,0/100 0,1,2,0/100
+21,1,2,0/100
+31013332 410185 52105
+636338 70808 70809
+1000634 1518 403
+3003 3006 2004
+["0,1,5,0/100", "1,5,2,0/100"] 703 103
+1,0,2,0/100 1 changed 0,1,2,0/100 0
+6768 6768 0,1,2,0/100
+first -1 a | stopped: index -1 out of bounds for length 100 | []
+second -1 a1 | stopped: index -1 out of bounds for length 100 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 100 | []
+last_kept -1 | stopped: index -1 out of bounds for length 100 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch -1 | stopped: index -1 out of bounds for length 100 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 1 c5 | 10 | []
+first 99 a b | 0 | []
+second 99 a1 b | 0 | []
+write_third 99 a0 b0 | 3 | []
+last_kept 99 | 79 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 99 c5 | 6 | []
+first 100 a | stopped: index 100 out of bounds for length 100 | []
+second 100 a1 | stopped: index 100 out of bounds for length 100 | []
+write_third 100 a0 | stopped: index 100 out of bounds for length 100 | []
+last_kept 100 | stopped: index 100 out of bounds for length 100 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 100 c0 | stopped: index 100 out of bounds for length 100 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 100 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 100 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 100 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 100 | ["77,1,2,0/100", "77,78,2,0/100"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 100 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 100 | []
+fails | stopped: on purpose | ["5,1,2,0/100"]
+0,1,2,0/100
+── 2000 true
+2,1,0,1/2000
+0,1,2,1/2000
+201101 202202
+0,2,2,1/2000 1
+52 52
+52 1141 10131 0,1,2,1/2000
+181 181 ["0,1,2,1/2000", "0,1,2,1/2000"]
+808102 808102
+11,12,13,1/2000 ["11,1,2,1/2000"]
+11,12,2,1/2000 11,12,2,1/2000
+21,22,23,1/2000 0,1,2,1/2000
+21,1,2,1/2000
+31013332 410185 52105
+636338 70808 70809
+20000634 1518 2303
+3003 3006 2004
+["0,1,5,1/2000", "1,5,2,1/2000"] 703 103
+1,0,2,1/2000 1 changed 0,1,2,1/2000 0
+6768 6768 0,1,2,1/2000
+first -1 a | stopped: index -1 out of bounds for length 2000 | []
+second -1 a1 | stopped: index -1 out of bounds for length 2000 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 2000 | []
+last_kept -1 | stopped: index -1 out of bounds for length 2000 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch -1 | stopped: index -1 out of bounds for length 2000 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 1 c5 | 10 | []
+first 1999 a b | 1 | []
+second 1999 a1 b | 1 | []
+write_third 1999 a0 b0 | 3 | []
+last_kept 1999 | 79 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 1999 c5 | 6 | []
+first 2000 a | stopped: index 2000 out of bounds for length 2000 | []
+second 2000 a1 | stopped: index 2000 out of bounds for length 2000 | []
+write_third 2000 a0 | stopped: index 2000 out of bounds for length 2000 | []
+last_kept 2000 | stopped: index 2000 out of bounds for length 2000 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 2000 c0 | stopped: index 2000 out of bounds for length 2000 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 2000 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 2000 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 2000 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 2000 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 2000 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 2000 | []
+fails | stopped: on purpose | ["5,1,2,1/2000"]
+0,1,2,1/2000
+── 2000 false
+2,1,0,1/2000
+0,1,2,1/2000
+201101 202202
+0,2,2,1/2000 1
+52 52
+52 1141 10131 0,1,2,1/2000
+181 181 ["0,1,2,1/2000", "0,1,2,1/2000"]
+808102 808102
+11,12,13,1/2000 ["11,1,2,1/2000"]
+11,12,2,1/2000 11,12,2,1/2000
+21,22,23,1/2000 0,1,2,1/2000
+21,1,2,1/2000
+31013332 410185 52105
+636338 70808 70809
+20000634 1518 2303
+3003 3006 2004
+["0,1,5,1/2000", "1,5,2,1/2000"] 703 103
+1,0,2,1/2000 1 changed 0,1,2,1/2000 0
+6768 6768 0,1,2,1/2000
+first -1 a | stopped: index -1 out of bounds for length 2000 | []
+second -1 a1 | stopped: index -1 out of bounds for length 2000 | []
+write_third -1 a0 | stopped: index -1 out of bounds for length 2000 | []
+last_kept -1 | stopped: index -1 out of bounds for length 2000 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch -1 | stopped: index -1 out of bounds for length 2000 | []
+first 0 a b | 0 | []
+second 0 a1 b | 1 | []
+write_third 0 a0 b3 | 3 | []
+last_kept 0 | 79 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 0 c5 | 6 | []
+first 1 a b | 1 | []
+second 1 a1 b | 1 | []
+write_third 1 a0 b0 | 3 | []
+last_kept 1 | 79 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 1 c5 | 10 | []
+first 1999 a b | 1 | []
+second 1999 a1 b | 1 | []
+write_third 1999 a0 b0 | 3 | []
+last_kept 1999 | 79 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 1999 c5 | 6 | []
+first 2000 a | stopped: index 2000 out of bounds for length 2000 | []
+second 2000 a1 | stopped: index 2000 out of bounds for length 2000 | []
+write_third 2000 a0 | stopped: index 2000 out of bounds for length 2000 | []
+last_kept 2000 | stopped: index 2000 out of bounds for length 2000 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 2000 c0 | stopped: index 2000 out of bounds for length 2000 | []
+first 4294967297 a | stopped: index 4294967297 out of bounds for length 2000 | []
+second 4294967297 a1 | stopped: index 4294967297 out of bounds for length 2000 | []
+write_third 4294967297 a0 | stopped: index 4294967297 out of bounds for length 2000 | []
+last_kept 4294967297 | stopped: index 4294967297 out of bounds for length 2000 | ["77,1,2,1/2000", "77,78,2,1/2000"]
+in_branch 4294967297 c0 | stopped: index 4294967297 out of bounds for length 2000 | []
+divided a | stopped: divide by zero | []
+divided a b | 2 | []
+divided a | stopped: index -4 out of bounds for length 2000 | []
+fails | stopped: on purpose | ["5,1,2,1/2000"]
+0,1,2,1/2000
+numbered 0 | stopped: index 0 out of bounds for length 0 | []
+numbered 1 a | stopped: index 2 out of bounds for length 1 | []
+numbered 2 a | stopped: index 2 out of bounds for length 2 | []
+numbered 3 a b | 3 | []
+1 NaN true NaN
+NaN 2.5 false 0.4
+1 0 true -Infinity
+NaN 1.5 false 0.6666666666666666
+128 255 255
+false false
+true true
+[12, 11, 13] [10, 2, 3]
+[0, 12, 13] [12, 11, 13]
+[0, 0, 15] [0, 14, 13]
+== cfg/mutvec_call/arraylit_seed.tw
+4
+== cfg/mutvec_call/caller_alias.tw
+41
+== cfg/mutvec_call/mixed_owned.tw
+11
+== cfg/mutvec_call/multi_wrap.tw
+21
+== cfg/mutvec_call/recursive_record_alias.tw
+4
+== cfg/mutvec_call/recursive_record_boxed_alias.tw
+4
+== cfg/mutvec_call/recursive_record_boxed_capture.tw
+4
+== cfg/mutvec_call/recursive_record_boxed_double_pass.tw
+99
+== cfg/mutvec_call/recursive_record_boxed_escape.tw
+8660
+1
+== cfg/mutvec_call/recursive_record_boxed_field_escape.tw
+1
+== cfg/mutvec_call/recursive_record_boxed_mixed_lineage.tw
+3
+== cfg/mutvec_call/recursive_record_boxed_mixed_mono.tw
+10
+== cfg/mutvec_call/recursive_record_boxed_nested_borrow.tw
+3
+== cfg/mutvec_call/recursive_record_boxed_sugar.tw
+8660
+== cfg/mutvec_call/recursive_record_boxed_swap.tw
+8660
+== cfg/mutvec_call/recursive_record_by_value_helper.tw
+4
+== cfg/mutvec_call/recursive_record_escape.tw
+8660
+0
+== cfg/mutvec_call/recursive_record_field_alias_escape.tw
+0
+== cfg/mutvec_call/recursive_record_field_alias_hop.tw
+0
+== cfg/mutvec_call/recursive_record_field_escape.tw
+0
+== cfg/mutvec_call/recursive_record_fresh_lineage.tw
+3
+== cfg/mutvec_call/recursive_record_fresh_substitute.tw
+3
+== cfg/mutvec_call/recursive_record_helper_closure.tw
+4
+== cfg/mutvec_call/recursive_record_helper_substitute.tw
+3
+== cfg/mutvec_call/recursive_record_mixed_lineage.tw
+3
+== cfg/mutvec_call/recursive_record_multi_scalar.tw
+3
+== cfg/mutvec_call/recursive_record_mutual.tw
+4
+== cfg/mutvec_call/recursive_record_other_field.tw
+3
+== cfg/mutvec_call/recursive_record_scratch.tw
+8660
+== cfg/mutvec_call/recursive_record_shared_helper.tw
+12
+== cfg/mutvec_call/recursive_record_two_hop.tw
+4
+== cfg/mutvec_call/recursive_record_unsupported.tw
+3
+== cfg/mutvec_call/sieve_escape.tw
+31
+== cfg/mutvec_call/sieve_scratch.tw
+10
+== cfg/mutvec_call/split_callers.tw
+100
+== cfg/mutvec_call/wrap_capture.tw
+31
+== cfg/mutvec_call/wrap_diff_return.tw
+31
+== cfg/mutvec_call/wrap_multi_exit.tw
+1
+== cfg/param_thaw/append_after_freeze.tw
+121
+== cfg/param_thaw/arg_alias.tw
+4666752000
+== cfg/param_thaw/boxed_elements.tw
+10
+== cfg/param_thaw/call_in_construction.tw
+24
+== cfg/param_thaw/captured_producer.tw
+811
+== cfg/param_thaw/captured_receiver.tw
+25
+== cfg/param_thaw/collect_inline_arg.tw
+30
+== cfg/param_thaw/collect_local.tw
+30
+== cfg/param_thaw/early_return.tw
+-18
+== cfg/param_thaw/forwarded_handle.tw
+20
+== cfg/param_thaw/function_value.tw
+20
+== cfg/param_thaw/incoming_pvec.tw
+45
+== cfg/param_thaw/inlined_local.tw
+2664667000
+== cfg/param_thaw/loop_handoff.tw
+4
+== cfg/param_thaw/multi_sites.tw
+2520
+== cfg/param_thaw/mutual_recursive.tw
+6
+== cfg/param_thaw/optional_read.tw
+8
+== cfg/param_thaw/record_carrier.tw
+15
+== cfg/param_thaw/recursive.tw
+1
+== cfg/param_thaw/second_freeze.tw
+40
+== cfg/param_thaw/sort_return.tw
+2657177200
+== cfg/param_thaw/sum_scalar.tw
+80
+== cfg/param_thaw/two_callers.tw
+7331419000
+== cfg/param_thaw/two_receivers.tw
+84
+== cfg/param_thaw/zero_iterations.tw
+4
+== cfg/sound_uniqueness/field_dict_alias_old.tw
+false
+== cfg/sound_uniqueness/field_dict_sibling_shared.tw
+20
+== cfg/sound_uniqueness/field_dict_update.tw
+20
+== cfg/sound_uniqueness/field_set_wrapper.tw
+true
+== cfg/sound_uniqueness/field_shell_only.tw
+0
+== cfg/sound_uniqueness/field_transport_ctx.tw
+41
+== cfg/sound_uniqueness/field_vector_alias_old.tw
+0
+== cfg/sound_uniqueness/field_vector_update.tw
+7
+== cfg/sound_uniqueness/field_visit_rec.tw
+0
+== cfg/sound_uniqueness/leak_ret.tw
+0
+== cfg/sound_uniqueness/loop_field_alias.tw
+0
+== cfg/sound_uniqueness/loop_field_dict_update.tw
+30
+== cfg/sound_uniqueness/loop_set_insert.tw
+5
+== cfg/sound_uniqueness/red_delegate_chain.tw
+2
+== cfg/sound_uniqueness/red_delegate_read_after.tw
+0
+1
+== cfg/sound_uniqueness/red_mixed_delegate_update.tw
+1
+== cfg/sound_uniqueness/red_transport_read_after.tw
+0
+1
+== cfg/sound_uniqueness/red_transport_wrapper_chain.tw
+2
+== cfg/sound_uniqueness/ret_field_alias.tw
+false
+== cfg/sound_uniqueness/ret_field_loop.tw
+30
+== cfg/sound_uniqueness/ret_field_seq.tw
+20
+== cfg/sound_uniqueness/shared_wrapper_set_at_split.tw
+100
+== cfg/sound_uniqueness/transport_field_join_read.tw
+1
+== cfg/sound_uniqueness/transport_field_loop.tw
+3
+== cfg/sound_uniqueness/transport_field_reread_after.tw
+1
+== cfg/sound_uniqueness/transport_fresh_wrap.tw
+41
+== cfg/sound_uniqueness/transport_proj_wrap.tw
+41
+== cfg/sound_uniqueness/transport_wrapper_single.tw
+0
+== cfg/sound_uniqueness/visit_aliased.tw
+0
+== cfg/sound_uniqueness/visit_rec.tw
+0
+== cfg/sound_uniqueness/visit_rec_run.tw
+30
+== sound_uniqueness/phase8a_vector_set_alias.tw
+2
+== sound_uniqueness/phase8a_vector_set_fresh.tw
+2
+== sound_uniqueness/phase8a_vector_set_loop.tw
+2
+== sound_uniqueness/phase8b_vector_set_loop_alias.tw
+10
+== sound_uniqueness/phase8b_vector_set_loop_read_helper.tw
+3
+3
+== sound_uniqueness/phase8b_vector_set_nested.tw
+10
+== sound_uniqueness/phase8d_dict_copy_carrier_distinct_locals_negative.tw
+11
+== sound_uniqueness/phase8d_dict_copy_carrier_duplicate_helper_arg_negative.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_get_after_set_negative.tw
+10
+== sound_uniqueness/phase8d_dict_copy_carrier_helper_mediated_positive.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_keys_after_set_negative.tw
+7
+== sound_uniqueness/phase8d_dict_copy_carrier_positive.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_retains_source_negative.tw
+3
+== sound_uniqueness/phase8d_dict_copy_carrier_unknown_call_negative.tw
+3
+== sound_uniqueness/phase8d_dict_merge_helper_mixed_callers.tw
+4
+== sound_uniqueness/phase8d_dict_merge_helper_return.tw
+6
+== sound_uniqueness/phase8d_dict_merge_targeted_min.tw
+3
+== sound_uniqueness/phase8d_dict_roundtrip.tw
+a=1;b=20;c=3;
+3
+== sound_uniqueness/phase8d_dict_set_alias.tw
+0
+== sound_uniqueness/phase8d_dict_set_fresh.tw
+2
+5
+== sound_uniqueness/phase8d_dict_set_loop_read_helper.tw
+3
+3
+== sound_uniqueness/phase8e_dict_remove_alias.tw
+2
+== sound_uniqueness/phase8e_dict_remove_fresh.tw
+0
+== sound_uniqueness/phase8e_dict_remove_keys_borrow_negative.tw
+5
+== sound_uniqueness/phase8e_dict_remove_loop_read_helper.tw
+0
+0
+== sound_uniqueness/phase8e_dict_remove_roundtrip.tw
+a=1;c=3;d=4;
+3
+false
+== sound_uniqueness/phase8f_record_set_alias.tw
+9
+== sound_uniqueness/phase8f_record_set_fresh.tw
+9
+== sound_uniqueness/phase8h_ksu_battery.tw
+109
+== sound_uniqueness/uneven_vector_set.tw
+[10, 20, 3, 4, 5]
+["x", "x"]
+[0, 1]
+[10, 20]
+[10, 20, 3]
+== loops/record_in_loop.tw
+0 plain 0:1:0:1:p:0:false
+0 helper 0:1:0:1:p:0:false
+0 helper_and_old 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+0 kept_sometimes 0:1:0:1:p:0:false
+0 captured 0:1:0:1:p:0:false
+0 captured_before 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+0 not_a_number 0:1:0:NaN:p:0:false 0
+0 two_names true true true true
+0 field_unequal_to_itself true true false
+0 compared 0
+0 replaced 0:1:0:1:p:0:false
+0 assigned_to_itself 1:2:5 1:2:0
+0 swapped 0:1:0:1:p:0:false 0:1:0:1:q:0:false
+0 returned 0:1:0:1:end:0:false 0:1:0:1:p:0:false
+0 with_vector 0:1:0:1:p:0:false -1 0:1:0:1:p:0:false -1
+0 nested 0:1:0:1:p:0:false 0 0:1:0:1:p:0:false
+0 generic 1 2 0 a b 0
+0 loops_inside 0:1:0:1:p:0:false
+0 result_of_loop 
+0 before_a_trap 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+1 plain 0:1:0:1:p:0:true
+1 helper 0:2:0:1:p:0:false
+1 helper_and_old 1:1:0:1:p:0:false 0:1:0:1:p:0:false
+1 kept_sometimes 1:1:2:1:p:0:false
+1 captured 1:3:0:1:p:0:false 1:1:0:1:p:0:false
+1 captured_before 0:1:0:1:p:0:false 0:1:0:1:p:0:false
+1 not_a_number 0:1:0:NaN:p:0:false 0
+1 two_names true true true true
+1 field_unequal_to_itself false true false
+1 compared 1
+1 replaced 1:1:1:1:p:0:false
+1 assigned_to_itself 1:2:5 1:2:0
+1 swapped 0:1:0:1:q:0:false 1:1:0:1:p:0:false
+1 returned 3:0:0:1:end:0:false 0:1:0:1:p:0:false
+1 with_vector 1:1:0:1:p:1:false 0 0:1:0:1:p:0:false -1
+1 nested 1:1:0:1:p:0:false 1 0:1:0:1:p:0:false
+1 generic 2 1 1 b b 2
+1 loops_inside 0:1:0:1:p:0:false
+1 result_of_loop  0:1:0:1:p:0:false
+1 before_a_trap 1:1:0:1:p:0:false 1:1:14:1:p:0:false
+5 plain 10:11:0:1:p:0:true
+5 helper 6:2:0:1:p:0:false
+5 helper_and_old 11:1:0:1:p:0:false 10:1:3:1:p:0:false
+5 kept_sometimes 5:1:10:1:p:0:false
+5 captured 5:11:0:1:p:0:false 1:1:0:1:p:0:false 5:9:0:1:p:0:false
+5 captured_before 10:1:0:1:p:0:false 0:1:0:1:p:0:false
+5 not_a_number 0:1:0:0:p:0:false 1
+5 two_names true true true true
+5 field_unequal_to_itself false true false
+5 compared 3
+5 replaced 5:1:15:1:p:0:false
+5 assigned_to_itself 11:2:5 11:27:1
+5 swapped 2:5:0:1:q:0:false 3:7:0:1:p:0:false
+5 returned 15:4:0:1:end:0:false 0:1:0:1:p:0:false
+5 with_vector 5:1:0:1:p:5:false 10 3:1:0:1:p:3:false 3
+5 nested 5:1:0:1:p:0:false 15 5:1:0:1:p:0:false
+5 generic 8 5 5 b b 21
+5 loops_inside 4:17:6:1:p:0:false
+5 result_of_loop  0:1:0:1:p:0:false 0:1:0:1:p:0:false 1:1:0:1:p:0:false 3:1:0:1:p:0:false 6:1:0:1:p:0:false
+5 before_a_trap 5:5:0:1:p:0:false 5:5:70:1:p:0:false
+23 plain 253:751:2:1:p:0:true
+23 helper 33:4:2:1:p:0:false
+23 helper_and_old 56:6:2:1:p:0:false 53:5:1:1:p:0:false
+23 kept_sometimes 23:1:46:1:p:0:false 10:1:18:1:p:0:false 20:1:38:1:p:0:false
+23 captured 23:47:0:1:p:0:false 1:1:0:1:p:0:false 5:9:0:1:p:0:false 9:17:0:1:p:0:false 13:25:0:1:p:0:false 17:33:0:1:p:0:false 21:41:0:1:p:0:false
+23 captured_before 253:1:0:1:p:0:false 0:1:0:1:p:0:false
+23 not_a_number 0:1:0:NaN:p:0:false 2
+23 two_names true true true true
+23 field_unequal_to_itself false true false
+23 compared 12
+23 replaced 10:1:55:1:again:0:false
+23 assigned_to_itself 254:2:5 254:2049:1
+23 swapped 11:122:0:1:q:0:false 12:133:0:1:p:0:false
+23 returned 48:14:0:1:end:0:false 0:1:0:1:p:0:false
+23 with_vector 23:1:0:1:p:23:false 253 3:1:0:1:p:3:false 3
+23 nested 23:1:0:1:p:0:false 276 5:1:0:1:p:0:false
+23 generic 134 122 23 b b 1113
+23 loops_inside 21:385:33:1:p:0:false
+23 result_of_loop  0:1:0:1:p:0:false 0:1:0:1:p:0:false 1:1:0:1:p:0:false 3:1:0:1:p:0:false 6:1:0:1:p:0:false
+23 before_a_trap 23:23:0:1:p:0:false 23:23:322:1:p:0:false
+40 plain 780:4281:0:1:p:0:false
+40 helper 60:6:3:1:p:0:false
+40 helper_and_old 100:10:3:1:p:0:false 96:10:2:1:p:0:false
+40 kept_sometimes 40:1:80:1:p:0:false 10:1:18:1:p:0:false 20:1:38:1:p:0:false 30:1:58:1:p:0:false 40:1:78:1:p:0:false
+40 captured 40:81:0:1:p:0:false 1:1:0:1:p:0:false 5:9:0:1:p:0:false 9:17:0:1:p:0:false 13:25:0:1:p:0:false 17:33:0:1:p:0:false 21:41:0:1:p:0:false 25:49:0:1:p:0:false 29:57:0:1:p:0:false 33:65:0:1:p:0:false 37:73:0:1:p:0:false
+40 captured_before 780:1:0:1:p:0:false 0:1:0:1:p:0:false
+40 not_a_number 0:1:0:NaN:p:0:false 2
+40 two_names true true true true
+40 field_unequal_to_itself false true false
+40 compared 20
+40 replaced 1:1:1:1:again:0:false
+40 assigned_to_itself 781:2:5 781:10702:0
+40 swapped 20:381:0:1:p:0:false 20:401:0:1:q:0:false
+40 returned 48:14:0:1:end:0:false 0:1:0:1:p:0:false
+40 with_vector 40:1:0:1:p:40:false 780 3:1:0:1:p:3:false 3
+40 nested 40:1:0:1:p:0:false 820 5:1:0:1:p:0:false
+40 generic 401 382 40 b b 5590
+40 loops_inside 40:1181:60:1:p:0:false
+40 result_of_loop  0:1:0:1:p:0:false 0:1:0:1:p:0:false 1:1:0:1:p:0:false 3:1:0:1:p:0:false
+40 before_a_trap 40:40:0:1:p:0:false 40:40:560:1:p:0:false
+== loops/vector_in_loop.tw
+1 sort 10001
+1 shared_on_entry 50004
+1 kept_inside 30080004
+1 aliased_inside 260008
+1 swapped 780012
+1 grown 1860002
+1 cut 70001
+1 reassigned 90001
+1 captured 990006
+1 in_cell 1410014
+1 in_record 3960062
+1 through_helpers 150001
+1 copy_shifted 20001 20001
+1 rows 1670121
+1 left_early -129998
+1 never_entered 150001
+1 sum_and_change 4 40001
+1 while_walking 160016
+1 matched 141429953
+1 flags 1002
+3 sort 12240003
+3 shared_on_entry 195600012
+3 kept_inside 878679809
+3 aliased_inside 408890024
+3 swapped 971230036
+3 grown 3590800006
+3 cut 6650002
+3 reassigned 91680003
+3 captured 8480011
+3 in_cell 1561560042
+3 in_record 4011190220
+3 through_helpers 200230003
+3 copy_shifted 19930003 22170003
+3 rows 2150340363
+3 left_early -118999996
+3 never_entered 151260003
+3 sum_and_change 33 42030003
+3 while_walking 293490233
+3 matched 985190235
+3 flags 3005
+31 sort 9644880031
+31 shared_on_entry 2318450124
+31 kept_inside 812489687
+31 aliased_inside 18797630248
+31 swapped 8141050372
+31 grown 4359500062
+31 cut 7010200016
+31 reassigned 29184400209
+31 captured 725744408
+31 in_cell 128236200434
+31 in_record 103000924520
+31 through_helpers 5142880031
+31 copy_shifted 7339180031 4502120031
+31 rows 650668443751
+31 left_early -776649968
+31 never_entered 5557540031
+31 sum_and_change 1460 7273220031
+31 while_walking 185539173
+31 matched 350628446
+31 flags 31267
+32 sort 5136410032
+32 shared_on_entry 20643310128
+32 kept_inside 191464565
+32 aliased_inside 60799440256
+32 swapped 35476170384
+32 grown 1504840064
+32 cut 8212800016
+32 reassigned 32205020277
+32 captured 585414185
+32 in_cell 45313920448
+32 in_record 33023984590
+32 through_helpers 4457800032
+32 copy_shifted 7514020032 9565500032
+32 rows 430696043872
+32 left_early -4075809967
+32 never_entered 2283530032
+32 sum_and_change 1479 5469350032
+32 while_walking 6292097485
+32 matched 849084978
+32 flags 32283
+33 sort 2867300033
+33 shared_on_entry 15502700132
+33 kept_inside 663071223
+33 aliased_inside 34778890264
+33 swapped 75816520396
+33 grown 6733220066
+33 cut 5559650017
+33 reassigned 39860830283
+33 captured 189101760
+33 in_cell 100569840462
+33 in_record 111007414850
+33 through_helpers 2370630033
+33 copy_shifted 2934100033 6529870033
+33 rows 691587793993
+33 left_early -6349399966
+33 never_entered 789590033
+33 sum_and_change 1505 9549630033
+33 while_walking 1843492426
+33 matched 310380062
+33 flags 33300
+64 sort 8218400064
+64 shared_on_entry 15709280256
+64 kept_inside 331415090
+64 aliased_inside 11162550512
+64 swapped 91456250768
+64 grown 9094820128
+64 cut 1864060032
+64 reassigned 51659900919
+64 captured 661948183
+64 in_cell 104060750896
+64 in_record 76027649252
+64 through_helpers 8600830064
+64 copy_shifted 1962840064 4146560064
+64 rows 220370017744
+64 left_early -1353079935
+64 never_entered 9721120064
+64 sum_and_change 3056 1639870064
+64 while_walking 2013864296
+64 matched 74527989
+64 flags 65078
+65 sort 2044240065
+65 shared_on_entry 31147420260
+65 kept_inside 665610386
+65 aliased_inside 36041460520
+65 swapped 49996810780
+65 grown 3557470130
+65 cut 4576160033
+65 reassigned 55643270929
+65 captured 55934095
+65 in_cell 5881160910
+65 in_record 166860729380
+65 through_helpers 9945080065
+65 copy_shifted 848250065 8543460065
+65 rows 291546087865
+65 left_early -1944789934
+65 never_entered 1354410065
+65 sum_and_change 3104 836300065
+65 while_walking 5883822814
+65 matched 302808317
+65 flags 66111
+200 sort 8732990200
+200 shared_on_entry 9762580800
+200 kept_inside 894295895
+200 aliased_inside 7248501600
+200 swapped 81436592400
+200 grown 2378180400
+200 cut 171270100
+200 reassigned 136125528929
+200 captured 166937243
+200 in_cell 122278222800
+200 in_record 136906810168
+200 through_helpers 8091310200
+200 copy_shifted 4719680200 4091500200
+200 rows 253998664200
+200 left_early -3084089799
+200 never_entered 4717640200
+200 sum_and_change 9911 7485260200
+200 while_walking 428745162
+200 matched 79472116
+200 flags 210167
+1100 sort 8732990200
+1100 shared_on_entry 12927154400
+1100 kept_inside 744986642
+1100 aliased_inside 17962998800
+1100 swapped 75822523200
+1100 grown 5299362200
+1100 cut 9424180550
+1100 reassigned 828740259993
+1100 captured 905131255
+1100 in_cell 44333655400
+1100 in_record 35783026062
+1100 through_helpers 8091310200
+1100 copy_shifted 869221100 9036561100
+1100 rows 704302423100
+1100 left_early -8371058899
+1100 never_entered 5825151100
+1100 sum_and_change 54857 630301100
+1100 while_walking 4643833305
+1100 matched 777313036
+1100 flags 1403417
+empty 0 0
+top 8931440040 1833810040
+== records/fields_in_variables.tw
+60 1 50 0 70 | 1 0 0 0 | 2 3;2 5 6,9,5,1
+60 2 50 1 70 | 1 1 1 1 | 2 4;23 5 6,9,5,1
+60 3 50 2 70 | 1 2 2 0 | 2 5;234 0 1,9,5,1
+60 4 50 3 70 | 3 1 1 0 | 2 6;2345 0 1,9,5,1
+0: 
+(1 2) (3 4) (5 6)
+1 2
+(0 1) q 0 (0 1) 0 0
+(0 1)
+[7] [7] []
+["[0]1", "[0]1", "[0]1"]
+["[0]0"]
+1: 1,1,2;
+(3 4) (5 6) (2 1)
+2 1
+(1 0) q 0 (0 1) 0 0
+(0 2)
+[7] [0, 0] ["[7, 0]"]
+["[1]1", "[1]1", "[2]1"]
+["[1]2"]
+2: 1,1,2;2,1,5;
+(5 6) (2 1) (4 4)
+1 2
+(2 0) q 1 (0 1) 0 0
+(1 2)
+[7] [10, 0, 1] ["[7, 0]"]
+["[2]3", "[2]3", "[3]3", "[4]2"]
+["[2]4", "[2]4"]
+5: 1,1,2;2,1,5;5,2,12;12,5,27;27,12,58;
+(6 7) (1 5) (4 8)
+2 1
+(2 3) q 6 (3 2) 3 3
+(10 8)
+[7] [40, 0, 1, 2, 3, 4] ["[7, 0]", "[10, 0, 1, 2]", "[30, 0, 1, 2, 3, 4]"]
+["[5]5", "[5]5", "[8]6", "[9]9", "[10]9", "[10]9"]
+["[5]5", "[5]7", "[5]10", "[5]10"]
+12: 1,1,2;2,1,5;5,2,12;12,5,27;27,12,58;58,27,121;121,58,248;248,121,503;503,248,1014;1014,503,2037;2037,1014,4084;4084,2037,8179;
+(7 14) (11 18) (15 22)
+1 2
+(21 16) q 61 (3 2) 3 3
+(10 8)
+[7] [110, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] ["[7, 0]", "[10, 0, 1, 2]", "[30, 0, 1, 2, 3, 4]", "[50, 0, 1, 2, 3, 4, 5, 6]", "[70, 0, 1, 2, 3, 4, 5, 6, 7, 8]", "[90, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"]
+["[12]13", "[12]13", "[12]13", "[14]12", "[16]17", "[20]21", "[20]29", "[24]37"]
+["[12]12", "[12]14", "[12]17", "[12]20", "[12]23", "[12]24"]
+6(9 3)6(10 3)5(9 2)3(12 2)
+[] 0 [0, 1, 2] 5 2 [0, 1, 2]
+4/0 4/5 (8 9)
+before the end (5 1)
+at the end (4 1)
+5
+3 1 5 4
+== records/made_on_no_way.tw
+4.5 0.5 2 0.5 1 true 0.5 3.5
+== records/same_record.tw
+true true false false | true false false false | true true true | true true
+true false 0 | [true] true | 1 true true 0
+[(0 1), (1 2), (2 3)]
+true true 1
+true
+true false
+[(0.5 1), (0.5 1)] true | [(0.5 0)] true | [(NaN 0), (NaN 100)] [true, true]
+true true false false | true false false false | true true true | true true
+false true 2 | [true] true | 1 true true 1
+[(1 0), (0 -1), (-1 -2)]
+true true 1
+false
+true false
+[(0.5 1)] true | [(0.5 2)] true | [(NaN 0), (NaN 101), (NaN 101), (NaN 0)] [true, true, true, true]
+true true false false | true false false false | true true true | true true
+true false 2 | [true, true] true | 2 true false 3
+[(2 4), (4 4), (4 4), (4 4)]
+false true 2
+false
+true false
+[(0.5 3)] true | [(0.5 4), (0.5 4)] true | [(NaN 101), (NaN 1), (NaN 101)] [true, true, true]
+true true false false | true false false false | true true true | true true
+false true 4 | [true, true] true | 3 true false 4
+[(3 2), (2 1), (1 0)]
+false true 4
+false
+true false
+[(0.5 3)] true | [(0.5 3), (0.5 5), (0.5 6)] false | [(NaN 0), (NaN 101), (NaN 102), (NaN 1)] [false, false, true, true]
+true true false false | true false false false | true true true | true true
+true false 4 | [false, false, true] false | 4 true false 6
+[(4 4), (4 4), (4 6), (6 6)]
+false true 7
+false
+true false
+[(0.5 5), (0.5 5)] true | [(0.5 4), (0.5 6), (0.5 8)] false | [(NaN 101), (NaN 2), (NaN 2), (NaN 102)] [false, true, true, true]
+true true false false | true false false false | true true true | true true
+false true 6 | [false, false, true] false | 4 true false 7
+[(5 4), (4 3), (3 2)]
+false true 11
+false
+true false
+[(0.5 5)] true | [(0.5 5), (0.5 7), (0.5 10), (0.5 10)] false | [(NaN 0), (NaN 101), (NaN 2), (NaN 103), (NaN 2)] [false, false, true, true, true]
+still true
+2
+== split/options_and_results.tw
+[Int]
++7 +7 =-9 =7
++7 =-9
++7 =-9
++7 -
+true
++-9 +7
+=7 =7
++7 102
++7
++7 =-9 - !gone +7 +7 +7 - =-9 =-9 +7 - missing +7 +7 =-9 - +7 7=-9 waiting
++7 - +7 +7 +7 +-9 +7 +-9 +7 +-9 +7 -
+- - !no !no
+- !no
+- !called: no
+- +7
+false
+- -
+!no !second
++-9 103
++-9
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++7 - +-9 - - - - +-9 +7 +-9 +7 no
++7 0- 1+7 2-
++7 - +-9 +7 +-9 - +7 +-9 +-9 +7 +7 =-9 =7 =-9 =7 !1 =-9 =-9 =7 =-9 =7 !3 =-9
+[Float]
++1.5 +1.5 =-0.25 =1.5
++1.5 =-0.25
++1.5 =-0.25
++1.5 -
+true
++-0.25 +1.5
+=1.5 =1.5
++1.5 102
++1.5
++1.5 =-0.25 - !gone +1.5 +1.5 +1.5 - =-0.25 =-0.25 +1.5 - missing +1.5 +1.5 =-0.25 - +1.5 7=-0.25 waiting
++1.5 - +1.5 +1.5 +1.5 +-0.25 +1.5 +-0.25 +1.5 +-0.25 +1.5 -
+- - !no !no
+- !no
+- !called: no
+- +1.5
+false
+- -
+!no !second
++-0.25 103
++-0.25
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++1.5 - +-0.25 - - - - +-0.25 +1.5 +-0.25 +1.5 no
++1.5 0- 1+1.5 2-
++1.5 - +-0.25 +1.5 +-0.25 - +1.5 +-0.25 +-0.25 +1.5 +1.5 =-0.25 =1.5 =-0.25 =1.5 !1 =-0.25 =-0.25 =1.5 =-0.25 =1.5 !3 =-0.25
+[Bool]
++false +false =true =false
++false =true
++false =true
++false -
+true
++true +false
+=false =false
++false 102
++false
++false =true - !gone +false +false +false - =true =true +false - missing +false +false =true - +false 7=true waiting
++false - +false +false +false +true +false +true +false +true +false -
+- - !no !no
+- !no
+- !called: no
+- +false
+false
+- -
+!no !second
++true 103
++true
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++false - +true - - - - +true +false +true +false no
++false 0- 1+false 2-
++false - +true +false +true - +false +true +true +false +false =true =false =true =false !1 =true =true =false =true =false !3 =true
+[Byte]
++97 +97 =255 =97
++97 =255
++97 =255
++97 -
+true
++255 +97
+=97 =97
++97 102
++97
++97 =255 - !gone +97 +97 +97 - =255 =255 +97 - missing +97 +97 =255 - +97 7=255 waiting
++97 - +97 +97 +97 +255 +97 +255 +97 +255 +97 -
+- - !no !no
+- !no
+- !called: no
+- +97
+false
+- -
+!no !second
++255 103
++255
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++97 - +255 - - - - +255 +97 +255 +97 no
++97 0- 1+97 2-
++97 - +255 +97 +255 - +97 +255 +255 +97 +97 =255 =97 =255 =97 !1 =255 =255 =97 =255 =97 !3 =255
+[Void]
++() +() =() =()
++() =()
++() =()
++() -
+true
++() +()
+=() =()
++() 102
++()
++() =() - !gone +() +() +() - =() =() +() - missing +() +() =() - +() 7=() waiting
++() - +() +() +() +() +() +() +() +() +() -
+- - !no !no
+- !no
+- !called: no
+- +()
+false
+- -
+!no !second
++() 103
++()
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++() - +() - - - - +() +() +() +() no
++() 0- 1+() 2-
++() - +() +() +() - +() +() +() +() +() =() =() =() =() !1 =() =() =() =() =() !3 =()
+[String]
++'' +'' ='text' =''
++'' ='text'
++'' ='text'
++'' -
+true
++'text' +''
+='' =''
++'' 102
++''
++'' ='text' - !gone +'' +'' +'' - ='text' ='text' +'' - missing +'' +'' ='text' - +'' 7='text' waiting
++'' - +'' +'' +'' +'text' +'' +'text' +'' +'text' +'' -
+- - !no !no
+- !no
+- !called: no
+- +''
+false
+- -
+!no !second
++'text' 103
++'text'
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++'' - +'text' - - - - +'text' +'' +'text' +'' no
++'' 0- 1+'' 2-
++'' - +'text' +'' +'text' - +'' +'text' +'text' +'' +'' ='text' ='' ='text' ='' !1 ='text' ='text' ='' ='text' ='' !3 ='text'
+[Point]
++1/2.5 +1/2.5 =3/0.5 =1/2.5
++1/2.5 =3/0.5
++1/2.5 =3/0.5
++1/2.5 -
+true
++3/0.5 +1/2.5
+=1/2.5 =1/2.5
++1/2.5 102
++1/2.5
++1/2.5 =3/0.5 - !gone +1/2.5 +1/2.5 +1/2.5 - =3/0.5 =3/0.5 +1/2.5 - missing +1/2.5 +1/2.5 =3/0.5 - +1/2.5 7=3/0.5 waiting
++1/2.5 - +1/2.5 +1/2.5 +1/2.5 +3/0.5 +1/2.5 +3/0.5 +1/2.5 +3/0.5 +1/2.5 -
+- - !no !no
+- !no
+- !called: no
+- +1/2.5
+false
+- -
+!no !second
++3/0.5 103
++3/0.5
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++1/2.5 - +3/0.5 - - - - +3/0.5 +1/2.5 +3/0.5 +1/2.5 no
++1/2.5 0- 1+1/2.5 2-
++1/2.5 - +3/0.5 +1/2.5 +3/0.5 - +1/2.5 +3/0.5 +3/0.5 +1/2.5 +1/2.5 =3/0.5 =1/2.5 =3/0.5 =1/2.5 !1 =3/0.5 =3/0.5 =1/2.5 =3/0.5 =1/2.5 !3 =3/0.5
+[Shape]
++dot +dot =box 2 1 0.5 =dot
++dot =box 2 1 0.5
++dot =box 2 1 0.5
++dot -
+true
++box 2 1 0.5 +dot
+=dot =dot
++dot 102
++dot
++dot =box 2 1 0.5 - !gone +dot +dot +dot - =box 2 1 0.5 =box 2 1 0.5 +dot - missing +dot +dot =box 2 1 0.5 - +dot 7=box 2 1 0.5 waiting
++dot - +dot +dot +dot +box 2 1 0.5 +dot +box 2 1 0.5 +dot +box 2 1 0.5 +dot -
+- - !no !no
+- !no
+- !called: no
+- +dot
+false
+- -
+!no !second
++box 2 1 0.5 103
++box 2 1 0.5
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++dot - +box 2 1 0.5 - - - - +box 2 1 0.5 +dot +box 2 1 0.5 +dot no
++dot 0- 1+dot 2-
++dot - +box 2 1 0.5 +dot +box 2 1 0.5 - +dot +box 2 1 0.5 +box 2 1 0.5 +dot +dot =box 2 1 0.5 =dot =box 2 1 0.5 =dot !1 =box 2 1 0.5 =box 2 1 0.5 =dot =box 2 1 0.5 =dot !3 =box 2 1 0.5
+[Vector]
++2 +2 =0 =2
++2 =0
++2 =0
++2 -
+true
++0 +2
+=2 =2
++2 102
++2
++2 =0 - !gone +2 +2 +2 - =0 =0 +2 - missing +2 +2 =0 - +2 7=0 waiting
++2 - +2 +2 +2 +0 +2 +0 +2 +0 +2 -
+- - !no !no
+- !no
+- !called: no
+- +2
+false
+- -
+!no !second
++0 103
++0
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++2 - +0 - - - - +0 +2 +0 +2 no
++2 0- 1+2 2-
++2 - +0 +2 +0 - +2 +0 +0 +2 +2 =0 =2 =0 =2 !1 =0 =0 =2 =0 =2 !3 =0
+[Dict]
++1 +1 =0 =1
++1 =0
++1 =0
++1 -
+true
++0 +1
+=1 =1
++1 102
++1
++1 =0 - !gone +1 +1 +1 - =0 =0 +1 - missing +1 +1 =0 - +1 7=0 waiting
++1 - +1 +1 +1 +0 +1 +0 +1 +0 +1 -
+- - !no !no
+- !no
+- !called: no
+- +1
+false
+- -
+!no !second
++0 103
++0
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++1 - +0 - - - - +0 +1 +0 +1 no
++1 0- 1+1 2-
++1 - +0 +1 +0 - +1 +0 +0 +1 +1 =0 =1 =0 =1 !1 =0 =0 =1 =0 =1 !3 =0
+[tuple]
++1a2.5 +1a2.5 =2b0.5 =1a2.5
++1a2.5 =2b0.5
++1a2.5 =2b0.5
++1a2.5 -
+true
++2b0.5 +1a2.5
+=1a2.5 =1a2.5
++1a2.5 102
++1a2.5
++1a2.5 =2b0.5 - !gone +1a2.5 +1a2.5 +1a2.5 - =2b0.5 =2b0.5 +1a2.5 - missing +1a2.5 +1a2.5 =2b0.5 - +1a2.5 7=2b0.5 waiting
++1a2.5 - +1a2.5 +1a2.5 +1a2.5 +2b0.5 +1a2.5 +2b0.5 +1a2.5 +2b0.5 +1a2.5 -
+- - !no !no
+- !no
+- !called: no
+- +1a2.5
+false
+- -
+!no !second
++2b0.5 103
++2b0.5
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++1a2.5 - +2b0.5 - - - - +2b0.5 +1a2.5 +2b0.5 +1a2.5 no
++1a2.5 0- 1+1a2.5 2-
++1a2.5 - +2b0.5 +1a2.5 +2b0.5 - +1a2.5 +2b0.5 +2b0.5 +1a2.5 +1a2.5 =2b0.5 =1a2.5 =2b0.5 =1a2.5 !1 =2b0.5 =2b0.5 =1a2.5 =2b0.5 =1a2.5 !3 =2b0.5
+[function]
++6 +6 =500 =6
++6 =500
++6 =500
++6 -
+true
++500 +6
+=6 =6
++6 102
++6
++6 =500 - !gone +6 +6 +6 - =500 =500 +6 - missing +6 +6 =500 - +6 7=500 waiting
++6 - +6 +6 +6 +500 +6 +500 +6 +500 +6 -
+- - !no !no
+- !no
+- !called: no
+- +6
+false
+- -
+!no !second
++500 103
++500
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++6 - +500 - - - - +500 +6 +500 +6 no
++6 0- 1+6 2-
++6 - +500 +6 +500 - +6 +500 +500 +6 +6 =500 =6 =500 =6 !1 =500 =500 =6 =500 =6 !3 =500
+[Option]
++some 4 +some 4 =none =some 4
++some 4 =none
++some 4 =none
++some 4 -
+true
++none +some 4
+=some 4 =some 4
++some 4 102
++some 4
++some 4 =none - !gone +some 4 +some 4 +some 4 - =none =none +some 4 - missing +some 4 +some 4 =none - +some 4 7=none waiting
++some 4 - +some 4 +some 4 +some 4 +none +some 4 +none +some 4 +none +some 4 -
+- - !no !no
+- !no
+- !called: no
+- +some 4
+false
+- -
+!no !second
++none 103
++none
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++some 4 - +none - - - - +none +some 4 +none +some 4 no
++some 4 0- 1+some 4 2-
++some 4 - +none +some 4 +none - +some 4 +none +none +some 4 +some 4 =none =some 4 =none =some 4 !1 =none =none =some 4 =none =some 4 !3 =none
+[Option of Option]
++some 4 +some 4 =none =some 4
++some 4 =none
++some 4 =none
++some 4 -
+true
++none +some 4
+=some 4 =some 4
++some 4 102
++some 4
++some 4 =none - !gone +some 4 +some 4 +some 4 - =none =none +some 4 - missing +some 4 +some 4 =none - +some 4 7=none waiting
++some 4 - +some 4 +some 4 +some 4 +none +some 4 +none +some 4 +none +some 4 -
+- - !no !no
+- !no
+- !called: no
+- +some 4
+false
+- -
+!no !second
++none 103
++none
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++some 4 - +none - - - - +none +some 4 +none +some 4 no
++some 4 0- 1+some 4 2-
++some 4 - +none +some 4 +none - +some 4 +none +none +some 4 +some 4 =none =some 4 =none =some 4 !1 =none =none =some 4 =none =some 4 !3 =none
+[Result]
++ok 4 +ok 4 =err bad =ok 4
++ok 4 =err bad
++ok 4 =err bad
++ok 4 -
+true
++err bad +ok 4
+=ok 4 =ok 4
++ok 4 102
++ok 4
++ok 4 =err bad - !gone +ok 4 +ok 4 +ok 4 - =err bad =err bad +ok 4 - missing +ok 4 +ok 4 =err bad - +ok 4 7=err bad waiting
++ok 4 - +ok 4 +ok 4 +ok 4 +err bad +ok 4 +err bad +ok 4 +err bad +ok 4 -
+- - !no !no
+- !no
+- !called: no
+- +ok 4
+false
+- -
+!no !second
++err bad 103
++err bad
+- !no - !gone - - - - !no !no - - missing - - !no - - 7!no waiting
++ok 4 - +err bad - - - - +err bad +ok 4 +err bad +ok 4 no
++ok 4 0- 1+ok 4 2-
++ok 4 - +err bad +ok 4 +err bad - +ok 4 +err bad +err bad +ok 4 +ok 4 =err bad =ok 4 =err bad =ok 4 !1 =err bad =err bad =ok 4 =err bad =ok 4 !3 =err bad
+Int true false false true true false false true false
+Float true false false true true false false true false
+Bool true false false true true false false true false
+Byte true false false true true false false true false
+String true false false true true false false true false
+Shape true false false true true false false true false
+Vector true false false true true false false true false
+Option true false false true true false false true false
+tuple true false false true true false false true false
+0 err none false false
+1 err 1 false false
+2 ok none true false
+3:3 ok err three false true
+3:4 ok ok 4 false false
+true not done true
+true false
+200000
+some 2 0.5
+none
+some 5 none some 0
+195 true
+65 é
+some 3 true false none false true
+true false some 8 none some 2 m 6 5
+some 1 2;none 4;some 9 8;
+== iterators/loops_and_chains.tw
+loop to the end
+  a step 0
+  body 0
+  a step 1
+  body 1
+  a step 2
+break
+  a step 0
+  body 0
+  a step 1
+  body 1
+continue and index
+  a step 0
+  body 0 at 0
+  a step 1
+  a step 2
+  body 2 at 2
+  a step 3
+no value
+  a step 0
+made but not used
+chain
+  a step 0
+  map 0
+  filter 0
+  a step 1
+  map 1
+  filter 10
+  a step 2
+  map 2
+  filter 20
+  body 20
+  a step 3
+  map 3
+  filter 30
+  a step 4
+  map 4
+  filter 40
+  body 40
+the same iterator twice
+  b step 0
+  first 0
+  b step 1
+  b step 0
+  second 0
+  b step 1
+  c step 0
+  c step 1
+  c step 2
+return: 2 -1
+stopped by bad 2
+sum 10
+00 01 02 10 11 12 20 21 22 
+0 1 2 3 then 1
+rest: 2 3 4 5
+rest of a map: 4 6 8 10
+122 132 142 152 
+on from a hand-made loop: 3 4
+true true
+[1, 101, 201]
+0 3 6 1 4 0 1 4 4 4
+00:0 01:1 10:0 11:3 12:6 20:7 21:8 
+float: 0 0.5 1
+bool: false true false
+byte: 97 98 99
+string: h é !
+void: void void void
+option: 0 -1 2 -1
+nested option: none some none some 2
+record: p0=0 p1=1
+tuple: 0t 1t
+enum: dot circle 1.5 box 2 7
+vector: [] [0] [0, 1]
+function: 10 11 12
+iterator: [] [0] [0, 1]
+0, 1, 2, 0/1 at 0 1/2 at 1 
+option state: 3 2 1 0
+option state, none: 
+result state: 2 1 zero
+bool state: 1
+float state: 1 3 9
+string state: 3 2 1
+tuple state: 0 1 1 2 3 5 8 13
+vector state: 3 3 3 2 2 1 1 1 0
+vector state, once: 5 6
+vector state, again: 5 6
+[5, 6]
+iterator state: 0 5 10
+step as a state: 0 3 6
+large state: 1 96 216 736 656 976 0 0
+take -1: 
+drop -1: 0 1 2 3
+take_while -1: 
+drop_while -1: 0 1 2 3
+filter -1: 
+take 0: 
+drop 0: 0 1 2 3
+take_while 0: 
+drop_while 0: 0 1 2 3
+filter 0: 
+take 2: 0 1
+drop 2: 2 3
+take_while 2: 0 1
+drop_while 2: 2 3
+filter 2: 0 1
+take 9: 0 1 2 3
+drop 9: 
+take_while 9: 0 1 2 3
+drop_while 9: 
+filter 9: 0 1 2 3
+drop_while stops asking: 4 6 1 3
+of an endless one: -5 -10 -15
+take asks for no value after the last
+  d step 0
+  body 0
+  d step 1
+  body 1
+no step after the end
+  e step 0
+  e step 1
+  e step 2
+  f step 0
+  f step 1
+[0, 2, 4] [1, 3, 5] [0, 2, 4]
+yield 1, then s1
+done; yield 2, then s2; yield 1, then s1; yield 2, then s2
+yield 2, then s2
+yield 1, then s1; yield 1, then own
+total 314275
+== iterators/recursive_types.tw
+39 16 32
+0 2
+== helpers/early_returns.tw
+below
+none
+half 0
+quarter 0
+Some(0) Ok((0 0)) Ok((0 0))
+note 0
+late 0
+cleaned up 0
+round 0 is over
+below
+one 11
+None Err("odd: 1") Err(6)
+note 1
+late 1
+cleaned up 1
+round 1 is over
+two
+half 1
+None Ok((1 2)) Ok((2 1))
+note 2
+early 2
+cleaned up 2
+round 2 is over
+above
+three
+None Err("odd: 3") Err(6)
+note 3
+early 3
+cleaned up 3
+round 3 is over
+above
+none
+half 2
+quarter 1
+Some(1) Ok((2 4)) Ok((4 2))
+early 4
+cleaned up 4
+round 4 is over
+above
+one 15
+None Err("too large: 5") Err(12)
+round 5 is over
+above
+large
+half 3
+None Err("too large: 6") Err(12)
+early 6
+cleaned up 6
+round 6 is over
+above
+seven
+None Err("too large: 7") Err(12)
+early 7
+cleaned up 7
+round 7 is over
+above
+none
+half 4
+quarter 2
+Some(2) Err("too large: 8") Err(12)
+early 8
+cleaned up 8
+round 8 is over
+total -6709
+below
+late 0
+cleaned up 0
+top -1 0
+late 1
+cleaned up 1
+top 0 1
+above
+early 2
+cleaned up 2
+top 1 2
+["none", "two", "none", "large"]
+== helpers/updated_values.tw
+0 true 1 true false 1 1
+1 false 1 false true 9 1
+2 false 3 false false 3 1
+3 false 6 true false 6 3
+4 true 6 false true 9 6
+[1, 2, 3] [3, 2, 1, 0, -1, -2, -3] [[3, 2, 3], [3, 2, 1], [3, 2, 1, 0, -1], [3, 2, 1, 0, -1, -2, -3]]
+["first 6", "a"] [["zero", "a", "b", "c"], ["zero", "a", "b", "c", "one"], ["first 2", "a", "b", "c", "one"], ["first 3", "a", "b", "c", "one"], ["first 4", "a", "b", "c"], ["first 5", "a", "b"], ["first 6", "a"]]
+{"k0": 1} [{"k0": 2, "k1": 2}]
+[5, 5, 2, 4, 6] 2 [5, 5, 2] 0
+43 3
+403 3
+4003 3
+40003 3
+0 0 7
+0 0 16
+2 2 34
+5 5 61
+== records/known_conditions.tw
+0 0 0.5
+10 45 0.5
+0 7 0.5
+1 1 0.5
+10 46 0.5
+5 2 0.5
+5 6 0.5
+10 46 0.5
+6 7 0.5
+7 8 0.5
+10 45 0.5
+6 7 0.5
+== records/from_calls.tw
+chain 1: true true true false 3
+meeting 1: [true] true
+rounds 1: [false, true, false]
+existing 1: true false true false
+inside 1: true true false true true
+swapped 1: false true true false
+parts 1: 2 3 0
+tuples 1: false -1 true true true false
+states 1: [7] [7, 1] [7, 1, 1, 2] [1, 1] [7, 1, 1] [7, 1, 1, 9] 0 1 3 2
+sharing 1: [1, 2, 3] [1, 2, 3, 1] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+early 1: negative
+deferring 1: (3.5 1) ["round 0", "end of 1"]
+closures 1: [(NaN 1), (NaN 3), (0.5 1)] true false true
+choose 1: b 2 0
+arms 1: (NaN 1) 1
+chain 2: true true true false 4
+meeting 2: [true, true] true
+rounds 2: [false, true, false, true]
+existing 2: true false true false
+inside 2: true true false true true
+swapped 2: true false false true
+parts 2: 3 0 1
+tuples 2: true 2 false true true true
+states 2: [7] [7, 1, 2] [7, 1, 2, 1, 2] [1, 1, 2] [7, 1, 2, 1] [7, 1, 2, 1, 9] 0 2 4 2
+sharing 2: [2, 2, 3] [1, 2, 3, 2] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+early 2: (NaN 2)
+deferring 2: (2.5 0) ["round 0", "end of 1", "end of 2"]
+closures 2: [(NaN 2), (NaN 5), (0.5 2)] true false true
+choose 2: a 1 0
+arms 2: (1.25 3) 1
+chain 3: true true true false 5
+meeting 3: [true] true
+rounds 3: [false, true, false, true, true]
+existing 3: true false true false
+inside 3: true true false true true
+swapped 3: false true true false
+parts 3: 3 1 1
+tuples 3: false -1 true true true false
+states 3: [7] [7, 1, 2, 3] [7, 1, 2, 3, 1, 2] [1, 1, 2, 3] [7, 1, 2, 3, 1] [7, 1, 2, 3, 1, 9] 0 3 5 2
+sharing 3: [3, 2, 3] [1, 2, 3, 3] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+early 3: (NaN 4)
+deferring 3: (1.5 40) ["round 0", "end of 1", "end of 2", "round 0", "round 1", "end of 3"]
+closures 3: [(NaN 3), (NaN 7), (0.5 3)] true false true
+choose 3: b 2 0
+arms 3: (1.25 4) 3
+six 6
+six 6
+chain 4: true true true false 6
+six 6
+meeting 4: [true, true] true
+six 6
+rounds 4: [false, true, false, true, true, false]
+existing 4: true false true false
+inside 4: true true true true true
+swapped 4: true false false true
+parts 4: 3 2 1
+tuples 4: true 4 false true true true
+states 4: [7] [7, 1, 2, 3, 4] [7, 1, 2, 3, 4, 1, 2] [1, 1, 2, 3, 4] [7, 1, 2, 3, 4, 1] [7, 1, 2, 3, 4, 1, 9] 0 4 6 2
+sharing 4: [4, 2, 3] [1, 2, 3, 4] [1, 2, 3] [1, 2, 3] [1, 2, 3]
+six 6
+early 4: (NaN 6)
+deferring 4: (1.5 40) ["round 0", "end of 1", "end of 2", "round 0", "round 1", "end of 3", "round 0", "round 1", "end of 4"]
+closures 4: [(NaN 4), (NaN 9), (0.5 4)] true false true
+choose 4: a 1 0
+arms 4: (1.25 5) 4
+== records/inside_another_in_loop.tw
+9
+8
+== records/decided_branches.tw
+2 10 6 8 15 7 5 4 4
+10 13
+15
+== helpers/with_records.tw
+m 1
+7 1
+3 2 3 3 0 3 0
+m 2
+10 2
+5 2 6 6 5 2 1
+m 3
+50 3
+7 2 12 12 0 1 2
+m 4
+-3 4
+0 3 24 24 0 3 2
+m 5
+7 5
+2 3 48 48 0 1 3
+m 7
+50 7
+4 3 48 48 4 3 4
+m 8
+50 8
+6 3 48 48 1 0 4
+-7 800
+8 3 48 48 8 3 5
+7 900
+0 4 48 48 1 2 6
+90 1000
+0 0 48 48 0 0 6
+50 1100
+2 0 48 48 2 1 7
+-11 1200
+4 0 48 48 4 0 8
+[8, 5, 10, 11] [0, 0, 0, 0]
+== records/through_calls.tw
+true 1
+true 2 true true true [true, true] true true true true true 1 1
+false true false 1 1
+(1.5 1) (NaN 0) 1 true
+1.5 NaN NaN false true NaN
+[true] true
+10
+4 9 1.5
+2-1 y-x
+1.5 5 3 1.5
+[1, 1] None 1 1 []
+left 0 3 p1
+left 1 1 p
+Ok(4)
+left 0 45 q21
+left 1 15 q2
+left 2 5 q
+Ok(65)
+[1]
+5
+19.5
+true 2
+true 4 true true true [true, true, true, true] true true true true true 2 2
+false true false 2 2
+(NaN 1) (NaN 1) 2 true
+4.5 NaN NaN false true NaN
+[false, true] true
+11
+9 20 1
+1-2 x-y
+1.5 7 4 1.5
+[2, 2, 1] Some("s2") 2 21 [[2]]
+left 0 18 p21
+left 1 6 p2
+left 2 2 p
+Ok(26)
+left 1 45 q32
+left 2 15 q3
+left 3 5 q
+Err("q32 at 1")
+[2, 3]
+26
+21.5
+true 3
+true 6 true true true [true, true] true true true true true 3 3
+false true false 3 3
+(NaN 1) (NaN 2) 3 true
+11.5 NaN NaN false true NaN
+[false, false, true] true
+21
+22 49 2
+2-1 y-x
+1.5 8 4 1.5
+[3, 3, 2, 1] Some("s2") 3 321 [[3, 3]]
+left 1 27 p32
+left 2 9 p3
+left 3 3 p
+Err("p32 at 1")
+left 2 45 q43
+left 3 15 q4
+left 4 5 q
+Err("q43 at 2")
+[3, 8, 6]
+108
+23.5
+== one_field/own_rules.tw
+!ab [!ab, !abc] Some(!xy) <!ab> <[!xy]> <(1, !abc)>
+true false false true false
+false false <ab>
+false true !xy ab [!xy, !abc, !ab]
+true false
+true true
+true false
+true true false
+true false false true
+== one_field/self_containing.tw
+32
+35 false true true
+3 true false
+[35, 3]
+7 true false true
+6 true
+ab+c
+10
+== one_field/values.tw
+6 3
+10 3 6
+8 3
+[6, 70, 9] [6, 3, 9]
+field 5
+index 2
+value 6
+6
+first 1
+second 2
+2
+-1 -5 5
+Some(6) true
+end [4]
+5
+0
+1
+1 6 5 5 2
+abc
+1.5
+false
+200
+nothing
+again
+2 true
+11 16
+4 11
+40 5 1521
+x 6
+y 1
+true
+6
+true
+2 true false
+2
+a b
+4
+1.5 true
+moved 6, abc at 3, idle, many 40
+true false
+1 is odd None
+ok 2 Some(2)
+true false true
+true false
+18
+0
+1
+2
+7
+106
+0
+1
+2
+false true true false true
+false true true
+false true true true
+true true true
+true false
+false false false
+2 true true
+== syntax/negative_patterns.tw
+smallest
+next
+other
+other
+minus sixteen
+minus one
+zero
+one
+other
+largest
+[-7, -7, -7, 30, 20, 10, 0, -7, 200, -7, -7]
+-7 -7
+[-1, -1, 3, 2, 1, 0, -1] -1
+1 2
+3 4 0
+back, on, by -2, to the end, to -1, to 1, stay
+[1, 2, 3, 4]
+a b -1 c 1 d
+99999
+== syntax/number_separators.tw
+1000000 -10 1 9223372036854775807 -9223372036854775808
+65535 9223372036854775807 -1 171
+1000.5 1.0005 102500000000 1e-9 -12.5
+true true true
+1000 [10, 11, 12]
+255
+10 1000
+a thousand, a thousand less, sixteen, other
+None Some(1000) None
+== syntax/pattern_alternatives.tw
+radius 1.5, 1.5
+radius 2.5, 2.5
+no radius, 4
+no radius, -1
+big 5, 5
+line 7, -1
+left 1
+right 2
+red or blue
+green or nothing
+red or blue
+red and another
+red and another
+red and red
+neither is red
+more
+green or nothing
+[5, 6, 100, 100, -4, -7]
+[5, 6, 1, 0]
+[0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 0]
+["other", "space", "digit", "space"]
+[1, 1, 1, 2, 2, 3, 4, 0, 0, 0]
+[true, true, false]
+[1, 1, 0]
+3
+[9, 8, 8, 0, 6, 0]
+[8, 10]
+[1, 2, 3, 4]
+["a", "b", "c", "d"]
+[[1], [2, 3]]
+leaf
+node 3
+top
+[true, true, true, true, false]
+== syntax/tuple_parameters.tw
+[3, 7, 11]
+[1, 3, 5] [0, 0, 0]
+44
+2
+1atrue 2bfalse
+ab
+ab
+("one", 1)
+21
+1111
+98.5
+2
+32 -1
+[3, 7, 11] 100
+1 ["a", "b"] 7 ["a", "b", "p"]
+44
+[3, 258]
+== language/alias_chain_depth3.tw
+1 2
+3 4
+5 6
+== language/and_short_circuit.tw
+ok
+== language/anonymous_record_variant.tw
+mismatch expected=Int found=String span=7
+missing name=x span=9
+same variant names: 1 2
+generic value=42
+== language/arithmetic.tw
+7
+-3
+12
+2
+true
+false
+3.5
+== language/bitwise_ops.tw
+15
+255
+240
+16
+16
+-4
+-1
+-256
+1
+2
+1
+-66
+255
+16
+-9223372036854775808
+171
+== language/byte_arithmetic_promotion.tw
+131
+67
+68
+1
+132
+33
+3
+133
+true
+false
+true
+195
+169
+364
+295
+true
+== language/byte_contextual_literals.tw
+10
+65
+66
+67
+10
+== language/byte_int_comparison.tw
+true
+false
+true
+false
+true
+false
+true
+false
+true
+true
+false
+false
+true
+true
+false
+false
+== language/byte_type.tw
+65
+0
+255
+got byte
+none
+none
+97
+42
+100
+== language/capability_records.tw
+42
+hello
+100
+== language/case_closure_pattern_binding.tw
+closure: 10 0
+unfold: 10 0
+== language/cell_update.tw
+1
+5
+6 6
+ab
+some 2
+[1, 2, 9]
+[1, 2]
+== language/closures.tw
+0
+1
+10
+10
+0
+1
+2
+== language/closures_in_generic_functions.tw
+4 3 ab
+[1, 2] [true, false] ["x", "y"]
+[7] ["z"]
+one 1 4 2.5
+[5, 5] ["t", "t"]
+== language/codegen_boundary_characterization.tw
+closure_typed: 15
+closure_erased: 30
+option_typed_some: 42
+option_typed_none: -1
+option_boundary_call: 99
+result_typed_ok: 10
+result_typed_err: oops
+result_boundary: 7
+iterator_sum: 6
+iterator_boundary: 10
+cell_read: 5
+all_boundaries_ok
+== language/collect.tw
+1
+4
+9
+16
+25
+2
+4
+== language/collect_break_unfold.tw
+3
+5
+== language/collect_check_mode.tw
+alice: 5
+bob: 3
+Some(alice)
+Some(bob)
+1 + 2 = 3
+3 + 4 = 7
+== language/collect_parity.tw
+3
+3
+6
+2
+0:10
+2:30
+2
+6
+== language/collect_while.tw
+3
+1
+3
+5
+0
+2
+3
+== language/contract_direct_compare.tw
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+== language/contract_generic_ord.tw
+Lt
+Eq
+Gt
+Lt
+1
+== language/contract_generic_stringify.tw
+value: 42
+value: 3.14
+value: true
+value: hello
+== language/contract_ord_float_nan.tw
+Gt
+Lt
+Eq
+== language/contract_ord_sort.tw
+[1, 2, 3, 4, 5]
+[1.1, 2.2, 3.3]
+[apple, banana, cherry]
+[10, 20, 30]
+== language/control_flow.tw
+positive
+zero
+negative
+one
+many
+other
+found: 7
+not found
+== language/defer_basic.tw
+c
+b
+a
+== language/defer_break.tw
+loop done
+after loop
+fn done
+== language/defer_capture.tw
+deferred: 1
+== language/defer_continue.tw
+before 0
+cleanup 0
+before 1
+after 1
+cleanup 1
+before 2
+cleanup 2
+== language/defer_if.tw
+inside if
+after if
+branch not taken: no defer
+== language/defer_loop.tw
+end 0
+end 1
+end 2
+== language/defer_return.tw
+cleanup
+result: 42
+== language/defer_return_loop_order.tw
+inner
+outer
+== language/dict_byte_keys.tw
+42
+true
+false
+2
+99
+1
+true
+== language/dict_methods.tw
+2
+true
+false
+1
+false
+1
+true
+false
+0
+== language/dicts.tw
+a: 1
+b: 2
+c: 3
+keys only: x
+keys only: y
+== language/empty_vector.tw
+0
+3
+hello
+world
+== language/error_types.tw
+parsed: 42
+parse error: not a number: "abc"
+parse error: out of range: -5
+chained ok: 84
+chained error: not a number: "???"
+== language/exponents.tw
+1000 1.5e-7 1e+21 -100000 1000 100 20
+== language/extern_fn_unused.tw
+== language/field_defaults.tw
+127.0.0.1:80 3 false
+127.0.0.1:81 3 true
+::1:82 1 false
+localhost:80 3 false
+true
+1 20 30 4: C B a d
+1 2 3 4: a b c d
+1 0 1 0
+10 -10
+20 -20
+1 2 same
+2 true 5
+1
+1 2 inner
+here:1
+there:2
+stop
+7 8 0
+4 10
+== language/first_class_method.tw
+hello foo
+hello foo
+30
+== language/first_class_method_args.tw
+6
+15
+== language/first_class_method_builtin.tw
+3
+42
+true
+hello world
+== language/first_class_method_hof.tw
+11,12,13
+== language/first_class_method_once.tw
+making foo
+hello foo
+== language/first_class_method_registered.tw
+2,4,6
+1,2,3
+== language/fold_inferred_callback.tw
+332833500
+== language/fold_small.tw
+45
+== language/for_break.tw
+1
+2
+3
+done
+found: 7
+== language/generic_types.tw
+1
+hello
+42
+true
+== language/generic_user_funcs.tw
+42
+hello
+true
+84
+Int wins
+== language/hello.tw
+hello, Twinkle!
+== language/hex_literals.tw
+255
+16
+0
+10
+256
+true
+255
+-1
+matched 255
+== language/if_else_variant_shorthand.tw
+circle 1
+square 2
+point
+found 42
+empty
+== language/iterator.tw
+sum=45
+squares: 0 1 4 9 16 25 36 49 64 81
+evens: 0 2 4 6 8
+first_three=36
+done
+== language/iterator_advanced.tw
+a
+b
+c
+total=6
+== language/iterator_direct_next.tw
+first=0
+== language/iterator_first_class_return.tw
+6
+== language/iterator_for_loop.tw
+0
+10
+20
+== language/iterator_indexed_collect.tw
+0: a
+1: b
+2: c
+== language/iterator_indexed_for.tw
+0: 10
+1: 20
+2: 30
+== language/iterator_rebind_shape_change.tw
+1
+== language/iterator_to_vector.tw
+empty: 0
+five: 0 1 2 3 4
+method: 0 1 2 3 4
+parity: true
+done
+== language/iterator_unfold_callback_typing.tw
+chars: H e l l o
+cumul: 1 3 6 10 15
+labels: item_0=10 item_1=20 item_2=30
+== language/iterator_unfold_collect_len.tw
+len: 5
+== language/iterator_unfold_nested_match_typing.tw
+flat: 1 2 3 4 5 6
+opt: 10 0 30 0 50
+desc: small medium large
+== language/iterator_unfold_rebind_callback_typing.tw
+fib: 1 1 2 3 5 8
+scan: 10 30 60
+stepped: 0 3 6 9
+== language/large_index_narrowing.tw
+42
+== language/lines_and_statements.tw
+1
+2
+4
+6
+3
+yes
+after if
+0
+1
+after for
+1
+2
+before last
+last
+1
+11
+7
+10
+4
+not two
+3
+7
+[1, 2]
+8
+None
+reached
+round 0
+one
+two
+a; b
+== language/loops.tw
+15
+120
+0: a
+1: b
+2: c
+done
+== language/method_chaining.tw
+5
+5
+3
+4
+hello world
+5
+== language/module_alias_shadow_local.tw
+2
+== language/module_globals.tw
+78
+hello world
+3
+== language/mutual_recursion.tw
+true
+false
+true
+false
+== language/named_arguments.tw
+1 two true
+1 two false
+3 x true
+7 short true
+7 names false
+1 x true
+c a b
+1 x true
+a c b
+a+b
+s new old
+a+b
+new s old
+5 x true
+1 5 true
+1 2 in false true.
+007
+42!
+16
+Ok("2 3 true") c a
+Err("odd 5") c
+Err("odd 3") c
+1 stays true c a
+left c
+600001
+4 9
+21 12
+6 5
+before
+0 last false
+== language/nested_field_update.tw
+42
+hello
+99
+hello
+== language/int_overflow.tw
+ok
+== language/wrapping_ints.tw
+ok
+== language/number_rules.tw
+ok
+== language/numeric_parsing.tw
+42
+none
+-7
+99
+none
+none
+none
+0
+3
+none
+none
+== language/option_amatch_typed_metadata.tw
+branch some 41
+branch none
+sent some 41
+sent none
+== language/option_assign_boundary.tw
+got 42
+none
+== language/option_assign_match_boundary.tw
+help run
+help none
+== language/option_boundary_call.tw
+got 42
+none
+== language/option_branch_merge_boundary.tw
+a: some 10
+b: none
+c: some 99
+d: none
+== language/option_generic_boundary.tw
+some: hello
+none
+some: 42
+none
+== language/option_local_match.tw
+found 42
+none
+got ok
+== language/option_match_branch_reassign.tw
+step1: none
+step2: some 42
+step3: some 42
+step4: none
+== language/option_record_field_boundary.tw
+alice: some
+bob: none
+alice: none
+bob: some
+== language/option_shorthand.tw
+found: 42
+not found
+lookup hit: world
+lookup miss
+first even: 4
+all odd, no evens
+== language/order_compare.tw
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+Lt
+Eq
+Gt
+[1, 2, 3, 4, 5]
+[5, 4, 3, 2, 1]
+[apple, banana, cherry]
+Gt
+Lt
+Eq
+== language/payload_line.tw
+None 3
+true true false
+Some(3)
+== language/prelude_auto_import.tw
+2
+4
+6
+hello world
+42
+== language/prelude_qualified.tw
+10
+20
+hello
+42
+== language/qualified_builtin_variants.tw
+== language/range.tw
+0+1+2+3+4
+10+11+12
+0:0,1:1,2:2
+sum=10
+sq_sum=30
+even_sum=6
+step_sum=20
+== language/record_constructor_alias.tw
+1 2
+3 4
+5 6
+42
+== language/record_field_punning.tw
+Ada
+30
+Ada
+31
+== language/records.tw
+3
+4
+25
+4
+6
+72
+== language/recursive_types.tw
+2
+0
+== language/result_amatch_typed_metadata.tw
+branch ok 41
+branch err nope
+sent ok 41
+sent err nope
+== language/result_assign_boundary.tw
+ok: 42
+err: bad
+ok: 99
+err: fail
+== language/result_match_reassign_boundary.tw
+ok: run
+err: missing
+== language/result_shorthand.tw
+parsed: 42
+error: out of range: -5
+error: not a number: "abc"
+validated: 10
+error: must be positive
+found: 99
+not present
+error: key must be non-empty
+== language/result_try.tw
+parsed: 42
+error: out of range: -5
+validated: 10
+error: must be positive
+found: 99
+not present
+error: key must be non-empty
+== language/result_typed_specialization.tw
+ok: 42
+err: oops
+ok: 100
+err: fail
+ok: hello
+err: -1
+ok: 99
+err: bad
+nested ok(ok(1)): 1
+nested ok(err(x)): x
+nested err: outer
+inline ok(ok): 10
+inline ok(err): boom
+inline err: gone
+== language/result_void.tw
+ok
+err: must be positive
+validated: 5
+== language/shadow_rebind_closure_capture.tw
+10
+20
+42
+== language/stdlib_callable_shape_characterization.tw
+mq.vector=2
+mq.string=2
+mq.dict=1
+mq.cell=3
+mq.iterator=0
+dot.vector=2
+dot.string=abc
+dot.dict=true
+dot.cell=3
+dot.iterator=10
+dot.int=42
+dot.float=7.25
+dot.bool=true
+dot.byte=8
+ref.vector=2
+ref.string=xy
+ref.dict=true
+ref.cell=3
+ref.iterator=20
+ref.int=42
+ref.float=1.5
+ref.bool=false
+ref.byte=9
+== language/stdlib_numeric_dict_ext.tw
+42
+-7
+12
+12
+2
+3
+6
+3
+6
+== language/stdlib_path.tw
+a/b
+a/b/c
+a/b
+baz.tw
+baz
+.tw
+foo/baz
+true
+== language/stdlib_proc.tw
+true
+true
+NONE
+== language/stdlib_vector_string_ext.tw
+4
+2
+8
+2
+2
+4
+10
+3
+none
+true
+true
+true
+false
+4
+1
+a-b-c
+true
+7
+none
+true
+true
+2
+hello
+world
+[ok]
+1
+abc
+== language/string_byte_semantics.tw
+3
+2
+3
+4
+97
+195
+104
+105
+none
+0:104 1:101 2:108 3:108 4:111
+hello
+== language/string_chars.tw
+ascii: a b c
+ascii_len=3
+multi: é 你 👍
+mixed: a é 你 👍
+mixed_char_len=4
+empty_char_len=0
+collect: [a, é, 你, 👍]
+== language/string_code_point.tw
+Some(97)
+Some(98)
+Some(99)
+None
+Some(233)
+Some(20320)
+Some(128077)
+Some(97)
+Some(233)
+Some(20320)
+Some(128077)
+None
+None
+Some(a)
+Some(A)
+Some(é)
+Some(你)
+Some(👍)
+None
+None
+None
+None
+你
+Some(128077)
+== language/string_from_code_point_large_int.tw
+None
+None
+Some(A)
+== language/string_get.tw
+104
+none
+105
+none
+none
+== language/string_graphemes.tw
+ascii: [h, e, l, l, o]
+combining_count=1
+combining_bytes=3
+emoji_modifier: [👍🏽]
+emoji_mod_count=1
+flag: [🇺🇸]
+flag_count=1
+zwj_family_count=1
+zwj_bytes=25
+zwj_non_extpict_count=2
+mixed_count=4
+empty_count=0
+roundtrip_combining=true
+roundtrip_mixed=true
+== language/string_iteration_index.tw
+104
+0:104
+1:101
+2:121
+104
+101
+121
+== language/string_large_index_semantics.tw
+none
+none
+98
+== language/string_methods.tw
+hello
+world
+lo wo
+
+11
+hello world!
+hello
+== language/string_ordering.tw
+true
+false
+true
+true
+false
+true
+true
+true
+true
+true
+== language/string_slice.tw
+hel
+lo
+hello
+
+é
+你
+== language/string_utf8.tw
+5
+104
+101
+108
+108
+111
+Some(hello)
+2
+195
+169
+Some(é)
+4
+240
+159
+145
+141
+Some(👍)
+0
+Some()
+None
+None
+None
+Some(abc)
+round-trip: hello
+round-trip: 你好世界
+== language/strings.tw
+hello, world
+12
+hello, world
+Ada is 30 years old
+pi is approximately 3.14
+== language/strings_escape.tw
+line1
+line2
+tab	end
+back\slash
+say "hi"
+price: $10
+control codes: 8 12 11 7
+== language/strings_escape_hex.tw
+27
+91
+51
+49
+100
+27
+91
+48
+27
+true
+true
+127
+127
+== language/strings_escape_unicode.tw
+true
+true
+true
+Some(128077)
+Some(128077)
+== language/sum_closure_return_boundary.tw
+factory some: 10
+factory none
+composed some: hello world
+composed none
+== language/sum_function_roundtrip.tw
+roundtrip some: 42
+roundtrip none
+chain some: hello
+chain none
+nested some(some(5))
+nested none
+nested none
+== language/sum_record_field_roundtrip.tw
+a: value=some(1) error=ok(good)
+b: value=none error=err(bad)
+get_value a: 1
+get_value b: -1
+swapped a: value=none error=err(bad)
+swapped b: value=some(1) error=ok(good)
+== language/toplevel_rebind.tw
+x=10 y=11
+sum=55
+== language/type_alias.tw
+Hello, Alice
+42
+3
+== language/type_to_string_ref.tw
+42
+3.14
+true
+hello
+42,99,7
+== language/unfold_step_match.tw
+value=20 next=3
+done
+== language/value_discarding.tw
+ok
+== language/variant_collision.tw
+A: none
+A: some 42
+B: none
+B: all
+== language/vector_methods.tw
+6
+1
+2
+3
+4
+5
+6
+3
+2
+3
+4
+3
+6
+3
+3
+5
+None
+1
+None
+None
+None
+42
+updated
+== language/vectors.tw
+3
+1
+2
+3
+4
+99
+4
+== language/void_payload.tw
+ok
+negative
+ok
+negative
+ok
+ok
+large
+done
+next
+stop,go,wait 3
+some ok
+some bad
+both
+first
+second
+neither
+ok
+done,next,done
+ok
+second
+true
+true
+true
+false
+ok
+[true, false, true]
+go
+7
+== language/void_text.tw
+{}
+{}
+{}
+Ok({}) Err("the disk is full")
+[{}, {}]
+<{}>
+<Ok({})>
+true true false
+== language/closure_capture_cross_module/main.tw
+found: b
+== language/closure_capture_cross_module2/main.tw
+found by tag: b
+== language/dce_test/main.tw
+6
+== language/method_transitive_module/main.tw
+(0, 0)
+(5, 0)
+(5, 3)
+== language/method_via_type_import/main.tw
+4
+3
+25
+== language/method_via_type_import_aliased/main.tw
+5
+7
+== language/method_via_type_import_first_class/main.tw
+25
+== language/method_via_type_import_multi/main.tw
+10
+14
+== language/method_via_type_import_selective/main.tw
+12.56
+== language/module_alias_shadow_sibling/main.tw
+2
+== language/multi_module/main.tw
+0
+3
+4
+3
+25
+== language/multi_module_alias/main.tw
+3
+4
+4
+6
+== language/pub_values/main.tw
+3.14159
+100
+12.56636
+== language/qualified_variant_constructor/main.tw
+red
+green
+circle r=3.14
+rect 2x5
+unit square
+empty
+hold 42
+== language/qualified_variant_constructor_edge/main.tw
+active
+inactive
+ok2:100
+err2:fail
+active
+ok2:7
+== language/sum_closure_capture_option_record/main.tw
+found: b (tag=hello, pri=2)
+not found
+high priority: b
+== language/sum_cross_module_record/main.tw
+alpha: val=42 status=ok:good
+beta: val=none status=err:unset
+alpha: val=none status=ok:good
+beta: val=99 status=err:unset
+== updates/constant_folding.tw
+42
+true
+3.14
+== updates/dead_let.tw
+hello
+== updates/dict_after_user_call_not_rewritten.tw
+1
+== updates/dict_alias_live_update_not_rewritten.tw
+1
+2
+== updates/dict_chain_unique_rewritten.tw
+1
+false
+true
+== updates/dict_remove_captured_not_rewritten.tw
+1
+0
+== updates/dict_remove_helper_forward_wrapper.tw
+1
+false
+true
+== updates/dict_remove_helper_wrapper.tw
+1
+false
+true
+== updates/dict_remove_loop_helper_forward_wrapper.tw
+0
+== updates/dict_remove_loop_helper_wrapper.tw
+0
+== updates/dict_remove_loop_unique.tw
+0
+== updates/dict_remove_unique.tw
+1
+false
+true
+== updates/dict_set_after_if_join.tw
+2
+10
+30
+2
+20
+30
+== updates/dict_set_aliased_not_rewritten.tw
+0
+1
+== updates/dict_set_chain_alias_mid_not_rewritten.tw
+0
+1
+== updates/dict_set_chain_escape_at_end.tw
+3
+10
+20
+30
+== updates/dict_set_fresh_first_in_place.tw
+2
+10
+20
+== updates/dict_set_helper_forward_wrapper.tw
+2
+10
+20
+== updates/dict_set_helper_wrapper.tw
+2
+10
+20
+== updates/dict_set_loop_after_refresh.tw
+3
+1
+2
+== updates/dict_set_loop_aliased_not_rewritten.tw
+0
+3
+== updates/dict_set_loop_captured_not_rewritten.tw
+3
+== updates/dict_set_loop_helper_forward_wrapper.tw
+10
+== updates/dict_set_loop_helper_wrapper.tw
+10
+== updates/dict_set_loop_multiple_ops.tw
+20
+== updates/dict_set_loop_unique.tw
+10
+== updates/dict_set_loop_with_read.tw
+5
+== updates/dict_set_param_assign_back_chain.tw
+2
+10
+20
+== updates/dict_set_param_forward_bind_chain.tw
+2
+10
+20
+== updates/dict_set_param_result_aliased_not_rewritten.tw
+1
+2
+== updates/dict_set_param_then_set.tw
+2
+10
+20
+== updates/dict_set_unique.tw
+7
+1
+== updates/dict_stored_in_array_not_rewritten.tw
+0
+1
+== updates/field_borrow_dict.tw
+42
+== updates/fresh_wrapper_destructure_dict.tw
+42
+== updates/fresh_wrapper_destructure_reread_not_rewritten.tw
+43
+== updates/record_alias_escape_not_in_place.tw
+1
+== updates/record_aliased.tw
+10
+== updates/record_capture_escape_not_in_place.tw
+1
+== updates/record_in_place.tw
+42
+== updates/record_unique_in_place.tw
+13
+== updates/record_update_chain_alias_mid_not_in_place.tw
+2
+9
+== updates/record_update_chain_escape_at_end.tw
+10
+20
+30
+4
+== updates/vector_append_helper_forward_wrapper.tw
+3
+3
+== updates/vector_append_helper_wrapper.tw
+3
+3
+== updates/vector_append_loop_captured_not_rewritten.tw
+0
+1
+2
+3
+== updates/vector_append_loop_reads_acc_not_rewritten.tw
+0
+1
+2
+3
+== updates/vector_append_loop_seeded_not_rewritten.tw
+10
+4
+== updates/vector_append_loop_unique.tw
+3
+6
+== updates/vector_append_nonempty_init_loop.tw
+6
+15
+== updates/vector_append_straight_line.tw
+5
+50
+== updates/vector_append_then_set.tw
+99
+== updates/vector_builder_region_mixed_loop.tw
+8
+6
+== updates/vector_builder_region_mixed_straight_line.tw
+6
+63
+== updates/vector_concat_after_refresh_rewritten.tw
+3
+6
+== updates/vector_concat_dead_base.tw
+4
+10
+== updates/vector_concat_guard_fresh_rewritten.tw
+3
+6
+== updates/vector_concat_loop_after_refresh_rewritten.tw
+4
+10
+== updates/vector_concat_loop_self_not_rewritten.tw
+4
+1
+2
+1
+2
+== updates/vector_concat_loop_unique.tw
+6
+36
+== updates/vector_concat_prepend_loop_not_rewritten.tw
+4
+3
+2
+1
+0
+== updates/vector_concat_self_not_rewritten.tw
+4
+1
+2
+1
+2
+== updates/vector_concat_single_straight_line.tw
+3
+6
+== updates/vector_concat_straight_line.tw
+5
+75
+== updates/vector_set_after_append_chain.tw
+99
+== updates/vector_set_after_append_then_user_call.tw
+4
+99
+== updates/vector_set_after_branch_local_alias.tw
+1
+99
+== updates/vector_set_after_concat.tw
+4
+99
+== updates/vector_set_after_get.tw
+1
+99
+== updates/vector_set_after_indirect_call.tw
+3
+99
+== updates/vector_set_after_len.tw
+3
+99
+== updates/vector_set_after_len_in_branch.tw
+3
+99
+== updates/vector_set_after_safe_set_call.tw
+7
+99
+== updates/vector_set_after_slice.tw
+2
+99
+== updates/vector_set_after_user_call.tw
+3
+99
+== updates/vector_set_alias_via_assign.tw
+1
+99
+== updates/vector_set_alias_via_init.tw
+1
+99
+== updates/vector_set_aliased.tw
+1
+99
+== updates/vector_set_branch_alias_escape.tw
+1
+99
+== updates/vector_set_capture_in_branch.tw
+1
+99
+== updates/vector_set_captured.tw
+1
+99
+== updates/vector_set_cell_closure_loop_branch_escape_not_rewritten.tw
+1
+99
+== updates/vector_set_cell_closure_loop_branch_escape_not_rewritten_interp.tw
+1
+99
+== updates/vector_set_cell_closure_loop_branch_escape_wasm_stress.tw
+1
+99
+== updates/vector_set_from_make.tw
+42
+== updates/vector_set_in_if_branches.tw
+1
+== updates/vector_set_init_alias_capture_escape_in_branch.tw
+1
+99
+== updates/vector_set_move_via_assign_rebind.tw
+99
+== updates/vector_set_move_via_init_rebind.tw
+99
+== updates/vector_set_param.tw
+99
+== updates/vector_set_safe_option_not_rewritten.tw
+99
+== updates/vector_set_stored_in_array.tw
+1
+99
+== updates/vector_set_stored_in_option_variant.tw
+1
+99
+== updates/vector_set_twice_chain.tw
+20
+== updates/vector_set_unique.tw
+99
+== language/functions_know_the_types_of_module_variables.tw
+0 7
+8 some 4 14 15
+== language/a_captured_int_can_be_an_index.tw
+[[1, 2], [3, 9]]
+== language/a_byte_literal_is_a_byte_wherever_it_is_stored.tw
+66 67 68 69 65
+== language/an_operand_keeps_its_value_when_a_later_one_assigns_the_variable.tw
+6 5-6 [6, 7] 7-8
+== language/an_index_in_a_target_is_evaluated_once.tw
+[[1, 2], [9, 4]] [1, 8] [[1, 7]]
+[[7, 2], [3, 4]] 1 [5, 2]
+10901807
+== language/an_assigned_option_can_be_matched_after_a_loop_or_a_branch.tw
+b2 changed0 none
+3 over 6
+== language/values_are_equal_if_their_parts_are.tw
+true false false
+true false
+true false
+true false
+true false true
+true false
+true false true
+true false
+== language/the_eq_of_a_type_decides_what_is_equal.tw
+true true
+true true
+true false
+true false true
+== language/a_captured_constant_can_also_be_used_outside_the_closure.tw
+am m bn off
+== language/a_function_bound_to_a_name_needs_no_parameter_types.tw
+2 2
+== language/an_interpolation_can_have_braces_and_spaces.tw
+1|}2|3!
+== language/a_record_literal_takes_its_type_arguments_from_its_place.tw
+65 66 true
+== language/a_type_parameter_with_a_bound_can_be_indexed.tw
+6 97
+== language/a_name_in_a_block_at_the_top_level_is_not_the_module_variable.tw
+0
+10
+[1, 2] 5 1
+== language/a_module_variable_can_be_bound_by_a_tuple_and_bound_again.tw
+[1, 2] 2
+[3, 6, 9] 3
+== language/a_closure_that_nothing_uses_can_hold_another_one.tw
+4 8
+== language/a_value_stored_elsewhere_does_not_change.tw
+[3, 4] 0
+0 1 2 3
+0 0
+3:0 4:1 5:2
+== language/a_vector_can_be_read_between_two_appends.tw
+[9, 2, 3, 3, 4]
+== language/a_block_that_is_a_value_runs_its_defers_at_its_end.tw
+block
+after
+function
+2
+block
+function
+0
+== language/a_block_that_returns_can_be_an_operand.tw
+[] 7
+== language/an_operand_keeps_its_value_when_the_top_level_runs_during_a_call.tw
+1 2
+== language/a_function_without_a_result_type_can_call_only_itself.tw
+a 3
+== language/a_closure_in_a_defer_sees_the_values_at_the_defer.tw
+inner [9]
+outer 10
+110
+== language/a_cell_holds_what_a_pattern_binds.tw
+2 5
+7 3
+c
+== language/a_receiver_shorthand_can_be_on_the_next_line.tw
+[1, 3] [1, 3, 4] 5
+== language/continue_keeps_the_index_of_an_iterator_loop.tw
+a0 b2 c4 a0 b2 c4 
+== language/the_index_of_a_range_loop_is_the_position.tw
+5:0 6:1 7:2 0:0 5:1 10:2 15:3 5:0 7:2 8:3 37:00 38:01 47:10 48:11 
+== language/a_range_can_go_in_both_directions.tw
+6 4 2 | 6:0 4:1 2:2 | ["6:0", "4:1", "2:2"]
+7 4 1 | 7:0 4:1 1:2 | ["7:0", "4:1", "1:2"]
+0 3 6 | 0:0 3:1 6:2 | ["0:0", "3:1", "6:2"]
+-1 -2 -3 | -1:0 -2:1 -3:2 | ["-1:0", "-2:1", "-3:2"]
+9:0 7:2 6:3 
+== language/a_range_that_cannot_get_to_its_end_is_empty.tw
+0[] 0[] 0[] 0[] 0[] 0[] 
+== language/break_in_a_collect_over_an_iterator_keeps_the_elements.tw
+[1, 2] [] [1, 2, 3, 4, 5]
+["1@0", "3@2", "4@3"]
+[[1], [1, 2], [1, 2, 3]]
+== language/chains_of_iterators.tw
+[0, 2, 4, 6]
+[1, 3, 5]
+[0, 1, 2] []
+[3, 4] []
+[0, 1, 2, 3]
+[6, 2, 7, 3, 8, 4]
+n1,n2,n4 n1,n2,n4
+== language/a_builtin_as_a_value_beside_a_closure.tw
+1 2
+a1 a2
+== language/a_function_can_return_before_an_end_that_is_never_reached.tw
+goes on
+5
+== language/an_arm_can_leave_the_function_or_give_a_variant.tw
+None Some(4) Some(3)
+Some(2) None
+Some(12) None Some(1)
+== language/a_defer_drops_a_result_or_option.tw
+body
+deferred late
+deferred b
+deferred a
+ok 1
+deferred early
+deferred b
+deferred a
+err early
+== language/strings_are_joined.tw
+[] [one] [, é, ] [ab]
+190
+0--1--2--3--4-
+== language/strings_in_containers_are_quoted.tw
+["a", "b c"] [["a"]] Some("a\"") Err("no") {"k": 1} [1, 2]
+bare bare ["a"] [#t] "x"
+== language/tuple_pattern_flat_irrefutable_bind.tw
+== language/tuple_pattern_nested_variant_holding_tuple.tw
+== language/tuple_pattern_refutable_fallthrough.tw
+== language/tuple_pattern_refutable_fallthrough-1.tw
+== language/tuple_pattern_nested_sub_tuple.tw
+== language/tuple_pattern_byte_field_rebound_rematch.tw
+== language/tuple_let_binding_runs.tw
+== language/tuple_for_destructure_runs.tw
+== language/tuple_collect_destructure_runs.tw
+== language/tuple_collect_iterator_destructure_runs.tw
+== language/tuple_let_nested_destructure_runs.tw
+== language/tuple_let_all_wildcard_binds_nothing.tw
+== language/tuple_rebind_runs.tw
+== language/drop_last_keeps_a_concatenated_vector_readable.tw
+== language/cuts_drop_a_root_with_few_grandchildren.tw
+== language/a_trie_taller_than_any_length_allows_traps.tw
+== language/short_slices_hold_their_own_elements.tw
+== language/slice_never_copies_the_whole_source.tw
+1
+== language/capture_by_value.tw
+0
+1
+== modules/alias/main.tw
+3
+4
+== modules/alias_method/main.tw
+6
+50
+== modules/alias_same_name/main.tw
+10
+== modules/destructure/main.tw
+3
+10
+7
+== modules/inherent_method/main.tw
+4
+52
+== modules/method_value_ref/main.tw
+25
+4,6
+== modules/multiseg/main.tw
+3
+== modules/name_collision/main.tw
+6
+50
+== modules/relative/main.tw
+hello world
+== modules/relative_alias/main.tw
+hello world
+== modules/simple/main.tw
+3
+10
+== modules/type_collision/main.tw
+255
+0
+== modules/own_variables/main.tw
+[1, 2, 3, 4] 7 [1]
+== modules/methods_of_unnamed_types/main.tw
+first 1 second 20 first 3

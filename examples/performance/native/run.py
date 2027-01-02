@@ -16,8 +16,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-WASM_RUNNER = ROOT / "tools/js_runtime/run_wasm_file.mjs"
-NATIVE_BUILD = "TWK={twk} {root}/tools/native/build.sh {src} -o {out}"
+WASM_RUNNER = ROOT / "tools/bench/run_wasm_file.mjs"
+NATIVE_BUILD = "TWK={twk} {root}/src/runtime/c/build.sh {src} -o {out}"
 
 # How to build and to run a program, by the name of the side. In the commands stand {src} for the
 # program, {out} for what the build has to write (a file with this name, or with .wasm at the end), {twk}
@@ -28,7 +28,7 @@ SIDES = {
         "{twk} build {src} -o {out}.wasm",
         f"node {WASM_RUNNER} {{out}}.wasm",
     ),
-    "twk": ("true", "{twk} run {src}"),
+    "twk": ("true", f"{ROOT}/tools/build/twk_on_node.sh run {{src}}"),
     # The one place for the C backend.
     "native": (NATIVE_BUILD, "{out}"),
     # Without the collector. All memory that a program needs was used before the start, so that the

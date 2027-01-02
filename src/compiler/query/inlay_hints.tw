@@ -1,0 +1,299 @@
+//! Inlay hints query: emit type hints for inferred `:=` bindings
+//! and parameter name hints at call sites.
+
+use compiler.ast.{
+  Block, CollectExpr, Expr, ForStmt, Item, LetStmt, NamedArgument, Param, Stmt, named_argument_at,
+}
+use compiler.check_result.{CheckResult}
+use compiler.mono_type.{MonoType}
+use compiler.query.call_resolve
+use compiler.query.semantic.{SemanticSnapshot}
+
+pub type InlayHintKind = { TypeHint, ParameterHint }
+
+pub type InlayHint = .{ position: Int, label: String, kind: InlayHintKind }
+
+type HintCtx = .{ typed: CheckResult, range_start: Int, range_end: Int }
+
+pub fn inlay_hints(snap: SemanticSnapshot, range_start: Int, range_end: Int) Vector<InlayHint> {
+  parsed := case snap.parsed {
+    .Some(p) => p,
+    .None => return [],
+  }
+  typed := case snap.typed {
+    .Some(t) => t,
+    .None => return [],
+  }
+  ctx := HintCtx.{ typed, range_start, range_end }
+  no_hints: Vector<InlayHint> = []
+  parsed.module.items.fold(no_hints, fn(acc, item) { ctx.add_item(acc, item) })
+}
+
+fn add_item(ctx: HintCtx, acc: Vector<InlayHint>, item: Item) Vector<InlayHint> {
+  case item {
+    .Function(decl) => ctx.add_block(acc, decl.body),
+    .Stmt(stmt) => ctx.add_stmt(acc, stmt),
+    .Type(decl) => decl.default_values().fold(acc, fn(cur, e) { ctx.add_expr(cur, e) }),
+    _ => acc,
+  }
+}
+
+fn add_block(ctx: HintCtx, acc: Vector<InlayHint>, block: Block) Vector<InlayHint> {
+  if block.span.end() < ctx.range_start or block.span.start() > ctx.range_end {
+    return acc
+  }
+
+  block.fold_block(
+    acc,
+    fn(cur, stmt) { ctx.add_stmt(cur, stmt) },
+    fn(cur, e) { ctx.add_expr(cur, e) },
+  )
+}
+
+fn add_stmt(ctx: HintCtx, acc: Vector<InlayHint>, stmt: Stmt) Vector<InlayHint> {
+  case stmt {
+    .Let(ls) => acc = .concat(ctx.hints_from_let(ls)),
+    .For(fs) => acc = .concat(ctx.hints_from_for_pattern(fs)),
+    _ => {},
+  }
+
+  stmt.fold_stmt(
+    acc,
+    fn(cur, e) { ctx.add_expr(cur, e) },
+    fn(cur, block) { ctx.add_block(cur, block) },
+  )
+}
+
+fn hints_from_let(ctx: HintCtx, ls: LetStmt) Vector<InlayHint> {
+  // Only show type hints for inferred bindings (`:=` syntax means ty == .None)
+  case ls.ty {
+    .Some(_) => return [],
+    .None => {},
+  }
+
+  if ls.name_span.end() < ctx.range_start or ls.name_span.start() > ctx.range_end {
+    return []
+  }
+
+  // Skip obvious types: literal ints, floats, strings, bools
+  if is_obvious_initializer(ls.value) {
+    return []
+  }
+
+  case ctx.typed.type_map[ls.value.id] {
+    .Some(ty) => {
+      label := ctx.typed.env.ty_to_string_env(ty)
+      [InlayHint.{ position: ls.name_span.end(), label: ": ${label}", kind: .TypeHint }]
+    },
+    .None => [],
+  }
+}
+
+fn is_obvious_initializer(expr: Expr) Bool {
+  case expr.kind {
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .StringInterp(_) => true,
+    .BoolLit(_) => true,
+    _ => false,
+  }
+}
+
+fn add_expr(ctx: HintCtx, acc: Vector<InlayHint>, expr: Expr) Vector<InlayHint> {
+  if expr.span.end() < ctx.range_start or expr.span.start() > ctx.range_end {
+    return acc
+  }
+
+  case expr.kind {
+    .Call(callee, args, names) => acc = .concat(ctx.param_hints_for_call(callee, args, names)),
+    .Closure(params, _, _) => acc = .concat(ctx.hints_from_closure_params(expr, params)),
+    .Collect(ce) => acc = .concat(ctx.hints_from_collect_pattern(ce)),
+    _ => {},
+  }
+
+  expr.fold_parts(
+    acc,
+    fn(cur, e) { ctx.add_expr(cur, e) },
+    fn(cur, block) { ctx.add_block(cur, block) },
+  )
+}
+
+fn hints_from_for_pattern(ctx: HintCtx, fs: ForStmt) Vector<InlayHint> {
+  ps := case fs.pattern_span {
+    .Some(s) => s,
+    .None => return [],
+  }
+
+  if ps.end() < ctx.range_start or ps.start() > ctx.range_end {
+    return []
+  }
+
+  iter_expr := case fs.iter {
+    .Some(e) => e,
+    .None => return [],
+  }
+
+  iter_ty := case ctx.typed.type_map[iter_expr.id] {
+    .Some(ty) => ty,
+    .None => return [],
+  }
+
+  elem_ty := iter_element_type(iter_ty)
+  label := ctx.typed.env.ty_to_string_env(elem_ty)
+  [InlayHint.{ position: ps.end(), label: ": ${label}", kind: .TypeHint }]
+}
+
+fn hints_from_collect_pattern(ctx: HintCtx, ce: CollectExpr) Vector<InlayHint> {
+  ps := case ce.pattern_span {
+    .Some(s) => s,
+    .None => return [],
+  }
+
+  if ps.end() < ctx.range_start or ps.start() > ctx.range_end {
+    return []
+  }
+
+  iter_expr := case ce.iter {
+    .Some(e) => e,
+    .None => return [],
+  }
+
+  iter_ty := case ctx.typed.type_map[iter_expr.id] {
+    .Some(ty) => ty,
+    .None => return [],
+  }
+
+  elem_ty := iter_element_type(iter_ty)
+  label := ctx.typed.env.ty_to_string_env(elem_ty)
+  [InlayHint.{ position: ps.end(), label: ": ${label}", kind: .TypeHint }]
+}
+
+fn hints_from_closure_params(ctx: HintCtx, closure_expr: Expr, params: Vector<Param>) Vector<
+  InlayHint,
+> {
+  param_types := case ctx.typed.type_map[closure_expr.id] {
+    .Some(.Function(pts, _)) => pts,
+    _ => return [],
+  }
+
+  out: Vector<InlayHint> = []
+
+  for i in 0..params.len() {
+    p := params[i]
+
+    // Skip if already annotated
+    case p.ty {
+      .Some(_) => continue,
+      .None => {},
+    }
+
+    if p.name_span.end() < ctx.range_start or p.name_span.start() > ctx.range_end {
+      continue
+    }
+
+    if i >= param_types.len() {
+      continue
+    }
+
+    label := ctx.typed.env.ty_to_string_env(param_types[i])
+    out = .append(InlayHint.{ position: p.name_span.end(), label: ": ${label}", kind: .TypeHint })
+  }
+
+  out
+}
+
+fn iter_element_type(ty: MonoType) MonoType {
+  case ty {
+    .Vector(inner) => inner,
+    .Dict(k, _) => k,
+    .Named(_, args) => if args.len() > 0 {
+      args[0]
+    } else {
+      .Int
+    },
+    _ => ty,
+  }
+}
+
+fn param_hints_for_call(
+  ctx: HintCtx,
+  callee: Expr,
+  args: Vector<Expr>,
+  names: Vector<NamedArgument>?,
+) Vector<InlayHint> {
+  if args.len() == 0 {
+    return []
+  }
+
+  ci := case call_resolve.resolve_callee(callee, ctx.typed) {
+    .Some(c) => c,
+    .None => return [],
+  }
+  sig := ci.sig
+
+  // Method sugar passes the receiver as the first argument, so skip its name.
+  param_offset := if ci.has_receiver {
+    1
+  } else {
+    0
+  }
+
+  out: Vector<InlayHint> = []
+
+  for i in 0..args.len() {
+    param_idx := i + param_offset
+
+    if param_idx >= sig.param_names.len() {
+      continue
+    }
+
+    name := sig.param_names[param_idx]
+
+    if name == "" {
+      continue
+    }
+
+    // It says so itself, and so do all after it.
+    if named_argument_at(names, i).is_some() {
+      break
+    }
+
+    arg := args[i]
+
+    // Skip if the argument is already a variable with the same name
+    if arg_matches_param_name(arg, name) {
+      continue
+    }
+
+    // Skip simple literal arguments — they're usually clear from context
+    // Only show hints for non-trivial arguments
+    if is_simple_arg(arg) and args.len() <= 1 {
+      continue
+    }
+
+    out = .append(
+      InlayHint.{ position: arg.span.start(), label: "${name}: ", kind: .ParameterHint },
+    )
+  }
+
+  out
+}
+
+fn arg_matches_param_name(arg: Expr, param_name: String) Bool {
+  case arg.kind {
+    .Ident(name) => name == param_name,
+    _ => false,
+  }
+}
+
+fn is_simple_arg(arg: Expr) Bool {
+  case arg.kind {
+    .Ident(_) => true,
+    .IntLit(_) => true,
+    .FloatLit(_) => true,
+    .StringLit(_) => true,
+    .BoolLit(_) => true,
+    _ => false,
+  }
+}

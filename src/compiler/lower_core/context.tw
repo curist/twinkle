@@ -1,0 +1,378 @@
+//! Lowering context and context-local helpers.
+
+use compiler.ast.{Expr}
+use compiler.builtins.{BuiltinRegistry}
+use compiler.check_result.{CheckResult, IterableLoweringInfo, MethodCallInfo}
+use compiler.core_ir.{CoreExpr, ExternImport, FuncId, FunctionDef, GlobalId, LocalId}
+use compiler.function_id.{FunctionId, builtin_module}
+use compiler.internal_error.{unexpected_program_message}
+use compiler.mono_type.{MonoType, result_type, stored_type}
+use compiler.resolver.{ExternModule, FunctionSig, ResolvedEnv}
+use compiler.symbol_names
+use compiler.symbol_names.{unnamed_function}
+use compiler.wrapping
+use lib.source.span.{Span}
+
+/// Where a named function finds a variable whose own global may be out of date. While
+/// `flag` is set it reads `imported`, or stops with an error if there is none.
+pub type StaleGuard = .{ flag: GlobalId, imported: GlobalId? }
+
+pub type LowerCtx = .{
+  type_map: Dict<Int, MonoType>,
+  env: ResolvedEnv,
+  builtins: BuiltinRegistry,
+  // Those that the module declares, by name.
+  func_table: Dict<String, FuncId>,
+  // All others that the module uses, by the `key` of their id. See `find_func`.
+  used_functions: Dict<String, FuncId>,
+  locals: Vector<Dict<String, LocalId>>,
+  next_local: Int,
+  next_func: Int,
+  hoisted: Vector<FunctionDef>,
+  module_globals: Dict<String, LocalId>,
+  // The globals from this id on belong to other modules.
+  first_imported_global: Int,
+  // Set only while named functions are lowered: top-level code knows what it reads.
+  stale_guards: Dict<String, StaleGuard>,
+  // Expressions, by id, whose value is already in a local, because the update being
+  // lowered needs it more than once.
+  evaluated: Dict<Int, LocalId>,
+  next_global: Int,
+  current_fn_return_type: MonoType?,
+  // Whether this is code outside of functions, where nobody receives the error of a `try`. See `try_end`.
+  is_outside: Bool,
+  // The host function that ends the program, once such a `try` was lowered.
+  end_after_try: FuncId?,
+  // The function that is being lowered, and how many functions without a name it has so far.
+  current_fn: String,
+  unnamed_functions: Int,
+  method_calls: Dict<Int, MethodCallInfo>,
+  argument_orders: Dict<Int, Vector<Int>>?,
+  interpolations: Dict<Int, MethodCallInfo>,
+  iterable_lowering: Dict<Int, IterableLoweringInfo>,
+  never_returning: Dict<Int, MonoType>,
+  unreached_rebinds: Dict<Int, Bool>,
+  // The values, by id, that are evaluated and then dropped.
+  dropped: Dict<Int, Bool>,
+  // Those of them, by id, that are declared or inferred to return `Never`.
+  stopping: Dict<Int, Bool>,
+  // Those that other modules declare, by their number here.
+  imported_functions: Dict<Int, FunctionId>,
+  externs: Vector<UsedExtern>,
+}
+
+/// An extern function that the module uses. `place` gives the order.
+pub type UsedExtern = .{ place: (Int, Int), func_id: FuncId, declared: ExternImport }
+
+pub type ExprOut = .{ expr: CoreExpr, ctx: LowerCtx }
+
+pub type LocalOut = .{ local: LocalId, ctx: LowerCtx }
+
+pub type FuncIdOut = .{ func_id: FuncId, ctx: LowerCtx }
+
+/// `ctx` knows the function from now on.
+pub type FoundFunc = .{ func_id: FuncId?, ctx: LowerCtx }
+
+pub type UnnamedFunction = .{ func_id: FuncId, name: String, ctx: LowerCtx }
+
+pub fn new_ctx(check_result: CheckResult, reg: BuiltinRegistry) LowerCtx {
+  .{
+    type_map: check_result.type_map,
+    env: check_result.env.with_stored_types(),
+    builtins: reg,
+    func_table: Dict.new(),
+    used_functions: Dict.new(),
+    locals: [Dict.new()],
+    next_local: 0,
+    next_func: reg.next_id,
+    hoisted: [],
+    module_globals: Dict.new(),
+    first_imported_global: 0,
+    stale_guards: Dict.new(),
+    evaluated: Dict.new(),
+    next_global: 0,
+    current_fn: "",
+    unnamed_functions: 0,
+    current_fn_return_type: .None,
+    is_outside: false,
+    end_after_try: .None,
+    method_calls: check_result.method_calls,
+    argument_orders: check_result.argument_orders,
+    interpolations: check_result.interpolations,
+    iterable_lowering: check_result.iterable_lowering,
+    never_returning: check_result.never_returning,
+    unreached_rebinds: check_result.unreached_rebinds,
+    dropped: check_result.dropped,
+    stopping: Dict.new(),
+    imported_functions: Dict.new(),
+    externs: [],
+  }
+}
+
+pub fn alloc_local(ctx: LowerCtx, name: String) LocalOut {
+  id := LocalId.{ id: ctx.next_local }
+  ctx.next_local = .inc()
+  scope_idx := ctx.locals.len() - 1
+  scope := ctx.locals[scope_idx]
+  scope[name] = id
+
+  case ctx.locals.set(scope_idx, scope) {
+    .Some(new_locals) => ctx.locals = new_locals,
+    .None => {},
+  }
+
+  .{ local: id, ctx }
+}
+
+pub fn alloc_anon_local(ctx: LowerCtx) LocalOut {
+  id := LocalId.{ id: ctx.next_local }
+  ctx.next_local = .inc()
+  .{ local: id, ctx }
+}
+
+/// Start with the function `name`, or with the code outside of functions.
+pub fn enter_function(ctx: LowerCtx, name: String) LowerCtx {
+  ctx.current_fn = name
+  ctx.unnamed_functions = 0
+  ctx
+}
+
+/// A function without a name in the current one: its id, and the name by which the output
+/// knows it.
+pub fn alloc_unnamed_function(ctx: LowerCtx) UnnamedFunction {
+  ctx.unnamed_functions = .inc()
+  name := unnamed_function(ctx.current_fn, ctx.unnamed_functions)
+  fid := ctx.alloc_func_id()
+  .{ func_id: fid.func_id, name, ctx: fid.ctx }
+}
+
+pub fn alloc_func_id(ctx: LowerCtx) FuncIdOut {
+  id := FuncId.{ id: ctx.next_func }
+  ctx.next_func = .inc()
+  .{ func_id: id, ctx }
+}
+
+pub fn push_scope(ctx: LowerCtx) LowerCtx {
+  ctx.locals = .append(Dict.new())
+  ctx
+}
+
+pub fn pop_scope(ctx: LowerCtx) LowerCtx {
+  ctx.locals = .drop_last()
+  ctx
+}
+
+pub fn lookup_local(ctx: LowerCtx, name: String) LocalId? {
+  i := ctx.locals.len() - 1
+
+  for _ in 0..ctx.locals.len() {
+    case ctx.locals[i][name] {
+      .Some(id) => return .Some(id),
+      .None => {},
+    }
+
+    i = .dec()
+  }
+
+  .None
+}
+
+// Lookup a local or module global — used for lvalue assign targets.
+pub fn lookup_local_or_global(ctx: LowerCtx, name: String) LocalId? {
+  case ctx.lookup_local(name) {
+    .Some(id) => .Some(id),
+    .None => case ctx.module_globals[name] {
+      .Some(id) => .Some(id),
+      .None => .None,
+    },
+  }
+}
+
+/// Whether `name` is a variable of this module here. It then hides a module of that name.
+pub fn is_own_variable(ctx: LowerCtx, name: String) Bool {
+  ctx.lookup_local(name).is_some()
+    or ctx.module_globals[name].map(fn(gid) { gid.id < ctx.first_imported_global }).unwrap_or(false)
+}
+
+/// Give a function of this module its number.
+pub fn declare_func(ctx: LowerCtx, name: String) LowerCtx {
+  r := ctx.alloc_func_id()
+  id := FunctionId.{ module: r.ctx.env.module_path, name }
+  ctx = r.ctx.note_stop(id, r.func_id)
+  ctx.func_table[name] = r.func_id
+  ctx
+}
+
+/// The number of the function that `name` stands for in the source.
+pub fn find_named(ctx: LowerCtx, name: String) FoundFunc {
+  case ctx.env.function_bindings[name] {
+    .Some(id) => ctx.find_func(id),
+    .None => .{ func_id: .None, ctx },
+  }
+}
+
+/// The number of a function. One of another module gets its number when it is first asked for, so there are only those that the
+/// module uses.
+pub fn find_func(ctx: LowerCtx, id: FunctionId) FoundFunc {
+  if id.module == ctx.env.module_path {
+    case ctx.func_table[id.name] {
+      .Some(func) => return .{ func_id: .Some(func), ctx },
+      .None => {},
+    }
+  }
+
+  key := id.key()
+  case ctx.used_functions[key] {
+    .Some(func) => .{ func_id: .Some(func), ctx },
+    .None => {
+      found := ctx.number_func(id)
+      case found.func_id {
+        .Some(func) => found.ctx.used_functions[key] = func,
+        .None => {},
+      }
+      found
+    },
+  }
+}
+
+fn note_stop(ctx: LowerCtx, id: FunctionId, func: FuncId) LowerCtx {
+  if ctx.env.signature_of(id).and_then(fn(sig) { sig.ret }) == .Some(.Never) {
+    ctx.stopping[func.id] = true
+  }
+
+  ctx
+}
+
+fn number_func(ctx: LowerCtx, id: FunctionId) FoundFunc {
+  if id.module == builtin_module {
+    found := ctx.builtins.id_in_source(id.name)
+    return .{ func_id: found, ctx: found.map(fn(func) { ctx.note_stop(id, func) }).unwrap_or(ctx) }
+  }
+
+  sig := case ctx.env.signature_of(id) {
+    .Some(sig) => sig,
+    .None => return .{ func_id: .None, ctx },
+  }
+  r := ctx.alloc_func_id()
+  ctx = r.ctx
+
+  case sig.extern_module {
+    .Some(from) => ctx.externs = .append(
+      .{ place: ctx.place_of(id), func_id: r.func_id, declared: extern_import(sig, from) },
+    ),
+    .None => ctx.imported_functions[r.func_id.id] = id,
+  }
+
+  .{ func_id: .Some(r.func_id), ctx: ctx.note_stop(id, r.func_id) }
+}
+
+// The order of extern functions: those of other modules first, in the order in which this one came to know these.
+fn place_of(ctx: LowerCtx, id: FunctionId) (Int, Int) {
+  (module, functions) := if id.module == ctx.env.module_path {
+    (ctx.env.known.len(), ctx.env.functions)
+  } else {
+    (
+      ctx.env.known.keys().position(fn(path) { path == id.module }).unwrap(),
+      ctx.env.known[id.module].unwrap().functions,
+    )
+  }
+  (module, functions.keys().position(fn(name) { name == id.name }).unwrap())
+}
+
+fn extern_import(sig: FunctionSig, from: ExternModule) ExternImport {
+  // The name is that of the block and the function: `console.log`.
+  prefix := "${from.name}."
+  wasm_name := if sig.id.name.starts_with(prefix) {
+    sig.id.name.slice(prefix.len(), sig.id.name.len())
+  } else {
+    sig.id.name
+  }
+  .{
+    name: symbol_names.extern_function(from.name, wasm_name),
+    wasm_module: from.name,
+    wasm_name,
+    param_tys: sig.params.map(stored_type),
+    return_ty: sig.ret.map(result_type),
+    c: from.c,
+  }
+}
+
+/// The extern functions that the module uses, by id. Their order is that of the environment, not that of the uses.
+pub fn extern_imports(ctx: LowerCtx) Dict<Int, ExternImport> {
+  ordered := ctx.externs.sort_by(fn(a, b) {
+    case a.place._0.compare(b.place._0) {
+      .Eq => a.place._1.compare(b.place._1),
+      other => other,
+    }
+  })
+  ordered.fold(
+    Dict.new(),
+    fn(all, e) {
+      all[e.func_id.id] = e.declared
+      all
+    },
+  )
+}
+
+/// The type that `expr` is compiled with. `Never` is only ever the whole type: nested in
+/// another one it is replaced by the type that stands for it.
+pub fn expr_type(ctx: LowerCtx, expr: Expr) MonoType {
+  case ctx.type_map[expr.id] {
+    .Some(ty) => ty.result_type(),
+    .None => .Void,
+  }
+}
+
+/// The checker should have rejected this code.
+pub fn unexpected(at: Span, detail: String) Never {
+  error(
+    unexpected_program_message("lowering", "${detail}, at ${at.start()} in file ${at.file_id()}"),
+  )
+}
+
+/// A call whose result has type `ty`, unless the callee itself never returns.
+pub fn call_expr(ctx: LowerCtx, callee: CoreExpr, args: Vector<CoreExpr>, ty: MonoType, s: Span) CoreExpr {
+  operator := case callee.kind {
+    .GlobalFunc(func_id) => wrapping.operator_of(func_id, ctx.builtins),
+    _ => .None,
+  }
+
+  case operator {
+    .Some(op) => return .{ kind: .BinOp(op, args[0], args[1]), ty, span: s },
+    .None => {},
+  }
+
+  stops := case callee.kind {
+    .GlobalFunc(func_id) => ctx.stopping.has(func_id.id),
+    _ => false,
+  }
+  .{
+    kind: .Call(callee, args),
+    ty: if stops {
+      .Never
+    } else {
+      ty
+    },
+    span: s,
+  }
+}
+
+pub fn trap(message: String, ctx: LowerCtx, span: Span) CoreExpr {
+  callee := CoreExpr.{ kind: .GlobalFunc(ctx.builtins.id("__error_string")), ty: .Void, span }
+  .{ kind: .Call(callee, [.{ kind: .LitStr(message), ty: .String, span }]), ty: .Never, span }
+}
+
+/// An expression whose type says that it never completes, although its compiled form does
+/// yield a value, such as a call of a closure. Control stops after it.
+pub fn stop_after(value: ExprOut) ExprOut {
+  s := value.expr.span
+  tmp := value.ctx.alloc_anon_local()
+  .{
+    expr: .{
+      kind: .Let(tmp.local, value.expr, trap("unreachable", tmp.ctx, s)),
+      ty: .Never,
+      span: s,
+    },
+    ctx: tmp.ctx,
+  }
+}

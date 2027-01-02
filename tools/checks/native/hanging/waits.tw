@@ -1,0 +1,65 @@
+//! Tests that wait for ever. In each, one task waits for a time that is far away: if all tasks waited for each other, the program would say so itself.
+
+use @std.fs
+use @std.net
+use @std.proc
+use @std.time
+
+long := 1000000000
+
+fn deep(n: Int) {
+  if n == 0 {
+    time.sleep(long)
+  } else {
+    deep(n - 1)
+    println(n)
+  }
+}
+
+test "only for a time" {
+  println("before")
+  time.sleep(long)
+}
+
+test "for each other" {
+  values: Channel<Int> = Channel.new()
+  others: Channel<Int> = Channel.new()
+  tasks := collect i in 0..100 {
+    Task.spawn(fn() {
+      got := values.recv()
+      println("${i} ${got}")
+    })
+  }
+  _ := Task.spawn(fn() {
+    _ := others.send(1)
+    println("never")
+  })
+  _ := Task.spawn(fn() { deep(0) })
+  _ := tasks[0].await()
+}
+
+test "in many places" {
+  for i in 0..30 {
+    _ := Task.spawn(fn() { deep(i) })
+  }
+  time.sleep(long)
+}
+
+test "for what is outside" {
+  listener := case net.listen("127.0.0.1", 0) {
+    .Ok(l) => l,
+    .Err(e) => error("${e}"),
+  }
+  _ := Task.spawn(fn() {
+    _ := net.accept(listener)
+    println("never")
+  })
+  _ := Task.spawn(fn() {
+    _ := fs.read_text("pipe")
+    println("never")
+  })
+  _ := proc.command(["sleep", "${long}"]).run()
+  println("never")
+}
+
+test "right" {}

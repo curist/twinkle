@@ -1,0 +1,240 @@
+//! Marks the slots that hold a growable flat vector.
+//!
+//! `mutvec_region.rewrite_module` replaces a vector that one function builds, writes and
+//! reads by `mutvec_*` runtime calls. The type of such a slot is still `Vector<T>`, from
+//! which `repr_assign` derives a persistent vector, so this pass marks each slot that flows
+//! through a `mutvec_*` call. It reads the rewritten program and proves nothing itself. The
+//! result of `mutvec_freeze` is a persistent vector and keeps the form its type tells.
+
+use compiler.backend.prepared_ir.{
+  PreparedAtom, PreparedExpr, PreparedFunc, PreparedOp, ReprKind, SlotInfo,
+}
+use compiler.backend.repr_assign.{wasm_type_of_repr}
+use compiler.backend.repr_policy.{ElemRepr, boxed_mutvec_family_of, candidate_typed_vec_family}
+use compiler.builtins
+use compiler.builtins.{BuiltinRegistry}
+use compiler.elem_family.{mutvec_families}
+use compiler.parts
+use compiler.resolver.{ResolvedEnv}
+
+// The mutvec op FuncIds keyed by the role they play in the seed, aggregated
+// across every registered mutvec family (Int today). Membership sets rather than
+// per-family fields so the seed stays family-agnostic: a slot flowing through any
+// family's mutvec op is a handle, and the family-specific physical repr is chosen
+// per slot from its MonoType (see `override_slot`).
+type MutVecIds = .{
+  // `new`/`make`/`push`/`set` results are MutVec handles.
+  handle_results: Dict<Int, Bool>,
+  // `freeze` results are the materialized (persistent) PVec slot.
+  frozen_results: Dict<Int, Bool>,
+  // `set`/`get`/`len`/`push`/`freeze` take the handle as arg0.
+  arg0_handles: Dict<Int, Bool>,
+}
+
+fn resolve_ids(b: BuiltinRegistry) MutVecIds {
+  handle: Dict<Int, Bool> = Dict.new()
+  frozen: Dict<Int, Bool> = Dict.new()
+  arg0: Dict<Int, Bool> = Dict.new()
+  for f in mutvec_families() {
+    s := f.suffix
+    new_id := b.id("vector$__mutvec_new${s}").id
+    make_id := b.id("vector$__mutvec_make${s}").id
+    push_id := b.id("vector$__mutvec_push${s}").id
+    set_id := b.id("vector$__mutvec_set${s}").id
+    get_id := b.id("vector$__mutvec_get${s}").id
+    len_id := b.id("vector$__mutvec_len${s}").id
+    freeze_id := b.id("vector$__mutvec_freeze${s}").id
+    handle[new_id] = true
+    handle[make_id] = true
+    handle[push_id] = true
+    handle[set_id] = true
+    frozen[freeze_id] = true
+    arg0[set_id] = true
+    arg0[get_id] = true
+    arg0[len_id] = true
+    arg0[push_id] = true
+    arg0[freeze_id] = true
+  }
+  .{ handle_results: handle, frozen_results: frozen, arg0_handles: arg0 }
+}
+
+fn slot_id(a: PreparedAtom) Int? {
+  case a {
+    .ASlot(s) => .Some(s.id),
+    _ => .None,
+  }
+}
+
+// Seed/propagation state threaded through returns (Twinkle dicts are immutable —
+// mutating a dict arg does not reach the caller, so we accumulate functionally).
+type SeedAcc = .{ handle: Dict<Int, Bool>, frozen: Dict<Int, Bool> }
+
+fn mark_handle(acc: SeedAcc, sid: Int) SeedAcc {
+  acc.handle[sid] = true
+  acc
+}
+
+fn mark_frozen(acc: SeedAcc, sid: Int) SeedAcc {
+  acc.frozen[sid] = true
+  acc
+}
+
+fn mark_arg0(acc: SeedAcc, args: Vector<PreparedAtom>) SeedAcc {
+  if args.len() >= 1 {
+    case slot_id(args[0]) {
+      .Some(sid) => acc.mark_handle(sid),
+      .None => acc,
+    }
+  } else {
+    acc
+  }
+}
+
+// Seed: any slot that is the result or arg0 of a mutvec op is a handle; the
+// freeze result is the persistent frozen slot. `acc` is first so the walk reads
+// as inherent-method chains (acc.seed_op(...).seed_expr(...)).
+fn seed_expr(acc: SeedAcc, e: PreparedExpr, ids: MutVecIds) SeedAcc {
+  case e {
+    .Let(slot, op, _, body) => acc.seed_op(slot.id, op, ids).seed_expr(body, ids),
+    _ => acc,
+  }
+}
+
+fn seed_op(acc: SeedAcc, rid: Int, op: PreparedOp, ids: MutVecIds) SeedAcc {
+  case op {
+    .ACall(.AGlobalFunc(f), args) => {
+      a1 := if ids.handle_results.has(f.id) {
+        acc.mark_handle(rid)
+      } else {
+        acc
+      }
+      a2 := if ids.frozen_results.has(f.id) {
+        a1.mark_frozen(rid)
+      } else {
+        a1
+      }
+      if ids.arg0_handles.has(f.id) {
+        a2.mark_arg0(args)
+      } else {
+        a2
+      }
+    },
+    .AIf(_, t, e) => acc.seed_expr(t, ids).seed_expr(e, ids),
+    .AMatch(_, arms) => {
+      for arm in arms {
+        acc = .seed_expr(arm.body, ids)
+      }
+      acc
+    },
+    .ALoop(inner) => acc.seed_expr(inner, ids),
+    .ADefer(inner) => acc.seed_expr(inner, ids),
+    _ => acc,
+  }
+}
+
+// Propagate handle-ness through `dst = init src` / `dst = assign src` copies of
+// the producer chain (e.g. the collect builder alias inits). Threads the handle
+// set through returns; the driver re-runs to a fixpoint via the changed flag.
+type PropAcc = .{ handle: Dict<Int, Bool>, changed: Bool }
+
+fn propagate_expr(acc: PropAcc, e: PreparedExpr) PropAcc {
+  case e {
+    .Let(slot, op, _, body) => acc.propagate_op(slot.id, op).propagate_expr(body),
+    _ => acc,
+  }
+}
+
+fn prop_copy(acc: PropAcc, dst: Int, src_atom: PreparedAtom) PropAcc {
+  case slot_id(src_atom) {
+    .Some(src) => if acc.handle.has(src) and !acc.handle.has(dst) {
+      acc.handle[dst] = true
+      acc.changed = true
+      acc
+    } else {
+      acc
+    },
+    .None => acc,
+  }
+}
+
+fn propagate_op(acc: PropAcc, rid: Int, op: PreparedOp) PropAcc {
+  case op {
+    .AInit(a) => acc.prop_copy(rid, a),
+    .AAssign(target, a) => acc.prop_copy(target.id, a),
+    _ => op.sub_bodies().fold(acc, propagate_expr),
+  }
+}
+
+// Run init/assign propagation to a fixpoint.
+fn propagate_fixpoint(body: PreparedExpr, handle: Dict<Int, Bool>) Dict<Int, Bool> {
+  cur := handle
+  changed := true
+  for changed {
+    r: PropAcc = .{ handle: cur, changed: false }
+    r = .propagate_expr(body)
+    cur = r.handle
+    changed = r.changed
+  }
+  cur
+}
+
+fn override_slot(info: SlotInfo, repr: ReprKind, env: ResolvedEnv) SlotInfo {
+  .{
+    slot: info.slot,
+    source_local: info.source_local,
+    role: info.role,
+    mono: info.mono,
+    repr,
+    wasm_type: wasm_type_of_repr(repr, info.mono, env),
+  }
+}
+
+fn assign_in_func(pf: PreparedFunc, ids: MutVecIds, env: ResolvedEnv) PreparedFunc {
+  init: SeedAcc = .{ handle: Dict.new(), frozen: Dict.new() }
+  seeded := init.seed_expr(pf.body, ids)
+  frozen := seeded.frozen
+
+  // No mutvec op in this function -> untouched (byte-identical).
+  if seeded.handle.keys().len() == 0 and frozen.keys().len() == 0 {
+    return pf
+  }
+
+  // Fixpoint the init/assign propagation of the producer chain.
+  handle := propagate_fixpoint(pf.body, seeded.handle)
+
+  new_slots: Dict<Int, SlotInfo> = Dict.new()
+  for sid, info in pf.slots {
+    new_slots[sid] = if handle.has(info.slot.id) {
+      // The ElemRepr follows the handle slot's element family (its mono is the
+      // claimed `Vector<T>`); `.I64` for the i64 family. Physical wasm type is
+      // still the shared MutVec layout downstream, so the tag is classificatory.
+      elem := elem_repr_for_handle(info, pf.name)
+      override_slot(info, .MutVec(elem), env)
+    } else {
+      info
+    }
+  }
+
+  pf.slots = new_slots
+  pf
+}
+
+fn elem_repr_for_handle(info: SlotInfo, func_name: String) ElemRepr {
+  case candidate_typed_vec_family(info.mono) {
+    .Some(e) => e,
+    .None => case boxed_mutvec_family_of(info.mono) {
+      .Some(_) => ElemRepr.Boxed,
+      .None => error(
+        "mutvec_repr: handle slot S${info.slot.id.to_string()} has no safe element family in ${func_name}",
+      ),
+    },
+  }
+}
+
+// Override the physical repr of every MutVec handle slot across the module.
+pub fn assign_mutvec_reprs(funcs: Vector<PreparedFunc>, env: ResolvedEnv, builtins: BuiltinRegistry) Vector<
+  PreparedFunc,
+> {
+  ids := resolve_ids(builtins)
+  parts.map(funcs, fn(pf) { assign_in_func(pf, ids, env) })
+}

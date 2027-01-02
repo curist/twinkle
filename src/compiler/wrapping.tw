@@ -1,0 +1,16 @@
+//! The methods of `Int` that wrap around are operators inside of the compiler.
+
+use compiler.builtins.{BuiltinRegistry}
+use compiler.core_ir.{BinOp, FuncId}
+
+/// The operator that `func` is, if it is one of these methods.
+pub fn operator_of(func: FuncId, builtins: BuiltinRegistry) BinOp? {
+  entry := try builtins.entry(func)
+
+  case entry.name {
+    "int$wrapping_add" => .Some(.WrappingAdd),
+    "int$wrapping_sub" => .Some(.WrappingSub),
+    "int$wrapping_mul" => .Some(.WrappingMul),
+    _ => .None,
+  }
+}

@@ -1,0 +1,110 @@
+//! How a test went.
+
+use @std.proc
+
+use lib.argparse.style
+use stdlib.testing.long_tests.{Took}
+
+/// How one run went. `report` tells a failure, with the message and the trace. A test program says how many of its tests passed,
+/// failed and were left out, unless it does not use `@std.testing` or did not reach its end. `printed` is what a test block printed;
+/// that of a test program is shown while it runs. `times` is what a test program says about the times of its tests, in the text of
+/// `long_tests`. `us` and `worked` are as in `Took` there.
+pub type Outcome = .{
+  code: Int,
+  report: String,
+  counts: Vector<Int>,
+  printed: String,
+  times: String,
+  us: Int,
+  worked: Int?,
+}
+
+/// What comes from a run of tests: how each of them went, or that somebody has interrupted them, which is the last one.
+pub type Event = { Ended(Int, Outcome), Interrupted(Interruption) }
+
+/// The tests that were running, each with what it said about where it was, or "". `code` is how `twk` ends.
+pub type Interruption = .{ code: Int, running: Vector<(String, String)> }
+
+/// From the parts by which a host tells it: the code, the report, the counts, what was printed, what it says about times, and what it
+/// took itself, or "" if it was stopped.
+pub fn outcome(parts: Vector<String>) Outcome {
+  took := numbers(parts[5])
+  .{
+    code: Int.from_string(parts[0]).unwrap_or(1),
+    report: parts[1],
+    counts: numbers(parts[2]),
+    printed: parts[3],
+    times: parts[4],
+    us: took.first().unwrap_or(0),
+    worked: took.get(1),
+  }
+}
+
+/// Of a test that did not run to any end.
+pub fn lost(report: String) Outcome {
+  outcome(["1", report, "", "", "", ""])
+}
+
+fn numbers(text: String) Vector<Int> {
+  collect n in text.split(" ") {
+    case Int.from_string(n) {
+      .Some(count) => count,
+      .None => continue,
+    }
+  }
+}
+
+/// What it took, for the list of those that took long.
+pub fn took(outcome: Outcome, name: String) Took {
+  .{ name, us: outcome.us, worked: outcome.worked }
+}
+
+/// Says what was running, and ends `twk`. An empty line stands in front, which `has_space` says is there already.
+pub fn say_and_end(i: Interruption, has_space: Bool) Never {
+  lines := if i.running.is_empty() {
+    ["interrupted before a test was running"]
+  } else {
+    collect (label, report) in i.running {
+      line := "interrupted while this was running: ${label}"
+      if report == "" {
+        line
+      } else {
+        "${line}\n${indented(report)}"
+      }
+    }
+  }
+  space := if has_space {
+    ""
+  } else {
+    "\n"
+  }
+  eprintln("${space}${lines.join("\n")}")
+  proc.exit(i.code)
+}
+
+/// What a run says, below the name of the test.
+pub fn details(outcome: Outcome) String {
+  printed := outcome.printed.trim_end()
+  parts := [
+    outcome.report,
+    if printed == "" {
+      ""
+    } else {
+      "${style.dim("printed:")}\n${printed}"
+    },
+  ].filter(fn(part) { part != "" })
+  "${indented(parts.join("\n"))}\n"
+}
+
+fn indented(text: String) String {
+  text
+    .split("\n")
+    .map(fn(line) {
+      if line == "" {
+        ""
+      } else {
+        "    ${line}"
+      }
+    })
+    .join("\n")
+}

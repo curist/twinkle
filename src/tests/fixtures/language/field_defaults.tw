@@ -1,0 +1,132 @@
+// Default values of fields: when they are computed, and what they can be.
+
+seen := Cell.new("")
+
+fn note<T>(name: String, x: T) T {
+  seen.set("${seen.get()}${name} ")
+  x
+}
+
+fn order() String {
+  text := seen.get().trim_end()
+  seen.set("")
+  text
+}
+
+type Options = .{
+  port: Int,
+  host: String = "127.0.0.1",
+  tries: Int = 1 + 2,
+  verbose: Bool = false,
+}
+
+fn show(o: Options) String {
+  "${o.host}:${o.port} ${o.tries} ${o.verbose}"
+}
+
+local: Options = .{ port: 80 }
+println(show(local))
+println(show(.{ port: 81, verbose: true }))
+println(show(Options.{ tries: 1, port: 82, host: "::1" }))
+
+// What was left out is a field like any other.
+local.host = "localhost"
+println(show(local))
+println("${local == Options.{ port: 80, host: "localhost" }}")
+
+// The written fields are computed first, in the order of the text, and then the others in the order of the declaration.
+type Parts = .{
+  a: Int = note("a", 1),
+  b: Int = note("b", 2),
+  c: Int = note("c", 3),
+  d: Int = note("d", 4),
+}
+
+p := Parts.{ c: note("C", 30), b: note("B", 20) }
+println("${p.a} ${p.b} ${p.c} ${p.d}: ${order()}")
+p = .{}
+println("${p.a} ${p.b} ${p.c} ${p.d}: ${order()}")
+
+// Each record has its own cell.
+type Counter = .{ name: String, count: Cell<Int> = Cell.new(0), seen: Dict<String, Int> = Dict.new() }
+
+x := Counter.{ name: "x" }
+y := Counter.{ name: "y" }
+x.count.update(fn(n) { n + 1 })
+x.seen["k"] = 1
+println("${x.count.get()} ${y.count.get()} ${x.seen.len()} ${y.seen.len()}")
+
+// The value of a variable is the one that it has when the record is made.
+limit := 10
+
+type Limits = .{ most: Int = limit, least: Int = -limit }
+
+fn limits() Limits {
+  .{}
+}
+
+println("${limits().most} ${limits().least}")
+limit = 20
+println("${limits().most} ${limits().least}")
+
+// A default fits every type argument.
+type Page<T> = .{
+  items: Vector<T> = [],
+  next: Int? = .None,
+  changed: fn(T) T = fn(x) { x },
+}
+
+words: Page<String> = .{ next: .Some(2) }
+words.items = .append("a")
+println("${words.items.len()} ${words.next.unwrap_or(0)} ${words.changed("same")}")
+numbers := Page.{ items: [1, 2] }
+println("${numbers.items.len()} ${numbers.next.is_none()} ${numbers.changed(5)}")
+
+fn empty<T>(_: T) Page<T> {
+  .{}
+}
+
+println("${empty(1.5).items.append(2.5).len()}")
+
+// Defaults within defaults, and in the records of variants.
+type Inner = .{ depth: Int = 1, name: String = "inner" }
+type Outer = .{ first: Inner = .{}, second: Inner = .{ depth: 2 } }
+type Command = { Listen(.{ port: Int, host: String = "here" }), Stop }
+
+outer := Outer.{}
+println("${outer.first.depth} ${outer.second.depth} ${outer.second.name}")
+
+fn text(c: Command) String {
+  case c {
+    .Listen(o) => "${o.host}:${o.port}",
+    .Stop => "stop",
+  }
+}
+
+println(text(.Listen(.{ port: 1 })))
+println(text(.Listen(.{ port: 2, host: "there" })))
+println(text(.Stop))
+
+// A type can lead back to itself through a function.
+type Tree = .{ value: Int = 7, children: Vector<Tree> = [], grow: fn() Vector<Tree> = fn() { [.{ value: 8 }] } }
+
+tree := Tree.{}
+println("${tree.value} ${tree.grow()[0].value} ${tree.grow()[0].grow()[0].children.len()}")
+
+// A longer default.
+type Long = .{
+  size: Int = {
+    sum := 0
+    for i in 0..4 {
+      if i == 2 {
+        continue
+      }
+      sum = sum + i
+    }
+    sum
+  },
+  half: Int = if limit > 5 { limit / 2 } else { 0 },
+}
+
+long := Long.{}
+println("${long.size} ${long.half}")

@@ -1,0 +1,10 @@
+for x, i in 5..8 { print("${x}:${i} ") }
+for x, i in range_step(0, 20, 5) { print("${x}:${i} ") }
+for x, i in 5..10 {
+  if x == 6 { continue }
+  if x == 9 { break }
+  print("${x}:${i} ")
+}
+for x, i in 3..5 {
+  for y, j in 7..9 { print("${x}${y}:${i}${j} ") }
+}

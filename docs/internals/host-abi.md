@@ -1,7 +1,7 @@
 # Host ABI Reference
 
 Twinkle compiles to WebAssembly GC modules that import every host capability from
-a single namespace, **`"twinkle_runtime"`**. Any host (browser, Node.js, Deno,
+a single namespace, **`"twinkle_runtime"`**. Any host (browser, Node.js,
 Wasmtime) must provide the imports a given module actually references to run it.
 A module only imports what it uses, so most programs reference a small subset.
 
@@ -10,9 +10,9 @@ import module:
 
 - **Core builtins** — console I/O, float formatting, and numeric parsing — are
   emitted directly by the compiler (from `rt.core`, `rt.str`, and the intrinsics
-  module). They are not user-declarable. The stage0 (Rust) compiler also emits a
-  host-side linear-memory buffer shim (`buf_*`) here; the boot compiler
-  implements those in Wasm instead.
+  module). They are not user-declarable. The boot compiler implements the
+  linear-memory buffer helpers (`buf_*`) in Wasm, so current programs do not
+  import them.
 - **OS / process / filesystem / stdin capabilities** are declared in stdlib
   source with `extern twinkle_runtime { … }` (see `@std.fs`, `@std.io`,
   `@std.proc`, `@std.time`, `@std.timestamp`) and auto-bridged by the JS runtime.
@@ -44,9 +44,8 @@ Generated `build --lib` callback shims use the internal `"twinkle.lib"`
 namespace (`cb_*` imports). Like `"twinkle_runtime"` and `"task"`, these imports
 must be installed by the host runtime before any generic user-extern resolution.
 
-The reference host implementation lives in `tools/js_runtime/runtime.mjs`
-(`makeHostImports`). The Rust compiler only builds Wasm; it does not run it, so
-there is no Rust reference host.
+The reference host implementation lives in `src/runtime/js/runtime.mjs`
+(`makeHostImports`).
 
 > Historical note: OS functions were once compiler-internal `__host_*`
 > intrinsics, and core builtins imported under a separate `"host"` module. Both
@@ -103,7 +102,7 @@ of the string in UTF-8, and the number of these bytes:
 The array may be longer than the string and may hold other strings, so a host
 must take the length from the struct, and must not write to the array. A string
 that a host makes has an array of just its bytes. The JS runtime never sees the
-fields: its bridge module (`boot/compiler/codegen/bridge.tw`) converts strings.
+fields: its bridge module (`src/compiler/codegen/bridge.tw`) converts strings.
 The types are compared by their structure, so a program and the bridge must come
 from compilers that agree on it.
 
@@ -141,9 +140,9 @@ in the program, so the runtime has to make and read it (`{"kind":"field",…}` i
 `twinkle.exports`). All other modules stay as they are, so the number did not change.
 
 A new host function does not change the number, since a module that needs it names
-it anyway. A library without vectors, strings or externs stays without imports.
-To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw`,
-`HOST_ABI` in `runtime.mjs`, and the import in `src/runtime/core.rs`.
+it anyway. A library without vectors, strings, externs or checked arithmetic stays without imports. Checked arithmetic traps through `error` with a message, so it imports `error` and names the form too.
+To change the form, change `host_ABI` in `src/compiler/codegen/codegen.tw` and
+`HOST_ABI` in `runtime.mjs`.
 
 ---
 
@@ -161,7 +160,7 @@ Emitted by the compiler (not declared in source).
 | `twinkle_runtime.eprintln` | `(ref null $String) → ()` | Write string to stderr with newline |
 | `twinkle_runtime.error` | `(ref null $String) → ()` | Trap with error message (must not return) |
 
-Source: `src/runtime/core.rs` (stage0), `boot/compiler/codegen/runtime/core.tw` (boot)
+Source: `src/compiler/codegen/runtime/core.tw`
 
 ### String conversion
 
@@ -195,19 +194,19 @@ choose many with the same hash. See [../design/dict-hash.md](../design/dict-hash
 
 The JS runtime takes the numbers from `randomI64()` of the host adapter if it has that. The
 adapter for Node does, with `randomFillSync` of `node:crypto`, because Node takes longer to set up
-`globalThis.crypto`. Otherwise they come from `crypto.getRandomValues`, as in Deno and browsers. If
+`globalThis.crypto`. Otherwise they come from `crypto.getRandomValues`, as in browsers. If
 the engine does not have that either, there is no `random_i64`, and a program with dicts does not
 load.
 
-Source: `boot/compiler/codegen/runtime/dict_hash.tw`. The stage0 compiler, which only builds the
-boot compiler, has a hash without secrets and does not import the function.
+Source: `src/compiler/codegen/runtime/dict_hash.tw`.
 
-### Linear-memory buffer shim (stage0 only)
+### Linear-memory buffer shim (older modules)
 
-The stage0 (Rust) compiler emits `buf_alloc` / `buf_free` / `buf_load_*` /
-`buf_store_*`, among them those for the bytes of a whole vector, as host imports, used only when the guest exports no memory of its
-own. The boot compiler implements these as ordinary Wasm functions, so
-boot-compiled programs never import them.
+Modules built by the retired Rust stage0 compiler import `buf_alloc` /
+`buf_free` / `buf_load_*` / `buf_store_*`, among them those for the bytes of a
+whole vector, as host imports, used only when the guest exports no memory of its
+own. The boot compiler implements these as ordinary Wasm functions, so current
+programs never import them; the JS runtime keeps the shim for older modules.
 
 ---
 
@@ -245,9 +244,9 @@ and 0600.
 **`remove_all`** goes on after an error, and gives the first one. The entry is a path from the given one on, such as `a/b`,
 or `""` if the error is about the given path itself. What disappears meanwhile is no error. It must
 not follow links, needs no stack for deep folders, and keeps no folder open for each level. Which paths are too dangerous is
-decided in `@std.fs` before the call. The native version (`tools/native/twinkle_host_temporary.h`) starts each step from an
-open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node and Deno have no such
-calls, so `tools/js_runtime/node_host.mjs` goes by paths.
+decided in `@std.fs` before the call. The native version (`src/runtime/c/twinkle_host_temporary.h`) starts each step from an
+open folder, so that somebody who exchanges folders for links meanwhile cannot lead it elsewhere. Node has no such
+calls, so `src/runtime/js/node_host.mjs` goes by paths.
 
 In JavaScript these are `makeTempDir`, `makeTempFile` and `removeAll` of the host adapter. An adapter without them, as in browsers, gives an
 error that says so.
@@ -283,7 +282,8 @@ have to call back into it.
 | `twinkle_runtime.run_process` | `(ref null $Array, ref null $String, ref null $Array) → (ref $Array)` | Start a program and wait for its end. Gets its words, the folder, and names and values of further variables, one after the other. Returns `""` or why it does not start, then the exit code, and its output and errors as text |
 | `twinkle_runtime.become_program` | `(ref null $String, ref null $Array) → (ref $String)` | Only in native programs: the program at this path takes the place of the running one, with these arguments. Only returns if that does not work, with the reason as `run_process` has it. The native `twk run` ends with it |
 | `twinkle_runtime.start_image` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | Only in native programs: the running one starts once more in the same process and becomes the program in this [image](../design/running-from-memory.md#the-image), with these arguments. Only returns if that does not work, with the reason. A program that uses it has the loader for images in it |
-| `twinkle_runtime.runs_images` | `() → (i32)` | True (1) if `start_image` works on this system |
+| `twinkle_runtime.run_image` | `(ref null $ArrayByte, ref null $Array) → (ref $Array)` | Only in native programs: the same in another process, with an empty input, and waits for its end. Returns what `run_process` returns. The compiler's own tests use it |
+| `twinkle_runtime.runs_images` | `() → (i32)` | True (1) if `start_image` and `run_image` work on this system |
 
 The third arg of `run_wasm`, `source_root`, is the absolute directory that the child's
 project-relative `twinkle.debug` paths are safe-joined against when the
@@ -304,16 +304,16 @@ such a `try` does not import them.
 | Import | Signature | Description |
 |---|---|---|
 | `twinkle_runtime.test_program` | `(ref null $ArrayByte, ref null $Array, ref null $String) → (i64)` | For `twk test`: make a program ready to run (bytes, argv, source_root). Returns its number |
-| `twinkle_runtime.run_test` | `(i64, i64, ref null $String) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. The text names the test if somebody interrupts it. Returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, and what a single test printed |
+| `twinkle_runtime.run_test` | `(i64, i64) → (ref $Array)` | Run the program with this number for the test with that number, or -1 for the whole program. A single test fails at [its limits](../design/test-blocks.md#how-it-works). If somebody interrupts it, returns only the exit code for `twk`. Otherwise returns the exit code, the report of a failure, the numbers of `tests_ran` or `""`, what a single test printed, the `times` of `tests_ran` or `""`, and the microseconds that the run took and in which its process worked, as two numbers in one text. The second one is missing if the process ended too early, and the text is `""` for a test that was stopped at a limit |
 | `twinkle_runtime.chosen_test` | `() → (i64)` | In a program made of test blocks: the number of the test to run |
-| `twinkle_runtime.tests_ran` | `(i64, i64, i64) → (i32)` | How many tests of the suites passed, failed and were left out. True (1) if the host tells the user, so that the program does not |
+| `twinkle_runtime.tests_ran` | `(i64, i64, i64, ref null $String) → (i32)` | How many tests of the suites passed, failed and were left out, and `times`, which tests took long, as the text of `src/stdlib/testing/long_tests.tw`. True (1) if the host tells the user, so that the program does not |
 
 `twk test` compiles all chosen test blocks of a project into one program. Its entry makes the values of the modules, asks for
 `chosen_test` and calls that test. The numbers follow the order of the source, which is written once, as `in_order` in
-`boot/compiler/test_blocks.tw`.
+`src/compiler/test_blocks.tw`.
 
 Each run is a new instance of the module. All runs are in another process than `twk`, one after the other: it is `twk` itself, started with
-`TWK_TEST_PROCESS`, and `tools/js_runtime/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
+`TWK_TEST_PROCESS`, and `src/runtime/js/test_process.mjs` has both sides of it. In V8 a full heap ends the whole
 process, and a loop without an end lets nothing else happen in it. If the process ends too early, the run in it has failed and the next one
 starts a new process. Programs that run as tests have no input and no terminal.
 
@@ -321,7 +321,7 @@ starts a new process. Programs that run as tests have no input and no terminal.
 |---|---|---|
 | `twinkle_runtime.start_tests` | `(ref null $String, ref null $Array) → (ref $String)` | For `twk test`: start the native program at this path, which has test blocks or is a test program, with these arguments. Returns `""`, or why it does not start |
 | `twinkle_runtime.start_tests_from_memory` | `(ref null $ArrayByte, ref null $Array) → (ref $String)` | The same for a program in an [image](../design/running-from-memory.md#the-image), which a new start of the running one takes over in another process |
-| `twinkle_runtime.next_result` | `() → (ref $Array)` | Wait for the next test that ends: its number, and what `run_test` returns. Only the number if somebody interrupted it. After the last one, `""` and the exit code of the program |
+| `twinkle_runtime.next_result` | `() → (ref $Array)` | Wait for the next test that ends: its number, and what `run_test` returns. Only the number and the report if somebody interrupted it. After the last one, `""` and the exit code of the program |
 
 A native `twk` has no `test_program` and `run_test`. Its test program splits into a process for each test, see [the design](../design/test-blocks.md#native-tests).
 
@@ -362,16 +362,16 @@ in a library too.
 
 A listener or connection is a number that is never given out twice, so one that is closed never means another one. A
 word is `closed`, `timeout`, the name of an error as the system has it, such as `ECONNREFUSED`, or a text if there
-is no name. Only `boot/stdlib/net.tw` knows what they mean.
+is no name. Only `src/stdlib/net.tw` knows what they mean.
 
 `net_listen`, `net_accept`, `net_connect`, `net_read` and `net_write` wait. Calls that wait for the same thing get their turn in order. On Wasm the
 host adapter has an optional `openNet()`, which returns all that one program has open
-(`tools/js_runtime/node_net.mjs`, on `node:net`). The runtime asks for it when a program first wants a connection, and closes what is left when the program ends.
+(`src/runtime/js/node_net.mjs`, on `node:net`). The runtime asks for it when a program first wants a connection, and closes what is left when the program ends.
 An adapter without it, as in browsers, and an engine without JSPI give an `Err` with the reason. Natively this is
-`tools/native/twinkle_net.c`, which only programs with `@std.net` contain.
+`src/runtime/c/twinkle_net.c`, which only programs with `@std.net` contain.
 
 Bytes go through the staging memory of the bridge. For each byte that is one `memcpy` in JavaScript and about ten Wasm
-instructions, in each direction (`boot/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
+instructions, in each direction (`src/compiler/codegen/runtime/byte_copy.tw`): a body of 1 MB costs about ten million of them.
 
 ### Calls to other servers (`@std.http.client`)
 
@@ -382,9 +382,9 @@ instructions, in each direction (`boot/compiler/codegen/runtime/byte_copy.tw`): 
 | `twinkle_runtime.http_close` | `(i64) → ()` | End the call |
 
 `http_open` returns when the head of the answer is there: `answer`, the number of the answer, the status, and then names and values of the headers in turn. Without an answer
-it is `wrong` with a text if nothing was sent, `timeout`, or `failed` with a text. Only `boot/stdlib/http/client.tw` knows what these mean.
+it is `wrong` with a text if nothing was sent, `timeout`, or `failed` with a text. Only `src/stdlib/http/client.tw` knows what these mean.
 
-The first two wait. They are the same for every host, on `fetch` (`tools/js_runtime/http_client.mjs`), so a host adapter has nothing to do for them. An engine without JSPI
+The first two wait. They are the same for every host, on `fetch` (`src/runtime/js/http_client.mjs`), so a host adapter has nothing to do for them. An engine without JSPI
 gives `failed`. What is left open ends with the program. There is no version in C: a native program that uses these does not compile, unless `TWINKLE_C_MISSING_HOSTS_TRAP`
 is set.
 

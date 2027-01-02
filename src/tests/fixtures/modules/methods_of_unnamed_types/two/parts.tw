@@ -1,0 +1,7 @@
+pub type Second = .{ n: Int }
+
+pub fn unused(n: Int) Int { n }
+
+pub fn second(n: Int) Second { .{ n } }
+
+pub fn shown(s: Second) String { "second ${s.n}" }

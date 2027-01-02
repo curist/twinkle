@@ -1,0 +1,172 @@
+//! Writing out what a `_` takes: `_ => []` becomes `.Push(_) | .Add => []`. A new variant of the enum is then an error there,
+//! and the program does the same as before.
+
+use compiler.ast.{Block, CaseArm, Expr, Module, Pattern}
+use compiler.catch_alls.{is_catch_all, taken_at}
+use compiler.fmt.formatter
+use compiler.mono_type.{MonoType}
+use compiler.query.occurrence_build
+use compiler.resolver.{ResolvedEnv}
+use lib.source.missing_arms
+use lib.source.report.{FixEdit, SuggestedFix, apply_edits}
+use lib.source.span.{Span}
+
+title := "write out the variants"
+
+// A `_` in the pattern of the arm `index`, or a variable that nothing uses.
+type Place = .{ scrutinee: Expr, arms: Vector<CaseArm>, index: Int, catch_all: Span }
+
+/// Whether there is a `_` or such a variable at `offset`. This takes no types.
+pub fn is_at(source: String, module: Module, offset: Int) Bool {
+  find_place(source, module, offset).is_some()
+}
+
+/// The edit for the `_` at `offset`, or for a variable that takes the rest and is never used. The file is formatted afterwards.
+///
+/// There is none if what comes to the `_` is not simply some variants: for numbers and strings, and where the other parts of a
+/// tuple or a payload matter too. That would take an arm for each combination.
+pub fn write_out(
+  source: String,
+  module: Module,
+  env: ResolvedEnv,
+  type_map: Dict<Int, MonoType>,
+  offset: Int,
+) SuggestedFix? {
+  place := try find_place(source, module, offset)
+  patterns := place.arms.slice(0, place.index + 1).map(fn(arm) { arm.pattern })
+  ty := try type_map[place.scrutinee.id]
+  taken := try taken_at(patterns, ty, env, place.catch_all.start())
+  names := missing_arms.any_of_variants(taken)
+
+  if names == "" {
+    return .None
+  }
+
+  at := place.catch_all
+  written := apply_edits(source, [.{ start: at.start(), end: at.end(), replacement: names }])
+  .Some(.{ title, edits: [difference(source, try formatter.format_text(written))] })
+}
+
+fn innermost_at(pattern: Pattern, offset: Int) Pattern {
+  for sub in pattern.sub_patterns() {
+    if sub.span.contains(offset) {
+      return innermost_at(sub, offset)
+    }
+  }
+
+  pattern
+}
+
+// A variable that is one of several patterns is used by the others: all of them have the same names.
+fn is_used(module: Module, pattern: Pattern) Bool {
+  found := occurrence_build.build_lexical("", "", module).occurrences
+  case found.find(fn(o) { o.span == pattern.name_span and o.role == .Declaration }) {
+    .Some(declared) => found.filter(fn(o) { o.symbol_key == declared.symbol_key }).len() > 1,
+    .None => false,
+  }
+}
+
+// ── The case at a place ─────────────────────────────────────────────
+// A cursor can also be right behind a name.
+fn find_place(source: String, module: Module, offset: Int) Place? {
+  is_on_it := offset < source.len() and (source[offset] == '_' or source[offset].is_alnum())
+
+  if !is_on_it {
+    offset = .dec()
+  }
+
+  place := try find_case(module, offset)
+  pattern := innermost_at(place.arms[place.index].pattern, offset)
+
+  if !is_catch_all(pattern) or is_used(module, pattern) {
+    return .None
+  }
+
+  place.catch_all = pattern.span
+  .Some(place)
+}
+
+// The innermost `case` with an arm whose pattern has the place. All of the pattern counts as the `catch_all`.
+fn find_case(module: Module, offset: Int) Place? {
+  none: Place? = .None
+
+  for item in module.items {
+    found := case item {
+      .Function(decl) => if decl.span.contains(offset) {
+        in_block(.None, decl.body, offset)
+      } else {
+        .None
+      },
+      .Stmt(stmt) => stmt.fold_stmt(
+        none,
+        fn(acc, e) { in_expr(acc, e, offset) },
+        fn(acc, b) { in_block(acc, b, offset) },
+      ),
+      .Use(_) => .None,
+      .Type(_) => .None,
+      .ExternFunction(_) => .None,
+      .ExternType(_) => .None,
+      .ErrorItem(_) => .None,
+    }
+    if found.is_some() {
+      return found
+    }
+  }
+  .None
+}
+
+fn in_block(found: Place?, block: Block, offset: Int) Place? {
+  on_expr := fn(acc: Place?, e: Expr) { in_expr(acc, e, offset) }
+  block.fold_block(
+    found,
+    fn(acc, stmt) {
+      stmt.fold_stmt(acc, on_expr, fn(inner, b) { in_block(inner, b, offset) })
+    },
+    on_expr,
+  )
+}
+
+fn in_expr(found: Place?, expr: Expr, offset: Int) Place? {
+  if found.is_some() or !expr.span.contains(offset) {
+    return found
+  }
+
+  case expr.kind {
+    .Case(scrutinee, arms, _) => case arms.position(fn(arm) { arm.pattern.span.contains(offset) }) {
+      .Some(index) => return .Some(.{ scrutinee, arms, index, catch_all: arms[index].pattern.span }),
+      .None => {},
+    },
+    _ => {},
+  }
+
+  expr.fold_parts(
+    found,
+    fn(acc, e) { in_expr(acc, e, offset) },
+    fn(acc, b) { in_block(acc, b, offset) },
+  )
+}
+
+// ── The edit ────────────────────────────────────────────────────────
+// The lines that are not the same, so that an editor keeps the rest as it is.
+fn difference(old: String, new: String) FixEdit {
+  start := 0
+  shorter := old.len().min(new.len())
+
+  for start < shorter and old[start] == new[start] {
+    start = .inc()
+  }
+  for start > 0 and old[start - 1] != '\n' {
+    start = .dec()
+  }
+
+  same := 0
+
+  for same < shorter - start and old[old.len() - 1 - same] == new[new.len() - 1 - same] {
+    same = .inc()
+  }
+  for same > 0 and old[old.len() - same - 1] != '\n' {
+    same = .dec()
+  }
+
+  .{ start, end: old.len() - same, replacement: new.slice(start, new.len() - same) }
+}

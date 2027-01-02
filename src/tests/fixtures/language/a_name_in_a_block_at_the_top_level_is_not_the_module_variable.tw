@@ -1,0 +1,15 @@
+v := [1, 2]
+
+for i in 0..2 {
+  v := i * 10
+  println("${v}")
+}
+
+r := {
+  v := 4
+  v + 1
+}
+
+fn first() Int { v[0] }
+
+println("${v} ${r} ${first()}")

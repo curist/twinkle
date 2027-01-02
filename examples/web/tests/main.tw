@@ -2,7 +2,7 @@
 // both backends:
 //
 //   cd examples/web && twk test
-//   tools/native/check.py examples/web/tests/main.tw
+//   tools/checks/native/check.py examples/web/tests/main.tw
 use @std.http.client.{Call, ClientError}
 use @std.http.request
 use @std.http

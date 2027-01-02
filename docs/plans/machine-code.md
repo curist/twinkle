@@ -11,6 +11,8 @@ The whole way from source to a running program would be ours: no clang, no zig, 
 machine without a C compiler ([on macOS it does](../design/running-from-memory.md)), and will build in much less time. Most of the time of a complete native build is spent inside
 clang, on optimizing and on producing machine code. No change of our C can make that part fast.
 
+**Original forecast for the trial**
+
 Our code will probably run slower than that of clang, above all because clang inlines the small functions of the runtime and cleans up after that. So clang stays for the fastest
 final program, behind a flag.
 
@@ -23,12 +25,17 @@ final program, behind a flag.
 Everything else is an [extended goal](#later-code-that-is-added-to-a-running-program), and nothing in the contracts prepares for it now. We work as with the C backend: first it has to work and be correct, and then it gets faster step by step, each
 measured. No stage works on speed before its results are right.
 
+**Performance goal adopted on January 1, 2027.** [Beat LLVM `-O2` on the native suite](../design/native-policies.md#performance-goal)
+while keeping `twk run` fast. The [research brief](../design/native-policies.md#brief-for-the-agent)
+leaves the choice of approach to the agent. The first version's forecast describes where we expected to start.
+The [early measurements](#first-numbers) below predate subsequent optimizations.
+
 ## What we have already
 
 | Layer | Today |
 | --- | --- |
 | Type checker, optimizer, strings, vectors, dicts, collector | In Twinkle |
-| Tasks, files, network, processes, traces | In C (`tools/native`) |
+| Tasks, files, network, processes, traces | In C (`tools/checks/native`) |
 | Machine code, program files | clang or zig |
 | Below that | libc |
 
@@ -74,8 +81,6 @@ Measured on December 31, 2026, with the benchmarks of `examples/performance/nati
 
 Sizes are relative to each other. Each stage is of use or tells us something.
 
-**Where we are:** stages 2 to 4 are done, and the author has decided to go on. Of stage 5, `twk run` and `twk test` are done, program files and C libraries are not. Inlining and other steps of stage 7 came earlier, as did some facts about values that stage 1 is about.
-
 | | Stage | Size | Gives or tells us | Stop if |
 | --- | --- | --- | --- | --- |
 | 1 | **SSA in our optimizer.** `assign` becomes parameters of loops and branches, for all backends | M | A simpler optimizer that merges equal reads, for Wasm and C too | Wasm or C get slower, or the optimizer does not get simpler |
@@ -89,7 +94,7 @@ Sizes are relative to each other. Each stage is of use or tells us something.
 | 8 | **Our generator becomes the default of `twk build`,** when it can do on macOS and Linux all that a program may need. Wasm and clang each get a flag. Clang stays for the fastest and smallest programs, and for C files of a project | S | `run`, `test` and `build` by one generator | |
 
 - **Stage 1 pays for itself.** It is worth doing even if nothing follows.
-- **Stage 1 does not begin at zero.** Until December 2026 there was a control-flow graph beside ANF, for the ownership analysis. It already gave parameters to the blocks where branches and loops meet, for the values that need it. See `boot/compiler/cfg.tw` before
+- **Stage 1 does not begin at zero.** Until December 2026 there was a control-flow graph beside ANF, for the ownership analysis. It already gave parameters to the blocks where branches and loops meet, for the values that need it. See `src/compiler/cfg.tw` before
   commit `cecd6327`, and [its design](sound-uniqueness/analysis/cfg-ownership-ir.md). No code was generated from it.
 - **SSA can stay in the tree of ANF** (proposal). Wasm wants nested blocks, and without `goto` the nesting says where values meet. A flat list of blocks with jumps is only made for machine code, at the end.
 - **The C backend is what we compare with,** in results and in numbers (the author, 2026-12-31). For every program there is a second result to compare with, down to the message of a trap. The C backend had only Wasm for that.
@@ -98,7 +103,7 @@ Sizes are relative to each other. Each stage is of use or tells us something.
   - **One code generator.** Only the last step differs: put the pieces and addresses into memory, or into a file. The native tests run both ways, so that they cannot drift apart.
   - **The program needs memory of its own,** since the collector and the scheduler of the compiler are already at work in theirs. So `twk` starts itself again in the same process, with the finished code as an open file. The first proposal was to split at the
     start and let one half compile. [Running from memory](../design/running-from-memory.md) compares the two, and has the whole design: what `twk` carries, what goes through C meanwhile, and in which steps.
-  - **macOS allows it, and it starts much faster than a file** (trial of 2026-12-31, `tools/native/trials/code_in_memory.c`, macOS 27 on arm64, a busy machine):
+  - **macOS allows it, and it starts much faster than a file** (trial of 2026-12-31, since removed, macOS 27 on arm64, a busy machine):
     - Memory with `MAP_JIT` works in a plain program, on several threads, and in the process that waited while the other half made the code.
     - A release with Apple's hardened runtime needs the entitlement `com.apple.security.cs.allow-jit`. Without it `mmap` refuses. With it all works, signed on this machine. A notarized release was not tried.
     - Writing first and `mprotect` afterwards works only without the hardened runtime, so it is no way for us.
@@ -127,7 +132,7 @@ by a formula.
 | `fib(40)` | 1,363 M | 876 M | 3,457 M |
 | `primes(3000000)` | 1,322 M | 864 M | 4,048 M |
 
-**Programs with records** (`tools/native/machine_code_speed.py`), from December 31, 2026, on a busy machine:
+**Programs with records** (`tools/bench/native/machine_code_speed.py`), from December 31, 2026, on a busy machine:
 
 | Millions | Cycles, ours | `-O2` | `-O0` | Instructions, ours | `-O2` | `-O0` |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -146,7 +151,7 @@ So ours needs 1.0 to 1.8 times the cycles of `-O2`, and `-O0` needs 3 to 7 times
 - A check for null jumps over a call. Clang puts the call behind the function.
 - For each allocation, the place of the thread's state is calculated again from the stack pointer.
 
-**Whole programs** (`tools/native/machine_code_times.py`), from January 1, 2027, on a quiet machine with 10 processors, before any work on registers in loops. Times are the least of a round:
+**Whole programs** (`tools/bench/native/machine_code_times.py`), from January 1, 2027, on a quiet machine with 10 processors, before any work on registers in loops. Times are the least of a round:
 
 | | Time, ours / `-O2` | ours / `-O0` | ours / V8 | M instructions, ours | `-O2` | V8 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -254,7 +259,7 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 - **The last row was read wrongly at first.** Clang could not merge the functions of the collector either in that trial, and our machine code runs with the same collector as C, which clang has merged. With only the functions of the program left apart, it is 14,480 M, and ours needs 18,313 M by now. So for the
   compiler merging is about a fifth of the gap, and the code of single functions the rest. For `strings` and `tail_calls` it stays a third: in `strings`, `is_alnum` calls `in_range` twice for each byte. Our optimizer merges functions too, but stops earlier.
 - **Vectors matter little,** at most a tenth of the instructions of the gap in `number_loops`.
-- **What is left is in the code of one function.** From a profile (`tools/native/machine_code_profile.py`) and the code at its hot places. None of these was measured alone:
+- **What is left is in the code of one function.** From a profile (`tools/bench/native/machine_code_profile.py`) and the code at its hot places. None of these was measured alone:
   - The same index was checked three times for one byte of a string: against the length of the string, against the range of 32 bits, and against the length of the array. Now it is twice, see below.
   - A comparison that is put together with `and` became a number first, and then a jump. Now it is one jump.
   - In `tail_calls`, 23% of the ticks are at reads and writes of the stack. Each function in a circle of tail calls saves its registers and loads them again for the next one, one by one. In `strings` it is 4% and in the compiler too, so registers are not where most programs lose.
@@ -281,8 +286,8 @@ V8 runs the tasks of the program on one thread, but compiles and collects on oth
 | **A result does not go where it is wanted,** and two fields side by side are not read together | **5%** | **2%** |
 | **Left over:** more moves for arguments, a jump back at the end of each loop, numbers that stay in a register during a loop | **11%** | **22%** |
 
-- **To count again:** `tools/native/machine_code_gap.py SOURCE [-- ARG ...]` shows the kinds of instructions on both sides and the functions that differ most, and `--show NAME` the code of a function on both sides with how often each block runs. It is exact and the same each time. For the compiler: `machine_code_gap.py boot/main.tw -- build boot/main.tw -o /tmp/out.wasm`.
-- **To compare cycles:** `tools/native/machine_code_cycles.py --keep NAME` makes the compiler and `awfy` with the code generator as it is, and `machine_code_cycles.py NAME NAME` compares what was kept.
+- **To count again:** `tools/bench/native/machine_code_gap.py SOURCE [-- ARG ...]` shows the kinds of instructions on both sides and the functions that differ most, and `--show NAME` the code of a function on both sides with how often each block runs. It is exact and the same each time. For the compiler: `machine_code_gap.py src/main.tw -- build src/main.tw -o /tmp/out.wasm`.
+- **To compare cycles:** `tools/bench/native/machine_code_cycles.py --keep NAME` makes the compiler and `awfy` with the code generator as it is, and `machine_code_cycles.py NAME NAME` compares what was kept.
 - After these steps each kind of instruction is close to its number in clang's code, except for moves. So the causes are the right ones.
 - **Few functions matter in `awfy`:** `bubble` has half of the gap. It checks each index twice, against the length of the vector and that of the array, and does so for each of up to six uses of the same two elements. In the compiler no function has more than 6%, and those with the most are in the vectors and dicts of the runtime: `rt_arr__get`, the hashes of strings and numbers, and the search in a dict.
 - **Instructions are not time.** Saving registers in pairs wins less time than its share, since two stores next to each other are cheap. The long rows of comparisons in a `case` may win more, since each is a jump that can be guessed wrong. Both have to be measured when they are built.
@@ -306,7 +311,7 @@ The functions of the compiler need 38.9 G instructions now where clang's need 30
 
 **Built, counted and dropped,** each 0.2% or less for both programs: `tst` in place of `and` and a comparison where no jump follows, `tbz` for the sign of a number, `sub` for adding a constant below 0, and `madd`.
 
-- **Whether the upper half of a register is zero is said in one place.** `leaves_zeros` in `arm64/upper_half.tw` has an answer for each instruction. A register has zeros there if all that write it leave them, also through copies, over the borders of blocks and around loops. Parameters, results of calls and arguments on the stack are unknown. A test compares the answers with the assembler: an instruction that writes to `w3` leaves zeros, one that writes to `x3` does not, and the few that do so because of their number are named. `boot/tests/helpers/halves.tw` has functions for each way in which such a number comes about, with inputs around 2^31, 2^32 and below 0.
+- **Whether the upper half of a register is zero is said in one place.** `leaves_zeros` in `arm64/upper_half.tw` has an answer for each instruction. A register has zeros there if all that write it leave them, also through copies, over the borders of blocks and around loops. Parameters, results of calls and arguments on the stack are unknown. A test compares the answers with the assembler: an instruction that writes to `w3` leaves zeros, one that writes to `x3` does not, and the few that do so because of their number are named. `src/tests/helpers/halves.tw` has functions for each way in which such a number comes about, with inputs around 2^31, 2^32 and below 0.
 - **A choice is a jump into a row of jumps:** `cmp`, `b.hs`, `adr`, `add`, `br`, and one `b` for each place. There is no table of numbers in the code, so whatever reads code finds only instructions. `adr` and `b` only know distances, so the code can be in memory or in a file, at any address.
 - **From six numbers on.** By instructions alone, anything from 3 to 8 is the same for the compiler, within 0.2%. A processor can guess the first questions of a short row better than a jump that leads to many places, so the larger number is safer. Cycles are the same as well, see above.
 - **Numbers that are far apart stay questions,** if there are more than eight places for each number. Between 4 and 40 places nothing changes, because hardly any program has such a row: what is left of rows costs the compiler 1.4%, nearly all of it in rows of two to five. Numbers in between lead to the block for all others, and a row that does not begin at 0 takes its first number off before.
@@ -327,7 +332,7 @@ The functions of the compiler need 38.9 G instructions now where clang's need 30
 - **What neither of them cures:** checks that follow from the limits of a loop, what is the same in each round, and a call of the function itself at its end, which could be a jump to its start behind the place where registers are saved.
 - **In all of these loops a check jumps over its trap,** each time and for each check, and the loop ends with a jump back to its question. In `bubble` ours has only 12% more instructions than clang apart, but needs 80% more cycles. Clang has all traps behind the function, so that a right index does not jump. That was the reason, see [What mostly happens goes straight on](#what-mostly-happens-goes-straight-on).
 
-**How long the code takes to make**, in instructions (`tools/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
+**How long the code takes to make**, in instructions (`tools/checks/native/machine_code_cost.py`). Ours is a native program that was built from the code generator with `-O2`. All begin where `LinkedModule` is ready. Clang also needs the C, which the C backend writes first:
 
 | | Ours | Write C | clang `-O0` | clang `-O2` |
 | --- | --- | --- | --- | --- |
@@ -357,10 +362,6 @@ The code of `fib` shows a simple step that is left for later: a result is copied
 - **The runtime in C can stay.** `twk` would carry it compiled. Parts can move to Twinkle later, as the collector did.
 - **C libraries** in source form still need a C compiler. Installed ones only have to be linked.
 
-## Open
-
-- The names of the flags for Wasm and clang, see [the commands in the end](../design/running-from-memory.md#the-commands-in-the-end).
-
 ## Name, and where processors and systems belong
 
 It is called the **native code generator**. "Native backend" would not say which one is meant, since the C backend makes native programs too.
@@ -383,7 +384,7 @@ A code generator for one function only reads what all share: layouts, signatures
 
 ## Contracts
 
-The types are in `boot/compiler/codegen/native/`. `twk run` and `twk test` go through all of them, for arm64 on macOS.
+The types are in `src/compiler/codegen/native/`. `twk run` and `twk test` go through all of them, for arm64 on macOS.
 
     LinkedModule -> ssa.Function -> Selected<I> -> Allocated<I> -> Piece -> memory or file
                     shared          processor      shared          processor  system
@@ -402,9 +403,9 @@ The types are in `boot/compiler/codegen/native/`. `twk run` and `twk test` go th
 - **A processor is a record of functions** (`processor.tw`) with a type of its own for instructions. The register allocator only asks what an instruction reads, writes and destroys, so there is one for all processors.
 - **A finished function is a `Piece`:** bytes, the places that need an address, and those that a call returns to. It knows others only by name, so all cores can work at the same time, and only the last step knows whether it goes into memory or a file.
 
-`tools/native/machine_code_check.py` runs the code from memory and compares with Wasm and C. `tools/native_codegen_mistakes.py` puts mistakes into the generator, which the tests have to notice.
+`tools/checks/native/machine_code_check.py` runs the code from memory and compares with Wasm and C. `tools/checks/native_codegen_mistakes.py` puts mistakes into the generator, which the tests have to notice.
 
-All `machine_code_*` checks are parts of `make native-test` (`tools/native/run_all.py`), which says `NOT RUN` where there is no macOS on arm64. `tools/native_known_values_mistakes.py` does the same for what is left out since it is known. `make machine-code-mistakes` runs both, takes long and is run by hand. `make mistakes-test` looks whether all scripts with mistakes still find the texts that they change, since a formatter or a merge can take one away without notice.
+All `machine_code_*` checks are parts of `make test TEST=native` (`tools/checks/native/run_all.py`), which says `NOT RUN` where there is no macOS on arm64. `tools/checks/native_known_values_mistakes.py` does the same for what is left out since it is known. `make test TEST=mistakes` runs both and those of `tools/mistakes/inlining_mistakes.py`, every night. `make test TEST=mistakes-test` looks whether they still find the texts that they change, since a formatter or a merge can take one away without notice.
 
 ### What the slice changed
 
@@ -460,21 +461,21 @@ Seen in the code, for stage 2:
 
 ### What of the runtime depends on the program
 
-**One compiled runtime takes the tables of another program,** without a change in its files. `tools/native/twinkle_machine_code.h` takes them from an image: one block of bytes with the code, types, names, and all else that the runtime has to know (`boot/compiler/codegen/native/image.tw`). `tools/native/machine_code/program.c` does that for the tests, and the collector is compiled once.
+**One compiled runtime takes the tables of another program,** without a change in its files. `src/runtime/c/twinkle_machine_code.h` takes them from an image: one block of bytes with the code, types, names, and all else that the runtime has to know (`src/compiler/codegen/native/image.tw`). `tools/checks/native/machine_code/program.c` does that for the tests, and the collector is compiled once.
 
-- **The `.c` files of the runtime know nothing of a program** but what `struct tw_program` in `tools/native/twinkle.h` says: the table of types with its length and their names, the list of globals, the tables for traces, the linear memory, and the functions to run. `tw_main` takes it as an
+- **The `.c` files of the runtime know nothing of a program** but what `struct tw_program` in `src/runtime/c/twinkle.h` says: the table of types with its length and their names, the list of globals, the tables for traces, the linear memory, and the functions to run. `tw_main` takes it as an
   argument, so the C of a program and a loader give the same. It is an argument and no variable of the program, because the program that shows errors has a `main` too, which starts when the first one has failed and would replace the tables that it is about to read.
 - **The ids of the runtime's own types come first** and are the same in each program.
-- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `boot/compiler/codegen/c/type_ids.tw`. So the headers are compiled
+- **The functions of the host and of strings are in headers,** which make strings, arrays and enums. So the four types that they use have the same ids in every program, in the order of one list in `src/compiler/codegen/c/type_ids.tw`. So the headers are compiled
   once, and the code finds each function by its number in a list.
-- **All that the code generator believes about the runtime is in one place,** `boot/compiler/codegen/native/agreed.tw`: functions with the types of their arguments, variables, places of fields, and the form of an image. It writes the same for C, and clang refuses a runtime that has something else. The hash of it is in each
+- **All that the code generator believes about the runtime is in one place,** `src/compiler/codegen/native/agreed.tw`: functions with the types of their arguments, variables, places of fields, and the form of an image. It writes the same for C, and clang refuses a runtime that has something else. The hash of it is in each
   image, so an image for another runtime is refused before anything runs.
-- **An image is not trusted:** the loader checks every distance and size in it before it asks for memory. `tools/native/machine_code_image.py` damages images at random to see that. Whether the instructions are right is not checked, and cannot be.
+- **An image is not trusted:** the loader checks every distance and size in it before it asks for memory. `tools/checks/native/machine_code_image.py` damages images at random to see that. Whether the instructions are right is not checked, and cannot be.
 - **What `twinkle.h` puts in place of a call** (allocation, checks, casts, access to fields) is no part of a compiled runtime at all. Our own code has to do the same.
 
 ### What our code has to guarantee to the collector
 
-The rules are those of the C backend (see "Allocation" in `tools/native/twinkle.h`). There is no table of live values. The collector looks through the whole stack and all registers, and an object that it finds this way stays where it is.
+The rules are those of the C backend (see "Allocation" in `src/runtime/c/twinkle.h`). There is no table of live values. The collector looks through the whole stack and all registers, and an object that it finds this way stays where it is.
 
 1. **A reference that is needed later is in a register or on the stack as it is:** the address of the object or one inside of it, never only one outside, and never changed or packed. The register allocator does that by itself, since it only copies whole values. It also holds in the
    middle of `Together`: a move copies before the old place is written, and the scratch registers are registers too.
@@ -492,15 +493,15 @@ All of these are functions of the program, except for a handful of instructions 
 
 - **In place:** the length, reading and writing an element with its check, and new arrays with a known length. An element is read from the reference plus the index, which is an address inside of the object, so the collector finds the array by that alone.
 - **As calls of C:** filling, copying, and arrays from constants, in `twinkle_machine_code.h`. They get the size of an element and not its type. An element goes there as 64 bits, and that of a reference is its address, so it still keeps its object alive.
-- **Functions that have a version in C** (`boot/compiler/codegen/c/versions.tw`) are called there, by the same list as in the C backend. So are those of the host. Calls of C libraries are an error so far.
+- **Functions that have a version in C** (`src/compiler/codegen/c/versions.tw`) are called there, by the same list as in the C backend. So are those of the host. Calls of C libraries are an error so far.
 - **What each task has for itself** is in its state at the end of the stack.
 - **A call of C at the end of a function gives the frame back later than the C backend does.** Functions of C are in no cycle, so no stack grows from that.
 
-`array_instructions.tw` in `boot/tests/helpers` has each instruction for each kind of element with every wrong index, because the prelude checks before the instruction does, and no program in Twinkle gets to these traps.
+`array_instructions.tw` in `src/tests/helpers` has each instruction for each kind of element with every wrong index, because the prelude checks before the instruction does, and no program in Twinkle gets to these traps.
 
 ### What tasks share
 
-`boot/compiler/codegen/native/shared.tw` decides like the C backend which order a read or write needs, and arm64 has one instruction for each:
+`src/compiler/codegen/native/shared.tw` decides like the C backend which order a read or write needs, and arm64 has one instruction for each:
 
 | In C | In SSA | On arm64 |
 |---|---|---|
@@ -526,7 +527,7 @@ again. A function in C with more arguments than registers is refused: C packs th
 
 ### Whole programs
 
-`boot/compiler/codegen/native/program.tw` takes everything the linker gives for a program, and says all that is missing at once. The compiler itself goes through: from memory, on several threads, it checks and compiles its own source with the same output as the usual one.
+`src/compiler/codegen/native/program.tw` takes everything the linker gives for a program, and says all that is missing at once. The compiler itself goes through: from memory, on several threads, it checks and compiles its own source with the same output as the usual one.
 
 - **Where a task can be stopped.** The same function puts the checks into the program as for the C backend, and `Check` reads one byte of the task's state. If somebody has asked, a small piece of code saves all registers on the stack, where the collector finds references, and calls the runtime. So a check
   costs nothing else in registers. A loop with a counter is divided into pieces as in C, with one check for each piece.
@@ -534,17 +535,17 @@ again. A function in C with more arguments than registers is refused: C packs th
 - **Linear memory** (`memory.tw`): each access compares its end with the size, and the address counts as a number without a sign.
 - **An array with many elements** gets a new address from time to time, since an instruction only reaches so far from one. Its constants are made one at a time, and not all before the first is written.
 
-These programs are compared by `machine_code_programs.py` (as usual, with collections, with moving objects) and `machine_code_tasks.py` (every kind of loop has to give others a turn, random orders of turns, eight threads). `tools/native/machine_code/twk` stands for `twk run`, so that
-`tools/program_fuzz` can use it.
+These programs are compared by `machine_code_programs.py` (as usual, with collections, with moving objects) and `machine_code_tasks.py` (every kind of loop has to give others a turn, random orders of turns, eight threads). `tools/checks/native/machine_code/twk` stands for `twk run`, so that
+`tools/fuzz/programs` can use it.
 
 ### The end of the stack
 
-Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`tools/native/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
+Our code does not look for it, like C from the C backend. In front of each stack is a guard of 16 MB, and whoever touches it ends its task with "stack overflow" (`src/runtime/c/twinkle_stacks.c`). That works for our frames without a change: the handler finds the stack from the stack
 pointer, and the trace follows the saved `x29`. The only condition is that no frame is larger than the guard. Ours end with an error of the code generator far below that.
 
 ### Stack traces
 
-An error prints the same text as on Wasm and through C. `boot/compiler/codegen/native/traces.tw` writes the two tables that a program in C has as well, and the same program shows them, `boot/native_trace_renderer.tw`. So the runtime did not have to change.
+An error prints the same text as on Wasm and through C. `src/compiler/codegen/native/traces.tw` writes the two tables that a program in C has as well, and the same program shows them, `src/native_trace_renderer.tw`. So the runtime did not have to change.
 
 - **From an address to a call:** the encoder notes the place behind each call, with where in the source it was made. That includes the checks whether a task should stop and the calls that end the program with an error. Through C, `twk` has to find this in the assembly of clang.
 - **From a call to the source:** where the C backend has a line of C, we have a number that grows by one when the place in the source changes. `lib/debug/native_positions.tw` does not notice the difference.
@@ -554,19 +555,7 @@ An error prints the same text as on Wasm and through C. `boot/compiler/codegen/n
 
 For the compiler the tables are 1.0 MB behind 11.9 MB of code. Making them costs nothing that can be seen among all else.
 
-`tools/native/machine_code_traces.py` compares all errors of `trace_check.py` with Wasm: in closures, tasks, the prelude, at the top level, in functions that call each other at their end, when the stack or the memory runs out, and without the source.
-
-### To fix in the C backend
-
-Found on the way. After the present round is merged:
-
-- **`tw_cast_none` lets null through** also where the cast does not allow null, and Wasm traps there. `cast` in `boot/compiler/codegen/c/instructions.tw` does not pass on `nullable`. The compiler never makes such a cast today.
-- **A field `WhileRead` with the type `Anyref` is not published,** since `writing` in `boot/compiler/codegen/c/instructions.tw` only looks for `.Ref`. No type of the compiler has such a field today. Our code publishes it.
-
-### Still missing
-
-Calls of C libraries, `call_indirect` and `f64.reinterpret_i32`, which the compiler never writes, and data for a debugger. All of these but the last are an error that names what is missing.
-A program that calls C never comes here: `twk run` and `twk test` [take the way through C](../design/running-from-memory.md#what-still-goes-through-c) for it.
+`tools/checks/native/machine_code_traces.py` compares all errors of `trace_check.py` with Wasm: in closures, tasks, the prelude, at the top level, in functions that call each other at their end, when the stack or the memory runs out, and without the source.
 
 ## Later: code that is added to a running program
 
@@ -594,7 +583,7 @@ Agreed with the author as good enough for an early version. Each part is a known
 2. **Greedy instruction selection.** Take the largest pattern that fits, with a handful of patterns: a comparison with its branch, an address with its load or store, constants inside of instructions.
 3. **Linear scan for registers, directly on SSA.** Most of the care goes here.
 
-The guess is 50 to 70% of the speed of clang's `-O2`. No paper below measures this combination against LLVM, so stage 2 has to.
+The initial estimate for this version was 50 to 70% of the speed of clang's `-O2`. Stage 2 was intended to measure it.
 
 **Two things that were better in clang's code, now in ours too** (January 1, 2027). Counted one after the other:
 
@@ -668,7 +657,7 @@ run in ordinary builds, or is too slow for long functions.
 | --- | --- |
 | **The length of an array,** in the upper half of the header | Only whoever makes the array: `tw_allocate` in `twinkle.h`, and `new_array` in `twinkle_machine_code.h`, which goes through it. No C and no instruction makes an array longer or shorter. **A vector with spare room is not an exception:** its array has the length of the room, and how much of that is in use is `len` of the vector, which is `BeforeShared` (`owned_tail.tw`, `flat_vec.tw`) and always read. The same goes for strings with spare room, and `tail` of `PVec` may be longer than `tail_len` says. |
 | **The type,** in the lower half of the header | The same. The 8 bits between type and length are for the collector, but it does not use them: its marks are in tables of their own (`bits.tw`, `lines.tw`), and `tw_check_object` wants zeros there. |
-| **The header while objects move** | `move_block` in `boot/collector/move.tw` writes the new address over the header of the old place, and `put_headers_back` undoes that. Both only for blocks without a pin, and nobody else runs then. Whoever still has the reference has it in a register or on the stack, and that is a pin. |
+| **The header while objects move** | `move_block` in `src/collector/move.tw` writes the new address over the header of the old place, and `put_headers_back` undoes that. Both only for blocks without a pin, and nobody else runs then. Whoever still has the reference has it in a register or on the stack, and that is a pin. |
 | **Fields and elements** | Nobody but `struct.new` and `array.new`. In Wasm such a field cannot be written, so V8 refuses a program that does. That says nothing of programs that are only compiled natively, so `can_write` in `references.tw` refuses it for us too, also for swaps and as the target of a copy. |
 | **Two types with one id** | An object can be used as each of them (`type_ids.tw`). Whether a field can change is part of what is compared there, so a field that never changes is never the same as one that does. |
 | **Fields that C writes** | The runtime fills objects of the compiler only right after it has made them (`twinkle_host.h`: strings, vectors, `Variant`). What tasks and channels change is in types of their own, which our code does not read. |
@@ -695,7 +684,7 @@ The collector looks for whatever is an address in registers and on the stack, al
 
 A stale value gives a wrong result without a trap, and often a right one. So the tests must not depend on seeing the result:
 
-1. **All that was left out is done again in tests.** The pass also returns a list of what it has left out, with the place and the known value. `boot/tests/helpers/left_out.tw` puts these steps back, with a comparison behind each. So the evaluator checks each remembered value of all programs and random functions, each time it is used. Machine code can do it as well (`make_whole_program ENTRY OUT known`), and so the whole compiler does.
+1. **All that was left out is done again in tests.** The pass also returns a list of what it has left out, with the place and the known value. `src/tests/helpers/left_out.tw` puts these steps back, with a comparison behind each. So the evaluator checks each remembered value of all programs and random functions, each time it is used. Machine code can do it as well (`make_whole_program ENTRY OUT known`), and so the whole compiler does.
 2. **The evaluator knows when others could have changed something.** The design was to give all memory other values at each such point. But another number in a field that is a length or an index makes a program trap that is right. So each value that was read has a mark instead, which says at which point that was. If it is used in place of a read behind a later point, the evaluator stops, also if the two values are equal.
 3. **A place that was read as one that never changes** cannot be written any more: the evaluator stops there.
 4. **Machine code with a collection at each allocation and objects that move,** as today, and the search for addresses inside of objects from above.
@@ -732,7 +721,7 @@ The rule does not ask what was checked, so `error(..)` in the source is the same
 
 **2. A loop asks at its end** (`arm64/encode.tw`). Where a round ends with a jump to a question whether to go on, and that is short, the question is written there a second time. So each round has one jump, and not one back and one that is not taken. This happens when registers are given out already, so nothing else changes.
 
-**To count again:** `tools/native/machine_code_cycles.py --each NAME NAME` compares each program and each case of `awfy`, for versions that `--keep NAME` has made.
+**To count again:** `tools/bench/native/machine_code_cycles.py --each NAME NAME` compares each program and each case of `awfy`, for versions that `--keep NAME` has made.
 
 **The guess about `bubble` was right.** With the first rule alone it has the same instructions as before and needs 41% to 54% less cycles, from one series of runs to the next. That is about what clang needed without merging functions, in the table further above, which was counted on another day.
 
@@ -777,7 +766,32 @@ To find out which ones are too far, distances are measured as if all of them wer
 
 **Built, counted and dropped:** one trap for all checks that have the same reason and the same place in the source, which stack traces allow. That saves 200 instructions in all of the compiler. Traps of different places cannot be one, since the trace has to tell them apart.
 
-**Not done:** blocks that are only unlikely. Nothing says which those are, except for failures.
+**Open:** which ordinary blocks are unlikely? [Which way a branch goes](branch-layout.md) explores one possible offline estimate.
+
+## Plain things that were missing
+
+January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was made and counted alone. `fib` is the `fib` case of `examples/performance/native/calls.tw`, in instructions for one call through `machine_code_gap.py`. The cycles and instructions of the compiler and `awfy` are the whole process on one thread, the least of seven runs with the versions taking turns, through `machine_code_cycles.py`.
+
+| Step | `fib` instructions | Compiler cycles | Compiler instructions | `awfy` cycles | `awfy` instructions |
+| --- | --- | --- | --- | --- | --- |
+| Before | 18.0 | 18,735 M | 54,686 M | 2,584 M | 10,227 M |
+| Registers saved and loaded in pairs | 16.0 | 18,579 M (-0.8%) | 52,651 M (-3.7%) | 2,537 M (-1.8%) | 9,932 M (-2.9%) |
+| A constant on the right of a comparison, also `cbz` for zero on the left | 16.0 | -2.6% | -0.0% | +0.4% | +0.0% |
+| A shift for a product with a power of two | 16.0 | -0.3% | -0.3% | +0.2% | -0.0% |
+| A call of the function itself at its end | 16.0 | +0.2% | -0.1% | +0.1% | -0.1% |
+| No saved registers in a function that never gives them back | 16.0 | -0.0% | +0.1% | +0.3% | +0.0% |
+| Float constants moved out of loops | 16.0 | -0.2% | -0.8% | -0.4% | -4.3% |
+| Saved registers take the whole frame with one pair | 14.0 | -0.6% | -2.5% | -0.4% | -1.2% |
+| One saved register takes the frame the same way | 14.0 | -0.0% | -0.3% | -0.1% | -0.0% |
+| A return copied into each way in | 13.5 | -0.6% | -0.2% | -0.6% | -0.2% |
+
+What was not kept:
+- Saving a value at its definition only when its stack slot is read anywhere: every value that the allocator puts on the stack is read back from it on some path, so no code changed. The price is on the ways that never take the register away, which would need the save moved to where the register is given up, not removed.
+- Trying fixed registers before wanted registers for moves: `fib` stayed at 16.0 instructions, compiler instructions rose 0.2% and cycles fell 0.2%, awfy instructions fell 0.2% and cycles rose 0.2%, within noise.
+- Making pure constants and calculations before a call they follow: `fib` fell from 13.5 to 13.0 instructions by moving `n - 2` before the first call, but compiler cycles rose 0.2% and awfy cycles rose 1.5% with 0.8% more instructions.
+- Duplicating every block that only returns into every way in: it raised the compiler's code by 170 KB and awfy cycles by 0.8%, though instructions fell 0.5% in the compiler and 0.2% in awfy. Only return blocks with parameters and at most two ways in stay, which shrank code growth to 35 KB in the compiler and 1 KB in awfy and lowered cycles in both.
+- Moving every constant out of loops: register pressure added 1.8% instructions to the compiler and 3.4% cycles to awfy. Moving only numbers that take more than one instruction also raised cycles (compiler +0.3%, awfy +0.9%). Float constants alone helped, so only those stay.
+- Functions that never give back saved registers are 136 bytes shorter in the compiler's code and 48 bytes shorter in `awfy`; their cycles and instructions do not change, since they only run on the ways out.
 
 ## Merging small functions into their callers
 
@@ -785,7 +799,7 @@ To find out which ones are too far, distances are measured as if all of them wer
 
 Clang does this for the C backend. For `strings` and `tail_calls` it explains a third of the gap between ours and `-O2`, for the compiler about a fifth. This is what it would take, and what each kind of function is worth.
 
-**What we have already** is `boot/compiler/opt/inline.tw`, which works on ANF for all backends. It copies a function of at most 16 operations without a loop, closure or deferred code. It leaves most calls alone, for these reasons:
+**What we have already** is `src/compiler/opt/inline.tw`, which works on ANF for all backends. It copies a function of at most 16 operations without a loop, closure or deferred code. It leaves most calls alone, for these reasons:
 
 - **Outside of loops** it only copies functions of up to 3 operations on an unboxed vector. A call in a function without a loop counts as outside, also if that function is called from a loop somewhere else.
 - **At most three deep.** In `count_words`, `is_alnum` calls `is_alpha`, that `is_upper`, and that `in_range`. The last one is too deep, so it stays a call, twice for each byte.

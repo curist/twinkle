@@ -1,0 +1,523 @@
+//! Semantic snapshots for editor-oriented query features.
+//!
+//! This module exposes parsed/resolved/typed artifacts and lightweight source
+//! lookup helpers without lowering or codegen.
+
+use compiler.check_result.{CheckResult}
+use compiler.imports
+use compiler.query.analysis_diag.{type_name_snapshot}
+use compiler.query.analyze
+use compiler.query.cache
+use compiler.query.check_again
+use compiler.query.diagnostics
+use compiler.query.occurrence_build
+use compiler.query.occurrences.{OccurrenceIndex}
+use compiler.query.stage_runner
+use compiler.query.uses
+use compiler.query.uses.{Uses}
+use compiler.resolver.{ResolveResult, ResolvedEnv}
+use lib.query.keys
+use lib.source.diagnostics.{has_errors}
+use lib.source.identity
+use lib.source.span.{Span}
+
+pub type SemanticSnapshot = .{
+  cache: cache.Store,
+  uri: String,
+  canonical_path: String,
+  project_root: String,
+  version: Int?,
+  parsed: cache.ParsedModule?,
+  resolved: ResolveResult?,
+  typed: CheckResult?,
+  occurrences: OccurrenceIndex?,
+  diagnostics: Vector<diagnostics.Diagnostic>,
+  ok: Bool,
+}
+
+type OccBuildResult = .{ cache: cache.Store, occurrences: OccurrenceIndex? }
+
+/// `typed` is only asked if there is no index yet. `key` stands for everything that the index depends on. A module without one, such as a module
+/// with errors, has its index built each time.
+fn build_occurrences_cached(
+  store: cache.Store,
+  canonical_path: String,
+  uri: String,
+  parsed: cache.ParsedModule?,
+  typed: fn() CheckResult?,
+  key: Int?,
+) OccBuildResult {
+  p := case parsed {
+    .Some(value) => value,
+    .None => return .{ cache: store, occurrences: .None },
+  }
+
+  case key {
+    .Some(k) => {
+      cached := store.get_occurrences(canonical_path, k)
+      store = cached.store
+
+      if cached.value.is_some() {
+        return .{ cache: store, occurrences: cached.value }
+      }
+    },
+    .None => {},
+  }
+
+  index := case typed() {
+    .Some(t) => occurrence_build.build(canonical_path, uri, p.module, t.env, t),
+    .None => occurrence_build.build_lexical(canonical_path, uri, p.module),
+  }
+
+  .{
+    cache: key.map(fn(k) { store.put_occurrences(canonical_path, k, index) }).unwrap_or(store),
+    occurrences: .Some(index),
+  }
+}
+
+/// The occurrences in the tree of a module. One that is not open is checked again for it, so a search asks
+/// `uses_of_modules`.
+pub fn occurrences_of(store: cache.Store, module: String) OccurrenceIndex? {
+  build_occurrences_cached(
+    store,
+    module,
+    identity.from_path(module).uri,
+    store.latest_parsed(module),
+    fn() { check_again.typed_of_parsed(store, module) },
+    store.module_hash(module),
+  ).occurrences
+}
+
+/// A module and where it uses what other modules can use too. `text` has the names.
+pub type ModuleUses = .{ path: String, uri: String, text: String, uses: Uses }
+
+/// All modules that the store has a syntax tree of.
+pub fn uses_of_modules(store: cache.Store) Vector<ModuleUses> {
+  collect module, parsed in store.parsed {
+    found := case store.uses_of_parsed(module) {
+      .Some(known) => known,
+
+      // It is open, or its check found errors.
+      .None => case occurrences_of(store, module) {
+        .Some(index) => uses.from_occurrences(module, index.occurrences),
+        .None => continue,
+      },
+    }
+    .{ path: module, uri: identity.from_path(module).uri, text: parsed.value.source, uses: found }
+  }
+}
+
+/// Best available ResolvedEnv: typed.env > resolved.env > None.
+/// Use this when you need function/type lookups but don't strictly require
+/// typed metadata (type_map, method_calls).
+pub fn best_env(snap: SemanticSnapshot) ResolvedEnv? {
+  case snap.typed {
+    .Some(typed) => .Some(typed.env),
+    .None => case snap.resolved {
+      .Some(resolved) => .Some(resolved.env),
+      .None => .None,
+    },
+  }
+}
+
+pub type SymbolKind = { Import, Type, Function, Let }
+
+pub type SymbolAtPosition = .{ name: String, kind: SymbolKind, span: Span }
+
+pub type EnclosingSyntax = .{ kind: String, span: Span }
+
+pub fn snapshot_workspace_from_cache(store: cache.Store, input: diagnostics.WorkspaceInput) SemanticSnapshot? {
+  snapshot_workspace_from_cache_opt(store, input, true)
+}
+
+/// Cache-backed snapshot with optional occurrence-index construction. Requests
+/// that never read `snap.occurrences` (hover, completion, signature help) pass
+/// `with_occurrences: false` to skip `build_occurrences_cached`, which walks the
+/// whole module AST on a cache miss — and that miss happens on every keystroke
+/// edit, exactly when completion/signature-help fire.
+pub fn snapshot_workspace_from_cache_opt(
+  store: cache.Store,
+  input: diagnostics.WorkspaceInput,
+  with_occurrences: Bool,
+) SemanticSnapshot? {
+  id := case identity.from_file_uri(input.entry_uri) {
+    .Ok(parsed) => parsed,
+    .Err(_) => identity.from_path(input.entry_uri),
+  }
+  canonical := imports.canonical_module_path(
+    id.path,
+    imports.make_canonical_roots(input.project_root),
+  )
+  store = check_again.with_results(store, canonical)
+  parsed := case store.latest_parsed(canonical) {
+    .Some(value) => value,
+    .None => return .None,
+  }
+  typed := case store.typed_of_parsed(canonical) {
+    .Some(value) => value,
+    .None => return .None,
+  }
+
+  // A module of an import cycle has none.
+  resolved := store.latest_resolved(canonical)
+  version: Int? = .None
+
+  for doc in input.open_documents {
+    doc_id := case identity.from_file_uri(doc.uri) {
+      .Ok(p) => p,
+      .Err(_) => identity.from_path(doc.uri),
+    }
+
+    if doc_id.path == id.path {
+      version = doc.version
+      break
+    }
+  }
+
+  occ_res := if with_occurrences {
+    build_occurrences_cached(
+      store,
+      canonical,
+      id.uri,
+      .Some(parsed),
+      fn() {
+        .Some(typed)
+      },
+      store.module_hash(canonical),
+    )
+  } else {
+    OccBuildResult.{ cache: store, occurrences: .None }
+  }
+
+  .Some(
+    .{
+      cache: occ_res.cache,
+      uri: id.uri,
+      canonical_path: canonical,
+      project_root: input.project_root,
+      version,
+      parsed: .Some(parsed),
+      resolved,
+      typed: .Some(typed),
+      occurrences: occ_res.occurrences,
+      diagnostics: [],
+      ok: true,
+    },
+  )
+}
+
+pub fn snapshot_workspace_for_editor(store: cache.Store, input: diagnostics.WorkspaceInput) SemanticSnapshot {
+  // Editor snapshots back only completion and signature help, neither of which
+  // reads occurrences — so skip building the occurrence index.
+  case snapshot_workspace_from_cache_opt(store, input, false) {
+    .Some(snap) => return snap,
+    .None => {},
+  }
+
+  snap := snapshot_workspace_opt(store, input, false)
+
+  case snap.typed {
+    .Some(_) => return snap,
+    .None => {},
+  }
+
+  id := case identity.from_file_uri(input.entry_uri) {
+    .Ok(parsed) => parsed,
+    .Err(_) => identity.from_path(input.entry_uri),
+  }
+  canonical := imports.canonical_module_path(
+    id.path,
+    imports.make_canonical_roots(input.project_root),
+  )
+
+  snap.cache = check_again.with_results(snap.cache, canonical)
+  snap.typed = snap.cache.latest_typed(canonical)
+
+  if snap.resolved == .None {
+    snap.resolved = snap.cache.latest_resolved(canonical)
+  }
+
+  snap
+}
+
+pub fn snapshot_workspace(store: cache.Store, input: diagnostics.WorkspaceInput) SemanticSnapshot {
+  snapshot_workspace_opt(store, input, true)
+}
+
+/// Full-analysis snapshot with optional occurrence-index construction. See
+/// `snapshot_workspace_from_cache_opt` for why occurrence-free requests skip it.
+pub fn snapshot_workspace_opt(
+  store: cache.Store,
+  input: diagnostics.WorkspaceInput,
+  with_occurrences: Bool,
+) SemanticSnapshot {
+  id := case identity.from_file_uri(input.entry_uri) {
+    .Ok(parsed) => parsed,
+    .Err(_) => identity.from_path(input.entry_uri),
+  }
+
+  // Run full workspace analysis (resolves imports from disk/overlays).
+  result := diagnostics.analyze_workspace(store, input)
+
+  // Find the canonical path for this entry so we can look up cached artifacts.
+  canonical := imports.canonical_module_path(
+    id.path,
+    imports.make_canonical_roots(input.project_root),
+  )
+
+  // The analysis keeps no results of a file that is not open.
+  cur_cache := check_again.with_results(result.cache, canonical)
+
+  // Find diagnostics and version for this entry.
+  version: Int? = .None
+
+  for doc in input.open_documents {
+    doc_id := case identity.from_file_uri(doc.uri) {
+      .Ok(p) => p,
+      .Err(_) => identity.from_path(doc.uri),
+    }
+
+    if doc_id.path == id.path {
+      version = doc.version
+      break
+    }
+  }
+
+  entry_diags: Vector<diagnostics.Diagnostic> = []
+
+  for group in result.diagnostics_by_uri {
+    if group.uri == id.uri {
+      entry_diags = group.diagnostics
+      break
+    }
+  }
+
+  // Extract cached artifacts for the entry module.
+  parsed := cur_cache.latest_parsed(canonical)
+  resolved := cur_cache.latest_resolved(canonical)
+  typed := cur_cache.typed_of_parsed(canonical)
+  occ_res := if with_occurrences {
+    build_occurrences_cached(
+      cur_cache,
+      canonical,
+      id.uri,
+      parsed,
+      fn() { typed },
+      cur_cache.module_hash(canonical),
+    )
+  } else {
+    OccBuildResult.{ cache: cur_cache, occurrences: .None }
+  }
+  .{
+    cache: occ_res.cache,
+    uri: id.uri,
+    canonical_path: canonical,
+    project_root: input.project_root,
+    version,
+    parsed,
+    resolved,
+    typed,
+    occurrences: occ_res.occurrences,
+    diagnostics: entry_diags,
+    ok: !entry_diags.any(fn(d) { d.severity == .Error }) and typed != .None,
+  }
+}
+
+pub fn snapshot(store: cache.Store, input: diagnostics.DocumentInput) SemanticSnapshot {
+  id := case identity.from_file_uri(input.uri) {
+    .Ok(parsed) => parsed,
+    .Err(_) => identity.from_path(input.uri),
+  }
+  source_hash := keys.hash_text(input.text)
+  store = .note_source_hash(id.path, source_hash)
+  runner := stage_runner.new(id.path, source_hash, 0, 0, false)
+  parsed_out := runner.parse(store, input.text, 0)
+  cur_cache := parsed_out.store
+  parsed := parsed_out.value
+
+  parse_diags := input.convert_parse_diagnostics(parsed.diagnostics)
+
+  if has_errors(parsed.diagnostics) {
+    occ_res := build_occurrences_cached(
+      cur_cache,
+      id.path,
+      id.uri,
+      .Some(parsed),
+      fn() { .None },
+      .Some(keys.module_hash(source_hash, 0)),
+    )
+
+    return .{
+      cache: occ_res.cache,
+      uri: id.uri,
+      canonical_path: id.path,
+      project_root: "",
+      version: input.version,
+      parsed: .Some(parsed),
+      resolved: .None,
+      typed: .None,
+      occurrences: occ_res.occurrences,
+      diagnostics: parse_diags,
+      ok: false,
+    }
+  }
+
+  base := analyze.with_base_env(cur_cache)
+  numbered := runner.give_ids(base.store, parsed, base.env)
+  resolved_out := runner.resolve(numbered, parsed, base.env)
+  cur_cache = resolved_out.store
+  resolved := resolved_out.value
+
+  if resolved.diagnostics.len() > 0 {
+    occ_res := build_occurrences_cached(
+      cur_cache,
+      id.path,
+      id.uri,
+      .Some(parsed),
+      fn() { .None },
+      .Some(keys.module_hash(source_hash, 0)),
+    )
+
+    return .{
+      cache: occ_res.cache,
+      uri: id.uri,
+      canonical_path: id.path,
+      project_root: "",
+      version: input.version,
+      parsed: .Some(parsed),
+      resolved: .Some(resolved),
+      typed: .None,
+      occurrences: occ_res.occurrences,
+      diagnostics: parse_diags.concat(
+        input.convert_diagnostics("resolve", resolved.diagnostics, type_name_snapshot(resolved.env)),
+      ),
+      ok: false,
+    }
+  }
+
+  checked_out := runner.typecheck(cur_cache, parsed, resolved, false)
+  cur_cache = checked_out.store
+  checked := checked_out.value
+
+  if checked.diagnostics.len() > 0 {
+    occ_res := build_occurrences_cached(
+      cur_cache,
+      id.path,
+      id.uri,
+      .Some(parsed),
+      fn() {
+        .Some(checked)
+      },
+      .Some(keys.module_hash(source_hash, 0)),
+    )
+
+    return .{
+      cache: occ_res.cache,
+      uri: id.uri,
+      canonical_path: id.path,
+      project_root: "",
+      version: input.version,
+      parsed: .Some(parsed),
+      resolved: .Some(resolved),
+      typed: .Some(checked),
+      occurrences: occ_res.occurrences,
+      diagnostics: parse_diags.concat(
+        input.convert_diagnostics("check", checked.diagnostics, type_name_snapshot(checked.env)),
+      ),
+      ok: false,
+    }
+  }
+
+  cur_cache = .set_module_hash(id.path, keys.module_hash(source_hash, 0))
+  occ_res := build_occurrences_cached(
+    cur_cache,
+    id.path,
+    id.uri,
+    .Some(parsed),
+    fn() {
+      .Some(checked)
+    },
+    .Some(keys.module_hash(source_hash, 0)),
+  )
+
+  .{
+    cache: occ_res.cache,
+    uri: id.uri,
+    canonical_path: id.path,
+    project_root: "",
+    version: input.version,
+    parsed: .Some(parsed),
+    resolved: .Some(resolved),
+    typed: .Some(checked),
+    occurrences: occ_res.occurrences,
+    diagnostics: parse_diags,
+    ok: true,
+  }
+}
+
+pub fn symbol_at_position(snap: SemanticSnapshot, byte_offset: Int) SymbolAtPosition? {
+  parsed := case snap.parsed {
+    .Some(value) => value,
+    .None => return .None,
+  }
+
+  for item in parsed.module.items {
+    case item {
+      .Use(decl) => if decl.span.contains(byte_offset) {
+        return .Some(SymbolAtPosition.{ name: decl.path.join("."), kind: .Import, span: decl.span })
+      },
+      .Type(decl) => if decl.span.contains(byte_offset) {
+        return .Some(SymbolAtPosition.{ name: decl.name, kind: .Type, span: decl.span })
+      },
+      .Function(decl) => if decl.span.contains(byte_offset) {
+        return .Some(SymbolAtPosition.{ name: decl.name, kind: .Function, span: decl.span })
+      },
+      .Stmt(stmt) => case stmt {
+        .Let(let_stmt) => if let_stmt.span.contains(byte_offset) {
+          return .Some(SymbolAtPosition.{ name: let_stmt.name, kind: .Let, span: let_stmt.span })
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+
+  .None
+}
+
+pub fn enclosing_syntax(snap: SemanticSnapshot, byte_offset: Int) EnclosingSyntax? {
+  parsed := case snap.parsed {
+    .Some(value) => value,
+    .None => return .None,
+  }
+
+  for item in parsed.module.items {
+    case item {
+      .Use(decl) => if decl.span.contains(byte_offset) {
+        return .Some(EnclosingSyntax.{ kind: "import", span: decl.span })
+      },
+      .Type(decl) => if decl.span.contains(byte_offset) {
+        return .Some(EnclosingSyntax.{ kind: "type", span: decl.span })
+      },
+      .Function(decl) => if decl.span.contains(byte_offset) {
+        return .Some(EnclosingSyntax.{ kind: "function", span: decl.span })
+      },
+      .Stmt(stmt) => case stmt {
+        .Let(let_stmt) => if let_stmt.span.contains(byte_offset) {
+          return .Some(EnclosingSyntax.{ kind: "let", span: let_stmt.span })
+        },
+        .Expr(expr_stmt) => if expr_stmt.span.contains(byte_offset) {
+          return .Some(EnclosingSyntax.{ kind: "expr", span: expr_stmt.span })
+        },
+        _ => {},
+      },
+      _ => {},
+    }
+  }
+
+  if parsed.module.span.contains(byte_offset) {
+    return .Some(EnclosingSyntax.{ kind: "module", span: parsed.module.span })
+  }
+
+  .None
+}

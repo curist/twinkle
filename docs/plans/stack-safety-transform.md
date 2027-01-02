@@ -136,7 +136,7 @@ representation may be the right trade over a scalar-only ~1.05× one.
 ## Phases
 
 Each phase is gated by: the reproduction's depth is raised and the overflow wall
-confirmed to move; **self-host fixed point** (`make bundle-cli` stage3==stage4); the
+confirmed to move; **self-host fixed point** (`make build` stage3==stage4); the
 **full boot suite** green; and **byte-identical WAT for modules with no transformed
 SCC** (capture `shasum` before, compare after).
 
@@ -162,7 +162,7 @@ fixtures must be reference-heavy AND defer-bearing from day one** (soundness
 invariants #2, #4) — a `sum`-like fixture would pass while missing every hole. Keep
 the untransformed path until a green soak, then it becomes the regression guard.
 
-Files: new `boot/tests/suites/stack_safety_suite.tw`; a transform entry callable from
+Files: new `src/tests/suites/stack_safety_suite.tw`; a transform entry callable from
 tests.
 
 ### Phase 2 — tier 1: direct self-recursion
@@ -174,7 +174,7 @@ representation with a per-entry stack. Emit the fixture red tests for reentrancy
 1000-deep self-recursive fixture that overflows natural recursion compiles and runs;
 harness green; measured tax matches Phase 0.
 
-Files (new): `boot/compiler/backend/stack_safety.tw` (SCC + non-tail back-edge +
+Files (new): `src/compiler/backend/stack_safety.tw` (SCC + non-tail back-edge +
 hidden-back-edge detection, live-vars-at-call), and the ANF rewrite. Wire into the
 pipeline after monomorphize/lower_anf, before backend prepare.
 

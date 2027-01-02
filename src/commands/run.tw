@@ -1,0 +1,118 @@
+//! Run command: compile a program and run it. A native `twk` becomes the program, by its own machine code in memory or through the C compiler
+//! (`commands/way_to_run.tw`), and the one on Node runs Wasm.
+//!
+//! Explicit mode runs the named file. Project mode (no file argument) runs the
+//! sole configured project entry, or the one named by `--target`.
+
+use @std.proc
+
+use commands.build.{native_program}
+use commands.from_memory.{image_of}
+use commands.linked.{linked}
+use commands.way_to_run.{way_of}
+use compiler.artifacts.{CompileError, PipelineArtifacts}
+use compiler.pipeline
+use lib.argparse.app.{ParseResult}
+use lib.project.context
+
+pub fn run_run_command(parsed: ParseResult) {
+  if parsed.has_flag("interpreter") {
+    eprintln("error: boot run does not support --interpreter yet")
+    proc.exit(1)
+  }
+
+  if parsed.positional.len() > 0 {
+    file := parsed.positional[0]
+    user_args := if parsed.positional.len() > 1 {
+      parsed.positional.slice(1, parsed.positional.len())
+    } else {
+      []
+    }
+    run_file(file, [file].concat(user_args), parsed)
+    return
+  }
+
+  // Project mode: run the selected project entry (no program arguments yet).
+  ctx := case context.discover() {
+    .Ok(c) => c,
+    .Err(err) => {
+      eprintln("error: ${err}")
+      proc.exit(1)
+    },
+  }
+  entry := case ctx.select_single(parsed.get_option("target")) {
+    .Ok(e) => e,
+    .Err(msg) => {
+      eprintln("error: ${msg}")
+      proc.exit(1)
+    },
+  }
+  run_file(entry.abs_path, [entry.abs_path], parsed)
+}
+
+// Each of them makes another program take the place of this one, and has these as `proc.args()`. So its input, output, signals and
+// exit code are its own. They only come back if that does not work, with what has failed.
+extern twinkle_runtime {
+  // The one at this path.
+  fn become_program(path: String, argv: Vector<String>) String
+  // This one once more, with an image in memory that it runs in place of its own program. No file on a disk has it.
+  fn start_image(image: Vector<Byte>, argv: Vector<String>) String
+}
+
+fn run_file(file: String, argv: Vector<String>, parsed: ParseResult) {
+  if proc.runs_wasm() {
+    run_wasm(file, argv)
+  } else {
+    run_native(file, argv, parsed)
+  }
+}
+
+// The warnings are printed before the program starts. One more is only for somebody who runs it.
+fn about_to_run(compiled: Result<PipelineArtifacts, CompileError>) Result<
+  PipelineArtifacts,
+  CompileError,
+> {
+  program := try compiled
+  program.warnings = .concat(program.uncalled_main)
+  .Ok(program)
+}
+
+fn run_native(file: String, argv: Vector<String>, parsed: ParseResult) {
+  case native_program(
+    fn() { about_to_run(pipeline.compile_entry_path_native(file)) },
+    .Once,
+    parsed,
+  ) {
+    .Some(b) => case way_of(b) {
+      .FromMemory => case image_of(b) {
+        .Some(image) => eprintln("error: ${twinkle_runtime.start_image(image, argv)}"),
+        .None => {},
+      },
+      .ThroughC => {
+        _ := b.start_kept(parsed, fn(program) { twinkle_runtime.become_program(program, argv) })
+      },
+    },
+    .None => {},
+  }
+  proc.exit(1)
+}
+
+fn run_wasm(file: String, argv: Vector<String>) {
+  written := case write(file) {
+    .Some(written) => written,
+    .None => proc.exit(1),
+  }
+  exit_code := proc.run_wasm(written.wasm, argv, written.project_root)
+
+  if exit_code != 0 {
+    proc.exit(exit_code)
+  }
+}
+
+type Written = .{ wasm: Vector<Byte>, project_root: String }
+
+// While the program runs, the compiler keeps nothing else of it.
+fn write(file: String) Written? {
+  program := try linked(fn() { about_to_run(pipeline.compile_entry_path(file)) })
+  .Some(.{ wasm: program.emit_wasm(), project_root: program.project_root })
+}

@@ -1,0 +1,1350 @@
+//! Core IR → ANF IR lowering pass.
+//!
+//! Transforms block-structured Core IR into flat let-chains (ANF) where
+//! every intermediate computation is bound to a named local.
+//!
+//! Uses an explicit let-accumulator pattern: bindings are collected into
+//! a Vector<LetBinding>, then wrapped around a tail expression via build_lets.
+
+use compiler.parts
+use lib.source.span
+use lib.source.span.{Span}
+
+use .anf.{
+  AnfExpr, AnfFunctionDef, AnfMatchArm, AnfModule, AnfOp, Atom, FieldAtom, IndexKind, OpKind,
+}
+use .core_fold.{fold_children, fold_let_chain}
+use .core_ir.{CoreExpr, CoreModule, CorePattern, FunctionDef, LocalId}
+use .internal_error.{unexpected_program_message}
+use .mono_type.{MonoType, TypeId}
+
+// ── State ───────────────────────────────────────────────────────────
+// `assigned` lists every variable assigned so far, oldest first, and `calls` counts the
+// calls. `unstable` holds the globals that other code can assign during a call.
+type LowerState = .{
+  next_temp: Int,
+  op_result_mono: Dict<Int, MonoType>,
+  assigned: Vector<Atom>,
+  calls: Int,
+  unstable: Dict<Int, Bool>,
+}
+
+type FreshResult = .{ local: LocalId, state: LowerState }
+
+fn fresh(state: LowerState) FreshResult {
+  id := state.next_temp
+  state.next_temp = id + 1
+  .{ local: .{ id }, state }
+}
+
+// ── Let accumulator ─────────────────────────────────────────────────
+type LetBinding = .{ local: LocalId, op: AnfOp, span: Span }
+
+type IfFrame = .{
+  condition: Atom,
+  then_expr: AnfExpr,
+  then_ends: Bool,
+  accum: Vector<LetBinding>,
+  ty: MonoType,
+}
+
+fn build_lets(accum: Vector<LetBinding>, tail: AnfExpr) AnfExpr {
+  result := tail
+  i := accum.len() - 1
+
+  for i >= 0 {
+    b := accum[i]
+    result = .Let(b.local, b.op, b.span, result)
+    i = .dec()
+  }
+
+  result
+}
+
+type PushResult = .{ accum: Vector<LetBinding>, state: LowerState }
+
+fn push_accum(
+  accum: Vector<LetBinding>,
+  state: LowerState,
+  local: LocalId,
+  op: AnfOp,
+  ty: MonoType,
+  span: Span,
+) PushResult {
+  state.op_result_mono[local.id] = ty
+  .{ accum: accum.append(.{ local, op, span }), state }
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────
+fn op_kind_from(ty: MonoType) OpKind {
+  case ty {
+    .Int => .Int,
+    .Byte => .Int,
+    .Float => .Float,
+    .Bool => .Bool,
+    .String => .Str,
+    // Monomorphization turned `==` of these into a call. What is left as an operation asks
+    // whether both sides are the same reference.
+    .Named(_, _) => .Ref,
+    .Vector(_) => .Ref,
+    .Dict(_, _) => .Ref,
+    .Optional(_) => .Ref,
+    .Result(_, _) => .Ref,
+    _ => error(
+      unexpected_program_message(
+        "ANF lowering",
+        "op_kind_from: unexpected type ${ty.ty_to_string()}",
+      ),
+    ),
+  }
+}
+
+fn index_kind_from(ty: MonoType) IndexKind {
+  case ty {
+    .Vector(_) => .Array,
+    .Dict(_, _) => .Dict,
+    .String => .Str,
+    _ => error(
+      unexpected_program_message(
+        "ANF lowering",
+        "index_kind_from: unexpected type ${ty.ty_to_string()}",
+      ),
+    ),
+  }
+}
+
+fn type_id_from(ty: MonoType) TypeId {
+  case ty {
+    .Named(tid, _) => tid,
+    _ => error(unexpected_program_message("ANF lowering", "type_id_from: expected Named type")),
+  }
+}
+
+// ── max_local_id ────────────────────────────────────────────────────
+fn max_local_id_in_func(func: FunctionDef) Int {
+  max := 0
+
+  for p in func.params {
+    if p.local.id > max {
+      max = p.local.id
+    }
+  }
+
+  max_local_id_in_expr(func.body, max)
+}
+
+fn max_local_id_in_expr(expr: CoreExpr, max: Int) Int {
+  m := max
+  stack: Vector<CoreExpr> = [expr]
+
+  for stack.len() > 0 {
+    cur := stack[stack.len() - 1]
+    stack = .drop_last()
+
+    case cur.kind {
+      .Local(id) => if id.id > m {
+        m = id.id
+      },
+      .GlobalLocal(id) => if id.id > m {
+        m = id.id
+      },
+      .Let(local, value, body) => {
+        if local.id > m {
+          m = local.id
+        }
+        stack = push_core_expr(stack, body)
+        stack = push_core_expr(stack, value)
+      },
+      .Assign(local, value) => {
+        if local.id > m {
+          m = local.id
+        }
+        stack = push_core_expr(stack, value)
+      },
+      .GlobalSet(gid, value) => {
+        if gid.id > m {
+          m = gid.id
+        }
+        stack = push_core_expr(stack, value)
+      },
+      .MakeClosure(_, free_vars) => {
+        for v in free_vars {
+          if v.id > m {
+            m = v.id
+          }
+        }
+      },
+      .BinOp(_, left, right) => {
+        stack = push_core_expr(stack, right)
+        stack = push_core_expr(stack, left)
+      },
+      .UnOp(_, inner) => stack = push_core_expr(stack, inner),
+      .Call(callee, args) => {
+        stack = push_core_exprs_reverse(stack, args)
+        stack = push_core_expr(stack, callee)
+      },
+      .ContractCall(_, _, receiver, args) => {
+        stack = push_core_exprs_reverse(stack, args)
+        stack = push_core_expr(stack, receiver)
+      },
+      .If(cond_e, then_e, else_e) => {
+        stack = push_core_expr(stack, else_e)
+        stack = push_core_expr(stack, then_e)
+        stack = push_core_expr(stack, cond_e)
+      },
+      .Match(scrutinee, arms) => {
+        i := arms.len() - 1
+        for i >= 0 {
+          m = max_local_id_in_pattern(arms[i].pattern, m)
+          stack = push_core_expr(stack, arms[i].body)
+          i = .dec()
+        }
+        stack = push_core_expr(stack, scrutinee)
+      },
+      .Loop(body) => stack = push_core_expr(stack, body),
+      .Break(val) => case val {
+        .Some(v) => stack = push_core_expr(stack, v),
+        .None => {},
+      },
+      .Return(val) => case val {
+        .Some(v) => stack = push_core_expr(stack, v),
+        .None => {},
+      },
+      .Record(_, fields) => {
+        i := fields.len() - 1
+        for i >= 0 {
+          stack = push_core_expr(stack, fields[i].value)
+          i = .dec()
+        }
+      },
+      .RecordGet(target, _) => stack = push_core_expr(stack, target),
+      .RecordUpdate(base, _, value) => {
+        stack = push_core_expr(stack, value)
+        stack = push_core_expr(stack, base)
+      },
+      .Variant(_, _, args) => stack = push_core_exprs_reverse(stack, args),
+      .ArrayLit(elements) => stack = push_core_exprs_reverse(stack, elements),
+      .Index(base, index) => {
+        stack = push_core_expr(stack, index)
+        stack = push_core_expr(stack, base)
+      },
+      .Defer(inner) => stack = push_core_expr(stack, inner),
+      .LitInt(_) => {},
+      .LitFloat(_) => {},
+      .LitBool(_) => {},
+      .LitStr(_) => {},
+      .LitVoid => {},
+      .GlobalFunc(_) => {},
+      .Continue => {},
+    }
+  }
+
+  m
+}
+
+fn push_core_expr(stack: Vector<CoreExpr>, expr: CoreExpr) Vector<CoreExpr> {
+  stack.append(expr)
+}
+
+fn push_core_exprs_reverse(stack: Vector<CoreExpr>, exprs: Vector<CoreExpr>) Vector<CoreExpr> {
+  out := stack
+  i := exprs.len() - 1
+
+  for i >= 0 {
+    out = push_core_expr(out, exprs[i])
+    i = .dec()
+  }
+
+  out
+}
+
+fn max_local_id_in_pattern(pattern: CorePattern, max: Int) Int {
+  case pattern {
+    .Var(id) => if id.id > max {
+      id.id
+    } else {
+      max
+    },
+    .Variant(_, _, fields) => {
+      m := max
+
+      for f in fields {
+        m = max_local_id_in_pattern(f, m)
+      }
+
+      m
+    },
+    .AnyOf(alternatives) => max_local_id_in_pattern(alternatives[0], max),
+    .Wildcard => max,
+    .LitInt(_) => max,
+    .LitBool(_) => max,
+    .LitStr(_) => max,
+  }
+}
+
+// ── Entry points ────────────────────────────────────────────────────
+// Collect module-global types keyed by their linked GlobalId, by walking every
+// function body for GlobalSet stores. After linking+monomorphization each
+// defined global has at least one store. All its stores have the variable's type, which
+// is concrete, so this is a complete, authoritative oracle for backend type resolution.
+// A store of a diverging value never happens, and says nothing about the type.
+fn collect_global_monos_expr(expr: CoreExpr, out: Dict<Int, MonoType>) Dict<Int, MonoType> {
+  cur := out
+  stack: Vector<CoreExpr> = [expr]
+
+  for stack.len() > 0 {
+    e := stack[stack.len() - 1]
+    stack = .drop_last()
+
+    case e.kind {
+      .GlobalSet(gid, value) => {
+        if value.ty != .Never {
+          cur[gid.id] = value.ty
+        }
+        stack = push_core_expr(stack, value)
+      },
+      .Let(_, value, body) => {
+        stack = push_core_expr(stack, body)
+        stack = push_core_expr(stack, value)
+      },
+      .Assign(_, value) => stack = push_core_expr(stack, value),
+      .BinOp(_, lhs, rhs) => {
+        stack = push_core_expr(stack, rhs)
+        stack = push_core_expr(stack, lhs)
+      },
+      .UnOp(_, inner) => stack = push_core_expr(stack, inner),
+      .Call(callee, args) => {
+        stack = push_core_exprs_reverse(stack, args)
+        stack = push_core_expr(stack, callee)
+      },
+      .ContractCall(_, _, recv, args) => {
+        stack = push_core_exprs_reverse(stack, args)
+        stack = push_core_expr(stack, recv)
+      },
+      .If(c, t, e2) => {
+        stack = push_core_expr(stack, e2)
+        stack = push_core_expr(stack, t)
+        stack = push_core_expr(stack, c)
+      },
+      .Match(scrut, arms) => {
+        i := arms.len() - 1
+        for i >= 0 {
+          stack = push_core_expr(stack, arms[i].body)
+          i = .dec()
+        }
+        stack = push_core_expr(stack, scrut)
+      },
+      .Loop(body) => stack = push_core_expr(stack, body),
+      .Break(opt) => case opt {
+        .Some(e2) => stack = push_core_expr(stack, e2),
+        .None => {},
+      },
+      .Return(opt) => case opt {
+        .Some(e2) => stack = push_core_expr(stack, e2),
+        .None => {},
+      },
+      .Defer(inner) => stack = push_core_expr(stack, inner),
+      .Record(_, fields) => {
+        i := fields.len() - 1
+        for i >= 0 {
+          stack = push_core_expr(stack, fields[i].value)
+          i = .dec()
+        }
+      },
+      .RecordGet(target, _) => stack = push_core_expr(stack, target),
+      .RecordUpdate(base, _, value) => {
+        stack = push_core_expr(stack, value)
+        stack = push_core_expr(stack, base)
+      },
+      .Variant(_, _, args) => stack = push_core_exprs_reverse(stack, args),
+      .ArrayLit(items) => stack = push_core_exprs_reverse(stack, items),
+      .Index(base, index) => {
+        stack = push_core_expr(stack, index)
+        stack = push_core_expr(stack, base)
+      },
+      _ => {},
+    }
+  }
+
+  cur
+}
+
+pub fn lower_module(module: CoreModule) AnfModule {
+  global_monos := parts.gather(
+    module.functions,
+    fn(functions) {
+      found: Dict<Int, MonoType> = Dict.new()
+      for func in functions {
+        found = collect_global_monos_expr(func.body, found)
+      }
+      found
+    },
+    fn(all, more) { all.merge(more) },
+  )
+
+  rebound := rebound_globals(module)
+
+  functions := parts.map(
+    module.functions,
+    fn(func) {
+      next_temp := max_local_id_in_func(func) + 1
+      state := LowerState.{
+        next_temp,
+        op_result_mono: Dict.new(),
+        assigned: [],
+        calls: 0,
+        // Only top-level code assigns globals, so none changes while it waits itself.
+        unstable: if func.is_init {
+          Dict.new()
+        } else {
+          rebound
+        },
+      }
+      result := lower_expr_top(func.body, state)
+      AnfFunctionDef.{
+        func_id: func.func_id,
+        name: func.name,
+        is_init: func.is_init,
+        params: func.params,
+        op_result_mono: result.state.op_result_mono,
+        body: result.expr,
+        return_ty: func.return_ty,
+      }
+    },
+  )
+
+  .{
+    functions,
+    init_func_id: module.init_func_id,
+    extern_imports: module.extern_imports,
+    global_monos,
+    global_names: module.global_names,
+    lib_exports: module.lib_exports,
+    switches: .AtWaits,
+  }
+}
+
+// The globals that top-level code stores to again after their definition.
+fn rebound_globals(module: CoreModule) Dict<Int, Bool> {
+  stores: Dict<Int, Int> = Dict.new()
+
+  for func in module.functions {
+    if func.is_init {
+      stores = count_global_stores(func.body, stores)
+    }
+  }
+
+  rebound: Dict<Int, Bool> = Dict.new()
+
+  for gid, count in stores {
+    if count > 1 {
+      rebound[gid] = true
+    }
+  }
+
+  rebound
+}
+
+fn count_global_stores(expr: CoreExpr, stores: Dict<Int, Int>) Dict<Int, Int> {
+  walk := fn(acc: Dict<Int, Int>, e: CoreExpr) { count_global_stores(e, acc) }
+
+  case expr.kind {
+    .Let(_, _, _) => fold_let_chain(expr, stores, walk),
+    .GlobalSet(gid, value) => {
+      stores[gid.id] = stores[gid.id].unwrap_or(0) + 1
+      walk(stores, value)
+    },
+    _ => fold_children(expr, stores, walk),
+  }
+}
+
+// ── lower_expr_top ──────────────────────────────────────────────────
+type ExprResult = .{ expr: AnfExpr, state: LowerState }
+
+// What an expression lowers to: the atom holding its value, after the bindings in
+// `accum`.
+//
+// If `ends` is true, control never gets past the expression, because it returns, breaks,
+// continues, or calls something that does not come back. There is no value then, and
+// `exit` is what the bindings lead to. Whatever would run next is unreachable, so the
+// caller drops it and passes the result on with `cut`. That holds in every position, and
+// is why an expression that never completes can stand in any of them.
+type Lowered = .{
+  atom: Atom,
+  exit: AnfExpr,
+  ends: Bool,
+  state: LowerState,
+  accum: Vector<LetBinding>,
+}
+
+fn completed(atom: Atom, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  .{ atom, exit: .Continue, ends: false, state, accum }
+}
+
+fn exited(exit: AnfExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  .{ atom: .ALitVoid, exit, ends: true, state, accum }
+}
+
+fn tail(r: Lowered) AnfExpr {
+  if r.ends {
+    r.exit
+  } else {
+    .Atom(r.atom)
+  }
+}
+
+// The result of an expression whose part `r` ends: `r`, and nothing after it. The checker
+// may have given `r` the type its position asked for. Its position is gone, so its result
+// becomes one that is never there.
+fn cut(r: Lowered) Lowered {
+  case r.exit {
+    .Atom(.ALocal(local)) => r.state.op_result_mono[local.id] = .Never,
+    _ => {},
+  }
+
+  r
+}
+
+// Bind the result of `op` to a new local. If the operation never completes, that local
+// is where the bindings lead to.
+fn bind_op(
+  state: LowerState,
+  accum: Vector<LetBinding>,
+  op: AnfOp,
+  ty: MonoType,
+  span: Span,
+  completes: Bool,
+) Lowered {
+  r := state.fresh()
+  pa := push_accum(accum, r.state, r.local, op, ty, span)
+  atom := Atom.ALocal(r.local)
+  .{ atom, exit: .Atom(atom), ends: !completes, state: pa.state, accum: pa.accum }
+}
+
+fn bind_value(state: LowerState, accum: Vector<LetBinding>, op: AnfOp, expr: CoreExpr) Lowered {
+  state.bind_op(accum, op, expr.ty, expr.span, expr.ty != .Never)
+}
+
+// Bind an operation that is run only for its effect.
+fn bind_effect(state: LowerState, accum: Vector<LetBinding>, op: AnfOp, span: Span) Lowered {
+  r := state.bind_op(accum, op, .Void, span, true)
+  r.atom = .ALitVoid
+  r
+}
+
+fn lower_expr_top(expr: CoreExpr, state: LowerState) ExprResult {
+  r := lower_expr(expr, state, [])
+  .{ expr: build_lets(r.accum, r.tail()), state: r.state }
+}
+
+// Atoms drop the CoreExpr type, so the Int/Byte distinction the checker made for
+// a contextual integer literal has to be captured in the atom itself.
+fn int_lit_atom(n: Int, ty: MonoType) Atom {
+  case ty {
+    .Byte => .ALitByte(n),
+    _ => .ALitInt(n),
+  }
+}
+
+// ── lower_expr ──────────────────────────────────────────────────────
+fn lower_expr(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  case expr.kind {
+    // ── Atoms ──
+    .LitInt(n) => completed(int_lit_atom(n, expr.ty), state, accum),
+    .LitFloat(v) => completed(.ALitFloat(v), state, accum),
+    .LitBool(b) => completed(.ALitBool(b), state, accum),
+    .LitStr(s) => completed(.ALitStr(s), state, accum),
+    .LitVoid => completed(.ALitVoid, state, accum),
+    .Local(id) => completed(.ALocal(id), state, accum),
+    .GlobalLocal(id) => completed(.AGlobalLocal(id), state, accum),
+    .GlobalFunc(id) => completed(.AGlobalFunc(id), state, accum),
+    .ContractCall(_, _, _, _) => error(
+      unexpected_program_message("ANF lowering", "unresolved contract call"),
+    ),
+    // ── Non-atomic ops ──
+    .MakeClosure(func_id, free_vars) => state.bind_value(
+      accum,
+      .AMakeClosure(func_id, free_vars),
+      expr,
+    ),
+    .BinOp(op, left, right) => {
+      ops := atomize_operands([left, right], state, accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      kind := op_kind_from(left.ty)
+      ops.bind(.ABinOp(op, ops.atoms[0], ops.atoms[1], kind), expr)
+    },
+    .UnOp(op, inner) => {
+      ia := atomize(inner, state, accum)
+
+      if ia.ends {
+        return ia.cut()
+      }
+
+      ia.state.bind_value(ia.accum, .AUnOp(op, ia.atom, op_kind_from(inner.ty)), expr)
+    },
+    .Call(callee, args) => {
+      ca := atomize(callee, state, accum)
+
+      if ca.ends {
+        return ca.cut()
+      }
+
+      evaluated := ca.state.moment()
+      ops := atomize_operands(args, ca.state, ca.accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      callee_atom := ca.atom
+
+      // The callee is an operand too, but nearly always a function that cannot change.
+      if ops.last.state.may_change_since(ca.atom, evaluated) {
+        ops.last = .copy_operand(ca.atom, callee.ty, callee.span, ca.accum.len())
+        callee_atom = ops.last.atom
+      }
+
+      ops.last.state.calls = .inc()
+      ops.bind(.ACall(callee_atom, ops.atoms), expr)
+    },
+    .Record(type_id, fields) => {
+      values := collect f in fields {
+        f.value
+      }
+      ops := atomize_operands(values, state, accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      field_atoms := collect f, i in fields {
+        FieldAtom.{ field: f.field, value: ops.atoms[i] }
+      }
+      ops.bind(.ARecord(type_id, field_atoms), expr)
+    },
+    .RecordGet(target, field) => {
+      ta := atomize(target, state, accum)
+
+      if ta.ends {
+        return ta.cut()
+      }
+
+      ta.state.bind_value(ta.accum, .ARecordGet(ta.atom, field, type_id_from(target.ty)), expr)
+    },
+    .RecordUpdate(base, field, value) => {
+      ops := atomize_operands([base, value], state, accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      tid := type_id_from(base.ty)
+      ops.bind(.ARecordUpdate(ops.atoms[0], field, ops.atoms[1], tid), expr)
+    },
+    .Variant(type_id, variant, args) => {
+      ops := atomize_operands(args, state, accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      ops.bind(.AVariant(type_id, variant, ops.atoms), expr)
+    },
+    .ArrayLit(elements) => {
+      ops := atomize_operands(elements, state, accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      ops.bind(.AArrayLit(ops.atoms), expr)
+    },
+    .Index(base, index) => {
+      ops := atomize_operands([base, index], state, accum)
+
+      if ops.last.ends {
+        return ops.last.cut()
+      }
+
+      kind := index_kind_from(base.ty)
+      ops.bind(.AIndex(ops.atoms[0], ops.atoms[1], kind, expr.ty), expr)
+    },
+    // ── Defer ──
+    .Defer(inner) => {
+      inner_r := lower_expr_top(inner, state)
+      inner_r.state.bind_effect(accum, .ADefer(inner_r.expr), expr.span)
+    },
+    // ── Assign ──
+    .Assign(local, value) => {
+      va := atomize(value, state, accum)
+
+      if va.ends {
+        return va.cut()
+      }
+
+      va.state.op_result_mono[local.id] = value.ty
+      va.state.assigned = .append(.ALocal(local))
+      va.state.bind_effect(va.accum, .AAssign(local, va.atom), expr.span)
+    },
+    .GlobalSet(gid, value) => {
+      va := atomize(value, state, accum)
+
+      if va.ends {
+        return va.cut()
+      }
+
+      va.state.assigned = .append(.AGlobalLocal(gid))
+      va.state.bind_effect(va.accum, .AGlobalSet(gid, va.atom), expr.span)
+    },
+    // ── Let ──
+    .Let(_, _, _) => lower_let_spine(expr, state, accum),
+    // ── Control flow ──
+    .If(_, _, _) => lower_if_else_spine(expr, state, accum),
+    .Match(scrutinee, arms) => {
+      sa := atomize(scrutinee, state, accum)
+
+      if sa.ends {
+        return sa.cut()
+      }
+
+      cur_state := sa.state
+      anf_arms: Vector<AnfMatchArm> = []
+      completes := arms.len() == 0
+
+      for arm in arms {
+        arm_r := lower_expr(arm.body, cur_state, [])
+        anf_arms = .append(
+          AnfMatchArm.{ pattern: arm.pattern, body: build_lets(arm_r.accum, arm_r.tail()) },
+        )
+        completes = completes or !arm_r.ends
+        cur_state = arm_r.state
+      }
+
+      cur_state.bind_op(
+        sa.accum,
+        .AMatch(sa.atom, anf_arms),
+        expr.ty,
+        expr.span,
+        completes and expr.ty != .Never,
+      )
+    },
+    .Loop(body) => {
+      body_r := lower_expr_top(body, state)
+      body_r.state.bind_value(accum, .ALoop(body_r.expr), expr)
+    },
+    // ── Terminals ──
+    .Break(val) => case val {
+      .Some(v) => {
+        va := atomize(v, state, accum)
+
+        if va.ends {
+          return va.cut()
+        }
+
+        exited(.Break(.Some(va.atom)), va.state, va.accum)
+      },
+      .None => exited(.Break(.None), state, accum),
+    },
+    .Continue => exited(.Continue, state, accum),
+    .Return(val) => case val {
+      .Some(v) => lower_return_operand(v, state, accum),
+      .None => exited(.Return(.None), state, accum),
+    },
+  }
+}
+
+// `return operand`. The operation that ends the operand is returned directly, without a
+// copy of its result between, so that the emitter can see a call there as the last step.
+// That is also why an operand without a value, as in `return log(x)`, or one that never
+// completes is named like any other: `return log(x)` gives up the frame of the function,
+// while `log(x)` and a bare `return` after it do not.
+fn lower_return_operand(operand: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  r := lower_expr(operand, state, accum)
+
+  if r.ends {
+    r = .cut()
+    case r.exit {
+      .Atom(last) => r.exit = .Return(.Some(last)),
+      _ => {},
+    }
+    return r
+  }
+
+  result: Atom? = case r.atom {
+    .ALitVoid => .None,
+    atom => .Some(atom),
+  }
+  exited(.Return(result), r.state, r.accum)
+}
+
+fn lower_let_spine(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  cur_expr := expr
+  cur_state := state
+  cur_accum := accum
+  done := false
+
+  for !done {
+    case cur_expr.kind {
+      .Let(orig_local, value, body) => {
+        vr := lower_expr(value, cur_state, cur_accum)
+
+        if vr.ends {
+          return vr.cut()
+        }
+
+        pa := push_accum(vr.accum, vr.state, orig_local, .AInit(vr.atom), value.ty, value.span)
+        cur_state = pa.state
+        cur_accum = pa.accum
+        cur_expr = body
+      },
+      _ => done = true,
+    }
+  }
+
+  lower_expr(cur_expr, cur_state, cur_accum)
+}
+
+fn lower_if_else_spine(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  frames: Vector<IfFrame> = []
+  cur_expr := expr
+  cur_state := state
+  cur_accum := accum
+  cur := completed(.ALitVoid, state, [])
+  done := false
+
+  for !done {
+    case cur_expr.kind {
+      .If(cond_e, then_e, else_e) => {
+        ca := atomize(cond_e, cur_state, cur_accum)
+
+        if ca.ends {
+          if frames.len() == 0 {
+            return ca.cut()
+          }
+
+          cur = ca.cut()
+          done = true
+        } else {
+          then_r := lower_expr(then_e, ca.state, [])
+          frames = .append(
+            .{
+              condition: ca.atom,
+              then_expr: build_lets(then_r.accum, then_r.tail()),
+              then_ends: then_r.ends,
+              accum: ca.accum,
+              ty: cur_expr.ty,
+            },
+          )
+          cur_state = then_r.state
+          cur_accum = []
+          cur_expr = else_e
+        }
+      },
+      _ => {
+        cur = lower_expr(cur_expr, cur_state, [])
+        done = true
+      },
+    }
+  }
+
+  // Nested ifs, from the last one out. Each is the else branch of the one before it.
+  for i in 0..frames.len() {
+    frame := frames[frames.len() - 1 - i]
+    cur = cur.state.bind_op(
+      frame.accum,
+      .AIf(frame.condition, frame.then_expr, build_lets(cur.accum, cur.tail())),
+      frame.ty,
+      expr.span,
+      !(frame.then_ends and cur.ends) and frame.ty != .Never,
+    )
+  }
+
+  cur
+}
+
+// ── Operands ────────────────────────────────────────────────────────
+// The operands of one operation, and the result of the last one that was evaluated. If
+// that one ends, the operation and any later operands are never reached.
+type OperandsResult = .{ atoms: Vector<Atom>, last: Lowered }
+
+fn bind(ops: OperandsResult, op: AnfOp, expr: CoreExpr) Lowered {
+  ops.last.state.bind_value(ops.last.accum, op, expr)
+}
+
+// An operand that names a variable: which one it is, the bindings in front of it, and
+// when it was evaluated.
+type VariableOperand = .{ index: Int, position: Int, evaluated: Moment }
+
+// A point in the evaluation order: how much was assigned and called before it.
+type Moment = .{ assigned: Int, calls: Int }
+
+fn moment(state: LowerState) Moment {
+  .{ assigned: state.assigned.len(), calls: state.calls }
+}
+
+// Atomize the operands of one operation from left to right.
+//
+// An operand that is a plain variable stays a reference to it, and the operation reads
+// that reference only after the later operands have run. If the variable may change in
+// one of them, the operand has to be a copy, bound where the operand is evaluated.
+fn atomize_operands(exprs: Vector<CoreExpr>, state: LowerState, accum: Vector<LetBinding>) OperandsResult {
+  ops := OperandsResult.{ atoms: [], last: completed(.ALitVoid, state, accum) }
+  variables: Vector<VariableOperand> = []
+
+  for e, index in exprs {
+    r := atomize(e, ops.last.state, ops.last.accum)
+    ops.last = r
+
+    if r.ends {
+      return ops
+    }
+
+    ops.atoms = .append(r.atom)
+
+    if index + 1 < exprs.len() and is_variable(r.atom) {
+      variables = .append(.{ index, position: r.accum.len(), evaluated: r.state.moment() })
+    }
+  }
+
+  // Last to first, so that inserting a copy keeps the earlier positions valid.
+  for i in 0..variables.len() {
+    v := variables[variables.len() - 1 - i]
+
+    if ops.last.state.may_change_since(ops.atoms[v.index], v.evaluated) {
+      e := exprs[v.index]
+      ops.last = .copy_operand(ops.atoms[v.index], e.ty, e.span, v.position)
+      ops.atoms[v.index] = ops.last.atom
+    }
+  }
+
+  ops
+}
+
+fn is_variable(atom: Atom) Bool {
+  case atom {
+    .ALocal(_) => true,
+    .AGlobalLocal(_) => true,
+    _ => false,
+  }
+}
+
+// Whether `variable` may have changed since `before`.
+//
+// This function's own assignments are in the log. An unstable global can also change
+// during any call: if this function runs in a task, the call may suspend it, and
+// top-level code goes on and assigns the global.
+fn may_change_since(state: LowerState, variable: Atom, before: Moment) Bool {
+  if state.calls > before.calls {
+    case variable {
+      .AGlobalLocal(gid) => if state.unstable.has(gid.id) {
+        return true
+      },
+      _ => {},
+    }
+  }
+
+  for i in before.assigned..state.assigned.len() {
+    if state.assigned[i] == variable {
+      return true
+    }
+  }
+
+  false
+}
+
+// Bind a copy of `atom` in front of the binding at `position`.
+fn copy_operand(r: Lowered, atom: Atom, ty: MonoType, span: Span, position: Int) Lowered {
+  f := r.state.fresh()
+  before := push_accum(r.accum.slice(0, position), f.state, f.local, .AInit(atom), ty, span)
+  completed(
+    .ALocal(f.local),
+    before.state,
+    before.accum.concat(r.accum.slice(position, r.accum.len())),
+  )
+}
+
+// ── atomize ─────────────────────────────────────────────────────────
+// Lower an operand. The value of a structural form gets a local of its own, so that the
+// operation using it does not depend on what the form's last expression was.
+fn atomize(expr: CoreExpr, state: LowerState, accum: Vector<LetBinding>) Lowered {
+  r := lower_expr(expr, state, accum)
+  structural := case expr.kind {
+    .If(_, _, _) => true,
+    .Match(_, _) => true,
+    .Loop(_) => true,
+    .Let(_, _, _) => true,
+    _ => false,
+  }
+
+  if r.ends or !structural {
+    return r
+  }
+
+  tmp := r.state.fresh()
+  pa := push_accum(r.accum, tmp.state, tmp.local, .AInit(r.atom), expr.ty, span.unknown())
+  completed(.ALocal(tmp.local), pa.state, pa.accum)
+}
+
+// ── Tests ───────────────────────────────────────────────────────────
+use @std.testing.assert
+
+use compiler.builtins.{make_builtin_registry}
+use compiler.checker
+use compiler.lower_core
+use compiler.monomorphize
+use compiler.one_field.{one_field_records}
+use compiler.parser
+use compiler.query.diag_render
+use compiler.resolver
+
+// ── Pipeline helpers ────────────────────────────────────────────────
+fn anf_src(src: String) Result<AnfModule, String> {
+  parsed := parser.parse(src, 0)
+
+  if parsed.diagnostics.len() > 0 {
+    return .Err("parse: ${diag_render.summary(parsed.diagnostics[0])}")
+  }
+
+  resolved := resolver.empty_env().resolve(parsed.value)
+
+  if resolved.diagnostics.len() > 0 {
+    return .Err("resolve: ${diag_render.summary(resolved.diagnostics[0])}")
+  }
+
+  check_result := checker.check(parsed.value, resolved.env, false)
+
+  if check_result.diagnostics.len() > 0 {
+    return .Err("check: ${diag_render.summary(check_result.diagnostics[0])}")
+  }
+
+  lr := lower_core.lower_module(parsed.value, check_result, make_builtin_registry())
+  mono := monomorphize.monomorphize(
+    lr.module,
+    make_builtin_registry(),
+    one_field_records(lr.module.type_env),
+  )
+  .Ok(lower_module(mono))
+}
+
+fn anf_body(src: String) Result<AnfExpr, String> {
+  module := try anf_src(src)
+
+  if module.functions.len() == 0 {
+    return .Err("no functions in module")
+  }
+
+  .Ok(module.functions[0].body)
+}
+
+fn anf_func(src: String) Result<AnfFunctionDef, String> {
+  module := try anf_src(src)
+
+  if module.functions.len() == 0 {
+    return .Err("no functions in module")
+  }
+
+  .Ok(module.functions[0])
+}
+
+// ── ANF structure helpers ───────────────────────────────────────────
+// Count Let nodes in the top-level chain (not descending into ops)
+fn count_lets(expr: AnfExpr) Int {
+  case expr {
+    .Let(_, _, _, body) => 1 + count_lets(body),
+    _ => 0,
+  }
+}
+
+// Get the tail of a let-chain
+fn tail_of(expr: AnfExpr) AnfExpr {
+  case expr {
+    .Let(_, _, _, body) => tail_of(body),
+    other => other,
+  }
+}
+
+// Get the Nth let binding's op (0-indexed)
+fn nth_op(expr: AnfExpr, n: Int) AnfOp? {
+  case expr {
+    .Let(_, op, _, body) => if n == 0 {
+      .Some(op)
+    } else {
+      nth_op(body, n - 1)
+    },
+    _ => .None,
+  }
+}
+
+// Check if any let-binding contains a specific op kind
+fn has_binop(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .ABinOp(_, _, _, _) => true,
+      _ => has_binop(body),
+    },
+    _ => false,
+  }
+}
+
+fn has_call(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .ACall(_, _) => true,
+      _ => has_call(body),
+    },
+    _ => false,
+  }
+}
+
+fn has_if(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .AIf(_, _, _) => true,
+      _ => has_if(body),
+    },
+    _ => false,
+  }
+}
+
+fn has_loop(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .ALoop(_) => true,
+      _ => has_loop(body),
+    },
+    _ => false,
+  }
+}
+
+fn has_init(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .AInit(_) => true,
+      _ => has_init(body),
+    },
+    _ => false,
+  }
+}
+
+fn has_assign(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .AAssign(_, _) => true,
+      _ => has_assign(body),
+    },
+    _ => false,
+  }
+}
+
+fn has_match(expr: AnfExpr) Bool {
+  case expr {
+    .Let(_, op, _, body) => case op {
+      .AMatch(_, _) => true,
+      _ => has_match(body),
+    },
+    _ => false,
+  }
+}
+
+test "literal int" {
+  body := try anf_body("fn f() Int { 42 }")
+
+  // Body should be just an atom: ALitInt(42)
+  case body {
+    .Atom(.ALitInt(n)) => try assert.equal(n, 42),
+    _ => try assert.fail("expected Atom(ALitInt(42)), got let-chain or other"),
+  }
+}
+
+test "literal byte" {
+  body := try anf_body("fn f() Byte { 42 }")
+
+  case body {
+    .Atom(.ALitByte(n)) => try assert.equal(n, 42),
+    _ => try assert.fail("expected Atom(ALitByte(42))"),
+  }
+}
+
+test "literal bool" {
+  body := try anf_body("fn f() Bool { true }")
+
+  case body {
+    .Atom(.ALitBool(b)) => try assert.equal(b, true),
+    _ => try assert.fail("expected Atom(ALitBool)"),
+  }
+}
+
+test "literal string" {
+  body := try anf_body("fn f() String { \"hi\" }")
+
+  case body {
+    .Atom(.ALitStr(s)) => try assert.equal(s, "hi"),
+    _ => try assert.fail("expected Atom(ALitStr)"),
+  }
+}
+
+test "literal void" {
+  body := try anf_body("fn f() Void { }")
+
+  case body {
+    .Atom(.ALitVoid) => {},
+    _ => try assert.fail("expected Atom(ALitVoid)"),
+  }
+}
+
+test "binop add" {
+  body := try anf_body("fn f() Int { 1 + 2 }")
+
+  // Should be: Let(tmp, ABinOp(Add, ALitInt(1), ALitInt(2), Int), Atom(ALocal(tmp)))
+  try assert.equal(count_lets(body), 1)
+  op := try nth_op(body, 0).ok_or("no op")
+
+  case op {
+    .ABinOp(binop, left, right, kind) => {
+      case binop {
+        .Add => {},
+        _ => try assert.fail("expected Add"),
+      }
+
+      case left {
+        .ALitInt(n) => try assert.equal(n, 1),
+        _ => try assert.fail("expected ALitInt(1)"),
+      }
+
+      case right {
+        .ALitInt(n) => try assert.equal(n, 2),
+        _ => try assert.fail("expected ALitInt(2)"),
+      }
+
+      case kind {
+        .Int => {},
+        _ => try assert.fail("expected Int kind"),
+      }
+    },
+    _ => try assert.fail("expected ABinOp"),
+  }
+}
+
+test "unop neg" {
+  body := try anf_body("fn f(n: Int) Int { -n }")
+  try assert.equal(count_lets(body), 1)
+  op := try nth_op(body, 0).ok_or("no op")
+
+  case op {
+    .AUnOp(unop, atom, kind) => {
+      case unop {
+        .Neg => {},
+        _ => try assert.fail("expected Neg"),
+      }
+
+      case kind {
+        .Int => {},
+        _ => try assert.fail("expected Int kind"),
+      }
+    },
+    _ => try assert.fail("expected AUnOp"),
+  }
+}
+
+test "call" {
+  module := try anf_src("fn g(x: Int) Int { x }\nfn f() Int { g(42) }")
+
+  // f is the second function (index 1)
+  body := module.functions[1].body
+  try assert.is_true(has_call(body))
+}
+
+test "array lit" {
+  body := try anf_body("fn f() Vector<Int> { [1, 2, 3] }")
+  op := try nth_op(body, 0).ok_or("no op")
+
+  case op {
+    .AArrayLit(elems) => try assert.equal(elems.len(), 3),
+    _ => try assert.fail("expected AArrayLit"),
+  }
+}
+
+test "nested binop" {
+  // (1 + 2) * 3 should produce two let-bindings
+  body := try anf_body("fn f() Int { (1 + 2) * 3 }")
+  try assert.equal(count_lets(body), 2)
+}
+
+test "if expr" {
+  body := try anf_body("fn f() Int { if true { 1 } else { 2 } }")
+  try assert.is_true(has_if(body))
+}
+
+test "return" {
+  body := try anf_body("fn f() Int { return 99 }")
+
+  // Should produce Return(Some(ALitInt(99)))
+  case body {
+    .Return(.Some(.ALitInt(n))) => try assert.equal(n, 99),
+    _ => try assert.fail("expected Return(Some(ALitInt(99)))"),
+  }
+}
+
+test "loop/break" {
+  src := "fn f() Void { for true { break } }"
+  body := try anf_body(src)
+  try assert.is_true(has_loop(body))
+}
+
+test "match" {
+  src := "type Opt = { A, B(Int) }\nfn f(x: Opt) Int { case x { .A => 0, .B(n) => n } }"
+  body := try anf_body(src)
+  try assert.is_true(has_match(body))
+}
+
+test "let binding" {
+  body := try anf_body("fn f() Int { x := 1 + 2\nx }")
+
+  // Should have: Let(tmp, ABinOp(Add,1,2,Int), Let(x, AInit(ALocal(tmp)), Atom(ALocal(x))))
+  try assert.is_true(has_init(body))
+  try assert.is_true(has_binop(body))
+
+  // Tail should be an Atom referencing the let-bound local
+  tail := tail_of(body)
+
+  case tail {
+    .Atom(.ALocal(_)) => {},
+    _ => try assert.fail("expected Atom(ALocal) tail"),
+  }
+}
+
+test "let chain" {
+  body := try anf_body("fn f() Int { x := 1\ny := 2\nx + y }")
+
+  // 2 inits + 1 binop = at least 3 let-bindings
+  try assert.is_true(count_lets(body) >= 3)
+}
+
+test "assign" {
+  src := "fn f() Int {\n  x := 1\n  x = 2\n  x\n}"
+  body := try anf_body(src)
+  try assert.is_true(has_assign(body))
+}
+
+test "let terminal value" {
+  // When Let value diverges, body is unreachable
+  src := "fn f() Int { x := { return 1 }\nx }"
+  body := try anf_body(src)
+
+  // Should ultimately produce a Return, not reference x
+  case tail_of(body) {
+    .Return(_) => {},
+    _ => try assert.fail("expected terminal Return when let value diverges"),
+  }
+}
+
+test "op_result_mono populated" {
+  fdef := try anf_func("fn f() Int { 1 + 2 }")
+
+  // The ABinOp's temp should have an entry in op_result_mono
+  try assert.is_true(fdef.op_result_mono.len() > 0)
+}
