@@ -27,8 +27,28 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-26.04
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # Keep the workflow and the documentation checks on prose changes.
+      # A PR checkout is a merge with the base as its first parent. Unknown
+      # bases (including new branches) and manual runs get every check.
+      - name: Check for documentation-only changes
+        id: scope
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . \
+               ':(exclude)README.md' ':(exclude)AGENTS.md' ':(exclude)docs/*.md' \
+               ':(exclude)tools/build/npm/README.md' ':(exclude).superpowers/*.md'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Cache the built compiler
         id: compiler-cache
@@ -96,11 +116,17 @@ jobs:
           touch target/boot.wasm
           touch target/twk target/renderer.wasm
 
+      - name: Check documentation
+        if: needs.build.outputs.docs_only == 'true'
+        run: make test TEST=docs
+
       - name: Run the default tests
+        if: needs.build.outputs.docs_only != 'true'
         run: make test
 
   native:
     needs: build
+    if: needs.build.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
