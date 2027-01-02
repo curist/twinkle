@@ -1013,6 +1013,11 @@ TW_MATH(sin)
 TW_MATH(sinh)
 TW_MATH(tan)
 TW_MATH(tanh)
+static double host_Math_abs(double x) { return fabs(x); }
+static double host_Math_ceil(double x) { return ceil(x); }
+static double host_Math_floor(double x) { return floor(x); }
+static double host_Math_sqrt(double x) { return sqrt(x); }
+static double host_Math_trunc(double x) { return trunc(x); }
 static double host_Math_atan2(double y, double x) { return atan2(y, x); }
 static double host_Math_hypot(double x, double y) { return hypot(x, y); }
 static double host_Math_fround(double x) { return (double)(float)x; }
@@ -1028,6 +1033,22 @@ static uint32_t tw_low_bits(double x) {
 static double host_Math_imul(double a, double b) {
   return (double)(int32_t)(tw_low_bits(a) * tw_low_bits(b));
 }
+static double host_Math_clz32(double x) {
+  uint32_t bits = tw_low_bits(x);
+  int zeros = 0;
+  for (uint32_t bit = 0x80000000u; bit != 0 && (bits & bit) == 0; bit >>= 1) zeros++;
+  return (double)zeros;
+}
+// Nearest integer, with a half toward +∞, and -0 for -0.5 and larger negative values that round to 0.
+static double host_Math_round(double x) {
+  if (x != x || isinf(x) || x == 0) return x;
+  double below = floor(x);
+  double rounded = x - below >= 0.5 ? below + 1 : below;
+  if (rounded == 0 && x < 0) return -0.0;
+  return rounded;
+}
+static double host_Math_min(double a, double b) { return tw_min(a, b); }
+static double host_Math_max(double a, double b) { return tw_max(a, b); }
 static double host_Math_random(void) {
   return (double)((uint64_t)host_twinkle_runtime_random_i64() >> 11) * 0x1p-53;
 }
