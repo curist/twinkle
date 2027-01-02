@@ -192,7 +192,10 @@ fn lower(m: AnfModule) Result<AnfModule, String> {
   .Ok(m)
 }
 
-fn build(known: cache.Store, helpers: String, expected: String) Result<cache.Store, String> {
+fn build(known: cache.Store, helpers: String, expected: String, args: Vector<String>) Result<
+  cache.Store,
+  String,
+> {
   root := "/strict_resource_trial"
   ov := overlay.empty()
   for name in ["input", "provider", "strict_helpers", "delivery"] {
@@ -215,7 +218,7 @@ fn build(known: cache.Store, helpers: String, expected: String) Result<cache.Sto
   lowered := try module_compiler
     .lower_and_keep(identity.from_path("${root}/input.tw"), state, .Wasm)
     .map_err(fn(_) {
-      "fixture compilation failed for ${expected}"
+      "fixture compilation failed for ${args} ${expected}"
     })
   forms := lowered.modules.compile_forms()
   a := forms.artifacts
@@ -239,7 +242,7 @@ fn build(known: cache.Store, helpers: String, expected: String) Result<cache.Sto
           m.functions = defer_elim.eliminate_defers(m.functions)
         }
         a.opt = dce_funcs.sweep_dead_functions(m)
-        if proc.run_wasm(programs.emit_wasm(a), ["strict"], "") != 0 {
+        if proc.run_wasm(programs.emit_wasm(a), args, "") != 0 {
           return .Err("guest failed")
         }
       }
@@ -250,7 +253,9 @@ fn build(known: cache.Store, helpers: String, expected: String) Result<cache.Sto
 
 fn run() Result<Void, String> {
   original := fs.read_text("experiments/resources/boot/strict_helpers.tw").unwrap()
-  store := try build(programs.prelude, original, "")
+  store := try build(programs.prelude, original, "", ["strict"])
+  retaining := original.replace("r.inspect()", "saved.set(fn() Void { r.probe() })\n  r.inspect()")
+  _ := try build(store, retaining, "", ["strict", "retain"])
   for (before, after, expected) in [
     (
       "r.inspect()",
@@ -299,7 +304,7 @@ fn run() Result<Void, String> {
       "strict_helpers::fresh factory must directly return provider acquisition",
     ),
   ] {
-    _ := try build(store, original.replace(before, after), expected)
+    _ := try build(store, original.replace(before, after), expected, ["strict"])
   }
   .Ok
 }

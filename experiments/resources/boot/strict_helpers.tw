@@ -6,6 +6,12 @@ pub fn fresh(n: Int) Region {
   provider.acquire(n)
 }
 
+saved := Cell.new(fn() Void { provider.note("empty ") })
+
+pub fn replay() {
+  saved.get()()
+}
+
 pub fn read(r: Region) {
   r.inspect()
 }

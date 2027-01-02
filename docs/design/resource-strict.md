@@ -175,3 +175,14 @@ helper to `if n > 0 { provider.acquire(n) } else { r }` failed at
 `strict_helpers::policy` with the same dying-local diagnostic as an
 unconditional direct acquisition. No implicit promotion out of an arm
 was needed.
+
+## Retention edit
+
+With the original query store, the driver edited only `read` to save
+`fn() Void { r.probe() }` in a module cell before inspecting its argument.
+Both versions passed the original lifetime assertions on both Wasm paths.
+After the caller exited, `replay()` changed from `empty` to `expired`.
+A guest argument selects the expected trace. The last reader captured
+the unnamed 7, which still closed at its original exit. Contrast the
+[unknown call](resource-permissive.md#change-only-the-imported-module)
+for a similar retention edit and the rejected closing callback above.

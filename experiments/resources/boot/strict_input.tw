@@ -1,4 +1,6 @@
 // Run through strict.tw only. The overlay supplies helpers and provider.
+use @std.proc
+
 use .delivery
 use .provider.{Region, acquire, expect, note}
 use .strict_helpers as helpers
@@ -86,3 +88,11 @@ branch(true)
 expect("+1 +3 read -3 -1 ")
 branch(false)
 expect("+2 +4 read -4 read -2 ")
+
+// No change to the calling code when read starts retaining its argument.
+helpers.replay()
+if proc.args().contains("retain") {
+  expect("expired ")
+} else {
+  expect("empty ")
+}
