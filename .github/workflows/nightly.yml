@@ -17,18 +17,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Cache the built compiler
+        id: compiler-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+            target/twk
+          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('boot/**/*.tw', 'tools/native/twinkle*', 'tools/npm/package.json', 'tools/seed.pin', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/generate_bridge_bytes.mjs', 'tools/js_runtime/*.mjs') }}
+
       - name: Set up the compiler that builds start from
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/seed
 
       - name: Set up Node
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 26
 
       - name: Set up the C compiler
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/c-compiler
 
       - name: Build the compiler
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
         run: make build
 
       - uses: actions/upload-artifact@v7
