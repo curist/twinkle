@@ -1,6 +1,6 @@
 # When an `Int` does not fit
 
-**Status:** a design, nothing is built.
+**Status:** decided and built on `int-overflow` (with `left-out-results`), always on, no flag; awaiting the merged cost table and merge into `no-deno`.
 
 **Decided** by the author: a result that does not fit always stops the program, in every build. **Everything else here is proposed,** and the
 [questions](#questions-for-the-author) at the end say what is open.
