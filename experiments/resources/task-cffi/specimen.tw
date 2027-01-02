@@ -1,0 +1,103 @@
+// Private native provider: opaque aliases share the checked raw pointer.
+use @std.buffer
+use @std.buffer.{Buffer}
+use @std.cffi.{Address}
+
+use .owner.{Owner}
+
+extern "c" c from "native/specimen.h" {
+  type Raw from "specimen"
+  fn open(mode: CInt, out value: Raw?) Int from "specimen_open"
+  fn data(value: Raw) Address from "specimen_data"
+  fn size(value: Raw) Int from "specimen_size"
+  fn bind(value: Raw, bytes: Buffer, length: CSize) from "specimen_bind"
+  fn checksum(value: Raw) Int from "specimen_checksum"
+  fn close(value: Raw) Int from "specimen_close"
+  fn live() Int from "specimen_live"
+  fn closed() Int from "specimen_closed"
+}
+
+pub opaque type Handle = .{ raw: Cell<Raw?>, retained: Cell<Buffer?> }
+
+pub fn live_count() Int {
+  c.live()
+}
+
+pub fn close_count() Int {
+  c.closed()
+}
+
+fn note(t: Cell<String>, event: String) Void {
+  t.update(fn(s) { s + event + " " })
+}
+
+fn release(h: Handle, t: Cell<String>) {
+  case h.raw.get() {
+    .None => {},
+    .Some(raw) => {
+      h.raw.set(.None)
+      final := raw.close()
+      note(t, "close:${final}")
+      case h.retained.get() {
+        .None => {},
+        .Some(b) => {
+          h.retained.set(.None)
+          b.free()
+          note(t, "free-buffer")
+        },
+      }
+    },
+  }
+}
+
+pub fn open(o: Owner, mode: Int, t: Cell<String>) Handle!String {
+  if !o.accepts() {
+    return .Err("sealed")
+  }
+  (status, out) := c.open(mode)
+  case out {
+    .None => .Err("no output:${status}"),
+    .Some(raw) => {
+      h := Handle.{ raw: Cell.new(.Some(raw)), retained: Cell.new(.None) }
+      if status != 0 {
+        note(t, "partial:${status}")
+        h.release(t)
+        return .Err("partial:${status}")
+      }
+
+      // Register before publication. If a registrar rejects, release ourselves.
+      case o.on_exit(fn() { h.release(t) }) {
+        .Err(e) => {
+          h.release(t)
+          .Err(e)
+        },
+        .Ok => {
+          note(t, "open")
+          .Ok(h)
+        },
+      }
+    },
+  }
+}
+
+pub fn copy(h: Handle) Vector<Byte>!String {
+  raw := try h.raw.get().ok_or("expired")
+  .Ok(raw.data().bytes(raw.size()))
+}
+
+pub fn bind_retained(h: Handle, bytes: Vector<Byte>, t: Cell<String>) Void!String {
+  raw := try h.raw.get().ok_or("expired")
+  if h.retained.get().is_some() {
+    return .Err("already bound")
+  }
+  b := buffer.from_bytes(bytes)
+  h.retained.set(.Some(b))
+  raw.bind(b, b.len())
+  note(t, "retain")
+  .Ok
+}
+
+pub fn checksum(h: Handle) Int!String {
+  raw := try h.raw.get().ok_or("expired")
+  .Ok(raw.checksum())
+}

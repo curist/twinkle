@@ -1,0 +1,139 @@
+use .render
+use .render.{Asset}
+use .task
+use .task.{TaskContext}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn rejected<T>(result: Result<T, String>, why: String) {
+  case result {
+    .Err(e) => check(e == why, e),
+    .Ok(_) => error("expected ${why}"),
+  }
+}
+
+fn accept_context(ctx: TaskContext) Void!String {
+  ctx.on_release(fn() {})
+}
+
+e := render.main_executor().unwrap()
+failed_window := task.try_run(fn(child) { e.trap_window_before_publication(child) })
+rejected(failed_window, "trap before window publication")
+check(render.stat(7) == 0, "unpublished window released")
+println("pre-registration: unpublished window closed on true main thread")
+saved: Cell<Asset?> = Cell.new(.None)
+log := Cell.new("")
+(root_context, stale_context, root_asset) := task.run(fn(root) {
+  ctx := e.open(root).unwrap()
+  common := ctx.texture(root, 0).unwrap()
+  check(ctx.busy_close_refused(), "cannot close context before assets")
+
+  // Actual typed completion handle, separate from result-independent registrar.
+  completion: Task<Int> = task.start(fn(child) Int {
+    _ := accept_context(child).unwrap()
+    a := ctx.texture(child, 1).unwrap()
+    saved.set(.Some(a))
+    42
+  })
+  check(completion.await() == 42, "typed completion")
+  check(!saved.get().unwrap().alive(), "completion means release finished")
+  check(ctx.live() == 1, "child release")
+
+  for i in 0..4 {
+    stale := task.run(fn(scene) {
+      a := ctx.texture(scene, i % 2).unwrap()
+      target := ctx.target(scene).unwrap()
+      for j in 0..3 {
+        _ := ctx.frame(common, a, target).unwrap()
+      }
+      a
+    })
+    check(!stale.alive(), "scene expired")
+    rejected(ctx.frame(common, stale, stale), "expired asset")
+    check(ctx.live() == 1, "scene cleanup")
+  }
+
+  // Register before FFI. C publishes into its registry, then Twinkle traps
+  // before constructing a managed handle. The registered token releases it.
+  before := render.stat(0)
+  failed := task.try_run(fn(child) { ctx.trap_before_publication(child) })
+  rejected(failed, "trap before publication")
+  check(ctx.live() == 1 and render.stat(0) == before + 1, "trap publication cleanup")
+  println("pre-registration: trap after C load reclaimed unpublished texture")
+
+  // A foreign partial error while root remains alive: one allocation, one
+  // eager release, then the hook is a no-op at eventual task completion.
+  partial_before := render.stat(0)
+  rejected(ctx.texture(root, 2), "asset failed")
+  check(ctx.live() == 1 and render.stat(0) == partial_before + 1, "partial eager cleanup")
+  check(render.stat(5) == 1, "real allocated-output failure")
+  println("partial output: eager release, later hook idempotent")
+
+  // Real missing-file case after prior child load and recoverable Result.
+  ordinary := task.run(fn(child) Asset!String {
+    _ := try ctx.texture(child, 0)
+    ctx.texture(child, -1)
+  })
+  rejected(ordinary, "asset failed")
+  check(ctx.live() == 1, "prior child resource released")
+
+  // A cleanup hook can trap; supervisor drains the remaining hooks anyway.
+  cleanup_failure := task.try_run(fn(child) {
+    a := ctx.texture(child, 0).unwrap()
+    saved.set(.Some(a))
+    _ := child
+      .on_release(fn() {
+        log.update(fn(old) { old + "before " })
+      })
+      .unwrap()
+    _ := child.on_release(fn() { error("release trapped") }).unwrap()
+    _ := child
+      .on_release(fn() {
+        log.update(fn(old) { old + "after " })
+      })
+      .unwrap()
+  })
+  rejected(cleanup_failure, "release trapped")
+  check(log.get() == "after before ", "LIFO cleanup trap isolation")
+  check(!saved.get().unwrap().alive() and ctx.live() == 1, "resource released after hook trap")
+  println("cleanup trap: after -> failure -> before -> native release")
+
+  // Explicit parent registrar allows a child to deliver a live resource.
+  delivered := task.run(fn(_) { ctx.texture(root, 1).unwrap() })
+  check(delivered.alive() and ctx.live() == 2, "explicit parent lifetime")
+
+  target := ctx.target(root).unwrap()
+  slot := ctx.slot(root).unwrap()
+  previous := slot.replace(1).unwrap()
+  rejected(slot.replace(-1), "asset failed")
+  check(previous.alive(), "old generation retained on failure")
+  for i in 0..4 {
+    old := slot.replace(i % 2).unwrap()
+    check(!previous.alive(), "generation changed")
+    _ := ctx.frame(common, old, target).unwrap()
+  }
+  stale_slot := slot.replace(1).unwrap()
+
+  // Even trapping after C commits replacement leaves old aliases invalid.
+  failed_replace := task.try_run(fn(_) { slot.trap_after_replace() })
+  rejected(failed_replace, "trap after replace")
+  check(!stale_slot.alive(), "native generation invalidated before Twinkle publication")
+  check(ctx.live() == 4, "slot retained one current asset")
+  println("replace: failed load keeps old; commit+trap invalidates stale alias")
+
+  (root, ctx, delivered)
+})
+rejected(accept_context(root_context), "sealed task")
+check(!root_asset.alive() and stale_context.live() == -1, "closed native context and root alias")
+rejected(task.run(fn(child) { stale_context.texture(child, 0) }), "asset failed")
+check(render.stat(6) == 0 and render.stat(7) == 0, "main executor closed all")
+check(render.stat(1) == 16, "actual drawn frames")
+check(render.stat(0) == 23, "exact asset releases")
+check(render.stat(2) == 5 and render.stat(5) == 1, "peak and partial")
+println("assets released=${render.stat(0)} frames=${render.stat(1)} peak=${render.stat(2)}")
+println("main-thread checks=${render.stat(4)} dispatched=${render.stat(3)}")
+println("all TaskContext/completion/Executor assertions passed")

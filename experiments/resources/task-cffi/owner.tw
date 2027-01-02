@@ -1,0 +1,31 @@
+// Experimental owner capability; each run corresponds to a real Task.
+// Only the caller/body pair uses these registration operations serially.
+// A production runtime would implement atomic register-or-reject and join.
+type Actions = Vector<fn() Void>
+
+pub opaque type Owner = .{ actions: Cell<Actions?> }
+
+pub fn accepts(o: Owner) Bool {
+  o.actions.get().is_some()
+}
+
+pub fn on_exit(o: Owner, release: fn() Void) Void!String {
+  entries := try o.actions.get().ok_or("sealed")
+  o.actions.set(.Some(entries.append(release)))
+  .Ok
+}
+
+// A supervisor must survive the task's trap to drain the actions.
+// Main is represented by a root invocation, not a production Task.current().
+pub fn run<T>(body: fn(Owner) T) T!String {
+  o := Owner.{ actions: Cell.new(.Some([])) }
+  result := Task.spawn(fn() { body(o) }).try_await()
+  entries := o.actions.get().unwrap()
+  o.actions.set(.None)
+  i := entries.len()
+  for i > 0 {
+    i = .dec()
+    entries[i]()
+  }
+  result
+}

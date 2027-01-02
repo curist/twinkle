@@ -1,0 +1,6 @@
+[project]
+name = "task_cffi"
+entries = ["main.tw"]
+
+[c]
+files = ["native/specimen.c"]

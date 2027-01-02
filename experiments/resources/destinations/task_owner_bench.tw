@@ -1,0 +1,131 @@
+// The same operations under a local callback, a raw Task, or an owned task.
+// No trace logging in timed bodies. Timings include the complete lifetime.
+use @std.buffer
+use @std.fs
+use @std.time
+
+use .scope
+use .task_owner
+use .task_owner.{Owner}
+
+type Register = fn(fn() Void) Void!String
+
+type Case = .{ name: String, count: Int, warm: Int, work: fn(Int) Int }
+
+fn buffer_work(register: Register, i: Int) Int {
+  b := buffer.new(64)
+  _ := register(fn() { b.free() }).unwrap()
+  b.set_byte(0, i % 251)
+  b.get_u8(0).to_int() + 1
+}
+
+fn file_work(register: Register, path: String) Int {
+  b := fs.read_buffer(path).unwrap()
+  _ := register(fn() { b.free() }).unwrap()
+
+  // Copy and validate the complete UTF-8 file; the result is ordinary data.
+  String.from_utf8(b.to_bytes()).unwrap().len()
+}
+
+fn repeat(work: fn(Int) Int, count: Int) Int {
+  sum := 0
+  for i in 0..count {
+    sum = sum + work(i)
+  }
+  sum
+}
+
+fn run_cases(root: Owner, path: String) {
+  cases: Vector<Case> = [
+    .{ name: "direct", count: 5000, warm: 500, work: fn(i) { i + 1 } },
+    .{
+      name: "scope-empty",
+      count: 5000,
+      warm: 500,
+      work: fn(i) {
+        scope.run(fn(_) { i + 1 })
+      },
+    },
+    .{
+      name: "raw-task-await",
+      count: 5000,
+      warm: 500,
+      work: fn(i) { Task.spawn(fn() { i + 1 }).await() },
+    },
+    .{
+      name: "raw-task-try-await",
+      count: 5000,
+      warm: 500,
+      work: fn(i) { Task.spawn(fn() { i + 1 }).try_await().unwrap() },
+    },
+    .{
+      name: "owned-task-empty",
+      count: 5000,
+      warm: 500,
+      work: fn(i) { root.run(fn(_) { i + 1 }).unwrap() },
+    },
+    .{
+      name: "scope-buffer",
+      count: 3000,
+      warm: 300,
+      work: fn(i) {
+        scope.run(fn(s) {
+          buffer_work(fn(release) { s.on_exit(release) }, i)
+        })
+      },
+    },
+    .{
+      name: "owned-task-buffer",
+      count: 3000,
+      warm: 300,
+      work: fn(i) { root
+        .run(fn(child) {
+          buffer_work(fn(release) { child.on_release(release) }, i)
+        })
+        .unwrap() },
+    },
+    .{
+      name: "scope-file",
+      count: 500,
+      warm: 50,
+      work: fn(_) {
+        scope.run(fn(s) {
+          file_work(fn(release) { s.on_exit(release) }, path)
+        })
+      },
+    },
+    .{
+      name: "owned-task-file",
+      count: 500,
+      warm: 50,
+      work: fn(_) { root
+        .run(fn(child) {
+          file_work(fn(release) { child.on_release(release) }, path)
+        })
+        .unwrap() },
+    },
+  ]
+
+  println("parallelism,${Task.parallelism()}")
+  println("case,round,operations,elapsed_ms,checksum")
+  for c in cases {
+    _ := repeat(c.work, c.warm)
+  }
+
+  // Rotate the order in successive rounds. A complete warmup precedes timing.
+  for round in 0..7 {
+    for j in 0..cases.len() {
+      c := cases[(round + j) % cases.len()]
+      start := time.now()
+      sum := repeat(c.work, c.count)
+      elapsed := time.now() - start
+      println("${c.name},${round},${c.count},${elapsed},${sum}")
+    }
+  }
+}
+
+dir := fs.make_temp_dir().unwrap()
+defer fs.remove_all(dir)
+path := "${dir}/warm-input.txt"
+fs.write_text(path, "0123456789abcdef".repeat(2048)).unwrap()
+task_owner.root(fn(root) { run_cases(root, path) }).unwrap()

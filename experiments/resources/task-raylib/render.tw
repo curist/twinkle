@@ -1,0 +1,153 @@
+// C owns the designated render executor. Current Twinkle owner prototype only
+// serially invokes this module; a Cell liveness check alone is not a race guard.
+use .owner.{Owner}
+
+extern "c" c from "native/render.h" {
+  type RawContext from "render"
+  type RawAsset from "asset"
+  fn open() RawContext? from "render_open"
+  fn texture(r: RawContext, shade: CInt) RawAsset? from "render_texture"
+  fn target(r: RawContext) RawAsset? from "render_target"
+  fn frame(r: RawContext, a: RawAsset, b: RawAsset, t: RawAsset) Int from "render_frame"
+  fn drop(r: RawContext, a: RawAsset) from "render_drop"
+  fn live(r: RawContext) Int from "render_live"
+  fn frames(r: RawContext) Int from "render_frames"
+  fn close(r: RawContext) Int from "render_close"
+  fn final_drops() Int from "render_final_drops"
+  fn final_frames() Int from "render_final_frames"
+  fn final_max_live() Int from "render_final_max_live"
+  fn final_dispatched() Int from "render_final_dispatched"
+}
+
+pub opaque type Context = .{ raw: Cell<RawContext?> }
+
+pub opaque type Asset = .{ context: Context, raw: Cell<RawAsset?> }
+
+pub opaque type Slot = .{ context: Context, current: Cell<Asset?>, active: Cell<Bool> }
+
+pub fn open(o: Owner) Context!String {
+  if !o.accepts() {
+    return .Err("sealed owner")
+  }
+  raw := try c.open().ok_or("window failed")
+  ctx := Context.{ raw: Cell.new(.Some(raw)) }
+  case o.on_exit(fn() {
+    if raw.close() != 0 {
+      error("context still has live assets")
+    }
+    ctx.raw.set(.None)
+  }) {
+    .Err(e) => {
+      _ := raw.close()
+      .Err(e)
+    },
+    .Ok => .Ok(ctx),
+  }
+}
+
+fn release(a: Asset) {
+  case a.raw.get() {
+    .None => {},
+    .Some(raw) => {
+      a.raw.set(.None)
+      ctx := a.context.raw.get().unwrap()
+      ctx.drop(raw)
+    },
+  }
+}
+
+fn make(ctx: Context, shade: Int, target: Bool) Asset!String {
+  raw := try ctx.raw.get().ok_or("expired context")
+  a := try (if target {
+    raw.target()
+  } else {
+    raw.texture(shade)
+  }).ok_or("asset failed")
+  .Ok(Asset.{ context: ctx, raw: Cell.new(.Some(a)) })
+}
+
+fn managed(o: Owner, ctx: Context, shade: Int, target: Bool) Asset!String {
+  if !o.accepts() {
+    return .Err("sealed owner")
+  }
+  a := try ctx.make(shade, target)
+  case o.on_exit(fn() { a.release() }) {
+    .Err(e) => {
+      a.release()
+      .Err(e)
+    },
+    .Ok => .Ok(a),
+  }
+}
+
+pub fn texture(ctx: Context, o: Owner, shade: Int) Asset!String {
+  managed(o, ctx, shade, false)
+}
+
+pub fn target(ctx: Context, o: Owner) Asset!String {
+  managed(o, ctx, 0, true)
+}
+
+pub fn alive(a: Asset) Bool {
+  a.raw.get().is_some()
+}
+
+pub fn live(ctx: Context) Int!String {
+  .Ok((try ctx.raw.get().ok_or("expired context")).live())
+}
+
+pub fn frames(ctx: Context) Int!String {
+  .Ok((try ctx.raw.get().ok_or("expired context")).frames())
+}
+
+pub fn frame(ctx: Context, a: Asset, b: Asset, t: Asset) Void!String {
+  r := try ctx.raw.get().ok_or("expired context")
+  one := try a.raw.get().ok_or("expired asset")
+  two := try b.raw.get().ok_or("expired asset")
+  target := try t.raw.get().ok_or("expired asset")
+  if r.frame(one, two, target) != 1 {
+    return .Err("wrong pixels")
+  }
+  .Ok
+}
+
+// Negative control, only while live assets exist. The actual native close must reject.
+pub fn busy_close_refused(ctx: Context) Bool {
+  raw := ctx.raw.get().unwrap()
+  raw.live() > 0 and raw.close() == 1
+}
+
+// The slot is a task-owned asset manager, not a second lifetime abstraction.
+// One hook owns only the current asset; replacing a texture eagerly drops the
+// old one after a successful new acquisition. Failed replacement preserves old.
+pub fn slot(ctx: Context, o: Owner) Slot!String {
+  s := Slot.{ context: ctx, current: Cell.new(.None), active: Cell.new(true) }
+  try o.on_exit(fn() {
+    s.active.set(false)
+    case s.current.get() {
+      .None => {},
+      .Some(a) => {
+        s.current.set(.None)
+        a.release()
+      },
+    }
+  })
+  .Ok(s)
+}
+
+pub fn replace(s: Slot, shade: Int) Asset!String {
+  if !s.active.get() {
+    return .Err("expired slot")
+  }
+  next := try s.context.make(shade, false)
+  case s.current.get() {
+    .None => {},
+    .Some(old) => old.release(),
+  }
+  s.current.set(.Some(next))
+  .Ok(next)
+}
+
+pub fn stats() (Int, Int, Int, Int) {
+  (c.final_drops(), c.final_frames(), c.final_max_live(), c.final_dispatched())
+}

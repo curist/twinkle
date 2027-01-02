@@ -1,0 +1,95 @@
+use .owner
+use .owner.{Owner}
+use .specimen
+use .specimen.{Handle}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn expect(t: Cell<String>, events: String) {
+  check(t.get() == events, t.get())
+  println(t.get())
+  t.set("")
+}
+
+fn rejected<T>(result: Result<T, String>, why: String) {
+  case result {
+    .Err(e) => check(e == why, e),
+    .Ok(_) => error("expected ${why}"),
+  }
+}
+
+fn helper(o: Owner, events: Cell<String>) Handle!String {
+  specimen.open(o, 0, events)
+}
+
+t := Cell.new("")
+bytes: Vector<Byte> = [65, 0, 66]
+bound: Vector<Byte> = [1, 2, 3]
+saved: Cell<Handle?> = Cell.new(.None)
+
+// Root task is the current owner; ordinary helper doesn't shorten lifetime.
+(root_owner, root_handle, child_handle, snapshot) := owner
+  .run(fn(root) {
+    parent := helper(root, t).unwrap()
+    alias := parent
+    check(alias.copy().unwrap() == bytes, "root helper still live")
+
+    // The child opens directly into the parent's registrar, not an ownership move.
+    delivered := owner.run(fn(_) { helper(root, t).unwrap() }).unwrap()
+    check(delivered.copy().unwrap() == bytes, "parent-owned delivery")
+    check(specimen.live_count() == 2, "root owns both handles")
+
+    // A joined child may use root's handle while root is still live.
+    read := Task.spawn(fn() { parent.copy().unwrap() }).await()
+    check(read == bytes, "child borrowed data")
+
+    // Child-owned handle is expired when its task completes; ordinary copied bytes survive.
+    (local, snapshot) := owner
+      .run(fn(child) {
+        h := helper(child, t).unwrap()
+        _ := h.bind_retained(bound, t).unwrap()
+        check(h.checksum().unwrap() == 6, "retained pointer still live")
+        (h, h.copy().unwrap())
+      })
+      .unwrap()
+    rejected(local.copy(), "expired")
+    check(snapshot == bytes, "copied bytes survived child")
+    check(specimen.live_count() == 2, "child release")
+    (root, parent, delivered, snapshot)
+  })
+  .unwrap()
+rejected(root_handle.copy(), "expired")
+rejected(child_handle.copy(), "expired")
+check(snapshot == bytes, "copy survived root")
+check(specimen.live_count() == 0 and specimen.close_count() == 3, "exact cleanup")
+expect(t, "open open open retain close:6 free-buffer close:0 close:0 ")
+rejected(specimen.open(root_owner, 0, t), "sealed")
+check(specimen.live_count() == 0 and specimen.close_count() == 3, "sealed owner did not call C")
+
+// An output parameter is not an ownership contract: on error C can hand over
+// a live allocation or no allocation. The provider must know which it owns.
+owner
+  .run(fn(o) {
+    rejected(specimen.open(o, 1, t), "partial:1")
+    rejected(specimen.open(o, 2, t), "no output:2")
+    check(specimen.live_count() == 0 and specimen.close_count() == 4, "partial cleanup")
+  })
+  .unwrap()
+expect(t, "partial:1 close:0 ")
+
+// A task failure after acquisition still releases native state.
+failed := owner.run(fn(o) Int {
+  h := helper(o, t).unwrap()
+  saved.set(.Some(h))
+  _ := h.bind_retained(bound, t).unwrap()
+  error("body trapped")
+})
+rejected(failed, "body trapped")
+rejected(saved.get().unwrap().copy(), "expired")
+check(specimen.live_count() == 0 and specimen.close_count() == 5, "trap cleanup")
+expect(t, "open retain close:6 free-buffer ")
+println("all native C FFI lifecycle assertions passed")

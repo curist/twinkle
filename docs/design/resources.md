@@ -1,9 +1,15 @@
-# Scoped resources
+# Scoped resource experiments
 
-**Scopes own resources. Values provide access.**
-Today [Buffer](buffer.md) remains manual. Only [defer](../spec.md#defer)
+**Current direction: [Task as the lifetime owner](task-lifecycle.md).**
+The explicit scopes and lexical proposals below are earlier experiments
+and comparison controls, not a recommendation to add a second lifetime
+abstraction. The current design also preserves [Buffer](buffer.md) unchanged,
+including manual lifetime management; no managed Buffer API is planned.
+
+**Earlier working principle: scopes own resources. Values provide access.**
+Today Buffer remains manual. Only [defer](../spec.md#defer)
 and the ordinary Twinkle examples linked below work without an experiment.
-This branch leaves production behavior unchanged.
+These experiments leave production behavior unchanged.
 
 ## For a Twinkle programmer
 
@@ -42,7 +48,15 @@ permission to add work and gives no guarantee about a returned handle.
 
 ## Where the investigation stands
 
-**Keep the acquisition trigger open.** Compare explicit scopes first
+**Prefer a task as the runtime-managed lifetime owner, not ownership in value semantics.**
+The [task-owned resources follow-up](task-owned-resources.md) explores
+the root task, task-local cleanup, supervised children and explicit
+parent registration, with a measured comparison to callback scopes.
+The [earlier resource/task lifetime spike](resource-task-lifetimes.md)
+demonstrated the supervision protocol with a separate explicit scope.
+The alternatives below preserve earlier comparisons as controls.
+
+**Earlier comparison: keep the acquisition trigger open.** Compare explicit scopes first
 given the preference for existing syntax. The real choice is whether
 readers should see each acquisition or see where a helper may register
 cleanup. The latter supports ordinary factories but hides how much work

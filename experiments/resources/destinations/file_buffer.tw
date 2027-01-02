@@ -1,0 +1,35 @@
+// Experiment: native-memory file contents, not an open OS file descriptor.
+// Single-task provider, with read-only access from joined children by convention.
+use @std.buffer.{Buffer}
+use @std.fs
+
+use .scope.{Scope}
+use .scratch.{log}
+
+pub opaque type FileBuffer = .{ raw: Cell<Buffer?> }
+
+pub fn open(s: Scope, path: String, label: String, events: Cell<String>) FileBuffer!String {
+  if !s.accepts() {
+    return .Err("sealed")
+  }
+  buf := try fs.read_buffer(path).map_err(fn(e) { e.to_string() })
+  log(events, "open-${label}")
+  file := FileBuffer.{ raw: Cell.new(.Some(buf)) }
+  release := fn() {
+    file.raw.set(.None)
+    buf.free()
+    log(events, "free-${label}")
+  }
+  case s.on_exit(release) {
+    .Ok(_) => .Ok(file),
+    .Err(e) => {
+      release()
+      .Err(e)
+    },
+  }
+}
+
+pub fn text(file: FileBuffer) String!String {
+  buf := try file.raw.get().ok_or("expired file buffer")
+  String.from_utf8(buf.to_bytes()).ok_or("invalid UTF-8")
+}
