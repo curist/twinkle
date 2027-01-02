@@ -6,8 +6,9 @@ Improve Twinkle's [direct native code generator](../plans/machine-code.md) on ar
 macOS. **Aim to beat LLVM `-O2` on execution time while keeping `twk run` fast.**
 Preserve the behavior of Twinkle programs.
 
-Choose where to start and how to work. You can question the current architecture,
-change representations, combine optimizations across passes, or build new tools.
+Choose where to start and how to work. The [compiler architecture itself](#experimenting-with-the-pipeline)
+is open to experiment. You can change representations, combine optimizations
+across passes, or build new tools.
 Look for advantages that follow from what Twinkle knows about a program.
 Implement promising ideas, check their effects and use the results to decide
 what to try next. Reconsider shared assumptions if different attempts keep
@@ -40,6 +41,47 @@ flaw in a model. Revise or discard the model if that happens. Record what change
 and compare competing candidates on the same basis. Avoid rebuilding or running
 the suite for each idea. Live profiling and benchmark runs are opt-in. When only
 estimates are available, label the result experimental and say what remains untested.
+
+## Experimenting with the pipeline
+
+Which facts does a rewrite need, and when is it cheapest to use them? An
+experiment can change the intermediate representation, the order of passes,
+which analyses they share, or how often they run. It can also change where
+the compiler spends its time, for example by doing more work on a function
+before deciding whether to inline it.
+
+One option is to borrow the small steps of a **nanopass** compiler. Give each
+rule a narrow job, an explicit precondition and a way to test it in isolation.
+Several rules can run during the same walk. For example, removing `x + 0`
+needs a constant, replacing signed `x / 8` with a shift needs proof that
+`x` is nonnegative, and reusing a load needs proof that the value is still
+available and the memory it read has not changed. The
+[SSA walk](../../src/compiler/codegen/native/known_values.tw) can maintain
+these facts once. A separate pass makes sense when an earlier rewrite exposes
+new information that the current walk cannot see.
+
+Here is one way to distinguish those effects.
+
+| Comparison | What it tests |
+| --- | --- |
+| Parent versus the same rules extracted into one shared walk | Cost of organizing the rules. If the selection and order are unchanged, compare generated code, symbols and trace information byte for byte. |
+| Turn one rule off and keep the others fixed | Where that rule helps, where it hurts and which later decisions depend on it. |
+| Run local simplifications before reuse, then try the reverse | Whether one exposes opportunities for the other. Record which form the inliner sees. |
+| Repeat the walk after dead code removal | Whether newly exposed work pays for rebuilding facts and visiting the remaining functions again. |
+
+For a separate walk, say which facts survive and which must be recomputed.
+In particular, an address into a movable object may be invalid after a
+collection point. Keep the checks for effects, overflow, traps and source
+traces. If an experiment replaces the record of omitted steps, describe
+which steps the checking evaluator can still verify.
+
+Measure the compiler and its output separately. For the same source, record
+backend time, total generation time, peak memory and time to first output.
+Then run the generated programs and compare checksums, per-case times and
+code size. Identical images give a useful estimate of timing noise. A smaller
+image alone says little about execution time. A switch in an experiment
+driver is enough to compare alternatives without adding a production CLI
+option.
 
 ## Performance goal
 

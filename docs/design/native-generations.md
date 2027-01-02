@@ -33,6 +33,15 @@ If the candidate loses, the next session still inherits the finding. For example
 knowing which programs got slower and where saves more work than a note saying
 that a particular optimization failed.
 
+For a [pipeline experiment](native-policies.md#experimenting-with-the-pipeline),
+the same commit can produce several candidates. Record the exact configuration
+alongside the commit for each one, including the parent used for comparison.
+For example, a first walk can simplify a function before the inliner decides
+whether to copy it into its callers. A second walk can reuse expressions in
+the functions left after inlining. Reversing those walks also changes the
+inliner's input. To attribute a difference to rule order alone, hold the
+inlining decisions fixed or compare the same saved SSA after inlining.
+
 ## What survives a session
 
 | What | Where to keep it | What the next agent gets |
@@ -129,6 +138,7 @@ filled in at handoff.
 Generation       [name]
 Started from     [commit]
 Candidates       [commits and their relationships]
+Pipeline         [when varied, rule sets in order, shared walks, analysis reuse and configuration commands]
 Comparison       [evaluator revision, inputs, target and commands]
 Evidence         [location, estimated and measured results kept separate]
 Correctness      [checks run, failures, reproducers and checks still pending]
