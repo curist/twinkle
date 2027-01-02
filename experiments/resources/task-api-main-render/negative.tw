@@ -1,0 +1,7 @@
+use .task
+use .task.{TaskContext}
+
+fn bad(ctx: TaskContext, completion: Task<Int>) {
+  _ := ctx.await()
+  _ := completion.on_release(fn() {})
+}

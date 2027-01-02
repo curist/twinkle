@@ -1,0 +1,101 @@
+// A task is the only lifetime owner visible to a client. This is an ordinary
+// library simulation: Owner explicitly stands for the current logical task.
+// Today's Task API has no current-task capability or runtime release hooks.
+// The internal Scope is reused but never exposed by this module.
+use .file_buffer
+use .file_buffer.{FileBuffer}
+use .scope
+use .scope.{Scope}
+use .scratch
+use .scratch.{Page}
+
+type Join = fn() String?
+
+pub opaque type Owner = .{ releases: Scope, accepting: Cell<Bool>, children: Cell<Vector<Join>> }
+
+pub fn accepts(owner: Owner) Bool {
+  owner.accepting.get() and owner.releases.accepts()
+}
+
+pub fn on_release(owner: Owner, action: fn() Void) Void!String {
+  if !owner.accepts() {
+    return .Err("task ended")
+  }
+  owner.releases.on_exit(action)
+}
+
+pub fn page(owner: Owner, n: Int, events: Cell<String>) Page!String {
+  if !owner.accepts() {
+    return .Err("task ended")
+  }
+  scratch.allocate(owner.releases, n, events)
+}
+
+pub fn open_file(owner: Owner, path: String, label: String, events: Cell<String>) FileBuffer!String {
+  if !owner.accepts() {
+    return .Err("task ended")
+  }
+  file_buffer.open(owner.releases, path, label, events)
+}
+
+// Parent runs the logical task's raw worker and survives its traps. The
+// returned result is not observed until children have been joined and the
+// logical owner's resources drained. A true runtime could avoid this wrapper.
+fn supervise<T>(body: fn(Owner) T) T!String {
+  scope.run(fn(s) T!String {
+    owner := Owner.{ releases: s, accepting: Cell.new(true), children: Cell.new([]) }
+    result := Task.spawn(fn() { body(owner) }).try_await()
+    owner.accepting.set(false)
+    first: String? = .None
+    for join in owner.children.get() {
+      failed := join()
+      if first.is_none() {
+        first = failed
+      }
+    }
+    case result {
+      .Err(e) => .Err(e),
+      .Ok(value) => case first {
+        .Some(e) => .Err(e),
+        .None => .Ok(value),
+      },
+    }
+  })
+}
+
+// Explicit stand-in for the proposed runtime-managed program entry.
+pub fn root<T>(entry: fn(Owner) T) T!String {
+  supervise(entry)
+}
+
+// A synchronous child task. Parent is paused until the child is completely
+// drained. No need to append it to the asynchronous join list in this model.
+pub fn run<T>(parent: Owner, body: fn(Owner) T) T!String {
+  if !parent.accepts() {
+    return .Err("task ended")
+  }
+  supervise(body)
+}
+
+// Asynchronous logical child: a raw task is its supervisor, which starts a
+// second raw task for the body. The extra task is an experiment cost, not a
+// requirement of the proposed runtime implementation.
+//
+// Only the body task (or a synchronous child while that body waits) may add
+// to the parent's registration/join lists. Concurrent writes to a parent's
+// owner from independent children are NOT safe or enforced by this library.
+pub fn spawn<T>(parent: Owner, body: fn(Owner) T) Task<T!String>!String {
+  if !parent.accepts() {
+    return .Err("task ended")
+  }
+  task := Task.spawn(fn() { supervise(body) })
+  join := fn() String? {
+    case task.try_await() {
+      .Ok(.Ok(_)) => .None,
+      .Ok(.Err(e)) => .Some(e),
+      .Err(e) => .Some(e),
+    }
+  }
+  parent.children.update(fn(old) { old.append(join) })
+  .Ok(task)
+}

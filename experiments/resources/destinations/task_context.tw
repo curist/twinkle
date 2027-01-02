@@ -1,0 +1,208 @@
+// Candidate API using today's runtime. TaskContext is result-independent.
+// Completion<T> exposes only a typed task result, not the context or its close
+// authority. An explicit callback parameter stands in for Task.current().
+//
+// This simulation schedules raw workers to recover traps, including one
+// worker per cleanup hook. It does not implement inline/same-thread recovery
+// or a runtime Executor. No production Task APIs are modified.
+pub type Stage = { Rejected, BodyTrap, CleanupReturned, CleanupTrap, SupervisorTrap }
+
+pub type Diagnostic = .{ label: String, stage: Stage, message: String }
+
+// A normal body result is retained for diagnosis when child or cleanup
+// failure makes the logical task fail. Never treat it as a successful return.
+pub type TaskFailure<T> = .{ body: T?, diagnostics: Vector<Diagnostic> }
+
+pub type Outcome<T> = Result<T, TaskFailure<T>>
+
+type Release = .{ label: String, call: fn() Void!String }
+
+type Join = fn() Vector<Diagnostic>
+
+type Pending = .{ releases: Vector<Release>, children: Vector<Join> }
+
+type Lifetime = { Open(Pending), Sealed(Pending), Closed }
+
+pub opaque type TaskContext = .{ state: Cell<Lifetime> }
+
+pub opaque type Completion<T> = .{ raw: Task<Outcome<T>> }
+
+fn diagnostic(label: String, stage: Stage, message: String) Diagnostic {
+  .{ label, stage, message }
+}
+
+fn denied<T>(message: String) Outcome<T> {
+  .Err(.{ body: .None, diagnostics: [diagnostic("task", .Rejected, message)] })
+}
+
+pub fn describe<T>(failure: TaskFailure<T>) String {
+  parts := failure.diagnostics.map(fn(d) {
+    kind := case d.stage {
+      .Rejected => "rejected",
+      .BodyTrap => "body trap",
+      .CleanupReturned => "cleanup error",
+      .CleanupTrap => "cleanup trap",
+      .SupervisorTrap => "supervisor trap",
+    }
+    "${d.label}: ${kind}: ${d.message}"
+  })
+  parts.join("; ")
+}
+
+// Formatting diagnostics does not require the arbitrary body value T to be
+// printable. This also allows unwrap on Outcome<opaque handle>.
+pub fn to_string<T>(failure: TaskFailure<T>) String {
+  failure.describe()
+}
+
+fn new_context() TaskContext {
+  .{ state: Cell.new(.Open(.{ releases: [], children: [] })) }
+}
+
+pub fn accepts(ctx: TaskContext) Bool {
+  case ctx.state.get() {
+    .Open(_) => true,
+    _ => false,
+  }
+}
+
+// Pure update callback: it may be retried by today's native Cell.update.
+// Its successful state is the registration acknowledgment. A racing seal
+// either includes this exact new release or rejects it; neither path runs
+// a provider action in the update callback.
+pub fn on_release(ctx: TaskContext, label: String, release: fn() Void!String) Void!String {
+  next := ctx.state.update(fn(old) Lifetime {
+    case old {
+      .Open(pending) => {
+        pending.releases = .append(.{ label, call: release })
+        .Open(pending)
+      },
+      _ => old,
+    }
+  })
+  case next {
+    .Open(_) => .Ok,
+    _ => .Err("task sealed"),
+  }
+}
+
+fn add_child(ctx: TaskContext, join: Join) Void!String {
+  next := ctx.state.update(fn(old) Lifetime {
+    case old {
+      .Open(pending) => {
+        pending.children = .append(join)
+        .Open(pending)
+      },
+      _ => old,
+    }
+  })
+  case next {
+    .Open(_) => .Ok,
+    _ => .Err("task sealed"),
+  }
+}
+
+fn seal(ctx: TaskContext) Pending {
+  next := ctx.state.update(fn(old) Lifetime {
+    case old {
+      .Open(pending) => .Sealed(pending),
+      _ => old,
+    }
+  })
+  case next {
+    .Sealed(pending) => {
+      // Only the private supervisor seals; other callers reject both states.
+      // A retained registrar does not keep the actions reachable afterward.
+      ctx.state.set(.Closed)
+      pending
+    },
+    _ => error("context sealed twice"),
+  }
+}
+
+fn supervise<T>(body: fn(TaskContext) T) Outcome<T> {
+  ctx := new_context()
+  ended := Task.spawn(fn() { body(ctx) }).try_await()
+  pending := seal(ctx)
+  diagnostics: Vector<Diagnostic> = []
+  returned: T? = case ended {
+    .Ok(value) => .Some(value),
+    .Err(e) => {
+      diagnostics = .append(diagnostic("task", .BodyTrap, e))
+      .None
+    },
+  }
+  for join in pending.children {
+    diagnostics = .concat(join())
+  }
+  for i in 0..pending.releases.len() {
+    release := pending.releases[pending.releases.len() - 1 - i]
+    case Task.spawn(release.call).try_await() {
+      .Ok(.Ok(_)) => {},
+      .Ok(.Err(e)) => diagnostics = .append(diagnostic(release.label, .CleanupReturned, e)),
+      .Err(e) => diagnostics = .append(diagnostic(release.label, .CleanupTrap, e)),
+    }
+  }
+  if diagnostics.is_empty() {
+    .Ok(returned.unwrap())
+  } else {
+    .Err(.{ body: returned, diagnostics })
+  }
+}
+
+pub fn root_try<T>(body: fn(TaskContext) T) Outcome<T> {
+  supervise(body)
+}
+
+// In this experiment the caller's own context is explicit and must actually
+// be its own. The caller pauses until the synchronous child drains.
+pub fn try_run<T>(parent: TaskContext, body: fn(TaskContext) T) Outcome<T> {
+  if !parent.accepts() {
+    return denied("task sealed")
+  }
+  supervise(body)
+}
+
+pub fn run<T>(parent: TaskContext, body: fn(TaskContext) T) T {
+  case parent.try_run(body) {
+    .Ok(v) => v,
+    .Err(failure) => error(failure.describe()),
+  }
+}
+
+pub fn try_await<T>(task: Completion<T>) Outcome<T> {
+  case task.raw.try_await() {
+    .Ok(outcome) => outcome,
+    .Err(e) => .Err(.{ body: .None, diagnostics: [diagnostic("supervisor", .SupervisorTrap, e)] }),
+  }
+}
+
+pub fn await<T>(task: Completion<T>) T {
+  case task.try_await() {
+    .Ok(v) => v,
+    .Err(failure) => error(failure.describe()),
+  }
+}
+
+// Reserve child membership before starting work: no child starts if the
+// parent's publication is rejected. A runtime must atomically start/publish
+// or abort this reservation even if the starting task traps. The prototype
+// cannot close that gap and tests spawning only from the parent's own body.
+pub fn spawn<T>(parent: TaskContext, label: String, body: fn(TaskContext) T) Completion<T>!String {
+  slot: Cell<Completion<T>?> = Cell.new(.None)
+  try parent.add_child(fn() Vector<Diagnostic> {
+    for slot.get().is_none() {
+      Task.yield()
+    }
+    case slot.get().unwrap().try_await() {
+      .Ok(_) => [],
+      .Err(failure) => failure.diagnostics.map(fn(d) {
+        d.label = "${label}/${d.label}"
+        d
+      }),
+    }
+  })
+  task := Completion.{ raw: Task.spawn(fn() { supervise(body) }) }
+  slot.set(.Some(task))
+  .Ok(task)
+}

@@ -1,0 +1,55 @@
+// Experiment, not a concurrent implementation of Scope. Only the body task
+// may register resources and spawn managed children. Children neither register
+// nor spawn, and may use read-only handles until they return. The protocol is
+// intentionally not enforced by this library; a runtime boundary would need to
+// make registration, sealing and joining safe for concurrent clients.
+use .scope
+use .scope.{Scope}
+
+type Join = fn() String?
+
+pub opaque type Garden = .{ registrar: Scope, accepting: Cell<Bool>, children: Cell<Vector<Join>> }
+
+pub fn resources(g: Garden) Scope {
+  g.registrar
+}
+
+pub fn spawn<T>(g: Garden, work: fn() T) Task<T>!String {
+  if !g.accepting.get() {
+    return .Err("sealed")
+  }
+  task := Task.spawn(work)
+  join := fn() String? {
+    case task.try_await() {
+      .Ok(_) => .None,
+      .Err(e) => .Some(e),
+    }
+  }
+  g.children.update(fn(old) { old.append(join) })
+  .Ok(task)
+}
+
+// Run the body as a task so a trap is observed by a surviving supervisor.
+// Join every registered child (including after a body/child failure), then
+// return from the scope callback to drain releases. No cancellation policy.
+pub fn run<T>(body: fn(Garden) T) T!String {
+  scope.run(fn(s) T!String {
+    g := Garden.{ registrar: s, accepting: Cell.new(true), children: Cell.new([]) }
+    result := Task.spawn(fn() { body(g) }).try_await()
+    g.accepting.set(false)
+    first: String? = .None
+    for join in g.children.get() {
+      failed := join()
+      if first.is_none() {
+        first = failed
+      }
+    }
+    case result {
+      .Err(e) => .Err(e),
+      .Ok(value) => case first {
+        .Some(e) => .Err(e),
+        .None => .Ok(value),
+      },
+    }
+  })
+}

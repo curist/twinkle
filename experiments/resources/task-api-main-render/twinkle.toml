@@ -1,0 +1,7 @@
+[project]
+name = "task_api_main_render"
+entries = ["main.tw"]
+
+[c]
+libraries = ["raylib"]
+files = ["native/main_executor.c"]

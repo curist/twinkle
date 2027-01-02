@@ -1,0 +1,273 @@
+// New discriminating cases against the candidate TaskContext API. Actual
+// SQLite, no production runtime/FFI changes or unsafe concurrent raw reads.
+use .context_sqlite
+use .context_sqlite.{Database, Transaction}
+use .scratch.{log}
+use .task_context
+use .task_context.{Stage, TaskContext}
+
+extern "c" c from "sqlite3.h" {
+  fn configure(option: CInt, value: CInt) Int from "sqlite3_config"
+  fn memory_used() Int from "sqlite3_memory_used"
+  fn threadsafe() Int from "sqlite3_threadsafe"
+}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn expect(t: Cell<String>, expected: String) {
+  check(t.get() == expected, t.get())
+  println(t.get())
+  t.set("")
+}
+
+fn count(db: Database, root: TaskContext, table: String) Int {
+  db
+    .with_statement(
+      root,
+      "select count(*) from ${table}",
+      "count",
+      fn(s) { Int.from_string((try s.next()).unwrap()).ok_or("not a count") },
+    )
+    .unwrap()
+}
+
+fn insert(tx: Transaction, id: Int, label: String) Void!String {
+  stmt := try tx.prepare("insert into items values (?)", label)
+  try stmt.bind(1, id)
+  stmt.done()
+}
+
+check(c.configure(9, 1) == 0 and c.threadsafe() == 1, "SQLite memory status and serialized build")
+t := Cell.new("")
+
+// Native open really takes place, but the sealed registrar rejects it.
+// Provider immediately rolls back acquisition, not a merely advisory check.
+expired := task_context.root_try(fn(ctx) { ctx }).unwrap()
+rejected := context_sqlite.open(expired, ":memory:", t)
+case rejected {
+  .Err(e) => check(e == "task sealed", e),
+  .Ok(_) => error("opened against expired task"),
+}
+check(c.memory_used() == 0, "rejected native acquisition released")
+expect(t, "open registration-rejected close ")
+
+// Deliberately wrong release order: SQLite refuses to close a connection
+// with a live dependent statement. The error is retained but not terminal
+// to the drain; finalize then successful retry disposes actual SQLite.
+busy := task_context.root_try(fn(ctx) { context_sqlite.busy_close_probe(ctx, t) })
+case busy {
+  .Err(f) => {
+    check(f.body == .Some(.Ok), "successful body retained")
+    check(
+      f.diagnostics.len() == 1 and f.diagnostics[0].stage == .CleanupReturned,
+      "typed busy close failure",
+    )
+    check(
+      f.diagnostics[0].label == "early-close" and f.diagnostics[0].message.contains("5"),
+      "SQLITE_BUSY",
+    )
+  },
+  .Ok(_) => error("busy close unnoticed"),
+}
+check(c.memory_used() == 0, "busy close retry released real native resources")
+expect(t, "prepare:busy-stmt close-code:5 finalize:busy-stmt close ")
+
+task_context
+  .root_try(fn(root) {
+    db := context_sqlite.open(root, ":memory:", t).unwrap()
+    _ := db.exec(root, "pragma foreign_keys=on", "foreign").unwrap()
+    _ := db.exec(root, "create table items(id integer primary key)", "schema").unwrap()
+    _ := db.exec(root, "create table parent(id integer primary key)", "parent").unwrap()
+    _ := db
+      .exec(
+        root,
+        "create table child(pid integer references parent(id) deferrable initially deferred)",
+        "child",
+      )
+      .unwrap()
+    expect(
+      t,
+      "open prepare:foreign finalize:foreign prepare:schema finalize:schema prepare:parent finalize:parent prepare:child finalize:child ",
+    )
+
+    _ := db.transaction(root, fn(_, tx) { insert(tx, 1, "committed") }).unwrap()
+    expect(t, "begin prepare:committed finalize:committed commit ")
+
+    // Normal callback error is separate from a trapped worker.
+    ordinary := db.transaction(
+      root,
+      fn(_, tx) Int!String {
+        try insert(tx, 2, "ordinary")
+        .Err("ordinary reject")
+      },
+    )
+    case ordinary {
+      .Err(.Returned(e)) => check(e == "ordinary reject", e),
+      _ => error("ordinary error misclassified"),
+    }
+    expect(t, "begin prepare:ordinary finalize:ordinary rollback ")
+
+    trapped := db.transaction(
+      root,
+      fn(_, tx) Int!String {
+        try insert(tx, 3, "trapped")
+        error("transaction trap")
+      },
+    )
+    case trapped {
+      .Err(.Worker(f)) => check(
+        f.body.is_none() and f.diagnostics[0].stage == .BodyTrap,
+        "task trap distinct",
+      ),
+      _ => error("body trap misclassified"),
+    }
+    expect(t, "begin prepare:trapped finalize:trapped rollback ")
+
+    // NEW: normal success plus two different cleanup failures is not a
+    // successful transaction. Later hooks, including actual SQLite finalize,
+    // still run before explicit rollback. No commit is attempted.
+    dirty := db.transaction(
+      root,
+      fn(child, tx) Int!String {
+        try child.on_release(
+          "oldest",
+          fn() Void!String {
+            log(t, "oldest")
+            .Ok
+          },
+        )
+        try insert(tx, 4, "dirty")
+        try child.on_release(
+          "returned",
+          fn() Void!String {
+            log(t, "cleanup-return")
+            .Err("simulated provider release failure")
+          },
+        )
+        try child.on_release(
+          "trapped",
+          fn() Void!String {
+            log(t, "cleanup-trap")
+            error("simulated provider trap")
+          },
+        )
+        .Ok(77)
+      },
+    )
+    case dirty {
+      .Err(.Worker(f)) => {
+        check(f.body == .Some(.Ok(77)), "normal callback result retained, not committed")
+        check(
+          f.diagnostics.map(fn(d) { d.stage }) == [Stage.CleanupTrap, Stage.CleanupReturned],
+          "all cleanup failures typed",
+        )
+        check(f.diagnostics[1].message == "simulated provider release failure", "returned failure")
+      },
+      _ => error("cleanup failures must prevent commit"),
+    }
+    expect(t, "begin prepare:dirty cleanup-trap cleanup-return finalize:dirty oldest rollback ")
+    check(count(db, root, "items") == 1, "no write committed on any failed child or hook")
+    expect(t, "prepare:count finalize:count ")
+
+    // Actual SQLite duplicate-step error is also reported by finalization.
+    // Preserve both the ordinary body's error and the returned cleanup error.
+    duplicate := db.transaction(root, fn(_, tx) { insert(tx, 1, "duplicate") })
+    case duplicate {
+      .Err(.Worker(f)) => {
+        case f.body {
+          .Some(.Err(e)) => check(e.contains("UNIQUE"), e),
+          _ => error("lost original step error"),
+        }
+        check(
+          f.diagnostics.len() == 1 and f.diagnostics[0].stage == .CleanupReturned,
+          "actual finalize error",
+        )
+        check(f.diagnostics[0].message == "sqlite finalize: 19", "SQLITE_CONSTRAINT finalize")
+      },
+      _ => error("step plus finalize failure lost"),
+    }
+    expect(t, "begin prepare:duplicate finalize-error:duplicate rollback ")
+
+    // Deferred FK error occurs at COMMIT after a clean child result. This is
+    // an explicit protocol failure, not a TaskFailure or release error.
+    commit := db.transaction(
+      root,
+      fn(_, tx) Void!String {
+        stmt := try tx.prepare("insert into child values(999)", "deferred")
+        stmt.done()
+      },
+    )
+    case commit {
+      .Err(.Sql(e)) => check(e.contains("FOREIGN KEY"), e),
+      _ => error("commit failure misclassified"),
+    }
+    expect(t, "begin prepare:deferred finalize:deferred commit-error rollback ")
+    check(count(db, root, "child") == 0, "failed commit rolled back")
+    expect(t, "prepare:count finalize:count ")
+
+    bad_prepare := db.transaction(
+      root,
+      fn(_, tx) Void!String {
+        try insert(tx, 5, "partial")
+        _ := try tx.prepare("select from", "bad")
+        .Ok
+      },
+    )
+    case bad_prepare {
+      .Err(.Returned(_)) => {},
+      _ => error("prepare failure must return normal body error"),
+    }
+    expect(t, "begin prepare:partial prepare-error:bad finalize:partial rollback ")
+
+    // Cached statement is root/connection-owned; a child lease resets even
+    // after trap. Checked stale handles don't extend underlying resource use.
+    sql := "select id from items where id=?"
+    (lease, first) := db
+      .with_cached_statement(
+        root,
+        sql,
+        fn(s) {
+          try s.bind(1, 1)
+          .Ok((s, (try s.next()).unwrap()))
+        },
+      )
+      .unwrap()
+    check(lease.next() == .Err("expired statement"), "lease expired")
+    expect(t, "prepare:cache cache-store cache-reset ")
+    broken := db.with_cached_statement(
+      root,
+      sql,
+      fn(s) String!String {
+        try s.bind(1, 1)
+        check(try s.next() == .Some("1"), "cache reused")
+        error("cached query trap")
+      },
+    )
+    case broken {
+      .Err(.Worker(f)) => check(f.diagnostics[0].stage == .BodyTrap, "cache callback trap"),
+      _ => error("cache trap lost"),
+    }
+    expect(t, "cache-hit cache-reset ")
+    second := db
+      .with_cached_statement(
+        root,
+        sql,
+        fn(s) {
+          try s.bind(1, 1)
+          (try s.next()).ok_or("missing row")
+        },
+      )
+      .unwrap()
+    check(first == "1" and second == "1", "copied row and next cache lease survive")
+    expect(t, "cache-hit cache-reset ")
+    check(count(db, root, "items") == 1, "database remains usable")
+    expect(t, "prepare:count finalize:count ")
+  })
+  .unwrap()
+expect(t, "cache-finalize close ")
+check(c.memory_used() == 0, "all SQLite memory released")
+println("sqlite-memory-used=0")

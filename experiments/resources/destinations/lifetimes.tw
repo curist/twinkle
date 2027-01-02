@@ -1,0 +1,199 @@
+// Discriminating tests for the resource/task "walled garden" direction.
+use @std.fs
+
+use .file_buffer
+use .file_buffer.{FileBuffer}
+use .scope
+use .scope.{Scope}
+use .scratch.{Page, allocate, log}
+use .task_scope
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn expect_failure<T>(result: T!String, message: String) {
+  case result {
+    .Err(e) => check(e.contains(message), e),
+    .Ok(_) => error("expected failure: ${message}"),
+  }
+}
+
+fn expect(events: Cell<String>, expected: String) {
+  check(events.get() == expected, events.get())
+  println(events.get())
+  events.set("")
+}
+
+fn open_for(s: Scope, path: String, label: String, events: Cell<String>) FileBuffer!String {
+  f := try file_buffer.open(s, path, label, events)
+  defer log(events, "helper-return")
+  .Ok(f)
+}
+
+fn open_local(path: String, events: Cell<String>) FileBuffer!String {
+  scope.run(fn(s) { open_for(s, path, "local", events) })
+}
+
+fn file_cases(events: Cell<String>) Void!String {
+  dir := try fs.make_temp_dir().map_err(fn(e) { e.to_string() })
+  defer fs.remove_all(dir)
+  path := "${dir}/input"
+  try fs.write_text(path, "twinkle").map_err(fn(e) { e.to_string() })
+
+  (file, copies, text) := scope.run(fn(s) {
+    f := open_for(s, path, "caller", events).unwrap()
+    copies := [f, f]
+    check(copies[0].text().unwrap() == "twinkle", "caller owns resource")
+    log(events, "read-caller")
+    local := open_local(path, events).unwrap()
+    check(local.text() == .Err("expired file buffer"), "helper-owned scope expired")
+    log(events, "local-expired")
+    (f, copies, copies[1].text().unwrap())
+  })
+  check(file.text().is_err() and copies[0].text().is_err(), "all aliases expire")
+  check(text == "twinkle", "ordinary copied data outlives resource")
+  expect(
+    events,
+    "open-caller helper-return read-caller open-local helper-return free-local local-expired free-caller ",
+  )
+
+  saved: Cell<FileBuffer?> = Cell.new(.None)
+  bad := scope.run(fn(s) String!String {
+    f := try file_buffer.open(s, path, "first", events)
+    saved.set(.Some(f))
+    missing := try file_buffer.open(s, "${dir}/not-found", "second", events)
+    missing.text()
+  })
+  check(bad.is_err(), "missing second input")
+  check(saved.get().unwrap().text().is_err(), "first cleaned on propagated failure")
+  expect(events, "open-first free-first ")
+  .Ok
+}
+
+events := Cell.new("")
+try file_cases(events)
+
+// Contrast unstructured sharing: the channel prevents a racing native read.
+// The child retains an ordinary copy of the handle, not the allocation.
+go: Channel<Bool> = Channel.new()
+(task, page) := scope.run(fn(s) {
+  p := allocate(s, 1, events).unwrap()
+  t := Task.spawn(fn() {
+    _ := go.recv()
+    check(p.read().is_none(), "unstructured child saw expired checked handle")
+    log(events, "child-expired")
+  })
+  log(events, "body-return")
+  (t, p)
+})
+check(page.read().is_none(), "scope released")
+_ := go.send(true)
+task.await()
+expect(events, "+1 body-return -1 child-expired ")
+
+// Await before leaving the scope: the opposite outcome, without new syntax.
+scope.run(fn(s) {
+  p := allocate(s, 2, events).unwrap()
+  job := Task.spawn(fn() {
+    check(p.read() == .Some(2), "explicit join keeps page live")
+    log(events, "child-read")
+  })
+  job.await()
+  log(events, "joined")
+})
+expect(events, "+2 child-read joined -2 ")
+
+// Supervised body returns a task value. The parent joins before cleanup,
+// and the task result can still be awaited from an ordinary copied handle.
+gate: Channel<Bool> = Channel.new()
+(t, p) := task_scope
+  .run(fn(g) {
+    p := allocate(g.resources(), 3, events).unwrap()
+    child := g
+      .spawn(fn() {
+        _ := gate.recv()
+        check(p.read() == .Some(3), "managed child sees live page")
+        log(events, "child-read")
+        42
+      })
+      .unwrap()
+    log(events, "body-return")
+    _ := gate.send(true)
+    (child, p)
+  })
+  .unwrap()
+check(t.await() == 42 and p.read().is_none(), "result survives, resource expires")
+expect(events, "+3 body-return child-read -3 ")
+
+// The existing callback scope does not protect cleanup from a trap in
+// the same task. No raw buffer is allocated in this control.
+plain := Task
+  .spawn(fn() Int {
+    scope.run(fn(s) Int {
+      _ := s.on_exit(fn() { log(events, "plain-cleanup") }).unwrap()
+      log(events, "plain-trap")
+      error("plain failure")
+    })
+  })
+  .try_await()
+expect_failure(plain, "plain failure")
+expect(events, "plain-trap ")
+
+// Supervision uses the existing Task runtime as a failure boundary.
+kept: Cell<Page?> = Cell.new(.None)
+gate: Channel<Bool> = Channel.new()
+failed := task_scope.run(fn(g) Int {
+  p := allocate(g.resources(), 4, events).unwrap()
+  kept.set(.Some(p))
+  _ := g
+    .spawn(fn() {
+      _ := gate.recv()
+      check(p.read() == .Some(4), "child can finish even after body fails")
+      log(events, "child-finished")
+    })
+    .unwrap()
+  log(events, "body-trap")
+  _ := gate.send(true)
+  error("body failure")
+})
+expect_failure(failed, "body failure")
+check(kept.get().unwrap().read().is_none(), "release on body trap")
+expect(events, "+4 body-trap child-finished -4 ")
+
+// A failed child does not prevent joining another child. No cancellation.
+gate: Channel<Bool> = Channel.new()
+failed := task_scope.run(fn(g) {
+  p := allocate(g.resources(), 5, events).unwrap()
+  _ := g
+    .spawn(fn() Int {
+      log(events, "child-trap")
+      _ := gate.send(true)
+      error("child failure")
+    })
+    .unwrap()
+  _ := g
+    .spawn(fn() {
+      _ := gate.recv()
+      check(p.read() == .Some(5), "sibling finishes before resource release")
+      log(events, "sibling-finished")
+    })
+    .unwrap()
+})
+expect_failure(failed, "child failure")
+expect(events, "+5 child-trap sibling-finished -5 ")
+
+// A retained registrar and group are only capabilities while their owner lives.
+retained := task_scope.run(fn(g) { g }).unwrap()
+check(!retained.resources().accepts(), "sealed registrar")
+check(retained.spawn(fn() { error("late work must never start") }).is_err(), "sealed child gate")
+
+// A Result returned by the body remains an ordinary value, not a task trap.
+ordinary := task_scope.run(fn(g) String!String {
+  _ := allocate(g.resources(), 6, events).unwrap()
+  .Err("recoverable")
+})
+check(ordinary == .Ok(.Err("recoverable")), "ordinary Result retains meaning")
+expect(events, "+6 -6 ")

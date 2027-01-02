@@ -1,0 +1,505 @@
+// Focused native stress provider. No exported C pointers. A connection has
+// an exclusive turn for the entire statement callback or transaction, not
+// just for each individual SQLite function. Within a callback, only its body
+// may use the statement/transaction. This restriction is not enforced here.
+use @std.cffi.{Address}
+
+use .scratch.{log}
+use .task_context.{Outcome, TaskContext, TaskFailure}
+
+extern "c" c from "sqlite3.h" {
+  type Connection from "sqlite3"
+  type RawStatement from "sqlite3_stmt"
+  fn open(path: String, out db: Connection?) Int from "sqlite3_open"
+  fn close(db: Connection) Int from "sqlite3_close"
+  fn message(db: Connection) Address from "sqlite3_errmsg"
+  fn autocommit(db: Connection) Int from "sqlite3_get_autocommit"
+  fn prepare(
+    db: Connection,
+    sql: String,
+    length: CInt,
+    out stmt: RawStatement?,
+    out tail: String?,
+  ) Int from "sqlite3_prepare_v2"
+  fn step(stmt: RawStatement) Int from "sqlite3_step"
+  fn bind_int(stmt: RawStatement, i: CInt, n: Int) Int from "sqlite3_bind_int64"
+  fn reset(stmt: RawStatement) Int from "sqlite3_reset"
+  fn clear(stmt: RawStatement) Int from "sqlite3_clear_bindings"
+  fn finalize(stmt: RawStatement) Int from "sqlite3_finalize"
+  fn text(stmt: RawStatement, col: CInt) Address? from "sqlite3_column_text"
+  fn length(stmt: RawStatement, col: CInt) Int from "sqlite3_column_bytes"
+}
+
+extern "c" bridge from "task_sqlite.h" {
+  fn task_sqlite_exec(db: Connection, sql: String) Int
+}
+
+// Typed distinction between a normal callback Result, task/cleanup failure,
+// and an explicit SQLite protocol failure. Returned body values in a failed
+// task remain diagnostic, not a successful transaction result.
+pub type OperationFailure<T> = {
+  Sql(String),
+  Returned(String),
+  Worker(TaskFailure<T!String>),
+  Settlement(String),
+}
+
+pub fn to_string<T>(e: OperationFailure<T>) String {
+  case e {
+    .Sql(why) => why,
+    .Returned(why) => why,
+    .Worker(f) => f.describe(),
+    .Settlement(why) => why,
+  }
+}
+
+fn completed<T>(outcome: Outcome<T!String>) T!OperationFailure<T> {
+  case outcome {
+    .Ok(.Ok(value)) => .Ok(value),
+    .Ok(.Err(e)) => .Err(.Returned(e)),
+    .Err(f) => .Err(.Worker(f)),
+  }
+}
+
+pub opaque type Database = .{
+  raw: Cell<Connection?>,
+  turn: Channel<Bool>,
+  trace: Cell<String>,
+  // One cached SQL for this experiment. Cache eviction is not modeled.
+  cache: Cell<(String, RawStatement)?>,
+}
+
+pub opaque type Statement = .{ raw: Cell<RawStatement?>, conn: Connection, finished: Cell<Bool> }
+
+pub opaque type Transaction = .{
+  conn: Connection,
+  owner: TaskContext,
+  live: Cell<Bool>,
+  trace: Cell<String>,
+}
+
+fn problem(conn: Connection) String {
+  String.from_utf8(conn.message().bytes_until_zero()).unwrap_or("SQLite error")
+}
+
+fn close_connection(conn: Connection, trace: Cell<String>) Void!String {
+  // SQLITE_BUSY means the connection has not been closed. This signals a
+  // provider bug in the restricted experiment, not a successful cleanup.
+  code := conn.close()
+  if code != 0 {
+    return .Err("database close failed: ${code}")
+  }
+  log(trace, "close")
+  .Ok
+}
+
+pub fn open(owner: TaskContext, path: String, trace: Cell<String>) Database!String {
+  // Deliberately exercise register-or-rollback, even for an expired context.
+  // A cheap advisory check could avoid obviously doomed work in production,
+  // but never replaces the atomic registration after a successful acquire.
+  if path.contains("\0") {
+    return .Err("cannot open")
+  }
+  (code, result) := c.open(path)
+  conn := try result.ok_or("no connection")
+  if code != 0 {
+    why := conn.problem()
+    try close_connection(conn, trace)
+    return .Err(why)
+  }
+  log(trace, "open")
+  turn: Channel<Bool> = Channel.bounded(1)
+  _ := turn.send(true)
+  db := Database.{ raw: Cell.new(.Some(conn)), turn, trace, cache: Cell.new(.None) }
+  release := fn() Void!String {
+    _ := db.turn.recv()
+    cache_failure: String? = case db.cache.get() {
+      .Some((_, stmt)) => {
+        db.cache.set(.None)
+        code := stmt.finalize()
+        if code != 0 {
+          log(trace, "cache-finalize-error")
+          .Some("cache finalize failed: ${code}")
+        } else {
+          log(trace, "cache-finalize")
+          .None
+        }
+      },
+      .None => .None,
+    }
+    closed := close_connection(conn, trace)
+    if closed.is_ok() {
+      db.raw.set(.None)
+    }
+    _ := db.turn.send(true)
+    try closed
+    case cache_failure {
+      .Some(e) => .Err(e),
+      .None => .Ok,
+    }
+  }
+  case owner.on_release("connection", release) {
+    .Ok(_) => .Ok(db),
+    .Err(e) => {
+      log(trace, "registration-rejected")
+      try release()
+      .Err(e)
+    },
+  }
+}
+
+fn prepare_raw(conn: Connection, sql: String, label: String, t: Cell<String>) RawStatement!String {
+  if sql.contains("\0") {
+    return .Err("invalid preparation")
+  }
+  (code, found, tail) := conn.prepare(sql, -1)
+  if code != 0 {
+    why := conn.problem()
+    case found {
+      .Some(stmt) => {
+        _ := stmt.finalize()
+      },
+      .None => {},
+    }
+    log(t, "prepare-error:${label}")
+    return .Err(why)
+  }
+  stmt := try found.ok_or("empty SQL")
+  if !tail.unwrap_or("").trim().is_empty() {
+    _ := stmt.finalize()
+    log(t, "reject-tail:${label}")
+    return .Err("one statement required")
+  }
+  log(t, "prepare:${label}")
+  .Ok(stmt)
+}
+
+fn start(owner: TaskContext, conn: Connection, sql: String, label: String, t: Cell<String>) Statement!String {
+  if !owner.accepts() {
+    return .Err("task ended")
+  }
+  stmt := try prepare_raw(conn, sql, label, t)
+  view := Statement.{ raw: Cell.new(.Some(stmt)), conn, finished: Cell.new(false) }
+  release := fn() Void!String {
+    view.raw.set(.None)
+    code := stmt.finalize()
+    if code == 0 {
+      log(t, "finalize:${label}")
+      .Ok
+    } else {
+      // Finalize destroys the statement on either result. A previous
+      // step failure can be returned again; the TaskFailure retains the
+      // ordinary callback Result as well as the typed cleanup error.
+      log(t, "finalize-error:${label}")
+      .Err("sqlite finalize: ${code}")
+    }
+  }
+  case owner.on_release("finalize:${label}", release) {
+    .Ok(_) => .Ok(view),
+    .Err(e) => {
+      try release()
+      .Err(e)
+    },
+  }
+}
+
+pub fn bind(s: Statement, i: Int, n: Int) Void!String {
+  raw := try s.raw.get().ok_or("expired statement")
+  if s.finished.get() {
+    return .Err("reset required")
+  }
+  if raw.bind_int(i, n) != 0 {
+    return .Err(s.conn.problem())
+  }
+  .Ok
+}
+
+pub fn done(s: Statement) Void!String {
+  raw := try s.raw.get().ok_or("expired statement")
+  if s.finished.get() {
+    return .Err("reset required")
+  }
+  code := raw.step()
+  s.finished.set(true)
+  if code == 100 {
+    return .Err("expected no rows")
+  }
+  if code != 101 {
+    return .Err(s.conn.problem())
+  }
+  .Ok
+}
+
+pub fn next(s: Statement) String?!String {
+  raw := try s.raw.get().ok_or("expired statement")
+  if s.finished.get() {
+    return .Ok(.None)
+  }
+  code := raw.step()
+  if code == 101 {
+    s.finished.set(true)
+    return .Ok(.None)
+  }
+  if code != 100 {
+    s.finished.set(true)
+    return .Err(s.conn.problem())
+  }
+  addr := try raw.text(0).ok_or("expected non-null column")
+
+  // Copy now, before step/reset/finalize or any user callback.
+  data := try String.from_utf8(addr.bytes(raw.length(0))).ok_or("invalid UTF-8")
+  .Ok(.Some(data))
+}
+
+pub fn reset(s: Statement) Void!String {
+  raw := try s.raw.get().ok_or("expired statement")
+  code := raw.reset()
+  why: String? = if code != 0 {
+    .Some(s.conn.problem())
+  } else {
+    .None
+  }
+  cleared := raw.clear()
+  s.finished.set(false)
+  case why {
+    .Some(e) => .Err(e),
+    .None => if cleared != 0 {
+      .Err(s.conn.problem())
+    } else {
+      .Ok
+    },
+  }
+}
+
+// The caller never receives a connection lease without a defined end point.
+// The nested task catches a callback trap; its statement cleanup completes
+// before the ordinary parent returns the turn.
+pub fn with_statement<T>(
+  db: Database,
+  owner: TaskContext,
+  sql: String,
+  label: String,
+  work: fn(Statement) T!String,
+) T!OperationFailure<T> {
+  _ := db.turn.recv()
+  result: T!OperationFailure<T> = case db.raw.get() {
+    .Some(conn) => completed(
+      owner.try_run(fn(child) T!String {
+        stmt := try start(child, conn, sql, label, db.trace)
+        work(stmt)
+      }),
+    ),
+    .None => .Err(.Sql("expired database")),
+  }
+  _ := db.turn.send(true)
+  result
+}
+
+// The connection owns the raw cached statement; a child only owns a fresh
+// checked lease on that statement. Returning the lease resets/clears rather
+// than finalizes. The turn is held until the release action has completed.
+fn cached_lease(db: Database, owner: TaskContext, conn: Connection, sql: String) Statement!String {
+  if !owner.accepts() {
+    return .Err("task ended")
+  }
+  stmt := case db.cache.get() {
+    .Some((key, raw)) => {
+      if key != sql {
+        return .Err("one cached SQL in this experiment")
+      }
+      log(db.trace, "cache-hit")
+      raw
+    },
+    .None => {
+      raw := try prepare_raw(conn, sql, "cache", db.trace)
+      db.cache.set(.Some((sql, raw)))
+      log(db.trace, "cache-store")
+      raw
+    },
+  }
+  view := Statement.{ raw: Cell.new(.Some(stmt)), conn, finished: Cell.new(false) }
+  release := fn() Void!String {
+    view.raw.set(.None)
+    code := stmt.reset()
+    cleared := stmt.clear()
+    if cleared != 0 {
+      // A production provider must quarantine or evict this cache entry.
+      return .Err("could not clear cached bindings")
+    }
+    if code == 0 {
+      log(db.trace, "cache-reset")
+      .Ok
+    } else {
+      log(db.trace, "cache-reset-error")
+      .Err("cache reset returned ${code}")
+    }
+  }
+  case owner.on_release("cache-reset", release) {
+    .Ok(_) => .Ok(view),
+    .Err(e) => {
+      try release()
+      .Err(e)
+    },
+  }
+}
+
+pub fn with_cached_statement<T>(
+  db: Database,
+  owner: TaskContext,
+  sql: String,
+  work: fn(Statement) T!String,
+) T!OperationFailure<T> {
+  _ := db.turn.recv()
+  result: T!OperationFailure<T> = case db.raw.get() {
+    .Some(conn) => completed(
+      owner.try_run(fn(child) T!String {
+        stmt := try db.cached_lease(child, conn, sql)
+        work(stmt)
+      }),
+    ),
+    .None => .Err(.Sql("expired database")),
+  }
+  _ := db.turn.send(true)
+  result
+}
+
+pub fn exec(db: Database, owner: TaskContext, sql: String, label: String) Void!OperationFailure<
+  Void,
+> {
+  db.with_statement(owner, sql, label, fn(s) { s.done() })
+}
+
+pub fn prepare(tx: Transaction, sql: String, label: String) Statement!String {
+  if !tx.live.get() or tx.conn.autocommit() != 0 {
+    return .Err("ended transaction")
+  }
+  start(tx.owner, tx.conn, sql, label, tx.trace)
+}
+
+fn command(conn: Connection, sql: String) Void!String {
+  if bridge.task_sqlite_exec(conn, sql) != 0 {
+    return .Err(conn.problem())
+  }
+  .Ok
+}
+
+fn rollback(conn: Connection, trace: Cell<String>) Void!String {
+  if conn.autocommit() != 0 {
+    return .Ok
+  }
+  try conn.command("rollback")
+  log(trace, "rollback")
+  .Ok
+}
+
+fn rolled_back<T>(conn: Connection, trace: Cell<String>, failure: OperationFailure<T>) T!OperationFailure<
+  T,
+> {
+  case rollback(conn, trace) {
+    .Ok(_) => .Err(failure),
+    .Err(e) => .Err(.Settlement("${failure.to_string()}; rollback failed: ${e}")),
+  }
+}
+
+fn finish<T>(conn: Connection, trace: Cell<String>, outcome: Outcome<T!String>) T!OperationFailure<
+  T,
+> {
+  case outcome {
+    .Ok(.Ok(v)) => {
+      if conn.autocommit() != 0 {
+        return .Err(.Sql("transaction ended unexpectedly"))
+      }
+      case conn.command("commit") {
+        .Ok(_) => {
+          log(trace, "commit")
+          .Ok(v)
+        },
+        .Err(e) => {
+          log(trace, "commit-error")
+          rolled_back(conn, trace, .Sql(e))
+        },
+      }
+    },
+    .Ok(.Err(e)) => rolled_back(conn, trace, .Returned(e)),
+    // A normal success plus cleanup failure is NOT a transaction success.
+    .Err(f) => rolled_back(conn, trace, .Worker(f)),
+  }
+}
+
+fn transaction_in_turn<T>(
+  conn: Connection,
+  owner: TaskContext,
+  trace: Cell<String>,
+  work: fn(TaskContext, Transaction) T!String,
+) T!OperationFailure<T> {
+  try conn.command("begin immediate").map_err(fn(e) { OperationFailure.Sql(e) })
+  log(trace, "begin")
+  live := Cell.new(true)
+  outcome := owner.try_run(fn(child) {
+    tx := Transaction.{ conn, owner: child, live, trace }
+    work(child, tx)
+  })
+  live.set(false)
+  finish(conn, trace, outcome)
+}
+
+pub fn transaction<T>(db: Database, owner: TaskContext, work: fn(TaskContext, Transaction) T!String) T!OperationFailure<
+  T,
+> {
+  _ := db.turn.recv()
+  result: T!OperationFailure<T> = case db.raw.get() {
+    .Some(conn) => transaction_in_turn(conn, owner, db.trace, work),
+    .None => .Err(.Sql("expired database")),
+  }
+  _ := db.turn.send(true)
+  result
+}
+
+// Deliberately wrong dependency order using actual SQLite: busy close is a
+// returned cleanup failure, not successful destruction. The following
+// finalize and retry hooks must still run. No raw pointer is exposed.
+pub fn busy_close_probe(ctx: TaskContext, trace: Cell<String>) Void!String {
+  (code, found) := c.open(":memory:")
+  conn := try found.ok_or("no connection")
+  if code != 0 {
+    why := conn.problem()
+    try close_connection(conn, trace)
+    return .Err(why)
+  }
+  closed := Cell.new(false)
+  try ctx.on_release(
+    "retry-close",
+    fn() Void!String {
+      if !closed.get() {
+        try close_connection(conn, trace)
+        closed.set(true)
+      }
+      .Ok
+    },
+  )
+  stmt := try prepare_raw(conn, "select 1", "busy-stmt", trace)
+  try ctx.on_release(
+    "finalize-busy-stmt",
+    fn() Void!String {
+      if !closed.get() {
+        if stmt.finalize() != 0 {
+          return .Err("busy statement finalize failed")
+        }
+        log(trace, "finalize:busy-stmt")
+      }
+      .Ok
+    },
+  )
+  ctx.on_release(
+    "early-close",
+    fn() Void!String {
+      code := conn.close()
+      if code == 0 {
+        closed.set(true)
+        return .Err("close unexpectedly succeeded")
+      }
+      log(trace, "close-code:${code}")
+      .Err("close failed: ${code}")
+    },
+  )
+}

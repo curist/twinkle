@@ -1,0 +1,115 @@
+use .owner
+use .render
+use .render.{Asset}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn rejected<T>(result: Result<T, String>, why: String) {
+  case result {
+    .Err(e) => check(e == why, e),
+    .Ok(_) => error("expected ${why}"),
+  }
+}
+
+fn scene_demo() {
+  // Root owner owns the context and common texture, scene tasks own textures and RTs.
+  owner
+    .run(fn(root) {
+      ctx := render.open(root).unwrap()
+      common := ctx.texture(root, 0).unwrap()
+      check(ctx.busy_close_refused(), "cannot close context with textures")
+      for i in 0..12 {
+        color := Task.spawn(fn() { i % 2 }).await() // worker data only
+        stale := owner
+          .run(fn(scene) {
+            asset := ctx.texture(scene, color).unwrap()
+            target := ctx.target(scene).unwrap()
+            for j in 0..4 {
+              _ := ctx.frame(common, asset, target).unwrap()
+            }
+            asset
+          })
+          .unwrap()
+        check(!stale.alive(), "scene asset must expire")
+        rejected(ctx.frame(common, stale, stale), "expired asset")
+        check(common.alive(), "root asset remains")
+        check(ctx.live().unwrap() == 1, "scene assets released")
+      }
+
+      // Actual failed load after an existing acquisition; recoverable Result
+      // remains ordinary data but previous texture still releases at task end.
+      failed := owner
+        .run(fn(scene) Asset!String {
+          _ := try ctx.texture(scene, 1)
+          ctx.texture(scene, -1)
+        })
+        .unwrap()
+      rejected(failed, "asset failed")
+      check(ctx.live().unwrap() == 1, "failed load unwinds prior texture")
+      trapped := owner.run(fn(scene) Int {
+        _ := ctx.texture(scene, 0).unwrap()
+        _ := ctx.target(scene).unwrap()
+        error("scene trapped")
+      })
+      rejected(trapped, "scene trapped")
+      check(ctx.live().unwrap() == 1, "trapped scene releases target and texture")
+      check(ctx.frames().unwrap() == 48, "all frames drawn")
+    })
+    .unwrap()
+  (drops, frames, peak, dispatched) := render.stats()
+  check(drops == 28 and frames == 48 and peak == 3 and dispatched > 0, "scene stats")
+  println("scene-tasks: drops=${drops} frames=${frames} peak=${peak} dispatched=${dispatched}")
+}
+
+fn root_accumulation() {
+  owner
+    .run(fn(root) {
+      ctx := render.open(root).unwrap()
+
+      // If all dynamic textures attach to a long-lived root, they persist until root ends.
+      for i in 0..12 {
+        _ := ctx.texture(root, i % 2).unwrap()
+        check(ctx.live().unwrap() == i + 1, "root retention")
+      }
+    })
+    .unwrap()
+  (drops, frames, peak, dispatched) := render.stats()
+  check(drops == 12 and frames == 0 and peak == 12, "root stats")
+  println("root-only: drops=${drops} frames=${frames} peak=${peak} dispatched=${dispatched}")
+}
+
+fn slot_demo() {
+  owner
+    .run(fn(root) {
+      ctx := render.open(root).unwrap()
+      common := ctx.texture(root, 0).unwrap()
+      target := ctx.target(root).unwrap()
+      expired_slot := owner.run(fn(child) { ctx.slot(child).unwrap() }).unwrap()
+      rejected(expired_slot.replace(0), "expired slot")
+      slot := ctx.slot(root).unwrap()
+      initial := slot.replace(1).unwrap()
+      rejected(slot.replace(-1), "asset failed")
+      check(initial.alive(), "failed replacement leaves old")
+      previous := Cell.new(initial)
+      for i in 0..12 {
+        next := slot.replace(i % 2).unwrap()
+        check(!previous.get().alive(), "old alias expired")
+        previous.set(next)
+        _ := ctx.frame(common, next, target).unwrap()
+        check(ctx.live().unwrap() == 3, "slot only holds current texture")
+      }
+    })
+    .unwrap()
+  (drops, frames, peak, dispatched) := render.stats()
+  check(drops == 15 and frames == 12 and peak == 4, "slot stats")
+  println("root-slot: drops=${drops} frames=${frames} peak=${peak} dispatched=${dispatched}")
+}
+
+scene_demo()
+root_accumulation()
+slot_demo()
+println("all raylib task-lifetime assertions passed")

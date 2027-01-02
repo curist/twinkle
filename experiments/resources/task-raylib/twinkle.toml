@@ -1,0 +1,7 @@
+[project]
+name = "task_raylib"
+entries = ["main.tw"]
+
+[c]
+libraries = ["raylib"]
+files = ["native/render.c"]
