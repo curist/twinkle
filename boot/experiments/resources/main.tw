@@ -17,7 +17,7 @@ fn run() Result<Void, String> {
     .map_err(fn(_) { "fixture missing" })
   forms := try programs.compile_source_forms(scopes.preserve(source))
   a := forms.artifacts
-  checked := try trial.lower(forms.anf)
+  checked := try trial.lower(forms.anf, a.builtins)
   held := module_vars.hold_module_variables(checked, a.builtins)
   for optimize in [false, true] {
     m := held

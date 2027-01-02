@@ -3,13 +3,16 @@
 // or is the resource itself. A slot local never appears in the input.
 use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, AnfOp, Atom, Binding, bind_all}
 use compiler.anf_analysis.{collect_free_locals, op_atoms}
+use compiler.builtins.{BuiltinRegistry}
 use compiler.core_ir.{FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.opt.analysis.{next_local_id}
 use lib.source.span
 use lib.source.span.{Span}
 
-type Effect = { Fresh, Borrow, Read, Replace, Release }
+type Access = { Full, BorrowedPrefix, OwnedPrefix }
+
+type Effect = { Plain, Acquire(Access), Borrow, Read, Replace, Release }
 
 type Registry = .{
   calls: Dict<Int, Effect>,
@@ -20,11 +23,11 @@ type Registry = .{
   slot_type: MonoType,
 }
 
-type Fact = .{ slot: LocalId, field: Int?, stale: Bool, short: Bool }
+type Fact = .{ slot: LocalId, field: Int?, stale: Bool, access: Access }
 
 type Flow = .{ values: Dict<Int, Fact>, pending: Dict<Int, Bool> }
 
-type Walk = .{ registry: Registry, owned_result: Bool }
+type Walk = .{ registry: Registry, owned_result: Access? }
 
 type Build = .{ next: Int, types: Dict<Int, MonoType> }
 
@@ -105,7 +108,10 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
         }
         case op {
           .ACall(.AGlobalFunc(id), args) => case reg.calls.get(id.id) {
-            .Some(.Fresh) => {
+            .Some(.Plain) => if tracked.len() > 0 {
+              return .Err("unexpected resource argument")
+            },
+            .Some(.Acquire(access)) => {
               if tracked.len() != 0 {
                 return .Err("unexpected resource argument")
               }
@@ -117,7 +123,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                 .{ local: slot, op: effect(reg.watch, [.ALocal(x)]), sp },
                 .{ local: registration, op: .ADefer(action(reg.close, slot, call, sp)), sp },
               ]
-              value = .Some(.{ slot, field: .None, stale: false, short: false })
+              value = .Some(.{ slot, field: .None, stale: false, access })
             },
             .Some(kind) => {
               f := try s.fact(args[0]).ok_or("missing acquisition")
@@ -126,7 +132,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
               }
               case kind {
                 .Borrow => {
-                  f.short = true
+                  f.access = .BorrowedPrefix
                   value = .Some(f)
                 },
                 .Read => {},
@@ -134,8 +140,11 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                   if deferred or s.pending.has(f.slot.id) {
                     return .Err("pending deferred access")
                   }
-                  if f.short {
+                  if f.access == .BorrowedPrefix {
                     return .Err("borrow cannot consume")
+                  }
+                  if kind == .Replace and f.access != .Full {
+                    return .Err("resize of prefix")
                   }
                   s = .invalidate(f.slot)
                   (call, b1) := b.fresh(.Void)
@@ -146,15 +155,16 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                       .{ local: call, op: effect(reg.refresh, [.ALocal(f.slot), .ALocal(x)]), sp },
                     ]
                   } else {
-                    after = [.{ local: call, op: effect(reg.detach, [.ALocal(f.slot)]), sp }]
+                    bindings = .append(
+                      .{ local: call, op: effect(reg.detach, [.ALocal(f.slot)]), sp },
+                    )
                   }
                 },
               }
             },
-            .None => if tracked.len() > 0 {
-              return .Err("unknown resource call")
-            },
+            .None => return .Err("unknown call"),
           },
+          .ACall(_, _) => return .Err("indirect call"),
           .AInit(a) => value = s.fact(a),
           .ARecord(_, fields) => {
             for field in fields {
@@ -193,7 +203,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                   next := try s.fact(v).ok_or("lost resource field")
                   if next.slot != f.slot
                     or next.field.is_some()
-                    or next.short != f.short
+                    or next.access != f.access
                     or next.stale {
                     return .Err("wrong slot")
                   }
@@ -211,7 +221,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
           .AAssign(dest, a) => if s.values.has(dest.id) or s.fact(a).is_some() {
             old := try s.values.get(dest.id).ok_or("escape by assignment")
             next := try s.fact(a).ok_or("lost resource")
-            if old.slot != next.slot or old.field != next.field or old.short != next.short {
+            if old.slot != next.slot or old.field != next.field or old.access != next.access {
               return .Err("wrong slot")
             }
             s.values[dest.id] = next
@@ -223,7 +233,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                 .None => {},
               }
             }
-            r := try ctx.walk(inner, s, b, false, true)
+            r := try ctx.walk(inner, s, b, true, true)
             op = .ADefer(r.body)
             b = r.build
           },
@@ -289,26 +299,34 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
     .Atom(_) => tail,
     _ => false,
   }
+
+  // A deferred expression discards its result in its own lexical block.
+  if deferred and tail and result.is_some() {
+    return .Ok(.{ body: bind_all(bindings, .Atom(.ALitVoid)), flow: s, build: b })
+  }
   case result {
     .Some(f) => {
       if f.stale {
         return .Err("stale alias")
       }
-      if !outgoing or !ctx.owned_result or f.field.is_some() {
+      if !outgoing or ctx.owned_result.is_none() or f.field.is_some() {
         return .Err("unapproved return")
+      }
+      if ctx.owned_result == .Some(.Full) and f.access != .Full {
+        return .Err("prefix returned as full")
       }
       (call, b1) := b.fresh(.Void)
       b = b1
       body = .Let(call, effect(reg.detach, [.ALocal(f.slot)]), span.unknown(), body)
     },
-    .None => if outgoing and ctx.owned_result {
+    .None => if outgoing and !deferred and ctx.owned_result.is_some() {
       return .Err("missing owned result")
     },
   }
   .Ok(.{ body: bind_all(bindings, body), flow: s, build: b })
 }
 
-fn rewrite(reg: Registry, f: AnfFunctionDef, owned: Bool) Result<AnfFunctionDef, String> {
+fn rewrite(reg: Registry, f: AnfFunctionDef, owned: Access?) Result<AnfFunctionDef, String> {
   ctx := Walk.{ registry: reg, owned_result: owned }
   r := try ctx.walk(
     f.body,
@@ -322,7 +340,7 @@ fn rewrite(reg: Registry, f: AnfFunctionDef, owned: Bool) Result<AnfFunctionDef,
   .Ok(f)
 }
 
-pub fn lower(m: AnfModule) Result<AnfModule, String> {
+pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> {
   ids: Dict<String, FuncId> = Dict.new()
   slot_type: MonoType = .Void
   for f in m.functions {
@@ -332,14 +350,20 @@ pub fn lower(m: AnfModule) Result<AnfModule, String> {
     }
   }
   calls: Dict<Int, Effect> = Dict.new()
-  calls[ids.get("input::acquire").unwrap().id] = .Fresh
-  calls[ids.get("input::encode").unwrap().id] = .Fresh
+  calls[builtins.id("range_from").id] = .Plain
+  for name in ["input::note", "input::prepare", "@prelude/int::inc"] {
+    calls[ids.get(name).unwrap().id] = .Plain
+  }
+  calls[ids.get("input::acquire").unwrap().id] = .Acquire(.Full)
+  calls[ids.get("input::encode").unwrap().id] = .Acquire(.OwnedPrefix)
+  calls[ids.get("input::selected").unwrap().id] = .Acquire(.Full)
   calls[ids.get("input::prefix").unwrap().id] = .Borrow
   calls[ids.get("input::put").unwrap().id] = .Read
   calls[ids.get("input::inspect").unwrap().id] = .Read
   calls[ids.get("input::bytes").unwrap().id] = .Read
   calls[ids.get("input::reserve").unwrap().id] = .Replace
   calls[ids.get("input::dispose").unwrap().id] = .Release
+  calls[ids.get("input::consume").unwrap().id] = .Release
   reg := Registry.{
     calls,
     slot_type,
@@ -348,12 +372,56 @@ pub fn lower(m: AnfModule) Result<AnfModule, String> {
     detach: ids.get("input::detach").unwrap(),
     refresh: ids.get("input::refresh").unwrap(),
   }
-  for f, i in m.functions {
-    if f.name == "input::encode"
-      or f.name == "input::exercise"
-      or f.name == "input::packet"
-      or f.name == "input::exits" {
-      m.functions[i] = try reg.rewrite(f, f.name == "input::encode")
+
+  // Fail if a control disappears, is silently accepted, or fails for
+  // another reason. All are checked on unsimplified input.
+  rejected := [
+    ("wrong_slot", "wrong slot"),
+    ("ambiguous", "wrong slot"),
+    ("stale_copy", "stale alias"),
+    ("loop_alias", "stale alias"),
+    ("double_release", "stale alias"),
+    ("pinned", "pending deferred access"),
+    ("dead_result", "pending deferred access"),
+    ("escape", "unapproved return"),
+    ("captured", "resource escape"),
+    ("consume_prefix", "borrow cannot consume"),
+    ("unknown", "unknown call"),
+    ("discarded", "unknown call"),
+    ("indirect", "indirect call"),
+    ("resize_prefix", "resize of prefix"),
+  ]
+  for pair in rejected {
+    (name, expected) := pair
+    f := try m.functions.find(fn(f) { f.name == "input::${name}" }).ok_or("missing ${name}")
+    case reg.rewrite(
+      f,
+      if name == "dead_result" {
+        .Some(.Full)
+      } else {
+        .None
+      },
+    ) {
+      .Ok(_) => return .Err("unexpectedly accepted ${name}"),
+      .Err(reason) => if reason != expected {
+        return .Err("${name}: ${reason}, expected ${expected}")
+      },
+    }
+  }
+  for name in ["encode", "exercise", "packet", "exits", "later", "selected", "selection"] {
+    id := try ids.get("input::${name}").ok_or("missing ${name}")
+    for f, i in m.functions {
+      if f.func_id == id {
+        owned: Access? = case calls.get(id.id) {
+          .Some(.Acquire(access)) => .Some(access),
+          _ => .None,
+        }
+        m.functions[i] = try reg
+          .rewrite(f, owned)
+          .map_err(fn(e) {
+            "${name}: ${e}"
+          })
+      }
     }
   }
   .Ok(m)

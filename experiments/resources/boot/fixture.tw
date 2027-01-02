@@ -183,3 +183,142 @@ if exits(false).is_none() {
   error("expected success")
 }
 expect("+3 +4 read -4 after +5 -5 +6 -6 +7 nested -7 read -3 outer ")
+
+// Called through a consuming summary. All arguments must have succeeded
+// before the caller disarms its own cleanup.
+fn consume(r: Region, ignored: Int) Int? {
+  note("call ")
+  dispose(r)
+  .None
+}
+
+fn later(fail: Bool) Int? {
+  a := acquire(9)
+  defer note("caller ")
+  consume(a, try prepare(fail))
+}
+
+if later(true).is_some() {
+  error("later argument")
+}
+expect("+9 caller -9 ")
+if later(false).is_some() {
+  error("consuming failure")
+}
+expect("+9 call -9 caller ")
+
+// Negative controls. These functions type-check in ordinary Twinkle.
+// The experimental pass must diagnose them before the optimizer runs.
+fn wrong_slot() {
+  a := Packet.{ tag: 0, payload: acquire(1) }
+  b := acquire(2)
+  a.payload = reserve(b, 2)
+}
+
+fn stale_copy() {
+  w := WasmBuf.{ buf: acquire(1), len: 0 }
+  saved := w
+  put(w.buf, 0)
+  w.buf = reserve(w.buf, 2)
+  inspect(saved.buf)
+}
+
+fn loop_alias() {
+  a := acquire(1)
+  alias := a
+  for i in 0..2 {
+    inspect(alias)
+    a = reserve(a, 1)
+  }
+}
+
+fn double_release() {
+  a := acquire(1)
+  b := a
+  dispose(a)
+  dispose(b)
+}
+
+fn pinned() {
+  a := acquire(1)
+  defer inspect(a)
+  dispose(a)
+}
+
+fn dead_result() Region {
+  a := acquire(1)
+  defer dispose(a)
+  a
+}
+
+fn escape() Region {
+  a := acquire(1)
+  prefix(a, 0)
+}
+
+fn captured() {
+  a := acquire(1)
+  f := fn() { inspect(a) }
+  f()
+}
+
+fn consume_prefix() {
+  a := acquire(1)
+  dispose(prefix(a, 1))
+}
+
+fn unregistered(r: Region) {
+  inspect(r)
+}
+
+fn unknown() {
+  a := acquire(1)
+  unregistered(a)
+}
+
+fn ambiguous(flag: Bool) {
+  a := acquire(1)
+  b := acquire(1)
+  if flag {
+    a = b
+  }
+  inspect(a)
+}
+
+fn indirect() {
+  make := acquire
+  make(1)
+}
+
+fn undocumented() Region {
+  acquire(1)
+}
+
+fn discarded() {
+  undocumented()
+}
+
+fn resize_prefix() {
+  b := encode()
+  reserve(b, 258)
+}
+
+fn selected(left: Bool) Region {
+  a := acquire(11)
+  b := acquire(12)
+  if left {
+    return a
+  }
+  b
+}
+
+fn selection(left: Bool) {
+  defer acquire(13)
+  r := selected(left)
+  inspect(r)
+}
+
+selection(true)
+expect("+11 +12 -12 read -11 +13 -13 ")
+selection(false)
+expect("+11 +12 -11 read -12 +13 -13 ")
