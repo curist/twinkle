@@ -1,15 +1,23 @@
 count := 1
+started: Channel<Int> = Channel.new()
+release: Channel<Int> = Channel.new()
 
 fn wait() Int {
-  Task.yield()
+  _ := started.send(0)
+  _ := release.recv()
   count
 }
 
-fn pair(a: Int, b: Int) String { "${a} ${b}" }
+fn pair(a: Int, b: Int) String {
+  "${a} ${b}"
+}
 
-fn run() Void { println(pair(count, wait())) }
+fn run() Void {
+  println(pair(count, wait()))
+}
 
 job := Task.spawn(fn() { run() })
-Task.yield()
+_ := started.recv()
 count = 2
+_ := release.send(0)
 job.await()

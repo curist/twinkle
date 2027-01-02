@@ -3530,8 +3530,6 @@ function
 [] 7
 == language/an_operand_keeps_its_value_when_the_top_level_runs_during_a_call.tw
 1 2
-== language/one_task_runs_at_once.tw
-1 2
 == language/a_function_without_a_result_type_can_call_only_itself.tw
 a 3
 == language/a_closure_in_a_defer_sees_the_values_at_the_defer.tw
