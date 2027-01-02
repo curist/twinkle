@@ -58,9 +58,14 @@ returned handle is fresh, live or even associated with that scope.
 | Interleave arbitrary `defer`s with cleanup, preserve loop control | Direct lexical opener in the earlier compiler trial | Closed set, restrictions on imports and function values. Test a narrower compiler alternative below. |
 | Allow arbitrary release or adoption of existing handles | Manual provider boundary | Account for every alias, outcome and in-flight operation. |
 
-This design borrows the explicit destination idea from [Eio Switch](https://ocaml.org/p/eio/0.15/doc/eio/Eio/Switch/index.html)
+This design borrows the explicit destination idea from [Eio Switch](https://ocaml-multicore.github.io/eio/eio/Eio/Switch/)
 and the separation of access and temporal checks from [Java arenas](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/Arena.html).
-The experiment exposes neither cancellation of a registration nor close.
+Eio also coordinates fibers and cancellation. The Twinkle experiment
+takes only the explicit destination and reverse cleanup order.
+[ZIO Scope](https://zio.dev/reference/resource/scope/) separates the
+ability to add finalizers from the authority of `Scope.Closeable`.
+Twinkle's ordinary scope exposes neither removal of an existing
+registration nor close. The runner retains exclusive authority to drain.
 
 ## What the scope owns
 
@@ -247,16 +252,31 @@ cross-task access and unreviewed pointer retention manual.
 
 **Keep explicit scopes as a library experiment. Test one compiler
 operation for ordinary blocks before reserving a whole namespace of
-openers.** A hypothetical `scope.here()` would yield an opaque registrar
+openers.** A hypothetical `scope.current()` would yield an opaque registrar
 for the current source block. Only retrieving that destination would
 need special treatment. Acquisitions could be ordinary Twinkle calls.
 
 ```tw
-s := scope.here()
+s := scope.current()
 a := try files.open(s, path)
 defer inspect(a)
 b := try user_factory(s, config)
 ```
+
+Here `current` means the block containing the expression. Calling it
+inside `user_factory` would select the helper's own block. To open for
+the caller, the helper must use the supplied `s`. Repeated retrieval
+in one block should denote the same destination. Each loop iteration
+gets a fresh instance. Taking the intrinsic as a function value should
+be rejected in the first trial so the source block is unambiguous.
+
+This distinction matters when checking a candidate before returning it.
+If a helper opens into the caller's scope and then validation fails,
+the registration survives until that scope drains. Use a private
+attempt for prompt rollback. A `try` in the caller exits its ordinary
+function, while a `try` in a `scope.run` callback exits that callback.
+An intrinsic would also let a loop body use `break` and `continue`
+directly.
 
 For `b` to close before inspection and `a` after, the compiler must
 interleave dynamic registrations with source defers **in the destination
@@ -268,7 +288,7 @@ draining block. Preserve snapshots and the trap limitations of defer.
 Compare code size and runtime with the direct-snapshot trial. No such
 lowering was implemented here.
 
-A simple lint can recognize direct local `here()` uses and reviewed view
+A simple lint can recognize direct local `current()` uses and reviewed view
 operations. It cannot conclude from a scope argument alone which scope
 a helper used. The strict trial's checked escape counterexample remains.
 Never elide checks from the presence of a scope argument alone.

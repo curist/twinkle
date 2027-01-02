@@ -11,6 +11,29 @@ is optional. Adapt the encoder to the candidate rules, change its API
 or keep low-level management manual. Use the result to assess clarity
 and practicality. Preserving the existing growth idiom is not a goal.
 
+## Scope options to test
+
+Compare [the candidates](resources.md#where-the-investigation-stands)
+with the same file copy and SQLite query. The library observations are
+[recorded here](resource-destinations.md#measured-ordering). The lexical
+column describes proposed behavior for `scope.current()`.
+
+| Scenario | Library group | Lexical capability target |
+| --- | --- | --- |
+| Open A, defer inspection of A, open B | Callback inspects A before B closes. Use `s.on_exit` for group order. | Automatic reverse order in the same block, close B, inspect A, close A. |
+| Call a factory through a function value | Library-managed, pass the group explicitly. | Pass the caller's block capability. A helper's own defer still runs on return. |
+| Validate after opening for a caller, then fail | Registration survives in the caller. Use a child attempt to roll back. | Same outcome if the caller handles the error and continues. |
+| Open in a loop and skip an item | One group per callback execution. Signal loop decisions back to the caller. | Automatic drain on continue and break. Passing an outer scope deliberately retains items. |
+| Retain the scope in a callback | Can register while open. Reject during drain and after exit. | Require the same checks, including reuse of a previous iteration's scope. |
+| Register a statement outside its database lifetime | Reject different destinations or use a private query callback. | Same provider responsibility. Lexical ordering within one block cannot order unrelated scopes. |
+
+Compare source ceremony and retained backing storage for the loop.
+Inspect emitted cleanup calls and measure repeated registration costs.
+Keep the method contract separate as a negative control. Try extracting
+`plan.acquire` and passing it through a generic identity function. The
+proposed direct-call rule should reject extraction at the reference.
+Ordinary factories taking a scope should survive the same transformation.
+
 ## Managed binding follow-up
 
 The [request experiments](resource-requests.md) move the trigger for

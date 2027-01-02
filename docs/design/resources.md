@@ -7,50 +7,58 @@ This branch leaves production behavior unchanged.
 
 ## For a Twinkle programmer
 
-**A request describes what to open. The block that runs it owns cleanup.**
-A factory can return a request like any other value. Run it with a
-managed binding. Each execution acquires separately, even when you use
-the same request twice. Copying a handle gives another way to use the
-same resource. It never moves cleanup.
+**Pass a handle to use a resource. Pass a scope to let a helper open
+resources that stay alive for your work.** Each successful open adds
+cleanup to the chosen scope. Copies of the handle share access. They
+never move cleanup or postpone it.
+
+Here is the explicit scope option with illustrative file APIs.
 
 ```tw
-fn config(path: String) Acquisition<File!IoError> {
-  files.open(path)
+fn config(s: Scope, path: String) File!IoError {
+  files.open(s, path)
 }
 
 fn copy(src: String, dst: String) Void!IoError {
-  plan := config(src)
-  with opened := plan
-  input := try opened
-  defer report(input)
-  with output := try files.create(dst)
-  try pump(input, output)
-  .Ok
+  scope.run(fn(s) Void!IoError {
+    input := try config(s, src)
+    output := try files.create(s, dst)
+    try pump(input, output)
+    .Ok
+  })
 }
 ```
 
-These are illustrative managed APIs. The proposed `with` and its
-`try` shorthand work in an [isolated compiler trial](resource-frontend.md).
-If output creation fails, report on the input then close it. If both
-open, close the output first, even if pumping fails. Use a smaller block
-for earlier release. Keep explicit operations for a fallible finish.
+The input stays open after `config` returns because it was registered
+with `s` from the beginning. If output creation fails, the scope closes
+the input. Otherwise it closes output then input, including on a pump
+error. Return independent bytes if the caller needs the data afterwards.
 
-An ordinary call cannot close your live handle. It can retain a copy,
-change shared bytes or advance a cursor. After the block exits, access
-through any surviving copy fails. Return independent data or a request
-for later use. A request depending on a handle can itself go stale.
+The proposed managed guarantee lets an ordinary function retain a
+handle, change shared bytes or advance a cursor while preserving live
+access. A saved handle can expire when its scope ends. The provider
+must check before touching released storage. Passing a scope grants
+permission to add work and gives no guarantee about a returned handle.
 
 ## Where the investigation stands
 
-**Prefer one opaque `Acquisition<R>` and a lexical binding.**
-The [compiler trial](resource-frontend.md) checks the standard type,
-rejects lookalikes and keeps the start operation private.
-The [binding experiment](resource-requests.md) also tested a nominal
-description with private `acquire` and `release` methods. Both gave
-the intended cleanup order. The shared type supports different providers
-in one module and composition without exposing cleanup. Neither proves
-that a provider respects existing handles. The distinction matters for
-both the access promise and native calls.
+**Keep the acquisition trigger open.** Compare explicit scopes first
+given the preference for existing syntax. The real choice is whether
+readers should see each acquisition or see where a helper may register
+cleanup. The latter supports ordinary factories but hides how much work
+they attach, especially when a closure captures the scope.
+
+| Option | Caller writes | What the reader knows | Evidence |
+| --- | --- | --- | --- |
+| Library scope | `a := try files.open(s, path)` inside `scope.run` | The helper may attach cleanup to the group. The callback has its own control flow and defers. | [Ordinary Twinkle and native SQLite](resource-destinations.md) |
+| Lexical scope capability | `s := scope.current()`, then the same open | The destination is this block. Registrations would interleave with its defers. | [Proposed intrinsic](resource-destinations.md#what-this-changes-for-twinkle) |
+| Explicit contract call | `a := try plan.acquire()` | A recognized call would register here. First-class methods need a rule. | Proposal only |
+| Managed binding | `with a := try plan` | The binding starts a request here. Plain assignment keeps the plan reusable. | [Shared type in an isolated compiler](resource-frontend.md), [nominal witnesses simulated](resource-requests.md) |
+
+A contract answers **which operations a provider supplies**. A trigger
+answers **when to run them and where cleanup goes**. Choosing a contract
+alone leaves the latter question open. An explicit scope can work
+entirely through ordinary provider functions.
 
 ## Why limit ordinary calls?
 
@@ -123,7 +131,9 @@ corruption elsewhere in the process.
 
 ## How a call acquires
 
-Only the managed binding starts a description in ordinary client code.
+### Managed binding
+
+In this alternative only the managed binding starts a description in ordinary client code.
 The proposed type `Acquisition<R>` determines the entire output R.
 A provider describes how to open the resource. The standard module’s
 private start operation returns this output and one action. Evaluate the request expression once, start once,
@@ -169,6 +179,32 @@ shows indirect cleanup in the shared version. The runtime cost remains
 unmeasured. No production implementation
 of either alternative exists.
 
+### Can a contract use existing syntax?
+
+An implicit hook on `plan := files.open(path)` makes it hard to tell
+whether the binding keeps a description or starts it. It also needs
+rules for passing the same expression directly to a helper. Prefer
+testing an explicit trigger if pursuing a contract.
+
+```tw
+plan := files.open(path)
+a := try plan.acquire()
+b := try plan.acquire()
+```
+
+A closed contract could reserve the direct method call on a qualifying
+opaque request. Start once per call and register the private release
+against the original outcome before ordinary `try`. A method name
+alone is insufficient. An unrelated method could have the same name.
+
+The hard case is `start := plan.acquire` followed by `start()` in a
+different block. An ordinary closure that defers cleanup inside itself
+would return an expired handle. A minimal trial could reject extracting
+the witness, including through a qualified module reference, and allow
+only direct calls. That limits higher-order programming. Passing a
+scope to an ordinary factory avoids that restriction. The earlier
+nominal experiment used `with` and did not test method-call semantics.
+
 ### Explicit destination
 
 The [library prototype](resource-destinations.md#how-it-feels) has
@@ -198,8 +234,11 @@ without reading the registry or another module.
 
 This is the target for language support. The library group alone cannot provide it.
 
-Tie each managed binding to the same source block as an explicit
-`defer`. This includes function and bare blocks, branches, each loop
+For `scope.current()`, use the block that supplied the capability,
+even when registration occurs in a helper. For a managed binding or
+direct contract call, use the block containing the start. In each case
+interleave cleanup with that block's explicit `defer` actions.
+This includes function and bare blocks, branches, each loop
 body iteration, module initialization and deferred blocks. Evaluate
 the outgoing value first. Unwind exited blocks inside out, reversing
 registrations within each. Preserve defer capture by value, restrictions
@@ -277,8 +316,10 @@ promised public view.
 * **Language** supplies lexical order, a recognizable destination,
   the restriction on ordinary calls and ordinary copying. There is no
   destruction by reachability, assignment or structural recursion.
-* **Compiler** would resolve the standard request type, invoke its
-  private start operation and insert a hidden defer. Preserve source
+* **Compiler** needs no special support for the library group. The
+  proposed lexical capability needs a destination that accepts dynamic
+  registrations. The managed binding trial instead resolves the standard
+  request type and inserts a private start and hidden defer. Preserve source
   scopes before [lowering](../../boot/compiler/lower_core.tw) flattens
   bare blocks. Insert before [defer elimination](../../boot/compiler/opt/defer_elim.tw),
   inlining, dead-code and tail-call decisions. A discarded managed
@@ -324,14 +365,15 @@ failure recovery. No sequential result establishes those properties.
 
 ## Next decision
 
-Try a real isolated frontend binding for the shared request type.
-Compare the explicit Result binding with the `try` shorthand. Test
-a fake type with a method named `start`, private access through function
-values, definite-escape warnings and preservation of source spans.
-Compare emitted code with direct private witnesses. Keep the
-[block registrar](resource-destinations.md#what-this-changes-for-twinkle)
-as an alternative for dynamic groups. The request binding needs no
-dynamic list for ordinary lexical cleanup.
+Compare the existing `scope.run` library with an isolated
+[`scope.current()` trial](resource-destinations.md#what-this-changes-for-twinkle).
+Use the [same programs](resource-scenarios.md#scope-options-to-test)
+to judge cleanup order, callback control flow, retained actions and
+generated code. Keep the library if named groups and explicit hooks
+suffice. Consider the intrinsic if ordinary block control and unified
+ordering justify dynamic registration. Keep the [tested binding](resource-frontend.md)
+as the comparison when seeing every start matters more than passing
+ordinary factories a destination. No production change is selected.
 
 For native code, prefer private localized protocols. The [SQLite tests](resource-destinations.md#which-c-patterns-fit)
 explain why merely choosing the right scope cannot settle pointer
