@@ -72,7 +72,7 @@ alone buys little beyond a rename.
 
 Fallible providers could capture a whole result with a cleanup action that
 disposes only a success. The provider must settle partial failure internally.
-Matching twice would be harmless. This is a prediction. Selecting a local
+The follow-up below tests repeated extraction. Selecting a local
 winner *after* acquiring both alternatives instead needs an association
 between the result and one pending action. Early release by handle needs
 one too, including a proof that the caller can exercise it. Refuse both
@@ -98,7 +98,7 @@ There is no cleanup cell, stale-alias map, loop fixed point or inferred
 callee summary here. The provider still allocates validity state and
 defer elimination can snapshot locals and duplicate exit code.
 
-Both optimized and unoptimized guests checked this event sequence. Numbers
+Both the optimized and defer-elimination-only guests checked this event sequence. Numbers
 identify requested lengths. A plus acquires and a minus releases.
 
 ```text
@@ -143,3 +143,27 @@ sources or confinement. A language implementation should reject privileged
 references during resolution in every managed definition, point at the
 source use rather than a generated function name, and require audited
 provider exports. None of these experiments establishes a general verifier.
+
+## Follow-up with fallible delivery
+
+The same driver now also maps [delivery.open](../../experiments/resources/boot/delivery.tw)
+to a private-in-the-trial finisher accepting the entire `Result<Region, Int>`.
+The provider simulates failure before allocation for a zero request.
+The driver inserts the same kind of defer as for a direct region. It knows
+nothing about matching or `Result` layout. Only the finisher switches on
+the tag at exit. The failure path has a no-op call and no disposal.
+
+Both guest paths asserted these traces for propagated failure and success.
+
+```text
++1 read read +2 -2 +3 -3 +4 -4 marker -1
++1 read read +2 -2 +3 -3 +4 +5 done -5 -4 marker -1
+```
+
+The first result was read twice **after** registering the marker.
+Its release still came after the marker, proving registration preceded
+either extraction. The loop exited via `continue` and `break`. The
+discarded success 4 stayed live through the later call. Once that call
+succeeded, 5 was released first. This is simpler than the baseline's
+stored resize case because neither outcome can change an existing duty.
+An Option opener is a prediction by analogy. No Option opener was compiled.

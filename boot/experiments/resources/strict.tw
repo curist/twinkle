@@ -20,10 +20,15 @@ use tests.helpers.programs
 
 use .scopes
 
-type Rules = .{ acquire: FuncId, factory: FuncId, dispose: FuncId, forbidden: Dict<Int, String> }
+type Rules = .{
+  acquire: FuncId,
+  factory: FuncId,
+  cleanup: Dict<Int, FuncId>,
+  forbidden: Dict<Int, String>,
+}
 
 fn acquisition(r: Rules, id: FuncId) Bool {
-  id == r.acquire or id == r.factory
+  r.cleanup.has(id.id)
 }
 
 fn check_value(r: Rules, a: Atom) Result<Void, String> {
@@ -62,11 +67,11 @@ fn walk(r: Rules, body: AnfExpr, b: Build, discard: Bool) Result<(AnfExpr, Build
     case body {
       .Let(x, op, sp, rest) => {
         body = rest
-        register := false
+        register: FuncId? = .None
         values := op_atoms(op)
         case op {
           .ACall(.AGlobalFunc(id), args) => if r.acquisition(id) {
-            register = true
+            register = r.cleanup.get(id.id)
             values = args
           },
           .AIf(test, yes, no) => {
@@ -102,7 +107,7 @@ fn walk(r: Rules, body: AnfExpr, b: Build, discard: Bool) Result<(AnfExpr, Build
           _ := try r.check_value(a)
         }
         bindings = .append(.{ local: x, op, sp })
-        if register {
+        if register.is_some() {
           if discard and rest == .Atom(.ALocal(x)) {
             body = .Atom(.ALitVoid)
           } else if returns(rest, x) {
@@ -113,7 +118,7 @@ fn walk(r: Rules, body: AnfExpr, b: Build, discard: Bool) Result<(AnfExpr, Build
           b = last
           cleanup := AnfExpr.Let(
             call,
-            .ACall(.AGlobalFunc(r.dispose), [.ALocal(x)]),
+            .ACall(.AGlobalFunc(register.unwrap()), [.ALocal(x)]),
             sp,
             .Atom(.ALitVoid),
           )
@@ -162,16 +167,19 @@ fn lower(m: AnfModule) Result<AnfModule, String> {
   forbidden: Dict<Int, String> = Dict.new()
   for f in m.functions {
     ids[f.name] = f.func_id
-    if ["provider::dispose", "provider::consume", "provider::reserve"].contains(f.name) {
+    if ["provider::dispose", "provider::consume", "provider::reserve", "delivery::finish"].contains(
+      f.name,
+    ) {
       forbidden[f.func_id.id] = f.name
     }
   }
-  r := Rules.{
-    acquire: ids.get("provider::acquire").unwrap(),
-    factory: ids.get("strict_helpers::fresh").unwrap(),
-    dispose: ids.get("provider::dispose").unwrap(),
-    forbidden,
-  }
+  acquire := ids.get("provider::acquire").unwrap()
+  factory := ids.get("strict_helpers::fresh").unwrap()
+  cleanup: Dict<Int, FuncId> = Dict.new()
+  cleanup[acquire.id] = ids.get("provider::dispose").unwrap()
+  cleanup[factory.id] = cleanup.get(acquire.id).unwrap()
+  cleanup[ids.get("delivery::open").unwrap().id] = ids.get("delivery::finish").unwrap()
+  r := Rules.{ acquire, factory, cleanup, forbidden }
   for f, i in m.functions {
     if f.name.starts_with("strict_helpers::") or f.name.starts_with("input::") {
       m.functions[i] = try r
@@ -187,12 +195,11 @@ fn lower(m: AnfModule) Result<AnfModule, String> {
 fn build(known: cache.Store, helpers: String, expected: String) Result<cache.Store, String> {
   root := "/strict_resource_trial"
   ov := overlay.empty()
-  for name in ["input", "provider", "strict_helpers"] {
+  for name in ["input", "provider", "strict_helpers", "delivery"] {
     text := case name {
       "strict_helpers" => helpers,
-      // Keep the disposer through specialization even in a borrow-only guest.
-      "provider" => fs.read_text("experiments/resources/boot/provider.tw").unwrap()
-        + "\n_ := dispose\n",
+      "delivery" => fs.read_text("experiments/resources/boot/delivery.tw").unwrap(),
+      "provider" => fs.read_text("experiments/resources/boot/provider.tw").unwrap(),
       _ => fs.read_text("experiments/resources/boot/strict_input.tw").unwrap(),
     }
     ov = .put(

@@ -1,5 +1,6 @@
 // Run through strict.tw only. The overlay supplies helpers and provider.
-use .provider.{Region, acquire, expect}
+use .delivery
+use .provider.{Region, acquire, expect, note}
 use .strict_helpers as helpers
 
 type Packet = .{ body: Region, tag: Int }
@@ -38,3 +39,28 @@ fn exercise() {
 
 exercise()
 expect("+4 +5 read live live +6 live -6 expired +7 read +9 -9 expired +8 -8 -7 -5 read -4 ")
+
+fn fallible(size: Int) Result<Void, Int> {
+  stored := delivery.open(1)
+  defer note("marker ")
+  (try stored).inspect()
+  (try stored).inspect()
+  for i in 2..6 {
+    _ := try delivery.open(i)
+    if i == 2 {
+      continue
+    }
+    if i == 3 {
+      break
+    }
+  }
+  _ := delivery.open(4)
+  _ := try delivery.open(size)
+  note("done ")
+  .Ok
+}
+
+_ := fallible(0)
+expect("+1 read read +2 -2 +3 -3 +4 -4 marker -1 ")
+_ := fallible(5).unwrap()
+expect("+1 read read +2 -2 +3 -3 +4 +5 done -5 -4 marker -1 ")

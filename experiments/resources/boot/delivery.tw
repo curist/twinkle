@@ -1,0 +1,19 @@
+// Trusted fallible opener. The same Result is safe to inspect repeatedly.
+use .provider.{Region, acquire}
+
+pub fn open(n: Int) Result<Region, Int> {
+  if n == 0 {
+    return .Err(7)
+  }
+  .Ok(acquire(n))
+}
+
+pub fn finish(result: Result<Region, Int>) {
+  case result {
+    .Ok(b) => b.dispose(),
+    .Err(_) => {},
+  }
+}
+
+// Keep through specialization for the experimental driver.
+_ := finish
