@@ -1,4 +1,4 @@
 # The release that builds start from, and the checksum of its package, see docs/design/compiler-architecture.md.
 # `make pin-seed VERSION=...` writes this file.
-version 0.24.0
-sha256 1d2f87ad49683f6e338fd25e0049fed24bec1699c05d4a731b7efb9433568249
+version 0.24.0-rc.1
+sha256 43750d73d8869edbbd5e174e94ff423c3c93891c7c6041e7ba501b5ccae240ab
