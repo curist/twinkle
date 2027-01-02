@@ -53,7 +53,32 @@ clean up, called an **obligation** below. Copying a value never duplicates it.
 - The GC keeps bookkeeping alive while an alias can reach it. It never
   decides when to close a file or release a lock.
 
-## When cleanup runs
+## One scope-exit mechanism
+
+Keep [`defer`](defer.md) for actions the caller chooses, such as removing
+a temporary directory. Use `Resource` for cleanup the type provider defines,
+such as closing a database. Both register actions in **one ordered sequence
+per block**. Their relative order matters when one action depends on another.
+
+```tw
+folder := try fs.make_temp_dir()
+defer fs.remove_all(folder)
+db := try sqlite.open(path.join(folder, "people.db"))
+defer inspect(db)
+```
+
+Suppose `sqlite.open` returns a managed database. On success, inspect the
+database, close it, then remove the directory. If opening fails, only the
+directory removal has been registered in this block. Running all explicit
+defers first would try to remove the directory while the database is open.
+
+The compiler can represent this sequence at compile time. Feed both kinds
+of entry through the same [defer lowering](../../boot/compiler/opt/defer_elim.tw)
+so each exit walks the same registrations in reverse. Only implicit entries
+can be disarmed by ownership transfer. Explicit defers keep their captured
+values and their place in the sequence.
+
+### When cleanup runs
 
 Register cleanup at acquisition in the nearest block, alongside explicit
 `defer`s. Capture the acquired value immediately. Run entries in reverse

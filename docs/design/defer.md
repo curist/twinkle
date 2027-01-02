@@ -4,6 +4,10 @@
 designed for cleanup and side-effecting operations that must execute regardless
 of which exit path is taken.
 
+The [scoped resources draft](resources.md#one-scope-exit-mechanism) proposes
+using this same mechanism for automatic disposal. A block would run explicit
+defers and implicit releases together in reverse registration order.
+
 ---
 
 ## Syntax
