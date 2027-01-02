@@ -104,7 +104,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ["ubuntu-26.04", "ubuntu-26.04-arm"]
+        # Keep optimized builds on both. Split the other modes for ordinary
+        # runs. Nightly and manual full runs use every mode on both machines.
+        include:
+          - system: ubuntu-26.04
+            builds: O2 check
+          - system: ubuntu-26.04-arm
+            builds: O2 O0 types
     runs-on: ${{ matrix.system }}
     timeout-minutes: 90
     env:
@@ -153,7 +159,7 @@ jobs:
 
       - name: Run the core native checks
         if: github.event_name != 'workflow_dispatch' || inputs.native != 'full'
-        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits"
+        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --program-builds ${{ matrix.builds }}"
 
       - name: Run all the native checks
         if: github.event_name == 'workflow_dispatch' && inputs.native == 'full'

@@ -23,7 +23,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from check import HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
+from check import BUILDS, HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
 
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
@@ -187,7 +187,12 @@ def main():
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
     p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 2))),
                    help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets two')
+    p.add_argument('--program-builds', nargs='+', choices=BUILDS,
+                   help='builds for programs only (default: all). Put this option after the parts.')
     args = p.parse_args()
+    if args.program_builds:
+        command, env = parts['programs']
+        parts['programs'] = ([*command, '--builds', ','.join(args.program_builds)], env)
     standing_out_is_right()
     for name in args.parts:
         if name not in parts:
@@ -211,7 +216,7 @@ def main():
         if not os.path.exists(file):
             p.error(f'there is no {file}. `make build` builds target/twk, and target/boot.wasm, which says what programs have to print')
     with ThreadPoolExecutor(args.jobs) as pool:
-        running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
+        running = {pool.submit(run, *parts[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):
             report(running[done], done.result())
     for name in ALONE:
