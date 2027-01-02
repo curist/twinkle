@@ -4,9 +4,10 @@
     tools/bench/native/machine_code_cycles.py --keep NAME              makes both with the code generator as it is now
     tools/bench/native/machine_code_cycles.py [--runs N] NAME NAME ... compares what was kept, all with the first one
     tools/bench/native/machine_code_cycles.py --each NAME NAME ...     the same for each case of `awfy`, and the other programs of examples/performance/native
-    tools/bench/native/machine_code_cycles.py --static NAME NAME ...   counts emitted arm64 instructions without running images
+    tools/bench/native/machine_code_cycles.py --static NAME NAME ...   counts arm64 words including padding without running images
     tools/bench/native/machine_code_cycles.py --json FILE NAME NAME ... also saves exact counts and every sample
 
+The emitted field includes alignment NOPs between functions. Use twk ir --layout to separate body instructions and padding.
 The least of several runs counts. The versions take turns, so that a busy moment meets all of them. The second least shows how much is noise: about 0.5%
 for the compiler, and 4% for `awfy`, where it matters at which places the code is.
 
@@ -55,7 +56,7 @@ def keep(twk, name):
 
 
 def emitted(base):
-    """One 4-byte word per instruction up to the first C stub or data, as in machine_code_gap.code_of."""
+    """Function area in 4-byte words including padding, up to the first C stub or data."""
     with open(f'{base}.symbols') as symbols:
         entries = (line.split(' ', 1) for line in symbols)
         boundaries = (int(at) for at, name in entries if name.startswith(('c ', 'data ', 'address ', 'global ')))
@@ -96,7 +97,7 @@ def run(name, program, args):
 
 def compare(names, runs, programs):
     report = {'parent': names[0], 'emitted': {}, 'samples': {}, 'results': {}}
-    print('| Image | Version | Emitted instructions | Change from parent |\n| --- | --- | ---: | ---: |')
+    print('| Image | Version | Emitted words incl. padding | Change from parent |\n| --- | --- | ---: | ---: |')
     for source in dict.fromkeys(source for source, _ in programs.values()):
         counts = {name: emitted(f'{FOLDER}/{name}/{source}') for name in names}
         report['emitted'][source] = counts
