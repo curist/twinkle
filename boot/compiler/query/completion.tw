@@ -41,9 +41,16 @@ pub fn complete(snap: SemanticSnapshot, offset: Int, source: String) Vector<
 
   case ctx {
     .Member(member) => member_completions(snap, member.dot_offset, source),
-    .General(prefix) => argument_name_completions(snap, prefix, offset, source)
-      .concat(field_name_completions(snap, prefix, offset, source))
-      .concat(general_completions(snap, prefix, offset)),
+    .General(general) => {
+      names: Vector<lsp_completion.CompletionItem> = if general.in_parens {
+        argument_name_completions(snap, general.prefix, offset, source)
+      } else {
+        []
+      }
+      names
+        .concat(field_name_completions(snap, general.prefix, offset, source))
+        .concat(general_completions(snap, general.prefix, offset))
+    },
     .Import(ip) => import_completions(snap, ip),
     .Variant => variant_completions(snap, offset),
     .RebindContinuation(info) => rebind_continuation_completions(snap, info, source),
@@ -75,9 +82,24 @@ fn ends_with_member_dot(source: String, offset: Int) Bool {
 
 // Between `{` or `,` and `,`.
 fn is_empty_entry(source: String, offset: Int) Bool {
-  before := source.slice(0, offset).trim_end()
-  after := source.slice(offset, source.len()).trim_start()
-  after.starts_with(",") and (before.ends_with("{") or before.ends_with(","))
+  before := offset - 1
+
+  for before >= 0 and cursor_context.is_ascii_space(source[before]) {
+    before = .dec()
+  }
+
+  if before < 0 or !(source[before] == '{' or source[before] == ',') {
+    return false
+  }
+
+  after := offset
+  n := source.len()
+
+  for after < n and cursor_context.is_ascii_space(source[after]) {
+    after = .inc()
+  }
+
+  after < n and source[after] == ','
 }
 
 // ── Member completions ──────────────────────────────────────────────
@@ -100,7 +122,7 @@ fn member_completions(snap: SemanticSnapshot, dot_offset: Int, source: String) V
   // as a syntactic fence, keeping the receiver expression clean.
   cursor_offset := dot_offset + 1
   lexed := lexer.lex_with_cursor(source, 0, cursor_offset)
-  reparsed := parser.parse_tokens(source, 0, lexed.value, lexed.diagnostics)
+  reparsed := parser.parse_tokens(source, 0, lexed.value.tokens, lexed.diagnostics)
   reparse_items := reparsed.value.items
 
   // Prefer name-based resolution: when editing shifts expression IDs,
@@ -836,6 +858,7 @@ fn variant_completions(snap: SemanticSnapshot, offset: Int) Vector<lsp_completio
   // Try to find the enclosing case expression's scrutinee type and existing arms
   info := find_inside.in_code(
     parsed.module.items,
+    offset,
     fn(block) { find_case_info_in_block(block, offset) },
     fn(stmt) { find_case_info_in_stmt(stmt, offset) },
     fn(e) { find_case_info_in_expr(e, offset) },
@@ -1172,7 +1195,7 @@ fn rebind_continuation_completions(snap: SemanticSnapshot, info: RebindInfo, sou
 
   cursor_offset := dot_offset + 1
   lexed := lexer.lex_with_cursor(source, 0, cursor_offset)
-  reparsed := parser.parse_tokens(source, 0, lexed.value, lexed.diagnostics)
+  reparsed := parser.parse_tokens(source, 0, lexed.value.tokens, lexed.diagnostics)
   reparse_items := reparsed.value.items
 
   ty := case resolve_target_type(reparse_items, typed, info.lhs_offset, info.target) {
@@ -1324,4 +1347,31 @@ fn find_case_info_in_expr(expr: Expr, offset: Int) CaseInfo? {
         _ => .None,
       }
     })
+}
+
+use @std.testing.assert
+
+fn missing_name_at(marked: String) String {
+  at := marked.index_of("|").unwrap_or(marked.len())
+  with_missing_name(marked.replace("|", ""), at).unwrap_or("")
+}
+
+test "a missing name goes in at a member dot or an empty record entry" {
+  cases := [
+    ("x := y.|", "x := y.member"),
+    ("x := io.|", "x := io.member"),
+    ("x := call().|", "x := call().member"),
+    ("x := .{ |, side: 1 }", "x := .{ member, side: 1 }"),
+    ("x := .{\n  |\n  , side: 1\n}", "x := .{\n  member\n  , side: 1\n}"),
+    ("x := .{\t| , side: 1 }", "x := .{\tmember , side: 1 }"),
+    // A name cannot go in where an entry or statement is filled.
+    ("x := .{ a: 1 |, side: 1 }", ""),
+    ("x := .{ a: 1, | side: 1 }", ""),
+    ("x := y|", ""),
+    ("|", ""),
+  ]
+
+  for (marked, expected) in cases {
+    try assert.equal(missing_name_at(marked), expected)
+  }
 }

@@ -22,6 +22,7 @@ fn fields_at(snap: SemanticSnapshot, offset: Int, source: String) Vector<OpenFie
   typed := try snap.typed
   (record, entries) := try find_inside.in_code(
     parsed.module.items,
+    offset,
     fn(block) { literal_in_block(block, offset) },
     fn(stmt) { literal_in_stmt(stmt, offset) },
     fn(e) { literal_in_expr(e, offset) },
