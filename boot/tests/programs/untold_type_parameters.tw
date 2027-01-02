@@ -67,6 +67,18 @@ test "only the reason is an error" {
   }
 }
 
+// `len` does not read an element, so only the bound tells the types inside it.
+test "type parameters told by parts of a bound's element type" {
+  source :=
+    \\use @std.proc
+    \\fn rows<C: IndexRead<Vector<T>>, T>(matrix: C) Int { matrix.len() }
+    \\fn entries<A, B, C: IndexRead<(A, B)>>(pairs: C) Int { pairs.len() }
+    \\count: fn(Vector<Vector<String>>) Int = rows
+    \\proc.exit(rows([[1], [2]]) + count([["a"]]) + entries([(1, "a")]))
+    \\
+  try assert.equal(try codegen_harness.run_exit_code(source), 4)
+}
+
 test "told by something else than an argument" {
   source :=
     \\use @std.proc
