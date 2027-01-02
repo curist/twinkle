@@ -37,7 +37,7 @@ jobs:
       - name: Test in Chromium, Firefox and WebKit
         run: |
           (cd playground && npx playwright install --with-deps chromium firefox webkit)
-          make playground-test
+          make test TEST=playground
 
       - name: Configure Pages
         uses: actions/configure-pages@v6

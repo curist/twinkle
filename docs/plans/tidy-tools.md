@@ -59,7 +59,7 @@ the `build.sh` there.
 
 ## Inventory
 
-"By hand" means that no target and no other script starts it. `run_all.py` is `make native-test`, which CI runs on Linux.
+"By hand" means that no target and no other script starts it. `run_all.py` is `make test TEST=native`, which CI runs on Linux.
 
 ### Product and build
 
@@ -75,18 +75,18 @@ the `build.sh` there.
 
 | Script | Which question it answers | Started by | Proposal |
 | --- | --- | --- | --- |
-| `check_doc_examples.py` | Do the examples in the documents compile | `make doc-examples`, CI | Stays, `checks/doc_examples.py` |
-| `check_api_names.py` | Do the tables of `docs/API.md` have the names of parameters that the library has | `make doc-examples`, CI | Stays, `checks/api_names.py` |
-| `seed_test.py` | Do builds start as they should, with small stand-ins for the compilers | `make seed-test`, CI | Stays. Its stand-in for Rust has to change in step 1 |
-| `js_runtime/*.test.mjs` | The runtime in JavaScript, the command line and the package | `make npm-test`, CI, and some by native checks | Stays, `checks/js` |
-| `library_check/` | Does each function of `docs/API.md` do what a model in Python does | `make library-check`, nightly, `run_all.py` | Stays, `checks/library` |
+| `check_doc_examples.py` | Do the examples in the documents compile | `make test TEST=docs`, CI | Stays, `checks/doc_examples.py` |
+| `check_api_names.py` | Do the tables of `docs/API.md` have the names of parameters that the library has | `make test TEST=docs`, CI | Stays, `checks/api_names.py` |
+| `seed_test.py` | Do builds start as they should, with small stand-ins for the compilers | `make test TEST=seed`, CI | Stays. Its stand-in for Rust has to change in step 1 |
+| `js_runtime/*.test.mjs` | The runtime in JavaScript, the command line and the package | `make test TEST=npm`, CI, and some by native checks | Stays, `checks/js` |
+| `library_check/` | Does each function of `docs/API.md` do what a model in Python does | `make test TEST=library`, nightly, `run_all.py` | Stays, `checks/library` |
 | `fmt_comments/check.py` | Does the formatter keep a comment at every place of a program | Nightly | Stays |
 
 ### Random input
 
 | Script | Which question it answers | Started by | Proposal |
 | --- | --- | --- | --- |
-| `program_fuzz/run.py` and its generators | Do random programs print what their models say | `make fuzz`, nightly, `run_all.py` and others | Stays, `fuzz/programs` |
+| `program_fuzz/run.py` and its generators | Do random programs print what their models say | `make test TEST=fuzz`, nightly, `run_all.py` and others | Stays, `fuzz/programs` |
 | `program_fuzz/object_counts.py`, `count_objects.mjs` | Do two compilers make the same number of objects on Wasm | By hand | Stays. `allocation_check.py` counts only natively and only fixed programs |
 | `edit_fuzz/` | Does the language server say the same after edits as a new one | Nightly | Stays, `fuzz/edits` |
 | `vector_fuzz/` | Do vectors behave like lists, compared with lists in Python, with copies at each update, and with a second compiler | Nightly, with the same compiler twice. By hand with two | Stays, `fuzz/vectors` |
@@ -135,8 +135,8 @@ All are started by hand, and none is a part of `run_all.py`. They go to `tools/b
 | `turn_bench.py` | What the checks in loops cost, against another checkout | [parallel-tasks.md](parallel-tasks.md) | Stays |
 | `collector_bench.py` with its two files in C | The collector against the same in C | [native-backend.md](../design/native-backend.md), [parallel-marking.md](../design/parallel-marking.md) | Stays |
 | `net_bench.py` | What connections and their bytes cost | No document | Stays, with a line in the document about `@std.net` |
-| `check_vector_scaling.py` | Do vectors of the library slow down with their size. It compares times, so a busy machine can fail it | `make bench-guard` | Stays, as a measurement |
-| `bench_persistent_compare.py` | Collections against those of Clojure | `make bench-compare` | Stays |
+| `check_vector_scaling.py` | Do vectors of the library slow down with their size. It compares times, so a busy machine can fail it | `make bench BENCH=guard` | Stays, as a measurement |
+| `bench_persistent_compare.py` | Collections against those of Clojure | `make bench BENCH=compare` | Stays |
 
 ### What is deleted
 
@@ -173,7 +173,7 @@ it, and takes it out again. What the mistake taught becomes one more case in Twi
 | `native_known_values_mistakes.py` | A check that is left out wrongly shows only in a program that would have failed there |
 | `inlining_mistakes.py` | The same for what goes in place of a call |
 
-`make mistakes` runs them, and `make mistakes NAME=inlining` one of them. The nightly run has all three. `make mistakes-test` tests the engine, and whether each
+`make test TEST=mistakes` runs them, and `make test TEST=mistakes NAME=inlining` one of them. The nightly run has all three. `make test TEST=mistakes-test` tests the engine, and whether each
 text to change is still there, since a formatter or a merge can take one away without notice.
 
 **What the other lists checked themselves.** Nearly all were only data: every mistake in them was noticed by a test in Twinkle, and these tests stay.
@@ -181,7 +181,7 @@ text to change is still there, since a formatter or a merge can take one away wi
 | List | What it did beyond that | Now |
 | --- | --- | --- |
 | `file_errors` | Failed if a function of `@std.fs` that returns an error had no test for the path in it | The test "no operation is left out" in `file_errors.tw` |
-| `dates` | The models in Python had to notice each mistake too, not only the tests | Nothing. `make library-check` still compares these functions with the models |
+| `dates` | The models in Python had to notice each mistake too, not only the tests | Nothing. `make test TEST=library` still compares these functions with the models |
 | `record_results` | Two parts of the compiler find out whether a returned record is new, and each hides mistakes of the other. The list switched one of them off | Nothing. In the real compiler a wrong walk shows only when the quick look is wrong too |
 | `record_mistakes.py`, `seed_test.py --mistakes` | Put mistakes into a model, and into the scripts of the build. They tested only the tests | Nothing. The random programs and the tests of the seed stay |
 
@@ -236,7 +236,7 @@ The steps were done by the script in a copy of the repository, in which the Rust
 - **One check failed on a newer commit:** `run_from_memory_check.py` had got a new call that takes the folder of the runtime. The script has a rule
   for it now and lists such calls, but the check did not run again after that.
 
-**Not tried:** a complete `make native-test`, Linux and its container, the workflows, the playground, and most measurements. A new commit brings new files. The script stops if one of its exact changes does not fit, and it names files and
+**Not tried:** a complete `make test TEST=native`, Linux and its container, the workflows, the playground, and most measurements. A new commit brings new files. The script stops if one of its exact changes does not fit, and it names files and
 sentences that it cannot decide. So the day of the move needs one complete run of everything.
 
 ## Decided

@@ -32,7 +32,7 @@ printf '\n==> Lint the compiler with the candidate\n'
 printf '\n==> Test the candidate compiler\n'
 # The fast set: the compiler's own blocks, the library and the tests of the language and the compiler,
 # plus the open-results program test, whose blocks are short now. The rest of boot/tests/programs
-# still compiles many programs; run `make boot-test` or `tools/native/suite_check.py` for all of it.
+# still compiles many programs; run `make test TEST=boot` or `tools/native/suite_check.py` for all of it.
 "$candidate" test boot/tests/library boot/compiler boot/lib boot/tests/language boot/tests/compiler \
   boot/tests/programs/open_results.tw \
   || left_unchanged 'the candidate failed the tests'

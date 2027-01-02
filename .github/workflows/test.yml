@@ -51,32 +51,32 @@ jobs:
       # That the Rust compiler can still build it, and that the same comes out. Only for what is or will be on main.
       - name: Build the compiler without the seed, and compare
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
-        run: make check-stage0
+        run: make test TEST=check-stage0
 
       - name: Test how builds start
         if: ${{ !cancelled() }}
-        run: make seed-test
+        run: make test TEST=seed
 
       - name: Look for mistakes with the linter
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make lint
+        run: make test TEST=lint
 
       - name: Test the compiler
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make boot-test
+        run: make test TEST=boot
 
       - name: Test how mistakes are put into the compiler
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make mistakes-test
+        run: make test TEST=mistakes-test
 
       - name: Test the npm package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make npm-test
+        run: make test TEST=npm
 
       - name: Compile the examples of the docs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make doc-examples
+        run: make test TEST=docs
 
       - name: Test stage0
         if: ${{ !cancelled() }}
-        run: make rust-test
+        run: make test TEST=rust

@@ -10,7 +10,7 @@ Two kinds of tests exist while the older one is ported to the newer:
 ## Running Tests
 
 ```bash
-make boot-test                          # both kinds
+make test TEST=boot                          # both kinds
 target/twk test boot/tests/main.tw      # only the suites
 target/twk test boot/lib/text           # the test blocks of a folder or file
 ```

@@ -6,13 +6,13 @@ and so on. The models are written from `docs/API.md` and `docs/spec.md`, not fro
 so that a mistake is not made twice.
 
 ```bash
-make library-check                                          # new seed each time
-make library-check LIBRARY_CHECK_FLAGS="--cases 100"        # more cases for each function
+make test TEST=library                                          # new seed each time
+make test TEST=library LIBRARY_CHECK_FLAGS="--cases 100"        # more cases for each function
 python3 tools/library_check/run.py --only String.slice --seed 7
 python3 tools/library_check/run.py --help
 ```
 
-It uses the compiler in `target/boot.wasm`, on Node (`tools/twk_on_node.sh`), and is not part of `make test`. The seed is printed first;
+It uses the compiler in `target/boot.wasm`, on Node (`tools/twk_on_node.sh`), and is not part of the default `make test`. The seed is printed first;
 the same seed gives the same cases.
 
 The run fails when a result differs, and also when a function of `docs/API.md` has no model or

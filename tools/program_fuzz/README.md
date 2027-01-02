@@ -6,17 +6,17 @@ compares. Nothing looks at generated code, so the checks stay valid when the com
 same thing in another way.
 
 ```bash
-make fuzz                                              # a minute, new seeds each time
-make fuzz FUZZ_FLAGS="--seconds 600"                   # longer
+make test TEST=fuzz                                              # a minute, new seeds each time
+make test TEST=fuzz FUZZ_FLAGS="--seconds 600"                   # longer
 python3 tools/program_fuzz/run.py values order --seconds 120
 python3 tools/program_fuzz/run.py --formatted patterns  # and each program formatted by twk fmt
 python3 tools/program_fuzz/run.py --help
 ```
 
-`make fuzz` uses the compiler in `target/boot.wasm`, on Node. It is not part of `make test`.
+`make test TEST=fuzz` uses the compiler in `target/boot.wasm`, on Node. It is not part of the default `make test`.
 
 With `--formatted`, `twk fmt` formats each program that is valid. The result must do the
-same, and formatting it once more must not change it. `make fuzz` does that for a short time too.
+same, and formatting it once more must not change it. `make test TEST=fuzz` does that for a short time too.
 
 | Generator | Covers | What the outcome is compared with |
 |---|---|---|

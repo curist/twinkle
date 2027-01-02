@@ -16,7 +16,7 @@ the optimizer cannot dead-code-eliminate the work.
 ```bash
 target/twk run examples/performance/compiler/<name>.tw      # prints "N<TAB>ms<TAB>sink" rows
 make bench                               # run every benchmark
-make bench-guard                         # fail if concat/slice scaling or bulk extend regresses
+make bench BENCH=guard                         # fail if concat/slice scaling or bulk extend regresses
 ```
 
 These are standalone programs read from disk — editing them needs **no**
@@ -89,7 +89,7 @@ regular twin while `*_regular` does not move.
 
 ## After RRB concat and structural slice
 
-Use `make bench-guard` as the quick smoke test for vector runtime regressions.
+Use `make bench BENCH=guard` as the quick smoke test for vector runtime regressions.
 It runs `concat_prepend`, `slice_dropfirst`, and `slice_droplast`, then checks
 only the tail doubling ratios so noisy small inputs are ignored. It also runs
 `builder_extend` and compares its normalized tail cost against `concat_append`;

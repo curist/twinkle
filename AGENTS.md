@@ -70,9 +70,9 @@ changes. It needs Python, Node with JSPI (26), and a C compiler: on macOS the cl
 ```bash
 make build             # full seed bootstrap: target/twk, target/boot.wasm, and target/renderer.wasm
 make bootstrap         # seed bootstrap of target/twk and target/boot.wasm, without target/renderer.wasm
-make check-stage0      # build through the Rust stage0 too, and compare (CI and pre-merge while stage0 remains)
+make test TEST=check-stage0      # build through the Rust stage0 too, and compare (CI and pre-merge while stage0 remains)
 make pin-seed          # let builds start from the compiler of the current commit
-make seed-test         # check how builds start, with stand-ins for the compilers
+make test TEST=seed         # check how builds start, with stand-ins for the compilers
 ```
 Builds start from the **seed**, a compiler built once through stage0 from the commit in `tools/seed.pin`, and
 kept in `~/.cache/twinkle/seeds` for all worktrees. If it is missing, it is made, which needs Rust. When the
@@ -83,7 +83,7 @@ feature, and use the feature in `boot/` after that. See
 
 The Rust stage0 compiler in `src/` is still present and has not been retired. Routine work must not
 depend on it; update it only when needed to keep bootstrapping possible or to preserve the reference
-check. While it remains, CI and pre-merge checks run `make check-stage0`. The planned retirement and
+check. While it remains, CI and pre-merge checks run `make test TEST=check-stage0`. The planned retirement and
 current work are in [docs/plans/where-we-are.md](docs/plans/where-we-are.md). Current paths are
 `boot/`, `src/`, and `tools/`; [docs/plans/tidy-tools.md](docs/plans/tidy-tools.md) describes
 planned tool and path moves (including `boot/` becoming `src/`) that have not happened yet.
@@ -110,13 +110,13 @@ target/twk test --file parser         # only tests in files whose path contains 
 target/twk test --filter span         # only tests whose name contains the text
 target/twk test boot/tests/main.tw    # the suites
 make iterate                          # build candidate, lint, run the fast set, promote
-make boot-test                        # all boot tests (on Node, for tests that need Wasm)
-make native-test                      # native checks (tools/native/run_all.py)
-make seed-test                        # how builds start, with stand-ins for the compilers
+make test TEST=boot                        # all boot tests (on Node, for tests that need Wasm)
+make test TEST=native                      # native checks (tools/native/run_all.py)
+make test TEST=seed                        # how builds start, with stand-ins for the compilers
 ```
 For a change, run the targeted `target/twk test` path or filter for the code you touched, then
 `make iterate` before finishing. Use wider suites when the change warrants them. `make test` runs the
-broad suite, including Rust and JS tests; do not run the full `cargo test` (or `make rust-test`) for
+broad suite, including Rust and JS tests; do not run the full `cargo test` (or `make test TEST=rust`) for
 ordinary compiler work. If a change touches `src/`, run only the relevant Rust tests.
 
 The fast set in `make iterate` is `boot/tests/library`, `boot/compiler`, `boot/lib`,
@@ -125,7 +125,7 @@ The fast set in `make iterate` is `boot/tests/library`, `boot/compiler`, `boot/l
 ### Implementation focus
 - The boot compiler in `boot/` is the primary implementation; put new compiler features, optimizations, and CLI behavior there first.
 - `src/` is the Rust stage0, still present until retirement. Do not make normal work depend on it; update it only when needed to bootstrap `boot/main.tw`, make a seed, or keep the merge check passing.
-- `make check-stage0` verifies stage0 can still build the compiler and that both paths produce the same bytes. It belongs to CI and pre-merge checks while stage0 remains, not to routine iteration.
+- `make test TEST=check-stage0` verifies stage0 can still build the compiler and that both paths produce the same bytes. It belongs to CI and pre-merge checks while stage0 remains, not to routine iteration.
 - `target/twk` is the normal compiler for day-to-day work; `tools/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
 
 ### Format Twinkle source

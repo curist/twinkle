@@ -30,7 +30,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CHECKED = ['Makefile', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py']
+CHECKED = ['Makefile', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/test.py']
 PLAIN = 'knows a\nuses a\ngenerator 1\n'
 
 
@@ -545,17 +545,17 @@ def test_settings_of_the_build_do_not_reach_the_seed(p):
 
 def test_both_ways_lead_to_the_same_compiler(p):
     p.source(PLAIN.replace('generator 1', 'generator 2'))
-    expect(p.run('make', 'check-stage0'), 0, 'lead to the same compiler')
+    expect(p.run('make', 'test', 'TEST=check-stage0'), 0, 'lead to the same compiler')
 
 
 def test_a_difference_between_the_ways_is_an_error(p):
     p.source(f'{PLAIN}inherits\n')
     p.commit()
     expect(p.run('make', 'pin-seed'), 0)
-    expect(p.run('make', 'check-stage0'), 0)
+    expect(p.run('make', 'test', 'TEST=check-stage0'), 0)
     p.write('src/main.rs', 'another')
     shutil.rmtree(p.repo / 'target')
-    expect(p.run('make', 'check-stage0'), 1, 'is not the one built through stage0')
+    expect(p.run('make', 'test', 'TEST=check-stage0'), 1, 'is not the one built through stage0')
 
 
 TESTS = {name[len('test_'):]: test for name, test in globals().items() if name.startswith('test_')}

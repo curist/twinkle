@@ -59,14 +59,14 @@ surfaces unobserved task failures instead of silently hanging or dropping them.
 ### Constraints for future primitives
 
 - Any prelude or compiler change must survive the self-host fixed point with
-  `make bootstrap` and keep `make boot-test` green.
+  `make bootstrap` and keep `make test TEST=boot` green.
 - A new primitive needs stage0 compiler support only when source reachable from
   `boot/main.tw` adopts it. Tests, stdlib code outside that graph, and the
   playground do not by themselves create a stage0 dependency.
 - Runtime intrinsics need both the JSPI implementation and a non-JSPI
   fail-on-use import. Preserve the Safari extern-metadata behavior documented in
   `runtime.mjs` when adding imports.
-- Run heavyweight verification sequentially: `make boot-test`, `make bootstrap`,
+- Run heavyweight verification sequentially: `make test TEST=boot`, `make bootstrap`,
   then `make build`.
 - Format and lint every edited `.tw` file with `target/twk fmt` and
   `target/twk lint`.

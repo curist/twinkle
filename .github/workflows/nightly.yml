@@ -30,11 +30,11 @@ jobs:
         run: make build
 
       - name: Compare the library with its models
-        run: make library-check LIBRARY_CHECK_FLAGS="--cases 150"
+        run: make test TEST=library LIBRARY_CHECK_FLAGS="--cases 150"
 
       - name: Run random programs
         if: always()
-        run: make fuzz FUZZ_FLAGS="--seconds 600"
+        run: make test TEST=fuzz FUZZ_FLAGS="--seconds 600"
 
       - name: Edit random programs in the language server
         if: always()
@@ -79,4 +79,4 @@ jobs:
         run: make build
 
       - name: Put mistakes into the code generator
-        run: make mistakes
+        run: make test TEST=mistakes

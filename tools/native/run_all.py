@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
+"""All tests of native programs, for `make test TEST=native`. Parts that do not depend on each other run at
 the same time.
 
     tools/native/run_all.py [--jobs N] [PART ...]
@@ -28,7 +28,7 @@ from check import HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
 
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
-# `make fuzz` and the nightly tests are there for new programs.
+# `make test TEST=fuzz` and the nightly tests are there for new programs.
 # Seconds after the line before. Only shown, nothing depends on it.
 LATE = 5
 TOGETHER = {

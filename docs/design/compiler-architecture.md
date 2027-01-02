@@ -129,10 +129,10 @@ The Makefile is the source of truth for bootstrap orchestration:
 ```text
 make bootstrap    # rebuild target/twk and target/boot.wasm, starting with the seed
 make build        # the same, and target/renderer.wasm for programs that run as Wasm
-make check-stage0 # build it through the Rust stage0 too, and compare
+make test TEST=check-stage0 # build it through the Rust stage0 too, and compare
 make pin-seed     # let builds start from the compiler of the current commit
 make playground   # build the playground assets using the boot payload
-make test         # Rust tests + boot compiler tests
+make test         # default tests (TEST=list shows the parts)
 ```
 
 ### Where a build starts
@@ -186,7 +186,7 @@ example: `boot/lib/module/core_lib.tw`, which contains the library, was once for
 there. The compiler has the lines of its source in its debug info, and so there were two of each compiler. Now
 `tools/generate_core_lib.py` writes the file as the formatter would.
 
-`make check-stage0` belongs before each merge into `main`, and CI does it there. Without it nobody would notice
+`make test TEST=check-stage0` belongs before each merge into `main`, and CI does it there. Without it nobody would notice
 that stage0 can no longer build the compiler, until the next seed is needed.
 
 ---
@@ -217,7 +217,7 @@ that stage0 can no longer build the compiler, until the next seed is needed.
    runtime structures, not assumptions about host-level immutable arrays/maps.
 
 7. **Incremental self-hosting**
-   Keep `boot/` continuously bootstrap-able from stage0 (`make check-stage0`) and verify
+   Keep `boot/` continuously bootstrap-able from stage0 (`make test TEST=check-stage0`) and verify
    the boot-compiled fixed point in every build.
 
 8. **Shared helper boundaries**

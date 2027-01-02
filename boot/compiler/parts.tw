@@ -6,7 +6,7 @@
 //! - may keep something from one thing to the next, in a run or in a cell, only if it would get the same without that
 //!
 //! With one task there is one run, and nothing of `Task` or `Channel` is called. The compiler has to run in browsers that have neither, since
-//! they lack JSPI. `make npm-test` checks that.
+//! they lack JSPI. `make test TEST=npm` checks that.
 //!
 //! `after` is for things of which some need others: a task takes the first one that can start, and waits if there is none.
 

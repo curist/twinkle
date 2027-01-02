@@ -31,9 +31,9 @@ against regressions, not to demonstrate that Twinkle is already fast.
 ## Common commands
 
 ```bash
-make awfy
+make bench BENCH=awfy
 make bench
-make bench-guard
+make bench BENCH=guard
 examples/performance/crypto-bench/run.sh
 target/twk run examples/performance/dataframe/bench/main.tw
 target/twk run examples/performance/sort-bench/sort_by_component_probe.tw
