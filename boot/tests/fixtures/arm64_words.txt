@@ -94,6 +94,19 @@ f9000fe7 str x7, [sp, #24]
 f94013e8 ldr x8, [sp, #32]
 fd0003e9 str d9, [sp]
 fd7fffea ldr d10, [sp, #32760]
+d10043ff sub sp, sp, #16
+910043ff add sp, sp, #16
+a9437bfd ldp x29, x30, [sp, #48]
+b4000153 cbz x19, #40
+a90053f3 stp x19, x20, [sp]
+a900d3f3 stp x19, x20, [sp, #8]
+6d00a7e8 stp d8, d9, [sp, #8]
+a94053f3 ldp x19, x20, [sp]
+6d4027e8 ldp d8, d9, [sp]
+a91fd3f3 stp x19, x20, [sp, #504]
+a95fd3f3 ldp x19, x20, [sp, #504]
+d2800033 movz x19, #1
+d2800054 movz x20, #2
 a9bf7bfd stp x29, x30, [sp, #-16]!
 910003fd mov x29, sp
 d10083ff sub sp, sp, #32

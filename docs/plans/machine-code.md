@@ -779,6 +779,15 @@ To find out which ones are too far, distances are measured as if all of them wer
 
 **Not done:** blocks that are only unlikely. Nothing says which those are, except for failures.
 
+## Plain things that were missing
+
+January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was made and counted alone. `fib` is the `fib` case of `examples/performance/native/calls.tw`, in instructions for one call through `machine_code_gap.py`. The cycles and instructions of the compiler and `awfy` are the whole process on one thread, the least of seven runs with the versions taking turns, through `machine_code_cycles.py`.
+
+| Step | `fib` instructions | Compiler cycles | Compiler instructions | `awfy` cycles | `awfy` instructions |
+| --- | --- | --- | --- | --- | --- |
+| Before | 18.0 | 18,735 M | 54,686 M | 2,584 M | 10,227 M |
+| Registers saved and loaded in pairs | 16.0 | 18,579 M (-0.8%) | 52,651 M (-3.7%) | 2,537 M (-1.8%) | 9,932 M (-2.9%) |
+
 ## Merging small functions into their callers
 
 **Built on SSA, see [Inlining for our own machine code](inlining.md)** for how it chooses, what it brings and what it costs. This section is from before, and says what clang wins. All "ours" in it are without it.

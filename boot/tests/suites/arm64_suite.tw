@@ -5,7 +5,7 @@ use @std.testing.assert as assert
 use @std.testing as runner
 
 use compiler.codegen.native.arm64.encode.{
-  bytes_of, copy, encode, fill, jump_through, load, store, word,
+  bytes_of, copy, encode, fill, jump_through, load, load_pair, store, store_pair, word,
 }
 use compiler.codegen.native.arm64.instructions.{
   Instruction, floating, general, kept_by_calls, operands, zero,
@@ -211,6 +211,13 @@ moves: Vector<(Int, String)> = [
   (load(4, general(8)), "ldr x8, [sp, #32]"),
   (store(floating(9), 0), "str d9, [sp]"),
   (load(4095, floating(10)), "ldr d10, [sp, #32760]"),
+  (store_pair(general(19), general(20), 0), "stp x19, x20, [sp]"),
+  (store_pair(general(19), general(20), 1), "stp x19, x20, [sp, #8]"),
+  (store_pair(general(19), general(20), 63), "stp x19, x20, [sp, #504]"),
+  (store_pair(floating(8), floating(9), 1), "stp d8, d9, [sp, #8]"),
+  (load_pair(0, general(19), general(20)), "ldp x19, x20, [sp]"),
+  (load_pair(63, general(19), general(20)), "ldp x19, x20, [sp, #504]"),
+  (load_pair(0, floating(8), floating(9)), "ldp d8, d9, [sp]"),
 ]
 
 // A function with everything around the instructions: a frame, a call, a call at the end, and jumps over blocks that are empty.
@@ -460,11 +467,10 @@ on_the_stack_text: Vector<String> = [
   "bl #0",
   "sub sp, sp, #32",
   "ldr x19, [sp, #32]",
-  "cbz x19, #44",
+  "cbz x19, #40",
   "str x19, [sp]",
   "ldr x19, [sp, #40]",
-  "ldr x29, [sp, #48]",
-  "ldr x30, [sp, #56]",
+  "ldp x29, x30, [sp, #48]",
   "ldr x16, [sp, #8]",
   "str x16, [sp, #104]",
   "ldr x16, [sp]",
@@ -494,6 +500,35 @@ large_frame_text: Vector<String> = [
   "str x0, [sp, #32000]",
   "add sp, sp, #7, lsl #12",
   "add sp, sp, #3344",
+  "ldp x29, x30, [sp], #16",
+  "ret",
+]
+
+// Two registers of the same class that a function has to give back, saved and loaded in pairs.
+paired_saves: Allocated<Instruction> = .{
+  name: "f",
+  slots: 0,
+  blocks: [
+    .{
+      code: [
+        (.Runs(.Movz(.X, .Fixed(general(19)), 1, 0)), nowhere),
+        (.Runs(.Movz(.X, .Fixed(general(20)), 2, 0)), nowhere),
+        (.Runs(.Return([], 0)), nowhere),
+      ],
+      next: .None,
+    },
+  ],
+}
+
+paired_saves_text: Vector<String> = [
+  "stp x29, x30, [sp, #-16]!",
+  "mov x29, sp",
+  "sub sp, sp, #16",
+  "stp x19, x20, [sp]",
+  "movz x19, #1",
+  "movz x20, #2",
+  "ldp x19, x20, [sp]",
+  "add sp, sp, #16",
   "ldp x29, x30, [sp], #16",
   "ret",
 ]
@@ -562,10 +597,11 @@ fn test_functions() Result<Void, String> {
     (no_frame, no_frame_text, "global x 0, global x 4, c g 32"),
     (by_name, by_name_text, "x 0, x 4, y 8, y 12, x 16, x 20, z 24, z 28"),
     (large_frame, large_frame_text, ""),
+    (paired_saves, paired_saves_text, ""),
     (choice([to(2), to(1), to(2), to(3)]), choice_text, ""),
     (by_value, by_value_text, ""),
     (checked, checked_text, "c stop_here 28"),
-    (on_the_stack, on_the_stack_text, "g 36, g 88"),
+    (on_the_stack, on_the_stack_text, "g 36, g 84"),
   ] {
     (f, texts, fixups) := expected
     piece := encode(f)

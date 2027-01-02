@@ -475,17 +475,44 @@ fn enter(frame: Frame) Vector<Int> {
   // stp x29, x30, [sp, #-16]! ; mov x29, sp
   out := [0xA9BF7BFD, 0x910003FD]
   out = .concat(change_stack_pointer(0xD10003FF, frame.size()))
-  out.concat(collect r, i in frame.saved {
-    store(r, frame.place(frame.slots + i))
-  })
+  out.concat(save_registers(frame))
 }
 
 add_to_stack_pointer := 0x910003FF
 
 fn load_saved(frame: Frame) Vector<Int> {
-  collect r, i in frame.saved {
-    load(frame.place(frame.slots + i), r)
+  out: Vector<Int> = []
+  at := 0
+  for at < frame.saved.len() {
+    slot := frame.place(frame.slots + at)
+    r := frame.saved[at]
+    if at + 1 < frame.saved.len() and r.class == frame.saved[at + 1].class and slot <= 63 {
+      out = .append(load_pair(slot, r, frame.saved[at + 1]))
+      at = at + 2
+    } else {
+      out = .append(load(slot, r))
+      at = .inc()
+    }
   }
+  out
+}
+
+/// The saved registers, in pairs where two of the same class follow each other and the place is close enough.
+fn save_registers(frame: Frame) Vector<Int> {
+  out: Vector<Int> = []
+  at := 0
+  for at < frame.saved.len() {
+    slot := frame.place(frame.slots + at)
+    r := frame.saved[at]
+    if at + 1 < frame.saved.len() and r.class == frame.saved[at + 1].class and slot <= 63 {
+      out = .append(store_pair(r, frame.saved[at + 1], slot))
+      at = at + 2
+    } else {
+      out = .append(store(r, slot))
+      at = .inc()
+    }
+  }
+  out
 }
 
 /// Also takes the arguments off the stack that the function got there.
@@ -508,7 +535,11 @@ fn leave_for(frame: Frame, handed: Int, got: Int) Vector<Int> {
   }
   pair := frame.size() / 8
   up := frame.size() + 16 + got - handed
-  out := load_saved(frame).concat([load(pair, general(29)), load(pair + 1, general(30))])
+  out := load_saved(frame).concat(if pair <= 63 {
+    [load_pair(pair, general(29), general(30))]
+  } else {
+    [load(pair, general(29)), load(pair + 1, general(30))]
+  })
   for back in 0..handed / 8 {
     i := handed / 8 - 1 - back
     out = .concat([load(i, general(16)), store(general(16), up / 8 + i)])
@@ -596,6 +627,29 @@ pub fn store(r: Real, slot: Int) Int {
 
 pub fn load(slot: Int, r: Real) Int {
   store(r, slot) | 1 << 22
+}
+
+/// Two registers in one instruction. `slot` is in steps of 8 bytes, from 0 to 63.
+pub fn store_pair(a: Real, b: Real, slot: Int) Int {
+  if a.class != b.class or slot < 0 or slot > 63 {
+    error("internal: no pair of registers like ${a.number} and ${b.number} at ${slot}")
+  }
+  base := case a.class {
+    .General => 0xA9000000,
+    .Floating => 0x6D000000,
+  }
+  base | slot << 15 | b.number << 10 | 31 << 5 | a.number
+}
+
+pub fn load_pair(slot: Int, a: Real, b: Real) Int {
+  if a.class != b.class or slot < 0 or slot > 63 {
+    error("internal: no pair of registers like ${a.number} and ${b.number} at ${slot}")
+  }
+  base := case a.class {
+    .General => 0xA9400000,
+    .Floating => 0x6D400000,
+  }
+  base | slot << 15 | b.number << 10 | 31 << 5 | a.number
 }
 
 pub fn copy(from: Real, to: Real) Int {
