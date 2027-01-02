@@ -303,8 +303,8 @@ and a distinct fresh API when liveness on delivery matters.
 
 Issue fresh GC state per lifetime, even at a reused address. Invalidate
 before free. Carry it through prefixes, views, slices, iterators and
-bulk operations. [Today's views](../../boot/stdlib/buffer/u8view.tw)
-carry raw offsets, and [Buffer.frees](../../boot/stdlib/buffer.tw)
+bulk operations. [Today's views](../../src/stdlib/buffer/u8view.tw)
+carry raw offsets, and [Buffer.frees](../../src/stdlib/buffer.tw)
 guards repeated free only. Separate bounds, arithmetic overflow and
 initialization checks remain necessary. No check justifies retaining
 a raw pointer over reentry. Resolve again or prevent reentry for the
@@ -320,8 +320,8 @@ promised public view.
   proposed lexical capability needs a destination that accepts dynamic
   registrations. The managed binding trial instead resolves the standard
   request type and inserts a private start and hidden defer. Preserve source
-  scopes before [lowering](../../boot/compiler/lower_core.tw) flattens
-  bare blocks. Insert before [defer elimination](../../boot/compiler/opt/defer_elim.tw),
+  scopes before [lowering](../../src/compiler/lower_core.tw) flattens
+  bare blocks. Insert before [defer elimination](../../src/compiler/opt/defer_elim.tw),
   inlining, dead-code and tail-call decisions. A discarded managed
   binding is effectful. Recheck changed definitions before specialization.
   No body-derived ownership summary is needed by an ordinary importer.
@@ -346,7 +346,7 @@ did not repair a copied slot targeting the wrong allocation.
 
 ## WasmBuf as a rewrite exercise
 
-The [current reserve](../../boot/compiler/codegen/wasm.tw) can invalidate
+The [current reserve](../../src/compiler/codegen/wasm.tw) can invalidate
 the caller's saved record. Keep it manual. The [writer experiment](resource-providers.md)
 offers a sequential alternative when shared identity is acceptable.
 

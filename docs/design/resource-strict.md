@@ -83,10 +83,10 @@ until the cost of rewriting real programs warrants that machinery.
 Run from the repository root.
 
 ```sh
-target/twk run boot/experiments/resources/strict.tw
+python3 experiments/resources/compiler/run.py strict
 ```
 
-The [driver](../../boot/experiments/resources/strict.tw) uses an overlay with
+The [driver](../../experiments/resources/compiler/strict.tw) uses an overlay with
 the original [provider](../../experiments/resources/boot/provider.tw), a
 [client](../../experiments/resources/boot/strict_input.tw) and imported
 [helpers](../../experiments/resources/boot/strict_helpers.tw). Running the

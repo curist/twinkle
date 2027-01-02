@@ -183,15 +183,15 @@ a way to tell whether cleanup happened at the right time.
 
 | Scenario | Expected outcome |
 | --- | --- |
-| [Copy a file](../../boot/lib/native/store.tw) with `try fs.read_buffer` | Failure to read creates no caller obligation. On successful read, release after the write on both success and failure. |
+| [Copy a file](../../src/lib/native/store.tw) with `try fs.read_buffer` | Failure to read creates no caller obligation. On successful read, release after the write on both success and failure. |
 | Open an input, then fail to open the output | Close the input. Never try to close an uninitialized output. On success close output before input. |
-| [Hash a file](../../boot/lib/native/build.tw) using an unnamed temporary | The buffer survives the entire hash call. Naming it or inlining it in the same block preserves its cleanup point. |
+| [Hash a file](../../src/lib/native/build.tw) using an unnamed temporary | The buffer survives the entire hash call. Naming it or inlining it in the same block preserves its cleanup point. |
 | Create a temporary directory, then open a database in it | Close the database before the deferred directory removal. If open fails, still remove the directory. |
 | Reuse a name and defer a read of its previous value | The deferred read observes the original allocation before its release. The replacement has its own entry. |
 | Process files in a loop with `continue`, `break` and failed `try` | Release each iteration's scratch buffer before leaving the iteration. Keep resources of the surrounding block until that block exits. |
 | Choose between two factories in `if` or `case` | Only the selected factory runs. Its result survives the arm and has one cleanup in the receiving scope. |
-| [Accept a connection](../../boot/stdlib/net.tw), then stop listening | The accepted connection remains usable. Acquiring a resource through another handle does not imply a lifetime dependency. |
-| [Read an entire HTTP response](../../boot/stdlib/http/client.tw) in `send_on` | Close on completion, timeout, size limit and failed read. Returned bytes remain usable. |
+| [Accept a connection](../../src/stdlib/net.tw), then stop listening | The accepted connection remains usable. Acquiring a resource through another handle does not imply a lifetime dependency. |
+| [Read an entire HTTP response](../../src/stdlib/http/client.tw) in `send_on` | Close on completion, timeout, size limit and failed read. Returned bytes remain usable. |
 
 ## Small changes that expose a bad rule
 
@@ -226,11 +226,11 @@ and which safety claims still hold.
 | A prepared statement is cached or evicted | Let the database own its cache. Callers borrow statements. Finalize on eviction and before closing the database. A cache hit must never create another owner. |
 | A column pointer expires on the next step while its statement stays alive | Copy the column before advancing. A live owner alone cannot establish pointer validity. |
 | A transaction commits, rolls back, or fails during commit | Keep the decision and error reporting in the [transaction wrapper](../../examples/sqlite/sqlite.tw). Scope exit cannot infer success. Test its task failure path separately from ordinary `try`. |
-| [An HTTP reply](../../boot/stdlib/http/client.tw) escapes through `open_on` | Try one owner for the reply with a shared terminal state for its closures. End of stream, read failure and explicit close must agree on whether the underlying answer has closed. |
-| A write timeout already closed a [connection](../../boot/stdlib/net.tw) | Let the provider handle an already closed connection. A pending lexical cleanup is no proof that the peer or host still permits I/O. |
+| [An HTTP reply](../../src/stdlib/http/client.tw) escapes through `open_on` | Try one owner for the reply with a shared terminal state for its closures. End of stream, read failure and explicit close must agree on whether the underlying answer has closed. |
+| A write timeout already closed a [connection](../../src/stdlib/net.tw) | Let the provider handle an already closed connection. A pending lexical cleanup is no proof that the peer or host still permits I/O. |
 | A connection returns to a pool and another request checks it out | End the old lease even though the underlying connection stays live. Try a distinct token per lease before adding generations to every resource. |
 | A native library retains a callback or a byte pointer | Require an explicit unregister or completion protocol. Keep the backing state alive until outstanding calls finish. A synchronous borrow is insufficient. |
-| A worker returns an encoded piece through [`parts.runs`](../../boot/compiler/parts.tw) | Try one handoff to the joiner. Account for pieces already produced if another worker fails. Reject or isolate the path if the worker can still release a handed-off piece. |
+| A worker returns an encoded piece through [`parts.runs`](../../src/compiler/parts.tw) | Try one handoff to the joiner. Account for pieces already produced if another worker fails. Reject or isolate the path if the worker can still release a handed-off piece. |
 | One task closes a handle while another is inside a native call | Require confinement or a provider that synchronizes the whole operation. Checking liveness immediately before entry leaves a race. |
 | The last reference disappears in a persistent collection or a cycle | Try an explicit owner for the collection's resources. Do not promise deterministic release based on GC reachability. Require a concrete use case before adding general reference counting. |
 | A trap interrupts work, or disposal itself traps | Preserve [`defer`'s exit guarantees](../spec.md#defer). If cleanup must survive a failed task, put responsibility in a surviving supervisor. Process exit remains outside the guarantee. |

@@ -17,7 +17,7 @@ Use a separate shared validity check wherever access may outlive release.
 Start with explicitly identified operations in fixtures. Leave the language
 and the proposed `Resource` contract open.
 
-The surprising result from [WasmBuf](../../boot/compiler/codegen/wasm.tw)
+The surprising result from [WasmBuf](../../src/compiler/codegen/wasm.tw)
 is how often **nothing needs to move**. The caller can keep its cleanup
 position for a whole loop. A helper that returns a new record with the
 same backing allocation has changed no responsibility. Growth needs a
@@ -133,7 +133,7 @@ out and back on every iteration. It checks saved record length, shared
 writes before growth, stale access after growth, a deferred read during
 return and vector contents after release. A simulated sink fails on the
 second write. The trace ends `w0 w1 -512`, skipping the next write, as
-required by the target loop in [build.tw](../../boot/commands/build.tw).
+required by the target loop in [build.tw](../../src/commands/build.tw).
 No filesystem failure was induced.
 
 Reservation allocates into a temporary slot and copies before committing.
@@ -216,7 +216,7 @@ in the fixtures have executable evidence.
 
 ### Workers
 
-[parts.runs](../../boot/compiler/parts.tw) captures each result in a finish
+[parts.runs](../../src/compiler/parts.tw) captures each result in a finish
 closure. `do_runs` stores that closure in the shared `done` cell.
 `do_all` awaits the other tasks, then finish closures append results in
 run order to another cell. Even a single task crosses closure and collection
@@ -248,7 +248,7 @@ recipient must provide its own release. No C binding was changed or run.
 [SQLite open](../../examples/sqlite/sqlite.tw) returns early on a null
 connection. With a non-null error handle it obtains the diagnostic before
 closing. A wrapper must adopt even that error handle. Likewise
-[HTTP open_on](../../boot/stdlib/http/client.tw) shares a terminal result
+[HTTP open_on](../../src/stdlib/http/client.tw) shares a terminal result
 between escaping closures and rechecks it after reading. That provider
 decides when work ends. A lexical fallback alone cannot describe the
 protocol. Keep commits, rollbacks, retained callbacks and failing disposers
@@ -256,11 +256,11 @@ explicit.
 
 ## Boot compiler trial
 
-Run the [driver](../../boot/experiments/resources/main.tw) from the
+Run the [driver](../../experiments/resources/compiler/main.tw) from the
 repository root.
 
 ```sh
-target/twk run boot/experiments/resources/main.tw
+python3 experiments/resources/compiler/run.py main
 ```
 
 The [fixture](../../experiments/resources/boot/fixture.tw) is input to
@@ -287,7 +287,7 @@ defer w.buf.inspect()
 w.buf.prefix(w.len)
 ```
 
-The [pass](../../boot/experiments/resources/trial.tw) works on unoptimized
+The [pass](../../experiments/resources/compiler/trial.tw) works on unoptimized
 ANF from the boot compiler. It resolves an explicit table of fixture
 functions to function IDs and checks selected client bodies. Provider
 bodies, signatures, summaries and the fixture's top-level assertions are
@@ -315,7 +315,7 @@ trusted. The pass does not recognize record names. The registry distinguishes
   consumption or replacement while the deferred read is pending.
 
 There is one pre-ANF step. The frontend normally flattens bare blocks
-without defers. [scopes.tw](../../boot/experiments/resources/scopes.tw)
+without defers. [scopes.tw](../../experiments/resources/compiler/scopes.tw)
 finds block expressions with the parser and inserts an empty defer in
 the in-memory source before compiling. That invokes existing block
 preservation. This shifts source offsets. A production experiment should
@@ -380,7 +380,7 @@ the original and edited import graphs run through both Wasm paths.
 The [provider](../../experiments/resources/boot/provider.tw) owns the
 opaque region and its primitive operations. Their summaries are still
 trusted. The [helpers](../../experiments/resources/boot/helpers.tw)
-are ordinary Twinkle. The [analysis](../../boot/experiments/resources/summaries.tw)
+are ordinary Twinkle. The [analysis](../../experiments/resources/compiler/summaries.tw)
 selects that module for inference and revisits unresolved functions
 until it learns no new effects. It does not register individual helper
 names. The tests separately assert the effects of the functions edited
@@ -467,7 +467,7 @@ native operation.
 
 ### Inferring and applying the distinction
 
-The [analysis](../../boot/experiments/resources/summaries.tw) recognizes
+The [analysis](../../experiments/resources/compiler/summaries.tw) recognizes
 the resolved builtin `Result` variants in tail branches. It accepts an
 `Ok` carrying the replacement and an `Err` with either the original
 obligation intact or the input already consumed. A direct forwarding
@@ -475,7 +475,7 @@ helper inherits the summary. A helper that sometimes consumes and
 sometimes preserves on the same error gets no summary. The test
 requires its caller to be rejected.
 
-The [driver](../../boot/experiments/resources/main.tw) rebuilds from
+The [driver](../../experiments/resources/compiler/main.tw) rebuilds from
 the original compiler query store with independent edits. The growth
 edit above stays separate. The failure edit changes only the function
 called by `resize_policy`, from `preserving` to `consuming`. It leaves the
@@ -483,7 +483,7 @@ signature, error code and all clients unchanged. The driver checks the
 inferred policies and requires the client that reads the original on
 error to change from accepted to rejected.
 
-The [pass](../../boot/experiments/resources/trial.tw) inserts the slot
+The [pass](../../experiments/resources/compiler/trial.tw) inserts the slot
 update directly into the existing ANF match. Success refreshes the slot
 before the arm, even if the pattern is `.Ok(_)`. The consuming error arm
 detaches before user code or the early return generated by `try`. A

@@ -103,11 +103,11 @@ chosen by the application and may reenter the provider.
 Run from the repository root.
 
 ```sh
-target/twk run boot/experiments/resources/evolution.tw
-target/twk run boot/experiments/resources/main.tw
+python3 experiments/resources/compiler/run.py evolution
+python3 experiments/resources/compiler/run.py main
 ```
 
-The [evolution probe](../../boot/experiments/resources/evolution.tw) adds
+The [evolution probe](../../experiments/resources/compiler/evolution.tw) adds
 the caller above to the compile-only `borrowed` fixture in memory. Each
 edit starts from the original query store and uses the unchanged trial
 pass on specialized ANF. The last-use control removes the final read
@@ -126,7 +126,7 @@ type-check.
 | Resize starts consuming on error | The original error-arm read becomes stale. Failed `try` trace changes from `+1 exit -1` to `+1 -1 exit` | Both versions already replace on success. Reject both at their implementation. A borrowing preparation must preserve on **every** outcome | Keep consuming errors behind a distinct manual API or preserve the public identity inside the provider |
 
 An unknown call reports a limitation of the analysis. In particular
-[`summaries.tw`](../../boot/experiments/resources/summaries.tw) begins
+[`summaries.tw`](../../experiments/resources/compiler/summaries.tw) begins
 with an input origin for `pick(r)` and requires an empty state for an
 acquisition. It cannot represent both the live input and an independent
 fresh result. It also lacks a protocol for closure storage. Neither

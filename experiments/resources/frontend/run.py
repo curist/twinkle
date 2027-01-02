@@ -1,4 +1,4 @@
-"""Compile the managed binding in a disposable boot tree, then run real guests."""
+"""Compile the managed binding in a disposable compiler tree, then run real guests."""
 
 import os
 from pathlib import Path
@@ -10,24 +10,23 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REQUESTS = HERE.parent / "requests"
 TWK = ROOT / "target/twk"
-CLI = ["node", ROOT / "tools/js_runtime/node_main.mjs"]
+CLI = [ROOT / "tools/build/twk_on_node.sh"]
 
 
 def build(folder):
-    boot = folder / "boot"
-    shutil.copytree(ROOT / "boot", boot)
+    src = folder / "src"
+    shutil.copytree(ROOT / "src", src)
     for name in ("generate_core_lib.py", "without_tests.py", "npm/package.json"):
-        dest = folder / "tools" / name
+        dest = folder / "tools/build" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / "tools" / name, dest)
-    shutil.copytree(ROOT / "tools/native", folder / "tools/native")
-    shutil.copy(REQUESTS / "acquisition.tw", boot / "stdlib")
+        shutil.copy(ROOT / "tools/build" / name, dest)
+    shutil.copy(REQUESTS / "acquisition.tw", src / "stdlib")
     subprocess.run(["patch", "-p1", "-F", "0", "-i", HERE / "compiler.patch"],
-                   cwd=boot, check=True)
-    subprocess.run(["python3", folder / "tools/generate_core_lib.py"], check=True)
+                   cwd=src, check=True)
+    subprocess.run(["python3", folder / "tools/build/generate_core_lib.py"], check=True)
     wasm = folder / "compiler.wasm"
-    subprocess.run([TWK, "lint", boot / "main.tw"], check=True)
-    subprocess.run([TWK, "build", boot / "main.tw", "-o", wasm], check=True)
+    subprocess.run([TWK, "lint", src / "main.tw"], check=True)
+    subprocess.run([TWK, "build", src / "main.tw", "-o", wasm], check=True)
     os.environ["BOOT_WASM"] = str(wasm)
     os.environ.setdefault("TWINKLE_STORE", str(folder / "store"))
     os.environ.setdefault("CC", "clang")

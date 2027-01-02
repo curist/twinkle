@@ -31,12 +31,12 @@
 +  result := "#outcome_${request.id}"
 +  finish := "#finish_${request.id}"
 +  callee := new_expr(c, .Field(request, "#start"), place)
-+  pair := new_expr(c, .Call(callee, []), place)
++  pair := new_expr(c, .Call(callee, [], .None), place)
 +  pattern := new_pattern(
 +    .Tuple([new_pattern(.Ident(result), place), new_pattern(.Ident(finish), place)]),
 +    place,
 +  )
-+  action := new_expr(c, .Call(new_expr(c, .Ident(finish), place), []), place)
++  action := new_expr(c, .Call(new_expr(c, .Ident(finish), place), [], .None), place)
 +  value := new_expr(c, .Ident(result), place)
 +  if propagate {
 +    value = new_expr(c, .Unary(.Try, value), rhs.span().merge(place))

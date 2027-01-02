@@ -36,7 +36,7 @@ A separate copyable owner object with a public close has the same flaw.
 The wrapper controls how long the callback runs. It cannot control what
 the callback retains. A generic result, a closure or an outer cell can
 hold the handle past return. Check every route back to storage including
-iterator steps. Today's [typed windows](../../boot/stdlib/buffer/u8view.tw)
+iterator steps. Today's [typed windows](../../src/stdlib/buffer/u8view.tw)
 retain a pointer, an offset and a count. Exposing one would bypass the
 wrapper. A private cell can also leak through a public accessor.
 
@@ -93,11 +93,11 @@ review or use a registered independent factory.
 | --- | --- |
 | [SQLite](../../examples/sqlite/sqlite.tw) | Library-managed wrapper over manual C. On open, handle null separately. Copy the diagnostic from a non-null error handle before closing. Keep prepared statements private. Reset after use, finalize on eviction and before database close. Copy columns before advancing. Prevent reentrant eviction while a statement is active. A live database alone says nothing about a previous column. |
 | Transaction | Library-managed decision. Expire the transaction capability and drain users. Commit on success, report commit failure and roll back if still in a transaction. The example uses a supervising task and `try_await` to handle a trapped body. Its exclusive turn also means using the outer database from the body can deadlock. This protocol exceeds lexical defer. |
-| [HTTP](../../boot/stdlib/http/client.tw) | `send_on` returns independent bytes and defers answer close. For streaming, adapt `open_on` to expose only reads and a shared terminal result. Keep close private. Recheck after a suspending read. A timeout or EOF can finish the private answer. The existing public close closure places that API outside strict borrowing. |
+| [HTTP](../../src/stdlib/http/client.tw) | `send_on` returns independent bytes and defers answer close. For streaming, adapt `open_on` to expose only reads and a shared terminal result. Keep close private. Recheck after a suspending read. A timeout or EOF can finish the private answer. The existing public close closure places that API outside strict borrowing. |
 | Pool | Library-managed checkout via `with_lease`. Keep the connection private, give each checkout a fresh cell, invalidate it before recycling and reject escaped accesses. Pin the checkout throughout any operation, including native callbacks. Never let an old lease resolve through the pool's current occupant. |
 | Dynamic groups | Grant an opaque group permission to create fresh members. Seal registration before draining in reverse order. A helper with this capability may increase retained storage in the caller's group. Document this cost. Reject adoption of arbitrary existing handles and duplicate entries. A vector of aliases has no such authority. |
 | Foreign adoption | Explicitly manual. In `git show c-libraries:docs/design/c-libraries.md`, `Returned<T>` and `RoundTrip<T>` describe data flow. Neither specifies ownership, retention, address stability or failure policy. The wrapper must settle each outcome, invalidate access before unconditional adoption and ensure the recipient releases. Keep callback roots and stable storage until unregister and all in-flight calls complete. |
-| [Worker publication](../../boot/compiler/parts.tw) | Explicitly manual for live pieces. Finish closures in a cell run after joining. Worker defers would free too soon. Prefer independent vectors or a supervisor owning destinations and draining published pieces even on worker failure. A check followed by a racing free and load is unsafe. Keep effects out of retryable cell updates. |
+| [Worker publication](../../src/compiler/parts.tw) | Explicitly manual for live pieces. Finish closures in a cell run after joining. Worker defers would free too soon. Prefer independent vectors or a supervisor owning destinations and draining published pieces even on worker failure. A check followed by a racing free and load is unsafe. Keep effects out of retryable cell updates. |
 
 ## A writer whose prefixes survive growth
 
@@ -126,7 +126,7 @@ fn encode(w: Writer) Result<Vector<Byte>, String> {
 xs := writer.trace().with_writer(encode).unwrap()
 ```
 
-The [production record](../../boot/compiler/codegen/wasm.tw) saves its
+The [production record](../../src/compiler/codegen/wasm.tw) saves its
 own length and may retain freed backing after growth. The
 [slot experiment](resource-experiment.md) detects expiry. Here every
 writer copy sees the new length. This is deliberate shared mutation

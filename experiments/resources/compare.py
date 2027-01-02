@@ -8,7 +8,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TWK = ROOT / "target/twk"
-SOURCE = (ROOT / "boot/compiler/codegen/wasm.tw").read_text()
+SOURCE = (ROOT / "src/compiler/codegen/wasm.tw").read_text()
 
 
 def between(start, end):

@@ -85,15 +85,15 @@ The narrower rule is valuable even if no opener syntax ever ships.
 
 ## Measurements
 
-Run at the repository root. Only the boot drivers apply compiler changes.
+Run at the repository root after `make build`. The compiler drivers in
+`experiments/resources/compiler/` apply the changes. The runner uses Node for
+`main.tw` and `strict.tw` because they execute generated Wasm.
 Do not execute their input modules as independent programs.
 
 ```sh
 target/twk run experiments/resources/main.tw
 python3 experiments/resources/compare.py
-target/twk run boot/experiments/resources/main.tw
-target/twk run boot/experiments/resources/evolution.tw
-target/twk run boot/experiments/resources/strict.tw
+python3 experiments/resources/compiler/run.py
 target/twk run experiments/resources/files.tw
 target/twk run experiments/resources/group/main.tw
 target/twk run experiments/resources/provider/main.tw

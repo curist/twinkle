@@ -63,7 +63,7 @@ page := try original
 
 [Private methods can already back syntax](../spec.md#82-imports).
 That solves visibility at a call, only part of this proposal. Today's
-[contract table](../../boot/compiler/contracts.tw) would need a Void
+[contract table](../../src/compiler/contracts.tw) would need a Void
 result shape, a way to determine R from acquisition and to check it against
 the second parameter of release, plus checking and lowering for the new
 binding. Automatic conformance by shape also raises a policy question.
