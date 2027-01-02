@@ -176,7 +176,6 @@ jobs:
       - uses: ./.github/actions/native-twk
 
       - name: Check native IR commands
-        if: runner.arch == 'X64'
         run: python3 tools/checks/native/ir_check.py
 
       - name: Run the core native checks
