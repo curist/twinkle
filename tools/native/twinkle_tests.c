@@ -377,6 +377,7 @@ void tw_begin_as_test(void) {
 
 static struct {
   volatile pid_t process; // 0 for none
+  volatile sig_atomic_t pending; // a signal caught before the process is known
   int connection;
   struct sigaction on_interrupt, on_end;
 } tests;
@@ -385,6 +386,7 @@ static struct {
 static void hand_on(int signal) {
   int before = tw_errno();
   if (tests.process) kill(tests.process, signal);
+  else tests.pending = signal;
   tw_set_errno(before);
 }
 
@@ -427,6 +429,12 @@ static void start_tests(void *c) {
   pthread_sigmask(SIG_BLOCK, &held, &before);
   posix_spawnattr_setsigmask(&attributes, &before);
   posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
+  // Handlers first, so a signal that arrives while the new process is still starting is caught. If it arrives before
+  // `tests.process` is known, hand_on keeps it in `pending`.
+  struct sigaction action = {.sa_handler = hand_on, .sa_flags = SA_RESTART | SA_ONSTACK};
+  sigaction(SIGINT, &action, &tests.on_interrupt);
+  sigaction(SIGTERM, &action, &tests.on_end);
+  tests.pending = 0;
   pid_t process;
   tw_lock_new_files();
   if (s->program) {
@@ -443,10 +451,15 @@ static void start_tests(void *c) {
   if (!s->error) {
     tests.process = process;
     tests.connection = ends[0];
-    struct sigaction action = {.sa_handler = hand_on, .sa_flags = SA_RESTART | SA_ONSTACK};
-    sigaction(SIGINT, &action, &tests.on_interrupt);
-    sigaction(SIGTERM, &action, &tests.on_end);
+    if (tests.pending) {
+      int signal = tests.pending;
+      tests.pending = 0;
+      kill(tests.process, signal);
+    }
   } else {
+    sigaction(SIGINT, &tests.on_interrupt, 0);
+    sigaction(SIGTERM, &tests.on_end, 0);
+    tests.pending = 0;
     close(ends[0]);
   }
   pthread_sigmask(SIG_SETMASK, &before, 0);
