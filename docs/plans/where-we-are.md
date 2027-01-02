@@ -45,7 +45,6 @@ The branches `app-blocks` and `c-libraries` only have designs. They can be merge
 
 ## Known and small
 
-- A `case` with a missing variant should stop proposing `_ => ...` for the program's own types.
 - A bound that itself has arguments refuses every use.
 - `store.clean` looks at the whole store, and the keys of the store do not know the SDK or the settings of clang.
 - `http.start` with port 0 fails on Wasm.
