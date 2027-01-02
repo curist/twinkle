@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, natively, outcome
+from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, outcome
 
 # Nothing takes a part of this. A program that gets there has failed, with a mistake in it as well.
 LIMIT = 10
@@ -147,12 +147,12 @@ def main():
             return f'{here}/waits', None
 
         def run(program, case):
-            return outcome(natively([program, case]), limit=LIMIT)
+            return outcome([program, case], limit=LIMIT)
 
         def fine(numbered):
             n, (name, options) = numbered
             program, problem = build(f'fine_{n}', options)
-            names = outcome(natively([program]), limit=LIMIT)[0].decode().split()
+            names = outcome([program], limit=LIMIT)[0].decode().split()
             return [(f'{name}: {case}', run(program, case), (b'', ERRORS[case], 1) if case in ERRORS else FINE)
                     for case in names if not args.cases or case in args.cases] or [(name, names, 'cases')]
 
@@ -178,7 +178,7 @@ def main():
         if cases:
             subprocess.run([args.twk, 'build', f'{HERE}/system/times.tw', '-o', f'{folder}/times.wasm'], check=True, stdout=subprocess.DEVNULL)
             for case in cases:
-                expect(f'on Wasm: {case}', on_wasm(case), outcome(natively([f'{folder}/fine_0/waits', case, 'list']), limit=LIMIT))
+                expect(f'on Wasm: {case}', on_wasm(case), outcome([f'{folder}/fine_0/waits', case, 'list'], limit=LIMIT))
         if 'in_order' in cases:
             got = on_wasm('in_order', (r'Number\(ms\) > 0 \? Number\(ms\) : 0', '0'))[0]
             expect('noticed on Wasm: a sleep takes no time', got, b'top\nwait 1 ms\nlong\nshort\n')

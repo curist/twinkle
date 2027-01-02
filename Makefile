@@ -5,7 +5,7 @@ STAGE2_WASM ?= target/boot.wasm
 TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 
 # Test part options; defaults live in tools/test.py.
-export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS LINUX_FLAGS
+export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS
 
 # Source file sets — used for dependency tracking.
 BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')

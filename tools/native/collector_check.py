@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the tests of the collector (boot/collector) natively, as C at -O2, as every program has it,
+"""Run the tests of the collector (boot/collector) as C at -O2, as every program has it,
 and with the sanitizers of clang. `twk test` runs short versions of them on Wasm, except for the heap above 4 GB,
 which needs addresses that Wasm does not have.
 
@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ON_NODE, ROOT, included, jobs, limited, natively, not_killed
+from check import BUILDS, HERE, ON_NODE, ROOT, included, jobs, limited, not_killed
 
 # What has to end with an error, and a part of the message. The sanitizer has a message of its own
 # for a bad address.
@@ -46,7 +46,7 @@ NEVER_WAITS = [*included('never_waits.h'), '-DTW_IS_ALONE']
 
 def run(command, limit):
     """The exit code and the messages. The tests free no memory of their own, so it has a limit."""
-    p = subprocess.run(limited(natively(command), limit), capture_output=True, text=True, errors='replace', timeout=20 * limit,
+    p = subprocess.run(limited(command, limit), capture_output=True, text=True, errors='replace', timeout=20 * limit,
                        env={'TW_HEAP_MB': '4000', **os.environ, 'NO_COLOR': '1'})
     not_killed(p.returncode, command)
     return p.returncode, p.stdout + p.stderr

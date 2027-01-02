@@ -7,7 +7,6 @@ the same time.
 The output of a part comes when it has ended. Most parts look for mistakes with the collector as well,
 by collecting far more often than usual (tools/native/twinkle_heap.c). Longer versions:
 
-    tools/native/linux_check.sh                    in a container, for Linux from another system
     tools/native/benchmark_check.py --every 1009
     tools/native/self_build.py --every 500000
     tools/native/collector_check.py --seeds 5000
@@ -102,7 +101,7 @@ ALONE = {'self_build': ([f'{HERE}/self_build.py', *shlex.split(os.environ.get('S
 
 def run(command, environment):
     """The code, the output and the seconds of a part: on the clock, which depends on what else runs, and of the processors, which hardly does. A line that
-    came late says so: that is where the time went. What runs in a container is not counted."""
+    came late says so: that is where the time went."""
     start = last = time.time()
     lines = []
     with subprocess.Popen([sys.executable, *command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

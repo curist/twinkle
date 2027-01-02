@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, SHARE_SOON, change_file, copy_of_runtime, included, jobs, limited, natively, not_killed, often
+from check import HERE, ROOT, SHARE_SOON, change_file, copy_of_runtime, included, jobs, limited, not_killed, often
 
 WAYS = {
     'reason': 'the collector stopped, reason 7',
@@ -74,7 +74,7 @@ def main():
 
         def run(exe, place, way, case):
             """What it prints, the first line of the error, and the exit code."""
-            command = natively([exe, case])
+            command = [exe, case]
             # No case comes near the timeout. It is for a wait that never_waits.h does not know.
             got = subprocess.run(limited(command, 60), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=600,
                                  env={'TW_HEAP_MB': '200', **os.environ, **often(1000), 'TW_GC_MOVE': '1', 'NO_COLOR': '1', 'TEST_STOP': f'{place} {way}'})

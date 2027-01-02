@@ -85,8 +85,6 @@ def main():
             """Each program is in a folder of its own, since its name is in its signature on macOS."""
             os.makedirs(f'{folder}/{name}', exist_ok=True)
             words = [args.twk, 'build', f'{folder}/c', '--native', '-o', f'{folder}/{name}/program', '--verbose']
-            if os.environ.get('NATIVE_TARGET'):
-                words += ['--system', os.environ['NATIVE_TARGET']]
             if options:
                 words += ['--c-options', ' '.join(options)]
             # The runtime of this folder, which can be newer than the one inside the compiler.

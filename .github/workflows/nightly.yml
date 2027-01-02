@@ -1,15 +1,19 @@
 name: Nightly
 
-# Random checks, with new seeds every night. A failure prints its seed.
+# Random checks, with new seeds every night, and the full native suite on both Linux processors.
+# A failure prints its seed.
 
 on:
   schedule:
     - cron: "30 3 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  random-checks:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
 
@@ -19,8 +23,6 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          # Any version from 22 runs Twinkle. Tasks, channels and `twk lsp` also need
-          # WebAssembly JSPI, which 26 has.
           node-version: 26
 
       - name: Set up the C compiler
@@ -28,6 +30,41 @@ jobs:
 
       - name: Build the compiler
         run: make build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiler
+          path: |
+            target/boot.wasm
+            target/renderer.wasm
+            target/twk
+          retention-days: 1
+
+  random-checks:
+    needs: build
+    runs-on: ubuntu-26.04
+    env:
+      TEST_NO_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          # Any version from 22 runs Twinkle. Tasks, channels and `twk lsp` also need
+          # WebAssembly JSPI, which 26 has.
+          node-version: 26
+
+      - name: Use the built compiler
+        run: |
+          chmod +x target/twk
+          touch target/boot.wasm
+          touch target/twk target/renderer.wasm
 
       - name: Compare the library with its models
         run: make test TEST=library LIBRARY_CHECK_FLAGS="--cases 150"
@@ -58,12 +95,17 @@ jobs:
         run: python3 tools/fmt_comments/check.py
 
   mistakes:
-    runs-on: ubuntu-latest
+    needs: build
+    runs-on: ubuntu-26.04
+    env:
+      TEST_NO_BUILD: "1"
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up the compiler that builds start from
-        uses: ./.github/actions/seed
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -72,11 +114,55 @@ jobs:
           # WebAssembly JSPI, which 26 has.
           node-version: 26
 
-      - name: Set up the C compiler
-        uses: ./.github/actions/c-compiler
-
-      - name: Build the compiler
-        run: make build
+      - name: Use the built compiler
+        run: |
+          chmod +x target/twk
+          touch target/boot.wasm
+          touch target/twk target/renderer.wasm
 
       - name: Put mistakes into the code generator
         run: make test TEST=mistakes
+
+  native:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu-26.04", "ubuntu-26.04-arm"]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 90
+    env:
+      TEST_NO_BUILD: "1"
+      # What one program may use. Several run at the same time.
+      TW_HEAP_MB: 3000
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: target
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Set up the C compiler
+        uses: ./.github/actions/c-compiler
+
+      # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
+      # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
+      - name: Set up clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
+          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
+
+      - name: Build the native command line tool
+        run: |
+          rm -f target/twk
+          BOOT_WASM=target/boot.wasm node tools/js_runtime/node_main.mjs build boot/main.tw --native -o target/twk
+
+      - name: Run all the native checks
+        run: make test TEST=native

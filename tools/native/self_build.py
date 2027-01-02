@@ -22,7 +22,7 @@ import sys
 import tempfile
 import time
 
-from check import HERE, ON_NODE, ROOT, natively, often
+from check import HERE, ON_NODE, ROOT, often
 
 COMPILER = 'boot/main.tw'
 
@@ -77,15 +77,12 @@ def main():
                     source = f'{folder}/compiler_c'
                     run([ON_NODE, 'build', COMPILER, option, source])
                 run([f'{HERE}/build.sh', source, '-o', native, *options])
-            measured.append((f'{kind}, native', run(natively([native, 'build', args.entry, option, f'{folder}/native{end}']), environment)))
+            measured.append((f'{kind}, native', run([native, 'build', args.entry, option, f'{folder}/native{end}'], environment)))
             equal = content(f'{folder}/v8{end}') == content(f'{folder}/native{end}')
             failed |= not equal
             print(f'{"ok" if equal else "FAILED":7}the {kind} of {args.entry} is {"" if equal else "not "}the same', flush=True)
     for name, (seconds, memory, collections) in measured:
-        # In a container the memory would be that of the command that waits for it.
-        known = 'native' not in name or not os.environ.get('NATIVE_RUN')
-        shown = f'{memory:8.0f} MB' if known else ''
-        print(f'       {name:14}{seconds:6.2f} s{shown}   {collections}'.rstrip())
+        print(f'       {name:14}{seconds:6.2f} s{memory:8.0f} MB   {collections}'.rstrip())
     return 1 if failed else 0
 
 

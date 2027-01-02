@@ -14,7 +14,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import ROOT, SHARE_SOON, jobs, limited, natively, not_killed, often
+from check import ROOT, SHARE_SOON, jobs, limited, not_killed, often
 from shared_heap_check import program_for
 
 OPTIONS = ['-O2', '-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
@@ -82,7 +82,7 @@ def main():
         builds = {**BUILDS, **LIMITED}
 
         def run(exe, case):
-            command = natively([exe, case])
+            command = [exe, case]
             got = subprocess.run(limited(command, 60), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={'TW_HEAP_MB': '200', **os.environ, 'NO_COLOR': '1', **ENVIRONMENTS.get(case, {})})
             not_killed(got.returncode, command)

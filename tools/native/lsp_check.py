@@ -21,7 +21,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ON_NODE, ROOT, jobs, natively
+from check import HERE, ON_NODE, ROOT, jobs
 
 # A server that says nothing for so long has failed.
 FAR_AWAY = 600
@@ -62,8 +62,7 @@ def changed_on_disk(folder, *names):
 
 
 def stop(p):
-    """Ends a server that is still there. Closing its input is enough to end the language server, also in a container,
-    where killing its client does not end the process that it started."""
+    """Ends a server that is still there. Closing its input is enough to end the language server."""
     try:
         p.stdin.close()
     except (BrokenPipeError, OSError):
@@ -74,29 +73,14 @@ def stop(p):
         p.kill()
 
 
-def with_files_that_change(command, folder, files_in_target):
-    """What is wrong with a server, or nothing, when files change that the client does not have open.
-
-    When the server runs in another system, the files are written there too: a file written on the host can
-    take a moment to look different there, and the server reads it before the end of its pause.
-    """
+def with_files_that_change(command, folder):
+    """What is wrong with a server, or nothing, when files change that the client does not have open."""
     uri = f'file://{folder}/main.tw'
     text = 'use lib\n\nx: Int = lib.twice(4)\n'
 
     def write(name, text):
-        path = f'{folder}/{name}'
-        if files_in_target:
-            subprocess.run(natively(['sh', '-c', 'cat > "$1"', 'sh', path]), input=text.encode(), check=True)
-        else:
-            with open(path, 'w') as f:
-                f.write(text)
-
-    def remove(name):
-        path = f'{folder}/{name}'
-        if files_in_target:
-            subprocess.run(natively(['rm', '-f', path]), check=True)
-        else:
-            os.remove(path)
+        with open(f'{folder}/{name}', 'w') as f:
+            f.write(text)
 
     write('twinkle.toml', '')
     write('main.tw', text)
@@ -154,7 +138,7 @@ def with_files_that_change(command, folder, files_in_target):
                 return f'at the start: {found}'
             for content, expected in steps:
                 if content is None:
-                    remove('lib.tw')
+                    os.remove(f'{folder}/lib.tw')
                 else:
                     write('lib.tw', content)
                 # As several messages, each about another file too.
@@ -193,7 +177,7 @@ def talk(server, folder, seed):
     """What is wrong with a conversation, or nothing."""
     choose = random.Random(seed)
     uri = f'file://{folder}/main.tw'
-    p = subprocess.Popen(natively([server]), cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    p = subprocess.Popen([server], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          env={**os.environ, 'TW_TASK_SEED': str(seed)})
     limit = threading.Timer(FAR_AWAY, lambda: stop(p))
     limit.start()
@@ -332,10 +316,10 @@ def main():
                 f.write(text)
         failed = [(seed, wrong) for seed, wrong in enumerate(pool.map(lambda seed: talk(server, project, seed + 1), range(args.seeds)), 1) if wrong]
         told = {}
-        for name, command in (('native', natively([server])), ('on Node', [ON_NODE, 'lsp'])):
+        for name, command in (('native', [server]), ('on Node', [ON_NODE, 'lsp'])):
             place = f'{folder}/files of {name}'.replace(' ', '_')
             os.mkdir(place)
-            told[name] = with_files_that_change(command, place, name == 'native' and bool(os.environ.get('NATIVE_RUN')))
+            told[name] = with_files_that_change(command, place)
     for name, wrong in told.items():
         if wrong:
             print(f'FAILED {name}, files that change on disk: {wrong}')

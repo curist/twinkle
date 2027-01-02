@@ -150,9 +150,6 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     args = p.parse_args()
-    if os.environ.get('NATIVE_TARGET'):
-        print('ok     nothing: `twk run` needs a C compiler, and there is none in the container')
-        return 0
     failed = 0
 
     def report(name, problem):

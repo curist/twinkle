@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import HERE, change_file, copy_of_runtime, natively, outcome
+from check import HERE, change_file, copy_of_runtime, outcome
 
 # As programs are built, but with a certain number of threads. A build whose tasks have a certain order has no others anyway.
 OPTIONS = ['-O2', '-DTW_THREADS=4']
@@ -50,7 +50,7 @@ def main():
             return [f'{here}/program']
 
         def end_of(program, *arguments):
-            printed, error, code = outcome(natively([*program, *arguments]))
+            printed, error, code = outcome([*program, *arguments])
             return printed, error, code
 
         program = f'{HERE}/system/no_threads.tw'

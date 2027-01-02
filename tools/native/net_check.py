@@ -19,7 +19,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, EMULATED, HERE, IN_ORDER, ON_NODE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, natively, often, outcome, read_c, without_long_tests, write_c
+from check import BUILDS, HERE, IN_ORDER, ON_NODE, ROOT, WITH_FOLDER, copy_of_runtime, jobs, often, outcome, read_c, without_long_tests, write_c
 
 SUITE = f'{HERE}/system/net.tw'
 CASES = f'{HERE}/system/net_cases.tw'
@@ -37,7 +37,7 @@ def with_checks():
 
 
 CHECKS = with_checks()
-LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+LINUX = 'linux' in sys.platform
 SYSTEM = 'linux' if LINUX else 'macos'
 # Seconds of processor time, and 20 times as many on the clock. This is only for what nobody thought of: a program that
 # gets there has failed the test, with a mistake in it as well, because nothing noticed the mistake.
@@ -114,8 +114,6 @@ def main():
             'too many files': (b'too many open files\ntrue\ngoes on\n', None, 0),
             'no output': (b'', None, 7),
         }
-        if EMULATED:
-            del want_of_cases['no output']
         want = run('the tests on Wasm', [ON_NODE, 'run', SUITE])
         expect('the tests on Wasm', want[1:], (None, 0))
         expect('they are more than none', b' passed' in want[0], True)
@@ -127,23 +125,23 @@ def main():
 
         def in_build(which):
             suite, cases = build(SUITE, f'suite_{which}', BUILDS[which]), build(CASES, f'cases_{which}', [*BUILDS[which], *CHECKS])
-            results = [(n := f'{which} the tests', run(n, natively([suite])), want)]
+            results = [(n := f'{which} the tests', run(n, [suite]), want)]
             if which != 'check':
                 # At -O0 the collector takes many times as long.
                 for every in (7, 101) if which == 'O0' else (1, 7):
                     results.append((n := f'{which} the tests with little data, a collection every {every}',
-                                    run(n, natively([suite, 'little']), often(every)), little))
+                                    run(n, [suite, 'little'], often(every)), little))
                 # The others make millions of objects, and keep many of them.
                 if which == 'O2':
-                    results.append((n := f'{which} the tests, a collection every 20011', run(n, natively([suite]), often(20011)), want))
+                    results.append((n := f'{which} the tests, a collection every 20011', run(n, [suite], often(20011)), want))
             server = build(EXAMPLE, f'example_{which}', BUILDS[which])
-            results.append((n := f'{which} the small web server', run(n, natively([server])), example))
+            results.append((n := f'{which} the small web server', run(n, [server]), example))
             if which != 'check':
-                results.append((n := f'{which} the small web server, a collection every 101', run(n, natively([server]), often(101)), example))
+                results.append((n := f'{which} the small web server, a collection every 101', run(n, [server], often(101)), example))
             for case, wanted in want_of_cases.items():
-                results.append((n := f'{which} {case}', run(n, natively(run_case(cases, case))), wanted))
+                results.append((n := f'{which} {case}', run(n, run_case(cases, case)), wanted))
             # Each connection is two files and two tasks that wait.
-            results.append((n := f'{which} many connections', run(n, natively([cases, 'many', '1000', '1000'])), (b'1000 connections, 124716\n', None, 0)))
+            results.append((n := f'{which} many connections', run(n, [cases, 'many', '1000', '1000']), (b'1000 connections, 124716\n', None, 0)))
             return results
 
         for results in pool.map(in_build, args.builds.split(',')):
@@ -155,7 +153,7 @@ def main():
         # The lists of those that wait are right all the time.
         for path, wanted in (SUITE, want), (PROCESSES, want_of_processes):
             name = f'{os.path.basename(path)} looks at itself'
-            command = natively([*(WITH_FOLDER if path == PROCESSES else []), build(path, 'looks_at_itself', ['-O2', *CHECKS])])
+            command = [*(WITH_FOLDER if path == PROCESSES else []), build(path, 'looks_at_itself', ['-O2', *CHECKS])]
             expect(name, run(name, command), wanted)
 
         def with_a_mistake(name, command, wanted):
@@ -175,7 +173,7 @@ def main():
                 command, wanted = [build(SUITE, f'suite_{n}', ['-O2', *CHECKS], here)], want
             else:
                 command, wanted = run_case(build(CASES, f'cases_{n}', ['-O2', *CHECKS], here), case), want_of_cases[case]
-            return name, *with_a_mistake(name, natively(command), wanted)
+            return name, *with_a_mistake(name, command, wanted)
 
         chosen = [m for m in MISTAKES if (len(m) == 5 or m[5] == SYSTEM) and (m[1] in want_of_cases or m[1] == 'suite')]
         for name, found, reason in pool.map(notices, enumerate(chosen)):

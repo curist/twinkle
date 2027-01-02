@@ -25,7 +25,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import check
-from check import HERE, IN_ORDER, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import HERE, IN_ORDER, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, not_killed, often
 
 LOOKS = ['-DTW_CHECK_STOPS', '-DTW_CHECK_WAITS', *SHARE_SOON]
 # An overflow takes a whole stack, and each collection until then looks at all of it.
@@ -104,7 +104,7 @@ def main():
 
         def problem_of(exe, case, count, environment={}, has_traces=True):
             """What is wrong with the way it ends, or None."""
-            command = natively([exe, case, str(count)])
+            command = [exe, case, str(count)]
             got = subprocess.run(limited(command, 60), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={'TW_HEAP_MB': '500', **os.environ, 'NO_COLOR': '1', **environment})
             not_killed(got.returncode, command)
@@ -134,7 +134,7 @@ def main():
             return exe
 
         def at_moment(exe, case):
-            got = subprocess.run(limited(natively([exe, case]), 60), capture_output=True, text=True, errors='replace', timeout=600)
+            got = subprocess.run(limited([exe, case], 60), capture_output=True, text=True, errors='replace', timeout=600)
             not_killed(got.returncode, [exe, case])
             return None if (got.stdout, got.stderr, got.returncode) == ('ok\n', '', 0) else f'{got.returncode} {got.stdout}{got.stderr[:200] or 'says nothing'}'
         driver = build_driver('ranges')

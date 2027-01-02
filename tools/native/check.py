@@ -13,10 +13,7 @@ at every allocation, where memory is filled after it was freed and all objects a
 where all objects that can also move each time (tools/native/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
 line `// collect every N`.
 
-For another system than the one here, for example with tools/native/linux_check.sh, NATIVE_TARGET has its name for
-zig, and NATIVE_RUN a command that comes before each native program and runs it there. All checks in this
-folder know both, and JOBS, the most programs at a time. There is no `check` then, because zig has no
-sanitizer for addresses.
+`JOBS` is the most programs at a time. Linux runs these checks in GitHub Actions, on each processor.
 
 A program that needs a host function without a version in C has failed, like any other that cannot be built.
 """
@@ -54,8 +51,6 @@ BUILDS = {
     # Without traces, for which the clang of a Linux system can be too old. trace_check.py has them with sanitizers.
     'check': ['--check', '--strip-debug', IN_ORDER],
 }
-if os.environ.get('NATIVE_TARGET'):
-    del BUILDS['check']
 # Options so that threads mark together in small heaps too (twinkle_marking.c), and hand over work again and again.
 SHARE_SOON = ['-DTW_MARKED_ALONE=2', '-DTW_MARKED_AT_ONCE=3', '-DTW_LEAST_TO_SHARE=18']
 # What build.sh needs beside the program. The runtime is all files with this name.
@@ -75,7 +70,7 @@ def included(name):
 
 def no_machine_code():
     """Whether this machine cannot run the machine code that the compiler makes, after saying so."""
-    here = (platform.system(), platform.machine()) == ('Darwin', 'arm64') and not os.environ.get('NATIVE_TARGET')
+    here = (platform.system(), platform.machine()) == ('Darwin', 'arm64')
     if not here:
         print('NOT RUN: machine code is only made for macOS on arm64 so far')
     return not here
@@ -84,11 +79,6 @@ def no_machine_code():
 def jobs(most):
     """How many programs may run at a time, for a check that wants `most`."""
     return min(most, int(os.environ.get('JOBS', most)))
-
-
-def natively(command):
-    """The command for a native program, which may have to run somewhere else."""
-    return [*shlex.split(os.environ.get('NATIVE_RUN', '')), *command]
 
 
 def without_main(texts):
@@ -197,27 +187,11 @@ def difference(name, got, want):
 
 
 # Gives the command that follows an empty folder as its last argument. It is made where the program runs, since
-# a folder from elsewhere, as containers have them, can have errors of its own.
-# The processor that programs are built for, and whether this machine only pretends to have it. Then a file is open in place of an
-# input or output that is not there: that of the program.
-PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
-EMULATED = PROCESSOR != platform.machine().replace('arm64', 'aarch64')
-
-# Rosetta runs programs for x86-64 on a Mac, also in a container. It makes one step of `push; mov; push` at the start of a function,
-# and if the second `push` is the one that touches the guard of a stack, it ends the program without calling its handler. A real
-# processor goes on. Which `push` it is depends on where the stack begins and on what the program has on it already, so also on
-# the options of the build: no start is right for all. So there a program that dies exactly like this, without a word, is built
-# again with OTHER_START in twinkle_processor.h. A mistake of ours shows with both.
-#
-# It also leaves all signals blocked now and then after `posix_spawn`, for which musl blocks them for a moment. Then a program never hears
-# that one it has started has ended, and waits forever. `SigBlk` in /proc/PID/status is fffffffffffbfeff in that case, while our runtime
-# never blocks the signals for faults. A few lines of plain C got stuck like that too, and on ARM nothing did. It happens mostly in
-# processes.tw, so when that ends with a timeout here, run it again, or on a real processor, as on GitHub.
-ROSETTA = EMULATED and PROCESSOR == 'x86_64'
-ROSETTA_ENDS_IT = b'', None, 128 + signal.SIGSEGV
-OTHER_START = (r'\(uintptr_t\)\(end\) - 24\)', '(uintptr_t)(end) - 40)')
-
+# a folder from elsewhere can have errors of its own.
 WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -rf "$folder"; exit $code', 'sh']
+
+# The processor that programs are built for.
+PROCESSOR = platform.machine().replace('arm64', 'aarch64')
 
 
 def every(path):
@@ -246,7 +220,7 @@ def judge(path, args, folder):
             modes[' with collections'] = often(every(path))
             modes[' with objects that move'] = moving(every(path))
         for mode, environment in modes.items():
-            got = outcome(natively([*WITH_FOLDER, exe]), environment)
+            got = outcome([*WITH_FOLDER, exe], environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
                 if a != b:
                     problems.append(f'{build}{mode}: {difference(name, a, b)}')

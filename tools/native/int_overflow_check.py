@@ -13,7 +13,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import ROOT, copy_of_runtime, jobs, natively, outcome
+from check import ROOT, copy_of_runtime, jobs, outcome
 
 SOURCE = f'{ROOT}/boot/tests/fixtures/language/int_overflow.tw'
 # Name, what to change in twinkle.h, and what it becomes.
@@ -48,7 +48,7 @@ def main():
             built = subprocess.run([f'{runtime}/build.sh', f'{folder}/c', '-o', f'{runtime}/program', '-O1'], capture_output=True, text=True)
             if built.returncode:
                 return f'clang fails\n{built.stderr[:3000]}'
-            printed, error, code = outcome(natively([f'{runtime}/program']))
+            printed, error, code = outcome([f'{runtime}/program'])
             # The program says with this exit code which result is wrong.
             if (printed, code) != ((b'', 3) if pattern else (b'ok\n', 0)):
                 return f'{"nobody noticed" if pattern else "it fails"}: {printed} {error} (exit code {code})'

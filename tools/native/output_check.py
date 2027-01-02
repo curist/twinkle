@@ -20,9 +20,9 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, EMULATED, HERE, ON_NODE, ROOT, LIMIT, change_file, copy_of_runtime, included, limited, natively, not_killed
+from check import BUILDS, HERE, ON_NODE, ROOT, LIMIT, change_file, copy_of_runtime, included, limited, not_killed
 
-LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+LINUX = 'linux' in sys.platform
 FULL = 'No space left on device'
 # How a shell starts the program, with $d as a folder of its own. The reader of the pipe closes it, and only then
 # says so.
@@ -205,7 +205,7 @@ def main():
             script = SHELL % PLACES[place].replace('"$@"', '"$@" "$d/effect"')
             here = '/dev/full' if native and LINUX else full
             whole = ['sh', '-c', f'full=$1; shift; {script}', 'sh', here, *command, case]
-            run = subprocess.run(natively(limited(whole, LIMIT)) if native else limited(whole, LIMIT), capture_output=True, text=True,
+            run = subprocess.run(limited(whole, LIMIT), capture_output=True, text=True,
                                  env={**os.environ, 'NO_COLOR': '1', 'TW_HEAP_MB': '500'}, stdin=subprocess.DEVNULL)
             not_killed(run.returncode, whole)
             code, *rest = run.stdout.split('\n')
@@ -218,22 +218,21 @@ def main():
             return want if got[0] == want[0] and got[2] == want[2] and want[1] and want[1].lower() in (got[1] or '').lower() else got
 
         def in_terminal(program):
-            run = subprocess.run(natively(limited(['sh', '-c', TERMINAL, 'sh', *program, 'leaves'], LIMIT)), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            run = subprocess.run(limited(['sh', '-c', TERMINAL, 'sh', *program, 'leaves'], LIMIT), capture_output=True, text=True, stdin=subprocess.DEVNULL)
             # At its start the terminal can show how it writes the end of the input.
             return run.stdout.replace('\r', '').replace('^D\b\b', '') + run.stderr
 
         def with_own_buffer(program):
-            return subprocess.run(natively([*program, 'own buffer']), capture_output=True, text=True).stdout == OWN_BUFFER
+            return subprocess.run([*program, 'own buffer'], capture_output=True, text=True).stdout == OWN_BUFFER
 
         # The reader is a program for the same system, beside the one that it reads.
         reader = f'{folder}/reader'
-        target = os.environ.get('NATIVE_TARGET')
-        subprocess.run([*(['zig', 'cc'] if shutil.which('zig') else ['clang']), *(['-target', target] if target else []), '-Wall', '-Werror',
-                        f'{HERE}/system/slow_reader.c', *(['-lutil'] if LINUX and not target else []), '-o', reader], check=True)
+        subprocess.run([*(['zig', 'cc'] if shutil.which('zig') else ['clang']), '-Wall', '-Werror',
+                        f'{HERE}/system/slow_reader.c', *(['-lutil'] if LINUX else []), '-o', reader], check=True)
 
         def what_is_wrong(program, place, case, then, code):
             case = case.removesuffix(' plainly')
-            run = subprocess.run(natively(limited([reader, place, then, *program, case], LIMIT)), capture_output=True, stdin=subprocess.DEVNULL,
+            run = subprocess.run(limited([reader, place, then, *program, case], LIMIT), capture_output=True, stdin=subprocess.DEVNULL,
                                  env={**os.environ, 'NO_COLOR': '1'})
             ended = run.stderr.decode(errors='replace')
             if ended != str(code):
@@ -243,7 +242,7 @@ def main():
             if code == 1 and NO_WAITING.encode() in run.stdout:
                 return None if LINUX and case == 'ends' else 'did not wait'
             # The same with a pipe as others have it.
-            usual = subprocess.run(natively(limited(['sh', '-c', 'echo an answer | "$@" 2>&1 | cat', 'sh', *program, case, '/dev/null', '/dev/null'], LIMIT)),
+            usual = subprocess.run(limited(['sh', '-c', 'echo an answer | "$@" 2>&1 | cat', 'sh', *program, case, '/dev/null', '/dev/null'], LIMIT),
                                    capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, 'NO_COLOR': '1'}).stdout
             wanted = usual.replace(b'an answer\n\n', b'an answer\n')
             return None if run.stdout == wanted else 'printed something else'
@@ -283,20 +282,18 @@ def main():
         for name in 'O0', 'O2':
             program = build(name, BUILDS[name])
             for place, case, want, *_ in CASES:
-                if place == 'no output' and EMULATED:
-                    continue
                 expect(f'{name} {place}, {case}', fits(outcome(place, case, program, True), want), want)
             library = build(f'{name}_library', BUILDS[name], source=PRINTS)
-            printed = subprocess.run(natively([*library, 'in order']), capture_output=True, text=True).stdout
+            printed = subprocess.run([*library, 'in order'], capture_output=True, text=True).stdout
             expect(f'{name} a library prints between lines of the program', printed, 'first\nsecond\nthird\n' + 20000 * 'fourth\n' + 'fifth\n')
             expect(f'{name} a library chooses another buffer', with_own_buffer(library), True)
             expect(f'{name} a terminal shows all at once', in_terminal(library), AT_ONCE)
-            kept = subprocess.run(natively([*library, 'leaves']), capture_output=True, text=True).stdout
+            kept = subprocess.run([*library, 'leaves'], capture_output=True, text=True).stdout
             expect(f'{name} a pipe gets it later', kept, '')
             in_task = build(f'{name}_task', BUILDS[name], source=IN_TASK)
             for place, case, want in FOR_LIBRARY:
                 expect(f'{name} a library, {place}, {case}', fits(outcome(place, case, in_task if case.endswith('in a task') else library, True), want), want)
-        printed = subprocess.run(natively([*program, 'child']), capture_output=True, text=True).stdout
+        printed = subprocess.run([*program, 'child'], capture_output=True, text=True).stdout
         expect('programs that this one starts end with the signal', printed, '141 \n')
 
         wasm = [ON_NODE, 'run', source, '--']
@@ -306,12 +303,9 @@ def main():
 
         # tools/js_runtime/slow_reader.test.mjs is about pipes there.
         scripts = f'{ROOT}/tools/js_runtime'
-        if target:
-            print('left out: a slow terminal on Wasm, which needs Node on the system of the programs', flush=True)
-        else:
-            slow = [shutil.which('node'), '--import', f'{scripts}/fixtures/tells_of_waits.mjs', f'{scripts}/node_main.mjs', 'run', slow_program, '--']
-            for case, code in (('little', 0), ('much', 0), ('both', 0), ('fails', 1)):
-                expect(f'on Wasm: a slow reader, terminal, {case}', what_is_wrong(slow, 'terminal', case, 'reads', code), None)
+        slow = [shutil.which('node'), '--import', f'{scripts}/fixtures/tells_of_waits.mjs', f'{scripts}/node_main.mjs', 'run', slow_program, '--']
+        for case, code in (('little', 0), ('much', 0), ('both', 0), ('fails', 1)):
+            expect(f'on Wasm: a slow reader, terminal, {case}', what_is_wrong(slow, 'terminal', case, 'reads', code), None)
 
         for i, (name, file, pattern, replacement, shows) in enumerate(LATE):
             problem = copy_of_runtime(f'{folder}/late_{i}', file, pattern, replacement)
@@ -322,8 +316,6 @@ def main():
 
         wants = {(place, case): want for place, case, want, *_ in [*CASES, *FOR_LIBRARY]}
         for i, (name, file, pattern, replacement, noticed, shows) in enumerate(MISTAKES):
-            if noticed[0] == 'no output' and EMULATED:
-                continue
             problem = copy_of_runtime(f'{folder}/mistake_{i}', file, pattern, replacement)
             if problem:
                 expect(name, problem, None)

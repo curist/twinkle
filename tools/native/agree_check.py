@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, natively, often, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, often, outcome
 
 
 def main():
@@ -54,7 +54,7 @@ def main():
             report('new types of the runtime', said[:2000])
         else:
             for mode, environment in {'': {}, ' with collections': often(1)}.items():
-                got = outcome(natively([program]), environment)
+                got = outcome([program], environment)
                 report(f'new types of the runtime{mode}', '' if got == want else f'{got}, wanted {want}')
 
         # ── The collector ──

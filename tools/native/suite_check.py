@@ -31,7 +31,7 @@ import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ROOT, included, limited, natively, no_machine_code, not_killed
+from check import HERE, IN_ORDER, ROOT, included, limited, no_machine_code, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that are about Wasm or JavaScript, and so cannot pass in a native program. See suite_check.py.\n'
@@ -155,10 +155,7 @@ def main():
     runs_images = not no_machine_code()
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
-        # Another system needs a C compiler for `twk test`, and there is none in its containers. Here the blocks run from memory.
-        blocks = {}
-        if not os.environ.get('NATIVE_TARGET'):
-            blocks = {f' in blocks{checked}': blocks_that_failed(args.twk, {**clean, **more}) for checked, more in CHECKED.items()}
+        blocks = {f' in blocks{checked}': blocks_that_failed(args.twk, {**clean, **more}) for checked, more in CHECKED.items()}
         subprocess.run([args.twk, 'build', f'{ROOT}/boot/tests/main.tw', '--c-files', f'{folder}/c'], check=True, cwd=ROOT,
                        stdout=subprocess.DEVNULL, env=environment)
         for name, options in BUILDS.items():
@@ -166,9 +163,8 @@ def main():
 
         def run_with(name, environment):
             broken = f'{folder}/{uuid.uuid4()}'
-            # Not a variable of the environment, because a container gets only some of them.
             command = ['env', f'TW_SHOW_BROKEN={broken}', 'NO_COLOR=1', f'{folder}/{name}', '--verbose']
-            done = subprocess.run(limited(natively(command), 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
+            done = subprocess.run(limited(command, 1200), capture_output=True, text=True, errors='replace', cwd=ROOT,
                                   stdin=subprocess.DEVNULL, env={**clean, **environment})
             not_killed(done.returncode)
             return done, read(broken) if os.path.exists(broken) else ''

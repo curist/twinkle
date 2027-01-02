@@ -8,7 +8,8 @@
     make test TEST=all        # every part
 
 Part options come from the environment: NAME (mistakes), FUZZ_FLAGS,
-LIBRARY_CHECK_FLAGS, NATIVE_TEST_FLAGS and LINUX_FLAGS.
+LIBRARY_CHECK_FLAGS and NATIVE_TEST_FLAGS. TEST_NO_BUILD=1 uses the artifacts
+that are already in target/ instead of asking make for them.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TWK = "target/twk"
 
 DEFAULT_PARTS = ("lint", "boot", "npm", "docs", "seed", "mistakes-test")
-EXTRA_PARTS = ("mistakes", "native", "native-linux", "fuzz", "library", "playground")
+EXTRA_PARTS = ("mistakes", "native", "fuzz", "library", "playground")
 ALL_PARTS = DEFAULT_PARTS + EXTRA_PARTS
 
 # What each part builds first. `make` checks whether each is already up to date.
@@ -37,7 +38,6 @@ REQUIRES = {
     "mistakes-test": ("target/boot.wasm", "target/renderer.wasm"),
     "mistakes": ("target/boot.wasm", "target/renderer.wasm"),
     "native": ("target/twk", "target/boot.wasm"),
-    "native-linux": ("target/twk", "target/boot.wasm"),
     "fuzz": ("target/boot.wasm", "target/renderer.wasm"),
     "library": ("target/boot.wasm", "target/renderer.wasm"),
     "playground": (),
@@ -98,8 +98,6 @@ def part_commands(part):
                  *flag_words("LIBRARY_CHECK_FLAGS", "--cases 15 --seed 1")]]
     if part == "native":
         return [["python3", "tools/native/run_all.py", *flag_words("NATIVE_TEST_FLAGS")]]
-    if part == "native-linux":
-        return [["tools/native/linux_check.sh", *flag_words("LINUX_FLAGS")]]
     if part == "playground":
         return []
     raise ValueError(part)
@@ -107,7 +105,7 @@ def part_commands(part):
 
 def run_part(part):
     requirements = REQUIRES[part]
-    if requirements:
+    if requirements and not os.environ.get('TEST_NO_BUILD'):
         code = run(["make", "--no-print-directory", *requirements])
         if code != 0:
             return code

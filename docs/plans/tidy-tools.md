@@ -51,7 +51,7 @@ the `build.sh` there.
 | The npm package | `build_npm_pkg.sh` copies the runtime flat, `npm/package.json` has the version | Paths. The package itself stays the same |
 | `node_main.mjs`, `index.mjs`, `deno_main.mjs` | `../../target/boot.wasm` beside a checkout | One folder more |
 | The playground | `vite.config.js` reads `tools/js_runtime` and `tools/npm/package.json`. `make playground-dev` puts `boot.wasm` beside `web.mjs` | Paths, also in `.gitignore` |
-| Workflows | `test.yml` starts make targets, `native.yml` has a hash of `install_zig.sh`, the action `seed` one of `seed.pin` | Paths, and one target |
+| Workflows | `ci.yml` and `nightly.yml` start make targets, the action `c-compiler` has a hash of `install_zig.sh`, the action `seed` one of `seed.pin` | Paths, and one target |
 | Examples | `examples/performance` uses `build.sh`, `run_wasm_file.mjs` and the runtime | Paths |
 | Names in compiled programs | Symbols have the path of their module: `connection_check.py` looks for `tools_native_programs_globals` | The name |
 | `twinkle.toml` | `entries` and `[test]` name `boot` | The name. `boot/twinkle.toml` moves along |
@@ -112,7 +112,7 @@ All are parts of `run_all.py` and stay in `checks/native`, except where the last
 | `allocation_check.py` | Does a program make more objects than `limits.txt` allows | Stays |
 | `one_field_check.py` | Does a record with one field make as many objects as a number | Merges into `allocation_check.py`, see below |
 | `cost_check.py`, `machine_code_cost.py --only-growth` | Does something need more instructions, files or memory than before. Does the work grow faster than the source | Stay |
-| `linux_check.sh`, `in_container.sh`, `install_zig.sh`, `twk`, `machine_code/twk` | How the checks run elsewhere, and a `twk` that runs natively | Stay |
+| `install_zig.sh`, `twk`, `machine_code/twk` | How the checks run elsewhere, and a `twk` that runs natively | Stay |
 
 Many of these checks put mistakes into the runtime in C. These stay with their check. What notices them is the check itself, with its own drivers and
 its own way to choose the moment, so a common engine would only move the lists away from what they are about.
@@ -210,7 +210,7 @@ Tests of the compiler in `boot/` read files that belong to the Rust tests today.
 | `tests/typecheck/pass` | `programs/dce_funcs.tw` |
 | `tests/parser_errors` with its `.boot.expected` files | `parser_suite.tw` |
 
-Also: `seed_test.py` has a stand-in for the Rust compiler with files in `src/`, `seed.py` makes a seed through Rust, `test.yml` has its steps, and `.githooks`
+Also: `seed_test.py` has a stand-in for the Rust compiler with files in `src/`, `seed.py` makes a seed through Rust, `ci.yml` has its steps, and `.githooks`
 formats it. After that, a **new seed needs another origin**: `make pin-seed` cannot build one without Rust. Builds themselves go on with a seed that is
 already there. Comments such as "Mirrors stage0 `src/…rs`" name files that are gone. The script lists them.
 

@@ -23,7 +23,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, jobs, natively, outcome
+from check import HERE, ROOT, jobs, outcome
 
 # What tasks do together in one step, done in two: another task can come in between.
 PARTS = 'boot/compiler/parts.tw'
@@ -81,7 +81,7 @@ def main():
 
         def problem(program, seed):
             """What a run with this seed says is wrong."""
-            printed, error, code = outcome(natively([program]), {'TW_TASK_SEED': str(seed)}, FAR_AWAY)
+            printed, error, code = outcome([program], {'TW_TASK_SEED': str(seed)}, FAR_AWAY)
             if code == 0:
                 return None
             text = printed.decode(errors='replace')

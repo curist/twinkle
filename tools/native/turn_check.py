@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import HERE, ROOT, copy_of_runtime, jobs, often, outcome, read_c, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -72,7 +72,7 @@ def main():
                            env={**os.environ, 'TWK': args.twk})
 
         def run(out, arguments=(), environment={}):
-            return outcome(natively([f'{folder}/{out}', *arguments]), environment)
+            return outcome([f'{folder}/{out}', *arguments], environment)
 
         def said(out, arguments=(), seed=None, **environment):
             printed, errors, code = run(out, arguments, {**({} if seed is None else {'TW_TASK_SEED': str(seed)}), **environment})
@@ -102,7 +102,7 @@ def main():
         # The code that shows errors is compiled without the options of the program.
         to_c(f'{HERE}/turns/error.tw', 'error')
         build('error', 'error', ['-O2', *SHORT])
-        errors = subprocess.run(natively([f'{folder}/error']), capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'}).stderr
+        errors = subprocess.run([f'{folder}/error'], capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'}).stderr
         expect('an error shows where it happened', re.findall(r'^  at (\w+)', errors, re.M), ['element'])
 
         # Without any check nobody gets a turn, whatever the kind. So each of the kinds above depends on its own.

@@ -12,12 +12,12 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, ROOT, judge, natively, outcome
+from check import BUILDS, HERE, ROOT, judge, outcome
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import run as program_fuzz  # noqa: E402
 
-LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+LINUX = 'linux' in sys.platform
 # What is in use at the end, and how large the object is that finds no room.
 FULL = r'out of memory: the program holds too much for 64 MB \(TW_HEAP_MB sets another limit\)\. {}\.\d MB are in use, and an object of {} bytes finds no room'
 NEVER_FREED = r'out of memory: the program used up 64 MB, and never frees any \(TW_HEAP_MB sets another limit\)'
@@ -56,8 +56,8 @@ def largest_memory(exe):
         _, status, usage = os.wait4(p.pid, 0)
         p.returncode = os.waitstatus_to_exitcode(status)
         return usage.ru_maxrss / (1 << 20)
-    # The program may run in a container, so nobody here can ask the system.
-    p = subprocess.run(natively([exe, 'scattered, with its memory']), capture_output=True, text=True, env=environment)
+    # Linux reports the peak in /proc.
+    p = subprocess.run([exe, 'scattered, with its memory'], capture_output=True, text=True, env=environment)
     found = re.search(r'^VmHWM:\s*(\d+) kB', p.stdout, re.M)
     return int(found[1]) / 1024 if found else 0
 
@@ -78,7 +78,7 @@ def main():
 
     def check(name, exe, case, limit, printed, error):
         nonlocal failed
-        got = outcome(natively([exe, case]), {'TW_HEAP_MB': limit})
+        got = outcome([exe, case], {'TW_HEAP_MB': limit})
         want = (f'{printed}\n' if printed else '').encode(), error, 1 if error else 0
         right = (got[0], got[2]) == (want[0], want[2]) and (bool(got[1]) and bool(re.fullmatch(error, got[1])) if error else not got[1])
         failed += not right
@@ -93,10 +93,10 @@ def main():
         # That a system counts processor time is not looked at here: one program says which limit it has, and the other sends itself
         # the signal of a system that has counted enough.
         limit, reaches_it = script(f'{folder}/limit', 'ulimit -S -t'), script(f'{folder}/reaches_it', 'kill -XCPU $$')
-        expect('a native program has the limit that a check asks for', outcome(natively([limit]), limit=7) == (b'7\n', None, 0))
+        expect('a native program has the limit that a check asks for', outcome([limit], limit=7) == (b'7\n', None, 0))
         # Never as an outcome, which somebody could take for a mistake that was noticed.
         try:
-            stopped = str(outcome(natively([reaches_it])))
+            stopped = str(outcome([reaches_it]))
         except RuntimeError as error:
             stopped = str(error)
         expect('a native program that reaches it is an error of the check', stopped.startswith('no end within the limit of processor time'))
@@ -135,9 +135,9 @@ def main():
             memory = largest_memory(exe)
             expect(f'{name} the limit holds for the memory and not only for the count: {memory:.0f} MB', 24 < memory < MOST_MB)
             # A test that asks for collections has to get all of them.
-            got = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
+            got = subprocess.run([exe, 'garbage'], capture_output=True, text=True,
                                  env={**os.environ, 'TW_GC_EVERY': '1009', 'TW_GC_STATS': '1'})
-            twice = subprocess.run(natively([exe, 'garbage']), capture_output=True, text=True,
+            twice = subprocess.run([exe, 'garbage'], capture_output=True, text=True,
                                    env={**os.environ, 'TW_GC_EVERY': '2018', 'TW_GC_STATS': '1'})
             many, half = (int(re.search(r'collections: (\d+)', p.stderr)[1]) for p in (got, twice))
             expect(f'{name} no collection is left out: {many} and {half} at half as many allocations',

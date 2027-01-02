@@ -242,7 +242,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--write', action='store_true', help='write what is found as the new limits')
     args = p.parse_args()
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64') or os.environ.get('NATIVE_TARGET'):
+    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
         print('The limits are for macOS on arm64. Nothing was checked here.')
         return 0
     # The check itself: each of these has to be seen.

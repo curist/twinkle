@@ -23,7 +23,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, change_file, copy_of_runtime, jobs, limited, natively, no_machine_code
+from check import HERE, ROOT, change_file, copy_of_runtime, jobs, limited, no_machine_code
 
 MACHINE_CODE = f'{HERE}/machine_code'
 RUN, START, CODE, HOST, PROCESS = 'twinkle_run_image.h', 'twinkle_start_image.c', 'twinkle_machine_code.h', 'twinkle_host.h', 'twinkle_process.c'
@@ -58,7 +58,7 @@ _ := stdin.read_chunk(10)
 println("end")
 '''
 PROGRAMS = {'says': SAYS, 'fails': FAILS, 'waits': WAITS}
-SYSTEM = 'linux' if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform) else 'darwin'
+SYSTEM = 'linux' if 'linux' in sys.platform else 'darwin'
 ARGUMENTS = ['a b', '', '(image 1)', '--made', '日本']
 
 
@@ -89,7 +89,7 @@ def hands_over(twk, folder, name, mistake=None):
     p = subprocess.run([f'{here}/build.sh', f'{HERE}/system/start_image.c', '-o', f'{here}/over', '-DTW_NEVER_FREE'], capture_output=True, text=True, env={**os.environ, 'TWK': twk})
     if p.returncode:
         sys.exit(f'{name}: does not build\n{p.stderr[:3000]}')
-    got = outcome(natively([f'{here}/over']))
+    got = outcome([f'{here}/over'])
     return [] if got == (want, '', 0) else [f'{got}']
 
 

@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, outcome, read_c, write_c
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, jobs, limited, not_killed, outcome, read_c, write_c
 
 # Who notices a mistake, and with which message: the function that gives another answer than a simple loop, or the sanitizer of
 # `check`, where it exists. A read outside of a string changes no answer, or only by chance.
@@ -113,7 +113,7 @@ def main():
             exe, problem = build(name, f'{HERE}/system/text.c', [*BUILDS[which], *([] if which == 'check' else ['-DTW_NEVER_FREE'])], old, new)
             if problem:
                 return False, problem
-            p = subprocess.run(limited(natively([exe]), 60), capture_output=True, text=True, errors='replace')
+            p = subprocess.run(limited([exe], 60), capture_output=True, text=True, errors='replace')
             not_killed(p.returncode, [exe])
             return p.returncode == 0 and bool(re.fullmatch(r'\d+ answers are the same\n', p.stdout)), p.stdout + p.stderr
 
@@ -146,10 +146,10 @@ def main():
         exe, problem = build('nulls', f'{folder}/nulls_c', BUILDS['O2'])
         report('the program for calls with null', problem)
         if exe:
-            got, want = outcome(natively([exe])), outcome([ON_NODE, 'run', source])
+            got, want = outcome([exe]), outcome([ON_NODE, 'run', source])
             report('strings.tw', None if got == want else f'{got}, wanted {want}')
             for i, call in enumerate(NULLS, 1):
-                got = outcome(natively([exe, str(i)]))
+                got = outcome([exe, str(i)])
                 report(call, None if got == (b'', NULL_ERROR, 1) else got)
     print(f'{failed} failed')
     return 1 if failed else 0

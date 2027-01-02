@@ -19,13 +19,11 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, LIMIT, ON_NODE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often, read_c
+from check import BUILDS, HERE, IN_ORDER, LIMIT, ON_NODE, ROOT, copy_of_runtime, jobs, limited, not_killed, often, read_c
 
 TWK = os.environ.get('TWK', f'{ROOT}/target/twk')
 TRACES = f'{HERE}/traces'
-# An overflow fills a stack of 1 GB, which a container has no memory for. Elsewhere they have the size that programs get.
-SMALL_STACKS = ['-DTW_STACK_SIZE=67108864'] if os.environ.get('NATIVE_TARGET') else []
-OPTIONS = {**{name: [*BUILDS[name], *SMALL_STACKS] for name in ('O0', 'O2')}, 'check': ['--check', IN_ORDER]}
+OPTIONS = {**{name: BUILDS[name] for name in ('O0', 'O2')}, 'check': ['--check', IN_ORDER]}
 # The arguments of each program, which choose an error.
 CASES = {
     'traps.tw': ['divide', 'rest', 'pick', 'negative', 'large vector', 'put', 'byte', 'sum', 'difference', 'product',
@@ -191,7 +189,7 @@ class Check:
             for mode, environment in {'': {}, ' with collections': often(1)}.items():
                 if mode and build == 'check':
                     continue  # it has no collector
-                got = shown(natively([exe, case]), False, environment)
+                got = shown([exe, case], False, environment)
                 want = self.wanted(program, case)
                 if names := ONLY_NATIVE.get((program, case)):
                     found = re.findall(r'^  at (\S+)', got[1], re.M)
@@ -202,7 +200,7 @@ class Check:
         if build == 'check':
             return problems
         case = CASES[program][0]
-        problems += differences(f'{program} {case}, {build}, with colors', shown(natively([exe, case]), True),
+        problems += differences(f'{program} {case}, {build}, with colors', shown([exe, case], True),
                                 shown([ON_NODE, 'run', f'{TRACES}/{program}', '--', case], True))
         return problems
 
@@ -215,7 +213,7 @@ class Check:
         problems = [] if len(copies) > 1 else [f'several files, {build}: copies of the function are only in {copies}']
         for case, want in self.on_wasm(source, self.folder, [str(case) for case in range(0, MANY, MANY // 8)]).items():
             assert 'at invert (several.tw:5:3)' in want[1], want
-            problems += differences(f'several files {case}, {build}', shown(natively([exe, case])), want)
+            problems += differences(f'several files {case}, {build}', shown([exe, case]), want)
         return problems
 
     def without_source(self, build):
@@ -227,7 +225,7 @@ class Check:
             for f in 'waits.tw', 'twinkle.toml':
                 shutil.copy(f'{TRACES}/{f}', project)
             source = f'{project}/waits.tw'
-            command = natively([self.native(source, build, OPTIONS[build])]) if name == 'native' else [ON_NODE, 'run', source]
+            command = [self.native(source, build, OPTIONS[build])] if name == 'native' else [ON_NODE, 'run', source]
             p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  env={**os.environ, 'NO_COLOR': '1'})
             first = p.stdout.readline()
@@ -242,9 +240,9 @@ class Check:
     def stripped(self, build):
         """No positions, no names, and the same text as a stripped program on Wasm."""
         exe = self.native(f'{TRACES}/traps.tw', f'{build}_stripped', [*OPTIONS[build], '--strip-debug'])
-        problems = differences(f'stripped, {build}', shown(natively([exe, 'divide'])),
+        problems = differences(f'stripped, {build}', shown([exe, 'divide']),
                                ('before divide\n', f'error: divide by zero\n{STRIPPED}', 1))
-        problems += differences(f'stripped, {build}, with colors', shown(natively([exe, 'divide']), True),
+        problems += differences(f'stripped, {build}, with colors', shown([exe, 'divide'], True),
                                 ('before divide\n', f'\x1b[31;1merror\x1b[0m: \x1b[1mdivide by zero\x1b[0m\n{STRIPPED}', 1))
         with open(exe, 'rb') as f:
             if b'traps.tw' in f.read():
@@ -253,7 +251,7 @@ class Check:
 
     def without_memory(self, build):
         exe = self.native(f'{TRACES}/memory.tw', build, OPTIONS[build])
-        out, err, code = shown(natively([exe]), False, {'TW_HEAP_MB': '48'})
+        out, err, code = shown([exe], False, {'TW_HEAP_MB': '48'})
         if out == 'before\n' and code == 1 and err.startswith(OUT_OF_MEMORY) and re.search(
                 r'^  at grow \(memory\.tw:5:\d+\)\n  at <script> \(memory\.tw:14:8\)\n\Z', err, re.M):
             return []
@@ -267,7 +265,7 @@ class Check:
                            capture_output=True, text=True, env={**os.environ, 'TWK': TWK})
         if p.returncode or 'compiled ' not in p.stderr or 'renderer/' in p.stderr:
             return [f'other options compile the renderer again, or nothing\n{p.stderr[:3000]}']
-        return differences('objects from malloc', shown(natively([exe, 'divide'])), self.wanted('traps.tw', 'divide'))
+        return differences('objects from malloc', shown([exe, 'divide']), self.wanted('traps.tw', 'divide'))
 
     def without_renderer(self):
         """If showing the error fails as well, its message is still there, and nothing goes round in circles."""
@@ -281,7 +279,7 @@ class Check:
             if reason:
                 return [f'without the renderer: {reason}']
             exe = self.native(f'{TRACES}/tasks.tw', f'no_renderer_{number}', OPTIONS['O2'], f'{copy}/build.sh')
-            problems += differences(f'without the renderer {number}', shown(natively([exe, 'awaited'])),
+            problems += differences(f'without the renderer {number}', shown([exe, 'awaited']),
                                     ('before awaited\n', f'error: divide by zero\n{STRIPPED}', 1))
         return problems
 
@@ -289,7 +287,7 @@ class Check:
         """Where the stack ends depends on the size of the frames. But no call can be missing, or be there twice."""
         exe = self.native(f'{TRACES}/overflow_of_two.tw', build, OPTIONS[build])
         problems = []
-        for command in natively([exe]), [ON_NODE, 'run', f'{TRACES}/overflow_of_two.tw']:
+        for command in [exe], [ON_NODE, 'run', f'{TRACES}/overflow_of_two.tw']:
             out, err, code = shown(command)
             calls = re.findall(r'^  (?:at (\w+) \(overflow_of_two\.tw:[37]:\d+\)|\.\.\. (.*))$', err, re.M)
             names = [name for name, _ in calls[:-1]]
@@ -319,7 +317,7 @@ class Check:
             return [f'the mistake "{name}": {reason}']
         exe = self.native(f'{TRACES}/{program}', f'mistake_{number}', OPTIONS[build], f'{copy}/build.sh', environment)
         for case in cases.split('|'):
-            if shown(natively([exe, case])) != self.wanted(program, case):
+            if shown([exe, case]) != self.wanted(program, case):
                 return []
         return [f'nobody notices the mistake "{name}"']
 
@@ -361,8 +359,7 @@ def attempt(part, *arguments):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    # With zig there is no sanitizer for addresses, and what other systems have as clang can be too old.
-    here = sys.platform == 'darwin' and not os.environ.get('NATIVE_TARGET')
+    here = sys.platform == 'darwin'
     p.add_argument('--builds', default='O0,O2,check' if here else 'O0,O2')
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(jobs(4)) as pool:

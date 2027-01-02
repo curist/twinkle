@@ -9,14 +9,12 @@ import argparse
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
 
-from check import (BUILDS, EMULATED, HERE, IN_ORDER, ON_NODE, OTHER_START, PROCESSOR, ROOT, ROSETTA, ROSETTA_ENDS_IT, change_file, copy_of_runtime,
-                   natively, often, outcome)
+from check import BUILDS, HERE, IN_ORDER, ON_NODE, PROCESSOR, ROOT, copy_of_runtime, often, outcome
 
 # Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
 # error of the check, whatever it is about.
@@ -72,7 +70,7 @@ MISTAKES = [
     ('a task goes on with the room for objects that it had', *STACKS, None, 'two tasks have the same room for objects', 'twinkle_threads.h',
      r'\n  to->room = from->room;', '\n  if (!to->room.next) to->room = from->room;'),
 ]
-if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform):
+if 'linux' in sys.platform:
     MISTAKES += [
         ('what is reserved is in dumps', *STACKS, None, 'what is reserved is written when the program crashes', 'twinkle.c',
          r'  tw_leave_out_of_dumps\(p, size\);\n', ''),
@@ -153,30 +151,24 @@ def main():
         for which in args.builds.split(','):
             options = BUILDS[which]
             switching = build('switching.c', f'switching_{which}', [*options, '-DTW_NEVER_FREE'])
-            expect(f'{which} registers after switches', outcome(natively([switching])), (b'1620 switches, 0 wrong\n', None, 0))
+            expect(f'{which} registers after switches', outcome([switching]), (b'1620 switches, 0 wrong\n', None, 0))
 
             stacks = build('stacks.c', f'stacks_{which}', [*options, '-DTW_NEVER_FREE'])
-            expect(f'{which} the state at the end of each stack', outcome(natively([stacks]), {'TW_HEAP_MB': '100'}), (b'end\n', None, 0))
+            expect(f'{which} the state at the end of each stack', outcome([stacks], {'TW_HEAP_MB': '100'}), (b'end\n', None, 0))
 
             # Small stacks run out after less work. The room that C code asks for is a part of them.
             overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS])
-            # Which start works there follows from the build, so it is the same one each time. Any other outcome is a failure of ours.
-            if ROSETTA and outcome(natively([overflows])) == ROSETTA_ENDS_IT:
-                here = f'{folder}/other_start_{which}'
-                problem = copy_of_runtime(here, 'twinkle_processor.h', *OTHER_START)
-                expect(f'{which} another start of the stack', problem, None)
-                overflows = build('overflows.tw', f'overflows_{which}', [*options, *SMALL_STACKS], here)
             want = ''.join(f'{name}: stack overflow\n' for name in OVERFLOWS * 3)
             want += 'together: stack overflow\n' * len(OVERFLOWS) + ','.join(f'held {i}' for i in range(10)) + '\nend\n'
             for mode, environment in {'': {}, ' with collections': often(1009)}.items():
-                printed, error, code = outcome(natively([overflows]), environment)
+                printed, error, code = outcome([overflows], environment)
                 printed, dots = re.subn(rb'^\.\n', b'', printed, flags=re.M)
                 expect(f'{which} overflows of small stacks{mode}', (printed.decode(), error, code), (want, 'stack overflow', 1))
                 expect(f'{which} calls on them{mode}', dots > 4 * 1000, True)
 
             many = build('many_tasks.tw', f'many_{which}', options)
             for case, count, stacks in MANY:
-                got = subprocess.run(natively([many, case, str(count)]), capture_output=True, text=True,
+                got = subprocess.run([many, case, str(count)], capture_output=True, text=True,
                                      env={**os.environ, 'TW_TASK_STATS': '1', 'TW_HEAP_MB': str(SMALL_HEAP_MB),
                                           'NO_COLOR': '1'})
                 found = re.search(r'system: (\d+), kept: (\d+); tasks: (\d+), failures: (\d+)', got.stderr)
@@ -190,24 +182,22 @@ def main():
                     expect(f'{which} few errors are left, {case}', held[-1] < count // 2, True)
 
             # Where the system has addresses for only a few stacks, tasks share these. Linux has this limit for address space.
-            if 'linux' in os.environ.get('NATIVE_TARGET', sys.platform):
+            if 'linux' in sys.platform:
                 little = ['sh', '-c', 'ulimit -v 9000000; exec "$0" "waiting at once" 100', many]
-                expect(f'{which} few stacks', outcome(natively(little), {'TW_HEAP_MB': '100'}), (b'4950\n', None, 0))
+                expect(f'{which} few stacks', outcome(little, {'TW_HEAP_MB': '100'}), (b'4950\n', None, 0))
                 none = ['sh', '-c', 'ulimit -v 3500000; exec "$0" "waiting at once" 100', many]
-                expect(f'{which} no stack', outcome(natively(none), {'TW_HEAP_MB': '100'}), (b'', 'no address space for the first task', 1))
+                expect(f'{which} no stack', outcome(none, {'TW_HEAP_MB': '100'}), (b'', 'no address space for the first task', 1))
 
             reads = build('reads.tw', f'reads_{which}', options)
             for case, steps, want in CONVERSATIONS:
-                expect(f'{which} input, {case}', converse(natively([reads, case]), steps), want)
+                expect(f'{which} input, {case}', converse([reads, case], steps), want)
             given = f'{folder}/given'
             with open(given, 'w') as f:
                 f.write('some text\n' * 100)
             for name, redirect, case, want in [
                     ('a file', f'< {given}', 'small pieces', '1000'), ('nothing', '< /dev/null', 'any', 'end end end'),
                     ('no input at all', '<&-', 'any', 'end end end'), ('a folder', f'< {folder}', 'any', 'end end end')]:
-                if name == 'no input at all' and EMULATED:
-                    continue
-                printed = outcome(natively(['sh', '-c', f'exec "$0" "$1" {redirect}', reads, case]))
+                printed = outcome(['sh', '-c', f'exec "$0" "$1" {redirect}', reads, case])
                 expect(f'{which} input from {name}', printed, (f'{want}\n'.encode(), None, 0))
 
         for n, (name, source, options, processor, wanted, *change) in enumerate(MISTAKES):
@@ -223,20 +213,7 @@ def main():
                 os.makedirs(f'{here}/system')
                 shutil.copy(f'{HERE}/system/{source}', f'{here}/system')
                 source = f'system/{source}'
-            _, error, code = outcome(natively([build(source, f'mistake_{n}_program', options, here)]), limit=20)
-            # As above: the emulator has ended it, and it says nothing.
-            if ROSETTA and (error, code) == (None, 128 + signal.SIGSEGV):
-                # Which starts are right depends on the frames of all functions on the way, so on any change in the runtime.
-                before, (_, there) = OTHER_START[0], OTHER_START
-                for start in (there, there.replace('40', '56'), there.replace('40', '72')):
-                    expect(f'another start of the stack: {name}', change_file(here, 'twinkle_processor.h', before, start), None)
-                    before = re.escape(start)
-                    _, error, code = outcome(natively([build(source, f'mistake_{n}_other', options, here)]), limit=20)
-                    if (error, code) != (None, 128 + signal.SIGSEGV):
-                        break
-                # C code has other frames, and another start does not help there. This is the emulator's way to say the same.
-                if (error, code) == (None, 128 + signal.SIGSEGV):
-                    error = TOUCHES
+            _, error, code = outcome([build(source, f'mistake_{n}_program', options, here)], limit=20)
             expect(f'noticed: {name}', error or code, wanted)
 
         for n, (name, case, *change) in enumerate(KEPT):
@@ -247,7 +224,7 @@ def main():
                 continue
             program = build('many_tasks.tw', f'kept_{n}_program', ['-O2', IN_ORDER], here)
             count = next(count for c, count, _ in MANY if c == case)
-            _, error, code = outcome(natively([program, case, str(count)]), {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
+            _, error, code = outcome([program, case, str(count)], {'TW_HEAP_MB': str(SMALL_HEAP_MB)})
             expect(f'noticed: {name}', ('out of memory' in str(error), code), (True, 1))
 
         # The program and the check itself, on the side that everything is compared with.

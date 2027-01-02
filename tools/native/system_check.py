@@ -14,9 +14,9 @@ import subprocess
 import sys
 import tempfile
 
-from check import BUILDS, HERE, OTHER_START, ROOT, ROSETTA, ROSETTA_ENDS_IT, RUNTIME, copy_of_runtime, natively, outcome
+from check import BUILDS, HERE, ROOT, RUNTIME, copy_of_runtime, outcome
 
-LINUX = 'linux' in os.environ.get('NATIVE_TARGET', sys.platform)
+LINUX = 'linux' in sys.platform
 UNLIMITED_V1 = '9223372036854771712'
 # A name, the files that the program sees, and the limit that it has to find.
 GROUPS = [
@@ -72,7 +72,7 @@ GIVEN_BACK_MISTAKES = [
 
 
 def output(command):
-    return subprocess.run(natively(command), capture_output=True, text=True, check=True).stdout
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
 def usable_processors():
@@ -125,8 +125,6 @@ def main():
                 with open(path, 'w') as f:
                     f.write(text)
             expect(name, output([limit, f'{folder}/{i}', what]).strip(), want)
-        if share := os.environ.get('NATIVE_PROCESSORS'):
-            expect('processors that the container has', output([limit, '/', 'processors']).strip(), share)
         if LINUX:
             expect('processors that the process is kept on', output(['taskset', '-c', '0', limit, f'{folder}/none', 'processors']).strip(), '1')
 
@@ -154,21 +152,17 @@ def main():
             expect(f'{build_name} each NaN of a calculation has the same bits', set(output([nan]).split()), {str(NAN)})
 
             endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name])
-            if ROSETTA and outcome(natively([endless])) == ROSETTA_ENDS_IT:
-                other = f'{folder}/other_start_{build_name}'
-                expect(f'{build_name} another start of the stack', copy_of_runtime(other, 'twinkle_processor.h', *OTHER_START), None)
-                endless = build('system/endless_recursion.tw', f'endless_{build_name}', BUILDS[build_name], other)
-            expect(f'{build_name} endless recursion', outcome(natively([endless])), (b'before\n', 'stack overflow', 1))
+            expect(f'{build_name} endless recursion', outcome([endless]), (b'before\n', 'stack overflow', 1))
             if LINUX:
                 # The first stack comes before the heap.
                 for kilobytes, error in [('1000000', 'no address space for the stack'),
                                          ('4000000', 'no address space for the collector (a smaller TW_HEAP_MB needs less)')]:
                     little = ['sh', '-c', 'ulimit -v "$1"; exec "$0"', nan, kilobytes]
                     expect(f'{build_name} too little address space, {kilobytes} KB',
-                           outcome(natively(little), {'TW_HEAP_MB': '2000'}), (b'', error, 1))
+                           outcome(little, {'TW_HEAP_MB': '2000'}), (b'', error, 1))
 
         environment = {k: v for k, v in os.environ.items() if k != 'TW_HEAP_MB'}
-        run = subprocess.run(natively([nan]), capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})
+        run = subprocess.run([nan], capture_output=True, text=True, env={**environment, 'TW_GC_STATS': '1'})
         size = re.search(r'MB of (\d+)\b', run.stderr)
         expect('the heap has half of the memory', int(size[1]) if size else run.stderr, usable_memory() // 2 >> 20)
     print(f'{failed} failed')

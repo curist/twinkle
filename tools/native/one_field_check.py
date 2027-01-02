@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ON_NODE, ROOT, jobs, natively, outcome
+from check import HERE, ON_NODE, ROOT, jobs, outcome
 
 FOLDER = f'{ROOT}/boot/tests/fixtures/one_field/addresses'
 # What only the lines at the start know, as in boot/tests/suites/one_field_suite.tw.
@@ -29,7 +29,7 @@ def objects(source, exe, args):
                        env={**os.environ, 'NO_COLOR': '1', 'TWK': args.twk})
     if p.returncode:
         return f'cannot be built\n{p.stderr[:3000]}'
-    p = subprocess.run(natively([exe]), capture_output=True, text=True)
+    p = subprocess.run([exe], capture_output=True, text=True)
     found = re.search(r'^allocations: (\d+)', p.stderr, re.M)
     if p.returncode or not found:
         return f'exit code {p.returncode}, and no number of allocations:\n{p.stderr[:1000]}'

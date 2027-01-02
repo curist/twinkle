@@ -30,4 +30,4 @@ if ! "$here/build.sh" "$folder/c" -o "$folder/program" ${NATIVE_BUILD:-} 2> "$fo
 fi
 # The program is the first of its own arguments, as with `twk run`.
 exec_as='exec -a "$0" "$@"'
-${NATIVE_RUN:-} bash -c "$exec_as" "$file" "$folder/program" "$@"
+bash -c "$exec_as" "$file" "$folder/program" "$@"

@@ -5,7 +5,7 @@
   about Wasm, and twk_test.test.mjs and twk_blocks.test.mjs there about `twk test`, for which `proc.exit(0)` is a failure.
   long_tests.test.mjs there is about the times of tests, which come the same way as how they ended.
 - A `try` at the top level ends a program in the same way: top_level_try.test.mjs there, and trace_check.py for the native programs.
-- parallel/leave.tw, natively and on several threads: tasks that never end by themselves, and several calls at the same time. For
+- parallel/leave.tw and on several threads: tasks that never end by themselves, and several calls at the same time. For
   these the build has -DTW_CHECK_ENDS, so that no call goes on before all are there.
 
 Then mistakes in both runtimes. Each of them has to be noticed for the right reason.
@@ -24,7 +24,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ROOT, change_file, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import BUILDS, HERE, ROOT, change_file, copy_of_runtime, jobs, limited, not_killed, often
 
 LIMIT = 60
 CASES, LEAVE = f'{HERE}/system/exit.tw', f'{HERE}/parallel/leave.tw'
@@ -109,8 +109,8 @@ def main():
 
         def run(command, environment={}):
             """What it prints, to both places in order, and its exit code. Its input stays open, and nobody writes to it."""
-            # Both places are one before the program runs: a container hands them on separately, and then the order is lost.
-            whole = limited(natively(['/bin/sh', '-c', 'exec "$0" "$@" 2>&1', *command]), LIMIT)
+            # Both places are one before the program runs, so their order is kept.
+            whole = limited(['/bin/sh', '-c', 'exec "$0" "$@" 2>&1', *command], LIMIT)
             reads, stays_open = os.pipe()
             try:
                 done = subprocess.run(whole, stdin=reads, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',

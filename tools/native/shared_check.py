@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, copy_of_runtime, jobs, natively, often, outcome, read_c, write_c
+from check import HERE, ROOT, copy_of_runtime, jobs, often, outcome, read_c, write_c
 
 # A program that takes so long has failed, and no mistake counts as noticed that way.
 FAR_AWAY = 600
@@ -64,7 +64,7 @@ def main():
             found = []
             for seed in seeds:
                 # Some of them also with a collection at many allocations.
-                printed, error, code = outcome(natively([f'{folder}/{out}']),
+                printed, error, code = outcome([f'{folder}/{out}'],
                                                {'TW_TASK_SEED': str(seed), **(often(101) if seed % 4 == 0 else {})}, FAR_AWAY)
                 if code != 0:
                     tests = re.findall(r'x (.*)\n +-> (.*)', printed.decode(errors='replace'))

@@ -5,13 +5,13 @@ name: Grammar
 
 on:
   push:
-    branches: [main, native-c-backend]
+    branches: [main, 'ci/*']
     paths: ['tree-sitter-twinkle/**', '.github/workflows/grammar.yml']
   pull_request:
     paths: ['tree-sitter-twinkle/**', '.github/workflows/grammar.yml']
 
 concurrency:
-  group: grammar-${{ github.ref }}
+  group: grammar-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:

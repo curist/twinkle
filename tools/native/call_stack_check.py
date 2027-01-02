@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ROOT, copy_of_runtime, jobs, limited, natively, not_killed, often
+from check import HERE, ROOT, copy_of_runtime, jobs, limited, not_killed, often
 
 STACK = f'{HERE}/calls/stack'
 # An overflow takes a whole stack.
@@ -73,7 +73,7 @@ def main():
 
         def problem_of(exe, case, environment={}):
             """What is wrong with the way it ends, and all that it said."""
-            command = natively([exe, case])
+            command = [exe, case]
             got = subprocess.run(limited(command, 60), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={'TW_HEAP_MB': '300', **os.environ, 'NO_COLOR': '1', **environment})
             not_killed(got.returncode, command)

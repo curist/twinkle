@@ -78,7 +78,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
     args = p.parse_args()
-    why = 'programs for another system cannot use the SQLite of this one' if os.environ.get('NATIVE_TARGET') else missing()
+    why = missing()
     if why:
         print(f'NOT RUN: {why}')
         return NOT_RUN

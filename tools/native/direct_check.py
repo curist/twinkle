@@ -22,7 +22,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, natively, often, outcome, read_c, without_main, write_c
+from check import BUILDS, HERE, IN_ORDER, ROOT, copy_of_runtime, jobs, often, outcome, read_c, without_main, write_c
 
 # Of clang, for the lists of the scheduler. The others are about memory of the collector and the end of a stack, which these know nothing of.
 SANITIZERS = 'sanitizers'
@@ -160,7 +160,7 @@ def main():
             return (None, built.stderr[:2000]) if built.returncode else (f'{here}/driver', None)
 
         def run(program, case, collects=True):
-            return outcome(natively([program, case]), MEMORY.get(case, {}) if collects else {}, LIMIT)
+            return outcome([program, case], MEMORY.get(case, {}) if collects else {}, LIMIT)
 
         def fine(what):
             which, driver, cases, want = what

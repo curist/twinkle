@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, difference, jobs, natively, often, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, difference, jobs, often, outcome
 
 # And each call in tasks is long at once, so what is given to C and what comes back is in memory of its own.
 BUILDS = {**BUILDS, 'long calls': ['-O2', '-DTW_LONG_CALLS', '-DTW_CHECK_STOPS', '-DTW_THREADS=3', '-DTW_RANGES=2']}
@@ -188,7 +188,7 @@ def main():
             return done.stderr if done.returncode else None
 
         def judge(which, exe, environment):
-            return compare(outcome(natively([exe, *([which] if which else [])]), environment), wanted(which))
+            return compare(outcome([exe, *([which] if which else [])], environment), wanted(which))
 
         for name in args.builds.split(','):
             for program, cases in (('main', [None]), ('errors', [*ERRORS, 'leaks'])):
@@ -212,7 +212,7 @@ def main():
             for which in ERRORS:
                 case = next(n for n, line in enumerate(lines) if line.startswith(f'    "{which}" =>'))
                 call = next(n for n, line in enumerate(lines[case:], case + 1) if ' c.' in line or '(c.' in line)
-                ended = run(natively([f'{folder}/errors_{name}', which]))
+                ended = run([f'{folder}/errors_{name}', which])
                 calls = re.findall(r'^  at (.*):\d+\)$', ended.stderr, re.M)
                 # Before them stand those of the library.
                 calls = [c for c in calls if 'cffi.tw:' not in c and 'buffer.tw:' not in c]
@@ -268,7 +268,7 @@ def main():
         report('Wasm without the calls', None if done.stdout == 'fine\n' and not done.returncode else done.stderr)
         done = run([f'{HERE}/build.sh', f'{values}/idle.tw', '-o', f'{values}/idle', '-O0'], environment={'TWK': args.twk})
         report('a native program without the calls',
-               done.stderr if done.returncode else compare(outcome(natively([f'{values}/idle'])), (b'fine\n', None, 0)))
+               done.stderr if done.returncode else compare(outcome([f'{values}/idle']), (b'fine\n', None, 0)))
 
         # Declarations of the library alone. They are no reason for a section [c].
         alone = f'{folder}/alone'
@@ -282,7 +282,7 @@ def main():
         report('no Wasm: a function of the library', None if good else f'{done.returncode} {done.stdout}{done.stderr}')
         done = run([f'{HERE}/build.sh', f'{alone}/main.tw', '-o', f'{alone}/exe', '-O0'], environment={'TWK': args.twk})
         report('a function of the library without [c]',
-               done.stderr if done.returncode else compare(outcome(natively([f'{alone}/exe'])), (b'1\n', None, 0)))
+               done.stderr if done.returncode else compare(outcome([f'{alone}/exe']), (b'1\n', None, 0)))
 
         def with_config(text):
             with open(f'{values}/twinkle.toml', 'w') as f:
@@ -308,13 +308,12 @@ def main():
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write(text)
             done = run([f'{HERE}/build.sh', f'{folder}/guide_{i}/main.tw', '-o', f'{folder}/guide_{i}/program'], environment={'TWK': args.twk})
-            report(f'project {i + 1} of the guide', done.stderr if done.returncode else compare(outcome(natively([f'{folder}/guide_{i}/program'])), (prints.encode(), None, 0)))
+            report(f'project {i + 1} of the guide', done.stderr if done.returncode else compare(outcome([f'{folder}/guide_{i}/program']), (prints.encode(), None, 0)))
 
         # Without a script, and with the runtime that is inside the compiler. In another folder than the project.
-        if not os.environ.get('NATIVE_TARGET'):
-            done = run([args.twk, 'build', 'project/main.tw', '--native', '-o', 'direct'], cwd=folder,
-                       environment={'TWINKLE_STORE': f'{folder}/direct_store'})
-            report('twk alone', done.stderr if done.returncode else compare(outcome([f'{folder}/direct']), wanted(None)))
+        done = run([args.twk, 'build', 'project/main.tw', '--native', '-o', 'direct'], cwd=folder,
+                   environment={'TWINKLE_STORE': f'{folder}/direct_store'})
+        report('twk alone', done.stderr if done.returncode else compare(outcome([f'{folder}/direct']), wanted(None)))
 
         # The store has to notice what is not among the files of the program.
         with open(f'{values}/native/things.c') as f:
@@ -322,12 +321,12 @@ def main():
         with open(f'{values}/native/things.c', 'w') as f:
             f.write(source.replace('"grüße"', '"hello"'))
         problem = with_config(f'[c]\n{files}').stderr
-        got = outcome(natively([f'{values}/exe']))
+        got = outcome([f'{values}/exe'])
         report('a change in a C file', problem or compare(got, (expected.replace('grüße'.encode(), b'hello'), None, 7)))
         with open(f'{values}/native/things.h', 'a') as f:
             f.write('#undef TWICE\n#define TWICE(x) ((x) * 3)\n')
         problem = with_config(f'[c]\n{files}').stderr
-        got = outcome(natively([f'{values}/exe']))
+        got = outcome([f'{values}/exe'])
         report('a change in a header', problem or (None if b'\n63\n' in got[0] else str(got)))
 
         def mistake(case):
@@ -353,7 +352,7 @@ def main():
             if problem:
                 return problem
             environment = often(1) if name == 'a bare address' else {}
-            got = outcome(natively([exe, *([which] if which else [])]), environment)
+            got = outcome([exe, *([which] if which else [])], environment)
             if not compare(got, wanted(which)):
                 return 'nobody notices'
             # Another error, or a line that is not right for another reason, says nothing about this mistake.

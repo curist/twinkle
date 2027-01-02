@@ -15,7 +15,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ON_NODE, ROOT, jobs, natively, often, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, jobs, often, outcome
 
 sys.path.insert(0, f'{ROOT}/examples/performance/native')
 import run as benchmarks
@@ -65,7 +65,7 @@ def main():
                 exe = f'{folder}/{program}_{build}'
                 subprocess.run([f'{HERE}/build.sh', source, '-o', exe, *BUILDS[build]],
                                check=True, env={**os.environ, 'TWK': args.twk})
-                got = checksums(outcome(natively([exe]), often(args.every), 600))
+                got = checksums(outcome([exe], often(args.every), 600))
                 if got != want:
                     problems.append(f'{build}: {got}, wanted {want}')
             return problems

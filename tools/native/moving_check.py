@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ON_NODE, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, moving, natively, not_killed
+from check import HERE, IN_ORDER, ON_NODE, ROOT, SHARE_SOON, copy_of_runtime, jobs, limited, moving, not_killed
 
 # Those whose tasks print the same lines, in any order.
 PROGRAMS = [f'{HERE}/moving/places.tw', *(f'{HERE}/programs/{f}.tw' for f in ('objects', 'task_errors', 'tasks_as_values', 'web_library'))]
@@ -59,7 +59,7 @@ def main():
                                    env={**os.environ, 'TWK': args.twk})
             if built.returncode:
                 return '', built.stderr[:2000], None
-            got = subprocess.run(limited(natively([f'{here}/program']), 200), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL,
+            got = subprocess.run(limited([f'{here}/program'], 200), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL,
                                  env={**os.environ, 'NO_COLOR': '1', 'TW_GC_STATS': '1', **moving(EVERY)})
             not_killed(got.returncode, [name])
             return got.stdout, got.stderr, got.returncode

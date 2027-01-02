@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count the objects that the programs in tools/native/allocations make natively, and compare with
+"""Count the objects that the programs in tools/native/allocations make and compare with
 the number in limits.txt.
 
     tools/native/allocation_check.py                 all programs
@@ -19,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, natively, not_killed, outcome
+from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, not_killed, outcome
 
 FOLDER = f'{HERE}/allocations'
 LIMITS = f'{FOLDER}/limits.txt'
@@ -39,7 +39,7 @@ def count(name, args, folder):
         if code:
             return f'with twk run {error}, exit code {code}'
         # What it prints and the number are of the same run.
-        command = natively([exe, str(rounds)])
+        command = [exe, str(rounds)]
         p = subprocess.run(limited(command, LIMIT), capture_output=True, stdin=subprocess.DEVNULL, timeout=20 * LIMIT)
         not_killed(p.returncode, command)
         said = p.stderr.decode(errors='replace')

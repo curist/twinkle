@@ -18,7 +18,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ON_NODE, ROOT, WITH_FOLDER, change_file, copy_of_runtime, jobs, natively, outcome
+from check import BUILDS, HERE, ON_NODE, ROOT, WITH_FOLDER, change_file, copy_of_runtime, jobs, outcome
 
 PROGRAM = f'{HERE}/programs/temporary_files.tw'
 CASES = f'{HERE}/system/temporary.tw'
@@ -151,15 +151,15 @@ def main():
         programs = {'Wasm': [ON_NODE, 'run', CASES, '--']}
         for name in args.builds.split(','):
             programs[name] = [build(CASES, f'cases_{name}', BUILDS[name])]
-        looks = [(name, natively(command) if where != 'Wasm' else command, wanted) for where, how in programs.items()
+        looks = [(name, command, wanted) for where, how in programs.items()
                  for name, command, wanted in look_at(where, how, PLACES)]
         for (name, _, wanted), got in zip(looks, pool.map(lambda look: outcome(look[1]), looks)):
             expect(name, got, wanted)
         for where, how in programs.items():
             command = at_once_with(how)
-            expect(f'{where}, several programs at once', count(natively(command) if where != 'Wasm' else command), (at_once, None, 0))
+            expect(f'{where}, several programs at once', count(command), (at_once, None, 0))
             if where != 'Wasm':
-                expect(f'{where}, few open files', outcome(natively(few_files(how[0]))), few)
+                expect(f'{where}, few open files', outcome(few_files(how[0])), few)
 
         # ── Somebody else ──
         races = {}
@@ -167,7 +167,7 @@ def main():
             races[name] = f'{folder}/race_{n}'
             expect(f'the place where {name}', copy_of_runtime(races[name], HEADER, pattern, before.replace('\\', r'\\') + r'\1'), None)
             program = build(CASES, f'race_{n}.exe', BUILDS['types'], races[name])
-            expect(name, outcome(natively([*WITH_FOLDER, program, name])), (SAFE[name], None, 0))
+            expect(name, outcome([*WITH_FOLDER, program, name]), (SAFE[name], None, 0))
 
         # ── Mistakes ──
         def judge(got, wanted):
@@ -186,7 +186,7 @@ def main():
                 'program': (in_shell(IN_FOLDER, [program]), want),
                 'few open files': (few_files(program), few),
             }.get(by) or ([*WITH_FOLDER, program, by], (SAFE[by], None, 0))
-            return name, judge(outcome(natively(command)), wanted)
+            return name, judge(outcome(command), wanted)
 
         for name, result in pool.map(notices, enumerate(MISTAKES)):
             expect(f'mistake: {name}', result, 'noticed')

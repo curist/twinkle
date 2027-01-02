@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, ON_NODE, ROOT, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, not_killed
+from check import HERE, IN_ORDER, ON_NODE, ROOT, SHARE_SOON, copy_of_runtime, included, jobs, limited, not_killed
 
 PLACES = f'{HERE}/moving/places.tw'
 PROGRAMS = [PLACES, *(f'{HERE}/programs/{f}.tw' for f in (
@@ -70,7 +70,7 @@ def main():
                                    env={**os.environ, 'TWK': args.twk})
             if built.returncode:
                 return '', built.stderr[:2000], None, 0
-            got = subprocess.run(limited(natively([f'{here}/program', f'{here}/files']), 100), capture_output=True, text=True, errors='replace', input='one line\n', cwd=here,
+            got = subprocess.run(limited([f'{here}/program', f'{here}/files'], 100), capture_output=True, text=True, errors='replace', input='one line\n', cwd=here,
                                  env={**os.environ, 'NO_COLOR': '1', 'TW_GC_CHECK': '1', 'TW_GC_EVERY': str(args.every or EVERY.get(os.path.basename(source), OTHERS))})
             not_killed(got.returncode, [name])
             searched = re.search(r'^searched: (\d+) times, (\d+) pages\n', got.stderr, re.M)

@@ -112,9 +112,6 @@ def main():
     p.add_argument('--twk', default=os.path.abspath(os.environ.get('TWK', f'{ROOT}/target/twk')))
     p.add_argument('--from-memory', action='store_true', help='nothing that goes through the C compiler')
     args = p.parse_args()
-    if os.environ.get('NATIVE_TARGET'):
-        print('ok     nothing: `twk test` needs a C compiler, and there is none in the container')
-        return 0
     failed = 0
 
     def report(name, problem):

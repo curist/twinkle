@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The runtime compiles for each system that native programs are for, from this one: Linux with GNU's C library and with
 musl, on both processors. They declare different things, and the other tests only build for one of them. Programs are
-only built here. To run them there is linux_check.sh.
+only built here. Linux runs them in CI.
 
     tools/native/systems_check.py
 

@@ -1282,15 +1282,9 @@ Two backends for the same module are the best test we can have: **every program 
 programs each time, and forced collections come exactly as often as a test says. A program for which every allocation is too often names its interval in its first lines. New random
 programs are for `make test TEST=fuzz` and the nightly tests, which print the seed of a failure.
 
-**On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
-runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are
-what it is made of. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. In which
+**On Linux** the same tests run. In CI (`.github/workflows/ci.yml`) the core set runs on machines with each of the two processors; the full set is in Nightly and on a manual dispatch. What has no counterpart on Wasm is in `tools/native/system_check.py`: the size of the heap, the end of the stack, the registers, memory that goes back to the system, and NaN. For tasks it is `task_check.py`: switching, stacks that run out, very many tasks, and input that arrives in between. In which
 order tasks go on that wait for something is in `tools/native/wait_check.py`, with a system that is made up: a list says what the runtime has to ask, and gives the answers. The
 address sanitizer needs the clang of the system that the program runs on, so its builds are only for macOS and for Linux machines.
-
-Rosetta, which emulates x86-64 on a Mac, also in containers, ends a program with an error of its own when the stack runs out between two pushes at the start of a function. A
-few lines of C show it, and whether it happens depends only on where the stack starts. So a program for x86-64 can crash there instead of saying `stack overflow`, and
-`task_check.py` tries another start if a program ends exactly like that. No start is right for all programs. CI has real processors.
 
 [Wastrel](https://codeberg.org/andywingo/wastrel) compiles Wasm with garbage collection to C as well, and uses Whippet. It needs Linux, and GCC for tail calls, so it is nothing to build on, but
 a good comparison: the same `.wasm`, with our host functions added, in a container.

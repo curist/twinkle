@@ -15,7 +15,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, IN_ORDER, jobs, limited, natively, not_killed
+from check import HERE, IN_ORDER, jobs, limited, not_killed
 from shared_heap_check import SMALL_STEPS, program_for
 
 CALLS = '''#include <poll.h>
@@ -77,7 +77,7 @@ def main():
         made = program_for(args.twk, folder, 'idle.c', CALLS)
 
         def run(exe, case):
-            got = subprocess.run(limited(natively([exe, case]), 100), capture_output=True, text=True, errors='replace', timeout=600, stdin=subprocess.DEVNULL,
+            got = subprocess.run(limited([exe, case], 100), capture_output=True, text=True, errors='replace', timeout=600, stdin=subprocess.DEVNULL,
                                  env={**os.environ, 'NO_COLOR': '1', 'TW_GC_CHECK': '1', 'TW_HEAP_MB': '64'})
             not_killed(got.returncode, [exe, case])
             return got.stdout, got.stderr

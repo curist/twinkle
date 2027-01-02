@@ -20,7 +20,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, RUNTIME, SHARE_SOON, BUILDS, copy_of_runtime, jobs, limited, natively, not_killed, read_c, without_main, write_c
+from check import HERE, RUNTIME, SHARE_SOON, BUILDS, copy_of_runtime, jobs, limited, not_killed, read_c, without_main, write_c
 
 # The build with the thread sanitizer, which is not for build.sh.
 THREADS = 'threads'
@@ -147,7 +147,7 @@ def main():
     args = p.parse_args()
 
     # Only the clang of macOS is sure to have a thread sanitizer that works. The one of zig accepts it, and checks nothing.
-    has_clang = shutil.which('clang') if platform.system() == 'Darwin' and not os.environ.get('NATIVE_TARGET') else None
+    has_clang = shutil.which('clang') if platform.system() == 'Darwin' else None
     builds = [b for b in args.builds.split(',') if b != THREADS or has_clang]
     if len(builds) < len(args.builds.split(',')):
         print('left out: the thread sanitizer, for which there is no clang')
@@ -160,7 +160,7 @@ def main():
 
         def run(exe, case, environment={}):
             """What it printed, and its message."""
-            got = subprocess.run(limited(natively([exe, *case.split()]), 300), capture_output=True, text=True, errors='replace', timeout=1200,
+            got = subprocess.run(limited([exe, *case.split()], 300), capture_output=True, text=True, errors='replace', timeout=1200,
                                  env={**os.environ, 'NO_COLOR': '1', **RANGE, 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, [exe, case])
             return got.stdout, got.stderr

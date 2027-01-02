@@ -21,7 +21,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, natively, not_killed
+from check import HERE, LIMIT, ON_NODE, ROOT, jobs, limited, not_killed
 
 FILES = ['cmd/main.tw', 'cmd/other.tw', 'shapes.tw', 'ugly.tw', 'wrong.tw', 'broken.tw', 'circle_a.tw', 'none.tw']
 FIXES = re.findall(r'"(fix-[a-z-]+)"', open(f'{ROOT}/boot/main.tw', encoding='utf-8').read())
@@ -62,7 +62,6 @@ NATIVE = [
 ]
 # In the repository itself, which none of them changes.
 LARGE = [['fmt', '--check'], ['ir', 'boot/stdlib/json.tw', '--opt']]
-# These need more memory than a container has.
 LARGEST = [['check'], ['lint'], ['lint', 'boot/tests/main.tw']]
 ASKED = ['hover', 'definition', 'typeDefinition', 'references', 'prepareRename', 'rename', 'documentHighlight', 'completion', 'signatureHelp']
 ABOUT_FILE = ['documentSymbol', 'formatting', 'foldingRange', 'inlayHint', 'codeAction']
@@ -287,10 +286,7 @@ def main():
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(jobs(4)) as pool:
         work = os.path.realpath(work)
         native = args.twk
-        if os.environ.get('NATIVE_TARGET'):
-            native = f'{work}/twk'
-            subprocess.run([f'{HERE}/build.sh', f'{ROOT}/boot/main.tw', '-o', native], check=True, env={**os.environ, 'TWK': args.twk})
-        makers = {'native': natively([native]), 'Node': [ON_NODE]}
+        makers = {'native': [native], 'Node': [ON_NODE]}
 
         def in_copy(name, act):
             """What `act` gives for both, each with a fresh copy at the same place."""
@@ -323,12 +319,10 @@ def main():
             other_error = b'ld.lld: error: unable to find library -lnone\n'
             report('noticed: another error of the linker', [] if without_missing_names(other_error) == other_error else ['it is gone'])
 
-        # A container has no compiler.
-        there = not natively([])
-        wanted = [(name, lines) for name, lines in CASES + NATIVE * there if not args.names or name in args.names]
+        wanted = [(name, lines) for name, lines in CASES + NATIVE if not args.names or name in args.names]
         done = [pool.submit(case, *c) for c in wanted]
         if not args.names or 'large' in args.names:
-            done += [pool.submit(large, line) for line in LARGE + LARGEST * there]
+            done += [pool.submit(large, line) for line in LARGE + LARGEST]
         for result in done:
             report(*result.result())
         if not args.names or 'lsp' in args.names:
@@ -339,7 +333,7 @@ def main():
                 except RuntimeError as error:
                     noticed = str(error)
                 report(f'noticed: a language server with a mistake: {mistake}', [] if re.search(says, noticed) else [noticed[:600]])
-        if there and (not args.names or 'itself' in args.names):
+        if not args.names or 'itself' in args.names:
             # Both with the runtime that is inside them.
             made = []
             for name, command in makers.items():
@@ -354,7 +348,7 @@ def main():
             report('builds itself', [x for x in made if isinstance(x, str)] or ([] if made[0] == made[1] else ['another program than on Node']))
         if not args.names or 'no compiler' in args.names:
             # What the shell finds without a PATH of its own is not looked at.
-            nothing = {'TWINKLE_STORE': 'store', **({'PATH': '/no/such/folder', 'CC': ''} if there else {})}
+            nothing = {'TWINKLE_STORE': 'store', 'PATH': '/no/such/folder', 'CC': ''}
             place = f'{work}/no_compiler'
             shutil.copytree(f'{HERE}/commands', place)
             found = run([*makers['native'], 'build', 'cmd/main.tw', '--native'], place, nothing)

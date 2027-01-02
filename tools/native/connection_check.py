@@ -17,7 +17,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, every, jobs, natively, often, outcome, read_c, write_c
+from check import BUILDS, HERE, ON_NODE, ROOT, copy_of_runtime, every, jobs, often, outcome, read_c, write_c
 
 # Far away. A program that reaches it ends this check with an error.
 CPU_SECONDS = 60
@@ -127,7 +127,7 @@ MISTAKES = [
 
 
 NO_MISTAKE = 'no mistake'
-PROCESSOR = os.environ.get('NATIVE_TARGET', platform.machine()).split('-')[0].replace('arm64', 'aarch64')
+PROCESSOR = platform.machine().replace('arm64', 'aarch64')
 
 
 def main():
@@ -167,7 +167,7 @@ def main():
             # Some mistakes last only until the next collection, and the first that is noticed ends the program. So
             # there is time for one at every allocation.
             for mode, environment in ('plain', {}), ('collections', often(n if name == NO_MISTAKE else 1)):
-                got = outcome(natively([f'{here}/program']), environment, CPU_SECONDS)
+                got = outcome([f'{here}/program'], environment, CPU_SECONDS)
                 if got != want:
                     return f'{mode}: ' + (got[1] or ('other output' if got[2] == 0 else f'exit code {got[2]}')), ''
             return None, 'nobody notices it'

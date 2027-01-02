@@ -34,7 +34,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from check import HERE, ON_NODE, ROOT, RUNTIME, SHARE_SOON, copy_of_runtime, included, jobs, limited, natively, moving, not_killed, often, outcome, read_c, without_long_tests, write_c
+from check import HERE, ON_NODE, ROOT, RUNTIME, SHARE_SOON, copy_of_runtime, included, jobs, limited, moving, not_killed, often, outcome, read_c, without_long_tests, write_c
 
 sys.path.insert(0, f'{ROOT}/tools/program_fuzz')
 import turns as random_programs
@@ -207,7 +207,7 @@ def main():
         print(f'{"FAILED" if problem else "ok":7}{name}' + (f'\n{problem}' if problem else ''), flush=True)
 
     # Only the clang of macOS is sure to have a thread sanitizer that works.
-    has_clang = shutil.which('clang') if platform.system() == 'Darwin' and not os.environ.get('NATIVE_TARGET') else None
+    has_clang = shutil.which('clang') if platform.system() == 'Darwin' else None
     if not has_clang:
         print('left out: the thread sanitizer, for which there is no clang')
     builds = [*BUILDS, *([SANITIZER] if has_clang else [])]
@@ -242,9 +242,9 @@ def main():
             built = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'TWK': args.twk})
             return (None, built.stderr[:2000]) if built.returncode else (exe, None)
 
-        def run(command, environment={}, on_wasm=False):
+        def run(command, environment={}):
             # Without a limit of time: a program that waits for ever is a mistake in here, and the timeout says so.
-            got = subprocess.run(limited(command if on_wasm else natively(command), 300), capture_output=True, text=True, errors='replace', timeout=600,
+            got = subprocess.run(limited(command, 300), capture_output=True, text=True, errors='replace', timeout=600,
                                  env={**os.environ, 'TW_HEAP_MB': '2000', 'NO_COLOR': '1', 'TSAN_OPTIONS': 'halt_on_error=1:exitcode=66', **environment})
             not_killed(got.returncode, command)
             # How many threads there were, from the build that counts them.
@@ -286,7 +286,7 @@ def main():
         for name, source in web.items():
             for how in [], ['little']:
                 # What they write about their own errors is a part of it.
-                printed, errors, code = web_wants[name, bool(how)] = run([ON_NODE, 'run', source, '--', *how], on_wasm=True)
+                printed, errors, code = web_wants[name, bool(how)] = run([ON_NODE, 'run', source, '--', *how])
                 if code or ' passed' not in printed:
                     report(f'Wasm {name}', f'{printed}{errors}')
 
