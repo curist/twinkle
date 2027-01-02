@@ -35,6 +35,13 @@ test "native IR filters the same functions for SSA, instruction counts and total
   try assert.equal(total[2], "${ssa}")
   try assert.equal(total[3], "${arm}")
   try assert.equal(total[4], "Total")
+  opts.view = .Layout
+  layout := try native_ir.render(program, opts)
+  try assert.str_contains(layout, "Pad bytes")
+  try assert.equal(layout.lines().len(), rows.len() + 2)
+  fields := layout.lines().last().unwrap().split(" ").filter(fn(s) { s != "" })
+  try assert.equal(fields[1], "${arm * 4}")
+  try assert.equal(fields[2], "${arm}")
   opts.asm = false
   opts.view = .Body
   text := try native_ir.render(program, opts)

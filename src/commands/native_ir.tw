@@ -9,7 +9,7 @@ use compiler.codegen.native.arm64.processor.{arm64}
 use compiler.codegen.native.compile.{compile, place_for}
 use compiler.codegen.native.inline_choice.{chosen}
 use compiler.codegen.native.make_ssa.{finished}
-use compiler.codegen.native.place.{Data}
+use compiler.codegen.native.place.{Placed}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
@@ -17,7 +17,7 @@ use compiler.codegen.native.ssa_text
 use compiler.codegen.native.traces
 use compiler.pipeline.{LinkedProgram}
 
-pub type Display = { Body, List, Calls, Counts, Summary }
+pub type Display = { Body, List, Calls, Counts, Summary, Layout }
 
 pub type Options = .{
   ssa: Bool,
@@ -42,10 +42,11 @@ fn inspect(f: Function, opts: Options) Result<Row, String> {
   }
   piece: Piece? = .None
   instructions := 0
-  if opts.asm and (selected and opts.view != .List or body) {
+  placed := body or opts.view == .Layout
+  if opts.asm and (selected and opts.view != .List or placed) {
     code := try compile(f, this_machine)
     instructions = code.bytes.len() / arm64.unit
-    if body {
+    if placed {
       piece = .Some(code)
     }
   }
@@ -122,12 +123,37 @@ fn table(opts: Options, rows: Vector<Row>) String {
   lines.join("\n")
 }
 
-fn assembly(data: Data, pieces: Vector<Piece>, selected: Vector<Row>, calls: Bool) Result<
-  String,
-  String,
-> {
-  // Placement uses the actual debug tables and data to resolve PC-relative operands.
-  placed := try place_for(pieces, data, this_machine)
+// Walk every piece so that filtering cannot turn an omitted body into padding.
+fn layout(placed: Placed, pieces: Vector<Piece>, needle: String) String {
+  lines := ["      Offset  mod 16  mod 64  Pad bytes  Body bytes    Insns  Function"]
+  end := 0
+  padding := 0
+  bodies := 0
+  for p in pieces {
+    start := placed.starts[p.symbol].unwrap()
+    gap := start - end
+    length := p.bytes.len()
+    end = start + length
+    if p.symbol.contains(needle) {
+      padding = padding + gap
+      bodies = bodies + length
+      lines = .append(layout_line(start, gap, length, p.symbol))
+    }
+  }
+  lines.append(layout_line(-1, padding, bodies, "Total")).join("\n")
+}
+
+fn layout_line(start: Int, gap: Int, length: Int, name: String) String {
+  field := fn(n: Int, width: Int) { "${n}".pad_start(width, " ") }
+  where := if start < 0 {
+    " ".repeat(28)
+  } else {
+    "${field(start, 12)}  ${field(start % 16, 6)}  ${field(start % 64, 6)}"
+  }
+  "${where}  ${field(gap, 9)}  ${field(length, 10)}  ${field(length / arm64.unit, 7)}  ${name}"
+}
+
+fn assembly(placed: Placed, selected: Vector<Row>, calls: Bool) Result<String, String> {
   regions := collect row in selected {
     p := row.piece.unwrap()
     at := placed.starts[p.symbol].unwrap()
@@ -204,7 +230,11 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     pieces := all.functions.map(fn(row) { row.piece.unwrap() })
     data := all.data()
     data.positions = traces.positions(program.project_root, program.code.debug_files, pieces)
-    code := try assembly(data, pieces, selected, opts.view == .Calls)
+    placed := try place_for(pieces, data, this_machine)
+    if opts.view == .Layout {
+      return .Ok(layout(placed, pieces, opts.needle))
+    }
+    code := try assembly(placed, selected, opts.view == .Calls)
     parts = .append("// arm64 assembly (macOS)\n${code}")
   }
   .Ok(parts.join("\n\n"))

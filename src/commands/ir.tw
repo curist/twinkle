@@ -209,9 +209,11 @@ pub fn render_regions(artifacts: PipelineArtifacts) String {
 }
 
 fn native_options(parsed: ParseResult) native_ir.Options? {
-  formats := ["counts", "summary", "calls", "list"].filter(fn(name) { parsed.has_flag(name) })
+  formats := ["counts", "summary", "calls", "list", "layout"].filter(fn(name) { parsed.has_flag(
+    name,
+  ) })
   if formats.len() > 1 {
-    exit_usage_error("ir: choose only one of --counts, --summary, --calls and --list")
+    exit_usage_error("ir: choose only one of --counts, --summary, --calls, --list and --layout")
   }
   path := parsed.get_option("compare")
   limit := parsed.get_option("top")
@@ -247,7 +249,10 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
     }
   })
   ssa := parsed.has_flag("ssa")
-  asm := parsed.has_flag("asm")
+  asm := parsed.has_flag("asm") or parsed.has_flag("layout")
+  if parsed.has_flag("layout") and ssa {
+    exit_usage_error("ir: --layout shows arm64 placement only")
+  }
   case parent {
     .Some(snapshot) => {
       if (ssa or asm) and (ssa != snapshot.ssa or asm != snapshot.asm) {
@@ -280,6 +285,7 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
         "counts" => .Counts,
         "summary" => .Summary,
         "list" => .List,
+        "layout" => .Layout,
         "calls" => .Calls,
         _ => .Body,
       },

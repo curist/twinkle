@@ -97,7 +97,9 @@ absolute counts and changes from the actual parent. At a milestone also
 compare with round zero. Keep the two kinds of counts separate.
 
 - **Emitted instructions** measure the size of the generated functions.
-  Count arm64 words up to the first C stub or data symbol in each image.
+  Use `twk ir --counts` for arm64 words in the bodies. The saved image
+  extent up to the first C stub or data symbol also includes alignment
+  padding. Use `--layout` to account for that difference.
   A loop body counts once, even if it never runs.
 - **Retired instructions** measure work done on a fixed input. With live runs
   enabled, record them alongside cycles for AWFY, typechecking the compiler
@@ -116,6 +118,7 @@ target/twk ir "$file" --summary
 target/twk ir "$file" --summary --func bubble::
 target/twk ir "$file" --ssa --asm --func bubble::bubble
 target/twk ir "$file" --asm --calls --func bubble::bubble
+target/twk ir "$file" --layout --func bubble::
 target/twk ir "$file" --counts > awfy.tsv
 ```
 
@@ -133,6 +136,13 @@ symbolic annotations for references. Printing assembly, including
 `--asm --calls`, uses Clang and LLVM objdump with macOS arm64 support.
 Counting and listing need neither tool. Native stages are explicit even
 with `--all`. The default `twk ir` view remains optimized ANF.
+
+Use `--layout` when a function moves without changing size. It shows the
+byte offset from the start of the placed code, the remainders modulo 16
+and 64, and the padding immediately before each body. The total includes
+only matching bodies and their own padding. Padding occupies space but
+is excluded from body instruction counts. An offset alone cannot identify
+the cause of a timing difference.
 
 ### Compare function counts
 
