@@ -2,6 +2,7 @@
 """Push the current branch and wait for GitHub CI.
 
     make ci                  # the focused native checks
+    make ci CI_NATIVE=macos  # focused checks plus macOS standalone verification
     make ci CI_NATIVE=full   # the full native suite
 
 The working tree must be clean. The branch is pushed to origin, the CI workflow
@@ -134,8 +135,8 @@ def main() -> None:
         return
 
     native = (os.environ.get("CI_NATIVE") or "core").strip()
-    if native not in ("core", "full"):
-        fail("CI_NATIVE has to be core or full")
+    if native not in ("core", "macos", "full"):
+        fail("CI_NATIVE has to be core, macos or full")
 
     status = git("status", "--porcelain")
     if status:

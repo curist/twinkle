@@ -16,7 +16,7 @@ help:
 	@printf 'Twinkle development targets:\n'
 	@printf '  make test              Run the default tests (TEST=list for parts, TEST=boot or TEST=without-boot for CI groups, TEST=all)\n'
 	@printf '  make bench             Run the vector benchmarks (BENCH=list for parts, BENCH="guard awfy", BENCH name, BENCH=all)\n'
-	@printf '  make ci                Push the branch and poll GitHub CI (CI_NATIVE=full for the full native suite)\n'
+	@printf '  make ci                Push the branch and poll GitHub CI (CI_NATIVE=macos adds macOS, CI_NATIVE=full runs everything)\n'
 	@printf '  make build             Rebuild target/twk, target/boot.wasm and target/renderer.wasm, starting with the seed\n'
 	@printf '  make bootstrap         Rebuild target/twk and target/boot.wasm, without target/renderer.wasm\n'
 	@printf '  make iterate           Build a candidate twk with target/twk, lint and test it, then promote it\n'

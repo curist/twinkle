@@ -118,8 +118,9 @@ The fast set in `make iterate` is `src/tests/library`, `src/compiler`, `src/lib`
 
 Linux is verified in GitHub Actions, not here. `make ci` pushes the current branch to
 `origin` and polls the `CI` workflow for that commit; it refuses a dirty tree. The default
-runs the focused native set on `ubuntu-26.04` and `ubuntu-26.04-arm`; `make ci
-CI_NATIVE=full` dispatches the full native suite. Nightly also runs everything. A branch
+runs the focused native set on `ubuntu-26.04` and `ubuntu-26.04-arm`. Use `make ci
+CI_NATIVE=macos` to add the standalone check on Apple silicon or `make ci CI_NATIVE=full`
+for all native groups and macOS. Nightly runs the full Linux groups. A branch
 named `ci/*` or a pull request runs the workflow automatically on push. There is no local
 container or emulated Linux run, and none should be added. Only the macOS arm64
 machine-code checks need this machine.

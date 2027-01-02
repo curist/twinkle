@@ -14,8 +14,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-26.04
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: List full native test groups
+        id: groups
+        run: echo "groups=$(python3 tools/checks/native/run_all.py --list-groups)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the built compiler
         id: compiler-cache
@@ -148,6 +154,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        group: ${{ fromJSON(needs.build.outputs.groups) }}
         system: ["ubuntu-26.04", "ubuntu-26.04-arm"]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 90
@@ -175,10 +182,12 @@ jobs:
         uses: ./.github/actions/c-compiler
         with:
           checks: true
+          group: ${{ matrix.group }}
 
       # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
       # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
       - name: Set up clang
+        if: matrix.group == 'core' || matrix.group == 'programs' || matrix.group == 'runtime'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
@@ -186,5 +195,5 @@ jobs:
 
       - uses: ./.github/actions/native-twk
 
-      - name: Run all the native checks
-        run: make test TEST=native
+      - name: Run native ${{ matrix.group }} checks
+        run: make test TEST=native NATIVE_TEST_FLAGS="--group ${{ matrix.group }}"

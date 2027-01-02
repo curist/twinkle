@@ -2,6 +2,9 @@ name: C compiler
 description: zig, which builds the native twk, and what it compiled before. The clang of the system is too old for traces.
 
 inputs:
+  group:
+    description: Keep separate caches for concurrent groups of native tests
+    default: core
   checks:
     description: Cache the native test runner's compiled files
     default: 'false'
@@ -48,5 +51,5 @@ runs:
       uses: actions/cache@v6
       with:
         path: target/native-store
-        key: native-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**/*.tw', 'src/runtime/c/**', 'tools/checks/native/**') }}
-        restore-keys: native-tests-${{ runner.os }}-${{ runner.arch }}-
+        key: native-tests-${{ runner.os }}-${{ runner.arch }}-${{ inputs.group }}-${{ hashFiles('src/**/*.tw', 'src/runtime/c/**', 'tools/checks/native/**') }}
+        restore-keys: native-tests-${{ runner.os }}-${{ runner.arch }}-${{ inputs.group }}-
