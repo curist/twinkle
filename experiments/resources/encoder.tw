@@ -1,0 +1,165 @@
+use .cleanup.{Mode, Slot}
+use .region
+use .region.{Region, Trace}
+
+// The caller maintains the association between the current record and its slot.
+// A saved copy carries no slot.
+type WasmBuf = .{ buf: Region, len: Int }
+
+fn move(src: Slot, dest: Slot) {
+  if !src.transfer(dest) {
+    error("invalid handoff")
+  }
+}
+
+fn make(mode: Mode, out: Slot, t: Trace) WasmBuf {
+  local := mode.slot()
+  defer local.close()
+  b := region.acquire(local, 8, t)
+  move(local, out)
+  .{ buf: b, len: 0 }
+}
+
+// On recoverable failure the caller can retry with the old record.
+// Commit contains no fallible work or callbacks into user code.
+fn reserve(w: WasmBuf, extra: Int, owner: Slot, mode: Mode, t: Trace, fail: Bool) WasmBuf? {
+  needed := w.len + extra
+  cap := w.buf.capacity()
+  if needed <= cap {
+    return .Some(w)
+  }
+  for cap < needed {
+    cap = cap * 2
+  }
+  pending := mode.slot()
+  defer pending.close()
+  next := region.acquire(pending, cap, t)
+  w.buf.copy_prefix(next, w.len)
+  if fail {
+    return .None
+  }
+  if !owner.release() {
+    error("missing old owner")
+  }
+  move(pending, owner)
+  w.buf = next
+  .Some(w)
+}
+
+fn emit_u8(w: WasmBuf, x: Int, owner: Slot, mode: Mode, t: Trace) WasmBuf {
+  out := w.reserve(1, owner, mode, t, false).unwrap()
+  if !out.buf.write(out.len, x) {
+    error("invalid emit")
+  }
+  out.len = .inc()
+  out
+}
+
+fn encode(mode: Mode, dest: Slot, t: Trace, bounce: Bool) Region {
+  owner := mode.slot()
+  defer owner.close()
+  w := make(mode, owner, t)
+  saved := w
+  for i in 0..257 {
+    if bounce {
+      step := mode.slot()
+      defer step.close()
+      move(owner, step)
+      w = .emit_u8(i % 256, step, mode, t)
+      move(step, owner)
+    } else {
+      w = .emit_u8(i % 256, owner, mode, t)
+    }
+    if i == 7 {
+      if saved.len != 0 or saved.buf.window().read(7).unwrap() != 7 {
+        error("no growth")
+      }
+    }
+    if i == 8 and saved.buf.window().read(0).is_some() {
+      error("stale record")
+    }
+  }
+  written := w.buf.prefix(w.len)
+  defer {
+    if written.window().read(1).unwrap() != 1 {
+      error("dead during return")
+    }
+  }
+  move(owner, dest)
+  written
+}
+
+fn output(mode: Mode, t: Trace, bounce: Bool, fail_at: Int) Result<Vector<Byte>, String> {
+  dest := mode.slot()
+  defer dest.close()
+  written := encode(mode, dest, t, bounce)
+  for i in 0..3 {
+    try write_piece(written, i, fail_at, t)
+  }
+  .Ok(written.bytes())
+}
+
+fn write_piece(r: Region, i: Int, fail_at: Int, t: Trace) Result<Void, String> {
+  t.log("w${i} ")
+  if r.capacity() != 257 or r.window().read(i).unwrap() != i {
+    error("bad output")
+  }
+  if i == fail_at {
+    return .Err("write failed")
+  }
+  .Ok
+}
+
+fn retry(mode: Mode, t: Trace) {
+  owner := mode.slot()
+  defer owner.close()
+  w := make(mode, owner, t).emit_u8(42, owner, mode, t)
+  if w.reserve(32, owner, mode, t, true).is_some() {
+    error("resize succeeded")
+  }
+  if w.buf.window().read(0).unwrap() != 42 or t.live.get() != 8 {
+    error("rollback")
+  }
+  w = .reserve(32, owner, mode, t, false).unwrap()
+  if w.buf.window().read(0).unwrap() != 42 {
+    error("retry")
+  }
+}
+
+pub fn exercise(mode: Mode) {
+  rollback := region.trace()
+  retry(mode, rollback)
+  if rollback.events.get() != "+8 +64 -64 +64 -8 -64 " {
+    error("resize order")
+  }
+  growth := "+8 +16 -8 +32 -16 +64 -32 +128 -64 +256 -128 +512 -256 "
+  for bounce in [false, true] {
+    for fail in [-1, 1] {
+      t := region.trace()
+      result := output(mode, t, bounce, fail)
+      writes := if fail == 1 {
+        "w0 w1 "
+      } else {
+        "w0 w1 w2 "
+      }
+      if t.live.get() != 0 or t.peak.get() != 768 or t.events.get() != growth + writes + "-512 " {
+        error(t.events.get())
+      }
+      case result {
+        .Ok(xs) => {
+          if fail != -1 or xs.len() != 257 {
+            error("expected failure or wrong length")
+          }
+          for x, i in xs {
+            if x.to_int() != i % 256 {
+              error("wrong byte")
+            }
+          }
+        },
+        .Err(e) => if fail != 1 or e != "write failed" {
+          error(e)
+        },
+      }
+    }
+  }
+}

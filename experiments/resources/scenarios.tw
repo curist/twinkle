@@ -1,0 +1,191 @@
+use .cleanup.{Mode, Slot}
+use .region
+use .region.{Region, Trace}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn choose(mode: Mode, t: Trace, dest: Slot, left: Bool) Region {
+  a := mode.slot()
+  defer a.close()
+  x := region.acquire(a, 1, t)
+  b := mode.slot()
+  defer b.close()
+  y := region.acquire(b, 2, t)
+  if left {
+    check(a.transfer(dest), "left")
+    x
+  } else {
+    check(b.transfer(dest), "right")
+    y
+  }
+}
+
+fn forward(mode: Mode, dest: Slot, t: Trace, depth: Int, left: Bool) Region {
+  if depth == 0 {
+    return choose(mode, t, dest, left)
+  }
+  local := mode.slot()
+  defer local.close()
+  x := forward(mode, local, t, depth - 1, left)
+  check(local.transfer(dest), "forward")
+  x
+}
+
+fn prepare(fail: Bool) Int? {
+  if fail {
+    .None
+  } else {
+    .Some(0)
+  }
+}
+
+fn consume(mode: Mode, src: Slot, t: Trace, ignored: Int) Int? {
+  local := mode.slot()
+  defer local.close()
+  check(src.transfer(local), "call entry")
+  t.log("call ")
+  .None
+}
+
+fn call(mode: Mode, t: Trace, fail: Bool) Int? {
+  src := mode.slot()
+  defer src.close()
+  region.acquire(src, 4, t)
+  defer t.log("caller ")
+  consume(mode, src, t, try prepare(fail))
+}
+
+fn pair(mode: Mode, t: Trace, first: Slot, second: Slot, fail: Bool) (Region, Region)? {
+  a := mode.slot()
+  defer a.close()
+  x := region.acquire(a, 3, t)
+  try prepare(fail)
+  b := mode.slot()
+  defer b.close()
+  y := region.acquire(b, 5, t)
+
+  // Distinct empty destinations by construction at the call site.
+  check(a.transfer(first) and b.transfer(second), "pair")
+  .Some((x, y))
+}
+
+fn swapped(mode: Mode, t: Trace, fail: Bool) {
+  first := mode.slot()
+  defer first.close()
+  second := mode.slot()
+  defer second.close()
+  case pair(mode, t, first, second, fail) {
+    .None => check(fail, "partial"),
+    .Some((x, y)) => {
+      tmp := x
+      x = y
+      y = tmp
+      check(!first.transfer(second), "occupied destination")
+      check(first.release(), "release original first")
+      check(x.write(0, 1) and !y.write(0, 1), "swap changed ownership")
+    },
+  }
+}
+
+fn ordering(mode: Mode, t: Trace) {
+  defer t.log("outer ")
+  slot := mode.slot()
+  defer slot.close()
+  region.acquire(slot, 1, t)
+  defer t.log("marker ")
+  slot.release()
+  region.acquire(slot, 2, t)
+  defer {
+    inner := mode.slot()
+    defer inner.close()
+    region.acquire(inner, 3, t)
+  }
+}
+
+fn hazards(mode: Mode, t: Trace) {
+  slot := mode.slot()
+  defer slot.close()
+  copy := slot
+  old := region.acquire(slot, 1, t)
+  slot.release()
+  replacement := region.acquire(slot, 2, t)
+  check(!old.write(0, 1) and replacement.write(0, 2), "replacement")
+
+  // Negative control: passing around authority lets stale code close the new value.
+  check(copy.release() and !replacement.write(0, 3), "slot alias follows refill")
+  closed := mode.slot()
+  closed.install(fn() { check(!slot.transfer(closed), "reentrant refill") })
+  region.acquire(slot, 3, t)
+  closed.close()
+  check(!slot.transfer(closed), "expired destination")
+}
+
+fn iterations(mode: Mode, t: Trace) {
+  for i in 1..5 {
+    local := mode.slot()
+    defer local.close()
+    region.acquire(local, i, t)
+    if i == 1 {
+      continue
+    }
+    if i == 3 {
+      break
+    }
+    t.log("body ")
+  }
+}
+
+pub fn run(mode: Mode) {
+  for flag in [false, true] {
+    t := region.trace()
+    dest := mode.slot()
+    defer dest.close()
+    x := forward(mode, dest, t, 12, flag)
+    check(x.write(0, 1), "recursive return")
+    dest.release()
+    check(
+      t.events.get()
+        == if flag {
+          "+1 +2 -2 -1 "
+        } else {
+          "+1 +2 -1 -2 "
+        },
+      "selection",
+    )
+    args := region.trace()
+    check(call(mode, args, flag).is_none(), "failure expected")
+    check(
+      args.events.get()
+        == if flag {
+          "+4 caller -4 "
+        } else {
+          "+4 call -4 caller "
+        },
+      "later argument",
+    )
+    init := region.trace()
+    swapped(mode, init, flag)
+    check(
+      init.events.get()
+        == if flag {
+          "+3 -3 "
+        } else {
+          "+3 +5 -3 -5 "
+        },
+      "tuple",
+    )
+  }
+  order := region.trace()
+  ordering(mode, order)
+  check(order.events.get() == "+1 -1 +2 +3 -3 marker -2 outer ", "slot order")
+  negative := region.trace()
+  hazards(mode, negative)
+  check(negative.events.get() == "+1 -1 +2 -2 +3 -3 ", "slot hazards")
+  loop_trace := region.trace()
+  iterations(mode, loop_trace)
+  check(loop_trace.events.get() == "+1 -1 +2 body -2 +3 -3 ", "loop exits")
+}

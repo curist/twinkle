@@ -2,45 +2,69 @@
 // Only trusted code should hold slots. Data aliases never contain them.
 pub type Action = fn() Void
 
-pub opaque type Slot = .{ mode: Mode, current: Cell<Entry?> }
+pub opaque type Slot = .{ mode: Mode, current: Cell<State> }
+
+type State = { Vacant, Holding(Entry), Closed }
 
 pub fn empty() Slot {
   Mode.Direct.slot()
 }
 
 pub fn slot(mode: Mode) Slot {
-  .{ mode, current: Cell.new(.None) }
+  .{ mode, current: Cell.new(.Vacant) }
+}
+
+pub fn vacant(s: Slot) Bool {
+  case s.current.get() {
+    .Vacant => true,
+    _ => false,
+  }
 }
 
 pub fn install(s: Slot, action: Action) {
-  if s.current.get().is_some() {
-    error("occupied cleanup slot")
+  if !s.vacant() {
+    error("unavailable cleanup slot")
   }
-  s.current.set(.Some(s.mode.start(action)))
+  s.current.set(.Holding(s.mode.start(action)))
 }
 
 pub fn transfer(s: Slot, dest: Slot) Bool {
   case s.current.get() {
-    .None => false,
-    .Some(entry) => {
-      if dest.current.get().is_some() {
+    .Holding(entry) => {
+      if !dest.vacant() {
         return false
       }
-      next := entry.forward().unwrap()
-      s.current.set(.None)
-      dest.current.set(.Some(next))
-      true
+      case entry.forward() {
+        .None => false,
+        .Some(next) => {
+          s.current.set(.Vacant)
+          dest.current.set(.Holding(next))
+          true
+        },
+      }
     },
+    _ => false,
+  }
+}
+
+// Seal before calling out so even a captured slot cannot be refilled
+// during its own final cleanup. Only an early release permits reuse.
+pub fn close(s: Slot) Bool {
+  previous := s.current.get()
+  s.current.set(.Closed)
+  case previous {
+    .Holding(entry) => entry.finish(),
+    _ => false,
   }
 }
 
 pub fn release(s: Slot) Bool {
   case s.current.get() {
-    .None => false,
-    .Some(entry) => {
-      s.current.set(.None)
+    .Holding(entry) => {
+      s.current.set(.Vacant)
       entry.finish()
     },
+    _ => false,
   }
 }
 

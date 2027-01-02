@@ -18,6 +18,9 @@ pub opaque type Region = .{ raw: Buffer, live: Cell<Bool> }
 pub opaque type Window = .{ raw: U8View, live: Cell<Bool> }
 
 pub fn acquire(owner: Slot, n: Int, t: Trace) Region {
+  if !owner.vacant() {
+    error("invalid acquisition destination")
+  }
   b := buffer.new(n)
   live := Cell.new(true)
   t.live.update(fn(old) { old + n })

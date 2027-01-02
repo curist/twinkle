@@ -1,5 +1,7 @@
 use .cleanup
+use .encoder
 use .region
+use .scenarios
 
 fn check(ok: Bool, why: String) {
   if !ok {
@@ -9,9 +11,9 @@ fn check(ok: Bool, why: String) {
 
 fn aliases(t: region.Trace) {
   dest := cleanup.empty()
-  defer dest.release()
+  defer dest.close()
   src := cleanup.empty()
-  defer src.release()
+  defer src.close()
   a := region.acquire(src, 16, t)
   alias := a.prefix(8)
   view := alias.window().sub(2, 5)
@@ -21,7 +23,7 @@ fn aliases(t: region.Trace) {
   close := fn() { dest.release() }
   check(close() and !close(), "callback close")
   other := cleanup.empty()
-  defer other.release()
+  defer other.close()
   b := region.acquire(other, 16, t)
   println("address reused: ${a.same_address(b)}")
   check(b.write(2, 99) and !alias.write(2, 0), "stale write")
@@ -33,4 +35,8 @@ cleanup.entries(.Generation)
 t := region.trace()
 aliases(t)
 check(t.events.get() == "+16 -16 +16 -16 ", "alias trace")
+for mode in [cleanup.Mode.Direct, .Armed, .Generation] {
+  scenarios.run(mode)
+  encoder.exercise(mode)
+}
 println("resources passed")
