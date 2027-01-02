@@ -69,13 +69,23 @@ fn uses(t: Known) String {
   "${t.import}type Mine = .{ part: ${t.name} }\nfn show(v: ${t.name}, m: Mine) {\n  println(v)\n  println(\"\${v}\")\n  println([v])\n  println(v < v)\n  println(v == v)\n  println([v].sort().len())\n  x := v + v\n  println(m)\n  println(m < m)\n  d: Dict<${t.name}, Int> = Dict.new()\n  println(d.len())\n}\n"
 }
 
-test "no advice is about the file of a type of the library" {
-  all := without_import().concat(in_modules("${core_lib.root}/stdlib", "@std"))
-
-  for name in ["Cell<Int>", "Channel<Int>", "json.Json", "response.Body"] {
-    try assert.is_true(all.any(fn(t) { t.name == name }))
+test "no advice asks for changes to a built-in type" {
+  types := without_import()
+  for name in ["Cell<Int>", "Channel<Int>"] {
+    try assert.is_true(types.any(fn(t) { t.name == name }))
   }
+  try check_advice(types)
+}
 
+test "no advice asks for changes to an imported library type" {
+  types := in_modules("${core_lib.root}/stdlib", "@std")
+  for name in ["json.Json", "response.Body"] {
+    try assert.is_true(types.any(fn(t) { t.name == name }))
+  }
+  try check_advice(types)
+}
+
+fn check_advice(all: Vector<Known>) Result<Void, String> {
   try assert.all(collect t in all {
     said := quick_fixes.messages([("main.tw", uses(t))])
     wrong := said.filter(fn(m) { m.contains("in its file") and !m.contains(": Mine") })
@@ -87,6 +97,7 @@ test "no advice is about the file of a type of the library" {
       (t.name, []),
     )
   })
+  .Ok
 }
 
 test "a type of this program has the advice, in this file or in another one" {

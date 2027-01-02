@@ -131,15 +131,20 @@ fn annotated_results(functions: Vector<String>, call: String) Result<Void, Strin
 }
 
 fn inferred_results(functions: Vector<String>, call: String) Result<Void, String> {
+  try inferred_generic(functions, call)
+  inferred_concrete(functions, call)
+}
+
+fn inferred_generic(functions: Vector<String>, call: String) Result<Void, String> {
+  uses := "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }"
+  assert_everywhere(functions, uses, 9)
+}
+
+fn inferred_concrete(functions: Vector<String>, call: String) Result<Void, String> {
   at_int := call.replace("(x", "(4")
   at_string := call.replace("(x", "(\"s\"")
-
-  for uses in [
-    "fn all<A>(x: A) { ${call}.append(x) }\nfn result() Int { all(7)[0] + all(\"ab\")[0].len() }",
-    "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }",
-  ] {
-    try assert_everywhere(functions, uses, 9)
-  }
+  uses := "fn a() Int { s: Vector<Int> = ${at_int}\n s.append(7)[0] }\nfn b() Int { s: Vector<String> = ${at_string}\n s.append(\"ab\")[0].len() }\nfn result() Int { a() + b() }"
+  try assert_everywhere(functions, uses, 9)
 
   // These run at once, so the value that a helper reads has to come first.
   helpers := functions.join("\n").replace("@", "A")
@@ -210,9 +215,14 @@ test "inferred results: a helper that calls itself" {
   try inferred_results(pair._0, pair._1)
 }
 
-test "inferred results: helpers that call each other" {
+test "inferred results: mutually recursive helpers in a generic function" {
   pair := stacks()[5]
-  try inferred_results(pair._0, pair._1)
+  try inferred_generic(pair._0, pair._1)
+}
+
+test "inferred results: mutually recursive helpers at concrete types" {
+  pair := stacks()[5]
+  try inferred_concrete(pair._0, pair._1)
 }
 
 test "inferred results: helpers that call another helper last" {
