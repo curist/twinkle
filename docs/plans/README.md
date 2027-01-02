@@ -44,7 +44,6 @@ says which of it comes first, and what each document explains.
 | [tidy-tools.md](tidy-tools.md) | The clean-up of `tools/`, and `boot/` becoming `src/` |
 | [tooling.md](tooling.md) | Formatter, linter, language server, package manager |
 | [towers-and-bounce.md](towers-and-bounce.md) | The two AWFY programs furthest behind Node: what is known and where to start |
-| [tuple-followups.md](tuple-followups.md) | What is left of tuples: patterns in parameters, case arm bodies, parentheses on the left |
 | [typecheck-speed.md](typecheck-speed.md) | Where the time of `twk check` goes, and the stages that were done |
 | [vector-byte-buffer-interop.md](vector-byte-buffer-interop.md) | How `Vector<Byte>`, `String` and `Buffer` store bytes, what a conversion costs, what remains for `Buffer` |
 
