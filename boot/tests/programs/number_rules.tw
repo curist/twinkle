@@ -37,6 +37,23 @@ test "divisions that trap" {
   }
 }
 
+// A float that is too large, an infinity or NaN has no Int.
+test "a float to int outside the range traps" {
+  for expr in [
+    "9223372036854775808.0.to_int()",
+    "(0.0 / 0.0).to_int()",
+    "(1.0 / 0.0).to_int()",
+    "(-1.0 / 0.0).to_int()",
+  ] {
+    body := "use @std.proc\nproc.exit(${expr})"
+    case codegen_harness.run_exit_code(body) {
+      .Ok(1) => {},
+      .Ok(code) => try assert.fail("exit code ${code}: ${body}"),
+      .Err(message) => try assert.fail("${message}: ${body}"),
+    }
+  }
+}
+
 // An index that does not fit 32 bits is not cut to one that is in the vector.
 test "gather traps on an index out of range" {
   for index in ["4294967297", "-4294967295", "3"] {

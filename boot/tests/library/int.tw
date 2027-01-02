@@ -104,3 +104,19 @@ test "to_hex renders lowercase hex, signed, no prefix" {
   try assert.equal(4096.to_hex(), "1000")
   try assert.equal((-255).to_hex(), "-ff")
 }
+
+test "from_string takes what an Int can hold" {
+  for (text, want) in [
+    ("1", 1),
+    ("-1", -1),
+    ("+7", 7),
+    ("9223372036854775807", 9223372036854775807),
+    ("-9223372036854775808", -9223372036854775807 - 1),
+  ] {
+    try assert.equal(Int.from_string(text), .Some(want))
+  }
+
+  for text in ["x", "", "9223372036854775808"] {
+    try assert.is_none(Int.from_string(text))
+  }
+}
