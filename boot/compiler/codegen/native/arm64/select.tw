@@ -42,6 +42,7 @@ type Choosing = .{
 }
 
 pub fn select(f: Function) Result<Selected<Instruction>, String> {
+  f = constants_out_of_loops(f)
   made_by: Vector<Op?> = f.kinds.map(fn(_) { .None })
   for b in f.blocks {
     for s in b.steps {
@@ -70,6 +71,86 @@ pub fn select(f: Function) Result<Selected<Instruction>, String> {
   }
   chosen: Selected<Instruction> = .{ name: f.name, classes: c.classes, blocks: blocks.reverse() }
   .Ok(without_copies(without_needless_cuts(chosen), operands, renamed))
+}
+
+/// Whether a step makes a float constant, which takes two instructions to make and needs nothing in front of it.
+fn is_constant(op: Op) Bool {
+  case op {
+    .ConstFloat(_) => true,
+    _ => false,
+  }
+}
+
+/// A loop makes its constants again in each round. Move them behind the block in front of the loop, where the ways to the loop meet.
+fn constants_out_of_loops(f: Function) Function {
+  for true {
+    n := f.blocks.len()
+    before: Vector<Vector<Int>> = Vector.make(n, [])
+    backs: Vector<(Int, Int)> = []
+    for b, at in f.blocks {
+      for to in b.end.targets() {
+        before[to.id] = .append(at)
+        if to.id <= at {
+          backs = .append((at, to.id))
+        }
+      }
+    }
+    if backs.len() == 0 {
+      break
+    }
+    progressed := false
+    for edge, i in backs {
+      if progressed {
+        continue
+      }
+      (last, header) := edge
+      loop: Vector<Bool> = Vector.make(n, false)
+      stack: Vector<Int> = [last]
+      loop[header] = true
+      for stack.len() > 0 {
+        x := stack[stack.len() - 1]
+        stack = .drop_last()
+        if loop[x] {
+          continue
+        }
+        loop[x] = true
+        if x != header {
+          for p in before[x] {
+            if !loop[p] {
+              stack = .append(p)
+            }
+          }
+        }
+      }
+      outside := before[header].filter(fn(p) { !loop[p] })
+      if outside.len() != 1 {
+        continue
+      }
+      moved: Vector<Step> = []
+      for b, at in f.blocks {
+        if !loop[at] {
+          continue
+        }
+        kept: Vector<Step> = []
+        for s in b.steps {
+          if s.results.len() == 1 and is_constant(s.op) {
+            moved = .append(s)
+          } else {
+            kept = .append(s)
+          }
+        }
+        f.blocks[at].steps = kept
+      }
+      if moved.len() > 0 {
+        f.blocks[outside[0]].steps = .concat(moved)
+        progressed = true
+      }
+    }
+    if !progressed {
+      break
+    }
+  }
+  f
 }
 
 fn class_of(kind: Kind) Class {

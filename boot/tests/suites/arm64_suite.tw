@@ -897,6 +897,78 @@ fn has_shift(instructions: Vector<Instruction>, shift: Int) Bool {
   })
 }
 
+// No epilogue gives saved registers back, so nobody saves them.
+fn test_never_returns_without_saves() Result<Void, String> {
+  never: Allocated<Instruction> = .{
+    name: "f",
+    slots: 0,
+    blocks: [
+      .{
+        code: [
+          (.Runs(.Movz(.X, .Fixed(general(19)), 1, 0)), nowhere),
+          (.Runs(.CallForGood("c g", [])), nowhere),
+        ],
+        next: .None,
+      },
+    ],
+  }
+  try check_words(
+    encode(never).bytes,
+    ["movz x19, #1", "stp x29, x30, [sp, #-16]!", "mov x29, sp", "bl #0"],
+  )
+  .Ok
+}
+
+// A float constant is made before the loop that uses it.
+fn test_float_constants_out_of_loops() Result<Void, String> {
+  f: FuncDef = .{
+    name: "f",
+    params: [.I64],
+    results: [.F64],
+    locals: [.F64],
+    body: [
+      .F64Const(0.0),
+      .LocalSet(1),
+      .Loop(
+        "again",
+        .None,
+        [
+          .LocalGet(1),
+          .F64Const(0.5),
+          .F64Add,
+          .LocalSet(1),
+          .LocalGet(0),
+          .I32WrapI64,
+          .BrIf("again"),
+        ],
+      ),
+      .LocalGet(1),
+    ],
+  }
+  selected := try select(try make_ssa(f, program_of(machine_code.linked([]))))
+  entry := selected.blocks[0].code.flat_map(fn(item) {
+    (step, _) := item
+    case step {
+      .Run(i) => [i],
+      .Together(_) => [],
+    }
+  })
+  inside := selected.blocks
+    .drop(1)
+    .flat_map(fn(b) {
+      b.code.flat_map(fn(item) {
+        (step, _) := item
+        case step {
+          .Run(i) => [i],
+          .Together(_) => [],
+        }
+      })
+    })
+  try assert.ok(has_constant(entry), "the constant is made before the loop")
+  try assert.ok(!has_constant(inside), "no constant is made inside the loop")
+  .Ok
+}
+
 // A product with a power of two is a shift, and the one with two is a sum with itself.
 fn test_products_with_powers_of_two() Result<Void, String> {
   products: Vector<Vector<Instr>> = [
@@ -1290,6 +1362,8 @@ pub fn suite() runner.Suite {
     .test("a loop asks at its end", test_a_loop_asks_at_its_end)
     .test("jumps of any length", test_jumps_of_any_length)
     .test("constants on the right of a comparison", test_constants_on_the_right)
+    .test("no saves when nobody gives them back", test_never_returns_without_saves)
+    .test("float constants out of loops", test_float_constants_out_of_loops)
     .test("products with powers of two", test_products_with_powers_of_two)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)

@@ -791,6 +791,13 @@ January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was 
 | A shift for a product with a power of two | 16.0 | -0.3% | -0.3% | +0.2% | -0.0% |
 | A call of the function itself at its end | 16.0 | +0.2% | -0.1% | +0.1% | -0.1% |
 | No saved registers in a function that never gives them back | 16.0 | -0.0% | +0.1% | +0.3% | +0.0% |
+| Float constants moved out of loops | 16.0 | -0.2% | -0.8% | -0.4% | -4.3% |
+
+What was not kept:
+- Saving a value at its definition only when its stack slot is read anywhere: every value that the allocator puts on the stack is read back from it on some path, so no code changed. The price is on the ways that never take the register away, which would need the save moved to where the register is given up, not removed.
+- Trying fixed registers before wanted registers for moves: `fib` stayed at 16.0 instructions, compiler instructions rose 0.2% and cycles fell 0.2%, awfy instructions fell 0.2% and cycles rose 0.2%, within noise.
+- Moving every constant out of loops: register pressure added 1.8% instructions to the compiler and 3.4% cycles to awfy. Moving only numbers that take more than one instruction also raised cycles (compiler +0.3%, awfy +0.9%). Float constants alone helped, so only those stay.
+- Functions that never give back saved registers are 136 bytes shorter in the compiler's code and 48 bytes shorter in `awfy`; their cycles and instructions do not change, since they only run on the ways out.
 
 ## Merging small functions into their callers
 
