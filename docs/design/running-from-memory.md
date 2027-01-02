@@ -308,7 +308,7 @@ such an address the program splits if it has not yet, and then does what was ask
 - The image says what it is: a program, test blocks and how many, or a test program. The code between runtime and program calls `tw_tests_begin`, as in C.
 - **What each test prints** goes to a file without a name, so `twk test` needs a folder that can be written, `TMPDIR` or `/tmp`. `twk run` does not.
 
-**From Enter to the first result and to the end,** in milliseconds. The least of 7 runs and the median, on a machine with other work. The library is `src/tests/library` without the files that run Wasm:
+**From Enter to the first result and to the end,** in milliseconds. The least of 7 runs and the median, on a machine with other work. At the time of this measurement the library was `src/tests/library` without the files that run Wasm:
 
 | | One small file, first | One small file, end | Library, first | Library, end |
 | --- | --- | --- | --- | --- |
@@ -320,7 +320,7 @@ such an address the program splits if it has not yet, and then does what was ask
 
 - **After a change it is three times as fast as clang at least,** and after a small one 30 times.
 - **Without a change, clang wins for a large project.** Its program is still there, and is the faster one. From memory all is compiled each time, and most of the time goes into that. Keeping images was not wanted, and would also have to check whether anything changed.
-- The library contains the compiler, since many of its tests compile something.
+- The library in this measurement included the compiler. In `make iterate`, tests that compile programs now run with the compiler tests, so the library and language tests can start with a smaller image.
 
 **With C libraries it splits before it opens them.** A library can start threads or write something as soon as it is opened, and then a split is no longer safe. Such programs make the values of their modules for each test. Until there is a way for C libraries, such projects go through the C compiler, which does the same.
 

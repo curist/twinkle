@@ -4,16 +4,38 @@
 use @std.fs
 use @std.path
 use @std.proc
+use @std.testing.assert
 use @std.testing as runner
 
-folder: String = case fs.make_temp_dir() {
-  .Ok(path) => path,
-  .Err(e) => error("no folder for the tests: ${e}"),
+// Creating a directory makes the native test runner fork. Wait until a test actually
+// needs one so all blocks can share the work of initializing the other modules.
+created: Cell<String?> = Cell.new(.None)
+
+fn folder() String {
+  case created.get() {
+    .Some(dir) => return dir,
+    .None => {},
+  }
+  fresh := case fs.make_temp_dir() {
+    .Ok(path) => path,
+    .Err(e) => error("no folder for the tests: ${e}"),
+  }
+
+  // Cell.update may retry. Create outside it and remove a spare if another task won.
+  dir := created
+    .update(fn(old) {
+      old.or_some(.Some(fresh))
+    })
+    .unwrap()
+  if dir != fresh {
+    _ := fs.remove_all(fresh)
+  }
+  dir
 }
 
 /// A path for `name` in the folder of this run. All tests share it, so each needs its own name.
 pub fn of(name: String) String {
-  path.join(folder, name)
+  path.join(folder(), name)
 }
 
 used := Cell.new(0)
@@ -28,14 +50,33 @@ pub fn new(name: String) String {
 /// Like `runner.run_all`, for suites that write into the folder: removes it at the end.
 pub fn run_all(suites: Vector<runner.Suite>) {
   failed := !runner.all_pass(suites)
-  case fs.remove_all(folder) {
-    .Ok(_) => {},
-    .Err(e) => {
-      eprintln("cannot remove the folder of the tests: ${e}")
-      failed = true
+  case created.get() {
+    .None => {},
+    .Some(dir) => case fs.remove_all(dir) {
+      .Ok(_) => {},
+      .Err(e) => {
+        eprintln("cannot remove the folder of the tests: ${e}")
+        failed = true
+      },
     },
   }
   if failed {
     proc.exit(1)
+  }
+}
+
+test "tasks share a folder created on first use" {
+  try assert.is_true(created.get().is_none())
+  tasks := collect _ in 0..8 {
+    Task.spawn(fn() { of("shared") })
+  }
+  paths := tasks.map(fn(task) { task.await() })
+  dir := created.get().unwrap()
+  defer {
+    _ := fs.remove_all(dir)
+  }
+  try assert.is_true(fs.exists(dir))
+  for file in paths {
+    try assert.equal(file, path.join(dir, "shared"))
   }
 }

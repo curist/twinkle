@@ -1,0 +1,14 @@
+use @std.testing.assert
+
+use tests.helpers.codegen_harness
+
+test "truncate does not make a region longer" {
+  for n in [17, -1] {
+    code := try codegen_harness.run_exit_code(
+      \\use @std.buffer
+      \\b := buffer.new(16).truncate(${n})
+      ,
+    )
+    try assert.is_true(code != 0)
+  }
+}

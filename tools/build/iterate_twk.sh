@@ -30,12 +30,26 @@ printf '\n==> Lint the compiler with the candidate\n'
 "$candidate" lint src/main.tw || left_unchanged 'the candidate failed the lint'
 
 printf '\n==> Test the candidate compiler\n'
-# The fast set: the compiler's own blocks, the library and the tests of the language and the compiler,
-# plus the open-results program test, whose blocks are short now. The rest of src/tests/programs
-# still compiles many programs; run `make test TEST=boot` or `tools/checks/native/suite_check.py` for all of it.
-"$candidate" test src/tests/library src/compiler src/lib src/tests/language src/tests/compiler \
-  src/tests/programs/open_results.tw \
-  || left_unchanged 'the candidate failed the tests'
+# Each invocation builds one program. Give the library and language blocks a small
+# program of their own, then share the compiler among all tests that need it.
+# Start the slower program tests early so they can run alongside the shorter blocks.
+# Both groups already use all available cores.
+failed=false
+run_group() {
+  "$candidate" test "$@" || {
+    # Report failures from both groups, but stop on interruption.
+    if [ "$?" -ne 1 ]; then
+      left_unchanged 'the test runner stopped unexpectedly'
+    fi
+    failed=true
+  }
+}
+
+run_group src/tests/library src/tests/language src/tests/helpers/own_folder.tw
+run_group src/tests/programs/open_results.tw src/tests/compiler src/compiler src/lib
+if [ "$failed" = true ]; then
+  left_unchanged 'the candidate failed the tests'
+fi
 
 mv -f "$candidate" target/twk
 printf '\nThe candidate passed the checks and tests, and is now target/twk.\n'

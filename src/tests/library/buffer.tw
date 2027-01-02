@@ -1,8 +1,6 @@
 use @std.buffer
 use @std.testing.assert
 
-use tests.helpers.codegen_harness
-
 test "raw i64 round-trip and free reuse" {
   b := buffer.new(16)
   b.set_i64(0, 42)
@@ -202,17 +200,6 @@ test "two tasks free the same buffers" {
       try assert.is_true(t.await())
     }
     try two_have_their_own(16)
-  }
-}
-
-test "truncate does not make a region longer" {
-  for n in [17, -1] {
-    code := try codegen_harness.run_exit_code(
-      \\use @std.buffer
-      \\b := buffer.new(16).truncate(${n})
-      ,
-    )
-    try assert.is_true(code != 0)
   }
 }
 
