@@ -790,6 +790,7 @@ January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was 
 | A constant on the right of a comparison, also `cbz` for zero on the left | 16.0 | -2.6% | -0.0% | +0.4% | +0.0% |
 | A shift for a product with a power of two | 16.0 | -0.3% | -0.3% | +0.2% | -0.0% |
 | A call of the function itself at its end | 16.0 | +0.2% | -0.1% | +0.1% | -0.1% |
+| No saved registers in a function that never gives them back | 16.0 | -0.0% | +0.1% | +0.3% | +0.0% |
 
 ## Merging small functions into their callers
 

@@ -420,6 +420,7 @@ fn size(frame: Frame) Int {
 fn frame_of(f: Allocated<Instruction>) Frame {
   used := Vector.make(real_registers, false)
   calls := false
+  returns := false
   outgoing := 0
   for b in f.blocks {
     for item in b.code {
@@ -435,7 +436,11 @@ fn frame_of(f: Allocated<Instruction>) Frame {
               calls = true
               outgoing = .max(bytes)
             },
-            .TailCall(_, _, bytes, _) => outgoing = .max(bytes),
+            .TailCall(_, _, bytes, _) => {
+              returns = true
+              outgoing = .max(bytes)
+            },
+            .Return(_, _) => returns = true,
             // Found from the frame pointer.
             .LoadParameter(_, _) => calls = true,
             .Check(_) => calls = true,
@@ -448,7 +453,13 @@ fn frame_of(f: Allocated<Instruction>) Frame {
       }
     }
   }
-  saved := kept_by_calls.filter(fn(r) { used[r.index()] })
+
+  // Without a way out that gives the registers back, nobody reads them again.
+  saved := if returns {
+    kept_by_calls.filter(fn(r) { used[r.index()] })
+  } else {
+    []
+  }
   .{
     name: f.name,
     outgoing,
