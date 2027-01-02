@@ -267,6 +267,29 @@ fn small(ctx: Context, v: Value) Int? {
   ctx.constant(v).filter(fn(n) { 0 <= n and n < 4096 })
 }
 
+/// The shift that gives the product with `n`, when `n` is a positive power of two.
+fn power_shift(n: Int) Int? {
+  if n <= 0 or (n & n - 1) != 0 {
+    return .None
+  }
+  shift := 0
+  for n >> shift > 1 {
+    shift = .inc()
+  }
+  .Some(shift)
+}
+
+/// One operand of a product and the shift that multiplies by the other, when that is a power of two.
+fn shift_of_product(ctx: Context, a: Value, b: Value) (Value, Int)? {
+  case ctx.constant(b).and_then(fn(n) { power_shift(n) }) {
+    .Some(shift) => .Some((a, shift)),
+    .None => case ctx.constant(a).and_then(fn(n) { power_shift(n) }) {
+      .Some(shift) => .Some((b, shift)),
+      .None => .None,
+    },
+  }
+}
+
 /// Instructions that set the flags so that the condition says whether `v` is not 0.
 fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Condition) {
   case ctx.made_by[v.id] {
@@ -726,27 +749,38 @@ fn bent(ctx: Context, c: Choosing, v: Value, can_be_half: Bool) (Value, Bent)? {
     return .None
   }
   case try ctx.made_by[v.id] {
-    .Calculate(op, a, b) => {
-      n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
-      case op {
-        .ShiftLeft => {
-          if can_be_half and n <= 4 {
-            case ctx.bent(c, a, true) {
-              .Some(found) => {
-                (from, how) := found
-                if how == .Half(0) {
-                  return .Some((from, .Half(n)))
-                }
-              },
-              .None => {},
-            }
-          }
-          .Some((a, .Left(n)))
+    .Calculate(op, a, b) => case op {
+      .Mul => case ctx.shift_of_product(a, b) {
+        .Some(found) => {
+          (from, shift) := found
+          .Some((from, .Left(shift & last_bit(size_of(ctx.f.kind_of(v))))))
         },
-        .ShiftRight => .Some((a, .RightWithSign(n))),
-        .ShiftRightUnsigned => .Some((a, .Right(n))),
-        _ => .None,
-      }
+        .None => .None,
+      },
+      .ShiftLeft => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        if can_be_half and n <= 4 {
+          case ctx.bent(c, a, true) {
+            .Some(found) => {
+              (from, how) := found
+              if how == .Half(0) {
+                return .Some((from, .Half(n)))
+              }
+            },
+            .None => {},
+          }
+        }
+        .Some((a, .Left(n)))
+      },
+      .ShiftRight => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        .Some((a, .RightWithSign(n)))
+      },
+      .ShiftRightUnsigned => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        .Some((a, .Right(n)))
+      },
+      _ => .None,
     },
     .Convert(op, a) => if op == .WithZeros and can_be_half {
       .Some((a, .Half(0)))
@@ -771,6 +805,37 @@ fn calculate_with_flags(ctx: Context, c: Choosing, op: Arithmetic, d: Register?,
   Condition,
 ) {
   if op == .Mul {
+    case ctx.shift_of_product(a, b) {
+      .Some(found) => {
+        (x, shift) := found
+        if shift == 1 {
+          // `x * 2` is `x + x`, and the sum says whether it fits.
+          target := case d {
+            .Some(r) => r,
+            .None => Register.Fixed(zero),
+          }
+          return (c.need([x]), [.WithFlags(.Three(.Add, .X, target, of(x), of(x)))], .Vs)
+        }
+
+        // The shift and its sign give the original number again exactly when it fit.
+        (c1, lower) := case d {
+          .Some(r) => (c, r),
+          .None => c.between(.General),
+        }
+        (c2, back) := c1.between(.General)
+        return (
+          c2.need([x]),
+          [
+            .Number(.LslNumber, .X, lower, of(x), shift),
+            .Number(.AsrNumber, .X, back, lower, shift),
+            .WithFlags(.Three(.Sub, .X, .Fixed(zero), back, of(x))),
+          ],
+          .Ne,
+        )
+      },
+      .None => {},
+    }
+
     // The upper half of the product has to be what the sign of the lower half says.
     (c1, upper) := c.need([a, b]).between(.General)
     (c2, lower) := case d {
@@ -854,7 +919,13 @@ fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register,
         maybe_bent(.Sub)
       },
     },
-    .Mul => three(.Mul),
+    .Mul => case ctx.shift_of_product(a, b) {
+      .Some(found) => {
+        (x, shift) := found
+        with_number(.LslNumber, x, shift)
+      },
+      .None => three(.Mul),
+    },
     .DivSigned => three(.Sdiv),
     .RemSigned => {
       (after, quotient) := c.need([a, b]).between(.General)

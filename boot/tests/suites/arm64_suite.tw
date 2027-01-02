@@ -806,6 +806,126 @@ fn test_constants_on_the_right() Result<Void, String> {
   .Ok
 }
 
+fn instructions_of(f: FuncDef) Result<Vector<Instruction>, String> {
+  selected := try select(try make_ssa(f, program_of(machine_code.linked([]))))
+  .Ok(
+    selected.blocks.flat_map(fn(b) {
+      b.code.flat_map(fn(item) {
+        (step, _) := item
+        case step {
+          .Run(i) => [i],
+          .Together(_) => [],
+        }
+      })
+    }),
+  )
+}
+
+fn entry_instructions_of(f: FuncDef) Result<Vector<Instruction>, String> {
+  selected := try select(try make_ssa(f, program_of(machine_code.linked([]))))
+  .Ok(
+    selected.blocks[0].code.flat_map(fn(item) {
+      (step, _) := item
+      case step {
+        .Run(i) => [i],
+        .Together(_) => [],
+      }
+    }),
+  )
+}
+
+fn unary(body: Vector<Instr>) FuncDef {
+  .{ name: "f", params: [.I64], results: [.I64], locals: [], body }
+}
+
+fn binary(body: Vector<Instr>) FuncDef {
+  .{ name: "f", params: [.I64, .I64], results: [.I64], locals: [], body }
+}
+
+fn has_mul(instructions: Vector<Instruction>) Bool {
+  instructions.any(fn(i) {
+    case i {
+      .Three(.Mul, _, _, _, _) => true,
+      .Three(.Smulh, _, _, _, _) => true,
+      _ => false,
+    }
+  })
+}
+
+fn has_constant(instructions: Vector<Instruction>) Bool {
+  instructions.any(fn(i) {
+    case i {
+      .Movz(_, _, _, _) => true,
+      .Movn(_, _, _, _) => true,
+      .Movk(_, _, _, _) => true,
+      _ => false,
+    }
+  })
+}
+
+fn has_shift(instructions: Vector<Instruction>, shift: Int) Bool {
+  instructions.any(fn(i) {
+    case i {
+      .Number(.LslNumber, _, _, _, n) => n == shift,
+      _ => false,
+    }
+  })
+}
+
+// A product with a power of two is a shift, and the one with two is a sum with itself.
+fn test_products_with_powers_of_two() Result<Void, String> {
+  products: Vector<Vector<Instr>> = [
+    [.LocalGet(0), .I64Const(8), .I64Mul],
+    [.I64Const(8), .LocalGet(0), .I64Mul],
+  ]
+  for body, i in products {
+    found := try instructions_of(unary(body))
+    try assert.ok(has_shift(found, 3), "sample ${i}: no shift")
+    try assert.ok(!has_mul(found), "sample ${i}: a product")
+    try assert.ok(!has_constant(found), "sample ${i}: a constant")
+  }
+
+  wrapped := try instructions_of(
+    binary([.LocalGet(0), .I64Const(8), .I64Mul, .LocalGet(1), .I64Add]),
+  )
+  try assert.ok(
+    wrapped.any(fn(i) {
+      case i {
+        .ThreeBent(.Add, .X, _, _, _, .Left(3)) => true,
+        _ => false,
+      }
+    }),
+    "a product with eight in a sum is one instruction",
+  )
+  try assert.ok(!has_shift(wrapped, 3), "no shift beside the sum")
+
+  two := try entry_instructions_of(unary([.LocalGet(0), .I64Const(2), .I64MulChecked]))
+  try assert.ok(
+    two.any(fn(i) {
+      case i {
+        .WithFlags(.Three(.Add, .X, _, _, _)) => true,
+        _ => false,
+      }
+    }),
+    "two is a sum with itself, with its check",
+  )
+  try assert.ok(!has_mul(two), "no product for two")
+
+  eight := try entry_instructions_of(unary([.LocalGet(0), .I64Const(8), .I64MulChecked]))
+  try assert.ok(has_shift(eight, 3), "eight is a shift")
+  try assert.ok(
+    eight.any(fn(i) {
+      case i {
+        .Number(.AsrNumber, .X, _, _, 3) => true,
+        _ => false,
+      }
+    }),
+    "the sign of eight gives the number before",
+  )
+  try assert.ok(!has_mul(eight), "no product for eight")
+  .Ok
+}
+
 // One jump for two comparisons. The number of a value is its place among all that the function makes.
 fn test_two_conditions_need_one_jump() Result<Void, String> {
   x := Register.Wanted(0)
@@ -1145,6 +1265,7 @@ pub fn suite() runner.Suite {
     .test("a loop asks at its end", test_a_loop_asks_at_its_end)
     .test("jumps of any length", test_jumps_of_any_length)
     .test("constants on the right of a comparison", test_constants_on_the_right)
+    .test("products with powers of two", test_products_with_powers_of_two)
     .test("two conditions need one jump", test_two_conditions_need_one_jump)
     .test("registers and calls", test_registers_and_calls)
     .test(

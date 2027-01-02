@@ -788,6 +788,7 @@ January 2, 2027, on `plain-machine-code` over `left-out-results`. Each step was 
 | Before | 18.0 | 18,735 M | 54,686 M | 2,584 M | 10,227 M |
 | Registers saved and loaded in pairs | 16.0 | 18,579 M (-0.8%) | 52,651 M (-3.7%) | 2,537 M (-1.8%) | 9,932 M (-2.9%) |
 | A constant on the right of a comparison, also `cbz` for zero on the left | 16.0 | -2.6% | -0.0% | +0.4% | +0.0% |
+| A shift for a product with a power of two | 16.0 | -0.3% | -0.3% | +0.2% | -0.0% |
 
 ## Merging small functions into their callers
 
