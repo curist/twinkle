@@ -28,6 +28,7 @@ Language design notes, rationale, and open questions.
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics
+- [resources.md](design/resources.md) — Draft for scoped cleanup, buffer aliases and ownership at the C boundary
 - [immutability.md](design/immutability.md) — Immutability and explicit state
 - [stdlib.md](design/stdlib.md) — Standard library API design
 - [dates.md](design/dates.md) — Moments, days and times of day: `@std.timestamp`, `@std.date` and `@std.time_of_day` (first draft)
