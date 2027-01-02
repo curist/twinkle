@@ -1,9 +1,11 @@
-//! Disassemble the placed arm64 code selected by twk ir. Keep original offsets so
+//! Disassemble the placed native code selected by twk ir. Keep original offsets so
 //! branches and page-relative operands still refer to the rest of the image.
 
 use @std.fs
 use @std.proc
 use @std.testing.assert
+
+use compiler.codegen.native.x64.length as x64_length
 
 fn output(folder: String, words: Vector<String>) Result<String, String> {
   cmd := proc.command(words)
@@ -12,10 +14,10 @@ fn output(folder: String, words: Vector<String>) Result<String, String> {
   done := try cmd
     .run()
     .map_err(fn(why) {
-      "twk ir --asm requires clang and objdump with arm64 support. Cannot start ${words[0]}: ${why}"
+      "twk ir asm needs a disassembler. Cannot start ${words[0]}: ${why}"
     })
   if done.exit_code != 0 {
-    return .Err("${words[0]} failed while disassembling arm64 code: ${done.stderr.trim()}")
+    return .Err("${words[0]} failed while disassembling native code: ${done.stderr.trim()}")
   }
   .Ok(done.stdout)
 }
@@ -154,4 +156,75 @@ test "arm64 mnemonic pairs overlap and stop at function boundaries" {
   )
   limited := pairs(lines, lengths, .Some(1)).lines().map(fn(line) { line.trim() })
   try assert.equal(limited, ["Count  First  Second", "2  ldr  ldr", "4  Total"])
+}
+
+/// GNU objdump can read a Linux image directly. Keep offsets in the placed
+/// program so a relative call still points at the right function.
+pub fn linux(placed: Vector<Byte>, regions: Vector<(Int, Vector<Byte>)>, x64: Bool) Result<
+  Vector<String>,
+  String,
+> {
+  if regions.len() == 0 {
+    return .Ok([])
+  }
+  folder := try fs
+    .make_temp_dir()
+    .map_err(fn(e) {
+      "${e}"
+    })
+  defer fs.remove_all(folder)
+  first := regions[0]._0
+  (last, body) := regions.last().unwrap()
+  image := placed.slice(first, last + body.len())
+  try fs
+    .write_bytes("${folder}/code.bin", image)
+    .map_err(fn(e) {
+      "${e}"
+    })
+  machine := if x64 {
+    "i386:x86-64"
+  } else {
+    "aarch64"
+  }
+  text := try output(
+    folder,
+    [
+      "objdump",
+      "-D",
+      "-z",
+      "-b",
+      "binary",
+      "-m",
+      machine,
+      "--no-show-raw-insn",
+      "--adjust-vma=${first}",
+      "code.bin",
+    ],
+  )
+  lines := text.lines()
+  cursor := 0
+  result: Vector<String> = []
+  for (start, bytes) in regions {
+    i := 0
+    for i < bytes.len() {
+      prefix := "${(start + i).to_hex()}:"
+      for cursor < lines.len() and !lines[cursor].trim_start().starts_with(prefix) {
+        cursor = .inc()
+      }
+      if cursor == lines.len() {
+        return .Err(
+          "objdump did not report the ${machine} instruction at 0x${(start + i).to_hex()}",
+        )
+      }
+      line := lines[cursor].trim_start().strip_prefix(prefix).unwrap().trim().replace("\t", " ")
+      result = .append(line.split(" ").filter(fn(s) { s != "" }).join(" "))
+      cursor = .inc()
+      i = if x64 {
+        x64_length.next(bytes, i)
+      } else {
+        i + 4
+      }
+    }
+  }
+  .Ok(result)
 }

@@ -15,12 +15,12 @@ pub file_first := command
   .add_flag("opt", "Print optimized ANF IR")
   .add_flag("wat", "Print final linked WAT")
   .add_flag("ssa", "Print optimized native SSA before instruction selection")
-  .add_flag("asm", "Print macOS arm64 assembly using clang and objdump")
+  .add_flag("asm", "Print native assembly using objdump")
   .add_option("func", "Filter native functions by name substring")
-  .add_flag("summary", "Summarize native SSA and arm64 counts with a filtered total")
+  .add_flag("summary", "Summarize native SSA and instruction counts with a filtered total")
   .add_flag("counts", "Print per-function native counts as tab-separated values")
   .add_flag("loops", "Show native SSA loop headers, entering blocks and backedges")
-  .add_flag("layout", "Show arm64 function offsets, alignment, padding and body lengths")
+  .add_flag("layout", "Show native function offsets, alignment, padding and body lengths")
   .add_option("compare", "Compare current counts with a parent --counts TSV file")
   .add_option("top", "Show the N largest functions or absolute changes, keeping full totals")
   .add_flag("list", "List matching native functions")
@@ -37,7 +37,7 @@ fn task(name: String, description: String, options: Vector<String>) Command {
 inspect := ["func", "list", "calls"]
 stages := [
   arg.flag("ssa", "Count only SSA operations (steps and terminators)"),
-  arg.flag("asm", "Count only arm64 instructions without disassembly"),
+  arg.flag("asm", "Count only native instructions without disassembly"),
 ]
 tasks := [
   task(
@@ -47,10 +47,10 @@ tasks := [
   ),
   task("regions", "Inspect loops and growable vectors", []),
   task("ssa", "Inspect optimized native SSA", inspect.append("loops")),
-  task("asm", "Disassemble macOS arm64 code using clang and objdump", inspect)
-    .add_flag("pairs", "Count adjacent arm64 mnemonic pairs within matching functions")
+  task("asm", "Disassemble native code using objdump", inspect)
+    .add_flag("pairs", "Count adjacent native mnemonic pairs within matching functions")
     .add_option("top", "With --pairs, show the N most frequent pairs and the full total"),
-  task("layout", "Inspect arm64 offsets and padding", ["func"]),
+  task("layout", "Inspect native offsets and padding", ["func"]),
   task("summary", "Summarize static counts and totals", ["func", "top"]).add_args(stages),
   task("counts", "Write a TSV snapshot for comparison", ["func"]).add_args(stages),
   task("compare", "Compare against a saved counts snapshot", [])

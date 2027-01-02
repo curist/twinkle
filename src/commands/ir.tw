@@ -256,7 +256,7 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
     exit_usage_error("ir: use twk ir ssa FILE --loops to inspect native loops")
   }
   if parsed.has_flag("layout") and ssa {
-    exit_usage_error("ir: --layout shows arm64 placement only")
+    exit_usage_error("ir: --layout shows native placement only")
   }
   case parent {
     .Some(snapshot) => {

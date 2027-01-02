@@ -175,7 +175,7 @@ absolute counts and changes from the actual parent. At a milestone also
 compare with round zero. Keep the two kinds of counts separate.
 
 - **Emitted instructions** measure the size of the generated functions.
-  Use `twk ir counts` for arm64 words in the bodies. The saved image
+  Use `twk ir counts` for native instructions in the bodies. The saved image
   extent up to the first C stub or data symbol also includes alignment
   padding. Use `twk ir layout` to account for that difference.
   A loop body counts once, even if it never runs.
@@ -224,7 +224,7 @@ target/twk ir layout "$file" --func bubble::
 | `show` | Compiler stages, defaulting to optimized ANF | `--core`, `--mono`, `--anf`, `--opt`, `--wat`, `--all` |
 | `regions` | Loops and vectors using growable storage | |
 | `ssa` | Input to instruction selection | `--func`, `--list`, `--calls`, `--loops` |
-| `asm` | Placed macOS arm64 assembly | `--func`, `--list`, `--calls`, `--pairs` with optional `--top` |
+| `asm` | Placed native assembly | `--func`, `--list`, `--calls`, `--pairs` with optional `--top` |
 | `layout` | Byte offsets, alignment, gaps and body sizes | `--func` |
 | `summary` | Per-function counts and a filtered total | `--func`, `--top`, `--ssa`, `--asm` |
 | `counts` | Tab-separated snapshot without a total | `--func`, `--ssa`, `--asm` |
@@ -233,7 +233,8 @@ target/twk ir layout "$file" --func bubble::
 The file-first spelling remains available, including combined dumps such as
 `twk ir app.tw --ssa --asm --func sort_by`. For a single stage,
 `twk ir asm app.tw` and `twk ir app.tw --asm` give the same output.
-Printing assembly uses Clang and LLVM objdump with macOS arm64 support.
+On Linux, assembly uses GNU objdump for the host architecture. On macOS
+it uses Clang and LLVM objdump with macOS arm64 support.
 The `asm --pairs` table uses that disassembly to rank adjacent mnemonics
 within the matching functions. Overlapping pairs count separately. The total
 excludes padding and pairs across function boundaries. These are static
@@ -243,8 +244,9 @@ need neither tool.
 
 The substring filter matches function names after inlining. The count
 views default to both stages. Each SSA block has one terminator, so SSA
-operations equal steps plus blocks. The arm64 column counts words in the
-encoded function, including its prologue and epilogue. It excludes C stubs
+operations equal steps plus blocks. The instruction column names the target CPU. It counts arm64 words or
+variable-length x86-64 instructions, including the prologue and epilogue.
+Use snapshots from the same architecture for instruction comparisons. It excludes C stubs
 and data. Assembly retains the original addresses and symbolic references.
 
 Use `ssa --loops` to see each loop header and the blocks that enter it.
@@ -281,7 +283,7 @@ Save all functions and apply `--func` at comparison time. A filtered snapshot
 cannot distinguish an omitted function from a new one.
 
 `--top N` shows the largest absolute changes, or the largest functions in a
-standalone summary. Ranking uses arm64 instructions first, then SSA operations
+standalone summary. Ranking uses native instructions first, then SSA operations
 when available. Totals always include every match. These counts describe
 generated code. They cannot identify which functions run most often.
 

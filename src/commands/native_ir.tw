@@ -2,6 +2,7 @@
 //! A name filter changes only what is shown. Placement still sees the whole program.
 
 use commands.disassemble
+use commands.from_memory.{this_machine}
 use commands.ir_counts
 use compiler.codegen.native.arm64.instructions.{address_of_call}
 use compiler.codegen.native.arm64.processor.{arm64}
@@ -13,12 +14,11 @@ use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
 use compiler.codegen.native.ssa_text
-use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
+use compiler.codegen.native.x64.length as x64_length
 use compiler.pipeline.{LinkedProgram}
 
-// The disassembler and instruction counts are for ARM64 on every host.
-disassembly_target := Target.{ cpu: .Arm64, system: .MacOs }
+x64 := this_machine.cpu == .X64
 
 pub type Display = { Body, List, Calls, Counts, Summary, Layout, Loops, Pairs }
 
@@ -33,7 +33,7 @@ pub type Options = .{
 
 type Counts = .{ blocks: Int, steps: Int, instructions: Int }
 
-type Row = .{ name: String, counts: Counts, text: String, piece: Piece? }
+type Row = .{ name: String, counts: Counts, text: String, piece: Piece?, body_bytes: Int }
 
 fn inspect(f: Function, opts: Options) Result<Row, String> {
   selected := f.name.contains(opts.needle)
@@ -45,16 +45,32 @@ fn inspect(f: Function, opts: Options) Result<Row, String> {
   }
   piece: Piece? = .None
   instructions := 0
+  body_bytes := 0
   placed := body or opts.view == .Layout or opts.view == .Pairs
   if opts.asm and (selected and opts.view != .List or placed) {
-    code := try compile(f, disassembly_target)
-    instructions = code.bytes.len() / arm64.unit
+    code := try compile(f, this_machine)
+    if x64 {
+      (n, length) := x64_length.measure(code.bytes)
+      instructions = n
+      body_bytes = length
+    } else {
+      body_bytes = code.bytes.len()
+      instructions = body_bytes / arm64.unit
+    }
     if placed {
       piece = .Some(code)
     }
   }
   steps := f.blocks.fold(0, fn(n, b) { n + b.steps.len() })
-  .Ok(.{ name: f.name, counts: .{ blocks: f.blocks.len(), steps, instructions }, text, piece })
+  .Ok(
+    .{
+      name: f.name,
+      counts: .{ blocks: f.blocks.len(), steps, instructions },
+      text,
+      piece,
+      body_bytes,
+    },
+  )
 }
 
 fn size(opts: Options, row: Row) ir_counts.Size {
@@ -127,42 +143,48 @@ fn table(opts: Options, rows: Vector<Row>) String {
 }
 
 // Walk every piece so that filtering cannot turn an omitted body into padding.
-fn layout(placed: Placed, pieces: Vector<Piece>, needle: String) String {
+fn layout(placed: Placed, rows: Vector<Row>, needle: String) String {
   lines := ["      Offset  mod 16  mod 64  Pad bytes  Body bytes    Insns  Function"]
   end := 0
   padding := 0
   bodies := 0
-  for p in pieces {
+  insns := 0
+  for row in rows {
+    p := row.piece.unwrap()
     start := placed.starts[p.symbol].unwrap()
     gap := start - end
-    length := p.bytes.len()
+    length := row.body_bytes
     end = start + length
     if p.symbol.contains(needle) {
       padding = padding + gap
       bodies = bodies + length
-      lines = .append(layout_line(start, gap, length, p.symbol))
+      insns = insns + row.counts.instructions
+      lines = .append(layout_line(start, gap, length, row.counts.instructions, p.symbol))
     }
   }
-  lines.append(layout_line(-1, padding, bodies, "Total")).join("\n")
+  lines.append(layout_line(-1, padding, bodies, insns, "Total")).join("\n")
 }
 
-fn layout_line(start: Int, gap: Int, length: Int, name: String) String {
+fn layout_line(start: Int, gap: Int, length: Int, insns: Int, name: String) String {
   field := fn(n: Int, width: Int) { "${n}".pad_start(width, " ") }
   where := if start < 0 {
     " ".repeat(28)
   } else {
     "${field(start, 12)}  ${field(start % 16, 6)}  ${field(start % 64, 6)}"
   }
-  "${where}  ${field(gap, 9)}  ${field(length, 10)}  ${field(length / arm64.unit, 7)}  ${name}"
+  "${where}  ${field(gap, 9)}  ${field(length, 10)}  ${field(insns, 7)}  ${name}"
 }
 
 fn assembly(placed: Placed, selected: Vector<Row>, opts: Options) Result<String, String> {
   regions := collect row in selected {
     p := row.piece.unwrap()
     at := placed.starts[p.symbol].unwrap()
-    (at, placed.bytes.slice(at, at + p.bytes.len()))
+    (at, placed.bytes.slice(at, at + row.body_bytes))
   }
-  instructions := try disassemble.arm64(regions)
+  instructions := try case this_machine.system {
+    .MacOs => disassemble.arm64(regions),
+    .Linux => disassemble.linux(placed.bytes, regions, x64),
+  }
 
   if opts.view == .Pairs {
     return .Ok(
@@ -182,18 +204,36 @@ fn assembly(placed: Placed, selected: Vector<Row>, opts: Options) Result<String,
     for fixup in p.fixups {
       names[fixup.at] = fixup.symbol
     }
-    for n in 0..row.counts.instructions {
-      at := n * arm64.unit
+    offset := 0
+    for _ in 0..row.counts.instructions {
+      at := offset
+      offset = if x64 {
+        x64_length.next(p.bytes, at)
+      } else {
+        at + arm64.unit
+      }
       instruction := instructions[next]
       next = .inc()
-      if opts.view == .Calls
-        and !(instruction.starts_with("bl ")
+
+      // x86 fixups point at the trailing rel32, ARM fixups at the word.
+      key := if x64 {
+        offset - 4
+      } else {
+        at
+      }
+      call := if x64 {
+        instruction.starts_with("call ")
+          or instruction.starts_with("jmp ") and (names.has(key) or instruction == "jmp *%r11")
+      } else {
+        instruction.starts_with("bl ")
           or instruction.starts_with("blr ")
           or instruction == tail
-          or instruction.starts_with("b ") and names.has(at)) {
+          or instruction.starts_with("b ") and names.has(key)
+      }
+      if opts.view == .Calls and !call {
         continue
       }
-      note := names[at]
+      note := names[key]
         .map(fn(sym) {
           "  // ${sym}"
         })
@@ -249,12 +289,17 @@ pub fn render(program: LinkedProgram, opts: Options) Result<String, String> {
     pieces := all.functions.map(fn(row) { row.piece.unwrap() })
     data := all.data()
     data.positions = traces.positions(program.project_root, program.code.debug_files, pieces)
-    placed := try place_for(pieces, data, disassembly_target)
+    placed := try place_for(pieces, data, this_machine)
     if opts.view == .Layout {
-      return .Ok(layout(placed, pieces, opts.needle))
+      return .Ok(layout(placed, all.functions, opts.needle))
     }
     code := try assembly(placed, selected, opts)
-    parts = .append("// arm64 assembly (macOS)\n${code}")
+    system := if this_machine.system == .Linux {
+      "Linux"
+    } else {
+      "macOS"
+    }
+    parts = .append("// ${ir_counts.arch} assembly (${system})\n${code}")
   }
   .Ok(parts.join("\n\n"))
 }

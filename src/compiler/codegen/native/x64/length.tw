@@ -1,0 +1,76 @@
+//! Instruction boundaries for the subset emitted by encode.tw. Counting and
+//! layout need no external disassembler. Relative fixups never change length.
+
+pub fn next(bytes: Vector<Byte>, start: Int) Int {
+  i := start
+  op := bytes[i].to_int()
+  if op == 0x66 or op == 0xF0 or op == 0xF2 {
+    i = .inc()
+    op = bytes[i].to_int()
+  }
+  wide := op >= 0x48 and op <= 0x4F
+  if op >= 0x40 and op <= 0x4F {
+    i = .inc()
+    op = bytes[i].to_int()
+  }
+  i = .inc()
+  if op == 0x55 or op == 0x90 or op == 0x99 or op == 0xC3 or op == 0xC9 {
+    return i
+  }
+  if op == 0xC2 {
+    return i + 2
+  }
+  if op == 0xEB or op >= 0x70 and op < 0x80 {
+    return i + 1
+  }
+  if op == 0xB8 and wide {
+    return i + 8
+  }
+  if op == 0xB8 or op == 0x0D or op == 0x2D or op == 0x3D or op == 0xE8 or op == 0xE9 {
+    return i + 4
+  }
+  extra := 0
+  if op == 0x0F {
+    op = bytes[i].to_int()
+    i = .inc()
+    if op == 0x0B {
+      return i
+    }
+    if op == 0x84 or op == 0x85 {
+      return i + 4
+    }
+    if op == 0xBA or op == 0xC2 {
+      extra = 1
+    }
+  } else if op == 0x80 or op == 0x83 {
+    extra = 1
+  } else if op == 0x69 or op == 0x81 {
+    extra = 4
+  }
+
+  // ModR/M, optional SIB, then the displacement.
+  m := bytes[i].to_int()
+  i = .inc()
+  if m < 192 and (m & 7) == 4 {
+    i = .inc()
+  }
+  if m >= 64 and m < 128 {
+    extra = .inc()
+  }
+  if m >= 128 and m < 192 or m < 64 and (m & 7) == 5 {
+    extra = extra + 4
+  }
+  i + extra
+}
+
+// The encoder uses nop only to align the next function. Check opcodes
+// at instruction boundaries, since immediates may also end in 0x90.
+pub fn measure(bytes: Vector<Byte>) (Int, Int) {
+  n := 0
+  at := 0
+  for at < bytes.len() and bytes[at].to_int() != 0x90 {
+    at = next(bytes, at)
+    n = .inc()
+  }
+  (n, at)
+}
