@@ -88,7 +88,6 @@ MISTAKES = [
      r'TW_REFERENCE\(tw_failure, message\)', ''),
     ('the values of a channel are no reference', 'channels', 'twinkle.h',
      r'TW_REFERENCE\(tw_channel, values\)', ''),
-    ('values in a channel are no references', 'channels', 'twinkle_types.h', r'tw_ref: 1', 'tw_ref: 0'),
     ('a new ring is not cleared', 'channels', 'twinkle_tasks.c',
      r'\n  memset\(values->at, 0, [^;]*;', ''),
     ('a larger ring forgets where the values start', 'channels', 'twinkle_tasks.c',

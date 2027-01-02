@@ -45,15 +45,10 @@ LIMIT = 30
 NAMES = b'timeout\nothers go on 0\nothers go on 1\nothers go on 2\n40\n'
 
 # Name, what notices it (`suite` or a case), the file, a pattern that is there once, what comes in its place, and the
-# only system where it is one. wait_check.py has all others.
+# only system where it is one. The other faults in these files are injected in wait_check.py (with a system made up)
+# and output_check.py (about output), so only the one that shows on real sockets as they are copied stays here.
 MISTAKES = [
-    ('a write to nobody is a signal', 'suite', 'twinkle_output.c', r'\n  sigaction\(SIGPIPE, &action, 0\);', ''),
-    ('other programs get the sockets', 'names', 'twinkle_files.c', r'\n  if \(fd >= 0\) fcntl\(fd, F_SETFD, FD_CLOEXEC\);', ''),
-    ('other programs get the pipe of a name', 'names that nobody finds', 'twinkle_files.c', r'made && i < 2; i\+\+\) marked', 'made && i < 1; i++) marked'),
-    ('a slow name stops all tasks', 'names', 'twinkle_net.c', r'\n  numeric\.ai_flags \|= AI_NUMERICHOST;', ''),
     ('bytes are copied with the lock', 'suite', 'twinkle_net.c', r'use\(o\);\n( +bytes = copy = .*\n) +if \(!leave\(o\)\) \{', r'\1      if (false) {'),
-    ('a listener does not rest', 'too many files', 'twinkle_net.c', r'tw_rest\([^;]*;', '', 'linux'),
-    ('a socket takes the place of the output', 'no output', 'twinkle_output.c', r'open\("/dev/null", O_RDWR\) != fd', 'false'),
 ]
 # The same for Wasm: name, pattern and replacement in node_net.mjs, and the case that notices it if it is not the suite.
 MISTAKES_IN_JS = [
