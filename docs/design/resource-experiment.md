@@ -1,11 +1,13 @@
 # Transferring cleanup without moving values
 
-**Experimental baseline.** This report records the ordinary
+**Historical baseline.** This report records the ordinary
 Twinkle experiments and the [boot compiler trial](#boot-compiler-trial).
 The trial allows the compiler to infer that an ordinary helper consumes
 or replaces a caller's resource. The [current design direction](resources.md)
 asks what callers gain if ordinary arguments always borrow instead.
 The examples and measurements below remain evidence for comparison.
+The [follow-up](resource-comparison.md) tests restricted alternatives.
+References to untested restrictions below describe the earlier phase.
 
 **Starting hypothesis.** Give a confined acquisition one
 lexically registered cleanup action. Let trusted code transfer that action

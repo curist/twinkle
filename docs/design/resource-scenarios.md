@@ -11,6 +11,72 @@ is optional. Adapt the encoder to the candidate rules, change its API
 or keep low-level management manual. Use the result to assess clarity
 and practicality. Preserving the existing growth idiom is not a goal.
 
+## Decisions after the restricted trials
+
+Read the [recommendation](resources.md) and the [evidence and counterexamples](resource-comparison.md)
+alongside this matrix. These are design classifications, **not** claims
+that the drivers compile every example. The columns compare the proposed
+lexical model, the permissive design including its earlier slot library,
+and a provider-only design using ordinary callbacks and groups.
+
+* **A** automatic within the model. In the provider column this includes
+  normal value operations inside a callback.
+* **H** explicit handoff at a recognized boundary. In the permissive
+  column this can be an internal handoff selected by inference, invisible
+  in source.
+* **L** library-managed, including an API rewrite.
+* **M** explicitly manual. The binding, encoder or supervisor must own
+  the action and settle all outcomes as described [here](resource-providers.md#protocols-belong-with-the-provider).
+* **U** unsafe if attempted as stated. A safe interface must exclude it.
+* **R** deliberately rejected. **R+** buys a guarantee, **R~** costs
+  convenience, **R!** is a serious limitation, **R?** identifies a
+  possible missing primitive. For provider APIs rejection means the
+  interface withholds the operation. Ordinary Twinkle itself can still
+  express unsafe implementations.
+
+| Program | Lexical | Permissive | Provider | Decisive constraint or rewrite |
+| --- | --- | --- | --- | --- |
+| Scratch, file copy, partial opens, hash unnamed input, independent bytes | A | A | L | Nested callbacks cost indentation and change the target of `try`. |
+| Defer directory removal, then open database | A | A | L | Close before removal, including ordinary failure. |
+| Loop iteration, early return, failed `try`, break, continue, bare block | A | A | L | Use a callback per iteration in a library. Return a decision to the outer loop. |
+| Discard, acquire inside defer | A | A | L | Preserve ordinary discard errors and inner cleanup. |
+| Conditional work confined to one arm | A | A | L | Only the taken arm opens. |
+| Use a fresh arm result after exit | R~ | H | L | Choose arguments before opening, or add into a group. |
+| Prefix, slice, iterator, generic identity, record edit, selection, swap | A | A | A | Preserve dependency and registrations. Boot baseline rejects some swaps. |
+| Repeated elements in vectors or dictionaries, closure, cell, cycles | A | R~ | A | Checked aliases may escape. The permissive pass lacks general storage summaries. |
+| Rebind to another acquisition | A | A | L | Both retained until exit. Baseline compiler restricts slot switching. |
+| Match stored fresh result repeatedly or map its error | A | R~ | A | A provider may return a group member. Baseline boot pass restricts stored effects. |
+| Fresh delivery by registered opener including Result or Option | H | H | L | Only the provider owes partial failure cleanup. |
+| Ordinary return of borrowed argument or prefix | A | A | A | No lifetime extension or general live-result guarantee. |
+| Return a known dying view for later live use | R+ | R+ | L | Copy data. Library permits escape but subsequent checked access fails. |
+| Return a selected local, an owned prefix or forward recursively | R! | H | L | Acquire in a designated group or use the winner inside a callback. |
+| Return several fresh duties in a tuple | R~ | H | L | Open separately or issue one group. Distinct destinations needed for slot moves. |
+| Fresh or borrowed under one ordinary live-result API | R+ | R+ | L | Split APIs. A group can support the fresh case if both lifetimes are explicit. |
+| Select a validated winner and promptly release all losers | R? | H | L | Test a reviewed opener before adding general selection. Full negotiation unimplemented in the baseline. |
+| Close early by handle or consume through a helper | R+ | H | R+ | Permissive handoff requires exclusive authority, no conflicting deferred use. |
+| Deferred release invalidating delivery | R+ | R+ | R+ | No delivery of a known invalid winner. |
+| Resize with preserving or consuming failure, retry or fallback | R+ | H | L | Ordinary APIs must preserve inputs. Hide growth inside a stable writer. |
+| Callback closes caller's acquisition between reads | R+ | U | R+ | The earlier library demonstrated expiry. The boot baseline rejects indirect calls. |
+| Save a checked reader and call it after exit | A | R~ | A | Report expiry before load. Check retention separately from validity. |
+| Freely copy disposal authority, double take or alias a refilled slot | U | U | U | No model should expose this as safe. |
+| SQLite partial open, statement cache, column lifetime, fallible commit | L | L | L | Copy diagnostics and columns, pin cache users and report protocol errors. |
+| Accepted independent socket | H | H | L | Independence includes disposal. |
+| HTTP body, streaming completion, timeout, checkout and pool reuse | L | L | L | Keep terminal state and seal each lease before recycling. |
+| Dynamic collection genuinely owning members | L | L | L | Group creates fresh members. Collection aliases never own. |
+| C adoption, retained pointer or callback, worker publication | M | M | M | Review recipient, unregister, join, and drain on failure. |
+| Racing close, raw stale load, relying on cleanup after trap | U | U | U | Require synchronization or supervision outside this guarantee. |
+
+For the [API evolution matrix](resource-permissive.md#change-only-the-imported-module),
+compare definition diagnostics with the caller rejections and checked
+escapes [actually tested](resource-strict.md#definition-side-experiment).
+
+## Earlier prompts and controls
+
+The material below preserves questions and expectations from the first
+trials. The decision table above supersedes them where they differ,
+especially for conditional arm results, escaping checked readers and
+general handoffs.
+
 ## What should a caller be able to assume?
 
 These are proposed tests for the next comparison. The experimental

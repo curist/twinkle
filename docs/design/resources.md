@@ -1,260 +1,307 @@
 # Scoped resources
 
-**Scopes own resources. Values provide access.**
+**Recommendation for the next trial. Scopes own resources. Values provide access.**
+Today [Buffer](buffer.md) remains manual. Only [defer](../spec.md#defer)
+and the ordinary Twinkle examples linked below work without an experiment.
+This branch leaves production behavior unchanged.
 
-The design goal is local reasoning. A reader should be able to tell from
-a function and its visible APIs what the function acquires, when cleanup
-runs, and which operations can end access. In particular, passing a handle
-to an ordinary function should leave the caller free to use it afterwards.
+## For a Twinkle programmer
 
-This is a **direction to investigate**. Today [buffers](buffer.md) require
-manual cleanup and the [specification](../spec.md#defer) defines `defer`.
-The [experiments](resource-experiment.md) tested a more permissive model.
-They establish what the compiler can do. We are reconsidering how much
-of it a Twinkle programmer should have to understand.
+A successful call to a scoped opener puts cleanup in the block where you
+called it. On the way out, the block works backwards through openings and
+`defer`s. Copy a handle, put it in a record, pass it to a helper, or
+rebind the variable as often as you like. None of that changes the list.
+An ordinary call cannot close a live handle you gave it. It can keep a
+copy, change shared bytes or advance a cursor. A copy kept past the block
+expires. A checked read then fails. Return independent data when you need
+it later. Use a smaller block when you want earlier cleanup.
+
+Here `scoped` is an **illustrative dedicated provider module**. Only its
+openers acquire for the caller. Its handles have no public `free`.
+
+```tw
+fn copy(src: String, dst: String) Void!FsError {
+  input := try scoped.read_buffer(src)
+  try files.write_buffer(dst, input)
+  .Ok
+}
+
+fn hashes(paths: Vector<String>) Vector<Int>!FsError {
+  out: Vector<Int> = []
+  for path in paths {
+    out = .append(hash(try scoped.read_buffer(path)))
+  }
+  .Ok(out)
+}
+```
+
+In `copy`, a failed read leaves nothing for this function to close. A
+failed write still releases the input. In `hashes`, even the unnamed
+input lasts to iteration exit. The copied hash survives. An existing
+manual counterpart must still write `defer input.free()`.
 
 ## Why limit ordinary calls?
-
-Consider a function that uses the same managed buffer twice.
 
 ```tw
 inspect(b)
 write_output(b)
 ```
 
-Under the proposed rule, both functions borrow. Neither may release the
-caller's allocation, replace it behind the caller's back or pass that
-power to another function. A reader can reason about the second call
-without tracing the implementation of the first.
+Fix the identity of the **value** passed on the first line. On normal
+return, if it was live it remains live, including its existing managed
+windows. This applies even to aliases the callee found elsewhere. It
+says nothing about a second evaluation of `cell.get()`, successful I/O,
+unchanged contents or the lifetime of an arbitrary result of `inspect`.
 
-The [cross-module experiment](resource-experiment.md#a-signature-preserving-edit)
-shows why this matters. Changing an imported helper from returning a
-prefix to growing the buffer changed which callers were safe. Its type
-stayed the same. The experimental compiler found the affected caller.
-Under the restricted proposal, the first diagnostic should be at the
-helper that broke its borrowing promise. Changing the caller's lifetime
-would require a visible change of API.
+This is a stronger rule than leaving the caller's cleanup entry alone.
+A provider that frees storage and leaves a pending no-op destructor, or
+invalidates old windows on growth, violates it. Detecting that failure
+with a token would still break the promise. It is weaker than prohibiting
+retention. The callee can save a reader in a cell. Users who require
+confidentiality or no retention need another API.
 
-This is the same kind of trade Twinkle makes with
-[rebinding](immutability.md) and [closed contracts](contracts.md).
-Giving up an implementation freedom lets a reader rule out a behavior
-without searching the rest of the program. Here the promise concerns
-lifetime. A borrowed buffer can still expose writes to its bytes, and a
-network connection can still fail.
+The [permissive trial](resource-experiment.md#a-signature-preserving-edit)
+accepts an implementation edit that changes a borrow to replacement, then
+rejects a caller. The [additional edits](resource-permissive.md) show
+that even disposal passes when the caller stops using the input. That
+makes the meaning of a call depend on the implementation and sometimes
+on its continuation. We prefer to lose that implementation freedom.
+Reject the disposal **inside the helper**, including when nobody currently
+uses the argument again.
 
-## The smallest rules to try
+### What makes this enforceable?
 
-| Rule | What a reader can stop tracking |
-| --- | --- |
-| **Acquire** registers one cleanup action in the nearest block. | Which variable happens to hold the last copy. |
-| Copying, passing, projecting and rebinding values leave registrations alone. | Whether a record, collection or closure silently acquired a destructor. |
-| Ordinary arguments borrow for the call. | Whether a helper's implementation consumes an argument on some path. |
-| **Transfer** is confined to recognizable boundaries. Start with returning a local acquisition from a factory. | Whether an arbitrary call, assignment or pattern match moved the duty to clean up. |
-| **Release** runs the action once and ends access. Scope exit is the default. | Whether an optimizer, the GC or the last use determines cleanup time. |
+Start with a whole managed program on one task. Only reviewed providers
+can manufacture handles, perform raw operations or run finalizers.
+A managed module may import other checked modules and the managed faces
+of reviewed providers. Check definitions, initializers, generated calls,
+closures and function values transitively. Reject exposing manual
+primitives, spawning tasks, unreviewed externs or passing an unverified
+callback into this graph. An unrestricted application calling into this
+code does not inherit its guarantee. A provider's private manual code
+is part of the trusted base. An arbitrary module with an opaque export
+does not qualify.
 
-Start with resources confined to one task. These examples illustrate
-proposed managed behavior. With today's manual buffer API the acquiring
-block still needs `defer b.free()`.
+Under these conditions the only authority to end a managed lifetime
+is in an inaccessible exit action on the synchronous stack. While a
+callee runs, it cannot pop the caller's block. Its nested actions own
+distinct acquisitions. The same argument applies recursively to an
+indirect call, a capability record or a callback reached through a global.
+No public close, replace, lease return, slot, cancel closure or raw
+address can provide a second path. Even giving a separate close key
+only to the original caller fails this test.
 
 ```tw
-b := buffer.new(64)
-prefix := b.truncate(8)
-parts := [b, prefix, b]
-inspect(parts[1])
-b.to_bytes()
+saved.set(fn() { key.close() })
+inspect(b)    // could invoke saved.get()()
 ```
 
-The block owes one release of the full allocation after the byte copy.
-The vector holds handles. Copying it, dropping it or keeping it reachable
-cannot change that release time. A later use of an escaped handle still
-needs a safety rule.
+For this reason **omit explicit early release and consuming arguments**
+in managed code. A name such as `close` cannot confine the effect to its
+direct caller. For prompt release use a block or a scoped callback.
+For a fallible protocol use explicit operations on protocol state and a
+separate infallible fallback. A helper may finish a transaction if given
+that capability. It may never revoke a managed memory lease. APIs needing
+revocation must stay outside this guarantee or keep that authority private.
+
+The [strict driver](resource-strict.md) tests a small closed fixture,
+not this entire enforcement boundary. In particular today's opaque
+types hide fields but cannot prevent cross-task publication or raw memory
+corruption elsewhere in the process.
+
+## How a call acquires
+
+Reserve **direct calls to a closed set of reviewed definitions**. Publish
+that set in the visible API, grouped in an acquisition-only module. For
+the first trial require qualified direct calls, disallow renaming or
+destructuring these operations, shadowing the qualifier, method sugar,
+implicit contract dispatch and conversion to an ordinary function value. Resolve by declaration
+identity and reject lookalike modules in that reserved namespace. These
+are proposed import restrictions for the trial. The fixtures use a
+registry and do not enforce the proposed spelling. No keyword is needed.
+
+| Surface | Meaning |
+| --- | --- |
+| `scoped.buffer(n)` | One independent fresh lifetime on normal delivery. |
+| `scoped.read_buffer(path)` | One on `.Ok`, none on `.Err`. Likewise for `.Some` and `.None`. |
+| `prefix(b, n)`, `identity(b)`, `lookup(k)` | No caller cleanup. A result may be a checked alias. Only a documented dependency such as prefix promises which live input it follows. |
+| `g.add(n)` | Allocates inside a specific library group. The group already has a lifetime. No new entry in the caller's block. |
+
+Two ordinary functions of type `fn(Buffer) Buffer` cannot differ in
+whether they impose cleanup on the caller. A different type for a
+managed buffer separates it from today's raw Buffer. Opacity alone
+cannot distinguish opening from slicing the same type. A method-shape
+[contract](contracts.md) cannot establish freshness or independent
+disposal either. Naming alone fails through imports and function values.
+Body inference can discover the difference too late for a reader. An
+explicit public factory declaration could scale beyond a closed list,
+but needs interface rules, verification and the same defense against
+erasure. Defer that extension. Pass ordinary configuration or a function
+that builds a request when the choice of opener must be dynamic.
+
+A provider owns partial construction and any failure cleanup. It delivers
+a fresh, independently disposable identity, with its complete disposal
+value available privately even for a short visible extent. No user code
+runs between success and registration. A direct forwarding factory like
+the one tested by the strict driver can be treated as a registry alias
+if it does exactly that call. It needs no local registration to detach.
+Do not yet generalize this to arbitrary returns of locals, mixed paths,
+multiple outputs or recursive forwarding.
+
+```tw
+stored := scoped.read_buffer(path)
+a := try stored
+b := try identity(stored)
+parts := [a, b, a]
+```
+
+Register at the call, even for `_ := scoped.read_buffer(path)`. No action
+at a match, projection, `try`, `map_err` or generic identity. Existing
+[discard rules](../spec.md#710-value-discarding) still apply. An ignored
+success still costs storage. Assigning `stored` again leaves the original
+registration in place.
 
 ## One scope-exit mechanism
 
-Interleave implicit cleanup with explicit [`defer`](defer.md) in the same
-block. Walk registrations in reverse order after evaluating the outgoing
-value. Cover fallthrough, `return`, failed `try`, `continue` and `break`.
-Each iteration cleans up its own acquisitions. A deferred block runs its
-own cleanup before the next outer action. Traps and process exit carry
-no unwinding guarantee.
+Use source blocks, including a bare block, function body, module
+initialization, each branch or match arm (even an expression arm), each
+loop body iteration and execution of a deferred expression. For repeated
+loop tests give each evaluation a temporary scope. Evaluate a loop's
+iterable once in the enclosing block. A short-circuit right operand
+gets its own conditional scope. These last choices need frontend tests.
+Compiler-generated branches such as the expansion of `try` never shorten
+the source lifetime. Register in actual evaluation order after successful
+delivery. Evaluate the outgoing value first. Unwind exited blocks inside
+out, reversing registrations within each. Preserve existing `defer`
+capture by value, transfer restrictions inside deferred code, and
+top-level `try` handling.
 
 ```tw
-a := buffer.new(8)
+a := scoped.buffer(8)
 defer inspect(a)
-a = buffer.new(16)
+a = scoped.buffer(16)
+defer inspect(scoped.buffer(1))
 ```
 
-There are two acquisitions. Release the second, inspect the first, then
-release the first. The explicit defer captured the original handle.
-Rebinding, inlining and last use do not change the order. Swapping two
-local handles should likewise leave both cleanup actions in place.
+Acquire and inspect the scratch byte during exit, release it, release
+the second allocation, inspect the first and finally release the first.
+The same order applies on `return` and failed `try`. A `continue` or
+`break` unwinds just the scopes left by that jump. A pending cleanup
+can keep a recursive frame, as for explicit `defer`. Traps, abrupt
+task failure and `proc.exit` carry no unwinding guarantee. A trap in
+one action can skip the rest. Exactly once means one disposal invocation
+per successful acquisition on completed, unwinding paths. A failing OS
+close does not become a successful one by running it exactly once.
 
-This rule can retain temporary storage longer than necessary. Try a
-smaller lexical block first. If an algorithm needs prompt replacement
-across iterations, compare an explicit operation, a provider abstraction
-and manual management before adding a general rule for assignment.
+**Conditional acquisition is the sharp edge.** This deliberately revises
+the earlier catalogue's promotion of arm results.
 
-## Where responsibility may cross a boundary
+```tw
+bad := if flag { scoped.buffer(8) } else { scoped.buffer(16) }
+good := scoped.buffer(if flag { 8 } else { 16 })
+chosen := if flag { good } else { other }
+```
 
-Start with a synchronous borrow and a factory result. They solve different
-problems even when both expressions have type `Buffer`.
-
-| Example | Proposed responsibility |
-| --- | --- |
-| `b.truncate(n)` or a helper that returns a prefix of its argument | The original scope keeps its action. The result depends on the input. |
-| A factory returns a buffer acquired in its own body | The receiving scope gets the action. Failure before delivery leaves cleanup in the factory. |
-| A factory returns a successful `Result` containing a fresh buffer | Try registering at call completion on success, including when the result is ignored. Matching later only reads the value. |
-| A function returns a view into its own dying local allocation | Reject the escape. A view alone cannot move cleanup. |
-| A function sometimes returns its argument and sometimes a new acquisition | Start with separate APIs. A caller needs to know which lifetime applies. |
-
-A transfer preserves the original disposal value. Reserve the outgoing
-action, run remaining local defers, then deliver the result. A deferred
-inspection can still read it. A deferred release would invalidate it
-before delivery and should be rejected.
-
-**Open design question.** How can a caller recognize a factory result
-without reading the factory body? Compare a small closed set of provider
-operations with a visible declaration for user-defined factories. Try
-direct results before adding wrapped or multiple results. No syntax or
-`Resource` contract has been chosen.
-
-Start by excluding ordinary consuming parameters. If early release,
-replacement or an unconditional handoff to C is needed, make the boundary
-recognizable to the caller. For example, a well-defined provider operation
-could end a lease. Merely naming an ordinary function `close` grants no
-such permission. Review whether the benefit justifies each exception.
-
-## What inference should prove
-
-Use inference to follow dependencies, catch definite misuse and remove
-unnecessary checks. A generic identity function can preserve the origin
-of its argument. A helper that returns an independent byte vector can
-end the dependency. An inferred relationship should respect the public
-borrowing promise across specialization and module changes.
-
-The [boot trial](resource-experiment.md#boot-compiler-trial) also inferred
-consumption, field replacement and [different duties on failure](resource-experiment.md#fallible-resize).
-Keep these as a comparison. They are useful evidence for what a reviewed
-provider may need to describe. They do not justify making every ordinary
-call a possible transfer.
-
-In particular, a preserving resize lets the caller retry after an error,
-while a consuming resize can return the same error after releasing the
-input. Under the restricted proposal, a preparation helper can borrow
-the original and return a fresh candidate. The caller decides whether to
-commit. An API that consumes even on failure belongs at an explicit
-boundary or inside a manual wrapper.
+Diagnose the first expression because either returned handle dies in its
+arm. The second opens once in the surrounding block. The third just
+selects existing handles. If the arms genuinely need different openers,
+do the work there, pass a request to a common provider, or use a group.
+Moving a call across braces can change its lifetime. Introducing a
+temporary in the same block cannot.
 
 ## Access after release
 
-A GC-managed validity token can remain reachable through aliases after
-the scope has released the underlying storage. Test this division of work.
-
-| What the compiler knows | Candidate behavior |
+| Evidence at access | Rule |
 | --- | --- |
-| Definitely live throughout the operation | Allow access. Elide the check only with a proof. |
-| Possibly expired | Check the shared token before touching storage, provided the whole operation is protected. |
-| Definitely expired | Diagnose the use at compile time. |
+| Fresh in a still-active scope, or a proven projection of it | A compiler may remove the lifetime check if the proof covers the entire operation. |
+| Could be expired, including an ordinary result, cell read or escaping closure | Check before touching storage. Use a fallible provider API for stale access, such as `first() Int?`. An infallible accessor must trap before loading. |
+| Obviously dead local returned directly, its known view, or a known dead dereference | Diagnose locally before optimization. Permit an explicit liveness probe. |
 
-Every acquisition needs fresh validity state even if an address is
-reused. A token conveys no disposal authority. Today's
-[`Buffer.frees`](../../boot/stdlib/buffer.tw) protects repeated frees.
-Extending it to checked access would require carrying the state through
-windows, slices and iterators too. Bounds and initialization are separate
-questions.
+Make mandatory diagnostics a small specified set of source patterns.
+More ambitious origin proofs should produce lint or optimization, never
+change the meaning or acceptance of callers based on imported bodies.
+The trial's direct-result check is incomplete. **Ordinary handle results
+have no general live-on-return guarantee.** Hiding a local in a helper
+or container can return a checked but already expired success. An edit
+can therefore break a caller relying on an undocumented result lifetime,
+even though its input and cleanup list are protected. Reject all escapes
+only if prepared to track origins through arbitrary containers, cells and
+higher-order calls, or forbid useful cases wholesale. Prefer the check
+and a distinct fresh API when liveness on delivery matters.
 
-An ordinary borrow must not gain a way to invalidate the input through
-a captured alias, callback or indirect call. Test these cases before
-promising that a call preserves access. Start by rejecting unknown escapes
-that could bypass the token. Compare rejection with checked non-owning
-handles for stored aliases. A token can catch a stale read. It cannot
-recover an obligation lost by a bad handoff.
-
-A check before a callback or concurrent operation is insufficient if
-release can occur before the actual load. Require confinement or provider
-synchronization for the entire access. Raw addresses and retained native
-pointers stay outside the checked subset.
+Issue fresh GC state per lifetime, even at a reused address. Invalidate
+before free. Carry it through prefixes, views, slices, iterators and
+bulk operations. [Today's views](../../boot/stdlib/buffer/u8view.tw)
+carry raw offsets, and [Buffer.frees](../../boot/stdlib/buffer.tw)
+guards repeated free only. Separate bounds, arithmetic overflow and
+initialization checks remain necessary. No check justifies retaining
+a raw pointer over reentry. Resolve again or prevent reentry for the
+whole access. A provider that relocates storage must preserve every
+promised public view.
 
 ## Language, provider and manual code
 
-| Layer | Responsibility |
-| --- | --- |
-| Language | Lexical order, ordinary borrowing, value copying and the few permitted transfer boundaries. |
-| Provider | Define acquisition and disposal, protect access, document invalidation and handle failures. Keep decisions such as commit versus rollback explicit. |
-| Explicitly manual code | Manage storage, publication, callbacks or foreign protocols whose lifetimes cannot be expressed cleanly under these rules. Document who releases on every supported exit. |
+* **Language** supplies lexical order, the closed set of deliveries,
+  the restriction on ordinary calls and ordinary copying. There is no
+  destruction by reachability, assignment or structural recursion.
+* **Compiler** can emit a private snapshot and `defer finish(result)`
+  where the finisher tests the existing tag. This can retain an error
+  payload unnecessarily. A conditional local or specialized exit edge
+  may avoid it. Preserve source scopes before
+  [lowering](../../boot/compiler/lower_core.tw) flattens bare blocks.
+  Insert before [defer elimination](../../boot/compiler/opt/defer_elim.tw),
+  inlining, dead-code and tail-call decisions. A discarded acquisition
+  is effectful. Keep spans for both ends of an escape diagnostic.
+  Cache validated interfaces and the registry version. Recheck changed
+  definitions, including unused bodies before specialization. No
+  body-derived ownership summary is needed by an ordinary importer.
+* **Providers** hide all raw state, enforce checked access and the
+  lifetime promise even in callbacks, and handle partial construction,
+  failed disposal and protocol decisions. [Provider examples](resource-providers.md)
+  include transactions, leases, streaming and native libraries.
+* **Manual modules** own every release, retained pointer, callback and
+  publication protocol they initiate. Keep raw Buffer, C FFI, unreviewed
+  host functions and worker handoffs behind an audited boundary. Imported
+  raw operations or escape of authority invalidate the managed guarantee.
+  The proposed `Returned<T>` and `RoundTrip<T>` on the `c-libraries`
+  branch describe value direction. Neither decides adoption or who
+  releases on error. Never infer that from pointer equality.
 
-For example, [SQLite open](../../examples/sqlite/sqlite.tw) can return
-an error with a live connection. The binding must copy the diagnostic
-before closing it. [HTTP replies](../../boot/stdlib/http/client.tw) can
-share a terminal state across escaping closures. The provider can coordinate
-completion, failure and close. Neither case requires the language to
-recursively dispose ordinary records.
-
-[Current C declarations](../calling-c.md) use `out`. The `c-libraries`
-branch proposes `Returned<T>` and `RoundTrip<T>` for data flow. Direction
-alone says nothing about adoption, replacement or release. Keep unreviewed
-C calls manual. A managed handoff to C would need to end Twinkle access
-before entry and assign the release duty to the recipient.
+Origins become necessary for selecting **which existing action** to
+remove, move or replace, or promising a result depends on a particular
+input. They are unnecessary for registering fresh deliveries and leaving
+every registration untouched. [Earlier slots](resource-experiment.md)
+handle moves but need a correct association. Armed bits and generations
+did not repair a copied slot targeting the wrong allocation.
 
 ## WasmBuf as a rewrite exercise
 
-The [Wasm encoder](../../boot/compiler/codegen/wasm.tw) was written for
-manual memory management. **Design the rules for everyday code first.
-Then see how naturally the encoder can be rewritten under those rules.**
-Keeping the current implementation manual is an acceptable outcome.
-Neither migration nor source compatibility is a condition for adopting
-a resource model.
+The [current reserve](../../boot/compiler/codegen/wasm.tw) can invalidate
+the caller's saved record. Keep it manual. The [writer experiment](resource-providers.md)
+offers a sequential alternative when shared identity is acceptable.
 
-The useful question is what a reader can tell from this update.
-
-```tw
-w = w.reserve_wasm_buf(extra)
-```
-
-Today the helper sometimes returns the input and sometimes allocates,
-copies and frees its backing. A saved record retains the original handle.
-Under ordinary borrowing, that call cannot silently invalidate it.
-Try changing the API or the algorithm.
-
-| Rewrite to compare | What to look for |
+| Strategy | Consequence |
 | --- | --- |
-| Prepare growth while borrowing the old buffer, then let the caller commit | Can the reader identify the invalidation point and see why retry is safe? Does the commit need special language support? |
-| Use an opaque writer with stable identity | Can the provider manage its own storage and return independent bytes? Document whether saved writer handles see growth and when old windows expire. This changes the semantics of saved record copies. |
-| Keep the low-level writer manual behind a small API | Can clients use lexical cleanup while allocation, growth and publication remain explicit inside the encoder? |
-| Retain the permissive inferred replacement prototype as a baseline | How much ceremony does it save, and which lifetime changes can a reader discover only by following the implementation? |
+| Infer replacement | Preserve `w = .grow(n)` and bounded backing, but callers need field, alias and failure summaries. |
+| Explicit replacement | Visible at the commit, yet an ordinary helper could hide that commit. Requires noncopyable authority or association checks. |
+| Prepare, then commit | Preparation failure permits retry. A borrowed old buffer plus a fresh candidate does not by itself authorize release or move the candidate out of an iteration. Use internally in a provider. |
+| Shared append-only writer | Saved aliases see a common cursor. Fixed prefixes resolve against current storage. Return independent bytes. |
+| Persistent byte chunks or size pass then one allocation | Preserve snapshots or avoid growth. Expect additional traversal, chunk retention or copying. Neither measured here. |
+| Manual encoder | Preserve today's private algorithm and zero-copy truncated result with an explicit duty on the recipient. Audit every error path. |
 
-For example, a caller-controlled rewrite might look like this. The
-operations are hypothetical. In particular, the spelling of `replace`
-does not grant an ordinary function permission to consume.
-
-```tw
-if w.len == w.buf.len() {
-  next := try prepare_growth(w.buf, w.len)
-  w.buf = replace(w.buf, next)
-}
-w.buf.set_byte(w.len, byte)
-w.len = .inc()
-```
-
-Here `prepare_growth` borrows the old buffer and returns a fresh, copied
-allocation. The old buffer survives preparation failure. Only the proposed
-commit may invalidate old views. Ask whether making that point visible
-earns the cost of adding a replacement operation. If the need is specific
-to the encoder, a manual writer behind a small API may be simpler.
-
-Compare readable call sites, saved aliases, peak live backing storage,
-output bytes and cleanup on failure. Include loops and finishing with a
-truncated buffer versus an independent vector. Treat [worker publication](resource-experiment.md#workers)
-separately. Even a pleasant sequential rewrite may leave that path manual.
-The [existing comparison](resource-experiment.md#what-ran-and-what-it-showed)
-covers byte primitives and a miniature, not a production rewrite.
+[Worker publication](resource-experiment.md#workers) through `parts.runs`
+still needs a surviving owner, synchronized publication, quiescence and
+failure recovery. No sequential result establishes those properties.
 
 ## Next decision
 
-Use the [scenario catalogue](resource-scenarios.md) to compare ordinary
-borrowing with the permissive prototype. Start with file copying, nested
-cleanup, borrowed views, a factory and a changed helper implementation.
-For each restriction, name what a programmer can stop checking and show
-the cost of rewriting a program it excludes. Keep a restriction when the
-local guarantee is worth that cost. Look for an additional primitive only
-when several unrelated everyday programs expose the same gap.
+Read the [comparison and review](resource-comparison.md) and
+[scenario catalogue](resource-scenarios.md). Next test a source-aware
+closed opener for a real fallible file read against a callback-only API.
+Preserve arm and loop scopes without overlay text edits. Check indirect
+erasure through imports and generics, actual diagnostics with spans,
+unchanged acceptance across optimization and release order on both
+backends. If callbacks suffice, the closed registry itself may be
+unnecessary. If independent user factories repeatedly need to select
+a negotiated winner, test a visible factory interface against a provider
+that publishes only on success before considering general transfer.
