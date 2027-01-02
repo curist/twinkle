@@ -1,0 +1,6 @@
+[project]
+name = "destinations"
+entries = ["main.tw", "native.tw", "manual.tw"]
+
+[c]
+libraries = ["sqlite3"]

@@ -1,0 +1,36 @@
+use @std.buffer
+use @std.buffer.{Buffer}
+
+use .scope.{Scope}
+
+pub opaque type Page = .{ raw: Cell<Buffer?> }
+
+pub fn log(events: Cell<String>, event: String) Void {
+  events.update(fn(s) { s + event + " " })
+}
+
+pub fn allocate(s: Scope, n: Int, events: Cell<String>) Page!String {
+  if !s.accepts() {
+    return .Err("sealed")
+  }
+  if n < 1 or n > 255 {
+    return .Err("size")
+  }
+  b := buffer.new(n)
+  b.set_byte(0, n)
+  log(events, "+${n}")
+  p := Page.{ raw: Cell.new(.Some(b)) }
+  _ := s
+    .on_exit(fn() Void {
+      p.raw.set(.None)
+      b.free()
+      log(events, "-${n}")
+    })
+    .unwrap()
+  .Ok(p)
+}
+
+pub fn read(p: Page) Int? {
+  b := try p.raw.get()
+  .Some(b.get_u8(0).to_int())
+}

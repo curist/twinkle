@@ -1,0 +1,38 @@
+// Negative control for ordering. sqlite3_close (not close_v2) leaves
+// a busy connection open. Settle both duties manually after the refusal.
+extern "c" c from "sqlite3.h" {
+  type Connection from "sqlite3"
+  type Statement from "sqlite3_stmt"
+  fn open(path: String, out db: Connection?) Int from "sqlite3_open"
+  fn close(db: Connection) Int from "sqlite3_close"
+  fn prepare(
+    db: Connection,
+    sql: String,
+    length: CInt,
+    out stmt: Statement?,
+    out tail: String?,
+  ) Int from "sqlite3_prepare_v2"
+  fn finalize(stmt: Statement) Int from "sqlite3_finalize"
+}
+
+(code, opened) := c.open(":memory:")
+conn := opened.unwrap()
+if code != 0 {
+  _ := conn.close()
+  error("open failed")
+}
+(prepared, found, _) := conn.prepare("select 1", -1)
+if prepared != 0 or found.is_none() {
+  _ := conn.close()
+  error("prepare failed")
+}
+busy := conn.close()
+if busy != 5 {
+  error("expected SQLITE_BUSY")
+}
+finalized := found.unwrap().finalize()
+closed := conn.close()
+if finalized != 0 or closed != 0 {
+  error("cleanup")
+}
+println("close=${busy} finalize=${finalized} retry=${closed}")

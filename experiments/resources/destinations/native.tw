@@ -1,0 +1,135 @@
+use @std.fs
+
+use .db
+use .db.{Database, Query}
+use .scope
+use .scope.{Scope}
+
+fn check(ok: Bool, what: String) {
+  if !ok {
+    error(what)
+  }
+}
+
+fn expect(t: Cell<String>, expected: String) {
+  check(t.get() == expected, t.get())
+  println(t.get())
+  t.set("")
+}
+
+fn rejected<T>(result: Result<T, String>, reason: String) {
+  case result {
+    .Err(e) => check(e == reason, e),
+    .Ok(_) => error("expected ${reason}"),
+  }
+}
+
+fn first(q: Query) String!String {
+  (try q.next()).ok_or("missing row")
+}
+
+fn factory(s: Scope, t: Cell<String>) Database!String {
+  db.connect(s, ":memory:", t)
+}
+
+fn exercise(s: Scope, t: Cell<String>) (Database, Query, String)!String {
+  d := try factory(s, t)
+  q := try d.prepare(s, "select 'first' union all select 'second'")
+  text := try first(q)
+  check(try first(q) == "second", "next row")
+  check((try q.next()).is_none(), "complete")
+  check((try q.next()).is_none(), "no restart")
+  rejected(d.prepare(s, "select 1; select 2"), "expected one statement")
+  rejected(d.prepare(s, ""), "empty SQL")
+  .Ok((d, q, text))
+}
+
+fn validated(s: Scope, t: Cell<String>, fail: Bool) Database!String {
+  s.attempt(fn(child) Database!String {
+    d := try factory(child, t)
+    rejected(d.prepare(s, "select 1"), "wrong destination")
+    name := try d.with_query("select 'candidate'", first)
+    if fail or name != "candidate" {
+      return .Err("rejected")
+    }
+    .Ok(d)
+  })
+}
+
+fn test_open_error(t: Cell<String>) Void!String {
+  dir := try fs.make_temp_dir().map_err(fn(e) { e.to_string() })
+  defer fs.remove_all(dir)
+  scope.run(fn(s) {
+    case db.connect(s, "${dir}/missing/file", t) {
+      .Err(e) => check(!e.is_empty(), "copied diagnostic"),
+      .Ok(_) => error("opened nonexistent parent"),
+    }
+    expect(t, "open-error close ")
+  })
+  .Ok
+}
+
+t := Cell.new("")
+try test_open_error(t)
+(d, q, text) := scope.run(fn(s) { exercise(s, t) }).unwrap()
+expect(t, "open prepare reject-tail finalize close ")
+check(text == "first", "copy after next row and close")
+rejected(q.next(), "expired query")
+rejected(d.with_query("select 'late'", first), "expired database")
+
+bad := scope.run(fn(s) String!String {
+  conn := try factory(s, t)
+  _ := try conn.prepare(s, "select 1")
+  _ := try conn.prepare(s, "select from")
+  .Ok("unexpected")
+})
+check(bad.is_err(), "bad SQL")
+expect(t, "open prepare finalize close ")
+
+scope.run(fn(s) {
+  rejected(validated(s, t, true), "rejected")
+  expect(t, "open prepare finalize close ")
+  conn := validated(s, t, false).unwrap()
+  rejected(conn.prepare(s, "select 1"), "wrong destination")
+  escaped := conn
+    .with_query(
+      "select 'ok'",
+      fn(x) Query!String {
+        .Ok(x)
+      },
+    )
+    .unwrap()
+  rejected(escaped.next(), "expired query")
+  check(conn.with_query("select 'ok'", first).unwrap() == "ok", "winner")
+  expect(t, "open prepare finalize prepare finalize prepare finalize ")
+})
+expect(t, "close ")
+
+// SQLite reports arithmetic overflow on step and again at finalize.
+scope.run(fn(s) {
+  conn := factory(s, t).unwrap()
+  rejected(conn.with_query("select abs(-9223372036854775808)", first), "step 1")
+  check(conn.with_query("select 'still live'", first).unwrap() == "still live", "after failure")
+})
+expect(t, "open prepare finalize-error prepare finalize close ")
+
+// A distinct, younger scope is safe here, but equality alone cannot tell.
+scope.run(fn(s) {
+  conn := factory(s, t).unwrap()
+  scope.run(fn(inner) { rejected(conn.prepare(inner, "select 1"), "wrong destination") })
+})
+expect(t, "open close ")
+
+scope.run(fn(s) {
+  conn := factory(s, t).unwrap()
+  blob: Vector<Byte> = [65, 0, 66]
+  check(conn.hex(blob, false, false).unwrap() == "410042", "copy")
+  expect(t, "open prepare copy free step finalize ")
+  check(conn.hex(blob, true, false).unwrap() == "410042", "retained")
+  expect(t, "prepare pin step finalize free ")
+  rejected(conn.hex(blob, false, true), "bind 25")
+  expect(t, "prepare copy free finalize ")
+  rejected(conn.hex(blob, true, true), "bind 25")
+  expect(t, "prepare pin finalize free ")
+})
+expect(t, "close ")

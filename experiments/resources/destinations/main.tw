@@ -1,0 +1,145 @@
+use .scope
+use .scope.{Scope}
+use .scratch.{Page, allocate, log}
+
+fn check(ok: Bool, what: String) {
+  if !ok {
+    error(what)
+  }
+}
+
+fn expect(events: Cell<String>, expected: String) {
+  check(events.get() == expected, events.get())
+  println(events.get())
+  events.set("")
+}
+
+fn pair(s: Scope, make: fn(Scope, Int) Page!String) (Page, Page)!String {
+  a := try make(s, 1)
+  try s.on_exit(fn() { check(a.read() == .Some(1), "sealed but still live") })
+  b := try make(s, 2)
+  .Ok((a, b))
+}
+
+fn build(s: Scope, events: Cell<String>) Page!String {
+  a := try allocate(s, 3, events)
+  defer log(events, "defer")
+  try s.on_exit(fn() Void {
+    log(events, "hook")
+    check(a.read() == .Some(3), "read at exit")
+    case allocate(s, 9, events) {
+      .Err(e) => check(e == "sealed", "sealed during drain"),
+      .Ok(_) => error("reopened"),
+    }
+  })
+  _ := try allocate(s, 4, events)
+  .Ok(a)
+}
+
+fn choose(s: Scope, events: Cell<String>, saved: Cell<Vector<Page>>, winner: Int) Page!String {
+  for i in 5..8 {
+    result := s.attempt(fn(child) Page!String {
+      p := try allocate(child, i, events)
+      saved.update(fn(old) { old.append(p) })
+      if i != winner {
+        return .Err("retry")
+      }
+      .Ok(p)
+    })
+    case result {
+      .Ok(p) => return .Ok(p),
+      .Err("retry") => continue,
+      .Err(e) => return .Err(e),
+    }
+  }
+  .Err("no winner")
+}
+
+events := Cell.new("")
+stale := scope.run(fn(s) {
+  (a, b) := pair(s, fn(dest, n) { allocate(dest, n, events) }).unwrap()
+  check(a.read() == .Some(1) and b.read() == .Some(2), "returned pair")
+  log(events, "use")
+  s
+})
+check(!stale.accepts(), "retained scope")
+check(build(stale, events).is_err(), "allocation after exit")
+expect(events, "+1 +2 use -2 -1 ")
+
+page := scope.run(fn(s) {
+  p := build(s, events).unwrap()
+  log(events, "caller")
+  p
+})
+check(page.read().is_none(), "expired")
+expect(events, "+3 +4 defer caller -4 hook -3 ")
+
+for winner in [7, 0] {
+  saved: Cell<Vector<Page>> = Cell.new([])
+  scope.run(fn(s) {
+    _ := allocate(s, 1, events).unwrap()
+    result := choose(s, events, saved, winner)
+    xs := saved.get()
+    check(xs[0].read().is_none() and xs[1].read().is_none(), "loser")
+    case result {
+      .Ok(p) => check(p.read() == .Some(7) and winner == 7, "winner"),
+      .Err(e) => check(e == "no winner" and winner == 0, e),
+    }
+    log(events, "done")
+  })
+  check(saved.get()[2].read().is_none(), "after exit")
+  if winner == 7 {
+    expect(events, "+1 +5 -5 +6 -6 +7 done -7 -1 ")
+  } else {
+    expect(events, "+1 +5 -5 +6 -6 +7 -7 done -1 ")
+  }
+}
+
+// The same callback body, choosing between lexical defer and the scope's log.
+for unified in [false, true] {
+  scope.run(fn(s) {
+    a := allocate(s, 1, events).unwrap()
+    defer {
+      if !unified {
+        log(events, "read${a.read().unwrap()}")
+      }
+    }
+    if unified {
+      _ := s
+        .on_exit(fn() {
+          log(events, "read${a.read().unwrap()}")
+        })
+        .unwrap()
+    }
+    _ := allocate(s, 2, events).unwrap()
+  })
+  if unified {
+    expect(events, "+1 +2 -2 read1 -1 ")
+  } else {
+    expect(events, "+1 +2 read1 -2 -1 ")
+  }
+}
+
+// Commit attaches the entire batch at completion, after intervening parent
+// registrations. A hook in the parent cannot assume provisional data survives.
+for commit in [true, false] {
+  scope.run(fn(parent) {
+    result := parent.attempt(fn(child) Page!String {
+      a := try allocate(child, 1, events)
+      try parent.on_exit(fn() { check(a.read().is_none(), "expired at parent hook") })
+      _ := try allocate(parent, 2, events)
+      _ := try allocate(child, 3, events)
+      if !commit {
+        return .Err("cancel")
+      }
+      .Ok(a)
+    })
+    check(result.is_ok() == commit, "commit")
+    log(events, "returned")
+  })
+  if commit {
+    expect(events, "+1 +2 +3 returned -3 -1 -2 ")
+  } else {
+    expect(events, "+1 +2 +3 -3 -1 returned -2 ")
+  }
+}

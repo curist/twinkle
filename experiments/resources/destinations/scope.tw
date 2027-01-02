@@ -1,0 +1,61 @@
+// Single-task experiment. Only this module can drain a scope.
+type Actions = Vector<fn() Void>
+
+pub opaque type Scope = .{ pending: Cell<Actions?> }
+
+fn fresh() Scope {
+  .{ pending: Cell.new(.Some([])) }
+}
+
+pub fn accepts(s: Scope) Bool {
+  s.pending.get().is_some()
+}
+
+pub fn same(s: Scope, other: Scope) Bool {
+  s.pending == other.pending
+}
+
+pub fn on_exit(s: Scope, action: fn() Void) Void!String {
+  actions := try s.pending.get().ok_or("sealed")
+  s.pending.set(.Some(actions.append(action)))
+  .Ok
+}
+
+fn drain(actions: Actions) {
+  i := actions.len()
+  for i > 0 {
+    i = .dec()
+    actions[i]()
+  }
+}
+
+fn seal(s: Scope) Actions {
+  actions := s.pending.get().unwrap()
+  s.pending.set(.None)
+  actions
+}
+
+pub fn run<T>(body: fn(Scope) T) T {
+  s := fresh()
+  defer drain(s.seal())
+  body(s)
+}
+
+// Optional extension. Only fresh child actions can be committed.
+// The child cannot acquire additional resources after the decision.
+pub fn attempt<T>(dest: Scope, make: fn(Scope) Result<T, String>) Result<T, String> {
+  if !dest.accepts() {
+    return .Err("sealed")
+  }
+  child := fresh()
+  result := make(child)
+  actions := child.seal()
+  case result {
+    .Err(_) => drain(actions),
+    .Ok(_) => {
+      // The enclosing synchronous invocation is still active.
+      _ := dest.on_exit(fn() { drain(actions) }).unwrap()
+    },
+  }
+  result
+}

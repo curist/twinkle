@@ -1,0 +1,199 @@
+// A single-task, text-only query provider. No exported C handles or close.
+use @std.buffer
+use @std.buffer.{Buffer}
+use @std.cffi.{Address}
+
+use .scope
+use .scope.{Scope}
+
+extern "c" c from "sqlite3.h" {
+  type Connection from "sqlite3"
+  type Statement from "sqlite3_stmt"
+  fn open(path: String, out db: Connection?) Int from "sqlite3_open"
+  fn close(db: Connection) Int from "sqlite3_close"
+  fn message(db: Connection) Address from "sqlite3_errmsg"
+  fn prepare(
+    db: Connection,
+    sql: String,
+    length: CInt,
+    out stmt: Statement?,
+    out tail: String?,
+  ) Int from "sqlite3_prepare_v2"
+  fn step(stmt: Statement) Int from "sqlite3_step"
+  fn finalize(stmt: Statement) Int from "sqlite3_finalize"
+  fn column_text(stmt: Statement, i: CInt) Address? from "sqlite3_column_text"
+  fn column_length(stmt: Statement, i: CInt) Int from "sqlite3_column_bytes"
+}
+
+extern "c" bind from "bind.h" {
+  fn bind_copy(stmt: Statement, bytes: Buffer, length: CInt) Int
+  fn bind_retained(stmt: Statement, bytes: Buffer, length: CInt) Int
+}
+
+pub opaque type Database = .{ owner: Scope, raw: Cell<Connection?>, trace: Cell<String> }
+
+pub opaque type Query = .{ raw: Cell<Statement?>, done: Cell<Bool>, pinned: Cell<Buffer?> }
+
+fn note(t: Cell<String>, event: String) Void {
+  t.update(fn(s) { s + event + " " })
+}
+
+fn problem(conn: Connection) String {
+  String.from_utf8(conn.message().bytes_until_zero()).unwrap_or("SQLite error")
+}
+
+fn release(conn: Connection, trace: Cell<String>) {
+  if conn.close() != 0 {
+    error("connection still busy")
+  }
+  note(trace, "close")
+}
+
+pub fn connect(s: Scope, path: String, trace: Cell<String>) Database!String {
+  if !s.accepts() {
+    return .Err("sealed")
+  }
+  if path.contains("\0") {
+    return .Err("invalid path")
+  }
+  (code, opened) := c.open(path)
+  conn := try opened.ok_or("no connection")
+  if code != 0 {
+    why := conn.problem()
+    note(trace, "open-error")
+    release(conn, trace)
+    return .Err(why)
+  }
+  note(trace, "open")
+  db := Database.{ owner: s, raw: Cell.new(.Some(conn)), trace }
+  _ := s
+    .on_exit(fn() {
+      db.raw.set(.None)
+      release(conn, trace)
+    })
+    .unwrap()
+  .Ok(db)
+}
+
+// Only called with the connection's own scope or a private nested scope.
+fn start(db: Database, s: Scope, sql: String) Query!String {
+  conn := try db.raw.get().ok_or("expired database")
+  if !s.accepts() {
+    return .Err("sealed")
+  }
+  if sql.contains("\0") {
+    return .Err("invalid SQL")
+  }
+  (code, prepared, tail) := conn.prepare(sql, -1)
+  if code != 0 {
+    return .Err(conn.problem())
+  }
+  stmt := try prepared.ok_or("empty SQL")
+  if !tail.unwrap_or("").is_empty() {
+    _ := stmt.finalize()
+    note(db.trace, "reject-tail")
+    return .Err("expected one statement")
+  }
+  note(db.trace, "prepare")
+  q := Query.{ raw: Cell.new(.Some(stmt)), done: Cell.new(false), pinned: Cell.new(.None) }
+  _ := s
+    .on_exit(fn() {
+      q.raw.set(.None)
+
+      // A failed step can also be reported by finalize. The step already
+      // reported it and the statement is destroyed on either outcome.
+      status := stmt.finalize()
+      note(
+        db.trace,
+        if status == 0 {
+          "finalize"
+        } else {
+          "finalize-error"
+        },
+      )
+      case q.pinned.get() {
+        .Some(b) => {
+          q.pinned.set(.None)
+          b.free()
+          note(db.trace, "free")
+        },
+        .None => {},
+      }
+    })
+    .unwrap()
+  .Ok(q)
+}
+
+pub fn prepare(db: Database, s: Scope, sql: String) Query!String {
+  if !db.owner.same(s) {
+    return .Err("wrong destination")
+  }
+  db.start(s, sql)
+}
+
+pub fn with_query<T>(db: Database, sql: String, use_query: fn(Query) T!String) T!String {
+  scope.run(fn(inner) T!String {
+    q := try db.start(inner, sql)
+    use_query(q)
+  })
+}
+
+// For the probe's non-null first text column. Never expose column pointers.
+pub fn next(q: Query) Result<String?, String> {
+  stmt := try q.raw.get().ok_or("expired query")
+  if q.done.get() {
+    return .Ok(.None)
+  }
+  code := stmt.step()
+  if code != 100 {
+    q.done.set(true)
+    if code == 101 {
+      return .Ok(.None)
+    }
+    return .Err("step ${code}")
+  }
+  addr := try stmt.column_text(0).ok_or("expected text")
+  text := try String.from_utf8(addr.bytes(stmt.column_length(0))).ok_or("invalid text")
+  .Ok(.Some(text))
+}
+
+// One nonempty blob bound once before stepping. Never expose the buffer.
+fn bind_once(q: Query, input: Vector<Byte>, retain: Bool, t: Cell<String>) Void!String {
+  stmt := try q.raw.get().ok_or("expired query")
+  if input.is_empty() or input.len() > 0x70000000 {
+    return .Err("blob size")
+  }
+  b := buffer.from_bytes(input)
+  code := if retain {
+    q.pinned.set(.Some(b))
+    note(t, "pin")
+    bind.bind_retained(stmt, b, b.len())
+  } else {
+    defer {
+      b.free()
+      note(t, "free")
+    }
+    note(t, "copy")
+    bind.bind_copy(stmt, b, b.len())
+  }
+  if code != 0 {
+    return .Err("bind ${code}")
+  }
+  .Ok
+}
+
+pub fn hex(db: Database, input: Vector<Byte>, retain: Bool, fail: Bool) String!String {
+  sql := if fail {
+    "select 1"
+  } else {
+    "select hex(?)"
+  }
+  db.with_query(
+    sql,
+    fn(q) String!String {
+      try q.bind_once(input, retain, db.trace)
+      note(db.trace, "step")
+      (try q.next()).ok_or("missing row")
+    },
+  )
+}
