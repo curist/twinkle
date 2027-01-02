@@ -1,5 +1,13 @@
 //! Compare emitted counts by full function name, independent of placement and row order.
 
+use commands.from_memory.{this_machine}
+
+pub arch := if this_machine.cpu == .X64 {
+  "x86-64"
+} else {
+  "arm64"
+}
+
 pub type Size = .{ ssa: Int, asm: Int }
 
 pub type Snapshot = .{ ssa: Bool, asm: Bool, functions: Dict<String, Size> }
@@ -10,7 +18,7 @@ pub fn titles(ssa: Bool, asm: Bool) Vector<String> {
     cells = .append("SSA ops")
   }
   if asm {
-    cells = .append("arm64 insns")
+    cells = .append("${arch} insns")
   }
   cells.append("Function")
 }
@@ -27,7 +35,10 @@ pub fn parse(text: String) Result<Snapshot, String> {
   lines := text.strip_suffix("\n").unwrap_or(text).lines()
   header := lines.first().unwrap_or("").split("\t")
   ssa := header.contains("SSA ops")
-  asm := header.contains("arm64 insns")
+  if header.any(fn(title) { title.ends_with(" insns") and title != "${arch} insns" }) {
+    return .Err("expected a twk ir --counts snapshot for ${arch}")
+  }
+  asm := header.contains("${arch} insns")
   if !ssa and !asm or header != titles(ssa, asm) {
     return .Err("expected a TSV file from twk ir --counts")
   }
@@ -134,7 +145,7 @@ pub fn compare(parent: Snapshot, current: Dict<String, Size>, needle: String, to
     header = .concat(["Parent SSA", "SSA ops", "SSA change"])
   }
   if parent.asm {
-    header = .concat(["Parent arm64", "arm64 insns", "arm64 change"])
+    header = .concat(["Parent ${arch}", "${arch} insns", "${arch} change"])
   }
   lines := [header.map(fn(s) { s.pad_start(12, " ") }).append("Function").join("  ")]
   for c in changed.take(top.unwrap_or(changed.len())) {
