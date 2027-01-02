@@ -5,10 +5,8 @@ says which of it comes first, and what each document explains.
 
 ## What is next, in order
 
-1. #2 tidy-tools: clean up `tools/` and move `boot/` to `src/`
-2. #4 int-overflow: build the merged table and run the full checks
-3. #3 One complete run over everything, with Linux; then `main` moves there
-4. #6 Release 0.24.0: publish the npm package, then pin the published seed (also closes #84)
+1. #3 One complete run over everything, with Linux; then `main` moves there
+2. #6 Release 0.24.0: publish the npm package, then pin the published seed (also closes #84)
 
 ## Documents
 
