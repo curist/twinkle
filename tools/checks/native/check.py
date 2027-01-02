@@ -72,11 +72,16 @@ def included(name):
         return [f'-include{HERE}/system/{name}', f'-DTW_INCLUDED={int(hashlib.sha256(f.read()).hexdigest()[:12], 16)}']
 
 
+def runs_images():
+    """Systems where the CLI can start a program without the C compiler."""
+    return (platform.system(), platform.machine()) in {('Darwin', 'arm64'), ('Linux', 'x86_64')}
+
+
 def no_machine_code():
-    """Whether this machine cannot run the machine code that the compiler makes, after saying so."""
+    """Whether to skip the ARM64-specific machine code checks."""
     here = (platform.system(), platform.machine()) == ('Darwin', 'arm64')
     if not here:
-        print('NOT RUN: machine code is only made for macOS on arm64 so far')
+        print('NOT RUN: this check needs macOS on arm64')
     return not here
 
 

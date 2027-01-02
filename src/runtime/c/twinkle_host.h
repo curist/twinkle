@@ -961,6 +961,13 @@ static tw_ref host_twinkle_runtime_run_image(tw_ref image, tw_ref arguments) {
   tw_free_strings(words);
   return tw_finished(error, error ? tw_problem_of_memory(&memory) : tw_new_text(""), process, out, err);
 }
+static int32_t host_twinkle_runtime_x64_images(void) {
+#if defined(__linux__) && defined(__x86_64__)
+  return 1;
+#else
+  return 0;
+#endif
+}
 static int32_t host_twinkle_runtime_runs_images(void) { return TW_RUNS_IMAGES; }
 
 #include "twinkle_host_tests.h"

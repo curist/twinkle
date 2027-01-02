@@ -27,7 +27,7 @@ pub type Toolchain = .{
 type Found = .{ words: Vector<String>, system: String, identity: Vector<String> }
 
 clang_is_in := "on a Mac, `xcode-select --install` brings clang. On Linux it is the package `clang`"
-without_c := "`twk run` and `twk test` need none only on a Mac with Apple silicon, for programs that call no functions of C"
+without_c := "`twk run` and `twk test` can run without one on Linux x86-64 and macOS arm64 when the project uses no C functions, files or libraries"
 
 // `twk run` and `twk test` keep the program in the store. There it is less clear why they ask for a C compiler.
 fn nobody_there(req: Request) String {

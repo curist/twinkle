@@ -9,6 +9,7 @@ use @std.fs
 use @std.proc
 use @std.time
 
+use commands.from_memory.{this_machine}
 use commands.test_choice
 use compiler.artifacts.{CompileError, PipelineArtifacts}
 use compiler.codegen.native.compile.{compile, place_for}
@@ -18,7 +19,6 @@ use compiler.codegen.native.make_ssa.{finished}
 use compiler.codegen.native.processor.{Piece}
 use compiler.codegen.native.program.{whole_program}
 use compiler.codegen.native.ssa.{Function}
-use compiler.codegen.native.target.{Target}
 use compiler.codegen.native.traces
 use compiler.codegen.starts.{Starts}
 use compiler.pipeline
@@ -113,7 +113,7 @@ linked := case artifacts {
 
 at = took("front", at)
 
-target := Target.{ cpu: .Arm64, system: .MacOs }
+target := this_machine
 
 fn make(w: WithoutKnown) Result<Piece, String> {
   compile(ssa_of(w), target)
@@ -174,7 +174,7 @@ at = took("code", at)
 
 unwrap(
   fs
-    .write_bytes("${out}.image", unwrap(native_programs.image_for_tests(program, placed)))
+    .write_bytes("${out}.image", unwrap(native_programs.image_for_target(program, placed, target)))
     .map_err(fn(e) {
       "${e}"
     }),

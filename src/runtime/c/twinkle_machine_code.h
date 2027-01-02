@@ -57,6 +57,7 @@ _Noreturn static void trap_to_int(void) { tw_trap("float unrepresentable in inte
 
 // ── Checks ────────────────────────────────────────────────────────────────────────────────
 
+#ifdef __aarch64__
 // `tw_stop_here` for code that believes that a check changes no register. The collector finds the references of the code on the stack then.
 void stop_here(void) __asm__("tw_stop_here_for_code");
 __asm__(".p2align 2\ntw_stop_here_for_code:\n"
@@ -75,6 +76,11 @@ __asm__(".p2align 2\ntw_stop_here_for_code:\n"
         "ldp d16, d17, [sp, #224]\n ldp d18, d19, [sp, #240]\n ldp d20, d21, [sp, #256]\n ldp d22, d23, [sp, #272]\n"
         "ldp d24, d25, [sp, #288]\n ldp d26, d27, [sp, #304]\n ldp d28, d29, [sp, #320]\n ldp d30, d31, [sp, #336]\n"
         "ldp x29, x30, [sp], #352\n ret\n");
+
+#else
+// The x64 emitter keeps all live values in the frame at a check.
+static void stop_here(void) { tw_stop_here(); }
+#endif
 
 // ── The list ──────────────────────────────────────────────────────────────────────────────
 
@@ -306,6 +312,7 @@ static void tw_tables_of_image(const struct tw_image *p, struct tw_loaded *to) {
 }
 
 #if TW_RUNS_IMAGES
+#ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -322,16 +329,26 @@ static void tw_open_code(void) {
   pthread_jit_write_protect_np(0);
 }
 
+#else
+#include <sys/mman.h>
+#endif
+
 // Puts an image without a problem into memory. The code can be written until `tw_seal_code`, and nothing of it runs before. No other thread may be there.
 static void tw_load_image(const struct tw_image *p, size_t room, struct tw_loaded *to) {
   size_t end = (p->variables + p->variables_size + TW_PAGE_OF_IMAGE - 1) / TW_PAGE_OF_IMAGE * TW_PAGE_OF_IMAGE;
+#ifdef __APPLE__
   char *code = mmap(0, end + room, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+#else
+  char *code = mmap(0, end + room, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
   if (code == MAP_FAILED) tw_refuse_image("the system gives no memory for code");
+#ifdef __APPLE__
   // Who runs memory for code cannot write it, so the variables get ordinary memory.
   if (end > p->variables && mmap(code + p->variables, end - p->variables, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) {
     tw_refuse_image("the system gives no memory for variables");
   }
   tw_open_code();
+#endif
   memcpy(code, TW_PART_OF_IMAGE(p, char, code), p->code_size);
   void **addresses = (void **)(code + p->addresses);
   const uint64_t *numbers = TW_PART_OF_IMAGE(p, uint64_t, runtime);
@@ -342,8 +359,13 @@ static void tw_load_image(const struct tw_image *p, size_t room, struct tw_loade
 }
 
 static void tw_seal_code(const struct tw_loaded *loaded) {
+#ifdef __APPLE__
   tw_close_code();
   sys_icache_invalidate(loaded->code, loaded->code_size);
+#else
+  // Variables start on a separate page and stay writable. x86 has coherent instruction and data caches.
+  if (mprotect(loaded->code, loaded->code_size, PROT_READ | PROT_EXEC)) tw_refuse_image("the system cannot make the code executable");
+#endif
 }
 #endif
 

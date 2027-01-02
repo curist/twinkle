@@ -5,7 +5,7 @@
 //! the variables, which are 0 at the start. The last of these are the addresses of what the code uses of C, which whoever loads it fills in. So the code
 //! itself is the same wherever it is.
 
-use compiler.codegen.native.processor.{Piece, Processor}
+use compiler.codegen.native.processor.{FixupKind, Piece, Processor}
 use compiler.codegen.native.symbols.{address_of_c, in_c}
 use compiler.codegen.native.traces
 use compiler.parts
@@ -39,6 +39,17 @@ pub type Data = .{
 pub no_data: Data = .{ constants: [], variables: [], positions: [] }
 
 pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed, String> {
+  place_with(.{ fill: p.fill, jump_through: p.jump_through, unit: p.unit }, pieces, all)
+}
+
+/// What placement needs once all functions have been encoded.
+pub type Layout = .{
+  fill: fn(FixupKind, Vector<Byte>, Int, Int) Result<Vector<Byte>, String>,
+  jump_through: fn(String, String) Piece,
+  unit: Int,
+}
+
+pub fn place_with(p: Layout, pieces: Vector<Piece>, all: Data) Result<Placed, String> {
   // Where everything is comes first. Then the addresses can go into each piece alone, on several tasks and in short vectors.
   starts: Dict<String, Int> = Dict.new()
   end := 0
@@ -124,7 +135,7 @@ pub fn place<I>(p: Processor<I>, pieces: Vector<Piece>, all: Data) Result<Placed
 }
 
 /// The bytes of a piece, with the addresses of all that it uses.
-fn filled<I>(p: Processor<I>, piece: Piece, starts: Dict<String, Int>) Result<Vector<Byte>, String> {
+fn filled(p: Layout, piece: Piece, starts: Dict<String, Int>) Result<Vector<Byte>, String> {
   bytes := piece.bytes
   start := starts[piece.symbol].unwrap()
   for f in piece.fixups {

@@ -31,7 +31,7 @@ import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from check import C_RUNTIME, HERE, IN_ORDER, ROOT, included, limited, no_machine_code, not_killed
+from check import C_RUNTIME, HERE, IN_ORDER, ROOT, included, limited, runs_images, not_killed
 
 LIST = f'{HERE}/tests_that_run_wasm.txt'
 HEAD = '# Tests of the compiler that are about Wasm or JavaScript, and so cannot pass in a native program. See suite_check.py.\n'
@@ -152,7 +152,7 @@ def main():
         print('FAILED nobody notices a suite with connections that does not run alone')
         return 1
     failed = 0
-    runs_images = not no_machine_code()
+    images = runs_images()
     with tempfile.TemporaryDirectory() as folder:
         environment = {**clean, 'TWK': args.twk}
         blocks = {f' in blocks{checked}': blocks_that_failed(args.twk, {**clean, **more}) for checked, more in CHECKED.items()}
@@ -189,12 +189,12 @@ def main():
                 with open(LIST, 'w', encoding='utf-8') as f:
                     f.write(HEAD + ''.join(f'{name}\n' for name in names))
                 args.write = False
-            problems = judge(mode, int(total[1]), failures, [name for name in listed() if not is_block(name)], runs_images)
+            problems = judge(mode, int(total[1]), failures, [name for name in listed() if not is_block(name)], images)
             if problems and broken:
                 print(f'Connections that broke meanwhile, also those that a test breaks:\n{broken}', end='')
             failed += problems
         for mode, found in blocks.items():
-            failed += judge(mode, *found, [name for name in listed() if is_block(name)], runs_images)
+            failed += judge(mode, *found, [name for name in listed() if is_block(name)], images)
     return 1 if failed else 0
 
 

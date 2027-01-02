@@ -1,0 +1,65 @@
+// Tail calls between functions that take different amounts of stack space.
+// The loop reverses the outer arguments, including those beyond the register limit.
+use @std.testing.assert
+
+fn small(n: Int, a: String, b: String) String {
+  if n == 0 {
+    return a + b
+  }
+  large(n - 1, a, 2, 3, 4, 5, 6, b, 8)
+}
+
+fn large(n: Int, a: String, x: Int, y: Int, z: Int, p: Int, q: Int, b: String, r: Int) String {
+  if x + y + z + p + q + r != 28 {
+    return "wrong arguments"
+  }
+  small(n, b, a)
+}
+
+test "tail calls grow and shrink the argument area" {
+  try assert.equal(small(10001, "left", "right"), "rightleft")
+}
+
+fn mix(
+  a: Float,
+  b: Float,
+  c: Float,
+  d: Float,
+  e: Float,
+  f: Float,
+  g: Float,
+  h: Float,
+  i: Float,
+  x: Int,
+  y: Int,
+  z: Int,
+  p: Int,
+  q: Int,
+  r: Int,
+  s: Int,
+) Float {
+  a + b + c + d + e + f + g + h + i + (x + y + z + p + q + r + s).to_float()
+}
+
+test "integer and float arguments overflow independently through a closure" {
+  extra := Cell.new(1)
+  call := fn(n: Int) { mix(
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    n.to_float(),
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    extra.get(),
+  ) }
+  try assert.equal([9, 10].map(call), [67.0, 68.0])
+}

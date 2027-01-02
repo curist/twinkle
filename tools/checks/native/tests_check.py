@@ -30,7 +30,7 @@ import sys
 import tempfile
 import threading
 
-from check import C_RUNTIME, HERE, ROOT, change_file, copy_of_runtime, limited, no_machine_code, not_killed
+from check import C_RUNTIME, HERE, ROOT, change_file, copy_of_runtime, limited, runs_images, not_killed
 
 LIMIT = 100
 # The tests of own.tw that must not pass, with what they say.
@@ -310,7 +310,7 @@ def main():
             node = not args.without_node and shutil.which('node')
             if node:
                 # Which tests are chosen is clear before there is a program, so that is the same for both ways. Clang takes most of the time here.
-                left_out = ['--test-skip-pattern', 'twk test: (chooses|a folder in)'] if right.with_c and not no_machine_code() else []
+                left_out = ['--test-skip-pattern', 'twk test: (chooses|a folder in)'] if right.with_c and runs_images() else []
                 done = subprocess.run(['node', '--test', *left_out, *(f'{ROOT}/tools/checks/js/{name}.test.mjs' for name in ('twk_blocks', 'twk_test', 'long_tests'))], capture_output=True, text=True,
                                       env={**os.environ, 'TESTED_TWK': native, 'TESTED_WITH_C': '1' if right.with_c else '', 'TWINKLE_STORE': right.environment['TWINKLE_STORE'],
                                            'TWINKLE_C_RUNTIME': C_RUNTIME})
@@ -386,7 +386,7 @@ def main():
                 found = wrong_with(i, change, NO_START) if 'of the start' in notices else wrong_with(i, change)
                 report(f'noticed: {name}', '' if found.startswith(notices) else f'nobody notices it: {found}')
 
-        if not no_machine_code():
+        if runs_images():
             print('── from memory')
             project = Project('from_memory', with_c=False)
             project.environment['TWINKLE_STORE'] = f'{work}/no_store'

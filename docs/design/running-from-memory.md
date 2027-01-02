@@ -1,6 +1,17 @@
 # `twk run` and `twk test` without a C compiler
 
-**Status: designed, reviewed twice independently, and built for `twk run` and `twk test` on macOS with arm64** ([steps](#in-which-order) 1 to 6). It says how the native `twk` runs a program with [our own machine code](../plans/machine-code.md). What is written as a plan below is still to do where a step has no "done".
+The native `twk run` and `twk test` use [our own machine code](../plans/machine-code.md) on macOS arm64 and Linux x86-64.
+
+## Linux x86-64
+
+The x86-64 encoder takes the same SSA functions as the arm64 backend. Each value has a slot relative to the frame pointer. The runtime can find live references there when a call or a scheduler check stops a task. This first implementation trades stack space for a simple calling convention.
+
+Arguments follow the System V integer and floating-point register sequences. Generated callees remove stack arguments on return so a tail call can replace the argument area with a larger or smaller one. Calls into C use normal caller cleanup. Calls and references to data use signed 32-bit displacements relative to the next instruction.
+
+The loader copies the validated image into a writable mapping, fills the runtime addresses and changes the code pages to read-only and executable with `mprotect`. Mutable globals and runtime addresses start on their own writable pages. The process handover uses the sealed Linux memory file described below.
+
+## Original design and trials
+
 What is said here about systems was tried, on macOS 27 with arm64 and in a Linux container with arm64, unless it says "not tried". The programs for that are [listed below](#trials).
 
 ## What it is for

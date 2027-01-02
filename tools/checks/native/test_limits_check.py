@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 
-from check import C_RUNTIME, HERE, ROOT, change_file, copy_of_runtime, limited, no_machine_code, not_killed
+from check import C_RUNTIME, HERE, ROOT, change_file, copy_of_runtime, limited, runs_images, not_killed
 
 LIMIT = 120
 NEVER = 1000000000
@@ -216,7 +216,7 @@ def main():
             return '' if 'error: no more of this\n' in p.stdout and calls == CALLS_BELOW else f'an error in a call: {p.stdout}{p.stderr}'
 
         folder = project('memory', False)
-        by_hand = not no_machine_code()
+        by_hand = runs_images()
         if by_hand:
             print('── from memory')
             for file in ('works.tw', 'waits.tw'):
