@@ -1,0 +1,6 @@
+[project]
+name = "requests"
+entries = ["sqlite.tw"]
+
+[c]
+libraries = ["sqlite3"]

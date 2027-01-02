@@ -1,0 +1,66 @@
+use .ticket
+use .pages
+use .pages.{Page, log}
+
+fn check(ok: Bool, why: String) {
+  if !ok { error(why) }
+}
+
+fn expect(t: Cell<String>, expected: String) {
+  check(t.get() == expected, t.get())
+  println(t.get())
+  t.set("")
+}
+
+fn identity<T>(v: T) T { v }
+
+// The driver substitutes the provider-specific or shared representation.
+fn make(t: Cell<String>, n: Int) DESCRIPTION {
+  log(t, "plan")
+  return REQUEST
+}
+
+fn run(t: Cell<String>, fail: Bool) Page!String {
+  factory := make
+  plan := if fail { factory(t, 3) } else { factory(t, 4) }
+  _ := make(t, 9)
+  check(t.get() == "plan plan ", "eager allocation")
+  with stored := identity(plan)
+  a := try stored
+  alias := try stored
+  defer log(t, "read${alias.read().unwrap()}")
+  with other := try plan
+  other = other.prefix()
+  check(other.read() == a.read(), "prefix")
+  with last := try factory(t, if fail { 0 } else { 5 })
+  check(last.read() == .Some(5), "last")
+  .Ok(a)
+}
+
+fn iterations(t: Cell<String>) Void!String {
+  for i in 1..4 {
+    with p := try make(t, i)
+    if i == 1 { continue }
+    defer log(t, "iter${p.read().unwrap()}")
+    break
+  }
+  .Ok
+}
+
+t := Cell.new("")
+p := run(t, false).unwrap()
+check(p.read().is_none(), "escaped handle")
+expect(t, "plan plan +4 +4 plan +5 -5 -4 read4 -4 ")
+check(run(t, true).is_err(), "failure expected")
+expect(t, "plan plan +3 +3 plan fail -3 read3 -3 ")
+_ := iterations(t).unwrap()
+expect(t, "plan +1 -1 plan +2 iter2 -2 ")
+
+fn tickets(t: Cell<String>) Void {
+  with _ := TICKET
+  defer log(t, "marker")
+  with n := TICKET
+  check(n == 42, "infallible")
+}
+tickets(t)
+expect(t, "enter enter leave42 marker leave42 ")

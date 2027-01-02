@@ -1,0 +1,120 @@
+// Minimal single-task provider. No C addresses or close methods escape.
+use @std.cffi.{Address}
+
+use .acquisition
+use .acquisition.{Acquisition}
+
+extern "c" c from "sqlite3.h" {
+  type Connection from "sqlite3"
+  type Statement from "sqlite3_stmt"
+  fn open(path: String, out db: Connection?) Int from "sqlite3_open"
+  fn close(db: Connection) Int from "sqlite3_close"
+  fn message(db: Connection) Address from "sqlite3_errmsg"
+  fn prepare(
+    db: Connection,
+    sql: String,
+    length: CInt,
+    out stmt: Statement?,
+    out rest: String?,
+  ) Int from "sqlite3_prepare_v2"
+  fn finalize(stmt: Statement) Int from "sqlite3_finalize"
+  fn step(stmt: Statement) Int from "sqlite3_step"
+  fn value(stmt: Statement, index: CInt) Int from "sqlite3_column_int64"
+}
+
+pub opaque type Database = .{ raw: Cell<Connection?>, events: Cell<String> }
+
+pub opaque type Query = .{ raw: Cell<Statement?> }
+
+fn note(t: Cell<String>, event: String) Void {
+  t.update(fn(s) { s + event + " " })
+}
+
+fn close_connection(conn: Connection, t: Cell<String>) {
+  if conn.close() != 0 {
+    error("outstanding statement")
+  }
+  note(t, "close")
+}
+
+fn message_of(conn: Connection) String {
+  String.from_utf8(conn.message().bytes_until_zero()).unwrap_or("SQLite error")
+}
+
+fn failed<T>(why: String) (Result<T, String>, fn() Void) {
+  (.Err(why), fn() {})
+}
+
+pub fn open(path: String, t: Cell<String>) Acquisition<Database!String> {
+  acquisition.new(fn() (Database!String, fn() Void) {
+    if path.contains("\0") {
+      return failed("invalid path")
+    }
+    (code, found) := c.open(path)
+    if found.is_none() {
+      return failed("no connection")
+    }
+    conn := found.unwrap()
+    if code != 0 {
+      why := conn.message_of()
+      note(t, "error")
+      close_connection(conn, t)
+      return failed(why)
+    }
+    note(t, "open")
+    db := Database.{ raw: Cell.new(.Some(conn)), events: t }
+    (
+      .Ok(db),
+      fn() {
+        db.raw.set(.None)
+        close_connection(conn, t)
+      },
+    )
+  })
+}
+
+// Delay validation until use. The SQL text is an ordinary captured value.
+pub fn prepare(db: Database, sql: String) Acquisition<Query!String> {
+  acquisition.new(fn() (Query!String, fn() Void) {
+    active := db.raw.get()
+    if active.is_none() {
+      return failed("expired database")
+    }
+    if sql.contains("\0") {
+      return failed("invalid SQL")
+    }
+    conn := active.unwrap()
+    note(db.events, "prepare")
+    (code, found, rest) := conn.prepare(sql, -1)
+    if code != 0 {
+      return failed(conn.message_of())
+    }
+    if found.is_none() {
+      return failed("empty SQL")
+    }
+    stmt := found.unwrap()
+    if !rest.unwrap_or("").is_empty() {
+      _ := stmt.finalize()
+      note(db.events, "reject-tail")
+      return failed("expected one statement")
+    }
+    q := Query.{ raw: Cell.new(.Some(stmt)) }
+    (
+      .Ok(q),
+      fn() {
+        q.raw.set(.None)
+        _ := stmt.finalize()
+        note(db.events, "finalize")
+      },
+    )
+  })
+}
+
+// Read the first integer column of one row, then the caller is done.
+pub fn read(q: Query) Int!String {
+  stmt := try q.raw.get().ok_or("expired statement")
+  if stmt.step() != 100 {
+    return .Err("expected a row")
+  }
+  .Ok(stmt.value(0))
+}

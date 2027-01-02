@@ -1,0 +1,43 @@
+// The driver exposes start only in temporary copies for simulated syntax.
+pub opaque type Acquisition<R> = .{ open: fn() (R, fn() Void) }
+
+pub fn new<R>(open: fn() (R, fn() Void)) Acquisition<R> {
+  .{ open }
+}
+
+fn start<R>(request: Acquisition<R>) (R, fn() Void) {
+  request.open()
+}
+
+// A library combinator can settle partial construction before returning Err.
+// No action is exposed to the caller or stored in the resulting pair.
+pub fn both<A, B, E>(left: Acquisition<Result<A, E>>, right: Acquisition<Result<B, E>>) Acquisition<
+  Result<(A, B), E>,
+> {
+  new(fn() (Result<(A, B), E>, fn() Void) {
+    (a, end_a) := left.start()
+    case a {
+      .Err(e) => {
+        end_a()
+        return (.Err(e), fn() {})
+      },
+      .Ok(x) => {
+        (b, end_b) := right.start()
+        case b {
+          .Err(e) => {
+            end_b()
+            end_a()
+            (.Err(e), fn() {})
+          },
+          .Ok(y) => (
+            .Ok((x, y)),
+            fn() {
+              end_b()
+              end_a()
+            },
+          ),
+        }
+      },
+    }
+  })
+}

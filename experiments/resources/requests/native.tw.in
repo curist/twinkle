@@ -1,0 +1,54 @@
+use @std.fs
+use .sqlite
+use .sqlite.{Query}
+use .acquisition.{Acquisition}
+
+fn expect(t: Cell<String>, wanted: String) {
+  if t.get() != wanted { error(t.get()) }
+  println(wanted)
+  t.set("")
+}
+
+fn query(t: Cell<String>, sql: String) Int!String {
+  with d := try sqlite.open(":memory:", t)
+  defer t.update(fn(s) { s + "marker " })
+  request := d.prepare(sql)
+  with a := try request
+  with b := try request
+  .Ok((try a.read()) + (try b.read()))
+}
+
+fn escape(t: Cell<String>) Acquisition<Query!String>!String {
+  with d := try sqlite.open(":memory:", t)
+  .Ok(d.prepare("select 7"))
+}
+
+fn execute(plan: Acquisition<Query!String>) Int!String {
+  with q := try plan
+  q.read()
+}
+
+fn failure(t: Cell<String>, dir: String) Void {
+  with stored := sqlite.open("${dir}/missing/db", t)
+  if !stored.is_err() { error("expected open failure") }
+  // An error handle must already be gone here, before the defer runs.
+  expect(t, "error close ")
+}
+
+t := Cell.new("")
+if query(t, "select 21").unwrap() != 42 { error("wrong data") }
+expect(t, "open prepare prepare finalize finalize marker close ")
+if !query(t, "select from").is_err() { error("expected prepare failure") }
+expect(t, "open prepare marker close ")
+if !query(t, "select 1; select 2").is_err() { error("tail") }
+expect(t, "open prepare reject-tail marker close ")
+plan := escape(t).unwrap()
+expect(t, "open close ")
+case execute(plan) {
+  .Err("expired database") => {},
+  _ => error("stale dependency"),
+}
+if t.get() != "" { error("called C after expiry") }
+dir := fs.make_temp_dir().unwrap()
+defer fs.remove_all(dir)
+failure(t, dir)

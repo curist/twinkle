@@ -1,0 +1,34 @@
+// The same request can be executed twice. A provider that aliases its
+// own live acquisitions breaks the borrow promise even with opaque types.
+fn nested(t: Cell<String>, bad: Bool) Void!String {
+  plan := if bad { pages.repeated(t) } else { pages.request(t, 6).shared() }
+  with outer := try plan
+  {
+    with inner := try plan
+    check(inner.read() == .Some(6), "inner")
+  }
+  check(outer.read().is_none() == bad, "provider control")
+  .Ok
+}
+_ := nested(t, false).unwrap()
+expect(t, "+6 +6 -6 -6 ")
+_ := nested(t, true).unwrap()
+expect(t, "+6 -6 ")
+
+fn combined(t: Cell<String>, left: Int, right: Int) Void {
+  a := pages.request(t, left).shared()
+  b := pages.request(t, right).shared()
+  with result := a.both(b)
+  case result {
+    .Err("size") => check(left == 0 or right == 0, "unexpected failure"),
+    .Ok((x, y)) => check(x.read() == .Some(left) and y.read() == .Some(right), "pair"),
+    _ => error("unexpected result"),
+  }
+  log(t, "returned")
+}
+combined(t, 2, 3)
+expect(t, "+2 +3 returned -3 -2 ")
+combined(t, 0, 3)
+expect(t, "fail returned ")
+combined(t, 2, 0)
+expect(t, "+2 fail -2 returned ")

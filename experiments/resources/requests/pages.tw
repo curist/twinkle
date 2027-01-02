@@ -1,0 +1,82 @@
+use @std.buffer
+use @std.buffer.{Buffer}
+
+use .acquisition
+use .acquisition.{Acquisition}
+
+pub opaque type Allocation = .{ n: Int, events: Cell<String> }
+
+pub opaque type Page = .{ raw: Cell<Buffer?>, len: Int }
+
+pub fn request(events: Cell<String>, n: Int) Allocation {
+  .{ n, events }
+}
+
+pub fn log(t: Cell<String>, event: String) Void {
+  t.update(fn(s) { s + event + " " })
+}
+
+// Candidate Acquire<Result<Page, String>> witnesses.
+fn acquire(req: Allocation) Page!String {
+  if req.n < 1 or req.n > 255 {
+    log(req.events, "fail")
+    return .Err("size")
+  }
+  b := buffer.new(req.n)
+  b.set_byte(0, req.n)
+  log(req.events, "+${req.n}")
+  .Ok(.{ raw: Cell.new(.Some(b)), len: req.n })
+}
+
+fn release(req: Allocation, result: Page!String) Void {
+  case result {
+    .Err(_) => {},
+    .Ok(p) => {
+      b := p.raw.get().unwrap()
+      p.raw.set(.None)
+      if b.len() != p.len or p.len != req.n {
+        error("wrong snapshot")
+      }
+      b.free()
+      log(req.events, "-${req.n}")
+    },
+  }
+}
+
+pub fn shared(req: Allocation) Acquisition<Page!String> {
+  acquisition.new(fn() {
+    result := req.acquire()
+    (result, fn() { req.release(result) })
+  })
+}
+
+pub fn prefix(p: Page) Page {
+  p.len = 1
+  p
+}
+
+pub fn read(p: Page) Int? {
+  b := try p.raw.get()
+  .Some(b.get_u8(0).to_int())
+}
+
+// Deliberately bad provider. The type alone cannot make reissuing safe.
+pub fn repeated(events: Cell<String>) Acquisition<Page!String> {
+  cache: Cell<Page?> = Cell.new(.None)
+  req := request(events, 6)
+  acquisition.new(fn() (Page!String, fn() Void) {
+    p := case cache.get() {
+      .None => req.acquire().unwrap(),
+      .Some(old) => old,
+    }
+    cache.set(.Some(p))
+    (
+      .Ok(p),
+      fn() Void {
+        if p.raw.get().is_some() {
+          req.release(.Ok(p))
+        }
+      },
+    )
+  })
+}

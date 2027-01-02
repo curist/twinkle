@@ -1,0 +1,27 @@
+// An infallible provider with a scalar result. The action still belongs
+// to the binding even when the result is ignored.
+use .acquisition
+use .acquisition.{Acquisition}
+use .pages.{log}
+
+pub opaque type Ticket = .{ events: Cell<String> }
+
+pub fn new(events: Cell<String>) Ticket {
+  .{ events }
+}
+
+fn acquire(req: Ticket) Int {
+  log(req.events, "enter")
+  42
+}
+
+fn release(req: Ticket, n: Int) {
+  log(req.events, "leave${n}")
+}
+
+pub fn shared(req: Ticket) Acquisition<Int> {
+  acquisition.new(fn() {
+    n := req.acquire()
+    (n, fn() { req.release(n) })
+  })
+}
