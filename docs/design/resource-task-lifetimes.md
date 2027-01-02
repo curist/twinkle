@@ -1,5 +1,9 @@
 # Managed lifetimes, like tasks
 
+The [task-owned resources follow-up](task-owned-resources.md) tests the
+refined direction in which the task itself is the lifetime owner. This
+document records the earlier explicit garden experiment as a control.
+
 The design direction for [#86](https://github.com/curist/twinkle/issues/86)
 is a resource-management boundary independent of ordinary Twinkle value
 semantics. A copied `Task<T>` refers to the same execution, not a second

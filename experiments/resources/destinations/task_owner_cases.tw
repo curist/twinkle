@@ -1,0 +1,187 @@
+// Client-side owner tokens, never an explicit scope.
+use @std.fs
+
+use .file_buffer.{FileBuffer}
+use .scratch.{Page, log}
+use .task_owner
+use .task_owner.{Owner}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn expect(events: Cell<String>, expected: String) {
+  check(events.get() == expected, events.get())
+  println(events.get())
+  events.set("")
+}
+
+fn failure<T>(result: T!String, message: String) {
+  case result {
+    .Err(e) => check(e.contains(message), e),
+    .Ok(_) => error("expected failure"),
+  }
+}
+
+fn open_for(owner: Owner, path: String, events: Cell<String>) FileBuffer!String {
+  f := try owner.open_file(path, "parent", events)
+  defer log(events, "helper-return")
+  .Ok(f)
+}
+
+fn files(events: Cell<String>) Void!String {
+  dir := try fs.make_temp_dir().map_err(fn(e) { e.to_string() })
+  defer fs.remove_all(dir)
+  path := "${dir}/input"
+  try fs.write_text(path, "task owned").map_err(fn(e) { e.to_string() })
+  (retained_root, parent_file, copied) := task_owner
+    .root(fn(root) {
+      // A synchronous subtask owns its own short lifetime. It can explicitly
+      // register something in the caller/root's lifetime instead.
+      (local, parent_file, copied) := root
+        .run(fn(child) {
+          f := child.open_file(path, "child", events).unwrap()
+          p := open_for(root, path, events).unwrap()
+          defer log(events, "child-defer")
+          (f, p, f.text().unwrap())
+        })
+        .unwrap()
+      check(local.text().is_err(), "child result is a stale handle")
+      check(parent_file.text().unwrap() == copied, "parent registrar survives child")
+      log(events, "root-read")
+      (root, parent_file, copied)
+    })
+    .unwrap()
+  check(parent_file.text().is_err(), "root handle expires at program end model")
+  check(copied == "task owned", "ordinary result survives task")
+  check(!retained_root.accepts(), "ended root cannot register")
+  failure(retained_root.run(fn(_) Int { error("not run") }), "task ended")
+  expect(
+    events,
+    "open-child open-parent helper-return child-defer free-child root-read free-parent ",
+  )
+  .Ok
+}
+
+events := Cell.new("")
+try files(events)
+
+// A normal child body can return a recoverable Result; the runtime failure
+// result is separate. A trapped child does not close its parent's resources.
+root_page := task_owner
+  .root(fn(root) {
+    p := root.page(1, events).unwrap()
+    saved: Cell<Page?> = Cell.new(.None)
+    recoverable := root.run(fn(child) Int!String {
+      _ := child.page(2, events).unwrap()
+      .Err("ordinary result")
+    })
+    check(recoverable == .Ok(.Err("ordinary result")), "unchanged Result semantics")
+    broken := root.run(fn(child) Int {
+      q := child.page(3, events).unwrap()
+      saved.set(.Some(q))
+      log(events, "child-trap")
+      error("trapped subtask")
+    })
+    failure(broken, "trapped subtask")
+    check(saved.get().unwrap().read().is_none(), "trapped child cleaned")
+    check(p.read() == .Some(1), "parent is still live")
+    log(events, "parent-continues")
+    p
+  })
+  .unwrap()
+check(root_page.read().is_none(), "root cleanup")
+expect(events, "+1 +2 -2 +3 child-trap -3 parent-continues -1 ")
+
+// Asynchronously spawned children have their own lifetimes. Returning a
+// child task from its parent is harmless; parent exit joins it first.
+go: Channel<Bool> = Channel.new()
+kept: Cell<Page?> = Cell.new(.None)
+(task, p) := task_owner
+  .root(fn(root) {
+    p := root.page(4, events).unwrap()
+    task := root
+      .spawn(fn(child) {
+        _ := go.recv()
+        check(p.read() == .Some(4), "parent stays alive while child works")
+        q := child.page(5, events).unwrap()
+        kept.set(.Some(q))
+
+        // Nested synchronous task cleanup is independent of its parent.
+        _ := child
+          .run(fn(grandchild) {
+            x := grandchild.page(6, events).unwrap()
+            check(q.read() == .Some(5), "child's own resource is live")
+            x.read().unwrap()
+          })
+          .unwrap()
+        log(events, "child-return")
+        42
+      })
+      .unwrap()
+    log(events, "root-return")
+    _ := go.send(true)
+    (task, p)
+  })
+  .unwrap()
+check(task.await() == .Ok(42), "task result survives its owner")
+check(kept.get().unwrap().read().is_none() and p.read().is_none(), "all ancestors drained")
+expect(events, "+4 root-return +5 +6 -6 child-return -5 -4 ")
+
+// Failure of the root worker does not short-circuit its supervised joins.
+go: Channel<Bool> = Channel.new()
+kept: Cell<Page?> = Cell.new(.None)
+failed := task_owner.root(fn(root) Int {
+  p := root.page(7, events).unwrap()
+  kept.set(.Some(p))
+  _ := root
+    .spawn(fn(child) {
+      _ := go.recv()
+      check(p.read() == .Some(7), "child can still use parent's resource")
+      _ := child.page(8, events).unwrap()
+      log(events, "child-finishes")
+    })
+    .unwrap()
+  log(events, "root-trap")
+  _ := go.send(true)
+  error("root failed")
+})
+failure(failed, "root failed")
+check(kept.get().unwrap().read().is_none(), "root resource released on trap")
+expect(events, "+7 root-trap +8 child-finishes -8 -7 ")
+
+// No hidden lexical lifetime, and an asynchronous child's cleanup does not
+// need to wait until its parent's exit or for the parent to await its result.
+finished: Channel<Bool> = Channel.new()
+kept: Cell<Page?> = Cell.new(.None)
+task := task_owner
+  .root(fn(root) {
+    p := {
+      root.page(9, events).unwrap()
+    }
+    check(p.read() == .Some(9), "plain block creates no task lifetime")
+    child := root
+      .spawn(fn(owner) {
+        // LIFO: notify only after the child-owned page has been freed.
+        _ := owner
+          .on_release(fn() {
+            _ := finished.send(true)
+          })
+          .unwrap()
+        child_page := owner.page(10, events).unwrap()
+        kept.set(.Some(child_page))
+        log(events, "child-end")
+        43
+      })
+      .unwrap()
+    _ := finished.recv()
+    check(kept.get().unwrap().read().is_none(), "child cleaned independently")
+    check(p.read() == .Some(9), "parent continues to own its page")
+    log(events, "root-continues")
+    child
+  })
+  .unwrap()
+check(task.await() == .Ok(43), "child result is still available")
+expect(events, "+9 +10 child-end -10 root-continues -9 ")

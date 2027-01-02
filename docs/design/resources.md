@@ -42,11 +42,13 @@ permission to add work and gives no guarantee about a returned handle.
 
 ## Where the investigation stands
 
-**Prefer explicit runtime-managed lifetimes, not ownership in value semantics.**
-The [resource/task lifetime spike](resource-task-lifetimes.md) explores
-opaque registrars, checked aliases, and a supervisor that joins registered
-children before resource cleanup. The alternatives below preserve the
-earlier comparison and remain useful controls.
+**Prefer a task as the runtime-managed lifetime owner, not ownership in value semantics.**
+The [task-owned resources follow-up](task-owned-resources.md) explores
+the root task, task-local cleanup, supervised children and explicit
+parent registration, with a measured comparison to callback scopes.
+The [earlier resource/task lifetime spike](resource-task-lifetimes.md)
+demonstrated the supervision protocol with a separate explicit scope.
+The alternatives below preserve earlier comparisons as controls.
 
 **Earlier comparison: keep the acquisition trigger open.** Compare explicit scopes first
 given the preference for existing syntax. The real choice is whether
