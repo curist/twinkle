@@ -1,0 +1,31 @@
+name: Native twk
+description: Use the x64 artifact or build the native compiler for this runner.
+
+runs:
+  using: composite
+  steps:
+    # Downloaded artifacts lose the executable bit. Only the build runner's
+    # architecture can use this binary.
+    - name: Prepare the downloaded compiler
+      shell: bash
+      run: |
+        if [ "$RUNNER_ARCH" = X64 ]; then
+          chmod +x target/twk
+        else
+          rm -f target/twk
+        fi
+
+    # Unlike the object store, an executable must match all build inputs.
+    # Include the generated library and the toolchain, and never restore a prefix.
+    - name: Cache the native command line tool
+      if: runner.arch != 'X64'
+      id: native
+      uses: actions/cache@v6
+      with:
+        path: target/twk
+        key: native-twk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('target/boot.wasm', 'src/twinkle.toml', 'src/main.tw', 'src/compiler/**/*.tw', 'src/commands/**/*.tw', 'src/lib/**/*.tw', 'src/runtime/c/twinkle*', 'src/runtime/js/*.mjs', 'tools/build/npm/package.json', 'tools/checks/native/install_zig.sh', '.github/actions/native-twk/action.yml') }}
+
+    - name: Build the native command line tool
+      if: runner.arch != 'X64' && steps.native.outputs.cache-hit != 'true'
+      shell: bash
+      run: BOOT_WASM=target/boot.wasm node src/runtime/js/node_main.mjs build src/main.tw --native -o target/twk

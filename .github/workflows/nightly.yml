@@ -184,16 +184,7 @@ jobs:
           sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
 
-      # Downloaded artifacts lose the executable bit. The build job runs on x64.
-      - name: Use the built native command line tool
-        if: runner.arch == 'X64'
-        run: chmod +x target/twk
-
-      - name: Build the native command line tool
-        if: runner.arch != 'X64'
-        run: |
-          rm -f target/twk
-          BOOT_WASM=target/boot.wasm node src/runtime/js/node_main.mjs build src/main.tw --native -o target/twk
+      - uses: ./.github/actions/native-twk
 
       - name: Run all the native checks
         run: make test TEST=native
