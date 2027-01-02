@@ -140,27 +140,36 @@ rule that fired.
 
 ## Issue Tracking
 
-GitHub issues on `curist/twinkle` are the tracker and the ledger of open work
-(`gh issue list --state open`). `docs/plans/README.md` is the short list of what
-is next, in order, and the index of the documents that explain it.
+GitHub issues on `curist/twinkle` are the single place open work is recorded
+(`gh issue list --state open`). `docs/plans/README.md` says which of it comes
+first, and what each document explains.
 
 - A bug, a missing feature, a single task, an open decision, or an idea that has
   no document yet is an issue. One issue is one finishable change, titled so that
   "done" can be checked.
-- Designs, measurements, rejected approaches and a plan's narrative stay in
-  `docs/design/` and `docs/plans/`; the issue links the section that explains it.
-  An issue never carries the reasoning itself.
-- An issue body says what, the one-line reason it matters, the pointer
-  (`docs/plans/x.md`), and the decision it waits on if any. Labels stay few:
-  `bug`, `enhancement`, `documentation`, `question`, plus `blocked`. Open or
-  closed is the state; no status labels, no milestones.
+- **Where something belongs has one test:** closing the item must need no edit to
+  a document. If it would, the item is in the wrong place — the list of open work
+  goes in the issue, the reasoning in the document. So a document never carries a
+  to-do list, and "what is not built yet" is one issue per item, not a section.
+- Documents in `docs/design/` and `docs/plans/` hold what stays true after the
+  issue closes: designs, measurements, rejected approaches, the rules of a
+  finished change. A decision is recorded in its issue; a document takes it only
+  once it is a lasting rule.
+- A body says what to do or decide, the one-line reason it matters, what done
+  looks like, and the document section that explains it. Repo files are linked as
+  `blob/main` URLs. Labels stay few: `bug`, `enhancement`, `documentation`,
+  `question`, `blocked`; open or closed is the state, and there are no status
+  labels or milestones. When one item waits on another, set `blocked-by` on the
+  issue rather than writing the order in prose; a part of a larger job is a
+  sub-issue.
 - The commit that finishes an item carries its number (`Fixes #12`). That is how
-  a doc or a commit is found later: `git log --grep "#12"`. It is also why
-  documents that are finished are deleted rather than archived: history is in
-  git, and a stale copy that nobody reads is worse than a lookup.
-- A session reads `gh issue list --state open` and
-  `docs/plans/README.md` first, files an issue for a target it finds, and closes
-  the one it finished, as part of ordinary work.
+  the change, its issue and the document behind it are found again
+  (`git log --grep "#12"`). A finished document is deleted, not archived:
+  history is in git, and a stale copy nobody reads is worse than a lookup.
+- A session starts with `gh issue list --state open` beside
+  `docs/plans/README.md`, files an issue for a target it finds, and closes the one
+  it finished, as part of ordinary work. `docs/plans/README.md` carries the order
+  only; the issues carry everything else.
 - An issue is public on GitHub the moment it exists: ordinary tracking, not a
   release.
 
