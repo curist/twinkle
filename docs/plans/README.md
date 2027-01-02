@@ -2,8 +2,8 @@
 
 ## Goal
 
-Drive Twinkle toward a self-hosted compiler (`twc.wasm`) while keeping stage0
-delivery practical and the active plan set actionable.
+Drive Twinkle toward a self-hosted compiler (`twc.wasm`) while keeping the
+active plan set actionable.
 
 ## Architecture Reference
 

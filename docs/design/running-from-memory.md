@@ -213,7 +213,6 @@ There is one compiler with one path. The same source also makes the `twk` of npm
 - **On Node** nothing changes. `proc.runs_wasm()` leads to `run_wasm`, as today. The new host function gets a line in `tools/js_runtime/runtime.mjs` that gives an error, like `become_program`.
 - **The native `twk`** is built with the C compiler as before, once by whoever makes the release: the seed builds the new compiler as Wasm, and that one builds the native program. The last step is done by a compiler of the same source, so both sides agree.
 - **While working on the compiler,** `make build` does the same, so `target/twk` always fits. Who builds `boot/main.tw` with an old `target/twk` instead gets a `twk` whose `twk run` can give the error above. No wrong function is ever called.
-- **`stage0`** has to read the new `extern` and no more, as for `become_program`.
 
 ## What stays the same for programs
 

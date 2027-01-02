@@ -118,4 +118,3 @@ steps of dicts for keys that were chosen for known secrets. With secrets that ma
 interchangeable it gets keys with one hash. Neither the compiler nor a runtime has an
 option for it. For known secrets it also calculates the hash of short strings again. `tools/js_runtime/dict_secrets.test.mjs` does the same from the side of the host.
 
-The stage0 compiler, which only builds the boot compiler, keeps a hash with public constants.

@@ -1,2 +1,0 @@
-// A type without variants can never have a value.
-type Nothing = { }

@@ -1,6 +1,6 @@
 # When an `Int` does not fit
 
-**Status:** built for Wasm, C, our own machine code and stage0, and merged into `no-deno`; always on, no flag. The table of what it costs with everything merged is still to come. Checks that are proved unnecessary are still there, see "What could be left out later".
+**Status:** built for Wasm, C and our own machine code, and merged into `no-deno`; always on, no flag. The table of what it costs with everything merged is still to come. Checks that are proved unnecessary are still there, see "What could be left out later".
 
 **Decided** by the author: `+`, `-`, `*` and unary `-` stop the program if the result does not fit, always. There is no switch. Code that wraps says so with methods.
 
@@ -289,12 +289,11 @@ They must not change what a program does. If a fact is wrong, the program wraps 
 
 ## Steps
 
-1. **The methods,** `wrapping_*` and `checked_*`, in all ways to run a program and in stage0. They change nothing for anybody else.
+1. **The methods,** `wrapping_*` and `checked_*`, in all ways to run a program. They change nothing for anybody else.
 2. **Our own code** uses them where it wraps on purpose, and a new seed is made (`make pin-seed`). A compiler that only reports, as the one above, says what is left. This time it should run the tests too, natively as well, since the collector is only there.
 3. **The checks,** for Wasm, C and machine code in one change, since the same program must do the same everywhere. With the specification (§6 and §14), the messages and the tests: each operator at both ends of its range, with constants and without, with a result that
    nobody uses, in loops. `number_rules.tw` has these numbers today and expects that they wrap. Deliberate mistakes: a check with the wrong sign, a multiplication whose small case is too wide, a constant that is off by one.
-4. **stage0** stops too. Its interpreter of constants and its code for Wasm wrap today.
-5. **Measure** the two things named above, then the loop variable and lengths.
+4. **Measure** the two things named above, then the loop variable and lengths.
 
 What programs notice: one that wrapped by mistake now stops. One that wrapped on purpose has to be changed. The message has the operands and the place and does not say how: no error at
 run time has a line with help, and most sums that do not fit are mistakes, for which `wrapping_add` is the wrong advice.

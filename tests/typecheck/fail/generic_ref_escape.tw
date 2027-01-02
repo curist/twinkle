@@ -1,8 +1,0 @@
-// Rejected by stage0 only, which cannot infer a result type that is still open. The boot
-// compiler accepts this: the open part of the result becomes a type parameter of `foo`.
-
-fn id<A>(x: A) A { x }
-
-fn foo() {
-    id    // stage0: ambiguous type
-}

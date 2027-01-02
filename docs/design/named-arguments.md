@@ -1,7 +1,7 @@
 # Names of arguments, and default values of fields
 
-**Status:** built: both parts in the compiler, the formatter, the linter, the editor, the grammars and stage0. Our own code does not use them yet: the seed does not know them. What is
-left are a new seed, and the lint `unnamed-bool`, which exists and is off.
+**Status:** built: both parts in the compiler, the formatter, the linter, the editor and the grammars. What is
+left is the lint `unnamed-bool`, which exists and is off.
 
 **Decided** by the author:
 
@@ -224,7 +224,6 @@ Two words have a meaning in `extern "c"`: `out` and `from`. As names of argument
   calculates the arguments into variables in the order of the text, which it does for most calls anyway. The program does not get slower.
 - `Call` in the syntax tree keeps its values as a list of expressions and the named arguments in a sparse list that is absent for ordinary calls: `Call(Expr, Vector<Expr>, Vector<NamedArgument>?)`. An ordinary call allocates no record for each argument. All places that take a call apart see the named arguments through helpers, which is the largest part of the work, and the reason to do it with types: nobody can forget a name silently.
 - Names of parameters are in the fingerprint of an interface already, for the editor. So a module is checked again if a name that it uses changes, without further work.
-- stage0 reads names and puts arguments in order, without good messages. So the library can use them once the seed does.
 
 ---
 
@@ -364,7 +363,7 @@ trace shows. Which fields a literal leaves out follows from its type, and loweri
 follows from that: names mean what they mean in the module of the type, a module that makes the record needs only to know *that* there is a default, an error has a place in the trace, and a generic default is compiled like a generic function. The inliner
 replaces a call that gives a constant, so `.{ port: 1 }` costs what the complete literal costs.
 
-The fingerprint of an interface has, for each field, whether it has a default. Which one it is concerns no other module. stage0 does the same with hidden functions.
+The fingerprint of an interface has, for each field, whether it has a default. Which one it is concerns no other module.
 
 ---
 
@@ -470,12 +469,10 @@ Each one can be merged alone.
 1. (done) **Names in the compiler:** arguments in the syntax tree, parser, checker, lowering, formatter, messages, spec and grammar. Tests: all forms of calls in the table above, the order of evaluation with effects, `try` between arguments, inference
    in both orders, each message. One deliberate mistake for each: an order that is not kept, a name that is ignored.
 2. (done) **Names in the tools:** tree-sitter (the author runs its tests), signature help, completion, rename over files, hints.
-3. **stage0** reads names (done). Then a new seed (`make pin-seed`), and after that `boot/` can use them.
 4. (done) **Names of the library:** the [table above](#names-in-the-library), before programs use the old ones.
 5. **`unnamed-bool`** in the linter (done, off), and its fix over `boot/`. After that it is on.
 6. (done) **Defaults in the compiler:** declaration, hidden functions, literals, cycles, fingerprint, hover, formatter, tree-sitter, spec. Tests: effects and their order, `Cell.new` apart for each record, generic records, private functions in defaults from another module, a
    change of a default without checking other modules again.
-7. **Defaults in stage0** (done), a new seed, and then our options as in the table.
 
 ## Questions for the author
 

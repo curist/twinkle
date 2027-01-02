@@ -1,8 +1,0 @@
-type Foo = { Bar, Baz }
-
-fn f(foo: Foo) String {
-  case foo {
-    .Bar => defer,
-    .Baz => "baz"
-  }
-}

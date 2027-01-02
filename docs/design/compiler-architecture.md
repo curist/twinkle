@@ -1,8 +1,8 @@
 # Compiler Architecture
 
 This document is the durable architecture reference for Twinkle compiler
-contributors. It captures the current self-hosted compiler model and the Rust
-stage0 bootstrap role.
+contributors. It captures the current self-hosted compiler model and the
+released npm seed that starts builds.
 
 ---
 
@@ -12,16 +12,11 @@ Twinkle's canonical compiler is the self-hosted compiler in `boot/`, built as a
 WebAssembly GC module (`target/boot.wasm`) and a native program, the
 `target/twk` CLI.
 
-The Rust compiler in `src/` is stage0. Its job is to bootstrap the self-hosted
-compiler from source and to remain a compact correctness/reference
-implementation for the build pipeline. Day-to-day compiler behavior belongs in
-`boot/`.
-
 ---
 
 ## High-Level Architecture
 
-Both stage0 and the boot compiler follow the same broad pipeline:
+The boot compiler follows this pipeline:
 
 ```text
 Twinkle source
@@ -72,34 +67,9 @@ not get there and pays nothing.
 
 `name_hints.tw` and `similar_names.tw` look for the name that was meant where one does not exist. Such a hint is always a question.
 
-`tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
+`boot/tests/fixtures/first_mistakes.txt` has programs with such mistakes and all that is said of them. A new message belongs there too.
 
 ## Operational Model
-
-### Rust stage0 (`src/`)
-
-Stage0 exists to get the boot compiler running from a clean checkout. It should
-stay focused on build/check/bootstrap functionality and avoid accumulating
-product-facing features.
-
-Current stage0 CLI surface is intentionally smaller than the boot CLI:
-
-```text
-parse
-check
-lower
-lower-anf
-opt
-run
-build
-runtime-dump
-```
-
-The Rust LSP implementation has been removed; LSP support lives in the boot
-compiler.
-
-Longer-term direction: stage0 should become even smaller, ideally a compiler that
-can build Wasm artifacts without also acting as the normal Twinkle runner.
 
 ### Self-hosted CLI (`target/twk`)
 
@@ -118,9 +88,7 @@ lsp
 `target/twk` is a native program. `tools/twk_on_node.sh` is the same compiler in `target/boot.wasm`, run by Node as `twk` from npm does it. It is
 for tests where a program has to run as Wasm.
 
-`run`, `check`, `build`, `ir`, and LSP behavior should be implemented here first.
-Rust stage0 should only be updated when needed to keep bootstrapping possible or
-to preserve a useful reference implementation.
+`run`, `check`, `build`, `ir`, and LSP behavior are implemented here.
 
 ### Bootstrap targets
 
@@ -129,7 +97,6 @@ The Makefile is the source of truth for bootstrap orchestration:
 ```text
 make bootstrap    # rebuild target/twk and target/boot.wasm, starting with the seed
 make build        # the same, and target/renderer.wasm for programs that run as Wasm
-make test TEST=check-stage0 # build it through the Rust stage0 too, and compare
 make pin-seed VERSION=...   # let builds start from this release
 make playground   # build the playground assets using the boot payload
 make test         # default tests (TEST=list shows the parts)
@@ -206,8 +173,8 @@ TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
 ## Design Principles
 
 1. **Boot compiler is canonical**
-   Implement new compiler behavior in `boot/` first. Treat Rust stage0 as a
-   bootstrap/reference path, not the product compiler.
+   Implement new compiler behavior in `boot/`. There is no separate Rust
+   compiler to keep in step; builds start from the released seed.
 
 2. **Pure compiler core**
    Keep compiler stages as pure transformations over in-memory values; isolate
@@ -229,7 +196,7 @@ TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
    runtime structures, not assumptions about host-level immutable arrays/maps.
 
 7. **Incremental self-hosting**
-   Keep `boot/` continuously bootstrap-able from stage0 (`make test TEST=check-stage0`) and verify
+   Keep `boot/` continuously bootstrap-able from the released seed and verify
    the boot-compiled fixed point in every build.
 
 8. **Shared helper boundaries**
@@ -252,22 +219,10 @@ twinkle/
     lib/                  # compiler support libs, argparse, LSP, source utils
     tests/                # boot compiler tests
 
-  src/                    # Rust stage0 bootstrap compiler
-    main.rs               # stage0 CLI entry
-    cli/                  # stage0 commands
-    syntax/               # lexer, parser, AST, spans, pretty-printer
-    types/                # check/resolve/patterns/type env
-    ir/                   # Core IR, monomorphization, ANF lowering
-    opt/                  # optimization pipeline/passes
-    codegen/              # backend planning and WAT/Wasm emission
-    runtime/              # runtime modules (arr/dict/str/core/types)
-    wasm/                 # linker/runtime IR emit
-
   boot/prelude/           # auto-imported language APIs
   boot/stdlib/            # @std modules
   playground/             # browser playground
   tree-sitter-twinkle/    # syntax grammar and highlighting queries
   tools/                  # JS runtime, native runtime, build scripts, generators
-  tests/                  # Rust stage0 tests
   docs/                   # spec, design notes, internals, plans
 ```

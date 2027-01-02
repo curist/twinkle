@@ -1,3 +1,0 @@
-pub fn alpha(x: Int) Int {
-  x + 1
-}

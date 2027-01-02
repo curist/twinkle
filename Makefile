@@ -1,4 +1,4 @@
-.PHONY: help test bench iterate build bootstrap stage0 boot-from-stage0 pin-seed fmt clean playground playground-dev npm-pack npm-publish
+.PHONY: help test bench iterate build bootstrap pin-seed fmt clean playground playground-dev npm-pack npm-publish
 
 STAGE2_WASM ?= target/boot.wasm
 # Runs the compiler in $$BOOT_WASM.
@@ -8,7 +8,6 @@ TWK_CLI     ?= node tools/js_runtime/node_main.mjs
 export STAGE2_WASM NAME FUZZ_FLAGS LIBRARY_CHECK_FLAGS NATIVE_TEST_FLAGS LINUX_FLAGS
 
 # Source file sets — used for dependency tracking.
-RUST_SRCS := $(shell find src -name '*.rs') Cargo.toml Cargo.lock
 BOOT_SRCS := $(shell find boot -name '*.tw' -not -path 'boot/tests/*' -not -path 'boot/tmp/*' -not -path 'boot/repros/*' -not -path 'boot/prelude/*' -not -path 'boot/stdlib/*' -not -path 'boot/collector/*')
 CORE_LIB_SRCS := $(shell find boot/prelude boot/stdlib boot/collector -name '*.tw') $(wildcard tools/native/twinkle*.[ch]) tools/npm/package.json \
 	boot/native_trace_renderer.tw $(wildcard boot/lib/debug/*.tw boot/lib/source/*.tw)
@@ -21,7 +20,6 @@ help:
 	@printf '  make bootstrap         Rebuild target/twk and target/boot.wasm, without target/renderer.wasm\n'
 	@printf '  make iterate           Build a candidate twk with target/twk, lint and test it, then promote it\n'
 	@printf '  make pin-seed          Let builds start from VERSION=..., a release on npm\n'
-	@printf '  make stage0            Build the Rust stage0 compiler\n'
 	@printf '  make fmt               Format boot compiler .tw source files\n'
 	@printf '  make playground        Build playground from latest published packages (no compiler build)\n'
 	@printf '  make playground-dev    Dev server against the in-repo compiler (TWINKLE_LOCAL)\n'
@@ -38,35 +36,12 @@ test:
 bench:
 	python3 tools/bench.py $(BENCH)
 
-# Build the Rust stage0 compiler used to bootstrap the self-hosted compiler.
-# File target so downstream rules rebuild only when Rust sources change.
-stage0: target/release/twk
-
-target/release/twk: $(RUST_SRCS)
-	cargo build --release
-
 # target/twk and target/boot.wasm from the current boot sources, starting with the seed: the released compiler that
 # tools/seed.pin names. It ends with a compiler that reproduces itself, so with which one it started makes no difference to the result.
 bootstrap: $(STAGE2_WASM)
 
 $(STAGE2_WASM): $(BOOT_SRCS) $(CORE_LIB_SRCS) boot/lib/module/core_lib.tw tools/seed.pin tools/seed.py tools/self_host.sh tools/js_runtime/runtime.mjs tools/js_runtime/node_main.mjs tools/js_runtime/node_host.mjs tools/js_runtime/write_all.mjs
 	TWK_CLI="$(TWK_CLI)" tools/seed.py build $@
-
-# The same compiler from the current sources through stage0, without a seed.
-FROM_STAGE0 := target/from-stage0
-boot-from-stage0: target/release/twk boot/lib/module/core_lib.tw
-	@mkdir -p $(FROM_STAGE0)
-	@printf '\n==> Build the first compiler with stage0\n'
-	./target/release/twk build boot/main.tw -o $(FROM_STAGE0)/first.wasm
-	TWK_CLI="$(TWK_CLI)" tools/self_host.sh $(FROM_STAGE0)/boot.wasm env BOOT_WASM=$(FROM_STAGE0)/first.wasm $(TWK_CLI)
-
-# Whether stage0 can still build the compiler, and both ways lead to the same bytes. For CI and before
-# merging.
-check-stage0: $(STAGE2_WASM)
-	$(MAKE) boot-from-stage0
-	@cmp $(STAGE2_WASM) $(FROM_STAGE0)/boot.wasm \
-		|| { printf 'error: the compiler built from the seed is not the one built through stage0\n' >&2; exit 1; }
-	@printf 'The seed and stage0 lead to the same compiler.\n'
 
 # Builds start from this release from now on: make pin-seed VERSION=... The source of the compiler may use a feature or a
 # library module only once the release knows it.
@@ -110,7 +85,7 @@ build: bootstrap target/twk target/renderer.wasm
 # tree-sitter-twinkle for the grammar wasm + highlight query).
 #
 # `make playground` builds from the published packages (just npm + vite, no
-# Rust/self-host) — this is what the GitHub Pages deploy runs, so the deploy
+# compiler build) — this is what the GitHub Pages deploy runs, so the deploy
 # stays cheap. It installs the latest published @twinkle-lang/twinkle +
 # tree-sitter-twinkle at build time, so the live site always tracks the newest
 # publish with no lockfile bump (publish, then push — done). `--no-save` keeps
@@ -148,8 +123,7 @@ fmt: target/twk
 	@target/twk fmt
 
 clean:
-	cargo clean
-	rm -rf target/boot.wasm target/from-stage0 target/twk target/twk.next
+	rm -rf target/boot.wasm target/twk target/twk.next
 
 # ---------------------------------------------------------------------------
 # npm package (@twinkle-lang/twinkle)

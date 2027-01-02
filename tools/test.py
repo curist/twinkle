@@ -23,14 +23,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TWK = "target/twk"
 
-DEFAULT_PARTS = ("lint", "rust", "boot", "npm", "docs", "seed", "mistakes-test")
-EXTRA_PARTS = ("mistakes", "native", "native-linux", "fuzz", "library", "check-stage0", "playground")
+DEFAULT_PARTS = ("lint", "boot", "npm", "docs", "seed", "mistakes-test")
+EXTRA_PARTS = ("mistakes", "native", "native-linux", "fuzz", "library", "playground")
 ALL_PARTS = DEFAULT_PARTS + EXTRA_PARTS
 
 # What each part builds first. `make` checks whether each is already up to date.
 REQUIRES = {
     "lint": ("target/twk",),
-    "rust": (),
     "boot": ("target/boot.wasm", "target/renderer.wasm"),
     "npm": (os.environ.get("STAGE2_WASM") or "target/boot.wasm",),
     "docs": ("target/twk",),
@@ -41,7 +40,6 @@ REQUIRES = {
     "native-linux": ("target/twk", "target/boot.wasm"),
     "fuzz": ("target/boot.wasm", "target/renderer.wasm"),
     "library": ("target/boot.wasm", "target/renderer.wasm"),
-    "check-stage0": (os.environ.get("STAGE2_WASM") or "target/boot.wasm",),
     "playground": (),
 }
 
@@ -69,8 +67,6 @@ def flag_words(name, default=""):
 def part_commands(part):
     if part == "lint":
         return [[TWK, "lint"]]
-    if part == "rust":
-        return [["cargo", "test", "--release"]]
     if part == "boot":
         return [["tools/twk_for_suites.sh", "test"]]
     if part == "npm":
@@ -104,8 +100,6 @@ def part_commands(part):
         return [["python3", "tools/native/run_all.py", *flag_words("NATIVE_TEST_FLAGS")]]
     if part == "native-linux":
         return [["tools/native/linux_check.sh", *flag_words("LINUX_FLAGS")]]
-    if part == "check-stage0":
-        return []
     if part == "playground":
         return []
     raise ValueError(part)
@@ -125,21 +119,6 @@ def run_part(part):
             if code != 0:
                 failed = code
         return failed
-
-    if part == "check-stage0":
-        code = run(["make", "--no-print-directory", "boot-from-stage0"])
-        if code != 0:
-            return code
-        seed = Path(os.environ.get("STAGE2_WASM") or "target/boot.wasm")
-        if not seed.is_absolute():
-            seed = ROOT / seed
-        from_stage0 = ROOT / "target/from-stage0/boot.wasm"
-        if seed.read_bytes() != from_stage0.read_bytes():
-            print("error: the compiler built from the seed is not the one built through stage0",
-                  file=sys.stderr)
-            return 1
-        print("The seed and stage0 lead to the same compiler.")
-        return 0
 
     if part == "playground":
         tests = sorted(str(p.relative_to(ROOT / "playground"))

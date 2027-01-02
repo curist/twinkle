@@ -1,5 +1,0 @@
-type User = .{ name: String }
-
-fn bad() User {
-  .{ name }
-}

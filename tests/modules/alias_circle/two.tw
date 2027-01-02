@@ -1,7 +1,0 @@
-type First = Second
-
-type Second = Vector<First>
-
-fn f(x: First) Int {
-  1
-}

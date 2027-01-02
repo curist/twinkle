@@ -1,8 +1,0 @@
-// Expected output:
-//   done
-// Expected stderr:
-//   warn:bad
-
-eprint("warn:")
-eprintln("bad")
-println("done")

@@ -15,21 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1
-
-      - name: Cache Cargo
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/release
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
-
       - name: Set up the compiler that builds start from
         uses: ./.github/actions/seed
 
@@ -47,11 +32,6 @@ jobs:
       - name: Build the compiler
         id: build
         run: make build
-
-      # That the Rust compiler can still build it, and that the same comes out. Only for what is or will be on main.
-      - name: Build the compiler without the seed, and compare
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
-        run: make test TEST=check-stage0
 
       - name: Test how builds start
         if: ${{ !cancelled() }}
@@ -76,7 +56,3 @@ jobs:
       - name: Compile the examples of the docs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test TEST=docs
-
-      - name: Test stage0
-        if: ${{ !cancelled() }}
-        run: make test TEST=rust

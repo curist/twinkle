@@ -23,11 +23,11 @@ aliased as `runner`).
 
 ```bash
 # Both backends
-cargo run -- run -i boot/tests/main.tw
-cargo run -- run boot/tests/main.tw
+target/twk run boot/tests/main.tw
+tools/twk_on_node.sh run boot/tests/main.tw
 
 # Filtered
-TWK_TEST_FILTER='closure' cargo run -- run -i boot/tests/main.tw
+TWK_TEST_FILTER='closure' target/twk run boot/tests/main.tw
 ```
 
 ## Template

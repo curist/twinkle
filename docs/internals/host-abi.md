@@ -10,9 +10,9 @@ import module:
 
 - **Core builtins** — console I/O, float formatting, and numeric parsing — are
   emitted directly by the compiler (from `rt.core`, `rt.str`, and the intrinsics
-  module). They are not user-declarable. The stage0 (Rust) compiler also emits a
-  host-side linear-memory buffer shim (`buf_*`) here; the boot compiler
-  implements those in Wasm instead.
+  module). They are not user-declarable. The boot compiler implements the
+  linear-memory buffer helpers (`buf_*`) in Wasm, so current programs do not
+  import them.
 - **OS / process / filesystem / stdin capabilities** are declared in stdlib
   source with `extern twinkle_runtime { … }` (see `@std.fs`, `@std.io`,
   `@std.proc`, `@std.time`, `@std.timestamp`) and auto-bridged by the JS runtime.
@@ -45,8 +45,7 @@ namespace (`cb_*` imports). Like `"twinkle_runtime"` and `"task"`, these imports
 must be installed by the host runtime before any generic user-extern resolution.
 
 The reference host implementation lives in `tools/js_runtime/runtime.mjs`
-(`makeHostImports`). The Rust compiler only builds Wasm; it does not run it, so
-there is no Rust reference host.
+(`makeHostImports`).
 
 > Historical note: OS functions were once compiler-internal `__host_*`
 > intrinsics, and core builtins imported under a separate `"host"` module. Both
@@ -142,8 +141,8 @@ in the program, so the runtime has to make and read it (`{"kind":"field",…}` i
 
 A new host function does not change the number, since a module that needs it names
 it anyway. A library without vectors, strings, externs or checked arithmetic stays without imports. Checked arithmetic traps through `error` with a message, so it imports `error` and names the form too.
-To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw`,
-`HOST_ABI` in `runtime.mjs`, and the import in `src/runtime/core.rs`.
+To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw` and
+`HOST_ABI` in `runtime.mjs`.
 
 ---
 
@@ -161,7 +160,7 @@ Emitted by the compiler (not declared in source).
 | `twinkle_runtime.eprintln` | `(ref null $String) → ()` | Write string to stderr with newline |
 | `twinkle_runtime.error` | `(ref null $String) → ()` | Trap with error message (must not return) |
 
-Source: `src/runtime/core.rs` (stage0), `boot/compiler/codegen/runtime/core.tw` (boot)
+Source: `boot/compiler/codegen/runtime/core.tw`
 
 ### String conversion
 
@@ -199,15 +198,15 @@ adapter for Node does, with `randomFillSync` of `node:crypto`, because Node take
 the engine does not have that either, there is no `random_i64`, and a program with dicts does not
 load.
 
-Source: `boot/compiler/codegen/runtime/dict_hash.tw`. The stage0 compiler, which only builds the
-boot compiler, has a hash without secrets and does not import the function.
+Source: `boot/compiler/codegen/runtime/dict_hash.tw`.
 
-### Linear-memory buffer shim (stage0 only)
+### Linear-memory buffer shim (older modules)
 
-The stage0 (Rust) compiler emits `buf_alloc` / `buf_free` / `buf_load_*` /
-`buf_store_*`, among them those for the bytes of a whole vector, as host imports, used only when the guest exports no memory of its
-own. The boot compiler implements these as ordinary Wasm functions, so
-boot-compiled programs never import them.
+Modules built by the retired Rust stage0 compiler import `buf_alloc` /
+`buf_free` / `buf_load_*` / `buf_store_*`, among them those for the bytes of a
+whole vector, as host imports, used only when the guest exports no memory of its
+own. The boot compiler implements these as ordinary Wasm functions, so current
+programs never import them; the JS runtime keeps the shim for older modules.
 
 ---
 

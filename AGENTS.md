@@ -62,30 +62,25 @@ verifier rejects the module.
 ### Build from the seed
 `make build` is the full seed bootstrap and remains the fallback when iteration cannot produce
 `target/twk`. It rebuilds the compiler as a native program (`target/twk`) and as Wasm
-(`target/boot.wasm`), plus `target/renderer.wasm` for the compiler on Node. While the Rust stage0
-retirement is in progress, full seed bootstraps are still needed for merging, releases, and seed
-changes. It needs Python, Node with JSPI (26), and a C compiler: on macOS the clang from
-`xcode-select --install`, elsewhere clang 21 or later, or zig 0.17 (which
-`tools/native/install_zig.sh` installs).
+(`target/boot.wasm`), plus `target/renderer.wasm` for the compiler on Node. It needs Python, Node
+with JSPI (26), and a C compiler: on macOS the clang from `xcode-select --install`, elsewhere
+clang 21 or later, or zig 0.17 (which `tools/native/install_zig.sh` installs).
 ```bash
 make build             # full seed bootstrap: target/twk, target/boot.wasm, and target/renderer.wasm
 make bootstrap         # seed bootstrap of target/twk and target/boot.wasm, without target/renderer.wasm
-make test TEST=check-stage0      # build through the Rust stage0 too, and compare (CI and pre-merge while stage0 remains)
-make pin-seed          # let builds start from the compiler of the current commit
+make pin-seed VERSION=...  # let builds start from this release on npm
 make test TEST=seed         # check how builds start, with stand-ins for the compilers
 ```
-Builds start from the **seed**, a compiler built once through stage0 from the commit in `tools/seed.pin`, and
-kept in `~/.cache/twinkle/seeds` for all worktrees. If it is missing, it is made, which needs Rust. When the
-source in `boot/` starts to use a language feature or an `@std` module that the seed does not know, the build
-says so. Commit, run `make pin-seed`, and commit `tools/seed.pin`. Better: pin a commit whose compiler knows the
-feature, and use the feature in `boot/` after that. See
+Builds start from the **seed**: a released version of `@twinkle-lang/twinkle` on npm, named by its
+version and package checksum in `tools/seed.pin`, and kept in `~/.cache/twinkle/seeds` for all
+worktrees. The build fetches it once; after that no network is needed. When the source in `boot/`
+starts to use a language feature or an `@std` module that the seed does not know, the build says so.
+A new version of the package is released and pinned with `make pin-seed VERSION=...`; use the feature
+in `boot/` only after that release is the seed. See
 [docs/design/compiler-architecture.md](docs/design/compiler-architecture.md#where-a-build-starts).
 
-The Rust stage0 compiler in `src/` is still present and has not been retired. Routine work must not
-depend on it; update it only when needed to keep bootstrapping possible or to preserve the reference
-check. While it remains, CI and pre-merge checks run `make test TEST=check-stage0`. The planned retirement and
-current work are in [docs/plans/where-we-are.md](docs/plans/where-we-are.md). Current paths are
-`boot/`, `src/`, and `tools/`; [docs/plans/tidy-tools.md](docs/plans/tidy-tools.md) describes
+The Rust stage0 compiler has been removed; builds start only from the released npm package. Current
+paths are `boot/` and `tools/`; [docs/plans/tidy-tools.md](docs/plans/tidy-tools.md) describes
 planned tool and path moves (including `boot/` becoming `src/`) that have not happened yet.
 
 ### Update the tree-sitter grammar
@@ -116,16 +111,13 @@ make test TEST=seed                        # how builds start, with stand-ins fo
 ```
 For a change, run the targeted `target/twk test` path or filter for the code you touched, then
 `make iterate` before finishing. Use wider suites when the change warrants them. `make test` runs the
-broad suite, including Rust and JS tests; do not run the full `cargo test` (or `make test TEST=rust`) for
-ordinary compiler work. If a change touches `src/`, run only the relevant Rust tests.
+broad suite, including the boot compiler and JS tests.
 
 The fast set in `make iterate` is `boot/tests/library`, `boot/compiler`, `boot/lib`,
 `boot/tests/language`, `boot/tests/compiler`, and `boot/tests/programs/open_results.tw`.
 
 ### Implementation focus
-- The boot compiler in `boot/` is the primary implementation; put new compiler features, optimizations, and CLI behavior there first.
-- `src/` is the Rust stage0, still present until retirement. Do not make normal work depend on it; update it only when needed to bootstrap `boot/main.tw`, make a seed, or keep the merge check passing.
-- `make test TEST=check-stage0` verifies stage0 can still build the compiler and that both paths produce the same bytes. It belongs to CI and pre-merge checks while stage0 remains, not to routine iteration.
+- The boot compiler in `boot/` is the implementation; put new compiler features, optimizations, and CLI behavior there.
 - `target/twk` is the normal compiler for day-to-day work; `tools/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
 
 ### Format Twinkle source

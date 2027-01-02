@@ -79,9 +79,7 @@ or safe snapshot cloning.
 
 The first measurement is **boot-runtime-only**. The authoritative files are
 `boot/compiler/codegen/runtime/dict.tw` and
-`boot/compiler/codegen/runtime/types.tw`. Stage0 `src/runtime/` currently has an
-older Dict layout and no compatible `freeze_dense`; it is not part of this spike
-and must not be mirrored merely for benchmark parity.
+`boot/compiler/codegen/runtime/types.tw`.
 
 For the Int→Int measurement family:
 

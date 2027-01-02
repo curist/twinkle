@@ -1,4 +1,0 @@
-// Expected trap: out of bounds
-
-s := "ab"
-println("${s[4294967297]}")

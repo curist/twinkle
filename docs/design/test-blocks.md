@@ -89,8 +89,8 @@ functions for temporary files in `@std.fs`, which come from another branch.
 **Imports and helpers for tests.** No syntax of its own. An import that only test blocks use is not loaded in a
 build without tests, and does not count as unused. The same goes for private functions, types and values, and for what only these
 use in turn. Otherwise a helper that parses a program would load the parser into every program with that module. One place decides
-it for all commands, `used_only_by` in `boot/compiler/test_blocks.tw`. Two others have copies that keep more in doubt, because they run where there is no
-compiler: stage0 (`src/syntax/test_blocks.rs`) and the script that makes the first files of a build (`tools/without_tests.py`).
+it for all commands, `used_only_by` in `boot/compiler/test_blocks.tw`. The script that makes the first files of a build
+(`tools/without_tests.py`) has a copy that keeps more in doubt, because it runs where there is no compiler.
 
 **Files that are programs.** A test block is an error in a file that runs statements of its own, such as `println(...)`,
 because testing it would run the program. Values of the module, `limit := 10`, are fine. What is worth a test goes into another file,
@@ -195,8 +195,6 @@ test that was running with the place where it was. Programs with suites do that 
 **Imports with an effect.** An import that only tests use is not loaded without them, also if its module runs statements. The linter
 reports that case, because a program could rely on such a statement.
 
-**Stage0** reads over the blocks, and drops imports that only they use. Then every file of the compiler can have some.
-
 **Not now:** tests as examples in the documentation of a function, and tests on several cores on Wasm.
 
 ## Tests as a unit of their own
@@ -268,8 +266,8 @@ parts instead of the files. The compiler links it like any other module.
 | `query/occurrence_build.tw` and what asks for a place | Both parts of a file |
 | `module_compiler.tw`, `test_program.tw` | The entry of `twk test` imports the parts with tests. Private functions of the code can be linked from there |
 
-Stage0 needs nothing, as it drops the tests before anything else. A seed does (`tools/seed.pin`): one from before the rule for helpers sees the cycle through
-them, so a new one comes before the first such file.
+A seed (`tools/seed.pin`) sees the cycle through helper imports: one from before this rule needs a new seed before
+the first such file.
 
 ## Native tests
 
@@ -348,7 +346,7 @@ in the same way, so a test starts fewer threads. Marks are in tables beside the 
 
 ## Steps
 
-1. **Done.** The syntax, in the parser, formatter, checker, linter, editor and both grammars. Stage0 reads over it. Builds leave the blocks and their imports out
+1. **Done.** The syntax, in the parser, formatter, checker, linter, editor and both grammars. Builds leave the blocks and their imports out
 2. **Done, but for the folder for temporary files.** `twk test` finds the files, chooses before compiling, and runs each test in an instance of its own on Wasm.
    The instances are in a process beside `twk`, see [the host interface](../internals/host-abi.md#tests)
 3. **Done.** Native `twk test`, with a split for each test and as many at the same time as there are processors
