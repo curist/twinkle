@@ -187,12 +187,16 @@ def main():
     p.add_argument('parts', nargs='*', metavar='PART', help=f'default: all of {" ".join(parts)}')
     p.add_argument('--jobs', type=int, default=jobs(max(1, min(3, (os.cpu_count() or 1) // 2))),
                    help='parts at a time. Each uses several cores and starts several compilers, so a machine with 4 cores gets two')
+    p.add_argument('--core-programs', action='store_true', help='build Wasm references for programs with native twk')
     p.add_argument('--program-builds', nargs='+', choices=BUILDS,
                    help='builds for programs only (default: all). Put this option after the parts.')
     args = p.parse_args()
+    command, env = parts['programs']
+    if args.core_programs:
+        command = [*command, '--core-programs']
     if args.program_builds:
-        command, env = parts['programs']
-        parts['programs'] = ([*command, '--builds', ','.join(args.program_builds)], env)
+        command = [*command, '--builds', ','.join(args.program_builds)]
+    parts['programs'] = (command, env)
     standing_out_is_right()
     for name in args.parts:
         if name not in parts:

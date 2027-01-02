@@ -5,6 +5,7 @@ them, and the exit code.
     tools/checks/native/check.py                      the programs of tools/checks/native/programs, and those of
                                                the boot tests that show where types matter
     tools/checks/native/check.py FILE_OR_FOLDER ...   others
+    tools/checks/native/check.py --core-programs  build references with native twk and run them on V8
     tools/checks/native/check.py --builds O0,O2,types,check
                                                with these builds (default: all four)
 
@@ -203,7 +204,19 @@ def every(path):
     return int(found[1]) if found else 1
 
 
-def judge(path, args, folder, times=None):
+def reference(path, twk, base):
+    """Use V8 for execution either way. Full runs also exercise the compiler on V8."""
+    if not twk:
+        return outcome([*WITH_FOLDER, ON_NODE, 'run', path, '--'])
+    wasm = f'{base}.wasm'
+    p = subprocess.run([twk, 'build', path, '-o', wasm], capture_output=True, text=True,
+                       env={**os.environ, 'NO_COLOR': '1'})
+    if p.returncode:
+        raise RuntimeError(f'cannot build the Wasm reference for {path}\n{p.stderr[:3000]}')
+    return outcome([*WITH_FOLDER, 'node', f'{HERE}/reference.mjs', wasm, path])
+
+
+def judge(path, args, folder, times=None, core_programs=False):
     """What is wrong with the native programs."""
     def timed(phase, run, *args, **kwargs):
         start = time.monotonic()
@@ -217,7 +230,7 @@ def judge(path, args, folder, times=None):
               capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
         return [f'does not compile\n{p.stderr.strip()[:3000]}']
-    want = timed('Wasm reference', outcome, [*WITH_FOLDER, ON_NODE, 'run', path, '--'])
+    want = timed('Wasm reference', reference, path, args.twk if core_programs else None, base)
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
@@ -243,6 +256,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('paths', nargs='*', default=PROGRAMS)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
+    p.add_argument('--core-programs', action='store_true', help='build Wasm references with native twk')
     p.add_argument('--builds', default=','.join(BUILDS))
     p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))
     args = p.parse_args()
@@ -257,7 +271,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
         def measure(path):
             times = Counter()
-            return path, judge(path, args, folder, times), times
+            return path, judge(path, args, folder, times, args.core_programs), times
 
         total = Counter()
         for path, problems, times in pool.map(measure, files):

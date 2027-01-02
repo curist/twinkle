@@ -177,7 +177,7 @@ jobs:
 
       - name: Run the core native checks
         if: github.event_name != 'workflow_dispatch' || inputs.native != 'full'
-        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --program-builds ${{ matrix.builds }}"
+        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --core-programs --program-builds ${{ matrix.builds }}"
 
       - name: Run all the native checks
         if: github.event_name == 'workflow_dispatch' && inputs.native == 'full'
