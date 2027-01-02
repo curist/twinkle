@@ -30,10 +30,11 @@ printf '\n==> Lint the compiler with the candidate\n'
 "$candidate" lint boot/main.tw || left_unchanged 'the candidate failed the lint'
 
 printf '\n==> Test the candidate compiler\n'
-# The fast set: the compiler's own blocks, the library and the tests of the language and the compiler.
-# The programs under boot/tests/programs compile many programs and include the slow tests; run
-# `make boot-test` or `tools/native/suite_check.py` for the whole suite.
+# The fast set: the compiler's own blocks, the library and the tests of the language and the compiler,
+# plus the open-results program test, whose blocks are short now. The rest of boot/tests/programs
+# still compiles many programs; run `make boot-test` or `tools/native/suite_check.py` for all of it.
 "$candidate" test boot/tests/library boot/compiler boot/lib boot/tests/language boot/tests/compiler \
+  boot/tests/programs/open_results.tw \
   || left_unchanged 'the candidate failed the tests'
 
 mv -f "$candidate" target/twk
