@@ -187,6 +187,12 @@ Commands:
 Run 'twk <command> --help' for more information.
 ```
 
+## Development
+
+Twinkle's compiler is self-hosted. The Rust stage0 compiler was retired in commit
+`7e9e909fea66a8e8ced73af8e8d22f1df8a870bf`; from that commit on, builds start from
+the released npm package.
+
 ## License
 
 [MIT](LICENSE)
