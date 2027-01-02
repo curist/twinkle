@@ -569,15 +569,26 @@ recursive :=
   \\  walk(n, n, []) + updates(n, Dict.new()).len() + each(3, [n, 2])
   \\}
 
-/// How many bytes of the stack a call takes. Behind the two registers of each frame is `sub sp, sp, #SIZE`.
+/// How many bytes of the stack a call takes. A standard frame puts its two registers at the bottom, then `sub sp, sp,
+/// #SIZE`; a packed frame reserves the whole frame with one pre-indexed store.
 fn frame(f: Function) Result<Int, String> {
   piece := try compile(f, .{ cpu: .Arm64, system: .MacOs })
-  word := read_number(piece.bytes, 8, 4)
-  if (word & 0xFFC003FF) == 0xD10003FF {
-    .Ok(16 + (word >> 10 & 0xFFF))
-  } else {
-    .Err("${f.name} has no frame, or another one than usual")
+  first := read_number(piece.bytes, 0, 4)
+  if first == 0xA9BF7BFD {
+    word := read_number(piece.bytes, 8, 4)
+    if (word & 0xFFC003FF) == 0xD10003FF {
+      return .Ok(16 + (word >> 10 & 0xFFF))
+    }
+    return .Ok(16)
   }
+  if (first & 0xFFC003E0) == 0xA98003E0 or (first & 0xFFC003E0) == 0x6D8003E0 {
+    slots := 128 - (first >> 15 & 0x7F)
+    return .Ok(8 * slots)
+  }
+  if (first & 0xFFE00FE0) == 0xF8000FE0 or (first & 0xFFE00FE0) == 0xFC000FE0 {
+    return .Ok(512 - (first >> 12 & 0x1FF))
+  }
+  .Err("${f.name} has no frame, or another one than usual")
 }
 
 fn test_recursion_takes_no_more_stack() Result<Void, String> {

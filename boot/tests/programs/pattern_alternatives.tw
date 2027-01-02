@@ -197,7 +197,9 @@ test "the code of an arm is there once" {
         "fn f(it: ${ty}) Int {\n  ${body}\n}\nfor v in ${values} { println(f(v)) }",
         "f",
       )
-      try assert.ok(times(code, "77777") == 1, "${arms}:\n${code}")
+
+      // A checked addition names the constant twice: once for the sum and once for the error.
+      try assert.ok(times(code, "77777") == 2, "${arms}:\n${code}")
     }
   }
 }
