@@ -14,6 +14,42 @@ pub fn function_name(record: String, field: String) String {
   "default ${record}.${field}"
 }
 
+/// Whether the declaration has any field with a default. A cheap check before `field_defaults`, which
+/// makes a vector even when there is none.
+pub fn has_field_default(decl: TypeDecl) Bool {
+  case decl.def {
+    .Record(fields) => fields_have_default(fields),
+    .Sum(variants) => {
+      for variant in variants {
+        if variant.fields.len() != 1 {
+          continue
+        }
+
+        case variant.fields[0].kind {
+          .Record(fields) => if fields_have_default(fields) {
+            return true
+          },
+          _ => {},
+        }
+      }
+
+      false
+    },
+    .Alias(_) => false,
+    .ErrorDef(_) => false,
+  }
+}
+
+fn fields_have_default(fields: Vector<RecordField>) Bool {
+  for field in fields {
+    if field.default.is_some() {
+      return true
+    }
+  }
+
+  false
+}
+
 /// The defaults in the declaration of a type, also in the records of its variants.
 pub fn field_defaults(decl: TypeDecl) Vector<FieldDefault> {
   case decl.def {
@@ -33,17 +69,27 @@ pub fn field_defaults(decl: TypeDecl) Vector<FieldDefault> {
 
 /// The functions of a module, also those for defaults, in the order of the source.
 pub fn all_functions(module: Module) Vector<FunctionDecl> {
-  module.items.flat_map(fn(item) {
+  found: Vector<FunctionDecl> = []
+
+  for item in module.items {
     case item {
-      .Function(decl) => [decl],
-      .Type(decl) => field_defaults(decl).map(as_function),
-      .Use(_) => [],
-      .ExternFunction(_) => [],
-      .ExternType(_) => [],
-      .Stmt(_) => [],
-      .ErrorItem(_) => [],
+      .Function(decl) => found = .append(decl),
+      .Type(decl) => if has_field_default(decl) {
+        defaults := field_defaults(decl)
+
+        for d in defaults {
+          found = .append(as_function(d))
+        }
+      },
+      .Use(_) => {},
+      .ExternFunction(_) => {},
+      .ExternType(_) => {},
+      .Stmt(_) => {},
+      .ErrorItem(_) => {},
     }
-  })
+  }
+
+  found
 }
 
 fn of_fields(record: String, fields: Vector<RecordField>) Vector<FieldDefault> {

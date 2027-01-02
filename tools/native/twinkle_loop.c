@@ -331,9 +331,9 @@ static _Noreturn void deadlock(const char *message) {
   for (struct task *t = tw_tasks.newest; t; t = t->older) {
     if (!last || t->stopped > last->stopped) last = t;
   }
-  struct tw_trace trace;
+  struct tw_trace trace = {.count = 1};
   tw_move_in(last);
-  tw_trace_calls(&trace, TW_FRAME_OF_PLACE(last->place), last->stack);
+  tw_trace_place(&trace, last->place, last->stack, 0);
   tw_end_with(message, strlen(message), &trace);
 }
 

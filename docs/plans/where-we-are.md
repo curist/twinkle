@@ -1,36 +1,33 @@
 # Where we are, and what comes next
 
-To go on with the work at any time. January 1, 2027. Whoever finishes or begins something changes this page, and a row that is done goes away: the history is in git.
+To go on with the work at any time. January 2, 2027. Whoever finishes or begins something changes this page, and a row that is done goes away: the history is in git.
 
-Work happens on branches, which are only on the computer of the author until they are merged and pushed. `round-7` collects what goes into `main` next. Nothing is pushed, published or released without the author's yes.
+Work happens on branches, which are only on the computer of the author until they are merged and pushed. Nothing is pushed, published or released without the author's yes.
 
-## This round: into `main`
+## Where it stopped
 
-| Branch | What | What is missing |
-| --- | --- | --- |
-| `round-7` | Names of arguments, defaults of fields, `\|` in patterns, quotes around strings in containers, code actions and `twk fix`, a list of slow tests, names of the library's parameters, faster `join` and comparison of strings | The checks as a whole: linter, tests of the boot compiler, npm package, then the native tests, Linux, and the costs |
-| `pattern-choices` | `type X = { }` is an error: a type without variants can never have a value. And the language server finds the `_` arms for a variant only when somebody asks for its references: at each first check, that cost it nearly a third more | Both being finished, then merge |
-| `test-limits` | A `test` is stopped after 10 s of work or 60 s by the clock. The report at the end shows the stacks of its tasks, and what they wait for | Its tests, then merge, in this round or the next |
+`no-deno` is the next state of `main`, which it contains. It has all of this round: names of arguments, defaults of fields, `\|` in patterns, quotes around strings in containers, code actions and `twk fix`, a list of slow tests, names of the library's parameters, faster strings, types without variants as an error, time limits for tests, and the native program as `twk`, without Deno.
 
-After each merge, the Rust compiler has to build `boot/main.tw` directly, until it is retired. The linter and `make mistakes-test` find most of what two branches break together.
+Its complete run was stopped before the end. The linter, the examples in the documentation, the boot tests, the npm package and most native parts passed. What is open:
 
-## Next round, in this order
+| What | State |
+| --- | --- |
+| Random programs, and the mistake "an error of the library has no text" | The tests were wrong. Fixed on `no-deno`, and these two were tried again |
+| Not run | `suite`, `make test TEST=check-stage0`, `make test TEST=seed`, Linux |
 
-1. **Integer overflow stops the program** (`int-overflow`, with `left-out-results` for our machine code). `+`, `-`, `*` and the unary `-` always check, and `wrapping_*` and `checked_*` say otherwise.
-   - **The author decides on the costs first.** With all checks, the compiler needs 8% to 10% more instructions, natively. Leaving out checks that cannot fail makes it less.
-   - To find out: why the compiler pays more than sorting, dicts and the parser do; and why `tail_calls` pays twice as much through clang as in our machine code.
-   - Then one more table with everything merged, with cycles on a quiet machine. After the yes: raise the limits in `tools/native/costs.txt`, pin a new seed, merge.
-2. **Plain things that are missing in our machine code** (a new branch, on top of `left-out-results`). `fib` needs 17.5 instructions for a call and clang 9.5. Each step is measured alone, and dropped if it gives nothing:
-   - save registers in pairs, and move the stack pointer once
-   - constants on the right of a comparison, `cbz` for zero
-   - a shift for a product with a power of two, and divisors that are constants
-   - save no registers before a way out that needs none
-   - a call of the function itself at its end jumps behind the entry
-   - needless moves, and constants made again in each round of a loop
-3. **The native program becomes `twk`, and Deno goes** (`no-deno`). Built. Missing: all tests together, Linux, and a seed whose build needs no Deno.
-4. **The release.** Notes with everything that users see. The author publishes the npm package and version 0.3.0 of the tree-sitter grammar, and only then `main` is pushed.
-5. **The Rust compiler is retired.** It builds and checks that release one last time. From then on a build starts from a released npm package, named with its version and checksum. Programs in `tests/` that only Rust runs move to our own tests first.
-6. **The clean-up,** when no other branches are open (`tidy-tools` has the list and the plan): `boot/` becomes `src/`, in a commit of its own. The runtimes in C and JavaScript leave `tools/`. All lists of mistakes share one engine and one `make mistakes NAME=...`. Scripts that answered a question once go away.
+The cost check is back within its limits: the fixes in `compiler-cost` and `completion-cost` recovered per-node work, completion scans and the server's memory, and `cost-limits` raised the remaining limits for source and feature growth: two runtime files, the larger compiler, and the larger file that the server edits.
+
+## Next, in this order
+
+1. **The rows above**, each with only the parts that it touches.
+2. **The Rust compiler goes** (`retire-rust`). A build then starts from one released npm package, named with version and checksum. Until 0.24.0 is published, that is a package made here. Before the removal, a build that starts with Rust and one that starts with the package have to give the same bytes, and both checksums are written down. The tests have moved. The new way to start is written, but has not built anything yet, and `tools/seed.pin` there is still in the old form. `README.md` gets a line that pins the commit where the Rust stage0 compiler was retired, by its hash, and says that builds have started from the npm release since then. Routine compiler iteration builds a candidate with the existing native `target/twk`, runs the checks and tests with it, and promotes it to `target/twk` only when they pass; if anything goes wrong, the seed bootstrap path is still there. The full seed self-host stays for CI, releases, merges and a new seed.
+3. **The clean-up of `tools/`** (`tidy-tools`). Of the lists of deliberate mistakes, only the three for the code generator stay (`make test TEST=mistakes NAME=...`). The scripts of the old lists are still there, but nothing starts them any more. `tools/compiler_mistakes.py` and `tools/seed_test.py` conflict with `retire-rust`. Then the script that moves everything runs: `boot/` becomes `src/`, and after that `tools/` gets its folders, each in commits of its own.
+4. **One complete run** over all of it, with Linux. Then `main` moves there.
+5. **Integer overflow stops the program** (`int-overflow`, with `left-out-results`). `+`, `-`, `*` and the unary `-` always check, and `wrapping_*` and `checked_*` say otherwise. **The author took it on 2027-01-02: always on, no flag, unconditional**, and it is part of 0.24.0. The table with everything merged is still missing. Without what our machine code leaves out, the compiler needs 1% more instructions on V8, 4% to 5% more through clang, and 4% to 5% more with our own code. Not run on the merged state: `suite`, `random`, `stop_in_collector`, `turns`, `benchmarks`, both lists of mistakes for machine code, and Linux.
+6. **Plain things that are missing in our machine code** (`plain-machine-code`, on top of `left-out-results`). `fib` was 18.0 instructions for a call against clang's 12.0; the committed steps bring it to 13.5. Each step is measured alone, and dropped if it gives nothing.
+7. **The release 0.24.0.** Notes with everything that users see. The author publishes the npm package and version 0.3.0 of the tree-sitter grammar. Then `tools/seed.pin` gets the published version and checksum, and only then `main` is pushed: a fresh clone needs the published package.
+
+New tests are written in Twinkle, as `test` blocks. Python is only for what a Twinkle program cannot do from inside.
 
 ## After that
 
@@ -41,27 +38,16 @@ After each merge, the Rust compiler has to build `boot/main.tw` directly, until 
 | C libraries with `@std.cffi`, and `twk c check` and `twk c suggest`. First one thin way through everything | `docs/design/c-libraries.md` on `c-libraries` |
 | Tests that run tasks in every possible order | agreed, no design yet |
 | Live reload, and building blocks for web apps. Our own tools use them first | `docs/design/app-blocks.md` on `app-blocks` |
-| Where values lie in memory, and SIMD inside of library functions after it | [data-layout.md](data-layout.md) |
+| Where values lie in memory | [data-layout.md](data-layout.md) |
+| More string escapes, errors for invalid ones, and the tree-sitter grammar to match (after 0.24.0) | [spec.md](../../docs/spec.md) |
 
 The branches `app-blocks` and `c-libraries` only have designs. They can be merged at any time.
 
-## For the author to decide
-
-- **Overflow:** are the costs all right? The table comes with the next round.
-- **Threads:** should small programs use fewer, and the language server only as many as there are fast cores?
-- **A `case` with a missing variant:** should the error stop proposing `_ => ...` for the program's own types?
-- **SIMD** only inside of library functions, after the data layout?
-- **Old worktrees** (`typecheck-speed`, `runtime-uniqueness`, `inherent-cleanup`) and branches that are merged: remove them? The three branches would stay.
-
 ## Known and small
 
-- A bound that itself has arguments refuses every use.
 - `store.clean` looks at the whole store, and the keys of the store do not know the SDK or the settings of clang.
-- `http.start` with port 0 fails on Wasm.
 - Waking 50,000 tasks takes longer than in Go.
 - Threads wait for the lock of the heap for a good part of a long run, since each visit gives only one small block. Larger ones were not measured yet.
-- Functions of `extern Math` that a program declares itself do not exist natively.
-- `tools/native/linux_check.sh suite` runs out of memory unless `NATIVE_MEMORY` and `TW_HEAP_MB` are set. The script should do that.
 - `==` of strings on V8 with the loop of `<`: faster from 8 bytes on, slower for shorter ones and for those that differ at once. Not taken over. [native-speed.md](native-speed.md) has the numbers.
 - Adding pieces to a string is 5% to 8% slower on V8 than in 0.23.0, since V8 no longer puts one function in place. Left as it is: a fix would depend on limits inside of V8.
 - A lint for a `Bool` argument without its name could follow, once our own code uses names.

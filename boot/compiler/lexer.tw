@@ -959,22 +959,28 @@ pub fn lex(source: String, file_id: Int) StageResult<Vector<Token>> {
   .{ value: out, diagnostics: diagnostics_out }
 }
 
+/// The tokens with a cursor hole, and whether the hole is inside an open parenthesis.
+pub type CursorTokens = .{ tokens: Vector<Token>, in_parens: Bool }
+
 /// Lex source and inject a CursorHole token at the given byte offset.
 /// The cursor hole is a zero-width token that acts as a syntactic fence
 /// during completion-mode parsing.
-pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageResult<Vector<Token>> {
+pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageResult<CursorTokens> {
   lexed := lex(source, file_id)
 
   if source.len() > span.max_file_length {
-    return lexed
+    return .{ value: .{ tokens: lexed.value, in_parens: false }, diagnostics: lexed.diagnostics }
   }
 
   result: Vector<Token> = []
   inserted := false
+  paren_depth := 0
+  in_parens := false
 
   for tk in lexed.value {
     // Insert cursor hole before the first token that starts at or after the cursor
     if !inserted and tk.span.start() >= cursor_offset {
+      in_parens = paren_depth > 0
       result = .append(
         tokens.make(
           .CursorHole,
@@ -989,6 +995,7 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
     // If cursor falls inside this token (e.g., mid-identifier), split:
     // emit cursor hole just before this token
     if !inserted and tk.span.start() < cursor_offset and tk.span.end() > cursor_offset {
+      in_parens = paren_depth > 0
       result = .append(
         tokens.make(
           .CursorHole,
@@ -998,6 +1005,16 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
         ),
       )
       inserted = true
+    }
+
+    if !inserted {
+      case tk.kind {
+        .LParen => paren_depth = .inc(),
+        .RParen => if paren_depth > 0 {
+          paren_depth = .dec()
+        },
+        _ => {},
+      }
     }
 
     result = .append(tk)
@@ -1010,6 +1027,7 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
     if n > 0 {
       eof_tok := result[n - 1]
       result = .slice(0, n - 1)
+      in_parens = paren_depth > 0
       result = .append(
         tokens.make(
           .CursorHole,
@@ -1022,7 +1040,7 @@ pub fn lex_with_cursor(source: String, file_id: Int, cursor_offset: Int) StageRe
     }
   }
 
-  .{ value: result, diagnostics: lexed.diagnostics }
+  .{ value: .{ tokens: result, in_parens }, diagnostics: lexed.diagnostics }
 }
 
 use @std.testing.assert

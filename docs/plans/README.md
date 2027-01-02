@@ -43,6 +43,7 @@ throughput.
 |------|-------------|--------|---------|
 | Performance | Track compiled-program runtime performance, compiler performance, vector/order-by work, and dataframe benchmark context | In Progress | [performance/](performance/README.md) |
 | AWFY gaps | `towers` and `bounce`, the programs furthest behind Node: what was tried, what is not known, and how to start | Planned | [towers-and-bounce.md](towers-and-bounce.md) |
+| Native compiler experiments | Beat LLVM `-O2` while keeping `twk run` fast. The agent chooses the approach | Open | [Research brief](../design/native-policies.md), [generations and handoff](../design/native-generations.md), [optional branch layout example](branch-layout.md) |
 | Reuse between builds | Generate code again only for functions that changed, and check only modules that changed. Stable names and stable C files are done, the rest waits for a decision. Design: [per-module-compilation.md](../design/per-module-compilation.md) | In progress | [per-module-compilation.md](per-module-compilation.md) |
 
 
@@ -68,12 +69,12 @@ throughput.
 | [lighter-tasks.md](lighter-tasks.md) | **Built, one number to check.** Many native tasks that wait need less than in Go: beyond 1024, they share the addresses of their stacks, and what is in use is copied aside. Left: whether 1024 is right, on a quiet machine |
 | [parallel-compiler.md](parallel-compiler.md) | **In progress.** The compiler divides its work between tasks, so that a native `twk` uses all cores. Reading files, checking modules, optimizing and writing functions is divided. How many tasks there are comes from `Task.parallelism()`. Next is a shorter longest chain of modules |
 | [native-boundaries.md](native-boundaries.md) | **In use.** What the remaining parts of the native backend promise each other, and which files each may change, so that they can be built in parallel |
-| [native-seed.md](native-seed.md) | **Not begun.** The seed as a native program, so that a build only uses Node for its last check |
 | [machine-code.md](machine-code.md) | **In progress.** Machine code of our own. `twk run` and `twk test` use it on macOS with arm64. Next: program files without a C compiler, Linux, calls of C libraries |
 | [Where values lie in memory](data-layout.md) | Idea |
 | [inlining.md](inlining.md) | **Built on SSA.** Functions put into their callers for our own machine code: the rule, what it brings and costs, what was tried, and what is next |
-| [known-facts.md](known-facts.md) | **Index checks, types and null are built. Next is a decision about checks that only the runtime needs.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |
+| [known-facts.md](known-facts.md) | **Index checks, types and null are built. One check before a loop is not worth two versions of it. Open is a decision about checks that only the runtime needs.** What the language knows about values and calls, kept in SSA: ranges, pure calls, types, objects that nobody else has |
 | [native-tests.md](native-tests.md) | **In progress.** Every finding of two reviews of the native tests, and what happens with it: no extremely long tests, no sleeping or spinning, and no time limit that counts as success |
+| [tidy-tools.md](tidy-tools.md) | **Planned for after the next release.** `boot/` becomes `src/`, the runtimes move there too, and `tools/` gets folders for checks, mistakes, random input and measurements. What each script is for, and what goes away |
 | [native-speed.md](native-speed.md) | **A list to pick from.** Ideas for speed and memory that are still open, mostly for the C backend, and how to work on one |
 | [native-cleanup.md](native-cleanup.md) | Shortcuts and unchecked agreements in the native backend, with those to settle before several threads |
 | [typecheck-speed.md](typecheck-speed.md) | **Stages 0 to 2 done; the rewrite in stages 3 to 5 will not be done.** Where the time of `twk check` goes, a check that finds every error without lowering the program, and checking only what an edit affects. Also the design of a checker with interned types, kept for reference, and what it takes to store one-field records as their field and enums in one form. |

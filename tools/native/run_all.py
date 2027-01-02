@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""All tests of native programs, for `make native-test`. Parts that do not depend on each other run at
+"""All tests of native programs, for `make test TEST=native`. Parts that do not depend on each other run at
 the same time.
 
     tools/native/run_all.py [--jobs N] [PART ...]
@@ -28,7 +28,7 @@ from check import HERE, IN_ORDER, NOT_RUN, ROOT, jobs, often
 
 # The longest first, so that none of them is left alone at the end. The same random programs each time,
 # and limits of processor time, so that the outcome does not depend on luck or on what else is running.
-# `make fuzz` and the nightly tests are there for new programs.
+# `make test TEST=fuzz` and the nightly tests are there for new programs.
 # Seconds after the line before. Only shown, nothing depends on it.
 LATE = 5
 TOGETHER = {
@@ -38,7 +38,9 @@ TOGETHER = {
     'random': ([f'{ROOT}/tools/program_fuzz/run.py', '--compiler', f'{HERE}/twk', '--count', '6',
                 '--seed', '1000000', '--limit', '100', '--jobs', str(jobs(4))],
                {**often(7), 'NATIVE_BUILD': IN_ORDER}),
+    'int_overflow': ([f'{HERE}/int_overflow_check.py'], {}),
     'collector': ([f'{HERE}/collector_check.py'], {}),
+    'stop_in_collector': ([f'{HERE}/stop_in_collector_check.py'], {}),
     'benchmarks': ([f'{HERE}/benchmark_check.py'], {}),
     'tasks': ([f'{HERE}/task_check.py'], {}),
     'turns': ([f'{HERE}/turn_check.py'], {}),
@@ -208,7 +210,7 @@ def main():
     os.environ.setdefault('NATIVE_STORE', f'{ROOT}/target/native-store')
     for file in os.environ['TWK'], f'{ROOT}/target/boot.wasm':
         if not os.path.exists(file):
-            p.error(f'there is no {file}. `make bundle-cli` builds target/twk, and target/boot.wasm, which says what programs have to print')
+            p.error(f'there is no {file}. `make build` builds target/twk, and target/boot.wasm, which says what programs have to print')
     with ThreadPoolExecutor(args.jobs) as pool:
         running = {pool.submit(run, *TOGETHER[name]): name for name in TOGETHER if name in chosen}
         for done in as_completed(running):

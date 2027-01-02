@@ -56,6 +56,9 @@ fn run(what: String) Void {
       println("unused")
     },
     "a number" => println(number),
+    "a float" => println(float),
+    "a flag" => println(flag),
+    "a byte" => println(byte),
     "behind a check" => if text.len() > 0 and numbers.len() > 0 {
       println("both")
     },
@@ -100,6 +103,9 @@ table := Dict.new().set("a", which.len())
 cell := Cell.new(which.len())
 pair := (which.len(), text)
 number := which.len() + 1
+float := number.to_float()
+flag := number > 1
+byte := which.at(0)
 nothing := println("nothing")
 
 run(which)

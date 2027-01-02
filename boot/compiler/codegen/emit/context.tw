@@ -9,7 +9,7 @@ use compiler.codegen.loop_arrays.{LoopArrays, LoopVec}
 use compiler.codegen.wasm_ir.{ValType}
 use compiler.codegen.wasm_layout.{WasmSumLayout, travels_in_parts, val_type_of_mono}
 use compiler.codegen.wasm_plan_types.{WasmTypeRegistry}
-use compiler.core_ir.{ExternImport, FuncId, LocalId}
+use compiler.core_ir.{BinOp, ExternImport, FuncId, LocalId}
 use compiler.mono_type.{MonoType}
 use compiler.resolver.{ResolvedEnv}
 
@@ -120,6 +120,7 @@ pub type IntrinsicTag = {
   IteratorAdvance,
   IntFromString,
   FloatFromString,
+  IntOperator(BinOp),
 }
 
 pub type EmitCtx = .{

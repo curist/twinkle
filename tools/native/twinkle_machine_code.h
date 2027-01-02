@@ -51,7 +51,7 @@ static void copy_array(int64_t size, tw_ref to, int32_t at_to, tw_ref from, int3
 _Noreturn static void trap_unreachable(void) { tw_trap("unreachable"); }
 _Noreturn static void trap_division(void) { tw_trap("divide by zero"); }
 _Noreturn static void trap_rest(void) { tw_trap("remainder by zero"); }
-_Noreturn static void trap_quotient(void) { tw_trap("divide result unrepresentable"); }
+_Noreturn static void trap_quotient(void) { tw_trap(TW_QUOTIENT_TOO_LARGE); }
 _Noreturn static void trap_memory(void) { tw_trap("memory access out of bounds"); }
 _Noreturn static void trap_to_int(void) { tw_trap("float unrepresentable in integer range"); }
 

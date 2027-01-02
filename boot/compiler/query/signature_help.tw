@@ -29,6 +29,7 @@ fn call_at(snap: SemanticSnapshot, byte_offset: Int, source: String) CallAt? {
       .Some(typed) => {
         call := find_inside.in_code(
           parsed.module.items,
+          byte_offset,
           fn(block) { find_call_in_block(block, byte_offset) },
           fn(stmt) { find_call_in_stmt(stmt, byte_offset) },
           fn(e) { find_call_in_expr(e, byte_offset) },
@@ -88,7 +89,7 @@ fn find_call_in_expr(expr: Expr, offset: Int) Expr? {
     )
     .or_else(fn() {
       case expr.kind {
-        .Call(callee, _) => if offset > callee.span.end() {
+        .Call(callee, _, _) => if offset > callee.span.end() {
           .Some(callee)
         } else {
           .None

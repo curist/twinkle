@@ -378,7 +378,9 @@ the next call for memory.
   `boot/collector` and rejects instructions that make an object, calls through function values, calls of the host, and reads of variables of a file. The error names the way
   there. So a harmless edit cannot break the collector unnoticed.
 - **State is in raw memory**, with a named function for each word. `create` reserves it, so nobody else knows its size.
-- Errors end the program with a number, since a message would be an object.
+- Errors end the program with a number, since a message would be an object. The thread that has one may have the lock that all others wait for, and they stand still. So
+  it first becomes the one that ends the program (`tw_die`), which takes no lock. It is never an error of the task that the thread runs. `stop_in_collector_check.py` stops at
+  each place and in each way, and `system/never_waits.h` notices a thread that waits for itself, without a clock.
 
 What is awkward in the language: no distinct type over `Int` that costs nothing, so an address and a heap can be mixed up; and constants of a file cannot be used, so
 they are functions.
@@ -1276,9 +1278,9 @@ Two backends for the same module are the best test we can have: **every program 
 10. The same program written as a loop, with recursion, with a helper, with a record field and with a closure. The times should be close to each other, on both
    targets, because speed must not depend on style. This is a measurement and not a test that can fail by chance.
 
-**The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make native-test` runs the same random
+**The outcome must not depend on luck or on what else the machine is doing.** Limits count processor time, `make test TEST=native` runs the same random
 programs each time, and forced collections come exactly as often as a test says. A program for which every allocation is too often names its interval in its first lines. New random
-programs are for `make fuzz` and the nightly tests, which print the seed of a failure.
+programs are for `make test TEST=fuzz` and the nightly tests, which print the seed of a failure.
 
 **On Linux** the same tests run. In CI (`.github/workflows/native.yml`) they do so on machines with each of the two processors. From another system, `tools/native/linux_check.sh` compiles there and
 runs the programs in a container, with `--arch amd64` for the other processor if the container system can emulate it. `NATIVE_TARGET` and `NATIVE_RUN` in `check.py` are

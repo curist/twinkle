@@ -141,7 +141,7 @@ in the program, so the runtime has to make and read it (`{"kind":"field",…}` i
 `twinkle.exports`). All other modules stay as they are, so the number did not change.
 
 A new host function does not change the number, since a module that needs it names
-it anyway. A library without vectors, strings or externs stays without imports.
+it anyway. A library without vectors, strings, externs or checked arithmetic stays without imports. Checked arithmetic traps through `error` with a message, so it imports `error` and names the form too.
 To change the form, change `host_ABI` in `boot/compiler/codegen/codegen.tw`,
 `HOST_ABI` in `runtime.mjs`, and the import in `src/runtime/core.rs`.
 

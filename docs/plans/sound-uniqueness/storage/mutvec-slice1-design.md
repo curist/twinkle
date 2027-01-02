@@ -42,7 +42,7 @@ region's boundary — reproducing the spike's speedup on a compiled program.
   owned Twinkle (`collect` + `xs[i]=v` loop + return), compiles to `mutvec_*` ops
   and reproduces the spike's order-of-magnitude mutate speedup on a compiled
   program (~30× target at large n).
-- Self-host reaches a fixed point (`make stage2` / boot test suite green).
+- Self-host reaches a fixed point (`make bootstrap` / boot test suite green).
 - `twk ir --census --sites` shows new `mutvec` region rows for claimed sites;
   rows for all **unclaimed** sites (existing builder regions, `set_in_place`,
   persistent) are unchanged. The current census is update-site oriented and

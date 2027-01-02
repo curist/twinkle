@@ -50,7 +50,7 @@ fn in_expr(checked: CheckResult, found: Vector<LintFinding>, expr: Expr) Vector<
 
 fn findings(checked: CheckResult, expr: Expr) Vector<LintFinding> {
   (callee, args) := case expr.kind {
-    .Call(callee, args) => (callee, args),
+    .Call(callee, args, _) => (callee, args),
     _ => return [],
   }
   cell := case receiver_of(checked, callee, "cell$update") {
@@ -58,7 +58,7 @@ fn findings(checked: CheckResult, expr: Expr) Vector<LintFinding> {
     .None => return [],
   }
   (params, body) := case args.get(0) {
-    .Some(arg) => case arg.value.kind {
+    .Some(arg) => case arg.kind {
       .Closure(params, _, body) => (params, body),
       _ => return [],
     },

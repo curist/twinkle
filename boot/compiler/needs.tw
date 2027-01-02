@@ -51,7 +51,7 @@ pub type Body = .{
   always_runs: Bool,
   uses: Vector<BodyUse>,
   // The defaults of fields that it computes each time it runs, so not those in closures.
-  defaults: Vector<DefaultUse>,
+  defaults: Vector<DefaultUse>?,
   needs: Vector<Need>,
   failure: diag.DiagKind?,
 }

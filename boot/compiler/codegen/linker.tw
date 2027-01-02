@@ -243,6 +243,7 @@ fn rewrite_instr(
     // The others have no names.
     _ => case refs(instr) {
       .Nothing => instr,
+      .Stops(_) => instr,
       _ => error("linker: an instruction keeps the names of its module"),
     },
   }

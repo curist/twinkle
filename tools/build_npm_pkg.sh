@@ -11,7 +11,7 @@ RENDERER_WASM="${RENDERER_WASM:-target/renderer.wasm}"
 
 if [[ ! -f "$BOOT_WASM" ]]; then
   printf 'error: missing compiler payload: %s\n' "$BOOT_WASM" >&2
-  printf 'build it with:\n  make stage2\n' >&2
+  printf 'build it with:\n  make build\n' >&2
   exit 1
 fi
 if [[ ! -f "$SRC/bridge_bytes.mjs" ]]; then

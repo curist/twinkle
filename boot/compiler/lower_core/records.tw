@@ -89,17 +89,22 @@ pub fn lower_record_fields(
     }
   }
 
-  for left_out in left_out_fields(ctx.env, ty, entries) {
-    found := ctx.find_func(left_out.default.function)
-    ctx = found.ctx
-    function := case found.func_id {
-      .Some(id) => id,
-      .None => unexpected(s, "no function for the default of a field"),
-    }
-    callee := CoreExpr.{ kind: .GlobalFunc(function), ty: .Function([], left_out.ty), span: s }
-    fields = .append(
-      .{ field: .{ id: left_out.at }, value: ctx.call_expr(callee, [], left_out.ty, s) },
-    )
+  case left_out_fields(ctx.env, ty, entries) {
+    .Some(left_outs) => {
+      for left_out in left_outs {
+        found := ctx.find_func(left_out.default.function)
+        ctx = found.ctx
+        function := case found.func_id {
+          .Some(id) => id,
+          .None => unexpected(s, "no function for the default of a field"),
+        }
+        callee := CoreExpr.{ kind: .GlobalFunc(function), ty: .Function([], left_out.ty), span: s }
+        fields = .append(
+          .{ field: .{ id: left_out.at }, value: ctx.call_expr(callee, [], left_out.ty, s) },
+        )
+      }
+    },
+    .None => {},
   }
 
   .{ ctx, expr: .{ kind: .Record(tid, fields), ty, span: s } }

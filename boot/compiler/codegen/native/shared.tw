@@ -76,6 +76,22 @@ pub fn writing_element(def: FieldDef, switches: Switches) Writing {
   )
 }
 
+/// What a number is behind is not where its address came from, so the processor has to keep the order.
+pub fn reading_global(g: GlobalDef, switches: Switches) Reading {
+  case g.writes {
+    .AsSign => case switches {
+      .AtWaits => .ReadPlain,
+      .Anywhere => .ReadAsCell,
+    },
+    .Never => .ReadPlain,
+    .BeforeTasks => .ReadPlain,
+    .ByTopLevel => .ReadPlain,
+    .AtFirstUse => .ReadPlain,
+    .UnderLock => .ReadPlain,
+    .ByItsTask => .ReadPlain,
+  }
+}
+
 pub fn writing_global(g: GlobalDef, switches: Switches) Writing {
   published_if(
     switches,
@@ -83,6 +99,7 @@ pub fn writing_global(g: GlobalDef, switches: Switches) Writing {
       .Never => false,
       .BeforeTasks => false,
       .ByTopLevel => true,
+      .AsSign => true,
       .AtFirstUse => true,
       .UnderLock => false,
       .ByItsTask => false,

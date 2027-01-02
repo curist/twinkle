@@ -604,9 +604,14 @@ test("a program from before the current form of values says what to do", async (
 });
 
 test("only a module that exchanges values with its host names their form", async () => {
-  const names = (wasm) => WebAssembly.Module.imports(new WebAssembly.Module(wasm)).map((i) => i.name);
-  const lib = (source) => compile({ source }, { lib: true });
-  assert.deepEqual(names(await lib("pub fn twice(n: Int) Int { n * 2 }")), []);
-  assert.deepEqual(names(await lib("pub fn size(v: Vector<Byte>) Int { v.len() }")), ["abi_2"]);
-  assert.ok(names(await compile({ source: 'println("hi")' })).includes("abi_2"));
+  const names = async (source) =>
+    WebAssembly.Module.imports(new WebAssembly.Module(await compile({ source }, { lib: true })))
+      .map((i) => i.name)
+      .sort();
+  assert.deepEqual(await names("pub fn id(n: Int) Int { n }"), []);
+  // Checked arithmetic traps with a message, which goes to the host `error` import.
+  assert.deepEqual(await names("pub fn twice(n: Int) Int { n * 2 }"), ["abi_2", "error"]);
+  assert.deepEqual(await names("pub fn size(v: Vector<Byte>) Int { v.len() }"), ["abi_2"]);
+  assert.ok(WebAssembly.Module.imports(new WebAssembly.Module(await compile({ source: 'println("hi")' })))
+    .some((i) => i.name === "abi_2"));
 });

@@ -333,7 +333,7 @@ def main() -> int:
 
     try:
         if not TWK.exists():
-            print("skip twinkle: target/twk not found; run `make bundle-cli` first", file=sys.stderr)
+            print("skip twinkle: target/twk not found; run `make build` first", file=sys.stderr)
         else:
             path = temp / "bench.tw"
             path.write_text(render_twinkle(sizes))

@@ -279,7 +279,6 @@ names when Core is linked, ids of types and the graph of calls in C, and positio
 - `tools/native/parts_check.py`: the same natively, with turns that end in random places, for many seeds. One seed also runs with checks of types and owners, which make the suites many times slower. With `--mistakes` it
   builds mistakes into `dividing.tw`, a small program with the suite about dividing work only. With `--large` also the next one.
 - `boot/tests/large_in_parts.tw`: the compiler itself, compiled in several tasks. It takes minutes, so it is not in the suite.
-- `make parts-mistakes` builds deliberate mistakes into the compiler. The suites have to notice each.
 
 ## Gates
 

@@ -121,18 +121,12 @@ static const struct tw_thread *thread_of(const struct task *t) {
   return 0;
 }
 
-// The function that stopped there can be one of Twinkle: the C compiler puts functions of the runtime into those that call them.
-static void trace_place(struct tw_trace *trace, const char *place, const struct tw_state *stack, ptrdiff_t moved) {
-  trace->at[0] = TW_RETURN_OF_PLACE(place + moved);
-  tw_trace_more_calls(trace, TW_FRAME_OF_PLACE(place + moved), stack, moved);
-}
-
 // The stack of a task that has left it. If a thread is about to use the range and has not put it aside yet, nobody can say what is there.
 static void trace_stopped(struct tw_trace *trace, const struct task *t) {
   char *copy = __atomic_load_n(&t->copy, __ATOMIC_ACQUIRE);
   if (!copy && t->range->user) return;
   ptrdiff_t moved = copy ? copy - (char *)t->place : 0;
-  trace_place(trace, t->place, t->stack, moved);
+  tw_trace_place(trace, t->place, t->stack, moved);
 }
 
 static enum tw_does trace_turn(struct tw_trace *trace, const struct task *t) {
@@ -143,7 +137,7 @@ static enum tw_does trace_turn(struct tw_trace *trace, const struct task *t) {
   }
   if (!w) return TW_WORKS;
   if (w->call.of == t) {
-    trace_place(trace, w->place, t->stack, 0);
+    tw_trace_place(trace, w->place, t->stack, 0);
     return TW_CALLS;
   }
   if (tw_stands(w)) tw_trace_more_calls(trace, TW_FRAME_OF_REGISTERS(w->registers), t->stack, 0);

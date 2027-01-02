@@ -732,7 +732,7 @@ All via the boot suite unless noted:
     `VariantId` numbering.
 15. **No regression to in-place** — `twk ir --census` still **0 in-place** (Phase 6
     changes no codegen).
-16. **Full verification** — `make boot-test` green and `make stage2` reaches the
+16. **Full verification** — `make boot-test` green and `make bootstrap` reaches the
     self-host fixed point (Phase 6 is boot-only and adds no stage0-parity construct),
     including any re-baselined `cfg_summary_suite` expectations for the `ParamRole`
     reconciliation.

@@ -1,11 +1,10 @@
 # When an `Int` does not fit
 
-**Status:** a design, nothing is built.
+**Status:** built for Wasm, C, our own machine code and stage0, and merged into `no-deno`; always on, no flag. The table of what it costs with everything merged is still to come. Checks that are proved unnecessary are still there, see "What could be left out later".
 
-**Decided** by the author: a result that does not fit always stops the program, in every build. **Everything else here is proposed,** and the
-[questions](#questions-for-the-author) at the end say what is open.
+**Decided** by the author: `+`, `-`, `*` and unary `-` stop the program if the result does not fit, always. There is no switch. Code that wraps says so with methods.
 
-Today the largest `Int` plus `1` is the smallest one, and nobody is told:
+"Today" below is the time before the change. The largest `Int` plus `1` was the smallest one, and nobody was told:
 
 ```tw
 largest := 9223372036854775807
@@ -13,7 +12,7 @@ println(largest + 1)        // -9223372036854775808
 println(2.pow(63))          // -9223372036854775808
 ```
 
-**So** a result of `+`, `-`, `*` or unary `-` that does not fit an `Int` stops the program, with the place and the numbers, as an index out
+**Now** a result of `+`, `-`, `*` or unary `-` that does not fit an `Int` stops the program, with the place and the numbers, as an index out
 of bounds does. This is always so: in tests and in programs, on Wasm and native. Code that wants to wrap says so, with `a.wrapping_add(b)`.
 
 ---
@@ -63,8 +62,8 @@ question either: 63 bits wrap too. Identifiers, hashes and times of others have 
 | | Today | Proposed |
 | --- | --- | --- |
 | `a + b`, `a - b`, `a * b` | Wrap | Stop |
-| `-a` for the smallest `Int` | Itself | Stops |
-| `a / b`: the smallest by `-1` | Stops, "divide result unrepresentable" | Stops, with the same words as the others |
+| `-a` for the smallest `Int` | Itself | Stops, with the words for `0 - a` |
+| `a / b`: the smallest by `-1` | Stops, "divide result unrepresentable" | Stops, with the same words as the others: "-9223372036854775808 / -1 does not fit an `Int`" |
 | `a % b`: the smallest by `-1` | `0` | `0`, which is the right answer |
 | `/`, `%` by `0` | Stop | The same |
 | `abs`, `inc`, `dec`, `pow`, `gcd`, `lcm`, `sum`, `product` | Wrap | Stop, because they are made of these operators |
@@ -75,8 +74,8 @@ question either: 63 bits wrap too. Identifiers, hashes and times of others have 
 | `Byte.from_int`, `Int.from_string` | `.None` if it does not fit | The same |
 | `Float.to_int` | Stops | The same |
 | `Int.to_float` | Rounds large ones | The same. It is the nearest `Float` |
-| Decimal literal that does not fit | Error | The same. `-9223372036854775808` stays allowed |
-| Hexadecimal literal | May use all 64 bits, so `0xFFFFFFFFFFFFFFFF` is `-1` | The same. It names bits, which masks and hashes need |
+| Decimal literal that does not fit | Error | The same. `-9223372036854775808` stays allowed, and is read with its sign |
+| Hexadecimal literal | May use all 64 bits, so `0xFFFFFFFFFFFFFFFF` is `-1` | The same, but `-0x8000000000000000` is an error: the number without its sign is the smallest `Int` already. It names bits, which masks and hashes need |
 | `for i in a..b` | Never passes the end | The same |
 | `range_step` near the largest `Int` | Ends | The same. The compiler has to add without stopping there |
 | Lengths and indexes | Cannot get that large | The same |
@@ -86,7 +85,8 @@ question either: 63 bits wrap too. Identifiers, hashes and times of others have 
 would refuse programs that never get there.
 
 **An operation whose result nobody uses** still stops the program, as a division does. So it may not be removed just like that, unless the compiler knows that it fits. Two equal ones can still become
-one. They may not move in front of something that can be seen, such as output.
+one. They may not move in front of something that can be seen, such as output. Indexes of several accesses to a vector are computed ahead, to check
+them together (`access_runs.tw`): this copy wraps, and the one in its place stops.
 
 **The message** has the numbers, as the one for an index has:
 
@@ -123,6 +123,10 @@ Found in two ways. The first is reading. For the second, a compiler was built in
 reported: `wymix`, and `mask` of `node_set.tw`, which the reading had missed. So in normal work the compiler does not depend on wrapping anywhere else. This says nothing about code that did not run, such as the collector, the
 machine code generator, the tests and most of the library.
 
+So this was done again with a native compiler, which ran the tests of `twk test` with it. Those that run a program as Wasm cannot run there. It found the table for a `case`
+and the tags of an enum, which looked for a result with the wrong sign after it had wrapped. The first runs with the checks found the masks in the tests of the collector, and what it does with the smallest `Int` on a stack. Neither
+way sees what runs on Wasm in the tests of the compiler: those programs, such as the ones with chosen keys for dicts, only showed it when they stopped.
+
 **On purpose, becomes `wrapping_*`:**
 
 | Where | What |
@@ -131,6 +135,7 @@ machine code generator, the tests and most of the library.
 | `boot/lib/debug/function_key.tw` | FNV-1a, a product |
 | `boot/compiler/codegen/runtime/dict_hash.tw` | Hashes of keys. It is written in Wasm instructions, which still wrap, so nothing changes |
 | `boot/tests/helpers/random_numbers.tw`, and generators in `boot/tests`, `boot/bench` and `examples/performance` | The next random number, a product and a sum with constants of 64 bits |
+| `boot/tests/helpers/run_ssa.tw`, `halves.tw`, `rows.tw`, `array_instructions.tw` | They say what machine instructions give, and those wrap |
 | `boot/compiler/parser/literals.tw` | The value of a hexadecimal literal of sixteen digits. Shifts and `\|` say it better |
 | `boot/compiler/lower_core/iteration.tw` | The step of a range with steps, which goes past the largest `Int` and then sees that it did |
 
@@ -140,10 +145,13 @@ machine code generator, the tests and most of the library.
 | --- | --- |
 | `boot/collector/bits.tw` | `-bit_of(at)` makes a mask. For the last bit this is the smallest `Int` with a minus, so **the collector itself would stop**. `~(bit_of(at) - 1)` does not work there either, but `-1 << n` does |
 | `(1 << n) - 1`, the usual way to write a mask | For `n = 63` this is the smallest `Int` minus one. `mask` in `boot/compiler/backend/node_set.tw` gets there, and `starts_of_runs` in `boot/collector/lines.tw` in its first round each time, so **the collector would stop here too**. `ones` in `arm64/masks.tw` can. `~(-1 << n)` gives the same bits and never stops |
+| `boot/collector/mark.tw` | Looks at each word on the stack, and in front of it, since a loop may have stopped behind an object. In front of the smallest `Int` there is nothing. Numbers that are not above 0 are left out now |
 | `Int.pow` | Squares the base once more than it needs. `2.pow(62)` fits, and the square that nobody uses may not |
 | The literal `-9223372036854775808` | Is read without its sign, which does not fit, and then negated. The sign has to be read with it |
 | `date.add_days`, `add_months`, `timestamp.add_ms` | Add first and then look whether the sum is in the range. Need `checked_add` |
 | `.lcm` in its test | `9223372036854775807.lcm(2)` is expected to be `-2`. It stops |
+| `dense_table_plan.tw`, `choices.tw` of the own machine code, the tag after the largest `Int` in `resolver.tw` | Calculated first and then looked whether the result had wrapped. They compare before |
+| Loops over a range with steps, in stage0 | One that ended near the largest `Int` wrapped around and never ended |
 
 **Nothing to do:** SHA-256 and MD5 add numbers of 32 bits and mask the sum. LEB128 is made of shifts and `|`. The HTTP parser, which stops counting in time, can stay as it is. Random numbers with a small modulus (`% 2147483648`) fit.
 
@@ -168,24 +176,27 @@ Wasm has no flag for an overflow. So the program calculates it:
 ```text
 r = a + b                          r = a - b
 if ((a ^ r) & (b ^ r)) < 0         if ((a ^ b) & (a ^ r)) < 0
-  stop(a, b)                         stop(a, b)
+  stop(r, b)                         stop(r, b)
 ```
+
+**The functions that stop get the result and `b`,** and not `a`. They calculate it for the message: `r - b` after an addition and `r + b` after a subtraction, both wrapping, which gives exactly `a` also when `r` did not
+fit. With `a` itself, the call behind the code would keep `a` alive, and `i = i + 1` would need a second register and a copy in each round. On Wasm and in C it would be one more local.
 
 If one side is a constant, which is the most common case (`i + 1`), one comparison is enough:
 
 ```text
 r = a + 1
-if r < a  stop(a, 1)               for a constant below zero: r > a
+if r < a  stop(r, 1)               for a constant below zero: r > a
 ```
 
-**Negation:** `if a == smallest  stop(a)`.
+**Negation** is `0 - a`, which is a subtraction with a constant: `if a == smallest` is enough. It needs no instruction of its own, and the message has `0 - a`.
 
 **Multiplication** is the hard one, since the upper half of the result is what is needed. Three ways:
 
 1. `i64.mul_wide_s` of the proposal *wide arithmetic* gives both halves, and the check is `high != low >> 63`. It is in phase 4, and not in V8 as far as its list of engines says, so it is no basis yet. It can replace the other ones
    later, without a change of meaning.
 2. Divide again: `r / b != a`, with `b == 0` and `b == -1` handled before. Correct and short, and a division each time is the slowest instruction there is.
-3. **Proposed: ask first whether both are small.** If both fit 32 bits, the product always fits. The rest goes to a function that divides:
+3. **Built: ask first whether both are small.** If both fit 32 bits, the product always fits. The rest goes to a function that divides:
 
 ```text
 r = a * b
@@ -204,7 +215,8 @@ r = a * 10
 These sequences were tried in Wasm against exact numbers: all pairs of numbers around 0, 2^31, 2^32, 2^62 and 2^63, and 200000 random ones of every size. All gave the exact result or stopped, whichever is right, also with constants,
 among them `-1` and the smallest `Int`. A mistake in one of them on purpose was noticed. Their **speed is not measured**, only their instructions.
 
-`stop(a, b)` is a function that never returns, one for each operator, and its call stands behind the code that usually runs. Otherwise each addition would need its own text.
+Each of these `stop` is a function that never returns, one for each operator, and its call stands behind the code that usually runs. Otherwise each addition would need its own text. **The one for a multiplication gets both
+operands,** since the result does not tell them. Where a constant is checked before the multiplication, they are at hand anyway.
 
 ### C
 
@@ -226,8 +238,8 @@ On arm64, the flag costs nothing and the jump is not taken:
 
 On amd64 it is `jo` after `add`, `sub`, `neg` and `imul`, which has the flag too.
 
-On arm64 the conditions `vs` and `vc` are missing in the list of the generator today. A division becomes comparisons before it, a jump to a block that stops, and the operation in the next block. An addition
-should not go that way: its check comes *after* it, from the same instruction. So its block ends with a jump that adds ("go there with the sum, or to the stop"), and choosing instructions makes `adds` and `b.vs` of it. Blocks that stop are
+On arm64 the conditions `vs` and `vc` are missing in the list of the generator today. In SSA, a checked addition becomes two plain instructions, the wrapping sum and "`a + b` overflows", which is 0 or 1 like a comparison. Then comes the
+usual jump to a block that stops. Choosing instructions joins them to `adds` and `b.vs`. So no block needs an end that also adds, and the passes over SSA see nothing new but one more comparison. Blocks that stop are
 moved behind the function already (`failures.tw`).
 
 What this loses: each checked addition ends a block, and there are many of them. Passes that look at one block see less, and `madd`, which adds and multiplies at once, sets no flags, should we want it. Additions that
@@ -245,15 +257,31 @@ Measured by the main session in the worst loop that we could think of, two check
 A real loop also reads memory, where one addition more or less is lost in the noise. What this does not say: how multiplication does on Wasm, and how much larger programs get. Each of the two needs a measurement before the change is merged, the first with a program that
 multiplies large numbers (above 32 bits), where way 3 above divides.
 
+**clang loses its vectors** where a loop counts or sums something. It turned `count_words` of `examples/performance/native/strings.tw` into code that looks at 16 bytes at once: the loop only adds 1 to a count, and not in
+each round. Now the program has to stop at the right one, so clang looks at one byte after the other, with 3.5 times the instructions. That is the one loop of the benchmarks where it is so, and there is no function of the library in it that could say `wrapping_add`.
+Our own machine code never had vectors, and V8 makes none of its own. What would bring them back helps all three: a count that grows by at most a constant in each round of a loop over an index cannot get larger than its start
+plus 2^31 times that constant. So one question in front of the loop is enough, as for index checks.
+
+**The collector was nearly all that the checks cost the compiler.** It takes several sums of addresses to follow one reference. With a check in each, clang no longer merged `use_for` into the loop of marking, nor the search for free lines into allocation.
+`raw.offset` in `boot/collector/raw.tw` moves an address without a check, and the code that runs for each reference or each free range uses it. Counts, and sizes that come from the program, are still checked. That took away half of what the compiler
+paid, on both native ways. Its own source, the trees of vectors and the dicts together are below 1%.
+
+**clang makes frames.** A check is one jump that is not taken. But as soon as two blocks of a function end in calls that never return, clang makes the frame for the whole function, since it has one place to make it and one to give it up. A small recursive function
+then does so in each step, as in `tail_calls`. Two index checks always had the same effect. A better form would do without the frame: the block that stops notes the numbers and the place in the state of the thread, and then ends with a tail call (`musttail`) of a function that stops.
+For the compiler, checks that fault instead of calling anything were worth about 3% before the change of the collector.
+
 ## What could be left out later
 
 A check can go where the compiler knows that the result fits. **Nothing of this is needed for the change.** In the order of what it is worth:
 
+Our own machine code does this now, for points 2 to 4 and for a product with 1, see [Results that fit](../plans/known-facts.md#results-that-fit).
+
 1. **The variable of a loop.** In `for i in a..b`, `i + 1` is at most `b`. The compiler makes this addition itself and knows it from the start. Most additions in tight loops are of this kind.
 2. **Lengths.** `xs.len()` is between 0 and 2^31. So `xs.len() - 1` and `xs.len() + n` for a small `n` always fit.
 3. **Bytes and masks.** A `Byte` is at most 255, `x & 0xFF` too, `x % 10` between -9 and 9, `x >> 32` fits 32 bits. This is most of the arithmetic in lexers and codecs, and nearly all of SHA-256.
-4. **After a comparison.** Behind `if i < n`, `i + 1` fits.
-5. **A check that was made already.** After `xs[i]`, `i` is an index, so `i + 1` and `i - 1` fit.
+4. **Counts.** Variables that grow by at most a constant in each round of a loop over an index, see above.
+5. **After a comparison.** Behind `if i < n`, `i + 1` fits.
+6. **A check that was made already.** After `xs[i]`, `i` is an index, so `i + 1` and `i - 1` fit.
 
 The same facts are wanted for index checks. So they should be one analysis, over the SSA form of the generator, where each value is set once: "this value is between these two numbers". Hashes do not profit, and say `wrapping_mul` anyway.
 
@@ -268,17 +296,19 @@ They must not change what a program does. If a fact is wrong, the program wraps 
 4. **stage0** stops too. Its interpreter of constants and its code for Wasm wrap today.
 5. **Measure** the two things named above, then the loop variable and lengths.
 
-What programs notice: one that wrapped by mistake now stops. One that wrapped on purpose has to be changed, and the message should say how: "help: use `wrapping_mul` if it should wrap".
+What programs notice: one that wrapped by mistake now stops. One that wrapped on purpose has to be changed. The message has the operands and the place and does not say how: no error at
+run time has a line with help, and most sums that do not fit are mistakes, for which `wrapping_add` is the wrong advice.
 
 ## Questions for the author
 
-In the order of importance, each with a proposed answer.
+The first one is decided. The others were built as proposed.
 
-1. **Methods or operators for wrapping?** Proposed: the methods `wrapping_add`, `wrapping_sub` and `wrapping_mul`. Our code needs them in a few functions.
-2. **Is `checked_add` and so on part of this?** Proposed: yes, since `@std.date` and `@std.timestamp` recommend a sum that would stop.
-3. **Does `<<` stop if bits are lost?** Proposed: no. A shift is about bits, and `1 << 63` and `hash << 13` are right as they are. It means that `n << 3` and `n * 8` differ for large `n`, and that `(1 << 63) - 1` stops at the minus.
-4. **Does a hexadecimal literal with all 64 bits stay allowed?** Proposed: yes, for the same reason.
-5. **May a constant operation that never fits be an error when compiling?** Proposed: no error, maybe a lint. The same holds for `1 / 0`.
+1. **Stop always, in every build?** Decided: yes. No switch to turn it off. A program that needs the last cycle in one loop uses `wrapping_add` there.
+2. **Methods or operators for wrapping?** Proposed: the methods `wrapping_add`, `wrapping_sub` and `wrapping_mul`. Our code needs them in a few functions.
+3. **Is `checked_add` and so on part of this?** Proposed: yes, since `@std.date` and `@std.timestamp` recommend a sum that would stop.
+4. **Does `<<` stop if bits are lost?** Proposed: no. A shift is about bits, and `1 << 63` and `hash << 13` are right as they are. It means that `n << 3` and `n * 8` differ for large `n`, and that `(1 << 63) - 1` stops at the minus.
+5. **Does a hexadecimal literal with all 64 bits stay allowed?** Proposed: yes, for the same reason.
+6. **May a constant operation that never fits be an error when compiling?** Proposed: no error, maybe a lint. The same holds for `1 / 0`.
 
 ## Sources
 

@@ -26,12 +26,12 @@ fn wymix(a: Int, b: Int) Int {
   a_hi := a >> 32 & 0xffffffff
   b_lo := b & 0xffffffff
   b_hi := b >> 32 & 0xffffffff
-  t1 := a_lo * b_hi
-  t2 := a_hi * b_lo
-  cross := (a_lo * b_lo >> 32 & 0xffffffff) + (t1 & 0xffffffff) + (t2 & 0xffffffff)
-  high := a_hi * b_hi
-    + (t1 >> 32 & 0xffffffff) + (t2 >> 32 & 0xffffffff) + (cross >> 32 & 0xffffffff)
-  low := a * b
+  t1 := a_lo.wrapping_mul(b_hi)
+  t2 := a_hi.wrapping_mul(b_lo)
+  cross := (a_lo.wrapping_mul(b_lo) >> 32 & 0xffffffff) + (t1 & 0xffffffff) + (t2 & 0xffffffff)
+  carried := (t1 >> 32 & 0xffffffff) + (t2 >> 32 & 0xffffffff) + (cross >> 32 & 0xffffffff)
+  high := a_hi.wrapping_mul(b_hi).wrapping_add(carried)
+  low := a.wrapping_mul(b)
   low ^ high
 }
 

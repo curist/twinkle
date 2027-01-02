@@ -1,13 +1,16 @@
 ## Project Overview
 
-Twinkle is a statically typed programming language targeting WebAssembly GC. It features a rank-1 polymorphic (Damas–Milner) type system with bidirectional type checking (similar to Gleam/Elm), unboxed primitives, GC-managed references, and **no general trait system**—reusable behavior is passed explicitly as records of functions (capabilities), with only a small closed set of compiler-recognized contracts backing syntax hooks like interpolation, equality, ordering, and indexing (see `docs/spec.md`).
+Twinkle is a statically typed programming language targeting WebAssembly GC and native programs for macOS and Linux. It features a rank-1 polymorphic (Damas–Milner) type system with bidirectional type checking (similar to Gleam/Elm), unboxed primitives, GC-managed references, and **no general trait system**—reusable behavior is passed explicitly as records of functions (capabilities), with only a small closed set of compiler-recognized contracts backing syntax hooks like interpolation, equality, ordering, and indexing (see `docs/spec.md`).
 
 **Primary documentation:**
 - `docs/spec.md` — canonical language specification
+- `docs/projects.md` — `twinkle.toml`, project-mode commands, and `twk test`
 - `docs/API.md` — built-in and standard-library API reference
 - `docs/library-style.md` — names of parameters in a library
 - `docs/contracts.md` — builtin contract reference (value contracts `Stringify`/`Eq`/`Ord`/`Concat` and access contracts `IndexRead`/`IndexWrite`/`IntoIterator`/`Sliceable`)
 - `docs/design/contracts.md` — contract-system design rationale and non-goals
+- `docs/design/test-blocks.md` — how test blocks and `twk test` work
+- `docs/design/compiler-architecture.md` — compiler pipeline, bootstrap/seed model, and repository layout
 
 **Key Design Principles:**
 - Concise, low-ceremony syntax with `.tw` file extension
@@ -17,13 +20,23 @@ Twinkle is a statically typed programming language targeting WebAssembly GC. It 
 ## Development Commands
 
 ### Primary compiler workflow
-`target/twk` is the compiler as a native program, produced by `make bundle-cli` (see below). It runs programs natively,
-so an `extern` for JavaScript and `proc.run_wasm` are errors there. `tools/twk_on_node.sh` is the same compiler on
-Node and runs programs as Wasm.
+The compiler is written in Twinkle in `boot/` (entry `boot/main.tw`); `target/twk` is the standalone
+native CLI built from it. `target/twk` runs programs natively, so an `extern` for JavaScript and
+`proc.run_wasm` are errors there. `tools/twk_on_node.sh` runs the same compiler from
+`target/boot.wasm` on Node, for builds and tests where a program has to run as Wasm.
+
+For routine compiler changes, run `make iterate`. It needs an existing `target/twk`; if there is
+none, run `make build` first. `make iterate` builds a candidate with that compiler, lints
+`boot/main.tw` with the candidate, runs the fast test set with it, and promotes the candidate to
+`target/twk` only when all pass. If a step fails, `target/twk` stays as it was, and the script
+points to `make build` for a rebuild from the seed.
 ```bash
+make iterate
+
 target/twk build boot/main.tw -o /tmp/boot.wasm
 target/twk ir boot/main.tw --opt
 target/twk run boot/tests/main.tw
+target/twk test boot/lib            # test blocks of a folder or file
 ```
 
 ### Debugging with WAT output
@@ -46,15 +59,20 @@ target/twk wat some/file.tw --func sort_by --calls  # just the call targets insi
 Prefix with `TWINKLE_VERIFY_LEVEL=basic` to dump codegen even when the backend
 verifier rejects the module.
 
-### Build the standalone CLI
-`make bundle-cli` rebuilds the compiler, both as a native program (`target/twk`) and as Wasm (`target/boot.wasm`).
-It needs Node 26 and a C compiler: zig 0.17 or clang 21, or later ones.
+### Build from the seed
+`make build` is the full seed bootstrap and remains the fallback when iteration cannot produce
+`target/twk`. It rebuilds the compiler as a native program (`target/twk`) and as Wasm
+(`target/boot.wasm`), plus `target/renderer.wasm` for the compiler on Node. While the Rust stage0
+retirement is in progress, full seed bootstraps are still needed for merging, releases, and seed
+changes. It needs Python, Node with JSPI (26), and a C compiler: on macOS the clang from
+`xcode-select --install`, elsewhere clang 21 or later, or zig 0.17 (which
+`tools/native/install_zig.sh` installs).
 ```bash
-make bundle-cli        # rebuild target/twk and target/boot.wasm, and target/renderer.wasm for the one on Node
-make quick-bundle-cli  # rebuild ./target/twk from an already-fresh target/boot.wasm
-make stage2            # like bundle-cli, without target/renderer.wasm
-make check-stage0      # build through the Rust stage0 too, and compare; before merging
+make build             # full seed bootstrap: target/twk, target/boot.wasm, and target/renderer.wasm
+make bootstrap         # seed bootstrap of target/twk and target/boot.wasm, without target/renderer.wasm
+make test TEST=check-stage0      # build through the Rust stage0 too, and compare (CI and pre-merge while stage0 remains)
 make pin-seed          # let builds start from the compiler of the current commit
+make test TEST=seed         # check how builds start, with stand-ins for the compilers
 ```
 Builds start from the **seed**, a compiler built once through stage0 from the commit in `tools/seed.pin`, and
 kept in `~/.cache/twinkle/seeds` for all worktrees. If it is missing, it is made, which needs Rust. When the
@@ -62,6 +80,13 @@ source in `boot/` starts to use a language feature or an `@std` module that the 
 says so. Commit, run `make pin-seed`, and commit `tools/seed.pin`. Better: pin a commit whose compiler knows the
 feature, and use the feature in `boot/` after that. See
 [docs/design/compiler-architecture.md](docs/design/compiler-architecture.md#where-a-build-starts).
+
+The Rust stage0 compiler in `src/` is still present and has not been retired. Routine work must not
+depend on it; update it only when needed to keep bootstrapping possible or to preserve the reference
+check. While it remains, CI and pre-merge checks run `make test TEST=check-stage0`. The planned retirement and
+current work are in [docs/plans/where-we-are.md](docs/plans/where-we-are.md). Current paths are
+`boot/`, `src/`, and `tools/`; [docs/plans/tidy-tools.md](docs/plans/tidy-tools.md) describes
+planned tool and path moves (including `boot/` becoming `src/`) that have not happened yet.
 
 ### Update the tree-sitter grammar
 After editing `tree-sitter-twinkle/grammar.js`, regenerate and rebuild:
@@ -76,21 +101,32 @@ The wasm is tracked in git so CI doesn't need Docker.
 **Important:** Never run `tree-sitter test` from the agent. When tree-sitter work is done, ask the human to run the tests manually. On GitHub, the workflow `Grammar` runs them when something in `tree-sitter-twinkle/` changes, and compares `src/` with the grammar. It does not check the Wasm file. When the CLI gets another version, change it there too.
 
 ### Test
+New tests are written in Twinkle as `test` blocks (`test "name" { ... }`), next to the code or in
+files under `boot/tests/`; `twk test` finds and runs them. Python is only for what a Twinkle program
+cannot do from inside. Older suites remain in `boot/tests/suites` and run through `boot/tests/main.tw`.
 ```bash
-cargo test --release                # Rust test suite
-target/twk run boot/tests/main.tw   # boot compiler test suite
-make test                           # both of the above
-make boot-test                      # boot tests only
-make rust-test                      # Rust tests only
-make seed-test                      # how builds start: tools/seed.py and tools/self_host.sh
+target/twk test boot/tests/language   # test blocks of a folder
+target/twk test --file parser         # only tests in files whose path contains the text
+target/twk test --filter span         # only tests whose name contains the text
+target/twk test boot/tests/main.tw    # the suites
+make iterate                          # build candidate, lint, run the fast set, promote
+make test TEST=boot                        # all boot tests (on Node, for tests that need Wasm)
+make test TEST=native                      # native checks (tools/native/run_all.py)
+make test TEST=seed                        # how builds start, with stand-ins for the compilers
 ```
+For a change, run the targeted `target/twk test` path or filter for the code you touched, then
+`make iterate` before finishing. Use wider suites when the change warrants them. `make test` runs the
+broad suite, including Rust and JS tests; do not run the full `cargo test` (or `make test TEST=rust`) for
+ordinary compiler work. If a change touches `src/`, run only the relevant Rust tests.
+
+The fast set in `make iterate` is `boot/tests/library`, `boot/compiler`, `boot/lib`,
+`boot/tests/language`, `boot/tests/compiler`, and `boot/tests/programs/open_results.tw`.
 
 ### Implementation focus
-- Treat the boot compiler in `boot/` as the primary implementation.
-- Put new compiler features, optimizations, and CLI behavior in the boot compiler.
-- Update Rust stage0 in `src/` when required to bootstrap `boot/main.tw` or to keep it as a correctness reference.
-  Normal builds do not use it, so run `make check-stage0` when `boot/` uses something new.
-- Prefer the boot compiler path over the Rust interpreter for day-to-day compiler work.
+- The boot compiler in `boot/` is the primary implementation; put new compiler features, optimizations, and CLI behavior there first.
+- `src/` is the Rust stage0, still present until retirement. Do not make normal work depend on it; update it only when needed to bootstrap `boot/main.tw`, make a seed, or keep the merge check passing.
+- `make test TEST=check-stage0` verifies stage0 can still build the compiler and that both paths produce the same bytes. It belongs to CI and pre-merge checks while stage0 remains, not to routine iteration.
+- `target/twk` is the normal compiler for day-to-day work; `tools/twk_on_node.sh` runs the same compiler as Wasm when a test or build needs it.
 
 ### Format Twinkle source
 After editing a `.tw` file, run the formatter to ensure canonical style:
@@ -128,7 +164,7 @@ rule that fired.
 
 ### Value Model
 - **Primitives (unboxed):** `Int` (i64), `Float` (f64), `Bool` (i32), `Void`
-- **References (GC):** `String`, `array<T>`, records, `dict<K,V>`, closures
+- **References (GC):** `String`, `Vector<T>`, `Dict<K,V>`, records, closures
 
 ### Immutability and Rebinding
 All values are immutable. Assignment syntax (`=`) is **rebinding**, not mutation.

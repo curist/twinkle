@@ -39,7 +39,7 @@ function loadBootWasm() {
     ]);
   } catch (e) {
     complain(`Error: boot compiler wasm not found: ${e.message}`);
-    complain("Build it with: make stage2");
+    complain("Build it with: make build");
     process.exit(1);
   }
 }

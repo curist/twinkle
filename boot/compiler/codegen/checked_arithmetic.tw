@@ -1,0 +1,367 @@
+//! `I64AddChecked`, `I64SubChecked` and `I64MulChecked` in instructions that Wasm has.
+//!
+//! Wasm does not say whether a result fits. So the program calculates it. This happens last, when a Wasm file is written: until then
+//! each of them is one instruction, which C and our own machine code turn into the one of the processor, and passes know what it is.
+//!
+//! The operands are read again where they are variables or constants. All others, and results that are needed twice, go into at most
+//! a few further locals of the function.
+
+use compiler.codegen.linker.{linked_symbol}
+use compiler.codegen.runtime.int_overflow
+use compiler.codegen.wasm_ir.{FuncDef, Instr}
+use compiler.internal_error.{internal_error_message}
+use compiler.parts
+
+smallest := 1 << 63
+
+largest := ~smallest
+
+type Operator = { Add, Sub, Mul }
+
+// An operand of a checked instruction.
+type Operand = { Local(Int), Number(Int) }
+
+type Writing = .{
+  out: Vector<Instr>,
+  // The number of the first further local, and how many there are.
+  first: Int,
+  used: Int,
+  multiplies_large: Bool,
+}
+
+// The function with its locals, and whether it calls `multiply_large`.
+type Written = .{ func: FuncDef, multiplies_large: Bool }
+
+multiply_large_NAME := "multiply_large"
+
+multiply_large := linked_symbol(int_overflow.namespace, multiply_large_NAME)
+
+/// The functions of a linked module without these instructions.
+pub fn spell_out(funcs: Vector<FuncDef>) Vector<FuncDef> {
+  written := parts.map(funcs, spell_out_func)
+  out := written.map(fn(w) { w.func })
+  if written.any(fn(w) { w.multiplies_large }) {
+    out.append(multiply_large_fn())
+  } else {
+    out
+  }
+}
+
+/// For those who write instructions down, where one of these can no longer be.
+pub fn not_spelled_out() Never {
+  error(internal_error_message("writing Wasm", "a checked instruction is still there"))
+}
+
+fn spell_out_func(f: FuncDef) Written {
+  if !f.body.any(has_checked) {
+    return .{ func: f, multiplies_large: false }
+  }
+  w := Writing.{ out: [], first: f.params.len() + f.locals.len(), used: 0, multiplies_large: false }
+  w = .body(f.body)
+  f.body = w.out
+  f.locals = .concat(Vector.make(w.used, .I64))
+  .{ func: f, multiplies_large: w.multiplies_large }
+}
+
+fn checked_operator(instr: Instr) Operator? {
+  case instr {
+    .I64AddChecked => .Some(.Add),
+    .I64SubChecked => .Some(.Sub),
+    .I64MulChecked => .Some(.Mul),
+    _ => .None,
+  }
+}
+
+fn has_checked(instr: Instr) Bool {
+  case instr {
+    .If(_, yes, no) => yes.any(has_checked) or no.any(has_checked),
+    .Block(_, _, inner) => inner.any(has_checked),
+    .Loop(_, _, inner) => inner.any(has_checked),
+    _ => checked_operator(instr).is_some(),
+  }
+}
+
+// ── Instructions ───────────────────────────────────────────────────────
+fn body(w: Writing, instrs: Vector<Instr>) Writing {
+  skip := false
+  for instr, i in instrs {
+    if skip {
+      skip = false
+      continue
+    }
+    case checked_operator(instr) {
+      .Some(op) => {
+        target: Int? = case instrs.get(i + 1) {
+          .Some(.LocalSet(l)) => .Some(l),
+          _ => .None,
+        }
+        w = .checked(op, target)
+        skip = target.is_some()
+      },
+      .None => w = .other(instr),
+    }
+  }
+  w
+}
+
+fn other(w: Writing, instr: Instr) Writing {
+  case instr {
+    .If(ty, yes, no) => {
+      (w, yes) := w.within(yes)
+      (w, no) := w.within(no)
+      w.add([.If(ty, yes, no)])
+    },
+    .Block(label, ty, inner) => {
+      (w, inner) := w.within(inner)
+      w.add([.Block(label, ty, inner)])
+    },
+    .Loop(label, ty, inner) => {
+      (w, inner) := w.within(inner)
+      w.add([.Loop(label, ty, inner)])
+    },
+    _ => w.add([instr]),
+  }
+}
+
+fn within(w: Writing, instrs: Vector<Instr>) (Writing, Vector<Instr>) {
+  before := w.out
+  w.out = []
+  w = .body(instrs)
+  inner := w.out
+  w.out = before
+  (w, inner)
+}
+
+fn add(w: Writing, instrs: Vector<Instr>) Writing {
+  w.out = .concat(instrs)
+  w
+}
+
+// ── Operands ───────────────────────────────────────────────────────────
+// A further local that none of `taken` is.
+fn free_local(w: Writing, taken: Vector<Operand>) (Writing, Int) {
+  i := 0
+  for taken.contains(.Local(w.first + i)) {
+    i = .inc()
+  }
+  w.used = .max(i + 1)
+  (w, w.first + i)
+}
+
+// The operand that the last instruction of `out` puts on the stack, if it can be read again.
+fn last_operand(w: Writing) Operand? {
+  case w.out.last() {
+    .Some(.LocalGet(l)) => .Some(.Local(l)),
+    .Some(.I64Const(n)) => .Some(.Number(n)),
+    _ => .None,
+  }
+}
+
+// Takes both operands from the stack.
+fn operands(w: Writing) (Writing, Operand, Operand) {
+  case w.last_operand() {
+    .Some(b) => {
+      w.out = .drop_last()
+      case w.last_operand() {
+        .Some(a) => {
+          w.out = .drop_last()
+          (w, a, b)
+        },
+        .None => {
+          (w, l) := w.free_local([b])
+          (w.add([.LocalSet(l)]), .Local(l), b)
+        },
+      }
+    },
+    .None => {
+      (w, l) := w.free_local([])
+      b := Operand.Local(l)
+      (w, k) := w.free_local([b])
+      (w.add([.LocalSet(l), .LocalSet(k)]), .Local(k), b)
+    },
+  }
+}
+
+fn read(x: Operand) Instr {
+  case x {
+    .Local(l) => .LocalGet(l),
+    .Number(n) => .I64Const(n),
+  }
+}
+
+// ── The checks ─────────────────────────────────────────────────────────
+fn checked(w: Writing, op: Operator, target: Int?) Writing {
+  (w, a, b) := w.operands()
+  case op {
+    .Add => w.sum(a, b, .I64Add, target),
+    .Sub => w.sum(a, b, .I64Sub, target),
+    .Mul => {
+      w = .product(a, b)
+      case target {
+        .Some(l) => w.add([.LocalSet(l)]),
+        .None => w,
+      }
+    },
+  }
+}
+
+// An addition or a subtraction. Its result goes to `target`, or stays on the stack.
+fn sum(w: Writing, a: Operand, b: Operand, instr: Instr, target: Int?) Writing {
+  (w, r) := case target {
+    .Some(l) => if a == .Local(l) or b == .Local(l) {
+      w.free_local([a, b])
+    } else {
+      (w, l)
+    },
+    .None => w.free_local([a, b]),
+  }
+  adds := case instr {
+    .I64Add => true,
+    _ => false,
+  }
+  (wrong, stop) := if adds {
+    (sum_is_wrong(a, b, r), int_overflow.add_does_not_fit)
+  } else {
+    (difference_is_wrong(a, b, r), int_overflow.sub_does_not_fit)
+  }
+  w = .add([read(a), read(b), instr, .LocalTee(r)])
+  w = if wrong.len() == 0 {
+    w.add([.Drop])
+  } else {
+    w.add(wrong).add(stops([.LocalGet(r), read(b), .Call(stop)]))
+  }
+  case target {
+    .None => w.add([.LocalGet(r)]),
+    .Some(l) => if l == r {
+      w
+    } else {
+      w.add([.LocalGet(r), .LocalSet(l)])
+    },
+  }
+}
+
+fn stops(call: Vector<Instr>) Vector<Instr> {
+  [.Unlikely, .If(.None, call.append(.Unreachable), [])]
+}
+
+// With the result on the stack, and in the local `r`: whether it is wrong. Nothing if it never is.
+fn sum_is_wrong(a: Operand, b: Operand, r: Int) Vector<Instr> {
+  case (a, b) {
+    (_, .Number(n)) => past(a, n > 0, n),
+    (.Number(n), _) => past(b, n > 0, n),
+    // Both operands have the sign that the result does not have.
+    _ => [read(a), .I64Xor, .LocalGet(r), read(b), .I64Xor, .I64And, .I64Const(0), .I64LtS],
+  }
+}
+
+fn difference_is_wrong(a: Operand, b: Operand, r: Int) Vector<Instr> {
+  case (a, b) {
+    (_, .Number(n)) => past(a, n < 0, n),
+    // With a number that is not below zero, only one below zero on the right leads past the largest `Int`.
+    (.Number(n), _) => if n >= 0 {
+      [read(b), .I64And, .I64Const(0), .I64LtS]
+    } else {
+      [read(b), .I64Or, .I64Const(0), .I64GeS]
+    },
+    // The operands have different signs, and the result has that of the right one.
+    _ => [read(a), .I64Xor, read(a), read(b), .I64Xor, .I64And, .I64Const(0), .I64LtS],
+  }
+}
+
+// Adding `n`, or taking it away, has to lead in one direction from `x`.
+fn past(x: Operand, goes_up: Bool, n: Int) Vector<Instr> {
+  cond {
+    n == 0 => [],
+    goes_up => [read(x), .I64LtS],
+    _ => [read(x), .I64GtS],
+  }
+}
+
+fn product(w: Writing, a: Operand, b: Operand) Writing {
+  stop := Instr.Call(int_overflow.mul_does_not_fit)
+  multiply: Vector<Instr> = [read(a), read(b), .I64Mul]
+  factor: (Operand, Int)? = case (a, b) {
+    (_, .Number(n)) => .Some((a, n)),
+    (.Number(n), _) => .Some((b, n)),
+    _ => .None,
+  }
+  case factor {
+    .Some((x, n)) => {
+      w = .add(too_large_for(x, n))
+      if n != 0 and n != 1 {
+        w = .add(stops([read(a), read(b), stop]))
+      }
+      w.add(multiply)
+    },
+    .None => {
+      // If both fit 32 bits, the product fits 64.
+      w.multiplies_large = true
+      large := is_large(a)
+      if a != b {
+        large = .concat(is_large(b)).append(.I32Or)
+      }
+      w
+        .add(large)
+        .add([.Unlikely, .If(.Some(.I64), [read(a), read(b), .Call(multiply_large)], multiply)])
+    },
+  }
+}
+
+fn is_large(x: Operand) Vector<Instr> {
+  [read(x), .I32WrapI64, .I64ExtendI32S, read(x), .I64Ne]
+}
+
+// Whether `x * n` does not fit. Those `x` for which it fits are a range.
+fn too_large_for(x: Operand, n: Int) Vector<Instr> {
+  if n == 0 or n == 1 {
+    return []
+  }
+  if n == -1 {
+    return [read(x), .I64Const(smallest), .I64Eq]
+  }
+
+  // Division drops what is behind the point, so both go to the next one inside.
+  (least, most) := if n > 0 {
+    (smallest / n, largest / n)
+  } else {
+    (largest / n, smallest / n)
+  }
+
+  // One comparison without a sign, for both ends.
+  [.I64Const(most - least), read(x), .I64Const(least), .I64Sub, .I64LtU]
+}
+
+// For operands of which one does not fit 32 bits. Dividing tells whether the product is right.
+fn multiply_large_fn() FuncDef {
+  (a, b, r) := (0, 1, 2)
+  .{
+    name: multiply_large,
+    params: [.I64, .I64],
+    results: [.I64],
+    locals: [.I64],
+    body: [
+      .LocalGet(a),
+      .I64Eqz,
+      .If(.None, [.I64Const(0), .Return], []),
+      .LocalGet(a),
+      .LocalGet(b),
+      .I64Mul,
+      .LocalSet(r),
+      // The smallest `Int` cannot be divided by -1.
+      .LocalGet(a),
+      .I64Const(-1),
+      .I64Eq,
+      .If(
+        .Some(.I32),
+        [.LocalGet(b), .I64Const(smallest), .I64Eq],
+        [.LocalGet(r), .LocalGet(a), .I64DivS, .LocalGet(b), .I64Ne],
+      ),
+      .If(
+        .None,
+        [.LocalGet(a), .LocalGet(b), .Call(int_overflow.mul_does_not_fit), .Unreachable],
+        [],
+      ),
+      .LocalGet(r),
+    ],
+  }
+}

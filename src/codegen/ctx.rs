@@ -1987,6 +1987,12 @@ impl<'a> EmitCtx<'a> {
                     id if id == ids::INT_TO_FLOAT => Some(MonoType::Float),
                     id if id == ids::FLOAT_TO_INT => Some(MonoType::Int),
                     id if id == ids::FLOAT_MAX => Some(MonoType::Float),
+                    id if id == ids::INT_WRAPPING_ADD
+                        || id == ids::INT_WRAPPING_SUB
+                        || id == ids::INT_WRAPPING_MUL =>
+                    {
+                        Some(MonoType::Int)
+                    }
                     id if id == ids::TASK_PARALLELISM => Some(MonoType::Int),
                     id if id == ids::BYTE_FROM_INT => Some(MonoType::Named {
                         type_id: OPTION_TYPE_ID,

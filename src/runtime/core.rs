@@ -57,11 +57,30 @@ pub fn make() -> ModuleIR {
         results: vec![ValType::I32],
     });
 
+    m.imports.push(ImportDef {
+        module: "rt.str".into(),
+        name: "from_i64".into(),
+        as_sym: "rt_str__from_i64".into(),
+        params: vec![ValType::I64],
+        results: vec![ref_string()],
+    });
+    m.imports.push(ImportDef {
+        module: "rt.str".into(),
+        name: "concat".into(),
+        as_sym: "rt_str__concat".into(),
+        params: vec![ref_string(), ref_string()],
+        results: vec![ref_string()],
+    });
+
     m.funcs.push(print_fn());
     m.funcs.push(println_fn());
     m.funcs.push(eprint_fn());
     m.funcs.push(eprintln_fn());
     m.funcs.push(trap_fn());
+    m.funcs.push(int_add_fn());
+    m.funcs.push(int_sub_fn());
+    m.funcs.push(int_mul_fn());
+    m.funcs.push(int_does_not_fit_fn());
     m.funcs.push(f64_rem_fn());
     m.funcs.push(eq_fn());
 
@@ -126,6 +145,126 @@ fn trap_fn() -> FuncDef {
             Instr::Call("host_error".into()),
             Instr::Unreachable,
         ],
+    }
+}
+
+/// `a + b`, which has the wrong sign if it does not fit: another one than both operands.
+fn int_add_fn() -> FuncDef {
+    let wrong = vec![
+        Instr::LocalGet(0),
+        Instr::LocalGet(2),
+        Instr::I64Xor,
+        Instr::LocalGet(1),
+        Instr::LocalGet(2),
+        Instr::I64Xor,
+        Instr::I64And,
+        Instr::I64Const(0),
+        Instr::I64LtS,
+    ];
+    checked_int_fn("int_add", Instr::I64Add, wrong, " + ")
+}
+
+/// `a - b`. If it does not fit, the operands have different signs, and the result not that of `a`.
+fn int_sub_fn() -> FuncDef {
+    let wrong = vec![
+        Instr::LocalGet(0),
+        Instr::LocalGet(1),
+        Instr::I64Xor,
+        Instr::LocalGet(0),
+        Instr::LocalGet(2),
+        Instr::I64Xor,
+        Instr::I64And,
+        Instr::I64Const(0),
+        Instr::I64LtS,
+    ];
+    checked_int_fn("int_sub", Instr::I64Sub, wrong, " - ")
+}
+
+/// `a * b`. Dividing by one operand gives the other one only if it fits. The smallest Int cannot be
+/// divided by -1, and nothing by 0.
+fn int_mul_fn() -> FuncDef {
+    let is = |local: u32, n: i64| vec![Instr::LocalGet(local), Instr::I64Const(n), Instr::I64Eq];
+    let divided = Instr::If {
+        result: Some(ValType::I32),
+        then_body: is(1, i64::MIN),
+        else_body: vec![
+            Instr::LocalGet(2),
+            Instr::LocalGet(0),
+            Instr::I64DivS,
+            Instr::LocalGet(1),
+            Instr::I64Ne,
+        ],
+    };
+    let mut wrong = is(0, 0);
+    wrong.push(Instr::If {
+        result: Some(ValType::I32),
+        then_body: vec![Instr::I32Const(0)],
+        else_body: [is(0, -1), vec![divided]].concat(),
+    });
+    checked_int_fn("int_mul", Instr::I64Mul, wrong, " * ")
+}
+
+/// `wrong` tells from the operands and the result, the locals 0, 1 and 2, whether it does not fit.
+fn checked_int_fn(name: &str, op: Instr, wrong: Vec<Instr>, operator: &str) -> FuncDef {
+    let mut stop = vec![Instr::LocalGet(0)];
+    stop.extend(text(operator));
+    stop.extend([
+        Instr::LocalGet(1),
+        Instr::Call("int_does_not_fit".into()),
+        Instr::Unreachable,
+    ]);
+    let mut body = vec![
+        Instr::LocalGet(0),
+        Instr::LocalGet(1),
+        op,
+        Instr::LocalSet(2),
+    ];
+    body.extend(wrong);
+    body.extend([
+        Instr::If {
+            result: None,
+            then_body: stop,
+            else_body: vec![],
+        },
+        Instr::LocalGet(2),
+    ]);
+    FuncDef {
+        name: name.into(),
+        params: vec![ValType::I64, ValType::I64],
+        results: vec![ValType::I64],
+        locals: vec![ValType::I64],
+        body,
+    }
+}
+
+fn text(s: &str) -> Vec<Instr> {
+    let mut instrs: Vec<Instr> = s.bytes().map(|b| Instr::I32Const(b.into())).collect();
+    instrs.extend(string_of_stack(s.len() as u32));
+    instrs
+}
+
+/// Stops with the same words as boot/compiler/codegen/runtime/int_overflow.tw.
+fn int_does_not_fit_fn() -> FuncDef {
+    let concat = || Instr::Call("rt_str__concat".into());
+    let number = |local: u32| {
+        [
+            Instr::LocalGet(local),
+            Instr::Call("rt_str__from_i64".into()),
+        ]
+    };
+    let mut body = Vec::new();
+    body.extend(number(0));
+    body.extend([Instr::LocalGet(1), concat()]);
+    body.extend(number(2));
+    body.push(concat());
+    body.extend(text(" does not fit an `Int`"));
+    body.extend([concat(), Instr::Call("trap".into()), Instr::Unreachable]);
+    FuncDef {
+        name: "int_does_not_fit".into(),
+        params: vec![ValType::I64, ref_string(), ValType::I64],
+        results: vec![],
+        locals: vec![],
+        body,
     }
 }
 

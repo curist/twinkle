@@ -32,7 +32,7 @@ pub fn mistake_is(n: Int) Bool {{
 '''
 
 NATIVE = 'compiler/codegen/native'
-INLINE, SITES, CALLS, MAKE_SSA, ENCODE = (f'{NATIVE}/{name}.tw' for name in ('inline', 'sites', 'calls', 'make_ssa', 'arm64/encode'))
+INLINE, SITES, CALLS, ENCODE = (f'{NATIVE}/{name}.tw' for name in ('inline', 'sites', 'calls', 'arm64/encode'))
 # What the code of whole programs can have wrong, for machine_code_traces.py and machine_code_tasks.py. Both build the same compiler, so that clang
 # has to compile it once.
 IN_TRACES = [
@@ -40,7 +40,6 @@ IN_TRACES = [
     ('a function in place is still there when it has called another one at its end', [(INLINE, 'op: .Call(callee, args), span: «s.span» }', 'b.span')]),
     ('a function that is in place of the last call comes back', [(INLINE, 'w.sites_for(body, call, «false»)', 'true')]),
     ('a question that is written again at the end of a loop has no place', [(ENCODE, 'b.code.concat(«start.code»)', 'start.code.map(fn(i) { (i._0, nowhere) })')]),
-    ('a variable that has no value yet is not noticed', [(MAKE_SSA, '.Ok(«references.trap_if_null(b, b.peek(0))»)', 'b')]),
     ('a function in place counts as its caller', [(INLINE, 'in_source := «f.sites.len() > 0»', 'false')]),
 ]
 IN_TASKS = [
@@ -159,7 +158,7 @@ def says_no_to_others(compilers, source):
     """Whether a number that no mistake has is an error, and so is none at all."""
     for command in compilers.without(source):
         for instead in (['env', 'TWK_MISTAKE=999999'], ['env', 'TWK_MISTAKE=x'], ['env', '-u', 'TWK_MISTAKE']):
-            p = subprocess.run([*instead, command[-1]], capture_output=True, text=True)
+            p = subprocess.run([*instead, command[-1]], capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
             if p.returncode != 1 or 'error: TWK_MISTAKE' not in p.stderr:
                 return False
     return True

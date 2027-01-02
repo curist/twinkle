@@ -256,11 +256,16 @@ fn error_to_report(e: ErrorDiag, names: TypeNames) Report {
         arms = .append("\n    ...")
       }
 
+      help := if d.is_own_type {
+        "add what is missing:${arms.join("")}"
+      } else {
+        "add what is missing, or `_ => ...` for all other values:${arms.join("")}"
+      }
       .{
         severity: .Error,
         title: "this `case` does not handle every `${fmt_ty(d.scrutinee_ty, names)}`",
         labels: [primary(d.span, .Some("missing ${d.missing.shown()}"))],
-        help_lines: ["add what is missing, or `_ => ...` for all other values:${arms.join("")}"],
+        help_lines: [help],
       }
     },
     .DuplicateField(d) => .{
@@ -1167,6 +1172,7 @@ test "MissingVariants: title contains scrutinee type name" {
       .{
         span: s(5, 20),
         scrutinee_ty: MonoType.Bool,
+        is_own_type: false,
         missing: .{
           patterns: [.Bool(true), .Bool(false)],
           has_more: false,
@@ -1206,6 +1212,7 @@ test "MissingVariants: help lines include the fix preview arms" {
       .{
         span: s(0, 30),
         scrutinee_ty: MonoType.Int,
+        is_own_type: false,
         missing: .{
           patterns: [
             .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),
@@ -1229,6 +1236,65 @@ test "MissingVariants: help lines include the fix preview arms" {
     [
       "add what is missing, or `_ => ...` for all other values:\n    .Circle(_) => {},\n    .UnitSquare => {},",
     ],
+  )
+}
+
+test "MissingVariants: own type does not suggest a wildcard arm" {
+  kind := DiagKind.Error(
+    .MissingVariants(
+      .{
+        span: s(0, 30),
+        scrutinee_ty: MonoType.Named(.{ id: 1 }, []),
+        is_own_type: true,
+        missing: .{
+          patterns: [
+            .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),
+            .Variant(.{ qualifier: "", name: "UnitSquare", payloads: [], names: [] }),
+          ],
+          has_more: false,
+          gives_value: false,
+          has_error: true,
+          start: 5,
+          open: 12,
+          close: 19,
+          arm_starts: [],
+          comma_at: .None,
+        },
+      },
+    ),
+  )
+  r := to_report(kind, no_names)
+  try assert.equal(
+    r.help_lines,
+    ["add what is missing:\n    .Circle(_) => {},\n    .UnitSquare => {},"],
+  )
+}
+
+test "MissingVariants: a type that is not the program's suggests a wildcard arm" {
+  kind := DiagKind.Error(
+    .MissingVariants(
+      .{
+        span: s(0, 30),
+        scrutinee_ty: MonoType.Bool,
+        is_own_type: false,
+        missing: .{
+          patterns: [.Bool(true), .Bool(false)],
+          has_more: false,
+          gives_value: false,
+          has_error: true,
+          start: 5,
+          open: 12,
+          close: 19,
+          arm_starts: [],
+          comma_at: .None,
+        },
+      },
+    ),
+  )
+  r := to_report(kind, no_names)
+  try assert.equal(
+    r.help_lines,
+    ["add what is missing, or `_ => ...` for all other values:\n    true => {},\n    false => {},"],
   )
 }
 

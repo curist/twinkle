@@ -32,6 +32,14 @@ pub type TopLevelBindings = .{
 
 pub type Storage = .{ slot: LocalId, ty: MonoType }
 
+// No name in a program has a dot.
+stale_ENDING := ".stale"
+
+/// Whether the global with this name records that another variable holds something else.
+pub fn is_stale_flag(name: String) Bool {
+  name.ends_with(stale_ENDING)
+}
+
 /// Allocates the globals for all top-level variables.
 pub fn allocate_top_level_bindings(
   ctx: LowerCtx,
@@ -108,7 +116,7 @@ pub fn allocate_top_level_bindings(
 
     if retyped.has(name) or ctx.env.value_origins.has(name) {
       guards[name] = .{ flag: .{ id: next_global }, imported: .None }
-      global_names = .append("${name}.stale")
+      global_names = .append("${name}${stale_ENDING}")
       next_global = .inc()
     }
   }
@@ -161,7 +169,7 @@ pub fn enter_top_level_code(ctx: LowerCtx, imported: Dict<String, LocalId>) Lowe
 pub fn read_module_variable(ctx: LowerCtx, name: String, slot: LocalId, ty: MonoType, span: Span) CoreExpr {
   // A variable whose value never arrives cannot be read once its statement has run.
   if ty == .Never {
-    return trap("top-level variable `${name}` is read before it has a value", ctx, span)
+    return trap("`${name}` has no value yet", ctx, span)
   }
 
   own := CoreExpr.{ kind: .GlobalLocal(.{ id: slot.id }), ty, span }

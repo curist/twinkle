@@ -27,7 +27,7 @@ are well ahead of it (see the results snapshot below).
 ## Running
 
 ```bash
-make awfy                 # or: examples/performance/awfy/run.sh
+make bench BENCH=awfy                 # or: examples/performance/awfy/run.sh
 ```
 
 `run.sh` runs each language, checks that every benchmark's checksum agrees
@@ -108,7 +108,7 @@ gap-finder, not a leaderboard.
 | nbody_mut | 958 | — | — | — | 13 779 | the same |
 | permute_mut | 4 515 | — | — | — | — | the same |
 
-Reproduce with `make awfy`. Clojure was not installed for this snapshot.
+Reproduce with `make bench BENCH=awfy`. Clojure was not installed for this snapshot.
 
 `sieve` runs for less than a millisecond in the suite, so most of its time is
 code that V8 has not optimized yet, and it varies from run to run. With many
@@ -226,7 +226,7 @@ PRNG (`seed = (seed*1309 + 13849) & 65535`, initial seed 74755), defined once in
 2. Register it in the four full-suite `main` files.
 3. Run one language to obtain the checksum, paste it into every `expected`
    (and the table above).
-4. `make awfy` — it fails if the languages disagree.
+4. `make bench BENCH=awfy` — it fails if the languages disagree.
 
 ## Attribution
 

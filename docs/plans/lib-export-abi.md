@@ -177,7 +177,7 @@ wasm-struct field order (= declaration order).
 **Enabler — bridge boxed-scalar accessors.** JS can read i31 and `String`, but a
 `Vector<Int>` leaf is an i64 in a `BoxedInt` struct the bridge cannot open. So the
 embedded bridge (`bridge.tw`) gains `boxed_int_new/get` and `boxed_float_new/get`
-(mirroring `i31_new/get`), rebuilt into `bridge_bytes.mjs` by `make stage2`. Then
+(mirroring `i31_new/get`), rebuilt into `bridge_bytes.mjs` by `make bootstrap`. Then
 leaves are: int→`BoxedInt`, float→`BoxedFloat`, bool→i31, str→`String` ref — all
 JS-readable.
 

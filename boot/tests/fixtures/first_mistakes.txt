@@ -87,7 +87,7 @@ fn a(s: Shape) Int {
   }
 }
 --- this `case` does not handle every `Shape`: missing .Square, .Tri
-help: add what is missing, or `_ => ...` for all other values:
+help: add what is missing:
     .Square(_) => error("TODO: handle .Square"),
     .Tri(_, _) => error("TODO: handle .Tri"),
 
@@ -844,7 +844,7 @@ fn name(c: Color) String {
 }
 println(name(.Blue))
 --- this `case` does not handle every `Color`: missing .Blue
-help: add what is missing, or `_ => ...` for all other values:
+help: add what is missing:
     .Blue => error("TODO: handle .Blue"),
 
 === a variant without its dot
@@ -1264,7 +1264,7 @@ fn speak(a: Animal) String {
 println(speak(Animal.Dog()))
 println(speak(Dog))
 --- this `case` does not handle every `Animal`: missing .Cat
-help: add what is missing, or `_ => ...` for all other values:
+help: add what is missing:
     .Cat => error("TODO: handle .Cat"),
 --- undefined variable `Dog`
 help: a variant is written with a dot: `.Dog` where the type is known, or else `Animal.Dog`

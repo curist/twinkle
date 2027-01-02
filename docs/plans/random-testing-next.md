@@ -28,4 +28,4 @@ testing (QuickCheck) and of random testing of compilers.
 ## Rules
 
 - Each addition must find a bug that is known, with the fix taken out.
-- `make fuzz` stays at about a minute, and outside `make test`.
+- `make test TEST=fuzz` stays at about a minute, and outside the default `make test`.

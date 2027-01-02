@@ -115,7 +115,7 @@ fn can_fold(kind: ast.ExprKind) Bool {
     .Tuple(_) => true,
     .Record(_) => true,
     .NamedRecord(_, _) => true,
-    .Call(_, _) => false,
+    .Call(_, _, _) => false,
     .Variant(_, _) => false,
     .StringInterp(_) => false,
     .Unary(_, _) => false,

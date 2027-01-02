@@ -1,0 +1,414 @@
+// What Wasm files have in place of the checked instructions, run with numbers around the ends of every range that matters: each
+// has to give the exact result, or to stop with the right numbers. Which results are exact comes from `checked_add` and the others,
+// which tests/run/wrapping_ints.tw compares with Python.
+use @std.proc
+use @std.testing.assert as assert
+use @std.testing as runner
+
+use compiler.codegen.checked_arithmetic.{spell_out}
+use compiler.codegen.linker.{linked_symbol}
+use compiler.codegen.runtime.int_overflow
+use compiler.codegen.wasm.{emit_linked_wasm}
+use compiler.codegen.wasm_ir.{FuncDef, GlobalDef, Instr}
+use tests.helpers.machine_code
+
+type Operator = { Add, Sub, Mul }
+
+operators: Vector<Operator> = [.Add, .Sub, .Mul]
+
+type Outcome = {
+  Gives(Int),
+  // The function that is called, and what it gets.
+  Stops(Operator, Int, Int),
+}
+
+type Case = .{ func: String, a: Int, b: Int, expected: Outcome }
+
+largest := 9223372036854775807
+
+smallest := -9223372036854775807 - 1
+
+// Around 0, 2^31, 2^32, 2^62 and 2^63, the square root of 2^63, and what leads exactly to an end when it is multiplied.
+ends: Vector<Int> = [
+  0,
+  1,
+  -1,
+  2,
+  -2,
+  3,
+  10,
+  -10,
+  (1 << 31) - 1,
+  1 << 31,
+  (1 << 31) + 1,
+  -(1 << 31) - 1,
+  -(1 << 31),
+  (1 << 32) - 1,
+  1 << 32,
+  (1 << 32) + 1,
+  -(1 << 32),
+  3037000499,
+  3037000500,
+  -3037000500,
+  largest / 10,
+  largest / 10 + 1,
+  smallest / 10,
+  smallest / 10 - 1,
+  (1 << 62) - 1,
+  1 << 62,
+  -(1 << 62),
+  -(1 << 62) - 1,
+  largest - 1,
+  largest,
+  smallest,
+  smallest + 1,
+]
+
+// Some with any number of bits, always the same ones.
+fn random_pairs(count: Int) Vector<(Int, Int)> {
+  state := 20270101
+  numbers: Vector<Int> = []
+  for _ in 0..count * 2 {
+    n := 0
+    for _ in 0..3 {
+      state = (state * 1103515245 + 12345) % 2147483648
+      n = n << 24 ^ state >> 7
+    }
+    numbers = .append(n >> state % 64)
+  }
+  collect i in 0..count {
+    (numbers[i * 2], numbers[i * 2 + 1])
+  }
+}
+
+fn instruction(op: Operator) Instr {
+  case op {
+    .Add => .I64AddChecked,
+    .Sub => .I64SubChecked,
+    .Mul => .I64MulChecked,
+  }
+}
+
+fn name(op: Operator) String {
+  case op {
+    .Add => "add",
+    .Sub => "sub",
+    .Mul => "mul",
+  }
+}
+
+fn apply(op: Operator, a: Int, b: Int) Outcome {
+  (exact, kept) := case op {
+    .Add => (a.checked_add(b), a.wrapping_add(b)),
+    .Sub => (a.checked_sub(b), a.wrapping_sub(b)),
+    // It gets both operands.
+    .Mul => (a.checked_mul(b), a),
+  }
+  case exact {
+    .Some(n) => .Gives(n),
+    .None => .Stops(op, kept, b),
+  }
+}
+
+// With the outcome of another operation as the operand on the right or on the left.
+fn then_left(op: Operator, left: Outcome, b: Int) Outcome {
+  case left {
+    .Gives(n) => apply(op, n, b),
+    _ => left,
+  }
+}
+
+fn then_right(op: Operator, a: Int, right: Outcome) Outcome {
+  case right {
+    .Gives(n) => apply(op, a, n),
+    _ => right,
+  }
+}
+
+// ── Functions ──────────────────────────────────────────────────────────
+// Ways to write `a op b`, with the parameters in the locals 0 and 1.
+type Form = .{
+  name: String,
+  body: fn(Instr) Vector<Instr>,
+  outcome: fn(Operator, Int, Int) Outcome,
+}
+
+// An operand that cannot be read again.
+fn calculated(local: Int) Vector<Instr> {
+  [.LocalGet(local), .I64Const(0), .I64Xor]
+}
+
+fn forms() Vector<Form> {
+  (a, b) := (Instr.LocalGet(0), Instr.LocalGet(1))
+  [
+    .{
+      name: "plain",
+      body: fn(i) {
+        [a, b, i]
+      },
+      outcome: apply,
+    },
+    .{
+      name: "both calculated",
+      body: fn(i) { calculated(0).concat(calculated(1)).append(i) },
+      outcome: apply,
+    },
+    .{
+      name: "left calculated",
+      body: fn(i) {
+        calculated(0).concat([b, i])
+      },
+      outcome: apply,
+    },
+    .{
+      name: "right calculated",
+      body: fn(i) { [a].concat(calculated(1)).append(i) },
+      outcome: apply,
+    },
+    .{
+      name: "to the left one",
+      body: fn(i) {
+        [a, b, i, .LocalSet(0), a]
+      },
+      outcome: apply,
+    },
+    .{
+      name: "to the right one",
+      body: fn(i) {
+        [a, b, i, .LocalSet(1), b]
+      },
+      outcome: apply,
+    },
+    .{
+      name: "to another one",
+      body: fn(i) {
+        [a, b, i, .LocalSet(2), .LocalGet(2)]
+      },
+      outcome: apply,
+    },
+    .{
+      name: "inside of a block",
+      body: fn(i) {
+        [.Block("all", .Some(.I64), [a, .Nop, b, i])]
+      },
+      outcome: apply,
+    },
+    .{
+      name: "with itself",
+      body: fn(i) {
+        [a, a, i]
+      },
+      outcome: fn(op, a, _) { apply(op, a, a) },
+    },
+    .{
+      name: "twice, to the left",
+      body: fn(i) {
+        [a, b, i, b, i]
+      },
+      outcome: fn(op, a, b) { then_left(op, apply(op, a, b), b) },
+    },
+    .{
+      name: "twice, to the right",
+      body: fn(i) {
+        [a, a, b, i, i]
+      },
+      outcome: fn(op, a, b) { then_right(op, a, apply(op, a, b)) },
+    },
+    .{
+      name: "the result is not used",
+      body: fn(i) {
+        [a, b, i, .Drop, b]
+      },
+      outcome: fn(op, a, b) {
+        case apply(op, a, b) {
+          .Gives(_) => .Gives(b),
+          stops => stops,
+        }
+      },
+    },
+  ]
+}
+
+fn function(name: String, body: Vector<Instr>) FuncDef {
+  .{ name, params: [.I64, .I64], results: [.I64], locals: [.I64], body }
+}
+
+// ── The module ─────────────────────────────────────────────────────────
+fn number_of_stop(op: Operator) Int {
+  case op {
+    .Add => 1,
+    .Sub => 2,
+    .Mul => 3,
+  }
+}
+
+// In place of the functions that stop, some that note their arguments. Then the function that is tested returns.
+fn noting(op: Operator, name: String) FuncDef {
+  .{
+    name,
+    params: [.I64, .I64],
+    results: [],
+    locals: [],
+    body: [
+      .I64Const(number_of_stop(op)),
+      .GlobalSet("stopped"),
+      .LocalGet(0),
+      .GlobalSet("x"),
+      .LocalGet(1),
+      .GlobalSet("y"),
+    ],
+  }
+}
+
+fn go_on(body: Vector<Instr>) Vector<Instr> {
+  out: Vector<Instr> = []
+  for instr in body {
+    out = case instr {
+      .Unreachable => out.concat([.I64Const(0), .Return]),
+      .If(ty, yes, no) => out.append(.If(ty, go_on(yes), go_on(no))),
+      .Block(label, ty, inner) => out.append(.Block(label, ty, go_on(inner))),
+      _ => out.append(instr),
+    }
+  }
+  out
+}
+
+fn check(c: Case) Vector<Instr> {
+  (stopped, x, y) := case c.expected {
+    .Gives(_) => (0, 0, 0),
+    .Stops(op, x, y) => (number_of_stop(op), x, y),
+  }
+  expect := fn(n: Int) Vector<Instr> {
+    [.I64Const(n), .I64Ne, .If(.None, [.Unreachable], [])]
+  }
+  out: Vector<Instr> = []
+  for g in ["stopped", "x", "y"] {
+    out = .concat([.I64Const(0), .GlobalSet(g)])
+  }
+  out = .concat([.I64Const(c.a), .I64Const(c.b), .Call(c.func)])
+  out = case c.expected {
+    .Gives(n) => out.concat(expect(n)),
+    .Stops(_, _, _) => out.append(.Drop),
+  }
+  for g in [("stopped", stopped), ("x", x), ("y", y)] {
+    (global, n) := g
+    out = .append(.GlobalGet(global)).concat(expect(n))
+  }
+  out
+}
+
+fn all_right(functions: Vector<FuncDef>, cases: Vector<Case>) Bool {
+  spelled := spell_out(functions).map(fn(f) {
+    f.body = go_on(f.body)
+    f
+  })
+
+  // A function for some of them, since one for all would be very long.
+  some := 200
+  checks: Vector<FuncDef> = []
+  for from in range_step(0, cases.len(), some) {
+    body := cases.slice(from, (from + some).min(cases.len())).flat_map(check)
+    checks = .append(.{ name: "checks${from}", params: [], results: [], locals: [], body })
+  }
+  main := FuncDef.{
+    name: "main",
+    params: [],
+    results: [],
+    locals: [],
+    body: checks.map(fn(f) { Instr.Call(f.name) }),
+  }
+  notes := [
+    noting(.Add, int_overflow.add_does_not_fit),
+    noting(.Sub, int_overflow.sub_does_not_fit),
+    noting(.Mul, int_overflow.mul_does_not_fit),
+  ]
+  linked := machine_code.linked(spelled.concat(notes).concat(checks).append(main))
+  linked.globals = ["stopped", "x", "y"].map(fn(name) {
+    GlobalDef.{ name, writes: .ByTopLevel, ty: .I64, init: [.I64Const(0)] }
+  })
+  linked.exports = [.{ wasm_name: "__twinkle_start", func_sym: "main" }]
+  proc.run_wasm(emit_linked_wasm(linked, true), ["test"], "") == 0
+}
+
+// Names the first case that is wrong, by looking at ever fewer.
+fn run(functions: Vector<FuncDef>, cases: Vector<Case>) Result<Void, String> {
+  if all_right(functions, cases) {
+    return .Ok
+  }
+  for cases.len() > 1 {
+    middle := cases.len() / 2
+    first := cases.slice(0, middle)
+    cases = if all_right(functions, first) {
+      cases.slice(middle, cases.len())
+    } else {
+      first
+    }
+  }
+  c := cases[0]
+  expected := case c.expected {
+    .Gives(n) => "gives ${n}",
+    .Stops(op, x, y) => "stops in `${name(op)}` with ${x} and ${y}",
+  }
+  .Err("${c.func} of ${c.a} and ${c.b} does not do what is right, which is: ${expected}")
+}
+
+fn test_forms() Result<Void, String> {
+  functions: Vector<FuncDef> = []
+  cases: Vector<Case> = []
+  for form, n in forms() {
+    for op in operators {
+      func := "${name(op)}, ${form.name}"
+      functions = .append(function(func, form.body(instruction(op))))
+      for a, i in ends {
+        for b, j in ends {
+          // The first one with all of them, and the others with a part, which is another one for each.
+          if n == 0 or (i * 5 + j + n) % 9 == 0 {
+            cases = .append(.{ func, a, b, expected: form.outcome(op, a, b) })
+          }
+        }
+      }
+      for pair in random_pairs(40) {
+        (a, b) := pair
+        cases = .append(.{ func, a, b, expected: form.outcome(op, a, b) })
+      }
+    }
+  }
+  run(functions, cases)
+}
+
+// With a constant on one side, the calculation is another one for each.
+fn test_constants() Result<Void, String> {
+  functions: Vector<FuncDef> = []
+  cases: Vector<Case> = []
+  for op in operators {
+    for n in ends {
+      on_the_right := "${name(op)} with ${n} on the right"
+      on_the_left := "${name(op)} with ${n} on the left"
+      functions = .append(
+        function(
+          on_the_right,
+          [.LocalGet(0), .I64Const(n), instruction(op), .LocalSet(0), .LocalGet(0)],
+        ),
+      )
+      functions = .append(function(on_the_left, [.I64Const(n), .LocalGet(0), instruction(op)]))
+      for a in ends {
+        cases = .append(.{ func: on_the_right, a, b: 0, expected: apply(op, a, n) })
+        cases = .append(.{ func: on_the_left, a, b: 0, expected: apply(op, n, a) })
+      }
+    }
+  }
+  run(functions, cases)
+}
+
+fn test_names() Result<Void, String> {
+  linked := int_overflow.module().funcs.map(fn(f) { linked_symbol(int_overflow.namespace, f.name) })
+  assert.equal(int_overflow.stops, linked)
+}
+
+pub fn suite() runner.Suite {
+  runner
+    .suite("checked arithmetic in Wasm")
+    .test("all ways to write it, at the ends", test_forms)
+    .test("with constants", test_constants)
+    .test("the names of the functions that stop are those that the linker gives", test_names)
+}

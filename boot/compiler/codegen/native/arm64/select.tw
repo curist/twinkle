@@ -42,6 +42,8 @@ type Choosing = .{
 }
 
 pub fn select(f: Function) Result<Selected<Instruction>, String> {
+  f = without_return_joins(f)
+  f = constants_out_of_loops(f)
   made_by: Vector<Op?> = f.kinds.map(fn(_) { .None })
   for b in f.blocks {
     for s in b.steps {
@@ -72,6 +74,145 @@ pub fn select(f: Function) Result<Selected<Instruction>, String> {
   .Ok(without_copies(without_needless_cuts(chosen), operands, renamed))
 }
 
+/// A block that only returns the values handed to it becomes a return at each of its ways in, so that no way out has to move its result to one place.
+fn without_return_joins(f: Function) Function {
+  n := f.blocks.len()
+  returns: Vector<Vector<Int>?> = Vector.make(n, .None)
+  for b, at in f.blocks {
+    if b.steps.len() > 0 {
+      continue
+    }
+    case b.end {
+      .Return(values) => {
+        found := true
+        indices: Vector<Int> = []
+        for v in values {
+          case b.params.position(fn(p) { p.id == v.id }) {
+            .Some(i) => indices = .append(i),
+            .None => found = false,
+          }
+        }
+        if found {
+          returns[at] = .Some(indices)
+        }
+      },
+      _ => {},
+    }
+  }
+  ways: Vector<Int> = Vector.make(n, 0)
+  go_only: Vector<Bool> = Vector.make(n, true)
+  for b in f.blocks {
+    for to in b.end.targets() {
+      ways[to.id] = .inc()
+      case b.end {
+        .Go(_) => {},
+        _ => go_only[to.id] = false,
+      }
+    }
+  }
+  gone := Vector.make(n, false)
+  for r in 1..n {
+    case returns[r] {
+      .Some(_) => if f.blocks[r].params.len() > 0 and go_only[r] and ways[r] > 0 and ways[r] <= 2 {
+        gone[r] = true
+      },
+      .None => {},
+    }
+  }
+  f.blocks = collect b in f.blocks {
+    case b.end {
+      .Go(jump) => case returns[jump.to.id] {
+        .Some(indices) => if gone[jump.to.id] {
+          b.end = .Return(indices.map(fn(i) { jump.args[i] }))
+        },
+        .None => {},
+      },
+      _ => {},
+    }
+    b
+  }
+  f.without_blocks(gone)
+}
+
+/// Whether a step makes a float constant, which takes two instructions to make and needs nothing in front of it.
+fn is_constant(op: Op) Bool {
+  case op {
+    .ConstFloat(_) => true,
+    _ => false,
+  }
+}
+
+/// A loop makes its constants again in each round. Move them behind the block in front of the loop, where the ways to the loop meet.
+fn constants_out_of_loops(f: Function) Function {
+  for true {
+    n := f.blocks.len()
+    before: Vector<Vector<Int>> = Vector.make(n, [])
+    backs: Vector<(Int, Int)> = []
+    for b, at in f.blocks {
+      for to in b.end.targets() {
+        before[to.id] = .append(at)
+        if to.id <= at {
+          backs = .append((at, to.id))
+        }
+      }
+    }
+    if backs.len() == 0 {
+      break
+    }
+    progressed := false
+    for edge, i in backs {
+      if progressed {
+        continue
+      }
+      (last, header) := edge
+      loop: Vector<Bool> = Vector.make(n, false)
+      stack: Vector<Int> = [last]
+      loop[header] = true
+      inside: Vector<Int> = [header]
+      for stack.len() > 0 {
+        x := stack[stack.len() - 1]
+        stack = .drop_last()
+        if loop[x] {
+          continue
+        }
+        loop[x] = true
+        inside = .append(x)
+        if x != header {
+          for p in before[x] {
+            if !loop[p] {
+              stack = .append(p)
+            }
+          }
+        }
+      }
+      outside := before[header].filter(fn(p) { !loop[p] })
+      if outside.len() != 1 {
+        continue
+      }
+      moved: Vector<Step> = []
+      for at in inside {
+        kept: Vector<Step> = []
+        for s in f.blocks[at].steps {
+          if s.results.len() == 1 and is_constant(s.op) {
+            moved = .append(s)
+          } else {
+            kept = .append(s)
+          }
+        }
+        f.blocks[at].steps = kept
+      }
+      if moved.len() > 0 {
+        f.blocks[outside[0]].steps = .concat(moved)
+        progressed = true
+      }
+    }
+    if !progressed {
+      break
+    }
+  }
+  f
+}
+
 fn class_of(kind: Kind) Class {
   case kind {
     .Int32 => .General,
@@ -96,9 +237,22 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
 > {
   c.code = []
   c.span = b.span
-  (chosen, end) := try ctx.end(c, b.end)
+  last := b.steps.len()
+  (chosen, end) := case ctx.call_for_good(c, b) {
+    .Some(c) => {
+      last = .dec()
+      (c, .Leaves)
+    },
+    .None => case ctx.overflow_at_end(c, b) {
+      .Some((c, end)) => {
+        last = last - 2
+        (c, end)
+      },
+      .None => try ctx.end(c, b.end),
+    },
+  }
   c = chosen
-  for back in 0..b.steps.len() {
+  for back in b.steps.len() - last..b.steps.len() {
     step := b.steps[b.steps.len() - 1 - back]
     if step.op.can_be_left_out() and !c.needs_one_of(step.results) {
       continue
@@ -132,6 +286,60 @@ fn block(ctx: Context, c: Choosing, b: Block, entry: Bool) Result<
       })
     })
   .Ok((c, .{ params, code, end }))
+}
+
+/// A function that is called last and never returns. Nothing behind it has to come back, so the call needs no frame, and no value is kept over it.
+fn call_for_good(ctx: Context, c: Choosing, b: Block) Choosing? {
+  never_returns := case b.end {
+    .Never => true,
+    .Trap(reason) => reason == .Unreachable,
+    _ => false,
+  }
+  step := try b.steps.last()
+  (sym, args) := case step.op {
+    .Call(.Known(sym), args) => (sym, args),
+    _ => return .None,
+  }
+  to := ctx.places(args)
+  if !never_returns or bytes_on_stack(to) > 0 {
+    return .None
+  }
+  c.span = step.span
+  .Some(c.write([.CallForGood(sym, real_ones(to))]).hand_over(args, to))
+}
+
+/// A block that calculates, and goes somewhere else if the result does not fit. The instruction that calculates answers that as well.
+fn overflow_at_end(ctx: Context, c: Choosing, b: Block) (Choosing, SelectedEnd)? {
+  n := b.steps.len()
+  (v, yes, no) := case b.end {
+    .Branch(v, yes, no) => (v, yes, no),
+    _ => return .None,
+  }
+  if n < 2 or c.needed[v.id] or b.steps[n - 1].results != [v] {
+    return .None
+  }
+  (op, x, y) := case b.steps[n - 1].op {
+    .Overflows(op, x, y) => (op, x, y),
+    _ => return .None,
+  }
+  calculates := b.steps[n - 2]
+  if calculates.op != .Calculate(op, x, y) {
+    return .None
+  }
+  result := calculates.results[0]
+  c.span = calculates.span
+  (after, code, condition) := ctx.calculate_with_flags(
+    c,
+    op,
+    if c.needed[result.id] {
+      .Some(of(result))
+    } else {
+      .None
+    },
+    x,
+    y,
+  )
+  .Some((after.write(code.append(.JumpIf(condition.opposite(), no))), .Splits([no], yes)))
 }
 
 // ── Writing ────────────────────────────────────────────────────────────
@@ -200,6 +408,29 @@ fn small(ctx: Context, v: Value) Int? {
   ctx.constant(v).filter(fn(n) { 0 <= n and n < 4096 })
 }
 
+/// The shift that gives the product with `n`, when `n` is a positive power of two.
+fn power_shift(n: Int) Int? {
+  if n <= 0 or (n & n - 1) != 0 {
+    return .None
+  }
+  shift := 0
+  for n >> shift > 1 {
+    shift = .inc()
+  }
+  .Some(shift)
+}
+
+/// One operand of a product and the shift that multiplies by the other, when that is a power of two.
+fn shift_of_product(ctx: Context, a: Value, b: Value) (Value, Int)? {
+  case ctx.constant(b).and_then(fn(n) { power_shift(n) }) {
+    .Some(shift) => .Some((a, shift)),
+    .None => case ctx.constant(a).and_then(fn(n) { power_shift(n) }) {
+      .Some(shift) => .Some((b, shift)),
+      .None => .None,
+    },
+  }
+}
+
 /// Instructions that set the flags so that the condition says whether `v` is not 0.
 fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Condition) {
   case ctx.made_by[v.id] {
@@ -213,6 +444,7 @@ fn flags(ctx: Context, c: Choosing, v: Value) (Choosing, Vector<Instruction>, Co
         (after, code) := ctx.compare(c, a, b)
         return (after, code, condition_of(how, ctx.f.kind_of(a)))
       },
+      .Overflows(op, a, b) => return ctx.calculate_with_flags(c, op, .None, a, b),
       .Calculate(_, _, _) => case ctx.joined(v) {
         .Some(j) => return ctx.joined_flags(c, j),
         .None => {},
@@ -400,6 +632,10 @@ fn step(ctx: Context, c: Choosing, s: Step) Result<Choosing, String> {
     },
     .CalculateFloat(op, a, b) => .Ok(c.need([a, b]).write([.Floats(floats(op), d, of(a), of(b))])),
     .Convert(op, a) => .Ok(ctx.convert(c, op, s.results[0], a)),
+    .Overflows(_, _, _) => {
+      (after, code, condition) := ctx.flags(c, s.results[0])
+      .Ok(after.write(code.append(.Cset(d, condition))))
+    },
     .Compare(_, _, _) => {
       (after, code, condition) := ctx.flags(c, s.results[0])
       .Ok(after.write(code.append(.Cset(d, condition))))
@@ -654,27 +890,38 @@ fn bent(ctx: Context, c: Choosing, v: Value, can_be_half: Bool) (Value, Bent)? {
     return .None
   }
   case try ctx.made_by[v.id] {
-    .Calculate(op, a, b) => {
-      n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
-      case op {
-        .ShiftLeft => {
-          if can_be_half and n <= 4 {
-            case ctx.bent(c, a, true) {
-              .Some(found) => {
-                (from, how) := found
-                if how == .Half(0) {
-                  return .Some((from, .Half(n)))
-                }
-              },
-              .None => {},
-            }
-          }
-          .Some((a, .Left(n)))
+    .Calculate(op, a, b) => case op {
+      .Mul => case ctx.shift_of_product(a, b) {
+        .Some(found) => {
+          (from, shift) := found
+          .Some((from, .Left(shift & last_bit(size_of(ctx.f.kind_of(v))))))
         },
-        .ShiftRight => .Some((a, .RightWithSign(n))),
-        .ShiftRightUnsigned => .Some((a, .Right(n))),
-        _ => .None,
-      }
+        .None => .None,
+      },
+      .ShiftLeft => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        if can_be_half and n <= 4 {
+          case ctx.bent(c, a, true) {
+            .Some(found) => {
+              (from, how) := found
+              if how == .Half(0) {
+                return .Some((from, .Half(n)))
+              }
+            },
+            .None => {},
+          }
+        }
+        .Some((a, .Left(n)))
+      },
+      .ShiftRight => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        .Some((a, .RightWithSign(n)))
+      },
+      .ShiftRightUnsigned => {
+        n := try ctx.constant(b) & last_bit(size_of(ctx.f.kind_of(v)))
+        .Some((a, .Right(n)))
+      },
+      _ => .None,
     },
     .Convert(op, a) => if op == .WithZeros and can_be_half {
       .Some((a, .Half(0)))
@@ -690,6 +937,80 @@ fn last_bit(size: Size) Int {
     .W => 31,
     .X => 63,
   }
+}
+
+/// Instructions that calculate, and the condition that holds behind them if the result does not fit 64 bits. `d` is for the result, if somebody needs it.
+fn calculate_with_flags(ctx: Context, c: Choosing, op: Arithmetic, d: Register?, a: Value, b: Value) (
+  Choosing,
+  Vector<Instruction>,
+  Condition,
+) {
+  if op == .Mul {
+    case ctx.shift_of_product(a, b) {
+      .Some(found) => {
+        (x, shift) := found
+        if shift == 1 {
+          // `x * 2` is `x + x`, and the sum says whether it fits.
+          target := case d {
+            .Some(r) => r,
+            .None => Register.Fixed(zero),
+          }
+          return (c.need([x]), [.WithFlags(.Three(.Add, .X, target, of(x), of(x)))], .Vs)
+        }
+
+        // The shift and its sign give the original number again exactly when it fit.
+        (c1, lower) := case d {
+          .Some(r) => (c, r),
+          .None => c.between(.General),
+        }
+        (c2, back) := c1.between(.General)
+        return (
+          c2.need([x]),
+          [
+            .Number(.LslNumber, .X, lower, of(x), shift),
+            .Number(.AsrNumber, .X, back, lower, shift),
+            .WithFlags(.Three(.Sub, .X, .Fixed(zero), back, of(x))),
+          ],
+          .Ne,
+        )
+      },
+      .None => {},
+    }
+
+    // The upper half of the product has to be what the sign of the lower half says.
+    (c1, upper) := c.need([a, b]).between(.General)
+    (c2, lower) := case d {
+      .Some(d) => (c1, d),
+      .None => c1.between(.General),
+    }
+    return (
+      c2,
+      [
+        .Three(.Mul, .X, lower, of(a), of(b)),
+        .Three(.Smulh, .X, upper, of(a), of(b)),
+        .WithFlags(.ThreeBent(.Sub, .X, .Fixed(zero), upper, lower, .RightWithSign(63))),
+      ],
+      .Ne,
+    )
+  }
+
+  // One instruction, whatever the operands are.
+  one := ctx.calculate(
+    .{ needed: c.needed, classes: c.classes, code: [], span: c.span },
+    op,
+    .X,
+    d.unwrap_or(.Fixed(zero)),
+    a,
+    b,
+  )
+  c.needed = one.needed
+  code: Vector<Instruction> = collect step in one.code.flat_map(fn(group) { group._0 }) {
+    case step {
+      .Run(i) => .WithFlags(i),
+      .Together(_) => error("internal: a sum is one instruction"),
+    }
+  }
+  (c, code, .Vs)
 }
 
 fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register, a: Value, b: Value) Choosing {
@@ -733,9 +1054,19 @@ fn calculate(ctx: Context, c: Choosing, op: Arithmetic, size: Size, d: Register,
     },
     .Sub => case ctx.small(b) {
       .Some(n) => with_number(.SubNumber, a, n),
-      .None => maybe_bent(.Sub),
+      .None => if ctx.constant(a) == .Some(0) {
+        c.need([b]).write([.Three(.Sub, size, d, .Fixed(zero), of(b))])
+      } else {
+        maybe_bent(.Sub)
+      },
     },
-    .Mul => three(.Mul),
+    .Mul => case ctx.shift_of_product(a, b) {
+      .Some(found) => {
+        (x, shift) := found
+        with_number(.LslNumber, x, shift)
+      },
+      .None => three(.Mul),
+    },
     .DivSigned => three(.Sdiv),
     .RemSigned => {
       (after, quotient) := c.need([a, b]).between(.General)
@@ -914,7 +1245,7 @@ fn end(ctx: Context, c: Choosing, end: End) Result<(Choosing, SelectedEnd), Stri
       call: Instruction = .TailCall(target(callee), real_ones(to), on_stack, ctx.on_stack())
       .Ok((c.write([call]).hand_over_to(callee, args, to), .Leaves))
     },
-    .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)))]), .Leaves)),
+    .Trap(reason) => .Ok((c.write([.CallForGood(of_c(trap_function(reason)), [])]), .Leaves)),
     .Never => .Ok((c.write([.Brk(0)]), .Leaves)),
   }
 }

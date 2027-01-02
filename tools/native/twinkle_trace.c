@@ -39,6 +39,12 @@ void tw_trace_calls(struct tw_trace *trace, const void *frame, const struct tw_s
 }
 void tw_trace_more_calls(struct tw_trace *trace, const void *frame, const struct tw_state *stack, ptrdiff_t moved) { add_returns(trace, frame, stack, moved); }
 
+// It belongs to the returns: in front of them is only where a stack ran out.
+void tw_trace_place(struct tw_trace *trace, const char *place, const struct tw_state *stack, ptrdiff_t moved) {
+  if (trace->count < MOST) trace->at[trace->count++] = TW_RETURN_OF_PLACE(place + moved);
+  add_returns(trace, TW_FRAME_OF_PLACE(place + moved), stack, moved);
+}
+
 // The function there may have been about to make its frame. Whether it has one is for the
 // renderer to find out, which has the tables for it. So the address that a function without a frame returns to comes
 // first, whether it is one or not.

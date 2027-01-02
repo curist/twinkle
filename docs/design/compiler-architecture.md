@@ -127,12 +127,12 @@ to preserve a useful reference implementation.
 The Makefile is the source of truth for bootstrap orchestration:
 
 ```text
-make stage2       # rebuild target/twk and target/boot.wasm, starting with the seed
-make bundle-cli   # the same, and target/renderer.wasm for programs that run as Wasm
-make check-stage0 # build it through the Rust stage0 too, and compare
-make pin-seed VERSION=...  # let builds start from this release
+make bootstrap    # rebuild target/twk and target/boot.wasm, starting with the seed
+make build        # the same, and target/renderer.wasm for programs that run as Wasm
+make test TEST=check-stage0 # build it through the Rust stage0 too, and compare
+make pin-seed VERSION=...   # let builds start from this release
 make playground   # build the playground assets using the boot payload
-make test         # Rust tests + boot compiler tests
+make test         # default tests (TEST=list shows the parts)
 ```
 
 ### Where a build starts
@@ -184,10 +184,10 @@ there. The compiler has the lines of its source in its debug info, and so there 
 
 The package is the seed of all later commits, so the order matters:
 
-1. Set the new version in `tools/npm/package.json` and commit. `make bundle-cli` puts that number into the compiler.
+1. Set the new version in `tools/npm/package.json` and commit. `make build` puts that number into the compiler.
 2. `make test`.
 3. `make npm-publish`, after `npm login`. `make npm-pack` makes the same file without publishing it, as `target/npm/twinkle-lang-twinkle-VERSION.tgz`.
-4. `make pin-seed VERSION=...` fetches what was published, and writes its version and checksum into `tools/seed.pin`. `make bundle-cli` shows that it
+4. `make pin-seed VERSION=...` fetches what was published, and writes its version and checksum into `tools/seed.pin`. `make build` shows that it
    builds the source. Commit.
 5. Push `main`. Not earlier: on GitHub, and on every other machine, a build fetches the pinned version from npm.
 
@@ -229,7 +229,7 @@ TWINKLE_REGISTRY=file:///tmp/npm make pin-seed VERSION=0.24.0
    runtime structures, not assumptions about host-level immutable arrays/maps.
 
 7. **Incremental self-hosting**
-   Keep `boot/` continuously bootstrap-able from stage0 (`make check-stage0`) and verify
+   Keep `boot/` continuously bootstrap-able from stage0 (`make test TEST=check-stage0`) and verify
    the boot-compiled fixed point in every build.
 
 8. **Shared helper boundaries**

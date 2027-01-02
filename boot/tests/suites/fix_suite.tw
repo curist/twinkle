@@ -22,6 +22,7 @@ fn missing_variants_kind() DiagKind {
       .{
         span: s(0, 24),
         scrutinee_ty: MonoType.Int,
+        is_own_type: false,
         missing: .{
           patterns: [
             .Variant(.{ qualifier: "", name: "Circle", payloads: [.Any], names: [] }),

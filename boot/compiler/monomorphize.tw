@@ -550,16 +550,10 @@ fn recover_bound_elem(
     return subst
   }
 
-  elem_name := case bound_args[0] {
-    .Var(n) => n,
-    _ => return subst,
-  }
+  pattern := bound_args[0]
 
-  case subst.get(elem_name) {
-    .Some(existing) => if !contains_var(existing) {
-      return subst
-    },
-    .None => {},
+  if !contains_var(pattern.subst_vars(subst)) {
+    return subst
   }
 
   recv := case subst.get(recv_param_name) {
@@ -573,7 +567,8 @@ fn recover_bound_elem(
 
   case ctx.recover_contract_elem(recv, contract) {
     .Some(elem) => if !contains_var(elem) {
-      subst[elem_name] = elem
+      // In `C: IndexRead<Vector<T>>`, the element tells `T` through `Vector<T>`.
+      subst = match_type_against(pattern, elem, subst)
     },
     .None => {},
   }

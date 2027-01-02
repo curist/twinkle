@@ -1,5 +1,4 @@
-//! The path in an error of `@std.fs` is the one that the program passed, whatever the operation. tools/file_errors_mistakes.py runs this with
-//! mistakes in the module. The errors for temporary files need another TMPDIR, so tools/native/temporary_check.py looks at them.
+//! The path in an error of `@std.fs` is the one that the program passed, whatever the operation. The errors for temporary files need another TMPDIR, so tools/native/temporary_check.py looks at them.
 
 use @std.buffer
 use @std.fs
@@ -50,6 +49,19 @@ test "each operation" {
   below := fs.mkdirp("boot/main.tw/below")
   try assert.equal(paths_of(below), .Some(("boot/main.tw/below", .None)))
   try assert.equal(text_of(below), "boot/main.tw/below: not a directory")
+}
+
+// A new operation without a case in this file shows up here.
+test "no operation is left out" {
+  module := try fs.read_text("boot/stdlib/fs.tw")
+  tests := try fs.read_text("boot/tests/library/file_errors.tw")
+  for line in module.split("\n") {
+    if !line.starts_with("pub fn ") or !line.contains("!FsError") or line.contains(" make_temp_") {
+      continue
+    }
+    name := line["pub fn ".len()..try line.index_of("(").ok_or("a function without parameters")]
+    try assert.ok(tests.contains("(fs.${name}(") or tests.contains(" fs.${name}("), name)
+  }
 }
 
 test "a zero byte" {

@@ -222,7 +222,7 @@ Two words have a meaning in `extern "c"`: `out` and `from`. As names of argument
 
 - The checker finds the parameter for each name and puts the arguments in order. Later steps see an ordinary call. If the order changed, lowering first
   calculates the arguments into variables in the order of the text, which it does for most calls anyway. The program does not get slower.
-- `Call` in the syntax tree gets a list of arguments instead of a list of expressions: `type Argument = .{ name: ArgumentName?, value: Expr, span: Span }`. All places that take a call apart notice this when they are compiled. That is the largest part of the work, and the reason to do it with a type: nobody can forget a name silently.
+- `Call` in the syntax tree keeps its values as a list of expressions and the named arguments in a sparse list that is absent for ordinary calls: `Call(Expr, Vector<Expr>, Vector<NamedArgument>?)`. An ordinary call allocates no record for each argument. All places that take a call apart see the named arguments through helpers, which is the largest part of the work, and the reason to do it with types: nobody can forget a name silently.
 - Names of parameters are in the fingerprint of an interface already, for the editor. So a module is checked again if a name that it uses changes, without further work.
 - stage0 reads names and puts arguments in order, without good messages. So the library can use them once the seed does.
 

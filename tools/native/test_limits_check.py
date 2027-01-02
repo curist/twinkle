@@ -71,6 +71,21 @@ WORKED = r'error: stopped after 1 s of work'
 WAITED = r'error: stopped after 3 s\. It worked for \d+ ms, and waited the rest of the time'
 FIRST = {'works.tw': WORKED, 'waits.tw': WAITED, 'stuck.tw': f'(?:{WORKED}|error: stopped after 8 s.*)'}
 
+# An error while a task is in a call of C. Its calls are found in the same way as those of a test that hangs there. The runtime is changed to make one.
+IN_CALL = '''use @std.fs
+
+fn read() {
+  println(fs.read_text("twinkle.toml"))
+}
+
+test "an error in a call" {
+  read()
+  println("never")
+}
+'''
+DIES_IN_CALL = 'twinkle_host.h', r'(static int tw_read_file\(.*\{\n)', r'\1  if (!tw_report.message) tw_die("no more of this"); // Only while no error is shown: who shows one reads the source too.\n'
+CALLS_BELOW = ['at read (in_call.tw:4:11)', 'at test "an error in a call" (in_call.tw:8:3)']
+
 WHERE, LIMITS, TESTS, OUTPUT, TRACE = 'twinkle_where.c', 'twinkle_test_limits.c', 'twinkle_tests.c', 'twinkle_output.c', 'twinkle_trace.c'
 SILENT = r'It did not say where it was'
 # A name, the file of tests, the file of the runtime, what is changed in it, and what is noticed. Those with stuck.tw go through the C compiler.
@@ -80,7 +95,8 @@ MISTAKES = [
     ('nobody says how many are left out', 'waits.tw', WHERE, r'  else places->left_out\+\+;\n', '', 'in many places: '),
     ('a task that waits for a time seems to wait for a connection', 'waits.tw', 'twinkle_wait.c', r'if \(!w->source \|\| w->rests\) return TW_A_TIME;', 'if (!w->source) return TW_A_CONNECTION;',
      'only for a time: .*waits for a connection'),
-    ('the function that stopped is left out', 'with C', WHERE, r'  trace->at\[0\] = .*\n', '', r'for what is outside: .*of the system\n\n'),
+    ('the function that stopped is left out', 'with C', TRACE, r'  if \(trace->count < MOST\) trace->at\[trace->count\+\+\] = .*\n', '', r'for what is outside: .*of the system\n\n'),
+    ('the same for an error in a call', 'in a call', TRACE, r'  if \(trace->count < MOST\) trace->at\[trace->count\+\+\] = .*\n', '', 'an error in a call: '),
     ('a stack that was copied aside is read where it was', 'few stacks', WHERE, r'copy \? copy - \(char \*\)t->place : 0', '0', 'for each other: '),
     ('what other programs work does not count', 'works.tw', LIMITS, r' \+ worked_by\(RUSAGE_CHILDREN\)', '', r'other programs: .*stopped after 20 s'),
     ('the programs of a test stay', 'waits.tw', TESTS, r'(    // Nobody waits for what it has started\.\n)    kill\(-r->process, SIGKILL\);\n', r'\1', 'a program is left behind$'),
@@ -192,6 +208,16 @@ def main():
                 return f'the limit counts as the time of a test: {listed[0]}'
             return wrong(file, tests, names_in(file)) or ('' if p.returncode == 1 else f'ends with {p.returncode}: {p.stderr}')
 
+        def error_in_call(runtime, folder):
+            if problem := change_file(runtime, *DIES_IN_CALL):
+                return problem
+            with open(f'{folder}/in_call.tw', 'w') as f:
+                f.write(IN_CALL + OF_C)
+            p = subprocess.run(limited([args.twk, 'test', 'in_call.tw'], LIMIT), cwd=folder, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               env={**environment, 'TWINKLE_C_RUNTIME': runtime})
+            calls = [line.strip() for line in p.stdout.split('\n') if line.startswith('      at ')]
+            return '' if 'error: no more of this\n' in p.stdout and calls == CALLS_BELOW else f'an error in a call: {p.stdout}{p.stderr}'
+
         folder = project('memory', False)
         by_hand = not no_machine_code()
         if by_hand:
@@ -212,9 +238,12 @@ def main():
                 runtime = f'{work}/runtime_{file}'
                 copy_of_runtime(runtime)
                 report(file, through_c(runtime, file, limits, with_c))
+            runtime = f'{work}/runtime_in_call'
+            copy_of_runtime(runtime)
+            report('an error in a call', error_in_call(runtime, with_c))
 
         for i, (name, which, file, pattern, replacement, notices) in enumerate(MISTAKES):
-            if not (native if which in ('stuck.tw', 'with C') else by_hand):
+            if not (native if which in ('stuck.tw', 'with C', 'in a call') else by_hand):
                 continue
             runtime = f'{work}/mistake_{i}'
             found = copy_of_runtime(runtime, file, pattern, replacement)
@@ -223,6 +252,8 @@ def main():
                 continue
             if which == 'stuck.tw':
                 found = through_c(runtime, which, STUCK, with_c)
+            elif which == 'in a call':
+                found = error_in_call(runtime, with_c)
             elif which == 'with C':
                 found = through_c(runtime, 'waits.tw', WAITS, with_c)
             else:

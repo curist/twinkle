@@ -658,7 +658,7 @@ All via the boot suite unless noted:
     builds.
 11. **No regression to in-place** — `twk ir --census` still shows **0 in-place**
     (Phase 5 changes no codegen).
-12. **Full verification** — `make boot-test` green and `make stage2` reaches the
+12. **Full verification** — `make boot-test` green and `make bootstrap` reaches the
     self-host fixed point (Phase 5 is boot-only and adds no stage0-parity construct),
     including the re-baselined `cfg_summary_suite` for the Return-publish change.
 

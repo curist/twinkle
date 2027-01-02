@@ -336,7 +336,7 @@ fn number_text(n: Number) String {
 }
 
 /// More blocks than any function here needs. A mistake can make a loop endless, and has to be said.
-most_blocks := 10000000
+most_blocks := 30000000
 
 pub fn run(program: Program, name: String, args: Vector<Number>) Outcome {
   (_, outcome) := run_in(new_memory(), program, name, args)
@@ -643,6 +643,7 @@ fn calculated(f: Function, op: Op, kind: Kind, values: Vector<Number>) Number {
     },
     .CalculateFloat(op, a, b) => .F(float_arithmetic(op, float(values[a.id]), float(values[b.id]))),
     .Convert(op, a) => converted(op, values[a.id]),
+    .Overflows(op, a, b) => from_bool(!fits(op, int(values[a.id]), int(values[b.id]))),
     .Compare(op, a, b) => from_bool(compared(op, f.kind_of(a), values[a.id], values[b.id])),
     .Either(c, a, b) => if int(values[c.id]) != 0 {
       values[a.id]
@@ -662,6 +663,34 @@ fn calculated(f: Function, op: Op, kind: Kind, values: Vector<Number>) Number {
   }
 }
 
+pub largest := 9223372036854775807
+
+pub smallest := -largest - 1
+
+/// Whether the result is a number of 64 bits. It asks without calculating anything that is not.
+pub fn fits(op: Arithmetic, a: Int, b: Int) Bool {
+  case op {
+    .Add => if b > 0 {
+      a <= largest - b
+    } else {
+      a >= smallest - b
+    },
+    .Sub => if b > 0 {
+      a >= smallest + b
+    } else {
+      a <= largest + b
+    },
+    .Mul => cond {
+      a == 0 or b == 0 => true,
+      a > 0 and b > 0 => a <= largest / b,
+      a > 0 => b >= smallest / a,
+      b > 0 => a >= smallest / b,
+      _ => a >= largest / b,
+    },
+    _ => error("nobody asks whether the result of this fits"),
+  }
+}
+
 fn arithmetic(op: Arithmetic, kind: Kind, a: Int, b: Int) Int {
   bits := if kind == .Int32 {
     31
@@ -669,9 +698,9 @@ fn arithmetic(op: Arithmetic, kind: Kind, a: Int, b: Int) Int {
     63
   }
   case op {
-    .Add => a + b,
-    .Sub => a - b,
-    .Mul => a * b,
+    .Add => a.wrapping_add(b),
+    .Sub => a.wrapping_sub(b),
+    .Mul => a.wrapping_mul(b),
     .DivSigned => a / b,
     .RemSigned => a % b,
     .And => a & b,
@@ -685,7 +714,7 @@ fn arithmetic(op: Arithmetic, kind: Kind, a: Int, b: Int) Int {
         kind == .Int32 => (a & 0xFFFFFFFF) >> n,
         n == 0 => a,
         // Without the copies of the sign.
-        _ => a >> n & (1 << 64 - n) - 1,
+        _ => a >> n & ~(-1 << 64 - n),
       }
     },
   }

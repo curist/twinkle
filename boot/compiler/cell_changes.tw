@@ -144,7 +144,7 @@ fn in_expr(walk: Walk, found: Found, expr: Expr) Found {
   )
 
   case expr.kind {
-    .Call(callee, _) => if walk.changes(callee) {
+    .Call(callee, _, _) => if walk.changes(callee) {
       found.calls = .append(expr)
     },
     _ => {},

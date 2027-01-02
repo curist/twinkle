@@ -26,6 +26,7 @@ all_writes: Vector<(String, FieldWrites)> = [
 all_global_writes: Vector<(String, GlobalWrites)> = [
   ("before_tasks", .BeforeTasks),
   ("by_top_level", .ByTopLevel),
+  ("as_sign", .AsSign),
   ("at_first_use", .AtFirstUse),
   ("under_lock", .UnderLock),
 ]

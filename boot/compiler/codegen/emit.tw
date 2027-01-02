@@ -73,6 +73,7 @@ use compiler.mono_type.{MonoType, TypeId}
 use compiler.parts
 use compiler.raw_key.{raw_keys}
 use compiler.resolver.{ResolvedEnv}
+use compiler.wrapping
 use lib.source.span.{Span}
 
 // The bits of the NaN that calculations give, and of the same one with the sign.
@@ -2512,11 +2513,14 @@ fn emit_int_binop(
   buf: Vector<Instr>,
 ) Vector<Instr> {
   instr: Instr = case bop {
-    .Add => .I64Add,
-    .Sub => .I64Sub,
-    .Mul => .I64Mul,
+    .Add => .I64AddChecked,
+    .Sub => .I64SubChecked,
+    .Mul => .I64MulChecked,
     .Div => .I64DivS,
     .Mod => .I64RemS,
+    .WrappingAdd => .I64Add,
+    .WrappingSub => .I64Sub,
+    .WrappingMul => .I64Mul,
     .Eq => .I64Eq,
     .Ne => .I64Ne,
     .Lt => .I64LtS,
@@ -2630,7 +2634,7 @@ fn emit_unop(uop: UnOp, operand: PreparedAtom, kind: OpKind, ctx: EmitCtx, buf: 
       .Int => {
         buf2 := buf.append(.I64Const(0))
         buf3 := emit_atom_as_i64(operand, ctx, buf2)
-        buf3.append(.I64Sub)
+        buf3.append(.I64SubChecked)
       },
       .Float => {
         buf2 := emit_atom(operand, ctx, buf)
@@ -2750,6 +2754,10 @@ pub fn build_intrinsic_table(b: BuiltinRegistry) Dict<Int, IntrinsicTag> {
   t[b.id("__iterator_advance").id] = .IteratorAdvance
   t[b.method_id("Int", "from_string").id] = .IntFromString
   t[b.method_id("Float", "from_string").id] = .FloatFromString
+  for name in ["wrapping_add", "wrapping_sub", "wrapping_mul"] {
+    id := b.method_id("Int", name)
+    t[id.id] = .IntOperator(wrapping.operator_of(id, b).unwrap())
+  }
   t
 }
 
@@ -2925,6 +2933,7 @@ fn emit_intrinsic_call(
         buf2.append(.Call("float_from_string_helper")),
       )
     },
+    .IntOperator(op) => emit_int_binop(op, args[0], args[1], ctx, buf).append(.LocalSet(result_idx)),
   }
 }
 

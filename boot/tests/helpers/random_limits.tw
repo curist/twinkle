@@ -2,6 +2,7 @@
 //!
 //! Each asks some questions, and where they have a certain answer, whether a number that has to do with them is below another one, mostly without a
 //! sign, like the check of an index. The numbers are often close to each other or to the ends of 64 bits, where a rule that forgets something is wrong.
+//! The same functions can have numbers of 32 bits too.
 
 use compiler.codegen.wasm_ir.{FuncDef, Instr, ValType}
 use tests.helpers.random_numbers.{Dice}
@@ -117,7 +118,7 @@ fn atom(d: Dice) Code {
 /// Something made of the numbers in `from`.
 fn made_of(d: Dice, from: Vector<Code>) Code {
   (x, y) := (d.pick(1, from), d.pick(2, from))
-  case d.roll(0, 8) {
+  case d.roll(0, 9) {
     0 => x.concat(constant(d)).append(.I64Add),
     1 => x.concat(constant(d)).append(.I64Add),
     2 => x.concat(constant(d)).append(.I64Sub),
@@ -125,6 +126,7 @@ fn made_of(d: Dice, from: Vector<Code>) Code {
     4 => x.concat(y).append(.I64Sub),
     5 => x.concat(y).concat(d.pick(3, from)).concat(d.pick(4, from)).concat([.I64LtS, .Select]),
     6 => x.concat(y).concat(x).concat(y).concat([.I64LtS, .Select]),
+    7 => x.concat([.I64Const(d.roll(3, 3)), .I64ShrU]),
     _ => x,
   }
 }
@@ -231,4 +233,66 @@ pub fn random_functions(seed: Int, count: Int) Vector<FuncDef> {
   collect i in 0..count {
     function(Dice.{ seed }.part(i), "f${i}")
   }
+}
+
+// ── With 32 bits ───────────────────────────────────────────────────────
+
+/// As close to the ends of 32 bits as the number is to those of 64.
+pub fn in_32_bits(n: Int) Int {
+  half := 1 << 31
+  cond {
+    n >= 1 << 62 => half - (largest - n).wrapping_add(1).min(half),
+    n <= -(1 << 62) => n.wrapping_sub(largest).wrapping_sub(1) - half,
+    n > half or n < -half => n >> 24,
+    _ => n,
+  }
+}
+
+/// The same with an operation of 32 bits for each of 64.
+pub fn with_32_bits(f: FuncDef) FuncDef {
+  narrow := fn(types: Vector<ValType>) Vector<ValType> {
+    types.map(fn(t) {
+      if t == .I64 {
+        ValType.I32
+      } else {
+        t
+      }
+    })
+  }
+  f.params = narrow(f.params)
+  f.results = narrow(f.results)
+  f.locals = narrow(f.locals)
+  f.body = narrow_code(f.body)
+  f
+}
+
+fn narrow_code(code: Code) Code {
+  out: Code = []
+  for i in code {
+    out = case i {
+      .If(t, yes, no) => out.append(.If(t, narrow_code(yes), narrow_code(no))),
+      .Loop(name, t, inside) => out.append(.Loop(name, t, narrow_code(inside))),
+      .I64Const(n) => out.append(.I32Const(in_32_bits(n))),
+      // They are in arrays of 64 bits.
+      .ArrayNewFixed(name, count) => out
+        .drop_last()
+        .drop_last()
+        .concat([.I64Const(7), .I64Const(8), .ArrayNewFixed(name, count)]),
+      .I32WrapI64 => out,
+      .I64ExtendI32S => out,
+      .I64ExtendI32U => out,
+      .I64Add => out.append(.I32Add),
+      .I64Sub => out.append(.I32Sub),
+      .I64Shl => out.append(.I32Shl),
+      .I64ShrU => out.append(.I32ShrU),
+      .I64LtS => out.append(.I32LtS),
+      .I64LeS => out.append(.I32LeS),
+      .I64GeS => out.append(.I32GeS),
+      .I64LtU => out.append(.I32LtU),
+      .I64Eq => out.append(.I32Eq),
+      .I64Ne => out.append(.I32Ne),
+      _ => out.append(i),
+    }
+  }
+  out
 }

@@ -98,7 +98,8 @@ static _Noreturn void fail(const char *message, size_t length, const struct tw_t
 _Noreturn void tw_trap(const char *message) { tw_fail(message, strlen(message)); }
 
 _Noreturn void tw_fail_with(const char *message, size_t length, const struct tw_trace *trace) {
-  if (is_spawned()) fail(message, length, trace);
+  // What a thread runs while it stands still is the collector. Its errors are not those of the task, and it has locks that others wait for.
+  if (is_spawned() && !tw_stands(TW_STATE->room.thread)) fail(message, length, trace);
   tw_end_with(message, length, trace);
 }
 

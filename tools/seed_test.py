@@ -33,7 +33,7 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CHECKED = ['Makefile', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py']
+CHECKED = ['Makefile', 'tools/seed.py', 'tools/self_host.sh', 'tools/generate_core_lib.py', 'tools/without_tests.py', 'tools/test.py']
 PLAIN = 'knows a\nuses a\ngenerator 1\n'
 
 
@@ -259,12 +259,12 @@ def expect(result, code, *texts, without=()):
 
 def test_a_missing_seed_is_fetched_once_for_all_worktrees(p):
     p.forget_seeds()
-    expect(p.run('make', 'stage2'), 0, 'once for this machine')
+    expect(p.run('make', 'bootstrap'), 0, 'once for this machine')
     same(p.npm.asked, ['/@twinkle-lang/twinkle/-/twinkle-1.0.0.tgz'])
     p.nothing_left()
     other = p.folder / 'other'
     p.git('worktree', 'add', '-q', other)
-    expect(p.run('make', 'stage2', folder=other), 0)
+    expect(p.run('make', 'bootstrap', folder=other), 0)
     same(len(p.npm.asked), 1)
     same(p.built(other), p.built())
     same(p.git('status', '--porcelain'), '')
@@ -272,7 +272,7 @@ def test_a_missing_seed_is_fetched_once_for_all_worktrees(p):
 
 def test_with_the_seed_there_a_build_needs_no_network(p):
     p.npm.close()
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
 
 
 def test_a_build_ends_with_a_compiler_that_reproduces_itself(p):
@@ -305,19 +305,19 @@ def test_the_native_compiler_is_as_new_as_boot_wasm(p):
 
 
 def test_nothing_is_built_if_nothing_changed(p):
-    expect(p.run('make', 'stage2', 'target/twk'), 0)
+    expect(p.run('make', 'bootstrap', 'target/twk'), 0)
     p.log.write_text('')
     p.all_built_long_ago()
-    expect(p.run('make', 'stage2', 'target/twk'), 0)
+    expect(p.run('make', 'bootstrap', 'target/twk'), 0)
     same(p.log.read_text(), '')
 
 
 def test_a_library_file_that_is_gone_is_gone_from_the_compiler(p):
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
     before = p.built()
     (p.repo / 'boot/stdlib/a.tw').unlink()
     p.all_built_long_ago()
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
     if p.built() == before:
         raise AssertionError('it still has the file')
 
@@ -419,7 +419,7 @@ def test_tests_next_to_the_code_are_no_part_of_the_compiler(p):
 
 def test_a_damaged_seed_is_fetched_again(p):
     p.seed().write_bytes(p.npm.release('bad', generator='bad'))
-    expect(p.run('make', 'stage2'), 0, 'is damaged')
+    expect(p.run('make', 'bootstrap'), 0, 'is damaged')
     same(len(p.npm.asked), 1)
     p.nothing_left()
 
@@ -428,7 +428,7 @@ def test_a_package_that_differs_from_the_pin_is_not_used(p):
     p.forget_seeds()
     right = p.pin()['sha256']
     other = hashlib.sha256(p.npm.release('1.0.0', generator='bad')).hexdigest()
-    expect(p.run('make', 'stage2'), 1, right, other, 'It is not used')
+    expect(p.run('make', 'bootstrap'), 1, right, other, 'It is not used')
     same(p.seeds.exists(), False)
     same(p.log.read_text(), '')
     same((p.repo / 'target/boot.wasm').exists(), False)
@@ -438,16 +438,16 @@ def test_without_a_network_it_says_where_the_package_belongs(p):
     package = p.seed().read_bytes()
     p.forget_seeds()
     p.npm.close()
-    expect(p.run('make', 'stage2'), 1, 'cannot fetch http://', 'twinkle-1.0.0.tgz', str(p.seed()), without=['Traceback', 'pin-seed'])
+    expect(p.run('make', 'bootstrap'), 1, 'cannot fetch http://', 'twinkle-1.0.0.tgz', str(p.seed()), without=['Traceback', 'pin-seed'])
     p.seeds.mkdir()
     p.seed().write_bytes(package)
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
 
 
 def test_a_package_that_ends_too_early_is_not_used(p):
     p.forget_seeds()
     p.npm.cut = True
-    expect(p.run('make', 'stage2'), 1, 'cannot fetch', without=['Traceback'])
+    expect(p.run('make', 'bootstrap'), 1, 'cannot fetch', without=['Traceback'])
     same(p.seeds.exists(), False)
 
 
@@ -463,7 +463,7 @@ def test_a_build_that_fails_later_keeps_the_last_compiler(p):
         p.source(f'{PLAIN}{line}\n')
         p.write('target/boot.wasm', 'the last one')
         os.utime(p.repo / 'target/boot.wasm', (1e9, 1e9))
-        expect(p.run('make', 'stage2'), 1, text, without=['pin-seed'])
+        expect(p.run('make', 'bootstrap'), 1, text, without=['pin-seed'])
         same((p.repo / 'target/boot.wasm').read_text(), 'the last one')
         same((p.repo / 'target/twk').exists(), False)
         p.nothing_left()
@@ -471,13 +471,13 @@ def test_a_build_that_fails_later_keeps_the_last_compiler(p):
 
 def test_a_machine_without_a_C_compiler_hears_that(p):
     p.source(PLAIN)
-    expect(p.run('make', 'stage2', STAND_IN_NO_C='1'), 1, 'no C today', 'as a native program', without=['pin-seed'])
+    expect(p.run('make', 'bootstrap', STAND_IN_NO_C='1'), 1, 'no C today', 'as a native program', without=['pin-seed'])
     same((p.repo / 'target/boot.wasm').exists(), False)
 
 
 def test_a_machine_with_an_old_node_hears_that(p):
     p.source(PLAIN)
-    expect(p.run('make', 'stage2', STAND_IN_OLD_NODE='1'), 1, 'Node.js v1.2.3 is too old', without=['pin-seed'])
+    expect(p.run('make', 'bootstrap', STAND_IN_OLD_NODE='1'), 1, 'Node.js v1.2.3 is too old', without=['pin-seed'])
 
 
 def test_a_machine_without_node_hears_that(p):
@@ -490,26 +490,26 @@ def test_a_machine_without_node_hears_that(p):
 def test_a_source_that_the_seed_does_not_know_needs_a_newer_release(p):
     for part in 'bridge', 'uses':
         p.source(f'knows a b c\n{part} a c\ngenerator 1\n')
-        expect(p.run('make', 'stage2'), 1, 'the seed cannot build this source', 'The seed is version 1.0.0', 'make pin-seed VERSION=')
+        expect(p.run('make', 'bootstrap'), 1, 'the seed cannot build this source', 'The seed is version 1.0.0', 'make pin-seed VERSION=')
         p.nothing_left()
     old = p.seed()
     p.npm.release('1.1.0', knows=['a', 'b', 'c'])
     expect(p.run('make', 'pin-seed', 'VERSION=1.1.0'), 0, 'Commit tools/seed.pin')
     same((p.pin()['version'], old.exists(), p.seed() != old), ('1.1.0', True, True))
-    expect(p.run('make', 'stage2'), 0)
+    expect(p.run('make', 'bootstrap'), 0)
     p.nothing_left()
 
 
 def test_a_pin_after_a_conflict_is_an_error(p):
     pin = (p.repo / 'tools/seed.pin').read_text()
     p.write('tools/seed.pin', f'<<<<<<< one\n{pin}=======\n{pin}>>>>>>> other\n')
-    expect(p.run('make', 'stage2'), 1, 'If two branches moved the pin')
+    expect(p.run('make', 'bootstrap'), 1, 'If two branches moved the pin')
 
 
 def test_the_seed_uses_its_own_files(p):
     wrong = p.folder / 'wrong.wasm'
     wrong.write_text(json.dumps({'knows': [], 'generator': 'wrong', 'round': 0}))
-    expect(p.run('make', 'stage2', BOOT_WASM=str(wrong)), 0)
+    expect(p.run('make', 'bootstrap', BOOT_WASM=str(wrong)), 0)
 
 
 # ---- Mistakes: the test that notices it, a file, what is right in it, and what is wrong

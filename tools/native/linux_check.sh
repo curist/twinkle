@@ -7,7 +7,8 @@
 #
 # The other processor needs a container system that can emulate it. On a Linux machine this is of no
 # use: run_all.py alone does it there. NATIVE_IMAGE is an image with a shell, `bash` and nothing else that
-# matters, NATIVE_MEMORY the memory of the container, and TW_HEAP_MB the most that one program gets.
+# matters, NATIVE_MEMORY the memory of the container, TW_HEAP_MB the most that one program gets, and JOBS
+# the most programs at a time. Their default values cover `suite`.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -30,15 +31,18 @@ finish() {
   rm -rf "$TMPDIR"
 }
 trap finish EXIT
+# The suite runs its tests in tasks side by side (boot/tests/helpers/in_tasks.tw), and suite_check.py runs
+# two builds of it at once. Each program needs a few GB, and the container leaves room for two of them plus
+# the runtime and test files. JOBS matches the container's processors, so other parts share that bound.
 export NATIVE_PROCESSORS=2 # system_check.py asks a program how many it finds
 docker run -d --rm --init --name "$NATIVE_CONTAINER" --platform "linux/$arch" --user "$(id -u):$(id -g)" \
-  --network none --ulimit core=0 --memory "${NATIVE_MEMORY:-1500m}" --cpus "$NATIVE_PROCESSORS" -v "$root:$root" -w "$root" "$image" \
+  --network none --ulimit core=0 --memory "${NATIVE_MEMORY:-8g}" --cpus "$NATIVE_PROCESSORS" -v "$root:$root" -w "$root" "$image" \
   sleep infinity >/dev/null
 
 export TMPDIR NATIVE_CONTAINER
 export NATIVE_TARGET="${NATIVE_TARGET:-$processor-linux-musl}"
 export NATIVE_RUN="$here/in_container.sh"
-export TW_HEAP_MB="${TW_HEAP_MB:-500}" JOBS="${JOBS:-3}"
+export TW_HEAP_MB="${TW_HEAP_MB:-3000}" JOBS="${JOBS:-$NATIVE_PROCESSORS}"
 # The compiler does not build itself with so little memory, but other programs.
 export SELF_BUILD_FLAGS="${SELF_BUILD_FLAGS:---entry examples/performance/native/awfy.tw}"
 if [ "${1:-}" = -- ]; then

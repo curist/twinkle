@@ -1,5 +1,5 @@
 # What things may cost, see cost_check.py. A commit that raises a number says why.
-27	files	first build of hello, files that clang compiles
+29	files	first build of hello, files that clang compiles
 2,284,463,488	instructions	first build of hello, twk alone
 3	files	then another program, files that clang compiles
 0	files	the same program again, files that clang compiles
@@ -7,16 +7,16 @@
 22,371,407,067	instructions	clang for the code of the benchmark parser
 16,627,788	instructions	hello
 115,852,908	instructions	a million short calls of C
-6,710,813,980	instructions	the compiler checks itself
-46,645,304,767	instructions	the compiler builds itself for Wasm
+7,005,058,827	instructions	the compiler checks itself
+48,349,262,447	instructions	the compiler builds itself for Wasm
 13,714,247,452	instructions	the server, first check
-169,806,624	bytes	the server, in use after the first check
+176,190,944	bytes	the server, in use after the first check
 843,655,602	instructions	the server, check after an edit
-421,693,970	instructions	the server, completion after a key
-168,250,896	bytes	the server, in use after edits
+446,364,781	instructions	the server, completion after a key
+177,014,352	bytes	the server, in use after edits
 83,687,190	instructions	the server, references
 349,299,570	instructions	the server, rename
-177,963,616	bytes	the server, in use after searches
+184,277,904	bytes	the server, in use after searches
 43,837,340	instructions	vector_updates set_owned
 295,105,788	instructions	vector_updates set_shared_once
 270,233,434	instructions	vector_updates set_keep_100

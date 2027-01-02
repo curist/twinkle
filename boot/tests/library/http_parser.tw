@@ -108,7 +108,7 @@ fn check_all(cases: Vector<(String, String)>) Void!String {
 
 // The same numbers in every run.
 fn random(seed: Int) Int {
-  seed * 6364136223846793005 + 1442695040888963407 >> 1 & 0x3fffffffffffffff
+  seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 1 & 0x3fffffffffffffff
 }
 
 test "a request without a body" {

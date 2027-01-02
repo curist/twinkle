@@ -35,6 +35,7 @@ use compiler.codegen.runtime.core as rt_core
 use compiler.codegen.runtime.dict as rt_dict
 use compiler.codegen.runtime.flat_dict
 use compiler.codegen.runtime.flat_vec
+use compiler.codegen.runtime.int_overflow
 use compiler.codegen.runtime.locked_memory.{with_locked_memory}
 use compiler.codegen.runtime.owned_tail
 use compiler.codegen.runtime.owned_vec
@@ -94,6 +95,7 @@ pub fn runtime_modules(records: Vector<WasmRecordLayout>) Vector<WasmModule> {
     raw_memory.module(),
     text_search.module(),
     parallelism.module(),
+    int_overflow.module(),
   ]
 }
 
@@ -231,8 +233,8 @@ fn linked(runtime: Runtime, program: Linkable, debug_files: Vector<DebugFile>) L
     error("this runtime is not the one for the program")
   }
 
+  program.program = with_checked_reads(program.program, debug_files)
   result := finalize_linked_module(runtime.link_with_runtime(program), program.outline)
-  result = with_checked_reads(result)
   result.debug_files = debug_files
   result.switches = program.outline.switches
   result
@@ -307,6 +309,7 @@ pub fn runtime_for(switches: Switches) Runtime {
     raw_memory.module(),
     text_search.module(),
     parallelism.module(),
+    int_overflow.module(),
   ])
   made := Runtime.{
     modules: case switches {
@@ -423,7 +426,8 @@ one_field_records := "one_field_records"
 
 // Adds imports that are never called. A runtime that does not know one of these forms says that the
 // program needs a newer one, and a runtime that misses the first knows that the program is older. A
-// module that exchanges nothing but numbers with its host stays without imports.
+// module without host imports stays without these forms; checked arithmetic traps through `error`,
+// so it imports the form too.
 fn with_host_forms(linked: LinkedModule, lib_exports: Vector<LibExport>) Vector<ImportDef> {
   imports := linked.imports
   exchanges := linked.imports.len() > 0

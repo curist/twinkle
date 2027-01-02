@@ -8,12 +8,12 @@
 //! for the text that has not changed since.
 
 use compiler.ast.{
-  Argument, Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, Param, Pattern,
+  Block, Expr, ExprKind, FunctionDecl, ImportItem, Item, LetStmt, NamedArgument, Param, Pattern,
   RecordEntry, RecordField, Stmt, TypeDecl, TypeExpr, TypeParam, TypePath, UseDecl, VariantDecl,
 }
 use compiler.check_result.{CheckResult}
-use compiler.function_id.{FunctionId}
 use compiler.contracts.{BuiltinContract, resolve_builtin_contract_name}
+use compiler.function_id.{FunctionId}
 use compiler.imports
 use compiler.lexer
 use compiler.mono_type.{MonoType, TypeId}
@@ -574,7 +574,7 @@ fn hover_expr(ctx: HoverContext, expr: Expr) HoverResult? {
       ty := try ctx.typed.type_map[expr.id]
       ctx.hover_variant_name(ty, name)
     },
-    .Call(_, args) => ctx.hover_argument_name(args),
+    .Call(_, args, names) => ctx.hover_argument_name(args, names),
     .Record(entries) => ctx.hover_entry_name(expr, entries),
     .NamedRecord(name, entries) => ctx
       .hover_entry_name(expr, entries)
@@ -744,9 +744,19 @@ fn hover_field_name(ctx: HoverContext, record: MonoType, name: String) HoverResu
 }
 
 // Hover on the name of an argument. A short one is an expression.
-fn hover_argument_name(ctx: HoverContext, args: Vector<Argument>) HoverResult? {
-  arg := try args.find(fn(a) { a.name.map(fn(name) { ctx.on(name.span) }).unwrap_or(false) })
-  ctx.shown_expr_type(arg.value)
+fn hover_argument_name(ctx: HoverContext, args: Vector<Expr>, names: Vector<NamedArgument>?) HoverResult? {
+  case names {
+    .Some(found) => {
+      for name in found {
+        if ctx.on(name.name_span) {
+          return ctx.shown_expr_type(args[name.at])
+        }
+      }
+    },
+    .None => {},
+  }
+
+  .None
 }
 
 // ── Methods ────────────────────────────────────────────────────────
@@ -879,7 +889,10 @@ fn type_doc(ctx: HoverContext, entry: TypeEntry, name: String) String? {
       }
 
       docs := try ctx.docs_of(parts[0])
-      return docs.types[parts[1]]
+      return case docs.types {
+        .Some(found) => found[parts[1]],
+        .None => .None,
+      }
     },
     .None => {},
   }

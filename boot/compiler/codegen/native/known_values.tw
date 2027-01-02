@@ -20,6 +20,7 @@ use compiler.codegen.native.limits
 use compiler.codegen.native.loops.{Changed, changed_by, changed_by_loops, nothing_changed}
 use compiler.codegen.native.small_numbers.{small_numbers}
 use compiler.codegen.native.ssa.{Address, Elements, End, Function, Kind, Op, Step, Value}
+use compiler.codegen.native.widths.{widths}
 
 /// What a step gives that is not done.
 pub type Is = { Same(Value), Number(Int) }
@@ -49,6 +50,7 @@ pub fn without_known_values(f: Function) WithoutKnown {
     asked: Vector.make(f.kinds.len(), .None),
     ops: Vector.make(f.kinds.len(), .None),
     small: small_numbers(f),
+    bits: widths(f),
     last: 1,
   }
 
@@ -250,6 +252,11 @@ fn answer(known: Known, w: Walk, v: Value, op: Op) Is? {
           },
         ),
       )
+    },
+    .Overflows(how, a, b) => if limits.fits(known, w, how, w.names[a.id], w.names[b.id]) {
+      .Some(.Number(0))
+    } else {
+      same_again(known, w, op)
     },
     .Either(c, a, b) => {
       is_zero := try known.holds(w, .IsZero(w.names[c.id]))

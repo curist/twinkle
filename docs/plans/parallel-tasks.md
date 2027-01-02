@@ -43,7 +43,7 @@ Built. How it works is in [the design](../design/parallel-tasks.md#changing-the-
 
 - The gate is met, but not by much: the benchmarks lose 4.9% of instructions in the mean. The compiler itself loses 1.9%, and its file is 1.4% larger.
 - A program without tasks has the same C as before.
-- `tools/native/turn_check.py` runs every kind of loop and circle, `tools/task_checks_mistakes.py` puts mistakes into the pass, `tools/native/turn_bench.py` counts the instructions.
+- `tools/native/turn_check.py` runs every kind of loop and circle, `tools/native/turn_bench.py` counts the instructions.
 - The specification still says that control switches only at task points, and so does API.md. Both change with step 7, see the decisions.
 
 Not done, each only if a real program needs it:
@@ -58,7 +58,7 @@ Not done, each only if a real program needs it:
 
 - `tools/native/shared_check.py` runs suites whose tests hold in every order (`boot/tests/in_any_order.tw`) with many seeds and with `TW_TASK_CHECK`, and puts mistakes into the C.
 - `tools/native/forms_check.py` runs the functions of the runtime from several threads with the thread sanitizer: room behind strings and vectors, new keys, cells, literals, module variables, buffers.
-- `tools/shared_by_tasks_mistakes.py` puts mistakes into the compiler, and `shared_by_tasks_suite.tw` has to notice them.
+- `shared_by_tasks_suite.tw` checks what the compiler writes for values that tasks share.
 - `tools/native/lsp_check.py` types quickly at the language server, whose turns end anywhere. One task owns the state of `boot/commands/lsp.tw`.
 - The lint rule is `lost-update`.
 - Programs without tasks have the same C as before, and Wasm programs are the same.

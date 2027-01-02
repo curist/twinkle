@@ -229,16 +229,32 @@ fn hash_i64_fn() FuncDef {
   }
 }
 
-// ── hash_short(bytes: ref null $ArrayByte, n: i32) -> i64 ────────────────────
-// The string has `n` bytes, at most 16. They fill two words, some of them more than once. Strings of
+// ── hash_short(s: ref null $String) -> i64 ───────────────────────────────────
+// The string has at most 16 bytes. They fill two words, some of them more than once. Strings of
 // one length with the same words are the same, and the length counts by itself.
+//
+// It is easy to see from the length alone that each place is inside of the string, so our machine code needs no checks.
 fn hash_short_fn() FuncDef {
-  // p0=bytes, p1=n; L2=offset, L3=a(i64), L4=b(i64), L5=bits, L6=wide
-  bytes := LoadedBytes.{ local: 0 }
+  // p0=s; L1=n, L2=offset, L3=a(i64), L4=b(i64), L5=bits, L6=wide, L7=bytes, L8=middle
+  bytes := LoadedBytes.{ local: 7 }
 
-  // Half of the bytes in whole groups of four.
-  middle: Vector<Instr> = [.LocalGet(1), .I32Const(3), .I32ShrU, .I32Const(2), .I32Shl]
+  // Half of the bytes in whole groups of four. It would also be `n >> 3 << 2`, but then the limits are harder to see.
   last: Vector<Instr> = [.LocalGet(1), .I32Const(4), .I32Sub]
+  choose_middle: Vector<Instr> = [
+    .I32Const(0),
+    .I32Const(4),
+    .I32Const(8),
+    .LocalGet(1),
+    .I32Const(16),
+    .I32LtU,
+    .Select,
+    .LocalGet(1),
+    .I32Const(8),
+    .I32LtU,
+    .Select,
+    .LocalSet(8),
+  ]
+  middle: Vector<Instr> = [.LocalGet(8)]
   word := fn(first: Vector<Instr>, second: Vector<Instr>) Vector<Instr> {
     first
       .concat([.LocalSet(2)])
@@ -249,7 +265,8 @@ fn hash_short_fn() FuncDef {
       .concat(wyr4_instrs(bytes, 2))
       .concat([.I64Or])
   }
-  four_or_more := word([.I32Const(0)], middle)
+  four_or_more := choose_middle
+    .concat(word([.I32Const(0)], middle))
     .concat([.LocalSet(3)])
     .concat(word(last, last.concat(middle).concat([.I32Sub])))
     .concat([.LocalSet(4)])
@@ -260,17 +277,21 @@ fn hash_short_fn() FuncDef {
     .concat([.I32Const(8), .I32Shl, .I32Or])
     .concat(bytes.byte([.LocalGet(1), .I32Const(1), .I32Sub]))
     .concat([.I32Or, .I64ExtendI32U, .LocalSet(3)])
-  words: Vector<Instr> = [
-    .LocalGet(1),
-    .I32Const(4),
-    .I32GeU,
-    .If(.None, four_or_more, [.LocalGet(1), .If(.None, one_to_three, [])]),
-  ]
+  words := bytes
+    .load([.LocalGet(0)])
+    .concat([
+      .LocalGet(0),
+      get_LENGTH,
+      .LocalTee(1),
+      .I32Const(4),
+      .I32GeU,
+      .If(.None, four_or_more, [.LocalGet(1), .If(.None, one_to_three, [])]),
+    ])
   .{
     name: "hash_short",
-    params: [bytes_NULL, .I32],
+    params: [string_NULL],
     results: [.I64],
-    locals: [.I32, .I64, .I64, .I32, .I64],
+    locals: [.I32, .I32, .I64, .I64, .I32, .I64, bytes_NULL, .I32],
     body: words
       .concat(halves_product(.LocalGet(3), short_secret(0), short_secret(1)))
       .concat(halves_product(.LocalGet(4), short_secret(2), short_secret(3)))
@@ -389,16 +410,16 @@ fn hash_string_fn() FuncDef {
   final_part = .concat(mix).concat(mix)
 
   // ── Assemble body ──
-  body := bytes
-    .load([.LocalGet(0)])
-    .concat([
-      .LocalGet(0),
-      get_LENGTH,
-      .LocalSet(1),
-      .LocalGet(1),
-      .I32Const(17),
-      .I32LtU,
-      .If(.None, [.LocalGet(bytes.local), .LocalGet(1), .ReturnCall("hash_short")], []),
+  body: Vector<Instr> = [
+    .LocalGet(0),
+    get_LENGTH,
+    .LocalTee(1),
+    .I32Const(17),
+    .I32LtU,
+    .If(.None, [.LocalGet(0), .ReturnCall("hash_short")], []),
+  ]
+  body = .concat(bytes.load([.LocalGet(0)])).concat(
+    [
       long_secret(1),
       .LocalSet(2),
       .LocalGet(1),
@@ -406,7 +427,8 @@ fn hash_string_fn() FuncDef {
       .I32GtU,
       .If(.None, long_then, [.I32Const(0), .LocalSet(5)]),
       .Block("med_exit", .None, [.Loop("med_loop", .None, med_loop)]),
-    ])
+    ],
+  )
   body = .concat(final_part)
   .{
     name: "hash_string",

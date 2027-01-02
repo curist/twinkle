@@ -4,7 +4,7 @@
 //! What counts is the type in the declaration, so `assert.equal(x, true)` is fine. A single argument is fine as well: the name
 //! of the function says what it is for.
 
-use compiler.ast.{Argument, Block, Expr, Module}
+use compiler.ast.{Block, Expr, Module, NamedArgument}
 use compiler.check_result.{CheckResult}
 use compiler.lint_finding.{LintFinding}
 use compiler.query.call_resolve
@@ -43,7 +43,7 @@ fn in_block(checked: CheckResult, found: Vector<LintFinding>, block: Block) Vect
 
 fn in_expr(checked: CheckResult, found: Vector<LintFinding>, expr: Expr) Vector<LintFinding> {
   case expr.kind {
-    .Call(callee, args) => found = .concat(in_call(checked, callee, args)),
+    .Call(callee, args, names) => found = .concat(in_call(checked, callee, args, names)),
     _ => {},
   }
   expr.fold_parts(
@@ -54,7 +54,9 @@ fn in_expr(checked: CheckResult, found: Vector<LintFinding>, expr: Expr) Vector<
 }
 
 // One finding for the first such value: the arguments after it need their names too.
-fn in_call(checked: CheckResult, callee: Expr, args: Vector<Argument>) Vector<LintFinding> {
+fn in_call(checked: CheckResult, callee: Expr, args: Vector<Expr>, named: Vector<NamedArgument>?) Vector<
+  LintFinding,
+> {
   called := case call_resolve.resolve_callee(callee, checked) {
     .Some(found) => found,
     .None => return [],
@@ -64,7 +66,14 @@ fn in_call(checked: CheckResult, callee: Expr, args: Vector<Argument>) Vector<Li
   } else {
     0
   }
-  unnamed := args.take_while(fn(arg) { arg.name.is_none() })
+  unnamed := args.len()
+
+  case named {
+    .Some(found) => if found.len() > 0 {
+      unnamed = found[0].at
+    },
+    .None => {},
+  }
   names := called.sig.param_names.drop(first)
 
   // A function value has no names.
@@ -72,8 +81,9 @@ fn in_call(checked: CheckResult, callee: Expr, args: Vector<Argument>) Vector<Li
     return []
   }
 
-  for arg, i in unnamed {
-    is_literal := case arg.value.kind {
+  for i in 0..unnamed {
+    arg := args[i]
+    is_literal := case arg.kind {
       .BoolLit(_) => true,
       _ => false,
     }
@@ -81,11 +91,11 @@ fn in_call(checked: CheckResult, callee: Expr, args: Vector<Argument>) Vector<Li
     if is_literal and called.sig.params[first + i] == .Bool {
       return [
         .{
-          span: arg.value.span,
+          span: arg.span,
           message: "nothing here says what this is for; write `${names[i]}:` before it",
           rule: "unnamed-bool",
-          edits: collect at in i..unnamed.len() {
-            start := unnamed[at].value.span.start()
+          edits: collect at in i..unnamed {
+            start := args[at].span.start()
             .{ start, end: start, replacement: "${names[at]}: " }
           },
         },

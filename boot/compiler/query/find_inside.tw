@@ -3,9 +3,10 @@
 
 use compiler.ast.{Block, Expr, Item, Stmt}
 
-/// Ask the bodies of functions, the defaults of fields, and the statements outside of them.
+/// Ask the bodies of functions, the defaults of fields, and the statements outside of them, for `offset` in one of them.
 pub fn in_code<A>(
   items: Vector<Item>,
+  offset: Int,
   in_block: fn(Block) A?,
   in_stmt: fn(Stmt) A?,
   in_expr: fn(Expr) A?,
@@ -13,6 +14,12 @@ pub fn in_code<A>(
   nothing: A? = .None
 
   for item in items {
+    span := item.item_span()
+
+    if offset < span.start() or offset > span.end() {
+      continue
+    }
+
     found: A? = case item {
       .Function(decl) => in_block(decl.body),
       .Stmt(stmt) => in_stmt(stmt),

@@ -95,8 +95,12 @@ fn sum(e: Element, count: Int) Vector<Instr> {
   out
 }
 
+fn sum_after(sum: Int, x: Int) Int {
+  sum.wrapping_mul(7).wrapping_add(x)
+}
+
 fn sum_of(xs: Vector<Int>) Int {
-  xs.fold(xs.len(), fn(s, x) { s * 7 + x })
+  xs.fold(xs.len(), sum_after)
 }
 
 numbers := [200, 3, 90, 41, 77]
@@ -222,7 +226,7 @@ fn all_functions() (Vector<FuncDef>, Vector<Expected>) {
           if n < 3 or n > 300 {
             .None
           } else {
-            .Some(((n * 7 + 200) * 7 + 200) * 7 + 200)
+            .Some(sum_after(sum_after(sum_after(n, 200), 200), 200))
           }
         },
       ),
@@ -234,7 +238,7 @@ fn all_functions() (Vector<FuncDef>, Vector<Expected>) {
           if n < 1 {
             .None
           } else {
-            .Some(n * 7 + e.zero)
+            .Some(sum_after(n, e.zero))
           }
         },
       ),

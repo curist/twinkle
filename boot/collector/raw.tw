@@ -25,6 +25,13 @@ extern twinkle_raw {
 /// All 64 bits count.
 pub type Address = Int
 
+/// The address `bytes` further on, or back if that is below 0. It is for code that runs for each reference or each free range, and is not
+/// checked as a sum is: an address is no count, the heap and its tables are far away from the end of the numbers, and the origin of a table,
+/// from which one goes to what really is in it, can be any number. Where a size comes from the program, use `+`.
+pub fn offset(at: Address, bytes: Int) Address {
+  at.wrapping_add(bytes)
+}
+
 /// A byte, as a number from 0 to 255.
 pub fn load8(at: Address) Int {
   twinkle_raw.load8(at)

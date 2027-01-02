@@ -7,8 +7,7 @@
 //! that gives and a function can be in it. A `defer` takes values in the same way, and always runs later.
 
 use compiler.ast.{
-  Block, CollectExpr, Expr, ForStmt, Module, Pattern, RecordEntry, Stmt, argument_values,
-  param_variables,
+  Block, CollectExpr, Expr, ForStmt, Module, Pattern, RecordEntry, Stmt, param_variables,
 }
 use compiler.builtin_refs
 use compiler.check_result.{CheckResult}
@@ -588,7 +587,7 @@ fn closures_in(value: Expr) Vector<Inside> {
     ),
     .Cond(arms) => arms.flat_map(fn(arm) { closures_in(arm.body) }),
     .Case(_, arms, _) => arms.flat_map(fn(arm) { closures_in(arm.expr) }),
-    .Call(_, args) => argument_values(args)
+    .Call(_, args, _) => args
       .flat_map(somewhere)
       .map(fn(found) {
         found.calls = .append(value)

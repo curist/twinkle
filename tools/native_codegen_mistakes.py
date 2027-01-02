@@ -18,8 +18,10 @@ ARRAYS, CALLS = f'{NATIVE}/arrays.tw', f'{NATIVE}/calls.tw'
 MEMORY, PROGRAM = f'{NATIVE}/memory.tw', f'{NATIVE}/program.tw'
 CHOICES = f'{NATIVE}/choices.tw'
 FAILURES = f'{NATIVE}/failures.tw'
+JOINED = f'{NATIVE}/joined_blocks.tw'
 COPIES = f'{NATIVE}/copies.tw'
 KNOWN = f'{NATIVE}/known_branches.tw'
+KNOWN_KEYS = f'{NATIVE}/known.tw'
 PLACE, TRACES = f'{NATIVE}/place.tw', f'{NATIVE}/traces.tw'
 MOVES, REGISTERS = f'{NATIVE}/moves.tw', f'{NATIVE}/registers.tw'
 INSTRUCTIONS, SELECT, ENCODE = (f'{NATIVE}/arm64/{name}.tw' for name in ('instructions', 'select', 'encode'))
@@ -42,6 +44,11 @@ MISTAKES = [
     ('the largest float that is no integer does not trap', SSA, '.ConstFloat(limit)).compare(.Less)', '.ConstFloat(limit)).compare(.LessEqual)'),
     ('a value that is only handed over counts as unused', UNUSED, 'waiting = .append(jump.args[i])', '_ := jump.args[i]'),
     ('an outer block does not know what was set in one inside', MAKING, 'b.set = .take(parted.set).concat(since)', 'b.set = .take(parted.set)'),
+    ('a sum that does not fit tells its left operand as the result', SSA, 'if op == .Mul {\n    x\n  } else {\n    result\n  }', 'x'),
+    ('a product that does not fit tells the result as its left operand', SSA, 'if op == .Mul {\n    x\n  } else {\n    result\n  }', 'result'),
+    ('a result that does not fit goes on', SSA, '.Branch(overflows, fails, fits)', '.Branch(overflows, fits, fails)'),
+    ('a sum that fits says that the product does', KNOWN_KEYS, 'about := overflows + kind_of_arithmetic(how)', 'about := overflows'),
+    ('a result that fits is the same the other way around', KNOWN_KEYS, 'about := overflows + kind_of_arithmetic(how)\n  if can_be_exchanged(how)', 'about := overflows + kind_of_arithmetic(how)\n  if about >= 0'),
     # References
     ('what one branch knows of a reference is used in the other', MAKING, '  b.refs = parted.refs\n  (after_no', '  (after_no'),
     ('a null reference is not noticed', REFERENCES, 'b = is_null(b, v).trap_if_top(.NullReference)', 'b = b'),
@@ -59,7 +66,8 @@ MISTAKES = [
     ('a field is not published', SHARED, '    } else {\n      .Published\n    },\n    .AsCell', '    } else {\n      .WritePlain\n    },\n    .AsCell'),
     ('without tasks a field is not published for the threads of the collector', SHARED, '    } else {\n      .Published\n    },\n    .AsCell',
      '    } else {\n      published_if(switches, true)\n    },\n    .AsCell'),
-    ('a cell is read like a field', SHARED, '.Anywhere => .ReadAsCell', '.Anywhere => .ReadPlain'),
+    ('a cell is read like a field', SHARED, '.AsCell => case switches {\n      .AtWaits => .ReadPlain,\n      .Anywhere => .ReadAsCell', '.AsCell => case switches {\n      .AtWaits => .ReadPlain,\n      .Anywhere => .ReadPlain'),
+    ('whether a variable has a value is read without an order', SHARED, '.AsSign => case switches {\n      .AtWaits => .ReadPlain,\n      .Anywhere => .ReadAsCell', '.AsSign => case switches {\n      .AtWaits => .ReadPlain,\n      .Anywhere => .ReadPlain'),
     ('a cell is written like a field', SHARED, '.Anywhere => .WriteAsCell', '.Anywhere => .WritePlain'),
     ('a number that tasks read is always written', SHARED, '.Anywhere => .OnlyIfOther', '.Anywhere => .WritePlain'),
     ('elements are not published', SHARED, '      .WhileRead => true,\n', '      .WhileRead => false,\n'),
@@ -143,6 +151,10 @@ MISTAKES = [
     ('a far jump goes one word too far', ENCODE, 'jump_word(starts[j.to.id] - here - 1)', 'jump_word(starts[j.to.id] - here)'),
     # Rows of questions
     # The order of blocks
+    ('the start of a loop is joined with a block that others lead to', JOINED, ' or ways[next] != 1', ''),
+    ('the second part of the start has no arguments', JOINED, 'new[p.id] = new[args[i].id]', ''),
+    ('only steps know the names of the second part', JOINED, '    b.end = .end_with_values(new)\n', ''),
+    ('the start of a loop stays in two blocks', JOINED, 'if next <= at or ways[next] != 1 {', 'if true {'),
     ('failures stay where they are', FAILURES, '.Trap(_) => true,', '.Trap(_) => false,'),
     ('a block is a failure if one of its ways is', FAILURES, 'fails[yes.id] and fails[no.id]', 'fails[yes.id] or fails[no.id]'),
     ('only the last way of a choice counts', FAILURES, 'fails[other.id] and blocks.all(fn(to) { fails[to.id] })', 'fails[other.id]'),
@@ -153,7 +165,7 @@ MISTAKES = [
     ('a number that comes twice leads to its second block', CHOICES, 'or seen.has(next.number)', ''),
     ('what happens between two questions is lost', CHOICES, '      _ => false,\n    }\n  })', '      _ => true,\n    }\n  })'),
     ('a question that is turned around stays as it was', CHOICES, '      yes = other\n      no = same\n', ''),
-    ('numbers that are too far apart for a number', CHOICES, 'most - first < 0 or', ''),
+    ('numbers that are too far apart for a number', CHOICES, '    or most / 2 - first / 2 >= places_for_each * count\n', ''),
     ('a jump over the row ends in the row', ENCODE, '4 + count << 5', '3 + count << 5'),
     ('a choice of many places has fewer', ENCODE, '0x52800010 | count << 5', '0x52800010 | (count - 1) << 5'),
     ('the row starts one jump too early', ENCODE, '0x10000070', '0x10000050'),
@@ -189,7 +201,7 @@ MISTAKES = [
     ('two operands are exchanged', ENCODE, 'no(b) << 16 | no(c) << 10', 'no(c) << 16 | no(b) << 10'),
     ('an empty block is written', ENCODE, 'i == 0 or o.leads_to[i] == i', 'i >= 0 or o.leads_to[i] == i'),
     ('a loop that does nothing is taken for an end', ENCODE, 'leads_to[at] == on_the_way or ', ''),
-    ('a saved register is not loaded', ENCODE, 'fn load_saved(frame: Frame) Vector<Int> {\n  collect r, i in frame.saved {', 'fn load_saved(frame: Frame) Vector<Int> {\n  collect r, i in frame.saved.drop(1) {'),
+    ('a saved register is not loaded', ENCODE, 'fn load_saved(frame: Frame) Vector<Int> {\n  out: Vector<Int> = []\n  at := 0', 'fn load_saved(frame: Frame) Vector<Int> {\n  out: Vector<Int> = []\n  at := 1'),
     ('a field is written into its neighbour', ENCODE, '1 << 24 | offset / size << 10', '1 << 24 | offset / size + 1 << 10'),
     ('an address in a page lacks its last part', ENCODE, '(there & 0xFFF) << 10', '(there & 0xFF0) << 10'),
     ('the upper part of a large frame is forgotten', ENCODE, 'change | 1 << 22 | high << 10', 'change | high << 10'),
@@ -205,7 +217,8 @@ MISTAKES = [
     ('the call of a check is not noted', ENCODE, 'w.add(words).called()', 'w.add(words)'),
     ('a call that never comes back is not noted', ENCODE, 'w.add([0x94000000]).called()', 'w.add([0x94000000])'),
     ('calls have no place', ENCODE, '      w.span = at\n', ''),
-    ('a frame is there from the start', ENCODE, 'if frame.exists {\n      8', 'if frame.exists {\n      0'),
+    ('a frame is there from the start', ENCODE, '== new_frame {\n      8', '== new_frame {\n      0'),
+    ('a function that only ends the program never has a frame', ENCODE, 'if frame.exists or w.words.slice(0, w.words.len().min(2)) == new_frame {', 'if frame.exists {'),
     ('each function has a frame', ENCODE, '      8\n    } else {\n      0', '      8\n    } else {\n      8'),
     ('the last functions are in no table', TRACES, '(pieces.len() + functions_in_table - 1) / functions_in_table', 'pieces.len() / functions_in_table'),
     ('functions have the names of the first table', TRACES, 'name := t.names.len() / key_size', 'name := 0'),

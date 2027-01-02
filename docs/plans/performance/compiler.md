@@ -26,7 +26,7 @@ For wall-clock, run the same build without timing output:
 Use **same-session A/B comparisons** for optimization work. Whole-pipeline
 timings are noisy (±15% on `lower`/`emit_module`), so a single sample never
 justifies a change on its own. For codegen/ownership work, gate every change on
-**byte-identical output** (A/B diff) plus the `make stage2` fixed point
+**byte-identical output** (A/B diff) plus the `make bootstrap` fixed point
 (stage3 == stage4).
 
 ## Current state (2026-12-26)
@@ -164,7 +164,7 @@ The round-by-round `changed` flag is determined solely by iterate-dependent memb
 retract/re-run behavior, and every published summary are unchanged.
 **`variants` ~5020 → ~3320ms (~34%); build wall ~30.85 → ~27.5s median.**
 `groups0=109 updatable=47` unchanged. Acceptance met: byte-identical WAT on a fixed
-input (a HEAD worktree compiled by the pre- and post-change CLI), `make stage2`
+input (a HEAD worktree compiled by the pre- and post-change CLI), `make bootstrap`
 fixed point (stage3 == stage4), and the full boot suite (3782 passed). *Lesson (same
 family as the cold-worklist and liveness-reuse wins): skipping a provably-no-op
 re-visit is byte-safe; the safe skip predicate here is a purely structural
@@ -224,7 +224,7 @@ byte-for-byte the same four functions as lever-off — **zero new mismatches** �
 output is byte-identical over the whole self-build.
 
 **Durable lesson:** acceptance for any ownership/fix change is the **FIXVERIFY
-delta** (census set with the change vs without) plus byte-identity + `make stage2`,
+delta** (census set with the change vs without) plus byte-identity + `make bootstrap`,
 never "`TWINKLE_FIXVERIFY` prints nothing." A first-mismatch trap over a codebase
 with a known-red baseline will misattribute an unrelated failure to your change —
 exactly what sank this lever's first attempt.

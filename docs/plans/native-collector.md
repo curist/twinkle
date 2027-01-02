@@ -38,7 +38,7 @@ Twinkle is as fast as C with both. The header has 8 free bits now.
    objects that do not fit into a range, large objects on their own, and the decision when to collect. Tested on Wasm against a model.
 3. Done. **Connection to programs**, see [the design](../design/native-backend.md#written-in-twinkle). The contract with all code that makes objects is in `tools/native/twinkle.h`.
 4. Done. **Finding mistakes.** The modes are described in `tools/native/twinkle_heap.c`: collect at every allocation or every n-th, fill free memory with a pattern, check all objects and
-   globals. `make native-test` runs the programs, the library, the benchmarks and random programs in them. `connection_check.py` makes mistakes on purpose.
+   globals. `make test TEST=native` runs the programs, the library, the benchmarks and random programs in them. `connection_check.py` makes mistakes on purpose.
 5. Done. **The compiler builds itself**, with the same bytes, also with a collection and a full check at every 500,000th allocation.
 6. Done, but for the decision about sticky marks. **Less time and memory for collections**: smaller lines, a queue while marking, and a rule for when to collect that depends on the
    square root of what is alive.

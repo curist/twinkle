@@ -195,13 +195,18 @@ pub fn is_pure(op: AnfOp) Bool {
   case op {
     .AInit(_) => true,
     .ABinOp(binop, _, _, kind) => case kind {
+      // Those that can stop the program.
       .Int => case binop {
+        .Add => false,
+        .Sub => false,
+        .Mul => false,
         .Div => false,
         .Mod => false,
         _ => true,
       },
       _ => true,
     },
+    .AUnOp(.Neg, _, .Int) => false,
     .AUnOp(_, _, _) => true,
     .ARecord(_, _) => true,
     .ARecordGet(_, _, _) => true,
@@ -251,7 +256,7 @@ pub fn expr_is_pure(expr: AnfExpr) Bool {
 use @std.testing.assert
 
 use compiler.anf.{AnfMatchArm}
-use compiler.core_ir.{FuncId, LocalId, VariantId}
+use compiler.core_ir.{BinOp, FuncId, LocalId, VariantId}
 use compiler.mono_type.{TypeId}
 use lib.source.span
 
@@ -392,16 +397,18 @@ test "pure: init" {
   try assert.is_true(is_pure(.AInit(.ALitInt(42))))
 }
 
-test "pure: binop add" {
-  try assert.is_true(is_pure(.ABinOp(.Add, .ALitInt(1), .ALitInt(2), .Int)))
-}
-
-test "pure: int div impure" {
-  try assert.is_false(is_pure(.ABinOp(.Div, .ALitInt(1), .ALitInt(0), .Int)))
-}
-
-test "pure: int mod impure" {
-  try assert.is_false(is_pure(.ABinOp(.Mod, .ALitInt(1), .ALitInt(0), .Int)))
+test "what can stop the program is not pure" {
+  ops: Vector<BinOp> = [.Add, .Sub, .Mul, .Div, .Mod]
+  for op in ops {
+    try assert.is_false(is_pure(.ABinOp(op, .ALitInt(1), .ALitInt(0), .Int)))
+    try assert.is_true(is_pure(.ABinOp(op, .ALitFloat(1.0), .ALitFloat(0.0), .Float)))
+  }
+  pure_ops: Vector<BinOp> = [.WrappingAdd, .WrappingSub, .WrappingMul, .BitAnd, .Lt]
+  for op in pure_ops {
+    try assert.is_true(is_pure(.ABinOp(op, .ALitInt(1), .ALitInt(0), .Int)))
+  }
+  try assert.is_false(is_pure(.AUnOp(.Neg, .ALitInt(1), .Int)))
+  try assert.is_true(is_pure(.AUnOp(.Neg, .ALitFloat(1.0), .Float)))
 }
 
 test "pure: float div pure" {
@@ -430,10 +437,6 @@ test "pure: variant" {
 
 test "pure: make_closure" {
   try assert.is_true(is_pure(.AMakeClosure(fid(99), [])))
-}
-
-test "pure: unop" {
-  try assert.is_true(is_pure(.AUnOp(.Neg, .ALitInt(1), .Int)))
 }
 
 test "pure: if pure branches" {

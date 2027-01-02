@@ -192,7 +192,15 @@ pub fn convert(b: Making, kind: Kind, op: OneOperand) Making {
 }
 
 pub fn compare(b: Making, op: Comparison) Making {
-  b.replace(2, .Int32, .Compare(op, b.peek(1), b.peek(0)))
+  left := b.peek(1)
+  right := b.peek(0)
+
+  // A constant goes on the right, where an instruction can take it, and an instruction that cannot has it made first.
+  if b.constants.has(left.id) and !b.constants.has(right.id) {
+    b.replace(2, .Int32, .Compare(op.swapped(), right, left))
+  } else {
+    b.replace(2, .Int32, .Compare(op, left, right))
+  }
 }
 
 // ── Blocks ─────────────────────────────────────────────────────────────

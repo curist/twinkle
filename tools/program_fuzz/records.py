@@ -11,15 +11,12 @@ place of another.
 The same statements are emitted in Python and run there, with records that cannot change. The model
 also knows which records are one and the same object (docs/contracts.md, "The same reference on
 both sides"): a record with a NaN in it equals itself, and does not equal another one with the same
-fields. So a record that is made a second time shows. A record with one field is its field, also in that.
-
-`record_mistakes.py` puts mistakes into the model and checks that the programs notice them."""
-import functools
+fields. So a record that is made a second time shows. A record with one field is its field, also in that."""
 import math
 import random
 
 from case import Program, Ran
-from language import Stop, quotient
+from language import Stop, exact, quotient
 
 NUMBERS = ['Int', 'Float', 'Bool', 'String']
 LETTERS = 'abcdefgh'
@@ -54,10 +51,6 @@ class Cell:
         self.v = v
 
 
-def wrap(n):
-    return (n + 2**63) % 2**64 - 2**63
-
-
 def remainder(x, y):
     return abs(x) % y * (-1 if x < 0 else 1)
 
@@ -80,7 +73,7 @@ class Model:
         self.types, self.own_eq = types, own_eq
         self.printed, self.steps, self.error = [], 0, None
         self.env = dict(
-            Some=Some, Vec=Vec, Cell=Cell, wrap=wrap, rem=remainder, bounded=bounded, nan=math.nan,
+            Some=Some, Vec=Vec, Cell=Cell, exact=self.exact, rem=remainder, bounded=bounded, nan=math.nan,
             quot=self.divide, S=self.show, eq=self.equal, out=self.out, upd=self.update, tick=self.tick, get=self.get,
             put=lambda v, i, x: Vec(v[:i] + (x,) + v[i + 1:]), push=lambda v, x: Vec(v + (x,)),
             entry=lambda d, k: Some(d[k]) if k in d else None, enter=lambda d, k, x: {**d, k: x})
@@ -97,7 +90,14 @@ class Model:
 
     def divide(self, x, y):
         try:
-            return wrap(quotient(x, y))
+            return quotient(x, y)
+        except Stop as stop:
+            self.error = stop.args[0]
+            raise
+
+    def exact(self, op, x, y):
+        try:
+            return exact(op, x, y)
         except Stop as stop:
             self.error = stop.args[0]
             raise
@@ -444,7 +444,7 @@ class Code:
         op = r.choice('+-*' if t == 'Int' else '+-')
         if t == 'Int' and self.chance(.2):
             return f'({a[0]} % 5)', f'rem({a[1]}, 5)'
-        return f'({a[0]} {op} {b[0]})', f'{"wrap" if t == "Int" else "bounded"}({a[1]} {op} {b[1]})'
+        return f'({a[0]} {op} {b[0]})', f'exact("{op}", {a[1]}, {b[1]})' if t == 'Int' else f'bounded({a[1]} {op} {b[1]})'
 
     def compared(self, s, d):
         k = self.r.randrange(8)
@@ -962,11 +962,9 @@ class Code:
         return {'main': '\n'.join(T) + '\n', **files}, '\n'.join(P) + '\n'
 
 
-def run_model(code, model, **mistakes):
-    """What the model prints. `mistakes` are more functions that it may use, called with the Model."""
+def run_model(code, model):
+    """What the model prints."""
     m = Model(code.types.fields, code.types.own_eq)
-    for name, f in mistakes.items():
-        m.env[name] = functools.partial(f, m)
     try:
         exec(model, m.env)
     except Stop:

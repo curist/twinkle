@@ -68,7 +68,7 @@ class Function:
 
     def text(self):
         return (f'fn {self.name}(n: Int) Int {{\np := P.{{ x: n, y: n }}\no := P.{{ x: 1, y: n }}\nleft := 30\nk0 := o.x\n'
-                + lines(self.chain + self.body) + 'p.x * 2 + p.y\n}\n')
+                + lines(self.chain + self.body) + 'p.x.wrapping_mul(2).wrapping_add(p.y)\n}\n')
 
     def value(self, n):
         self.n, self.p, self.left = n, {'x': n, 'y': n}, 30
@@ -111,9 +111,9 @@ def lines(steps):
         if s[0] == 'text':
             out += s[1]
         elif s[0] == 'set':
-            out += f'p.{s[1]} = p.{s[2]} * {s[3]} + n'
+            out += f'p.{s[1]} = p.{s[2]}.wrapping_mul({s[3]}).wrapping_add(n)'
         elif s[0] == 'return':
-            out += f'return {s[1]} + {s[2]}'
+            out += f'return {s[1]}.wrapping_add({s[2]})'
         elif s[0] == 'break':
             out += 'break'
         elif s[0] == 'if':

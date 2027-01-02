@@ -24,7 +24,7 @@ current compiler.
 
 **Outcome.** `reconstruction_projection_dead` now also requires the base to be dead by
 liveness, and three end-to-end run fixtures pin the behavior. Full boot suite green,
-`make bundle-cli` reaches the stage3 == stage4 fixed point, AWFY shows no change beyond
+`make build` reaches the stage3 == stage4 fixed point, AWFY shows no change beyond
 noise, and both original repros print `9` / `99001` on the rebuilt CLI.
 
 ### Repro
@@ -161,7 +161,7 @@ condition (`ownership.tw:528`):
    (storage, permute, list, json, bounce, nbody) are flat. Nothing to record under
    `docs/plans/performance/`. Timing alone cannot prove a benchmark no longer used the
    removed move — only that nothing got measurably slower.
-5. **A5 — self-host.** done. `make bundle-cli` rebuilt stage0 → stage1 → stage2 and
+5. **A5 — self-host.** done. `make build` rebuilt stage0 → stage1 → stage2 and
    reported `Fixed point reached: stage3 == stage4`; the full boot suite passes on the
    rebuilt CLI, and the two original repros print `9` and `99001`.
 

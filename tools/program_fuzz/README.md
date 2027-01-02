@@ -6,17 +6,17 @@ compares. Nothing looks at generated code, so the checks stay valid when the com
 same thing in another way.
 
 ```bash
-make fuzz                                              # a minute, new seeds each time
-make fuzz FUZZ_FLAGS="--seconds 600"                   # longer
+make test TEST=fuzz                                              # a minute, new seeds each time
+make test TEST=fuzz FUZZ_FLAGS="--seconds 600"                   # longer
 python3 tools/program_fuzz/run.py values order --seconds 120
 python3 tools/program_fuzz/run.py --formatted patterns  # and each program formatted by twk fmt
 python3 tools/program_fuzz/run.py --help
 ```
 
-`make fuzz` uses the compiler in `target/boot.wasm`, on Node. It is not part of `make test`.
+`make test TEST=fuzz` uses the compiler in `target/boot.wasm`, on Node. It is not part of the default `make test`.
 
 With `--formatted`, `twk fmt` formats each program that is valid. The result must do the
-same, and formatting it once more must not change it. `make fuzz` does that for a short time too.
+same, and formatting it once more must not change it. `make test TEST=fuzz` does that for a short time too.
 
 | Generator | Covers | What the outcome is compared with |
 |---|---|---|
@@ -112,14 +112,6 @@ is a method that returns the text and a Python function that does the same.
 
 A generator is worth keeping if it finds a bug that is known. Run it with a compiler from
 before the fix, or take the fix out.
-
-`record_mistakes.py` does it without a compiler: it puts mistakes into the models of `records`, such
-as a field that is read from a variable with another value by now, or a record that is made a second
-time, and checks that enough of the programs print something else then. `make fuzz` runs it too.
-`--show KIND` prints a model with such a mistake. `make records-in-variables-mistakes` puts mistakes
-into the compiler itself, and checks that its suites notice them. `make record-parameters-mistakes` does
-the same for functions that take the fields of a record, and `make record-results-mistakes` for those
-that return them. `make value-discarding-mistakes` does it for values that are dropped.
 
 `object_counts.py` compares two compilers by the number of objects that the programs make when they
 run. A program can print the right thing and still make a record too often, or copy a vector that

@@ -60,7 +60,7 @@ fn outcome_text(outcome: Outcome) String {
     .Trapped(reason) => "trap ${case reason {
       .DivisionByZero => "divide by zero",
       .RemainderByZero => "remainder by zero",
-      .QuotientTooLarge => "divide result unrepresentable",
+      .QuotientTooLarge => "-9223372036854775808 / -1 does not fit an `Int`",
       .FloatNotAnInt => "float unrepresentable in integer range",
       .Unreachable => "unreachable",
       .NullReference => "dereferencing a null pointer",

@@ -1,5 +1,6 @@
 use @std.testing.assert
 
+use tests.helpers.modules
 use tests.helpers.quick_fixes
 
 types :=
@@ -18,6 +19,26 @@ fn source(ty: String, arms: String) String {
 
 fn errors_of(text: String) Vector<String> {
   quick_fixes.messages([("main.tw", text)])
+}
+
+fn help_lines_of(text: String) Vector<String> {
+  found := modules.analyzed([("main", text)])
+  found.diagnostics.concat(found.program_errors).flat_map(fn(d) { d.to_report().help_lines })
+}
+
+test "missing variants of an own type do not suggest a wildcard" {
+  text := "type Color = { Red, Green, Blue }\nfn f(c: Color) Int { case c { .Red => 1 } }\n"
+  help := help_lines_of(text)
+  try assert.equal(help.len(), 1)
+  try assert.is_true(help[0].starts_with("add what is missing:"))
+  try assert.is_false(help[0].contains("_ => ..."))
+}
+
+test "missing variants of a non-own type still suggest a wildcard" {
+  text := "fn f(b: Bool) Int { case b { true => 1 } }\n"
+  help := help_lines_of(text)
+  try assert.equal(help.len(), 1)
+  try assert.is_true(help[0].contains("_ => ..."))
 }
 
 test "complete" {
