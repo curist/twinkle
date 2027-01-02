@@ -40,6 +40,7 @@ Language design notes, rationale, and open questions.
 - [integer-overflow.md](design/integer-overflow.md) — What happens when a number does not fit an `Int`: why to stop, the alternatives, which of our code wraps, how to check it on Wasm, in C and in machine code
 - [enums.md](design/enums.md) — Proposal: when a `case` may end in `_`, when to write out the variants, and why one flat enum with a sorting function is mostly better than nested ones
 - [contracts.md](design/contracts.md) — Contract-system design rationale and non-goals
+- [bytes.md](design/bytes.md) — How `Vector<Byte>`, `String` and `Buffer` store bytes, and what a conversion costs
 - [stringify-vector.md](design/stringify-vector.md) — Historical plan for `Vector<T>` stringification under the earlier `Stringify` design
 
 ## Open Questions

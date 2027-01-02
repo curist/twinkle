@@ -1,8 +1,7 @@
 # `Vector<Byte>`, `String` and `Buffer`
 
-How bytes are stored in the three types, what it costs to go from one to another, and
-what is left for `@std.buffer` to do. The design of `Buffer` itself is in
-[`archive/buffer-linear-memory.md`](archive/buffer-linear-memory.md).
+How bytes are stored in the three types, and what it costs to go from one to
+another. The design of `Buffer` itself is in [buffer.md](buffer.md).
 
 ## How bytes are stored
 
@@ -56,15 +55,3 @@ whatever is then done with the bytes.
 - **Wide access.** Words of 32 and 64 bits and floats are read and written at any byte offset
   with one instruction.
 - **One place that many write to**, without passing a value along.
-
-## Possible additions
-
-Nothing here is decided.
-
-- `buffer.from_string(text)`. Today it takes `buffer.from_bytes(text.utf8_bytes())`, which
-  copies twice. The second copy is the cheap one, so this is about convenience first.
-- Storing a vector or a string into a buffer that exists, at an offset. A program that puts
-  parts together in memory allocates a buffer for each part today, or stores byte by byte.
-- `Vector<Int>`, `Vector<Float>` and `Vector<Bool>` cross to JS only in library exports, one
-  element per call. They could cross in one piece like bytes do. A new way needs functions of
-  its own in the bridge, so it can be added without a change to how bytes cross.
