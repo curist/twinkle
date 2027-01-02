@@ -1,7 +1,13 @@
-# Scoped resources
+# Scoped resource experiments
 
-**Scopes own resources. Values provide access.**
-Today [Buffer](buffer.md) remains manual. Only [defer](../spec.md#defer)
+**Current direction: [Task as the lifetime owner](task-lifecycle.md).**
+The explicit scopes and lexical proposals below are earlier experiments
+and comparison controls, not a recommendation to add a second lifetime
+abstraction. The current design also preserves [Buffer](buffer.md) unchanged,
+including manual lifetime management; no managed Buffer API is planned.
+
+**Earlier working principle: scopes own resources. Values provide access.**
+Today Buffer remains manual. Only [defer](../spec.md#defer)
 and the ordinary Twinkle examples linked below work without an experiment.
 This branch leaves production behavior unchanged.
 
