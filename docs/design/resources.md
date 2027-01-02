@@ -42,7 +42,13 @@ permission to add work and gives no guarantee about a returned handle.
 
 ## Where the investigation stands
 
-**Keep the acquisition trigger open.** Compare explicit scopes first
+**Prefer explicit runtime-managed lifetimes, not ownership in value semantics.**
+The [resource/task lifetime spike](resource-task-lifetimes.md) explores
+opaque registrars, checked aliases, and a supervisor that joins registered
+children before resource cleanup. The alternatives below preserve the
+earlier comparison and remain useful controls.
+
+**Earlier comparison: keep the acquisition trigger open.** Compare explicit scopes first
 given the preference for existing syntax. The real choice is whether
 readers should see each acquisition or see where a helper may register
 cleanup. The latter supports ordinary factories but hides how much work
