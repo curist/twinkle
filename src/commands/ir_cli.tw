@@ -47,7 +47,9 @@ tasks := [
   ),
   task("regions", "Inspect loops and growable vectors", []),
   task("ssa", "Inspect optimized native SSA", inspect.append("loops")),
-  task("asm", "Disassemble macOS arm64 code using clang and objdump", inspect),
+  task("asm", "Disassemble macOS arm64 code using clang and objdump", inspect)
+    .add_flag("pairs", "Count adjacent arm64 mnemonic pairs within matching functions")
+    .add_option("top", "With --pairs, show the N most frequent pairs and the full total"),
   task("layout", "Inspect arm64 offsets and padding", ["func"]),
   task("summary", "Summarize static counts and totals", ["func", "top"]).add_args(stages),
   task("counts", "Write a TSV snapshot for comparison", ["func"]).add_args(stages),
@@ -78,7 +80,7 @@ pub fn help(name: String?) String {
     },
   }
   cli.format_help(.None)
-    + "\nExamples\n  twk ir summary app.tw --top 10\n  twk ir counts app.tw > parent.tsv\n  twk ir compare app.tw parent.tsv --top 10\n  twk ir asm app.tw --func sort_by --calls\n\nThe file-first form still works. Use twk ir FILE --help for its options.\n"
+    + "\nExamples\n  twk ir summary app.tw --top 10\n  twk ir counts app.tw > parent.tsv\n  twk ir compare app.tw parent.tsv --top 10\n  twk ir asm app.tw --func sort_by --calls\n  twk ir asm app.tw --pairs --top 10\n\nThe file-first form still works. Use twk ir FILE --help for its options.\n"
 }
 
 /// argv includes the executable and the ir command.
@@ -106,6 +108,9 @@ pub fn parse(argv: Vector<String>) Result<ParseResult, ParseError> {
   }
   if parsed.positional.len() > expected {
     return .Err(.UnexpectedArgument(parsed.positional[expected]))
+  }
+  if first == "asm" and parsed.get_option("top").is_some() and !parsed.has_flag("pairs") {
+    return .Err(.UnexpectedArgument("--top without --pairs"))
   }
   parsed.command = .Some("ir")
   if first == "compare" {

@@ -164,6 +164,7 @@ target/twk ir summary "$file" --top 10
 target/twk ir summary "$file" --func bubble::
 target/twk ir ssa "$file" --func bubble::bubble --loops
 target/twk ir asm "$file" --func bubble::bubble --calls
+target/twk ir asm "$file" --pairs --top 10
 target/twk ir layout "$file" --func bubble::
 ```
 
@@ -172,7 +173,7 @@ target/twk ir layout "$file" --func bubble::
 | `show` | Compiler stages, defaulting to optimized ANF | `--core`, `--mono`, `--anf`, `--opt`, `--wat`, `--all` |
 | `regions` | Loops and vectors using growable storage | |
 | `ssa` | Input to instruction selection | `--func`, `--list`, `--calls`, `--loops` |
-| `asm` | Placed macOS arm64 assembly | `--func`, `--list`, `--calls` |
+| `asm` | Placed macOS arm64 assembly | `--func`, `--list`, `--calls`, `--pairs` with optional `--top` |
 | `layout` | Byte offsets, alignment, gaps and body sizes | `--func` |
 | `summary` | Per-function counts and a filtered total | `--func`, `--top`, `--ssa`, `--asm` |
 | `counts` | Tab-separated snapshot without a total | `--func`, `--ssa`, `--asm` |
@@ -182,7 +183,12 @@ The file-first spelling remains available, including combined dumps such as
 `twk ir app.tw --ssa --asm --func sort_by`. For a single stage,
 `twk ir asm app.tw` and `twk ir app.tw --asm` give the same output.
 Printing assembly uses Clang and LLVM objdump with macOS arm64 support.
-Listing function names, inspecting layout and counting need neither tool.
+The `asm --pairs` table uses that disassembly to rank adjacent mnemonics
+within the matching functions. Overlapping pairs count separately. The total
+excludes padding and pairs across function boundaries. These are static
+counts, so a loop body contributes once regardless of how often it runs.
+Listing names, inspecting layout and counting with `summary` or `counts`
+need neither tool.
 
 The substring filter matches function names after inlining. The count
 views default to both stages. Each SSA block has one terminator, so SSA

@@ -209,17 +209,17 @@ pub fn render_regions(artifacts: PipelineArtifacts) String {
 }
 
 fn native_options(parsed: ParseResult) native_ir.Options? {
-  formats := ["counts", "summary", "calls", "list", "layout", "loops"].filter(fn(name) { parsed.has_flag(
+  formats := ["counts", "summary", "calls", "list", "layout", "loops", "pairs"].filter(fn(name) { parsed.has_flag(
     name,
   ) })
   if formats.len() > 1 {
     exit_usage_error(
-      "ir: choose only one of --counts, --summary, --calls, --list, --layout and --loops",
+      "ir: choose only one of --counts, --summary, --calls, --list, --layout, --loops and --pairs",
     )
   }
   path := parsed.get_option("compare")
   limit := parsed.get_option("top")
-  if path.is_some() or limit.is_some() {
+  if path.is_some() or limit.is_some() and !parsed.has_flag("pairs") {
     if formats.len() == 0 {
       formats = ["summary"]
     }
@@ -293,6 +293,7 @@ fn native_options(parsed: ParseResult) native_ir.Options? {
         "layout" => .Layout,
         "loops" => .Loops,
         "calls" => .Calls,
+        "pairs" => .Pairs,
         _ => .Body,
       },
     },
