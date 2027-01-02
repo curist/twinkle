@@ -2,7 +2,8 @@
 """Run Twinkle's tests.
 
     make test                 # the default tests
-    make test TEST=boot       # one part
+    make test TEST=boot       # compiler tests on Wasm
+    make test TEST=without-boot  # the rest of the default checks
     make test TEST="lint npm" # some parts
     make test TEST=list       # show the parts
     make test TEST=all        # every part
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TWK = "target/twk"
 
 DEFAULT_PARTS = ("lint", "boot", "npm", "docs", "seed", "mistakes-test")
+WITHOUT_BOOT = tuple(p for p in DEFAULT_PARTS if p != "boot")
 EXTRA_PARTS = ("mistakes", "native", "fuzz", "library", "playground")
 ALL_PARTS = DEFAULT_PARTS + EXTRA_PARTS
 
@@ -126,6 +128,7 @@ def main():
     args = sys.argv[1:]
     if args == ["list"] or args == ["--list"]:
         print("default: " + " ".join(DEFAULT_PARTS))
+        print("without-boot: " + " ".join(WITHOUT_BOOT))
         print("all:     " + " ".join(ALL_PARTS))
         return 0
 
@@ -133,6 +136,8 @@ def main():
     for arg in args:
         if arg == "all":
             parts.extend(ALL_PARTS)
+        elif arg == "without-boot":
+            parts.extend(WITHOUT_BOOT)
         else:
             parts.append(arg)
     if not parts:

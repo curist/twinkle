@@ -5,13 +5,14 @@ them, and the exit code.
     tools/checks/native/check.py                      the programs of tools/checks/native/programs, and those of
                                                the boot tests that show where types matter
     tools/checks/native/check.py FILE_OR_FOLDER ...   others
+    tools/checks/native/check.py --core-programs  use native twk for Wasm and core collection intervals
     tools/checks/native/check.py --builds O0,O2,types,check
                                                with these builds (default: all four)
 
 `check` has the sanitizers of clang, and no collector. The others run a second time with a collection
 at every allocation, where memory is filled after it was freed and all objects are checked, and a third time
 where all objects that can also move each time (src/runtime/c/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
-line `// collect every N`.
+line `// collect every N`. A separate `// core collect every N` changes only the core CI run.
 
 `JOBS` is the most programs at a time. Linux runs these checks in GitHub Actions, on each processor.
 
@@ -28,6 +29,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -195,33 +198,59 @@ WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -
 PROCESSOR = platform.machine().replace('arm64', 'aarch64')
 
 
-def every(path):
+def every(path, core_programs=False):
     with open(path, encoding='utf-8') as f:
-        found = re.search(r'^// collect every (\d+)$', f.read(), re.M)
+        source = f.read()
+    if core_programs:
+        core = re.search(r'^// core collect every (\d+)$', source, re.M)
+        if core:
+            return int(core[1])
+    found = re.search(r'^// collect every (\d+)$', source, re.M)
     return int(found[1]) if found else 1
 
 
-def judge(path, args, folder):
-    """What is wrong with the native programs."""
-    base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
-    p = subprocess.run([args.twk, 'build', path, '--c-files', f'{base}_c'], capture_output=True, text=True,
+def reference(path, twk, base):
+    """Use V8 for execution either way. Full runs also exercise the compiler on V8."""
+    if not twk:
+        return outcome([*WITH_FOLDER, ON_NODE, 'run', path, '--'])
+    wasm = f'{base}.wasm'
+    p = subprocess.run([twk, 'build', path, '-o', wasm], capture_output=True, text=True,
                        env={**os.environ, 'NO_COLOR': '1'})
     if p.returncode:
+        raise RuntimeError(f'cannot build the Wasm reference for {path}\n{p.stderr[:3000]}')
+    return outcome([*WITH_FOLDER, 'node', f'{HERE}/reference.mjs', wasm, path])
+
+
+def judge(path, args, folder, times=None, core_programs=False):
+    """What is wrong with the native programs."""
+    def timed(phase, run, *args, **kwargs):
+        start = time.monotonic()
+        result = run(*args, **kwargs)
+        if times is not None:
+            times[phase] += time.monotonic() - start
+        return result
+
+    base = os.path.join(folder, re.sub(r'\W', '_', os.path.relpath(path, ROOT)))
+    p = timed('emit C', subprocess.run, [args.twk, 'build', path, '--c-files', f'{base}_c'],
+              capture_output=True, text=True, env={**os.environ, 'NO_COLOR': '1'})
+    if p.returncode:
         return [f'does not compile\n{p.stderr.strip()[:3000]}']
-    want = outcome([*WITH_FOLDER, ON_NODE, 'run', path, '--'])
+    want = timed('Wasm reference', reference, path, args.twk if core_programs else None, base)
+    interval = every(path, core_programs)
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
-        p = subprocess.run([f'{C_RUNTIME}/build.sh', f'{base}_c', '-o', exe, *BUILDS[build]], capture_output=True, text=True)
+        p = timed(f'build {build}', subprocess.run, [f'{C_RUNTIME}/build.sh', f'{base}_c', '-o', exe, *BUILDS[build]],
+                  capture_output=True, text=True)
         if p.returncode:
             problems.append(f'{build}: clang fails\n{p.stderr[:3000]}')
             continue
         modes = {'': {}}
         if build != 'check':
-            modes[' with collections'] = often(every(path))
-            modes[' with objects that move'] = moving(every(path))
+            modes[' with collections'] = often(interval)
+            modes[' with objects that move'] = moving(interval)
         for mode, environment in modes.items():
-            got = outcome([*WITH_FOLDER, exe], environment)
+            got = timed(f'run {build}', outcome, [*WITH_FOLDER, exe], environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
                 if a != b:
                     problems.append(f'{build}{mode}: {difference(name, a, b)}')
@@ -233,6 +262,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('paths', nargs='*', default=PROGRAMS)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
+    p.add_argument('--core-programs', action='store_true', help='use native twk for Wasm and core collection intervals')
     p.add_argument('--builds', default=','.join(BUILDS))
     p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))
     args = p.parse_args()
@@ -245,10 +275,19 @@ def main():
             files.append(path)
     failed = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(args.jobs) as pool:
-        for path, problems in zip(files, pool.map(lambda f: judge(f, args, folder), files)):
+        def measure(path):
+            times = Counter()
+            return path, judge(path, args, folder, times, args.core_programs), times
+
+        total = Counter()
+        for path, problems, times in pool.map(measure, files):
+            total.update(times)
             if problems:
                 failed += 1
                 print(f'FAILED   {os.path.relpath(path, ROOT)}\n  ' + '\n  '.join(problems), flush=True)
+    print('Elapsed time summed over programs (workers overlap):')
+    for phase, seconds in total.most_common():
+        print(f'  {seconds:7.2f} s  {phase}')
     print(f'\n{len(files)} programs, {failed} failed')
     return 1 if failed else 0
 

@@ -27,8 +27,28 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-26.04
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # Keep the workflow and the documentation checks on prose changes.
+      # A PR checkout is a merge with the base as its first parent. Unknown
+      # bases (including new branches) and manual runs get every check.
+      - name: Check for documentation-only changes
+        id: scope
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . \
+               ':(exclude)README.md' ':(exclude)AGENTS.md' ':(exclude)docs/*.md' \
+               ':(exclude)tools/build/npm/README.md' ':(exclude).superpowers/*.md'; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Cache the built compiler
         id: compiler-cache
@@ -71,6 +91,12 @@ jobs:
 
   test:
     needs: build
+    # Keep the full Wasm suite. Linux cannot run all of its programs natively.
+    name: ${{ matrix.part == 'boot' && 'Wasm suites' || 'test' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.build.outputs.docs_only == 'true' && '["docs"]' || '["boot","without-boot"]') }}
     runs-on: ubuntu-26.04
     env:
       TEST_NO_BUILD: "1"
@@ -96,15 +122,22 @@ jobs:
           touch target/boot.wasm
           touch target/twk target/renderer.wasm
 
-      - name: Run the default tests
-        run: make test
+      - name: Run the selected tests
+        run: make test TEST=${{ matrix.part }}
 
   native:
     needs: build
+    if: needs.build.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
-        system: ["ubuntu-26.04", "ubuntu-26.04-arm"]
+        # Keep optimized builds on both. Split the other modes for ordinary
+        # runs. Nightly and manual full runs use every mode on both machines.
+        include:
+          - system: ubuntu-26.04
+            builds: O2 check
+          - system: ubuntu-26.04-arm
+            builds: O2 O0 types
     runs-on: ${{ matrix.system }}
     timeout-minutes: 90
     env:
@@ -129,6 +162,8 @@ jobs:
 
       - name: Set up the C compiler
         uses: ./.github/actions/c-compiler
+        with:
+          checks: true
 
       # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
       # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
@@ -138,14 +173,11 @@ jobs:
           sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
 
-      - name: Build the native command line tool
-        run: |
-          rm -f target/twk
-          BOOT_WASM=target/boot.wasm node src/runtime/js/node_main.mjs build src/main.tw --native -o target/twk
+      - uses: ./.github/actions/native-twk
 
       - name: Run the core native checks
         if: github.event_name != 'workflow_dispatch' || inputs.native != 'full'
-        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits"
+        run: make test TEST=native NATIVE_TEST_FLAGS="programs system net tasks output files tests limits --core-programs --program-builds ${{ matrix.builds }}"
 
       - name: Run all the native checks
         if: github.event_name == 'workflow_dispatch' && inputs.native == 'full'

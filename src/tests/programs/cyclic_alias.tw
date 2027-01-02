@@ -14,8 +14,6 @@ use tests.helpers.programs
 // A name and the source of each module.
 type Program = Vector<(String, String)>
 
-root: String = own_folder.of("cyclic_alias")
-
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   folder := own_folder.new("cyclic_alias")
 
@@ -37,6 +35,7 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
 }
 
 fn error_messages(modules: Program, entry: String) Vector<String> {
+  root := own_folder.of("cyclic_alias")
   docs := collect (name, text) in modules {
     overlay.OverlayDocument.{
       identity: identity.from_path("${root}/${name}.tw"),

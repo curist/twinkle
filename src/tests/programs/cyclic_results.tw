@@ -18,8 +18,6 @@ use tests.helpers.programs
 // A name and the source of each module, `main` among them.
 type Program = Vector<(String, String)>
 
-root: String = own_folder.of("cyclic_results")
-
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   folder := own_folder.new("cyclic_results")
 
@@ -37,6 +35,7 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
 }
 
 fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
+  root := own_folder.of("cyclic_results")
   docs := collect (name, text) in modules {
     overlay.OverlayDocument.{
       identity: identity.from_path("${root}/${name}.tw"),
@@ -438,6 +437,7 @@ test "names do not arrive" {
 
 // The function of a method that is not imported has the name that its module gave it.
 test "names in errors and signatures" {
+  root := own_folder.of("cyclic_results")
   others: Program = [
     ("b", "use a\nuse d\npub fn mk() { d.mk() }\npub fn y() Int { a.z() }\n"),
     (

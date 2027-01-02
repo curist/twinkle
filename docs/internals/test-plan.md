@@ -49,10 +49,29 @@ the helpers in `src/tests/helpers`.
 ```bash
 make test TEST=list                # show the parts
 make test TEST=boot                # the boot compiler tests
+make test TEST=without-boot        # the remaining default checks
 make test TEST="lint docs"         # lint and documentation examples
 make test TEST=seed                # how builds start, with stand-ins
 make test TEST=npm                 # JavaScript runtime, CLI and package
 make test TEST=native              # native programs through C, compared with Wasm
+```
+
+CI runs `boot` and `without-boot` alongside each other. For the native program
+comparisons, core CI uses `--core-programs` to build the reference with
+`target/twk` and execute it on V8. This avoids starting the Wasm compiler for
+each fixture. Full runs and Nightly also use V8 for compilation. Both paths
+compare output, error messages and exit status.
+
+The linked list in `concat_and_text.tw` and the directory tree in
+`temporary_files.tw` make repeated heap walks expensive. Their
+`// core collect every N` lines space out forced collections in core CI.
+Both still run with heap checks and with moving objects. Full runs use the
+original collection intervals.
+
+To reproduce the optimized program comparisons on either processor, run
+
+```bash
+make test TEST=native NATIVE_TEST_FLAGS="programs --core-programs --program-builds O2"
 ```
 
 For a change, run the targeted `target/twk test` path or filter first:

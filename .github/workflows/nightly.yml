@@ -173,6 +173,8 @@ jobs:
 
       - name: Set up the C compiler
         uses: ./.github/actions/c-compiler
+        with:
+          checks: true
 
       # Zig has no sanitizer for addresses, so the builds with it use the clang of the system.
       # The SQLite example needs it too, for the library of the system. Its traces need clang 21.
@@ -182,10 +184,7 @@ jobs:
           sudo apt-get install -y clang-21 libclang-rt-21-dev libsqlite3-dev
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
 
-      - name: Build the native command line tool
-        run: |
-          rm -f target/twk
-          BOOT_WASM=target/boot.wasm node src/runtime/js/node_main.mjs build src/main.tw --native -o target/twk
+      - uses: ./.github/actions/native-twk
 
       - name: Run all the native checks
         run: make test TEST=native

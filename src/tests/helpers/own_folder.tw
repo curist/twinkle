@@ -11,7 +11,7 @@ use @std.testing as runner
 // needs one so all blocks can share the work of initializing the other modules.
 created: Cell<String?> = Cell.new(.None)
 
-fn folder() String {
+fn folder(created: Cell<String?>) String {
   case created.get() {
     .Some(dir) => return dir,
     .None => {},
@@ -35,7 +35,7 @@ fn folder() String {
 
 /// A path for `name` in the folder of this run. All tests share it, so each needs its own name.
 pub fn of(name: String) String {
-  path.join(folder(), name)
+  path.join(folder(created), name)
 }
 
 used := Cell.new(0)
@@ -66,17 +66,17 @@ pub fn run_all(suites: Vector<runner.Suite>) {
 }
 
 test "tasks share a folder created on first use" {
-  try assert.is_true(created.get().is_none())
+  fresh: Cell<String?> = Cell.new(.None)
   tasks := collect _ in 0..8 {
-    Task.spawn(fn() { of("shared") })
+    Task.spawn(fn() { folder(fresh) })
   }
   paths := tasks.map(fn(task) { task.await() })
-  dir := created.get().unwrap()
+  dir := fresh.get().unwrap()
   defer {
     _ := fs.remove_all(dir)
   }
   try assert.is_true(fs.exists(dir))
-  for file in paths {
-    try assert.equal(file, path.join(dir, "shared"))
+  for path in paths {
+    try assert.equal(path, dir)
   }
 }

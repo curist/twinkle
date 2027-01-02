@@ -1,6 +1,11 @@
 name: C compiler
 description: zig, which builds the native twk, and what it compiled before. The clang of the system is too old for traces.
 
+inputs:
+  checks:
+    description: Cache the native test runner's compiled files
+    default: 'false'
+
 runs:
   using: composite
   steps:
@@ -35,3 +40,13 @@ runs:
         path: ~/.cache/twinkle/native
         key: native-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**/*.tw', 'src/runtime/c/twinkle*') }}
         restore-keys: native-store-${{ runner.os }}-${{ runner.arch }}-
+
+    # run_all.py and build.sh use a separate store. The compiler job can save
+    # its cache first, so give the checks their own immutable Actions key.
+    - name: Cache native test builds
+      if: inputs.checks == 'true'
+      uses: actions/cache@v6
+      with:
+        path: target/native-store
+        key: native-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**/*.tw', 'src/runtime/c/**', 'tools/checks/native/**') }}
+        restore-keys: native-tests-${{ runner.os }}-${{ runner.arch }}-

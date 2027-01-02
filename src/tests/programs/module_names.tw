@@ -21,8 +21,6 @@ use tests.helpers.programs
 // A name and the source of each module.
 type Program = Vector<(String, String)>
 
-root: String = own_folder.of("module_names")
-
 fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
   folder := own_folder.new("module_names")
   try fs.mkdirp("${folder}/p").map_err(fn(_) { "no directory for the test" })
@@ -42,6 +40,7 @@ fn assert_exits(modules: Program, expected: Int) Result<Void, String> {
 }
 
 fn analyzed(modules: Program, entry: String, store: cache.Store) analyze.ModuleResult {
+  root := own_folder.of("module_names")
   docs := collect (name, text) in modules {
     overlay.OverlayDocument.{
       identity: identity.from_path("${root}/${name}.tw"),
@@ -131,6 +130,7 @@ fn assert_import_error(
       shown.help_lines.join("\n"),
     )
   }
+  root := own_folder.of("module_names")
   expected := ("${root}/${at}.tw", place, title, help)
 
   if found.len() == 1
@@ -186,6 +186,7 @@ fn private_program(cycle: Bool, body: String) Program {
 
 // ── Editor ──────────────────────────────────────────────────────────
 fn snapshot(modules: Program, entry: String) semantic.SemanticSnapshot {
+  root := own_folder.of("module_names")
   documents := collect (name, text) in modules {
     diagnostics.DocumentInput.{ uri: "file://${root}/${name}.tw", version: .Some(1), text }
   }
@@ -1046,6 +1047,7 @@ test "types that are not imported in messages" {
 }
 
 test "names of functions in signature help" {
+  root := own_folder.of("module_names")
   for (source, label) in [
     ("use near\nx := near.keep(§1§)\n", "near.keep"),
     ("use near.{keep}\nx := keep(§1§)\n", "keep"),
@@ -1063,6 +1065,7 @@ test "names of functions in signature help" {
 
 // Each edit of `far` is seen by `near`, which imports it, and by `main`, which imports only `near`.
 test "an edit of an export reaches all importers" {
+  root := own_folder.of("module_names")
   near := "use far\npub fn both() { far.point() }\npub n := both().§x§\n"
   main := "use near\nm := near.§both§().§x§\n"
   c := editor
@@ -1085,6 +1088,7 @@ test "an edit of an export reaches all importers" {
 
 // The list after a lone `.` follows from the source: it does not matter which module of a circle was opened first, or what was edited.
 test "the order of variants" {
+  root := own_folder.of("module_names")
   zoo := "use ant\npub type Zoo = { Lion, Bear }\npub fn zoo(n: Int) Zoo { if n > 0 { ant.up(n) } else { .Lion } }\n"
   ant := "use zoo\npub type Ant = { Red, Black }\npub fn up(n: Int) zoo.Zoo { zoo.zoo(n - 1) }\npub fn one() Ant { .Red }\n"
   main := "use zoo\nuse ant\ntype Mine = { My }\nn := 1\nx := .§§\n"
