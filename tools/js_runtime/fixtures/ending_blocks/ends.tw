@@ -16,7 +16,7 @@ fn to_string(p: Problem) String {
 type List = { End, Node(Vector<Int>, List) }
 
 fn grow(l: List, n: Int) List {
-  grow(.Node([n, n + 1, n + 2], l), n + 1)
+  grow(.Node(Vector.make(1 << 20, n), l), n + 1)
 }
 
 fn deep(n: Int) Int {
