@@ -10,9 +10,8 @@ use compiler.opt.analysis.{next_local_id}
 use lib.source.span
 use lib.source.span.{Span}
 
-type Access = { Full, BorrowedPrefix, OwnedPrefix }
-
-type Effect = { Plain, Acquire(Access), Borrow, Read, CheckedRead, Replace, Release }
+use .summaries
+use .summaries.{Access, Effect}
 
 type Registry = .{
   calls: Dict<Int, Effect>,
@@ -139,6 +138,7 @@ fn walk(ctx: Walk, body: AnfExpr, s: Flow, b: Build, tail: Bool, deferred: Bool)
                 return .Err("ambiguous argument")
               }
               case kind {
+                .Forward => value = .Some(f),
                 .Borrow => {
                   f.access = .BorrowedPrefix
                   value = .Some(f)
@@ -349,7 +349,7 @@ fn rewrite(reg: Registry, f: AnfFunctionDef, owned: Access?) Result<AnfFunctionD
   .Ok(f)
 }
 
-pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> {
+pub fn lower(m: AnfModule, builtins: BuiltinRegistry, edited: Bool) Result<AnfModule, String> {
   ids: Dict<String, FuncId> = Dict.new()
   slot_type: MonoType = .Void
   for f in m.functions {
@@ -360,20 +360,20 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> 
   }
   calls: Dict<Int, Effect> = Dict.new()
   calls[builtins.id("range_from").id] = .Plain
-  for name in ["input::note", "input::prepare", "@prelude/int::inc"] {
+  for name in ["provider::note", "input::prepare", "@prelude/int::inc"] {
     calls[ids.get(name).unwrap().id] = .Plain
   }
-  calls[ids.get("input::acquire").unwrap().id] = .Acquire(.Full)
+  calls[ids.get("provider::acquire").unwrap().id] = .Acquire(.Full)
   calls[ids.get("input::encode").unwrap().id] = .Acquire(.OwnedPrefix)
   calls[ids.get("input::selected").unwrap().id] = .Acquire(.Full)
-  calls[ids.get("input::prefix").unwrap().id] = .Borrow
-  calls[ids.get("input::put").unwrap().id] = .Read
-  calls[ids.get("input::inspect").unwrap().id] = .Read
-  calls[ids.get("input::probe").unwrap().id] = .CheckedRead
-  calls[ids.get("input::bytes").unwrap().id] = .Read
-  calls[ids.get("input::reserve").unwrap().id] = .Replace
-  calls[ids.get("input::dispose").unwrap().id] = .Release
-  calls[ids.get("input::consume").unwrap().id] = .Release
+  calls[ids.get("provider::prefix").unwrap().id] = .Borrow
+  calls[ids.get("provider::put").unwrap().id] = .Read
+  calls[ids.get("provider::inspect").unwrap().id] = .Read
+  calls[ids.get("provider::probe").unwrap().id] = .CheckedRead
+  calls[ids.get("provider::bytes").unwrap().id] = .Read
+  calls[ids.get("provider::reserve").unwrap().id] = .Replace
+  calls[ids.get("provider::dispose").unwrap().id] = .Release
+  calls[ids.get("provider::consume").unwrap().id] = .Release
   reg := Registry.{
     calls,
     slot_type,
@@ -383,9 +383,45 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> 
     refresh: ids.get("input::refresh").unwrap(),
   }
 
+  // Measure acceptance against exactly the same ANF before inference.
+  clients := ["borrowed", "use_result", "forwarded", "retried", "consumed", "owned_short"]
+  for name in clients {
+    f := try m.functions.find(fn(f) { f.name == "input::${name}" }).ok_or("missing client")
+    case reg.rewrite(f, .None) {
+      .Err("unknown call") => {},
+      _ => return .Err("unexpected baseline for ${name}"),
+    }
+  }
+  provider := try m.functions
+    .find(fn(f) { f.name == "provider::acquire" })
+    .ok_or("missing provider")
+  reg.calls = summaries.extend(m, calls, provider.return_ty)
+
+  // The edit must propagate through another imported wrapper. A missing
+  // summary or blanket rejection would not demonstrate that.
+  policy: Effect = if edited {
+    .Replace
+  } else {
+    .Borrow
+  }
+  for name in ["policy", "forward_policy"] {
+    id := try ids.get("helpers::${name}").ok_or("missing policy")
+    if reg.calls.get(id.id) != .Some(policy) {
+      return .Err("unexpected summary for ${name}")
+    }
+  }
+
   // Fail if a control disappears, is silently accepted, or fails for
   // another reason. All are checked on unsimplified input.
   rejected := [
+    ("opaque_global", "unknown call"),
+    ("resize_short", "resize of prefix"),
+    ("spent", "stale alias"),
+    ("wrong_forward", "wrong slot"),
+    ("prefix_release", "borrow cannot consume"),
+    ("leak", "unknown call"),
+    ("invalid", "unknown call"),
+    ("mixed", "unknown call"),
     ("wrong_slot", "wrong slot"),
     ("ambiguous", "wrong slot"),
     ("stale_copy", "stale alias"),
@@ -402,6 +438,10 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> 
     ("indirect", "indirect call"),
     ("resize_prefix", "resize of prefix"),
   ]
+  if edited {
+    rejected = .append(("borrowed", "stale alias"))
+    clients = .filter(fn(name) { name != "borrowed" })
+  }
   for pair in rejected {
     (name, expected) := pair
     f := try m.functions.find(fn(f) { f.name == "input::${name}" }).ok_or("missing ${name}")
@@ -419,7 +459,9 @@ pub fn lower(m: AnfModule, builtins: BuiltinRegistry) Result<AnfModule, String> 
       },
     }
   }
-  for name in ["encode", "exercise", "packet", "exits", "later", "selected", "selection"] {
+  for name in ["encode", "exercise", "packet", "exits", "later", "selected", "selection"].concat(
+    clients,
+  ) {
     id := try ids.get("input::${name}").ok_or("missing ${name}")
     for f, i in m.functions {
       if f.func_id == id {

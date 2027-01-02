@@ -1,0 +1,97 @@
+use @std.buffer
+use @std.buffer.{Buffer}
+
+// Trusted provider.
+pub opaque type Region = .{ raw: Buffer, extent: Int, live: Cell<Bool> }
+
+events := Cell.new("")
+
+pub fn note(s: String) {
+  events.update(fn(old) { old + s })
+}
+
+pub fn acquire(n: Int) Region {
+  note("+${n} ")
+  .{ raw: buffer.new(n), extent: n, live: Cell.new(true) }
+}
+
+pub fn dispose(r: Region) {
+  if !r.live.get() {
+    error("double release")
+  }
+  r.live.set(false)
+  note("-${r.raw.len()} ")
+  r.raw.free()
+}
+
+pub fn reserve(r: Region, n: Int) Region {
+  if !r.live.get() {
+    error("stale reserve")
+  }
+  if n <= r.raw.len() {
+    return r
+  }
+  next := acquire(n.max(r.raw.len() * 2))
+  for i in 0..r.raw.len() {
+    next.raw.set_u8(i, r.raw.get_u8(i))
+  }
+  dispose(r)
+  next
+}
+
+pub fn prefix(r: Region, n: Int) Region {
+  if n < 0 or n > r.extent {
+    error("prefix length")
+  }
+  r.extent = n
+  r
+}
+
+pub fn put(r: Region, i: Int) {
+  if !r.live.get() or i < 0 or i >= r.extent {
+    error("bad write")
+  }
+  r.raw.set_byte(i, i % 256)
+}
+
+pub fn inspect(r: Region) {
+  if !r.live.get() {
+    error("stale inspection")
+  }
+  note("read ")
+}
+
+// This reader accepts a possibly expired alias. Its result describes
+// the original allocation, even after the owner has moved on.
+pub fn probe(r: Region) {
+  if !r.live.get() {
+    note("expired ")
+  } else {
+    if r.extent < 1 or r.raw.get_u8(0).to_int() != 0 {
+      error("probe")
+    }
+    note("live ")
+  }
+}
+
+pub fn bytes(r: Region) Vector<Byte> {
+  if !r.live.get() {
+    error("stale copy")
+  }
+  r.raw.truncate(r.extent).to_bytes()
+}
+
+pub fn expect(s: String) {
+  if events.get() != s {
+    error("unexpected trace ${events.get()}")
+  }
+  events.set("")
+}
+
+// Called through a consuming summary. All arguments must have succeeded
+// before the caller disarms its own cleanup.
+pub fn consume(r: Region, ignored: Int) Int? {
+  note("call ")
+  dispose(r)
+  .None
+}

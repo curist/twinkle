@@ -1,23 +1,68 @@
-// Run from the repository root. Only the fixture module is under test.
+// Run from the repository root. Use a real import graph in an in-memory
+// overlay so the second compilation can edit only the helper module.
 use @std.fs
 use @std.proc
 
+use compiler.module_compiler
 use compiler.opt.dce_funcs
 use compiler.opt.defer_elim
 use compiler.opt.module_vars
 use compiler.opt.pipeline
+use compiler.query.analyze
+use compiler.query.cache
+use lib.source.identity
+use lib.source.overlay
 use tests.helpers.programs
 
 use .scopes
 use .trial
 
-fn run() Result<Void, String> {
-  source := try fs
-    .read_text("experiments/resources/boot/fixture.tw")
-    .map_err(fn(_) { "fixture missing" })
-  forms := try programs.compile_source_forms(scopes.preserve(source))
+fn build(known: cache.Store, edited: Bool) Result<cache.Store, String> {
+  root := "/resource_trial"
+  ov := overlay.empty()
+  for name in ["fixture", "provider", "helpers"] {
+    text := try fs
+      .read_text("experiments/resources/boot/${name}.tw")
+      .map_err(fn(_) {
+        "missing ${name}"
+      })
+    if edited and name == "helpers" {
+      changed := text.replace("shorter(r, n)", "resized(r, 3)")
+      if changed == text {
+        return .Err("missing policy edit")
+      }
+      text = changed
+    }
+    module := if name == "fixture" {
+      "input"
+    } else {
+      name
+    }
+    ov = .put(
+      .{
+        identity: identity.from_path("${root}/${module}.tw"),
+        text: if name == "fixture" {
+          scopes.preserve(text)
+        } else {
+          text
+        },
+        version: .None,
+      },
+    )
+  }
+  base := analyze.with_base_env(known)
+  state := analyze.new_state(base.env, base.store, ov, root).with_tests(.LeftOut)
+  lowered := try module_compiler
+    .lower_and_keep(identity.from_path("${root}/input.tw"), state, .Wasm)
+    .map_err(fn(_) { "fixture compilation failed" })
+  forms := lowered.modules.compile_forms()
   a := forms.artifacts
-  checked := try trial.lower(forms.anf, a.builtins)
+  checked := try trial.lower(forms.anf, a.builtins, edited)
+  args := if edited {
+    ["probe", "edited"]
+  } else {
+    ["probe"]
+  }
   held := module_vars.hold_module_variables(checked, a.builtins)
   for optimize in [false, true] {
     m := held
@@ -27,14 +72,20 @@ fn run() Result<Void, String> {
       m.functions = defer_elim.eliminate_defers(m.functions)
     }
     a.opt = dce_funcs.sweep_dead_functions(m)
-    if proc.run_wasm(programs.emit_wasm(a), ["probe"], "") != 0 {
+    if proc.run_wasm(programs.emit_wasm(a), args, "") != 0 {
       return .Err("guest failed")
     }
   }
+  .Ok(lowered.store)
+}
+
+fn run() Result<Void, String> {
+  store := try build(programs.prelude, false)
+  _ := try build(store, true)
   .Ok
 }
 
 case run() {
   .Err(e) => error(e),
-  .Ok(_) => println("boot trial passed"),
+  .Ok(_) => println("boot trial passed, including cross-module edit"),
 }

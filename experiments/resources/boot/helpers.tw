@@ -1,0 +1,76 @@
+// Ordinary Twinkle functions. No entries for these names in the registry.
+use .provider
+
+pub fn identity<T>(value: T) T {
+  value
+}
+
+pub fn make(n: Int) provider.Region {
+  identity(provider.acquire(n))
+}
+
+pub fn read(r: provider.Region) {
+  identity(r).inspect()
+}
+
+pub fn shorter(r: provider.Region, n: Int) provider.Region {
+  r.prefix(n)
+}
+
+pub fn resized(r: provider.Region, n: Int) provider.Region {
+  r.reserve(n)
+}
+
+pub fn retry(r: provider.Region, n: Int, fail: Bool) provider.Region {
+  if fail {
+    r
+  } else {
+    resized(r, n)
+  }
+}
+
+pub fn finish(r: provider.Region) Int? {
+  r.consume(0)
+}
+
+pub fn copy(r: provider.Region) Vector<Byte> {
+  r.bytes()
+}
+
+pub fn policy(r: provider.Region, n: Int) provider.Region {
+  shorter(r, n)
+}
+
+pub fn forward_policy(r: provider.Region, n: Int) provider.Region {
+  policy(r, n)
+}
+
+pub fn leak() {
+  provider.acquire(2)
+  {}
+}
+
+pub fn invalid(r: provider.Region) provider.Region {
+  r.dispose()
+  r
+}
+
+pub fn mixed(r: provider.Region, flag: Bool) provider.Region {
+  if flag {
+    r
+  } else {
+    provider.acquire(1)
+  }
+}
+
+// A harmless global tests rejection of untracked origins without allocating
+// a module-global buffer.
+setting := Cell.new(0)
+
+pub fn from_global() Cell<Int> {
+  setting
+}
+
+pub fn small() provider.Region {
+  shorter(make(4), 1)
+}

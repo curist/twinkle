@@ -1,34 +1,10 @@
-use @std.buffer
-use @std.buffer.{Buffer}
+use @std.proc
 
-// Trusted provider. The pass inserts calls to watch, close, detach and refresh.
-type Region = .{ raw: Buffer, extent: Int, live: Cell<Bool> }
+use .helpers
+use .provider.{Region, acquire, expect, note}
 
+// Compiler support kept in the entry module so it survives specialization.
 type Slot = Cell<Region?>
-
-type WasmBuf = .{ buf: Region, len: Int }
-
-type Packet = .{ tag: Int, payload: Region }
-
-events := Cell.new("")
-
-fn note(s: String) {
-  events.update(fn(old) { old + s })
-}
-
-fn acquire(n: Int) Region {
-  note("+${n} ")
-  .{ raw: buffer.new(n), extent: n, live: Cell.new(true) }
-}
-
-fn dispose(r: Region) {
-  if !r.live.get() {
-    error("double release")
-  }
-  r.live.set(false)
-  note("-${r.raw.len()} ")
-  r.raw.free()
-}
 
 fn watch(r: Region) Slot {
   Cell.new(.Some(r))
@@ -38,7 +14,7 @@ fn close(slot: Slot) {
   case slot.get() {
     .Some(r) => {
       slot.set(.None)
-      dispose(r)
+      r.dispose()
     },
     .None => {},
   }
@@ -52,91 +28,38 @@ fn refresh(slot: Slot, r: Region) {
   slot.set(.Some(r))
 }
 
-fn reserve(r: Region, n: Int) Region {
-  if !r.live.get() {
-    error("stale reserve")
-  }
-  if n <= r.raw.len() {
-    return r
-  }
-  next := acquire(n.max(r.raw.len() * 2))
-  for i in 0..r.raw.len() {
-    next.raw.set_u8(i, r.raw.get_u8(i))
-  }
-  dispose(r)
-  next
-}
+type WasmBuf = .{ buf: Region, len: Int }
 
-fn prefix(r: Region, n: Int) Region {
-  if n < 0 or n > r.extent {
-    error("prefix length")
-  }
-  r.extent = n
-  r
-}
-
-fn put(r: Region, i: Int) {
-  if !r.live.get() or i < 0 or i >= r.extent {
-    error("bad write")
-  }
-  r.raw.set_byte(i, i % 256)
-}
-
-fn inspect(r: Region) {
-  if !r.live.get() {
-    error("stale inspection")
-  }
-  note("read ")
-}
-
-// This reader accepts a possibly expired alias. Its result describes
-// the original allocation, even after the owner has moved on.
-fn probe(r: Region) {
-  if !r.live.get() {
-    note("expired ")
-  } else {
-    if r.extent < 1 or r.raw.get_u8(0).to_int() != 0 {
-      error("probe")
-    }
-    note("live ")
-  }
-}
-
-fn bytes(r: Region) Vector<Byte> {
-  if !r.live.get() {
-    error("stale copy")
-  }
-  r.raw.truncate(r.extent).to_bytes()
-}
+type Packet = .{ tag: Int, payload: Region }
 
 // The driver registers these functions by resolved identity.
 fn encode() Region {
   w := WasmBuf.{ buf: acquire(8), len: 0 }
   for w.len < 257 {
-    w.buf = reserve(w.buf, w.len + 1)
-    put(w.buf, w.len)
+    w.buf = .reserve(w.len + 1)
+    w.buf.put(w.len)
     w.len = .inc()
   }
-  defer inspect(w.buf)
-  prefix(w.buf, w.len)
+  defer w.buf.inspect()
+  w.buf.prefix(w.len)
 }
 
 fn exercise() Vector<Byte> {
   b := encode()
-  bytes(b)
+  b.bytes()
 }
 
 fn packet() {
   p := Packet.{ tag: 1, payload: acquire(1) }
-  put(p.payload, 0)
+  p.payload.put(0)
   saved := p.payload
-  p.payload = reserve(p.payload, 1)
-  probe(saved)
-  p.payload = reserve(p.payload, 2)
-  probe(saved)
-  probe(p.payload)
+  p.payload = .reserve(1)
+  saved.probe()
+  p.payload = .reserve(2)
+  saved.probe()
+  p.payload.probe()
   p.tag = 3
-  inspect(p.payload)
+  p.payload.inspect()
 }
 
 fn prepare(fail: Bool) Int? {
@@ -150,10 +73,10 @@ fn prepare(fail: Bool) Int? {
 fn exits(fail: Bool) Int? {
   defer note("outer ")
   a := acquire(3)
-  defer inspect(a)
+  defer a.inspect()
   {
     b := acquire(4)
-    inspect(b)
+    b.inspect()
   }
   note("after ")
   try prepare(fail)
@@ -171,13 +94,6 @@ fn exits(fail: Bool) Int? {
     note("nested ")
   }
   .Some(0)
-}
-
-fn expect(s: String) {
-  if events.get() != s {
-    error("unexpected trace ${events.get()}")
-  }
-  events.set("")
 }
 
 xs := exercise()
@@ -201,18 +117,10 @@ if exits(false).is_none() {
 }
 expect("+3 +4 read -4 after +5 -5 +6 -6 +7 nested -7 read -3 outer ")
 
-// Called through a consuming summary. All arguments must have succeeded
-// before the caller disarms its own cleanup.
-fn consume(r: Region, ignored: Int) Int? {
-  note("call ")
-  dispose(r)
-  .None
-}
-
 fn later(fail: Bool) Int? {
   a := acquire(9)
   defer note("caller ")
-  consume(a, try prepare(fail))
+  a.consume(try prepare(fail))
 }
 
 if later(true).is_some() {
@@ -229,63 +137,63 @@ expect("+9 call -9 caller ")
 fn wrong_slot() {
   a := Packet.{ tag: 0, payload: acquire(1) }
   b := acquire(2)
-  a.payload = reserve(b, 2)
+  a.payload = b.reserve(2)
 }
 
 fn stale_copy() {
   w := WasmBuf.{ buf: acquire(1), len: 0 }
   saved := w
-  put(w.buf, 0)
-  w.buf = reserve(w.buf, 2)
-  inspect(saved.buf)
+  w.buf.put(0)
+  w.buf = .reserve(2)
+  saved.buf.inspect()
 }
 
 fn loop_alias() {
   a := acquire(1)
   alias := a
   for i in 0..2 {
-    inspect(alias)
-    a = reserve(a, 1)
+    alias.inspect()
+    a = .reserve(1)
   }
 }
 
 fn double_release() {
   a := acquire(1)
   b := a
-  dispose(a)
-  dispose(b)
+  a.dispose()
+  b.dispose()
 }
 
 fn pinned() {
   a := acquire(1)
-  defer inspect(a)
-  dispose(a)
+  defer a.inspect()
+  a.dispose()
 }
 
 fn dead_result() Region {
   a := acquire(1)
-  defer dispose(a)
+  defer a.dispose()
   a
 }
 
 fn escape() Region {
   a := acquire(1)
-  prefix(a, 0)
+  a.prefix(0)
 }
 
 fn captured() {
   a := acquire(1)
-  f := fn() { inspect(a) }
+  f := fn() { a.inspect() }
   f()
 }
 
 fn consume_prefix() {
   a := acquire(1)
-  dispose(prefix(a, 1))
+  a.prefix(1).dispose()
 }
 
 fn unregistered(r: Region) {
-  inspect(r)
+  r.inspect()
 }
 
 fn unknown() {
@@ -299,7 +207,7 @@ fn ambiguous(flag: Bool) {
   if flag {
     a = b
   }
-  inspect(a)
+  a.inspect()
 }
 
 fn indirect() {
@@ -317,7 +225,7 @@ fn discarded() {
 
 fn resize_prefix() {
   b := encode()
-  reserve(b, 258)
+  b.reserve(258)
 }
 
 fn selected(left: Bool) Region {
@@ -332,7 +240,7 @@ fn selected(left: Bool) Region {
 fn selection(left: Bool) {
   defer acquire(13)
   r := selected(left)
-  inspect(r)
+  r.inspect()
 }
 
 selection(true)
@@ -342,9 +250,126 @@ expect("+11 +12 -11 read -12 +13 -13 ")
 
 fn stale_authority() {
   a := acquire(1)
-  put(a, 0)
+  a.put(0)
   saved := a
-  a = reserve(a, 2)
-  probe(saved)
-  dispose(saved)
+  a = .reserve(2)
+  saved.probe()
+  saved.dispose()
+}
+
+// Compile-only control. The last read is invalid after the policy edit.
+fn borrowed() {
+  a := acquire(2)
+  a.put(0)
+  a.put(1)
+  b := helpers.forward_policy(a, 1)
+  b.inspect()
+  a.inspect()
+}
+
+fn forwarded() Vector<Byte> {
+  a := helpers.make(1)
+  b := helpers.identity(a)
+  b.put(0)
+  helpers.read(b)
+  w := Packet.{ tag: 0, payload: b }
+  w.payload = helpers.resized(w.payload, 2)
+  w.payload.put(1)
+  helpers.copy(w.payload)
+}
+
+fn retried() {
+  r := acquire(1)
+  r.put(0)
+  r = helpers.retry(r, 2, true)
+  r.inspect()
+  r = helpers.retry(r, 2, false)
+  r.inspect()
+}
+
+fn consumed() Int? {
+  a := acquire(3)
+  defer note("caller ")
+  helpers.finish(a)
+}
+
+// This caller is valid with either helper body. The checked probe reports
+// whether the old allocation survived. Only the returned value is required.
+fn use_result() {
+  a := acquire(2)
+  a.put(0)
+  a.put(1)
+  b := helpers.forward_policy(a, 1)
+  b.inspect()
+  a.probe()
+}
+
+use_result()
+if proc.args().contains("edited") {
+  expect("+2 +4 -2 read expired -4 ")
+} else {
+  expect("+2 read live -2 ")
+}
+copied := forwarded()
+if copied.len() != 2 or copied[0].to_int() != 0 or copied[1].to_int() != 1 {
+  error("forwarded copy")
+}
+expect("+1 read +2 -1 -2 ")
+retried()
+expect("+1 read +2 -1 read -2 ")
+if consumed().is_some() {
+  error("expected failure")
+}
+expect("+3 call -3 caller ")
+
+fn wrong_forward() {
+  a := acquire(1)
+  b := acquire(1)
+  a = helpers.identity(b)
+}
+
+fn spent() {
+  a := acquire(1)
+  _ := helpers.finish(a)
+  a.inspect()
+}
+
+fn prefix_release() {
+  a := acquire(2)
+  helpers.identity(helpers.shorter(a, 1)).dispose()
+}
+
+fn leak() {
+  helpers.leak()
+}
+
+fn invalid() {
+  a := acquire(1)
+  helpers.invalid(a)
+  {}
+}
+
+fn mixed(flag: Bool) {
+  a := acquire(1)
+  helpers.mixed(a, flag)
+  {}
+}
+
+fn opaque_global() {
+  helpers.from_global()
+  {}
+}
+
+fn owned_short() {
+  s := helpers.small()
+  s.inspect()
+}
+
+owned_short()
+expect("+4 read -4 ")
+
+fn resize_short() {
+  s := helpers.small()
+  s.reserve(5)
+  {}
 }

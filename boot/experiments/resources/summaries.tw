@@ -1,0 +1,197 @@
+// Infer only wrappers that need no internal cleanup insertion. A helper can
+// have one incoming region (argument zero) or acquire one and return it.
+// Unknown effects, escapes and unresolved cycles get no summary.
+use compiler.anf.{AnfExpr, AnfFunctionDef, AnfModule, Atom}
+use compiler.mono_type.{MonoType}
+
+pub type Access = { Full, BorrowedPrefix, OwnedPrefix }
+
+pub type Effect = { Plain, Acquire(Access), Forward, Borrow, Read, CheckedRead, Replace, Release }
+
+type Source = { Empty, Input, New, Replaced, Spent }
+
+type Value = { Other, Whole, Prefix, Unavailable }
+
+type State = .{ source: Source, locals: Dict<Int, Value> }
+
+type Known = .{ calls: Dict<Int, Effect>, region: MonoType }
+
+fn lookup(s: State, a: Atom) Value {
+  case a {
+    .ALocal(id) => s.locals.get(id.id).unwrap_or(.Other),
+    // Global handles and function values have no local origin in this subset.
+    .AGlobalLocal(_) => .Unavailable,
+    .AGlobalFunc(_) => .Unavailable,
+    _ => .Other,
+  }
+}
+
+fn finish(s: State, result: Value) Effect? {
+  case result {
+    .Unavailable => .None,
+    .Other => case s.source {
+      .Empty => .Some(.Plain),
+      .Input => .Some(.Read),
+      .Spent => .Some(.Release),
+      _ => .None, // lost an obligation
+    },
+    .Whole => case s.source {
+      .Input => .Some(.Forward),
+      .Replaced => .Some(.Replace),
+      .New => .Some(.Acquire(.Full)),
+      _ => .None,
+    },
+    .Prefix => case s.source {
+      .Input => .Some(.Borrow),
+      .New => .Some(.Acquire(.OwnedPrefix)),
+      _ => .None,
+    },
+  }
+}
+
+fn join(left: Effect, right: Effect) Effect? {
+  if left == right {
+    return .Some(left)
+  }
+
+  // On either edge the caller receives the current full backing.
+  if left == .Replace and right == .Forward or left == .Forward and right == .Replace {
+    return .Some(.Replace)
+  }
+  .None
+}
+
+fn infer(k: Known, body: AnfExpr, s: State) Effect? {
+  for true {
+    case body {
+      .Atom(a) => return s.finish(s.lookup(a)),
+      .Return(.Some(a)) => return s.finish(s.lookup(a)),
+      .Return(.None) => return s.finish(.Other),
+      .Let(x, op, _, rest) => {
+        result := Value.Other
+        case op {
+          .AInit(a) => result = s.lookup(a),
+          .AIf(test, yes, no) => {
+            // Tail branches only. A continuation needs a richer join.
+            if s.lookup(test) != .Other or rest != .Atom(.ALocal(x)) {
+              return .None
+            }
+            return join(try k.infer(yes, s), try k.infer(no, s))
+          },
+          .ACall(.AGlobalFunc(id), args) => {
+            effect := try k.calls.get(id.id)
+            for arg, i in args {
+              if i > 0 and s.lookup(arg) != .Other {
+                return .None
+              }
+            }
+            arg := if args.is_empty() {
+              Value.Other
+            } else {
+              s.lookup(args[0])
+            }
+            case effect {
+              .Plain => if arg != .Other {
+                return .None
+              },
+              .Acquire(access) => {
+                if s.source != .Empty or access != .Full or arg != .Other {
+                  return .None
+                }
+                s.source = .New
+                result = .Whole
+              },
+              _ => {
+                if arg != .Whole and arg != .Prefix {
+                  return .None
+                }
+                case effect {
+                  .Forward => result = arg,
+                  .Borrow => result = .Prefix,
+                  .Read => {},
+                  .CheckedRead => {},
+                  _ => {
+                    if arg != .Whole or s.source != .Input {
+                      return .None
+                    }
+                    for local in s.locals.keys() {
+                      s.locals[local] = .Unavailable
+                    }
+                    if effect == .Replace {
+                      s.source = .Replaced
+                      result = .Whole
+                    } else {
+                      s.source = .Spent
+                    }
+                  },
+                }
+              },
+            }
+          },
+          _ => return .None,
+        }
+        if result == .Unavailable {
+          return .None
+        }
+        if result != .Other {
+          s.locals[x.id] = result
+        }
+        body = rest
+      },
+      _ => return .None,
+    }
+  }
+  .None
+}
+
+fn summary(k: Known, f: AnfFunctionDef) Effect? {
+  s := State.{ source: .Empty, locals: Dict.new() }
+  for p, i in f.params {
+    if p.ty == k.region {
+      if i != 0 {
+        return .None
+      }
+      s.source = .Input
+      s.locals[p.local.id] = .Whole
+    } else if p.ty != .Int and p.ty != .Bool {
+      return .None
+    }
+  }
+  effect := try k.infer(f.body, s)
+
+  // A region must have a known origin even if a future rule misses a use.
+  region_result := case effect {
+    .Acquire(_) => true,
+    .Forward => true,
+    .Borrow => true,
+    .Replace => true,
+    _ => false,
+  }
+  if region_result != (f.return_ty == k.region) {
+    return .None
+  }
+  .Some(effect)
+}
+
+// Recompute on linked, specialized bodies for every compilation. The module
+// selects the trial boundary. No function in it is registered by name.
+pub fn extend(m: AnfModule, calls: Dict<Int, Effect>, region: MonoType) Dict<Int, Effect> {
+  k := Known.{ calls, region }
+  helpers := m.functions.filter(fn(f) { f.name.starts_with("helpers::") })
+  for true {
+    before := k.calls.len()
+    for f in helpers {
+      if k.calls.has(f.func_id.id) {
+        continue
+      }
+      case k.summary(f) {
+        .Some(effect) => k.calls[f.func_id.id] = effect,
+        .None => {},
+      }
+    }
+    if before == k.calls.len() {
+      break
+    }
+  }
+  k.calls
+}
