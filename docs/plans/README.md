@@ -5,11 +5,10 @@ says which of it comes first, and what each document explains.
 
 ## What is next, in order
 
-1. #1 Run the rest of the complete check on `no-deno`: `suite`, `make test TEST=seed`, Linux
-2. #2 tidy-tools: clean up `tools/` and move `boot/` to `src/`
+1. #2 tidy-tools: clean up `tools/` and move `boot/` to `src/`
+2. #4 int-overflow: build the merged table and run the full checks
 3. #3 One complete run over everything, with Linux; then `main` moves there
-4. #4 int-overflow: build the merged table and run the full checks
-5. #6 Release 0.24.0: publish the npm package and grammar 0.3.0, then pin the published seed
+4. #6 Release 0.24.0: publish the npm package, then pin the published seed (also closes #84)
 
 ## Documents
 

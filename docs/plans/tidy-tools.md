@@ -1,6 +1,6 @@
 # One place for each tool
 
-**Status:** step 1 (the Rust compiler goes) is done. Steps 2 and 3 are planned for after the next release, when no other branches are open.
+**Status:** step 1 (the Rust compiler goes) is done. Steps 2 and 3 are included in 0.24.0, before the complete run and the release.
 
 `tools/` has grown with each piece of work: the runtimes of the product, what builds it, checks, measurements, and deliberate mistakes lie
 beside each other. This plan says what each script is for, where it goes, and what goes away.
