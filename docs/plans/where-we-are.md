@@ -38,22 +38,20 @@ New tests are written in Twinkle, as `test` blocks. Python is only for what a Tw
 | C libraries with `@std.cffi`, and `twk c check` and `twk c suggest`. First one thin way through everything | `docs/design/c-libraries.md` on `c-libraries` |
 | Tests that run tasks in every possible order | agreed, no design yet |
 | Live reload, and building blocks for web apps. Our own tools use them first | `docs/design/app-blocks.md` on `app-blocks` |
-| Where values lie in memory, and SIMD inside of library functions after it | [data-layout.md](data-layout.md) |
+| Where values lie in memory | [data-layout.md](data-layout.md) |
+| More string escapes, errors for invalid ones, and the tree-sitter grammar to match (after 0.24.0) | [spec.md](../../docs/spec.md) |
 
 The branches `app-blocks` and `c-libraries` only have designs. They can be merged at any time.
 
 ## For the author to decide
 
 - **Overflow:** are the costs all right? The table comes with the next round.
-- **Strings with an escape that does not exist,** such as `"\x"`: our compiler keeps them as they are, and the specification refuses them. Should they be errors?
-- **`AGENTS.md`** still describes the Rust compiler. A new text is proposed.
-- **Threads:** should small programs use fewer, and the language server only as many as there are fast cores?
-- **A `case` with a missing variant:** should the error stop proposing `_ => ...` for the program's own types?
-- **SIMD** only inside of library functions, after the data layout?
-- **Branches that are merged:** remove them? Their worktrees are gone already.
 
 ## Known and small
 
+- `AGENTS.md` still describes the Rust compiler. Rewrite it for the native-first workflow.
+- A `case` with a missing variant should stop proposing `_ => ...` for the program's own types.
+- Measure thread counts for small programs and the language server; use fewer only if measured.
 - A bound that itself has arguments refuses every use.
 - `store.clean` looks at the whole store, and the keys of the store do not know the SDK or the settings of clang.
 - `http.start` with port 0 fails on Wasm.
