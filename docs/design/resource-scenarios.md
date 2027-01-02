@@ -11,6 +11,24 @@ is optional. Adapt the encoder to the candidate rules, change its API
 or keep low-level management manual. Use the result to assess clarity
 and practicality. Preserving the existing growth idiom is not a goal.
 
+## Managed binding follow-up
+
+The [request experiments](resource-requests.md) move the trigger for
+opening from a call to a binding. Read the older matrices below with
+their original rules. These outcomes apply to the new candidate.
+
+| Scenario | Classification | Result |
+| --- | --- | --- |
+| Pass a factory as a value and select a request in a branch | Automatic | The surrounding binding starts it. No caller duty at construction. |
+| Discard a plan versus bind to `_` | Automatic | Only the latter runs the request. A discarded plan may merit a warning. |
+| Execute a request twice versus inspect its Result twice | Automatic | Separate starts require separate lifetimes. Repeated extraction leaves one registration. |
+| Bind an access handle or prefix as a request | Deliberately rejected | A borrowed value cannot authorize cleanup. |
+| Acquire inside an unnamed argument | Deliberately rejected for simplicity | Bind locally before the call. The old direct-opener trial permits it. |
+| Compose independent fallible requests | Library-managed | The shared type's `both` cleans a partial pair before returning failure. |
+| Return a request capturing a local database | Library-managed | Check liveness when starting. Native preparation was skipped after expiry. |
+| Provider returns cached live storage on each start | Unsafe provider | The inner exit invalidated the outer handle. Type shape and opacity were insufficient. |
+| Transfer an already live statement into a longer scope | Deliberately rejected | Keep dependent disposal nested, or give it to a reviewed provider. |
+
 ## Explicit destination follow-up
 
 These [measured outcomes](resource-destinations.md) refine the earlier

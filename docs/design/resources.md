@@ -5,51 +5,50 @@ Today [Buffer](buffer.md) remains manual. Only [defer](../spec.md#defer)
 and the ordinary Twinkle examples linked below work without an experiment.
 This branch leaves production behavior unchanged.
 
-## Where the investigation stands
-
-Keep lexical cleanup and ordinary borrowing. The [destination experiment](resource-destinations.md)
-changes which part is worth compiler support. Ordinary Twinkle factories
-can already add cleanup to a caller-supplied scope without taking or
-returning ownership. This worked with buffers and real native SQLite.
-The open question is whether Twinkle can give that scope the same order
-as lexical `defer` without special rules for factory calls. Keep the
-direct-opener model below as a comparison until that is tested.
-
 ## For a Twinkle programmer
 
-In the lexical proposal a successful opening puts cleanup in the chosen
-block. A direct opener chooses the current block. An explicit API
-like `files.open(s, path)` uses the destination you pass. On the way out,
-the block works backwards through openings and `defer`s. Copy a handle, put it in a record, pass it to a helper, or
-rebind the variable as often as you like. Copies never move a cleanup.
-An ordinary call cannot close a live handle you gave it. It can keep a
-copy, change shared bytes or advance a cursor. A helper with access to a scope can add new work to it. A copy
-kept past its owning block expires. A checked read then fails. Return independent data when you need
-it later. Use a smaller block when you want earlier cleanup.
-
-Here `scoped` illustrates the **direct opener alternative**. Only its
-openers acquire for the caller. Its handles have no public `free`.
+**A request describes what to open. The block that runs it owns cleanup.**
+A factory can return a request like any other value. Run it with a
+managed binding. Each execution acquires separately, even when you use
+the same request twice. Copying a handle gives another way to use the
+same resource. It never moves cleanup.
 
 ```tw
-fn copy(src: String, dst: String) Void!FsError {
-  input := try scoped.read_buffer(src)
-  try files.write_buffer(dst, input)
-  .Ok
+fn config(path: String) Acquisition<File!IoError> {
+  files.open(path)
 }
 
-fn hashes(paths: Vector<String>) Vector<Int>!FsError {
-  out: Vector<Int> = []
-  for path in paths {
-    out = .append(hash(try scoped.read_buffer(path)))
-  }
-  .Ok(out)
+fn copy(src: String, dst: String) Void!IoError {
+  plan := config(src)
+  with opened := plan
+  input := try opened
+  defer report(input)
+  with output := try files.create(dst)
+  try pump(input, output)
+  .Ok
 }
 ```
 
-In `copy`, a failed read leaves nothing for this function to close. A
-failed write still releases the input. In `hashes`, even the unnamed
-input lasts to iteration exit. The copied hash survives. An existing
-manual counterpart must still write `defer input.free()`.
+These are illustrative managed APIs. The proposed `with` and its
+`try` shorthand are only [experimental expansions](resource-requests.md).
+If output creation fails, report on the input then close it. If both
+open, close the output first, even if pumping fails. Use a smaller block
+for earlier release. Keep explicit operations for a fallible finish.
+
+An ordinary call cannot close your live handle. It can retain a copy,
+change shared bytes or advance a cursor. After the block exits, access
+through any surviving copy fails. Return independent data or a request
+for later use. A request depending on a handle can itself go stale.
+
+## Where the investigation stands
+
+**Test one opaque `Acquisition<R>` before adding another contract.**
+The [binding experiment](resource-requests.md) also tested a nominal
+description with private `acquire` and `release` methods. Both gave
+the intended cleanup order. The shared type supports different providers
+in one module and composition without exposing cleanup. Neither proves
+that a provider respects existing handles. The distinction matters for
+both the access promise and native calls.
 
 ## Why limit ordinary calls?
 
@@ -122,6 +121,51 @@ corruption elsewhere in the process.
 
 ## How a call acquires
 
+Only the managed binding starts a description in ordinary client code.
+The proposed type `Acquisition<R>` determines the entire output R.
+A provider describes how to open the resource. The standard module’s
+private start operation returns this output and one action. Evaluate the request expression once, start once,
+register the action before exposing the output, and preserve that
+action independently of any later rebinding.
+
+| Expression | Consequence |
+| --- | --- |
+| `plan := files.open(path)` | Construct a description. Arguments and ordinary factory code evaluate now. The file opens later. |
+| `with stored := plan` | Start once. For a fallible opener, bind the entire Result. |
+| `a := try stored`, then `b := try stored` | Read one outcome twice. No new action. |
+| `with c := try plan` | Start again. Shorthand applies `try` to the new outcome. |
+| `with _ := plan` | Explicitly run and discard the output. Keep cleanup. |
+| `_ := plan` | Discard a description without starting it. |
+| `with x := a` for a file handle | Type error. An access handle is not a request. |
+
+A failed acquisition settles any partial foreign state before returning
+an error and supplies a no-op action. The compiler need not decode
+Result or Option to place cleanup. Ordinary [discard rules](../spec.md#710-value-discarding)
+apply to the output. A lint for accidentally ignored descriptions
+would help distinguish `files.open(path)` from an eager manual API.
+Use separate names or types when migrating today's eager operations.
+
+The shorthand is a real syntax choice. Ordinary `try files.open(path)`
+would be invalid if the call returns a description. The explicit form
+`with stored := plan` followed by `a := try stored` needs no change to
+`try`. Decide how much the shorter form buys after testing both.
+
+### Why consider a contract?
+
+A closed `Acquire<R>` on an opaque description could select private
+methods by inherent lookup, as existing [contracts](contracts.md) do.
+The description fixes R. Capture the original request and outcome
+in `defer req.release(original)`. A handle should never qualify merely
+because it has a close method. Private methods alone cannot enforce
+freshness. A [faulty provider](resource-requests.md#evidence-and-limitations)
+reissued a live page and inner cleanup expired the outer handle.
+
+The nominal alternative avoids requiring an action closure in source.
+The shared type keeps the disposal value entirely private and lets a
+library combine requests with a single cleanup. Compare generated code
+before inferring a performance advantage. No production implementation
+of either alternative exists.
+
 ### Explicit destination
 
 The [library prototype](resource-destinations.md#how-it-feels) has
@@ -139,82 +183,39 @@ API today and leaves the unified lexical ordering question open.
 
 ### Direct opener alternative
 
-Reserve **direct calls to a closed set of reviewed definitions**. Publish
-that set in the visible API, grouped in an acquisition-only module. For
-the first trial require qualified direct calls, disallow renaming or
-destructuring these operations, shadowing the qualifier, method sugar,
-implicit contract dispatch and conversion to an ordinary function value. Resolve by declaration
-identity and reject lookalike modules in that reserved namespace. These
-are proposed import restrictions for the trial. The fixtures use a
-registry and do not enforce the proposed spelling. No keyword is needed.
-
-| Surface | Meaning |
-| --- | --- |
-| `scoped.buffer(n)` | One independent fresh lifetime on normal delivery. |
-| `scoped.read_buffer(path)` | One on `.Ok`, none on `.Err`. Likewise for `.Some` and `.None`. |
-| `prefix(b, n)`, `identity(b)`, `lookup(k)` | No caller cleanup. A result may be a checked alias. Only a documented dependency such as prefix promises which live input it follows. |
-| `g.add(n)` | Allocates inside a specific library group. The group already has a lifetime. No new entry in the caller's block. |
-
-Two ordinary functions of type `fn(Buffer) Buffer` cannot differ in
-whether they impose cleanup on the caller. A different type for a
-managed buffer separates it from today's raw Buffer. Opacity alone
-cannot distinguish opening from slicing the same type. A method-shape
-[contract](contracts.md) cannot establish freshness or independent
-disposal either. Naming alone fails through imports and function values.
-Body inference can discover the difference too late for a reader. An
-explicit public factory declaration could scale beyond a closed list,
-but needs interface rules, verification and the same defense against
-erasure. Defer that extension. Pass ordinary configuration or a function
-that builds a request when the choice of opener must be dynamic.
-
-A provider owns partial construction and any failure cleanup. It delivers
-a fresh, independently disposable identity, with its complete disposal
-value available privately even for a short visible extent. No user code
-runs between success and registration. A direct forwarding factory like
-the one tested by the strict driver can be treated as a registry alias
-if it does exactly that call. It needs no local registration to detach.
-Do not yet generalize this to arbitrary returns of locals, mixed paths,
-multiple outputs or recursive forwarding.
-
-```tw
-stored := scoped.read_buffer(path)
-a := try stored
-b := try identity(stored)
-parts := [a, b, a]
-```
-
-Register at the call, even for `_ := scoped.read_buffer(path)`. No action
-at a match, projection, `try`, `map_err` or generic identity. Existing
-[discard rules](../spec.md#710-value-discarding) still apply. An ignored
-success still costs storage. Assigning `stored` again leaves the original
-registration in place.
+The [strict driver](resource-strict.md) recognizes a closed registry
+of direct calls and registers on delivery, including unnamed arguments.
+It must prevent factory status from being erased through an ordinary
+function value. Requiring a managed binding instead costs a local name
+for `hash(input)`, but lets factories be passed, aliased and selected
+normally. The caller can identify every registration in this block
+without reading the registry or another module.
 
 ## One scope-exit mechanism
 
 This is the target for language support. The library group alone cannot provide it.
 
-Use source blocks, including a bare block, function body, module
-initialization, each branch or match arm (even an expression arm), each
-loop body iteration and execution of a deferred expression. For repeated
-loop tests give each evaluation a temporary scope. Evaluate a loop's
-iterable once in the enclosing block. A short-circuit right operand
-gets its own conditional scope. These last choices need frontend tests.
-Compiler-generated branches such as the expansion of `try` never shorten
-the source lifetime. Register in actual evaluation order after successful
-delivery. Evaluate the outgoing value first. Unwind exited blocks inside
-out, reversing registrations within each. Preserve existing `defer`
-capture by value, transfer restrictions inside deferred code, and
-top-level `try` handling.
+Tie each managed binding to the same source block as an explicit
+`defer`. This includes function and bare blocks, branches, each loop
+body iteration, module initialization and deferred blocks. Evaluate
+the outgoing value first. Unwind exited blocks inside out, reversing
+registrations within each. Preserve defer capture by value, restrictions
+on control flow inside deferred expressions, and top-level `try`.
+Generated branches must never shorten a source lifetime.
 
 ```tw
-a := scoped.buffer(8)
+with a := memory.buffer(8)
 defer inspect(a)
-a = scoped.buffer(16)
-defer inspect(scoped.buffer(1))
+with b := memory.buffer(16)
+defer {
+  with scratch := memory.buffer(1)
+  inspect(scratch)
+}
 ```
 
-Acquire and inspect the scratch byte during exit, release it, release
-the second allocation, inspect the first and finally release the first.
+Open and inspect the scratch byte during exit, release it, release
+`b`, inspect `a` and finally release `a`.
+
 The same order applies on `return` and failed `try`. A `continue` or
 `break` unwinds just the scopes left by that jump. A pending cleanup
 can keep a recursive frame, as for explicit `defer`. Traps, abrupt
@@ -223,21 +224,20 @@ one action can skip the rest. Exactly once means one disposal invocation
 per successful acquisition on completed, unwinding paths. A failing OS
 close does not become a successful one by running it exactly once.
 
-**Conditional acquisition is the sharp edge.** This deliberately revises
-the earlier catalogue's promotion of arm results.
+A conditional factory can return a request from either arm.
 
 ```tw
-bad := if flag { scoped.buffer(8) } else { scoped.buffer(16) }
-good := scoped.buffer(if flag { 8 } else { 16 })
-chosen := if flag { good } else { other }
+plan := if flag { memory.buffer(8) } else { memory.buffer(16) }
+with good := plan
+bad := {
+  with local := plan
+  local
+}
 ```
 
-Diagnose the first expression because either returned handle dies in its
-arm. The second opens once in the surrounding block. The third just
-selects existing handles. If the arms genuinely need different openers,
-do the work there, pass a request to a common provider, or use a group.
-Moving a call across braces can change its lifetime. Introducing a
-temporary in the same block cannot.
+The surrounding block owns the storage accessed through `good`.
+The inner block releases its allocation before `bad` can use it. Warn at that escape.
+Returning a request instead works when its captured inputs remain valid.
 
 ## Access after release
 
@@ -245,10 +245,10 @@ temporary in the same block cannot.
 | --- | --- |
 | Fresh in a still-active scope, or a proven projection of it | A compiler may remove the lifetime check if the proof covers the entire operation. |
 | Could be expired, including an ordinary result, cell read or escaping closure | Check before touching storage. Use a fallible provider API for stale access, such as `first() Int?`. An infallible accessor must trap before loading. |
-| Obviously dead local returned directly, its known view, or a known dead dereference | Diagnose locally before optimization. Permit an explicit liveness probe. |
+| Obviously dead local returned directly, its known view, or a known dead dereference | Warn locally in lint. Permit an explicit liveness probe. |
 
-Make mandatory diagnostics a small specified set of source patterns.
-More ambitious origin proofs should produce lint or optimization, never
+Start lint with direct local escapes, aliases and known views. Let
+unknown calls lose precision. More ambitious origin proofs must never
 change the meaning or acceptance of callers based on imported bodies.
 The trial's direct-result check is incomplete. **Ordinary handle results
 have no general live-on-return guarantee.** Hiding a local in a helper
@@ -274,17 +274,13 @@ promised public view.
 * **Language** supplies lexical order, a recognizable destination,
   the restriction on ordinary calls and ordinary copying. There is no
   destruction by reachability, assignment or structural recursion.
-* **Compiler** can emit a private snapshot and `defer finish(result)`
-  where the finisher tests the existing tag. This can retain an error
-  payload unnecessarily. A conditional local or specialized exit edge
-  may avoid it. Preserve source scopes before
-  [lowering](../../boot/compiler/lower_core.tw) flattens bare blocks.
-  Insert before [defer elimination](../../boot/compiler/opt/defer_elim.tw),
-  inlining, dead-code and tail-call decisions. A discarded acquisition
-  is effectful. Keep spans for both ends of an escape diagnostic.
-  Cache validated interfaces and the registry version. Recheck changed
-  definitions, including unused bodies before specialization. No
-  body-derived ownership summary is needed by an ordinary importer.
+* **Compiler** would resolve the standard request type, invoke its
+  private start operation and insert a hidden defer. Preserve source
+  scopes before [lowering](../../boot/compiler/lower_core.tw) flattens
+  bare blocks. Insert before [defer elimination](../../boot/compiler/opt/defer_elim.tw),
+  inlining, dead-code and tail-call decisions. A discarded managed
+  binding is effectful. Recheck changed definitions before specialization.
+  No body-derived ownership summary is needed by an ordinary importer.
 * **Providers** hide all raw state, enforce checked access and the
   lifetime promise even in callbacks, and handle partial construction,
   failed disposal and protocol decisions. [Provider examples](resource-providers.md)
@@ -325,14 +321,14 @@ failure recovery. No sequential result establishes those properties.
 
 ## Next decision
 
-Compare a [block registrar](resource-destinations.md#what-this-changes-for-twinkle)
-with the direct-opener trial and callback providers. The proposed
-`scope.here()` would make the **destination** special and leave
-factories ordinary. No spelling has been chosen. Test a real fallible
-file read, conditional opening, loop control and a helper that captures
-the registrar. Require source-order interleaving with defer on both
-backends. Measure the cost of dynamic registrations against direct
-snapshots. If groups and callbacks suffice, keep this library-only.
+Try a real isolated frontend binding for the shared request type.
+Compare the explicit Result binding with the `try` shorthand. Test
+a fake type with a method named `start`, private access through function
+values, definite-escape warnings and preservation of source spans.
+Compare emitted code with direct private witnesses. Keep the
+[block registrar](resource-destinations.md#what-this-changes-for-twinkle)
+as an alternative for dynamic groups. The request binding needs no
+dynamic list for ordinary lexical cleanup.
 
 For native code, prefer private localized protocols. The [SQLite tests](resource-destinations.md#which-c-patterns-fit)
 explain why merely choosing the right scope cannot settle pointer
