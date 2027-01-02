@@ -161,12 +161,15 @@ first, and what each document explains.
 - Labels are for filtering (`gh issue list --label optimization --label runtime`).
   One kind: `bug`, `feature`, `optimization`, `cleanup`, `testing`, `docs`,
   `task`. An area or two when it helps: `language`, `compiler`, `runtime`,
-  `native`, `lsp`, `stdlib`, `tooling`. `decision` on any issue that waits for
-  the author's answer, beside its kind; `blocked` when the item waits on
-  another. Open or closed is the state; there are no status labels and no
-  milestones.
+  `native`, `lsp`, `stdlib`, `tooling`. Two labels say what an issue waits for,
+  beside its kind: `question` when it is open to be answered, measured or found
+  out before anything is decided; `decision` when it waits for the author's
+  answer. `blocked` when it waits on another. Open or closed is the state; there
+  are no status labels and no milestones.
 - When one item waits on another, set `blocked-by` on the issue rather than
   writing the order in prose; a part of a larger job is a sub-issue.
+- A `question` is settled by its comments or by the measurement it asks for, and
+  then closed or turned into issues.
 - An issue labelled `decision` states the proposal or the open questions in its
   body and says what the author has to settle. The author answers with a
   reaction on the issue: 👍 for the proposal as written, 👎 against it. A
