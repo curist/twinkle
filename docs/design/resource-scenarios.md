@@ -22,12 +22,11 @@ For example, compare two ways to return a prefix of a buffer.
 | A buffer borrowed for inspection | A prefix that depends on the input | The original owner |
 | Responsibility for a finished encoder buffer | The written prefix and responsibility for the allocation | The recipient |
 
-Both can call `truncate`. The difference is who can hand off the original
-cleanup action. Test whether the same handoff works for returning a file,
-wrapping a handle, replacing a buffer and passing a job to a worker.
-Keep the disposal value separate from the visible value when they differ.
-This is a candidate semantic rule. It leaves room for a compiler to erase
-the bookkeeping or for a library to implement a protocol explicitly.
+Both can call `truncate`. The [miniature encoder](../../experiments/resources/encoder.tw)
+returns the prefix while handing off the action for the full allocation.
+The caller must have authority over that same allocation. The next trial
+must show how the compiler checks this association and where a provider
+must enforce it. Worker publication remains a separate open problem.
 
 ## Everyday programs to support
 
@@ -120,8 +119,9 @@ example, the observed order of cleanup, any retained memory, and what the
 programmer had to know. An unchecked escape that the compiler silently
 accepts as safe is a failure, even if a particular run succeeds.
 
-Start with explicit acquisitions and handoffs in the test harness. Add
-inference and compare the same programs. If a rule saves an annotation
+Use the [explicit harness](resource-experiment.md#reproduce) as the baseline.
+First compare its traces with compiler-generated cleanup and verify that
+the compiler rejects the unsafe controls. Then consider inference. If a rule saves an annotation
 but makes it unclear who closes a resource on failure, keep the explicit
 form for that case. If several unrelated examples need the same missing
 operation, try adding just that operation and rerun the earlier cases.

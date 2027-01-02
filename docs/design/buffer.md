@@ -9,6 +9,10 @@ This document is the design rationale and semantic model. The full API surface
 (`buffer.new`, the byte-addressed accessors, and the `U8View`/`I64View`/`F64View`
 element views) lives in [docs/API.md](../API.md#stdbuffer).
 
+The [scoped resource proposal](resources.md) explores deterministic
+cleanup and checked views. Its [prototype](resource-experiment.md) wraps
+this manual API. The safety guarantees below describe today's buffers.
+
 ## Why linear memory at all
 
 Twinkle is entirely Wasm-GC: every collection is a GC object, and the only mutable

@@ -28,7 +28,8 @@ Language design notes, rationale, and open questions.
 - [traits.md](design/traits.md) — Why no traits; records-of-functions instead
 - [iterator.md](design/iterator.md) — Iterator design
 - [defer.md](design/defer.md) — `defer` semantics
-- [resources.md](design/resources.md) — Draft for scoped cleanup and ownership, with the Wasm encoder’s `WasmBuf` as the design stress test
+- [resources.md](design/resources.md) — Proposed lexical cleanup and transfer rules for the boot compiler trial
+- [resource-experiment.md](design/resource-experiment.md) — Runnable WasmBuf comparison, counterexamples and limits of the evidence
 - [resource-scenarios.md](design/resource-scenarios.md) — Stress tests for ownership, borrowing and cleanup on failure
 - [immutability.md](design/immutability.md) — Immutability and explicit state
 - [stdlib.md](design/stdlib.md) — Standard library API design

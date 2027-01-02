@@ -1,5 +1,8 @@
 # Transferring cleanup without moving values
 
+See [Scoped resources](resources.md) for the current design. This report
+records the evidence and limitations of the ordinary Twinkle experiments.
+
 **Recommendation for the next trial.** Give a confined acquisition one
 lexically registered cleanup action. Let trusted code transfer that action
 into an empty, active position. Keep the position private. Ordinary copies
