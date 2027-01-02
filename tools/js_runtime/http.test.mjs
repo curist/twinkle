@@ -30,6 +30,7 @@ _ := server.wait()
   const server = spawn(process.execPath, [main, "run", program], { stdio: ["ignore", "pipe", "inherit"] });
   try {
     const port = Number(await new Promise((resolve) => server.stdout.once("data", resolve)));
+    assert.ok(Number.isInteger(port) && port > 0, `the OS-assigned port, not ${port}`);
     const ask = (path) => {
       const socket = connect(port, "127.0.0.1");
       socket.write(`GET ${path} HTTP/1.1\r\nHost: here\r\n\r\n`);

@@ -94,6 +94,7 @@ far := 600000
 // Runs `work` with the port of a server.
 fn with_server(app: Handler, work: fn(Int) Result<Void, String>) Result<Void, String> {
   s := http.start(app, http.on_port(0)).unwrap()
+  try assert.is_true(s.port() > 0)
   result := work(s.port())
   s.stop()
   left := s.wait()
