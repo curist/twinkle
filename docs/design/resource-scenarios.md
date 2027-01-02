@@ -87,6 +87,31 @@ and which safety claims still hold.
 | The last reference disappears in a persistent collection or a cycle | Try an explicit owner for the collection's resources. Do not promise deterministic release based on GC reachability. Require a concrete use case before adding general reference counting. |
 | A trap interrupts work, or disposal itself traps | Preserve [`defer`'s exit guarantees](../spec.md#defer). If cleanup must survive a failed task, put responsibility in a surviving supervisor. Process exit remains outside the guarantee. |
 
+## Additional cases and trial classifications
+
+See the [experiment report](resource-experiment.md) for the guarantee under
+test. **Automatic** below means ordinary value semantics or existing block
+exit after explicit registration. **Rejected** means the proposed trial
+would refuse the program. Today's checker has no such rule. **Unsafe**
+marks an actual hole if trusted code violates the protocol.
+
+| Scenario | Classification | What to observe |
+| --- | --- | --- |
+| Acquire both `x` and `y`, return either | Explicit handoff | Move the chosen entry into the caller's empty destination. Release the loser before the caller writes the winner. |
+| Swap `x` and `y` through a temporary | Automatic | The first acquisition still closes through its original entry. After the swap that invalidates `y`. A later consuming operation needs the corresponding entry. |
+| Prepare `Pair.left`, fail before `Pair.right` | Automatic | Register each successful field acquisition locally. On failure release only the left. Construct the immutable record after both succeed. |
+| Return both fields as a tuple | Explicit handoff | Use distinct, empty caller destinations in a known order. A repeated destination is rejected in the proposed trial. Sequential moves do not provide atomic rollback. |
+| Invoke a closing callback between reads | Library-managed | Recheck a slice on resumption. The second read fails before loading. Holding a raw pointer across the callback is unsafe. |
+| Forward an owned result through recursion | Explicit handoff | Each returning frame empties its local entry into its caller's. No frame closes the winner early. Pending defers can retain frames. |
+| Rebind repeatedly in a long-lived scope | Explicit handoff | Ordinary rebinding leaves old entries pending. For prompt replacement, release the old value and transfer into its vacated position. Test a marker deferred between acquisitions. |
+| Acquire while running a deferred block | Automatic | Give the acquisition a fresh nested registration. Its cleanup completes before older outer defers resume. |
+| Copy a slot before refill, or supply another record's live slot | Unsafe | Even a generation guard permits closing the replacement or the wrong record. Hide authority and reject ambiguous associations. |
+
+[scenarios.tw](../../experiments/resources/scenarios.tw) exercises the
+scope and tuple cases. [main.tw](../../experiments/resources/main.tw)
+checks callback invalidation. [encoder.tw](../../experiments/resources/encoder.tw)
+tests repeated updates and the deliberately wrong slot.
+
 ## How to use the results
 
 For each prototype, record the outcome as **automatic**, **explicit handoff**,

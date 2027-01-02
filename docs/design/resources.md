@@ -4,7 +4,12 @@
 cleanup. This proposes a closed `Resource` contract and a trial with buffers and
 their views. The [specification](../spec.md#defer) still describes the language.
 
-**Recommendation.** Give each acquisition a lexical cleanup entry. Allow
+**Experiment update.** The [executable trial](resource-experiment.md)
+suggests keeping the caller's cleanup position across ordinary encoder
+updates. It also demonstrates why a freely copied cleanup slot is unsafe.
+The proposal below records the original hypotheses.
+
+**Original recommendation.** Give each acquisition a lexical cleanup entry. Allow
 local aliases. Reject known escapes at compile time and check liveness
 before a managed access when the compiler cannot prove it. Try this before
 adding reference counting. Start with `Buffer` to test the mechanics.
