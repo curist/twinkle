@@ -62,6 +62,12 @@ comparisons, core CI uses `--core-programs` to build the reference with
 each fixture. Full runs and Nightly also use V8 for compilation. Both paths
 compare output, error messages and exit status.
 
+The linked list in `concat_and_text.tw` and the directory tree in
+`temporary_files.tw` make repeated heap walks expensive. Their
+`// core collect every N` lines space out forced collections in core CI.
+Both still run with heap checks and with moving objects. Full runs use the
+original collection intervals.
+
 To reproduce the optimized program comparisons on either processor, run
 
 ```bash

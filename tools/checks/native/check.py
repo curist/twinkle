@@ -5,14 +5,14 @@ them, and the exit code.
     tools/checks/native/check.py                      the programs of tools/checks/native/programs, and those of
                                                the boot tests that show where types matter
     tools/checks/native/check.py FILE_OR_FOLDER ...   others
-    tools/checks/native/check.py --core-programs  build references with native twk and run them on V8
+    tools/checks/native/check.py --core-programs  use native twk for Wasm and core collection intervals
     tools/checks/native/check.py --builds O0,O2,types,check
                                                with these builds (default: all four)
 
 `check` has the sanitizers of clang, and no collector. The others run a second time with a collection
 at every allocation, where memory is filled after it was freed and all objects are checked, and a third time
 where all objects that can also move each time (src/runtime/c/twinkle_heap.c). A program that takes too long that way says how often is enough, with a
-line `// collect every N`.
+line `// collect every N`. A separate `// core collect every N` changes only the core CI run.
 
 `JOBS` is the most programs at a time. Linux runs these checks in GitHub Actions, on each processor.
 
@@ -198,9 +198,14 @@ WITH_FOLDER = ['sh', '-c', 'folder=$(mktemp -d) && "$@" "$folder"; code=$?; rm -
 PROCESSOR = platform.machine().replace('arm64', 'aarch64')
 
 
-def every(path):
+def every(path, core_programs=False):
     with open(path, encoding='utf-8') as f:
-        found = re.search(r'^// collect every (\d+)$', f.read(), re.M)
+        source = f.read()
+    if core_programs:
+        core = re.search(r'^// core collect every (\d+)$', source, re.M)
+        if core:
+            return int(core[1])
+    found = re.search(r'^// collect every (\d+)$', source, re.M)
     return int(found[1]) if found else 1
 
 
@@ -231,6 +236,7 @@ def judge(path, args, folder, times=None, core_programs=False):
     if p.returncode:
         return [f'does not compile\n{p.stderr.strip()[:3000]}']
     want = timed('Wasm reference', reference, path, args.twk if core_programs else None, base)
+    interval = every(path, core_programs)
     problems = []
     for build in args.builds:
         exe = f'{base}_{build}'
@@ -241,8 +247,8 @@ def judge(path, args, folder, times=None, core_programs=False):
             continue
         modes = {'': {}}
         if build != 'check':
-            modes[' with collections'] = often(every(path))
-            modes[' with objects that move'] = moving(every(path))
+            modes[' with collections'] = often(interval)
+            modes[' with objects that move'] = moving(interval)
         for mode, environment in modes.items():
             got = timed(f'run {build}', outcome, [*WITH_FOLDER, exe], environment)
             for name, a, b in zip(('prints', 'error', 'exit code'), got, want):
@@ -256,7 +262,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('paths', nargs='*', default=PROGRAMS)
     p.add_argument('--twk', default=os.environ.get('TWK', f'{ROOT}/target/twk'))
-    p.add_argument('--core-programs', action='store_true', help='build Wasm references with native twk')
+    p.add_argument('--core-programs', action='store_true', help='use native twk for Wasm and core collection intervals')
     p.add_argument('--builds', default=','.join(BUILDS))
     p.add_argument('--jobs', type=int, default=jobs(os.cpu_count()))
     args = p.parse_args()

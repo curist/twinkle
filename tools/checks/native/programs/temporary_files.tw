@@ -1,3 +1,4 @@
+// core collect every 17
 // Temporary files and folders, and folders that go with all that is in them. temporary_check.py runs this with mistakes in the
 // runtimes, and has what depends on the environment.
 use @std.fs
