@@ -7,10 +7,12 @@ use @std.crypto
 use @std.fs
 use @std.path
 use @std.proc
+use @std.testing.assert
 
 use compiler.codegen.c.c_calls.{is_file_of_calls}
 use compiler.codegen.c.call_table.{add_call_table, file_prefix, table_name}
 use compiler.codegen.c.collector.{is_file_of_collector}
+use compiler.parts
 use lib.native.declarations
 use lib.native.failures
 use lib.native.failures.{Setting, Step}
@@ -177,11 +179,12 @@ fn build_with(b: Build, req: Request, files: Vector<Source>, headers: Vector<Sou
   by_hand := req.more_c
   case req.program {
     .Files(own) => {
-      for f in own {
+      prepared := prepare_files(own, b.tables != "", b.jobs)
+      for entry, i in prepared {
         units = .append(
-          case b.kind_of(f) {
-            .Calls => try b.preprocessed_calls(f),
-            kind => b.unit(kind, as_source(f)),
+          case entry {
+            .None => try b.preprocessed_calls(own[i]),
+            .Some((kind, source)) => b.unit(kind, source),
           },
         )
       }
@@ -347,14 +350,46 @@ fn folder_of(kind: Kind) String {
   }
 }
 
-// The compiler writes such a line in front of each function with positions.
-fn kind_of(b: Build, f: Written) Kind {
-  cond {
-    is_file_of_calls(f.name, f.text) => .Calls,
-    is_file_of_collector(f.name) => .Collector,
-    b.tables != "" and f.text.contains("\n#line 1 \"${file_prefix}") => .Traced,
-    _ => .Plain,
+// Classify and hash the generated texts independently. Leave preprocessing,
+// file reads and diagnostics to the caller in source order.
+fn prepare_files(files: Vector<Written>, traced: Bool, jobs: Int) Vector<(Kind, Source)?> {
+  prepare := fn(f: Written) (Kind, Source)? {
+    if is_file_of_calls(f.name, f.text) {
+      return .None
+    }
+    kind: Kind = cond {
+      is_file_of_collector(f.name) => .Collector,
+      traced and f.text.contains("\n#line 1 \"${file_prefix}") => .Traced,
+      _ => .Plain,
+    }
+    .Some((kind, as_source(f)))
   }
+  if files.len() < 2 or jobs < Task.parallelism() {
+    files.map(prepare)
+  } else {
+    parts.map(files, prepare)
+  }
+}
+
+test "preparing C texts preserves order and defers calls to the preprocessor" {
+  files: Vector<Written> = [
+    .{ name: "plain.c", text: "int x;" },
+    .{ name: "calls_x.c", text: "\n#include \"twinkle_strict.h\"\n" },
+    .{ name: "traced.c", text: "\n#line 1 \"${file_prefix}fn\"" },
+  ]
+  for jobs in [1, Task.parallelism()] {
+    prepared := prepare_files(files, true, jobs)
+    try assert.equal(prepared[0].unwrap()._0, Kind.Plain)
+    try assert.equal(prepared[1].is_none(), true)
+    try assert.equal(prepared[2].unwrap()._0, Kind.Traced)
+    for i in [0, 2] {
+      src := prepared[i].unwrap()._1
+      try assert.equal(src.name, files[i].name)
+      try assert.equal(src.hash, store.hash(files[i].text))
+      try assert.equal(src.text(), .Ok(files[i].text))
+    }
+  }
+  try assert.equal(prepare_files(files, false, 1)[2].unwrap()._0, Kind.Plain)
 }
 
 // All options for files of this kind.
