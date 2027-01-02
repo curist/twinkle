@@ -1,5 +1,9 @@
 # A task as a lifetime owner
 
+The [native SQLite stress test](task-owned-sqlite.md) follows this
+model through connections, transactions, prepared statements and
+cached execution leases; it separates lifetime from library protocol.
+
 The follow-up direction for [#86](https://github.com/curist/twinkle/issues/86)
 is to make the **task itself** the resource lifetime owner. Conceptually
 the main program entry already runs in a root task. A short-lived child

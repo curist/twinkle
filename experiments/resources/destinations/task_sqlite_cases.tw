@@ -1,0 +1,363 @@
+use @std.fs
+
+use .scratch.{log}
+
+extern "c" sqlite_control from "sqlite3.h" {
+  fn memory_used() Int from "sqlite3_memory_used"
+  fn threadsafe() Int from "sqlite3_threadsafe"
+  fn configure(option: CInt, value: CInt) Int from "sqlite3_config"
+}
+
+use .task_owner
+use .task_owner.{Owner}
+use .task_sqlite
+use .task_sqlite.{Database, Statement, Transaction}
+
+fn check(ok: Bool, why: String) {
+  if !ok {
+    error(why)
+  }
+}
+
+fn failure<T>(result: T!String, reason: String) {
+  case result {
+    .Err(e) => check(e.contains(reason), e),
+    .Ok(_) => error("expected failure: ${reason}"),
+  }
+}
+
+fn expect(events: Cell<String>, expected: String) {
+  check(events.get() == expected, events.get())
+  println(events.get())
+  events.set("")
+}
+
+fn rows(s: Statement) Vector<String>!String {
+  out: Vector<String> = []
+  for true {
+    case try s.next() {
+      .Some(v) => out = .append(v),
+      .None => break,
+    }
+  }
+  check((try s.next()).is_none(), "completed statement must not restart")
+  .Ok(out)
+}
+
+fn count(db: Database, owner: Owner, table: String, label: String) Int!String {
+  db.with_statement(
+    owner,
+    "select count(*) from ${table}",
+    label,
+    fn(s) {
+      text := (try s.next()).unwrap()
+      Int.from_string(text).ok_or("expected count")
+    },
+  )
+}
+
+fn seed(db: Database, owner: Owner) Statement!String {
+  db.transaction(
+    owner,
+    fn(tx) Statement!String {
+      insert := try tx.prepare("insert into items values (?, 'item-' || ?)", "batch")
+
+      // Reuse one prepared statement for all rows. Reset/clear is explicit;
+      // task lifetime doesn't replace the reusable statement protocol.
+      for i in 1..65 {
+        try insert.bind(1, i)
+        try insert.bind(2, i)
+        try insert.done()
+        try insert.reset()
+      }
+      .Ok(insert)
+    },
+  )
+}
+
+fn insert(tx: Transaction, id: Int, label: String) Void!String {
+  s := try tx.prepare("insert into items values (?, 'trial')", label)
+  try s.bind(1, id)
+  s.done()
+}
+
+check(sqlite_control.configure(9, 1) == 0, "enable SQLite memory status before use")
+check(sqlite_control.threadsafe() == 1, "test SQLite serialized threading build")
+events := Cell.new("")
+dir := fs.make_temp_dir().unwrap()
+defer fs.remove_all(dir)
+path := "${dir}/owner.sqlite"
+
+task_owner
+  .root(fn(root) { check(
+    task_sqlite.open(root, "${dir}/missing/database", events).is_err(),
+    "failed open",
+  ) })
+  .unwrap()
+expect(events, "close ")
+check(sqlite_control.memory_used() == 0, "failed open did not leak SQLite memory")
+
+(db, data, last) := task_owner
+  .root(fn(root) {
+    db := task_sqlite.open(root, path, events).unwrap()
+    _ := db.exec(root, "pragma foreign_keys=on", "foreign").unwrap()
+    _ := db
+      .exec(root, "create table items(id integer primary key, value text not null)", "schema")
+      .unwrap()
+    _ := db.exec(root, "create table parent(id integer primary key)", "parent").unwrap()
+    _ := db
+      .exec(
+        root,
+        "create table child(pid integer references parent(id) deferrable initially deferred)",
+        "child",
+      )
+      .unwrap()
+    expect(
+      events,
+      "open prepare:foreign finalize:foreign prepare:schema finalize:schema prepare:parent finalize:parent prepare:child finalize:child ",
+    )
+
+    statement := seed(db, root).unwrap()
+    failure(statement.bind(1, 99), "expired statement")
+    expect(events, "begin prepare:batch finalize:batch commit ")
+    (stale, data) := db
+      .with_statement(
+        root,
+        "select value from items order by id",
+        "rows",
+        fn(s) {
+          values := try rows(s)
+          .Ok((s, values))
+        },
+      )
+      .unwrap()
+    check(
+      data.len() == 64 and data[0] == "item-1" and data[63] == "item-64",
+      "copied values after every step",
+    )
+    failure(stale.next(), "expired statement")
+    expect(events, "prepare:rows finalize:rows ")
+
+    // A connection-owned cached statement survives each short task; the
+    // child's leased access expires and is reset even after a callback trap.
+    cache_sql := "select value from items where id=?"
+    (lease, first) := db
+      .with_cached_statement(
+        root,
+        cache_sql,
+        fn(s) {
+          try s.bind(1, 1)
+          .Ok((s, (try s.next()).unwrap()))
+        },
+      )
+      .unwrap()
+    failure(lease.next(), "expired statement")
+    expect(events, "prepare:cache cache-store cache-reset ")
+    cache_trap := db.with_cached_statement(
+      root,
+      cache_sql,
+      fn(s) String!String {
+        try s.bind(1, 2)
+        check(try s.next() == .Some("item-2"), "cache reuse")
+        error("trapped cache lease")
+      },
+    )
+    failure(cache_trap, "trapped cache lease")
+    expect(events, "cache-hit cache-reset ")
+    third := db
+      .with_cached_statement(
+        root,
+        cache_sql,
+        fn(s) {
+          try s.bind(1, 3)
+          (try s.next()).ok_or("missing row")
+        },
+      )
+      .unwrap()
+    check(first == "item-1" and third == "item-3", "copied results survive cached reset")
+    expect(events, "cache-hit cache-reset ")
+
+    // Prepare failure after a successful write aborts and cleans the old stmt.
+    bad := db.transaction(
+      root,
+      fn(tx) Void!String {
+        try insert(tx, 200, "partial")
+        _ := try tx.prepare("select from", "bad")
+        .Ok
+      },
+    )
+    check(bad.is_err(), "bad SQL")
+    expect(events, "begin prepare:partial prepare-error:bad finalize:partial rollback ")
+    check(count(db, root, "items", "count").unwrap() == 64, "partial rollback")
+    expect(events, "prepare:count finalize:count ")
+
+    multi := db.transaction(
+      root,
+      fn(tx) Void!String {
+        _ := try tx.prepare("select 1; select 2", "multi")
+        .Ok
+      },
+    )
+    failure(multi, "one statement required")
+    expect(events, "begin reject-tail:multi rollback ")
+
+    // SQLite step failure may also be reported by finalize; the original
+    // operation reports the error, and cleanup destroys the statement.
+    conflict := db.transaction(root, fn(tx) Void!String { insert(tx, 1, "duplicate") })
+    failure(conflict, "UNIQUE")
+    expect(events, "begin prepare:duplicate finalize-error:duplicate rollback ")
+
+    // Explicit fallible commit, not a cleanup hook. A deferred constraint
+    // succeeds at INSERT and fails at COMMIT; rollback leaves no row.
+    deferred := db.transaction(
+      root,
+      fn(tx) Void!String {
+        s := try tx.prepare("insert into child values (999)", "deferred")
+        s.done()
+      },
+    )
+    failure(deferred, "FOREIGN KEY")
+    expect(events, "begin prepare:deferred finalize:deferred commit-error rollback ")
+    check(count(db, root, "child", "child-count").unwrap() == 0, "commit failure rollback")
+    expect(events, "prepare:child-count finalize:child-count ")
+
+    // Trap recovery releases statement resources before explicit rollback,
+    // invalidates the transaction handle, and returns the connection's turn.
+    saved: Cell<Transaction?> = Cell.new(.None)
+    trapped := db.transaction(
+      root,
+      fn(tx) Void!String {
+        saved.set(.Some(tx))
+        try insert(tx, 201, "trap-insert")
+        log(events, "body-trap")
+        error("trapped transaction")
+      },
+    )
+    failure(trapped, "trapped transaction")
+    failure(saved.get().unwrap().prepare("select 1", "late"), "ended transaction")
+    expect(events, "begin prepare:trap-insert body-trap finalize:trap-insert rollback ")
+    check(count(db, root, "items", "after-trap").unwrap() == 64, "trap rollback preserves database")
+    expect(events, "prepare:after-trap finalize:after-trap ")
+
+    // A query callback trap does not keep the connection turn or statement.
+    query_trap := db.with_statement(
+      root,
+      "select value from items order by id",
+      "query-trap",
+      fn(s) String!String {
+        check(try s.next() == .Some("item-1"), "row before trap")
+        log(events, "query-trap")
+        error("trapped query")
+      },
+    )
+    failure(query_trap, "trapped query")
+    expect(events, "prepare:query-trap query-trap finalize:query-trap ")
+
+    // In the same connection, the transaction sees its own uncommitted write.
+    // A separate logical task requesting the same connection waits for the
+    // transaction's exclusive turn and sees only the post-rollback count.
+    ready: Channel<Bool> = Channel.new()
+    reader_wants: Channel<Bool> = Channel.new()
+    proceed: Channel<Bool> = Channel.new()
+    writer := root
+      .spawn(fn(owner) {
+        db.transaction(
+          owner,
+          fn(tx) Void!String {
+            try insert(tx, 300, "concurrent")
+            s := try tx.prepare("select count(*) from items", "inside")
+            check(try s.next() == .Some("65"), "same connection sees uncommitted write")
+            log(events, "writer-ready")
+            _ := ready.send(true)
+            _ := proceed.recv()
+            .Err("intentional rollback")
+          },
+        )
+      })
+      .unwrap()
+    _ := ready.recv()
+    reader := root
+      .spawn(fn(owner) {
+        log(events, "reader-wants")
+        _ := reader_wants.send(true)
+        count(db, owner, "items", "reader").unwrap()
+      })
+      .unwrap()
+    _ := reader_wants.recv()
+    log(events, "allow-rollback")
+    _ := proceed.send(true)
+    failure(writer.await().unwrap(), "intentional rollback")
+    check(reader.await().unwrap() == 64, "other task never receives uncommitted row")
+    expect(
+      events,
+      "begin prepare:concurrent prepare:inside writer-ready reader-wants allow-rollback finalize:inside finalize:concurrent rollback prepare:reader finalize:reader ",
+    )
+
+    // Many independent requests share the one root-owned connection. Each
+    // transaction's entire release/commit sequence must be contiguous.
+    writers := collect worker in 0..8 {
+      root
+        .spawn(fn(owner) { db
+          .transaction(
+            owner,
+            fn(tx) Int!String {
+              insert := try tx.prepare("insert into items values (?, 'worker')", "worker")
+              for i in 0..10 {
+                try insert.bind(1, 400 + worker * 10 + i)
+                try insert.done()
+                try insert.reset()
+              }
+              .Ok(worker)
+            },
+          )
+          .unwrap() })
+        .unwrap()
+    }
+    for writer, i in writers {
+      check(writer.await() == .Ok(i), "independent writer result")
+    }
+    expect(events, "begin prepare:worker finalize:worker commit ".repeat(8))
+    check(
+      count(db, root, "items", "after-writers").unwrap() == 144,
+      "all independent writes committed",
+    )
+    expect(events, "prepare:after-writers finalize:after-writers ")
+
+    // The root is the connection owner, not the task requesting the query.
+    // Root exit joins the remaining descendant before closing.
+    go: Channel<Bool> = Channel.new()
+    last := root
+      .spawn(fn(owner) {
+        _ := go.recv()
+        n := count(db, owner, "items", "last").unwrap()
+        log(events, "last-child")
+        n
+      })
+      .unwrap()
+    log(events, "root-return")
+    _ := go.send(true)
+    (db, data, last)
+  })
+  .unwrap()
+check(
+  last.await() == .Ok(144) and data[0] == "item-1",
+  "copied result and child result survive root",
+)
+expect(events, "root-return prepare:last finalize:last last-child cache-finalize close ")
+
+// The connection is actually closed; a later task may retain this handle
+// but can't get a new statement through it. The database file keeps rows.
+task_owner
+  .root(fn(root) {
+    failure(count(db, root, "items", "late"), "expired database")
+    reopened := task_sqlite.open(root, path, events).unwrap()
+    check(
+      count(reopened, root, "items", "reopened").unwrap() == 144,
+      "committed rows survived close",
+    )
+  })
+  .unwrap()
+expect(events, "open prepare:reopened finalize:reopened close ")
+
+check(sqlite_control.memory_used() == 0, "no SQLite memory retained after all closes")
+println("sqlite-memory-used=0")
