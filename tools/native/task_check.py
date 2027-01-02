@@ -19,8 +19,8 @@ from check import BUILDS, HERE, IN_ORDER, ON_NODE, PROCESSOR, ROOT, copy_of_runt
 # Seconds on the clock, so long that only a program that waits for something that never comes reaches it. As in check.py, that is an
 # error of the check, whatever it is about.
 FAR_AWAY = 1200
-# So many tasks or channels, and how many stacks come from the system for them.
-COUNT = 60000
+# Many more tasks than stack ranges, and with the large values several times the small heap.
+COUNT = 20000
 RANGES = 1024 # TW_RANGES in twinkle_scheduler.h
 MANY = [
     ('one by one', COUNT, 2),

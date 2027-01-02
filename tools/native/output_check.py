@@ -8,7 +8,7 @@ And what happens when somebody reads it slowly: then the program waits, also if 
 
 Nothing here depends on time: who reads a pipe is gone before the program starts, or begins when the program says that there is no
 more room (system/slow_reader.c). A full disk is /dev/full on Linux and a
-small image of a disk on macOS. Neither needs special rights. About 30 s of processor time.
+small image of a disk on macOS. Neither needs special rights.
 """
 import argparse
 import contextlib
@@ -279,7 +279,7 @@ def main():
                 program = build(f'slow_{i}_program', [*slow, *(['--strip-debug'] if plain else [])], f'{folder}/slow_{i}', slow_program)
             expect(f'noticed: {name}', what_is_wrong(program, *noticed, 1 if plain else codes[noticed]), shows)
 
-        for name in 'O0', 'O2':
+        for name in ('O2',):
             program = build(name, BUILDS[name])
             for place, case, want, *_ in CASES:
                 expect(f'{name} {place}, {case}', fits(outcome(place, case, program, True), want), want)

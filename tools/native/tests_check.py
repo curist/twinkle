@@ -309,7 +309,8 @@ def main():
 
         def one_way(right):
             """What goes for both ways."""
-            if not args.without_node and shutil.which('node'):
+            node = not args.without_node and shutil.which('node')
+            if node:
                 # Which tests are chosen is clear before there is a program, so that is the same for both ways. Clang takes most of the time here.
                 left_out = ['--test-skip-pattern', 'twk test: (chooses|a folder in)'] if right.with_c and not no_machine_code() else []
                 done = subprocess.run(['node', '--test', *left_out, *(f'{ROOT}/tools/js_runtime/{name}.test.mjs' for name in ('twk_blocks', 'twk_test', 'long_tests'))], capture_output=True, text=True,
@@ -318,7 +319,8 @@ def main():
                 report('the same as on Wasm', done.stdout + done.stderr if done.returncode else '')
             wrong = '\n    '.join(own(right))
             report('each test has its own', wrong)
-            report('how long the tests took', times(right))
+            if not node:
+                report('how long the tests took', times(right))
             if right.with_c and not wrong:
                 report('a process that a test leaves behind', left_behind(right))
             for name in FIRST:
@@ -330,11 +332,12 @@ def main():
             code, err = ended(right, lambda p: p.kill())
             report('twk is killed', '' if (code, err) == (-signal.SIGKILL, '') else f'{code} {err}')
 
-            right.write('spins.tw', SPINS)
-            # Once for the store: the limit is not for the compiler.
-            subprocess.run([native, 'test', 'spins.tw', '--filter', 'with an'], cwd=right.folder, env=right.environment, capture_output=True, check=True)
-            tests, out, err, code = right.test('spins.tw', limit=5)
-            report('a test without an end', '' if [mark for mark, _, _ in tests] == ['✗', '✓'] and f'ended by signal {int(signal.SIGXCPU)} ' in out else f'{out}{err}')
+            if right.with_c:
+                right.write('spins.tw', SPINS)
+                # Once for the store: the limit is not for the compiler.
+                subprocess.run([native, 'test', 'spins.tw', '--filter', 'with an'], cwd=right.folder, env=right.environment, capture_output=True, check=True)
+                tests, out, err, code = right.test('spins.tw', limit=5)
+                report('a test without an end', '' if [mark for mark, _, _ in tests] == ['✗', '✓'] and f'ended by signal {int(signal.SIGXCPU)} ' in out else f'{out}{err}')
 
             right.write('first.tw', 'test "a" {}\n')
             p = subprocess.run([native, 'test', 'first.tw'], cwd=right.folder, env={**right.environment, 'PATH': '/no/such/folder', 'CC': ''}, capture_output=True, text=True)

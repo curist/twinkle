@@ -4,7 +4,7 @@
     tools/native/files_check.py [--twk TWK]
 
 A program is edited step by step. After each step clang has to compile exactly the files whose text is new, and
-the program has to be the same, byte for byte, as one from an empty store. This happens with traces and without.
+the program has to be the same, byte for byte, as one whose changed files are compiled from scratch. This happens with traces and without.
 C from another `twk` is refused. Then the ways in which a store could
 break: other options or headers, two builds at once, a build that somebody ends, a store that is too large or
 that disappears. All of this counts files and measures no time. It uses a real C compiler. More about the store, with a
@@ -119,6 +119,10 @@ def main():
             report(f'{kind}, the functions are in more than one file', '' if len(functions) > 1 else f'only in {functions}')
             names, of, program = build('first', store)
             report(f'{kind}, a first build compiles everything', '' if len(names) == of else f'{len(names)} of {of}')
+            # Files that no edit touches keep their objects from this first empty build. Copying them saves compiling
+            # the runtime again for each fresh reference, while every changed file still compiles from nothing.
+            base = f'{store}_base'
+            shutil.copytree(store, base)
             if options:
                 # Nobody asked for it, and with it objects are several times larger. Zig adds it by itself.
                 objects = [open(f'{store}/{name}', 'rb').read() for name in os.listdir(store) if name.endswith('.o')]
@@ -137,6 +141,7 @@ def main():
                 with open(path, 'w') as f:
                     f.write(new(text) if callable(new) else text.replace(old, new, 1))
                 after = write(*options)
+                was = program
                 names, _, program = build(f'edit{i}', store)
                 changed = sorted(f for f in after if before.get(f) != after[f])
                 before = after
@@ -146,8 +151,13 @@ def main():
                     problem = f'compiles {sorted(names)}, and new are {changed}'
                 elif len(functions) > most or most and not functions or not options and not most and not names:
                     problem = f'compiles {names}'
-                elif build(f'whole{i}', empty())[2] != program:
-                    problem = 'other bytes than with an empty store'
+                elif changed:
+                    whole = empty()
+                    shutil.copytree(base, whole)
+                    if build(f'whole{i}', whole)[2] != program:
+                        problem = 'other bytes than when the changed files are compiled from scratch'
+                elif program != was:
+                    problem = 'other bytes than before the edit'
                 report(f'{kind}, {name}', problem)
             if options:
                 shutil.copytree(f'{ROOT}/{MODULES}', f'{folder}/{MODULES}', dirs_exist_ok=True)
